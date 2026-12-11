@@ -1,8 +1,8 @@
 // Transit key helper for Windows: an ECDH P-256 key held by Windows CNG, in the TPM (Microsoft
 // Platform Crypto Provider) or, on a PC without a TPM that can hold one, the Microsoft Software
-// Key Storage Provider; `probe` tells the app which, on every launch. The key is created on
-// first use under the name the app passes (one per app flavor), per Windows user, not exportable
-// and without any UI, and Windows keeps it: the app writes nothing to disk.
+// Key Storage Provider; `probe` tells the app which, on every launch. A key is created on first
+// use under the name the app passes, per Windows user, not exportable and without any UI, and
+// Windows keeps it.
 // Counterpart of secure-enclave.swift.
 //
 //   transit-key.exe probe  tpm                   → {"available": "true" | "false"}: a TPM that
@@ -44,7 +44,7 @@
 #define ECC_BLOB_LEN (sizeof(BCRYPT_ECCKEY_BLOB) + 2 * COORD_LEN)
 #define USAGE "usage: transit-key.exe probe tpm | agree|delete tpm|software <key name>"
 
-/** The key's name, one per app flavor: XyneTransitKey, XyneTransitKey-sandbox, ... */
+/** The key's name, as the app passes it: XyneTransitKey, XyneTransitKey-sandbox-<scope id>, ... */
 static WCHAR key_name[MAX_KEY_NAME + 1];
 
 static int fail(const char *message) {

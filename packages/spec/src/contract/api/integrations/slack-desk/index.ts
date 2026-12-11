@@ -137,7 +137,7 @@ export const integrationsSlackDesk = route('/slack-desk', {
       triggerMode: z.nativeEnum(SlackDeskTriggerMode),
     }) },
   triggerMode: {
-    method: 'PATCH',
+    method: 'POST',
     path: '/channels/:channelId/slack/trigger-mode',
     params: channelId,
     body: z.object({ triggerMode: z.nativeEnum(SlackDeskTriggerMode) }),

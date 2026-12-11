@@ -22,7 +22,7 @@ import { buildMailMime, textToBase64, toBase64Url } from './utils/mailMime.js';
 import { UNKNOWN_GROUP_MARKER, replaceUnknownGroupMentions } from './utils/unknownGroupMentions.js';
 import { buildCallSummary } from './utils/callSummary.js';
 import { type MessageType } from '@xyne/spec';
-import { COMPOSE_TEMPLATES, UnreadableString, isComposeTemplateName, reveal, type ComposeTemplate, type ComposeTemplateName } from '@xyne/spec';
+import { COMPOSE_TEMPLATES, UnreadableString, isComposeTemplateName, type ComposeTemplate, type ComposeTemplateName } from '@xyne/spec';
 import type { z } from 'zod';
 
 type ComposeBuilders = { [N in ComposeTemplateName]: (inputs: z.input<(typeof COMPOSE_TEMPLATES)[N]['inputs']>) => string };
@@ -383,17 +383,29 @@ export function runComposeTemplate(name: string, inputs: unknown): string {
   if (!isComposeTemplateName(name)) throw new Error(`unknown compose template "${name}"`);
   const template: ComposeTemplate = COMPOSE_TEMPLATES[name];
   const parsed = template.inputs.parse(inputs) as Record<string, unknown>;
+  const raw = inputs as Record<string, unknown>;
   const plain: Record<string, unknown> = { ...parsed };
-  for (const field of template.unreadableFields) plain[field] = openForTemplate(parsed[field]);
+  for (const field of template.unreadableFields) plain[field] = asArrived(parsed[field], raw[field]);
   return (COMPOSE_BUILDERS[name] as (inputs: unknown) => string)(plain);
 }
 
-/** A parsed input with every UnreadableString in it (at any depth) as the string it holds. */
-function openForTemplate(value: unknown): unknown {
-  if (value instanceof UnreadableString) return reveal(value);
-  if (Array.isArray(value)) return value.map(openForTemplate);
-  if (value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, openForTemplate(item)]));
+/**
+ * A parsed input with every UnreadableString in it (at any depth) replaced by the plain string
+ * that arrived at the same place: parsing wraps the unreadable fields, and the builds need the
+ * text. Transform never opens a value: the backend opens them at its doors (@xyne/spec
+ * openForEncryptionService) before they reach this runner.
+ */
+function asArrived(parsed: unknown, arrived: unknown): unknown {
+  if (parsed instanceof UnreadableString) {
+    if (typeof arrived !== 'string') throw new Error('compose: an unreadable input did not arrive as a string');
+    return arrived;
   }
-  return value;
+  if (Array.isArray(parsed)) {
+    return parsed.map((item, index) => asArrived(item, Array.isArray(arrived) ? arrived[index] : undefined));
+  }
+  if (parsed && typeof parsed === 'object' && Object.getPrototypeOf(parsed) === Object.prototype) {
+    const from = arrived && typeof arrived === 'object' ? (arrived as Record<string, unknown>) : {};
+    return Object.fromEntries(Object.entries(parsed).map(([key, item]) => [key, asArrived(item, from[key])]));
+  }
+  return parsed;
 }

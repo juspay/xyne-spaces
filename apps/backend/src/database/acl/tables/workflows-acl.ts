@@ -1,9 +1,10 @@
 import { Prisma } from '@prisma/client'
 import { BaseQueryACL, ACLContext } from '../base-acl'
-import { getAccessibleTicketIds, isGuestContext } from './channel-access-helper'
+import { guestTicketWhere, isGuestContext } from './channel-access-helper'
 import type { Db } from '@/database/db';
 
 const AUTOMATION_WORKFLOW_TYPE = 'Automations'
+const DESK_AUTOMATION_WORKFLOW_TYPE = 'DeskAutomations'
 const WORKFLOWS_TYPE = 'Workflow'
 
 export class WorkflowsACL extends BaseQueryACL<
@@ -17,10 +18,8 @@ export class WorkflowsACL extends BaseQueryACL<
   async getWhereClause(): Promise<Prisma.WorkflowWhereInput> {
     const ctx = this.ctx
     if (isGuestContext(ctx)) {
-      const ticketIds = await getAccessibleTicketIds(this.prisma, this.ctx.userId, this.ctx)
-
       return {
-        ticketId: { in: ticketIds },
+        ticket: await guestTicketWhere(this.prisma, ctx),
       }
     }
 
@@ -36,6 +35,7 @@ export class WorkflowsACL extends BaseQueryACL<
   async canCreate(data: Prisma.WorkflowUncheckedCreateInput): Promise<boolean> {
     if (data.workspaceId !== this.ctx.workspaceId) return false
     if (data.workflowType === AUTOMATION_WORKFLOW_TYPE) return true
+    if (data.workflowType === DESK_AUTOMATION_WORKFLOW_TYPE) return true
     if (data.workflowType === WORKFLOWS_TYPE) return true
     if (!data.ticketId) return false
     const ticket = await this.prisma.ticket.findFirst({

@@ -124,17 +124,6 @@ export const unreadCount = controller(api.notifications.unreadCount, async (inpu
   }
 });
 
-/** GET /notifications/workspace-counts: by the org member, so every workspace of the person. */
-export const workspaceCounts = controller(api.notifications.workspaceCounts, async (input) => {
-  try {
-    const memberId = input.user?.memberId;
-    if (!memberId) throw unauthorized();
-    return { counts: await notificationService.getWorkspaceNotificationCounts(memberId) };
-  } catch (error) {
-    throw internal(error, 'Failed to get workspace notification counts:');
-  }
-});
-
 /** POST /notifications/test: makes a test notification for the caller. */
 export const sendTest = controller(api.notifications.test, async (input) => {
   try {

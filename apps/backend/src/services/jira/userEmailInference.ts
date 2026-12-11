@@ -1,3 +1,6 @@
+// DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
+export {};
+/*
 import { config } from '@/config/env';
 
 const normalizeNamePart = (value: string): string =>
@@ -96,3 +99,4 @@ export const getEmailCandidatesFromJiraDisplayName = (displayName?: string): str
   return [...new Set([...(embedded ? [embedded] : []), ...inferred])];
 };
 
+*/

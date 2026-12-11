@@ -8,6 +8,7 @@ import { useAuth } from '../../hooks/useAuth';
 import { preserveWebDeviceKey } from '../../utils/logger';
 import type { Workspace } from '../../machines/authMachine';
 import { clearDynamicHeaders } from '../../services/clients/dynamicHeaders';
+import { destroyTransitKeys } from '../../services/transitKeyStore';
 // import { WorkspaceType } from '@xyne/shared';
 
 interface WorkspaceWithMeta extends Workspace {
@@ -115,6 +116,8 @@ export const WorkspaceSelectionScreen = (): ReactElement => {
 
       const targetWorkspaceId = response.data.user?.workspaceId || workspaceId;
       localStorage.setItem('user_id', response.data.user?.id ?? '');
+      // A new session: the key pairs of any earlier one go before it sets up.
+      await destroyTransitKeys();
       window.location.href = `/${targetWorkspaceId}`;
     } catch (err) {
       if (err instanceof AxiosError) {

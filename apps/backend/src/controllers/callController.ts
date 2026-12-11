@@ -14,7 +14,7 @@ import { activityTrackingService } from '@/services/activityTrackingService';
 import { DatabaseClient, db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { v4 as uuidv4 } from 'uuid';
-import { transcriptService } from '@/services/transcriptService';
+import { sealedTranscriptInput, sealedTranscriptPlaceholder, transcriptService } from '@/services/transcriptService';
 import { Prisma } from '@prisma/client';
 import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service.js';
 import { userActivityTrackingService } from '@/services/userActivityTrackingService';
@@ -60,7 +60,7 @@ import { keyNewCanvas } from '@/utils/canvasContentWriter';
 import { validateOwnerInChannel } from '@/sdlc/entityLinkService';
 import { buildCallInviteUrl } from '@/utils/urlUtils';
 import { resolveCallSttRouting } from '@/services/callSttRouting';
-import { ContractError, controller, file, sendCoreAnswer, type Reply } from '@/framework/api';
+import { ContractError, controller, file, type Reply } from '@/framework/api';
 import type { AuthenticatedUser } from '@/types/express';
 
 /** What the call routes read from the request: the raw body, the caller, and the session token. */
@@ -72,12 +72,12 @@ export type CallRequestInput = {
 
 /**
  * Sets a header on the answer (initiate / join: `Cache-Control: no-store` when it hands out the
- * call's media key). The Express route and the typed Claw route each pass their own.
+ * call's media key). The typed routes (api.calls.initiate / join and their Claw copies) pass `reply.header`.
  */
 export type SetHeader = (name: string, value: string) => void;
 
 /** What initiate and join answer: the call's credentials, or `pending` while the caller waits to be let in. */
-type CallCredentials = RouteResponse<typeof api.calls.claw.initiate>;
+type CallCredentials = RouteResponse<typeof api.calls.initiate>;
 
 /** A stored recording file to download, or the refusal. */
 export type RecordingDownload =
@@ -187,12 +187,7 @@ export class CallController {
     }
   }
 
-  // POST /api/calls/initiate - Start a new call
-  initiateCall = async (req: Request, res: Response): Promise<void> => {
-    await sendCoreAnswer(res, () => this.initiate({ body: req.body, user: req.user, authToken: req.authToken }, (name, value) => res.setHeader(name, value)));
-  };
-
-  /** Starts (or rejoins) a call: POST /api/calls/initiate and POST /api/calls/claw/initiate. */
+  /** Starts (or rejoins) a call: POST /api/calls/initiate and POST /api/calls/claw/initiate (and the SDK's). */
   initiate = async (input: CallRequestInput, setHeader: SetHeader): Promise<CallCredentials> => {
     const correlationId = uuidv4();
     let callExternalId: string | undefined;
@@ -825,11 +820,6 @@ export class CallController {
     }
   };
 
-  // POST /api/calls/join - Join an existing call
-  joinCall = async (req: Request, res: Response): Promise<void> => {
-    await sendCoreAnswer(res, () => this.join({ body: req.body, user: req.user, authToken: req.authToken }, (name, value) => res.setHeader(name, value)));
-  };
-
   /** Joins an existing call: POST /api/calls/join and POST /api/calls/claw/join (both workspace-scoped). */
   join = async (input: CallRequestInput, setHeader: SetHeader): Promise<CallCredentials> => {
     try {
@@ -1337,6 +1327,13 @@ export class CallController {
 
     logger.info(`[${callId}] download_transcript_call_found | call_status=${call.status}, created_by=${call.createdByUserId}`);
 
+    // A sealed transcript is never read here: the browser opens it (GET /calls/:callId/sealed-transcript).
+    if (!isTranscriptUnlinked(call) && (await transcriptService.transcriptIsSealed(callId))) {
+      logger.info(`[${callId}] download_transcript_sealed | user_id=${userId}`);
+      logger.info(`[${callId}] e2ee: backend_download_refused_sealed`, { userId, openedIn: 'browser' });
+      return { ok: false, status: 409, body: { success: false, error: 'TRANSCRIPT_SEALED' } };
+    }
+
     const transcriptPath = call.transcript;
 
     if (!transcriptPath || typeof transcriptPath !== 'string') {
@@ -1580,10 +1577,15 @@ export class CallController {
         return;
       }
 
-      // 3. Get transcript content
+      // 3. Get transcript content. A sealed one is summarised through its placeholders, never read here.
+      const sealedTranscript = isTranscriptUnlinked(call)
+        ? null
+        : await transcriptService.loadSealedTranscript(call.externalId);
       const transcriptContent = isTranscriptUnlinked(call)
         ? null
-        : await transcriptService.getTranscriptContent(call.externalId);
+        : sealedTranscript
+          ? sealedTranscriptPlaceholder(sealedTranscript)
+          : await transcriptService.getTranscriptContent(call.externalId);
       if (!transcriptContent) {
         res.status(404).json({ success: false, error: 'Transcript not available for this call' });
         return;
@@ -1602,7 +1604,16 @@ export class CallController {
           callId,
           transcriptContent,
           callMessage.conversationId,
-          customPrompt
+          customPrompt,
+          sealedTranscript
+            ? {
+                sealed: {
+                  workspaceId: call.workspaceId,
+                  transcript: sealedTranscriptInput(sealedTranscript),
+                  segmentCount: sealedTranscript.stats.segmentCount ?? sealedTranscript.stats.entryCount,
+                },
+              }
+            : {},
         );
       } finally {
         await releaseLock(lockHandle);
@@ -1678,16 +1689,9 @@ export class CallController {
   };
 
   /**
-   * POST /api/calls/:callId/leave
-   * Legacy endpoint for backward compatibility with older app versions
-   * Returns success immediately without performing any action
-   * The webhook handles all participant leave logic
+   * The legacy leave answer (older app versions): success, and nothing done; the LiveKit webhook
+   * records the leave. POST /api/calls/:callId/leave and POST /api/calls/claw/:callId/leave.
    */
-  leaveCall = async (_req: Request, res: Response): Promise<void> => {
-    res.json(this.leave());
-  };
-
-  /** The legacy leave answer, shared with POST /api/calls/claw/:callId/leave. */
   leave(): { success: true } {
     logger.info(`[CallController] Legacy leave call endpoint called - returning success for backward compatibility`);
     return { success: true };

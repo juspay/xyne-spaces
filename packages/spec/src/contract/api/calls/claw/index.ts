@@ -1,33 +1,13 @@
 import { route } from '../../../../core/api-route.js';
 import { z } from 'zod';
+import { callCredentials, callInitiateBody, callJoinBody } from '../credentials.js';
 
-// ── Calls for Claw (/calls/claw): the dashboard's call routes still on Express, app login ──
+// ── Calls for Claw (/calls/claw): copies of the dashboard's call routes, app login ──
 // The same logic as /calls/initiate, /calls/join, /calls/:callId/leave, the downloads and the
 // whiteboard save (CallController), and /calls/backgrounds/:id/image (callBackgroundController).
 // The bodies are checked by the handlers, as on those routes: fields are declared loosely here.
 
 const callParams = z.object({ callId: z.string().min(1) });
-
-/**
- * Initiate / join: the LiveKit credentials, or `pending: true` when the caller waits in the admit
- * queue. `encryption` (the media key) only for an end-to-end encrypted call; the answer is then
- * sent with `Cache-Control: no-store`.
- */
-const callCredentials = z.object({
-  success: z.literal(true),
-  pending: z.literal(true).optional(),
-  token: z.string().optional(),
-  livekitUrl: z.string().optional(),
-  externalId: z.string().optional(),
-  callId: z.string().optional(),
-  roomLink: z.string().nullable().optional(),
-  channelId: z.string().nullable().optional(),
-  scopeType: z.string().nullable().optional(),
-  notesCanvasId: z.string().optional(),
-  detailedSummaryCanvasId: z.string().optional(),
-  conversationId: z.string().optional(),
-  encryption: z.object({ key: z.string().optional(), encryptedKey: z.string().optional() }).optional(),
-});
 
 /** `/calls/claw`. Key order is the mount order: the literal paths before `/:callId/...`. */
 export const claw = route('/claw', {
@@ -35,26 +15,14 @@ export const claw = route('/claw', {
   initiate: {
     method: 'POST',
     path: '/initiate',
-    body: z.object({
-      callType: z.unknown().optional(),
-      channelId: z.unknown().optional(),
-      invitedUserIds: z.unknown().optional(),
-      isHeadless: z.unknown().optional(),
-      sttModel: z.unknown().optional(),
-      conversationId: z.unknown().optional(),
-      artifactMessageId: z.unknown().optional(),
-      sdlcLink: z.unknown().optional(),
-      summaryModelPreference: z.unknown().optional(),
-      recordingType: z.unknown().optional(),
-      supportsEncryption: z.unknown().optional(),
-    }),
+    body: callInitiateBody,
     response: callCredentials,
   },
   /** Join a call by its external id; workspace-scoped, as the call link is the invitation. */
   join: {
     method: 'POST',
     path: '/join',
-    body: z.object({ callId: z.unknown().optional() }),
+    body: callJoinBody,
     response: callCredentials,
   },
   /** A preset call background (`variant=thumb` for the thumbnail); refusals are JSON `{ error }`. */

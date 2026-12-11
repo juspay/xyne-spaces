@@ -3,7 +3,7 @@ import { BaseRepository } from './base';
 import { BoardType, ChannelScopeType, ChannelVisibility, ChannelType, ProjectType } from '@xyne/shared';
 import { QueryOptions } from '@/types/database';
 import { logger } from '@/utils/logger';
-import { withWorkspaceScope } from '@/database/tenant/context';
+import { findDmChannelInWorkspace, findGroupDmChannelByNameInWorkspace, getChannelScopeTypeInWorkspace } from '@/bypassAcl/workspace/repositories';
 import { newConnectId } from '@/database/connectGroup';
 import { createChannelWithConnectGroupTx } from '@/bypassAcl/transactions/connectGroupEntities';
 //import { queueChannelIngestion } from '@/queues/vespaQueue';
@@ -167,13 +167,7 @@ export class ChannelRepository extends BaseRepository<DbChannel, CreateChannelIn
    * so the per-user channel ACL hides the row and the call looks channel-less.
    */
   async getScopeType(channelId: string): Promise<DbChannel['scopeType'] | null> {
-    return withWorkspaceScope(async () => {
-      const channel = await this.db.channel.findUnique({
-        where: { id: channelId },
-        select: { scopeType: true },
-      });
-      return channel?.scopeType ?? null;
-    });
+    return getChannelScopeTypeInWorkspace(this.db, channelId);
   }
 
   async getWorkspaceId(channelId: string): Promise<string> {
@@ -327,25 +321,11 @@ export class ChannelRepository extends BaseRepository<DbChannel, CreateChannelIn
   }
 
   async getDMChannel(userId1: string, userId2: string): Promise<DbChannel | null> {
-    // Run the existence probe under withWorkspaceScope (service actor) so the per-user
-    // channel ACL is dropped and only workspace scope applies — otherwise a non-participant
-    // caller (e.g. an automation submitter probing an admin's bot DM) never sees the existing
-    // PRIVATE DM and mints a duplicate. orderBy asc pins the oldest as the canonical match.
-    return withWorkspaceScope(async () => {
-      // Self-DM: channel name is stored as single userId, scopeType DM
-      if (userId1 === userId2) {
-        return await this.db.channel.findFirst({
-          where: { name: userId1, scopeType: ChannelScopeType.DM },
-          orderBy: { createdAt: 'asc' },
-        });
-      }
-      // For 1:1 DM channels, name is sorted user IDs joined by comma
-      const name = [userId1, userId2].sort().join(",");
-      return await this.db.channel.findFirst({
-        where: { name },
-        orderBy: { createdAt: 'asc' },
-      });
-    });
+    // Run the existence probe under workspace scope so the per-user channel ACL is dropped
+    // and only workspace scope applies — otherwise a non-participant caller (e.g. an
+    // automation submitter probing an admin's bot DM) never sees the existing PRIVATE DM and
+    // mints a duplicate. orderBy asc pins the oldest as the canonical match.
+    return findDmChannelInWorkspace(this.db, userId1, userId2);
   }
 
   async getChannelsByIds(channelIds: string[], filters?: Omit<ChannelFilters, 'channelId'>): Promise<DbChannel[]> {
@@ -382,15 +362,7 @@ export class ChannelRepository extends BaseRepository<DbChannel, CreateChannelIn
     // Same rationale as getDMChannel: the existence probe must not be filtered by the
     // caller's participation, and must resolve to a single canonical (oldest) row.
     const name = memberIds.sort().join(",");
-    return withWorkspaceScope(async () =>
-      this.db.channel.findFirst({
-        where: {
-          scopeType: ChannelScopeType.GROUP_DM,
-          name: name,
-        },
-        orderBy: { createdAt: 'asc' },
-      }),
-    );
+    return findGroupDmChannelByNameInWorkspace(this.db, name);
   }
 
   async checkDuplicateName(name: string, workspaceId: string): Promise<boolean> {

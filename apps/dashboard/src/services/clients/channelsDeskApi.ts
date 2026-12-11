@@ -37,5 +37,5 @@ export async function removeChannelsDeskChannel(
   channelId: string,
   sourceChannelId: string,
 ): Promise<void> {
-  await apiInstance.delete(`/channels-desks/${channelId}/channels/${sourceChannelId}`);
+  await apiInstance.post(`/channels-desks/${channelId}/channels/${sourceChannelId}`);
 }

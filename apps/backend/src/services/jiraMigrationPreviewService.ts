@@ -1,3 +1,6 @@
+// DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
+export {};
+/*
 import { DatabaseClient } from '@/database/client';
 import { currentWorkspaceId } from '@/database/tenant/context';
 import { FormContextType, FormEntityType } from '@xyne/shared';
@@ -968,3 +971,4 @@ export class JiraMigrationPreviewService {
 }
 
 export const jiraMigrationPreviewService = new JiraMigrationPreviewService();
+*/

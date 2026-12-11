@@ -1,51 +1,66 @@
 /**
  * Spaces MCP sign-in from the desktop app.
  *
- * The Spaces MCP server keeps its session in `~/.xyne/agent/spaces.json`, a
- * file the web page cannot reach. These run in the main process on its behalf:
+ * The Spaces MCP (`@xyne/spaces-mcp` 0.3+) keeps its sign-in, the session and its transit
+ * key, in the operating system's credential store through `@xyne/spaces-sdk`: the macOS
+ * Keychain, Windows DPAPI, or the Linux Secret Service or kernel keyring, under the
+ * credential scope `mcp`. Nothing is kept in a plaintext file. These run in the main
+ * process on the page's behalf, through the same SDK and the same store, so a sign-in here
+ * is the one every MCP server on this computer uses:
  *
- * - `signInSpacesMcp` runs the same Xyne SSO sign-in as `spaces_login`, but
- *   approves it with the app's own login (the button press is the consent), and
- *   writes the session to the file. Running MCP servers pick it up from there.
- * - `getSpacesMcpStatus` reads the file and asks Spaces (`GET /api/sdk/v1/me`)
- *   whether the session still works.
- * - `signOutSpacesMcp` ends the sign-in on Spaces and removes it from the file.
+ * - `signInSpacesMcp` runs the SDK's own sign-in (`credentials.login`, as `spaces_login`
+ *   does), but approves it with the app's own login (the button press is the consent).
+ *   The SDK saves the session and a new transit key to the store. Running MCP servers
+ *   pick it up on their next call.
+ * - `getSpacesMcpStatus` reads the store and asks Spaces who the session is
+ *   (`users.me`, over API v3 with transit encryption).
+ * - `signOutSpacesMcp` ends the sign-in on Spaces and removes it from the store.
  *
- * Writes to the file take `spaces.json.lock`, the lock the MCP renews under, so
- * a renewal finishing late cannot overwrite what was just written.
+ * `~/.xyne/agent/spaces.json` keeps only settings: a sign-in here saves this deployment's
+ * address there (`baseUrl`, for MCP clients that set none), and a session an earlier desktop
+ * build or MCP left there is moved into the store and removed from the file, as the MCP
+ * itself does.
  *
- * The page passes nothing in — no path, no address, no token — and gets back
- * only an outcome, never the session: the address is worked out here, so a page
- * cannot have a session sent somewhere else, and the token stays in this process.
+ * The page passes nothing in — no path, no address, no token — and gets back only an
+ * outcome, never the session: the address is worked out here, so a page cannot have a
+ * session sent somewhere else, and the token stays in this process.
  */
 
 import { net } from 'electron';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { AuthError, createClient, type SpacesClient } from '@xyne/spaces-sdk';
 import { config } from '../app/config';
 import { getMainWindow } from '../window/manager';
 import { errorLogger } from './logger/Logger';
 
-/** A Spaces MCP session, as the MCP saves it. */
-interface StoredSession {
+/** The MCP's credential scope: its sign-in, apart from the CLI's and other tools' to the same Spaces. */
+const CREDENTIAL_SCOPE = 'mcp';
+
+/** A session as Xyne SSO issues it. */
+interface SsoSession {
   cookie: { name: string; value: string };
   expiresAt: number;
   userId: string;
   workspaceId: string;
-  /** Issued by Spaces deployments that renew sessions; carried through as-is. */
+  /** Issued when the sign-in asked for renewal, as this one does. */
   refreshToken?: string;
   refreshExpiresAt?: number;
 }
 
 export type SpacesMcpStatus =
-  | { state: 'signed_in'; user?: { name: string; email: string }; until: number; renewsAutomatically: boolean }
+  | {
+      state: 'signed_in';
+      user?: { name: string; email: string };
+      until: number;
+      renewsAutomatically: boolean;
+      /** Where the sign-in is kept, e.g. "macOS Keychain". */
+      storedIn?: string;
+    }
   | { state: 'signed_out' }
-  | { state: 'expired'; expiredAt: number }
   /** Spaces no longer accepts the saved session: signed out elsewhere, or the user was removed */
   | { state: 'invalid' }
-  /** The saved session belongs to another Spaces deployment */
-  | { state: 'other_deployment'; baseUrl: string }
   | { state: 'unreachable'; message: string };
 
 export type SpacesMcpSignInResult =
@@ -60,17 +75,21 @@ const REQUEST_TIMEOUT_MS = 15_000;
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Longest a sign-in or sign-out waits for Spaces to end the sign-in it replaces. */
+/** Longest a sign-in waits for Spaces to end the sign-in it replaces. */
 const SIGN_OUT_WAIT_MS = 5_000;
 
-/** As the MCP's lock: how long to wait for it, and when a left-over one is stale. */
-const LOCK_WAIT_MS = 10_000;
-const STALE_LOCK_MS = 30_000;
-const LOCK_RETRY_MS = 100;
-
-/** Polls after approving, in case the decision is not visible to the first one. */
-const POLL_ATTEMPTS = 5;
+/** How often the sign-in asks Spaces whether the request was approved, and for how long. */
 const POLL_INTERVAL_MS = 1_000;
+const LOGIN_TIMEOUT_MS = 60_000;
+
+/** Store names as people know them. */
+const STORE_NAMES: Record<string, string> = {
+  'macos-keychain': 'the macOS Keychain',
+  'windows-dpapi': 'Windows DPAPI',
+  'secret-service': 'the system keyring',
+  'kernel-keyring': 'the kernel keyring',
+  memory: 'memory only',
+};
 
 /** `~/.xyne/agent/spaces.json`, or under `XYNE_AGENT_DIR`, as the MCP resolves it. */
 function configPath(): string {
@@ -107,25 +126,38 @@ function appApiOrigin(): string {
   return new URL(config.BACKEND_URL).origin;
 }
 
+/**
+ * A client for the MCP's sign-in to `baseUrl`, in the OS credential store. Given a
+ * session, the client saves it to the store (replacing what was there) on its first look.
+ */
+function mcpClient(baseUrl: string, session?: SsoSession): SpacesClient {
+  return createClient({
+    baseUrl,
+    credentialStore: 'auto',
+    credentialScope: CREDENTIAL_SCOPE,
+    timeout: REQUEST_TIMEOUT_MS,
+    ...(session ? { session } : {}),
+  });
+}
+
 interface HttpResult {
   status: number;
   body: unknown;
 }
 
 /**
- * One JSON request through Electron's network stack. `withAppLogin` sends the
- * app's own cookies; otherwise none are sent but an explicit `cookie`.
+ * One JSON request through Electron's network stack, for the sign-in steps. `withAppLogin`
+ * sends the app's own cookies, which is how the app approves the sign-in.
  */
 function request(
   method: 'GET' | 'POST',
   url: string,
-  options: { body?: unknown; withAppLogin?: boolean; cookie?: string } = {},
+  options: { body?: unknown; withAppLogin?: boolean } = {},
 ): Promise<HttpResult> {
   return new Promise((resolve, reject) => {
     const req = net.request({ method, url, useSessionCookies: options.withAppLogin === true });
     req.setHeader('Accept', 'application/json');
     if (options.body !== undefined) req.setHeader('Content-Type', 'application/json');
-    if (options.cookie) req.setHeader('Cookie', options.cookie);
 
     const timer = setTimeout(() => {
       req.abort();
@@ -170,9 +202,13 @@ function messageOf(body: unknown, fallback: string): string {
   return typeof message === 'string' && message ? message : fallback;
 }
 
-function isStoredSession(value: unknown): value is StoredSession {
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function isSsoSession(value: unknown): value is SsoSession {
   if (!value || typeof value !== 'object') return false;
-  const v = value as Partial<StoredSession>;
+  const v = value as Partial<SsoSession>;
   return (
     typeof v.cookie?.name === 'string' &&
     typeof v.cookie.value === 'string' &&
@@ -182,19 +218,30 @@ function isStoredSession(value: unknown): value is StoredSession {
   );
 }
 
-async function readStoredConfig(): Promise<Record<string, unknown>> {
+/** Whether a session can still be used: its cookie is live, or it can be renewed. */
+function isUsable(session: SsoSession): boolean {
+  const now = Date.now();
+  return session.expiresAt > now || (!!session.refreshToken && (session.refreshExpiresAt ?? 0) > now);
+}
+
+/** End a sign-in on Spaces by its refresh token. Bounded and best effort. */
+async function endSignIn(baseUrl: string, refreshToken: string): Promise<void> {
+  const ended = request('POST', `${baseUrl}/api/sdk/auth/sso/logout`, { body: { refreshToken } }).catch(
+    () => undefined,
+  );
+  await Promise.race([ended, sleep(SIGN_OUT_WAIT_MS)]);
+}
+
+async function readStoredConfig(): Promise<Record<string, unknown> | undefined> {
   try {
     const parsed: unknown = JSON.parse(await fs.readFile(configPath(), 'utf-8'));
-    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : undefined;
   } catch {
-    return {};
+    return undefined; // no file, or not JSON
   }
 }
 
-/**
- * Write the file. Owner-only, as the MCP writes it, and replaced in one step
- * (temporary file, then rename) so a running server never reads half a file.
- */
+/** Replace `spaces.json` in one step (temporary file, then rename), owner-only, as the MCP writes it. */
 async function writeStoredConfig(stored: Record<string, unknown>): Promise<void> {
   const file = configPath();
   await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -205,212 +252,152 @@ async function writeStoredConfig(stored: Record<string, unknown>): Promise<void>
 }
 
 /**
- * Run `fn` holding `spaces.json.lock`, the MCP's lock, taken the same way:
- * created exclusively, stale after 30s, and given up on after 10s.
+ * Save this deployment's address as `baseUrl` in `spaces.json`, keeping the rest. Not a
+ * secret: it is how an MCP client with no `XYNE_SPACES_BASE_URL` of its own (this repo's
+ * `.mcp.json`) knows which Spaces the sign-in is for.
  */
-async function withSessionLock<T>(fn: () => Promise<T>): Promise<T> {
-  const lock = `${configPath()}.lock`;
-  await fs.mkdir(path.dirname(lock), { recursive: true, mode: 0o700 });
-  const deadline = Date.now() + LOCK_WAIT_MS;
-  let held = false;
-  while (!held) {
-    try {
-      await (await fs.open(lock, 'wx', 0o600)).close();
-      held = true;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') break;
-      const age = await fs.stat(lock).then((s) => Date.now() - s.mtimeMs, () => 0);
-      if (age > STALE_LOCK_MS) {
-        await fs.unlink(lock).catch(() => {});
-        continue;
-      }
-      if (Date.now() >= deadline) break;
-      await sleep(LOCK_RETRY_MS);
-    }
+async function saveBaseUrl(baseUrl: string): Promise<void> {
+  const stored = (await readStoredConfig()) ?? {};
+  if (stored.baseUrl === baseUrl) return;
+  await writeStoredConfig({ ...stored, baseUrl });
+}
+
+/**
+ * Move a session left as plaintext in `spaces.json` (by an earlier desktop build or MCP)
+ * into the credential store, for the deployment the file names, and remove it from the
+ * file. A session that can no longer be used is only removed. If the store refuses it,
+ * the file is left as it is and the error is thrown.
+ */
+async function moveLegacySession(): Promise<void> {
+  const stored = await readStoredConfig();
+  if (!stored) return;
+  const { session, ...rest } = stored;
+  if (!isSsoSession(session)) return;
+
+  if (isUsable(session)) {
+    const baseUrl =
+      typeof rest.baseUrl === 'string' && /^https?:\/\//.test(rest.baseUrl)
+        ? rest.baseUrl.replace(/\/+$/, '')
+        : spacesMcpBaseUrl();
+    await mcpClient(baseUrl, session).credentials.isSignedIn();
   }
+
+  await writeStoredConfig(rest);
+}
+
+/**
+ * Approve a sign-in request with the app's own login. Resolves with why it could not be
+ * approved, or undefined once it is. A request it could not approve is denied, when the
+ * app's login allows that, so the sign-in waiting on it ends at once instead of timing out.
+ */
+async function approveWithAppLogin(userCode: string): Promise<string | undefined> {
+  const url = `${appApiOrigin()}/api/sdk/auth/sso/approve`;
   try {
-    return await fn();
-  } finally {
-    if (held) await fs.unlink(lock).catch(() => {});
+    const approve = await request('POST', url, { body: { userCode, approved: true }, withAppLogin: true });
+    if (approve.status === 200) return undefined;
+    if (approve.status !== 401) {
+      await request('POST', url, { body: { userCode, approved: false }, withAppLogin: true }).catch(() => undefined);
+    }
+    return approve.status === 401
+      ? 'The app is not signed in to Spaces. Sign in to the app, then try again.'
+      : messageOf(approve.body, 'Spaces did not approve the sign-in.');
+  } catch (error) {
+    return `Could not approve the sign-in: ${errorText(error)}`;
   }
 }
 
 /**
- * End a sign-in on Spaces by its refresh token. Bounded and best effort: true
- * if Spaces confirmed it, false if it could not be reached in time.
- */
-async function endSignIn(baseUrl: string, refreshToken: string): Promise<boolean> {
-  const ended = request('POST', `${baseUrl}/api/sdk/auth/sso/logout`, { body: { refreshToken } }).then(
-    (response) => response.status === 204,
-    () => false,
-  );
-  return Promise.race([ended, sleep(SIGN_OUT_WAIT_MS).then(() => false)]);
-}
-
-/** Where a saved session's sign-in lives: the file's own address, else this deployment's. */
-function savedBaseUrl(stored: Record<string, unknown>): string {
-  return typeof stored.baseUrl === 'string' && /^https?:\/\//.test(stored.baseUrl)
-    ? stored.baseUrl.replace(/\/+$/, '')
-    : spacesMcpBaseUrl();
-}
-
-/** The session in an approved poll response, in the shape the MCP saves. */
-function toStoredSession(body: unknown): StoredSession | undefined {
-  const cookie = field(body, 'cookie') as { name?: unknown; value?: unknown } | undefined;
-  const expiresAt = field(body, 'expires_at');
-  const userId = field(body, 'user_id');
-  const workspaceId = field(body, 'workspace_id');
-  if (
-    typeof cookie?.name !== 'string' ||
-    typeof cookie.value !== 'string' ||
-    typeof expiresAt !== 'number' ||
-    typeof userId !== 'string' ||
-    typeof workspaceId !== 'string'
-  ) {
-    return undefined;
-  }
-  const refreshToken = field(body, 'refresh_token');
-  const refreshExpiresAt = field(body, 'refresh_expires_at');
-  return {
-    cookie: { name: cookie.name, value: cookie.value },
-    expiresAt,
-    userId,
-    workspaceId,
-    ...(typeof refreshToken === 'string' && typeof refreshExpiresAt === 'number'
-      ? { refreshToken, refreshExpiresAt }
-      : {}),
-  };
-}
-
-/**
- * Sign the Spaces MCP in as the user signed in to the app: start a Xyne SSO
- * request, approve it with the app's login, collect the session and save it.
+ * Sign the Spaces MCP in as the user signed in to the app, with the SDK's own sign-in
+ * (`credentials.login`: Xyne SSO, then the session and a new transit key saved to the
+ * credential store), approving the request with the app's login: the button press is the
+ * consent. The sign-in it replaces is ended on Spaces.
  */
 export async function signInSpacesMcp(): Promise<SpacesMcpSignInResult> {
   const baseUrl = spacesMcpBaseUrl();
+  const client = mcpClient(baseUrl);
+  let replaced: string | undefined;
   try {
-    // The MCP that reads the file renews sessions, so ask for a refresh token.
-    const init = await request('POST', `${baseUrl}/api/sdk/auth/sso/init`, { body: { refresh: true } });
-    const deviceCode = field(init.body, 'device_code');
-    const userCode = field(init.body, 'user_code');
-    if (init.status !== 200 || typeof deviceCode !== 'string' || typeof userCode !== 'string') {
-      return { ok: false, message: messageOf(init.body, 'Spaces could not start the sign-in.') };
-    }
-
-    const approve = await request('POST', `${appApiOrigin()}/api/sdk/auth/sso/approve`, {
-      body: { userCode, approved: true },
-      withAppLogin: true,
-    });
-    if (approve.status === 401) {
-      return { ok: false, message: 'The app is not signed in to Spaces. Sign in to the app, then try again.' };
-    }
-    if (approve.status !== 200) {
-      return { ok: false, message: messageOf(approve.body, 'Spaces did not approve the sign-in.') };
-    }
-
-    for (let attempt = 0; attempt < POLL_ATTEMPTS; attempt++) {
-      const poll = await request('POST', `${baseUrl}/api/sdk/auth/sso/poll`, { body: { deviceCode } });
-      if (poll.status === 200) {
-        const session = toStoredSession(poll.body);
-        if (!session) return { ok: false, message: 'Spaces returned an unexpected sign-in response.' };
-        await withSessionLock(async () => {
-          const { apiKey: _dropped, ...stored } = await readStoredConfig();
-          const replaced = stored.session;
-          await writeStoredConfig({ ...stored, baseUrl, session });
-          // End the sign-in this one replaces, so it does not stay live unused
-          if (isStoredSession(replaced) && replaced.refreshToken && replaced.refreshToken !== session.refreshToken) {
-            await endSignIn(savedBaseUrl(stored), replaced.refreshToken);
-          }
-        });
-        return { ok: true, status: await getSpacesMcpStatus() };
-      }
-      if (field(poll.body, 'error') !== 'authorization_pending') {
-        return { ok: false, message: messageOf(poll.body, 'Spaces did not complete the sign-in.') };
-      }
-      await sleep(POLL_INTERVAL_MS);
-    }
-    return { ok: false, message: 'Spaces did not complete the sign-in in time. Try again.' };
+    await moveLegacySession();
+    if (await client.credentials.isSignedIn()) replaced = client.getSession()?.refreshToken;
   } catch (error) {
-    errorLogger.warn('[spaces-mcp] Sign-in failed', { error: error instanceof Error ? error.message : String(error) });
-    return {
-      ok: false,
-      message: `Could not reach Spaces at ${baseUrl}: ${error instanceof Error ? error.message : String(error)}`,
-    };
+    return { ok: false, message: `This computer's credential store could not be used: ${errorText(error)}` };
+  }
+
+  let approval: Promise<string | undefined> = Promise.resolve(undefined);
+  try {
+    const session = await client.credentials.login({
+      pollIntervalMs: POLL_INTERVAL_MS,
+      timeoutMs: LOGIN_TIMEOUT_MS,
+      // Called with the request's code as soon as Spaces issues it; the SDK polls meanwhile.
+      onUserCode: (userCode) => {
+        approval = approveWithAppLogin(userCode);
+      },
+    });
+    if (replaced && replaced !== session.refreshToken) await endSignIn(baseUrl, replaced);
+    await saveBaseUrl(baseUrl).catch((error: unknown) =>
+      errorLogger.warn('[spaces-mcp] Could not save the address', { error: errorText(error) }),
+    );
+    return { ok: true, status: await getSpacesMcpStatus() };
+  } catch (error) {
+    // A failed approval explains the failure better than the poll that followed it.
+    const refused = await approval;
+    errorLogger.warn('[spaces-mcp] Sign-in failed', { error: refused ?? errorText(error) });
+    return { ok: false, message: refused ?? `Could not sign in to Spaces at ${baseUrl}: ${errorText(error)}` };
   }
 }
 
 /**
- * Whether the saved MCP session works for this deployment.
- *
- * A session that can be renewed (it has a refresh token that has not expired)
- * counts as signed in even after its cookie expires: the MCP renews it on its
- * next call. It is not renewed here, since renewing replaces the refresh token
- * and that is the MCP's to do.
+ * Whether the MCP's saved sign-in works for this deployment. Asking Spaces may renew the
+ * session first when it is about to expire; the SDK does that under the store's lock, so
+ * a running MCP server sharing the sign-in picks the renewal up rather than renewing twice.
  */
 export async function getSpacesMcpStatus(): Promise<SpacesMcpStatus> {
   const baseUrl = spacesMcpBaseUrl();
-  const stored = await readStoredConfig();
-  const session = stored.session;
-  if (!isStoredSession(session)) return { state: 'signed_out' };
-
-  if (typeof stored.baseUrl === 'string' && stored.baseUrl.replace(/\/+$/, '') !== baseUrl) {
-    return { state: 'other_deployment', baseUrl: stored.baseUrl };
+  const client = mcpClient(baseUrl);
+  let storedIn: string | undefined;
+  try {
+    await moveLegacySession();
+    if (!(await client.credentials.isSignedIn())) return { state: 'signed_out' };
+    const store = (await client.credentials.describe()).store;
+    storedIn = STORE_NAMES[store] ?? store;
+  } catch (error) {
+    return { state: 'unreachable', message: `This computer's credential store could not be used: ${errorText(error)}` };
   }
 
-  const now = Date.now();
-  const renewable =
-    typeof session.refreshToken === 'string' &&
-    typeof session.refreshExpiresAt === 'number' &&
-    session.refreshExpiresAt > now;
-  const until = renewable ? session.refreshExpiresAt! : session.expiresAt;
-
-  if (session.expiresAt <= now) {
-    return renewable
-      ? { state: 'signed_in', until, renewsAutomatically: true }
-      : { state: 'expired', expiredAt: session.expiresAt };
-  }
+  const session = client.getSession() as (SsoSession & { refreshExpiresAt?: number }) | undefined;
+  const renewable = !!session?.refreshToken && !!session.refreshExpiresAt;
+  const until = (renewable ? session?.refreshExpiresAt : session?.expiresAt) ?? 0;
 
   try {
-    const me = await request('GET', `${baseUrl}/api/sdk/v1/me`, {
-      cookie: `${session.cookie.name}=${session.cookie.value}; xyne_last_workspace=${session.workspaceId}`,
-    });
-    if (me.status === 200) {
-      const name = field(me.body, 'displayName') || field(me.body, 'name');
-      const email = field(me.body, 'email');
-      return {
-        state: 'signed_in',
-        until,
-        renewsAutomatically: renewable,
-        ...(typeof email === 'string' ? { user: { name: typeof name === 'string' ? name : email, email } } : {}),
-      };
-    }
-    if (me.status === 401) return { state: 'invalid' };
-    return { state: 'unreachable', message: messageOf(me.body, `Spaces answered ${me.status}.`) };
+    const me = (await client.users.me()) as unknown as Record<string, unknown>;
+    const name = me.displayName || me.name;
+    const email = me.email;
+    return {
+      state: 'signed_in',
+      until,
+      renewsAutomatically: renewable,
+      ...(storedIn ? { storedIn } : {}),
+      ...(typeof email === 'string' ? { user: { name: typeof name === 'string' ? name : email, email } } : {}),
+    };
   } catch (error) {
-    return { state: 'unreachable', message: error instanceof Error ? error.message : String(error) };
+    if (error instanceof AuthError) return { state: 'invalid' };
+    return { state: 'unreachable', message: errorText(error) };
   }
 }
 
 /**
- * Sign the Spaces MCP out on this computer: end the sign-in on Spaces when it
- * can be (a session with a refresh token), and remove the session from the
- * file either way, keeping the rest of it. A cookie already issued stays valid
- * on Spaces until it expires; nothing here holds it any more.
+ * Sign the Spaces MCP out on this computer: end the sign-in on Spaces (best effort) and
+ * remove it from the credential store. A cookie already issued stays valid on Spaces until
+ * it expires; nothing here holds it any more, and running MCP servers keep theirs only
+ * until Spaces refuses it.
  */
 export async function signOutSpacesMcp(): Promise<SpacesMcpSignOutResult> {
   try {
-    const notice = await withSessionLock(async () => {
-      const { session, ...rest } = await readStoredConfig();
-      if (!isStoredSession(session)) return undefined;
-      const ended = session.refreshToken ? await endSignIn(savedBaseUrl(rest), session.refreshToken) : true;
-      await writeStoredConfig(rest);
-      return ended
-        ? undefined
-        : 'Signed out on this computer, but Spaces could not be reached to end the sign-in there.';
-    });
-    return { ok: true, status: { state: 'signed_out' }, ...(notice ? { notice } : {}) };
+    await moveLegacySession();
+    await mcpClient(spacesMcpBaseUrl()).credentials.logout();
+    return { ok: true, status: { state: 'signed_out' } };
   } catch (error) {
-    errorLogger.warn('[spaces-mcp] Sign-out failed', { error: error instanceof Error ? error.message : String(error) });
-    return { ok: false, message: `Could not update ${configPath()}: ${error instanceof Error ? error.message : String(error)}` };
+    errorLogger.warn('[spaces-mcp] Sign-out failed', { error: errorText(error) });
+    return { ok: false, message: `Could not sign out: ${errorText(error)}` };
   }
 }

@@ -1,30 +1,14 @@
 import type { Prisma } from '@prisma/client';
-import { repositories } from '@/database/repositories';
 import { DatabaseClient } from '@/database/client';
 import type { GoogleCalendarPushState } from '@/database/repositories/callRepository';
 import { db } from '@/database/client';
 import { MessageType } from '@xyne/shared';
-import { pushCallToCalendar } from '@/services/callCalendarPushService';
+import { pushCallToCalendar, type CalendarPushCall } from '@/services/callCalendarPushService';
 import type { CallTranscriptionJobData } from '@/queues/callTranscriptionQueue';
 import type { CallTranscriptionService } from '@/services/ozonetel/callTranscriptionService';
 import { config } from '@/config/env';
 import { getStorageService } from '@/services/storage';
-import { asSystem, asService, rawQuery } from './base';
-
-/**
- * Relocated from callCalendarPushService.ts's syncCallToGoogleCalendar: the job carries only a
- * call id, so the row's own workspaceId is read cross-workspace first — nothing to scope by
- * until this returns.
- */
-export function findCallForCalendarPush(
-  callId: string,
-): ReturnType<typeof repositories.calls.findForCalendarPush> {
-  return asSystem(
-    ['Call'],
-    'calendar push job carries only a call id — workspaceId is read cross-workspace, then everything after runs inside it',
-    () => repositories.calls.findForCalendarPush(callId),
-  );
-}
+import { asService, rawQuery } from './base';
 
 /**
  * Relocated from callCalendarPushService.ts's syncCallToGoogleCalendar. Background push job →
@@ -32,7 +16,7 @@ export function findCallForCalendarPush(
  * behalf.
  */
 export function syncCallToGoogleCalendarAsCreator(
-  call: NonNullable<Awaited<ReturnType<typeof findCallForCalendarPush>>>,
+  call: CalendarPushCall,
 ): Promise<void> {
   return asService(
     ['Call'],
@@ -98,18 +82,6 @@ export function insertMeetCallbackSummaryMessage(input: {
 }
 
 /**
- * Relocated from queues/callCalendarPushQueue.ts's sync-call processor: the job carries only a
- * callId, same as findCallForCalendarPush above — resolved cross-workspace before anything else.
- */
-export function findCallCalendarPushRevision(callId: string): Promise<Date | null> {
-  return asSystem(
-    ['Call'],
-    'calendar push queue job carries only a callId, resolved cross-workspace like the sync itself',
-    () => repositories.calls.findCalendarPushRevision(callId),
-  );
-}
-
-/**
  * Relocated from callRepository's setGoogleCalendarPushState. A jsonb merge rather than a
  * read-modify-write, because other flows write unrelated metadata keys and a push job that
  * round-tripped the whole object would silently drop whichever of those landed in between.
@@ -121,6 +93,27 @@ export async function setCallGoogleCalendarPushState(callId: string, state: Goog
     () => DatabaseClient.getInstance().$executeRaw`
       UPDATE "calls"
       SET "metadata" = COALESCE("metadata", '{}'::jsonb) || ${JSON.stringify({ googleCalendarPush: state })}::jsonb
+      WHERE "id" = ${callId}
+    `,
+  );
+}
+
+/**
+ * Records the entry count of the sealed transcript a call's outputs were made from, as a jsonb
+ * update of that one key (an unrelated metadata write landing meanwhile is kept), and never
+ * lowers it: a slower run for a shorter version cannot undo a later one.
+ */
+export async function recordCallSealedTranscriptEntryCount(callId: string, entryCount: number): Promise<number> {
+  return rawQuery(
+    ['Call'],
+    'call sealed transcript: raise calls.metadata.sealedTranscriptEntryCount in place, without round-tripping the object',
+    () => DatabaseClient.getInstance().$executeRaw`
+      UPDATE "calls"
+      SET "metadata" = jsonb_set(
+        COALESCE("metadata", '{}'::jsonb),
+        '{sealedTranscriptEntryCount}',
+        to_jsonb(GREATEST(COALESCE(("metadata"->>'sealedTranscriptEntryCount')::int, -1), ${entryCount}::int))
+      )
       WHERE "id" = ${callId}
     `,
   );

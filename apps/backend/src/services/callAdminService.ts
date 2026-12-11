@@ -704,7 +704,13 @@ class CallAdminService {
       // The push job moves each invite from the previous owner's calendar to the
       // new owner's (callCalendarPushService). Warn when either side can't take part.
       queueCallCalendarPushMany(
-        pushed.map((transferredCall) => ({ id: transferredCall.id, externalId: transferredCall.externalId })),
+        // Rows were read before the transfer: the push now runs as the new owner.
+        pushed.map((transferredCall) => ({
+          id: transferredCall.id,
+          externalId: transferredCall.externalId,
+          workspaceId: call.workspaceId,
+          createdByUserId: newOwnerUserId,
+        })),
         'callAdmin.transferOwnership',
       );
 

@@ -1,3 +1,6 @@
+// DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
+export {};
+/*
 import type { ConfluencePage } from './confluenceClient';
 
 export interface ConfluencePageTreeNode {
@@ -94,3 +97,4 @@ export const getConfluenceTopLevelSections = (
     childPages: childCountByParentId.get(node.page.id) || 0,
   }));
 };
+*/

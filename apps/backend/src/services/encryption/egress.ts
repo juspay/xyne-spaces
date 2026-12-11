@@ -14,7 +14,7 @@
  * The gateway opens only whole string values of the body, never ciphertext inside a longer string,
  * so text mixing plain parts and boxes is a SealedText list, kept apart until here (see chatMessages).
  */
-import { UnreadableString, reveal } from '@xyne/spec';
+import { UnreadableString, openForEgress } from '@xyne/spec';
 import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption/provider';
 import type { SealEventTarget } from '@/services/encryption/types';
@@ -51,7 +51,7 @@ export function isEgressGatewayOn(): boolean {
 
 /** `value` with every box replaced by the value it holds (deep): the request body as sent. */
 function withStoredValues(value: unknown, seen = new WeakSet<object>()): unknown {
-  if (value instanceof UnreadableString) return reveal(value);
+  if (value instanceof UnreadableString) return openForEgress(value);
   if (!value || typeof value !== 'object' || seen.has(value)) return value;
   seen.add(value);
   if (Array.isArray(value)) return value.map((item) => withStoredValues(item, seen));
@@ -62,7 +62,7 @@ function withStoredValues(value: unknown, seen = new WeakSet<object>()): unknown
 
 /** The parts of a SealedText as the stored values, for a direct request (nothing is encrypted). */
 function joinForDirect(text: SealedText): string {
-  return text.map((part) => (part instanceof UnreadableString ? reveal(part) : part)).join('');
+  return text.map((part) => (part instanceof UnreadableString ? openForEgress(part) : part)).join('');
 }
 
 export type ChatRole = 'system' | 'user' | 'assistant';
@@ -89,7 +89,7 @@ export function chatMessages(messages: readonly SealedChatMessage[], viaGateway:
 
 /**
  * The JSON body of a request that leaves the backend, for senders that seal or sign it themselves
- * (app webhooks: eventSubscriptionUtils, commandController): every box as the value it holds,
+ * (app webhooks: eventSubscriptionUtils, api/app-management/channel/commands.controller): every box as the value it holds,
  * which is workspace-DEK ciphertext the egress gateway opens inside its seal when it is on, or the
  * text when nothing is encrypted. Each box must be a whole JSON value.
  */

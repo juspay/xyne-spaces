@@ -86,7 +86,7 @@ export const executeFlowAction = controller(api.flow.action, async (input) => {
     });
   }
 
-  const { actionId, type, values, context, applyToDraft } = reqResult.data;
+  const { actionId, type, values, context, applyToDraft, deviceSignature } = reqResult.data;
   const { messageId, conversationId, flowJSON } = context;
   const userId = input.user?.id;
 
@@ -160,6 +160,10 @@ export const executeFlowAction = controller(api.flow.action, async (input) => {
       outboundFlowJSON = { ...flowResult.data, data: rest };
     }
 
+    // A card posted by a Claw agent (an app with an AGENT bot): send the click to claw-auth
+    // with a Spaces-signed event token naming the clicking user, never the app HMAC.
+    const agent = userId ? await findAgentInstall(appId, workspaceId) : null;
+
     // 5. Build the payload sent to the app backend
     const appPayload = {
       actionId,
@@ -172,12 +176,13 @@ export const executeFlowAction = controller(api.flow.action, async (input) => {
         userId: userId ?? null,
       },
       ...(applyToDraft ? { applyToDraft: true } : {}),
+      // The clicking browser's signature over a write card's tool call: only a Claw agent
+      // (claw-auth relays it to its data plane) gets it, inside the body the event token's
+      // `bh` covers.
+      ...(agent && deviceSignature ? { deviceSignature } : {}),
     };
     // Serialize exactly once: the HMAC must cover the same bytes fetch sends.
     const body = JSON.stringify(appPayload);
-    // A card posted by a Claw agent (an app with an AGENT bot): send the click to claw-auth
-    // with a Spaces-signed event token naming the clicking user, never the app HMAC.
-    const agent = userId ? await findAgentInstall(appId, workspaceId) : null;
     let appResponse: globalThis.Response;
     if (agent) {
       logger.info('[FLOW-ACTION] Calling Claw agent', { appId, actionId, type, messageId });

@@ -10,9 +10,9 @@ import { logger } from '@/utils/logger';
 import { getTrustedOriginalHost, type UrlRequest } from '@/utils/publicUrls';
 import * as Y from 'yjs';
 import { ysweetCloseSessions, ysweetGetAsUpdate, ysweetGetClientToken } from '@/utils/ysweetUtils';
-import { canvasKeyOrgId, keyNewCanvas } from '@/utils/canvasContentWriter';
+import { canvasKeyOrgId, keyNewCanvas, readCanvasRowForWrite } from '@/utils/canvasContentWriter';
 import type { CanvasMigratingMarker } from '@xyne/shared/crypto/canvasBlob';
-import { deleteCreatedCanvas, isCanvasRevConflict, readCanvasKeyState, readCanvasRowForWrite, writeCanvasRowContent } from '@/bypassAcl/ysweetServices';
+import { deleteCreatedCanvas, isCanvasRevConflict, writeCanvasRowContent } from '@/bypassAcl/ysweetServices';
 import { canvasContentRev, isCanvasMigrating } from '@xyne/shared/zero/mutators';
 import { LAST_WORKSPACE_COOKIE, workspaceTokenCookieName } from '@/services/accessTokenService';
 import { DatabaseClient, readReplicaDb } from '@/database/client';
@@ -159,6 +159,24 @@ function sessionToken({ headers, cookies }: Pick<CanvasCaller, 'headers' | 'cook
   const header = headers['x-workspace-id'];
   const workspaceId = (typeof header === 'string' ? header : undefined) || cookies[LAST_WORKSPACE_COOKIE];
   return (workspaceId ? cookies[workspaceTokenCookieName(workspaceId)] : undefined) ?? '';
+}
+
+/**
+ * Whether a canvas is keyed (encrypted, or migrating), by JSON path filters so only a migrating
+ * canvas loads its content (for `legacySv`). Plain queries under the caller's Canvas ACL: both
+ * callers run after checkCanvasAccess, which read the same row under it.
+ */
+async function readCanvasKeyState(canvasId: string): Promise<{ workspaceId: string; keyed: boolean; legacySv: string | null } | null> {
+  const db = DatabaseClient.getInstance();
+  const marked = (key: '_enc' | '_migrating') => ({ id: canvasId, content: { path: [key], equals: 'v1' } });
+  const [row, encrypted, migrating] = await Promise.all([
+    db.canvas.findUnique({ where: { id: canvasId }, select: { workspaceId: true } }),
+    db.canvas.count({ where: marked('_enc') }),
+    db.canvas.findFirst({ where: marked('_migrating'), select: { content: true } }),
+  ]);
+  if (!row) return null;
+  const legacySv = (migrating?.content as { legacySv?: unknown } | undefined)?.legacySv;
+  return { workspaceId: row.workspaceId, keyed: encrypted > 0 || !!migrating, legacySv: typeof legacySv === 'string' ? legacySv : null };
 }
 
 /**

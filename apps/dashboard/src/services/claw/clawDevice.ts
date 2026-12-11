@@ -5,13 +5,20 @@
  */
 import axios from 'axios';
 import {
+  connectionSignatureHeaders,
   currentDevice,
   deviceClient,
   forgetDevice,
   HttpError,
+  toolSignature,
+  type ConnectionDelegation,
+  type ConnectionFeature,
+  type ConnectionOwner,
   type DeviceList,
+  type ToolCall,
 } from '../../../../../packages/xyne-claw-shared/browser/device';
 import { apiInstance } from '../clients/apiClient';
+import { authActor } from '../../machines/authMachine';
 import { logger, Event as LogEvent } from '../../utils/logger';
 import { CLAW_API_BASE } from './clawRequest';
 
@@ -35,6 +42,12 @@ const devices = deviceClient(`${CLAW_API_BASE}/api/v1/devices`, spacesVouch);
 export interface ClawPasskeyUser {
   email?: string | undefined;
   name?: string | undefined;
+}
+
+/** The signed-in Spaces user, for a passkey prompt that starts outside a component. */
+export function signedInPasskeyUser(): ClawPasskeyUser {
+  const user = authActor.getSnapshot().context.user;
+  return { email: user?.email, name: user?.name };
 }
 
 /** The passkey's account name is the email (one per account), shown with the person's name. */
@@ -105,4 +118,147 @@ export async function revokeClawDevice(target: ClawDeviceRevokeTarget): Promise<
   await devices.revoke(target);
   if ('all' in target || ('deviceId' in target && target.deviceId === current))
     await forgetDevice();
+}
+
+/** What to tell the user when approving this browser for a signed action didn't work. */
+/* eslint-disable @typescript-eslint/naming-convention -- keyed by the device client's reason codes */
+const SIGNING_FAILURE_TEXT: Record<ClawApprovalFailure, string> = {
+  'passkey-cancelled': 'The passkey prompt was closed. Approve this browser to continue.',
+  'sign-in-again':
+    'Setting up your first passkey needs a recent sign-in. Sign out and back in to Spaces, then try again.',
+  'passkeys-unsupported':
+    "This app can't use passkeys yet. Open Spaces in Chrome, Safari or Edge to approve this.",
+  failed: "Couldn't approve this browser. Try again.",
+};
+/* eslint-enable @typescript-eslint/naming-convention */
+
+/** Approving this browser failed while signing an action; `message` is ready to show. */
+export class ClawDeviceSigningError extends Error {
+  readonly reason: ClawApprovalFailure;
+
+  constructor(reason: ClawApprovalFailure) {
+    super(SIGNING_FAILURE_TEXT[reason]);
+    this.name = 'ClawDeviceSigningError';
+    this.reason = reason;
+  }
+}
+
+const notApproved = (err: unknown): boolean =>
+  err instanceof HttpError && err.reason === 'device-not-approved';
+
+/**
+ * Sign with this browser's device. When it isn't approved, approve it now with the passkey (call
+ * from the click that asked for the action: the prompt needs it), then sign again. Rejects with
+ * ClawDeviceSigningError when the browser can't be approved.
+ */
+export async function signWithClawDevice(
+  sign: () => Promise<string>,
+  user: ClawPasskeyUser = signedInPasskeyUser(),
+): Promise<string> {
+  try {
+    return await sign();
+  } catch (err) {
+    if (!notApproved(err)) throw err;
+  }
+  const failed = await approveClawDevice(user);
+  if (failed) throw new ClawDeviceSigningError(failed);
+  return sign();
+}
+
+/** The device signature that approves one write (`deviceSignature` in the approval request). */
+export function clawToolSignature(
+  call: ToolCall,
+  user: ClawPasskeyUser = signedInPasskeyUser(),
+): Promise<string> {
+  return signWithClawDevice(() => toolSignature(call), user);
+}
+
+/**
+ * The `x-claw-device-signature` header for a live check of a connection. With `user` (a click),
+ * approves this browser first when it has to; without, an unapproved browser rejects with
+ * HttpError "device-not-approved" (see isClawDeviceNotApproved).
+ */
+export async function clawConnectionHeaders(
+  connection: { server: string; owner: ConnectionOwner; action: 'list' | 'health' },
+  user?: ClawPasskeyUser,
+): Promise<Record<string, string>> {
+  if (!user) return connectionSignatureHeaders(connection);
+  const header = await signWithClawDevice(
+    async () => (await connectionSignatureHeaders(connection))['x-claw-device-signature'] ?? '',
+    user,
+  );
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- an HTTP header name
+  return { 'x-claw-device-signature': header };
+}
+
+/** Whether `err` is this browser not being approved for Claw (approve it from a click). */
+export function isClawDeviceNotApproved(err: unknown): boolean {
+  return notApproved(err);
+}
+
+export type {
+  ConnectionDelegation as ClawConnectionDelegation,
+  ConnectionFeature as ClawConnectionFeature,
+};
+
+/** What the user has let run without a browser on their connections (WhatsApp, Gmail inbox, apps…). */
+export function listClawConnectionDelegations(): Promise<ConnectionDelegation[]> {
+  return devices.connectionDelegations();
+}
+
+/** Allow (signed, from a click: may ask for the passkey) or stop `feature` using the `server` connection. */
+export async function setClawConnectionDelegation(
+  grant: { server: string; feature: ConnectionFeature },
+  allowed: boolean,
+  user: ClawPasskeyUser = signedInPasskeyUser(),
+): Promise<void> {
+  if (!allowed) {
+    await devices.revokeConnectionDelegation(grant);
+    return;
+  }
+  try {
+    await devices.delegateConnection(passkeyUser(user), grant);
+  } catch (err) {
+    const reason = err instanceof HttpError ? err.reason : '';
+    const failure = APPROVAL_FAILURES.find(f => f === reason);
+    if (failure) throw new ClawDeviceSigningError(failure);
+    throw err;
+  }
+}
+
+/** Admin actions claw-auth gates on the admin's passkey (lib/admin-passkey.ts). */
+export type ClawAdminAction = 'mcp-connector-on' | 'mcp-connector-off' | 'mcp-connector-revoke';
+
+/**
+ * The `x-claw-admin-passkey` header for one admin action on one target: asks for the admin's
+ * passkey (Touch ID) every time. Call from the click that asked for the action.
+ */
+export async function clawAdminPasskeyHeaders(
+  action: ClawAdminAction,
+  target: string,
+  user: ClawPasskeyUser = signedInPasskeyUser(),
+): Promise<Record<string, string>> {
+  const proof = await devices.adminPasskey(passkeyUser(user), action, target);
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- an HTTP header name
+  return { 'x-claw-admin-passkey': proof };
+}
+
+/* eslint-disable @typescript-eslint/naming-convention -- keyed by claw-auth's reason codes */
+const PROOF_ERROR_TEXT: Record<string, string> = {
+  'device-signature-required': "Approve in Spaces from a browser you've approved.",
+  'device-not-approved': "Approve in Spaces from a browser you've approved.",
+  'delegation-missing': 'Allow this connection on WhatsApp in its settings.',
+  'admin-passkey-required': 'Confirm with your passkey to do this.',
+  'passkey-cancelled': 'Passkey prompt cancelled.',
+  'passkeys-unsupported': 'This needs a browser with passkeys, not the desktop app.',
+  'no-passkey': 'Add a passkey in Settings → Devices first.',
+};
+/* eslint-enable @typescript-eslint/naming-convention */
+
+/**
+ * Plain copy for claw-auth's proof refusals (an approval or check that needed this browser's
+ * signature or a connection delegation), keyed by the exact reason code; null for anything else.
+ */
+export function clawProofErrorText(reason: unknown): string | null {
+  return typeof reason === 'string' ? (PROOF_ERROR_TEXT[reason.trim()] ?? null) : null;
 }

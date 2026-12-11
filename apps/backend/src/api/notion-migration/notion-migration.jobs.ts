@@ -26,17 +26,17 @@ import fs from 'fs/promises';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 import { escapeHtml as esc } from '@/utils/htmlEscape';
-import { runWithContext } from '@/database/tenant/context';
+import {
+  canvasCreatorInWorkspace,
+  importNotionTreeInWorkspace,
+  listNotionPagesInWorkspace,
+  notionUsersOnSpacesInWorkspace,
+} from '@/bypassAcl/workspace/notion';
 import { NOTION_VERSION, NotionApiCollector, NotionAuthError, type NotionCollectResult, type NotionTokenSource } from '@/services/notion/notionApiCollector';
 import { NOTION_JOB_HEARTBEAT_MS, notionJobStore, type NotionImportJob } from '@/services/notion/notionJobStore';
 import { deleteStaging, downloadStaging, remoteStagingEnabled, uploadStaging } from '@/services/notion/notionStaging';
 import { clearNotionPageAvailable, notifyNotionImportReady, notifyNotionPageAvailable } from '@/services/notion/notionImportNotifier';
 import {
-  importNotionTree,
-  canvasCreator,
-  listNotionPages,
-  notionUsersOnSpaces,
-  resolveNotionImportTarget,
   type NotionImportEvents,
   type NotionImportPlan,
   type NotionPageAccess,
@@ -254,7 +254,7 @@ async function collectCombined(job: ImportJob, oauth: string | NotionTokenSource
   const kindOf = new Map(items.map(i => [i.id, i.kind]));
   // A page whose creator isn't on Spaces is imported only by someone with full access (they own it), so for
   // those only the full check matters: no edit write.
-  const onSpaces = await runWithContext({ userId: job.userId, workspaceId: job.workspaceId }, () => notionUsersOnSpaces(users, job.workspaceId));
+  const onSpaces = await notionUsersOnSpacesInWorkspace(job.userId, job.workspaceId, users);
   const access: Record<string, NotionPageAccess> = {};
   let edit = 0;
   let skipped = 0;
@@ -266,7 +266,7 @@ async function collectCombined(job: ImportJob, oauth: string | NotionTokenSource
     // Notion's search can miss pages (e.g. a sub-page shared through its parent), so ask OAuth directly.
     if (full.has(item.id) || await viaOAuth.canRead(item.id, item.kind)) access[item.id] = 'full';
     // Not full and no creator on Spaces: it fails — unless it's already in Spaces, then it's joined like any page.
-    else if (!creatorOnSpaces && !(await runWithContext({ userId: job.userId, workspaceId: job.workspaceId }, () => canvasCreator(item.id, job.workspaceId)))) skipped++;
+    else if (!creatorOnSpaces && !(await canvasCreatorInWorkspace(job.userId, job.workspaceId, item.id))) skipped++;
     else if (await viaToken.canEdit(item.id, item.kind)) { access[item.id] = 'edit'; edit++; }
     // Notion returns a page's comments only where the token can comment: reading them told us (no extra call).
     else if (item.kind === 'page' && collected.commentsDenied && !collected.commentsDenied.has(item.id)) access[item.id] = 'comment';
@@ -288,8 +288,7 @@ async function collectAndStage(job: ImportJob, read: () => Promise<NotionCollect
     throw new Error('Your personal access token can see no pages in this Notion workspace.');
   }
   // Wait here for Organise. The importer places the pages they'll own (created them, or full access with no creator on Spaces).
-  job.pages = await runWithContext({ userId: job.userId, workspaceId: job.workspaceId }, () =>
-    listNotionPages(collected.dir, job.workspaceId, job.userId, job.access ?? {}));
+  job.pages = await listNotionPagesInWorkspace(job.userId, job.workspaceId, collected.dir, job.access ?? {});
   const own = job.pages.filter(p => p.canPlace); // Organise shows only these
   const ownKeys = new Set(own.map(p => p.key));
   const top = own.filter(p => !p.parentKey || !ownKeys.has(p.parentKey)).length; // under someone else's page = top-level for them
@@ -317,10 +316,7 @@ export async function ingest(job: ImportJob, plan: NotionImportPlan): Promise<vo
       if (!job.stagingDir) throw new Error('The collected pages are no longer available — start the import again.');
       const dir = job.stagingDir;
       const events: NotionImportEvents = { waiting: [], arrived: [] };
-      await runWithContext({ userId: job.userId, workspaceId: job.workspaceId }, async () => {
-        const target = await resolveNotionImportTarget({ userId: job.userId, workspaceId: job.workspaceId });
-        job.summary = await importNotionTree(dir, target, plan, events);
-      });
+      job.summary = await importNotionTreeInWorkspace(job.userId, job.workspaceId, dir, plan, events);
       await tellWaiting(job, events);
     });
     job.status = 'completed';

@@ -2,21 +2,23 @@
 //  TransitKeyModule.swift
 //  Lotus
 //
-//  The transit key on iOS, an ECDH P-256 key that needs no user authentication (so it never
-//  prompts), created on first use. A device has exactly one of:
+//  The transit keys on iOS, ECDH P-256 keys that need no user authentication (so they never
+//  prompt). There is one key per scope (a workspace id), created on first use and all deleted by
+//  clearScopedKeys, and one device key that clearScopedKeys keeps. Every key on a device is of
+//  one kind:
 //
-//  - The Secure Enclave key: ECDH runs inside the Enclave. The Enclave hands out only an
-//    encrypted handle to the key, usable by this phone's Enclave alone, which is kept in the
-//    Keychain. Every iPhone that runs the app has a Secure Enclave.
-//  - The Keychain key, only where there is no Enclave (the Simulator): a key made in software
-//    whose private key is kept in the Keychain, encrypted by iOS, and read back only for each ECDH.
+//  - Secure Enclave keys: ECDH runs inside the Enclave. The Enclave hands out only an encrypted
+//    handle to each key, usable by this phone's Enclave alone, which is kept in the Keychain;
+//    deleting the handle destroys the key. Every iPhone that runs the app has a Secure Enclave.
+//  - Keychain keys, only where there is no Enclave (the Simulator): keys made in software whose
+//    private keys are kept in the Keychain, encrypted by iOS, and read back only for each ECDH.
 //
-//  Which one is decided by whether the device has an Enclave, never by a failure: an Enclave key
+//  Which kind is decided by whether the device has an Enclave, never by a failure: an Enclave key
 //  that cannot be made or used fails the call loudly (and is retried), it is never replaced by a
-//  Keychain key. Both are Keychain items in an access group of their own (not the one the
+//  Keychain key. All are Keychain items in an access group of their own (not the one the
 //  notification extension shares), usable after the first unlock since boot, never in backups
-//  and never moved to another phone; the Enclave key itself is usable on the same terms. The
-//  public key changes only when the key itself is broken. Only the public key and ECDH results
+//  and never moved to another phone; the Enclave keys themselves are usable on the same terms. A
+//  public key changes only when its key is broken or cleared. Only public keys and ECDH results
 //  leave this module.
 //
 
@@ -40,7 +42,8 @@ class TransitKeyModule: NSObject {
 
   @objc static func requiresMainQueueSetup() -> Bool { false }
 
-  /// Resolves `{ publicKey: base64 65-byte point, storage: "secure_enclave" | "keychain" }`.
+  /// The device key's public key, as getScopedPublicKey gives it.
+  // Legacy (binary without scoped transit keys): remove once those binaries are unsupported.
   @objc
   func getPublicKey(
     _ resolve: @escaping RCTPromiseResolveBlock,
@@ -56,7 +59,8 @@ class TransitKeyModule: NSObject {
     }
   }
 
-  /// ECDH with a server's base64 uncompressed P-256 point; resolves the base64 32-byte secret.
+  /// ECDH with the device key, as deriveScopedSharedSecret does it.
+  // Legacy (binary without scoped transit keys): remove once those binaries are unsupported.
   @objc
   func deriveSharedSecret(
     _ serverPoint: String,
@@ -77,10 +81,81 @@ class TransitKeyModule: NSObject {
     }
   }
 
+  /// The key kept for `scope`, created on first use. Resolves `{ publicKey: base64 65-byte point,
+  /// storage: "secure_enclave" | "keychain" }`.
+  @objc
+  func getScopedPublicKey(
+    _ scope: String,
+    resolve: @escaping RCTPromiseResolveBlock,
+    reject: @escaping RCTPromiseRejectBlock
+  ) {
+    Self.queue.async {
+      do {
+        let key = try Self.scopedKey(scope)
+        resolve(["publicKey": key.publicPoint.base64EncodedString(), "storage": key.storage])
+      } catch {
+        Self.fail(reject, error)
+      }
+    }
+  }
+
+  /// ECDH between the key kept for `scope` and a server's base64 uncompressed P-256 point;
+  /// resolves the base64 32-byte secret.
+  @objc
+  func deriveScopedSharedSecret(
+    _ scope: String,
+    serverPoint: String,
+    resolve: @escaping RCTPromiseResolveBlock,
+    reject: @escaping RCTPromiseRejectBlock
+  ) {
+    Self.queue.async {
+      do {
+        let key = try Self.scopedKey(scope)
+        guard let point = Data(base64Encoded: serverPoint) else {
+          throw TransitKeyError.badServerPoint
+        }
+        var secret = try key.agree(Self.serverPublicKey(point))
+        defer { secret.resetBytes(in: 0..<secret.count) }
+        resolve(secret.base64EncodedString())
+      } catch {
+        Self.fail(reject, error)
+      }
+    }
+  }
+
+  /// Deletes every scoped key's Keychain item; the device key is kept.
+  @objc
+  func clearScopedKeys(
+    _ resolve: @escaping RCTPromiseResolveBlock,
+    reject: @escaping RCTPromiseRejectBlock
+  ) {
+    Self.queue.async {
+      do {
+        try Self.clearScoped()
+        resolve(nil)
+      } catch {
+        Self.fail(reject, error)
+      }
+    }
+  }
+
   // MARK: - Keys
+
+  /// One Keychain item.
+  fileprivate struct KeychainItem {
+    let service: String
+    let account: String
+  }
+
+  /// Where one key is kept: the item for an Enclave key's handle, or for a Keychain key.
+  private struct KeySlot {
+    let enclave: KeychainItem
+    let keychain: KeychainItem
+  }
 
   private enum TransitKeyError: Error, CustomStringConvertible {
     case badServerPoint
+    case badScope
     case noSecureEnclave
     case corruptItem
     case selfCheckFailed
@@ -91,6 +166,7 @@ class TransitKeyModule: NSObject {
       switch self {
       case .badServerPoint:
         return "serverPoint must be a base64 65-byte uncompressed P-256 point"
+      case .badScope: return "scope must be 1 to 48 letters, digits, - or _"
       case .noSecureEnclave: return "No Secure Enclave on this device"
       case .corruptItem: return "Stored transit key is corrupt"
       case .selfCheckFailed: return "Transit key agreement self-check failed"
@@ -113,11 +189,12 @@ class TransitKeyModule: NSObject {
 
   /// A software key kept in the Keychain, read back for each ECDH.
   private struct KeychainKey: TransitKey {
+    let item: KeychainItem
     let publicPoint: Data
     let storage = "keychain"
 
     func agree(_ serverKey: P256.KeyAgreement.PublicKey) throws -> Data {
-      let stored = try TransitKeyModule.readItem(account: TransitKeyModule.keychainAccount)
+      let stored = try TransitKeyModule.readItem(item)
       guard var raw = stored else { throw TransitKeyError.corruptItem }
       defer { raw.resetBytes(in: 0..<raw.count) }
       let privateKey = try P256.KeyAgreement.PrivateKey(rawRepresentation: raw)
@@ -131,8 +208,15 @@ class TransitKeyModule: NSObject {
 
   private static let errorCode = "TRANSIT_KEY_ERROR"
   private static let service = "net.juspay.xynespaces.transit-key"
-  private static let enclaveAccount = "secure-enclave"
-  private static let keychainAccount = "keychain"
+  // Legacy (binary without scoped transit keys): remove once those binaries are unsupported.
+  private static let deviceSlot = KeySlot(
+    enclave: KeychainItem(service: service, account: "secure-enclave"),
+    keychain: KeychainItem(service: service, account: "keychain"))
+  /// Every scoped key's item is under this service, with the account `secure-enclave.<scope>` or
+  /// `keychain.<scope>`, so clearScopedKeys deletes them all by service.
+  private static let scopedService = "\(service).scoped"
+  /// A workspace id, as JS checks it; nothing else becomes part of an account.
+  private static let scopePattern = "\\A[A-Za-z0-9_-]{1,48}\\z"
   /// The end of this app's own group, `<bundle id>.transit-key`, filled in at prebuild; the app id
   /// prefix in front of it is read at runtime (see transitKeyGroup).
   private static let groupSuffix = "__TRANSIT_KEY_GROUP_SUFFIX__"
@@ -140,32 +224,65 @@ class TransitKeyModule: NSObject {
   /// One queue for every key call, so two calls never create the key twice.
   private static let queue = DispatchQueue(label: "net.juspay.xynespaces.transit-key")
 
-  /// The key, checked once per process; used only on `queue`.
+  /// The device key, checked once per process; used only on `queue`.
+  // Legacy (binary without scoped transit keys): remove once those binaries are unsupported.
   private static var cached: TransitKey?
+
+  /// Scoped keys checked this process, by scope; used only on `queue`.
+  private static var scopedCached: [String: TransitKey] = [:]
 
   /// The full access group once resolved; used only on `queue`.
   private static var accessGroup: String?
 
+  // Legacy (binary without scoped transit keys): remove once those binaries are unsupported.
   private static func checkedKey() throws -> TransitKey {
     if let cached { return cached }
-    let key = try selectKey()
+    let key = try selectKey(deviceSlot)
     cached = key
     return key
   }
 
-  /// The device's one store. Any failure other than a stored key being broken (a locked phone, a
-  /// Keychain error, an Enclave that cannot make a key) fails this call with nothing cached, so
-  /// the next call retries the same store.
+  private static func scopedKey(_ scope: String) throws -> TransitKey {
+    guard scope.range(of: scopePattern, options: .regularExpression) != nil else {
+      throw TransitKeyError.badScope
+    }
+    if let key = scopedCached[scope] { return key }
+    let key = try selectKey(
+      KeySlot(
+        enclave: KeychainItem(service: scopedService, account: "secure-enclave.\(scope)"),
+        keychain: KeychainItem(service: scopedService, account: "keychain.\(scope)")))
+    scopedCached[scope] = key
+    return key
+  }
+
+  /// Deletes every item under the scoped service: an Enclave key goes with its handle.
+  private static func clearScoped() throws {
+    scopedCached.removeAll()
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: scopedService,
+      kSecAttrAccessGroup as String: try transitKeyGroup(),
+    ]
+    let status = SecItemDelete(query as CFDictionary)
+    guard status == errSecSuccess || status == errSecItemNotFound else {
+      throw TransitKeyError.keychain(status)
+    }
+  }
+
+  /// The device's kind of store, for one key. Any failure other than the stored key being broken
+  /// (a locked phone, a Keychain error, an Enclave that cannot make a key) fails this call with
+  /// nothing cached, so the next call retries the same store.
   /// - A Secure Enclave: the stored Enclave key, else (none yet, or a broken one now deleted) a
   ///   new one.
   /// - No Secure Enclave (the Simulator): the Keychain key.
-  private static func selectKey() throws -> TransitKey {
-    guard SecureEnclave.isAvailable else { return try keychainKey() }
-    if let key = try storedEnclaveKey() { return key }
-    return try newEnclaveKey()
+  private static func selectKey(_ slot: KeySlot) throws -> TransitKey {
+    guard SecureEnclave.isAvailable else { return try keychainKey(slot.keychain) }
+    if let key = try storedEnclaveKey(slot.enclave) { return key }
+    return try newEnclaveKey(slot.enclave)
   }
 
-  /// Rejections name the device's store, "secure_enclave" or "keychain", ahead of the reason.
+  /// Rejections name the device's kind of store, "secure_enclave" or "keychain", ahead of the
+  /// reason.
   private static func fail(_ reject: RCTPromiseRejectBlock, _ error: Error) {
     let storage = SecureEnclave.isAvailable ? "secure_enclave" : "keychain"
     NSLog("[TransitKey] No transit key from the %@ store: %@", storage, describe(error))
@@ -212,8 +329,8 @@ class TransitKeyModule: NSObject {
   /// The stored Enclave key once it passes the self-check; nil when there is none, or when the
   /// Enclave rejects it as broken (it is then deleted). Any other failure is thrown and the key
   /// is kept: an error from key agreement (say, on a locked phone) never deletes it.
-  private static func storedEnclaveKey() throws -> TransitKey? {
-    guard let handle = try readItem(account: enclaveAccount) else { return nil }
+  private static func storedEnclaveKey(_ item: KeychainItem) throws -> TransitKey? {
+    guard let handle = try readItem(item) else { return nil }
     let privateKey: SecureEnclave.P256.KeyAgreement.PrivateKey
     do {
       privateKey = try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: handle)
@@ -222,19 +339,19 @@ class TransitKeyModule: NSObject {
       NSLog(
         "[TransitKey] The Secure Enclave rejected the stored key; replacing it: %@",
         describe(error))
-      try deleteItem(account: enclaveAccount)
+      try deleteItem(item)
       return nil
     }
     do {
       return try selfChecked(EnclaveKey(privateKey: privateKey))
     } catch where isBrokenEnclaveKey(error) {
       NSLog("[TransitKey] Stored Secure Enclave key is broken; replacing it: %@", describe(error))
-      try deleteItem(account: enclaveAccount)
+      try deleteItem(item)
       return nil
     }
   }
 
-  private static func newEnclaveKey() throws -> TransitKey {
+  private static func newEnclaveKey(_ item: KeychainItem) throws -> TransitKey {
     // Usable after the first unlock since boot, like the Keychain items, so a push or VoIP wake on
     // a locked phone can use it (CryptoKit's default allows only an unlocked phone). No user
     // presence, so it never prompts.
@@ -248,28 +365,29 @@ class TransitKeyModule: NSObject {
     let privateKey = try SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: access)
     let key = try selfChecked(EnclaveKey(privateKey: privateKey))
     // Kept only once it has passed, so a bad key is never stored for later launches.
-    try writeItem(account: enclaveAccount, data: privateKey.dataRepresentation)
+    try writeItem(item, data: privateKey.dataRepresentation)
     return key
   }
 
-  private static func keychainKey() throws -> TransitKey {
-    if var raw = try readItem(account: keychainAccount) {
+  private static func keychainKey(_ item: KeychainItem) throws -> TransitKey {
+    if var raw = try readItem(item) {
       defer { raw.resetBytes(in: 0..<raw.count) }
       do {
         let privateKey = try P256.KeyAgreement.PrivateKey(rawRepresentation: raw)
         let publicPoint = privateKey.publicKey.x963Representation
-        return try selfChecked(KeychainKey(publicPoint: publicPoint))
+        return try selfChecked(KeychainKey(item: item, publicPoint: publicPoint))
       } catch where isBrokenKeychainKey(error) {
         NSLog(
           "[TransitKey] Stored Keychain key is unusable; creating a new one: %@", describe(error))
-        try deleteItem(account: keychainAccount)
+        try deleteItem(item)
       }
     }
     let privateKey = P256.KeyAgreement.PrivateKey()
     var raw = privateKey.rawRepresentation
     defer { raw.resetBytes(in: 0..<raw.count) }
-    try writeItem(account: keychainAccount, data: raw)
-    return try selfChecked(KeychainKey(publicPoint: privateKey.publicKey.x963Representation))
+    try writeItem(item, data: raw)
+    return try selfChecked(
+      KeychainKey(item: item, publicPoint: privateKey.publicKey.x963Representation))
   }
 
   // MARK: - Keychain
@@ -308,17 +426,17 @@ class TransitKeyModule: NSObject {
     return String(prefix)
   }
 
-  private static func baseQuery(account: String) throws -> [String: Any] {
+  private static func baseQuery(_ item: KeychainItem) throws -> [String: Any] {
     [
       kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: service,
-      kSecAttrAccount as String: account,
+      kSecAttrService as String: item.service,
+      kSecAttrAccount as String: item.account,
       kSecAttrAccessGroup as String: try transitKeyGroup(),
     ]
   }
 
-  fileprivate static func readItem(account: String) throws -> Data? {
-    var query = try baseQuery(account: account)
+  fileprivate static func readItem(_ item: KeychainItem) throws -> Data? {
+    var query = try baseQuery(item)
     query[kSecReturnData as String] = true
     query[kSecMatchLimit as String] = kSecMatchLimitOne
     var result: AnyObject?
@@ -331,8 +449,8 @@ class TransitKeyModule: NSObject {
 
   /// Replaces the item in one step when it exists, else adds it: the stored value is never
   /// deleted first, so a failed write or a killed app cannot lose it.
-  private static func writeItem(account: String, data: Data) throws {
-    let query = try baseQuery(account: account)
+  private static func writeItem(_ item: KeychainItem, data: Data) throws {
+    let query = try baseQuery(item)
     // After the first unlock since boot, so background work can use it; never in backups and
     // never moved to another phone.
     let attributes: [String: Any] = [
@@ -350,8 +468,8 @@ class TransitKeyModule: NSObject {
     guard status == errSecSuccess else { throw TransitKeyError.keychain(status) }
   }
 
-  private static func deleteItem(account: String) throws {
-    let status = SecItemDelete(try baseQuery(account: account) as CFDictionary)
+  private static func deleteItem(_ item: KeychainItem) throws {
+    let status = SecItemDelete(try baseQuery(item) as CFDictionary)
     guard status == errSecSuccess || status == errSecItemNotFound else {
       throw TransitKeyError.keychain(status)
     }

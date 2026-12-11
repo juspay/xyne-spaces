@@ -12,6 +12,7 @@ vi.mock("../middleware/require-auth.js", () => ({ verifiedUser: mocks.verifiedUs
 vi.mock("../lib/data-plane.js", () => ({
   DataPlaneError: class DataPlaneError extends Error {},
   deviceCall: mocks.deviceCall,
+  CONNECTION_FEATURES: ["whatsapp", "gmail-inbox", "app-connectors", "automation-approve"],
 }));
 vi.mock("../lib/spaces-agent-client.js", () => ({
   SpacesAgentError: class SpacesAgentError extends Error {
@@ -74,6 +75,17 @@ describe("devices router callers", () => {
       expect(out, via).toEqual({ status: 403, body: { success: false, error: "browser-session-required" } });
     }
     expect(mocks.deviceCall).not.toHaveBeenCalled();
+  });
+
+  it("relays connection delegations: create (signed), list, and revoke (unsigned) for the session's user", async () => {
+    const user: VerifiedUser = { userId: "user-1", orgId: "org-1", via: "session" };
+    expect((await call("delegate-connection", { deviceSignature: "sig", server: "evil" }, user)).status).toBe(200);
+    expect(mocks.deviceCall).toHaveBeenLastCalledWith("delegate-connection", { orgId: "org-1", userId: "user-1" }, { deviceSignature: "sig" });
+    expect((await call("connection-delegations", {}, user)).status).toBe(200);
+    expect((await call("revoke-connection-delegation", { server: "google", feature: "gmail-inbox" }, user)).status).toBe(200);
+    expect(mocks.deviceCall).toHaveBeenLastCalledWith("revoke-connection-delegation", { orgId: "org-1", userId: "user-1" }, { server: "google", feature: "gmail-inbox" });
+    expect((await call("revoke-connection-delegation", { server: "google", feature: "everything" }, user)).status).toBe(400);
+    expect((await call("delegate-connection", {}, user)).status).toBe(400);
   });
 
   it("refuses a request that names no verified user, whatever its headers say", async () => {

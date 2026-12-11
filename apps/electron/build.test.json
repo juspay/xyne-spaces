@@ -1,6 +1,9 @@
 {
   "appId": "com.xyne.spaces",
   "productName": "Xyne Spaces",
+  "extraMetadata": {
+    "XYNE_DEVICE_CA_FILE": "ca.cert"
+  },
 
   "directories": {
     "output": "release/local"

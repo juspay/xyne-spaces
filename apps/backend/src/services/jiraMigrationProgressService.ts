@@ -1,3 +1,6 @@
+// DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
+export {};
+/*
 import { redisService } from '@/services/redisService';
 import type {
   JiraMigrationExecuteInput,
@@ -195,3 +198,4 @@ class JiraMigrationProgressService {
 }
 
 export const jiraMigrationProgressService = new JiraMigrationProgressService();
+*/

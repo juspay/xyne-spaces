@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client'
 import { BaseQueryACL, ACLContext } from '../base-acl'
-import { accessibleTicketWhere, getAccessibleTicketIds, isGuestContext } from './channel-access-helper'
+import { accessibleTicketWhere, guestTicketWhere, isGuestContext, writableTicketWhere } from './channel-access-helper'
 import type { Db } from '@/database/db';
 
 export class TicketTagsACL extends BaseQueryACL<
@@ -14,10 +14,8 @@ export class TicketTagsACL extends BaseQueryACL<
   async getWhereClause(): Promise<Prisma.TicketTagWhereInput> {
     const ctx = this.ctx
     if (isGuestContext(ctx)) {
-      const ticketIds = await getAccessibleTicketIds(this.prisma, this.ctx.userId, this.ctx)
-
       return {
-        ticketId: { in: ticketIds },
+        ticket: await guestTicketWhere(this.prisma, ctx),
       }
     }
 
@@ -26,62 +24,19 @@ export class TicketTagsACL extends BaseQueryACL<
     }
   }
 
-  /** Tickets the caller reaches by participating in the ticket's channel. */
-  private participationArms(): Prisma.TicketWhereInput[] {
-    return [
-      {
-        channel: {
-          visibility: 'PRIVATE',
-          participants: { some: { userId: this.ctx.userId } },
-        },
-      },
-      {
-        channel: {
-          visibility: 'PUBLIC',
-          project: {
-            channels: {
-              some: {
-                visibility: 'PUBLIC',
-                participants: { some: { userId: this.ctx.userId } },
-              },
-            },
-          },
-        },
-      },
-    ]
-  }
-
   async getMutateWhere(): Promise<Prisma.TicketTagWhereInput> {
-    const workspaceId = this.ctx.workspaceId
-    const byParticipation: Prisma.TicketTagWhereInput = {
-      ticket: { workspaceId, OR: this.participationArms() },
+    return {
+      workspaceId: this.ctx.workspaceId,
+      ticket: await writableTicketWhere(this.prisma, this.ctx),
     }
-
-    if (isGuestContext(this.ctx)) {
-      const ticketIds = await getAccessibleTicketIds(this.prisma, this.ctx.userId, this.ctx)
-
-      return {
-        workspaceId,
-        OR: [byParticipation, { ticketId: { in: ticketIds } }],
-      }
-    }
-
-    return { workspaceId, ...byParticipation }
   }
 
   async canCreate(data: Prisma.TicketTagUncheckedCreateInput): Promise<boolean> {
     if (data.workspaceId !== this.ctx.workspaceId) return false
     const ticket = await this.prisma.ticket.findFirst({
-      where: {
-        id: data.ticketId,
-        workspaceId: this.ctx.workspaceId,
-        OR: this.participationArms(),
-      },
+      where: { AND: [{ id: data.ticketId }, await writableTicketWhere(this.prisma, this.ctx)] },
       select: { id: true },
     })
-    if (ticket !== null) return true
-    if (!isGuestContext(this.ctx)) return false
-    const ticketIds = await getAccessibleTicketIds(this.prisma, this.ctx.userId, this.ctx)
-    return ticketIds.includes(data.ticketId)
+    return ticket !== null
   }
 }

@@ -1,6 +1,6 @@
 """Webhook notification with retry logic"""
 import asyncio
-from typing import List
+from typing import List, Optional
 import aiohttp
 from config.logging import get_logger
 
@@ -15,7 +15,17 @@ class WebhookNotifier:
         self.api_key = api_key
         self.max_retries = max_retries
 
-    async def notify_transcript_ready(self, call_id: str, has_transcript: bool = True) -> bool:
+    async def notify_transcript_ready(
+        self,
+        call_id: str,
+        has_transcript: bool = True,
+        sealed: Optional[dict] = None,
+        not_stored: Optional[dict] = None,
+    ) -> bool:
+        """`sealed` ({path, identifiedPath?, wrappedKey, stats}) says the transcript is a sealed
+        object (transcription.sealed): the backend must not look for a plaintext .jsonl, and
+        `stats` (counts only) is all it gets to see. `not_stored` ({reason}) says this session's
+        transcript could not be stored without overwriting what is there."""
         if not self.backend_url or not self.api_key:
             logger.error("[WEBHOOK] API failed: backend URL or API key not configured")
             return False
@@ -25,7 +35,11 @@ class WebhookNotifier:
             "x-api-key": self.api_key,
             "Content-Type": "application/json",
         }
-        payload = {"hasTranscript": has_transcript}
+        payload: dict = {"hasTranscript": has_transcript}
+        if sealed is not None:
+            payload["sealed"] = sealed
+        if not_stored is not None:
+            payload["notStored"] = not_stored
 
         for attempt in range(self.max_retries):
             try:

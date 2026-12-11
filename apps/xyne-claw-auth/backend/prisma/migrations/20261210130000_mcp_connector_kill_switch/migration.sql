@@ -1,0 +1,4 @@
+-- Audit events for the per-connector kill switch.
+ALTER TYPE "AgentAuditEvent" ADD VALUE 'MCP_CONNECTOR_SWITCHED_ON';
+ALTER TYPE "AgentAuditEvent" ADD VALUE 'MCP_CONNECTOR_SWITCHED_OFF';
+ALTER TYPE "AgentAuditEvent" ADD VALUE 'MCP_CONNECTOR_CREDENTIALS_REVOKED';

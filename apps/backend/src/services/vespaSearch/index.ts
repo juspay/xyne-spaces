@@ -1,6 +1,6 @@
 import { createVespaService, type VespaDependencies } from 'vespa/src';
 import { logger } from '@/utils/logger';
-import { Request, Response } from 'express';
+// import { Request, Response } from 'express';
 import config from 'vespa/src/config';
 import {
   transformVespaResults,
@@ -187,15 +187,16 @@ const parseJsonObject = <T extends Record<string, unknown>>(value: unknown): T |
 
 
 
-// Export search handler function
-export const searchHandler = async (req: Request, res: Response): Promise<void> => {
-  const { status, body } = await searchVespa({
-    query: req.query as Record<string, any>,
-    user: (req as any).user,
-    userAgent: req.get('User-Agent') || '',
-  });
-  res.status(status).json(body);
-};
+// DISABLED: route removed (GET /api/vespaSearch); kept for reference. Re-enable by uncommenting.
+// // Export search handler function
+// export const searchHandler = async (req: Request, res: Response): Promise<void> => {
+//   const { status, body } = await searchVespa({
+//     query: req.query as Record<string, any>,
+//     user: (req as any).user,
+//     userAgent: req.get('User-Agent') || '',
+//   });
+//   res.status(status).json(body);
+// };
 
 /**
  * The search itself, from the checked query (GET /vespaSearch, the SDK's GET /search through

@@ -140,7 +140,7 @@ export const integrationsAppDesk = route('/app-desk', {
     response: z.object({ success: z.boolean(), app: connectedApp.extend({ appName: z.string() }) }),
   },
   disconnectApp: {
-    method: 'DELETE',
+    method: 'POST',
     path: '/channels/:channelId/apps/:installedAppId',
     params: z.object({ channelId: z.string(), installedAppId: z.string() }),
     response: z.object({ success: z.boolean(), message: z.string() }),

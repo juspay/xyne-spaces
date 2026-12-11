@@ -1,7 +1,9 @@
 import { appPermission, botChannel } from '@/apps/access';
-import { ChannelRole } from '@xyne/shared';
+import { ChannelRole, ChannelScopeType, ChannelVisibility } from '@xyne/shared';
 import { api } from '@xyne/spec';
+import { openBotDmForUser } from '@/bypassAcl/appServices';
 import { setAppChannelOnDesk } from '@/channelsDesk/admin';
+import { channelsDeskOf } from '@/channelsDesk/desk';
 import { ChannelController } from '@/controllers/channelController';
 import { db } from '@/database/client';
 import { repositories } from '@/database/repositories';
@@ -14,12 +16,12 @@ import type { AuthenticatedUser } from '@/types/express';
 import { logger } from '@/utils/logger';
 import { ChannelParticipantsSideEffectHandler } from '@/zero/side-effects/tables/channel-participants-handler';
 import { GuestError } from '../../../apps/core/guestUtils';
-import { findMembers } from '../../../apps/utils/channelUtils';
+import { findMembers, findProject } from '../../../apps/utils/channelUtils';
 
 /**
  * The Xyne Apps channel API on the typed framework (apps/routes/channel.ts): no req/res, same
  * answers as the controller methods it replaces (ChannelController.getChannelByName /
- * getDeskConfig / listChannels, AppChannelController.update, the inline openDm route).
+ * getDeskConfig / listChannels, AppChannelController.update / create, the inline openDm route).
  */
 
 const internalError = () => new ContractError(500, { error: 'Internal server error', code: 'INTERNAL_ERROR' });
@@ -42,8 +44,7 @@ export const openDm = controller(api.apps.channel.openDm, { checks: { permission
       logger.warn(`[openDm] Rejected cross-workspace/unknown target user ${targetUserId} for workspace ${workspaceId}`);
       throw new ContractError(404, { error: 'Target user not found' });
     }
-    const { unifiedDMService } = await import('@/bots/unified/services/unified-dm-service');
-    const channel = await unifiedDMService.getOrCreateBotDM(targetUserId, bot.id, workspaceId);
+    const channel = await openBotDmForUser(bot.id, workspaceId, targetUserId);
     return { channelId: channel.id };
   } catch (error) {
     if (error instanceof ContractError) throw error;
@@ -246,6 +247,88 @@ export const updateChannel = controller(api.apps.channel.update, { checks: { per
       throw new ContractError(error.statusCode, { error: error.message, code: PARTICIPANTS_ERROR_CODES[error.statusCode] ?? 'BAD_REQUEST' });
     }
     logger.error('[APP-CHANNEL] Channel update failed:', error);
+    throw new ContractError(500, { error: 'Internal server error' });
+  }
+});
+/**
+ * How the channel create (api.channels.create) refused, as the bot has always been answered: the
+ * SDK direct call's error envelope (callController's controllerError) as `{ error, code }`. Any
+ * other status is a server error.
+ */
+const CREATE_REFUSALS: Record<number, { status: number; code: string }> = {
+  400: { status: 400, code: 'VALIDATION_FAILED' },
+  409: { status: 400, code: 'VALIDATION_FAILED' },
+  422: { status: 400, code: 'VALIDATION_FAILED' },
+  401: { status: 401, code: 'UNAUTHENTICATED' },
+  403: { status: 403, code: 'FORBIDDEN' },
+  404: { status: 404, code: 'NOT_FOUND' },
+  429: { status: 429, code: 'RATE_LIMITED' },
+};
+
+function createRefusal(error: ContractError): ContractError | undefined {
+  const refusal = CREATE_REFUSALS[error.status];
+  if (!refusal) return undefined;
+  const body = error.body as { message?: unknown; error?: unknown };
+  const message =
+    (typeof body.message === 'string' && body.message) || (typeof body.error === 'string' && body.error) || 'Request failed.';
+  return new ContractError(refusal.status, { error: message, code: refusal.code });
+}
+
+/**
+ * POST /apps/channel/create: a private channel created by the bot (so its admin, and it may give
+ * it to guests) with the given admins and members, and optionally a project, channel fields and
+ * the app's Channels desk. The channel itself is the dashboard's create (api.channels.create).
+ */
+export const createChannel = controller(api.apps.channel.create, { checks: { permission: appPermission('channels:write') } }, async (input, reply) => {
+  const bot = requireBot(input.user);
+  const body = input.body;
+  const app = { installedAppId: input.app?.installedAppId ?? '', botUserId: bot.id, workspaceId: bot.workspaceId };
+
+  try {
+    const adminEmails = [...new Set(body.adminEmails)];
+    const memberEmails = [...new Set(body.memberEmails)].filter((e) => !adminEmails.includes(e));
+    const adminIds = await findMembers(app, adminEmails);
+    const memberIds = await findMembers(app, memberEmails);
+    const projectId = body.projectName ? await findProject(app, body.projectName) : undefined;
+    // Checked before the channel exists, so a bad field or a missing desk never leaves a channel half set up.
+    const fields = await prepareChannelFields(app.workspaceId, body.fields ?? {});
+    if (body.desk && !(await channelsDeskOf(app.installedAppId))) throw new ContractError(400, NO_DESK);
+
+    let channel: { id: string; name: string };
+    try {
+      const createInput = {
+        ...input,
+        access: {},
+        body: {
+          scopeType: ChannelScopeType.DEFAULT,
+          name: body.name,
+          description: body.description,
+          visibility: ChannelVisibility.PRIVATE,
+          participants: [...adminIds, ...memberIds],
+          ...(projectId && { projectId }),
+        },
+      } as unknown as Parameters<typeof channelController.create.fn>[0];
+      channel = (await channelController.create.fn(createInput, reply)) as unknown as { id: string; name: string };
+    } catch (error) {
+      if (!(error instanceof ContractError)) throw error;
+      const refusal = createRefusal(error);
+      if (refusal) throw refusal;
+      logger.error('[APP-CHANNEL] Channel create failed:', error);
+      throw new ContractError(500, { error: 'Internal server error' });
+    }
+    // As the channel's creator the bot is its admin, so it may promote others.
+    for (const userId of adminIds) {
+      await repositories.channelParticipants.updateParticipantRole(channel.id, userId, ChannelRole.ADMIN);
+    }
+    if (fields) await writeChannelFields(app.workspaceId, channel.id, fields);
+    const onDesk = body.desk ? (await setAppChannelOnDesk(app, channel.id, true)) === 'done' : false;
+    reply.status(201);
+    return { channelId: channel.id, name: channel.name, desk: onDesk };
+  } catch (error) {
+    if (error instanceof ContractError) throw error;
+    if (error instanceof ChannelFieldError) throw new ContractError(400, { error: error.message, code: error.code });
+    if (error instanceof GuestError) throw new ContractError(error.status, { error: error.message, code: error.code });
+    logger.error('[APP-CHANNEL] Channel create failed:', error);
     throw new ContractError(500, { error: 'Internal server error' });
   }
 });

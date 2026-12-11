@@ -44,23 +44,3 @@ export function requireSessionToken(req: Request, res: Response, next: NextFunct
   };
   next();
 }
-
-/**
- * Like requireSessionToken, but additionally requires the token's `uid` to
- * match the `:userId` route param. For per-user secret endpoints (OAuth access
- * tokens) called S2S by xyne-claw: the S2S key + a caller-chosen x-user-id is
- * not enough to act as a user — the caller must present the HMAC session token
- * claw-auth itself minted for that user's run, so a leaked S2S key alone can't
- * retrieve an arbitrary victim's live OAuth token.
- */
-export function requireSessionTokenForUserParam(req: Request, res: Response, next: NextFunction): void {
-  requireSessionToken(req, res, () => {
-    const urlUserId = (req.params as { userId?: string }).userId;
-    if (!req.session || !urlUserId || req.session.userId !== urlUserId) {
-      log.warn(`[session-token] uid mismatch token=${req.session?.userId ?? "(none)"} url=${urlUserId ?? "(none)"} path=${req.path}`);
-      res.status(403).json({ success: false, error: "Session token does not match URL user id" });
-      return;
-    }
-    next();
-  });
-}

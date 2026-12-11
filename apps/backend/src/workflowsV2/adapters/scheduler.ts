@@ -8,6 +8,7 @@
  */
 import type { SchedulerAdapter } from '@xyne/workflow-sdk';
 import { logger } from '@/utils/logger';
+import { currentWorkspaceId } from '@/database/tenant/context';
 import {
   WORKFLOWS_CRON_JOB_NAME,
   workflowsCronQueue,
@@ -24,11 +25,14 @@ export class BullSchedulerAdapter implements SchedulerAdapter {
    * *both* repeatables and fire twice a day. Duplicate schedules are the classic Bull
    * repeatable bug and they are invisible until someone notices double runs.
    */
-  async schedule(workflowId: string, cronExpression: string, timezone?: string): Promise<void> {
+  async schedule(workflowId: string, cronExpression: string, timezone?: string, workspaceId?: string): Promise<void> {
+    // The tick carries its workspace: the one passed (cold-start recovery has no context), else the
+    // caller's context. Without either, the worker falls back to looking it up.
+    const scopeWorkspaceId = workspaceId ?? currentWorkspaceId();
     await this.unschedule(workflowId);
 
     const queue = workflowsCronQueue.getQueue();
-    const data: WorkflowsCronJobData = { workflowId };
+    const data: WorkflowsCronJobData = { workflowId, ...(scopeWorkspaceId ? { workspaceId: scopeWorkspaceId } : {}) };
 
     await queue.add(WORKFLOWS_CRON_JOB_NAME, data, {
       repeat: {

@@ -18,7 +18,7 @@ import {
   UNCLASSIFIED_AI_CATEGORY,
 } from '@xyne/shared';
 import { logger } from '@/utils/logger';
-import { asSystem, rawQuery } from './base';
+import { rawQuery } from './base';
 import type { TableName } from './base';
 import { formEntityValueTextHash } from '@/utils/formEntityValueHash';
 
@@ -736,25 +736,20 @@ export class DeskMetricsRepository {
   /**
    * Text of the given form_entity_values rows, read through Prisma on the primary, whose client
    * decrypts it; the replica's does not. A row missing here is left out by the caller, never
-   * replaced by the raw column, which may be ciphertext.
+   * replaced by the raw column, which may be ciphertext. A plain query: the caller's request
+   * applies the FormEntityValues ACL.
    */
   private async textValuesById(ids: string[]): Promise<Map<string, string>> {
     const out = new Map<string, string>();
     if (ids.length === 0) return out;
     const db = DatabaseClient.getInstance();
-    await asSystem(
-      ['FormEntityValues'],
-      'desk metrics: text of the custom field rows the desk query picked',
-      async () => {
-        for (let i = 0; i < ids.length; i += PRISMA_IN_CHUNK) {
-          const rows = await db.formEntityValues.findMany({
-            where: { id: { in: ids.slice(i, i + PRISMA_IN_CHUNK) } },
-            select: { id: true, textValue: true },
-          });
-          for (const r of rows) if (r.textValue !== null) out.set(r.id, r.textValue);
-        }
-      },
-    );
+    for (let i = 0; i < ids.length; i += PRISMA_IN_CHUNK) {
+      const rows = await db.formEntityValues.findMany({
+        where: { id: { in: ids.slice(i, i + PRISMA_IN_CHUNK) } },
+        select: { id: true, textValue: true },
+      });
+      for (const r of rows) if (r.textValue !== null) out.set(r.id, r.textValue);
+    }
     return out;
   }
 

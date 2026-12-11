@@ -79,11 +79,11 @@ export const tags = route('/tags', {
   /** Answers 201. */
   create: { method: 'POST', path: '', body: CreateTagBodySchema, response: z.object({ tag: tagRow }) },
   /** Sets the manual tags of one category on an entity (replaces them). */
-  setManual: { method: 'PUT', path: '', body: SetManualTagsBodySchema, response: z.object({ tags: z.array(z.object({ tagCategory: z.string(), tag: z.string(), method: TagMethodSchema, reason: z.string().nullable().optional() })) }) },
-  update: { method: 'PATCH', path: '', body: UpdateTagBodySchema, response: z.object({ tag: tagRow }) },
+  setManual: { method: 'POST', path: '/set-manual', body: SetManualTagsBodySchema, response: z.object({ tags: z.array(z.object({ tagCategory: z.string(), tag: z.string(), method: TagMethodSchema, reason: z.string().nullable().optional() })) }) },
+  update: { method: 'POST', path: '/update', body: UpdateTagBodySchema, response: z.object({ tag: tagRow }) },
   /** Accepts an AI-suggested tag: its method flips from llm to manual, same id. */
-  confirm: { method: 'PATCH', path: '/confirm', body: z.object({ tagId: z.string().min(1) }), response: z.object({ tag: tagRow }) },
-  delete: { method: 'DELETE', path: '', body: DeleteTagBodySchema, response: z.object({ success: z.boolean() }) },
+  confirm: { method: 'POST', path: '/confirm', body: z.object({ tagId: z.string().min(1) }), response: z.object({ tag: tagRow }) },
+  delete: { method: 'POST', path: '/delete', body: DeleteTagBodySchema, response: z.object({ success: z.boolean() }) },
   configs: tagsConfigs,
   deskEmail: { method: 'GET', path: '/entity/desk-email/:emailId', params: emailId, response: z.object({
       groups: z.array(
@@ -98,5 +98,5 @@ export const tags = route('/tags', {
       ),
     }) },
   deskEmailAdd: { method: 'POST', path: '/entity/desk-email/:emailId', params: emailId, body: deskEmailTag, response: z.object({ success: z.boolean(), /** The tag was already there (idempotent). */ existed: z.boolean().optional() }) },
-  deskEmailRemove: { method: 'DELETE', path: '/entity/desk-email/:emailId', params: emailId, body: deskEmailTag, response: z.object({ success: z.boolean() }) },
+  deskEmailRemove: { method: 'POST', path: '/entity/desk-email/:emailId/remove', params: emailId, body: deskEmailTag, response: z.object({ success: z.boolean() }) },
 });

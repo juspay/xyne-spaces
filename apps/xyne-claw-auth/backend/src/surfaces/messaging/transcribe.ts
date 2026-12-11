@@ -7,9 +7,9 @@
  * through a user-session route we do not have here, so we call the service
  * directly, exactly as that route's proxy does.
  */
-import { fetch as httpFetch, FormData } from "undici";
 import { CONFIG } from "../../config.js";
 import { errMsg } from "../../lib/errors.js";
+import { internalFetch } from "../../lib/safe-fetch.js";
 import { createLogger } from "../../logger.js";
 
 const log = createLogger("channel-transcribe");
@@ -34,7 +34,7 @@ export async function transcribeAudio(file: {
   const form = new FormData();
   form.append("audio", new Blob([file.data], { type: file.mimeType }), file.fileName);
   try {
-    const response = await httpFetch(`${CONFIG.pythonAgentUrl}/transcribe-audio`, {
+    const response = await internalFetch(`${CONFIG.pythonAgentUrl}/transcribe-audio`, {
       method: "POST",
       body: form,
       signal: AbortSignal.timeout(TIMEOUT_MS),

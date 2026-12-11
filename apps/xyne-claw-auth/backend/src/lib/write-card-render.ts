@@ -3,7 +3,7 @@ import { createLogger } from "../logger.js";
 import { buildAgentUpdateCardFlow } from "./agent-update-card.js";
 import { errMsg } from "./errors.js";
 import { postFlowCard, type XyneAiCardTarget } from "./flow-card-delivery.js";
-import { mentionShorthandToText } from "./mention-transform.js";
+import { mentionShorthandToText } from "xyne-claw-shared/mcp/mention-transform";
 import { looksLikeMemberIdList } from "./spaces-post-target.js";
 
 const log = createLogger("write-card");
@@ -233,14 +233,34 @@ export function formatActionDescription(tool: string, params: Record<string, unk
     return lines.join("\n");
   }
 
-  // Fallback for unknown tools
-  const entries = Object.entries(params).filter(([, v]) => v != null).slice(0, 8);
+  // Any other tool (GitHub, Bitbucket, other MCP servers): every argument, in full, so what the
+  // approver reads is what runs (repo, branch, diff, recipient). Short single-line values inline,
+  // the rest in a code block; values are always code, so the agent's text can't render as a
+  // link, image or formatting on the card.
   const lines = [`**${tool}**`, ``];
-  for (const [key, value] of entries) {
-    const val = typeof value === "string" ? value.slice(0, 200) : JSON.stringify(value).slice(0, 200);
-    lines.push(`**${key}:** ${val}`);
+  for (const [key, value] of Object.entries(params)) {
+    if (value == null) continue;
+    const label = /^[\w.-]+$/.test(key) ? `**${key}:**` : `**\`${key.replace(/`/g, "'")}\`:**`;
+    const text = typeof value === "string" ? value : JSON.stringify(value, null, 2);
+    if (typeof value === "string" && text.length <= 200 && !text.includes("\n") && !text.includes("`")) {
+      lines.push(`${label} \`${text}\``);
+      continue;
+    }
+    const shown = text.length > MAX_APPROVAL_VALUE_CHARS ? text.slice(0, MAX_APPROVAL_VALUE_CHARS) : text;
+    const fence = "`".repeat(Math.max(3, longestBacktickRun(shown) + 1));
+    lines.push(label, `${fence}${typeof value === "string" ? "" : "json"}`, shown, fence);
+    if (shown.length < text.length) lines.push(`_…${text.length - shown.length} more characters not shown_`);
   }
   return lines.join("\n");
+}
+
+/** Per-argument cap on an approval card for a tool with no card of its own. */
+const MAX_APPROVAL_VALUE_CHARS = 20_000;
+
+function longestBacktickRun(text: string): number {
+  let longest = 0;
+  for (const run of text.match(/`+/g) ?? []) longest = Math.max(longest, run.length);
+  return longest;
 }
 
 export function readPendingWriteAction(raw: unknown): PendingWriteAction | null {

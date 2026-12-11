@@ -10,6 +10,14 @@ export const isTestEnv =
 export const isSandBox = hostname.includes('sandbox');
 export const isProd = !isLocalhost && !isSandBox && !isSandboxLocal;
 
+// Derive the deep link protocol for the running flavor based on hostname,
+// matching the DEEP_LINK_PROTOCOL values in the electron config.
+export const DEEP_LINK_PROTOCOL = isProd
+  ? 'xyne-spaces'
+  : isSandBox
+    ? 'xyne-spaces-sandbox'
+    : 'xyne-spaces-dev';
+
 /** The guest call app (apps/dashboard-external) reuses dashboard code but has no session. */
 export const isExternalApp = __APP_VERSION__ === 'external';
 
@@ -110,11 +118,6 @@ export const ENABLE_SUMMARY_ACTION_BUTTON: boolean =
 // Set VITE_DEFAULT_WORKSPACE_ID in .env.local to the default workspace ID.
 export const DEFAULT_WORKSPACE_ID: string =
   (import.meta.env['VITE_DEFAULT_WORKSPACE_ID'] as string) ?? '';
-
-// Slack app install page (user's own OAuth token for DM migration). Workspace-specific, so env-only;
-// set VITE_SLACK_APP_INSTALL_URL in .env.local — the UI hides the link when unset.
-export const SLACK_APP_INSTALL_URL: string =
-  (import.meta.env['VITE_SLACK_APP_INSTALL_URL'] as string) || '';
 
 // Contact addresses shown on the legal pages (Privacy Policy, Terms of Service).
 // Deployment-specific, so env-only; the pages leave the contact line out when unset.

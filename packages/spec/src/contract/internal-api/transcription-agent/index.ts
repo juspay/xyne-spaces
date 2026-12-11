@@ -12,7 +12,11 @@ const callId = z.object({ callId: z.string() });
 
 /** `/transcription-agent/:callId/...`. Key order is the mount order. */
 export const transcriptionAgent = route('/transcription-agent', {
-  /** The transcript file is uploaded (optional boolean `hasTranscript`): processes it. */
+  /**
+   * The transcript file is uploaded (optional boolean `hasTranscript`): processes it. A sealed
+   * transcript comes with `sealed: { path, identifiedPath?, wrappedKey, stats }`: where the
+   * sealed object is, and its counts (no content).
+   */
   transcriptReady: {
     method: 'POST',
     path: '/:callId/transcript-ready',
@@ -35,6 +39,10 @@ export const transcriptionAgent = route('/transcription-agent', {
       encrypted: z.boolean(),
       encryptedKey: z.string().optional(),
       sealedKey: z.object({ ephemeralPublicKey: z.string(), nonce: z.string(), ciphertext: z.string() }).optional(),
+      /** TRANSCRIPT_SEALING_ENABLED: the call's transcript key, a grant only the agent's pinned key opens. */
+      // `wrappedKeyBase64`: the wrapped key (storage ciphertext, opened only by the encryption
+      // service) as base64, so the answer step does not take it for stored data to convert.
+      transcriptKey: z.object({ wrappedKeyBase64: z.string(), grant: z.string(), keyVersion: z.number() }).optional(),
     }),
   },
   /** Tickets assigned to `userId` (a participant of the call); optional `status`, `limit` (≤ 50). */

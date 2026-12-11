@@ -12,6 +12,7 @@ import type {
 import { withOptions } from '@xyne/workflow-sdk';
 import type { Attachment, ResumePayload, StepExecutionContext } from '@xyne/workflow-sdk';
 import { config } from '@/config/env';
+import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { runS2SClawAgent } from '@/services/clawAgentService';
 import { parseAgentAttachments } from '@/automations/services/agent-attachment.service';
@@ -73,6 +74,11 @@ export class ClawAgentProvider
   ): Promise<{ externalRef: string }> {
     const { workspaceId } = ctx.runtime.attributes as XyneResourceAttrs;
     const identity = await resolveClawRunIdentity(stepConfig.agentSlug, workspaceId);
+    // Who started the run (null for cron/event runs): the callback reads the run as them.
+    const run = await db.workflowExecution.findUnique({
+      where: { id: ctx.runtime.executionId },
+      select: { createdBy: true },
+    });
 
     // One session per turn and attempt. Claw-auth only accepts ids of
     // [A-Za-z0-9_-] (anything else is silently swapped for a random one), and it
@@ -107,7 +113,10 @@ export class ClawAgentProvider
       spacesWorkspaceId: identity.spacesWorkspaceId,
       spacesOrgId: identity.spacesOrgId,
       spacesOrgMemberId: identity.spacesOrgMemberId,
-      callbackUrl: buildCallbackUrl(ctx.runtime.executionId, ctx.runtime.stepName, attempt, input.conversation?.turn),
+      callbackUrl: buildCallbackUrl(ctx.runtime.executionId, ctx.runtime.stepName, attempt, input.conversation?.turn, {
+        workspaceId,
+        userId: run?.createdBy ?? undefined,
+      }),
     }));
 
     if (!response.success) {
@@ -233,11 +242,19 @@ export function readAgentDispatch(data: string | null): AgentDispatchRecord | un
  * its own path segments. Claw passes the callback URL through verbatim
  * (`fetch(opts.callbackUrl, …)`), so the query string survives.
  */
-export function buildCallbackUrl(executionId: string, nodePath: string, attempt: number, turn?: number): string {
+export function buildCallbackUrl(
+  executionId: string,
+  nodePath: string,
+  attempt: number,
+  turn?: number,
+  run?: { workspaceId: string; userId?: string },
+): string {
   const base = config.xyneClaw.callbackUrl.replace(/\/$/, '');
   return `${base}/api/internal/workflows-v2/claw-callback/${encodeURIComponent(executionId)}`
     + `?nodePath=${encodeURIComponent(nodePath)}&attempt=${String(attempt)}`
-    + (turn !== undefined ? `&turn=${String(turn)}` : '');
+    + (turn !== undefined ? `&turn=${String(turn)}` : '')
+    + (run ? `&workspaceId=${encodeURIComponent(run.workspaceId)}` : '')
+    + (run?.userId ? `&userId=${encodeURIComponent(run.userId)}` : '');
 }
 
 function safeClawId(raw: string): string {

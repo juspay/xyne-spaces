@@ -18,6 +18,7 @@ import { publicChannels } from "./spaces-scope.js";
 import { parseSlashCommand } from "../lib/parseSlashCommand.js";
 import { isProactivityEnabled, readGeneratedCard, type GeneratedCard } from "./config.js";
 import { usageHeaders } from "../lib/http.js";
+import { internalFetch } from "../lib/safe-fetch.js";
 
 const log = createLogger("agent-proactivity-card");
 
@@ -151,7 +152,7 @@ export async function refreshRoutingCard(agentId: string, opts: { force?: boolea
   if (!opts.force && current?.sourceHash === sourceHash && !newQuestions) return current;
 
   const url = `${CONFIG.xyneClawUrl}/generate-routing-card`;
-  const res = await fetch(url, {
+  const res = await internalFetch(url, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",

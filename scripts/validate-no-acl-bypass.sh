@@ -12,6 +12,8 @@ REPO_ROOT="${SCRIPT_DIR%/*}"
 ROOT="$REPO_ROOT/apps/backend/src"
 ALLOWED_DIR="apps/backend/src/bypassAcl/"
 EXCLUDED_RE='(^|/)(node_modules|dist|build|generated)/'
+# Where the scope primitives themselves are defined; every use goes through bypassAcl/.
+PRIMITIVES_FILE='apps/backend/src/database/tenant/context.ts:'
 
 if [ -t 1 ]; then
   RED='\033[1;31m'; YELLOW='\033[1;33m'; GREEN='\033[1;32m'; RESET='\033[0m'
@@ -19,7 +21,8 @@ else
   RED=''; YELLOW=''; GREEN=''; RESET=''
 fi
 
-# runAsSystem, runAsServiceActor, the raw SQL primitives and interactive .$transaction( are
+# runAsSystem, runAsServiceActor, runInWorkspace (and the old withWorkspaceScope, runWithContext,
+# workspaceScopedRoute, which must not come back), the raw SQL primitives and interactive .$transaction( are
 # all checked here — every category is relocated into bypassAcl/.
 #
 # Interactive .$transaction( is handled separately below: only the callback form hands out a
@@ -30,13 +33,30 @@ fi
 declare -a LABELS=(
   "runAsSystem("
   "runAsServiceActor("
+  "runInWorkspace("
+  "markRequestInWorkspace("
+  "runInRequestContext( (opens a user context; each caller is listed in REQUEST_CONTEXT_ALLOWED)"
+  "withWorkspaceScope( (use a named op on bypassAcl/base.ts inWorkspace)"
+  "runWithContext( (use a named op on bypassAcl/base.ts inWorkspace)"
+  "workspaceScopedRoute (use bypassAcl/base.ts inWorkspaceRoute)"
   "raw query/execute calls (incl. *Unsafe)"
 )
 declare -a PATTERNS=(
   'runAsSystem\('
   'runAsServiceActor\('
+  'runInWorkspace\('
+  'markRequestInWorkspace\('
+  'runInRequestContext\('
+  'withWorkspaceScope\('
+  'runWithContext\('
+  'workspaceScopedRoute'
   '\$(query|execute)Raw(Unsafe)?'
 )
+
+# runInRequestContext opens a per-user ACL context from any request-shaped object, so outside
+# bypassAcl/ only these files may call it: each one passes a real request or an identity resolved
+# through bypassAcl (getUserIdentityData + identityRequest).
+REQUEST_CONTEXT_ALLOWED='apps/backend/src/(middleware/upload|queues/callCalendarPushQueue|services/meetTranscriptService|workflowsV2/agents/callback)\.ts:'
 
 violations=0
 
@@ -47,7 +67,11 @@ for i in "${!PATTERNS[@]}"; do
   hits=$(grep -rnE "$pattern" "$ROOT" --include='*.ts' 2>/dev/null \
     | grep -v "$ALLOWED_DIR" \
     | grep -vE "$EXCLUDED_RE" \
+    | grep -v "$PRIMITIVES_FILE" \
     || true)
+  if [ "$pattern" = 'runInRequestContext\(' ] && [ -n "$hits" ]; then
+    hits=$(echo "$hits" | grep -vE "$REQUEST_CONTEXT_ALLOWED" || true)
+  fi
 
   [ -z "$hits" ] && continue
 

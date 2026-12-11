@@ -6,6 +6,7 @@ import { getRequesterId, getOrgId, isClawAdmin , requireRequester} from "../midd
 import { requireService } from "../lib/service-assertion.js";
 import { runFor } from "../lib/run-control.js";
 import { CONFIG } from "../config.js";
+import { internalFetch } from "../lib/safe-fetch.js";
 import { prisma } from "../db.js";
 import { getWorkspaceIdForUser, requestWorkspaceHint } from "../lib/spaces-db.js";
 import { setSession, type SessionContext } from "./webhook.js";
@@ -124,7 +125,7 @@ async function callSpacesAutomations(
     const workspaceId = workspaceHint ?? "";
 
     const url = `${baseUrl}/api/automations${path}`;
-    const res = await fetch(url, {
+    const res = await internalFetch(url, {
       method,
       headers: {
         "Content-Type": "application/json",

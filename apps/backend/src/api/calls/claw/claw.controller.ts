@@ -9,7 +9,7 @@ import type { AuthenticatedUser } from '@/types/express';
 import { logger } from '@/utils/logger';
 
 // ─── Calls for Claw (/calls/claw/...) ───────────────────────────────────────────
-// The same logic as the dashboard's Express call routes (CallController, callBackgroundController),
+// The same logic as the dashboard's call routes (CallController, callBackgroundController),
 // with the Claw login. The transcript is CallController.loadTranscript, shared with the
 // dashboard's text-file download.
 

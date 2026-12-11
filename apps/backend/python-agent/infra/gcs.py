@@ -6,9 +6,10 @@ from typing import Optional
 import google.auth
 from google.auth import load_credentials_from_file
 from google.auth.transport.requests import Request as GoogleAuthRequest
+from google.api_core.exceptions import NotFound, PreconditionFailed
 from google.cloud import storage
 from config import get_logger
-from .storage_base import StorageBucket, BlobWriter
+from .storage_base import ANY_VERSION, BlobWriter, ObjectChangedError, StorageBucket, VersionedObject
 
 logger = get_logger(__name__)
 
@@ -45,8 +46,34 @@ class GCSStorageBucket(StorageBucket):
     def download_as_bytes(self, filename: str) -> bytes:
         return self._bucket.blob(filename).download_as_string()
 
-    def upload_from_string(self, filename: str, content: str, content_type: str) -> None:
-        self._bucket.blob(filename).upload_from_string(content, content_type=content_type)
+    def read_object(self, filename: str) -> Optional[VersionedObject]:
+        blob = self._bucket.get_blob(filename)
+        if blob is None:
+            return None
+        # The bytes of the generation just looked up; an error (retried by the caller) if it changed.
+        data = blob.download_as_bytes(if_generation_match=blob.generation)
+        return VersionedObject(data=data, version=str(blob.generation))
+
+    def upload_from_string(self, filename: str, content, content_type: str, if_version=ANY_VERSION, metadata=None) -> Optional[str]:
+        blob = self._bucket.blob(filename)
+        if metadata:
+            # Custom metadata (x-goog-meta-*), sent with the upload itself: one atomic write.
+            blob.metadata = dict(metadata)
+        kwargs = {}
+        if if_version is not ANY_VERSION:
+            # Generation 0: only if the object does not exist yet.
+            kwargs["if_generation_match"] = int(if_version) if if_version is not None else 0
+        try:
+            blob.upload_from_string(content, content_type=content_type, **kwargs)
+        except PreconditionFailed:
+            raise ObjectChangedError(filename) from None
+        return str(blob.generation) if blob.generation is not None else None
+
+    def delete_blob(self, filename: str) -> None:
+        try:
+            self._bucket.blob(filename).delete()
+        except NotFound:
+            pass
 
     def open_writer(self, filename: str, content_type: str) -> BlobWriter:
         blob = self._bucket.blob(filename)

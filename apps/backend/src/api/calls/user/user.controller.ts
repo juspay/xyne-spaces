@@ -1,7 +1,7 @@
 import { CalendarVisibility } from '@xyne/shared';
 import { api } from '@xyne/spec';
 import { repositories } from '@/database/repositories';
-import { withWorkspaceScope } from '@/database/tenant/context';
+import { getOtherUserCalendarCallParticipantIds, getOtherUserCalendarCalls } from '@/bypassAcl/workspace/api';
 import { ContractError, controller } from '@/framework/api';
 import { logger } from '@/utils/logger';
 
@@ -35,7 +35,7 @@ export const otherUserScheduledCalls = controller(
       // Widen this ONE read to workspace scope: the per-user Call ACL would keep only the
       // calls the requester is also on, which is not the set this endpoint exists to show.
       // Workspace membership is checked above; the projection below still governs disclosure.
-      const calls = await withWorkspaceScope(() => repositories.calls.getCalendarCallsForUser(userId, fromDate, toDate));
+      const calls = await getOtherUserCalendarCalls(userId, fromDate, toDate);
 
       if (targetUser.calendarVisibility === CalendarVisibility.PRIVATE) {
         const busySlots = calls.map((c) => ({ startsAt: c.startsAt, endsAt: c.endsAt }));
@@ -77,7 +77,7 @@ export const otherUserCallParticipants = controller(api.calls.user.scheduledPart
 
     // Workspace scope, as for GET /calls/user/:userId/scheduled; the query itself only matches
     // a call that is on the target user's calendar.
-    const participantIds = await withWorkspaceScope(() => repositories.calls.getCalendarCallParticipantIds(callId, userId));
+    const participantIds = await getOtherUserCalendarCallParticipantIds(callId, userId);
     if (!participantIds) throw new ContractError(404, { success: false, error: 'Call not found' });
 
     return { success: true as const, participantIds };

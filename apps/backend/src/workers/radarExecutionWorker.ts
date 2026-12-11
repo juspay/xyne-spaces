@@ -4,7 +4,8 @@ import { logger } from '@/utils/logger';
 import { radarExecutionQueue, type RadarExecutionJobData } from '@/queues/radarExecutionQueue';
 import { DatabaseClient } from '@/database/client';
 import { radarScopeFor } from '@/services/radar/radarScope';
-import { sweepRunLogsQuery, processRadarThread } from '@/bypassAcl/radarServices';
+import { processRadarThread } from '@/bypassAcl/radarServices';
+import { forEachWorkspace } from '@/bypassAcl/tenantUtils';
 
 const prisma = DatabaseClient.getInstance();
 
@@ -15,6 +16,10 @@ const CONCURRENCY = config.radar.workerConcurrency;
 
 /** Retention is a housekeeping floor, not a deadline — hourly is plenty. */
 const RUN_LOG_SWEEP_INTERVAL_MS = 60 * 60 * 1000;
+const RUN_LOG_SWEEP_BATCH_SIZE = 5_000;
+const RUN_LOG_SWEEP_BATCH_PAUSE_MS = 250;
+/** Bounds one workspace's work per sweep; the remainder is picked up by the next tick. */
+const RUN_LOG_SWEEP_MAX_BATCHES = 40;
 
 class RadarExecutionWorker {
   private isInitialized = false;
@@ -59,10 +64,44 @@ class RadarExecutionWorker {
    *
    * Batched rather than one DELETE: the first sweep after a long run could
    * match millions of rows, and each batch being its own transaction keeps
-   * locks short and the work interruptible.
+   * locks short and the work interruptible. One workspace at a time, each
+   * inside that workspace's scope; plain queries.
    */
-  private sweepRunLogs(): Promise<void> {
-    return sweepRunLogsQuery();
+  private async sweepRunLogs(): Promise<void> {
+    const retentionDays = config.radar.runLogRetentionDays;
+    const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000);
+    try {
+      const perWorkspace = await forEachWorkspace(
+        ['ExecutionRunLog'],
+        'radar run-log retention: delete logs past retention, one workspace at a time',
+        'radar-execution-worker',
+        async () => {
+          let deleted = 0;
+          for (let batch = 0; batch < RUN_LOG_SWEEP_MAX_BATCHES; batch++) {
+            const stale = await prisma.executionRunLog.findMany({
+              where: { createdAt: { lt: cutoff } },
+              select: { id: true },
+              take: RUN_LOG_SWEEP_BATCH_SIZE,
+            });
+            if (stale.length === 0) break;
+            const { count } = await prisma.executionRunLog.deleteMany({
+              where: { id: { in: stale.map((r) => r.id) } },
+            });
+            deleted += count;
+            // Breathe so a large backlog doesn't monopolise the pool.
+            await new Promise((resolve) => setTimeout(resolve, RUN_LOG_SWEEP_BATCH_PAUSE_MS));
+          }
+          return deleted;
+        },
+      );
+      const deleted = perWorkspace.reduce((sum, n) => sum + n, 0);
+      if (deleted > 0) {
+        logger.info('[RADAR-EXECUTION-WORKER] Swept run logs', { deleted, olderThanDays: retentionDays });
+      }
+    } catch (error) {
+      // Retention must never take the worker down.
+      logger.warn('[RADAR-EXECUTION-WORKER] Run-log sweep failed', { error });
+    }
   }
 
   private startRunLogSweep(): void {

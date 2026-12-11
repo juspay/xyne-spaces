@@ -5,7 +5,7 @@ import { inspect } from 'node:util';
 // Imports the BUILT output on purpose, like the other tests here.
 import {
   UnreadableString,
-  reveal,
+  openForClient,
   makeUnreadable,
   mutatorContracts,
   UnreadableStringMisuse,
@@ -28,10 +28,10 @@ test('an UnreadableString shows nothing through any way of printing it', () => {
   assert.ok(!JSON.stringify(structuredClone({ ...s })).includes('hunter2'));
 });
 
-test('reveal returns the value and rejects anything that is not an UnreadableString', () => {
-  assert.equal(reveal(UnreadableString.make('hunter2')), 'hunter2');
-  assert.throws(() => reveal('hunter2'), TypeError);
-  assert.throws(() => reveal({ toString: () => '<redacted>' }), TypeError);
+test('a door returns the value and rejects anything that is not an UnreadableString', () => {
+  assert.equal(openForClient(UnreadableString.make('hunter2')), 'hunter2');
+  assert.throws(() => openForClient('hunter2'), TypeError);
+  assert.throws(() => openForClient({ toString: () => '<redacted>' }), TypeError);
 });
 
 test('contracts list their unreadable fields, through .optional() too', () => {
@@ -43,7 +43,7 @@ test('makeUnreadable wraps only the unreadable fields and leaves the input untou
   const body = { messageId: 'm1', content: 'hello' };
   const wrapped = makeUnreadable(mutatorContracts['messages.update'], body);
   assert.ok(wrapped.content instanceof UnreadableString);
-  assert.equal(reveal(wrapped.content), 'hello');
+  assert.equal(openForClient(wrapped.content), 'hello');
   assert.equal(wrapped.messageId, 'm1');
   assert.equal(body.content, 'hello');
   assert.throws(() => JSON.stringify(wrapped), UnreadableStringMisuse);
@@ -53,7 +53,7 @@ test('makeUnreadable keeps absent fields absent and does not wrap twice', () => 
   const contract = mutatorContracts['messages.update'];
   assert.equal(makeUnreadable(contract, {}).content, undefined);
   const once = makeUnreadable(contract, { content: '' });
-  assert.equal(reveal(once.content), '');
+  assert.equal(openForClient(once.content), '');
   assert.equal(makeUnreadable(contract, once).content, once.content);
 });
 

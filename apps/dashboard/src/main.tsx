@@ -4,7 +4,6 @@ import './global.css';
 import './styles/workflow-ui-theme.css';
 import { globalClickTracker } from './services/Analytics/globalClickTracker';
 import { installErrorReporting } from './bootstrap/errorReporting';
-import { maybeOpenInDesktopApp } from './utils/openInDesktopApp';
 import { logger, Event } from './utils/logger';
 import { answerFileStreamWorker } from './services/fileEncryptionInterceptors';
 import { confirmInterrupt, isInterruptible } from './components/InterruptGuard/InterruptGuard';
@@ -59,12 +58,5 @@ if ('serviceWorker' in navigator && !isCustomProtocol) {
 }
 
 globalClickTracker.initialize();
-
-// If this is a shared link opened in a plain browser, offer to hand it off to
-// the desktop app (Slack-style). No-op inside Electron. This does NOT defer
-// render — <App /> still mounts underneath so "Continue in browser" is instant;
-// running it before createRoot only avoids a flash of the app before the
-// interstitial paints.
-maybeOpenInDesktopApp();
 
 ReactDOM.createRoot(document.getElementById('root')!).render(<App />);

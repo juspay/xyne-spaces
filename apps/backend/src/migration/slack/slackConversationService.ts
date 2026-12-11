@@ -695,106 +695,107 @@ export async function addChannelParticipantsAfterMigration(
   });
 }
 
-/**
- * @deprecated Use `resolveAndCreateChannelUsers` + `addChannelParticipantsAfterMigration`
- * instead. Kept for the `/sync-participants` command which intentionally adds
- * participants in standalone mode (batchSync=true path).
- */
-export async function addChannelParticipantsBeforeMigration(
-  slackChannelId: string,
-  xyneChannelId: string,
-  batchSync: boolean = false,
-  threadTs?: string,
-  logChannelId?: string
-): Promise<void> {
-  logChannelId = logChannelId || slackChannelId;
-
-  const { usersToBeAdded, channelCreatorSlackId } = await resolveAndCreateChannelUsers(
-    slackChannelId,
-    xyneChannelId,
-  );
-
-  if (usersToBeAdded.length === 0) return;
-
-  const channelRepo = new ChannelRepository();
-  const channel = await channelRepo.findById(xyneChannelId);
-  const workspaceId = channel?.workspaceId ?? '';
-
-  const channelParticipantRepo = new ChannelParticipantRepository();
-  const botToken = getBotConfigByWorkspaceId(workspaceId).slackBotToken;
-
-  const creatorUser = channelCreatorSlackId
-    ? usersToBeAdded.find((u) => u.slackUserId === channelCreatorSlackId)
-    : undefined;
-  const memberUsers = usersToBeAdded.filter((u) => u.slackUserId !== channelCreatorSlackId);
-
-  if (creatorUser) {
-    const existingParticipant = await channelParticipantRepo.addParticipant(
-      xyneChannelId,
-      creatorUser.xyneUserId,
-      ChannelRole.ADMIN
-    );
-    if (existingParticipant.role !== 'ADMIN') {
-      await channelParticipantRepo.updateParticipantRole(
-        xyneChannelId,
-        creatorUser.xyneUserId,
-        ChannelRole.ADMIN
-      );
-    }
-    logger.info('[Migration] Channel creator added as ADMIN', {
-      xyneChannelId,
-      creatorSlackId: channelCreatorSlackId,
-      creatorXyneId: creatorUser.xyneUserId,
-    });
-  }
-
-  const memberUserIds = memberUsers.map((u) => u.xyneUserId);
-  if (memberUserIds.length > 0) {
-    if (batchSync) {
-      const BATCH_SIZE = 50;
-      const PARTICIPANT_BATCH_DELAY_MS = 60000;
-      for (let i = 0; i < memberUserIds.length; i += BATCH_SIZE) {
-        const chunk = memberUserIds.slice(i, i + BATCH_SIZE);
-        const result = await channelParticipantRepo.addParticipantsBatch(xyneChannelId, chunk, ChannelRole.MEMBER);
-        const batchNum = Math.floor(i / BATCH_SIZE) + 1;
-        const totalBatches = Math.ceil(memberUserIds.length / BATCH_SIZE);
-        logger.info('[Migration] Participant batch added', {
-          xyneChannelId, batchNum, totalBatches,
-          addedCount: result.addedCount, existingCount: result.existingCount,
-        });
-        if (getEnableNotifications(workspaceId)) {
-          await postMessage({
-            channelId: logChannelId,
-            text: `✅ Batch ${batchNum}/${totalBatches}: added ${result.addedCount} participant(s).`,
-            threadTs,
-            botToken,
-          });
-        }
-        if (i + BATCH_SIZE < memberUserIds.length) {
-          if (getEnableNotifications(workspaceId)) {
-            await postMessage({
-              channelId: logChannelId,
-              text: `⏳ Waiting 60 seconds before next batch...`,
-              threadTs,
-              botToken,
-            });
-          }
-          await new Promise((resolve) => setTimeout(resolve, PARTICIPANT_BATCH_DELAY_MS));
-        }
-      }
-    } else {
-      const result = await channelParticipantRepo.addParticipantsBatch(
-        xyneChannelId, memberUserIds, ChannelRole.MEMBER
-      );
-      logger.info('[Migration] Channel participants batch added', {
-        xyneChannelId, addedCount: result.addedCount, existingCount: result.existingCount,
-      });
-    }
-  }
-
-  const allUserIds = usersToBeAdded.map((u) => u.xyneUserId);
-  await pushVespaJobForChannel(xyneChannelId, allUserIds[0], workspaceId || undefined);
-}
+// DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
+// /**
+//  * @deprecated Use `resolveAndCreateChannelUsers` + `addChannelParticipantsAfterMigration`
+//  * instead. Kept for the `/sync-participants` command which intentionally adds
+//  * participants in standalone mode (batchSync=true path).
+//  */
+// export async function addChannelParticipantsBeforeMigration(
+//   slackChannelId: string,
+//   xyneChannelId: string,
+//   batchSync: boolean = false,
+//   threadTs?: string,
+//   logChannelId?: string
+// ): Promise<void> {
+//   logChannelId = logChannelId || slackChannelId;
+//
+//   const { usersToBeAdded, channelCreatorSlackId } = await resolveAndCreateChannelUsers(
+//     slackChannelId,
+//     xyneChannelId,
+//   );
+//
+//   if (usersToBeAdded.length === 0) return;
+//
+//   const channelRepo = new ChannelRepository();
+//   const channel = await channelRepo.findById(xyneChannelId);
+//   const workspaceId = channel?.workspaceId ?? '';
+//
+//   const channelParticipantRepo = new ChannelParticipantRepository();
+//   const botToken = getBotConfigByWorkspaceId(workspaceId).slackBotToken;
+//
+//   const creatorUser = channelCreatorSlackId
+//     ? usersToBeAdded.find((u) => u.slackUserId === channelCreatorSlackId)
+//     : undefined;
+//   const memberUsers = usersToBeAdded.filter((u) => u.slackUserId !== channelCreatorSlackId);
+//
+//   if (creatorUser) {
+//     const existingParticipant = await channelParticipantRepo.addParticipant(
+//       xyneChannelId,
+//       creatorUser.xyneUserId,
+//       ChannelRole.ADMIN
+//     );
+//     if (existingParticipant.role !== 'ADMIN') {
+//       await channelParticipantRepo.updateParticipantRole(
+//         xyneChannelId,
+//         creatorUser.xyneUserId,
+//         ChannelRole.ADMIN
+//       );
+//     }
+//     logger.info('[Migration] Channel creator added as ADMIN', {
+//       xyneChannelId,
+//       creatorSlackId: channelCreatorSlackId,
+//       creatorXyneId: creatorUser.xyneUserId,
+//     });
+//   }
+//
+//   const memberUserIds = memberUsers.map((u) => u.xyneUserId);
+//   if (memberUserIds.length > 0) {
+//     if (batchSync) {
+//       const BATCH_SIZE = 50;
+//       const PARTICIPANT_BATCH_DELAY_MS = 60000;
+//       for (let i = 0; i < memberUserIds.length; i += BATCH_SIZE) {
+//         const chunk = memberUserIds.slice(i, i + BATCH_SIZE);
+//         const result = await channelParticipantRepo.addParticipantsBatch(xyneChannelId, chunk, ChannelRole.MEMBER);
+//         const batchNum = Math.floor(i / BATCH_SIZE) + 1;
+//         const totalBatches = Math.ceil(memberUserIds.length / BATCH_SIZE);
+//         logger.info('[Migration] Participant batch added', {
+//           xyneChannelId, batchNum, totalBatches,
+//           addedCount: result.addedCount, existingCount: result.existingCount,
+//         });
+//         if (getEnableNotifications(workspaceId)) {
+//           await postMessage({
+//             channelId: logChannelId,
+//             text: `✅ Batch ${batchNum}/${totalBatches}: added ${result.addedCount} participant(s).`,
+//             threadTs,
+//             botToken,
+//           });
+//         }
+//         if (i + BATCH_SIZE < memberUserIds.length) {
+//           if (getEnableNotifications(workspaceId)) {
+//             await postMessage({
+//               channelId: logChannelId,
+//               text: `⏳ Waiting 60 seconds before next batch...`,
+//               threadTs,
+//               botToken,
+//             });
+//           }
+//           await new Promise((resolve) => setTimeout(resolve, PARTICIPANT_BATCH_DELAY_MS));
+//         }
+//       }
+//     } else {
+//       const result = await channelParticipantRepo.addParticipantsBatch(
+//         xyneChannelId, memberUserIds, ChannelRole.MEMBER
+//       );
+//       logger.info('[Migration] Channel participants batch added', {
+//         xyneChannelId, addedCount: result.addedCount, existingCount: result.existingCount,
+//       });
+//     }
+//   }
+//
+//   const allUserIds = usersToBeAdded.map((u) => u.xyneUserId);
+//   await pushVespaJobForChannel(xyneChannelId, allUserIds[0], workspaceId || undefined);
+// }
 
 /**
  * Run migration with batch processing
@@ -1200,245 +1201,247 @@ export async function runMigration(input: MigrationInput): Promise<MigrationResu
   }
 }
 
-// ============================================================================
-// DM Migration
-// ============================================================================
+// DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
+// // ============================================================================
+// // DM Migration
+// // ============================================================================
+//
+// export interface DmMigrationInput {
+//   /** The Slack DM or group-DM channel ID to migrate from (D… or G…) */
+//   dmChannelId: string;
+//   /** The Xyne Space channel ID to ingest messages into */
+//   xyneSpaceChannelId: string;
+//   /** Personal user token (xoxp-...) that has access to this DM */
+//   userToken: string;
+//   /**
+//    * Unix timestamp (seconds) of when the Slack DM was created.
+//    * Used as the migration start date so we capture the full history.
+//    * If not provided, falls back to 1 year ago.
+//    */
+//   dmCreatedTimestamp?: number;
+//   /** Slack user ID of the person who triggered the command */
+//   userId?: string;
+//   /** Slack channel to report progress back to (usually the channel the command was typed in) */
+//   responseChannelId?: string;
+// }
 
-export interface DmMigrationInput {
-  /** The Slack DM or group-DM channel ID to migrate from (D… or G…) */
-  dmChannelId: string;
-  /** The Xyne Space channel ID to ingest messages into */
-  xyneSpaceChannelId: string;
-  /** Personal user token (xoxp-...) that has access to this DM */
-  userToken: string;
-  /**
-   * Unix timestamp (seconds) of when the Slack DM was created.
-   * Used as the migration start date so we capture the full history.
-   * If not provided, falls back to 1 year ago.
-   */
-  dmCreatedTimestamp?: number;
-  /** Slack user ID of the person who triggered the command */
-  userId?: string;
-  /** Slack channel to report progress back to (usually the channel the command was typed in) */
-  responseChannelId?: string;
-}
-
-/**
- * Migrate DM / group-DM messages into a Xyne Space channel.
- *
- * Differences from `runMigration`:
- *  - Does NOT call `addChannelParticipantsBeforeMigration` (conversations.members
- *    fails for 1:1 DMs; participant provisioning is handled in syncDmService).
- *  - Does NOT post the final <!channel> announcement (not applicable for DMs).
- *  - `syncDate` is optional; falls back to 90 days ago.
- */
-export async function runMigrationDm(input: DmMigrationInput): Promise<MigrationResult> {
-  const { dmChannelId, xyneSpaceChannelId, userToken, userId, responseChannelId } = input;
-
-  // Use the DM creation timestamp so we capture full history from day 1.
-  // Falls back to 1 year ago if Slack didn't return a created timestamp.
-  const effectiveSyncDate = input.dmCreatedTimestamp
-    ? new Date(input.dmCreatedTimestamp * 1000).toISOString().split('T')[0]
-    : (() => {
-        const d = new Date();
-        d.setFullYear(d.getFullYear() - 1);
-        return d.toISOString().split('T')[0];
-      })();
-
-  logger.info('[MigrationDM] Starting DM migration', {
-    dmChannelId,
-    xyneSpaceChannelId,
-    effectiveSyncDate,
-    userId,
-  });
-
-  let messageTs: string | null = null;
-  let dmBotToken: string | undefined;
-
-  try {
-    // Validate xyneSpaceChannelId exists in DB
-    const channelRepo = new ChannelRepository();
-    const xyneChannel = await channelRepo.findById(xyneSpaceChannelId);
-    if (!xyneChannel) {
-      const dmWsConfig = getBotConfigByWorkspaceId(config.defaultWorkspaceId || '');
-      if (getEnableNotifications(config.defaultWorkspaceId) && userId && dmWsConfig.slackBotToken && responseChannelId) {
-        const client = new WebClient(dmWsConfig.slackBotToken);
-        await client.chat.postEphemeral({
-          channel: responseChannelId,
-          user: userId,
-          text: '❌ Xyne channel does not exist in the database. Please provide a valid Xyne channel ID.',
-        });
-      }
-      throw new Error('Xyne Space channel not found in database');
-    }
-
-    const channelName = xyneChannel.name;
-    const xyneSpaceWorkspaceId = xyneChannel.workspaceId;
-    const dmWsConfig = getBotConfigByWorkspaceId(xyneSpaceWorkspaceId);
-    dmBotToken = dmWsConfig.slackBotToken;
-    // DM flow (sync-dm): prefer the caller-supplied channel so all updates land
-    // in the dedicated sync-dm channel, not the generic workspace migration log.
-    const dmLogChannelId = responseChannelId || dmWsConfig.slackMigrationLogChannelId || dmChannelId;
-    const xyneSpaceChannelLink = `<${config.frontendUrl}/${xyneSpaceWorkspaceId}/chat/dir/${xyneSpaceChannelId}|${channelName}>`;
-
-    // Post thread-starter to log channel
-    const blocks = getMigrationMessageBlocks({
-      syncDate: effectiveSyncDate,
-      userId,
-      xyneSpaceChannelId: xyneSpaceChannelLink,
-    });
-    const fallbackText = getMigrationMessageFallbackText(effectiveSyncDate);
-
-    messageTs = getEnableNotifications(xyneSpaceWorkspaceId)
-      ? await postMessage({ channelId: dmLogChannelId, text: fallbackText, blocks, botToken: dmBotToken })
-      : null;
-
-    if (getEnableNotifications(xyneSpaceWorkspaceId) && messageTs) {
-      await postMessage({
-        channelId: dmLogChannelId,
-        text: `🔄 DM migration initiated for <#${dmChannelId}> → ${xyneSpaceChannelLink}`,
-        threadTs: messageTs,
-        botToken: dmBotToken,
-      });
-    }
-
-    // Create time batches and process
-    const batches = createTimeBatches(effectiveSyncDate);
-
-    if (getEnableNotifications(xyneSpaceWorkspaceId) && messageTs) {
-      await postMessage({
-        channelId: dmLogChannelId,
-        text: `🔄 Processing ${batches.length} batch(es) of ${BATCH_SIZE_DAYS} days each`,
-        threadTs: messageTs,
-        botToken: dmBotToken,
-      });
-    }
-
-    const externalSourceName = buildSlackMigrationSourceName(dmChannelId, xyneSpaceChannelId);
-    const migrationInput: MigrationInput = {
-      channelId: dmChannelId,
-      xyneSpaceChannelId,
-      syncDate: effectiveSyncDate,
-      userId,
-      syncOptions: [
-        'include_attachments',
-        'include_threads',
-        'include_deactivated_users',
-        'include_bot_messages',
-      ],
-      userToken,
-      // Defer the isMigrated flag to the end of this whole DM (see below).
-      skipChannelMigratedUpdate: true,
-    };
-
-    let totalMessages = 0;
-    let anyBatchFailed = false;
-
-    for (let i = 0; i < batches.length; i++) {
-      const batch = batches[i];
-      try {
-        const result = await processBatch(batch, migrationInput, externalSourceName, messageTs, dmLogChannelId, dmWsConfig.slackBotToken);
-        totalMessages += result.messages;
-
-        if (i < batches.length - 1) {
-          if (getEnableNotifications(xyneSpaceWorkspaceId) && messageTs) {
-            await postMessage({
-              channelId: dmLogChannelId,
-              text: `⏳ Waiting ${BATCH_DELAY_MS / 1000}s before next batch…`,
-              threadTs: messageTs,
-              botToken: dmBotToken,
-            });
-          }
-          await new Promise((resolve) => setTimeout(resolve, BATCH_DELAY_MS));
-        }
-      } catch (error) {
-        anyBatchFailed = true;
-        logger.error('[MigrationDM] Batch processing failed', {
-          batch: `${batch.batchNumber}/${batch.totalBatches}`,
-          error: error instanceof Error ? error.message : 'Unknown error',
-        });
-
-        if (getEnableNotifications(xyneSpaceWorkspaceId) && messageTs) {
-          await postMessage({
-            channelId: dmLogChannelId,
-            text: `❌ Batch ${batch.batchNumber}/${batch.totalBatches} failed: ${
-              error instanceof Error ? error.message : 'Unknown error'
-            }`,
-            threadTs: messageTs,
-            botToken: dmBotToken,
-          });
-        }
-        // Continue with next batch
-      }
-    }
-
-    // Mark the channel fully migrated only if every batch succeeded. If any
-    // batch failed, leave isMigrated=false so a re-run re-processes this DM.
-    if (!anyBatchFailed) {
-      try {
-        const xyneChannel = await channelRepo.findById(xyneSpaceChannelId);
-        const wasAlreadyMigrated = !!xyneChannel?.isMigrated;
-        if (xyneChannel && !wasAlreadyMigrated) {
-          await channelRepo.update(xyneSpaceChannelId, { isMigrated: true });
-        }
-        if (xyneChannel) {
-          logger.info('analytics_event', {
-            event: wasAlreadyMigrated ? 'dm_remigrated' : 'dm_migrated',
-            timestamp: new Date().toISOString(),
-            channelId: xyneSpaceChannelId,
-            channelName: xyneChannel.name,
-            // channel.projectId is decoupled; no project-name enrichment.
-            channelProjectName: null,
-            sourceType: 'slack',
-          });
-        }
-        // Replace the `now` placeholder so the DM list sorts by the real last message time, not the migration run time.
-        await channelRepo.recalculateLastActivityFromMessages(xyneSpaceChannelId);
-        logger.info('[MigrationDM] Channel marked fully migrated', { xyneSpaceChannelId, dmChannelId });
-      } catch (err) {
-        logger.warn('[MigrationDM] Failed to mark channel migrated', {
-          xyneSpaceChannelId,
-          error: err instanceof Error ? err.message : err,
-        });
-      }
-    } else {
-      logger.warn('[MigrationDM] Some batches failed — channel left unmarked for re-run', { xyneSpaceChannelId, dmChannelId });
-    }
-
-    if (getEnableNotifications(xyneSpaceWorkspaceId) && messageTs) {
-      await postMessage({
-        channelId: dmLogChannelId,
-        text: `🎉 DM migration complete! Total messages migrated: ${totalMessages}`,
-        threadTs: messageTs,
-        botToken: dmBotToken,
-      });
-    }
-
-    logger.info('[MigrationDM] DM migration completed', { totalMessages, dmChannelId, fullyMigrated: !anyBatchFailed });
-
-    return { success: !anyBatchFailed, channelId: dmChannelId };
-  } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-    logger.error('[MigrationDM] DM migration failed', { error: errorMessage });
-
-    // dmLogChannelId may not be set if error thrown before channel lookup.
-    // Prefer the caller-supplied (sync-dm) channel so failures surface there too.
-    const errLogChannel = responseChannelId || dmChannelId;
-    if (messageTs && getEnableNotifications(config.defaultWorkspaceId)) {
-      try {
-        await postMessage({
-          channelId: errLogChannel,
-          threadTs: messageTs,
-          text: `❌ DM migration failed: ${errorMessage}`,
-          botToken: dmBotToken,
-        });
-      } catch (postError) {
-        logger.error('[MigrationDM] postMessage failed', {
-          error: postError instanceof Error ? postError.message : 'Unknown error',
-        });
-      }
-    }
-
-    return { success: false, error: errorMessage };
-  }
-}
+// DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
+// /**
+//  * Migrate DM / group-DM messages into a Xyne Space channel.
+//  *
+//  * Differences from `runMigration`:
+//  *  - Does NOT call `addChannelParticipantsBeforeMigration` (conversations.members
+//  *    fails for 1:1 DMs; participant provisioning is handled in syncDmService).
+//  *  - Does NOT post the final <!channel> announcement (not applicable for DMs).
+//  *  - `syncDate` is optional; falls back to 90 days ago.
+//  */
+// export async function runMigrationDm(input: DmMigrationInput): Promise<MigrationResult> {
+//   const { dmChannelId, xyneSpaceChannelId, userToken, userId, responseChannelId } = input;
+//
+//   // Use the DM creation timestamp so we capture full history from day 1.
+//   // Falls back to 1 year ago if Slack didn't return a created timestamp.
+//   const effectiveSyncDate = input.dmCreatedTimestamp
+//     ? new Date(input.dmCreatedTimestamp * 1000).toISOString().split('T')[0]
+//     : (() => {
+//         const d = new Date();
+//         d.setFullYear(d.getFullYear() - 1);
+//         return d.toISOString().split('T')[0];
+//       })();
+//
+//   logger.info('[MigrationDM] Starting DM migration', {
+//     dmChannelId,
+//     xyneSpaceChannelId,
+//     effectiveSyncDate,
+//     userId,
+//   });
+//
+//   let messageTs: string | null = null;
+//   let dmBotToken: string | undefined;
+//
+//   try {
+//     // Validate xyneSpaceChannelId exists in DB
+//     const channelRepo = new ChannelRepository();
+//     const xyneChannel = await channelRepo.findById(xyneSpaceChannelId);
+//     if (!xyneChannel) {
+//       const dmWsConfig = getBotConfigByWorkspaceId(config.defaultWorkspaceId || '');
+//       if (getEnableNotifications(config.defaultWorkspaceId) && userId && dmWsConfig.slackBotToken && responseChannelId) {
+//         const client = new WebClient(dmWsConfig.slackBotToken);
+//         await client.chat.postEphemeral({
+//           channel: responseChannelId,
+//           user: userId,
+//           text: '❌ Xyne channel does not exist in the database. Please provide a valid Xyne channel ID.',
+//         });
+//       }
+//       throw new Error('Xyne Space channel not found in database');
+//     }
+//
+//     const channelName = xyneChannel.name;
+//     const xyneSpaceWorkspaceId = xyneChannel.workspaceId;
+//     const dmWsConfig = getBotConfigByWorkspaceId(xyneSpaceWorkspaceId);
+//     dmBotToken = dmWsConfig.slackBotToken;
+//     // DM flow (sync-dm): prefer the caller-supplied channel so all updates land
+//     // in the dedicated sync-dm channel, not the generic workspace migration log.
+//     const dmLogChannelId = responseChannelId || dmWsConfig.slackMigrationLogChannelId || dmChannelId;
+//     const xyneSpaceChannelLink = `<${config.frontendUrl}/${xyneSpaceWorkspaceId}/chat/dir/${xyneSpaceChannelId}|${channelName}>`;
+//
+//     // Post thread-starter to log channel
+//     const blocks = getMigrationMessageBlocks({
+//       syncDate: effectiveSyncDate,
+//       userId,
+//       xyneSpaceChannelId: xyneSpaceChannelLink,
+//     });
+//     const fallbackText = getMigrationMessageFallbackText(effectiveSyncDate);
+//
+//     messageTs = getEnableNotifications(xyneSpaceWorkspaceId)
+//       ? await postMessage({ channelId: dmLogChannelId, text: fallbackText, blocks, botToken: dmBotToken })
+//       : null;
+//
+//     if (getEnableNotifications(xyneSpaceWorkspaceId) && messageTs) {
+//       await postMessage({
+//         channelId: dmLogChannelId,
+//         text: `🔄 DM migration initiated for <#${dmChannelId}> → ${xyneSpaceChannelLink}`,
+//         threadTs: messageTs,
+//         botToken: dmBotToken,
+//       });
+//     }
+//
+//     // Create time batches and process
+//     const batches = createTimeBatches(effectiveSyncDate);
+//
+//     if (getEnableNotifications(xyneSpaceWorkspaceId) && messageTs) {
+//       await postMessage({
+//         channelId: dmLogChannelId,
+//         text: `🔄 Processing ${batches.length} batch(es) of ${BATCH_SIZE_DAYS} days each`,
+//         threadTs: messageTs,
+//         botToken: dmBotToken,
+//       });
+//     }
+//
+//     const externalSourceName = buildSlackMigrationSourceName(dmChannelId, xyneSpaceChannelId);
+//     const migrationInput: MigrationInput = {
+//       channelId: dmChannelId,
+//       xyneSpaceChannelId,
+//       syncDate: effectiveSyncDate,
+//       userId,
+//       syncOptions: [
+//         'include_attachments',
+//         'include_threads',
+//         'include_deactivated_users',
+//         'include_bot_messages',
+//       ],
+//       userToken,
+//       // Defer the isMigrated flag to the end of this whole DM (see below).
+//       skipChannelMigratedUpdate: true,
+//     };
+//
+//     let totalMessages = 0;
+//     let anyBatchFailed = false;
+//
+//     for (let i = 0; i < batches.length; i++) {
+//       const batch = batches[i];
+//       try {
+//         const result = await processBatch(batch, migrationInput, externalSourceName, messageTs, dmLogChannelId, dmWsConfig.slackBotToken);
+//         totalMessages += result.messages;
+//
+//         if (i < batches.length - 1) {
+//           if (getEnableNotifications(xyneSpaceWorkspaceId) && messageTs) {
+//             await postMessage({
+//               channelId: dmLogChannelId,
+//               text: `⏳ Waiting ${BATCH_DELAY_MS / 1000}s before next batch…`,
+//               threadTs: messageTs,
+//               botToken: dmBotToken,
+//             });
+//           }
+//           await new Promise((resolve) => setTimeout(resolve, BATCH_DELAY_MS));
+//         }
+//       } catch (error) {
+//         anyBatchFailed = true;
+//         logger.error('[MigrationDM] Batch processing failed', {
+//           batch: `${batch.batchNumber}/${batch.totalBatches}`,
+//           error: error instanceof Error ? error.message : 'Unknown error',
+//         });
+//
+//         if (getEnableNotifications(xyneSpaceWorkspaceId) && messageTs) {
+//           await postMessage({
+//             channelId: dmLogChannelId,
+//             text: `❌ Batch ${batch.batchNumber}/${batch.totalBatches} failed: ${
+//               error instanceof Error ? error.message : 'Unknown error'
+//             }`,
+//             threadTs: messageTs,
+//             botToken: dmBotToken,
+//           });
+//         }
+//         // Continue with next batch
+//       }
+//     }
+//
+//     // Mark the channel fully migrated only if every batch succeeded. If any
+//     // batch failed, leave isMigrated=false so a re-run re-processes this DM.
+//     if (!anyBatchFailed) {
+//       try {
+//         const xyneChannel = await channelRepo.findById(xyneSpaceChannelId);
+//         const wasAlreadyMigrated = !!xyneChannel?.isMigrated;
+//         if (xyneChannel && !wasAlreadyMigrated) {
+//           await channelRepo.update(xyneSpaceChannelId, { isMigrated: true });
+//         }
+//         if (xyneChannel) {
+//           logger.info('analytics_event', {
+//             event: wasAlreadyMigrated ? 'dm_remigrated' : 'dm_migrated',
+//             timestamp: new Date().toISOString(),
+//             channelId: xyneSpaceChannelId,
+//             channelName: xyneChannel.name,
+//             // channel.projectId is decoupled; no project-name enrichment.
+//             channelProjectName: null,
+//             sourceType: 'slack',
+//           });
+//         }
+//         // Replace the `now` placeholder so the DM list sorts by the real last message time, not the migration run time.
+//         await channelRepo.recalculateLastActivityFromMessages(xyneSpaceChannelId);
+//         logger.info('[MigrationDM] Channel marked fully migrated', { xyneSpaceChannelId, dmChannelId });
+//       } catch (err) {
+//         logger.warn('[MigrationDM] Failed to mark channel migrated', {
+//           xyneSpaceChannelId,
+//           error: err instanceof Error ? err.message : err,
+//         });
+//       }
+//     } else {
+//       logger.warn('[MigrationDM] Some batches failed — channel left unmarked for re-run', { xyneSpaceChannelId, dmChannelId });
+//     }
+//
+//     if (getEnableNotifications(xyneSpaceWorkspaceId) && messageTs) {
+//       await postMessage({
+//         channelId: dmLogChannelId,
+//         text: `🎉 DM migration complete! Total messages migrated: ${totalMessages}`,
+//         threadTs: messageTs,
+//         botToken: dmBotToken,
+//       });
+//     }
+//
+//     logger.info('[MigrationDM] DM migration completed', { totalMessages, dmChannelId, fullyMigrated: !anyBatchFailed });
+//
+//     return { success: !anyBatchFailed, channelId: dmChannelId };
+//   } catch (error) {
+//     const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+//     logger.error('[MigrationDM] DM migration failed', { error: errorMessage });
+//
+//     // dmLogChannelId may not be set if error thrown before channel lookup.
+//     // Prefer the caller-supplied (sync-dm) channel so failures surface there too.
+//     const errLogChannel = responseChannelId || dmChannelId;
+//     if (messageTs && getEnableNotifications(config.defaultWorkspaceId)) {
+//       try {
+//         await postMessage({
+//           channelId: errLogChannel,
+//           threadTs: messageTs,
+//           text: `❌ DM migration failed: ${errorMessage}`,
+//           botToken: dmBotToken,
+//         });
+//       } catch (postError) {
+//         logger.error('[MigrationDM] postMessage failed', {
+//           error: postError instanceof Error ? postError.message : 'Unknown error',
+//         });
+//       }
+//     }
+//
+//     return { success: false, error: errorMessage };
+//   }
+// }

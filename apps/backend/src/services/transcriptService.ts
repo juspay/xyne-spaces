@@ -24,9 +24,15 @@ import {
   executeCallLlmOnce,
   executeCallLlmWithRetry,
   executeStreamingLlmRequest,
+  newSealedTranscriptNonce,
+  sealedTranscriptNumberedPlaceholder,
+  sealedTranscriptPlaceholder,
+  type CallLlmOptions,
+  type SealedTranscriptInput,
   type SummaryModelType,
 } from './callLlmRetry';
 import { isGatewayLlmEnabled } from '@/services/callAi/gatewayLlm';
+import { boundSealedTranscriptStats, type SealedTranscriptStats } from '@/services/sealedTranscriptStats';
 import { runWithDekPassthrough } from '@/services/encryption';
 import { callRecordingService } from '@/services/callRecordingService';
 import { callLabelService } from '@/services/callLabelService';
@@ -37,11 +43,12 @@ import { callSubject } from '@/utils/callTypeUtils';
 import { isTranscriptUnlinked } from '@/utils/transcriptUnlink';
 import { logDetailedSummaryFailed } from '@/services/detailedSummaryFailureLog';
 import { RECORDING_TITLE_PROMPT } from '@/services/recordingSummaryTemplates';
-import { acquireLock, releaseLock } from '@/utils/distributedLock';
+import { acquireLock, keepLockAlive, releaseLock } from '@/utils/distributedLock';
 import { mapWithConcurrency } from '@/utils/concurrency';
 // import { orgLLMCredentialService } from '@/services/orgLLMCredentialService'; // framework removed
 import type { DbCall } from '@/database/db';
 import { processCallWithSummaryTx } from '@/bypassAcl/transactions/transcriptService';
+import { recordCallSealedTranscriptEntryCount } from '@/bypassAcl/callServices';
 import { emitCallSummaryReadyToApp } from '@/services/callSummaryAppEventService';
 
 const SPEAKER_IDENTIFICATION_CAC_KEY = 'speaker_identification_config';
@@ -68,6 +75,53 @@ export interface TranscriptAttachmentMetadata {
 
 // Consolidation gap: if same speaker speaks within this gap, merge into single entry
 const TRANSCRIPT_CONSOLIDATION_GAP_SECONDS = 30;
+
+export { sealedTranscriptNumberedPlaceholder, sealedTranscriptPlaceholder };
+/** The encryption service's file container (XEF1): what a sealed transcript object starts with. */
+const FILE_CONTAINER_MAGIC = 'XEF1';
+/** The sealed object's custom metadata holding its stats (python-agent transcription/sealed.py). */
+const SEALED_STATS_METADATA = 'xyne-transcript-stats';
+
+/** Counts the agent writes in the sealed object's metadata: nothing about what was said. */
+export type { SealedTranscriptStats };
+
+/** The entry count of the sealed transcript last processed for a call (`calls.metadata`). */
+export function sealedEntryCountProcessed(call: Pick<DbCall, 'metadata'> | null | undefined): number {
+  const meta = call?.metadata;
+  const value = meta && typeof meta === 'object' && !Array.isArray(meta) ? (meta as Record<string, unknown>).sealedTranscriptEntryCount : undefined;
+  return typeof value === 'number' ? value : -1;
+}
+
+/**
+ * A sealed transcript's summary could not be made (an LLM, gateway or encryption-service
+ * failure). Its entry count is then not recorded, so the version is processed again: the queue
+ * job rethrows this to retry with backoff, and the webhook or reconcile can still pick it up later.
+ */
+export class SealedSummaryFailedError extends Error {
+  constructor(callId: string) {
+    super(`sealed summary failed for call ${callId}`);
+    this.name = 'SealedSummaryFailedError';
+  }
+}
+
+/**
+ * A call's sealed transcript (python-agent transcription/sealed.py): `sealed` is the object as
+ * stored (an XEF1 file container), base64-encoded, relayed to the encryption service and the
+ * viewer as-is. The backend reads only the stats in the object's metadata.
+ */
+export interface SealedTranscript {
+  callId: string;
+  /** The stored object, base64. */
+  sealed: string;
+  stats: SealedTranscriptStats;
+  /** This run's placeholder nonce (newSealedTranscriptNonce): only its tokens are filled in. */
+  nonce: string;
+}
+
+/** What a prompt's LLM call carries for `t`: the object as stored and this run's nonce. */
+export function sealedTranscriptInput(t: SealedTranscript): SealedTranscriptInput {
+  return { callId: t.callId, sealed: t.sealed, nonce: t.nonce };
+}
 
 // AI Summary prompt for call transcripts - Markdown format
 const CALL_SUMMARY_PROMPT = `
@@ -591,6 +645,55 @@ export class TranscriptService {
    *
    * TEST MODE: Set USE_TEST_TRANSCRIPT=true to use local transcript.json file
    */
+  sealedTranscriptPath(callId: string): string {
+    return `transcriptions/${callId}.sealed`;
+  }
+
+  /**
+   * The call's sealed transcript, or null when the agent wrote none (an unsealed call, or the
+   * plaintext .jsonl before sealing). The object is the encryption service's file container (XEF1)
+   * under the call's transcript key; it is read raw and relayed base64-encoded, and nothing here
+   * can or tries to open it. The stats come from the object's metadata. Throws on a malformed object.
+   */
+  async loadSealedTranscript(callId: string): Promise<SealedTranscript | null> {
+    const path = this.sealedTranscriptPath(callId);
+    if (!(await this.transcriptStorage.fileExists(path))) return null;
+    const [buffer, info] = await Promise.all([
+      this.transcriptStorage.getFileBuffer(path),
+      this.transcriptStorage.getFileMetadata(path),
+    ]);
+    if (buffer.subarray(0, FILE_CONTAINER_MAGIC.length).toString('latin1') !== FILE_CONTAINER_MAGIC) {
+      throw new Error(`Sealed transcript is not a file container: ${path}`);
+    }
+    // GCS and S3 both put custom metadata under `metadata` (S3 lower-cases the keys; ours are).
+    const statsText = (info?.metadata as Record<string, string> | undefined)?.[SEALED_STATS_METADATA];
+    let stats: Partial<Record<keyof SealedTranscriptStats, unknown>>;
+    try {
+      stats = JSON.parse(statsText ?? '') as Partial<Record<keyof SealedTranscriptStats, unknown>>;
+    } catch {
+      throw new Error(`Sealed transcript has no stats metadata: ${path}`);
+    }
+    // The metadata is not authenticated: its counts are bounded by the object's size.
+    const { stats: bounded, clamped } = boundSealedTranscriptStats(stats, buffer.length);
+    if (clamped) logger.warn(`[${callId}] sealed_transcript_stats_clamped`, { bytes: buffer.length });
+    logger.info(`[${callId}] sealed_transcript_loaded`, { bytes: buffer.length, entry_count: bounded.entryCount });
+    return { callId, sealed: buffer.toString('base64'), nonce: newSealedTranscriptNonce(), stats: bounded };
+  }
+
+  /**
+   * The call's sealed transcript object as stored (its XEF1 bytes, never opened here), streamed
+   * for the viewer's download; null when the agent wrote none.
+   */
+  async openSealedTranscriptObject(callId: string): Promise<AsyncIterable<Buffer> | null> {
+    const path = this.sealedTranscriptPath(callId);
+    if (!(await this.transcriptStorage.fileExists(path))) return null;
+    return (await this.transcriptStorage.createReadStream(path)) as unknown as AsyncIterable<Buffer>;
+  }
+
+  async transcriptIsSealed(callId: string): Promise<boolean> {
+    return this.transcriptStorage.fileExists(this.sealedTranscriptPath(callId));
+  }
+
   async retrieveTranscript(callId: string): Promise<string | null> {
     const storagePath = `transcriptions/${callId}.jsonl`;
     try {
@@ -898,11 +1001,12 @@ export class TranscriptService {
 
   async transcriptExists(callId: string): Promise<boolean> {
     try {
-      const [formatted, raw] = await Promise.all([
+      const [formatted, raw, sealed] = await Promise.all([
         this.transcriptStorage.fileExists(`attachments/${callId}_formatted.txt`),
         this.transcriptStorage.fileExists(`transcriptions/${callId}.jsonl`),
+        this.transcriptStorage.fileExists(this.sealedTranscriptPath(callId)),
       ]);
-      return formatted || raw;
+      return formatted || raw || sealed;
     } catch (error) {
       logger.error(`Failed to check transcript existence for ${callId}:`, error);
       return false;
@@ -1122,7 +1226,7 @@ export class TranscriptService {
     callId?: string,
     modelType?: SummaryModelType,
     workspaceId?: string,
-    options: { sealed?: { workspaceId: string } } = {},
+    options: { sealed?: CallLlmOptions['sealed'] } = {},
   ): Promise<string | null> {
     const callCreator = await this.getCallCreatorName(callId);
     const prompt = CALL_SUMMARY_PROMPT
@@ -1170,7 +1274,7 @@ export class TranscriptService {
     callId?: string,
     promptTemplate = CALL_TITLE_PROMPT,
     modelType?: SummaryModelType,
-    options: { sealed?: { workspaceId: string } } = {},
+    options: { sealed?: CallLlmOptions['sealed'] } = {},
   ): Promise<string | null> {
     // A transcript of sealed messages stays SealedText: its parts go in place of {transcript}.
     const at = promptTemplate.indexOf('{transcript}');
@@ -1206,7 +1310,7 @@ export class TranscriptService {
     transcript: string,
     callId?: string,
     modelType?: SummaryModelType,
-    options: { sealed?: { workspaceId: string } } = {},
+    options: { sealed?: CallLlmOptions['sealed'] } = {},
   ): Promise<string | null> {
     return this.generateCallTitle(transcript, callId, RECORDING_TITLE_PROMPT, modelType, options);
   }
@@ -1492,9 +1596,16 @@ export class TranscriptService {
     titleInput: string,
     conversationId: string,
     callMessageId: string,
-  ): Promise<void> {
+    sealedTranscript?: SealedTranscript,
+  ): Promise<{ summaryOk: boolean }> {
     const callId = call.externalId;
-    const sealed = { workspaceId: call.workspaceId };
+    // A sealed transcript goes to the encryption service as the agent stored it; the prompts
+    // carry only its placeholders. The detailed-summary canvas is built from the reply, as for
+    // every canvas; its citation chips carry segment numbers, filled in by the viewer's browser.
+    const sealed = {
+      workspaceId: call.workspaceId,
+      ...(sealedTranscript ? { transcript: sealedTranscriptInput(sealedTranscript) } : {}),
+    };
     const threw = (event: string) => (error: unknown): null => {
       logger.error(`[${callId}] ${event}`, { path: 'live_call', error: error instanceof Error ? error.message : String(error) });
       return null;
@@ -1504,10 +1615,26 @@ export class TranscriptService {
       call.title || call.callType === CallType.HEADLESS
         ? null
         : this.generateCallTitle(titleInput, callId, undefined, undefined, { sealed }).catch(threw('generate_title_threw')),
-      callDocumentService.generateAndPostDetailedSummary(callId, formattedTranscript, conversationId).catch((error) => {
-        logDetailedSummaryFailed(callId, 'unexpected_error', error);
-        return null;
-      }),
+      callDocumentService
+        .generateAndPostDetailedSummary(
+          callId,
+          formattedTranscript,
+          conversationId,
+          undefined,
+          sealedTranscript
+            ? {
+                sealed: {
+                  workspaceId: call.workspaceId,
+                  transcript: sealedTranscriptInput(sealedTranscript),
+                  segmentCount: sealedTranscript.stats.segmentCount ?? sealedTranscript.stats.entryCount,
+                },
+              }
+            : {},
+        )
+        .catch((error) => {
+          logDetailedSummaryFailed(callId, 'unexpected_error', error);
+          return null;
+        }),
     ]);
 
     // A rename made while the LLM was working wins.
@@ -1559,10 +1686,25 @@ export class TranscriptService {
       summary: aiSummary ? 'ok' : 'failed',
       title: call.title ? 'kept' : title ? 'ok' : generatedTitle ? 'discarded' : 'failed',
       detailedSummary: detailedOk ? 'ok' : 'failed',
+      transcript: sealedTranscript ? 'sealed' : 'plaintext',
     });
+    if (sealedTranscript) {
+      logger.info(`[${callId}] e2ee: backend_outputs_stored`, {
+        path: 'live_call',
+        // The backend holds the transcript only as the agent sealed it. It does read one reply in
+        // plaintext, the detailed summary's (to build the canvas), and a prompt can make a reply
+        // repeat the transcript: this protects storage and a passive backend, not a compromised one.
+        transcriptHeldByBackend: 'sealed_only',
+        plaintextReplyRead: detailedOk ? 'detailed_summary' : 'none',
+        aiSummaryStored: aiSummary ? (/^ENC:v\d+\|/.test(aiSummary) ? 'ciphertext' : 'PLAINTEXT') : 'none',
+        titleStored: title ? (/^ENC:v\d+\|/.test(title) ? 'ciphertext' : 'PLAINTEXT') : 'none',
+        detailedSummaryCanvas: detailedOk ? 'written' : 'failed',
+      });
+    }
     if (detailedOk && detailedSummary.rawSummary) {
       await emitCallSummaryReadyToApp(callId, detailedSummary.rawSummary);
     }
+    return { summaryOk: aiSummary !== null };
   }
 
   async postSummaryAsReply(
@@ -1828,6 +1970,26 @@ export class TranscriptService {
         return;
       }
 
+      // A sealed transcript: compare the header's count with what was last processed.
+      const sealed = await this.loadSealedTranscript(callId).catch((error) => {
+        logger.error(`[${callId}] transcript_reconcile_retrieve_failed`, { error, transcript: 'sealed' });
+        return null;
+      });
+      if (sealed) {
+        const processed = sealedEntryCountProcessed(await repositories.calls.findByExternalId(callId));
+        if (sealed.stats.entryCount <= processed) {
+          logger.info(`[${callId}] transcript_reconcile_skipped`, {
+            reason: 'already_processed',
+            gcs_entry_count: sealed.stats.entryCount,
+            stored_entry_count: processed,
+            transcript: 'sealed',
+          });
+          return;
+        }
+        await this.processCallWithSummary(callId, callMessage.messageId, true);
+        return;
+      }
+
       // What GCS currently holds (whatever the agent streamed before it stopped).
       // Treat a missing/failed fetch as "nothing to reconcile" rather than an error.
       let content: string | null = null;
@@ -1885,6 +2047,8 @@ export class TranscriptService {
     const paths = [
       `transcriptions/${callId}.jsonl`,
       `transcriptions/${callId}_identified.jsonl`,
+      this.sealedTranscriptPath(callId),
+      `transcriptions/${callId}_identified.sealed`,
       `attachments/${callId}_formatted.txt`,
       `attachments/${callId}_identified_formatted.txt`,
     ];
@@ -1923,6 +2087,155 @@ export class TranscriptService {
    * Best-effort: a queue failure is logged, never thrown, so it can run from
    * both the normal tail of processing and the solo-call early exit.
    */
+  /**
+   * processCallWithSummary for a sealed transcript. The backend sees only the header's counts:
+   * the prompts carry the transcript's placeholders and the encryption service fills them in
+   * while sealing the request for the egress proxy, so this needs the gateway.
+   *
+   * Made here: the summary and title (stored as the workspace-DEK ciphertext the gateway returns),
+   * the template choice (read as a fact, never as text) and the detailed-summary canvas (its reply
+   * is read here, as every canvas is; citation chips carry segment numbers, filled in by the
+   * viewer's browser). Not done (each needs the text here): the plaintext transcript attachment,
+   * ticket suggestions, labels, Pulse and search indexing. Viewers open the transcript in the
+   * browser (POST /calls/:callId/sealed-transcript).
+   *
+   * Threat model: the transcript is never stored, logged or held in plaintext by the backend, so
+   * the database, GCS, Redis, logs and a passive backend never have it. A compromised backend
+   * does not get that guarantee: it writes the prompts (a regenerate's custom prompt too) and
+   * reads the detailed summary's reply, so a prompt asking for the transcript would get it back.
+   */
+  private async processSealedTranscript(
+    call: DbCall,
+    conversationId: string,
+    messageId: string,
+    sealedTranscript: SealedTranscript,
+  ): Promise<void> {
+    const callId = call.externalId;
+    const { stats } = sealedTranscript;
+    logger.info(`[${callId}] sealed_transcript_processing`, {
+      entry_count: stats.entryCount,
+      speaker_count: stats.speakerCount,
+      duration_seconds: stats.durationSeconds,
+      chars: stats.charCount,
+    });
+    if (stats.entryCount === 0) {
+      logger.warn(`[${callId}] ai_summary_skipped`, { reason: 'no_transcript_entries', transcript: 'sealed' });
+      return;
+    }
+    // The webhook fires twice and the reconcile once more: only a longer transcript reprocesses.
+    const fresh = await repositories.calls.findByExternalId(callId);
+    const processed = sealedEntryCountProcessed(fresh);
+    if (stats.entryCount <= processed) {
+      logger.info(`[${callId}] transcript_processing_skipped`, {
+        reason: 'already_processed',
+        entry_count: stats.entryCount,
+        stored_entry_count: processed,
+        transcript: 'sealed',
+      });
+      return;
+    }
+    // The transcript file on the call message, as for an unsealed call (whatever the AI does next).
+    await this.attachSealedTranscript(call, conversationId, messageId, sealedTranscript);
+    const aiSkip = await repositories.calls.getPostCallAiSkipReason(call);
+    if (aiSkip.reason) {
+      logger.info(`[${callId}] ai_summary_skipped`, {
+        reason: aiSkip.reason,
+        joined_count: aiSkip.joinedCount,
+        duration_seconds: aiSkip.durationSeconds,
+        transcript: 'sealed',
+      });
+      return;
+    }
+    if (!isGatewayLlmEnabled()) {
+      logger.error(`[${callId}] ai_summary_skipped`, { reason: 'sealed_transcript_needs_gateway', transcript: 'sealed' });
+      return;
+    }
+
+    const transcriptToken = sealedTranscriptPlaceholder(sealedTranscript);
+    let titleInput = transcriptToken;
+    if (call.callOrigin === CallOrigin.CONVERSATION && conversationId) {
+      const conversationMessages = await this.formatConversationMessagesForTitle(conversationId).catch(() => null);
+      if (conversationMessages) {
+        titleInput = `CONVERSATION CONTEXT:\n${conversationMessages}\n\nCALL TRANSCRIPT:\n${transcriptToken}`;
+      }
+    }
+    const { summaryOk } = await this.generateSealedCallOutputs(
+      call,
+      transcriptToken,
+      titleInput,
+      conversationId,
+      messageId,
+      sealedTranscript,
+    );
+    logger.info(`[${callId}] transcript_indexing_skipped`, { reason: 'sealed_transcript' });
+    // Recorded only once the summary is stored: a failed run leaves the version unprocessed, so a
+    // retry makes it (the title is kept once written; the canvas and reply are updated in place).
+    if (!summaryOk) throw new SealedSummaryFailedError(callId);
+    try {
+      await recordCallSealedTranscriptEntryCount(call.id, stats.entryCount);
+    } catch (error) {
+      logger.error(`[${callId}] sealed_entry_count_save_failed`, { error });
+    }
+  }
+
+  /**
+   * The call message's transcript file for a sealed transcript. It holds no text: it points at the
+   * agent's sealed object (`metadata.sealed`, `callId`), which only the viewer's browser opens
+   * (POST /calls/:callId/sealed-transcript); the dashboard never downloads it through the server.
+   * Created once, then updated in place as the transcript grows. Never fails the summary.
+   */
+  private async attachSealedTranscript(
+    call: DbCall,
+    conversationId: string,
+    messageId: string,
+    sealedTranscript: SealedTranscript,
+  ): Promise<void> {
+    const callId = call.externalId;
+    const { stats } = sealedTranscript;
+    try {
+      if (!call.channelId) return;
+      const metadata = {
+        callId,
+        type: 'transcript',
+        sealed: true,
+        duration: Math.round(stats.durationSeconds),
+        participantCount: stats.speakerCount,
+        entryCount: stats.entryCount,
+      };
+      const url = this.sealedTranscriptPath(callId);
+      const existing = await repositories.messageAttachments.findTranscriptByCallId(callId);
+      if (existing) {
+        const version = ((existing.metadata as { version?: number } | null)?.version ?? 1) + 1;
+        await repositories.messageAttachments.update(existing.id, {
+          url,
+          size: stats.charCount,
+          metadata: { ...metadata, version, lastUpdatedAt: new Date().toISOString() },
+        });
+        logger.info(`[${callId}] sealed_transcript_attachment_updated`, { attachment_id: existing.id, version });
+      } else {
+        const attachment = await repositories.messageAttachments.create({
+          entityId: messageId,
+          entityType: AttachmentEntityType.CHAT,
+          originalFilename: 'call_transcript.txt',
+          size: stats.charCount,
+          mimetype: 'text/plain',
+          url,
+          uploadedByUserId: call.createdByUserId,
+          createdBy: call.createdByUserId,
+          storageProvider: config.fileStorage.provider,
+          conversationId,
+          channelId: call.channelId,
+          workspaceId: call.workspaceId,
+          metadata: { ...metadata, version: 1, createdAt: new Date().toISOString() },
+        });
+        logger.info(`[${callId}] sealed_transcript_attachment_created`, { attachment_id: attachment.id });
+      }
+      await repositories.messages.update(messageId, { hasAttachment: true });
+    } catch (error) {
+      logger.error(`[${callId}] sealed_transcript_attachment_failed`, { error });
+    }
+  }
+
   private async queueTranscriptIndexing(
     call: Pick<DbCall, 'id' | 'externalId' | 'channelId' | 'createdByUserId'>,
   ): Promise<void> {
@@ -1958,7 +2271,9 @@ export class TranscriptService {
   async processCallWithSummary(
     callId: string,
     messageId: string,
-    hasTranscript: boolean = true
+    hasTranscript: boolean = true,
+    /** The queue job: rethrow a failed sealed summary so Bull retries it with backoff. */
+    options: { rethrowSealedSummaryFailure?: boolean } = {},
   ): Promise<void> {
     // Serialize processing per call. The room_finished reconcile (deferred ~30s) can still
     // race the agent's transcript-ready webhook — itself fired twice (initial + post-STT-drain)
@@ -1979,6 +2294,9 @@ export class TranscriptService {
       });
       return;
     }
+    // A run (LLM calls) can outlast the TTL: keep the lock held until it ends, so a queue retry
+    // or the reconcile cannot start a second run alongside it.
+    const stopKeepingLock = keepLockAlive(lockHandle, 180);
 
     let pendingDetailedSummary:
       | ReturnType<typeof callDocumentService.generateAndPostDetailedSummary>
@@ -2025,6 +2343,13 @@ export class TranscriptService {
 
       if (!hasTranscript) {
         logger.warn('transcript_processing_skipped', { call_id: callId, reason: 'agent_reported_no_transcript' });
+        return;
+      }
+
+      // A sealed transcript (TRANSCRIPT_SEALING_ENABLED) is never read here: only its stats.
+      const sealedTranscript = await this.loadSealedTranscript(callId);
+      if (sealedTranscript) {
+        await this.processSealedTranscript(call, callMessage.conversationId, messageId, sealedTranscript);
         return;
       }
 
@@ -2304,6 +2629,7 @@ export class TranscriptService {
 
     } catch (error) {
       logger.error(`[${callId}] process_call_with_summary_failed`, { error: error, stack: error instanceof Error ? error.stack : undefined });
+      if (error instanceof SealedSummaryFailedError && options.rethrowSealedSummaryFailure) throw error;
       // Don't re-throw - the transcript was already processed successfully
     } finally {
       // Once started, keep the per-call lock until detailed generation settles.
@@ -2319,6 +2645,7 @@ export class TranscriptService {
           });
         }
       }
+      stopKeepingLock();
       await releaseLock(lockHandle);
     }
   }

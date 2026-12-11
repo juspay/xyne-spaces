@@ -9,8 +9,9 @@ import { CONFIG } from "../../config.js";
 import { errMsg } from "../../lib/errors.js";
 import { decrypt } from "../../crypto.js";
 import { createLogger } from "../../logger.js";
-import { SpacesApiError, isFlowSchemaRejection } from "../../mcp/servers/xyne-spaces-client.js";
+import { SpacesApiError, isFlowSchemaRejection } from "xyne-claw-shared/mcp/xyne-spaces-client";
 import { botBearer, spacesBotUrl, type BotRef } from "../../lib/spaces-bot.js";
+import { internalFetch } from "../../lib/safe-fetch.js";
 
 // Re-export so callers (webhook.ts) can branch on `err.status` / detect a
 // flow-schema rejection from the same module they import the fetch helpers.
@@ -35,7 +36,7 @@ export async function spacesAppFetchMultipart(path: string, form: FormData, bot:
   const url = spacesBotUrl(path);
 
   return withSpaces5xxRetry(`POST ${path} (multipart)`, async () => {
-    const res = await fetch(url, {
+    const res = await internalFetch(url, {
       method: "POST",
       headers: {
         // Do NOT set Content-Type — let fetch set it with the multipart boundary
@@ -56,7 +57,7 @@ export async function spacesAppFetchMultipart(path: string, form: FormData, bot:
 
 export async function spacesAppFetchGet(path: string, bot: BotRef): Promise<unknown> {
   const url = spacesBotUrl(path);
-  const res = await fetch(url, {
+  const res = await internalFetch(url, {
     headers: { Authorization: `Bearer ${await botBearer(bot)}` },
     signal: AbortSignal.timeout(15_000),
   });
@@ -71,7 +72,7 @@ export async function spacesAppFetch(path: string, body: Record<string, unknown>
   const url = spacesBotUrl(path);
 
   return withSpaces5xxRetry(`POST ${path}`, async () => {
-    const res = await fetch(url, {
+    const res = await internalFetch(url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

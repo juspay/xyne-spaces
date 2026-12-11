@@ -1,6 +1,6 @@
-import { NextFunction, Request, Response } from 'express';
+import { Request, Response } from 'express';
 import { currentWorkspaceId } from '@/database/tenant/context';
-import { ContractError, sendCoreAnswer } from '@/framework/api';
+import { ContractError } from '@/framework/api';
 import type { AuthenticatedUser } from '@/types/express';
 import { PrismaClientKnownRequestError } from '@prisma/client/runtime/library';
 import { TicketRepository, emitTicketCreated } from '../database/repositories/ticketRepository';
@@ -13,19 +13,11 @@ import { ChannelParticipantRepository } from '../database/repositories/channelPa
 import { MessageRepository } from '../database/repositories/messageRepository';
 import { MessageAttachmentRepository } from '../database/repositories/messageAttachmentRepository';
 import { EmailRepository } from '../database/repositories/emailRepository';
-import { telephonyEmailService } from '@/services/ozonetel/telephonyEmailService';
-import { callTranscriptionService } from '@/services/ozonetel/callTranscriptionService';
 import { ReleaseRepository } from '../database/repositories/releaseRepository';
 import { getGroupedTagsWithConfig, DESK_EMAIL_SOURCE_TYPE, deskEmailConfigKey } from '@/tags';
 import {
   CreateTicketRequest,
   GetTicketDetailsResponse,
-  TicketBoardSuggestionRequest,
-  TicketBoardCandidate,
-  TicketBoardAnalysis,
-  TicketBoardSuggestionResponse,
-  TicketDuplicateCheckRequest,
-  TicketDuplicateCheckResponse,
 } from '../types/ticket';
 import { evaluateAssignmentRule } from '../utils/assignmentEngine';
 import { syncUserWorkload, syncWorkloadForTicket } from '../utils/workloadUtils';
@@ -50,7 +42,6 @@ import { uploadFiles, UploadedFileResult } from '../services/fileUploadService';
 import { superpositionClient } from '@/services/superpositionClient';
 import { randomUUID } from 'crypto';
 import { createFormEntityValues } from '@/database/repositories/formEntityValueRepository';
-import { activityService } from '@/services/activity/activityService';
 import { entityLinkOwnerSchema, type EntityLinkOwner } from '@xyne/shared';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { ticketSchema, fileSchema, SubApp } from '@/vespa/src/types';
@@ -62,9 +53,6 @@ import { db } from '@/database/client';
 import { NAMESPACE } from '@/vespa/vespaConfig';
 import { DatabaseClient } from '@/database/client';
 import { ticketDuplicateService, type DuplicateScopeFieldValue } from '@/services/ticketDuplicateService';
-import { ticketBoardService } from '@/services/ticketBoardService';
-import { suggestTicketFields, type TicketFieldSuggestionInput } from '@/services/ticketFieldSuggestions';
-import { AgentsConfig } from '@/agents/config';
 import { BaseTicketType,
   FormContextType,
   FormEntityType,
@@ -82,15 +70,8 @@ import { BaseTicketType,
   AccessType,
 } from '@xyne/shared';
 import { isReleaseTicket } from '@xyne/shared';
-import { backlogFlowGroup, skipFlowGroup } from '@/services/flowCascadeService';
 import { AppError } from '@/middleware/errorHandler';
 
-import { z } from 'zod';
-
-const AddAttachmentsFromConversationBodySchema = z.object({
-  sourceConversationId: z.string().min(1, 'sourceConversationId is required'),
-  sourceMessageId: z.string().min(1).optional(),
-});
 import { userActivityTrackingService } from '@/services/userActivityTrackingService';
 import { ticketService } from '@/services/ticketService';
 import { emailService } from '@/services/emailService';
@@ -100,12 +81,9 @@ import { createTicketTx, TicketCreateAccessError } from '@/bypassAcl/transaction
 import type { DbTicket } from '@/database/db';
 import { mergeTicketTx } from '@/bypassAcl/transactions/controllersTicketController';
 import { unmergeTicketTx } from '@/bypassAcl/transactions/controllersTicketController';
-import { acquireLock, releaseLock } from '@/utils/distributedLock';
 
 
 export const prisma = DatabaseClient.getInstance();
-
-const RECHECK_DUPLICATES_LOCK_TTL_SECONDS = 120;
 
 type MyTicketBoardOption = {
   id: string;
@@ -306,10 +284,6 @@ export class TicketController {
     return ticket;
   }
 
-  getMyTicketBoardIds = async (req: Request, res: Response): Promise<void> => {
-    await sendCoreAnswer(res, () => this.myTicketBoardIds(req.user));
-  };
-
   /**
    * Boards holding non-support tickets the caller created or is assigned, newest first
    * (GET /tickets/my-board-ids, and the typed GET /tickets/claw/my-board-ids). Refusals are
@@ -387,18 +361,6 @@ export class TicketController {
       throw new ContractError(500, { error: 'Failed to fetch board ids' });
     }
   }
-
-  getBoardTicketFields = async (req: Request, res: Response): Promise<void> => {
-    try {
-      res.status(200).json(await this.boardTicketFields(req.user, String(req.query.boardId ?? '')));
-    } catch (error) {
-      if (error instanceof ContractError) {
-        res.status(error.status).json(error.body);
-        return;
-      }
-      throw error;
-    }
-  };
 
   /**
    * A board's ticket form fields (GET /tickets/board-fields, and the typed
@@ -535,10 +497,8 @@ export class TicketController {
         metadata,
         closedAt,
         closedBy,
-        sourceConversationId,
         sourceMessageId,
         channelId,
-        excludedChatAttachmentIds,
         draftAttachmentIds,
         tags,
         parentTicketId,
@@ -549,11 +509,6 @@ export class TicketController {
       let projectId = clientProjectId;
 
       const fromTicketsTab = body.fromTicketsTab === true || body.fromTicketsTab === 'true';
-
-      // Validate excludedChatAttachmentIds if provided
-      if (excludedChatAttachmentIds && !Array.isArray(excludedChatAttachmentIds)) {
-        return { status: 400, body: { error: 'Invalid format for excludedChatAttachmentIds. Must be an array of strings.' } };
-      }
 
       // Validate draftAttachmentIds if provided
       if (draftAttachmentIds && !Array.isArray(draftAttachmentIds)) {
@@ -604,8 +559,17 @@ export class TicketController {
       if (!description) return { status: 400, body: { error: 'Description is required' } };
       if (!projectId) return { status: 400, body: { error: 'ProjectId is required' } };
 
-      if (!channelId && !sourceConversationId) {
-        return { status: 400, body: { error: 'Either channelId or sourceConversationId is required' } };
+      // Creating a ticket from a message or thread was removed. Refuse rather than ignore the field,
+      // so an old client does not silently get an unrelated ticket.
+      if (body.sourceConversationId) {
+        return { status: 400, body: {
+          error: 'Creating a ticket from a message is no longer supported',
+          code: 'TICKET_FROM_MESSAGE_UNSUPPORTED',
+        } };
+      }
+
+      if (!channelId) {
+        return { status: 400, body: { error: 'channelId is required' } };
       }
 
       // Validate multi-repo release config before the ticket exists (and the 201
@@ -684,27 +648,12 @@ export class TicketController {
         }
       }
 
-      // Determine the actual channel to check its type
-      let actualChannelId = channelId;
-      if (sourceConversationId) {
-        const sourceConv = await this.conversationRepository.findById(sourceConversationId);
-        if (sourceConv) {
-          if (channelId && channelId !== sourceConv.channelId) {
-            return { status: 400, body: {
-              error: 'channelId does not match the channel of sourceConversationId',
-              code: 'CHANNEL_CONVERSATION_MISMATCH',
-            } };
-          }
-          actualChannelId = sourceConv.channelId;
-        }
-      }
-
       // Validate boardId based on channel type
       let boardId = body.boardId as string | undefined;
       if (!boardId) {
         let isSupportChannel = false;
-        if (actualChannelId) {
-          const channel = await this.channelRepository.findById(actualChannelId);
+        if (channelId) {
+          const channel = await this.channelRepository.findById(channelId);
           isSupportChannel = channel?.type === ChannelType.SUPPORT;
         }
 
@@ -726,7 +675,7 @@ export class TicketController {
         const otherChannelConfig = await db.application.findFirst({
           where: {
             mainReleaseBoardId: { in: releaseBoardIds },
-            NOT: { channelId: actualChannelId ?? '' },
+            NOT: { channelId: channelId ?? '' },
           },
           select: { id: true },
         });
@@ -795,33 +744,6 @@ export class TicketController {
         uploadedFiles = await uploadFiles(files, undefined, fileMetadata);
       }
 
-      // Validate conversation access before transaction
-      let validatedConversation: any = null;
-      if (sourceConversationId) {
-        validatedConversation = await this.conversationRepository.findById(sourceConversationId);
-
-        if (!validatedConversation) {
-          return { status: 400, body: { error: 'Source conversation not found' } };
-        }
-
-        // 🔒 SECURITY FIX: ENFORCE CONVERSATION ACCESS CONTROL
-        // Check if user has access to the conversation via channel participation
-        const channel = await this.channelRepository.findById(validatedConversation.channelId);
-
-        if (channel && channel.visibility === 'PRIVATE') {
-          const isParticipant = await this.channelParticipantRepository.isParticipant(
-            validatedConversation.channelId,
-            userId
-          );
-          if (!isParticipant) {
-            return { status: 403, body: {
-              error: 'Access denied - you do not have permission to access this conversation',
-              code: 'NOT_CONVERSATION_PARTICIPANT',
-            } };
-          }
-        }
-      }
-
       if (sourceMessageId) {
         const sourceMessage = await this.messageRepository.findById(sourceMessageId);
         if (!sourceMessage || sourceMessage.workspaceId !== input.user.workspaceId) {
@@ -854,9 +776,7 @@ export class TicketController {
             // Full role assignment will be done after ticket creation
             pendingFullRoleAssignment = true;
           } else {
-            // The ticket lands in the source conversation's channel when one is given, else in channelId.
-            const ticketChannelId: string | null = (sourceConversationId ? validatedConversation?.channelId : channelId) ?? null;
-            const assignmentResult = await evaluateAssignmentRule(userGroupId, boardId, undefined, undefined, projectId, ticketChannelId);
+            const assignmentResult = await evaluateAssignmentRule(userGroupId, boardId, undefined, undefined, projectId, channelId);
             if (assignmentResult.assignedUserId) {
               finalAssignedTo = assignmentResult.assignedUserId;
             }
@@ -898,16 +818,12 @@ export class TicketController {
         }
       }
 
-      // The one channel this ticket is created in. Everything below (the access check and the
-      // attachment rows written inside the transaction) uses this, never the raw request channelId.
-      const effectiveChannelId = sourceConversationId ? validatedConversation?.channelId : channelId;
-
       // Wrap all database operations in a transaction for data integrity
       let ticket: Awaited<ReturnType<typeof createTicketTx>>['ticket'];
       try {
-        ({ ticket } = await createTicketTx(projectId, sourceConversationId, validatedConversation, this, requestedTicketId, title, description, userId, finalAssignedTo, userGroupId, boardId, effectiveStatusV2, priority, eta, metadata, closedAt, closedBy, sourceMessageId, effectiveTicketType, effectiveStageName, dynamicFields, formFieldChangesForEmit, effectiveChannelId, excludedChatAttachmentIds, entityLinkOwner, fromTicketsTab, initialMessageId, board, uploadedFiles, draftAttachmentIds, {
+        ({ ticket } = await createTicketTx(projectId, this, requestedTicketId, title, description, userId, finalAssignedTo, userGroupId, boardId, effectiveStatusV2, priority, eta, metadata, closedAt, closedBy, sourceMessageId, effectiveTicketType, effectiveStageName, dynamicFields, formFieldChangesForEmit, channelId, entityLinkOwner, fromTicketsTab, initialMessageId, board, uploadedFiles, draftAttachmentIds, {
           workspaceId: input.user.workspaceId,
-          channelId: effectiveChannelId,
+          channelId,
           boardId,
           isGuest: input.user.role === 'GUEST',
           trustedChannelId: supportChannelId,
@@ -930,11 +846,7 @@ export class TicketController {
       // not be published before the transaction above commits.
       void emitTicketCreated(ticket, formFieldChangesForEmit, ticket.createdBy);
 
-      if (sourceConversationId) {
-        void activityService.fillSdlcOwner(sourceConversationId, validatedConversation.channelId);
-      }
-
-      const ticketChannelId = sourceConversationId ? validatedConversation.channelId : channelId;
+      const ticketChannelId = channelId;
       if (ticketChannelId) {
         try {
           await this.channelRepository.updateLastActivity(ticketChannelId);
@@ -1248,40 +1160,8 @@ export class TicketController {
   }
 
   /**
-   * Move every live descendant of a Flow run group to backlog.
-   * POST /api/tickets/:ticketId/flow-groups/:groupId/backlog
-   */
-  backlogFlowGroup = async (
-    req: Request,
-    res: Response,
-    next: NextFunction
-  ): Promise<void> => {
-    try {
-      res.status(200).json(await backlogFlowGroup(this.flowGroupAction(req.user, req.params.ticketId, req.params.groupId)));
-    } catch (error) {
-      next(error);
-    }
-  };
-
-  /**
-   * Skip every non-terminal descendant of a Flow run group.
-   * POST /api/tickets/:ticketId/flow-groups/:groupId/skip
-   */
-  skipFlowGroup = async (
-    req: Request,
-    res: Response,
-    next: NextFunction
-  ): Promise<void> => {
-    try {
-      res.status(200).json(await skipFlowGroup(this.flowGroupAction(req.user, req.params.ticketId, req.params.groupId)));
-    } catch (error) {
-      next(error);
-    }
-  };
-
-  /**
-   * A Flow run group action's input, checked (the two routes above, and the typed
-   * POST /tickets/claw/:ticketId/flow-groups/:groupId/{backlog,skip}). Refusals are thrown
+   * A Flow run group action's input, checked (the typed POST
+   * /tickets/:ticketId/flow-groups/:groupId/{backlog,skip} and their Claw twins). Refusals are thrown
    * AppErrors, answered by the app's error handler.
    */
   flowGroupAction(
@@ -1300,46 +1180,47 @@ export class TicketController {
     return { rootTicketId, groupId, actorUserId: userId, workspaceId };
   }
 
-  /**
-     * Update a ticket
-     * PATCH /api/tickets/:ticketId
-     *
-     * Path params:
-     * - ticketId: ID of the ticket to update
-     * - workspaceID
-     *
-     * Body (at least one update field required):
-     * - assigneeId: string - New assignee user ID
-     * - stage: string - New stage name (must exist on ticket's board)
-     * - groupId: string - User group ID to assign
-     * - title: string - New title
-     * - description: string - New description
-     * - priority: string - LOW | MEDIUM | HIGH | CRITICAL
-     * - status: string - TODO | STARTED | PAUSED | CANCELLED | COMPLETED
-     * - eta: string - Due date as ISO 8601 string
-     */
-  updateTicket = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const outcome = await this.applyTicketUpdate(req.user, req.params.ticketId, req.body ?? {});
-      res.status(outcome.status).json(outcome.body);
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
-      logger.error('[TicketController] Error updating ticket:', {
-        error: errorMessage,
-        ticketId: req.params.ticketId,
-        userId: req.user?.id,
-      });
-      res.status(500).json({
-        error: 'Internal server error',
-        code: 'INTERNAL_ERROR',
-        message: errorMessage,
-      });
-    }
-  };
+  // DISABLED: route removed (/api/sdk); kept for reference. Re-enable by uncommenting.
+  // /**
+  //    * Update a ticket
+  //    * PATCH /api/tickets/:ticketId
+  //    *
+  //    * Path params:
+  //    * - ticketId: ID of the ticket to update
+  //    * - workspaceID
+  //    *
+  //    * Body (at least one update field required):
+  //    * - assigneeId: string - New assignee user ID
+  //    * - stage: string - New stage name (must exist on ticket's board)
+  //    * - groupId: string - User group ID to assign
+  //    * - title: string - New title
+  //    * - description: string - New description
+  //    * - priority: string - LOW | MEDIUM | HIGH | CRITICAL
+  //    * - status: string - TODO | STARTED | PAUSED | CANCELLED | COMPLETED
+  //    * - eta: string - Due date as ISO 8601 string
+  //    */
+  // updateTicket = async (req: Request, res: Response): Promise<void> => {
+  //   try {
+  //     const outcome = await this.applyTicketUpdate(req.user, req.params.ticketId, req.body ?? {});
+  //     res.status(outcome.status).json(outcome.body);
+  //   } catch (error) {
+  //     const errorMessage = error instanceof Error ? error.message : String(error);
+  //     logger.error('[TicketController] Error updating ticket:', {
+  //       error: errorMessage,
+  //       ticketId: req.params.ticketId,
+  //       userId: req.user?.id,
+  //     });
+  //     res.status(500).json({
+  //       error: 'Internal server error',
+  //       code: 'INTERNAL_ERROR',
+  //       message: errorMessage,
+  //     });
+  //   }
+  // };
 
   /**
-   * A ticket's update, from the request body (PATCH /tickets/:ticketId, and the typed
-   * PATCH /tickets/claw/:ticketId). `description` is plaintext or workspace-DEK ciphertext and is
+   * A ticket's update, from the request body (POST /tickets/:ticketId, and the typed
+   * POST /tickets/claw/:ticketId). `description` is plaintext or workspace-DEK ciphertext and is
    * stored as given. The answer is returned, never written: refusals as their status and body.
    */
   async applyTicketUpdate(
@@ -1436,121 +1317,6 @@ export class TicketController {
   }
 
   /**
-   * POST /api/tickets/:ticketId/duplicates/recheck
-   * Re-runs duplicate detection for an existing ticket on demand. Append-only: a newly
-   * found possible duplicate is linked, existing links are left alone.
-   */
-  checkDuplicateTickets = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const { title, description, projectId, limit = 10 } = req.body as TicketDuplicateCheckRequest;
-
-      const userId = req.user?.id;
-      if (!userId) {
-        res.status(401).json({ error: 'User not authenticated' });
-        return;
-      }
-
-      const { candidates, analysis } = await ticketDuplicateService.checkDuplicates({
-        title,
-        description,
-        projectId,
-        userId,
-        limit,
-        jevOnly: true,
-      });
-
-      const response: TicketDuplicateCheckResponse = {
-        candidates,
-        analysis,
-      };
-
-      res.json({ success: true, data: response });
-    } catch (error) {
-      logger.error('Error checking ticket duplicates:', error);
-      res.status(500).json({ error: 'Failed to check ticket duplicates' });
-    }
-  };
-
-  recheckTicketDuplicates = async (req: Request, res: Response): Promise<void> => {
-    const { ticketId } = req.params;
-    const userId = req.user?.id;
-    if (!userId) {
-      res.status(401).json({ error: 'Unauthorized' });
-      return;
-    }
-
-    try {
-      const ticket = await prisma.ticket.findUnique({
-        where: { id: ticketId },
-        select: { channelId: true, workspaceId: true, isArchived: true },
-      });
-      if (!ticket || ticket.workspaceId !== req.user?.workspaceId) {
-        res.status(404).json({ error: 'Ticket not found' });
-        return;
-      }
-      if (ticket.isArchived) {
-        res.status(400).json({ error: 'Cannot check duplicates on an archived ticket' });
-        return;
-      }
-
-      // ACL: Private channels require membership; public channels are open
-      const channel = await this.channelRepository.findById(ticket.channelId);
-      if (channel && channel.visibility === 'PRIVATE') {
-        const isParticipant = await this.channelParticipantRepository.isParticipant(ticket.channelId, userId);
-        if (!isParticipant) {
-          res.status(403).json({ error: 'Access denied - you do not have permission to access this conversation' });
-          return;
-        }
-      }
-
-      // One check per ticket at a time: each runs a Vespa search plus a Jev/LLM call.
-      // TTL covers a slow LLM fallback. Fails open when Redis is down, and release only
-      // drops the lock this request still holds and never throws.
-      const lock = await acquireLock(`ticket:duplicate-recheck:${ticketId}`, {
-        ttlSeconds: RECHECK_DUPLICATES_LOCK_TTL_SECONDS,
-      });
-      if (!lock) {
-        res.status(429).json({ error: 'A duplicate check is already running for this ticket.' });
-        return;
-      }
-
-      let outcome;
-      try {
-        outcome = await ticketDuplicateService.recheckDuplicatesForTicket(ticketId);
-      } finally {
-        await releaseLock(lock);
-      }
-      // Covers a failed search and a failed analysis alike: neither is "no duplicates".
-      if (!outcome || outcome.analysis.error) {
-        res.status(502).json({ error: 'Duplicate check failed. Please try again.' });
-        return;
-      }
-
-      res.json({
-        success: true,
-        data: {
-          isDuplicate: outcome.linkedTicketId !== null,
-          linkedTicketId: outcome.linkedTicketId,
-          candidateCount: outcome.candidateCount,
-          confidence: outcome.analysis.confidence ?? 0,
-        },
-      });
-    } catch (error) {
-      logger.error('[TicketController] recheckTicketDuplicates error:', error);
-      res.status(500).json({ error: 'Failed to check ticket duplicates' });
-    }
-  };
-
-  /**
-   * GET /api/tickets/:ticketId/latest-email-tags
-   * Returns the active tags on the ticket's most recent email that has tags assigned,
-   * grouped by category with the channel's configured color (if any).
-   */
-  getLatestEmailTags = async (req: Request, res: Response): Promise<void> => {
-    await sendCoreAnswer(res, () => this.latestEmailTags(req.user, req.params.ticketId));
-  };
-
-  /**
    * The tags on the ticket's latest tagged email (GET /tickets/:ticketId/latest-email-tags, and
    * the typed GET /tickets/claw/:ticketId/latest-email-tags). Refusals are thrown ContractErrors.
    */
@@ -1612,184 +1378,8 @@ export class TicketController {
   }
 
   /**
-   * POST /api/tickets/:ticketId/emails/:emailId/summarize
-   * Manual trigger: generate the AI summary for a call that already has a
-   * transcript (transcribed before summaries existed, or whose automatic summary
-   * failed). Synchronous: one LLM round trip, the summary is written into the call
-   * email body (`transcription.summary`) and returned.
-   */
-  summarizeCallTranscript = async (req: Request, res: Response): Promise<void> => {
-    const { ticketId, emailId } = req.params;
-    const userId = req.user?.id;
-    const workspaceId = req.user?.workspaceId;
-    if (!userId || !workspaceId) {
-      res.status(401).json({ error: 'Unauthorized' });
-      return;
-    }
-
-    try {
-      const ticket = await prisma.ticket.findUnique({
-        where: { id: ticketId },
-        select: { conversationId: true, channelId: true, workspaceId: true },
-      });
-      if (!ticket || ticket.workspaceId !== workspaceId) {
-        res.status(404).json({ error: 'Ticket not found' });
-        return;
-      }
-      const channel = await this.channelRepository.findById(ticket.channelId);
-      if (channel && channel.visibility === 'PRIVATE') {
-        const isParticipant = await this.channelParticipantRepository.isParticipant(ticket.channelId, userId);
-        if (!isParticipant) {
-          res.status(403).json({ error: 'Access denied - you do not have permission to access this conversation' });
-          return;
-        }
-      }
-      const email = await telephonyEmailService.getCallEmailWithPayload(emailId, workspaceId);
-      if (!email || email.conversationId !== ticket.conversationId) {
-        res.status(404).json({ error: 'Call not found in this ticket' });
-        return;
-      }
-
-      const outcome = await callTranscriptionService.summarizeExistingTranscript(emailId, workspaceId);
-      if (!outcome.ok) {
-        const responses: Record<typeof outcome.code, { status: number; error: string }> = {
-          call_not_found: { status: 404, error: 'Call not found in this ticket' },
-          no_transcript: { status: 409, error: 'Transcribe the call before summarizing it' },
-          empty_transcript: { status: 409, error: 'The transcript is empty, nothing to summarize' },
-          generation_failed: { status: 502, error: 'Summary could not be generated right now' },
-        };
-        const { status, error } = responses[outcome.code];
-        res.status(status).json({ error });
-        return;
-      }
-
-      logger.info(`[TicketController] call summary ${outcome.alreadyExisted ? 'reused' : 'generated'} | ticketId=${ticketId} | emailId=${emailId} | userId=${userId}`);
-      res.status(200).json({ summary: outcome.summary });
-    } catch (error) {
-      logger.error('[TicketController] summarizeCallTranscript failed:', error);
-      res.status(500).json({ error: 'Failed to generate summary' });
-    }
-  };
-
-  suggestBoard = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const { title, description, projectId } = req.body as TicketBoardSuggestionRequest;
-
-      const userId = req.user?.id;
-      if (!userId) {
-        res.status(401).json({ error: 'User not authenticated' });
-        return;
-      }
-
-      const { candidates, analysis } = await this.analyzeBoardCandidates({
-        title,
-        description,
-        projectId,
-        userId,
-      });
-
-      const response: TicketBoardSuggestionResponse = {
-        candidates,
-        analysis,
-      };
-
-      res.json({ success: true, data: response });
-    } catch (error) {
-      logger.error('Error suggesting board:', error);
-      res.status(500).json({ error: 'Failed to suggest board' });
-    }
-  };
-
-  suggestFields = async (req: Request, res: Response): Promise<void> => {
-    try {
-      if (!(await AgentsConfig.fetch()).ticketFieldSuggestionsXorEnabled) {
-        res.json({ success: true, data: {} });
-        return;
-      }
-      const { title, description = '', boards } = req.body as TicketFieldSuggestionInput;
-      // Stop the XOR call when the dashboard drops the request.
-      const controller = new AbortController();
-      res.on('close', () => {
-        if (!res.writableEnded) controller.abort();
-      });
-      const data = await suggestTicketFields({ title, description, boards }, controller.signal);
-      if (!controller.signal.aborted) res.json({ success: true, data });
-    } catch (error) {
-      logger.error('Error suggesting ticket fields:', error);
-      res.status(500).json({ error: 'Failed to suggest ticket fields' });
-    }
-  };
-
-  private async getBoardCandidates(projectId: string): Promise<TicketBoardCandidate[]> {
-    const boards = await this.boardRepository.findBoardsByProject(projectId);
-
-    return boards.map(board => ({
-      id: board.id,
-      name: board.name,
-      description: board.description || undefined,
-      boardType: board.boardType || undefined,
-      stageCount: undefined, // Can be populated if needed by fetching stages count
-    }));
-  }
-
-  private async analyzeBoardCandidates(params: {
-    title: string;
-    description: string;
-    projectId: string;
-    userId: string;
-  }): Promise<{ candidates: TicketBoardCandidate[]; analysis: TicketBoardAnalysis }> {
-    const { title, description, projectId, userId } = params;
-    const candidates = await this.getBoardCandidates(projectId);
-
-    if (candidates.length === 0) {
-      return {
-        candidates,
-        analysis: {
-          suggestedBoardId: null,
-          suggestedBoardName: null,
-        },
-      };
-    }
-
-    const analysis = await ticketBoardService.suggestBoard(
-      { title, description },
-      candidates,
-      { userId, projectId },
-    );
-
-    return { candidates, analysis };
-  }
-
-  /**
-   * POST /api/tickets/:ticketId/attachments/from-conversation
-   * Transfer CHAT MessageAttachments from a Spaces conversation message to an
-   * existing ticket. Used by the claw agent (spaces-add-ticket-attachments tool)
-   * when a ticket was created without sourceConversationId.
-   *
-   * Body: { sourceConversationId: string, sourceMessageId?: string }
-   * - If sourceMessageId is provided, transfers attachments from that specific message.
-   * - Otherwise falls back to the conversation's initialMessageId.
-   */
-  addAttachmentsFromConversation = async (req: Request, res: Response): Promise<void> => {
-    const bodyResult = AddAttachmentsFromConversationBodySchema.safeParse(req.body);
-    if (!bodyResult.success) {
-      res.status(400).json({ error: bodyResult.error.issues[0]?.message ?? 'Invalid request body' });
-      return;
-    }
-    try {
-      res.json(await this.transferConversationAttachments(req.user, req.params.ticketId, bodyResult.data));
-    } catch (error) {
-      if (error instanceof ContractError) {
-        res.status(error.status).json(error.body);
-        return;
-      }
-      throw error;
-    }
-  };
-
-  /**
-   * The transfer itself, with the checked body (addAttachmentsFromConversation, and the typed
-   * POST /tickets/claw/:ticketId/attachments/from-conversation). Refusals are thrown ContractErrors.
+   * The transfer itself, with the checked body (the typed POST
+   * /tickets/:ticketId/attachments/from-conversation and its Claw twin). Refusals are thrown ContractErrors.
    */
   async transferConversationAttachments(
     user: AuthenticatedUser | undefined,
@@ -1872,10 +1462,6 @@ export class TicketController {
       throw new ContractError(500, { error: 'Internal server error' });
     }
   }
-  mergeTicket = async (req: Request, res: Response): Promise<void> => {
-    await sendCoreAnswer(res, () => this.mergeTickets(req.user, req.params.ticketId, req.body));
-  };
-
   /**
    * Archives the ticket as merged into `body.targetTicketId` (POST /tickets/:ticketId/merge, and
    * the typed POST /tickets/claw/:ticketId/merge). Refusals are thrown ContractErrors.
@@ -1934,10 +1520,6 @@ export class TicketController {
     }
   }
 
-  unmergeTicket = async (req: Request, res: Response): Promise<void> => {
-    await sendCoreAnswer(res, () => this.unmergeTickets(req.user, req.params.ticketId));
-  };
-
   /**
    * Restores a merged ticket and removes its merge link (POST /tickets/:ticketId/unmerge, and the
    * typed POST /tickets/claw/:ticketId/unmerge). Refusals are thrown ContractErrors.
@@ -1987,19 +1569,8 @@ export class TicketController {
   }
 
   /**
-   * POST /api/tickets/bulk-tags
-   * Add and/or remove tags across many tickets in ONE request using additive
-   * semantics (other labels are preserved). Workspace scoping is enforced in
-   * the service from the authenticated session — ticket ids in the body are
-   * NEVER trusted for cross-workspace access.
-   */
-  bulkUpdateTags = async (req: Request, res: Response): Promise<void> => {
-    await sendCoreAnswer(res, () => this.bulkUpdateTicketTags(req.user, req.body ?? {}));
-  };
-
-  /**
-   * The bulk tag change itself, from the unchecked body (bulkUpdateTags, and the typed
-   * POST /tickets/claw/bulk-tags). Refusals are thrown ContractErrors.
+   * The bulk tag change itself, from the unchecked body (the typed POST /tickets/bulk-tags and
+   * its Claw twin). Refusals are thrown ContractErrors.
    */
   async bulkUpdateTicketTags(
     user: AuthenticatedUser | undefined,

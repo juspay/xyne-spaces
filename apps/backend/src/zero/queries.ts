@@ -952,6 +952,14 @@ const withSdlcTargetItems = (
     .related('targetFile', file => sdlcHubFiles(file, channelId))
     .related('targetCanvas', canvas => canvas.related('folder'));
 
+/**
+ * A conversation's DISCUSSION link alone (no joined item): which canvas or track an activity's
+ * conversation belongs to, so the activity can open there even when its row was written before
+ * the conversation had an owner.
+ */
+const activityDiscussionOwnerLink = (link: typeof zql.sdlc_entity_links) =>
+  link.where('targetType', 'CONVERSATION').where('relationType', 'DISCUSSION');
+
 /** A conversation's DISCUSSION link, with the item it is about, for saying where it is. */
 const sdlcDiscussionOwnerLink = (
   link: typeof zql.sdlc_entity_links,
@@ -4011,7 +4019,8 @@ export const queries: AnyQueryRegistry = defineQueries({
       .related('canvas', (c) => c.related('sdlcArtifact'))
       .related('savedView')
       .related('call')
-      .related('ticket');
+      .related('ticket')
+      .related('conversation', (c) => c.related('sdlcEntityLinks', activityDiscussionOwnerLink));
   }),
 
   userMissedCalls: defineQuery(({ ctx }) => {
@@ -4132,7 +4141,8 @@ export const queries: AnyQueryRegistry = defineQueries({
         .related('canvas', (c) => c.related('sdlcArtifact'))
         .related('savedView')
         .related('call')
-        .related('ticket');
+        .related('ticket')
+        .related('conversation', (c) => c.related('sdlcEntityLinks', activityDiscussionOwnerLink));
     }
   ),
 
@@ -5957,7 +5967,8 @@ dmChannelsLatestMessagesPaginated: defineQuery(
         .related('reaction')
         .related('canvas', c => c.related('sdlcArtifact'))
         .related('call')
-        .related('ticket');
+        .related('ticket')
+        .related('conversation', (c) => c.related('sdlcEntityLinks', activityDiscussionOwnerLink));
     },
   ),
   getAllForms: defineQuery(() => {

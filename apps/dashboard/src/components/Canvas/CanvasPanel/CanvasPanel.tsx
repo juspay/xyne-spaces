@@ -13,6 +13,7 @@ import { CanvasList } from '../CanvasList';
 import { CanvasListGrouped } from '../CanvasListGrouped';
 import { useZero } from '../../../hooks/useZero';
 import { mutators } from '../../../zero/mutators';
+import { surfaceMutationError } from '../../../utils/zeroMutationToast';
 import { queries } from '../../../zero/queries';
 import type { Canvas, CanvasFolder } from '../Canvas.types';
 import { CanvasVisibility, CanvasRole } from '@xyne/shared';
@@ -64,7 +65,7 @@ const CanvasPanel = (): ReactElement => {
   const { user } = useAuth();
   const z = useZero();
 
-  const isOnIndexRoute = usePath() === '/chat/canvas';
+  const isOnIndexRoute = usePath().replace(/\/+$/, '') === '/chat/canvas';
 
   const canvasPanelRef = useRef<PanelImperativeHandle>(null);
   const deletedCanvasIdsRef = useRef<Set<string>>(new Set());
@@ -262,23 +263,25 @@ const CanvasPanel = (): ReactElement => {
   );
 
   const handleDeleteCanvas = useCallback(
-    (id: string) => {
-      try {
+    (id: string): void => {
+      void (async (): Promise<void> => {
         deletedCanvasIdsRef.current.add(id);
-        z.mutate(mutators.canvas.delete({ id }));
+        const deleted = await surfaceMutationError(
+          z.mutate(mutators.canvas.delete({ id })),
+          'Failed to delete canvas. Please try again.',
+        );
+        if (!deleted) {
+          deletedCanvasIdsRef.current.delete(id);
+          return;
+        }
+        if (selectedCanvasId === id) {
+          setLastCanvasId(null);
+          void navigate('/chat/canvas/', { replace: true });
+        }
         toast.success('Success', {
           description: 'Canvas deleted successfully.',
         });
-        if (selectedCanvasId === id) {
-          setLastCanvasId(null);
-          void navigate('/chat/canvas', { replace: true });
-        }
-      } catch {
-        deletedCanvasIdsRef.current.delete(id);
-        toast.error('Error', {
-          description: 'Failed to delete canvas. Please try again.',
-        });
-      }
+      })();
     },
     [navigate, selectedCanvasId, setLastCanvasId, z],
   );

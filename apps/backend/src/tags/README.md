@@ -27,9 +27,9 @@ Manual tag operations:
 ```txt
 GET    /api/tags
 POST   /api/tags
-PUT    /api/tags
-PATCH  /api/tags
-DELETE /api/tags
+POST   /api/tags/set-manual
+POST   /api/tags/update
+POST   /api/tags/delete
 ```
 
 Config operations:
@@ -38,13 +38,13 @@ Config operations:
 GET    /api/tags/configs?sourceType=<sourceType>
 GET    /api/tags/configs/:configKey
 POST   /api/tags/configs
-PATCH  /api/tags/configs/:configKey
-DELETE /api/tags/configs/:configKey
+POST   /api/tags/configs/:configKey/update
+POST   /api/tags/configs/:configKey/delete
 ```
 
 `GET /api/tags/configs?sourceType=<sourceType>` lists all active configs for that `sourceType` in the caller's workspace — useful for discovering existing configs (e.g. per-channel configs) before creating a new one.
 
-`PUT /api/tags` is for replacing manual tags for one category. It is not the async generation endpoint.
+`POST /api/tags/set-manual` is for replacing manual tags for one category. It is not the async generation endpoint.
 
 ## Workspaces
 
@@ -61,7 +61,7 @@ Example manual override:
 }
 ```
 
-For `POST`, `PUT`, `PATCH`, and `DELETE /api/tags`, the target `tagCategory` must be configured with `method: "manual"`.
+For the `/api/tags` tag mutations (`POST` on `/api/tags`, `/api/tags/set-manual`, `/api/tags/update`, and `/api/tags/delete`), the target `tagCategory` must be configured with `method: "manual"`.
 
 If the category is configured as `llm` or `automated`, the caller must explicitly pass:
 

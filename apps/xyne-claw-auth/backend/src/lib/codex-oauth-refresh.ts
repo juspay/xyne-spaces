@@ -17,6 +17,7 @@ import { errMsg } from "./errors.js";
 import { OAuthRefreshBusyError, refreshUnderLock } from "./oauth-refresh-lock.js";
 import { openProviderSecret, type CredentialScope } from "./provider-credential-vault.js";
 import { parseCodexCred, type CodexOAuthBundle } from "./codex-creds.js";
+import { safeFetch } from "./safe-fetch.js";
 
 export const CODEX_OAUTH_TOKEN_URL = "https://auth.openai.com/oauth/token";
 export const CODEX_OAUTH_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann";
@@ -81,7 +82,7 @@ export async function getValidCodexBearer(
   const doRefresh = async (): Promise<string> => {
     let res: Response;
     try {
-      res = await fetch(CODEX_OAUTH_TOKEN_URL, {
+      res = await safeFetch(CODEX_OAUTH_TOKEN_URL, {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({

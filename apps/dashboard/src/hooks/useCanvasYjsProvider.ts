@@ -362,9 +362,13 @@ export function useCanvasYjsProvider(options: CanvasYjsProviderOptions): CanvasY
           }
           if (lastNotificationStatusRef.current !== 'error') {
             lastNotificationStatusRef.current = 'error';
-            toast.warning('Connection Issue', {
-              description: 'Try refreshing the page.',
-            });
+            if (isCanvasMigrating(rowContentRef.current)) {
+              toast.info('Preparing canvas…');
+            } else {
+              toast.warning('Connection Issue', {
+                description: 'Try refreshing the page.',
+              });
+            }
           }
         } else if (status === 'offline' && lastNotificationStatusRef.current === 'connected') {
           setIsReadOnly(true);
@@ -469,11 +473,16 @@ export function useCanvasYjsProvider(options: CanvasYjsProviderOptions): CanvasY
           setIsReconnecting(false);
           permanentlyStoppedRef.current = true;
         }
+        // The migration closes every socket of the doc on purpose: say so instead of an error.
         if (lastNotificationStatusRef.current !== 'error') {
           lastNotificationStatusRef.current = 'error';
-          toast.warning('Connection Issue', {
-            description: 'Try refreshing the page.',
-          });
+          if (isCanvasMigrating(rowContentRef.current)) {
+            toast.info('Preparing canvas…');
+          } else {
+            toast.warning('Connection Issue', {
+              description: 'Try refreshing the page.',
+            });
+          }
         }
       } else if (status === 'offline' && lastNotificationStatusRef.current === 'connected') {
         setIsReadOnly(true);

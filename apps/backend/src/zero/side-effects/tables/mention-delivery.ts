@@ -14,7 +14,7 @@
 
 import { v4 as uuidv4 } from 'uuid';
 import { db } from '@/database/client';
-import { withWorkspaceScope } from '@/database/tenant/context';
+import { findDeliveredMentionActivities } from '@/bypassAcl/workspace/zero';
 import { activityService, type CreateActivityParams } from '@/services/activity/activityService';
 import { notificationService } from '@/services/notificationService';
 import { slackService } from '@/services/slackService';
@@ -268,14 +268,7 @@ export async function deliverMentionsToAddedMembers(
     : [];
   if (candidates.length === 0) return;
 
-  const delivered = await withWorkspaceScope(() => db.activity.findMany({
-    where: {
-      messageId,
-      userId: { in: candidates.map(u => u.userId) },
-      actorAction: { in: ['mentioned_user', 'group_mention'] },
-    },
-    select: { userId: true },
-  }));
+  const delivered = await findDeliveredMentionActivities(messageId, candidates.map(u => u.userId));
   const deliveredIds = new Set(delivered.map(a => a.userId));
   const recipients = candidates.filter(u => !deliveredIds.has(u.userId));
   if (recipients.length === 0) return;

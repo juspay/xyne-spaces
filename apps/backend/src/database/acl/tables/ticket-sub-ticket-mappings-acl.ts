@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client'
 import { BaseQueryACL, ACLContext } from '../base-acl'
-import { accessibleTicketWhere, getAccessibleTicketIds, isGuestContext } from './channel-access-helper'
+import { accessibleTicketWhere, guestTicketWhere, isGuestContext } from './channel-access-helper'
 import type { Db } from '@/database/db';
 
 export class TicketSubTicketMappingsACL extends BaseQueryACL<
@@ -14,10 +14,8 @@ export class TicketSubTicketMappingsACL extends BaseQueryACL<
   async getWhereClause(): Promise<Prisma.TicketSubTicketMappingWhereInput> {
     const ctx = this.ctx
     if (isGuestContext(ctx)) {
-      const ticketIds = await getAccessibleTicketIds(this.prisma, this.ctx.userId, this.ctx)
-
       return {
-        ticketId: { in: ticketIds },
+        ticket: await guestTicketWhere(this.prisma, ctx),
       }
     }
 
@@ -28,6 +26,10 @@ export class TicketSubTicketMappingsACL extends BaseQueryACL<
 
   async getMutateWhere(): Promise<Prisma.TicketSubTicketMappingWhereInput> {
     const workspaceId = this.ctx.workspaceId
+    if (isGuestContext(this.ctx)) {
+      return { workspaceId, ticket: await guestTicketWhere(this.prisma, this.ctx) }
+    }
+
     return {
       workspaceId,
       ticket: {
@@ -59,6 +61,14 @@ export class TicketSubTicketMappingsACL extends BaseQueryACL<
 
   async canCreate(data: Prisma.TicketSubTicketMappingUncheckedCreateInput): Promise<boolean> {
     if (data.workspaceId !== this.ctx.workspaceId) return false
+    // Guests first: the PUBLIC arm below would pass them in any public channel of their projects.
+    if (isGuestContext(this.ctx)) {
+      const ticket = await this.prisma.ticket.findFirst({
+        where: { id: data.ticketId, ...(await guestTicketWhere(this.prisma, this.ctx)) },
+        select: { id: true },
+      })
+      return ticket !== null
+    }
     const ticket = await this.prisma.ticket.findFirst({
       where: {
         id: data.ticketId,

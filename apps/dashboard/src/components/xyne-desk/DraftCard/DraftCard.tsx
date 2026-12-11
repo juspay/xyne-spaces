@@ -34,6 +34,7 @@ import { cn } from '../../../utils/classNames';
 import type { AIRefineQuickAction } from '../../../hooks/useDeskAIDraft';
 import { stripCitationBlock, stripCitationMarks } from '../../ui/TipTapExtensions/CitationMark';
 import type { ToolInvocation } from '../../Chat/XyneAISidebar/utils/XyneAITypes';
+import { AnswerImage } from '../../Markdown/AnswerImage';
 
 // rehypeRaw turns raw HTML embedded in the draft markdown into real DOM nodes, so
 // the rendered output MUST be sanitized — otherwise malicious HTML in draft content
@@ -409,6 +410,7 @@ export const DraftCard = ({
                 rehypePlugins={[rehypeRaw, [rehypeSanitize, draftSanitizeSchema]]}
                 urlTransform={url => url}
                 components={{
+                  img: AnswerImage,
                   a: ({ href, children }) => (
                     <a href={href} target='_blank' rel='noopener noreferrer'>
                       {children}

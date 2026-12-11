@@ -2,7 +2,7 @@ import { BaseSideEffectHandler } from '../base-handler';
 import { ActivityClassification, TicketStatusV2 } from '@xyne/shared';
 import type { SideEffectJobConfig, TicketPreviousValue } from '../types';
 import { db } from '@/database/client';
-import { withWorkspaceScope } from '@/database/tenant/context';
+import { findSubscribedConversationParticipants } from '@/bypassAcl/workspace/zero';
 import { buildKanbanCountsSnapshot } from '@/services/tickets/kanbanCountsSnapshotService';
 import { activityService } from '@/services/activity/activityService';
 import { notificationService } from '@/services/notificationService';
@@ -323,15 +323,7 @@ export class TicketsSideEffectHandler extends BaseSideEffectHandler {
     if (ticket.conversationId) {
       try {
         // Fans out to every subscriber, so it runs above the caller's own scope.
-        const participants = await withWorkspaceScope(() =>
-          db.conversationParticipant.findMany({
-            where: {
-              conversationId: ticket.conversationId,
-              isSubscribed: true,
-            },
-            select: { userId: true },
-          }),
-        );
+        const participants = await findSubscribedConversationParticipants(ticket.conversationId);
         subscribedParticipants = participants.map(p => p.userId);
       } catch (error) {
         logger.warn(`[TicketsSideEffectHandler] Failed to fetch conversation participants for ticket ${ticketId}:`, error);
@@ -538,7 +530,7 @@ export class TicketsSideEffectHandler extends BaseSideEffectHandler {
 
   /**
    * Create Zero-side notification activities when a ticket is merged into another.
-   * Called from ticketController.mergeTicket after the Prisma transaction commits.
+   * Called from TicketController.mergeTickets after the Prisma transaction commits.
    * This is a static method - does not use side effect context.
    */
   static async handleTicketMerged(params: {
@@ -598,7 +590,7 @@ export class TicketsSideEffectHandler extends BaseSideEffectHandler {
 
   /**
    * Create Zero-side notification activities when a ticket is unmerged.
-   * Called from ticketController.unmergeTicket after the Prisma transaction commits.
+   * Called from TicketController.unmergeTickets after the Prisma transaction commits.
    * This is a static method - does not use side effect context.
    */
   static async handleTicketUnmerged(params: {

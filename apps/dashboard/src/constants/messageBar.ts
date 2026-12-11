@@ -1,6 +1,5 @@
 export const MESSAGE_BAR_ACTION_IDS = [
   'reply',
-  'createTicket',
   'createSubTicket',
   'call',
   'notes',
@@ -22,7 +21,6 @@ export const MESSAGE_MENU_LEAD_IDS: readonly MessageBarActionId[] = [
   'askAI',
   'call',
   'notes',
-  'createTicket',
   'createSubTicket',
 ];
 export const MESSAGE_MENU_EDIT_IDS: readonly MessageBarActionId[] = ['edit', 'sendToChannel'];

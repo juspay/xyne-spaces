@@ -166,7 +166,7 @@ import {
   toFormEntityText,
 } from './formsMutatorHelpers';
 import { v4 as uuidv4 } from 'uuid';
-import { defineContractMutator } from './encryptedMutation';
+import { contractMutators, defineContractMutator } from './encryptedMutation';
 import type { AnyTransaction, UnreadableTransaction } from './unreadableTransaction';
 import { composeSubTicketAnchorMd } from './mutation-sync/conversationMd';
 import { detectVcsProvider } from '@/utils/repoUrlParser';
@@ -1243,7 +1243,7 @@ export function createMutators(
     });
   };
 
-  return defineMutators({
+  return defineMutators(contractMutators({
     notificationSettings: {
        setChannelNotificationLevel: defineContractMutator('notificationSettings.setChannelNotificationLevel',
          async ({ tx, args: { channelId, desktopNotificationLevel, mobileNotificationLevel, threadReplyNotificationsEnabled, channelWideMentionsEnabled, timestamp } }) => {
@@ -5270,6 +5270,9 @@ export function createMutators(
       ),
       invite: defineContractMutator('calls.invite',
         async ({ tx, args: { callId, userIds, timestamp, participantIds = {} } }) => {
+          if (authData.role === 'GUEST') {
+            throw new Error('Guests cannot invite people to a call');
+          }
           const call = await tx.run(zql.calls.where('externalId', callId).one());
           if (!call || call.status !== CallStatus.ACTIVE) {
             throw new Error('Call not found');
@@ -12064,6 +12067,39 @@ export function createMutators(
         },
       ),
     },
+    // Hub membership, authorship and workspace are checked by SdlcItemCommentsACL on each write.
+    sdlcItemComment: {
+      add: defineContractMutator('sdlcItemComment.add',
+        async ({ tx, args }) => {
+          await tx.mutate.sdlc_item_comments.insert({
+            id: args.id,
+            workspaceId: authData.workspaceId,
+            entityType: args.entityType,
+            entityId: args.entityId,
+            body: args.body,
+            anchorQuote: args.anchorQuote ?? null,
+            anchorSelector: args.anchorSelector ?? null,
+            resolved: false,
+            resolvedBy: null,
+            resolvedAt: null,
+            createdBy: authData.sub,
+            createdAt: args.timestamp,
+            updatedAt: args.timestamp,
+          });
+        },
+      ),
+      setResolved: defineContractMutator('sdlcItemComment.setResolved',
+        async ({ tx, args: { commentId, resolved, timestamp } }) => {
+          await tx.mutate.sdlc_item_comments.update({
+            id: commentId,
+            resolved,
+            resolvedBy: resolved ? authData.sub : null,
+            resolvedAt: resolved ? timestamp : null,
+            updatedAt: timestamp,
+          });
+        },
+      ),
+    },
     form: {
       update: defineContractMutator('form.update',
         async ({
@@ -17709,5 +17745,5 @@ export function createMutators(
         },
       ),
     },
-  });
+  }));
 }

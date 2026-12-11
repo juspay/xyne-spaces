@@ -29,6 +29,8 @@ export const CONVERSATIONAL_FLOW_JOB_NAME = 'run-conversational-flow';
 
 export interface ConversationalFlowJobData {
   executionId: string;
+  /** The execution's workspace, from the context the job was queued in. Absent when none was open: the worker then looks it up. */
+  workspaceId?: string;
 }
 
 /**

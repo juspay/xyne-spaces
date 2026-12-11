@@ -49,7 +49,7 @@ def create_ticket_creation_tool(room_context: dict, event_emitter):
                 else f"I've prepared a ticket titled '{title}' and suggested assigning it to {assigned_to_name}. Please review and confirm."
             )
             await announce(message)
-            logger.info(f"tool_execution_announcement_sent | tool=create_ticket, message_preview={message[:50]}")
+            logger.info(f"tool_execution_announcement_sent | tool=create_ticket")
 
         try:    
             backend_url = room_context.get("backend_url")
@@ -86,7 +86,7 @@ def create_ticket_creation_tool(room_context: dict, event_emitter):
             await event_emitter("AI_ACTION", create_ticket_action)
             logger.info(f"tool_action_event_emitted | tool=create_ticket, action=CREATE_TICKET")
 
-            logger.info(f"tool_create_ticket_started | title_preview={title[:50]}, board_id={board_id}, assigned_to={assigned_to_name}")
+            logger.info(f"tool_create_ticket_started | board_id={board_id}")
             
             # Format response for voice
             assigned_msg = f" to be assigned to {assigned_to_name}" if assigned_to_name else ""

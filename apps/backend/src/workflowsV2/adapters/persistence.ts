@@ -55,13 +55,11 @@ import type { ResumePayload } from '@xyne/workflow-sdk/common';
 import type { ConversationFact } from '@xyne/workflow-sdk/conversational-flow';
 import type { Prisma } from '@prisma/client';
 import { db } from '@/database/client';
+import { forEachWorkspace } from '@/bypassAcl/tenantUtils';
 import { decrypt, encrypt } from '@/services/encryptionService';
 import {
   findActiveWorkflowsQuery,
-  listAllActiveWorkflowsQuery,
-  listAllFoldersQuery,
   countWorkflowsInFolderQuery,
-  getExecutionQuery,
 } from '@/bypassAcl/workflowServices';
 import { triggerTypeToEventType } from '@/automations/types/workflow-adapter';
 import {
@@ -528,7 +526,14 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
    * restart, which is inherently cross-tenant.
    */
   async listAllActiveWorkflows(): Promise<WorkflowRecord[]> {
-    return listAllActiveWorkflowsQuery();
+    // One workspace at a time, each read inside that workspace's scope.
+    const perWorkspace = await forEachWorkspace(
+      ['Workflow'],
+      'cold-start cron recovery: ACTIVE workflows, one workspace at a time',
+      'workflows-worker',
+      async () => await db.workflow.findMany({ where: { ...WORKFLOWS_SCOPE, status: 'ACTIVE' } }),
+    );
+    return perWorkspace.flat().map(toWorkflowRecord);
   }
 
   async createWorkflow(data: {
@@ -616,12 +621,13 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
   }
 
   /**
-   * SYSTEM integrity read — the reparent cycle check must see folders the caller
-   * cannot, or a hidden descendant lets a cycle through. These rows must never be
-   * returned to a caller.
+   * Every folder of the caller's workspace, for the reparent cycle check. A plain query: the
+   * folders ACL is the workspace, and a folder tree never leaves its workspace, so the check sees
+   * the whole tree. These rows must never be returned to a caller.
    */
   async listAllFolders(): Promise<FolderRecord[]> {
-    return listAllFoldersQuery();
+    const rows = await db.workflowFolder.findMany();
+    return rows.map(toFolderRecord);
   }
 
   /**
@@ -707,13 +713,20 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
   }
 
   /**
-   * SYSTEM read. The worker calls this to discover which workspace an execution belongs
-   * to — i.e. *before* it can open a tenant context — so it must not itself be scoped by
-   * one. Without `runAsSystem` the ambient filter would reduce it to the caller's
-   * workspace, and in the worker (no context yet) it would return nothing at all.
+   * One execution, by id, under the caller's scope: in a request, the WorkflowExecution ACL (runs
+   * of the caller's workspace's workflows; a guest only those they can reach); in the worker, the
+   * run's own workspace, which the job opened.
    */
   async getExecution(executionId: string): Promise<ExecutionRecord | null> {
-    return getExecutionQuery(executionId);
+    const row = await db.workflowExecution.findUnique({
+      where: { id: executionId, ...WORKFLOWS_SCOPE },
+      include: {
+        workflow: { select: { metadata: true } },
+        workflowExecutionState: { select: { fireAt: true, origin: true, endReason: true } },
+      },
+    });
+    if (!row) return null;
+    return toExecutionRecord(row, row.workflow?.metadata ?? null, row.workflowExecutionState);
   }
 
   /**

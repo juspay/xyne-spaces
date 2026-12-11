@@ -205,7 +205,7 @@ export class ConfigSyncService {
         await prisma.resource.create({
           data: {
             name: 'VESPA',
-            description: 'Vespa backfill / reindex admin endpoints (/api/admin/vespa-backfill/*, /api/migration/vespa-workspace-backfill/*)'
+            description: 'Vespa backfill / reindex admin endpoints (/api/admin/vespa-backfill/*)'
           }
         });
         logger.info('Successfully created VESPA resource');

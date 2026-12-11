@@ -1,36 +1,9 @@
 import type { NextFunction, Request, Response } from "express";
 import { authenticateApp } from "@/apps/middelware/authenticator";
 import { repositories } from "@/database/repositories";
-import { logger } from "@/utils/logger";
 import { config } from "@/config/env";
 import { resolveSlackIds } from "@/integrations/adapters/slack-webhook-tickets/utils/slackUserResolver";
-import { transformSlackError } from "./error-transformer";
 import { unifiedDMService } from "@/bots/unified/services/unified-dm-service";
-
-export function getSlackAuthContext(req: Request): {
-	userId: string;
-	appId: string;
-	workspaceId?: string;
-} {
-	return {
-		userId: req._slackAuth?.userId ?? req.user?.id ?? "",
-		appId:
-			req._slackAuth?.appId ??
-			((req as any).auth?.appId as string | undefined) ??
-			"",
-		workspaceId: req.user?.workspaceId,
-	};
-}
-
-export function getResolvedChannelId(req: Request): string {
-	const channelId = req._resolvedChannelId;
-	if (!channelId) {
-		throw new Error(
-			"Resolved channel ID missing — ensure slackChannelValidation middleware runs first",
-		);
-	}
-	return channelId;
-}
 
 export async function resolveSlackChannel(channel: string): Promise<string> {
 	if (typeof channel !== "string") throw new Error("Channel not found");
@@ -148,63 +121,4 @@ export function slackAuthenticateApp(
 ): void {
 	req.body = req.body || {};
 	wrapSlackResponseAndAuth(req, res, next, () => next());
-}
-
-export function slackRawBodyAuthenticateApp(
-	req: Request,
-	res: Response,
-	next: NextFunction,
-): void {
-	const rawBuffer = req.body;
-	req.body = {};
-	wrapSlackResponseAndAuth(req, res, next, () => {
-		req.body = rawBuffer;
-		next();
-	});
-}
-
-export function slackChannelValidation(source: "body" | "query") {
-	return async (
-		req: Request,
-		res: Response,
-		next: NextFunction,
-	): Promise<void> => {
-		try {
-			const channel =
-				source === "body"
-					? ((req.body as Record<string, unknown>).channel as
-							| string
-							| undefined)
-					: (req.query.channel as string | undefined);
-
-			if (!channel) {
-				res.status(200).json({ ok: false, error: "channel_not_found" });
-				return;
-			}
-
-			const { userId } = getSlackAuthContext(req);
-			const workspaceId = req.user?.workspaceId ?? "";
-			const { channelId, isDM } = await resolveSlackChannelForUser(
-				channel,
-				userId,
-				workspaceId,
-			);
-
-			if (!isDM) {
-				const isParticipant =
-					await repositories.channelParticipants.isParticipant(channelId, userId);
-				if (!isParticipant) {
-					res.status(200).json({ ok: false, error: "not_in_channel" });
-					return;
-				}
-			}
-
-			req._resolvedChannelId = channelId;
-			next();
-		} catch (error) {
-			logger.warn("[SlackAdapter] Channel validation failed:", error);
-			const slackError = transformSlackError(error);
-			res.status(200).json(slackError);
-		}
-	};
 }

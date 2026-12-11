@@ -4,7 +4,7 @@ import { unreadableString } from '../../../core/unreadable-string.js';
 
 // ─── Invitations (/invitations/...): accept only. The caller's identity is the pending-login ───
 // ─── cookie (xyne_pending_auth), not a session, so the route is public. Verify, create, ───────
-// ─── approve, reject and provision-org are not here. ─────────────────────────────────────────
+// ─── approve and reject are not here. ─────────────────────────────────────────
 
 /** `/invitations`: accepting an invitation. */
 const dateish = z.union([z.date(), z.string()]);
@@ -93,11 +93,4 @@ export const invitations = route('/invitations', {
   },
   /** Org admins only: deletes a pending invite. */
   reject: { method: 'POST', path: '/:id/reject', params: id, response: z.object({ success: z.literal(true) }) },
-  /** Admin, and only when org creation is enabled: a new org, workspace and owner invitation. Answers 201. */
-  provisionOrg: {
-    method: 'POST',
-    path: '/provision-org',
-    body: z.object({ orgName: required, workspaceName: required, ownerEmail: required }),
-    response: z.object({ success: z.literal(true), orgId: z.string(), workspaceId: z.string(), invitationId: z.string() }),
-  },
 });

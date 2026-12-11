@@ -300,6 +300,11 @@ export const getRecordingDetail = controller(api.calls.recordings.detail, async 
       hasIdentifiedTranscript = !!identifiedTranscriptContent;
     }
 
+    // A sealed transcript is opened in the browser (GET /calls/:callId/sealed-transcript): the
+    // backend has no text for it, nor citation segments; the dashboard builds those itself.
+    const transcriptSealed = !transcriptUnlinked && (await transcriptService.transcriptIsSealed(call.externalId));
+    if (transcriptSealed) hasTranscript = true;
+
     // AI summary format, from the sealed summary's markupFormat fact: html when it has tags, else markdown.
     let aiSummaryFormat: 'markdown' | 'html' | undefined;
     if (call.aiSummary) {
@@ -382,6 +387,7 @@ export const getRecordingDetail = controller(api.calls.recordings.detail, async 
         endedAt: call.endedAt,
         durationMs: call.endedAt ? new Date(call.endedAt).getTime() - new Date(call.startedAt).getTime() : null,
         hasTranscript,
+        transcriptSealed,
         hasSummary: !!call.aiSummary,
         transcript: transcriptContent,
         identifiedTranscript: identifiedTranscriptContent,

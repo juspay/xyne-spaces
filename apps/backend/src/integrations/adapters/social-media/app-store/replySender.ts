@@ -5,8 +5,7 @@ import {
 } from '@/integrations/core/baseInteractionReplySender';
 import type { InteractionReplyContext } from '@/integrations/core/baseInteractionReplySender';
 import type { NormalizedData } from '@/integrations/core/types';
-import { db } from '@/database/client';
-import { withWorkspaceScope } from '@/database/tenant/context';
+import { findXyneSentAppStoreResponse } from '@/bypassAcl/workspace/integrations';
 import { EmailType, FormFieldType } from '@xyne/shared';
 import { appStoreClient } from './client';
 import { APP_STORE_RESPONSE_STATE_FIELD } from './constants';
@@ -79,17 +78,8 @@ export class AppStoreReviewsReplySender extends BaseInteractionReplySender {
     if (!existing) return;
 
     // sentByUserId is the discriminator: the poll never sets it, a Xyne reply always does.
-    // withWorkspaceScope keeps it source-scoped; the Email ACL would narrow it to visible channels.
-    const ours = await withWorkspaceScope(async () =>
-      db.email.findFirst({
-        where: {
-          externalMessageId: externalId,
-          workspaceId: context.source.workspaceId,
-          sentByUserId: { not: null },
-        },
-        select: { id: true },
-      }),
-    );
+    // Workspace scope keeps it source-scoped; the Email ACL would narrow it to visible channels.
+    const ours = await findXyneSentAppStoreResponse(externalId, context.source.workspaceId);
     if (ours) return;
 
     throw new InteractionReplyValidationError(

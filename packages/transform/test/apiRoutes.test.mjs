@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { z } from 'zod';
 
 // Imports the BUILT output on purpose, like the other tests here.
-import { api, auth, UnreadableString, defineAuth, defineRoute, defineRouter, derive, derivedNames, hasText, requestContractOf, reveal, routeAllowsCookie, routeContracts, routeSpecProblems, sourceFieldNames, unreadableString } from '@xyne/spec';
+import { api, auth, UnreadableString, defineAuth, defineRoute, defineRouter, derive, derivedNames, hasText, requestContractOf, openForClient, routeAllowsCookie, routeContracts, routeSpecProblems, sourceFieldNames, unreadableString } from '@xyne/spec';
 import { runComposeTemplate } from '../dist/index.js';
 import { applySlackMentions, findSlackMentionIds, mergeSlackMentionIds } from '../dist/utils/slack/mentions.js';
 import { collectShortcodeNames } from '../dist/utils/customEmoji.js';
@@ -80,7 +80,7 @@ test('apps postEphemeral body keeps the controller checks', () => {
   const { markdownText, ...plain } = ok.data;
   assert.deepEqual(plain, { channelId: 'c1', user: 'u1', messageDelivery: 'EPHEMERAL' });
   assert.ok(markdownText instanceof UnreadableString, 'an encrypted field comes out unreadable');
-  assert.equal(reveal(markdownText), 'hi');
+  assert.equal(openForClient(markdownText), 'hi');
 });
 
 test('apps deleteMessage and agentProgress: typed, no encryption contract', () => {

@@ -24,12 +24,23 @@ export interface TransitServerKeys {
 }
 
 /**
- * Where the client's key pair lives between page loads. A device has exactly one store, chosen
- * from what it has: its secure hardware when it has some, else that platform's software store.
+ * Where the client's key pairs live between page loads: one per scope (a workspace id), each
+ * registered with the session for that workspace. A device has exactly one store, chosen from
+ * what it has: its secure hardware when it has some, else that platform's software store.
  * A store that fails throws TransitKeyUnavailableError; nothing falls back to another store.
  */
 export interface TransitKeyStore {
-  getOrCreate(): Promise<TransitKeyPair>;
+  /** The key pair kept for `scope`, created on first use. */
+  getOrCreate(scope: string): Promise<TransitKeyPair>;
+  /** Deletes every key pair this store keeps. */
+  clear(): Promise<void>;
+}
+
+const TRANSIT_KEY_SCOPE = /^[A-Za-z0-9_-]{1,48}$/;
+
+/** Whether `scope` can name a key pair in a store; stores refuse anything else. */
+export function isTransitKeyScope(scope: unknown): scope is string {
+  return typeof scope === 'string' && TRANSIT_KEY_SCOPE.test(scope);
 }
 
 /** The device's transit key store gave no key. Shown to the user, never answered with another key. */

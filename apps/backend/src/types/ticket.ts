@@ -28,10 +28,8 @@ export interface CreateTicketRequest {
   rootId?: string; // FLOW root ticket id for this materialized step ticket.
   closedAt?: Date;
   closedBy?: string;
-  sourceConversationId?: string;
   entityLinkContext?: EntityLinkOwner;
   sourceMessageId?: string; // Source message this ticket was created from (create-from-message flows)
-  excludedChatAttachmentIds?: string[]; // IDs of chat attachments to exclude when creating from conversation
   draftAttachmentIds?: string[]; // IDs of draft attachments to transfer to ticket when creating from conversation
   dynamicFields?: Record<string, string>; // Dynamic form field values for the ticket
   workflowType?: string; // Optional workflow type for automation
@@ -66,14 +64,6 @@ export interface GetTicketDetailsResponse {
   updatedAt: Date;
 }
 
-export interface TicketDuplicateCheckRequest {
-  title: string;
-  description: string;
-  projectId: string;
-  limit?: number;
-  channelId?: string;
-}
-
 export interface TicketDuplicateCandidate {
   id: string;
   xyneId?: string;
@@ -103,11 +93,6 @@ export interface TicketDuplicateCheckAnalysis {
   }>;
 }
 
-export interface TicketDuplicateCheckResponse {
-  candidates: TicketDuplicateCandidate[];
-  analysis: TicketDuplicateCheckAnalysis;
-}
-
 /**
  * Source/origin of ticket stage updates
  * Used to determine activity creation behavior and provide audit trail
@@ -134,15 +119,4 @@ export interface TicketBoardAnalysis {
   suggestedBoardId: string | null;
   suggestedBoardName: string | null;
   error?: string;
-}
-
-export interface TicketBoardSuggestionRequest {
-  title: string;
-  description: string;
-  projectId: string;
-}
-
-export interface TicketBoardSuggestionResponse {
-  candidates: TicketBoardCandidate[];
-  analysis: TicketBoardAnalysis;
 }

@@ -20,7 +20,7 @@ jest.mock('@/database/client', () => ({
   },
 }));
 jest.mock('@/database/tenant/context', () => ({
-  runAsSystem: <T>(run: () => Promise<T>) => run(),
+  currentWorkspaceScope: () => ({ userId: 'u1', workspaceId: 'w1' }),
 }));
 jest.mock('./entityLinkService', () => ({
   resolveInheritedOwner: (...args: unknown[]) => mockResolveInheritedOwner(...args),

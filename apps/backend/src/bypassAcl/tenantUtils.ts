@@ -1,41 +1,7 @@
 import { logger } from '@/utils/logger';
-import { asSystem, type TableName } from './base';
+import { db } from '@/database/client';
+import { asService, asSystem, type TableName } from './base';
 import type { Db, DbTx } from '@/database/db';
-
-/**
- * Relocated from sdlc/sdlcNavTarget.ts. Keyed on the entity id alone, so every load runs as
- * system: under a caller's own scope the same id answers differently per user, and one of those
- * answers would be served to everyone. A null is dropped rather than cached — it usually means a
- * row that has not been written yet, and a write-time stamp is permanent.
- */
-export function memoizeAsSystem<A, T>(
-  tables: TableName[],
-  reason: string,
-  keyOf: (arg: A) => string,
-  load: (arg: A) => Promise<T>,
-): (arg: A) => Promise<T> {
-  const TTL_MS = 60_000;
-  const MAX_ENTRIES = 5_000;
-  const entries = new Map<string, { at: number; value: Promise<T> }>();
-  return arg => {
-    const key = keyOf(arg);
-    const hit = entries.get(key);
-    if (hit && Date.now() - hit.at <= TTL_MS) return hit.value;
-    if (entries.size >= MAX_ENTRIES) entries.clear();
-    const value = asSystem(tables, reason, () => load(arg)).then(
-      resolved => {
-        if (resolved == null) entries.delete(key);
-        return resolved;
-      },
-      (error: unknown) => {
-        entries.delete(key);
-        throw error;
-      },
-    );
-    entries.set(key, { at: Date.now(), value });
-    return value;
-  };
-}
 
 /**
  * Relocated from database/tenant/workspace-utils.ts. Generic, model-agnostic — called from 16+
@@ -60,7 +26,9 @@ export async function resolveWorkspaceIdFromModel(
   const row = await asSystem(
     [model as TableName],
     'foreign-key-only resolution: row may legitimately belong to a workspace other than the ambient one',
-    () => delegate.findUnique({ where, select: { workspaceId: true } }),
+    // Awaited inside: a Prisma query starts when awaited, so returning it unawaited runs it outside
+    // the system scope.
+    async () => await delegate.findUnique({ where, select: { workspaceId: true } }),
   );
   if (!row?.workspaceId) {
     // Signal an un-backfilled/missing parent before throwing, so it's visible even if a
@@ -78,4 +46,41 @@ export async function resolveWorkspaceIdFromModel(
     workspaceId: row.workspaceId,
   });
   return row.workspaceId;
+}
+
+/**
+ * Ids of every workspace, for a sweep that then works one workspace at a time
+ * (forEachWorkspace). Workspace rows carry no workspaceId of their own, so this list is the one
+ * read that runs as system; everything the sweep does per workspace is scoped to it.
+ */
+export async function listWorkspaceIds(): Promise<string[]> {
+  const rows = await asSystem(
+    ['Workspace'],
+    'list workspaces for a per-workspace sweep; Workspace has no workspaceId to scope by',
+    async () => await db.workspace.findMany({ select: { id: true } }),
+  );
+  return rows.map((row) => row.id);
+}
+
+/**
+ * Run `fn` once per workspace, each inside that workspace's scope (`actorId` as the service
+ * actor: workspace filter only), and collect the results. The queries inside are plain ones. A
+ * workspace whose run throws is logged and skipped, so one bad tenant cannot stall the sweep for
+ * every other.
+ */
+export async function forEachWorkspace<T>(
+  tables: TableName[],
+  reason: string,
+  actorId: string,
+  fn: (workspaceId: string) => Promise<T>,
+): Promise<T[]> {
+  const results: T[] = [];
+  for (const workspaceId of await listWorkspaceIds()) {
+    try {
+      results.push(await asService(tables, reason, actorId, workspaceId, () => fn(workspaceId)));
+    } catch (error) {
+      logger.error(`[forEachWorkspace] ${reason}: workspace ${workspaceId} failed`, error);
+    }
+  }
+  return results;
 }

@@ -9,7 +9,8 @@
     "XYNE_MTLS_FRONTEND_URL": "https://auth.juspay.spaces.xyne.ai",
     "XYNE_UNPROTECTED_URL": "https://juspay.spaces.xyne.ai",
     "RELEASE_CONFIG_URL": "https://airborne.juspay.in/release/xyne/xyne-mobile",
-    "UI_ZIP_URL": "https://app.juspay.spaces.xyne.ai/releases/dashboard.zip"
+    "UI_ZIP_URL": "https://app.juspay.spaces.xyne.ai/releases/dashboard.zip",
+    "XYNE_DEVICE_CA_FILE": "ca.cert"
   },
   "directories": {
     "output": "release/prod/${os}"

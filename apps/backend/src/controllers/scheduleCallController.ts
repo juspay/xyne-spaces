@@ -1,4 +1,4 @@
-import type { Request, Response } from 'express';
+import type { Request } from 'express';
 import { createRecurringSeriesTx, scheduleCallTx, updateRecurringSeriesTx } from '@/bypassAcl/transactions/scheduleCallController';
 import { repositories } from '@/database/repositories';
 import { DatabaseClient } from '@/database/client';
@@ -46,31 +46,6 @@ export const invalidScheduleRequest = (issues: z.core.$ZodIssue[]) =>
 /** A bad edit body (a call or a series): zod's message, the issues as JSON, as the edit routes always answered. */
 export const invalidEditRequest = (issues: z.core.$ZodIssue[]) =>
   new ContractError(400, { success: false, error: new z.ZodError(issues).message });
-
-/** Answers an Express request with what `run` returns, or with the ContractError it throws. */
-async function answer(req: Request, res: Response, run: (user: AuthenticatedUser) => Promise<object>): Promise<void> {
-  if (!req.user?.id) {
-    res.status(401).json({ success: false, error: 'Unauthorized' });
-    return;
-  }
-  try {
-    res.json(await run(req.user));
-  } catch (error) {
-    if (!(error instanceof ContractError)) throw error;
-    res.status(error.status).json(error.body);
-  }
-}
-
-/** `value` checked against a contract's body schema, or its refusal. */
-function checked<T extends z.ZodType>(
-  schema: T,
-  value: unknown,
-  invalid: (issues: z.core.$ZodIssue[]) => ContractError,
-): z.output<T> {
-  const parsed = schema.safeParse(value ?? {});
-  if (!parsed.success) throw invalid(parsed.error.issues);
-  return parsed.data;
-}
 
 function defaultCallInvitation(timezone?: string | null): CallInvitationParams['invitation'] {
   return {
@@ -160,6 +135,12 @@ export class ScheduleCallController {
         internalUserIds: addedInternal,
       });
     }
+  }
+
+  /** A call belongs to its channel, so putting one there takes being in it. */
+  private async assertInCallChannel(channelId: string, userId: string): Promise<void> {
+    if (await repositories.channelParticipants.isParticipant(channelId, userId)) return;
+    throw new ContractError(403, { success: false, error: 'Join this channel to schedule a call' });
   }
 
   /**
@@ -332,7 +313,9 @@ export class ScheduleCallController {
       // selective channel call can also post its updates to a different channel.
       let finalChannelId = channelId;
       const callUpdatesChannel: string | null = reqCallUpdatesChannel ?? null;
-      if (!channelId) {
+      if (channelId) {
+        await this.assertInCallChannel(channelId, userId);
+      } else {
         // No channel supplied → direct group call, create a GROUP_DM for the participants
         // (the organizer's self-DM for a guest-only series).
         finalChannelId = await repositories.channels.findOrCreateDMChannel(
@@ -461,7 +444,9 @@ export class ScheduleCallController {
       let finalChannelId = channelId;
       const callUpdatesChannel: string | null = reqCallUpdatesChannel ?? null;
 
-      if (!channelId) {
+      if (channelId) {
+        await this.assertInCallChannel(channelId, userId);
+      } else {
         if (conversationId && !targetUserIds?.length) {
           throw new ContractError(400, { success: false, error: 'channelId is required for a thread-linked call' });
         }
@@ -542,7 +527,7 @@ export class ScheduleCallController {
 
       // Put the call on the organizer's Google Calendar (and, as attendees, on
       // every participant's) so it is visible to people who never open Xyne.
-      queueCallCalendarPush(callId, externalId, 'scheduleCall');
+      queueCallCalendarPush({ id: callId, externalId, workspaceId: user.workspaceId!, createdByUserId: userId }, 'scheduleCall');
 
       // Send immediate notifications + create activities for all participants (excluding organizer)
       try {
@@ -692,6 +677,7 @@ export class ScheduleCallController {
         if (reqChannelId) {
           // Channel-scoped call: keep channelId. A selective subset (targetUserIds) is applied
           // via the participant delta below, not by switching channels.
+          if (reqChannelId !== call.channelId) await this.assertInCallChannel(reqChannelId, userId);
           resolvedChannelId = reqChannelId;
         } else if (targetUserIds !== undefined) {
           logger.info(`[updateScheduledCall] group call: creating GROUP_DM for targetUserIds=${JSON.stringify(targetUserIds)}`);
@@ -783,7 +769,7 @@ export class ScheduleCallController {
         }
       }
 
-      queueCallCalendarPush(call.id, call.externalId, 'updateScheduledCall');
+      queueCallCalendarPush(call, 'updateScheduledCall');
 
       if (newlyAddedExternalInvitees.length > 0) {
         const inviteStartsAt = updatedCall.startsAt ?? call.startsAt;
@@ -1025,6 +1011,7 @@ export class ScheduleCallController {
         if (reqChannelId) {
           // Channel-scoped call: keep channelId. A selective subset (targetUserIds) is applied
           // via the per-instance participant delta below, not by switching channels.
+          if (reqChannelId !== series.channelId) await this.assertInCallChannel(reqChannelId, userId);
           resolvedChannelId = reqChannelId;
         } else if (targetUserIds !== undefined) {
           logger.info(`[updateRecurringSeries] group call: creating GROUP_DM for targetUserIds=${JSON.stringify(targetUserIds)}`);
@@ -1414,24 +1401,6 @@ export class ScheduleCallController {
       throw new ContractError(500, { success: false, error: 'Failed to cancel scheduled call' });
     }
   }
-
-  // ── The bot routes (/api/apps/calls) are still Express routes; they reuse these three. ──
-
-  scheduleCall = (req: Request, res: Response): Promise<void> =>
-    answer(req, res, (user) =>
-      this.schedule(user, checked(api.calls.schedule.create.body, req.body, invalidScheduleRequest)));
-
-  updateScheduledCall = (req: Request, res: Response): Promise<void> =>
-    answer(req, res, (user) =>
-      this.updateCall(user, req.params.callId!, checked(api.calls.call.update.body, req.body, invalidEditRequest)));
-
-  cancelScheduledCall = (req: Request, res: Response): Promise<void> =>
-    answer(req, res, (user) => {
-      const notify = req.query.notifyParticipantsByEmail;
-      return this.cancelCall(user, req.params.callId!, {
-        notifyParticipantsByEmail: typeof notify === 'string' ? notify : undefined,
-      });
-    });
 }
 
 export const scheduleCallController = new ScheduleCallController();

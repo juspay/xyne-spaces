@@ -3,6 +3,7 @@ import { useAuth } from './useAuth';
 import {
   deleteAgentMcpConnection,
   listAgentMcpConnections,
+  syncAgentMcpConnectionTools,
   upsertAgentMcpConnection,
   type AgentMcpConnectionInput,
 } from '../services/claw/clawMcpService';
@@ -29,8 +30,10 @@ export const useClawAgentMcpConnections = (agentSlug: string | undefined) => {
   const save = useMutation({
     mutationFn: (input: AgentMcpConnectionInput) =>
       upsertAgentMcpConnection(agentSlug!, userId!, input),
-    onSuccess: () => {
+    onSuccess: saved => {
       void queryClient.invalidateQueries({ queryKey });
+      // The new or replaced credentials' tools, into the catalog (silent, best-effort).
+      void syncAgentMcpConnectionTools(agentSlug!, userId!, saved.mcpServerType, saved.slug);
     },
   });
   return { ...query, remove, save };

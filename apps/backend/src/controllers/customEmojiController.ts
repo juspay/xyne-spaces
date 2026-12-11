@@ -1,4 +1,3 @@
-import { Request, Response } from 'express';
 import { logger } from '../utils/logger';
 import {
   CustomEmojiRepository,
@@ -141,6 +140,8 @@ export class CustomEmojiController {
 
       // Create the custom emoji
       const emojiData: CreateCustomEmojiInput = {
+        // Same id as the stored object's name.
+        ...(file.attachmentId && { id: file.attachmentId }),
         name: sanitizedName,
         url: emojiStoragePath,
         createdBy: userId,
@@ -173,25 +174,26 @@ export class CustomEmojiController {
    * Body: { name: string }
    * Multipart form data: file (the emoji image)
    */
-  create = controller(api.emojis.create, { upload: uploadSingle({ maxBytes: 256 * 1024 }) }, async (input, reply) => {
+  create = controller(api.emojis.create, { upload: uploadSingle({ maxBytes: 256 * 1024, nameAfterNewRow: true }) }, async (input, reply) => {
     const answer = await this.createEmoji(input.user?.id, input.files?.[0], input.body?.name);
     reply.status(201);
     return answer;
   });
 
-  /**
-   * The same upload as an Express handler, for the SDK dispatcher (api/sdk/direct.ts), which runs
-   * it after its own uploadSingle step.
-   */
-  createCustomEmoji = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const file = (req as Express.Request & { file?: Express.Multer.File }).file;
-      res.status(201).json(await this.createEmoji(req.user?.id, file, req.body?.name));
-    } catch (error) {
-      if (!(error instanceof ContractError)) throw error;
-      res.status(error.status).json(error.body);
-    }
-  };
+  // DISABLED: route removed (/api/sdk); kept for reference. Re-enable by uncommenting.
+  // /**
+  //  * The same upload as an Express handler, for the SDK dispatcher (api/sdk/direct.ts), which runs
+  //  * it after its own uploadSingle step.
+  //  */
+  // createCustomEmoji = async (req: Request, res: Response): Promise<void> => {
+  //   try {
+  //     const file = (req as Express.Request & { file?: Express.Multer.File }).file;
+  //     res.status(201).json(await this.createEmoji(req.user?.id, file, req.body?.name));
+  //   } catch (error) {
+  //     if (!(error instanceof ContractError)) throw error;
+  //     res.status(error.status).json(error.body);
+  //   }
+  // };
 
   /**
    * Stream emoji image

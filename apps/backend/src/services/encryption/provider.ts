@@ -22,11 +22,14 @@ import type {
   TransformRequestResult,
   TransitCaller,
   TransitEncryptResult,
+  TransitKeyOwner,
   TransitServerKeys,
   WrappedKey,
   YSweetDocKey,
   SealYSweetDocKeyInput,
+  CallStorageKey,
   RecordingStorageKey,
+  SealCallStorageKeyInput,
   SealRecordingStorageKeyInput,
   OpenClawUserEnvelopeInput,
   OpenClawUserEnvelopeResult,
@@ -66,13 +69,19 @@ const provider: EncryptionProvider = {
     return unsupported('getTransitServerKeys');
   },
 
-  async registerTransitClientKey(_sessionId: string, _clientKey: string): Promise<TransitServerKeys> {
+  async registerTransitClientKey(_owner: TransitKeyOwner, _clientKey: string): Promise<TransitServerKeys> {
     return unsupported('registerTransitClientKey');
   },
 
-  async transitClientKey(_sessionId: string): Promise<string | undefined> {
+  async transitClientKey(_owner: TransitKeyOwner): Promise<string | undefined> {
     if (!config.enc.clientEncryptionEnabled && !config.enc.apiClientEncryptionEnabled) return undefined;
     return unsupported('transitClientKey');
+  },
+
+  async deleteTransitClientKeys(ids: { workspaceAccessIds: string[]; sessionIds: string[] }): Promise<void> {
+    if (!config.enc.clientEncryptionEnabled && !config.enc.apiClientEncryptionEnabled) return;
+    if (ids.workspaceAccessIds.length === 0 && ids.sessionIds.length === 0) return;
+    return unsupported('deleteTransitClientKeys');
   },
 
   async encryptBatch(items: EncryptBatchItem[]): Promise<string[]> {
@@ -150,6 +159,10 @@ const provider: EncryptionProvider = {
 
   async sealYSweetDocKey(_input: SealYSweetDocKeyInput): Promise<YSweetDocKey> {
     return unsupported('sealYSweetDocKey');
+  },
+
+  async sealCallStorageKey(_input: SealCallStorageKeyInput): Promise<CallStorageKey> {
+    return unsupported('sealCallStorageKey');
   },
 
   async sealRecordingStorageKey(_input: SealRecordingStorageKeyInput): Promise<RecordingStorageKey> {

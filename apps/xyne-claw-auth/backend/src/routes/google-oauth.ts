@@ -28,7 +28,6 @@ const { router, callbackRouter, provider } = createClassicOAuthProvider({
     "https://www.googleapis.com/auth/drive.labels.readonly",
   ].join(" "),
   extraAuthParams: { access_type: "offline", prompt: "consent" },
-  rotatesRefreshToken: false,
   server: {
     name: "Google",
     url: "",

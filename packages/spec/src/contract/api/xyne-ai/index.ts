@@ -174,6 +174,10 @@ export const xyneAi = route('/xyne-ai', {
       serverType: anyField,
       tool: anyField,
       signature: anyField,
+      userId: anyField,
+      agentSlug: anyField,
+      subagentId: anyField,
+      deviceSignature: anyField,
     }),
     response: known({
       success: z.boolean(),

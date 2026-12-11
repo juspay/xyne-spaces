@@ -1,8 +1,7 @@
-import { Request, Response } from 'express';
 import { api } from '@xyne/spec';
 import type { z } from 'zod';
 import { DatabaseClient } from '@/database/client';
-import { ContractError, sendCoreAnswer } from '@/framework/api';
+import { ContractError } from '@/framework/api';
 import type { AuthenticatedUser } from '@/types/express';
 import { logger } from '@/utils/logger';
 import { deskThreadCanvasService } from '@/services/deskThreadCanvasService';
@@ -11,31 +10,15 @@ import { assertChannelMembershipOf } from '@/utils/channelMembership';
 
 const prisma = DatabaseClient.getInstance();
 
-// The body is the Claw route's contract (POST /tickets/claw/:ticketId/canvas), which takes the same.
+// The body is the routes' contract (POST /tickets/:ticketId/canvas and its Claw twin).
 const CreateDeskThreadCanvasSchema = api.tickets.claw.canvasFromThread.body;
 
 export class DeskThreadCanvasController {
-  /** Dispatches the agent and returns immediately with the new
-   *  canvas; it fills in when the agent's callback lands. */
-  createCanvasFromThread = async (req: Request, res: Response): Promise<void> => {
-    const user = req.user;
-    if (!user?.id || !user.workspaceId) {
-      res.status(401).json({ error: 'Unauthorized' });
-      return;
-    }
-
-    const parsed = CreateDeskThreadCanvasSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: 'Invalid request body', details: parsed.error.issues });
-      return;
-    }
-
-    await sendCoreAnswer(res, () => this.createFromThread(user, req.params.ticketId, parsed.data, req.headers.cookie));
-  };
-
   /**
-   * The canvas from the ticket's thread, with the checked body (createCanvasFromThread, and the
-   * typed POST /tickets/claw/:ticketId/canvas). Refusals are thrown ContractErrors.
+   * The canvas from the ticket's thread, with the checked body: the agent is dispatched and the new
+   * canvas answered at once; it fills in when the agent's callback lands (the typed
+   * POST /tickets/:ticketId/canvas and POST /tickets/claw/:ticketId/canvas). Refusals are thrown
+   * ContractErrors.
    */
   async createFromThread(
     user: AuthenticatedUser | undefined,

@@ -1,4 +1,5 @@
-import { transaction } from '../base';
+import { currentWorkspaceScope } from '@/database/tenant/context';
+import { transaction, inWorkspace } from '../base';
 import { db } from '@/database/client';
 import { CreateSubTicketInput, FLOW_MAPPING_NAMESPACE } from '@/services/subTicketService';
 import { recordTicketTimelineEvent } from '@/services/ticketTimelineEventService';
@@ -65,7 +66,8 @@ export function createSubTicketTx(subTicketId: string, input: CreateSubTicketInp
   });
 }
 export function createFlowSubTicketMappingsTx(subTicketId: string, input: { parentTicketIds: string[]; mappedTicketId: string; rootTicketId: string; title: string; description?: string | null; createdBy: string; assignedTo?: string | null; subTicketXyneId?: string | null; timestamp?: Date; }, primaryParent: any, now: Date, parents: any) {
-  return transaction(['Message', 'SubTicket', 'TicketActivity', 'TicketSubTicketMapping'], 'createFlowSubTicketMappings: upserts the flow sub-ticket and a mapping, activity and message per parent ticket atomically; tx is not ACL-wrapped', db, async tx => {
+  // The flow creates these, not the person who moved it on: a parent can be in another channel.
+  return inWorkspace(['SubTicket', 'TicketSubTicketMapping', 'TicketActivity', 'Message'], 'flow sub-ticket: the flow creates it, and a parent can be in a channel the mover is not in', currentWorkspaceScope(), () => transaction(['Message', 'SubTicket', 'TicketActivity', 'TicketSubTicketMapping'], 'createFlowSubTicketMappings: upserts the flow sub-ticket and a mapping, activity and message per parent ticket atomically; tx is not ACL-wrapped', db, async tx => {
     await tx.subTicket.upsert({
       where: { id: subTicketId },
       create: {
@@ -144,5 +146,5 @@ export function createFlowSubTicketMappingsTx(subTicketId: string, input: { pare
       await syncConversationSubTicketsMd(tx, parent.id);
     }
     await linkSubTicketConversationToParent(tx, input.mappedTicketId, primaryParent.id);
-  });
+  }));
 }

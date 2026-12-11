@@ -11,9 +11,9 @@
  * Published Flows are immutable. Changing anything below means publishing a
  * new Flow and pointing the account's `questionFormId` at it.
  */
-import { fetch as httpFetch } from "undici";
 import { FORM_SCREEN, MAX_FORM_QUESTIONS } from "../messaging/questions.js";
-import { GRAPH_ORIGIN, GRAPH_VERSION } from "./schema.js";
+import { GRAPH_HOSTS, GRAPH_ORIGIN, GRAPH_VERSION } from "./schema.js";
+import { providerFetch } from "../../lib/safe-fetch.js";
 
 export const QUESTION_FORM_NAME = "xyne_claw_questions_v1";
 const FLOW_JSON_VERSION = "7.3";
@@ -118,7 +118,7 @@ export function questionFormFlowJson(): Record<string, unknown> {
  * are connected with gets a permissions error, which is reported verbatim.
  */
 export async function publishQuestionForm(accessToken: string, wabaId: string): Promise<string> {
-  const response = await httpFetch(`${GRAPH_ORIGIN}/${GRAPH_VERSION}/${encodeURIComponent(wabaId)}/flows`, {
+  const response = await providerFetch(`${GRAPH_ORIGIN}/${GRAPH_VERSION}/${encodeURIComponent(wabaId)}/flows`, GRAPH_HOSTS, {
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${accessToken}` },
     body: JSON.stringify({

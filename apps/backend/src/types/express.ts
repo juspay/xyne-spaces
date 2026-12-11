@@ -54,6 +54,8 @@ export interface AuthenticatedUser {
   authProvider?: string;
   /** auth_sessions.id from the JWT `sid` claim. */
   sid?: string;
+  /** auth_session_workspace_access.id from the JWT `wsa` claim. */
+  wsa?: string;
   /** JWT `exp` in epoch ms; the dashboard refreshes shortly before it. */
   tokenExpiresAt?: number;
 }
@@ -79,11 +81,13 @@ declare global {
        */
       proxyClient?: { role: 'ingress' | 'egress' | 'claw'; version: number };
     }
+    namespace Multer {
+      interface File {
+        /** Row id the stored object is named after (set by the streaming upload engine). */
+        attachmentId?: string;
+      }
+    }
   }
-}
-
-export interface RawBodyRequest extends Request {
-  rawBody: string;
 }
 
 /**

@@ -1,6 +1,6 @@
 import { Server as SocketIOServer, Socket } from 'socket.io';
 import { NotificationDeliveryMethod, NotificationType, UserPresenceStatus } from '@xyne/shared';
-import { reveal, type UnreadableString } from '@xyne/spec';
+import { openForClient, type UnreadableString } from '@xyne/spec';
 import { Server as HttpServer } from 'http';
 
 import { redisService, ChatMessage, PresenceEvent, OrgMemberEvent, TicketCountsEvent, LabelUnreadCountsEvent, SdlcResourceChangedEvent } from './redisService';
@@ -15,6 +15,7 @@ import { type NotificationData } from './notificationService';
 import { presenceCleanupQueue } from '@/queues/presenceCleanupQueue';
 import { activityTrackingService, ActivityEventPayload } from './activityTrackingService';
 import { repositories } from '@/database/repositories';
+import { authSessionService } from './authSessionService';
 import { config } from '@/config/env';
 import { readAgentProgress, type AgentProgressEntry } from './agentProgressService';
 import {
@@ -28,10 +29,10 @@ import {
  * an UnreadableString a socket event carries (an ephemeral bot message, never stored) as the
  * value it holds, right before the event is published. It goes through Redis to the sockets,
  * where emitPerRecipient re-encrypts storage ciphertext for each recipient's transit key.
- * scripts/validate-unreadable-boundaries.sh lists this file.
+ * Opened at door 3 (openForClient, @xyne/spec).
  */
 export function openForSocket(value: UnreadableString): string {
-  return reveal(value);
+  return openForClient(value);
 }
 
 
@@ -47,6 +48,12 @@ interface AuthenticatedSocket extends Socket {
    * its session registered, which the encryption service looks up from the token's `sid`.
    */
   authToken?: string;
+  /**
+   * auth_sessions.id of the device (the handshake JWT's `sid`); a token refresh keeps it.
+   * Notifications reach the socket only for workspaces this session has entered. Absent on
+   * tokens without a session (SDK device-flow tokens).
+   */
+  authSessionId?: string;
 }
 
 type TransitKeyedSocket = Socket & { authToken?: string };
@@ -227,6 +234,7 @@ class WebSocketService {
             (socket as any).userName = req.user.displayName || req.user.name;
             (socket as any).user = req.user;
             (socket as any).authToken = req.authToken;
+            (socket as any).authSessionId = req.user.sid;
 
             logger.info(`WebSocket authenticated: ${req.user.email} (${req.user.id})`);
             logger.info(`Socket ${socket.id} assigned user: ${req.user.name} (${req.user.email})`);
@@ -1363,18 +1371,50 @@ class WebSocketService {
       const socketIds = await redisService.getOrgMemberConnections(orgMemberId);
       if (socketIds.length === 0) return;
 
-      for (const socketId of socketIds) {
-        const socket = this.io?.sockets.sockets.get(socketId) as AuthenticatedSocket | undefined;
-        if (!socket) continue;
-
+      // Only this pod's sockets; the other pods got the same event and serve theirs.
+      const sockets = socketIds
+        .map(socketId => this.io?.sockets.sockets.get(socketId) as AuthenticatedSocket | undefined)
         // Enforce strict orgMemberId match — guards against cross-tenant leakage.
-        if (socket.orgMemberId !== orgMemberId) continue;
+        .filter((socket): socket is AuthenticatedSocket => !!socket && socket.orgMemberId === orgMemberId);
+      if (sockets.length === 0) return;
 
-        await this.handleNotificationEvent(sourceUserId, orgMemberId, socketId, event);
+      const workspaceId = await this.notificationWorkspaceId(event, sourceUserId);
+      if (!workspaceId) {
+        logger.warn(`[ORGMEMBER-EVENT] No workspace for notification of user ${sourceUserId}; dropping`);
+        return;
+      }
+
+      // A device gets a workspace's notifications only once its auth session has entered that
+      // workspace (auth_session_workspace_access): logged in to w1 and never switched to w2, no
+      // w2 notification. Read per event, so a switch in any tab of the session counts at once.
+      const entered = await authSessionService.sessionsInWorkspace(
+        sockets.flatMap(socket => (socket.authSessionId ? [socket.authSessionId] : [])),
+        workspaceId,
+      );
+
+      for (const socket of sockets) {
+        const delivers = socket.authSessionId
+          ? entered.has(socket.authSessionId)
+          : // No auth session on the token (SDK device-flow): only the workspace it is in.
+            socket.workspaceId === workspaceId;
+        if (!delivers) continue;
+
+        await this.handleNotificationEvent(sourceUserId, orgMemberId, socket.id, event, workspaceId);
       }
     } catch (error) {
       logger.error(`[ORGMEMBER-EVENT] Error handling event for orgMember ${orgMemberId}:`, error);
     }
+  }
+
+  /**
+   * The workspace a notification belongs to: the producer's `workspaceId`, else the
+   * recipient's own workspace user (its row carries the workspace). Null when neither is known.
+   */
+  private async notificationWorkspaceId(event: OrgMemberEvent, sourceUserId: string): Promise<string | null> {
+    const published = event.data?.workspaceId;
+    if (typeof published === 'string' && published) return published;
+    const user = await repositories.users.findByIdWithWorkspace(sourceUserId);
+    return user?.workspaceId ?? null;
   }
 
   // Handle user events from Redis and broadcast to user's connections
@@ -1415,7 +1455,13 @@ class WebSocketService {
    * Helper to handle notification events with edge creation and platform filtering
    * Returns true if the event was fully handled (emitted or skipped), false if it should fall back to standard emission
    */
-  private async handleNotificationEvent(userId: string, orgMemberId: string, socketId: string, event: any): Promise<boolean> {
+  private async handleNotificationEvent(
+    userId: string,
+    orgMemberId: string,
+    socketId: string,
+    event: any,
+    workspaceId: string,
+  ): Promise<boolean> {
     try {
       const platform = await redisService.getOrgMemberSocketPlatform(orgMemberId, socketId);
       
@@ -1433,7 +1479,8 @@ class WebSocketService {
         actionUrl: event.data?.actionUrl,
         relatedEntityType: event.data?.data?.relatedEntityType,
         relatedEntityId: event.data?.data?.relatedEntityId,
-        metadata: event.data?.metadata
+        metadata: event.data?.metadata,
+        workspaceId,
       };
 
       const { notificationService: persistenceService } = await import('./notificationService');

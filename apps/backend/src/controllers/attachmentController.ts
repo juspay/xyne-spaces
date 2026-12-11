@@ -1,4 +1,3 @@
-import { Request, Response } from 'express';
 import { randomUUID } from 'crypto';
 import {
   MessageAttachmentRepository,
@@ -36,7 +35,7 @@ import { findFormEntityValue } from '@/database/repositories/formEntityValueRepo
 import { isClientFileEncryption } from '@/middleware/clientFileEncryption';
 import { SafeStorageService, type EncryptedLayout } from '@/services/storage/safeStorageService';
 import { currentRequest } from '@/database/tenant/context';
-import { answerAsContract, ContractError, controller, file, type FileAnswer, type Reply } from '@/framework/api';
+import { ContractError, controller, file, type FileAnswer, type Reply } from '@/framework/api';
 import { uploadMultiple } from '@/middleware/upload';
 import type { AuthenticatedUser } from '@/types/express';
 import type { DbMessageAttachment } from '@/database/db';
@@ -999,7 +998,8 @@ export class AttachmentController {
         throw new Error('workspaceId required: no authenticated workspace');
       }
       const attachmentData: CreateMessageAttachmentInput[] = uploadedFiles.map(file => ({
-        id: randomUUID(),
+        // Same id as the stored object's name.
+        id: file.attachmentId ?? randomUUID(),
         entityId,
         entityType,
         originalFilename: file.originalName,
@@ -1086,18 +1086,19 @@ export class AttachmentController {
     this.uploadForEntity(user, body, files?.filter(f => f.fieldname === 'files')),
   );
 
-  /** The SDK's attachment upload (Express): the typed POST /attachments/upload's step, answered on Express. */
-  uploadAttachments = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const reqFiles = req.files as { [fieldname: string]: Express.Multer.File[] } | undefined;
-      const uploaded = await this.uploadForEntity(req.user, req.body ?? {}, reqFiles?.['files']);
-      // The typed route's answer step: its contract opens the sealed file names.
-      res.status(200).json(await answerAsContract(api.attachments.upload, req, uploaded));
-    } catch (error) {
-      if (!(error instanceof ContractError)) throw error;
-      res.status(error.status).json(error.body);
-    }
-  };
+  // DISABLED: route removed (/api/sdk); kept for reference. Re-enable by uncommenting.
+  // /** The SDK's attachment upload (Express): the typed POST /attachments/upload's step, answered on Express. */
+  // uploadAttachments = async (req: Request, res: Response): Promise<void> => {
+  //   try {
+  //     const reqFiles = req.files as { [fieldname: string]: Express.Multer.File[] } | undefined;
+  //     const uploaded = await this.uploadForEntity(req.user, req.body ?? {}, reqFiles?.['files']);
+  //     // The typed route's answer step: its contract opens the sealed file names.
+  //     res.status(200).json(await answerAsContract(api.attachments.upload, req, uploaded));
+  //   } catch (error) {
+  //     if (!(error instanceof ContractError)) throw error;
+  //     res.status(error.status).json(error.body);
+  //   }
+  // };
 }
 
 

@@ -101,24 +101,25 @@ function open(buf: Buffer): { dek: Buffer; dataIv: Buffer; headerLen: number } {
   return { dek, dataIv, headerLen };
 }
 
-// ── Streaming ───────────────────────────────────────────────────────────────
-/** Prepends the header, AES-256-GCM-encrypts the body, appends the tag last. */
-class EncryptTransform extends Transform {
-  private wroteHeader = false;
-  constructor(private readonly header: Buffer, private readonly cipher: ReturnType<typeof createCipheriv>) { super(); }
-  private ensureHeader(): void { if (!this.wroteHeader) { this.push(this.header); this.wroteHeader = true; } }
-  _transform(chunk: Buffer, _enc: BufferEncoding, cb: (e?: Error | null) => void): void {
-    this.ensureHeader();
-    this.push(this.cipher.update(chunk));
-    cb();
-  }
-  _flush(cb: (e?: Error | null) => void): void {
-    this.ensureHeader();
-    this.push(this.cipher.final());
-    this.push((this.cipher as ReturnType<typeof createCipheriv> & { getAuthTag(): Buffer }).getAuthTag());
-    cb();
-  }
-}
+// DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
+// // ── Streaming ───────────────────────────────────────────────────────────────
+// /** Prepends the header, AES-256-GCM-encrypts the body, appends the tag last. */
+// class EncryptTransform extends Transform {
+//   private wroteHeader = false;
+//   constructor(private readonly header: Buffer, private readonly cipher: ReturnType<typeof createCipheriv>) { super(); }
+//   private ensureHeader(): void { if (!this.wroteHeader) { this.push(this.header); this.wroteHeader = true; } }
+//   _transform(chunk: Buffer, _enc: BufferEncoding, cb: (e?: Error | null) => void): void {
+//     this.ensureHeader();
+//     this.push(this.cipher.update(chunk));
+//     cb();
+//   }
+//   _flush(cb: (e?: Error | null) => void): void {
+//     this.ensureHeader();
+//     this.push(this.cipher.final());
+//     this.push((this.cipher as ReturnType<typeof createCipheriv> & { getAuthTag(): Buffer }).getAuthTag());
+//     cb();
+//   }
+// }
 
 /** Reads the header, then decrypts — holding back a 16-byte tail so the trailing GCM tag applies at the end. */
 class DecryptTransform extends Transform {
@@ -156,13 +157,14 @@ class DecryptTransform extends Transform {
   }
 }
 
-/** Encrypt a stream: plaintext → [header][ciphertext][tag]. Bounded memory. */
-export function encryptStream(plaintext: NodeJS.ReadableStream): Readable {
-  const { header, dek, dataIv } = seal();
-  const t = new EncryptTransform(header, createCipheriv('aes-256-gcm', dek, dataIv));
-  plaintext.on('error', (e) => t.destroy(e as Error));
-  return plaintext.pipe(t);
-}
+// DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
+// /** Encrypt a stream: plaintext → [header][ciphertext][tag]. Bounded memory. */
+// export function encryptStream(plaintext: NodeJS.ReadableStream): Readable {
+//   const { header, dek, dataIv } = seal();
+//   const t = new EncryptTransform(header, createCipheriv('aes-256-gcm', dek, dataIv));
+//   plaintext.on('error', (e) => t.destroy(e as Error));
+//   return plaintext.pipe(t);
+// }
 
 /** Decrypt a stream produced by encryptStream/encryptBuffer. Bounded memory. */
 export function decryptStream(ciphertext: NodeJS.ReadableStream): Readable {

@@ -1,4 +1,3 @@
-import { Request, Response } from 'express';
 import { DatabaseClient } from '../database/client';
 import { ChannelParticipantRepository } from '../database/repositories/channelParticipantRepository';
 import { ChannelRepository } from '../database/repositories/channelRepository';
@@ -9,7 +8,7 @@ import { AttachmentEntityType, AttachmentUploadStatus } from '@xyne/shared';
 import { api } from '@xyne/spec';
 import { config } from '@/config/env';
 import { ContractError, controller } from '@/framework/api';
-import { uploadMultiple } from '@/middleware/upload';
+import { uploadDraftAttachmentFiles } from '@/middleware/upload';
 import type { AuthenticatedUser } from '@/types/express';
 
 /** One file's outcome in a draft upload. */
@@ -44,20 +43,21 @@ export class DraftAttachmentController {
    * POST /drafts/attachments/upload (typed): files (multipart `files`, optional `thumbnails`)
    * for a draft message.
    */
-  upload = controller(api.drafts.attachmentsUpload, { upload: uploadMultiple }, async ({ user, body, files }) =>
+  upload = controller(api.drafts.attachmentsUpload, { upload: uploadDraftAttachmentFiles }, async ({ user, body, files }) =>
     this.uploadForDraft(user, body, filesOf(files, 'files'), filesOf(files, 'thumbnails')),
   );
 
-  /** The SDK's draft attachment upload (Express): the typed route's step, answered on Express. */
-  uploadDraftAttachment = async (req: Request, res: Response): Promise<void> => {
-    try {
-      const reqFiles = req.files as { [fieldname: string]: Express.Multer.File[] } | undefined;
-      res.status(200).json(await this.uploadForDraft(req.user, req.body ?? {}, reqFiles?.['files'], reqFiles?.['thumbnails']));
-    } catch (error) {
-      if (!(error instanceof ContractError)) throw error;
-      res.status(error.status).json(error.body);
-    }
-  };
+  // DISABLED: route removed (/api/sdk); kept for reference. Re-enable by uncommenting.
+  // /** The SDK's draft attachment upload (Express): the typed route's step, answered on Express. */
+  // uploadDraftAttachment = async (req: Request, res: Response): Promise<void> => {
+  //   try {
+  //     const reqFiles = req.files as { [fieldname: string]: Express.Multer.File[] } | undefined;
+  //     res.status(200).json(await this.uploadForDraft(req.user, req.body ?? {}, reqFiles?.['files'], reqFiles?.['thumbnails']));
+  //   } catch (error) {
+  //     if (!(error instanceof ContractError)) throw error;
+  //     res.status(error.status).json(error.body);
+  //   }
+  // };
 
   /**
    * The draft attachment upload: the stored files written to the draft's attachment rows. Each

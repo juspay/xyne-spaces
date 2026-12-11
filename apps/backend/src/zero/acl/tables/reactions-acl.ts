@@ -3,7 +3,7 @@ import { ChannelVisibility, Schema } from '@xyne/shared';
 import { BaseACL } from '../core/base-acl';
 import { MutationACLError, TableSchema } from '../core/types';
 import { zql } from '../../queries';
-import { hasChannelMutationAccess } from '../core/guest-access';
+import { assertGuestConversationAccess, hasChannelMutationAccess } from '../core/guest-access';
 
 export class ReactionsACL extends BaseACL<'reactions'> {
 
@@ -70,6 +70,7 @@ export class ReactionsACL extends BaseACL<'reactions'> {
     const messageWithConversation = await tx.run(zql.messages.where('messageId', reaction.messageId).related('conversation').one());
     if (messageWithConversation?.conversation) {
       await this.verifyConversationInWorkspace(messageWithConversation.conversation.conversationId, tx);
+      await assertGuestConversationAccess(this.ctx, tx, messageWithConversation.conversation.conversationId, 'reactions');
     }
     if (reaction.userId === this.ctx.userID) {
       return
