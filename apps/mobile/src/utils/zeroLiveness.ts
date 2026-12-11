@@ -17,6 +17,7 @@ export type AppStateSource = {
 
 let connected = false;
 let fresh = false; // handshaken since the app last went to the background
+let away = false; // backgrounded, and not active again yet
 let suspect = false;
 let verifyTimer: ReturnType<typeof setTimeout> | null = null;
 const listeners = new Set<() => void>();
@@ -36,6 +37,12 @@ function setSuspect(next: boolean): void {
 
 /** True while Zero's results since a resume are not verified: they may be stale. */
 export const isZeroSuspect = (): boolean => suspect;
+
+/**
+ * Suspect, or about to be: a notification tap can arrive between the resume and its `active`
+ * event, before the resume marks Zero suspect, while its `connected` may be a dead socket.
+ */
+export const isZeroUnverified = (): boolean => suspect || (away && connected && !fresh);
 
 export function subscribeZeroSuspect(listener: () => void): () => void {
   listeners.add(listener);
@@ -59,7 +66,12 @@ export function noteZeroConnection(name: string): void {
 }
 
 export function noteAppState(state: string, wasBackgrounded: boolean): void {
-  if (state === 'background') fresh = false;
+  if (state === 'background') {
+    fresh = false;
+    away = true;
+  } else if (state === 'active') {
+    away = false;
+  }
   if (state !== 'active' || !wasBackgrounded || !connected || fresh) return;
   setSuspect(true);
   if (verifyTimer) clearTimeout(verifyTimer);
@@ -82,6 +94,7 @@ export function subscribeZeroLiveness(zero: Zero, appState: AppStateSource): () 
     sub.remove();
     connected = false;
     fresh = false;
+    away = false;
     setSuspect(false);
   };
 }

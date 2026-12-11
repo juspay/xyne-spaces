@@ -10,7 +10,7 @@ import { lotusStorage } from '@/src/services/localStorage';
 import { containsNotificationTarget, mmkvStorageAdapter } from '@/src/services/mmkvStorageAdapter';
 import { executeFallbackQueries } from '@/src/services/zeroFallbackClient';
 import { ZERO_CONNECTED_AT_KEY } from '@/src/utils/zeroConnectedHeartbeat';
-import { isZeroSuspect } from '@/src/utils/zeroLiveness';
+import { isZeroUnverified } from '@/src/utils/zeroLiveness';
 import { isChatV3Enabled } from '@/src/features/chat/v3/flag';
 import { storedMessageAt } from '@/src/features/chat/v3/local/lookup';
 import { normalizeFetchedMessage } from '@/src/features/chat/v3/local/pendingMessageLookup';
@@ -401,14 +401,14 @@ export async function warmZeroFromNotification(
 
   // Skip if the main app is currently connected to Zero — the app is receiving
   // live updates over the websocket, so warming would just duplicate work. Not while Zero
-  // is suspect: after a resume its `connected` may be a dead socket.
+  // is suspect, or a tap arrives before the resume's `active`: its `connected` may be a dead socket.
   try {
     const stamp = lotusStorage.getString(ZERO_CONNECTED_AT_KEY);
     const connectedAt = stamp ? Number(stamp) : 0;
     const ageMs = connectedAt ? Date.now() - connectedAt : Number.POSITIVE_INFINITY;
     if (
       connectedAt &&
-      !isZeroSuspect() &&
+      !isZeroUnverified() &&
       ageMs < ZERO_CONNECTED_FRESHNESS_MS &&
       (!target.messageId || hasCachedNotificationTarget(target))
     ) {
