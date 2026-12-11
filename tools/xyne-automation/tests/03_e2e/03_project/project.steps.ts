@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { Step } from 'gauge-ts';
 import { config } from '@/config';
 import {
@@ -73,9 +74,11 @@ export default class ProjectSteps {
     // Google": the dashboard only intercepts that button in test mode, so
     // against a plain dev server it redirects to real Google OAuth. The
     // session cookie lands in this browser context, same as the UI flow.
+    // The backend binds the login session to x-device-id; the dashboard reuses it from localStorage `xd`.
+    const deviceKey = randomUUID();
     const response = await page.request.post(
       `${config.dashboard.baseUrl}/api/test/auth/login?${params.toString()}`,
-      { data: {}, timeout: 60000 }
+      { data: {}, timeout: 60000, headers: { 'x-device-id': deviceKey } }
     );
     assert.equal(
       response.ok(),
@@ -96,7 +99,8 @@ export default class ProjectSteps {
       timeout: 60000,
     });
     await page.evaluate(
-      ({ userId, userEmail, skipOnboarding }) => {
+      ({ userId, userEmail, skipOnboarding, deviceKey }) => {
+        localStorage.setItem('xd', deviceKey);
         localStorage.setItem('user_id', userId);
         localStorage.setItem('user_email', userEmail);
         if (skipOnboarding) {
@@ -107,7 +111,7 @@ export default class ProjectSteps {
           sessionStorage.removeItem('xyne-ai-onboarding-pending');
         }
       },
-      { userId: user.id, userEmail: user.email, skipOnboarding: !setAsNewUser }
+      { userId: user.id, userEmail: user.email, skipOnboarding: !setAsNewUser, deviceKey }
     );
     try {
       await page.goto(`${config.dashboard.baseUrl}/`, {

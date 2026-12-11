@@ -20,8 +20,8 @@
 * waiting for "[data-testid='hover-action-copy-message']" to appear
 * verifying "[data-testid='hover-action-edit-message']" is not visible
 * pressing "Escape"
-* sending zero mutation "messages.update" with args "messageId=user:user-9.channels.channel-prm-04.messages.message-owner.id, content=Edited by someone else"
-* verifying zero mutation was rejected with "Only the sender can edit the messages"
+* sending sync mutation "messages.update" with args "messageId=user:user-9.channels.channel-prm-04.messages.message-owner.id, content=Edited by someone else"
+* verifying sync mutation was rejected with "Only the sender can edit the messages"
 
 ## CHAT-PRM-05 Member cannot delete someone else's message
 * Using browser
@@ -39,8 +39,8 @@
 * waiting for "[data-testid='hover-action-copy-message']" to appear
 * verifying "[data-testid='hover-action-delete-message']" is not visible
 * pressing "Escape"
-* sending zero mutation "messages.delete" with args "messageId=user:user-9.channels.channel-prm-05.messages.message-owner.id"
-* verifying zero mutation was rejected with "Only sender of message can delete it"
+* sending sync mutation "messages.delete" with args "messageId=user:user-9.channels.channel-prm-05.messages.message-owner.id"
+* verifying sync mutation was rejected with "Only sender of message can delete it"
 
 ## CHAT-PRM-06 Member cannot delete someone else's attachment
 * Using browser
@@ -50,15 +50,15 @@
 * Adding user "user-11" to the open channel
 * uploading fixture file "sample-notes.txt" as attachment "attachment-notes" for stored user "user-9" channel "channel-prm-06"
 * generating net-new message details "message-with-file" with text "Owner message with a file" in channel "channel-prm-06" for user "user-9"
-* sending zero mutation "conversations.send" with args "channelId=user:user-9.channels.channel-prm-06.id, content=user:user-9.channels.channel-prm-06.messages.message-with-file.text, type=USER, conversationId=$uuid, messageId=$uuid, timestamp=$now, attachmentIds=[user:user-9.channels.channel-prm-06.attachments.attachment-notes.id]"
-* verifying zero mutation succeeded
+* sending sync mutation "conversations.send" with args "channelId=user:user-9.channels.channel-prm-06.id, content=user:user-9.channels.channel-prm-06.messages.message-with-file.text, type=USER, conversationId=$uuid, messageId=$uuid, timestamp=$now, attachmentIds=[user:user-9.channels.channel-prm-06.attachments.attachment-notes.id]"
+* verifying sync mutation succeeded
 * switching to temp browser "member-browser-6"
 * opening stored path "user-9.channels.channel-prm-06.url"
 * Verifying stored message "message-with-file" in channel "channel-prm-06" for user "user-9" is visible in current conversation
 * verifying "sample-notes.txt" is visible in "[data-testid='virtuoso-item-list']"
 * verifying "button[aria-label='Delete sample-notes.txt']" is not visible
-* sending zero mutation "messageAttachment.delete" with args "attachmentId=user:user-9.channels.channel-prm-06.attachments.attachment-notes.id"
-* verifying zero mutation was rejected with "Only sender of attachment can delete it"
+* sending sync mutation "messageAttachment.delete" with args "attachmentId=user:user-9.channels.channel-prm-06.attachments.attachment-notes.id"
+* verifying sync mutation was rejected with "Only sender of attachment can delete it"
 
 ## CHAT-PRM-07 Member cannot claim another user's attachment as their own upload
 * Using browser
@@ -87,8 +87,8 @@
 * waiting for "[data-testid='hover-action-copy-message']" to appear
 * verifying "[data-testid='hover-action-delete-message']" is not visible
 * pressing "Escape"
-* sending zero mutation "messages.delete" with args "messageId=user:user-9.channels.channel-prm-09.messages.message-member.id"
-* verifying zero mutation was rejected with "Only sender of message can delete it"
+* sending sync mutation "messages.delete" with args "messageId=user:user-9.channels.channel-prm-09.messages.message-member.id"
+* verifying sync mutation was rejected with "Only sender of message can delete it"
 
 ## CHAT-PRM-12 Outsider cannot forward a message from a channel they cannot see
 * Using browser
@@ -100,8 +100,8 @@
 * storing id of stored user "user-9" channel "channel-prm-12" message "message-private" in "[data-testid='virtuoso-item-list']"
 * switching to temp browser "outsider-browser-12"
 * creating dm "dm-prm-12-self" via API for user "user-12" with user "user-12"
-* sending zero mutation "conversations.forwardMessage" with args "targetChannelId=user:user-12.dms.dm-prm-12-self.id, originalMessageId=user:user-9.channels.channel-prm-12.messages.message-private.id, conversationId=$uuid, messageId=$uuid, timestamp=$now, conversationParticipantId=$uuid"
-* verifying zero mutation was rejected with "origin channel"
+* sending sync mutation "conversations.forwardMessage" with args "targetChannelId=user:user-12.dms.dm-prm-12-self.id, originalMessageId=user:user-9.channels.channel-prm-12.messages.message-private.id, conversationId=$uuid, messageId=$uuid, timestamp=$now, conversationParticipantId=$uuid"
+* verifying sync mutation was rejected with "origin channel"
 
 ## CHAT-PRM-13 Outsider cannot react to a message they cannot see
 * Using browser
@@ -112,8 +112,8 @@
 * Sending stored message "message-private" in channel "channel-prm-13" for user "user-9"
 * storing id of stored user "user-9" channel "channel-prm-13" message "message-private" in "[data-testid='virtuoso-item-list']"
 * switching to temp browser "outsider-browser-13"
-* sending zero mutation "messages.react" with args "messageId=user:user-9.channels.channel-prm-13.messages.message-private.id, emojiName=thumbsup, action=add, timestamp=$now"
-* verifying zero mutation was rejected with "Message not available|Only member of the channel can react"
+* sending sync mutation "messages.react" with args "messageId=user:user-9.channels.channel-prm-13.messages.message-private.id, emojiName=thumbsup, action=add, timestamp=$now"
+* verifying sync mutation was rejected with "Message not available|Only member of the channel can react"
 
 ## CHAT-PRM-17 Notice about mentioning a non-member is visible only to the sender
 * Using browser

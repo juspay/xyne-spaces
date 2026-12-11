@@ -32,7 +32,8 @@ SERVICES=(
   redis
   livekit
   fake-gcs
-  zero-cache
+  sync-init
+  sync-engine
   ysweet
   superposition
   backend

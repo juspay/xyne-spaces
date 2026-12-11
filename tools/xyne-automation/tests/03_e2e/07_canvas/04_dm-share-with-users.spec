@@ -20,5 +20,5 @@
 * waiting for text "user:user-4.name" to appear in "[data-testid='canvas-share-modal']"
 * clicking on text "user:user-4.name" in "[data-testid='canvas-share-modal']"
 * clicking on text "Editor" in "[data-testid='canvas-share-modal']"
-* clicking on text "Viewer"
+* clicking option "Viewer"
 * clicking button with text "Share"
