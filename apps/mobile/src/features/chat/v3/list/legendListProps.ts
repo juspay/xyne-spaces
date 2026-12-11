@@ -100,8 +100,9 @@ export const legendListProps = ({
   return {
     data: rows,
     dataKey,
-    // A short chat sits at the bottom, by the composer, whether it lands on the newest or the divider.
-    alignItemsAtEnd: (target?.kind === 'tail' || target?.kind === 'unread') && !isThreadSurface,
+    // A short chat or thread sits at the bottom, by the composer, as in V2, whether it lands on the
+    // newest or the divider.
+    alignItemsAtEnd: target?.kind === 'tail' || target?.kind === 'unread',
     recycleItems: true,
     estimatedItemSize: ESTIMATED_ROW_HEIGHT,
     drawDistance: DRAW_DISTANCE,

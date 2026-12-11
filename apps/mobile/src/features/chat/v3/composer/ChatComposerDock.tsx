@@ -84,6 +84,7 @@ export function ChatComposerDock({
             onSend={onSend}
             disabled={disabled}
             editingMessage={editingMessage}
+            sendsOnReconnect
             {...(placeholder
               ? { placeholder }
               : threadId

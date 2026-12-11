@@ -37,7 +37,8 @@ export const useListItemEvents = ({
   onFirstVisibleItemChanged: useCallback(
     ({ item }: { item: ChatRow }): void => {
       markListLayoutReady();
-      rememberDate(dateFromVisibleRow(item));
+      // A separator at the top is the date already: a floating pill would repeat it.
+      rememberDate(item.type === 'date' ? null : dateFromVisibleRow(item));
       reportLandingMetrics();
       reportVisible(item);
     },

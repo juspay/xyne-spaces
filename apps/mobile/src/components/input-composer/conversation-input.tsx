@@ -46,6 +46,8 @@ export type ConversationInputProps = {
   onFocus?: (e: FocusEvent) => void;
   onBlur?: (e: BlurEvent) => void;
   includeBottomSafeArea?: boolean;
+  /** Offline sends and edits are queued and sent on reconnect; the offline banner says so. */
+  sendsOnReconnect?: boolean;
 };
 
 function ConversationInputComponent({
@@ -60,6 +62,7 @@ function ConversationInputComponent({
   onFocus,
   onBlur,
   includeBottomSafeArea = true,
+  sendsOnReconnect = false,
 }: ConversationInputProps): ReactElement {
   chatOpenProfiler.count('conversation_input_render');
   const insets = useSafeAreaInsets();
@@ -110,7 +113,7 @@ function ConversationInputComponent({
             channelId={conversationId}
           />
         ) : null}
-        <OfflineComposerBanner isEditing={isEditing} />
+        <OfflineComposerBanner isEditing={isEditing} sendsOnReconnect={sendsOnReconnect} />
 
         <View className='w-full flex-col gap-2 px-3'>
           <ChatInput.EditingBanner />
