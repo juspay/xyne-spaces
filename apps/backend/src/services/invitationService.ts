@@ -19,6 +19,7 @@ import {
   findActiveOrgMemberByEmail,
   findOrgMemberByEmail,
   generateOrgMemberTempPassword,
+  createGuestOrgMember,
 } from '@/bypassAcl/workspace/orgServices';
 import { logger } from '@/utils/logger';
 import { emailService } from './email/factory';
@@ -145,8 +146,10 @@ export class InvitationService {
       }
     }
 
+    let guestOrgMember: Awaited<ReturnType<typeof findOrgMemberByEmail>> = null;
     if (role === 'GUEST') {
       const inviteeOrgMember = await findOrgMemberByEmail(this.prisma, email);
+      guestOrgMember = inviteeOrgMember;
       if (inviteeOrgMember && inviteeOrgMember.leftAt) {
         throw new Error(
           `${email} is no longer part of an organization and cannot be invited as a guest`
@@ -273,6 +276,17 @@ export class InvitationService {
     });
 
     logger.info(`[InvitationService] Created invitation with id=${invitation.id}, invitationId=${invitationLinkId} for ${email}`);
+
+    // A new guest gets their org membership now, like a direct admin invite, so the invite email
+    // can carry a temporary password and forgot-password works before they accept.
+    if (invitationRole === WorkspaceRole.GUEST && !guestOrgMember) {
+      try {
+        await createGuestOrgMember(this.prisma, { orgId, email, invitedBy });
+      } catch (error) {
+        await this.deleteInvitation(invitation.id);
+        throw error;
+      }
+    }
 
     // Direct admin invite: create the org member now (idempotent) so the invite
     // email + temp password can go out immediately instead of queueing for approval.
