@@ -105,10 +105,9 @@ export const createInvitation = controller(api.invitations.create, async (input,
     // temp password (that's generated at approval).
     if (invitation.isOrgApproved === false) return { success: true as const, pendingApproval: true, invitation: summary };
 
-    // A temp password only for brand-new invitees with no workspace access (guests included): existing
-    // users may have set their own, and overwriting it would be destructive.
-    const existingWorkspaceUsers = await DatabaseClient.getInstance().user.count({ where: { email: normalizedEmail, leftAt: null } });
-    const tempPassword = existingWorkspaceUsers === 0 ? await invitationService.generateOrgMemberPassword(normalizedEmail) : null;
+    // A temp password only for an invitee with no password yet (guests included): one they already
+    // have, from this workspace or another, is never overwritten.
+    const tempPassword = await invitationService.generateOrgMemberPassword(normalizedEmail);
 
     const publicInvitationId = invitation.invitationId || invitation.id;
     const invitationLink = await buildInvitationLink({ origin: originOf(input.headers), workspaceId, invitationId: publicInvitationId });

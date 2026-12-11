@@ -363,7 +363,7 @@ export class InvitationService {
    * Ensure orgMember has a password. If not, generate a temporary one,
    * hash it, store it, and return the plaintext for the invitation email.
    */
-  async generateOrgMemberPassword(email: string): Promise<string> {
+  async generateOrgMemberPassword(email: string): Promise<string | null> {
     return generateOrgMemberTempPassword(this.prisma, email);
   }
 
