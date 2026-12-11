@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { parseBundledSkillAllowList } from "./bundled-skills.js";
 import { clampPercent } from "./subagent-model-split.js";
 
 export const SERVER = {
@@ -85,6 +86,8 @@ export function litellmEndpoint(path: string, base: string = LITELLM.url): strin
 
 export const AGENT = {
   thinkingLevel: process.env["XYNE_CLAW_THINKING"] ?? "medium",
+  /** CLAW_BUNDLED_SKILLS: the bundled skills a stack keeps (null = all). See bundled-skills.ts. */
+  bundledSkillAllowList: parseBundledSkillAllowList(process.env["CLAW_BUNDLED_SKILLS"]),
 } as const;
 
 // Session archive / attachment storage.

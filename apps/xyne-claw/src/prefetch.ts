@@ -170,7 +170,7 @@ Rules:
 - List ONLY the names the question actually mentions. Never infer, expand, or add related things.
 - Do NOT try to say whether a name is a channel, a project, or a person. You have not seen this workspace and cannot know — the platform looks each one up. Just report the name.
 - Strip a leading '#'.
-- Intent "conversational" is ONLY for a question that names NOTHING in the workspace: a greeting, a thank-you, or a question about you. If the question mentions ANY name, product, team, project, channel, person or topic, it is NEVER conversational — even if it is very short, has no verb, or is only two or three words. "why namma cloud", "euler status", "billing?" are all lookups.
+- Intent "conversational" is ONLY for a question that names NOTHING in the workspace: a greeting, a thank-you, or a question about you. If the question mentions ANY name, product, team, project, channel, person or topic, it is NEVER conversational — even if it is very short, has no verb, or is only two or three words. "why acme cloud", "payments status", "billing?" are all lookups.
 - Classify intent by the ask, not the topic: "what all X" / "list every X" is sweep; "how many" is count; finding specific items is lookup.
 
 Call record_query_entities exactly once.`;

@@ -23,10 +23,11 @@
  */
 
 import { PrismaClient } from "@prisma/client";
+import { DEFAULT_ORG_NAME } from "../src/lib/default-org.js";
 
 const prisma = new PrismaClient();
 
-const ORG_NAME = "Juspay";
+const ORG_NAME = DEFAULT_ORG_NAME;
 
 async function main(): Promise<void> {
   console.log("[backfill:phase1] Starting…");

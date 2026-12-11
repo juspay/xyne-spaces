@@ -1,3 +1,4 @@
+import { internalBuiltinsEnabled } from "xyne-claw-shared";
 import type { McpAdapter } from "./types.js";
 import { grafanaAdapter } from "./adapters/grafana.js";
 import { bitbucketAdapter } from "./adapters/bitbucket.js";
@@ -59,7 +60,7 @@ import { klaviyoAdapter } from "./adapters/klaviyo.js";
 import { mondayAdapter } from "./adapters/monday.js";
 import { neo4jAuraAdapter } from "./adapters/neo4j-aura.js";
 
-export const STATIC_ADAPTERS: Record<string, McpAdapter> = {
+const ALL_STATIC_ADAPTERS: Record<string, McpAdapter> = {
   grafana: grafanaAdapter,
   jenkins: jenkinsAdapter,
   klaviyo: klaviyoAdapter,
@@ -136,3 +137,21 @@ export const STATIC_ADAPTERS: Record<string, McpAdapter> = {
   "jusbiz-mcp": jusbizMcpAdapter,
   heisenberg: heisenbergAdapter,
 };
+
+/** Connectors for Xyne's own internal tools. A client stack (XYNE_INTERNAL_BUILTINS=false) does not offer them. */
+export const INTERNAL_CONNECTOR_TYPES: ReadonlySet<string> = new Set([
+  "juspay-internal-tools",
+  "jusbiz-mcp",
+  "bitbot",
+  "heisenberg",
+  "ardra-finops",
+]);
+
+export function selectStaticAdapters(includeInternal: boolean): Record<string, McpAdapter> {
+  if (includeInternal) return ALL_STATIC_ADAPTERS;
+  return Object.fromEntries(
+    Object.entries(ALL_STATIC_ADAPTERS).filter(([type]) => !INTERNAL_CONNECTOR_TYPES.has(type)),
+  );
+}
+
+export const STATIC_ADAPTERS: Record<string, McpAdapter> = selectStaticAdapters(internalBuiltinsEnabled());

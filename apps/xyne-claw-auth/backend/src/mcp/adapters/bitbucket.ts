@@ -48,7 +48,7 @@ export const BITBUCKET_CUSTOM_TOOLS: McpToolInfo[] = [
       type: "object",
       properties: {
         projectKey: { type: "string", description: "Bitbucket project key (e.g. XYNE)" },
-        repoSlug: { type: "string", description: "Repository slug (e.g. xyne-spaces)" },
+        repoSlug: { type: "string", description: "Repository slug (e.g. api-server)" },
         prId: { type: "string", description: "Pull request ID (number as string)" },
         fileData: { type: "string", description: "Base64-encoded image bytes. Use the bytes from sandbox-pw-screenshot's [ATTACHMENT:...] payload." },
         fileName: { type: "string", description: "Filename to use for the upload (e.g. page.png)." },
@@ -68,7 +68,7 @@ export const BITBUCKET_CUSTOM_TOOLS: McpToolInfo[] = [
       type: "object",
       properties: {
         projectKey: { type: "string", description: "Bitbucket project key (e.g. XYNE)" },
-        repoSlug: { type: "string", description: "Repository slug (e.g. xyne-spaces)" },
+        repoSlug: { type: "string", description: "Repository slug (e.g. api-server)" },
         prId: { type: "string", description: "Pull request ID (number as string)" },
         maxComments: {
           type: "number",
@@ -129,7 +129,7 @@ export const BITBUCKET_CUSTOM_TOOLS: McpToolInfo[] = [
       type: "object",
       properties: {
         projectKey: { type: "string", description: "Bitbucket project key (e.g. XYNE)" },
-        repoSlug: { type: "string", description: "Repository slug (e.g. xyne-spaces)" },
+        repoSlug: { type: "string", description: "Repository slug (e.g. api-server)" },
         at: { type: "string", description: "Optional branch/tag/commit to read from. Defaults to the repo default branch." },
         path: { type: "string", description: "Optional explicit template file path. If set, only this path is fetched (no probing)." },
       },

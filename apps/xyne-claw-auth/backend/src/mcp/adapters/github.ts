@@ -47,8 +47,8 @@ export const GITHUB_CUSTOM_TOOLS: McpToolInfo[] = [
     inputSchema: {
       type: "object",
       properties: {
-        owner: { type: "string", description: "Repository owner / org (e.g. juspay)" },
-        repo: { type: "string", description: "Repository name (e.g. xyne-spaces)" },
+        owner: { type: "string", description: "Repository owner / org (e.g. acme)" },
+        repo: { type: "string", description: "Repository name (e.g. api-server)" },
         fileData: { type: "string", description: "Base64-encoded file bytes. Use the bytes from sandbox-pw-screenshot's [ATTACHMENT:...] payload or sandbox-read-file's [INSPECT:...] payload." },
         fileName: { type: "string", description: "Filename for the upload, e.g. login-flow.mp4. The extension sets the content type." },
         prNumber: { type: "number", description: "Optional PR or issue number. When set, the markdown is also posted as a comment there." },

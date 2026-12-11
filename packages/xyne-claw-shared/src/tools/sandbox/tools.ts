@@ -1,3 +1,4 @@
+import { internalBuiltinsEnabled } from "../../internal-builtins.js";
 import { KataClient } from "@xyne/kata-sdk";
 import type { Session } from "@xyne/kata-sdk";
 import type { ToolDefinition, ToolExecutionContext } from "../types.js";
@@ -2596,7 +2597,7 @@ export const gitRead: ToolDefinition = {
   inputSchema: {
     type: "object",
     properties: {
-      repo: { type: "string", description: "Repo dir under /workspace (e.g. 'xyne-spaces')." },
+      repo: { type: "string", description: "Repo dir under /workspace (e.g. 'backend')." },
       args: {
         type: "array",
         items: { type: "string" },
@@ -2742,7 +2743,7 @@ export const sandboxRepoSetup: ToolDefinition = {
     properties: {
       repoName: {
         type: "string",
-        description: "Repository name (e.g. 'xyne-spaces', 'hyperswitch'). Must match a key in REPO_CONFIGS. Ignored when repoUrl matches a profile.",
+        description: "Repository name (e.g. 'backend', 'web-app'). Must match a configured sandbox profile key. Ignored when repoUrl matches a profile.",
       },
       repoUrl: REPO_URL_INPUT,
       profile: PROFILE_INPUT,
@@ -2805,10 +2806,14 @@ export const sandboxRepoSetup: ToolDefinition = {
         return sandboxErr(err);
       }
     }
+    // A client stack has no shared read-only sandbox (it holds Xyne's repos):
+    // its read-only runs use the workspace's own profile, with the run's
+    // read-only tool palette still applied in run.ts.
+    const sbxGitAvailable = internalBuiltinsEnabled();
     const forcedReadOnly =
       (isReadOnlyJob(context.meta?.["eventType"], context.meta?.["conversationId"]) && !allowWriteInReadOnlyJob) ||
       context.meta?.["forceReadOnlySandbox"] === "true";
-    if (forcedReadOnly) {
+    if (forcedReadOnly && sbxGitAvailable) {
       return resolveSbxGit(repoName, context);
     }
 
@@ -2819,7 +2824,7 @@ export const sandboxRepoSetup: ToolDefinition = {
     //    sandbox on explicit write:true. This is what removes the default
     //    snapshot clones that tripped GCP's per-snapshot op-rate limit. Repos
     //    WITHOUT readFirst fall through to legacy behavior (writable clone).
-    if (config?.readFirst === true && !wantWrite) {
+    if (config?.readFirst === true && !wantWrite && sbxGitAvailable) {
       return resolveSbxGit(repoName, context);
     }
 
@@ -2872,6 +2877,14 @@ export const sandboxRepoSetup: ToolDefinition = {
       result = sandboxErr(err);
     }
 
+    // Client stack, read-only run: no shared sandbox to send it to, so the
+    // profile's own session gets the same session-level write guard instead.
+    if (forcedReadOnly && !sbxGitAvailable) {
+      const key = storeKeyFromContext(enhancedContext);
+      const session = key ? SESSION_STORE.get(key) : undefined;
+      if (session) READONLY_SESSIONS.add(session.id);
+    }
+
     // Fallback: if the WRITABLE per-repo sandbox could not be provisioned (claim
     // never reached Running / no schedulable warm pod / backend unreachable),
     // serve the repo READ-ONLY from the shared sbx-git sandbox instead of
@@ -2879,7 +2892,7 @@ export const sandboxRepoSetup: ToolDefinition = {
     // resolveSbxGit marks the session READ-ONLY so readOnlyGuard rejects any
     // write/run/build against it. Only genuine provisioning failures trigger this
     // — bad-branch / repo-not-found errors pass through unchanged.
-    if (isSandboxProvisioningFailure(result)) {
+    if (isSandboxProvisioningFailure(result) && sbxGitAvailable) {
       const firstLine = result.split("\n")[0]?.replace(/^Error:\s*/i, "").slice(0, 160) ?? "provisioning failed";
       // Flag-gated (SANDBOX_UNAVAILABLE_DEFER, default ON; =false restores the
       // old behaviour): instead of silently

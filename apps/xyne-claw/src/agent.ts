@@ -34,6 +34,7 @@ import type {
 } from "xyne-claw-shared";
 import { getModels, getProviders, type ThinkingLevel } from "@earendil-works/pi-ai";
 import { AGENT, LITELLM, PATHS, SANDBOX_PREVIEW, SERVER } from "./config.js";
+import { filterBundledSkills } from "./bundled-skills.js";
 import {
   hasSession,
   ensureSessionDir,
@@ -2374,6 +2375,18 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
     extensionFactories: extensions,
     ...(additionalSkillPaths.length > 0 ? { additionalSkillPaths } : {}),
     ...(personaSystemPrompt ? { systemPrompt: personaSystemPrompt } : {}),
+    // A stack can narrow the bundled skills (CLAW_BUNDLED_SKILLS); attached skills always load.
+    ...(AGENT.bundledSkillAllowList
+      ? {
+          skillsOverride: (base) => ({
+            ...base,
+            skills: filterBundledSkills(base.skills, AGENT.bundledSkillAllowList, [
+              ...additionalSkillPaths,
+              join(PATHS.dataDir, "session-skills"),
+            ]),
+          }),
+        }
+      : {}),
   });
   await resourceLoader.reload();
 

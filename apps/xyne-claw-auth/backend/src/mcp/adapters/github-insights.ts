@@ -1800,8 +1800,8 @@ export async function handleCompareRepos(
 
 // ── tool definitions ────────────────────────────────────────────────────────
 
-const OWNER_PROP = { type: "string", description: "Repository owner / org (e.g. juspay)" } as const;
-const REPO_PROP = { type: "string", description: "Repository name (e.g. xyne-spaces)" } as const;
+const OWNER_PROP = { type: "string", description: "Repository owner / org (e.g. acme)" } as const;
+const REPO_PROP = { type: "string", description: "Repository name (e.g. api-server)" } as const;
 
 export const GITHUB_INSIGHTS_TOOLS: McpToolInfo[] = [
   {

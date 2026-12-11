@@ -46,6 +46,7 @@ import { readFile, stat, readdir } from "node:fs/promises";
 import { basename, extname, join, relative, resolve, sep } from "node:path";
 import { prisma } from "../src/db.js";
 import { skillRepository } from "../src/repositories/skillRepository.js";
+import { DEFAULT_ORG_NAME } from "../src/lib/default-org.js";
 
 const SKILL_SLUG = process.env["SKILL_SLUG"] ?? "cam-templates";
 const SKILL_NAME = process.env["SKILL_NAME"] ?? "CAM templates";
@@ -142,7 +143,7 @@ async function main(): Promise<void> {
     throw new Error(`AGENT_SLUG "${agentSlug}" exists in multiple orgs. Set ORG_ID and re-run.`);
   }
   const fallbackOrg = matchingAgents.length === 0
-    ? await prisma.organization.findFirst({ where: { name: "Juspay" }, select: { id: true } })
+    ? await prisma.organization.findFirst({ where: { name: DEFAULT_ORG_NAME }, select: { id: true } })
     : null;
   const orgId = orgIdFromEnv ?? matchingAgents[0]?.orgId ?? fallbackOrg?.id;
   if (!orgId) {
