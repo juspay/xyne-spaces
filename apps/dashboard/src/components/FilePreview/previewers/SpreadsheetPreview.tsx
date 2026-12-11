@@ -1,12 +1,12 @@
 import { useEffect, useState, type ReactElement } from 'react';
 import { Sheet } from 'lucide-react';
-import { cn } from '../../../utils/classNames';
 import { PreviewMessage, PreviewMeta, PreviewSkeletonView, usePreviewDownload } from '../chrome';
 import type { PreviewerProps } from '../types';
 import { DataGrid } from './grid/DataGrid';
 import { MAX_COLUMNS, MAX_ROWS } from './spreadsheet/limits';
 import SpreadsheetWorker from './spreadsheet/spreadsheet.worker?worker';
 import type { SpreadsheetSheet, SpreadsheetWorkerResponse } from './spreadsheet/spreadsheet.worker';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 
 type Workbook =
   | { status: 'reading' }
@@ -83,33 +83,26 @@ export default function SpreadsheetPreview(props: PreviewerProps): ReactElement 
         )}
       </div>
       {/* The sheets, along the bottom as a spreadsheet has them. */}
-      <div
-        role='tablist'
-        aria-label='Sheets'
-        className='scrollbar-none flex h-9 shrink-0 items-end gap-0.5 overflow-x-auto border-t border-border bg-muted/40 px-2'
-      >
-        {sheets.map((each, index) => {
-          const isActive = each === sheet;
-          return (
-            <button
-              key={`${index}-${each.name}`}
-              type='button'
-              role='tab'
-              aria-selected={isActive}
-              onClick={() => setSheetIndex(index)}
-              className={cn(
-                'outline-hidden mb-1 h-7 shrink-0 rounded-md px-3 text-xs transition-colors',
-                isActive
-                  ? 'bg-background font-medium text-foreground shadow-xs ring-1 ring-border'
-                  : 'text-muted-foreground hover:bg-background/60 focus-visible:bg-background/60 hover:text-foreground focus-visible:text-foreground',
-              )}
-              data-track-category='FilePreview'
-              data-track-name='PreviewSheetChanged'
-            >
-              {each.name}
-            </button>
-          );
-        })}
+      <div className='flex h-9 shrink-0 items-center border-t border-border bg-muted/40 px-2'>
+        <Tabs
+          value={String(sheets.indexOf(sheet))}
+          onValueChange={value => setSheetIndex(Number(value))}
+          className='min-w-0'
+        >
+          <TabsList variant='enclosed' size='sm' aria-label='Sheets'>
+            {sheets.map((each, index) => (
+              <TabsTrigger
+                key={`${index}-${each.name}`}
+                value={String(index)}
+                className='flex-none'
+                data-track-category='FilePreview'
+                data-track-name='PreviewSheetChanged'
+              >
+                {each.name}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
       </div>
     </div>
   );

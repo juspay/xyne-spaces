@@ -11,14 +11,7 @@ import {
   formatTime12Hour,
   formatElapsedTime,
 } from '../../../utils/recordingUtils';
-
-const layoutTabClassName = (isActive: boolean): string =>
-  [
-    'flex h-8 items-center gap-1.5 rounded-lg border-0 px-3 text-[12.5px] font-semibold leading-none transition-colors duration-150 cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring/40',
-    isActive
-      ? 'bg-background text-foreground shadow-[0_1px_3px_rgba(0,0,0,0.12)]'
-      : 'bg-transparent text-muted-foreground hover:text-foreground',
-  ].join(' ');
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 
 interface RecordingWorkspaceHeaderProps {
   /** Recording start timestamp */
@@ -119,41 +112,43 @@ export function RecordingWorkspaceHeader({
         {/* Layout switcher */}
         {hasCanvas ? (
           /* Three-tab switcher when canvas exists */
-          <div className='flex items-center gap-0.5 rounded-[11px] bg-muted p-[3px]'>
-            <button
-              type='button'
-              onClick={() => onLayoutChange?.('transcript')}
-              className={layoutTabClassName(activeLayout === 'transcript')}
-              data-track-category='RecordingsScreen'
-              data-track-name='switch_to_transcript'
-              title='Transcript only'
-            >
-              <AlignLeft className='size-[15px]' />
-              Transcript
-            </button>
-            <button
-              type='button'
-              onClick={() => onLayoutChange?.('split')}
-              className={layoutTabClassName(activeLayout === 'split')}
-              data-track-category='RecordingsScreen'
-              data-track-name='switch_to_split'
-              title='Split view'
-            >
-              <Columns2 className='size-[15px]' />
-              Split
-            </button>
-            <button
-              type='button'
-              onClick={() => onLayoutChange?.('notes')}
-              className={layoutTabClassName(activeLayout === 'notes')}
-              data-track-category='RecordingsScreen'
-              data-track-name='switch_to_notes'
-              title='Notes only'
-            >
-              <Layers className='size-[15px]' />
-              Notes
-            </button>
-          </div>
+          <Tabs
+            value={activeLayout}
+            onValueChange={value => onLayoutChange?.(value as typeof activeLayout)}
+          >
+            <TabsList variant='enclosed' size='lg' aria-label='Layout'>
+              <TabsTrigger
+                value='transcript'
+                className='flex-none'
+                data-track-category='RecordingsScreen'
+                data-track-name='switch_to_transcript'
+                title='Transcript only'
+              >
+                <AlignLeft data-icon='inline-start' />
+                Transcript
+              </TabsTrigger>
+              <TabsTrigger
+                value='split'
+                className='flex-none'
+                data-track-category='RecordingsScreen'
+                data-track-name='switch_to_split'
+                title='Split view'
+              >
+                <Columns2 data-icon='inline-start' />
+                Split
+              </TabsTrigger>
+              <TabsTrigger
+                value='notes'
+                className='flex-none'
+                data-track-category='RecordingsScreen'
+                data-track-name='switch_to_notes'
+                title='Notes only'
+              >
+                <Layers data-icon='inline-start' />
+                Notes
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
         ) : (
           /* Transcript label + Create Notes button when no canvas */
           <div className='flex items-center gap-1 rounded-[11px] bg-muted p-[3px]'>

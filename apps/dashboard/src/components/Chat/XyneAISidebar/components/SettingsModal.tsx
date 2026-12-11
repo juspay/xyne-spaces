@@ -3,6 +3,7 @@ import { apiInstance } from '../../../../services/clients/apiClient';
 import { toast } from 'sonner';
 import { Edit2, Trash2, Plus, Eye, X } from 'lucide-react';
 import { usePlatform } from '../../../../hooks/usePlatform';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 
 interface Skill {
   name: string;
@@ -317,40 +318,33 @@ export const SettingsModal = ({ isOpen, onClose }: SettingsModalProps): ReactEle
           <div className='flex items-center gap-4'>
             <h2 className='text-xl font-semibold text-foreground'>Settings</h2>
             {/* Tab Slider */}
-            <div className='flex items-center bg-muted rounded-lg p-1'>
-              <button
-                onClick={() => {
-                  setActiveTab('custom');
-                  setShowSkillForm(false);
-                  setPreviewingSkill(null);
-                }}
-                className={`px-4 py-1.5 rounded-md text-sm font-medium transition-all duration-200 ${
-                  activeTab === 'custom'
-                    ? 'bg-background text-foreground shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-                data-track-category='XyneAI'
-                data-track-name='SwitchToCustomInstructionsTab'
-              >
-                Custom Instructions
-              </button>
-              <button
-                onClick={() => {
-                  setActiveTab('skills');
-                  setShowSkillForm(false);
-                  setPreviewingSkill(null);
-                }}
-                className={`px-4 py-1.5 rounded-md text-sm font-medium transition-all duration-200 ${
-                  activeTab === 'skills'
-                    ? 'bg-background text-foreground shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-                data-track-category='XyneAI'
-                data-track-name='SwitchToSkillsTab'
-              >
-                Skills
-              </button>
-            </div>
+            <Tabs
+              value={activeTab}
+              onValueChange={value => {
+                setActiveTab(value as typeof activeTab);
+                setShowSkillForm(false);
+                setPreviewingSkill(null);
+              }}
+            >
+              <TabsList variant='enclosed' size='xl' aria-label='Settings'>
+                <TabsTrigger
+                  value='custom'
+                  className='flex-none'
+                  data-track-category='XyneAI'
+                  data-track-name='SwitchToCustomInstructionsTab'
+                >
+                  Custom Instructions
+                </TabsTrigger>
+                <TabsTrigger
+                  value='skills'
+                  className='flex-none'
+                  data-track-category='XyneAI'
+                  data-track-name='SwitchToSkillsTab'
+                >
+                  Skills
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
           </div>
           <button
             aria-label='Close settings'

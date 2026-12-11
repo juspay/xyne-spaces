@@ -91,6 +91,7 @@ import { getStageStatusMeta } from '../../../utils/board/stageStatusIcon';
 import { useAggregateDeskMetrics } from '../../../hooks/useDeskMetrics';
 import { showDownloadCompleteToast } from '../../../utils/downloadToast';
 import { CHART_COLORS as VIZ_CHART_COLORS } from '../../QueryVisualizations/constants';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 
 export interface DeskMetricsSelectableDesk {
   id: string;
@@ -2061,50 +2062,47 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
                       : 'Desk Metrics'}
                 </span>
               </div>
-              <div
-                role='tablist'
-                aria-label='Metrics view'
-                className='flex items-center gap-0.5 rounded-[8px] border border-desk-border bg-muted/30 p-0.5 dark:border-border'
+              {/* shrink-0: the title wraps before the tabs scroll, as before */}
+              <Tabs
+                value={activeTab}
+                onValueChange={value => setActiveTab(value as typeof activeTab)}
+                className='shrink-0'
               >
-                {(
-                  [
-                    { id: 'overview', label: 'Overview' },
-                    ...(canSee('agentsTab') ? ([{ id: 'agents', label: 'Agents' }] as const) : []),
-                    ...(isMultiDesk ? ([{ id: 'desks', label: 'By desk' }] as const) : []),
-                  ] as const
-                ).map(({ id, label }) => (
-                  <button
-                    key={id}
-                    type='button'
-                    role='tab'
-                    aria-selected={activeTab === id}
-                    onClick={() => setActiveTab(id)}
-                    data-track-category='DeskMetrics'
-                    data-track-name={
-                      id === 'overview'
-                        ? 'TabOverview'
-                        : id === 'agents'
-                          ? 'TabAgents'
-                          : 'TabByDesk'
-                    }
-                    className={cn(
-                      'flex items-center gap-1.5 rounded-[6px] px-2.5 py-1 text-xs font-medium transition-colors',
-                      activeTab === id
-                        ? 'bg-background text-foreground shadow-xs'
-                        : 'text-muted-foreground hover:text-foreground',
-                    )}
-                  >
-                    {id === 'overview' ? (
-                      <BarChart3 size={13} />
-                    ) : id === 'agents' ? (
-                      <Users size={13} />
-                    ) : (
-                      <Layers size={13} />
-                    )}
-                    {label}
-                  </button>
-                ))}
-              </div>
+                <TabsList variant='enclosed' size='sm' aria-label='Metrics view'>
+                  {(
+                    [
+                      { id: 'overview', label: 'Overview' },
+                      ...(canSee('agentsTab')
+                        ? ([{ id: 'agents', label: 'Agents' }] as const)
+                        : []),
+                      ...(isMultiDesk ? ([{ id: 'desks', label: 'By desk' }] as const) : []),
+                    ] as const
+                  ).map(({ id, label }) => (
+                    <TabsTrigger
+                      key={id}
+                      value={id}
+                      className='flex-none'
+                      data-track-category='DeskMetrics'
+                      data-track-name={
+                        id === 'overview'
+                          ? 'TabOverview'
+                          : id === 'agents'
+                            ? 'TabAgents'
+                            : 'TabByDesk'
+                      }
+                    >
+                      {id === 'overview' ? (
+                        <BarChart3 data-icon='inline-start' />
+                      ) : id === 'agents' ? (
+                        <Users data-icon='inline-start' />
+                      ) : (
+                        <Layers data-icon='inline-start' />
+                      )}
+                      {label}
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
+              </Tabs>
             </div>
             <div className='contents'>
               <div className='col-span-2 row-start-2 -mx-6 flex min-w-0 flex-wrap items-center justify-start gap-3 border-t border-desk-border bg-muted/20 px-6 py-3 dark:border-border'>

@@ -2,6 +2,7 @@ import { type ReactElement, type ReactNode, useState } from 'react';
 import { cn } from '@/utils/classNames';
 import { CopyButton } from '../../shared/primitives/CopyButton';
 import { Pill } from '../../shared/primitives/Pill';
+import { TabsList, TabsTrigger, Tabs as UiTabs } from '@xyne/ui/components/tabs';
 
 /** A titled block of the page. `eyebrow` is the small label above the title. */
 export function DocSection({
@@ -158,27 +159,21 @@ export function Tabs<T extends string>({
   const [active, setActive] = useState<T>(options[0] as T);
   return (
     <div className='flex w-full flex-col gap-3'>
-      <div className='flex w-fit flex-wrap gap-1 rounded-xl bg-muted p-1' role='tablist'>
-        {options.map(option => (
-          <button
-            key={option}
-            type='button'
-            role='tab'
-            aria-selected={active === option}
-            onClick={() => setActive(option)}
-            data-track-category='Developer tools'
-            data-track-name={`${trackPrefix}: ${option}`}
-            className={cn(
-              'h-7 rounded-lg px-3 text-xs font-medium transition-colors',
-              active === option
-                ? 'bg-card text-foreground shadow-xs'
-                : 'text-muted-foreground hover:text-foreground',
-            )}
-          >
-            {option}
-          </button>
-        ))}
-      </div>
+      <UiTabs value={active} onValueChange={value => setActive(value as T)}>
+        <TabsList variant='enclosed' size='lg'>
+          {options.map(option => (
+            <TabsTrigger
+              key={option}
+              value={option}
+              className='flex-none'
+              data-track-category='Developer tools'
+              data-track-name={`${trackPrefix}: ${option}`}
+            >
+              {option}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </UiTabs>
       {render(active)}
     </div>
   );

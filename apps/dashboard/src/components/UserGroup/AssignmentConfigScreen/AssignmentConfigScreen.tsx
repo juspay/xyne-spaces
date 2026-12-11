@@ -27,6 +27,7 @@ import { OnCallRotationModal } from '../OnCallRotationModal/OnCallRotationModal'
 import { getUserDisplayName } from '../../../utils/userDisplayName';
 import { VisibilityTab } from './VisibilityTab';
 import { AuditLogSection } from './AuditLogSection';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 
 interface AssignmentConfigScreenProps {
   userGroupId: string;
@@ -1230,36 +1231,29 @@ export const AssignmentConfigScreen = ({
       <div className='flex-1 overflow-y-auto'>
         <div className='w-full space-y-4 px-6 pb-8 pt-8'>
           {/* Tabs */}
-          <div className='flex gap-1 rounded-xl border border-border bg-muted/40 p-1'>
-            <button
-              type='button'
-              onClick={() => setActiveTab('availability')}
-              className={cn(
-                'flex-1 rounded-lg px-3 py-1.5 text-[13px] font-medium transition-colors',
-                activeTab === 'availability'
-                  ? 'bg-card text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
-              data-track-category='UserGroups'
-              data-track-name='AssignmentTabAvailability'
+          <Tabs value={activeTab} onValueChange={value => setActiveTab(value as typeof activeTab)}>
+            <TabsList
+              variant='enclosed'
+              size='xl'
+              aria-label='Assignment settings'
+              className='w-full'
             >
-              Availability
-            </button>
-            <button
-              type='button'
-              onClick={() => setActiveTab('visibility')}
-              className={cn(
-                'flex-1 rounded-lg px-3 py-1.5 text-[13px] font-medium transition-colors',
-                activeTab === 'visibility'
-                  ? 'bg-card text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
-              data-track-category='UserGroups'
-              data-track-name='AssignmentTabVisibility'
-            >
-              Visibility
-            </button>
-          </div>
+              <TabsTrigger
+                value='availability'
+                data-track-category='UserGroups'
+                data-track-name='AssignmentTabAvailability'
+              >
+                Availability
+              </TabsTrigger>
+              <TabsTrigger
+                value='visibility'
+                data-track-category='UserGroups'
+                data-track-name='AssignmentTabVisibility'
+              >
+                Visibility
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
 
           {activeTab === 'availability' && (
             <>

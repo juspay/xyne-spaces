@@ -19,6 +19,7 @@ import {
   deleteVoiceSignature,
 } from '../../../services/userProfile/userProfileService';
 import { useOverlayEffect } from '../../../machines/stateMachine';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 
 interface VoiceSignatureModalProps {
   open: boolean;
@@ -254,34 +255,38 @@ export const VoiceSignatureModal: React.FC<VoiceSignatureModalProps> = ({
             {/* Tab switcher */}
             {!isProcessing && (
               <>
-                <div className='flex rounded-lg bg-muted p-1 gap-1'>
-                  {(['record', 'upload'] as const).map(tab => (
-                    <button
-                      key={tab}
-                      onClick={() => setActiveTab(tab)}
-                      data-track-category='voice-signature'
-                      data-track-name={`tab-${tab}`}
-                      className={cn(
-                        'flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-all',
-                        activeTab === tab
-                          ? 'bg-background text-foreground shadow-xs'
-                          : 'text-muted-foreground hover:text-foreground',
-                      )}
-                    >
-                      {tab === 'record' ? (
-                        <>
-                          <Mic className='size-3.5' />
-                          Record
-                        </>
-                      ) : (
-                        <>
-                          <Upload className='size-3.5' />
-                          Upload file
-                        </>
-                      )}
-                    </button>
-                  ))}
-                </div>
+                <Tabs
+                  value={activeTab}
+                  onValueChange={value => setActiveTab(value as typeof activeTab)}
+                >
+                  <TabsList
+                    variant='enclosed'
+                    size='lg'
+                    aria-label='Voice sample source'
+                    className='w-full'
+                  >
+                    {(['record', 'upload'] as const).map(tab => (
+                      <TabsTrigger
+                        key={tab}
+                        value={tab}
+                        data-track-category='voice-signature'
+                        data-track-name={`tab-${tab}`}
+                      >
+                        {tab === 'record' ? (
+                          <>
+                            <Mic data-icon='inline-start' />
+                            Record
+                          </>
+                        ) : (
+                          <>
+                            <Upload data-icon='inline-start' />
+                            Upload file
+                          </>
+                        )}
+                      </TabsTrigger>
+                    ))}
+                  </TabsList>
+                </Tabs>
 
                 {/* Record tab */}
                 {activeTab === 'record' && (

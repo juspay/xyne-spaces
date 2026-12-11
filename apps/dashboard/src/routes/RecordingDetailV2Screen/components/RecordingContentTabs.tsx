@@ -34,6 +34,7 @@ import {
   truncateTemplateName,
 } from '../../../components/SummaryTemplateMenu/SummaryTemplateMenu.utils';
 import { Tooltip } from '../../../components/ui/Tooltip';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 
 export type RecordingContentTab = 'notes' | 'transcript' | 'summary';
 
@@ -63,8 +64,6 @@ interface RecordingContentTabsProps {
   onAcceptDefaultTemplateOffer?: () => void;
   onDismissDefaultTemplateOffer?: () => void;
 }
-
-const TAB_INDICATOR_ID = 'recording-content-tab-indicator';
 
 export const RecordingContentTabs = ({
   visibleTab,
@@ -101,10 +100,6 @@ export const RecordingContentTabs = ({
     [summaryTrigger],
   );
   const [hasInteracted, setHasInteracted] = useState(false);
-  const pillTransition =
-    shouldReduceMotion || !hasInteracted
-      ? { duration: 0 }
-      : { type: 'spring' as const, stiffness: 420, damping: 34 };
 
   useEffect(() => {
     if (visibleTab !== 'summary') setIsTemplateMenuOpen(false);
@@ -117,36 +112,20 @@ export const RecordingContentTabs = ({
     trackName: string,
     options?: { trailing?: ReactElement; disabled?: boolean },
   ): ReactElement => {
-    const isActive = visibleTab === tab;
-
     return (
-      <button
-        type='button'
-        role='tab'
-        aria-selected={isActive}
-        onClick={() => onSelect(tab)}
+      <TabsTrigger
+        value={tab}
         disabled={options?.disabled ?? false}
         data-track-category='RecordingDetailV2'
         data-track-name={trackName}
-        className={cn(
-          'relative inline-flex h-8 items-center gap-2 rounded-full px-5 text-sm font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-wait disabled:opacity-70',
-          isActive ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
-        )}
+        className='flex-none'
       >
-        {isActive && (
-          <motion.span
-            layoutId={TAB_INDICATOR_ID}
-            className='absolute inset-0 rounded-full bg-background shadow-xs ring-1 ring-border/60'
-            transition={pillTransition}
-            aria-hidden='true'
-          />
-        )}
-        <span className='relative z-10 flex items-center gap-2'>
+        <span className='flex items-center gap-2'>
           {icon}
           {label}
           {options?.trailing}
         </span>
-      </button>
+      </TabsTrigger>
     );
   };
 
@@ -164,15 +143,6 @@ export const RecordingContentTabs = ({
         : 'selected template';
     const regeneratingTooltipContent = `Generating ${regeneratingTemplateLabel} summary`;
 
-    const indicator = isActive ? (
-      <motion.span
-        layoutId={TAB_INDICATOR_ID}
-        className='absolute inset-0 rounded-full bg-background shadow-xs ring-1 ring-border/60'
-        transition={pillTransition}
-        aria-hidden='true'
-      />
-    ) : null;
-
     // The doc'd contract of `isRegenerating`: the segment's glyph becomes a
     // spinner while a generation runs, so the tab itself signals progress even
     // when the summary pane isn't the visible one.
@@ -183,28 +153,16 @@ export const RecordingContentTabs = ({
     );
 
     const trigger = (
-      <button
+      <TabsTrigger
         ref={setSummaryTrigger}
-        type='button'
-        role='tab'
-        aria-selected={isActive}
+        value='summary'
         aria-busy={isRegenerating}
-        onClick={() => {
-          if (!isActive) {
-            onSelect('summary');
-          }
-        }}
         title={isRegenerating ? regeneratingTooltipContent : fullLabel}
         data-track-category='RecordingDetailV2'
         data-track-name='open_summary_templates'
-        className={cn(
-          'relative inline-flex h-8 items-center gap-2 rounded-full pl-5 pr-4 text-sm font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
-          isActive ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
-          isRegenerating && 'cursor-wait',
-        )}
+        className={cn('flex-none', isRegenerating && 'cursor-wait')}
       >
-        {indicator}
-        <span className='relative z-10 flex items-center gap-2'>
+        <span className='flex items-center gap-2'>
           {icon}
           {hasInteracted ? (
             <AnimatePresence mode='popLayout' initial={false}>
@@ -256,7 +214,7 @@ export const RecordingContentTabs = ({
             )}
           </AnimatePresence>
         </span>
-      </button>
+      </TabsTrigger>
     );
 
     if (!onOpenTemplates || !hasSummary) return trigger;
@@ -372,27 +330,29 @@ export const RecordingContentTabs = ({
   };
 
   return (
-    <div
-      role='tablist'
-      aria-label='Recording content'
-      onClickCapture={() => setHasInteracted(true)}
-      className='inline-flex items-center gap-1 rounded-full bg-muted/60 p-1'
-    >
-      {renderTab(
-        'notes',
-        'My notes',
-        <ListAiGenerated className='size-4' aria-hidden='true' />,
-        'open_notes',
-      )}
-      {secondTab === 'transcript'
-        ? renderTab(
-            'transcript',
-            'Transcript',
-            <CaptionOn className='size-4' aria-hidden='true' />,
-            'open_live_transcript',
-          )
-        : renderSummaryTab()}
-    </div>
+    <Tabs value={visibleTab} onValueChange={value => onSelect(value as RecordingContentTab)}>
+      <TabsList
+        variant='enclosed'
+        size='xl'
+        aria-label='Recording content'
+        onClickCapture={() => setHasInteracted(true)}
+      >
+        {renderTab(
+          'notes',
+          'My notes',
+          <ListAiGenerated className='size-4' aria-hidden='true' />,
+          'open_notes',
+        )}
+        {secondTab === 'transcript'
+          ? renderTab(
+              'transcript',
+              'Transcript',
+              <CaptionOn className='size-4' aria-hidden='true' />,
+              'open_live_transcript',
+            )
+          : renderSummaryTab()}
+      </TabsList>
+    </Tabs>
   );
 };
 

@@ -35,6 +35,7 @@ import {
   type FormState,
   type TestResult,
 } from './dataSources.utils';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 
 interface DataSourcesAdminModalProps {
   onClose: () => void;
@@ -223,34 +224,34 @@ export const DataSourcesAdminModal = ({ onClose }: DataSourcesAdminModalProps): 
         </div>
 
         <div className='flex flex-1 min-h-0'>
-          <div className='w-[220px] shrink-0 border-r border-xyne-gray-200 bg-xyne-gray-50 p-3 space-y-1 overflow-auto'>
-            {SOURCE_TYPES.map(st => {
-              const active = form.sourceType === st.id;
-              return (
-                <button
-                  key={st.id}
-                  type='button'
-                  onClick={() => !st.disabled && handleSelectSourceType(st.id)}
-                  disabled={st.disabled}
-                  title={st.disabled ? 'Coming soon' : undefined}
-                  aria-pressed={active}
-                  data-track-category='DATA_SOURCE'
-                  data-track-name={`Source_Type_${st.id}_Click`}
-                  className={`w-full flex items-center gap-2.5 px-3 h-10 rounded-lg text-[14px] leading-[20px] transition-colors ${
-                    active
-                      ? 'bg-white border border-xyne-gray-200 shadow-[0px_1px_2px_0px_rgba(0,0,0,0.06)] text-xyne-gray-900 font-semibold'
-                      : st.disabled
-                        ? 'text-xyne-gray-400 cursor-default font-medium'
-                        : 'text-xyne-gray-600 hover:bg-white/60 border border-transparent font-medium'
-                  }`}
-                >
-                  <span className='shrink-0 w-4 h-4 flex items-center justify-center'>
-                    {st.icon}
-                  </span>
-                  {st.label}
-                </button>
-              );
-            })}
+          <div className='w-[220px] shrink-0 overflow-auto border-r border-border p-3'>
+            <Tabs
+              orientation='vertical'
+              animatePanels={false}
+              value={form.sourceType}
+              onValueChange={value => handleSelectSourceType(value as typeof form.sourceType)}
+            >
+              <TabsList variant='enclosed' size='xl' aria-label='Source type' className='w-full'>
+                {SOURCE_TYPES.map(st => (
+                  <TabsTrigger
+                    key={st.id}
+                    value={st.id}
+                    disabled={st.disabled}
+                    title={st.disabled ? 'Coming soon' : undefined}
+                    data-track-category='DATA_SOURCE'
+                    data-track-name={`Source_Type_${st.id}_Click`}
+                  >
+                    <span
+                      data-icon='inline-start'
+                      className='flex h-4 w-4 shrink-0 items-center justify-center'
+                    >
+                      {st.icon}
+                    </span>
+                    {st.label}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </Tabs>
           </div>
 
           <div className='flex-1 min-w-0 overflow-auto p-6 space-y-4'>

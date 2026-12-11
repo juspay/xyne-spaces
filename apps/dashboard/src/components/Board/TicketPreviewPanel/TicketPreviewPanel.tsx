@@ -2,6 +2,7 @@ import { ReactElement, useState } from 'react';
 import { X } from 'lucide-react';
 import { Button } from '../../ui/Button/Button';
 import { type PreviewMode, type TicketPreviewPanelProps } from './TicketPreviewPanel.types';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 
 /**
  * TicketPreviewPanel - A reusable component for previewing tickets
@@ -42,36 +43,29 @@ export const TicketPreviewPanel = ({
       </div>
       {/* Bottom Navigation */}
       <div className='flex items-center justify-center gap-[6px] px-[20px] py-[16px] bg-card shrink-0 rounded-[12px]'>
-        <div className='inline-flex rounded-[10px] bg-muted p-[4px] gap-[6px]'>
-          <Button
-            onClick={() => setPreviewMode('ticket')}
-            variant='ghost'
-            size='sm'
-            className={`px-[12px] py-[8px] text-[13px] font-medium rounded-[8px] transition-colors tracking-[-0.2px] h-auto ${
-              previewMode === 'ticket'
-                ? 'bg-background text-foreground border border-border hover:bg-background'
-                : 'text-muted-foreground hover:text-foreground hover:bg-transparent'
-            }`}
-            data-track-category={trackCategory}
-            data-track-name='SWITCH_TICKET_PREVIEW'
-          >
-            Ticket Preview
-          </Button>
-          <Button
-            onClick={() => setPreviewMode('create')}
-            variant='ghost'
-            size='sm'
-            className={`px-[12px] py-[8px] text-[13px] font-medium rounded-[8px] transition-colors tracking-[-0.2px] h-auto ${
-              previewMode === 'create'
-                ? 'bg-background text-foreground border border-border hover:bg-background'
-                : 'text-muted-foreground hover:text-foreground hover:bg-transparent'
-            }`}
-            data-track-category={trackCategory}
-            data-track-name='SWITCH_CREATE_TICKET'
-          >
-            Create Ticket
-          </Button>
-        </div>
+        <Tabs
+          value={previewMode}
+          onValueChange={value => setPreviewMode(value as typeof previewMode)}
+        >
+          <TabsList variant='enclosed' size='xl' aria-label='Preview'>
+            <TabsTrigger
+              value='ticket'
+              className='flex-none'
+              data-track-category={trackCategory}
+              data-track-name='SWITCH_TICKET_PREVIEW'
+            >
+              Ticket Preview
+            </TabsTrigger>
+            <TabsTrigger
+              value='create'
+              className='flex-none'
+              data-track-category={trackCategory}
+              data-track-name='SWITCH_CREATE_TICKET'
+            >
+              Create Ticket
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
       </div>
     </div>
   );

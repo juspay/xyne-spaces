@@ -28,6 +28,7 @@ import AppNavigator from '../components/AppNavigator/AppNavigator';
 import { SLACK_APP_INSTALL_URL } from '../config';
 import { cn } from '../utils/classNames';
 import { usePageCoverage, watchShown } from '../hooks/usePageCoverage';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 
 // Adaptive polling: fast when a job runs, relaxed when idle, paused when hidden,
 // and backed off when the pod is down so a restart isn't hammered by every dashboard.
@@ -947,24 +948,25 @@ export default function SlackMigration(): React.JSX.Element {
 
               {/* Start a migration */}
               <div className='rounded-xl border border-border bg-card p-4 sm:p-5'>
-                <div className='mb-4 inline-flex rounded-lg bg-muted p-0.5'>
-                  {(['dm', 'channel'] as const).map(k => (
-                    <button
-                      key={k}
-                      onClick={() => setTab(k)}
-                      data-track-category='SLACK_MIGRATION'
-                      data-track-name={`TAB_${k.toUpperCase()}`}
-                      className={cn(
-                        'rounded-md px-3 py-1.5 text-sm font-medium transition-colors',
-                        tab === k
-                          ? 'bg-background text-foreground '
-                          : 'text-muted-foreground hover:text-foreground',
-                      )}
-                    >
-                      {k === 'dm' ? 'Direct messages' : 'Channel'}
-                    </button>
-                  ))}
-                </div>
+                <Tabs
+                  value={tab}
+                  onValueChange={value => setTab(value as typeof tab)}
+                  className='mb-4'
+                >
+                  <TabsList variant='enclosed' size='lg' aria-label='What to migrate'>
+                    {(['dm', 'channel'] as const).map(k => (
+                      <TabsTrigger
+                        key={k}
+                        value={k}
+                        className='flex-none'
+                        data-track-category='SLACK_MIGRATION'
+                        data-track-name={`TAB_${k.toUpperCase()}`}
+                      >
+                        {k === 'dm' ? 'Direct messages' : 'Channel'}
+                      </TabsTrigger>
+                    ))}
+                  </TabsList>
+                </Tabs>
 
                 {tab === 'dm' ? (
                   activeDm ? (

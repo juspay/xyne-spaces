@@ -53,6 +53,7 @@ import { declaredSurfaces } from '../../ArtifactApp/appSurfaces';
 // Forces Sandpack's own auto-height wrapper elements to fill the frame; see the
 // file header for why `--sp-layout-height` alone is not enough.
 import './sandpackOverrides.css';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 
 /**
  * Same rules as sandpackOverrides.css, embedded so they arrive with the
@@ -457,35 +458,36 @@ export const ReactArtifactView = ({
             justify-between spreads every control evenly across the header. */}
         <div className='flex shrink-0 items-center gap-1'>
           {fill && (
-            <div className='flex shrink-0 items-center gap-0.5 rounded-md bg-muted p-0.5'>
-              {/* eslint-disable-next-line @typescript-eslint/naming-convention -- JSX component refs must be PascalCase */}
-              {(
-                [
-                  ['preview', Play],
-                  ['code', Code2],
-                  // Only when a caller supplied settings — the inline card and
-                  // the dialog have no app behind them to configure.
-                  ...(settingsSlot ? ([['settings', Settings2]] as const) : []),
-                ] as const
-              ).map(([value, Icon]) => (
-                <button
-                  key={value}
-                  type='button'
-                  onClick={() => setTab(value)}
-                  className={`flex items-center gap-1 rounded px-2 py-1 text-xs font-medium capitalize transition-colors ${
-                    tab === value
-                      ? 'bg-card text-foreground shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground'
-                  }`}
-                  data-track-category='AskAI'
-                  data-track-name='ReactArtifactTab'
-                  data-track-metadata={JSON.stringify({ tab: value })}
-                >
-                  <Icon className='h-3.5 w-3.5' aria-hidden='true' />
-                  {value}
-                </button>
-              ))}
-            </div>
+            <Tabs
+              value={tab}
+              onValueChange={value => setTab(value as typeof tab)}
+              className='shrink-0'
+            >
+              <TabsList variant='enclosed' size='sm' aria-label='App view'>
+                {/* eslint-disable-next-line @typescript-eslint/naming-convention -- JSX component refs must be PascalCase */}
+                {(
+                  [
+                    ['preview', Play],
+                    ['code', Code2],
+                    // Only when a caller supplied settings — the inline card and
+                    // the dialog have no app behind them to configure.
+                    ...(settingsSlot ? ([['settings', Settings2]] as const) : []),
+                  ] as const
+                ).map(([value, Icon]) => (
+                  <TabsTrigger
+                    key={value}
+                    value={value}
+                    className='flex-none capitalize'
+                    data-track-category='AskAI'
+                    data-track-name='ReactArtifactTab'
+                    data-track-metadata={JSON.stringify({ tab: value })}
+                  >
+                    <Icon data-icon='inline-start' aria-hidden='true' />
+                    {value}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </Tabs>
           )}
           {payload.invokesAgents && (
             <span

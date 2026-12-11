@@ -2,6 +2,7 @@ import React, { ReactNode } from 'react';
 import { BarchartDefault, FileText, GridDashboard01, SparkleAi02 } from '@xyne/icons';
 import { Dialog, type DialogProps } from '../../ui/Dialog/Dialog';
 import { cn } from '../../../utils/classNames';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 
 export type DeskInsightsSection = 'metrics' | 'topics' | 'report';
 
@@ -68,47 +69,50 @@ export const DeskInsightsPanel = ({
           </span>
           <span className='text-sm font-semibold text-foreground'>Insights</span>
         </div>
-        <div className='flex flex-col gap-0.5 px-1.5'>
-          {SECTIONS.filter(s => availableSections.includes(s.id)).map(
-            ({ id, label, description, Icon }) => {
-              const isActive = id === activeSection;
-              return (
-                <button
-                  key={id}
-                  type='button'
-                  onClick={() => onSectionChange(id)}
-                  aria-current={isActive ? 'page' : undefined}
-                  className={cn(
-                    'group flex w-full items-center gap-2 rounded-[8px] px-2 py-1.5 text-left transition-colors',
-                    isActive ? 'bg-background shadow-xs' : 'hover:bg-accent',
-                  )}
-                  data-track-category='Support'
-                  data-track-name='SelectDeskInsightsSection'
-                  data-track-metadata={JSON.stringify({ section: id })}
-                >
-                  <span
-                    className={cn(
-                      'flex h-6 w-6 shrink-0 items-center justify-center rounded-[6px]',
-                      isActive
-                        ? 'text-desk-accent'
-                        : 'bg-background text-muted-foreground group-hover:text-foreground',
-                    )}
+        <Tabs
+          orientation='vertical'
+          animatePanels={false}
+          value={activeSection}
+          onValueChange={value => onSectionChange(value as typeof activeSection)}
+          className='px-1.5'
+        >
+          <TabsList variant='enclosed' aria-label='Insights sections' className='w-full'>
+            {SECTIONS.filter(s => availableSections.includes(s.id)).map(
+              ({ id, label, description, Icon }) => {
+                const isActive = id === activeSection;
+                return (
+                  <TabsTrigger
+                    key={id}
+                    value={id}
+                    className='gap-2 py-1.5 text-left group-data-[variant=enclosed]/tabs-list:h-auto'
+                    data-track-category='Support'
+                    data-track-name='SelectDeskInsightsSection'
+                    data-track-metadata={JSON.stringify({ section: id })}
                   >
-                    <Icon size={14} />
-                  </span>
-                  <span className='min-w-0'>
-                    <span className='block truncate text-[13px] font-medium text-foreground'>
-                      {label}
+                    <span
+                      className={cn(
+                        'flex h-6 w-6 shrink-0 items-center justify-center rounded-[6px]',
+                        isActive
+                          ? 'text-desk-accent'
+                          : 'bg-background text-muted-foreground group-hover:text-foreground',
+                      )}
+                    >
+                      <Icon size={14} />
                     </span>
-                    <span className='block truncate text-[11px] text-muted-foreground'>
-                      {description}
+                    <span className='min-w-0'>
+                      <span className='block truncate text-[13px] font-medium text-foreground'>
+                        {label}
+                      </span>
+                      <span className='block truncate text-[11px] text-muted-foreground'>
+                        {description}
+                      </span>
                     </span>
-                  </span>
-                </button>
-              );
-            },
-          )}
-        </div>
+                  </TabsTrigger>
+                );
+              },
+            )}
+          </TabsList>
+        </Tabs>
       </nav>
       <div className='relative -ml-4 min-w-0 flex-1'>{children}</div>
     </div>
