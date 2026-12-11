@@ -10,8 +10,8 @@ export const SEARCH_HEADER_INSET_X = 11;
 /** The field's glass, fully round. */
 export const SEARCH_FIELD_HEIGHT = 40;
 
-/** The tabs' glass, fully round, and the room above and below it. */
-export const SEARCH_TABS_PILL_HEIGHT = 36.67;
+/** The tabs' glass, fully round, as tall as the field; and the room above and below it. */
+export const SEARCH_TABS_PILL_HEIGHT = 40;
 export const SEARCH_TABS_GAP_ABOVE = 4.67;
 export const SEARCH_TABS_GAP_BELOW = 6.67;
 /** The tabs row under the top row: 8.67 between the field and the tabs' glass. */

@@ -99,6 +99,14 @@ export const FLAGS = {
     default: false,
     removeBy: '2027-03-31',
   },
+  'search.nativeRank': {
+    label: 'Search: native ranking',
+    description:
+      'Ranks message search by text alone (default_native), for a backend whose search has no personalized ranking, such as a local one.',
+    default: false,
+    removeBy: '2027-03-31',
+    requires: 'ui.search',
+  },
 } as const satisfies Record<string, FlagDefinition>;
 
 export type FlagKey = keyof typeof FLAGS;

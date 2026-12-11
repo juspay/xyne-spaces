@@ -21,21 +21,24 @@ import {
   useSearchGlass,
 } from '../hooks/use-search-glass';
 
-export type SearchTab = 'all' | 'messages' | 'people' | 'files' | 'tickets';
+export type SearchTab = 'messages' | 'channels' | 'people' | 'files' | 'tickets';
 
 const TABS: readonly { value: SearchTab; label: string }[] = [
-  { value: 'all', label: 'All' },
   { value: 'messages', label: 'Messages' },
+  { value: 'channels', label: 'Channels' },
   { value: 'people', label: 'People' },
   { value: 'files', label: 'Files' },
   { value: 'tickets', label: 'Tickets' },
 ];
 
-const CAPSULE_RADIUS = 18;
-/** The chosen tab's pill: 28 tall, 12.5 either side of its label. */
-const PILL_HEIGHT = 28;
-const PILL_RADIUS = 13;
-const PILL_PAD_X = 12.5;
+const CAPSULE_RADIUS = SEARCH_TABS_PILL_HEIGHT / 2;
+/**
+ * The chosen tab's pill: 4 in from the capsule's top and bottom, and 14
+ * either side of its label, Telegram's proportions at this height.
+ */
+const PILL_HEIGHT = SEARCH_TABS_PILL_HEIGHT - 8;
+const PILL_RADIUS = PILL_HEIGHT / 2;
+const PILL_PAD_X = 14;
 /** Labels sit 32 apart: the pills' padding either side, and this between. */
 const TAB_GAP = 32 - PILL_PAD_X * 2;
 /** The accent at Telegram's indicator alpha, 31 of 255. */

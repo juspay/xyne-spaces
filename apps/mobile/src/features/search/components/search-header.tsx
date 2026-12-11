@@ -1,7 +1,7 @@
 import { useNavigation } from 'expo-router';
 import { Search, X } from 'lucide-react-native';
 import { useEffect, useRef, useState, type ReactElement } from 'react';
-import { Keyboard, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
 import { cssVar } from '@/src/design-system';
@@ -35,22 +35,18 @@ type SearchHeaderProps = {
   onQueryChange?: (query: string) => void;
   /** Opens the filters; without it the button shows but does nothing. */
   onOpenFilters?: () => void;
-  onCancel: () => void;
 };
 
 /**
- * The search screen's top row: a glass field, the filters button and Cancel.
+ * The search screen's top row: a glass field across the width, and the
+ * filters button at its end. Leaving is the back gesture or button.
  *
  * The keyboard comes up once the screen has finished sliding in, not during
  * the slide, where the keyboard's window and the transition would fight for
  * frames. The text lives here, so typing re-renders the field and nothing
  * else.
  */
-export function SearchHeader({
-  onQueryChange,
-  onOpenFilters,
-  onCancel,
-}: SearchHeaderProps): ReactElement {
+export function SearchHeader({ onQueryChange, onOpenFilters }: SearchHeaderProps): ReactElement {
   const navigation = useNavigation<TransitionNavigation>();
   const glass = useGlassColors();
   const searchGlass = useSearchGlass();
@@ -74,11 +70,6 @@ export function SearchHeader({
   const change = (next: string): void => {
     setQuery(next);
     onQueryChange?.(next);
-  };
-
-  const cancel = (): void => {
-    Keyboard.dismiss();
-    onCancel();
   };
 
   return (
@@ -137,10 +128,6 @@ export function SearchHeader({
         style={[styles.filters, !onOpenFilters && styles.disabled]}
       >
         <FiltersGlyph size={ICON_SIZE + 2} color={glass.foreground} />
-      </Pressable>
-
-      <Pressable accessibilityRole='button' onPress={cancel} hitSlop={8}>
-        <Text className='text-[17px] text-spaces-read-more'>Cancel</Text>
       </Pressable>
     </View>
   );

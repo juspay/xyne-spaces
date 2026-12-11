@@ -1,5 +1,4 @@
-import { useRouter } from 'expo-router';
-import { useCallback, useDeferredValue, useState, type ReactElement } from 'react';
+import { useDeferredValue, useState, type ReactElement } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
@@ -10,13 +9,15 @@ import { BlurTarget } from '@/src/ui/chrome-blur';
 import { SearchGlyph } from '@/src/ui/icons';
 
 import { useDeviceSearch } from '../hooks/use-device-search';
+import { useServerSearch } from '../hooks/use-server-search';
 import { DeviceResultsList } from './device-results';
+import { MessageResults } from './message-results';
 import { SearchChrome, useSearchChromeHeight } from './search-chrome';
 import { SearchHeader } from './search-header';
 import { SearchTabs, type SearchTab } from './search-tabs';
 
 /** Their results come from the server, in a later piece. */
-const SERVER_TABS: ReadonlySet<SearchTab> = new Set(['messages', 'files', 'tickets']);
+const SERVER_TABS: ReadonlySet<SearchTab> = new Set(['files', 'tickets']);
 
 /**
  * The redesigned search screen, built a piece at a time behind `ui.search`.
@@ -26,42 +27,48 @@ const SERVER_TABS: ReadonlySet<SearchTab> = new Set(['messages', 'files', 'ticke
  * React catches up, so the keyboard never waits for the lists.
  */
 export function SearchScreen(): ReactElement {
-  const router = useRouter();
   const background = useCSSVariable(cssVar('background')) as string;
   const chromeHeight = useSearchChromeHeight();
-  const [tab, setTab] = useState<SearchTab>('all');
+  const [tab, setTab] = useState<SearchTab>('messages');
   const [query, setQuery] = useState('');
   const deferredQuery = useDeferredValue(query);
   const results = useDeviceSearch(deferredQuery);
+  // Only the tab on screen asks the server; the others keep their last page cached.
+  const messages = useServerSearch('messages', tab === 'messages' ? deferredQuery : '');
   const navigation = useSearchNavigation(noop);
-  const seeAll = useCallback(() => setTab('people'), []);
 
   return (
     <View style={[styles.fill, { backgroundColor: background }]}>
       {/* The glass field and tabs show the results, so they sit in a target and the chrome outside it. */}
       <BlurTarget style={styles.fill}>
-        {SERVER_TABS.has(tab) ? (
+        {tab === 'messages' ? (
+          <MessageResults
+            results={messages}
+            query={deferredQuery}
+            contentTop={chromeHeight}
+            onOpen={navigation.openResult}
+          />
+        ) : SERVER_TABS.has(tab) ? (
           <View style={[styles.fill, { paddingTop: chromeHeight }]}>
             <ListEmpty
               icon={SearchGlyph}
               title='Coming soon'
-              body='Searching here arrives in a later update. People, channels and groups work now.'
+              body='Searching here arrives in a later update. Messages, channels and people work now.'
             />
           </View>
         ) : (
           <DeviceResultsList
             results={results}
             query={deferredQuery}
-            mode={tab === 'people' ? 'people' : 'all'}
+            mode={tab === 'people' ? 'people' : 'channels'}
             contentTop={chromeHeight}
             navigation={navigation}
-            onSeeAll={seeAll}
           />
         )}
       </BlurTarget>
 
       <SearchChrome backgroundColor={background}>
-        <SearchHeader onQueryChange={setQuery} onCancel={() => router.back()} />
+        <SearchHeader onQueryChange={setQuery} />
         <SearchTabs value={tab} onValueChange={setTab} />
       </SearchChrome>
     </View>
