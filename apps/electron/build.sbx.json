@@ -6,7 +6,8 @@
     "XYNE_FRONTEND_URL": "https://app.sandbox.spaces.xyne.ai",
     "XYNE_CLAW_AUTH_URL": "https://app.sandbox.spaces.xyne.ai",
     "XYNE_MTLS_BACKEND_URL": "https://auth.sandbox.spaces.xyne.ai",
-    "XYNE_MTLS_FRONTEND_URL": "https://auth.sandbox.spaces.xyne.ai"
+    "XYNE_MTLS_FRONTEND_URL": "https://auth.sandbox.spaces.xyne.ai",
+    "XYNE_DEVICE_CA_FILE": "ca.sbx.cert"
   },
   "electronFuses": {
     "runAsNode": false,
