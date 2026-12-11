@@ -17,7 +17,7 @@ import {
   runWithDekPassthrough,
 } from '@/services/encryption';
 import type { TransitCaller } from '@/services/encryption';
-import { decryptRequestBody, hasTransitCaller, sanitizeForLog, transitCaller } from './decryptionMiddleware';
+import { answerRoute, decryptRequestBody, hasTransitCaller, sanitizeForLog, transitCaller } from './decryptionMiddleware';
 
 /**
  * Everything a route whose body is under a client manifest rule runs, in order:
@@ -288,7 +288,7 @@ function transformResponse(req: Request, res: Response, next: NextFunction): voi
     }
 
     void getEncryptionProvider()
-      .transformResponse(body, caller)
+      .transformResponse(body, caller, answerRoute(req, res.statusCode))
       .then((result) => originalJson(result.body))
       .catch((error) => {
         logger.error('[encryptedRoute] failed to transform response body', {
