@@ -30,7 +30,7 @@ import { acceptInvitationTx } from '@/bypassAcl/transactions/invitationService';
 import { acceptInvitationTx2 } from '@/bypassAcl/transactions/invitationService';
 import { acceptInvitationTx3 } from '@/bypassAcl/transactions/invitationService';
 import { approveInvitationTx } from '@/bypassAcl/transactions/invitationService';
-import { setPasswordHash } from '@/services/orgMemberCredentialService';
+import { getPasswordHash, setPasswordHash } from '@/services/orgMemberCredentialService';
 
 type TxClient = Parameters<Parameters<PrismaClient['$transaction']>[0]>[0];
 
@@ -149,12 +149,14 @@ export class InvitationService {
       }
     }
 
+    let guestOrgMember: { leftAt: Date | null } | null = null;
     if (role === 'GUEST') {
       const inviteeOrgMember = await withWorkspaceScope(async () => {
         return await this.prisma.orgMember.findUnique({
           where: { email },
         });
       });
+      guestOrgMember = inviteeOrgMember;
       if (inviteeOrgMember && inviteeOrgMember.leftAt) {
         throw new Error(
           `${email} is no longer part of an organization and cannot be invited as a guest`
@@ -282,6 +284,23 @@ export class InvitationService {
 
     logger.info(`[InvitationService] Created invitation with id=${invitation.id}, invitationId=${invitationLinkId} for ${email}`);
 
+    // A new guest gets their org membership now, like a direct admin invite, so the invite email
+    // can carry a temporary password and forgot-password works before they accept. Workspace
+    // scope: the row is the invitee's, not the caller's.
+    if (invitationRole === WorkspaceRole.GUEST && !guestOrgMember) {
+      try {
+        await withWorkspaceScope(async () => {
+          await this.prisma.orgMember.create({
+            data: { orgId, email, role: OrgRole.GUEST, invitedBy },
+            select: { memberId: true },
+          });
+        });
+      } catch (error) {
+        await this.deleteInvitation(invitation.id);
+        throw error;
+      }
+    }
+
     // Direct admin invite: create the org member now (idempotent) so the invite
     // email + temp password can go out immediately instead of queueing for approval.
     if (createOrgMemberDirectly) {
@@ -355,9 +374,10 @@ export class InvitationService {
 
   /**
    * Ensure orgMember has a password. If not, generate a temporary one,
-   * hash it, store it, and return the plaintext for the invitation email.
+   * hash it, store it, and return the plaintext for the invitation email;
+   * null when they already have one, which is never overwritten.
    */
-  async generateOrgMemberPassword(email: string): Promise<string> {
+  async generateOrgMemberPassword(email: string): Promise<string | null> {
     return withWorkspaceScope(async () => {
       const orgMember = await this.prisma.orgMember.findUnique({
         where: { email: email.toLowerCase() },
@@ -367,6 +387,8 @@ export class InvitationService {
       if (!orgMember) {
         throw new Error(`orgMember not found for ${email}`);
       }
+
+      if (await getPasswordHash(orgMember.memberId)) return null;
 
       const tempPassword = crypto.randomBytes(12).toString('base64url'); // ~16 chars
       const hashed = await hashPassword(tempPassword);
