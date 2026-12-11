@@ -4,6 +4,7 @@ import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption';
 import { isDekPassthrough } from '@/services/encryption/dekPassthrough';
 import { hasTransitCaller, markAnswerTransformed, transitCaller } from '@/middleware/decryptionMiddleware';
+import type { AnswerRoute } from '@/services/encryption/types';
 import { recordApiAnswer, type ApiAnswerResult } from '@/services/otel/apiMetrics';
 
 /**
@@ -52,11 +53,12 @@ export type CallerAnswer = { kind: 'as-is'; body: unknown } | { kind: 'converted
 /**
  * `body` for the caller of `req`: its DEK ciphertext re-encrypted to the caller's key. Throws when
  * the encryption service fails or leaves DEK ciphertext behind: such an answer is never sent.
+ * `route`: the request `body` answers, for a route's answer (not for an event of a stream).
  */
-export async function answerForCaller(req: Request, body: unknown): Promise<CallerAnswer> {
+export async function answerForCaller(req: Request, body: unknown, route?: AnswerRoute): Promise<CallerAnswer> {
   let result: ApiAnswerResult = 'error';
   try {
-    const answer = await convertAnswer(req, body);
+    const answer = await convertAnswer(req, body, route);
     result = answer.result;
     return answer.answer;
   } finally {
@@ -64,7 +66,7 @@ export async function answerForCaller(req: Request, body: unknown): Promise<Call
   }
 }
 
-async function convertAnswer(req: Request, body: unknown): Promise<{ answer: CallerAnswer; result: ApiAnswerResult }> {
+async function convertAnswer(req: Request, body: unknown, route?: AnswerRoute): Promise<{ answer: CallerAnswer; result: ApiAnswerResult }> {
   if (!answerEncryptionOn() || !body || typeof body !== 'object') return { answer: { kind: 'as-is', body }, result: 'off' };
   // A route whose caller needs the stored value itself (contract `answerAsStored`).
   if (req.apiContract?.answerAsStored) return { answer: { kind: 'as-is', body }, result: 'as_stored' };
@@ -77,7 +79,7 @@ async function convertAnswer(req: Request, body: unknown): Promise<{ answer: Cal
       ? { answer: { kind: 'as-is', body }, result: 'nothing_stored' }
       : { answer: { kind: 'no-key' }, result: 'no_key' };
   }
-  const { body: converted } = await getEncryptionProvider().transformResponse(body, caller);
+  const { body: converted } = await getEncryptionProvider().transformResponse(body, caller, route);
   if (containsDekCiphertext(converted)) {
     throw new Error('the encryption service left storage (DEK) ciphertext in the answer');
   }
