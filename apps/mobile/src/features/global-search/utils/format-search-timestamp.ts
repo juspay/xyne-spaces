@@ -26,10 +26,26 @@ export function formatSearchResultTimestamp(options: {
       ? metadataTimestamp
       : `${metadataTimestamp} UTC`,
   );
-  if (Number.isNaN(parsed.getTime())) {
-    return metadataTimestamp;
-  }
-  return formatLocalDateTime(parsed);
+  if (!Number.isNaN(parsed.getTime())) return formatLocalDateTime(parsed);
+  // Hermes cannot parse "Dec 11, 2026, 2:39 PM UTC" (what files carry), so read
+  // that shape by hand rather than show the server's UTC clock as is.
+  const wallClock = parseUtcWallClock(metadataTimestamp);
+  return wallClock ? formatLocalDateTime(wallClock) : metadataTimestamp;
+}
+
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+
+/** "Dec 11, 2026, 2:39 PM", read as UTC; null for any other shape. */
+function parseUtcWallClock(value: string): Date | null {
+  const match = /^([A-Za-z]{3})\w* (\d{1,2}), (\d{4}),? (\d{1,2}):(\d{2})\s*(AM|PM)$/i.exec(
+    value.trim(),
+  );
+  if (!match) return null;
+  const [, monthName, day, year, hour, minute, meridiem] = match;
+  const month = MONTHS.indexOf(monthName!.toLowerCase());
+  if (month < 0) return null;
+  const hours = (Number(hour) % 12) + (meridiem!.toUpperCase() === 'PM' ? 12 : 0);
+  return new Date(Date.UTC(Number(year), month, Number(day), hours, Number(minute)));
 }
 
 function formatLocalDateTime(date: Date): string {

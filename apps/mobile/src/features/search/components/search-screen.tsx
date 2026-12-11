@@ -8,10 +8,11 @@ import { useSearchNavigation } from '@/src/features/global-search/hooks/use-sear
 import { BlurTarget } from '@/src/ui/chrome-blur';
 import { SearchGlyph } from '@/src/ui/icons';
 
-import { filterCount, forTab, NO_FILTERS, type SearchFilters } from '../filters';
+import { filterCount, forTab, NO_FILTERS, type FilterTab, type SearchFilters } from '../filters';
 import { useDeviceSearch } from '../hooks/use-device-search';
 import { useServerSearch } from '../hooks/use-server-search';
 import { DeviceResultsList } from './device-results';
+import { FileResults } from './file-results';
 import { FILTER_CHIPS_HEIGHT, FilterChips } from './filter-chips';
 import { FiltersTray } from './filters-tray';
 import { MessageResults } from './message-results';
@@ -19,8 +20,10 @@ import { SearchChrome, useSearchChromeHeight } from './search-chrome';
 import { SearchHeader } from './search-header';
 import { SearchTabs, type SearchTab } from './search-tabs';
 
-/** Their results come from the server, in a later piece. */
-const SERVER_TABS: ReadonlySet<SearchTab> = new Set(['files', 'tickets']);
+/** The tabs the server searches, and so the ones filters narrow. */
+function serverTab(tab: SearchTab): FilterTab | null {
+  return tab === 'messages' || tab === 'files' || tab === 'tickets' ? tab : null;
+}
 
 /**
  * The redesigned search screen, built a piece at a time behind `ui.search`.
@@ -36,21 +39,22 @@ export function SearchScreen(): ReactElement {
   // dashboard does; People and Channels search the device and leave them be.
   const changeTab = (next: SearchTab): void => {
     setTab(next);
-    if (next === 'messages' || next === 'files' || next === 'tickets') {
-      setFilters(current => forTab(current, next));
-    }
+    const server = serverTab(next);
+    if (server) setFilters(current => forTab(current, server));
   };
   const [filters, setFilters] = useState<SearchFilters>(NO_FILTERS);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const activeFilters = filterCount(filters);
   // The chips show, and the filters apply, only where the server searches.
-  const showChips = activeFilters > 0 && (tab === 'messages' || SERVER_TABS.has(tab));
+  const filterTab = serverTab(tab);
+  const showChips = activeFilters > 0 && filterTab !== null;
   const chromeHeight = useSearchChromeHeight() + (showChips ? FILTER_CHIPS_HEIGHT : 0);
   const [query, setQuery] = useState('');
   const deferredQuery = useDeferredValue(query);
   const results = useDeviceSearch(deferredQuery);
   // Only the tab on screen asks the server; the others keep their last page cached.
   const messages = useServerSearch('messages', deferredQuery, filters, tab === 'messages');
+  const files = useServerSearch('files', deferredQuery, filters, tab === 'files');
   const navigation = useSearchNavigation(noop);
 
   return (
@@ -64,12 +68,14 @@ export function SearchScreen(): ReactElement {
             contentTop={chromeHeight}
             onOpen={navigation.openResult}
           />
-        ) : SERVER_TABS.has(tab) ? (
+        ) : tab === 'files' ? (
+          <FileResults results={files} query={deferredQuery} contentTop={chromeHeight} />
+        ) : tab === 'tickets' ? (
           <View style={[styles.fill, { paddingTop: chromeHeight }]}>
             <ListEmpty
               icon={SearchGlyph}
               title='Coming soon'
-              body='Searching here arrives in a later update. Messages, channels and people work now.'
+              body='Searching tickets arrives in a later update.'
             />
           </View>
         ) : (
@@ -94,7 +100,7 @@ export function SearchScreen(): ReactElement {
       </SearchChrome>
 
       <FiltersTray
-        tab='messages'
+        tab={filterTab ?? 'messages'}
         open={filtersOpen}
         onOpenChange={setFiltersOpen}
         filters={filters}
