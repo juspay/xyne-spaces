@@ -24,6 +24,7 @@ import { callInviteRoutingService } from '@/services/callInviteRoutingService';
 import { config } from '@/config/env';
 import { ContractError, controller, type CookieWriter } from '@/framework/api';
 import { callParticipant, callSession } from '@/api/call-lobby/callLobby.access';
+import { TRANSIT_PROXY_HEADER, parseTransitProxyHeader } from '@/apps/middelware/authenticator';
 
 const isProduction = config.env === 'production';
 
@@ -243,6 +244,16 @@ export const callLobbyController = {
         throw new ContractError(403, { error: 'Not authenticated for this call' });
       }
 
+      // A guest has no session key, so a key from the encryption service reaches it only through
+      // the ingress transit proxy: refuse a join that did not come through it before anything is written.
+      const viaProxy = parseTransitProxyHeader(input.headers[TRANSIT_PROXY_HEADER]);
+      const proxyKeyVersion = viaProxy?.role === 'ingress' ? viaProxy.version : undefined;
+      const callRecord = await repositories.calls.findById(call.callId);
+      if (callRecord && proxyKeyVersion === undefined && callEncryptionService.joinUsesServiceKey(callRecord)) {
+        logger.warn(`[call-lobby] externalJoin: encrypted call joined without the transit proxy | callId=${call.roomName}`);
+        throw new ContractError(403, { error: 'Guest join must go through the transit proxy' });
+      }
+
       const participant = await repositories.calls.externalJoin({
         participantId: callSession.participantId,
         callId: call.callId,
@@ -259,7 +270,6 @@ export const callLobbyController = {
         );
       }
 
-      const callRecord = await repositories.calls.findById(call.callId);
       const hostControls = getHostControls(callRecord);
       const hostControlledSources = hasTurnedOffHostControl(hostControls)
         ? allowedSourcesForHostControls(hostControls)
@@ -286,9 +296,10 @@ export const callLobbyController = {
       // Refresh cookie on join
       setSessionCookie(reply, participant.id, call.callId, call.roomName);
 
-      // An admitted guest is a participant like any other and needs the media key.
+      // An admitted guest is a participant like any other and needs the media key: a derived one
+      // as is, a service-issued one encrypted to the ingress transit proxy, which opens it for the guest.
       const encryption = callRecord
-        ? await callEncryptionService.credentialsForJoin(callRecord, pinCallEncryptionKeyVersion)
+        ? await callEncryptionService.credentialsForGuest(callRecord, pinCallEncryptionKeyVersion, proxyKeyVersion)
         : undefined;
       if (encryption) reply.header('Cache-Control', 'no-store');
       return {
