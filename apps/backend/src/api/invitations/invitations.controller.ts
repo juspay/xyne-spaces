@@ -281,7 +281,7 @@ export const approveInvitation = controller(api.invitations.approve, async (inpu
       await markInvitationEmailSentOrgWide(invitation.id);
     } else {
       const existingWorkspaceUsers = await countActiveUsersByEmail(invitation.email);
-      const tempPassword = existingWorkspaceUsers === 0 && invitation.role !== 'GUEST' ? await generateOrgMemberPasswordOrgWide(invitation.email) : null;
+      const tempPassword = existingWorkspaceUsers === 0 ? await generateOrgMemberPasswordOrgWide(invitation.email) : null;
       const publicInvitationId = invitation.invitationId || invitation.id;
       const invitationLink = await buildInvitationLink({ origin: originOf(input.headers), workspaceId: invitation.workspaceId, invitationId: publicInvitationId });
       const emailResult = await invitationService.sendInvitationEmail({
