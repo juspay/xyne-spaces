@@ -174,6 +174,18 @@ export async function getAccessibleTicketIds(
 }
 
 /**
+ * The tickets `getAccessibleTicketIds` returns for a guest, as a filter: a big support channel
+ * holds more ticket ids than Postgres allows bind variables (32767) in one statement.
+ */
+export async function guestTicketWhere(
+  prisma: Db,
+  ctx: Pick<ACLContext, 'userId'> & { workspaceId: string }
+): Promise<Prisma.TicketWhereInput> {
+  const channelIds = await getGuestAccessibleChannelIds(prisma, ctx.workspaceId, ctx.userId)
+  return { conversation: { channelId: { in: channelIds } } }
+}
+
+/**
  * Read predicate for every ticket-shaped table: same workspace, and the ticket's channel is
  * PUBLIC or the caller participates. Guests use `getAccessibleTicketIds` instead.
  *
@@ -211,7 +223,7 @@ export async function writableTicketWhere(
   return {
     workspaceId: ctx.workspaceId,
     OR: [
-      { id: { in: await getAccessibleTicketIds(prisma, ctx.userId, ctx) } },
+      await guestTicketWhere(prisma, ctx),
       { channel: { visibility: ChannelVisibility.PRIVATE, ...participates } },
       {
         channel: {
