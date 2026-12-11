@@ -101,10 +101,6 @@ export { SurfaceNudgesACL } from './surface-nudges-acl'
 
 export {
   getAccessibleChannelIds,
-  getAccessibleConversationIds,
-  getAccessibleTicketIds,
-  getAccessibleWorkflowIds,
-  getAccessibleWorkflowExecutionIds,
 } from './channel-access-helper'
 
 export { getUserGroupIds } from './user-group-helper'
