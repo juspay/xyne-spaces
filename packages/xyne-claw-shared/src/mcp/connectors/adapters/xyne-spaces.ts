@@ -79,7 +79,7 @@ export const xyneSpacesAdapter: StdioMcpAdapter = {
     const userId = (credentials["userId"] as string | undefined) ?? "";
     // "app" when the run is an agent's app user (no login session): `token` is
     // the agent's app token and the server routes tools to the /api/apps/*
-    // routes. Defaults to "user" (session token → /api/query). Set by the
+    // routes. Defaults to "user" (the /api/<area>/claw reads). Set by the
     // runner's app-user fallback.
     const authMode = (credentials["authMode"] as string | undefined) === "app" ? "app" : "user";
     // Agent token (lib/spaces-agent-client.ts): the run's agent acting for its
@@ -93,6 +93,8 @@ export const xyneSpacesAdapter: StdioMcpAdapter = {
         XYNE_SPACES_TOKEN: agentToken ? "" : token,
         XYNE_SPACES_SESSION_ID: agentToken ? "" : sessionId,
         XYNE_SPACES_AGENT_TOKEN: agentToken,
+        // The run's user, for Spaces' Claw user door (xyne-spaces-client.ts): only beside the agent token.
+        XYNE_SPACES_CLAW_USER_TOKEN: agentToken ? ((credentials["clawUserToken"] as string | undefined) ?? "") : "",
         XYNE_SPACES_WORKSPACE_ID: workspaceId,
         // Spaces data this child reads comes back encrypted to Claw's data plane (xyne-claw-shared mcp/spaces-transit-lane.ts).
         ...(agentToken && SPACES_TRANSIT_VERSION ? { XYNE_SPACES_TRANSIT_LANE: SPACES_TRANSIT_VERSION } : {}),

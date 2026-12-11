@@ -20,7 +20,8 @@
 import JSZip from "jszip";
 import { errMsg } from "./errors.js";
 import type { ExperimentFinding, ExperimentRun } from "@prisma/client";
-import { interact, spacesFetchBuffer, type SpacesAuthContext } from "xyne-claw-shared/mcp/xyne-spaces-client";
+import { spacesFetchBuffer, type SpacesAuthContext } from "xyne-claw-shared/mcp/xyne-spaces-client";
+import { listClawAttachments } from "xyne-claw-shared/mcp/spaces-api/messages";
 import { createLogger } from "../logger.js";
 
 const log = createLogger("experiment-bundle");
@@ -68,7 +69,7 @@ function epochDir(epoch: number): string {
 
 /** Every non-deleted attachment in the thread, newest first.
  *
- *  Queried BOTH ways, exactly as the spaces-thread-attachments tool does:
+ *  Spaces matches BOTH ways, as the spaces-thread-attachments tool does:
  *  denormalised `conversationId` on the attachment row, and `entityId` against
  *  the thread's messages. Neither alone is complete — older rows predate the
  *  denormalised column, and the message hop misses attachments whose message
@@ -77,38 +78,12 @@ async function listThreadAttachments(
   conversationId: string,
   auth: SpacesAuthContext,
 ): Promise<ThreadAttachment[]> {
-  const direct = (await interact({
-    model: "messageAttachment",
-    operation: "findMany",
-    where: { conversationId: { equals: conversationId }, isDeleted: { equals: false } },
-    orderBy: [{ createdAt: "desc" }],
-    take: MAX_ATTACHMENTS_SCANNED,
-  }, auth).catch(() => null)) as ThreadAttachment[] | null;
-
-  const messages = (await interact({
-    model: "message",
-    operation: "findMany",
-    where: { conversationId: { equals: conversationId }, hasAttachment: { equals: true } },
-    orderBy: [{ createdAt: "desc" }],
-    take: MAX_ATTACHMENTS_SCANNED,
-  }, auth).catch(() => null)) as Array<{ messageId?: string }> | null;
-
-  const messageIds = (messages ?? []).map((m) => m.messageId).filter((id): id is string => Boolean(id));
-  const byMessage = messageIds.length > 0
-    ? ((await interact({
-        model: "messageAttachment",
-        operation: "findMany",
-        where: { entityId: { in: messageIds }, isDeleted: { equals: false } },
-        orderBy: [{ createdAt: "desc" }],
-        take: MAX_ATTACHMENTS_SCANNED,
-      }, auth).catch(() => null)) as ThreadAttachment[] | null)
-    : null;
-
-  const merged = new Map<string, ThreadAttachment>();
-  for (const row of [...(direct ?? []), ...(byMessage ?? [])]) {
-    if (row?.id && !merged.has(row.id)) merged.set(row.id, row);
-  }
-  return [...merged.values()];
+  const { attachments } = await listClawAttachments(
+    { conversationId, sort: "desc", limit: MAX_ATTACHMENTS_SCANNED },
+    auth,
+  ).catch(() => ({ attachments: [] }));
+  // The name is the zip path; a row without one still ships under its id.
+  return attachments.map((a) => ({ ...a, originalFilename: a.originalFilename ?? a.id }));
 }
 
 export async function buildExperimentProofBundle(args: {

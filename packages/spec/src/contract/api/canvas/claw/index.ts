@@ -1,17 +1,85 @@
 import { route } from '../../../../core/api-route.js';
 import { unreadableString } from '../../../../core/unreadable-string.js';
 import { z } from 'zod';
+import { clawPage, commaList, queryFlag } from '../../claw-query.js';
+import { CanvasVisibility } from '../../../enums.js';
 
-// ── Canvases for Claw (/canvas/claw): create from markdown, uploads, labels, mentions ──
-// The same logic as the dashboard's /canvas routes (CanvasController), with the Claw login.
+// ── Canvases for Claw (/canvas/claw): listing, create from markdown, uploads, labels, mentions ──
+// The same logic as the dashboard's /canvas routes (CanvasController), with the Claw login. The
+// list and count read with the caller's canvas ACL and workspace.
 
 const canvasId = z.object({ canvasId: z.string() });
 
 /** A canvas label. */
 const canvasLabel = z.object({ id: z.string(), canvasId: z.string(), name: z.string(), createdAt: z.number() });
 
+const id = z.string().min(1).max(64);
+
+/** Which canvases: every filter given must match. */
+const canvasFilters = {
+  /** These canvases; with `ids` or `viewAccessIds` every match is answered (`limit` and `offset` do not apply). */
+  ids: commaList(200).optional(),
+  /** The canvases these view links open. */
+  viewAccessIds: commaList(200).optional(),
+  channelId: id.optional(),
+  projectId: id.optional(),
+  /** A folder's canvases; `none`: the ones in no folder. */
+  folderId: id.optional(),
+  visibility: z.enum(CanvasVisibility).optional(),
+  createdBy: id.optional(),
+  /** Canvases this user is an OWNER or EDITOR participant of. */
+  editorId: id.optional(),
+  /** Only the canvases the caller starred. */
+  starred: queryFlag.optional(),
+  updatedFrom: z.coerce.date().optional(),
+  updatedTo: z.coerce.date().optional(),
+};
+
+/** A canvas as Claw lists it. */
+const canvasRow = z.object({
+  id: z.string(),
+  /** A keyed canvas's blob is encrypted under this workspace's key. */
+  workspaceId: z.string(),
+  /** Sealed (Canvas.title). */
+  title: unreadableString(),
+  docType: z.string(),
+  visibility: z.string(),
+  channelId: z.string().nullable(),
+  createdBy: z.string(),
+  viewAccessId: z.string().nullable(),
+  lastEditedAt: z.string().nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  /** `metadata.source`: what made a generated canvas (a call summary, an RCA, ...); null on a person's. */
+  source: z.string().nullable(),
+  /** The stored document (BlockNote JSON, or a keyed canvas's encrypted blob); only with `withContent=true`. */
+  content: z.unknown().optional(),
+});
+
 /** `/canvas/claw`. Key order is the mount order: the literal paths before `/:canvasId/...`. */
 export const claw = route('/claw', {
+  /**
+   * The canvases the caller can read that match, last updated first. `excludeSources` leaves out
+   * generated canvases by `source`, checked over the 1000 latest matches.
+   */
+  list: {
+    method: 'GET',
+    path: '',
+    query: z.object({
+      ...canvasFilters,
+      excludeSources: commaList(200).optional(),
+      withContent: queryFlag.optional(),
+      ...clawPage(200, 50, 10_000),
+    }),
+    response: z.object({ canvases: z.array(canvasRow) }),
+  },
+  /** How many canvases the caller can read match. */
+  count: {
+    method: 'GET',
+    path: '/count',
+    query: z.object(canvasFilters),
+    response: z.object({ count: z.number() }),
+  },
   /**
    * A canvas from markdown. `title` is encrypted (canvases.title is encrypted at rest; claw sends
    * it through the apps transit proxy, which encrypts it); no facts, the backend only stores it

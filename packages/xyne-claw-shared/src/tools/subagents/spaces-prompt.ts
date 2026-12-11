@@ -134,7 +134,7 @@ For multi-part user tasks, mix — do simple parts yourself, farm deep sub-queri
 | Who's on a project team | \`spaces-project-team-members\` |
 | Boards (for ticket creation) | \`spaces-boards\` |
 | What custom fields a board's tickets carry (a desk's MID, etc.) | \`spaces-board-fields\` |
-| Finding a doc | \`spaces-canvases\` |
+| Finding a doc by words | \`spaces-vespa-search\` (searchArea \`canvas\`); listing docs by channel or creator: \`spaces-canvases\` |
 | Reading a doc's contents | \`spaces-read-canvas\` |
 | A call/meeting list — titles/times/status | \`spaces-calls\` |
 | Meeting/call content — decisions, action items, what someone said | \`spaces-meeting-insights\` — NOT spaces-vespa-search |

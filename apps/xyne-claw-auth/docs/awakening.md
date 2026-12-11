@@ -66,7 +66,7 @@ reflex answered twenty minutes ago (§9).
 flowchart TB
   subgraph SPACES["apps/backend — Spaces"]
     PG[("Postgres<br/>read replica")]
-    QAPI["POST /api/query/claw<br/>(Prisma query AST)"]
+    QAPI["GET /api/*/claw<br/>(typed Claw reads)"]
     POST["POST /chat/postMessage<br/>(app token)"]
     QAPI --> PG
   end
@@ -361,26 +361,24 @@ because `Message` has no `channelId` column:**
 
 1. `conversation` where `channelId IN (...)` and `lastActivityAt >= since`,
    ordered by `lastActivityAt desc`, capped at `maxActiveThreads`.
-2. `message` where `conversationId IN (...)`, `createdAt` in the window,
-   `isDeleted = false` — keyset-paged.
-3. A **third** query resolves sender display names, because the Spaces query AST
-   supports neither `select` nor `include` (both are silently dropped by
-   `QueryASTSchema`), so a relation select is a no-op and every row comes back
-   whole. Without this the artifact is full of raw cuids and the agent cannot
-   address anyone by name.
+2. `message` where `conversationId IN (...)`, `createdAt` in the window
+   (deleted messages never come back) — paged by offset, which is stable
+   because the window is closed.
+3. A **third** read resolves sender display names, because a message carries
+   only its sender's id. Without this the artifact is full of raw cuids and the
+   agent cannot address anyone by name.
 
-**Where this reads from:** `boundedInteract` → `interact` → `POST /api/query/claw`
-→ `readReplicaDb[model].findMany(...)` — **Postgres read replica, not Vespa.**
+**Where this reads from:** the typed Claw read routes (`GET /api/conversations/claw/list`,
+`GET /api/messages/claw`, `GET /api/users/claw`, via `xyne-claw-shared/mcp/spaces-api`)
+→ `readReplicaDb` — **Postgres read replica, not Vespa.**
 This is deliberate and differs from the digital-twin memory path, which is
-Vespa-first. Awakening needs an exhaustive, ordered, keyset-paged scan of a
+Vespa-first. Awakening needs an exhaustive, ordered scan of a
 channel × time window; Vespa's HTTP surface caps at limit 200 / offset 1000, has
 only day-granular date filters, and is eventually consistent behind a Bull
 queue. Postgres gives exact window boundaries and no index lag.
 
-**`boundedInteract` throws `UnboundedQueryError`** on any `findMany` without an
-explicit `take`. `QueryASTSchema` makes `take` optional, so `MAX_TAKE` binds only
-when supplied — an omitted `take` is an unbounded scan of Spaces' hot tables. A
-background loop must not be able to issue one.
+**Every read is bounded:** each route caps its page (at most 500 rows), and the
+collector stops at `maxEvents + 1` messages.
 
 **Text extraction.** Spaces stores what the rich-text editor produced, so a real
 message is `<p class="m-0 leading-6">hey</p>`. `messageToText` converts to
@@ -873,7 +871,7 @@ runs' own answers are written to `prior-sessions.md`.
 | Self-triggering loop | The reflex COUNT excludes the agent's own posts (`senderId != spacesAppUserId`); the gate's `no_human_activity` rule is the second guard |
 | Backlog after an outage | Gap guard jumps the watermark and records the skip in the artifact |
 | Spaces read failure | Channel cache serves stale; a failed window does not advance the watermark |
-| Unbounded query against Spaces | `boundedInteract` throws `UnboundedQueryError` |
+| Unbounded query against Spaces | Every Claw read route caps its page; the collector stops at `maxEvents + 1` |
 | Bad stored config | `resolveAwakeningConfig` never throws — clamps and defaults |
 | Identity missing | `AwakeningIdentityError` disables the agent; never falls back to a user token |
 
@@ -972,7 +970,6 @@ must be set on **every** API pod to have any effect.
 | `cursor.ts` | `sealWindow`, watermark CAS, gap guard |
 | `channel-rules.ts` | Pure include/exclude/pattern semantics |
 | `channel-resolver.ts` | Membership lookup + Redis cache, stale-ok |
-| `spaces-read.ts` | `boundedInteract`, `pageBounded`, `UnboundedQueryError` |
 | `collector.ts` | Two-stage window collect, sender names, `markUnanswered` |
 | `message-text.ts` | Message HTML → text, mention shorthand, thread titles |
 | `signals.ts` | The twelve signal counts |

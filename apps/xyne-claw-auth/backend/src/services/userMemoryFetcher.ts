@@ -1,14 +1,7 @@
 /**
  * Fetch a user's Spaces records for the user-memory curator pipeline.
  *
- * Source: Spaces' Vespa-backed `/api/vespaSearch` endpoint. Replaced the
- * earlier `/api/query` Prisma-AST path because:
- *   - `/api/query`'s validator silently strips `include`, so nested relation
- *     filters (`conversation.channel.*`, `participants.some.*`) returned
- *     rows without the data needed to verify scope — every row was rejected
- *     by our post-fetch filter.
- *   - `/api/vespaSearch` indexes content + permissions per-document and
- *     filters results to docs the requesting user has access to natively.
+ * Source: Spaces' Vespa-backed `/api/vespaSearch`, which filters results to docs the requesting user can access.
  *
  * Schema reference (backend/src/vespa/src/types.ts + mapper.ts):
  *   - Permissions:
@@ -32,11 +25,11 @@ import { isEncryptedBlob, type CanvasStoredContent } from "@xyne/shared/crypto/c
 import { decryptCanvasBlob } from "./canvasContent.js";
 import { spacesUserIdForClawUser } from "../lib/users-jit.js";
 import {
-  interact,
   search,
   spacesFetch,
   type SpacesAuthContext,
 } from "xyne-claw-shared/mcp/xyne-spaces-client";
+import { countClawCanvases, listClawCanvases, type ClawCanvas } from "xyne-claw-shared/mcp/spaces-api/canvases-calls";
 import { loadEffectiveCredentials } from "../lib/credentials-loader.js";
 import { createLogger, createTraceId } from "../logger.js";
 
@@ -275,45 +268,23 @@ export async function fetchUserMessages(
 //     check IS correctly populated from CallParticipant (mapper.ts:719-722),
 //     so the result set narrows correctly. We share the same combined
 //     query with canvas just to dedupe API calls, then partition.
-//   - CANVASES: switch to /api/query directly. Canvas ACL on /api/query is
-//     `null` (canvases-acl.ts) so we can apply our own where-clause with
-//     `OR: [{ createdBy: userId }, { participants: { some: { userId, role
-//     IN [OWNER, EDITOR] } } }]`. This guarantees we only ingest canvases
-//     the user authored OR has edit access to — which is the user's
-//     explicit V1 scope ("if i have edit access of canvas them also").
+//   - CANVASES: read GET /api/canvas/claw directly, once by creator and once
+//     by OWNER/EDITOR participant (`createdBy` / `editorId`). This guarantees
+//     we only ingest canvases the user authored OR has edit access to — which
+//     is the user's explicit V1 scope ("if i have edit access of canvas them also").
 //
 // When the Vespa-side bugs are fixed, both can revert to a single
 // vespaSearch call.
 
-interface SpacesCanvasRow {
-  id: string;
-  title?: string;
-  createdBy: string;
-  channelId?: string | null;
-  content?: CanvasStoredContent | null;
-  workspaceId?: string;
-  visibility?: string;
-  updatedAt: string;
-  /** `{ source, callId, … }` on machine-authored canvases, absent on human ones.
-   *  Arrives with the row (no `select`), so classifying costs no extra query. */
-  metadata?: unknown;
-}
-
 /** True for canvases a machine wrote (see GENERATED_CANVAS_SOURCES). */
-function isGeneratedCanvas(row: SpacesCanvasRow): boolean {
-  const meta = row.metadata;
-  if (!meta || typeof meta !== "object" || Array.isArray(meta)) return false;
-  const source = (meta as Record<string, unknown>)["source"];
-  return typeof source === "string" && GENERATED_CANVAS_SOURCES.has(source);
+function isGeneratedCanvas(row: ClawCanvas): boolean {
+  return GENERATED_CANVAS_SOURCES.has(row.source ?? "");
 }
 
 /** Pull canvases the user authored OR has edit access to.
  *
- *  Two queries + JS dedupe because /api/query's AST validator (Spaces' Zod
- *  schema in validators.ts) doesn't accept arrays-of-objects under `OR` —
- *  Prisma's `OR: [{...}, {...}]` syntax gets rejected. Issuing the two
- *  branches separately and merging by id is the cheap workaround. Same
- *  result set, dedupe is O(N).
+ *  Two reads + JS dedupe because the canvas route filters by creator or by
+ *  editor, not by either. Same result set, dedupe is O(N).
  *
  *  VIEWER role excluded — passive read access doesn't tell the curator
  *  anything about the user's work.
@@ -323,50 +294,27 @@ async function queryUserCanvases(
   window: { from: Date; to: Date },
   limit: number,
   auth: SpacesAuthContext,
-): Promise<SpacesCanvasRow[]> {
-  const winFilter = {
-    updatedAt: { gte: window.from.toISOString(), lte: window.to.toISOString() },
-  };
+): Promise<ClawCanvas[]> {
+  const page = { updatedFrom: window.from, updatedTo: window.to, withContent: true, limit };
 
-  let authored: SpacesCanvasRow[] = [];
-  let edited: SpacesCanvasRow[] = [];
+  let authored: ClawCanvas[] = [];
+  let edited: ClawCanvas[] = [];
 
   try {
-    authored = (await interact(
-      {
-        model: "canvas",
-        operation: "findMany",
-        where: { ...winFilter, createdBy: { equals: userId } },
-        orderBy: [{ updatedAt: "desc" }],
-        take: limit,
-      },
-      auth,
-    )) as SpacesCanvasRow[];
+    authored = await listClawCanvases({ ...page, createdBy: userId }, auth);
   } catch (err) {
     logger.warn("[user-memory-fetcher] canvas authored fetch failed", { userId, err: errMsg(err) });
   }
 
   try {
-    edited = (await interact(
-      {
-        model: "canvas",
-        operation: "findMany",
-        where: {
-          ...winFilter,
-          participants: { some: { userId: { equals: userId }, role: { in: ["OWNER", "EDITOR"] } } },
-        },
-        orderBy: [{ updatedAt: "desc" }],
-        take: limit,
-      },
-      auth,
-    )) as SpacesCanvasRow[];
+    edited = await listClawCanvases({ ...page, editorId: userId }, auth);
   } catch (err) {
     logger.warn("[user-memory-fetcher] canvas editor/owner fetch failed", { userId, err: errMsg(err) });
   }
 
   // Dedupe by id (creators are auto-OWNER so overlap is the norm).
   const seen = new Set<string>();
-  const merged: SpacesCanvasRow[] = [];
+  const merged: ClawCanvas[] = [];
   for (const r of [...authored, ...edited]) {
     if (!r.id || seen.has(r.id)) continue;
     seen.add(r.id);
@@ -379,10 +327,10 @@ async function queryUserCanvases(
 /** Walk BlockNote JSON content and collect text-node values. Falls back to
  *  a stringified slice if the structure doesn't match BlockNote. */
 // TODO(claw-enc): move to the claw encryption service
-async function extractCanvasText(row: SpacesCanvasRow, workspaceId: string): Promise<string> {
-  let content: CanvasStoredContent | string | null | undefined = row.content;
+async function extractCanvasText(row: ClawCanvas): Promise<string> {
+  let content = row.content as CanvasStoredContent | string | null | undefined;
   if (isEncryptedBlob(content)) {
-    content = (await decryptCanvasBlob(row.workspaceId ?? workspaceId, row.id, content)).markdown;
+    content = (await decryptCanvasBlob(row.workspaceId, row.id, content)).markdown;
   } else if (content && typeof content === "object" && "_migrating" in content) {
     content = content.legacy;
   }
@@ -583,7 +531,7 @@ export async function fetchUserCanvases(
         ...(cv.channelId ? { channelId: cv.channelId } : {}),
         ...(cv.title ? { title: cv.title } : {}),
         text: (
-          await extractCanvasText(cv, auth.workspaceId ?? "").catch((err) => {
+          await extractCanvasText(cv).catch((err) => {
             logger.warn("[user-memory-fetcher] canvas decrypt failed", { canvasId: cv.id, err: errMsg(err) });
             return "";
           })
@@ -662,38 +610,17 @@ export async function countUserRecords(
     logger.warn("[user-memory-fetcher] call count failed", { userId, err: errMsg(err) });
   }
 
-  // Canvas count: two queries because /api/query AST validator rejects
-  // OR-as-array. We over-count by the createdBy∩participants overlap,
+  // Canvas count: two counts because the route filters by creator or by
+  // editor, not by either. We over-count by the createdBy∩participants overlap,
   // which is fine for an estimate (always erring on the side of slightly
   // higher cost displayed). Real fetch dedupes correctly.
   let canvases = 0;
   try {
-    const winFilter = {
-      updatedAt: { gte: window.from.toISOString(), lte: window.to.toISOString() },
-    };
-    const [authoredRes, editedRes] = await Promise.all([
-      interact(
-        {
-          model: "canvas",
-          operation: "count",
-          where: { ...winFilter, createdBy: { equals: spacesUserId } },
-        },
-        auth!,
-      ).catch(() => ({ count: 0 })),
-      interact(
-        {
-          model: "canvas",
-          operation: "count",
-          where: {
-            ...winFilter,
-            participants: { some: { userId: { equals: spacesUserId }, role: { in: ["OWNER", "EDITOR"] } } },
-          },
-        },
-        auth!,
-      ).catch(() => ({ count: 0 })),
+    const win = { updatedFrom: window.from, updatedTo: window.to };
+    const [authoredCount, editedCount] = await Promise.all([
+      countClawCanvases({ ...win, createdBy: spacesUserId }, auth!).catch(() => 0),
+      countClawCanvases({ ...win, editorId: spacesUserId }, auth!).catch(() => 0),
     ]);
-    const authoredCount = typeof authoredRes === "number" ? authoredRes : ((authoredRes as { count?: number })?.count ?? 0);
-    const editedCount = typeof editedRes === "number" ? editedRes : ((editedRes as { count?: number })?.count ?? 0);
     // Cap at max(authored, edited) — creators are auto-OWNER so editedCount
     // already includes most of authoredCount. Min is a better estimate than
     // the sum (which would double-count the overlap).

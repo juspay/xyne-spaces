@@ -1,5 +1,7 @@
 import { Router, type Request, type Response } from "express";
-import { interact, spacesFetch, type SpacesAuthContext } from "xyne-claw-shared/mcp/xyne-spaces-client";
+import { spacesFetch, type SpacesAuthContext } from "xyne-claw-shared/mcp/xyne-spaces-client";
+import { listChannels } from "xyne-claw-shared/mcp/spaces-api/channels";
+import { listSpacesBoards, listSpacesProjects } from "xyne-claw-shared/mcp/spaces-api/tickets";
 import { spacesAppFetchGet } from "../lib/spaces-api.js";
 import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
 import { prisma } from "../db.js";
@@ -10,16 +12,6 @@ import { requestWorkspaceHint } from "../lib/spaces-db.js";
 
 import { createLogger } from "../logger.js";
 const log = createLogger("spaces");
-
-interface SpacesChannelRow {
-  id: string;
-  name: string;
-  scopeType: string;
-  visibility: string;
-  participantCount?: number;
-  lastActivityAt?: string;
-  project?: { name?: string } | null;
-}
 
 // Shape returned by GET /api/apps/channel/list on the Spaces backend
 interface AppChannelListItem {
@@ -36,22 +28,6 @@ interface AppChannelListResponse {
   items: AppChannelListItem[];
   hasMore: boolean;
   nextCursor?: string;
-}
-
-interface SpacesProjectRow {
-  id: string;
-  name: string;
-  description?: string | null;
-  updatedAt?: string | Date | null;
-}
-
-interface SpacesBoardRow {
-  id: string;
-  name: string;
-  description?: string | null;
-  projectId?: string | null;
-  updatedAt?: string | Date | null;
-  project?: { name?: string | null } | null;
 }
 
 const router = Router();
@@ -98,7 +74,7 @@ async function resolveAgentBot(orgId: string | undefined, agentSlug: string | un
 // GET /api/v1/spaces/channels?q=&limit=&scopeType=&agentSlug=
 //
 // Channel picker proxy. Two auth paths:
-//   1. User has a Spaces MCP connection → use their token with /api/query
+//   1. User has a Spaces MCP connection → use their token with GET /api/channels/claw
 //      (ACL-scoped to what they can see).
 //   2. No user session → as the agent's bot, GET /api/apps/channel/list
 //      (agent token, no user session needed).
@@ -124,38 +100,29 @@ router.get("/channels", async (req: Request, res: Response) => {
     return null;
   });
 
-  // Path 1: user MCP connection — existing /api/query flow
+  // Path 1: user MCP connection — the typed channels read
   if (userAuth) {
-    const where: Record<string, unknown> = {};
     // Channel names are stored WITHOUT the leading "#" (the UI renders "#name").
     // Users naturally type "#merchant" copying what they see, which would make
     // `name contains "#merchant"` match nothing. Strip a leading #/@ and trim so
     // the substring match works against the stored name.
     const term = q.replace(/^[#@\s]+/, "").trim();
-    if (term.length > 0) where["name"] = { contains: term, mode: "insensitive" };
-    if (scopeType) where["scopeType"] = { equals: scopeType };
 
+    let memberUserId: string | undefined;
     if (memberOnly) {
       try {
         const meRes = await spacesFetch("/api/auth/me", undefined, userAuth) as { user?: { id?: string } };
-        const spacesUserId = meRes?.user?.id;
-        if (spacesUserId) {
-          where["participants"] = { some: { userId: spacesUserId } };
-        }
+        memberUserId = meRes?.user?.id;
       } catch (err) {
         log.warn("[spaces/channels] memberOnly: could not resolve Spaces userId, skipping filter:", err);
       }
     }
 
     try {
-      const rows = (await interact({
-        model: "channel",
-        operation: "findMany",
-        where,
-        orderBy: [{ lastActivityAt: "desc" }],
-        take: limit,
-        include: { project: { select: { name: true } } },
-      }, userAuth)) as SpacesChannelRow[];
+      const { channels: rows } = await listChannels(
+        { name: term, ...(scopeType ? { scopeType: [scopeType] } : {}), ...(memberUserId ? { memberUserId } : {}), limit },
+        userAuth,
+      );
 
       res.json({
         success: true,
@@ -164,9 +131,9 @@ router.get("/channels", async (req: Request, res: Response) => {
           name: r.name,
           scopeType: r.scopeType,
           visibility: r.visibility,
-          participantCount: r.participantCount ?? 0,
+          participantCount: r.memberCount,
           lastActivityAt: r.lastActivityAt ?? null,
-          projectName: r.project?.name ?? null,
+          projectName: null, // the row carries only projectId
         })),
       });
     } catch (err) {
@@ -205,7 +172,7 @@ router.get("/channels", async (req: Request, res: Response) => {
     //
     // Proper long-term fix lives on the Spaces backend: add a `q`/`search`
     // param to /api/apps/channel/list so the filter runs in-query before the
-    // limit (mirrors Path 1's server-side `where.name.contains`).
+    // limit (mirrors Path 1's server-side name filter).
     const SEARCH_FETCH_LIMIT = 1000;
     const fetchLimit = q ? SEARCH_FETCH_LIMIT : limit;
     const params = new URLSearchParams({ limit: String(fetchLimit), scopeType });
@@ -272,15 +239,7 @@ router.get("/projects", async (req: Request, res: Response) => {
   }
 
   try {
-    const where: Record<string, unknown> = {};
-    if (q) where["name"] = { contains: q, mode: "insensitive" };
-    const rows = (await interact({
-      model: "project",
-      operation: "findMany",
-      where,
-      orderBy: [{ updatedAt: "desc" }],
-      take: limit,
-    }, userAuth)) as SpacesProjectRow[];
+    const rows = await listSpacesProjects({ search: q || undefined, orderBy: "updatedAt", limit }, userAuth);
 
     res.json({
       success: true,
@@ -326,17 +285,7 @@ router.get("/boards", async (req: Request, res: Response) => {
   }
 
   try {
-    const where: Record<string, unknown> = {};
-    if (q) where["name"] = { contains: q, mode: "insensitive" };
-    if (projectId) where["projectId"] = { equals: projectId };
-    const rows = (await interact({
-      model: "board",
-      operation: "findMany",
-      where,
-      orderBy: [{ updatedAt: "desc" }],
-      take: limit,
-      include: { project: { select: { name: true } } },
-    }, userAuth)) as SpacesBoardRow[];
+    const rows = await listSpacesBoards({ search: q || undefined, projectId: projectId || undefined, limit }, userAuth);
 
     res.json({
       success: true,
@@ -345,7 +294,7 @@ router.get("/boards", async (req: Request, res: Response) => {
         name: b.name,
         description: b.description ?? null,
         projectId: b.projectId ?? null,
-        projectName: b.project?.name ?? null,
+        projectName: b.projectName,
         updatedAt: b.updatedAt ? new Date(b.updatedAt).toISOString() : null,
       })),
     });

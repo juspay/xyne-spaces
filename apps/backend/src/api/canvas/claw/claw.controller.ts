@@ -1,4 +1,5 @@
-import { api, UnreadableString } from '@xyne/spec';
+import type { Prisma } from '@prisma/client';
+import { api, type RouteQuery, UnreadableString } from '@xyne/spec';
 import type { z } from 'zod';
 import {
   addCanvasLabelsFor,
@@ -9,6 +10,7 @@ import {
   suggestCanvasLabels,
   uploadCanvasFile,
 } from '@/api/canvas/canvas.controller';
+import { clawReader } from '@/api/clawReader';
 import { ContractError, controller } from '@/framework/api';
 import { uploadSingle } from '@/middleware/upload';
 
@@ -16,10 +18,93 @@ import { uploadSingle } from '@/middleware/upload';
 // The logic is the dashboard's /canvas routes' (api/canvas/canvas.controller): createCanvasFromMarkdown
 // (POST /canvas/create), uploadCanvasFile, suggestCanvasLabels, labelsOfCanvases, addCanvasLabelsFor,
 // removeCanvasLabelsFor and notifyCanvasMention. Their refusals are thrown ContractErrors, answered as they are.
+// The list and count read the replica with the caller's canvas ACL and workspace.
 
 /** A bad body: the first issue's message. */
 const invalidRequest = (issues: z.core.$ZodIssue[]) =>
   new ContractError(400, { error: issues[0]?.message ?? 'Invalid request body' });
+
+/** How many of the latest matches `excludeSources` looks through (as the tools' own scan did). */
+const EXCLUDE_SOURCES_SCAN = 1000;
+
+/** The contract's fields, and `metadata` for `source` (an unlisted sealed column must not be read). */
+const canvasFields = {
+  id: true,
+  workspaceId: true,
+  title: true,
+  docType: true,
+  visibility: true,
+  channelId: true,
+  createdBy: true,
+  viewAccessId: true,
+  lastEditedAt: true,
+  createdAt: true,
+  updatedAt: true,
+  metadata: true,
+} as const;
+
+/** The filters as a where; `starred` is the caller's own stars. */
+function canvasWhere(q: RouteQuery<typeof api.canvas.claw.count>, userId: string): Prisma.CanvasWhereInput {
+  return {
+    id: q.ids && { in: q.ids },
+    viewAccessId: q.viewAccessIds && { in: q.viewAccessIds },
+    channelId: q.channelId,
+    projectId: q.projectId,
+    folderId: q.folderId === 'none' ? null : q.folderId,
+    visibility: q.visibility,
+    createdBy: q.createdBy,
+    participants: q.editorId ? { some: { userId: q.editorId, role: { in: ['OWNER', 'EDITOR'] } } } : undefined,
+    userStatuses: q.starred ? { some: { userId, isStarred: true } } : undefined,
+    updatedAt: { gte: q.updatedFrom, lte: q.updatedTo },
+  };
+}
+
+/** `metadata.source` (a few rows hold the metadata as a JSON string). */
+function sourceOf(metadata: unknown): string | null {
+  let meta = metadata;
+  if (typeof meta === 'string') {
+    try {
+      meta = JSON.parse(meta);
+    } catch {
+      return null;
+    }
+  }
+  const source = meta && typeof meta === 'object' && !Array.isArray(meta) ? (meta as Record<string, unknown>).source : undefined;
+  return typeof source === 'string' ? source : null;
+}
+
+/** GET /canvas/claw: the matching canvases the caller can read, last updated first. */
+export const clawCanvases = controller(api.canvas.claw.list, { encryptAnswer: true }, async ({ query, user }) => {
+  const reader = clawReader(user);
+  const byId = !!(query.ids || query.viewAccessIds);
+  const exclude = query.excludeSources && new Set(query.excludeSources);
+  let rows = await reader.db.canvas.findMany({
+    where: await reader.scope('canvas', canvasWhere(query, user!.id)),
+    select: { ...canvasFields, content: query.withContent === true },
+    orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+    // By id: every match. Leaving sources out: the latest matches, paged once filtered.
+    ...(byId ? {} : exclude ? { take: EXCLUDE_SOURCES_SCAN } : { take: query.limit, skip: query.offset }),
+  });
+  if (exclude) {
+    rows = rows.filter((row) => !exclude.has(sourceOf(row.metadata) ?? ''));
+    if (!byId) rows = rows.slice(query.offset, query.offset + query.limit);
+  }
+  return {
+    canvases: rows.map(({ metadata, lastEditedAt, createdAt, updatedAt, ...row }) => ({
+      ...row,
+      lastEditedAt: lastEditedAt?.toISOString() ?? null,
+      createdAt: createdAt.toISOString(),
+      updatedAt: updatedAt.toISOString(),
+      source: sourceOf(metadata),
+    })),
+  };
+});
+
+/** GET /canvas/claw/count */
+export const clawCanvasCount = controller(api.canvas.claw.count, async ({ query, user }) => {
+  const reader = clawReader(user);
+  return { count: await reader.db.canvas.count({ where: await reader.scope('canvas', canvasWhere(query, user!.id)) }) };
+});
 
 /** POST /canvas/claw/create: a canvas from markdown, `title` encrypted (and echoed back encrypted). */
 export const clawCreateCanvas = controller(

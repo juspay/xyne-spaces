@@ -6,7 +6,7 @@ import { config } from '@/config/env';
  * when a user runs an agent (the Xyne AI page, the dashboard AI, the daily brief) or mentions one
  * in a channel. Its own secret and audience keep it off every other route. Claw's own calls as a
  * user (/internal/claw/user/...) carry a token inside the envelope only Claw can encrypt:
- * clawUserTokenClaims reads it.
+ * clawUserTokenClaims verifies it.
  */
 const AUDIENCE = 'claw-user';
 const ISSUER = 'xyne';
@@ -37,12 +37,24 @@ export function mintClawUserToken(claims: ClawUserClaims): string | undefined {
 }
 
 /**
- * The claims of the token in a Claw call as a user (Claw's: the encryption service opened its
- * envelope with Claw's pinned key), or undefined when they are not the claims a Claw user token carries.
+ * The claims of the token in a Claw call as a user, or undefined unless it is one the backend minted
+ * (signature, audience, issuer and algorithm checked) carrying a Claw user token's claims.
  */
 export function clawUserTokenClaims(token: string): ClawUserClaims | undefined {
-  const claims = jwt.decode(token, { json: true });
-  if (!claims) return undefined;
+  if (!clawUserTokensEnabled()) return undefined;
+  let claims: jwt.JwtPayload | string;
+  try {
+    claims = jwt.verify(token, config.clawUser.jwtSecret, {
+      algorithms: ['HS256'],
+      audience: AUDIENCE,
+      issuer: ISSUER,
+      // Expiry and refresh are left for later: the envelope's iat already bounds each call's age.
+      ignoreExpiration: true,
+    });
+  } catch {
+    return undefined;
+  }
+  if (!claims || typeof claims === 'string') return undefined;
   const { sub, workspaceId, memberId, appId } = claims;
   if (typeof sub !== 'string' || typeof workspaceId !== 'string' || typeof memberId !== 'string') return undefined;
   return { sub, workspaceId, memberId, ...(typeof appId === 'string' ? { appId } : {}) };

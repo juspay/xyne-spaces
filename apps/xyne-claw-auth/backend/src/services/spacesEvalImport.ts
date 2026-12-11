@@ -2,14 +2,17 @@
  * Fetch conversational data out of Spaces and normalize it into the
  * role-tagged transcript the eval extractor consumes.
  *
- * Read-only: every fetch goes through the Spaces `/api/query` AST endpoint via
- * interact(), which is ACL-scoped to the calling user — you can only pull
- * channels you're allowed to see. We never touch the Spaces DB directly here.
+ * Read-only: every fetch goes through the typed Spaces Claw read routes
+ * (xyne-claw-shared/mcp/spaces-api), ACL-scoped to the calling user — you can
+ * only pull channels you're allowed to see. We never touch the Spaces DB directly here.
  *
  * Output: a list of "threads", each a `{ externalId, title, kind, messages }`
  * where messages is `[{ id, role, text }]` — exactly what /eval-extract eats.
  */
-import { interact, type SpacesAuthContext } from "xyne-claw-shared/mcp/xyne-spaces-client";
+import type { SpacesAuthContext } from "xyne-claw-shared/mcp/xyne-spaces-client";
+import { listChannels } from "xyne-claw-shared/mcp/spaces-api/channels";
+import { listConversationEmails, listConversations } from "xyne-claw-shared/mcp/spaces-api/conversations";
+import { listClawMessages } from "xyne-claw-shared/mcp/spaces-api/messages";
 
 export type TurnRole = "customer" | "human-agent" | "bot" | "other";
 
@@ -65,10 +68,6 @@ function str(o: Record<string, unknown>, k: string): string {
   return typeof v === "string" ? v : "";
 }
 
-function asRows(data: unknown): Array<Record<string, unknown>> {
-  return Array.isArray(data) ? (data.filter((r) => r && typeof r === "object") as Array<Record<string, unknown>>) : [];
-}
-
 // ── Role tagging ────────────────────────────────────────────────────────────
 
 function chatRole(msg: Record<string, unknown>): TurnRole {
@@ -102,23 +101,11 @@ export interface SpacesChannel {
  *  aren't eval sources and render as raw user ids (a DM is scopeType DM with
  *  type DEFAULT, so it must be filtered on scopeType, not type). */
 export async function listSpacesChannels(auth: SpacesAuthContext): Promise<SpacesChannel[]> {
-  const data = await interact(
-    {
-      model: "channel",
-      operation: "findMany",
-      where: {
-        type: { in: ["EMAIL", "DEFAULT", "SLACK"] },
-        scopeType: { notIn: ["DM", "GROUP_DM"] },
-      },
-      orderBy: [{ lastActivityAt: "desc" }],
-      select: { id: true, name: true, type: true },
-      take: 300,
-    },
+  const { channels } = await listChannels(
+    { type: ["EMAIL", "DEFAULT", "SLACK"], excludeScopeType: ["DM", "GROUP_DM"], limit: 300 },
     auth,
   );
-  return asRows(data)
-    .map((c) => ({ id: str(c, "id"), name: str(c, "name"), type: str(c, "type") }))
-    .filter((c) => c.id);
+  return channels.map((c) => ({ id: c.id, name: c.name, type: c.type }));
 }
 
 /**
@@ -132,23 +119,11 @@ export async function fetchConversationPage(
   opts: { from: Date; to: Date; cursor?: Date | null; limit: number },
   auth: SpacesAuthContext,
 ): Promise<Array<{ conversationId: string; lastActivityAt: string }>> {
-  const lastActivityAt = opts.cursor
-    ? { gte: opts.from.toISOString(), lt: opts.cursor.toISOString() }
-    : { gte: opts.from.toISOString(), lte: opts.to.toISOString() };
-  const data = await interact(
-    {
-      model: "conversation",
-      operation: "findMany",
-      where: { channelId, lastActivityAt },
-      orderBy: [{ lastActivityAt: "desc" }],
-      select: { conversationId: true, lastActivityAt: true },
-      take: opts.limit,
-    },
+  const rows = await listConversations(
+    { channelIds: [channelId], since: opts.from, ...(opts.cursor ? { before: opts.cursor } : { until: opts.to }), limit: opts.limit },
     auth,
   );
-  return asRows(data)
-    .map((r) => ({ conversationId: str(r, "conversationId"), lastActivityAt: str(r, "lastActivityAt") }))
-    .filter((r) => r.conversationId);
+  return rows.map(({ conversationId, lastActivityAt }) => ({ conversationId, lastActivityAt }));
 }
 
 /** Fetch + normalize ONE conversation. `mode` picks the source; "auto" tries
@@ -159,46 +134,25 @@ export async function fetchOneThread(
   auth: SpacesAuthContext,
 ): Promise<{ kind: "chat" | "email"; messages: NormalizedMessage[] }> {
   if (mode === "email") {
-    return { kind: "email", messages: normalizeEmailGroup(await fetchEmails({ conversationId }, auth)) };
+    return { kind: "email", messages: normalizeEmailGroup(await listConversationEmails(conversationId, { limit: 500 }, auth)) };
   }
   const messages = await fetchChatMessages(conversationId, auth);
   if (messages.length > 0 || mode === "chat") return { kind: "chat", messages };
   // auto + no chat messages → try emails
-  return { kind: "email", messages: normalizeEmailGroup(await fetchEmails({ conversationId }, auth)) };
+  return { kind: "email", messages: normalizeEmailGroup(await listConversationEmails(conversationId, { limit: 500 }, auth)) };
 }
 
 async function fetchChatMessages(conversationId: string, auth: SpacesAuthContext): Promise<NormalizedMessage[]> {
-  const data = await interact(
-    {
-      model: "message",
-      operation: "findMany",
-      where: { conversationId, isDeleted: false },
-      orderBy: [{ createdAt: "asc" }],
-      include: { sender: { select: { userType: true, role: true, name: true } } },
-      take: 300,
-    },
-    auth,
-  );
+  const rows = await listClawMessages({ conversationId, sort: "asc", limit: 300 }, auth);
   const out: NormalizedMessage[] = [];
-  for (const m of asRows(data)) {
-    if (str(m, "msgType") === "SYSTEM") continue;
-    const content = str(m, "content");
+  for (const m of rows) {
+    if (m.msgType === "SYSTEM") continue;
+    const content = m.content ?? "";
     const text = clean(content, looksHtml(content));
-    const id = str(m, "messageId") || str(m, "id");
-    if (id && text) out.push({ id, role: chatRole(m), text });
+    // The sender's userType/role never came back with the row, so the role rests on msgType.
+    if (m.messageId && text) out.push({ id: m.messageId, role: chatRole({ msgType: m.msgType }), text });
   }
   return out;
-}
-
-async function fetchEmails(
-  where: Record<string, unknown>,
-  auth: SpacesAuthContext,
-): Promise<Array<Record<string, unknown>>> {
-  const data = await interact(
-    { model: "email", operation: "findMany", where, orderBy: [{ createdAt: "asc" }], take: 500 },
-    auth,
-  );
-  return asRows(data);
 }
 
 function normalizeEmailGroup(emails: Array<Record<string, unknown>>): NormalizedMessage[] {

@@ -3,6 +3,7 @@ import { unreadableString } from '../../../../core/unreadable-string.js';
 import { z } from 'zod';
 import { TicketPriority } from '../../../enums.js';
 import { flowStepVisibilitySchemaShape } from '../../../types.js';
+import { clawPage, dateish, queryFlag } from '../../claw-query.js';
 
 // ── Tickets for the Claw MCP (/tickets/claw): the dashboard's ticket routes, app login ──
 // Ticket titles, tag names, board names and custom-field values are plaintext by policy; only the
@@ -187,6 +188,86 @@ export const ticketUpdateBody = z.object({
   dynamicFields: z.record(z.string(), z.unknown(), { error: 'formFields must be an object keyed by field name' }).nullable().optional(),
 });
 
+// ── Ticket reads (list, refs, one ticket) ──
+
+/** A comma-separated query value as a list (blank entries dropped), at most `max` entries. */
+const csv = (max: number) =>
+  z
+    .string()
+    .optional()
+    .transform((value) => (value ? value.split(',').map((item) => item.trim()).filter(Boolean) : []))
+    .pipe(z.array(z.string()).max(max, `at most ${max} values`));
+
+const queryDate = z
+  .string()
+  .refine((value) => !Number.isNaN(Date.parse(value)), 'must be an ISO 8601 date')
+  .optional();
+
+/** A user a ticket names; null when the caller cannot see them. */
+const ticketPerson = z.object({ id: z.string(), name: z.string(), email: z.string() }).nullable();
+
+/**
+ * A ticket as Claw reads it: its columns, with its people, board, project, tags, related tickets
+ * and custom-field values joined (each read with the caller's ACL). A custom field's `value` is
+ * text: lists (MULTI_SELECT, USER ids) joined with ", ". `description` (sealed) only where the route says so.
+ */
+const clawTicket = z.object({
+  id: z.string(),
+  xyneId: z.string(),
+  title: z.string(),
+  statusV2: z.string(),
+  priority: z.string(),
+  stageName: z.string(),
+  ticketType: z.string().nullable(),
+  eta: dateish.nullable(),
+  createdAt: dateish,
+  updatedAt: dateish,
+  firstRespondedAt: dateish.nullable(),
+  closedAt: dateish.nullable(),
+  channelId: z.string(),
+  conversationId: z.string(),
+  boardId: z.string(),
+  projectId: z.string(),
+  userGroupId: z.string().nullable(),
+  merchantId: z.string().nullable(),
+  aiCategory: z.string().nullable(),
+  aiSubCategory: z.string().nullable(),
+  isArchived: z.boolean(),
+  assignedTo: z.string().nullable(),
+  createdBy: z.string(),
+  updatedBy: z.string(),
+  closedBy: z.string().nullable(),
+  assignedToUser: ticketPerson,
+  createdByUser: ticketPerson,
+  updatedByUser: ticketPerson,
+  closedByUser: ticketPerson,
+  board: z.object({ id: z.string(), name: z.string() }).nullable(),
+  project: z.object({ id: z.string(), name: z.string() }).nullable(),
+  tags: z.array(z.string()),
+  /** The related/duplicate tickets (referenceTicket), in order; `xyneId` null when the caller cannot see one. */
+  relatedTickets: z.array(z.object({ id: z.string(), xyneId: z.string().nullable() })),
+  customFields: z.array(
+    z.object({
+      fieldId: z.string(),
+      fieldName: z.string().nullable(),
+      fieldType: z.string().nullable(),
+      value: z.string(),
+    }),
+  ),
+  description: unreadableString().optional(),
+});
+
+/** The ids a ticket is found by, and where it lives: no description. */
+const ticketRef = z.object({
+  id: z.string(),
+  xyneId: z.string(),
+  title: z.string(),
+  channelId: z.string(),
+  conversationId: z.string(),
+  boardId: z.string(),
+  projectId: z.string(),
+});
+
 /** `/tickets/claw`. Key order is the mount order. */
 export const claw = route('/claw', {
   /**
@@ -200,6 +281,59 @@ export const claw = route('/claw', {
     body: ticketCreateBody,
     sourceToDerived: { description: {} },
     response: ticketCreateAnswer,
+  },
+  /**
+   * The caller's tickets matching every filter given (lists are comma-separated, any value
+   * matches), newest `orderBy` first by default. People filters take user ids or emails;
+   * `unresolved` lists the emails no user matched (a filter none of whose values matched answers
+   * no tickets). `search` matches the title or the xyneId. `description` only with `withDescription`.
+   */
+  list: {
+    method: 'GET',
+    path: '',
+    query: z.object({
+      search: z.string().trim().optional(),
+      statuses: csv(20),
+      priorities: csv(20),
+      boardIds: csv(100),
+      projectIds: csv(100),
+      stageNames: csv(100),
+      channelIds: csv(100),
+      merchantIds: csv(100),
+      /** Ignored when `merchantIds` is given. */
+      hasMerchantId: queryFlag.optional(),
+      tags: csv(100),
+      userGroupIds: csv(100),
+      ticketTypes: csv(100),
+      aiCategories: csv(100),
+      assignedTo: csv(100),
+      createdBy: csv(100),
+      /** Assigned to OR created by any of them. */
+      assignedOrCreatedBy: csv(100),
+      prReviewers: csv(100),
+      qaAssigned: csv(100),
+      /** Omitted: archived and live tickets alike. */
+      archived: queryFlag.optional(),
+      createdAfter: queryDate,
+      createdBefore: queryDate,
+      dueAfter: queryDate,
+      dueBefore: queryDate,
+      orderBy: z.enum(['updatedAt', 'createdAt']).default('updatedAt'),
+      order: z.enum(['asc', 'desc']).default('desc'),
+      withDescription: queryFlag.optional(),
+      ...clawPage(),
+    }),
+    response: z.object({ tickets: z.array(clawTicket), unresolved: z.array(z.string()) }),
+  },
+  /**
+   * Tickets by any of their ids, xyneIds or conversation ids (a lookup: a ticket matching any
+   * value is answered), without their description: for links and checks.
+   */
+  refs: {
+    method: 'GET',
+    path: '/refs',
+    query: z.object({ ids: csv(100), xyneIds: csv(100), conversationIds: csv(100) }),
+    response: z.object({ tickets: z.array(ticketRef) }),
   },
   /** Kanban counts for the active view, filters and grouping; a desk view names its channel. */
   kanbanCounts: {
@@ -365,6 +499,13 @@ export const claw = route('/claw', {
     params: ticketId,
     body: z.object({ scope: z.enum(['chat', 'email', 'both']), includeMerged: z.boolean().default(false) }),
     response: z.object({ canvasId: z.string() }),
+  },
+  /** One ticket by its id or its xyneId (the id is tried first), with its description; null when the caller cannot see it. */
+  get: {
+    method: 'GET',
+    path: '/:ticketId',
+    params: ticketId,
+    response: z.object({ ticket: clawTicket.extend({ description: unreadableString() }).nullable() }),
   },
   /**
    * A ticket's update. `description` is encrypted (tickets.description is encrypted at rest; claw

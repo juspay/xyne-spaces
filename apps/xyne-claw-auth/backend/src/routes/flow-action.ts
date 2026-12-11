@@ -25,6 +25,8 @@ import { fetchTicketForCard, parseSentEmailFromToolResult, parseXyneIdFromToolRe
 import { verifySpacesSignature } from "../middleware/verify-spaces-signature.js";
 import { runFor } from "../lib/run-control.js";
 import { EVENT_HEADER, FLOW_ACTION_PURPOSE, verifySpacesEvent } from "../lib/spaces-delegation.js";
+import { clawUserTokenFromRequest, rememberRunClawUserToken } from "../lib/spaces-request-auth.js";
+import { withSpacesTransitLane } from "xyne-claw-shared/mcp/spaces-transit-lane";
 import { claimEventJti } from "../lib/spaces-event-replay.js";
 import { findAgentInstall } from "../lib/spaces-agent-client.js";
 import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
@@ -1343,9 +1345,14 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       // automation card approved by someone else in its org) the owner's
       // standing "automation-approve" delegation for the server.
       const approvedByOwner = callerUserId === writeClawUserId || matchesCallerUserId(writeUserId);
+      // The owner's own approval runs the write as them (the Claw user door, in the data plane's
+      // lane), as their run's Spaces calls do; otherwise it runs as the agent.
+      const clawUserToken = approvedByOwner ? (res.locals["clawUserToken"] as string | undefined) : undefined;
+      const runId = clawUserToken && CONFIG.clawSpacesTransitVersion ? `flow-action:${messageId}` : undefined;
+      if (runId) await rememberRunClawUserToken(runId, clawUserToken);
       let toolResult: Awaited<ReturnType<typeof runApprovedMcpWrite>>["result"];
       try {
-        const { result, effective } = await runApprovedMcpWrite({
+        const write = async () => runApprovedMcpWrite({
           ownerUserId: writeClawUserId,
           actorUserId: writeClawUserId,
           serverType,
@@ -1360,7 +1367,9 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
               ? { deviceSignature }
               : undefined,
           claims: { conversation: conversationId || undefined, agent: agentSlug || undefined, subagent: subagentId },
+          runId,
         });
+        const { result, effective } = runId ? await withSpacesTransitLane(CONFIG.clawSpacesTransitVersion, write) : await write();
         // Private user credential on an approved write → flag the run for the ACL
         // (excludes the ambient Spaces session — see isPrivateUserCredential).
         if (isPrivateUserCredential(serverType, effective.source)) flagUserTokenRun(conversationId, agentSlug);
@@ -2901,6 +2910,7 @@ async function verifyAgentFlowClick(req: Request, res: Response, next: NextFunct
   }
   (req.params as Record<string, string>)["agentSlug"] = agent.slug;
   res.locals["spacesEvent"] = ev;
+  res.locals["clawUserToken"] = clawUserTokenFromRequest(req, ev.spacesUserId);
   next();
 }
 

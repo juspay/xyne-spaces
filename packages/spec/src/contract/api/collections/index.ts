@@ -1,6 +1,7 @@
 import { route } from '../../../core/api-route.js';
 import { unreadableString, type UnreadableString } from '../../../core/unreadable-string.js';
 import { z } from 'zod';
+import { claw } from './claw/index.js';
 import { items } from './items/index.js';
 
 // ── Knowledge-base collections (/collections): listing, search, uploads, Drive imports ──
@@ -87,6 +88,8 @@ const uploadFields = {
 
 /** `/collections`: knowledge-base collections. Key order is the mount order (literal segments before `/:collectionId`). */
 export const collections = route('/collections', {
+  /** Claw's reads (`/claw/...`), before anything a `:param` path could capture. */
+  claw,
   /** Root collections the caller can access; `includeItems=1|true` adds the folder/file trees. */
   accessible: {
     method: 'GET',

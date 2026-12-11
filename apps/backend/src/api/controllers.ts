@@ -9,6 +9,7 @@ import { DashboardController } from '@/controllers/dashboardController';
 export { createAlias, deleteAlias, listAliases, updateAlias } from '@/api/activity-aliases/activity-aliases.controller';
 export { generateTicketTitle, rewriteEmail } from '@/api/ai/ai.controller';
 export { logActivity, workspaceActivityCounts } from '@/api/activity/activity.controller';
+export { clawMyActivity } from '@/api/activity/claw/claw.controller';
 export { activeChannels, activeUsers, currentActiveUsers, filesShared, messagesExchanged, messagesToday, numberOfCalls, numberOfCanvases, numberOfTickets, topUsersByMessages, totalCallsDuration, usersOnboarded } from '@/api/analytics/analytics.controller';
 export { appSigningSecret, botChannels, configureAppWebhook, createApp, installAppHandler, orgNames, projectBoards, promoteApp, regenerateAppJwt } from '@/api/app-management/app-management.controller';
 export { getCall, getSummaryTemplate, listSummaryTemplates } from '@/api/apps/calls/calls.controller';
@@ -28,7 +29,9 @@ export { userInfo } from '@/api/apps/user/user.controller';
 export { listUserGroups } from '@/api/apps/usergroups/usergroups.controller';
 export { authV2Controller, emailAuthController, me, meV2, microsoftAuthController, providers, validate, validateV2 } from '@/api/auth/auth.controller';
 export { automationRun, automationRuns, automationVersions, clawAgents, createAutomation, createDeskLabelRules, deleteAutomation, deskLabelRuleBackfill, getAutomation, issueWebhook, listAutomations, listDeskLabelRules, releaseAttachment, schemaOperators, schemaStep, schemaSteps, schemaTrigger, schemaTriggers, setDeskLabelRuleStatus, startDeskLabelRuleBackfill, submitAutomation, updateAutomation, validateAutomation, webhook } from '@/api/automations/automations.controller';
+export { clawWorkflows, clawWorkflowStats } from '@/api/automations/claw/claw.controller';
 export { createBoard } from '@/api/boards/boards.controller';
+export { clawListBoards } from '@/api/boards/claw/claw.controller';
 export { getBot, listBots } from '@/api/bots/bots.controller';
 export { cacConfig } from '@/api/cac-config/cac-config.controller';
 export { googleCallback, init, microsoftCallback } from '@/api/calendar/oauth/oauth.controller';
@@ -67,10 +70,12 @@ export { approveInvitation, createInvitation, pendingApprovals, rejectInvitation
 export { convertDocument, deleteDocument, getDocument, listDocuments } from '@/api/knowledge/knowledge.controller';
 export { lotusConfig, lotusConfigs } from '@/api/lotus-config/lotus-config.controller';
 export { addReaction, getMessageReactions, getMessagesReactions, removeReaction, toggleReaction } from '@/api/messages/reactions.controller';
+export { clawMessage, clawMessageCount, clawMessages } from '@/api/messages/claw/claw.controller';
 export { dismiss, getPreferences, listNotifications, markAllRead, markRead, queueStats, registerMobilePushToken, sendTest, subscribe, unreadCount, unregisterMobilePushToken, unsubscribe, updatePreferences, workspaceCounts } from '@/api/notifications/notifications.controller';
 export { addMember, getOrganization, listOrganizations, removeMember, updateMemberRole } from '@/api/organizations/organizations.controller';
 export { decisionDrafts, listWorkspaceDecisions, trace, why, xorTry } from '@/api/proactivity/proactivity.controller';
 export { createProject } from '@/api/projects/projects.controller';
+export { clawListProjects, clawProjectMembers } from '@/api/projects/claw/claw.controller';
 export { createScheduledMessage, deleteScheduledMessage, listScheduledMessages, updateScheduledMessage } from '@/api/scheduled-messages/scheduled-messages.controller';
 export { linkSubTicket, unlinkSubTicketHandler } from '@/api/sub-tickets/sub-tickets.controller';
 export { notionApproveImport, notionCancelImport, notionChannelFolders, notionChannels, notionImportJob, notionMyImports, notionOAuthCallback, notionCombinedImport } from '@/api/notion-migration/notion-migration.controller';
@@ -82,17 +87,27 @@ export { createUserGroup } from '@/api/user-groups/user-groups.controller';
 export { authPermissions, createGroup, currentPermissions, getGroup, groupPermissions, groups, resources, updateGroupPermissions, updateUserAccess, userAccess } from '@/api/user-management/user-management.controller';
 export { createSkill, deleteSkill, listSkills, setSkillEnabled, updateSkill } from '@/api/user-skills/user-skills.controller';
 export { getUser, guestUsers, myAffinity, revokeGuestAccess, searchUsers, updateCalendarVisibility } from '@/api/users/users.controller';
+export {
+  clawListUsers,
+  clawMyBookmarks,
+  clawMyDrafts,
+  clawMyEmailDrafts,
+  clawMySavedViews,
+  clawMyScheduledMessages,
+} from '@/api/users/claw/claw.controller';
 export { transcribe } from '@/api/voice-input/voice-input.controller';
 export { ttsSynthesize, ttsVoices } from '@/api/tts/tts.controller';
 export { listChannelAgents } from '@/api/xyne-ai/xyne-ai.controller';
 export { getFallbackConfig, setFallbackConfig, zeroPush, zeroPushFallback, zeroQuery, zeroQueryFallback } from '@/api/zero/zero.controller';
 export { attachmentController } from '@/controllers/attachmentController';
+export { clawAttachment, clawAttachments } from '@/api/attachments/claw/claw.controller';
 export { callAdminController } from '@/controllers/callAdminController';
 export { callBackgroundImage, uploadCallBackground } from '@/controllers/callBackgroundController';
 export { callController } from '@/controllers/callController';
 export { channelController } from '@/controllers/channelController';
 export { channelsDeskController } from '@/controllers/channelsDeskController';
 export { collectionController } from '@/controllers/collectionController';
+export { clawCollectionItems } from '@/api/collections/claw/claw.controller';
 export { csatController } from '@/controllers/csatController';
 export { customEmojiController } from '@/controllers/customEmojiController';
 export { deleteCustomInstruction, getCustomInstruction, saveCustomInstruction } from '@/controllers/customInstructionController';
@@ -136,7 +151,8 @@ export const testAuthController = new TestAuthController();
 export const testFixturesController = new TestFixturesController();
 export { addComponent, dashboardDrillResult, dashboardRunQuery, getTableSchema, listSchema, removeComponent, setMeta, updateComponent } from '@/api/dashboard/claw/claw.controller';
 export { listClawDesks, queryDeskMetrics } from '@/api/desk-metrics/claw/claw.controller';
-export { clawAttachmentsFromConversation, clawBoardFields, clawBulkTags, clawCanvasFromThread, clawFlowGroupBacklog, clawFlowGroupSkip, clawFlowRunExportPdf, clawKanbanCounts, clawKanbanTrackCounts, clawLatestEmailTags, clawMerge, clawMyBoardIds, clawReleaseReportPublish, clawUnmerge, clawUpdateTicket, clawWorkflowMetrics, clawCreateTicket } from '@/api/tickets/claw/claw.controller';
+export { clawChannelInfo, clawListChannels } from '@/api/channels/claw/claw.controller';
+export { clawAttachmentsFromConversation, clawBoardFields, clawBulkTags, clawCanvasFromThread, clawFlowGroupBacklog, clawFlowGroupSkip, clawFlowRunExportPdf, clawKanbanCounts, clawKanbanTrackCounts, clawLatestEmailTags, clawMerge, clawMyBoardIds, clawReleaseReportPublish, clawUnmerge, clawUpdateTicket, clawWorkflowMetrics, clawCreateTicket, clawListTickets, clawTicketRefs, clawGetTicket } from '@/api/tickets/claw/claw.controller';
 export { ticketCreate, ticketUpdate } from '@/api/tickets/tickets.controller';
 export { clawQueryIntent, clawSearch, clawVespaSchema } from '@/api/vespa-search/claw/claw.controller';
 export {
@@ -145,15 +161,19 @@ export {
   clawApproveReplyDraft,
   clawConversationByMessage,
   clawConversationMessage,
+  clawConversationMeta,
   clawDeclineReplyDraft,
+  clawListConversations,
   clawRecentVisited,
   clawReply,
   clawUserThreads,
 } from '@/api/conversations/claw/claw.controller';
-export { runClawQuery } from '@/api/query/claw/claw.controller';
+export { clawConversationEmails, clawEmailMeta } from '@/api/email/claw/claw.controller';
 export { clawMemoryIndex, clawMemorySearch } from '@/api/memory/claw/claw.controller';
 export {
   clawAddCanvasLabels,
+  clawCanvasCount,
+  clawCanvases,
   clawCanvasLabels,
   clawCanvasLabelSuggestions,
   clawCanvasMentions,
@@ -179,6 +199,8 @@ export {
 } from '@/api/sdlc/claw/claw.controller';
 export {
   clawBackgroundImage,
+  clawCall,
+  clawCalls,
   clawCallTranscript,
   clawDownloadCallRecording,
   clawDownloadRecording,

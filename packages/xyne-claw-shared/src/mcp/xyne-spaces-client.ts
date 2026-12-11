@@ -13,6 +13,7 @@
 
 import { callEnv } from "./call-env.js";
 import { spacesTransitLaneHeaders } from "./spaces-transit-lane.js";
+import { serversHost } from "./spaces-tools/host.js";
 import { errMsg } from "./errors.js";
 import { configuredFetch } from "./safe-fetch.js";
 
@@ -176,11 +177,22 @@ const APP_ROUTE_REWRITES: ReadonlyArray<readonly [RegExp, string]> = [
  */
 const APP_ROUTE_MOUNTS = [
   "/api/apps",
-  "/api/query/claw",
   "/api/tickets/claw",
   "/api/conversations/claw",
   "/api/calls/claw",
   "/api/canvas/claw",
+  "/api/messages/claw",
+  "/api/attachments/claw",
+  "/api/email/claw",
+  "/api/channels/claw",
+  "/api/users/claw",
+  "/api/activity/claw",
+  "/api/projects/claw",
+  "/api/boards/claw",
+  "/api/collections/claw",
+  // Not all of /api/automations/claw: its /agents route reads only a user's session.
+  "/api/automations/claw/workflows",
+  "/api/automations/claw/workflow-stats",
   "/api/vespaSearch/claw",
   "/api/dashboard/claw",
   "/api/desk-metrics/claw",
@@ -213,12 +225,68 @@ export function appTokenPath(path: string): string {
   return p;
 }
 
+/** A Spaces Claw route, `/api/<area>/claw[/...]`. */
+const CLAW_ROUTE = /^\/api\/([^/]+)\/claw(\/.*)?$/;
+/** Credentials a Claw user call never sends: the envelope is its only one, and its answer is always for Claw. */
+const NOT_ON_USER_CALLS = new Set(["authorization", "cookie", "x-claw-transit-lane"]);
+
+/**
+ * A Claw route called as the run's user (Spaces framework/clawUser.ts), when the call carries the
+ * user's token (XYNE_SPACES_CLAW_USER_TOKEN) and the host can seal: `/api/<area>/claw/...` goes to
+ * `/internal/claw/user/<area>/...` with a fresh envelope of the token, as the JSON body
+ * `{ envelope }` (the real body its payload) or, without a JSON body, in the
+ * `x-xyne-claw-envelope` header (the body as it is). Undefined for any other call, which goes as before.
+ */
+async function clawUserRequest(
+  resolved: { agent: boolean; app: boolean },
+  url: string,
+  init: RequestInit | undefined,
+  headers: Record<string, string>,
+): Promise<{ url: string; headers: Record<string, string>; body?: string } | undefined> {
+  const jwt = callEnv("XYNE_SPACES_CLAW_USER_TOKEN") ?? "";
+  const seal = serversHost().sealClawUserEnvelope;
+  // Only in place of the agent's own token: a call with any other identity keeps it. And only in
+  // the data plane's lane: Spaces always encrypts this door's answer to the data plane.
+  if (!jwt || !seal || !resolved.agent || resolved.app || !Object.keys(spacesTransitLaneHeaders()).length) return undefined;
+  const target = new URL(url);
+  const route = CLAW_ROUTE.exec(target.pathname);
+  if (!route) return undefined;
+  target.pathname = `/internal/claw/user/${route[1]}${route[2] ?? ""}`;
+  const own = Object.fromEntries(Object.entries(headers).filter(([k]) => !NOT_ON_USER_CALLS.has(k.toLowerCase())));
+  const method = (init?.method ?? "GET").toUpperCase();
+  const json = typeof init?.body === "string" && method !== "GET" && method !== "HEAD" ? init.body : undefined;
+  let payload: unknown;
+  if (json !== undefined) {
+    try {
+      payload = JSON.parse(json);
+    } catch {
+      throw new Error("Spaces call as the user: the request body is not JSON.");
+    }
+  }
+  let envelope: string;
+  try {
+    envelope = json !== undefined ? await seal(jwt, payload) : await seal(jwt);
+  } catch (err) {
+    // Never on to the agent's own token: the call fails instead.
+    throw new Error(`Spaces call as the user failed: the request could not be sealed (${errMsg(err).split(jwt).join("[token]").slice(0, 300)}).`);
+  }
+  return json !== undefined
+    ? { url: target.toString(), headers: { ...own, "Content-Type": "application/json" }, body: JSON.stringify({ envelope }) }
+    : { url: target.toString(), headers: { ...own, "x-xyne-claw-envelope": envelope } };
+}
+
 /** The user id in the call's Spaces token (XYNE_SPACES_TOKEN), or "". */
 export function currentUserId(): string {
   return extractUserIdFromToken(callEnv("XYNE_SPACES_TOKEN") ?? "");
 }
 
-export async function spacesFetch(path: string, init?: RequestInit, auth?: SpacesAuthContext): Promise<unknown> {
+export async function spacesFetch(
+  path: string,
+  init?: RequestInit,
+  auth?: SpacesAuthContext,
+  /** sessionFallback false: a typed read route, which no `/claw`-less session route answers in the same shape. */
+  opts: { sessionFallback?: boolean } = {},
+): Promise<unknown> {
   const baseUrl = resolveBaseUrl(auth?.baseUrl);
   if (!baseUrl) {
     throw new Error("Spaces base URL is not configured. Set SPACES_BACKEND_URL (preferred) or XYNE_SPACES_URL.");
@@ -239,14 +307,17 @@ export async function spacesFetch(path: string, init?: RequestInit, auth?: Space
 
   const attempt = async (p: string): Promise<Attempt> => {
     const url = new URL(p, `${baseUrl}/`).toString();
+    // Outside the try: a call as the user that can't be sealed fails, never as a network error.
+    const asUser = await clawUserRequest(resolved, url, init, headers);
     try {
       // Fresh timeout signal per attempt (unless the caller supplied one) so a
       // first-attempt timeout doesn't instantly fail the fallback.
-      const response = await configuredFetch(url, {
+      const response = await configuredFetch(asUser?.url ?? url, {
         ...init,
-        headers: auth?.serviceSigner
+        ...(asUser?.body ? { body: asUser.body } : {}),
+        headers: asUser?.headers ?? (auth?.serviceSigner
           ? { ...headers, ...auth.serviceSigner(init?.method ?? "GET", new URL(url).pathname) }
-          : headers,
+          : headers),
         signal: init?.signal ?? AbortSignal.timeout(30_000),
       }, { origins: [baseUrl] });
       if (!response.ok) {
@@ -275,13 +346,14 @@ export async function spacesFetch(path: string, init?: RequestInit, auth?: Space
   // just return the same result (one extra request, no behaviour change).
   // We do NOT fall back on 400/401/403 — those are real request-level responses
   // (validation/auth) the original would return identically. Strips the `/claw`
-  // segment wherever it sits, e.g. /api/query/claw → /api/query,
+  // segment wherever it sits, e.g. /api/vespaSearch/claw → /api/vespaSearch,
   // /api/memory/claw/search → /api/memory/search.
   // Not for the agent's own calls: the route without `/claw` reads only a user's session.
   const clawless = path.replace(/\/claw(?=\/|$)/, "");
   if (
     !res.ok &&
     !resolved.agent &&
+    opts.sessionFallback !== false &&
     clawless !== path &&
     (res.status === null ||
       res.status === 404 ||
@@ -317,8 +389,9 @@ export async function spacesFetchBuffer(
   const resolved = resolveSpacesAuth(auth);
 
   const url = new URL(resolved.app ? appTokenPath(path) : path, `${baseUrl}/`).toString();
-  const response = await configuredFetch(url, {
-    headers: auth?.serviceSigner ? { ...resolved.headers, ...auth.serviceSigner("GET", new URL(url).pathname) } : resolved.headers,
+  const asUser = await clawUserRequest(resolved, url, undefined, resolved.headers);
+  const response = await configuredFetch(asUser?.url ?? url, {
+    headers: asUser?.headers ?? (auth?.serviceSigner ? { ...resolved.headers, ...auth.serviceSigner("GET", new URL(url).pathname) } : resolved.headers),
     signal: AbortSignal.timeout(30_000),
   }, { origins: [baseUrl], maxResponseBytes: MAX_DOWNLOAD_BYTES });
 
@@ -337,8 +410,9 @@ export async function spacesFetchText(path: string, auth?: SpacesAuthContext): P
   const resolved = resolveSpacesAuth(auth);
 
   const url = new URL(resolved.app ? appTokenPath(path) : path, `${baseUrl}/`).toString();
-  const response = await configuredFetch(url, {
-    headers: auth?.serviceSigner ? { ...resolved.headers, ...auth.serviceSigner("GET", new URL(url).pathname) } : resolved.headers,
+  const asUser = await clawUserRequest(resolved, url, undefined, resolved.headers);
+  const response = await configuredFetch(asUser?.url ?? url, {
+    headers: asUser?.headers ?? (auth?.serviceSigner ? { ...resolved.headers, ...auth.serviceSigner("GET", new URL(url).pathname) } : resolved.headers),
     signal: AbortSignal.timeout(30_000),
   }, { origins: [baseUrl] });
 
@@ -409,34 +483,6 @@ export async function appFetchBuffer(
   }
   const buffer = Buffer.from(await response.arrayBuffer());
   return { buffer, contentType: response.headers.get("content-type") ?? "application/octet-stream" };
-}
-
-export interface QueryAST {
-  model: string;
-  operation: "findMany" | "count";
-  where?: Record<string, unknown>;
-  orderBy?: Record<string, string> | Array<Record<string, string>>;
-  take?: number;
-  skip?: number;
-  include?: Record<string, unknown>;
-  select?: Record<string, unknown>;
-}
-
-// Opt-in outbound-query tracing. Off by default so the hot path is silent; set
-// SPACES_CLIENT_DEBUG=1 to see model/operation per query when diagnosing a
-// specific run. Never logs where/param/body VALUES (PII) — shape only.
-const SPACES_CLIENT_DEBUG = callEnv("SPACES_CLIENT_DEBUG") === "1";
-
-export async function interact(ast: QueryAST, auth?: SpacesAuthContext): Promise<unknown> {
-  const payload = JSON.stringify(ast);
-  if (SPACES_CLIENT_DEBUG) {
-    console.error(`[spaces-client] POST /api/query/claw model=${ast.model} op=${ast.operation}`);
-  }
-  const result = (await spacesFetch("/api/query/claw", {
-    method: "POST",
-    body: payload,
-  }, auth)) as { data: unknown };
-  return result.data;
 }
 
 export async function search(params: Record<string, string>, auth?: SpacesAuthContext): Promise<unknown> {
