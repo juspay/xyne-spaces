@@ -160,12 +160,14 @@ describe('rules', () => {
     expect(manualSendRefusal(calendarCall({ roomLink: null }), NOW)?.code).toBe('not_a_google_meet');
   });
 
-  it('auto-joins meetings with other attendees from a minute before to five after the start', () => {
+  it('auto-joins Google Meet events from a minute before to five after the start', () => {
     expect(isAutoJoinCandidate(calendarCall({ startsAt: minutes(1) }), NOW)).toBe(true);
     expect(isAutoJoinCandidate(calendarCall({ startsAt: minutes(-5) }), NOW)).toBe(true);
     expect(isAutoJoinCandidate(calendarCall({ startsAt: minutes(2) }), NOW)).toBe(false);
     expect(isAutoJoinCandidate(calendarCall({ startsAt: minutes(-6) }), NOW)).toBe(false);
-    expect(isAutoJoinCandidate(calendarCall({ metadata: { attendees: [] } }), NOW)).toBe(false);
+    // No other invitee: still sent, since people can join by the link.
+    expect(isAutoJoinCandidate(calendarCall({ metadata: { attendees: [] } }), NOW)).toBe(true);
+    expect(isAutoJoinCandidate(calendarCall({ metadata: {} }), NOW)).toBe(true);
     expect(isAutoJoinCandidate(calendarCall({ endsAt: minutes(13 * 60) }), NOW)).toBe(false);
     expect(isAutoJoinCandidate(calendarCall({ status: 'CANCELLED' }), NOW)).toBe(false);
   });

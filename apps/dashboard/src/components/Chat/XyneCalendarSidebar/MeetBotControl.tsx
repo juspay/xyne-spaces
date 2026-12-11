@@ -28,6 +28,7 @@ function statusText(status: MeetBotState['status']): string {
 const REASON_TEXT = new Map<string, string>([
   ['meeting_ended', 'The meeting ended.'],
   ['alone', 'Everyone else had left.'],
+  ['nobody_joined', 'No one else joined.'],
   ['stopped', 'It was asked to leave.'],
   ['cancelled', 'It was asked to leave.'],
   ['removed', 'Someone removed it from the meeting.'],

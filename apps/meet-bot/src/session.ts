@@ -57,6 +57,8 @@ export interface EndTracker {
   outOfCallPolls: number;
   aloneSince: number | null;
   startedAt: number;
+  /** Someone other than the bot has been in the meeting since it joined. */
+  othersSeen?: boolean;
 }
 
 /**
@@ -67,7 +69,7 @@ export function endReasonFor(
   state: MeetState,
   tracker: EndTracker,
   now: number,
-  limits: Pick<Config, "aloneTimeoutMs" | "maxMeetingMs">,
+  limits: Pick<Config, "aloneTimeoutMs" | "nobodyJoinedTimeoutMs" | "maxMeetingMs">,
 ): EndReason | null {
   if (state.removed) return "removed";
   if (state.ended) return "meeting_ended";
@@ -75,12 +77,15 @@ export function endReasonFor(
   if (tracker.outOfCallPolls >= OUT_OF_CALL_POLLS) return "left_call";
   if (state.livekitDisconnected) return "livekit_disconnected";
   // Alone when Meet says so, or when only the bot's own tile is left (0 tiles means
-  // the count can't be read, not that nobody is here).
+  // the count can't be read, not that nobody is here). Until anyone else has shown up
+  // (the bot often joins first, and people arrive late) it waits longer.
   if (state.aloneMessage || state.participants === 1) {
     tracker.aloneSince ??= now;
-    if (now - tracker.aloneSince >= limits.aloneTimeoutMs) return "alone";
+    const timeout = tracker.othersSeen ? limits.aloneTimeoutMs : limits.nobodyJoinedTimeoutMs;
+    if (now - tracker.aloneSince >= timeout) return tracker.othersSeen ? "alone" : "nobody_joined";
   } else {
     tracker.aloneSince = null;
+    if (state.participants > 1) tracker.othersSeen = true;
   }
   if (now - tracker.startedAt >= limits.maxMeetingMs) return "max_duration";
   return null;

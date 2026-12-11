@@ -180,10 +180,9 @@ export function isAutoJoinCandidate(call: MeetBotCalendarCall, now: Date): boole
   const start = call.startsAt!.getTime();
   if (start > now.getTime() + AUTO_JOIN_LEAD_MS || start < now.getTime() - AUTO_JOIN_LATE_MS) return false;
   const end = meetingEndsAt(call)!.getTime();
-  if (end <= now.getTime() || end - start > MAX_MEETING_MS) return false;
-  // A meeting needs someone else in it: with no other attendee it's a block on one calendar.
-  const attendees = metadataObject(call).attendees;
-  return Array.isArray(attendees) && attendees.length > 0;
+  // Sent even with no other invitee: people can join by the link without an invite. The bot
+  // leaves on its own if nobody else turns up (NOBODY_JOINED_TIMEOUT_SECONDS).
+  return end > now.getTime() && end - start <= MAX_MEETING_MS;
 }
 
 /**

@@ -102,6 +102,8 @@ export interface Config {
   maxConcurrentSessions: number;
   waitingRoomTimeoutMs: number;
   aloneTimeoutMs: number;
+  /** How long the bot waits for anyone else to join before leaving. */
+  nobodyJoinedTimeoutMs: number;
   maxMeetingMs: number;
 }
 
@@ -121,6 +123,7 @@ export function loadConfig(): Config {
     maxConcurrentSessions: int("MAX_CONCURRENT_SESSIONS", 4),
     waitingRoomTimeoutMs: int("WAITING_ROOM_TIMEOUT_SECONDS", 600) * 1000,
     aloneTimeoutMs: int("ALONE_TIMEOUT_SECONDS", 60) * 1000,
+    nobodyJoinedTimeoutMs: int("NOBODY_JOINED_TIMEOUT_SECONDS", 900) * 1000,
     maxMeetingMs: int("MAX_MEETING_MINUTES", 240) * 60_000,
   };
 }

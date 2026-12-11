@@ -17,7 +17,7 @@ const inCall: MeetState = {
   remoteAudioTracks: 3,
   livekitDisconnected: false,
 };
-const limits = { aloneTimeoutMs: 120_000, maxMeetingMs: 4 * 3_600_000 };
+const limits = { aloneTimeoutMs: 120_000, nobodyJoinedTimeoutMs: 900_000, maxMeetingMs: 4 * 3_600_000 };
 const tracker = () => ({ outOfCallPolls: 0, aloneSince: null as number | null, startedAt: 0 });
 
 describe("endReasonFor", () => {
@@ -46,8 +46,16 @@ describe("endReasonFor", () => {
     expect(endReasonFor(alone, t, 190_000, limits)).toBe("alone");
   });
 
-  it("treats Meet's empty-meeting message as alone even when tiles can't be counted", () => {
+  it("waits longer for the first person than after everyone has left", () => {
     const t = tracker();
+    const alone = { ...inCall, participants: 1 };
+    expect(endReasonFor(alone, t, 0, limits)).toBeNull();
+    expect(endReasonFor(alone, t, 5 * 60_000, limits)).toBeNull();
+    expect(endReasonFor(alone, t, limits.nobodyJoinedTimeoutMs, limits)).toBe("nobody_joined");
+  });
+
+  it("treats Meet's empty-meeting message as alone even when tiles can't be counted", () => {
+    const t = { ...tracker(), othersSeen: true };
     const alone = { ...inCall, participants: 0, aloneMessage: true };
     expect(endReasonFor(alone, t, 1_000, limits)).toBeNull();
     expect(endReasonFor(alone, t, 1_000 + limits.aloneTimeoutMs, limits)).toBe("alone");

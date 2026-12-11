@@ -58,6 +58,7 @@ export type EndReason =
   | "meeting_ended"
   | "left_call"
   | "alone"
+  | "nobody_joined"
   | "max_duration"
   | "livekit_disconnected"
   | "cancelled"
