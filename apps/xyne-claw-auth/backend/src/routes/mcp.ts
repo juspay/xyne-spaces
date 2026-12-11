@@ -1816,6 +1816,12 @@ router.get("/:sessionId/mcp/tools", async (req: Request<{ sessionId: string }>, 
   }
 });
 
+/** A write held for approval, as the model reads it: the card goes out after the run's reply. */
+const queuedForApproval = (tool: string) =>
+  `Action queued for approval: ${tool}. Not done yet: the person gets an Approve/Decline card after your reply ` +
+  `ends, and it runs only if they approve. Do not call ${tool} again for this action; finish your reply and say ` +
+  `it is waiting for their approval.`;
+
 // A call from Claw's data plane may name its Spaces transit lane: the Spaces data the tool reads
 // then comes back encrypted to the data plane (xyne-claw-shared mcp/spaces-transit-lane.ts).
 function inSpacesTransitLane(req: Request, _res: Response, next: NextFunction): void {
@@ -2200,7 +2206,7 @@ router.post("/:sessionId/mcp/call", inSpacesTransitLane, async (req: Request<{ s
         const signature = signAction(action);
         res.json({
           success: true,
-          data: { content: `Action queued for approval: ${tool}`, pendingAction: { ...action, signature } },
+          data: { content: queuedForApproval(tool), pendingAction: { ...action, signature } },
         });
         return;
       }
@@ -2370,7 +2376,7 @@ router.post("/:sessionId/mcp/call", inSpacesTransitLane, async (req: Request<{ s
       const signature = signAction(action);
       res.json({
         success: true,
-        data: { content: `Action queued for approval: ${tool}`, pendingAction: { ...action, signature } },
+        data: { content: queuedForApproval(tool), pendingAction: { ...action, signature } },
       });
       return;
     }

@@ -93,6 +93,8 @@ export interface ApprovedMcpWrite {
   proof: ConnectionProof | undefined;
   /** What the person's tool signature names (data-plane executeApproved). */
   claims?: { conversation?: string | undefined; agent?: string | undefined; subagent?: string | undefined } | undefined;
+  /** Where the approver's Claw user token is kept (rememberRunClawUserToken): the write then runs as them. */
+  runId?: string | undefined;
 }
 
 /**
@@ -106,7 +108,7 @@ export async function runApprovedMcpWrite(write: ApprovedMcpWrite): Promise<{ re
   const effective = await loadEffectiveCredentials(write.ownerUserId, write.serverType, write.agentSlug, undefined, write.agentOrgId, write.subagentId);
   if (!effective) throw new NoConnectionError(`No ${write.serverType} connection for this user.`);
   if (!effective.sealed) {
-    const result = await callTool(write.ownerUserId, write.serverType, effective.credentials, write.tool, write.params, write.agentSlug, undefined, effective.instance);
+    const result = await callTool(write.ownerUserId, write.serverType, effective.credentials, write.tool, write.params, write.agentSlug, undefined, effective.instance, write.runId);
     return { result, effective };
   }
   if (!write.proof) throw new DeviceSignatureRequiredError();

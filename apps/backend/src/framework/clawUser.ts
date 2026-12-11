@@ -69,7 +69,9 @@ export function clawUserLogin(encryptFields: readonly string[]): RequestHandler 
 
       let opened: Awaited<ReturnType<ReturnType<typeof getEncryptionProvider>['openClawUserEnvelope']>>;
       try {
-        opened = await getEncryptionProvider().openClawUserEnvelope({ envelope, encryptFields: [...encryptFields] });
+        // With API client encryption off the route takes plaintext, as transformRequest leaves it.
+        const fields = config.enc.apiClientEncryptionEnabled ? [...encryptFields] : [];
+        opened = await getEncryptionProvider().openClawUserEnvelope({ envelope, encryptFields: fields });
       } catch (error) {
         logger.warn('[claw-user] envelope could not be opened', { error: error instanceof Error ? error.message : String(error) });
         return refuse(res, 'envelope not opened', req);
