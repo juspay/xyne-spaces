@@ -7,6 +7,10 @@ const UPSTREAM_URL = process.env.UPSTREAM_EMBEDDINGS_URL || "http://vespa-embedd
 // feed-cluster's "embed-file" component -> /v1/embeddings/file -> env1 (the `file`
 // document type only), falling back to the shared upstream if not configured.
 const UPSTREAM_FILE_URL = process.env.UPSTREAM_FILE_EMBEDDINGS_URL || UPSTREAM_URL;
+// vespa-gateway, for the second brain's brain_* schemas -> /v1/embeddings/brain -> a gte-base TEI
+// (another model and token limit than bge). No fallback: a bge vector stored where gte is expected
+// would silently break brain search, so the route answers 503 until this is set.
+const UPSTREAM_BRAIN_URL = process.env.UPSTREAM_BRAIN_EMBEDDINGS_URL || "";
 const BATCH_SIZE = Number(process.env.EMBEDDINGS_BATCH_SIZE || 256);
 const CONCURRENCY = Number(process.env.UPSTREAM_CONCURRENCY || 1);
 const MAX_RETRIES = Number(process.env.MAX_RETRIES || 8);
@@ -248,6 +252,17 @@ const server = http.createServer(async (req, res) => {
       await handleEmbeddings(req, res, reqId, t0, "file", UPSTREAM_FILE_URL);
       return;
     }
+    // vespa-gateway, brain_* schemas -> the gte embedder.
+    if (req.method === "POST" && req.url === "/v1/embeddings/brain") {
+      if (!UPSTREAM_BRAIN_URL) {
+        log("warn", "brain embeddings not configured", { reqId });
+        res.writeHead(503, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: "brain embeddings not configured (UPSTREAM_BRAIN_EMBEDDINGS_URL)" }));
+        return;
+      }
+      await handleEmbeddings(req, res, reqId, t0, "brain", UPSTREAM_BRAIN_URL);
+      return;
+    }
     // feed-cluster component "hf-embedder" -> every other document type -> env2.
     if (req.method === "POST" && req.url === "/v1/embeddings") {
       await handleEmbeddings(req, res, reqId, t0, "other", UPSTREAM_URL);
@@ -276,6 +291,7 @@ server.listen(PORT, "0.0.0.0", () => {
     port: PORT,
     upstreamFile: UPSTREAM_FILE_URL,
     upstreamOther: UPSTREAM_URL,
+    upstreamBrain: UPSTREAM_BRAIN_URL || null,
     batchSize: BATCH_SIZE,
     concurrency: CONCURRENCY,
     maxRetries: MAX_RETRIES,

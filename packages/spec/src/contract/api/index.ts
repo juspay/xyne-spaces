@@ -81,6 +81,7 @@ import { searchMetrics } from './search-metrics/index.js';
 import { merchants } from './merchants/index.js';
 import { tickets } from './tickets/index.js';
 import { vespaSearch } from './vespa-search/index.js';
+import { brain } from './brain/index.js';
 import { query } from './query/index.js';
 import { memory } from './memory/index.js';
 import { canvas } from './canvas/index.js';
@@ -183,6 +184,7 @@ export const api = route('', {
   merchants,
   tickets,
   vespaSearch,
+  brain,
   query,
   memory,
   canvas,
@@ -524,6 +526,8 @@ export const auth = defineAuth(api, {
     delete: 'session',
   },
   vespaSearch: { claw: 'app', search: 'session', intent: 'session', schema: 'session' },
+  // A channel's second brain, read only, for the MCP.
+  brain: 'session',
   sdlc: 'session',
   canvas: {
     claw: 'app',
