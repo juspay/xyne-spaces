@@ -3,6 +3,7 @@ import { Pressable, StyleSheet } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 
 import { ChromeBlur } from '@/src/ui/chrome-blur';
+import { GlassRim } from '@/src/ui/glass-rim';
 import { haptics } from '@/src/utils/haptics';
 
 import { useGlassColors } from './glass-colors';
@@ -33,6 +34,7 @@ export function GlassButtonSurface({ children, style }: GlassButtonSurfaceProps)
       <Animated.View pointerEvents='none' style={[StyleSheet.absoluteFill, styles.clip]}>
         <ChromeBlur variant='bar' color={colors.surface} cornerRadius={GLASS_BUTTON_SIZE / 2} />
       </Animated.View>
+      <GlassRim radius={GLASS_BUTTON_SIZE / 2} />
       {children}
     </Animated.View>
   );

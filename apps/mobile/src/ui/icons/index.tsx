@@ -1,2 +1,25 @@
 export { default as HashIcon } from './hash-icon';
 export type { HashIconProps } from './hash-icon';
+export {
+  BellGlyph,
+  BellOffGlyph,
+  CanvasGlyph,
+  CopyGlyph,
+  FileGlyph,
+  HashGlyph,
+  LayersUpGlyph,
+  LinkGlyph,
+  LockGlyph,
+  PeopleGlyph,
+  PersonGlyph,
+  PhoneGlyph,
+  PinGlyph,
+  PlusGlyph,
+  SearchGlyph,
+  SettingsGlyph,
+  SignOutGlyph,
+  StarGlyph,
+  StarOffGlyph,
+  TicketGlyph,
+} from './glyphs';
+export type { GlyphProps } from './glyphs';

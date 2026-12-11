@@ -8,6 +8,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.widget.ScrollView
+import com.facebook.react.uimanager.PointerEvents
+import com.facebook.react.uimanager.ReactPointerEventsView
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.views.ExpoView
 import java.lang.ref.WeakReference
@@ -27,7 +29,17 @@ import java.lang.ref.WeakReference
  * A surface must never sit inside the target it blurs: it would be drawing a
  * node that contains itself.
  */
-class XyneBlurTargetView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
+class XyneBlurTargetView(context: Context, appContext: AppContext) :
+  ExpoView(context, appContext),
+  ReactPointerEventsView {
+  /**
+   * A wrapper, never a touch's target itself: its children take touches, and
+   * where none is hit the touch goes on to what lies under it. A target laid
+   * over a screen (its title, say) then leaves the buttons and rows beneath
+   * it working.
+   */
+  override val pointerEvents: PointerEvents = PointerEvents.BOX_NONE
+
   /** Null before API 31, where there is no blur to feed. */
   internal val renderNode: RenderNode? =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) RenderNode("XyneBlurTarget") else null

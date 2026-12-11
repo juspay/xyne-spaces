@@ -1,5 +1,6 @@
 import { useCallback, useMemo } from 'react';
 import { Alert } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
 import { useRouter } from 'expo-router';
 import { ChannelScopeType } from '@xyne/shared';
 import { useCanReadTicket, useUser, useUsersById } from '@xyne/shared/hooks';
@@ -21,6 +22,7 @@ import { useZero } from '@/src/hooks/useZero';
 import { subscribeMutationRestore } from '@/src/zero/awaitMutation';
 import { mutators } from '@/src/zero/mutators';
 import { queries } from '@/src/zero/queries';
+import { showMessageToast } from '@/src/utils/toast';
 
 import { CHANNEL_INFO_MAX_FACES } from '../constants/channel-info';
 import {
@@ -39,11 +41,10 @@ import { conversationKindOf, type ConversationKind } from '../model/conversation
 
 /** The classic info screen's sub-routes, all keyed by the channel id. */
 type ChannelSubRoute =
-  | '/(protected)/chat/[channelId]/about'
-  | '/(protected)/chat/[channelId]/members'
   | '/(protected)/chat/[channelId]/files'
+  | '/(protected)/chat/[channelId]/members'
   | '/(protected)/chat/[channelId]/pinned-messages'
-  | '/(protected)/chat/[channelId]/canvas'
+  | '/(protected)/chat/[channelId]/canvases'
   | '/(protected)/chat/[channelId]/links'
   | '/(protected)/chat/[channelId]/tickets'
   | '/(protected)/chat/[channelId]/settings';
@@ -52,7 +53,7 @@ const CONTENT_ROUTES: Readonly<Record<ChannelInfoContentRowId, ChannelSubRoute>>
   files: '/(protected)/chat/[channelId]/files',
   tickets: '/(protected)/chat/[channelId]/tickets',
   pinned: '/(protected)/chat/[channelId]/pinned-messages',
-  canvas: '/(protected)/chat/[channelId]/canvas',
+  canvas: '/(protected)/chat/[channelId]/canvases',
   links: '/(protected)/chat/[channelId]/links',
 };
 
@@ -78,6 +79,7 @@ type ChannelInfoModel = {
   /** Up to three faces for the members row, others before yourself. */
   memberFaces: string[];
   membersLabel: string;
+  memberCount: number;
   contentRows: ChannelInfoContentRowId[];
   created: string | null;
   canPromoteToChannel: boolean;
@@ -92,7 +94,8 @@ type ChannelInfoModel = {
   onMoveToSection: (sectionId: string | null) => void;
   onOpenMembers: () => void;
   onOpenContent: (id: ChannelInfoContentRowId) => void;
-  onOpenAbout: () => void;
+  /** Copies the conversation's id, saying so. */
+  onCopyId: () => void;
   onOpenSettings: () => void;
   onOpenAvatar: () => void;
   onLeave: () => void;
@@ -192,12 +195,11 @@ export function useChannelInfo(channelId: string): ChannelInfoModel {
     [addChannelsToSection, channelId, removeChannelsFromSection],
   );
 
+  // Groups and channels list their members on their own screen; a one-to-one
+  // chat's "member" is the other person.
   const onOpenMembers = useCallback((): void => {
-    if (!isDM) {
-      push('/(protected)/chat/[channelId]/members');
-      return;
-    }
-    if (dmProfileUserId) router.push(`/profile/${dmProfileUserId}`);
+    if (!isDM) push('/(protected)/chat/[channelId]/members');
+    else if (dmProfileUserId) router.push(`/profile/${dmProfileUserId}`);
   }, [dmProfileUserId, isDM, push, router]);
 
   const onOpenAvatar = useCallback((): void => {
@@ -215,7 +217,14 @@ export function useChannelInfo(channelId: string): ChannelInfoModel {
     (id: ChannelInfoContentRowId): void => push(CONTENT_ROUTES[id]),
     [push],
   );
-  const onOpenAbout = useCallback((): void => push('/(protected)/chat/[channelId]/about'), [push]);
+  const onCopyId = useCallback((): void => {
+    void Clipboard.setStringAsync(channelId).then(() => {
+      showMessageToast(
+        isDM || kind !== 'channel' ? 'Chat ID copied' : 'Channel ID copied',
+        'success',
+      );
+    });
+  }, [channelId, isDM, kind]);
   const onOpenSettings = useCallback(
     (): void => push('/(protected)/chat/[channelId]/settings'),
     [push],
@@ -240,6 +249,7 @@ export function useChannelInfo(channelId: string): ChannelInfoModel {
     section: showSection ? sectionLabel(sections, status?.sectionId) : null,
     memberFaces: isDM ? [] : memberFaces,
     membersLabel: membersSummary(memberNames, memberCount),
+    memberCount,
     contentRows: channelInfoContentRows(showTickets),
     created: createdLine(channel?.createdAt, creator?.name, new Date()),
     canPromoteToChannel: header.canPromoteToChannel,
@@ -253,7 +263,7 @@ export function useChannelInfo(channelId: string): ChannelInfoModel {
     onMoveToSection,
     onOpenMembers,
     onOpenContent,
-    onOpenAbout,
+    onCopyId,
     onOpenSettings,
     onOpenAvatar,
     onLeave: header.handleLeaveChannel,
