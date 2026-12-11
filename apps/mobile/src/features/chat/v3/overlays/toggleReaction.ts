@@ -26,6 +26,8 @@ export const toggleReaction = (
     now?: number;
     channelId?: string;
     db?: ChatDb | null;
+    /** The server rejected the reaction, after the stored rows were put back. */
+    onFail?: () => void;
   },
 ): void => {
   const timestamp = input.now ?? Date.now();
@@ -34,6 +36,7 @@ export const toggleReaction = (
   const userId = zero.userID;
   const reactionId = input.hasReacted ? undefined : input.createId();
   const countId = input.hasReacted ? undefined : input.createId();
+  const onFail = input.onFail ?? ((): void => undefined);
   // The end state is queued, never a toggle, so a resend after a restart cannot undo itself.
   if (db && userId) {
     enqueueOp(
@@ -49,7 +52,7 @@ export const toggleReaction = (
         ...(reactionId !== undefined && { reactionId }),
         ...(countId !== undefined && { countId }),
       },
-      { onFail: (): void => undefined },
+      { onFail },
     );
     return;
   }
@@ -67,6 +70,6 @@ export const toggleReaction = (
           countId,
         }),
       ),
-    { onFail: (): void => undefined },
+    { onFail },
   );
 };

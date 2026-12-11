@@ -37,6 +37,7 @@ import { askAiParams } from './onAskAi';
 import { messageActionLink } from './messageActionLink';
 import { TRANSPARENT_SHEET, messageActionsChrome } from './messageActionsChrome';
 import { QuickReactionsRail } from './QuickReactionsRail';
+import { reactFailed } from './reactFailed';
 import { toggleReaction } from './toggleReaction';
 import { useLiveBookmarked } from './useLiveBookmarked';
 
@@ -233,6 +234,7 @@ export function MessageActionsHost({
                   emojiName: emoji,
                   hasReacted,
                   createId: uuidv4,
+                  onFail: reactFailed,
                 });
                 onOpenChange(false);
               }}

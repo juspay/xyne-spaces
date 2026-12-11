@@ -1,8 +1,8 @@
 import type { Zero } from '@rocicorp/zero';
 
-import { rollbackApplied } from '../mutations/patchStored';
 import type { ChatDb } from '../db/open';
 import { hydrateFor, mutateOp, type OpArgs, type OpEntry } from './kinds';
+import { rollbackRejected } from './reapply';
 import { isCommitted, patchOp, pendingOps, removeOp, requeueSending } from './store';
 
 /** What the screen that made an op wants to know; lost on a restart, so `onLost` stands in. */
@@ -139,7 +139,7 @@ function fire(
     const watcher = callbacks.get(op.id);
     unwatchOp(op.id);
     removeOp(db, op.id);
-    void rollbackApplied(db, op.applied).catch((e: unknown) =>
+    void rollbackRejected(db, op).catch((e: unknown) =>
       console.warn('[chat-ops] rollback failed:', e),
     );
     if (watcher) watcher.onFail();

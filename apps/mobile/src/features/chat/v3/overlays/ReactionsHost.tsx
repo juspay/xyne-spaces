@@ -14,6 +14,7 @@ import { reactionsMdToRawReactions } from '@/src/utils/conversationMessageHelper
 import { cn } from '@/src/utils/cn';
 import { useLocalUsers } from '../local/directory/useDirectory';
 import { reactionRowsFor } from './reactionRows';
+import { reactFailed } from './reactFailed';
 import { toggleReaction } from './toggleReaction';
 
 export type ReactionsTarget = {
@@ -181,6 +182,7 @@ export function ReactionsHost({
                         emojiName: row.emojiName,
                         hasReacted: true,
                         createId: uuidv4,
+                        onFail: reactFailed,
                       });
                       onOpenChange(false);
                     }
