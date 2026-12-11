@@ -9,7 +9,7 @@ import { evaluateAssignmentRule, AssignmentType } from '@/utils/assignmentEngine
 import { ticketAssignmentService, primaryUserIdOf } from '@/services/ticketAssignmentService';
 import { handleTicketAssignmentChange, syncUserWorkload } from '@/utils/workloadUtils';
 import { syncConversationTicketMdFromPrismaTicket } from '@/utils/ticketMd';
-import { boardUsesRoleSlots, queueTicketForAutoAssign } from '@/services/assignmentDrainService';
+import { boardUsesRoleSlots, queueTicketForAutoAssign, rescoreQueuedTicket } from '@/services/assignmentDrainService';
 import { activityService } from '@/services/activity/activityService';
 import { emitTicketUpdated } from '@/automations/triggers/ticket-updated.trigger';
 import { classifyAndAssignTicket } from '@/bypassAcl/emailFetchServices';
@@ -369,6 +369,10 @@ export class EmailClassificationWorker {
           `[EMAIL-CLASSIFICATION-WORKER] ticketMd sync failed for ticket ${ticketId}:`,
           error,
         );
+      }
+
+      if (priorityAboveThreshold && !updatedTicket.assignedTo) {
+        await rescoreQueuedTicket(ticketId);
       }
 
       if (newAssignedTo && assignmentSucceeded) {

@@ -274,6 +274,11 @@ export async function emitTicketUpdated(params: {
       )
       .catch(err => logger.error(`[automations] reopen queue hook failed for ${ticket.id}:`, err));
   }
+  if (changes.priority && !ticket.assignedTo && ticket.userGroupId) {
+    void import('@/services/assignmentDrainService')
+      .then(({ rescoreQueuedTicket }) => rescoreQueuedTicket(ticket.id))
+      .catch(err => logger.error(`[automations] queue re-sort failed for ${ticket.id}:`, err));
+  }
   if (changes.assignedTo?.newValue || (previousGroupId && ticket.assignedTo)) {
     void import('@/services/assignmentDrainService')
       .then(({ clearAutoAssignQueue }) =>

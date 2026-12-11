@@ -1385,7 +1385,8 @@ export const AssignmentConfigScreen = ({
                     <p className='mt-1 text-xs leading-[1.4] text-muted-foreground'>
                       When a member reaches this limit they stop receiving new tickets. If everyone
                       is at the limit, new tickets wait and go to the next member who frees up,
-                      oldest first, except on boards with auto-assign roles. Off means no limit.
+                      highest priority first, then oldest, except on boards with auto-assign roles.
+                      Off means no limit.
                     </p>
                   </div>
                   <Switch

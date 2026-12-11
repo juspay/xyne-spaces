@@ -7,6 +7,7 @@ import { useCachedQuery } from '../../../hooks/useCachedQuery';
 import { queries } from '../../../zero/queries';
 import { cn } from '../../../utils/classNames';
 import { formatWaited } from '../../../utils/dateUtils';
+import { PriorityGlyph } from '../../Tickets/TicketDetails/TicketHeader';
 
 export const AssignmentQueueSection = ({
   userGroupId,
@@ -45,7 +46,8 @@ export const AssignmentQueueSection = ({
             Waiting for an agent{total > 0 ? ` (${total})` : ''}
           </h2>
           <p className='mt-1 text-[13px] leading-[1.4] text-muted-foreground'>
-            Tickets that will be assigned, oldest first, as soon as someone has room.
+            Tickets that will be assigned as soon as someone has room, highest priority first, then
+            oldest.
           </p>
         </div>
         <button
@@ -104,6 +106,9 @@ export const AssignmentQueueSection = ({
                   <span className='w-5 shrink-0 text-right tabular-nums text-muted-foreground/80'>
                     {index + 1}
                   </span>
+                  {ticket?.priority && (
+                    <PriorityGlyph priority={ticket.priority} className='[&>svg]:h-[12px]' />
+                  )}
                   {ticket?.xyneId && (
                     <span className='shrink-0 font-mono text-[11px] text-muted-foreground'>
                       {ticket.xyneId}
