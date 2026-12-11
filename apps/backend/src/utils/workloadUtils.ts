@@ -1,4 +1,5 @@
 import { DatabaseClient } from '@/database/client';
+import type { DbOrTx } from '@/database/db';
 import { TicketStatusV2 } from '@xyne/shared';
 import { findWorkloadMappingsForUsers, upsertUserWorkloadMapping } from '@/bypassAcl/workspace/utils';
 import { logger } from './logger';
@@ -201,6 +202,66 @@ export async function syncWorkloadForUsers(
       }),
     ),
   );
+}
+
+export async function countWeightedOpenLoad(
+  client: DbOrTx,
+  userGroupId: string,
+  projectId: string,
+  userIds: string[],
+): Promise<Map<string, number>> {
+  const uniqueUserIds = Array.from(new Set(userIds.filter(Boolean)));
+  const loads = new Map<string, number>(uniqueUserIds.map(id => [id, 0]));
+  if (uniqueUserIds.length === 0) return loads;
+
+  const openTicket = {
+    userGroupId,
+    projectId,
+    isArchived: false,
+    statusV2: { in: [TicketStatusV2.TODO, TicketStatusV2.STARTED] },
+  };
+
+  const [projectAssignmentRoleIds, boardScores, directCounts] = await Promise.all([
+    getProjectAssignmentRoleIds(projectId),
+    client.boardComplexityScore.findMany({
+      where: { userGroupId },
+      select: { boardId: true, weight: true },
+    }),
+    client.ticket.groupBy({
+      by: ['assignedTo', 'boardId'],
+      where: { ...openTicket, assignedTo: { in: uniqueUserIds } },
+      _count: { _all: true },
+    }),
+  ]);
+
+  const weightByBoardId = new Map(boardScores.map(score => [score.boardId, score.weight]));
+  const addLoad = (userId: string, boardId: string, tickets: number) =>
+    loads.set(userId, (loads.get(userId) ?? 0) + tickets * (weightByBoardId.get(boardId) || 1));
+
+  for (const row of directCounts) {
+    if (row.assignedTo) addLoad(row.assignedTo, row.boardId, row._count._all);
+  }
+
+  if (projectAssignmentRoleIds.length > 0) {
+    const slotAssignments = await client.ticketAssignment.findMany({
+      where: {
+        userId: { in: uniqueUserIds },
+        roleId: { in: projectAssignmentRoleIds },
+        ticket: openTicket,
+      },
+      select: { ticketId: true, userId: true, ticket: { select: { assignedTo: true, boardId: true } } },
+    });
+    const counted = new Set<string>();
+    for (const { ticketId, userId, ticket } of slotAssignments) {
+      if (!userId || ticket.assignedTo === userId) continue;
+      const key = `${userId}#${ticketId}`;
+      if (counted.has(key)) continue;
+      counted.add(key);
+      addLoad(userId, ticket.boardId, 1);
+    }
+  }
+
+  return loads;
 }
 
 /**

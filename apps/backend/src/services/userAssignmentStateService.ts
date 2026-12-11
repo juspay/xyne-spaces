@@ -2,6 +2,7 @@ import { DatabaseClient } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { assignmentReactivationQueue } from '@/queues/assignmentReactivationQueue';
 import { ticketReassignmentQueue } from '@/queues/ticketReassignmentQueue';
+import { requestGroupDrain } from '@/queues/assignmentDrainQueue';
 import { redisService } from './redisService';
 import { activityService } from '@/services/activity/activityService';
 import { notificationService } from '@/services/notificationService';
@@ -346,6 +347,10 @@ export class UserAssignmentStateService {
 
       // Notify subscribers (user_group_mappings.isNotified) that user is available again
       await this.notifySubscribersOfResume(userId, userGroupIds);
+
+      for (const userGroupId of userGroupIds) {
+        requestGroupDrain(userGroupId, 'unpause');
+      }
 
       logger.info(
         `▶️ [ASSIGNMENT-STATE] User ${userId} set available for assignment in ${userGroupIds.length} group(s)`

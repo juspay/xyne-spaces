@@ -1,10 +1,11 @@
 import { DatabaseClient } from '@/database/client';
-import { TicketStatusV2, UserResponsibility } from '@xyne/shared';
-import { evaluateAllRoles, evaluateAssignmentRule, evaluateRoleSlots, filterMappingsToChannelParticipants } from '@/utils/assignmentEngine';
+import { ActivityType, TicketStatusV2, UserResponsibility } from '@xyne/shared';
+import { evaluateAllRoles, evaluateRoleSlots, filterMappingsToChannelParticipants } from '@/utils/assignmentEngine';
 import { logger } from '@/utils/logger';
-import { syncUserWorkload, syncWorkloadForUsers } from '@/utils/workloadUtils';
+import { handleTicketAssignmentChange, syncUserWorkload, syncWorkloadForUsers } from '@/utils/workloadUtils';
 import { repositories } from '@/database/repositories';
 import { userResponsibilityFromRoleId, roleIdFromEnum } from '@/utils/roleFrameworkUtils';
+import { drainGroup, queueTicketForAutoAssign } from '@/services/assignmentDrainService';
 
 const prisma = DatabaseClient.getInstance();
 const TICKET_FETCH_MAX_RETRIES = 3;
@@ -479,7 +480,7 @@ export class TicketAssignmentService {
 
     const fetchTicket = () => prisma.ticket.findUnique({
       where: { id: ticketId },
-      select: { boardId: true, projectId: true, channelId: true },
+      select: { boardId: true, projectId: true, channelId: true, workspaceId: true, userGroupId: true, assignedTo: true, statusV2: true, isArchived: true },
     });
     let ticket = await fetchTicket();
     for (let retry = 0; !ticket && retry < TICKET_FETCH_MAX_RETRIES; retry++) {
@@ -505,7 +506,6 @@ export class TicketAssignmentService {
       || metadata.fullRoleAssignment === true;
 
     let assignedUserId: string | undefined;
-    let usedFullRole = false;
     if (isFullRole) {
       const fullRoles = await this.assignFullRolesToTicket({
         ticketId,
@@ -515,19 +515,42 @@ export class TicketAssignmentService {
         projectId: ticket.projectId,
         channelId: ticket.channelId,
       });
-      usedFullRole = true;
       // Role-driven path returns primaryUserId; legacy path returns member.
       assignedUserId = primaryUserIdOf(fullRoles);
     } else {
-      const result = await evaluateAssignmentRule(
-        groupId,
-        ticket.boardId,
-        undefined,
-        undefined,
-        ticket.projectId,
-        ticket.channelId,
-      );
-      assignedUserId = result.assignedUserId;
+      const isOpen = !ticket.isArchived
+        && (ticket.statusV2 === TicketStatusV2.TODO || ticket.statusV2 === TicketStatusV2.STARTED);
+      if (ticket.assignedTo && (ticket.userGroupId === groupId || !isOpen)) {
+        return ticket.assignedTo;
+      }
+      if (ticket.assignedTo) {
+        await repositories.tickets.updateTicketAssignee(ticketId, null, actorId);
+        await prisma.ticketActivity.create({
+          data: {
+            ticketId,
+            updatedBy: actorId,
+            workspaceId: ticket.workspaceId,
+            activityType: ActivityType.ASSIGNED_TO,
+            value: {
+              field: 'assignedTo',
+              oldValue: ticket.assignedTo,
+              newValue: null,
+              reason: 'Automation group assignment',
+              isAutomation: true,
+            },
+          },
+        });
+        if (ticket.userGroupId) {
+          await handleTicketAssignmentChange(null, ticket.assignedTo, ticket.userGroupId, ticket.boardId, actorId);
+        }
+      }
+      await queueTicketForAutoAssign({ ticketId, userGroupId: groupId, source: 'Automation' });
+      try {
+        await drainGroup(groupId);
+      } catch (error) {
+        logger.error(`[AUTO-ASSIGN] Inline drain failed for group ${groupId}; ticket ${ticketId} stays queued`, error);
+      }
+      return (await fetchTicket())?.assignedTo ?? null;
     }
 
     if (!assignedUserId) {
@@ -539,15 +562,6 @@ export class TicketAssignmentService {
 
     // Set the assignee via the existing repository method (md sync + ticket-updated event).
     await repositories.tickets.updateTicketAssignee(ticketId, assignedUserId, actorId);
-
-    // Full-role path already syncs workload per role inside assignFullRolesToTicket.
-    if (!usedFullRole) {
-      try {
-        await syncUserWorkload(assignedUserId, groupId, ticket.boardId, actorId);
-      } catch (workloadError) {
-        logger.error('[AUTO-ASSIGN] Error syncing workload:', workloadError);
-      }
-    }
 
     logger.info(
       `[AUTO-ASSIGN] Assigned member ${assignedUserId} from group ${groupId} to ticket ${ticketId}`,

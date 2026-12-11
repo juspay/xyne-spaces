@@ -35,4 +35,13 @@ export const userGroups = route('/user-groups', {
       isActive: z.boolean(),
     }),
   },
+  assignmentQueue: {
+    method: 'GET',
+    path: '/:userGroupId/assignment-queue',
+    params: z.object({ userGroupId: z.string().min(1) }),
+    response: z.object({
+      total: z.number(),
+      items: z.array(z.object({ ticketId: z.string(), queuedAt: z.number() })),
+    }),
+  },
 });

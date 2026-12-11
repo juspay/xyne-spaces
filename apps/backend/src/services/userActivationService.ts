@@ -2,6 +2,7 @@ import { UserStatus } from '@xyne/shared';
 import { logger } from '../utils/logger';
 import { DatabaseClient } from '@/database/client';
 import { ticketReassignmentQueue } from '@/queues/ticketReassignmentQueue';
+import { requestGroupDrain } from '@/queues/assignmentDrainQueue';
 import { bulkUpdateUserStatusTx } from '@/bypassAcl/transactions/userActivationService';
 import type { Db } from '@/database/db';
 
@@ -138,6 +139,9 @@ export class UserActivationService {
               error
             );
           }
+        }
+        for (const userGroupId of new Set(membershipsToHandOff.map(m => m.userGroupId))) {
+          requestGroupDrain(userGroupId, 'members removed');
         }
 
         // Mark all as successful

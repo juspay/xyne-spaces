@@ -9,6 +9,7 @@ import {
   calculateActiveSet,
   applyRotationForSet,
 } from '@/utils/rotationEngine';
+import { requestGroupDrain } from '@/queues/assignmentDrainQueue';
 
 // Job Types
 export type OnCallRotationJobType = 'on-call-rotations';
@@ -168,6 +169,7 @@ class OnCallRotationQueue {
       const totalSets = await getTotalSets(userGroupId);
       const activeSet = calculateActiveSet(rotationStartDate, totalSets, interval, daysElapsed);
       const updatedCount = await applyRotationForSet(userGroupId, activeSet);
+      requestGroupDrain(userGroupId, 'rotation');
 
       logger.info(`[ON-CALL-ROTATION] Applied rotation for group ${userGroupId}: ${updatedCount} users updated`);
     } catch (error) {

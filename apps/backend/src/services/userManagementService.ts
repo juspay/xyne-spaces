@@ -9,6 +9,7 @@ import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { logger } from '../utils/logger';
 import { DatabaseClient } from '@/database/client';
 import { config } from '@/config/env';
+import { requestGroupDrain } from '@/queues/assignmentDrainQueue';
 import axios from 'axios';
 import FormData from 'form-data';
 import {
@@ -763,6 +764,7 @@ export class UserManagementService {
           workspaceId: group.workspaceId,
         }
       });
+      requestGroupDrain(groupId, 'members added');
 
       return { success: true, message: `User assigned to group ${group.name}` };
     } catch (error) {
@@ -806,6 +808,7 @@ export class UserManagementService {
           }
         }
       });
+      requestGroupDrain(groupId, 'members removed');
 
       return { success: true, message: 'User removed from group.' };
     } catch (error) {

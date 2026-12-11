@@ -241,6 +241,50 @@ export async function emitTicketUpdated(params: {
       );
   }
 
+  const isActiveStatus = (status: unknown): boolean =>
+    status === TicketStatusV2.TODO || status === TicketStatusV2.STARTED;
+  const wakesGroup =
+    (!!changes.statusV2 &&
+      isActiveStatus(changes.statusV2.previousValue) &&
+      !isActiveStatus(changes.statusV2.newValue)) ||
+    !!changes.assignedTo?.previousValue ||
+    !!changes.boardId ||
+    (changes.statusV2?.previousValue === TicketStatusV2.PAUSED && isActiveStatus(changes.statusV2.newValue));
+  const previousGroupId = changes.userGroupId?.previousValue;
+  if (wakesGroup || previousGroupId) {
+    void import('@/queues/assignmentDrainQueue')
+      .then(({ requestGroupDrain }) => {
+        if (wakesGroup) requestGroupDrain(ticket.userGroupId, 'ticket updated');
+        if (previousGroupId) requestGroupDrain(String(previousGroupId), 'group changed');
+      })
+      .catch(err => logger.error(`[automations] assignment drain hook failed for ${ticket.id}:`, err));
+  }
+  const reopenedUnassigned =
+    !!changes.statusV2 &&
+    (changes.statusV2.previousValue === TicketStatusV2.COMPLETED ||
+      changes.statusV2.previousValue === TicketStatusV2.CANCELLED) &&
+    isActiveStatus(changes.statusV2.newValue) &&
+    !ticket.assignedTo &&
+    !ticket.isArchived &&
+    !!ticket.userGroupId;
+  if (reopenedUnassigned) {
+    void import('@/services/assignmentDrainService')
+      .then(({ queueTicketForAutoAssign }) =>
+        queueTicketForAutoAssign({ ticketId: ticket.id, userGroupId: ticket.userGroupId!, source: 'Reopened' }),
+      )
+      .catch(err => logger.error(`[automations] reopen queue hook failed for ${ticket.id}:`, err));
+  }
+  if (changes.assignedTo?.newValue || (previousGroupId && ticket.assignedTo)) {
+    void import('@/services/assignmentDrainService')
+      .then(({ clearAutoAssignQueue }) =>
+        Promise.all([
+          changes.assignedTo?.newValue ? clearAutoAssignQueue(ticket.id, ticket.userGroupId) : undefined,
+          previousGroupId && ticket.assignedTo ? clearAutoAssignQueue(ticket.id, String(previousGroupId)) : undefined,
+        ]),
+      )
+      .catch(err => logger.error(`[automations] assignment queue clear failed for ${ticket.id}:`, err));
+  }
+
   try {
     // Lightweight payload: ticketId + the diff + performer id. The trigger's
     // hydratePayload fetches ticket + board + project + channel + ...
