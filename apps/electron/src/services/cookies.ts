@@ -1,5 +1,5 @@
-import { session } from 'electron';
 import log from 'electron-log/main';
+import { orgBrowserTabsSession, orgPanelSession, orgSession } from '../org/org-context';
 import { Logger } from './logger/Logger';
 import ElectronEvent from './logger/electron-events';
 
@@ -17,8 +17,8 @@ async function clearSessionCookies(sess: Electron.Session): Promise<number> {
 }
 
 /**
- * Clears all xyne auth cookies on logout from BOTH jars that can hold them:
- * the default session, and the `persist:xyne-spaces` partition that
+ * Clears all xyne auth cookies on logout from BOTH of the organization's jars that can
+ * hold them: its main session, and its `persist:xyne-spaces` partition that
  * `syncXyneCookiesToBrowserPanel` copies auth cookies into for the in-app
  * browser panel's Xyne tabs. `persist:xyne-spaces` is a separate jar — without
  * clearing it, those cookies survive logout as a stale valid session.
@@ -41,10 +41,8 @@ export function onSessionCleared(listener: () => void): () => void {
 
 export async function clearAllCookies(reason: string = 'unspecified'): Promise<void> {
   try {
-    const defaultCount = await clearSessionCookies(session.defaultSession);
-    const panelCount = await clearSessionCookies(
-      session.fromPartition(XYNE_SPACES_PARTITION),
-    );
+    const defaultCount = await clearSessionCookies(orgSession());
+    const panelCount = await clearSessionCookies(orgPanelSession());
     Logger.info(ElectronEvent.COOKIES_CLEARED, {
       reason,
       cleared_count: defaultCount + panelCount,
@@ -64,6 +62,16 @@ export async function clearAllCookies(reason: string = 'unspecified'): Promise<v
   }
 }
 
+type CookieSameSite = 'strict' | 'lax' | 'no_restriction';
+
+/** The server's own SameSite; a cookie that names none is Lax, as in a browser. */
+export function parseSameSite(value: string): CookieSameSite {
+  const normalized = value.trim().toLowerCase();
+  if (normalized === 'strict') return 'strict';
+  if (normalized === 'none') return 'no_restriction';
+  return 'lax';
+}
+
 /**
  * Sets cookies from Set-Cookie headers
  */
@@ -81,12 +89,13 @@ export async function setCookiesFromHeaders(
     const [name, ...valueParts] = nameValue.split('=');
     const value = valueParts.join('=');
 
-    // Parse cookie attributes (Max-Age, Expires, Path)
+    // Parse cookie attributes (Max-Age, Expires, Path, SameSite)
     let maxAge: number | null = null;
     let expires: string | null = null;
     // Path is load-bearing: the refresh token (`xs`) is scoped to /api/auth/refresh-session so it
     // is never sent on ordinary API calls. Dropping it would widen it to the whole origin.
     let path: string | undefined;
+    let sameSite: CookieSameSite = 'lax';
 
     for (let i = 1; i < parts.length; i++) {
       const part = parts[i].trim();
@@ -103,6 +112,8 @@ export async function setCookiesFromHeaders(
         expires = attrValue;
       } else if (normalizedAttrName === 'path' && attrValue.startsWith('/')) {
         path = attrValue;
+      } else if (normalizedAttrName === 'samesite') {
+        sameSite = parseSameSite(attrValue);
       }
     }
 
@@ -122,15 +133,13 @@ export async function setCookiesFromHeaders(
     }
     // Max-Age <= 0 or invalid formats: treat as session cookie (no expirationDate)
 
-    // Use 'no_restriction' (SameSite=None) to allow cookies to be sent from
-    // custom protocol (xyne-spaces://) to the backend. This requires secure: true.
-    return session.defaultSession.cookies.set({
+    return orgSession().cookies.set({
       url: baseUrl,
       name,
       value,
       httpOnly: true,
       secure: true,
-      sameSite: 'no_restriction',
+      sameSite,
       ...(path !== undefined && { path }),
       ...(expirationDate !== undefined && { expirationDate }),
     }).catch((error) => {
@@ -146,7 +155,7 @@ export async function setCookiesFromHeaders(
  */
 export async function clearBrowserTabsData(): Promise<void> {
   try {
-    const browserSession = session.fromPartition('persist:browser-tabs');
+    const browserSession = orgBrowserTabsSession();
     await browserSession.clearStorageData();
     log.info('Cleared browser tabs data');
   } catch (error) {
@@ -155,16 +164,12 @@ export async function clearBrowserTabsData(): Promise<void> {
 }
 
 /**
- * Partition used exclusively for tabs loading Xyne-internal URLs inside the
- * browser panel. Keeping it separate from `persist:browser-tabs` (used for
- * arbitrary external sites) ensures our auth cookies are never present in the
- * same jar as untrusted third-party sites.
- */
-const XYNE_SPACES_PARTITION = 'persist:xyne-spaces';
-
-/**
- * Copies the main-app auth cookies for a given Xyne origin from the default
- * session into the `persist:xyne-spaces` partition. This is what lets a Xyne
+ * Copies the main-app auth cookies for a given Xyne origin from the organization's
+ * main session into its `persist:xyne-spaces` partition, the one used exclusively
+ * for tabs loading Xyne-internal URLs inside the browser panel. Keeping that
+ * separate from `persist:browser-tabs` (used for arbitrary external sites) ensures
+ * our auth cookies are never present in the same jar as untrusted third-party
+ * sites. The copy is what lets a Xyne
  * URL opened in the browser panel inherit the main window's sign-in state
  * without forcing the user to log in again.
  *
@@ -183,8 +188,8 @@ export async function syncXyneCookiesToBrowserPanel(xyneUrl: string): Promise<vo
   }
 
   try {
-    const src = session.defaultSession;
-    const dst = session.fromPartition(XYNE_SPACES_PARTITION);
+    const src = orgSession();
+    const dst = orgPanelSession();
     const cookies = await src.cookies.get({ url: origin });
     await Promise.all(
       cookies.map((cookie) =>

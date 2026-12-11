@@ -1,6 +1,8 @@
 import { app, BrowserWindow, powerMonitor, powerSaveBlocker } from 'electron';
 import log from 'electron-log/main';
 import { getMainWindow, createMainWindow, setWindowReferences } from '../window/manager';
+import { activeOrg } from '../org/active-org';
+import { showOrgPicker } from '../org/picker-window';
 import {
   showRecordingPill,
   hideRecordingPill,
@@ -278,6 +280,10 @@ function markExternalStartPending(): void {
 
 export async function startRecordingFromOutside(trigger: RecordingTrigger): Promise<void> {
   if (active || startingRecording) return;
+  if (!activeOrg()) {
+    showOrgPicker();
+    return;
+  }
 
   setRecordingStarting(true);
 

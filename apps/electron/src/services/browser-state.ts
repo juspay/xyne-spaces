@@ -1,7 +1,7 @@
-import { app, safeStorage } from 'electron';
+import { safeStorage } from 'electron';
 import { promises as fs } from 'fs';
-import path from 'path';
 import log from 'electron-log/main';
+import { onOrgDeactivating, orgDataPath } from '../org/org-context';
 
 /**
  * What the in-app browser keeps between runs besides its history — its open tabs
@@ -22,7 +22,19 @@ let state: Partial<Record<BrowserStateKey, unknown>> = {};
 let loaded: Promise<void> | null = null;
 let saveTimer: NodeJS.Timeout | null = null;
 
-const storePath = (): string => path.join(app.getPath('userData'), FILE_NAME);
+const storePath = (): string => orgDataPath(FILE_NAME);
+
+// Each organization keeps its own tabs and zoom: what is in memory is written out and let
+// go before another organization's is read.
+onOrgDeactivating(async () => {
+  if (saveTimer) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    await save();
+  }
+  state = {};
+  loaded = null;
+});
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);

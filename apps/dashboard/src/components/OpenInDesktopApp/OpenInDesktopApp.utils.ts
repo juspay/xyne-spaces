@@ -25,13 +25,25 @@ function isDeepLinkableRoute(pathname: string): boolean {
   return segments.length >= 2;
 }
 
+/**
+ * Adds the hostname this page is served from, so the desktop app opens the link in the
+ * organization it belongs to.
+ */
+export function withLinkHost(deepLink: string): string {
+  const hashAt = deepLink.indexOf('#');
+  const base = hashAt === -1 ? deepLink : deepLink.slice(0, hashAt);
+  const hash = hashAt === -1 ? '' : deepLink.slice(hashAt);
+  const separator = base.includes('?') ? '&' : '?';
+  return `${base}${separator}xyne_host=${encodeURIComponent(window.location.hostname)}${hash}`;
+}
+
 export function getDesktopDeepLink(): string | null {
   const { protocol, pathname, search, hash } = window.location;
   if (isElectronApp() || protocol.startsWith('xyne-spaces')) return null;
   if (readStorage('localStorage', OPEN_IN_BROWSER_KEY) === 'true') return null;
   if (readStorage('sessionStorage', ATTEMPTED_KEY) === 'true') return null;
   if (!isDeepLinkableRoute(pathname)) return null;
-  return `${DEEP_LINK_PROTOCOL}://${pathname.replace(/^\//, '')}${search}${hash}`;
+  return withLinkHost(`${DEEP_LINK_PROTOCOL}://${pathname.replace(/^\//, '')}${search}${hash}`);
 }
 
 export function markDesktopHandoffAttempted(): void {

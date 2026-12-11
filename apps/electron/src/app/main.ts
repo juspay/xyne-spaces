@@ -6,11 +6,7 @@ import { setIsQuitting } from './app-state';
 import { setupDeepLinks } from '../services/deep-links';
 import { setupIpcHandlers } from '../ipc/handlers';
 import { createMainWindow, getMainWindow, setWindowReferences } from '../window/manager';
-import {
-  setupRequestInterceptor,
-  setupXyneSpacesInterceptor,
-  hydrateCachedUserFromCookies,
-} from '../services/request-interceptor';
+import { setupRequestInterceptor } from '../services/request-interceptor';
 import { setupMTLS } from '../services/mtls';
 import { agentAuthService } from '../services/agent-auth';
 import { installElectronLogStackHook, Logger } from '../services/logger/Logger';
@@ -25,8 +21,6 @@ import { registerGlobalShortcuts } from '../services/global-shortcuts';
 import { initRecordingPillVisibility } from '../services/recording-controller';
 import { initClawOverlayAuthGate } from '../services/claw-overlay-window';
 import { setupCallWindowHandlers } from '../services/call-window';
-import { registerProtocolScheme, setupCustomProtocol } from '../services/custom-protocol';
-import { initializeUIUpdater } from '../services/ui-updater';
 import { initializeTelemetry } from '../services/telemetry';
 import { setupGlobalErrorHandlers } from '../services/error-handler';
 import { setupWebviewShortcuts } from '../services/webview-shortcuts';
@@ -39,6 +33,23 @@ import { routeMenuZoom } from '../services/zoom-menu';
 import { browserSettingsService } from '../services/browser-settings';
 import { callInvitePath } from '../utils/validation';
 import Store from 'electron-store';
+import {
+  BROWSER_TABS_PARTITION,
+  XYNE_SPACES_PARTITION,
+  onOrgActivated,
+  onOrgDeactivating,
+  onOrgStarted,
+  orgPartition,
+  orgSession,
+} from '../org/org-context';
+import {
+  isSwitchingOrganization,
+  openOrganizationWindow,
+  setupOrganizations,
+  startOrganization,
+} from '../org/org-manager';
+import { hasOrgDirectory } from '../org/org-registry';
+import { showOrgPicker } from '../org/picker-window';
 
 const store = new Store();
 
@@ -60,10 +71,6 @@ setupGlobalErrorHandlers();
 
 // Log app opened event
 Logger.info(EnrollmentEvent.APP_OPENED);
-
-if (config.useBundledUI) {
-  registerProtocolScheme();
-}
 
 // Set userData path BEFORE requesting single-instance lock
 // This ensures each flavor has its own lock, session storage, and electron-store data
@@ -97,7 +104,7 @@ addDisabledFeatures(
 
 // Register deep links BEFORE app is ready (required for Windows/Linux)
 // This must be called before app.whenReady() for proper protocol handling
-const gotTheLock = setupDeepLinks(createMainWindow);
+const gotTheLock = setupDeepLinks(() => void openOrganizationWindow());
 
 // Handle before-quit to allow Cmd+Q to actually quit the app
 app.on('before-quit', async () => {
@@ -140,6 +147,18 @@ function setupApplicationMenu(): void {
   // size, or else the app.
   routeMenuZoom(menu);
 
+  if (hasOrgDirectory()) {
+    menu.append(new MenuItem({
+      label: 'Organization',
+      submenu: [
+        {
+          label: 'Switch Organization…',
+          click: () => showOrgPicker(),
+        },
+      ],
+    }));
+  }
+
   menu.append(new MenuItem({
     label: 'Beta',
     submenu: [
@@ -169,45 +188,46 @@ function setupApplicationMenu(): void {
 }
 
 async function initializeApp(): Promise<void> {
-  // Setup custom protocol for bundled UI (must be after app.whenReady())
-  if (config.useBundledUI) {
-    setupCustomProtocol();
-  }
   // Setup application menu with Tools submenu
   setupApplicationMenu();
 
   initializeTelemetry();
-  setupMTLS();
+  void setupMTLS();
   setupRequestInterceptor();
-  setupXyneSpacesInterceptor();
   setupBrowserTabsUserAgent();
   setupBrowserDownloads();
-  void hydrateCachedUserFromCookies();
   setupIpcHandlers();
   setupCallWindowHandlers();
+  initClawOverlayAuthGate();
 
-  // Clear network cache on app start to ensure fresh assets
-  try {
-    const { session } = await import('electron');
-    await session.defaultSession.clearCache();
-    log.info('[App] Network cache cleared on startup');
-  } catch (error) {
-    log.error('[App] Failed to clear cache on startup:', error);
-  }
+  // Clear network cache when an organization comes into use to ensure fresh assets
+  onOrgActivated(async () => {
+    try {
+      await orgSession().clearCache();
+      log.info('[App] Network cache cleared');
+    } catch (error) {
+      log.error('[App] Failed to clear cache:', error);
+    }
+  });
+  onOrgStarted(() => {
+    startLocalHarnessBridgeInBackground();
+    // Start version checker to auto-reload on new deployments
+    startVersionChecker();
+  });
+  onOrgDeactivating(() => {
+    stopVersionChecker();
+    localHarnessBridge.stop();
+    agentAuthService.clearSessions();
+  });
+  setupOrganizations(async () => {
+    await createMainWindow();
+    setWindowReferences();
+  });
 
-  await createMainWindow();
-  setWindowReferences();
+  await startOrganization();
 
   // Auto-start agent authorization server
   startAgentAuthServerInBackground();
-  startLocalHarnessBridgeInBackground();
-
-  // Initialize UI updater (checks for updates in background)
-  if (config.useBundledUI) {
-    void initializeUIUpdater();
-  }
-  // Start version checker to auto-reload on new deployments
-  startVersionChecker();
 
   // Start meeting detector (macOS only, event-driven)
   startMeetingDetectorInBackground();
@@ -216,18 +236,10 @@ async function initializeApp(): Promise<void> {
   registerGlobalShortcuts();
   initRecordingPillVisibility();
 
-  initClawOverlayAuthGate();
-
   setupAppStateListeners();
 
-  app.on('activate', async () => {
-    const mainWindow = getMainWindow();
-    if (mainWindow) {
-      mainWindow.show();
-    } else {
-      await createMainWindow();
-      setWindowReferences();
-    }
+  app.on('activate', () => {
+    void openOrganizationWindow();
   });
 }
 
@@ -287,7 +299,13 @@ app.on('web-contents-created', (_event, webContents) => {
     // Xyne's own pages, in their own partition, keep the script whatever the mark:
     // it is how a Xyne page knows it is in a panel and shows only what fits one.
     const features = typeof params.webpreferences === 'string' ? params.webpreferences : '';
-    const ownPage = params.partition === 'persist:xyne-spaces';
+    const ownPage = params.partition === XYNE_SPACES_PARTITION;
+    // A page names the app's partitions; each organization has its own of each.
+    if (params.partition === XYNE_SPACES_PARTITION || params.partition === BROWSER_TABS_PARTITION) {
+      const partition = orgPartition(params.partition);
+      params.partition = partition;
+      webPreferences.partition = partition;
+    }
     if (!ownPage && /(^|,)\s*xyneSurface=(sdlc|plain)\s*(,|$)/.test(features)) {
       delete webPreferences.preload;
       log.info('[Main] Plain browsing page: no webview preload');
@@ -398,7 +416,7 @@ if (gotTheLock) {
 }
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
+  if (process.platform !== 'darwin' && !isSwitchingOrganization()) {
     app.quit();
   }
 });

@@ -5,7 +5,6 @@ import Store from 'electron-store';
 import log from 'electron-log/main';
 import { config } from '../app/config';
 import { getIsQuitting } from '../app/app-state';
-import { getBundledUIUrl } from './custom-protocol';
 import { registerAppOwnedWindow } from './request-interceptor';
 import { browserSettingsService } from './browser-settings';
 import { setCallWindowActive } from './recording-controller';
@@ -14,6 +13,7 @@ import { callInvitePath, isSafeInAppPath } from '../utils/validation';
 import { isMainWindowSender } from '../ipc/handlers';
 import { registerScreenPickerWindow } from './screen-picker';
 import { onSessionCleared } from './cookies';
+import { onOrgDeactivating, orgSession } from '../org/org-context';
 
 /**
  * The call window: a call running in its own top-level window (as in Slack
@@ -245,9 +245,7 @@ function isOwnedBy(owner: CallWindowOwner): boolean {
 
 function routeUrl(workspaceId: string | null): string {
   const query = workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : '';
-  return config.useBundledUI
-    ? `${getBundledUIUrl()}${ROUTE_PATH.slice(1)}${query}`
-    : `${new URL(ROUTE_PATH, config.FRONTEND_URL).toString()}${query}`;
+  return `${new URL(ROUTE_PATH, config.FRONTEND_URL).toString()}${query}`;
 }
 
 function isOwnRoute(rawUrl: string): boolean {
@@ -267,8 +265,7 @@ function isOwnRoute(rawUrl: string): boolean {
 function isAppOrigin(rawUrl: string): boolean {
   try {
     const target = new URL(rawUrl);
-    if (target.origin === new URL(config.FRONTEND_URL).origin) return true;
-    return config.useBundledUI && target.protocol === new URL(getBundledUIUrl()).protocol;
+    return target.origin === new URL(config.FRONTEND_URL).origin;
   } catch {
     return false;
   }
@@ -457,6 +454,7 @@ function createCallWindow(owner: CallWindowOwner): BrowserWindow {
       nodeIntegration: false,
       contextIsolation: true,
       preload: path.join(__dirname, '..', 'preload.js'),
+      session: orgSession(),
       spellcheck: true,
       // A call in a background window must keep sending audio and video.
       backgroundThrottling: false,
@@ -661,6 +659,11 @@ function discardForSignOut(): void {
 
 export function setupCallWindowHandlers(): void {
   onSessionCleared(discardForSignOut);
+  // A kept window holds the session of the organization it was opened in.
+  onOrgDeactivating(() => {
+    publishEndedIfLive(null);
+    destroyCallWindow();
+  });
 
   ipcMain.handle('call-window:open', (event, payload: unknown) => {
     if (!isMainWindowSender(event)) throw new Error('Unauthorized sender');

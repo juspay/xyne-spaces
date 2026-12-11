@@ -5,24 +5,17 @@
   "main": "dist/app/main.js",
   "scripts": {
     "dev": "tsc && cross-env NODE_ENV=development electron .",
-    "dev:bundled": "tsc && cross-env NODE_ENV=development USE_BUNDLED_UI=true electron .",
-    "dev:fresh": "pnpm run clear-ui-data && pnpm run dev:bundled",
     "dev:watch": "concurrently \"tsc -w\" \"cross-env NODE_ENV=development nodemon --watch dist --watch ../dashboard --exec electron .\"",
-    "build:dashboard": "cross-env NODE_OPTIONS=--max-old-space-size=16384 pnpm --filter xyne-spaces-dashboard run build",
     "build:mic-monitor": "bash native/mic-monitor/build.sh",
     "build:transit-key": "bash native/transit-key/build.sh",
     "build:mac": "pnpm run build:mic-monitor && pnpm run build:transit-key && tsc && electron-builder --config build.prod.json",
     "build:win": "tsc && electron-builder --config build.prod.json --win nsis --x64",
     "build:win:arm64": "tsc && electron-builder --config build.prod.json --win nsis --arm64",
-    "build:sandbox:mac": "pnpm run build:mic-monitor && pnpm run build:transit-key && tsc && electron-builder --config build.sbx.json",
-    "build:sandbox:win": "tsc && electron-builder --config build.sbx.json --win nsis --x64",
-    "copy-ui": "rimraf ui-active && cpy \"../dashboard/dist/**\" ui-active",
-    "clear-ui-data": "rimraf ~/Library/Application\\ Support/xyne-spaces-electron/ui-data/",
     "lint": "eslint 'src/**/*.{ts,tsx,js}'",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "clean": "rimraf dist release ui-active"
+    "clean": "rimraf dist release"
   },
   "keywords": [
     "electron",
@@ -50,20 +43,15 @@
     "form-data": "4.0.6",
     "node-fetch": "2.7.0",
     "systeminformation": "5.33.19",
-    "tar": "7.5.21",
-    "uuid": "11.1.1",
-    "yauzl": "3.4.0"
+    "uuid": "11.1.1"
   },
   "devDependencies": {
     "@types/form-data": "2.5.2",
     "@types/node-fetch": "2.6.13",
-    "@types/tar": "6.1.13",
     "@types/uuid": "10.0.0",
-    "@types/yauzl": "3.4.0",
     "@typescript-eslint/eslint-plugin": "7.18.0",
     "@typescript-eslint/parser": "7.18.0",
     "concurrently": "9.2.4",
-    "cpy-cli": "7.0.0",
     "cross-env": "10.1.0",
     "electron": "42.11.18",
     "electron-builder": "26.15.3",

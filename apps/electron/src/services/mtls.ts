@@ -1,11 +1,11 @@
 import { app } from 'electron';
-import * as fs from 'fs';
 import { keychain } from '../keychain';
 import log from 'electron-log/main';
 import { Logger } from './logger/Logger';
 import { EnrollmentEvent } from './logger/enrollment-events';
 import { config } from '../app/config';
-import { deviceCaCommonName, deviceCaPath } from '../keychain/deviceCa';
+import { deviceCaCommonName, deviceCaPem } from '../keychain/deviceCa';
+import { onOrgActivated } from '../org/org-context';
 
 export function normalizeCertificateRequestHostname(target: string): string | null {
     const value = target.trim();
@@ -132,23 +132,24 @@ export async function setupMTLS() {
         }
     });
 
-    // Try to install Root CA if it exists
+    onOrgActivated(() => void installDeviceCa());
+}
 
+// Each organization's device CA is installed when the organization comes into use.
+async function installDeviceCa(): Promise<void> {
     try {
-        const caPath = deviceCaPath();
-
-        if (fs.existsSync(caPath)) {
-            const caContent = fs.readFileSync(caPath, 'utf8');
+        const caContent = deviceCaPem();
+        if (caContent) {
             // We don't want to prompt for password every time, so maybe we should check if it's already trusted?
             // But keychain.installRootCA uses `security add-trusted-cert` which might prompt.
             // For now, let's just try to install it.
             // Note: This will likely prompt the user for their password on every launch if not handled carefully.
             // Ideally, we should check if it's already in the keychain.
             // But per request, we are calling it.
-            log.info('Attempting to install Root CA from:', caPath);
+            log.info('Attempting to install the organization Root CA');
             await keychain.installRootCA(caContent);
         } else {
-            log.warn('Root CA not found at:', caPath);
+            log.warn('The organization has no Root CA');
         }
     } catch (error) {
         log.error('Failed to install Root CA:', error);

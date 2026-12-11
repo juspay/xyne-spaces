@@ -1,4 +1,5 @@
-import { BrowserWindow, screen, session, ipcMain } from 'electron';
+import { BrowserWindow, screen, ipcMain } from 'electron';
+import { orgSession } from '../org/org-context';
 import path from 'path';
 import log from 'electron-log/main';
 import { Logger } from './logger/Logger';
@@ -15,7 +16,7 @@ const POPUP_MARGIN = 16;
 const AUTO_DISMISS_MS = 15_000;
 
 async function isUserLoggedIn(): Promise<boolean> {
-  const cookies = await session.defaultSession.cookies.get({});
+  const cookies = await orgSession().cookies.get({});
   return cookies.some((c) => c.name === 'xyne_pending_auth' && c.value);
 }
 

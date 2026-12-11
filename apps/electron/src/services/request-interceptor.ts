@@ -1,6 +1,14 @@
 import log from 'electron-log/main';
-import { session, BrowserWindow, app, webContents } from 'electron';
-import { config, FIRST_PARTY_HOSTS, isFirstPartyHostname } from '../app/config';
+import { BrowserWindow, app, session, webContents } from 'electron';
+import { config, firstPartyHosts, isFirstPartyHostname } from '../app/config';
+import { activeOrg } from '../org/active-org';
+import {
+  onOrgActivated,
+  onOrgDeactivating,
+  orgBrowserTabsSession,
+  orgPanelSession,
+  orgSession,
+} from '../org/org-context';
 import { clearAllCookies } from './cookies';
 import path from 'path';
 import { existsSync, mkdirSync } from 'fs';
@@ -27,16 +35,16 @@ export function setCachedUser(email: string): void {
 }
 
 /**
- * Called once at startup. Reads the persisted JWT cookie so the email is
+ * Called when an organization comes into use. Reads the persisted JWT cookie so the email is
  * available even when the user never re-logs in after an app update/restart.
  */
-export async function hydrateCachedUserFromCookies(): Promise<void> {
+async function hydrateCachedUserFromCookies(): Promise<void> {
   try {
-    const workspaceCookies = await session.defaultSession.cookies.get({ name: 'xyne_last_workspace' });
+    const workspaceCookies = await orgSession().cookies.get({ name: 'xyne_last_workspace' });
     const workspaceId = workspaceCookies[0]?.value;
     if (!workspaceId) return;
 
-    const tokenCookies = await session.defaultSession.cookies.get({ name: `xyne_ws_${workspaceId}_token` });
+    const tokenCookies = await orgSession().cookies.get({ name: `xyne_ws_${workspaceId}_token` });
     const token = tokenCookies[0]?.value;
     if (!token) return;
 
@@ -60,7 +68,7 @@ export async function hydrateCachedUserFromCookies(): Promise<void> {
  * See: https://github.com/electron/electron/issues/23273
  */
 function setupDownloadHandler(): void {
-  session.defaultSession.on('will-download', (_event, item, _webContents) => {
+  orgSession().on('will-download', (_event, item, _webContents) => {
     const downloadsPath = app.getPath('downloads');
     if (!existsSync(downloadsPath)) {
       mkdirSync(downloadsPath, { recursive: true });
@@ -82,7 +90,7 @@ function setupDownloadHandler(): void {
 }
 
 /**
- * Sets up a User-Agent rewrite on the `persist:xyne-spaces` partition — the
+ * Sets up a User-Agent rewrite on the organization's `persist:xyne-spaces` partition — the
  * session used by Xyne-internal tabs inside the browser panel.
  *
  * Why: `authV2Controller.detectPlatform` classifies a request as `electron`
@@ -97,8 +105,8 @@ function setupDownloadHandler(): void {
  * Contract: do NOT attach an `X-Platform: electron` header to this
  * session — that would bypass the UA strip and reintroduce the hijack.
  */
-export function setupXyneSpacesInterceptor(): void {
-  const xyneSpacesSession = session.fromPartition('persist:xyne-spaces');
+function setupXyneSpacesInterceptor(): void {
+  const xyneSpacesSession = orgPanelSession();
 
   const xyneOriginUrls = [
     config.BACKEND_URL,
@@ -184,7 +192,6 @@ export function isFirstPartyUrl(rawUrl: string | undefined): boolean {
   if (!rawUrl) return false;
   try {
     const { protocol, hostname } = new URL(rawUrl);
-    if (protocol.startsWith('xyne-spaces')) return true;              // bundled UI custom scheme
     if (protocol === 'file:') return true;                            // bundled local HTML
     if (protocol === 'https:' && isFirstPartyHostname(hostname)) return true;
     if ((protocol === 'http:' || protocol === 'https:') && (hostname === 'localhost' || hostname === '127.0.0.1')) return true;
@@ -204,11 +211,14 @@ const isPageFullscreen = (
   permission: string,
 ): boolean => allowed && permission === 'fullscreen' && webContents?.getType() === 'webview';
 
+const guardedSessions = new WeakSet<Electron.Session>();
+
 function installMediaPermissionGuard(
   targetSession: Electron.Session,
   label: string,
   { pageFullscreen = false }: { pageFullscreen?: boolean } = {},
 ): void {
+  guardedSessions.add(targetSession);
   targetSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
     if (isPageFullscreen(pageFullscreen, webContents, permission)) {
       callback(true);
@@ -258,20 +268,17 @@ function installMediaPermissionGuard(
   });
 }
 function setupMediaPermissionGuard(): void {
-  installMediaPermissionGuard(session.defaultSession, 'default');
-  installMediaPermissionGuard(session.fromPartition('persist:xyne-spaces'), 'xyne-spaces');
-  installMediaPermissionGuard(session.fromPartition('persist:browser-tabs'), 'browser-tabs', {
+  installMediaPermissionGuard(orgSession(), 'default');
+  installMediaPermissionGuard(orgPanelSession(), 'xyne-spaces');
+  installMediaPermissionGuard(orgBrowserTabsSession(), 'browser-tabs', {
     pageFullscreen: true,
-  });
-  app.on('session-created', (createdSession) => {
-    installMediaPermissionGuard(createdSession, 'dynamic');
   });
 }
 
 // CSP source list for the first-party hosts: a ".example.com" entry becomes the
 // wildcard "*.example.com" plus the bare domain.
 function firstPartyCspSources(scheme: string): string {
-  return FIRST_PARTY_HOSTS.flatMap((host) =>
+  return firstPartyHosts().flatMap((host) =>
     host.startsWith('.') ? [`${scheme}://*${host}`, `${scheme}://${host.slice(1)}`] : [`${scheme}://${host}`],
   ).join(' ');
 }
@@ -317,7 +324,7 @@ function installFrontendCsp(): void {
 
   if (cspTargets.length === 0) return;
 
-  session.defaultSession.webRequest.onHeadersReceived(
+  orgSession().webRequest.onHeadersReceived(
     { urls: cspTargets },
     (details, callback) => {
       const headers: Record<string, string[]> = { ...(details.responseHeaders ?? {}) };
@@ -333,16 +340,43 @@ function installFrontendCsp(): void {
   );
 }
 
+const preparedOrgs = new Set<string>();
+
 /**
- * Sets up request and response interception
+ * Sets up request and response interception for each organization as it comes into use.
  */
 export function setupRequestInterceptor(): void {
+  // The app's own local pages (the recorder, the pills, the pickers) run in the default session.
+  installMediaPermissionGuard(session.defaultSession, 'default');
+  app.on('session-created', (createdSession) => {
+    if (!guardedSessions.has(createdSession)) installMediaPermissionGuard(createdSession, 'dynamic');
+  });
+  onOrgActivated(() => {
+    prepareOrgSessions();
+    void hydrateCachedUserFromCookies();
+  });
+  onOrgDeactivating(() => {
+    cachedUserEmail = null;
+  });
+}
+
+// An organization's sessions are its own, so their handlers are installed once per launch.
+function prepareOrgSessions(): void {
+  const orgId = activeOrg()?.config.id;
+  if (!orgId) return;
+  if (preparedOrgs.has(orgId)) {
+    setCustomScreenPickerEnabled(false);
+    return;
+  }
+  preparedOrgs.add(orgId);
+
   // Set up download handler first to prevent "Save As" dialog issues
   setupDownloadHandler();
   setupMediaPermissionGuard();
   installFrontendCsp();
+  setupXyneSpacesInterceptor();
   
-  session.defaultSession.webRequest.onBeforeSendHeaders(
+  orgSession().webRequest.onBeforeSendHeaders(
     { urls: [
       `${config.BACKEND_URL}/*`,
       `${config.FRONTEND_URL}/*`,
@@ -368,10 +402,14 @@ export function setupRequestInterceptor(): void {
     }
   );
 
-  session.defaultSession.webRequest.onHeadersReceived(
+  orgSession().webRequest.onHeadersReceived(
     { urls: [`${config.BACKEND_URL}/*`] },
     (details, callback) => {
-      if (details.url.includes('/logout') && details.statusCode === 200) {
+      if (
+        details.url.includes('/logout') &&
+        details.statusCode === 200 &&
+        activeOrg()?.config.id === orgId
+      ) {
         void clearAllCookies('logout_response');
       }
 
@@ -384,7 +422,7 @@ export function setupRequestInterceptor(): void {
   // CustomLiveKitRoom will call setCustomScreenPickerEnabled(true) if CAC enables the custom picker.
   setCustomScreenPickerEnabled(false);
 
-  session.defaultSession.webRequest.onErrorOccurred(
+  orgSession().webRequest.onErrorOccurred(
     { urls: [`${config.BACKEND_URL}/*`] },
     (details) => {
       Logger.error(EnrollmentEvent.NETWORK_ERROR, {
@@ -412,7 +450,7 @@ function requestingWindow(frame: Electron.WebFrameMain | null): BrowserWindow | 
  * Called on startup and re-called after a native OS picker fallback completes.
  */
 function setupDisplayMediaHandler(): void {
-  session.defaultSession.setDisplayMediaRequestHandler((request, callback) => {
+  orgSession().setDisplayMediaRequestHandler((request, callback) => {
     const safeCallback = (streams: Electron.Streams): void => {
       try {
         callback(streams);
@@ -439,7 +477,7 @@ export function setCustomScreenPickerEnabled(enabled: boolean): void {
     // useSystemPicker: true tells Electron to use the native macOS picker.
     // The handler is still registered but never actually invoked when the
     // system picker is available — macOS handles the entire flow natively.
-    session.defaultSession.setDisplayMediaRequestHandler(
+    orgSession().setDisplayMediaRequestHandler(
       (_request, callback) => {
         callback({ video: true, audio: true, useSystemPicker: true } as unknown as Electron.Streams);
       },

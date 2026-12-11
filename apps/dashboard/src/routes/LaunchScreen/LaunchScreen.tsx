@@ -1,6 +1,7 @@
 import { ReactElement, useEffect, useState, useRef } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { DEEP_LINK_PROTOCOL } from '../../config';
+import { withLinkHost } from '../../components/OpenInDesktopApp/OpenInDesktopApp.utils';
 
 const LaunchScreen = (): ReactElement => {
   const [searchParams] = useSearchParams();
@@ -44,6 +45,7 @@ const LaunchScreen = (): ReactElement => {
     deepLink += cleanPath;
     targetPath = path.startsWith('/') ? path : `/${path}`;
   }
+  deepLink = withLinkHost(deepLink);
 
   // Track if the window lost focus (implies app opened or dialog shown)
   const hasLostFocus = useRef(false);

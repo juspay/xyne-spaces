@@ -1,4 +1,6 @@
-import { app, session, shell, type DownloadItem, type WebContents } from 'electron';
+import { app, shell, type DownloadItem, type WebContents } from 'electron';
+import { activeOrg } from '../org/active-org';
+import { onOrgActivated, orgBrowserTabsSession } from '../org/org-context';
 import { execFile } from 'child_process';
 import { randomUUID } from 'crypto';
 import { existsSync, promises as fs } from 'fs';
@@ -16,7 +18,6 @@ const execFileAsync = promisify(execFile);
  * could gets Electron's own handling, as it always did.
  */
 
-const BROWSER_TABS_PARTITION = 'persist:browser-tabs';
 /** How often progress is passed on while a file comes in. */
 const PROGRESS_EVERY_MS = 250;
 
@@ -126,9 +127,20 @@ function report(id: string, download: Download, state: DownloadState): void {
   });
 }
 
+const watchedOrgs = new Set<string>();
+
 /** Saves downloads from the in-app browsers' pages, for windows that show them. */
 export function setupBrowserDownloads(): void {
-  session.fromPartition(BROWSER_TABS_PARTITION).on('will-download', (_event, item, page) => {
+  onOrgActivated(() => {
+    const orgId = activeOrg()?.config.id;
+    if (!orgId || watchedOrgs.has(orgId)) return;
+    watchedOrgs.add(orgId);
+    watchBrowserTabsDownloads();
+  });
+}
+
+function watchBrowserTabsDownloads(): void {
+  orgBrowserTabsSession().on('will-download', (_event, item, page) => {
     const host = page?.hostWebContents;
     if (!host || host.isDestroyed() || !showingWindows.has(host.id)) {
       log.info('[BrowserDownloads] Left to Electron', {

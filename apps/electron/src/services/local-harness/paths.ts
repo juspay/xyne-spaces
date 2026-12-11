@@ -1,14 +1,10 @@
 import { mkdirSync } from 'fs';
 import { join } from 'path';
-import { app } from 'electron';
-
-let cached: string | null = null;
+import { orgDataPath } from '../../org/org-context';
 
 export function localHarnessWorkspaceDir(): string {
-  if (cached) return cached;
-  const dir = join(app.getPath('userData'), 'local-harness', 'workspace');
+  const dir = orgDataPath('local-harness', 'workspace');
   mkdirSync(dir, { recursive: true });
-  cached = dir;
   return dir;
 }
 

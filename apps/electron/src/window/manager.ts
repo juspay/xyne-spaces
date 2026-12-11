@@ -2,6 +2,7 @@ import { BrowserWindow, shell, Menu, MenuItem, app, dialog, screen } from 'elect
 import path from 'path';
 import log from 'electron-log/main';
 import { config } from '../app/config';
+import { orgSession } from '../org/org-context';
 import { getIsQuitting } from '../app/app-state';
 import { setMainWindow as setDeepLinksMainWindow } from '../services/deep-links';
 import { setupPermissionRequestOnFocus } from '../services/media-permission';
@@ -9,7 +10,6 @@ import {
   registerAppOwnedWindow,
   setMainWindow as setInterceptorMainWindow,
 } from '../services/request-interceptor';
-import { getBundledUIUrl } from '../services/custom-protocol';
 import { browserSettingsService } from '../services/browser-settings';
 import { getCreateOptions, applyPostCreate, track, saveNow } from './window-state';
 import { callInvitePath } from '../utils/validation';
@@ -402,7 +402,6 @@ export function setWindowReferences(): void {
 export async function loadApp(window: BrowserWindow) {
   log.info('[WindowManager] loadApp called');
   log.info('[WindowManager] config.enableMtls:', config.enableMtls);
-  log.info('[WindowManager] config.useBundledUI:', config.useBundledUI);
 
   const loadingPage = path.join(__dirname, '..', '..', 'assets', 'loading.html');
   await window.loadFile(loadingPage);
@@ -439,21 +438,10 @@ export async function loadApp(window: BrowserWindow) {
     });
   });
 
-  if (config.useBundledUI) {
-    const bundledUrl = getBundledUIUrl();
-    Logger.info(EnrollmentEvent.DASHBOARD_LOAD, {
-      url: bundledUrl,
-    });
-    await loadUrl(window, bundledUrl, dashboardLoad);
-    return;
-  }
-  else {
-    Logger.info(EnrollmentEvent.DASHBOARD_LOAD, {
-      url: config.FRONTEND_URL,
-    });
-    await loadUrl(window, config.FRONTEND_URL, dashboardLoad);
-    return;
-  }
+  Logger.info(EnrollmentEvent.DASHBOARD_LOAD, {
+    url: config.FRONTEND_URL,
+  });
+  await loadUrl(window, config.FRONTEND_URL, dashboardLoad);
 }
 
 /**
@@ -478,6 +466,7 @@ export async function createMainWindow(options?: { inactive?: boolean }): Promis
       contextIsolation: true,
       webviewTag: true,
       preload: path.join(__dirname, '..', 'preload.js'),
+      session: orgSession(),
       spellcheck: true,
     },
   });
@@ -790,6 +779,7 @@ export async function certificateHealthCheck(): Promise<boolean> {
       nodeIntegration: false,
       contextIsolation: true,
       preload: path.join(__dirname, '..', 'preload.js'),
+      session: orgSession(),
     },
   });
   // Certificate exists, validate it before loading dashboard

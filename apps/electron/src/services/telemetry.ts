@@ -5,7 +5,11 @@
  * Metrics are sent to the OTel Collector via OTLP/HTTP protocol.
  */
 
-import { MeterProvider, PeriodicExportingMetricReader } from '@opentelemetry/sdk-metrics';
+import {
+  MeterProvider,
+  PeriodicExportingMetricReader,
+  type PushMetricExporter,
+} from '@opentelemetry/sdk-metrics';
 import { OTLPMetricExporter } from '@opentelemetry/exporter-metrics-otlp-http';
 import { resourceFromAttributes } from '@opentelemetry/resources';
 import { ATTR_SERVICE_NAME, SEMRESATTRS_SERVICE_INSTANCE_ID } from '@opentelemetry/semantic-conventions';
@@ -20,12 +24,49 @@ const store = new Store<{deviceId: string}>({});
 const preProdEnabled = store.get(config.preProdKey, false) as boolean;
 
 // OpenTelemetry Configuration
-export const OTEL_METRICS_ENDPOINT = `${config.UNPROTECTED_URL}/godel/v1/metrics`;
+const metricsEndpoint = (): string =>
+  config.UNPROTECTED_URL ? `${config.UNPROTECTED_URL}/godel/v1/metrics` : '';
 export const OTEL_SERVICE_NAME = preProdEnabled ? 'xyne-spaces-desktop-preprod' : 'xyne-spaces-desktop';
 export const OTEL_EXPORT_INTERVAL_MS = 10000; // Default: 10 seconds
 
 // Track the meter provider instance for cleanup
 let meterProviderInstance: MeterProvider | null = null;
+
+/**
+ * Exports to the collector of the organization in use: a new OTLP exporter whenever that
+ * endpoint changes, and nothing while no organization is chosen.
+ */
+class OrgMetricExporter implements PushMetricExporter {
+  private url = '';
+  private exporter: OTLPMetricExporter | null = null;
+
+  private current(): OTLPMetricExporter | null {
+    const url = metricsEndpoint();
+    if (url !== this.url) {
+      void this.exporter?.shutdown().catch(() => undefined);
+      this.exporter = url ? new OTLPMetricExporter({ url, timeoutMillis: 10000 }) : null;
+      this.url = url;
+    }
+    return this.exporter;
+  }
+
+  export(...[metrics, resultCallback]: Parameters<PushMetricExporter['export']>): void {
+    const exporter = this.current();
+    if (!exporter) {
+      resultCallback({ code: 0 });
+      return;
+    }
+    exporter.export(metrics, resultCallback);
+  }
+
+  forceFlush(): Promise<void> {
+    return this.exporter?.forceFlush() ?? Promise.resolve();
+  }
+
+  shutdown(): Promise<void> {
+    return this.exporter?.shutdown() ?? Promise.resolve();
+  }
+}
 
 /**
  * Initialize OpenTelemetry metrics provider
@@ -44,12 +85,7 @@ export function initializeTelemetry(): void {
       [SEMRESATTRS_SERVICE_INSTANCE_ID]: getOrGenerateDeviceId(),
     });
 
-    // Create OTLP/HTTP exporter
-    const metricExporter = new OTLPMetricExporter({
-      url: OTEL_METRICS_ENDPOINT,
-      // Timeout for export requests
-      timeoutMillis: 10000,
-    });
+    const metricExporter = new OrgMetricExporter();
 
     // Create meter provider with periodic export
     meterProviderInstance = new MeterProvider({
