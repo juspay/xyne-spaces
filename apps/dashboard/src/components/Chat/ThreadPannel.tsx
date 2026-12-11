@@ -1212,7 +1212,7 @@ export const ThreadMessages = ({
           {!hideTabBar && (
             <div className='w-full pl-2 pr-3 py-3 bg-background'>
               <div className='flex items-center justify-between gap-2'>
-                <TabsList aria-label='Thread' className='min-w-0'>
+                <TabsList aria-label='Thread' className='min-w-0 px-0.5'>
                   {/* Replies Tab */}
                   <TabsTrigger value='replies' className='flex-none'>
                     <ChatDefault size={14} data-icon='inline-start' />
@@ -1863,7 +1863,7 @@ export const ThreadMessages = ({
               <div className='relative flex justify-between w-full'>
                 {/* Tabs List */}
                 <div className='min-w-0'>
-                  <TabsList aria-label='Ticket thread'>
+                  <TabsList aria-label='Ticket thread' className='px-0.5'>
                     {tabs.map(tab => (
                       <TabsTrigger key={tab.value} value={tab.value} className='flex-none'>
                         {tab.icon && (

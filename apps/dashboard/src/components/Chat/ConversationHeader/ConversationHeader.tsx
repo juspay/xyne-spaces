@@ -750,7 +750,13 @@ const ConversationHeader = ({
         </div>
       </div>
       <Tabs value={activeTab || 'chat'}>
-        <TabsList ref={tabDrag.listRef} aria-label='Channel tabs' style={APP_NO_DRAG_STYLE}>
+        {/* px-0.5 lines the tab icons up with the star in the title row */}
+        <TabsList
+          ref={tabDrag.listRef}
+          aria-label='Channel tabs'
+          className='px-0.5'
+          style={APP_NO_DRAG_STYLE}
+        >
           {channelTabs?.map(tab => (
             <span
               key={tab.value}
