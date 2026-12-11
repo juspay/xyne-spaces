@@ -103,6 +103,7 @@ import {
 import { Link2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { AskAiRatingButtons } from '../../../AIScreen/AskAiRatingButtons';
+import { isOwnImageSrc, RemoteImageLink } from '../../../Markdown/AnswerImage';
 
 const Highchart = lazy(() => import('../../../../components/Charts/TimeSeriesChart'));
 const HighBarChart1D = lazy(() => import('../../../../components/Charts/BarChart1D'));
@@ -371,6 +372,9 @@ const ImageWithDownload = ({
       }
     })();
   };
+
+  // Only our own images load; a remote one becomes a link (AnswerImage).
+  if (!isOwnImageSrc(src)) return <RemoteImageLink src={src ?? ''} alt={alt} />;
 
   return (
     <div className='relative inline-block max-w-full group'>
