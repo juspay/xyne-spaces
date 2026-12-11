@@ -843,7 +843,9 @@ export function AISidebar({
               icon={ChatPlus as NavIcon}
               label='New Chat'
               active={isNewChatActive}
-              onClick={onCreateChat}
+              // Called, not passed: as a handler the click event lands in `projectId`, and a
+              // plain new chat then tries to join a "project" that is a MouseEvent.
+              onClick={() => onCreateChat()}
             />
             {primaryNavItems.map(({ key, label, description, icon: Icon, to, trackName }) => {
               const isActive = routedActiveItem?.key === key;

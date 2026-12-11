@@ -10,6 +10,7 @@ import {
   deviceClient,
   forgetDevice,
   HttpError,
+  runSignature,
   toolSignature,
   type ConnectionDelegation,
   type ConnectionFeature,
@@ -171,6 +172,18 @@ export function clawToolSignature(
   user: ClawPasskeyUser = signedInPasskeyUser(),
 ): Promise<string> {
   return signWithClawDevice(() => toolSignature(call), user);
+}
+
+/**
+ * The device signature that lets a run start in `conversationId` — the same proof sending a
+ * message makes. Answering a card continues the task in a run the SERVER starts, which has no
+ * browser of its own: sign it here, from the click, and the continuation needs no second step.
+ */
+export function clawRunSignature(
+  conversationId: string,
+  user: ClawPasskeyUser = signedInPasskeyUser(),
+): Promise<string> {
+  return signWithClawDevice(() => runSignature(conversationId), user);
 }
 
 /**

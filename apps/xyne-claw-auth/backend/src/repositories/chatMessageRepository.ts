@@ -228,6 +228,11 @@ export const chatMessageRepository = {
     return null;
   },
 
+  /** Just the row's status — what a resume checks before starting a second run onto it. */
+  statusById: async (id: string): Promise<string | null> =>
+    (await prisma.chatMessage.findUnique({ where: { id }, select: { status: true } }))?.status ??
+    null,
+
   findByConversation: (conversationId: string) =>
     prisma.chatMessage.findMany({
       where: { conversationId },

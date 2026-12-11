@@ -80,3 +80,23 @@ export async function startAfterApproval(request: ClawApprovalRequest): Promise<
     body: JSON.stringify({ token: request.retryToken, deviceSignature }),
   });
 }
+
+/**
+ * The /ai counterpart. Answering a question card continues the task in a run the SERVER
+ * starts, which carries no signature of this browser's, so the data plane refuses it and
+ * claw-auth parks it against the assistant row (lib/xyne-ai-continuation.ts).
+ *
+ * Sign a run for this conversation and resume the parked continuation onto the same row.
+ * The signature is made HERE, at the click: it lives two minutes, so it cannot be prepared
+ * when the card is answered and used later.
+ */
+export async function resumeContinuation(
+  assistantMessageId: string,
+  conversationId: string,
+): Promise<void> {
+  const deviceSignature = await runSignature(conversationId);
+  await clawRequest('/api/v1/approval-retry/ai-continuation', {
+    method: 'POST',
+    body: JSON.stringify({ assistantMessageId, deviceSignature }),
+  });
+}

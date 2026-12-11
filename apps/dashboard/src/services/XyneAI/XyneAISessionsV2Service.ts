@@ -435,7 +435,10 @@ export async function fetchV2ConversationMessages(
     // An answer still holding markers after openTransitHistory: locked for this browser, or gone.
     const unopened = !isUser && msg.status !== 'failed' && msg.content.includes('⟦ref:');
     const errorInfo =
-      approvalFailure?.code === 'CLAW_DEVICE_REQUIRED'
+      approvalFailure?.code === 'CLAW_DEVICE_REQUIRED' ||
+      // A continuation the server could not sign: the card's answers are kept, and the
+      // turn carries a button that signs for this conversation and resumes it.
+      approvalFailure?.code === 'CONTINUATION_RESUMABLE'
         ? approvalFailure
         : unopened
           ? response.data.historyLocked
@@ -540,12 +543,20 @@ export async function updateV2Conversation(
  * `null` is meaningful here and must reach the wire, so it must never be
  * dropped by a caller spreading an optional object.
  */
+/** A project id, or null to take the chat out of its project. Anything else is a caller bug. */
+export function projectIdForMove(projectId: unknown): string | null {
+  if (projectId === null || projectId === undefined) return null;
+  return typeof projectId === 'string' && projectId.trim() ? projectId : null;
+}
+
 export async function moveV2ConversationToProject(
   conversationId: string,
   projectId: string | null,
   agentSlug?: string | null,
 ): Promise<void> {
-  await updateV2Conversation(conversationId, { projectId }, agentSlug);
+  // A handler passed straight to onClick sends a MouseEvent here. The request that made
+  // would fail, and the user saw "could not be added to the project" on a plain new chat.
+  await updateV2Conversation(conversationId, { projectId: projectIdForMove(projectId) }, agentSlug);
 }
 
 // --- Chat projects ---------------------------------------------------------

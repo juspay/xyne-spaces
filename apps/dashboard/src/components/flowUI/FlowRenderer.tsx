@@ -17,9 +17,14 @@ import type {
   ValidationRule,
 } from '@xyne/shared';
 import { validateFlowDefinition, formatValidationErrors } from '@xyne/shared';
-import { flowActionService, signedWriteAction } from '@/services/flowActionService';
+import {
+  flowActionService,
+  signedWriteAction,
+  startsSignedContinuation,
+} from '@/services/flowActionService';
 import {
   clawProofErrorText,
+  clawRunSignature,
   clawToolSignature,
   ClawDeviceSigningError,
 } from '@/services/claw/clawDevice';
@@ -318,6 +323,19 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
                 : "Couldn't approve this from this browser. Try again.",
             );
             return false;
+          }
+        } else if (startsSignedContinuation(validatedFlow, action.type)) {
+          // Unsigned is not a reason to drop the answers: the server still stores them and
+          // parks the continuation, and the turn offers to resume it (CONTINUATION_RESUMABLE).
+          // So submit either way — unlike a write, nothing runs here without the proof.
+          try {
+            deviceSignature = await clawRunSignature(conversationId);
+          } catch (signError) {
+            logger.warn(LogEvent.FRONTEND_ERROR, {
+              type: 'claw_device',
+              message: '[claw-device] answers submitted unsigned; the turn will offer to resume',
+              context: [String(signError)],
+            });
           }
         }
 

@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { CONFIG } from "../config.js";
 import type { FlowDefinition } from "xyne-claw-shared";
 import type { DraftAgentSpec } from "../lib/agent-card.js";
+import { draftCardForTurn } from "../lib/agent-draft-card.js";
 import { requireAuth, requireResultToken } from "../middleware/require-auth.js";
 import { matchesAuthenticatedUserId, getRequesterAliases } from "../middleware/pin-user-id-param.js";
 import { resolveCanonicalUserIdOrSelf } from "../lib/users-jit.js";
@@ -2364,13 +2365,17 @@ internalRouter.post("/:streamId/callback", revealAnswerBody, async (req: Request
       | undefined;
     let draftCardFlow: FlowDefinition | undefined;
     let draftContent: string | undefined;
-    if (
-      pendingAgentCard?.variant === "draft" &&
-      pendingAgentCard.agent &&
-      status === "completed" &&
-      !rawResult.trim()
-    ) {
-      const spec = pendingAgentCard.agent;
+    // Both producers of a draft — propose-agent's pendingAgentCard and a queued create-agent
+    // action — render the same card here; threads (webhook.ts) and continuations
+    // (agent-chat.ts) do the same from their own callbacks.
+    const draft = draftCardForTurn({
+      pendingAgentCard,
+      pendingActions,
+      status,
+      hasText: Boolean(rawResult.trim()),
+    });
+    if (draft) {
+      const spec = draft.spec;
       // claw retries callbacks; only the first delivery may create the
       // AgentRequest + append the card (Redis down fails open, like persist).
       // Keyed per assistant reply (not per session) so a later draft in the
@@ -2382,7 +2387,9 @@ internalRouter.post("/:streamId/callback", revealAnswerBody, async (req: Request
         : "OK";
       try {
         const { prepareAgentDraftCard, agentDraftLeadIn } = await import("../lib/agent-card-render.js");
-        draftContent = agentDraftLeadIn(spec);
+        // The lead-in STANDS IN for a turn that has no text of its own (propose-agent aborted
+        // to raise the card). A queued create-agent leaves the agent's own line in place.
+        if (draft.replacesText) draftContent = agentDraftLeadIn(spec);
         if (claimed === "OK") {
           const { resolveXyneAiCardTarget, postFlowCard } = await import("../lib/flow-card-delivery.js");
           const draftTarget = await resolveXyneAiCardTarget({ assistantMessageId });
@@ -2629,6 +2636,9 @@ internalRouter.post("/:streamId/callback", revealAnswerBody, async (req: Request
             "../lib/write-card-render.js"
           );
           for (const raw of pendingActions) {
+            // Already shown as the draft card above. Only when that card actually posted:
+            // if it could not, the generic card is what keeps the action approvable.
+            if (draftCardFlow && raw["tool"] === "create-agent") continue;
             const writeAction = readPendingWriteAction(raw);
             if (!writeAction) continue;
             const flow = await renderXyneAiWriteApprovalCard({
