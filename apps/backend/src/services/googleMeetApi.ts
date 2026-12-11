@@ -11,7 +11,12 @@
  * the entries served here 30 days after the meeting ends.
  */
 
+import { config } from '@/config/env';
+import { getEncryptionProvider } from '@/services/encryption';
+
 const MEET_API = 'https://meet.googleapis.com/v2';
+/** Above the egress proxy's 60 s per page, for a transcript of many pages. */
+const SEALED_ENTRIES_TIMEOUT_MS = 10 * 60_000;
 
 export class GoogleMeetApiError extends Error {
   constructor(
@@ -158,4 +163,34 @@ export function listMeetTranscriptEntries(accessToken: string, transcript: strin
 
 export function listMeetParticipants(accessToken: string, conferenceRecord: string): Promise<MeetParticipant[]> {
   return listAll<MeetParticipant>(accessToken, `${conferenceRecord}/participants`, 'participants', 250, 8);
+}
+
+/**
+ * Every entry of one transcript, fetched by the egress proxy instead of here: its answer is one
+ * string encrypted for the egress lane, which this process relays to the encryption service
+ * (`sealMeetTranscript`) and never reads. Needs the egress gateway (TRANSIT_PROXY_EGRESS_URL).
+ */
+export async function fetchMeetTranscriptEntriesSealed(accessToken: string, transcript: string): Promise<string> {
+  const { transitProxyEgressUrl, transitProxyEgressKeyVersion } = config.internal;
+  if (!transitProxyEgressUrl) throw new Error('Sealed Meet transcripts need the egress gateway (TRANSIT_PROXY_EGRESS_URL)');
+  const { sealed } = await getEncryptionProvider().sealEvent({
+    proxyClient: { role: 'egress', version: transitProxyEgressKeyVersion },
+    body: '',
+    target: { type: 'meet-transcript', transcript, accessToken },
+  });
+  const response = await fetch(`${transitProxyEgressUrl}/deliver`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sealed }),
+    redirect: 'manual',
+    signal: AbortSignal.timeout(SEALED_ENTRIES_TIMEOUT_MS),
+  });
+  // The proxy's own errors are short reasons, never transcript text.
+  if (!response.ok) throw new Error(`Egress proxy answered ${response.status}: ${(await response.text().catch(() => '')).slice(0, 200)}`);
+  const answer = (await response.json()) as { status?: unknown; body?: unknown };
+  const status = typeof answer.status === 'number' ? answer.status : 0;
+  // Meet's error answer is encrypted too: only its status is known here.
+  if (status < 200 || status >= 300) throw new GoogleMeetApiError(status, '(answer encrypted by the egress proxy)');
+  if (typeof answer.body !== 'string') throw new Error('Egress proxy returned no encrypted transcript');
+  return answer.body;
 }

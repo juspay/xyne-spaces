@@ -1,5 +1,5 @@
 import { noteTakerTranscriptService } from '@/services/noteTakerTranscriptService';
-import { type TranscriptEntry, transcriptService } from '@/services/transcriptService';
+import { type SealedTranscriptStats, type TranscriptEntry, transcriptService } from '@/services/transcriptService';
 import { asService } from './base';
 import type { DbCall } from '@/database/db';
 
@@ -25,6 +25,24 @@ export function storeMeetTranscriptAsOwner(
     call,
     "meet transcript worker has no HTTP tenant context; saves the organiser's own meeting transcript on their call",
     () => transcriptService.storeRawTranscript(call.externalId, entries),
+  );
+}
+
+/**
+ * Seals a Meet transcript the egress proxy fetched (its encrypted `pages`) and stores it on the
+ * organiser's call, as the organiser. Null when it has no entries.
+ */
+export function storeSealedMeetTranscriptAsOwner(
+  call: OwnedCall & Pick<DbCall, 'externalId'>,
+  pages: string[],
+  names: Record<string, string>,
+): Promise<SealedTranscriptStats | null> {
+  const workspaceId = call.workspaceId;
+  if (!workspaceId) throw new Error(`Call ${call.id} has no workspace`);
+  return asMeetTranscriptOwner(
+    call,
+    "meet transcript worker has no HTTP tenant context; saves the organiser's own meeting transcript, sealed, on their call",
+    () => transcriptService.storeSealedMeetTranscript(call.externalId, workspaceId, pages, names),
   );
 }
 
