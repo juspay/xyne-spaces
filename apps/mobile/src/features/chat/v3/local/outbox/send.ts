@@ -18,14 +18,18 @@ import { v4 as uuidv4 } from 'uuid';
 
 import type { ChatPendingRetrySurface } from '@/src/observability/logging/events';
 import { mutators } from '@/src/zero/mutators';
+import { queries } from '@/src/zero/queries';
 
 import { pendingRetryReporter } from '../../observability/pendingRetrySink';
 import { currentChatDb } from '../chatDb';
 import type { ChatDb } from '../db/open';
+import { HYDRATE_MS, withTimeout } from '../ops/kinds';
 import { outboxEntry, patchOutbox, putOutbox, removeOutbox, type OutboxEntry } from './store';
 
 /** This run of the app; a `sending` entry from another run may never have reached the server. */
 export const RUN_ID = uuidv4();
+// The run of a `sending` entry whose send nobody follows any more, like an earlier run's.
+const NO_RUN = '';
 
 // Zero retries a `zero` (transient) error itself, so only other errors are rejections.
 const isRejection = (error: unknown): boolean =>
@@ -52,6 +56,57 @@ export function fireOutbox(
   const timestamp = Date.now();
   patchOutbox(db, messageId, { state: 'sending', runId: RUN_ID, timestamp });
 
+  // Only this run's send may change the entry: a later retry owns it from then on.
+  const settle = (patch: Partial<OutboxEntry>): void => {
+    const now = outboxEntry(db, messageId);
+    if (now?.state === 'sending' && now.runId === RUN_ID && now.timestamp === timestamp) {
+      patchOutbox(db, messageId, patch);
+    }
+  };
+
+  if (entry.kind === 'channel') {
+    dispatchOutbox(zero, entry, timestamp, explicitAttachments, settle);
+    return;
+  }
+  // A reply's mutator reads its thread and channel from Zero's memory and throws without pushing
+  // when they are not there, as after a restart before the thread is opened. So they are loaded
+  // first; if that fails the reply waits as `queued` for the next try.
+  hydrateThread(zero, entry).then(
+    () => {
+      const now = outboxEntry(db, messageId);
+      if (now?.state === 'sending' && now.runId === RUN_ID && now.timestamp === timestamp) {
+        dispatchOutbox(zero, entry, timestamp, explicitAttachments, settle);
+      }
+    },
+    () => settle({ state: 'queued' }),
+  );
+}
+
+async function hydrateThread(zero: Zero, entry: OutboxEntry): Promise<void> {
+  const conversation = queries.getConversationById({ conversationId: entry.conversationId });
+  const channel = queries.getChannelById({ channelId: entry.channelId });
+  const [haveConversation, haveChannel] = await Promise.all([
+    zero.run(conversation),
+    zero.run(channel),
+  ]);
+  if (haveConversation && haveChannel) return;
+  await withTimeout(
+    Promise.all([
+      zero.run(conversation, { type: 'complete' }),
+      zero.run(channel, { type: 'complete' }),
+    ]),
+    HYDRATE_MS,
+  );
+}
+
+function dispatchOutbox(
+  zero: Zero,
+  entry: OutboxEntry,
+  timestamp: number,
+  explicitAttachments: boolean,
+  settle: (patch: Partial<OutboxEntry>) => void,
+): void {
+  const { messageId } = entry;
   const attachmentIds = (entry.attachments ?? []).map(a => a.attachmentId);
   const withAttachments = explicitAttachments || attachmentIds.length > 0 ? { attachmentIds } : {};
   const mutation = pendingRetryReporter.dispatch(messageId, () =>
@@ -88,22 +143,22 @@ export function fireOutbox(
         ),
   );
 
-  // Only this run's send may change the entry: a later retry owns it from then on.
-  const settle = (state: 'accepted' | 'failed' | 'queued'): void => {
-    const now = outboxEntry(db, messageId);
-    if (now?.state === 'sending' && now.runId === RUN_ID && now.timestamp === timestamp) {
-      patchOutbox(db, messageId, { state });
-    }
-  };
-  const fail = (error: unknown): void => {
-    if (isRejection(error)) settle('failed');
-  };
   // A `zero` error on the client half means Zero turned the mutation away (offline, or in its
   // error state) without running it, so Zero will not replay it: it waits as `queued` again.
-  const failClient = (error: unknown): void => settle(isRejection(error) ? 'failed' : 'queued');
+  const failClient = (error: unknown): void =>
+    settle({ state: isRejection(error) ? 'failed' : 'queued' });
+  // A `zero` error on the server half means Zero lost its connection with the mutation
+  // outstanding: it may replay it on reconnect, and this send will never hear the answer. The
+  // entry stays `sending`, so it cannot be deleted or retried while it may still land, but as no
+  // run's send, so the outbox sender checks the server before it sends it again.
+  const failServer = (error: unknown): void =>
+    settle(isRejection(error) ? { state: 'failed' } : { runId: NO_RUN });
   // The server half never resolves when the client half fails.
   mutation.client.then(r => r.type === 'error' && failClient(r.error), failClient);
-  mutation.server.then(r => (r.type === 'error' ? fail(r.error) : settle('accepted')), fail);
+  mutation.server.then(
+    r => (r.type === 'error' ? failServer(r.error) : settle({ state: 'accepted' })),
+    failServer,
+  );
 }
 
 /** Sends now when connected; otherwise it waits as `queued` for the outbox sender. */
