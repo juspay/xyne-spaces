@@ -21,7 +21,10 @@ export const flowActionService = {
     messageId: string;
     conversationId: string;
     applyToDraft?: boolean;
-    /** This browser's signature over a write card's tool call (signedWriteAction). */
+    /**
+     * This browser's proof: over a write card's tool call (signedWriteAction), or over the run
+     * a question card's answers continue into (startsSignedContinuation).
+     */
     deviceSignature?: string;
   }): Promise<AppActionResponse> => {
     // Ephemeral cards are never persisted, so the server cannot look up which app
@@ -64,6 +67,22 @@ const SIGNED_WRITE_ACTIONS = new Set([
   'retry-write',
   'retry-continue',
 ]);
+
+/**
+ * Whether submitting this card continues the task in a run claw-auth starts for us
+ * (flow-action.ts, actionType "user-answer" on the /ai surface — dispatchXyneAiContinuationRun).
+ * That run needs a signature of this browser's and the server has none of its own, so the
+ * click signs for the conversation. Every other card returns false: no needless passkey work.
+ */
+export function startsSignedContinuation(
+  flowJSON: FlowDefinition,
+  type: 'submit' | 'inputChange',
+): boolean {
+  const data = flowJSON.data;
+  return (
+    type === 'submit' && data?.['actionType'] === 'user-answer' && data['surface'] === 'xyne-ai'
+  );
+}
 
 /**
  * The tool call a Claw write card's `actionId` would run, when it runs one: the card's

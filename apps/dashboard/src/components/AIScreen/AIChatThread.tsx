@@ -1280,6 +1280,9 @@ function ChatMessageBubble({
               errorInfo={message.errorInfo}
               className='mt-1 rounded-md'
               onApproveAndResend={onApproveAndResend}
+              {...(conversationId
+                ? { continuation: { assistantMessageId: message.id, conversationId } }
+                : {})}
             />
           )}
 

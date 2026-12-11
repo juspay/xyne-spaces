@@ -132,6 +132,18 @@ const ERROR_CLASS_MAPPINGS: ErrorClassMapping[] = [
     retryable: false,
   },
   {
+    // xyne-ai-continuation.ts: answering a card continues the task in a run the SERVER
+    // starts, so it carries no signature of this browser's and the data plane refuses it.
+    // The answers are kept — the card's button signs for the conversation and resumes.
+    // NOT "…approval-required": the matcher takes the first substring hit, and the
+    // device-required entry above would claim it.
+    keywords: ['resume-continuation'],
+    code: 'CONTINUATION_RESUMABLE',
+    title: 'Continue where you left off',
+    message: 'Your answers were saved, but finishing the task needs this browser to approve it.',
+    retryable: false,
+  },
+  {
     keywords: ['contextexceedederror', 'contextwindowexceedederror'],
     code: 'CONTEXT_LIMIT_EXCEEDED',
     title: 'Context too large',

@@ -435,7 +435,10 @@ export async function fetchV2ConversationMessages(
     // An answer still holding markers after openTransitHistory: locked for this browser, or gone.
     const unopened = !isUser && msg.status !== 'failed' && msg.content.includes('⟦ref:');
     const errorInfo =
-      approvalFailure?.code === 'CLAW_DEVICE_REQUIRED'
+      approvalFailure?.code === 'CLAW_DEVICE_REQUIRED' ||
+      // A continuation the server could not sign: the card's answers are kept, and the
+      // turn carries a button that signs for this conversation and resumes it.
+      approvalFailure?.code === 'CONTINUATION_RESUMABLE'
         ? approvalFailure
         : unopened
           ? response.data.historyLocked

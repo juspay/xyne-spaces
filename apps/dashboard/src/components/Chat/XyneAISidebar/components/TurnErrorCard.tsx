@@ -3,6 +3,7 @@ import { AlertTriangle } from 'lucide-react';
 import type { Message } from '../utils/XyneAITypes';
 import { cn } from '../../../../utils/classNames';
 import { ClawDeviceApproval } from '../../../ClawDeviceApproval/ClawDeviceApproval';
+import { resumeContinuation } from '../../../../services/claw/clawAgentApproval';
 
 /**
  * Why an assistant turn failed: title, code, message, help text and the raw
@@ -22,10 +23,13 @@ export function TurnErrorCard({
   errorInfo,
   className,
   onApproveAndResend,
+  continuation,
 }: {
   errorInfo: NonNullable<Message['errorInfo']>;
   className?: string;
   onApproveAndResend?: (() => Promise<void>) | undefined;
+  /** The row a parked continuation can be resumed onto (CONTINUATION_RESUMABLE). */
+  continuation?: { assistantMessageId: string; conversationId: string } | undefined;
 }): ReactElement {
   return (
     <div
@@ -45,7 +49,17 @@ export function TurnErrorCard({
           {errorInfo.helpText && (
             <div className='mt-1 text-[11px] text-muted-foreground/80'>{errorInfo.helpText}</div>
           )}
-          {errorInfo.code === 'CLAW_DEVICE_REQUIRED' && onApproveAndResend ? (
+          {errorInfo.code === 'CONTINUATION_RESUMABLE' && continuation ? (
+            // Approving first covers the browser that never was approved; an approved one
+            // skips straight through. Either way the signature is made inside the click.
+            <ClawDeviceApproval
+              label='Continue'
+              doneText='Continuing…'
+              onApproved={() =>
+                resumeContinuation(continuation.assistantMessageId, continuation.conversationId)
+              }
+            />
+          ) : errorInfo.code === 'CLAW_DEVICE_REQUIRED' && onApproveAndResend ? (
             <ClawDeviceApproval onApproved={onApproveAndResend} />
           ) : errorInfo.code === 'CLAW_DEVICE_REQUIRED' ||
             errorInfo.code === 'CLAW_HISTORY_LOCKED' ? (

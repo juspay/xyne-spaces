@@ -1736,17 +1736,24 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         }
 
         if (answerSurface === "xyne-ai") {
-          await dispatchXyneAiContinuationRun({
-            agent,
-            agentSlug: answerAgentSlug,
-            conversationId: answerConversationId,
-            userId: answerUserId,
-            orgId: answerOrgId,
-            prompt: `The user answered your questions. Continue the task based on these answers:\n${answerSummary}`,
-            idempotencyKey: `user_answer_${questionId}`,
-            failureMessage: "Could not continue after your answers.",
-            chatMessageId: answerChatMessageId,
-          });
+          // The submitting browser signs for the run its answers continue into
+          // (startsSignedContinuation), so this starts on the first attempt. Without a
+          // signature the data plane refuses it and the turn offers to resume — the answers
+          // are never lost either way.
+          await dispatchXyneAiContinuationRun(
+            {
+              agent,
+              agentSlug: answerAgentSlug,
+              conversationId: answerConversationId,
+              userId: answerUserId,
+              orgId: answerOrgId,
+              prompt: `The user answered your questions. Continue the task based on these answers:\n${answerSummary}`,
+              idempotencyKey: `user_answer_${questionId}`,
+              failureMessage: "Could not continue after your answers.",
+              chatMessageId: answerChatMessageId,
+            },
+            deviceSignature ? { deviceSignature } : undefined,
+          );
           return;
         }
 
