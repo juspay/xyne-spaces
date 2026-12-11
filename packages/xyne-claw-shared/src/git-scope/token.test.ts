@@ -125,6 +125,7 @@ describe("signGitScope and verifyGitScope", () => {
       ["a name longer than 253 characters", { ...PAYLOAD, profile: "p".repeat(254) }],
       ["exp before iat", { ...PAYLOAD, exp: PAYLOAD.iat - 1 }],
       ["exp equal to iat", { ...PAYLOAD, exp: PAYLOAD.iat }],
+      ["a list valid for longer than 25 hours", { ...PAYLOAD, exp: PAYLOAD.iat + 25 * 60 * 60 + 1 }],
       ["a fractional time", { ...PAYLOAD, iat: PAYLOAD.iat + 0.5 }],
       ["a time in milliseconds beyond the safe range", { ...PAYLOAD, exp: Number.MAX_SAFE_INTEGER + 2 }],
       ["repos that is not an array", { ...PAYLOAD, repos: {} }],

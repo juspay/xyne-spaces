@@ -322,7 +322,6 @@ import {
   internalSdlcHubKnowledge,
   internalSdlcHubSkill,
   internalSdlcPullRequests,
-  internalSdlcRepositoryAccess,
   internalSdlcRepositoryContext,
   internalSdlcWikiPagesList,
   internalSdlcWikiPagesWrite,
@@ -1912,7 +1911,6 @@ export const routes = implement(api, {
         list: internalSdlcArtifactsList,
       },
       vcs: {
-        repositoryAccess: internalSdlcRepositoryAccess,
         pullRequests: internalSdlcPullRequests,
       },
       wiki: {

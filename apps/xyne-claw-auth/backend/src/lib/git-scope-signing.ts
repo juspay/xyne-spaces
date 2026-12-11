@@ -27,7 +27,9 @@
  * runtime never creates). Every list it signs is still one the run could use.
  */
 import { createPrivateKey, type KeyObject } from "node:crypto";
+import { z } from "zod";
 import {
+  GIT_SCOPE_MAX_LIFETIME_SECONDS,
   GitScopeError,
   isSharedSandboxProfileKey,
   gitScopeReposForProfile,
@@ -40,23 +42,10 @@ import { CONFIG } from "../config.js";
 import { getWorkspaceIdForUser } from "./spaces-db.js";
 
 
-export interface GitScopeSignRequest {
-  profile: string;
-  claimName: string;
-  namespace: string;
-  template: string;
-  /** Unix seconds: the claim's shutdownTime. */
-  endTime: number;
-}
-
-const BODY_KEYS = ["profile", "claimName", "namespace", "template", "endTime"] as const;
 // Kubernetes object names: DNS-1123 subdomain (claims, templates) and label (namespaces).
 const DNS_LABEL = "[a-z0-9](?:[-a-z0-9]*[a-z0-9])?";
 const DNS_SUBDOMAIN_RE = new RegExp(`^${DNS_LABEL}(?:\\.${DNS_LABEL})*$`);
 const DNS_LABEL_RE = new RegExp(`^${DNS_LABEL}$`);
-
-const isSubdomain = (v: unknown): v is string => typeof v === "string" && v.length <= 253 && DNS_SUBDOMAIN_RE.test(v);
-const isLabel = (v: unknown): v is string => typeof v === "string" && v.length <= 63 && DNS_LABEL_RE.test(v);
 
 /**
  * A profile key as one can exist: a stored row's key (lower case only, see sandbox-repo-configs.ts)
@@ -65,28 +54,30 @@ const isLabel = (v: unknown): v is string => typeof v === "string" && v.length <
  */
 const PROFILE_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
+// exactly the five members (strict: an extra one such as workspaceId is refused), each strictly typed
+const gitScopeRequestSchema = z.strictObject({
+  profile: z.string().regex(PROFILE_KEY_RE, "profile is not a profile key"),
+  claimName: z.string().max(253).regex(DNS_SUBDOMAIN_RE, "claimName is not a Kubernetes object name"),
+  namespace: z.string().max(63).regex(DNS_LABEL_RE, "namespace is not a Kubernetes namespace name"),
+  template: z.string().max(253).regex(DNS_SUBDOMAIN_RE, "template is not a Kubernetes object name"),
+  /** Unix seconds: the claim's shutdownTime. */
+  endTime: z.number().int().refine(Number.isSafeInteger, "endTime must be whole unix seconds"),
+});
+
+export type GitScopeSignRequest = z.infer<typeof gitScopeRequestSchema>;
+
 export type GitScopeParse = { ok: true; request: GitScopeSignRequest } | { ok: false; error: string };
 
-/** Exactly the five members, each strictly typed. `now` in unix seconds. */
+/** The runtime's request body. `now` in unix seconds: the end time must be in the future. */
 export function parseGitScopeRequest(body: unknown, now: number): GitScopeParse {
-  const bad = (error: string): GitScopeParse => ({ ok: false, error });
-  // must be a JSON object with exactly the five fields
-  if (body === null || typeof body !== "object" || Array.isArray(body)) return bad("body must be a JSON object");
-  const record = body as Record<string, unknown>;
-  const keys = Object.keys(record);
-  if (keys.length !== BODY_KEYS.length || !BODY_KEYS.every((k) => Object.hasOwn(record, k))) {
-    return bad(`body must have exactly the members ${BODY_KEYS.join(", ")}`);
+  const parsed = gitScopeRequestSchema.safeParse(body);
+  if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "invalid request body" };
+  if (parsed.data.endTime <= now) return { ok: false, error: "endTime must be in the future" };
+  // no list outlives the longest sandbox (token.ts refuses it too; this gives the runtime a clear 400)
+  if (parsed.data.endTime - now > GIT_SCOPE_MAX_LIFETIME_SECONDS) {
+    return { ok: false, error: `endTime must be at most ${GIT_SCOPE_MAX_LIFETIME_SECONDS / 3600} hours away` };
   }
-  const { profile, claimName, namespace, template, endTime } = record;
-  // each field valid: a profile key, Kubernetes names for claim / namespace / template
-  if (typeof profile !== "string" || !PROFILE_KEY_RE.test(profile)) return bad("profile is not a profile key");
-  if (!isSubdomain(claimName)) return bad("claimName is not a Kubernetes object name");
-  if (!isLabel(namespace)) return bad("namespace is not a Kubernetes namespace name");
-  if (!isSubdomain(template)) return bad("template is not a Kubernetes object name");
-  // end time = the claim's shutdown time, in whole seconds, and in the future
-  if (typeof endTime !== "number" || !Number.isSafeInteger(endTime)) return bad("endTime must be whole unix seconds");
-  if (endTime <= now) return bad("endTime must be in the future");
-  return { ok: true, request: { profile, claimName, namespace, template, endTime } };
+  return { ok: true, request: parsed.data };
 }
 
 export interface GitScopeSigningKey {

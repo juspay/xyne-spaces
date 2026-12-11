@@ -4,7 +4,6 @@ import {
   createSdlcPullRequestSchema,
   listSdlcWikiPagesSchema,
   resolveSdlcAgentRepositorySchema,
-  sdlcRepositoryAccessSchema,
   writeSdlcWikiPageSchema,
 } from '@xyne/shared';
 import { api } from '@xyne/spec';
@@ -216,16 +215,6 @@ export const internalSdlcArtifactsList = controller(api.internal.sdlc.artifactVe
 );
 
 // ─── /internal/sdlc/vcs ─────────────────────────────────────────────────────
-
-// Where the repository lives and its commit identity. No login is issued for a sandbox:
-// its git goes through git-gateway.
-export const internalSdlcRepositoryAccess = controller(api.internal.sdlc.vcs.repositoryAccess, options, async ({ body }) =>
-  asBefore(async () => {
-    const input = sdlcRepositoryAccessSchema.parse(body);
-    const { repository, identity } = await sdlcVcs.sandboxRepositoryAccess(input);
-    return { success: true as const, repository, identity };
-  }),
-);
 
 export const internalSdlcPullRequests = controller(api.internal.sdlc.vcs.pullRequests, options, async ({ body, headers }, reply) =>
   asBefore(async () => {

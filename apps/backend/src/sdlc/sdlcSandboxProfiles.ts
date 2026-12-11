@@ -12,16 +12,18 @@ import {
   isClawAdminUser,
   listClawSandboxProfiles,
   resetClawSandboxProfile,
-  saveClawSandboxProfile,
+  // saveClawSandboxProfile, // DISABLED with createSandboxProfile / updateSandboxProfile below
   setClawSandboxProfileEnabled,
   type ClawSandboxProfile,
 } from '@/services/clawSandboxProfilesService';
 import { canonicalizeRepositoryUrl } from './canonicalizeRepositoryUrl';
-import { profileRepoAddress } from './sandboxProfileRepoAddress';
+// DISABLED with createSandboxProfile below. sandboxProfileRepoAddress.ts was removed with it; to turn the
+// feature back on, restore it from commit e4aeee1de0 (git show e4aeee1de0:apps/backend/src/sdlc/sandboxProfileRepoAddress.ts).
+// import { profileRepoAddress } from './sandboxProfileRepoAddress';
 import { notifySdlcResourceChanged } from './sdlcResourceChanged';
 import type { SdlcActor } from './types';
 import type { Db } from '@/database/db';
-import { sdlcVcs } from './vcs';
+// import { sdlcVcs } from './vcs'; // DISABLED with createSandboxProfile below
 
 export interface SandboxProfileRoles {
   clawAdmin: boolean;
@@ -131,7 +133,7 @@ export async function listSandboxProfiles(
   db: Db,
   actor: SdlcActor
 ): Promise<SdlcSandboxProfileList> {
-  const [{ roles, repos, adminRepoIds }, profiles] = await Promise.all([
+  const [{ roles }, profiles] = await Promise.all([
     loadRoles(db, actor),
     listClawSandboxProfiles(actor.workspaceId),
   ]);
@@ -146,13 +148,10 @@ export async function listSandboxProfiles(
       canEdit,
     };
   });
-  const anyRepo = roles.clawAdmin || roles.sdlcAdmin;
-  return {
-    profiles: rows,
-    canCreateRepoIds: repos
-      .filter((repo) => anyRepo || adminRepoIds.has(repo.id))
-      .map((repo) => repo.id),
-  };
+  // DISABLED: creating a profile from SDLC is off (see createSandboxProfile), so no repo offers it.
+  // const anyRepo = roles.clawAdmin || roles.sdlcAdmin;
+  // canCreateRepoIds: repos.filter((repo) => anyRepo || adminRepoIds.has(repo.id)).map((repo) => repo.id),
+  return { profiles: rows, canCreateRepoIds: [] };
 }
 
 async function editableProfile(
@@ -171,6 +170,23 @@ async function editableProfile(
   return profile;
 }
 
+// DISABLED: creating and editing sandbox profiles from SDLC is turned off until it is done properly.
+// A profile's repositories (repoUrl and every auxRepos entry) go on its sandboxes' signed git list,
+// and git-gateway serves that list with its own login. So a hub admin could put any repository the
+// gateway's login reaches on a profile and clone or push it. To turn this back on: a profile change
+// by anyone but a Claw admin must wait for a Claw admin's approval (like MCP servers), and auxRepos
+// must be limited to repositories the actor is allowed to use. Until then profiles are made in
+// claw-auth's admin pages only.
+const PROFILE_CHANGES_OFF = 'Sandbox profiles cannot be created or edited from SDLC; ask a Claw admin';
+
+export async function createSandboxProfile(
+  _db: Db,
+  _actor: SdlcActor,
+  _input: { repoId: string; key: string; config: SandboxProfileConfig }
+): Promise<void> {
+  throw new AppError(PROFILE_CHANGES_OFF, 403);
+}
+/* DISABLED (see the note above createSandboxProfile). The code as it was:
 export async function createSandboxProfile(
   db: Db,
   actor: SdlcActor,
@@ -193,7 +209,18 @@ export async function createSandboxProfile(
   });
   notifySdlcResourceChanged('environments', { workspaceId: actor.workspaceId });
 }
+*/
 
+// DISABLED: see the note above createSandboxProfile.
+export async function updateSandboxProfile(
+  _db: Db,
+  _actor: SdlcActor,
+  _key: string,
+  _config: SandboxProfileConfig
+): Promise<void> {
+  throw new AppError(PROFILE_CHANGES_OFF, 403);
+}
+/* DISABLED (see the note above createSandboxProfile). The code as it was:
 export async function updateSandboxProfile(
   db: Db,
   actor: SdlcActor,
@@ -210,6 +237,7 @@ export async function updateSandboxProfile(
   });
   notifySdlcResourceChanged('environments', { workspaceId: actor.workspaceId });
 }
+*/
 
 export async function setSandboxProfileEnabled(
   db: Db,
@@ -218,6 +246,9 @@ export async function setSandboxProfileEnabled(
   enabled: boolean
 ): Promise<void> {
   await editableProfile(db, actor, key);
+  // DISABLED for now: turning a profile back on puts its repositories on signed lists again, so
+  // only a Claw admin may do it until profile changes need approval (see createSandboxProfile).
+  if (enabled && !(await isClawAdminUser(actor.userId))) throw new AppError(PROFILE_CHANGES_OFF, 403);
   await setClawSandboxProfileEnabled(key, {
     enabled,
     workspaceId: actor.workspaceId,

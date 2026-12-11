@@ -8,12 +8,11 @@ import {
   gitScopeForProfile,
   gitScopeSignerUrl,
   GitScopeSignerError,
-  isSharedSandboxProfileKey,
   requestGitScope,
-  SHARED_SANDBOX_PROFILE_KEYS,
   type GitScopeSignerTransport,
   type GitScopeSignRequest,
 } from "./git-scope-signer.js";
+import { isSharedSandboxProfileKey, SHARED_SANDBOX_PROFILE_KEYS } from "./shared-profile-keys.js";
 import { startFakeSigner, type FakeSigner } from "./__tests__/fakes.js";
 
 const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });

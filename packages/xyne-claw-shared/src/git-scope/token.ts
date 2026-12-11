@@ -27,6 +27,12 @@ export const GIT_SCOPE_VERSION = 1;
 export const GIT_SCOPE_MAX_TOKEN_LENGTH = 16 * 1024;
 /** How far in the future `iat` may be before the token is refused. `exp` gets no allowance. */
 export const GIT_SCOPE_CLOCK_SKEW_SECONDS = 60;
+/**
+ * The longest a list may be valid (`exp` - `iat`): the longest sandbox lifetime (the shared sbx-git
+ * sandbox, 24h) plus an hour. A longer list is refused when signed and when verified, so not even
+ * the signer can issue one that outlives every sandbox.
+ */
+export const GIT_SCOPE_MAX_LIFETIME_SECONDS = 25 * 60 * 60;
 
 const MAX_NAME_LENGTH = 253;
 const MAX_KID_LENGTH = 256;
@@ -175,6 +181,7 @@ function checkPayload(value: unknown): PayloadCheck {
   if (!isTimestamp(iat)) return bad("iat must be a whole number of unix seconds");
   if (!isTimestamp(exp)) return bad("exp must be a whole number of unix seconds");
   if (exp <= iat) return bad("exp must be later than iat");
+  if (exp - iat > GIT_SCOPE_MAX_LIFETIME_SECONDS) return bad(`exp must be at most ${GIT_SCOPE_MAX_LIFETIME_SECONDS} seconds after iat`);
   // the repos: a list
   if (!Array.isArray(repos)) return bad("repos must be an array");
 
@@ -245,6 +252,44 @@ export function signGitScope(payload: GitScopePayload, privateKeyPem: string, ki
     throw new GitScopeError(`git scope token would be ${token.length} characters; the limit is ${GIT_SCOPE_MAX_TOKEN_LENGTH}`);
   }
   return token;
+}
+
+export type UnverifiedGitScope =
+  | { readonly ok: true; readonly kid: string; readonly payload: GitScopePayload }
+  | { readonly ok: false; readonly problem: string };
+
+/**
+ * Read a token WITHOUT checking its signature: the same shape rules as verifyGitScope
+ * (size, three parts, header, a 64-byte signature, the payload schema). For a holder with
+ * no public key, such as the runtime before it puts the token on a claim. The result is
+ * never proof that claw-auth signed it; only verifyGitScope is.
+ */
+export function readUnverifiedGitScope(token: unknown): UnverifiedGitScope {
+  const bad = (problem: string): UnverifiedGitScope => ({ ok: false, problem });
+  // must be non-empty text, not too long, and exactly three parts
+  if (typeof token !== "string" || token.length === 0) return bad("no token");
+  if (token.length > GIT_SCOPE_MAX_TOKEN_LENGTH) return bad(`token is longer than ${GIT_SCOPE_MAX_TOKEN_LENGTH} characters`);
+  const parts = token.split(".");
+  if (parts.length !== 3) return bad("token is not three base64url parts");
+  const [headerPart, payloadPart, signaturePart] = parts;
+
+  // header: exactly alg, typ and kid, saying it is a git scope token
+  const headerBytes = decodeSegment(headerPart);
+  const header = headerBytes ? parseJsonObject(headerBytes) : null;
+  if (!header || !hasExactlyKeys(header, HEADER_KEYS)) return bad("token header is malformed");
+  if (header["alg"] !== GIT_SCOPE_ALG || header["typ"] !== GIT_SCOPE_TYP) return bad("token is not a git scope (alg/typ)");
+  const kid = header["kid"];
+  if (!isKid(kid)) return bad("token header has no kid");
+
+  // signature: only its size can be checked without the key
+  const signature = decodeSegment(signaturePart);
+  if (!signature || signature.length !== SIGNATURE_BYTES) return bad(`token signature is not ${SIGNATURE_BYTES} bytes`);
+
+  // payload: the same schema signGitScope and verifyGitScope use
+  const payloadBytes = decodeSegment(payloadPart);
+  const checked = checkPayload(payloadBytes ? parseJsonObject(payloadBytes) : null);
+  if (!checked.ok) return bad(`token payload is malformed: ${checked.problem}`);
+  return { ok: true, kid, payload: checked.payload };
 }
 
 const publicKeyCache = new Map<string, KeyObject | null>();

@@ -117,6 +117,7 @@ describe("parseGitScopeRequest", () => {
     ["an endTime as a string", { endTime: String(NOW + 3600) }],
     ["an endTime in the past", { endTime: NOW - 1 }],
     ["an endTime equal to now", { endTime: NOW }],
+    ["an endTime more than 25 hours away", { endTime: NOW + 25 * 60 * 60 + 1 }],
   ])("refuses %s", (_why, over) => {
     expect(parseGitScopeRequest(request(over), NOW).ok).toBe(false);
   });

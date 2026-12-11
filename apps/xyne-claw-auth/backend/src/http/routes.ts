@@ -5,7 +5,6 @@ import { errorMiddleware } from "../lib/http.js";
 import { serversRouter } from "../routes/servers.js";
 import { connectionsRouter } from "../routes/connections.js";
 import { mcpRouter } from "../routes/mcp.js";
-import { sdlcRepositoryAccessRouter } from "../routes/sdlc-repository-access.js";
 import { gitScopeRouter } from "../routes/git-scope.js";
 import { agentProactivityRouter } from "../routes/agent-proactivity.js";
 import { internalRunRouter, runRouter } from "../routes/run.js";
@@ -168,7 +167,6 @@ function mountCoreApi(app: Express): void {
   // runtime service assertion + requireSessionToken (routes/mcp.ts) — the run's HMAC
   // session token is the credential, not a user identity. Add guards inside the router.
   app.use(`${BASE}/sessions`, mcpRouter);
-  app.use(`${BASE}/sessions`, sdlcRepositoryAccessRouter);
   app.use(`${BASE}/sessions`, gitScopeRouter); // sandbox git scope signer: runtime proof + session token, inside the router
   app.use(`${BASE}/gateways`, requireAuth, requireClawAdmin, gatewaysRouter);
   app.use(`${BASE}/agents`, requireAuth, agentsRouter);

@@ -269,11 +269,6 @@
       "count": 1
     }
   },
-  "src/routes/sdlc-repository-access.ts": {
-    "no-restricted-globals": {
-      "count": 1
-    }
-  },
   "src/routes/settings.ts": {
     "no-restricted-globals": {
       "count": 5

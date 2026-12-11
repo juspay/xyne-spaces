@@ -59,7 +59,6 @@ export const SDLC_GENERIC_SANDBOX_TOOLS = [
   "sandbox-read-file",
   "sandbox-deliver-files",
   "sandbox-destroy",
-  "sdlc-repository-access",
   "git-read",
 ] as const;
 

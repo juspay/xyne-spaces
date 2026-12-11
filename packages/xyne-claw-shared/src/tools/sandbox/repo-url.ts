@@ -24,34 +24,6 @@ export function normalizeRepoUrl(input: string): string | null {
   return `${host}/${parts.join("/")}`;
 }
 
-export function findSandboxKeys(configs: Record<string, { repoUrl?: string }>, repoUrl: string): string[] {
-  const wanted = normalizeRepoUrl(repoUrl);
-  if (!wanted) return [];
-  return Object.entries(configs)
-    .filter(([, config]) => typeof config.repoUrl === "string" && normalizeRepoUrl(config.repoUrl) === wanted)
-    .map(([key]) => key)
-    .sort();
-}
-
-export type SandboxProfileChoice = { key: string } | { error: string };
-
-// undefined → no repo match, the caller keeps its pin / template path.
-export function resolveSandboxProfile(
-  configs: Record<string, { repoUrl?: string }>,
-  repoUrl: string | undefined,
-  profile: string | undefined,
-): SandboxProfileChoice | undefined {
-  if (!repoUrl) return undefined;
-  const keys = findSandboxKeys(configs, repoUrl);
-  const [first, ...rest] = keys;
-  if (!first) return undefined;
-  if (rest.length === 0) return { key: first };
-  if (profile && keys.includes(profile)) return { key: profile };
-  return {
-    error: `Error: ${repoUrl} has several sandbox profiles: ${keys.join(", ")}. Pass profile as one of them (sandbox-list-profiles describes each).`,
-  };
-}
-
 const SCHEME_RE = /^([a-z][a-z0-9+.-]*):\/\//i;
 const SSH_SCHEME_RE = /^(?:git\+)?ssh$/i;
 const HTTP_SCHEME_RE = /^https?$/i;

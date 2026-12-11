@@ -485,17 +485,6 @@ export type ResolveSdlcAgentRepositoryInput = z.infer<
   typeof resolveSdlcAgentRepositorySchema
 >;
 
-/** A run asking where a repository lives and which commit identity to use. Carries no key: nothing secret is sent back. */
-export const sdlcRepositoryAccessSchema = z
-  .object({
-    repoId: z.string().min(1),
-    ...sdlcRunAuthorityFields,
-  });
-
-export type SdlcRepositoryAccessInput = z.infer<
-  typeof sdlcRepositoryAccessSchema
->;
-
 export interface SdlcEnvironmentRow {
   repoId: string;
   name: string;

@@ -17,17 +17,15 @@ export {
   makeRepoSetupTool,
   getSandboxSession,
   probeSession,
-  cleanupSdlcSandboxCredentialsForContext,
   buildSandboxStoreKey,
   sandboxConversationIdFromMeta,
-  sdlcRepositoryAccess,
   type RepoSetupConfig,
   type SetupStep,
   type HealthCheck,
 } from "./tools.js";
 
 export { REPO_CONFIGS as DEFAULT_REPO_CONFIGS, SBX_GIT } from "./repo-configs.js";
-export { cleanRepoAddress, findSandboxKeys, normalizeRepoUrl, repoAddressProblem, repoAddressShapeProblem } from "./repo-url.js";
+export { cleanRepoAddress, normalizeRepoUrl, repoAddressProblem, repoAddressShapeProblem } from "./repo-url.js";
 export { isSameTemplateFamily, rotationVariantNames } from "./template-rotation.js";
 export {
   buildEffectiveRepoConfigs,

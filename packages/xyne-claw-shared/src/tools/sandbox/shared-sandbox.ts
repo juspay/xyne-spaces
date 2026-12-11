@@ -20,7 +20,7 @@
  * that needs a repository waits for that repository's mark, not for the whole pass.
  */
 import { normalizeRepoUrl } from "./repo-url.js";
-import { SHARED_SANDBOX_PROFILE_KEYS } from "./git-scope-signer.js";
+import { SHARED_SANDBOX_PROFILE_KEYS } from "./shared-profile-keys.js";
 
 /** The clone script every shared sandbox's boot ConfigMap ships. `clone-repos.sh [name]` clones `name` first. */
 export const SHARED_SANDBOX_CLONE_SCRIPT = "/etc/sandbox/clone-repos.sh";

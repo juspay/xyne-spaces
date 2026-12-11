@@ -585,7 +585,6 @@ export const auth = defineAuth(api, {
         list: 'public',
       },
       vcs: {
-        repositoryAccess: 'public',
         pullRequests: 'public',
       },
       wiki: {

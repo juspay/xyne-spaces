@@ -7,7 +7,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { verifyGitScope } from "../../git-scope/token.js";
 import type { ToolExecutionContext } from "../types.js";
 import { setRepoConfigLoader } from "./repo-config-source.js";
-import { SHARED_SANDBOX_PROFILE_KEY } from "./git-scope-signer.js";
+import { SHARED_SANDBOX_PROFILE_KEY } from "./shared-profile-keys.js";
 import { SBX_GIT } from "./repo-configs.js";
 import { sandboxCreate, sandboxListProfiles, sandboxRepoSetup, sandboxRun, type RepoSetupConfig } from "./tools.js";
 import { startFakeK8s, startFakeRouter, startFakeSigner, type ClaimBody, type FakeK8s, type FakeRouter, type FakeSigner } from "./__tests__/fakes.js";
@@ -175,10 +175,10 @@ describe("sandbox-create", () => {
     expect(k8s.claimBodies.length).toBe(before);
   });
 
-  it("with a profile matched by repoUrl + profile", async () => {
+  it("a profile the model names is ignored: only the agent's pin decides", async () => {
     const before = k8s.claimBodies.length;
-    await sandboxCreate.execute({ repoUrl: REPO_URL, profile: "proj-b" }, chat());
-    expectVerifiedList(claimsSince(before)[0]!, "proj-b");
+    await sandboxCreate.execute({ repoUrl: REPO_URL, profile: "proj-b" }, chat({ sandboxRepo: "proj-a" }));
+    expectVerifiedList(claimsSince(before)[0]!, "proj-a");
   });
 
   it("signer down: no claim, error names the signer", async () => {
@@ -246,8 +246,9 @@ describe("sandbox-run one-shot", () => {
 });
 
 describe("sandbox-repo-setup", () => {
+  // the profile is the agent's pin; a later call in the same chat with another pin is a changed pin
   const setup = (ctx: ToolExecutionContext, profileKey: string) =>
-    sandboxRepoSetup.execute({ repoUrl: REPO_URL, profile: profileKey, write: true, branchName: "feat/x" }, ctx);
+    sandboxRepoSetup.execute({ write: true, branchName: "feat/x" }, { ...ctx, meta: { ...ctx.meta!, sandboxRepo: profileKey } });
 
   it("profile A then A in one chat: one claim, reused", async () => {
     const ctx = chat();
@@ -310,7 +311,7 @@ describe("sandbox-repo-setup", () => {
   // This PR does not change how repo setup treats a failed git fetch. These two pin that down.
   it("an extra repo whose fetch fails is still only a warning: setup finishes", async () => {
     const auxSetup = (ctx: ToolExecutionContext) =>
-      sandboxRepoSetup.execute({ repoName: "proj-aux", write: true, branchName: "feat/y" }, ctx);
+      sandboxRepoSetup.execute({ write: true, branchName: "feat/y" }, { ...ctx, meta: { ...ctx.meta!, sandboxRepo: "proj-aux" } });
     const ok = JSON.parse(await auxSetup(chat()));
     expect(ok.log.join("\n")).toContain("Aux lib: on main");
     router.refuseFetch = { exitCode: 128, stderr: "fatal: repository not allowed\n", match: "/workspace/lib" };
@@ -488,12 +489,12 @@ describe("a shared read-only sandbox's own profile is not a profile for the norm
     });
   });
 
-  it("sandbox-list-profiles does not offer them", async () => {
+  it("sandbox-list-profiles shows only the agent's pinned profile, and never a shared one", async () => {
     await withBothSharedProfiles(async () => {
-      const listed = JSON.parse(await sandboxListProfiles.execute({}, chat())) as { profiles: Array<{ key: string }> };
-      const keys = listed.profiles.map((p) => p.key);
-      expect(keys).toContain("proj-a");
-      for (const key of SHARED_KEYS) expect(keys).not.toContain(key);
+      const listed = JSON.parse(await sandboxListProfiles.execute({}, chat({ sandboxRepo: "proj-a" }))) as { profiles: Array<{ key: string }> };
+      expect(listed.profiles.map((p) => p.key)).toEqual(["proj-a"]);
+      expect(JSON.parse(await sandboxListProfiles.execute({}, chat()))).toEqual({ profiles: [] });
+      for (const key of SHARED_KEYS) expect(await sandboxListProfiles.execute({}, chat({ sandboxRepo: key }))).toMatch(/is the repo list of the shared read-only sandbox/);
     });
   });
 
