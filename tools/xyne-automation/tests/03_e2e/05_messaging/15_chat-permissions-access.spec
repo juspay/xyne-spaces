@@ -10,8 +10,8 @@
 * Ensuring user "user-6" is logged in
 * Creating channel "channel-prm-01" for user "user-6" in project "project-1"
 * switching to temp browser "outsider-browser-1"
-* sending zero mutation "conversations.send" with args "channelId=user:user-6.channels.channel-prm-01.id, content=Outsider post, type=USER, conversationId=$uuid, messageId=$uuid, timestamp=$now"
-* verifying zero mutation was rejected with "participant"
+* sending sync mutation "conversations.send" with args "channelId=user:user-6.channels.channel-prm-01.id, content=Outsider post, type=USER, conversationId=$uuid, messageId=$uuid, timestamp=$now"
+* verifying sync mutation was rejected with "participant"
 
 ## CHAT-PRM-02 Non-member cannot read a private channel
 * Using browser
@@ -23,7 +23,7 @@
 * switching to temp browser "outsider-browser-2"
 * opening stored path "user-6.channels.channel-prm-02.url"
 * waiting for network to be idle
-* waiting for zero sync to settle
+* waiting for sync engine to settle
 * verifying stored user "user-6" channel "channel-prm-02" message "message-secret" is not visible in "body"
 * verifying "[data-testid='join-channel']" is not visible
 
@@ -34,18 +34,18 @@
 * Creating channel "channel-prm-03" for user "user-6" in project "project-1"
 * Adding user "user-7" to the open channel
 * switching to temp browser "member-browser-3"
-* sending zero mutation "conversations.send" with args "channelId=user:user-6.channels.channel-prm-03.id, content=Member post before archive, type=USER, conversationId=$uuid, messageId=$uuid, timestamp=$now"
-* verifying zero mutation succeeded
+* sending sync mutation "conversations.send" with args "channelId=user:user-6.channels.channel-prm-03.id, content=Member post before archive, type=USER, conversationId=$uuid, messageId=$uuid, timestamp=$now"
+* verifying sync mutation succeeded
 * switching to main browser
-* sending zero mutation "channel.archiveChannel" with args "channelId=user:user-6.channels.channel-prm-03.id"
-* verifying zero mutation succeeded
+* sending sync mutation "channel.archiveChannel" with args "channelId=user:user-6.channels.channel-prm-03.id"
+* verifying sync mutation succeeded
 * switching to temp browser "member-browser-3"
 * opening stored path "user-6.channels.channel-prm-03.url"
 * waiting for "[data-testid='archived-channel-banner']" to appear
 * verifying "[data-testid='archived-channel-banner']" contains text "an archived channel"
 * verifying "[data-testid='message-input']" is not visible
-* sending zero mutation "conversations.send" with args "channelId=user:user-6.channels.channel-prm-03.id, content=Member post after archive, type=USER, conversationId=$uuid, messageId=$uuid, timestamp=$now"
-* verifying zero mutation was rejected with "archived channel"
+* sending sync mutation "conversations.send" with args "channelId=user:user-6.channels.channel-prm-03.id, content=Member post after archive, type=USER, conversationId=$uuid, messageId=$uuid, timestamp=$now"
+* verifying sync mutation was rejected with "archived channel"
 
 ## CHAT-PRM-10 Member removed from a public channel while it is open loses the composer
 * Using browser
@@ -57,8 +57,8 @@
 * opening stored path "user-6.channels.channel-prm-10.url"
 * waiting for "[data-testid='message-input']" to appear
 * switching to main browser
-* sending zero mutation "channel.removeParticipant" with args "targetUserId=user:user-7.id, channelId=user:user-6.channels.channel-prm-10.id, updatedAt=$now"
-* verifying zero mutation succeeded
+* sending sync mutation "channel.removeParticipant" with args "targetUserId=user:user-7.id, channelId=user:user-6.channels.channel-prm-10.id, updatedAt=$now"
+* verifying sync mutation succeeded
 * switching to temp browser "member-browser-10"
 * waiting for "[data-testid='join-channel']" to appear
 * verifying "[data-testid='message-input']" is not visible
@@ -70,12 +70,12 @@
 * Creating channel "channel-prm-11" for user "user-6" in project "project-1"
 * Adding user "user-7" to the open channel
 * switching to temp browser "member-browser-11"
-* sending zero mutation "conversations.send" with args "channelId=user:user-6.channels.channel-prm-11.id, content=Member post before leaving, type=USER, conversationId=$uuid, messageId=$uuid, timestamp=$now"
-* verifying zero mutation succeeded
-* sending zero mutation "channel.leaveChannel" with args "channelId=user:user-6.channels.channel-prm-11.id, updatedAt=$now"
-* verifying zero mutation succeeded
-* sending zero mutation "conversations.send" with args "channelId=user:user-6.channels.channel-prm-11.id, content=Member post after leaving, type=USER, conversationId=$uuid, messageId=$uuid, timestamp=$now"
-* verifying zero mutation was rejected with "participant"
+* sending sync mutation "conversations.send" with args "channelId=user:user-6.channels.channel-prm-11.id, content=Member post before leaving, type=USER, conversationId=$uuid, messageId=$uuid, timestamp=$now"
+* verifying sync mutation succeeded
+* sending sync mutation "channel.leaveChannel" with args "channelId=user:user-6.channels.channel-prm-11.id, updatedAt=$now"
+* verifying sync mutation succeeded
+* sending sync mutation "conversations.send" with args "channelId=user:user-6.channels.channel-prm-11.id, content=Member post after leaving, type=USER, conversationId=$uuid, messageId=$uuid, timestamp=$now"
+* verifying sync mutation was rejected with "participant"
 
 ## CHAT-PRM-18 Nobody can remove the channel creator, and no one can remove themselves
 * Using browser
@@ -87,10 +87,10 @@
 * clicking on "[data-testid='channel-info-members-tab']"
 * verifying "[data-testid^='channel-member-actions']" is visible in "[data-testid^='channel-member-']" for stored user "user-7"
 * verifying "[data-testid^='channel-member-actions']" is not visible in "[data-testid^='channel-member-']" for stored user "user-6"
-* sending zero mutation "channel.removeParticipant" with args "targetUserId=user:user-6.id, channelId=user:user-6.channels.channel-prm-18.id, updatedAt=$now"
-* verifying zero mutation was rejected with "Cannot remove yourself from the channel"
-* sending zero mutation "channel.updateParticipantRole" with args "channelId=user:user-6.channels.channel-prm-18.id, targetUserId=user:user-7.id, newRole=ADMIN, timestamp=$now, conversationId=$uuid, messageId=$uuid, conversationParticipantId=$uuid"
-* verifying zero mutation succeeded
+* sending sync mutation "channel.removeParticipant" with args "targetUserId=user:user-6.id, channelId=user:user-6.channels.channel-prm-18.id, updatedAt=$now"
+* verifying sync mutation was rejected with "Cannot remove yourself from the channel"
+* sending sync mutation "channel.updateParticipantRole" with args "channelId=user:user-6.channels.channel-prm-18.id, targetUserId=user:user-7.id, newRole=ADMIN, timestamp=$now, conversationId=$uuid, messageId=$uuid, conversationParticipantId=$uuid"
+* verifying sync mutation succeeded
 * switching to temp browser "member-browser-18"
-* sending zero mutation "channel.removeParticipant" with args "targetUserId=user:user-6.id, channelId=user:user-6.channels.channel-prm-18.id, updatedAt=$now"
-* verifying zero mutation was rejected with "Cannot remove the channel creator"
+* sending sync mutation "channel.removeParticipant" with args "targetUserId=user:user-6.id, channelId=user:user-6.channels.channel-prm-18.id, updatedAt=$now"
+* verifying sync mutation was rejected with "Cannot remove the channel creator"

@@ -300,9 +300,11 @@ async function loginAsUser(userAlias: string): Promise<StoredUser> {
   const params = new URLSearchParams({ email: catalogUser.email, setAsNewUser: 'false' });
 
   const page = testContext.activePage;
+  // The backend binds the login session to x-device-id; the dashboard reuses it from localStorage `xd`.
+  const deviceKey = randomUUID();
   const response = await page.request.post(
     `${config.dashboard.baseUrl}/api/test/auth/login?${params.toString()}`,
-    { data: {} }
+    { data: {}, headers: { 'x-device-id': deviceKey } }
   );
   assert.equal(
     response.ok(),
@@ -319,14 +321,15 @@ async function loginAsUser(userAlias: string): Promise<StoredUser> {
   assertString(user.workspaceId, 'user.workspaceId');
 
   await page.evaluate(
-    ({ userId, userEmail }) => {
+    ({ userId, userEmail, deviceKey }) => {
+      localStorage.setItem('xd', deviceKey);
       localStorage.setItem('user_id', userId);
       localStorage.setItem('user_email', userEmail);
       localStorage.setItem('xyne-ai-onboarding-completed', 'true');
       localStorage.removeItem('xyne-ai-onboarding-active');
       sessionStorage.removeItem('xyne-ai-onboarding-pending');
     },
-    { userId: user.id, userEmail: user.email }
+    { userId: user.id, userEmail: user.email, deviceKey }
   );
 
   return {
@@ -555,8 +558,8 @@ async function createProject(adminUser: StoredUser): Promise<BaselineProject> {
   await page.waitForLoadState('networkidle');
 
   const newProjectTrigger = page.getByText('New', { exact: true }).first();
-  // 60s: the first authenticated render on a cold Docker/CI start waits on zero-cache
-  // sync + hydration and can exceed the default 30s.
+  // 60s: the first authenticated render on a cold Docker/CI start waits on the sync engine's
+  // first sync + hydration and can exceed the default 30s.
   await newProjectTrigger.waitFor({ state: 'visible', timeout: 60000 });
   await newProjectTrigger.click();
 
