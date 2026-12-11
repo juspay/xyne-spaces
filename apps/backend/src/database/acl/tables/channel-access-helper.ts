@@ -138,7 +138,7 @@ export async function getAccessibleChannelIds(
 }
 
 /**
- * The tickets a guest can reach: those whose conversation is in one of the guest's channels. A
+ * The tickets a guest can reach: those in one of the guest's channels, as the Zero guest ACL does. A
  * filter, not an id list: a big support channel holds more ticket ids than Postgres allows bind
  * variables (32767) in one statement.
  */
@@ -147,7 +147,7 @@ export async function guestTicketWhere(
   ctx: Pick<ACLContext, 'userId'> & { workspaceId: string }
 ): Promise<Prisma.TicketWhereInput> {
   const channelIds = await getGuestAccessibleChannelIds(prisma, ctx.workspaceId, ctx.userId)
-  return { conversation: { channelId: { in: channelIds } } }
+  return { channelId: { in: channelIds } }
 }
 
 /**
