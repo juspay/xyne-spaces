@@ -124,6 +124,7 @@ export const useChannelLookup = (channelId: string): ChannelLookup => {
       a?.name === b?.name &&
       a?.scopeType === b?.scopeType &&
       a?.visibility === b?.visibility &&
+      a?.isArchived === b?.isArchived &&
       a?.description === b?.description &&
       a?.createdAt === b?.createdAt &&
       a?.showTicketsTabTicketsInChat === b?.showTicketsTabTicketsInChat,
@@ -136,6 +137,7 @@ export const useChannelLookup = (channelId: string): ChannelLookup => {
       a?.name === b?.name &&
       a?.scopeType === b?.scopeType &&
       a?.visibility === b?.visibility &&
+      a?.isArchived === b?.isArchived &&
       a?.description === b?.description &&
       a?.createdAt === b?.createdAt &&
       a?.showTicketsTabTicketsInChat === b?.showTicketsTabTicketsInChat,
