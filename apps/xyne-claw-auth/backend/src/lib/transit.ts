@@ -40,13 +40,23 @@ const TransitKeyHeader = z
   .transform(([id, publicKey]) => ({ id, publicKey }));
 const DeviceSignatureHeader = z.preprocess((v) => (Array.isArray(v) ? v[0] : v), DeviceSignature);
 
+/** The browser request that started a run, for the data plane's audit lines. */
+export const RunClient = z.object({ ip: z.union([z.ipv4(), z.ipv6()]), userAgent: z.string().max(512).optional() });
+export type RunClient = z.infer<typeof RunClient>;
+
 /** What the user's browser sent with a chat turn (the chat routes pass it to the run). */
-export const BrowserRun = z.object({ transitKey: TransitKey.optional(), deviceSignature: DeviceSignature.optional() });
+export const BrowserRun = z.object({ transitKey: TransitKey.optional(), deviceSignature: DeviceSignature.optional(), client: RunClient.optional() });
 export type BrowserRun = z.infer<typeof BrowserRun>;
 
 /** The browser's key from `x-claw-transit-key`. */
 export function transitKeyFromRequest(req: Request): TransitKey | undefined {
   return TransitKeyHeader.safeParse(req.headers[TRANSIT_KEY_HEADER]).data;
+}
+
+/** The request's address (behind the trusted proxies) and user agent; undefined when unparseable. */
+export function runClientFromRequest(req: Request): RunClient | undefined {
+  const userAgent = req.headers["user-agent"]?.slice(0, 512);
+  return RunClient.safeParse({ ip: req.ip, ...(userAgent ? { userAgent } : {}) }).data;
 }
 
 function deviceSignatureFromRequest(req: Request): string | undefined {
@@ -61,5 +71,6 @@ export function browserRunFromRequest(req: Request, { transit = true }: { transi
   return {
     ...(transit ? { transitKey: transitKeyFromRequest(req) } : {}),
     deviceSignature: deviceSignatureFromRequest(req),
+    client: runClientFromRequest(req),
   };
 }
