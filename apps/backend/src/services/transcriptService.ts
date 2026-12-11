@@ -33,7 +33,7 @@ import {
 } from './callLlmRetry';
 import { isGatewayLlmEnabled } from '@/services/callAi/gatewayLlm';
 import { boundSealedTranscriptStats, type SealedTranscriptStats } from '@/services/sealedTranscriptStats';
-import { runWithDekPassthrough } from '@/services/encryption';
+import { getEncryptionProvider, runWithDekPassthrough } from '@/services/encryption';
 import { callRecordingService } from '@/services/callRecordingService';
 import { callLabelService } from '@/services/callLabelService';
 import { TagMethod } from '@xyne/shared';
@@ -81,6 +81,8 @@ export { sealedTranscriptNumberedPlaceholder, sealedTranscriptPlaceholder };
 const FILE_CONTAINER_MAGIC = 'XEF1';
 /** The sealed object's custom metadata holding its stats (python-agent transcription/sealed.py). */
 const SEALED_STATS_METADATA = 'xyne-transcript-stats';
+/** The sealed object's transcript key under the workspace storage key (python-agent transcription/sealed.py). */
+const SEALED_WRAPPED_KEY_METADATA = 'xyne-wrapped-key';
 
 /** Counts the agent writes in the sealed object's metadata: nothing about what was said. */
 export type { SealedTranscriptStats };
@@ -692,6 +694,43 @@ export class TranscriptService {
 
   async transcriptIsSealed(callId: string): Promise<boolean> {
     return this.transcriptStorage.fileExists(this.sealedTranscriptPath(callId));
+  }
+
+  /**
+   * Stores a Google Meet transcript as the call's sealed transcript, the object the transcription
+   * agent writes for our own calls. `pages` are the egress proxy's encrypted answers (one per Meet
+   * transcript) and `names` the speakers' display names; the encryption service opens the pages and
+   * seals the entries under the call's transcript key. Only the counts are read here. Null when
+   * the transcript has no entries (nothing is stored).
+   */
+  async storeSealedMeetTranscript(
+    callId: string,
+    workspaceId: string,
+    pages: string[],
+    names: Record<string, string>,
+  ): Promise<SealedTranscriptStats | null> {
+    // A storage-encrypting process would wrap the object in a second container nothing opens.
+    if (config.enc.enableStorageEncryption) {
+      throw new Error('Sealed Meet transcripts are stored as sealed; ENABLE_STORAGE_ENCRYPTION must be off in this process');
+    }
+    const sealed = await getEncryptionProvider().sealMeetTranscript({
+      workspaceId,
+      callId,
+      proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion },
+      pages,
+      names,
+    });
+    if (!sealed) return null;
+    const buffer = Buffer.from(sealed.sealed, 'base64');
+    await this.transcriptStorage.uploadFileV2(buffer, {
+      path: this.sealedTranscriptPath(callId),
+      contentType: 'application/octet-stream',
+      // Bytes sealed by the caller (no CSEK): only custom metadata, which `metadata` doesn't write.
+      encryption: { customMetadata: { [SEALED_STATS_METADATA]: sealed.statsJson, [SEALED_WRAPPED_KEY_METADATA]: sealed.wrappedKey } },
+    });
+    const { stats } = boundSealedTranscriptStats(JSON.parse(sealed.statsJson) as Partial<Record<keyof SealedTranscriptStats, unknown>>, buffer.length);
+    logger.info(`[${callId}] sealed_meet_transcript_stored`, { bytes: buffer.length, entry_count: stats.entryCount });
+    return stats;
   }
 
   async retrieveTranscript(callId: string): Promise<string | null> {

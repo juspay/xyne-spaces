@@ -103,6 +103,25 @@ export type RecordingStorageKey = {
   keyVersion: number;
 };
 
+/** A Google Meet transcript, fetched by the egress proxy, to seal as the call's transcript object. */
+export type SealMeetTranscriptInput = {
+  workspaceId: string;
+  /** The call's externalId: the transcript object's name and key id. */
+  callId: string;
+  proxyClient: { role: 'egress'; version: number };
+  /** The egress proxy's answers to `meet-transcript` seals, one per transcript, as relayed. */
+  pages: string[];
+  /** Participant resource name → display name. */
+  names: Record<string, string>;
+};
+
+/**
+ * The call's sealed transcript object (base64, the transcription agent's layout) with what goes in
+ * its metadata: the key under the workspace storage key and the counts (JSON). Null when the
+ * transcript has no entries.
+ */
+export type SealedMeetTranscript = { sealed: string; wrappedKey: string; statsJson: string } | null;
+
 export type SealRecordingStorageKeyInput = {
   workspaceId: string;
   recordingId: string;
@@ -137,7 +156,13 @@ export type SealEventTarget =
       timeoutSecs?: number;
     }
   /** Graph sendMail / Gmail upload send with the user's token; `body` is the provider message (MIME for Gmail). */
-  | { type: 'mail'; provider: 'gmail' | 'graph'; accessToken: string };
+  | { type: 'mail'; provider: 'gmail' | 'graph'; accessToken: string }
+  /**
+   * Every page of one Google Meet transcript's entries (`conferenceRecords/<id>/transcripts/<id>`)
+   * with the user's token. The answer comes back as one string encrypted for this lane, for
+   * `sealMeetTranscript`.
+   */
+  | { type: 'meet-transcript'; transcript: string; accessToken: string };
 
 /**
  * A canvas whose text the egress proxy puts in place of `{{canvasRef:<nonce>:N}}` in `body`. `content` is
@@ -490,6 +515,12 @@ export interface EncryptionProvider {
    * relaying `grant` can read neither the key nor the recording.
    */
   sealRecordingStorageKey(input: SealRecordingStorageKeyInput): Promise<RecordingStorageKey>;
+  /**
+   * A Google Meet transcript as the call's sealed transcript object: the encryption service opens
+   * the egress proxy's encrypted pages and seals the entries under the call's transcript key. The
+   * backend relays both and reads only the counts.
+   */
+  sealMeetTranscript(input: SealMeetTranscriptInput): Promise<SealedMeetTranscript>;
   /**
    * Chunks of a file into its workspace storage container: plaintext chunks (server-side
    * files), or the caller's transit container chunks (`sourceHeader`), which the encryption
