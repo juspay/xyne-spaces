@@ -4,6 +4,7 @@ import type { ChatDb, Exec } from '../db/open';
 import { deleteSentInTx, forgetSent, outboxForScope } from '../outbox/store';
 import { reapplyPending } from '../ops/reapply';
 import { notifyScope } from '../scope';
+import { zeroShapedJson } from './rowShape';
 import type { ConfirmedSpan, Span } from './spans';
 
 type Raw = Record<string, unknown>;
@@ -27,13 +28,17 @@ const hasEncrypted = (v: unknown): boolean =>
   isEncryptedField(v) || (!!v && typeof v === 'object' && Object.values(v).some(hasEncrypted));
 
 const CHUNK = 200;
+// The most rows a write takes on the JS thread: a page of new messages, the newest page.
+const SYNC_WRITE_ROWS = 100;
 
-// Zero re-sends the objects of rows that did not change, so their JSON is taken once.
+// Zero re-sends the objects of rows that did not change, so their JSON is taken once. Stored in
+// the shape Zero's schema gives it, so a row fetched over HTTP and the same row from Zero compare
+// equal. Keyed by the row alone: a row object belongs to one kind of scope, so to one table.
 const jsonOfRow = new WeakMap<object, string>();
-const jsonOf = (row: Raw): string => {
+const jsonOf = (row: Raw, table: string): string => {
   let json = jsonOfRow.get(row);
   if (json === undefined) {
-    json = JSON.stringify(row);
+    json = zeroShapedJson(row, table);
     jsonOfRow.set(row, json);
   }
   return json;
@@ -123,10 +128,11 @@ export async function persistWindow(
   const sent = storable.map(k => k.id);
   const unsent = outboxForScope(db, scope).length;
 
-  await db.write(async exec => {
+  const persist = async (exec: Exec): Promise<void> => {
     // The incoming JSON wins whatever is stored, so a locally patched row is replaced by a differing echo;
     // the pending ops' patches go back on it below.
-    const withJson = storable.map(k => ({ ...k, json: jsonOf(k.row) }));
+    const table = isThread(scope) ? 'messages' : 'conversations';
+    const withJson = storable.map(k => ({ ...k, json: jsonOf(k.row, table) }));
     const differs = await differing(exec, scope, withJson);
     const changed = withJson.filter(k => differs.has(k.id));
     written = changed.length;
@@ -160,7 +166,11 @@ export async function persistWindow(
       deleted += 1;
     }
     spanChanged = await mergeRange(exec, scope, span);
-  });
+  };
+  // A page of new messages is written in one go, so it is read back on the next render instead of
+  // waiting behind rendering between statements. A big one (a long view, a whole thread) stays
+  // async: written at once it would hold the JS thread.
+  await db.write(persist, { sync: storable.length <= SYNC_WRITE_ROWS });
   forgetSent(db, scope, sent);
   const sentNow = unsent !== outboxForScope(db, scope).length;
   if (written > 0 || deleted > 0 || spanChanged || sentNow) notifyScope(scope);

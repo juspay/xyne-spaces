@@ -9,13 +9,14 @@
  * - users, channels, channel_user_status, channel_participants: the backend tables of the same
  *   name (primary key `id`), each row as Zero sends it, for what a chat shows around its
  *   messages: names, avatars, the channel, membership, members.
+ * - meta: facts about the file itself; `rowFormat` is the Zero row shape its rows were stored in.
  * Every table names its backend source; anything else stays on Zero.
  *
  * Versions: 3 dropped spans wrongly recorded from a short live update; 4 added the outbox;
  * 5 dropped the unused channel_state; 6 added the directory tables; 7 added the indexed
- * `items.messageId` and `channel_user_status.isClosed` generated columns; 8 added ops.
+ * `items.messageId` and `channel_user_status.isClosed` generated columns; 8 added ops; 9 added meta.
  */
-export const SCHEMA_VERSION = 8;
+export const SCHEMA_VERSION = 9;
 
 // Also migration step 5, so frozen: a later change to these tables is a new step.
 const DIRECTORY_SQL = [
@@ -47,6 +48,9 @@ const OPS_SQL = [
   `CREATE INDEX ops_by_row ON ops (rowId, createdAt)`,
 ];
 
+// Also migration step 8, so frozen.
+const META_SQL = [`CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`];
+
 export const OPS_COLUMNS = 'id, scope, rowId, kind, state, createdAt, json';
 
 // rowId: the id the message's stored row will have (channel: conversationId, thread: messageId).
@@ -69,6 +73,7 @@ export const SCHEMA_SQL = [
   ...DIRECTORY_SQL,
   ...INDEXED_SQL,
   ...OPS_SQL,
+  ...META_SQL,
 ];
 
 /**
@@ -81,6 +86,7 @@ export const MIGRATIONS: ReadonlyMap<number, readonly string[]> = new Map([
   [5, DIRECTORY_SQL],
   [6, INDEXED_SQL],
   [7, OPS_SQL],
+  [8, META_SQL],
 ]);
 
 /** Every step from `from` to the current version, or null when a file must be rebuilt instead. */

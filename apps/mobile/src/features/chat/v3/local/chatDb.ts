@@ -56,7 +56,12 @@ export function ensureChatDb(owner: ChatOwner, driver?: ChatDriver): Promise<Cha
         db.close(); // owner changed while opening
         throw new Error('Chat database owner changed');
       }
-      recordEvent('db-open', db.openMs, { kind: db.opened, ...db.phases, bytes: fileBytes(db) });
+      recordEvent('db-open', db.openMs, {
+        kind: db.opened,
+        ...db.phases,
+        bytes: fileBytes(db),
+        cleared: db.rowsCleared ? 1 : 0,
+      });
       setState({ status: 'ready', db });
       return db;
     },

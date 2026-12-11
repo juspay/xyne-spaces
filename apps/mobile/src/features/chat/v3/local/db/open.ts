@@ -1,5 +1,6 @@
 import { migrationSteps, OPS_COLUMNS, OUTBOX_COLUMNS, SCHEMA_SQL, SCHEMA_VERSION } from './schema';
 import { clearChatDbKeyCache, LostKeyError, ownerIdOf } from './key';
+import { readsAs, rowFormat } from './rowFormat';
 
 export type Row = Record<string, unknown>;
 export type Exec = (sql: string, params?: unknown[]) => Promise<Row[]>;
@@ -28,12 +29,18 @@ export type ChatOwner = { userId: string; workspaceId: string };
 export type ChatDb = {
   /** Synchronous read on the reader connection. */
   read(sql: string, params?: unknown[]): Row[];
-  /** Runs fn inside BEGIN IMMEDIATE..COMMIT; writes are serialized. */
-  write<T>(fn: (exec: Exec) => Promise<T>): Promise<T>;
+  /**
+   * Runs fn inside BEGIN IMMEDIATE..COMMIT; writes are serialized. `sync` runs every statement
+   * on the JS thread: the write then finishes in one go instead of waiting behind rendering
+   * between statements, but blocks the thread while it runs, so it suits short writes only.
+   */
+  write<T>(fn: (exec: Exec) => Promise<T>, options?: { sync?: boolean }): Promise<T>;
   /** Gives freed pages back to the file system; queued after earlier writes. */
   vacuum(): Promise<void>;
   close(): void;
   opened: 'fresh' | 'existing' | 'migrated' | 'reset';
+  /** The stored server rows were dropped: this build's Zero rows have another shape. */
+  rowsCleared: boolean;
   openMs: number;
   /** Where the open time went. */
   phases: { keyMs: number; openMs: number; schemaMs: number };
@@ -41,9 +48,10 @@ export type ChatDb = {
 
 export const ownerKeyOf = (owner: ChatOwner): string => ownerIdOf(owner.userId, owner.workspaceId);
 
-export type OpenFailure = 'key' | 'lost-key' | 'cipher' | 'open' | 'schema';
+export type OpenFailure = 'key' | 'lost-key' | 'cipher' | 'open' | 'schema' | 'format';
 // Failures that mean the file itself is unreadable. A keychain that is not available yet
-// (before first unlock) is 'key' and must not cost the cache.
+// (before first unlock) is 'key' and must not cost the cache; a row-format update that could not
+// be written (a full disk, a busy file) is 'format' and is tried again at the next open.
 const UNREADABLE: readonly OpenFailure[] = ['lost-key', 'cipher', 'schema'];
 
 export class ChatDbOpenError extends Error {
@@ -110,6 +118,35 @@ const migrate = (writer: Connection, version: number): boolean => {
   }
 };
 
+// The tables holding the server's rows. The outbox and ops are mine, not the server's: kept.
+const SERVER_TABLES = [
+  'items',
+  'ranges',
+  'users',
+  'channels',
+  'channel_user_status',
+  'channel_participants',
+];
+
+// Rows stored in a shape this build's Zero rows no longer have (a column dropped, renamed or
+// retyped, a relationship changed) are dropped, so the screen never reads a row the code does not
+// expect; sync stores them again in the current shape. True unless the rows were kept (or the file
+// was new).
+const adoptRowFormat = (writer: Connection, format: string, empty: boolean): boolean => {
+  const [row] = writer.execSync("SELECT value FROM meta WHERE key='rowFormat'");
+  const stored = row ? String(row['value']) : undefined;
+  if (stored === format) return false;
+  const clear = !empty && !readsAs(stored, format);
+  inTransaction(writer, () => {
+    if (clear) for (const table of SERVER_TABLES) writer.execSync(`DELETE FROM ${table}`);
+    writer.execSync(
+      "INSERT INTO meta (key, value) VALUES ('rowFormat', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+      [format],
+    );
+  });
+  return clear;
+};
+
 // A database from before the outbox (or the ops) existed has none.
 const readAll = (writer: Connection, table: string, columns: string): Row[] => {
   try {
@@ -121,13 +158,17 @@ const readAll = (writer: Connection, table: string, columns: string): Row[] => {
 
 export const chatDbFileName = (ownerId: string): string => `chat-local-${ownerId}.db`;
 
-export async function openChatDb(owner: ChatOwner, driver: ChatDriver): Promise<ChatDb> {
+export async function openChatDb(
+  owner: ChatOwner,
+  driver: ChatDriver,
+  format: string = rowFormat(),
+): Promise<ChatDb> {
   const started = Date.now();
   const ownerId = ownerKeyOf(owner);
   const fileName = chatDbFileName(ownerId);
   const existed = driver.exists(fileName);
   try {
-    return await openOnce(ownerId, fileName, driver, started);
+    return await openOnce(ownerId, fileName, driver, started, format);
   } catch (error) {
     // A wrong or lost key, or a corrupt file, leaves a cache that is only worth rebuilding.
     if (!existed || !(error instanceof ChatDbOpenError) || !UNREADABLE.includes(error.reason)) {
@@ -136,7 +177,7 @@ export async function openChatDb(owner: ChatOwner, driver: ChatDriver): Promise<
     driver.remove(fileName);
     await driver.removeKey(ownerId);
     clearChatDbKeyCache();
-    return { ...(await openOnce(ownerId, fileName, driver, started)), opened: 'reset' };
+    return { ...(await openOnce(ownerId, fileName, driver, started, format)), opened: 'reset' };
   }
 }
 
@@ -145,6 +186,7 @@ async function openOnce(
   fileName: string,
   driver: ChatDriver,
   started: number,
+  format: string,
 ): Promise<ChatDb> {
   let key: string;
   try {
@@ -159,6 +201,7 @@ async function openOnce(
   const writerDone = Date.now();
   let reader: Connection;
   let schemaDone: number;
+  let rowsCleared = false;
   try {
     const [row] = step('cipher', () => writer.execSync('PRAGMA user_version'));
     const version = Number(row?.['user_version'] ?? 0);
@@ -206,6 +249,9 @@ async function openOnce(
         }),
       );
     }
+    rowsCleared = step('format', () =>
+      adoptRowFormat(writer, format, opened === 'fresh' || opened === 'reset'),
+    );
     schemaDone = Date.now();
 
     reader = step('open', () => driver.open(fileName, key));
@@ -226,18 +272,23 @@ async function openOnce(
     queue = next.catch(() => undefined);
     return next;
   };
-  const write = <T>(fn: (exec: Exec) => Promise<T>): Promise<T> =>
-    enqueue(async () => {
-      await writer.exec('BEGIN IMMEDIATE');
+  // An async statement resumes on a later JS task, behind whatever the thread is rendering; a
+  // sync one resolves at once, so its awaits only cost microtasks.
+  const execNow: Exec = async (sql, params) => writer.execSync(sql, params);
+  const write = <T>(fn: (exec: Exec) => Promise<T>, options?: { sync?: boolean }): Promise<T> => {
+    const exec = options?.sync ? execNow : writer.exec;
+    return enqueue(async () => {
+      await exec('BEGIN IMMEDIATE');
       try {
-        const result = await fn(writer.exec);
-        await writer.exec('COMMIT');
+        const result = await fn(exec);
+        await exec('COMMIT');
         return result;
       } catch (error) {
-        await writer.exec('ROLLBACK').catch(() => undefined);
+        await exec('ROLLBACK').catch(() => undefined);
         throw error;
       }
     });
+  };
   // Outside a transaction, as SQLite requires. A file from before incremental vacuum is
   // rebuilt once by a full VACUUM, which also switches it over.
   const vacuum = (): Promise<void> =>
@@ -262,6 +313,7 @@ async function openOnce(
       writer.close();
     },
     opened,
+    rowsCleared,
     openMs: done - started,
     phases: {
       keyMs: keyDone - started,
