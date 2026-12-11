@@ -12,7 +12,7 @@ describe("backendClient", () => {
     const client = backendClient(config, session, fetchImpl as unknown as typeof fetch);
     expect(await client.livekitCredentials({ key: "p1", name: "Ana" })).toEqual({ livekitUrl: "wss://lk", token: "jwt" });
     const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe("https://backend.example/api/meet-bot/sessions/call-1/livekit");
+    expect(url).toBe("https://backend.example/internal/meet-bot/sessions/call-1/livekit");
     expect(init.headers).toMatchObject({ "x-meet-bot-key": "key", authorization: "Bearer tok" });
     expect(JSON.parse(init.body as string)).toEqual({ speaker: { key: "p1", name: "Ana" } });
   });
@@ -48,6 +48,6 @@ describe("backendClient", () => {
   });
 
   it("encodes the session id into the URL", () => {
-    expect(sessionCallbackUrl("http://b", "a/b")).toBe("http://b/api/meet-bot/sessions/a%2Fb");
+    expect(sessionCallbackUrl("http://b", "a/b")).toBe("http://b/internal/meet-bot/sessions/a%2Fb");
   });
 });

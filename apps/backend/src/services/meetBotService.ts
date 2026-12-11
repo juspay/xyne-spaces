@@ -39,7 +39,7 @@ import { logger } from '@/utils/logger';
  *    (user_preferences.meetTranscripts), and anyone with the event on their own calendar can
  *    send it by hand. One bot per meeting occurrence per workspace: the carrier Call.
  * 2. The bot signs its Google account in, joins (or waits in the lobby), and reports each
- *    step to /api/meet-bot/sessions/:id/status. Once in, it asks /livekit for credentials:
+ *    step to /internal/meet-bot/sessions/:id/status. Once in, it asks /livekit for credentials:
  *    the carrier's LiveKit room is made and the transcription agent sent there only then,
  *    and every speaker gets their own participant, named after them.
  * 3. The carrier is a HEADLESS call, so the note-taker pipeline takes it from there
@@ -518,7 +518,7 @@ class MeetBotService {
     );
   }
 
-  // ── The bot's callbacks (api/meet-bot) ──
+  // ── The bot's callbacks (internal-api/meet-bot) ──
 
   /** The carrier of a session, when the request carries the bot's key and that session's token. */
   async authenticate(sessionId: string, key: string | undefined, bearer: string | undefined): Promise<DbCall> {

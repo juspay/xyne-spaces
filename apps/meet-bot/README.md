@@ -10,7 +10,7 @@ the transcript lands on each opted-in attendee's calendar call (backend:
 ```
 backend worker / "Send Xyne Automatic"  →  POST /sessions {sessionId, meetingUrl, callbackToken}
 bot: fresh Chrome → SSO sign-in → Meet → join or lobby
-  → POST {BACKEND_URL}/api/meet-bot/sessions/<id>/status   joining | waiting_room | in_call | ended | failed
+  → POST {BACKEND_URL}/internal/meet-bot/sessions/<id>/status   joining | waiting_room | in_call | ended | failed
   → POST …/livekit {speaker?}   once in: the backend makes the room, sends the agent, returns a token
   → one LiveKit participant per speaker, named after them
 meeting over / alone / removed → leave → backend closes the room → transcript delivered
@@ -49,6 +49,22 @@ meeting's details offer "Send Xyne Automatic to take notes".
 Xvfb (Meet and Google sign-in refuse headless Chrome), PulseAudio with a null sink (Chrome
 needs an audio device to decode the meeting), non-root. Each meeting is one Chrome:
 ~0.25–1 CPU, ~1 GB memory, `shm_size` ≥ 1 GB. Nothing is kept on disk.
+
+`make push-meet-bot` builds it for amd64 and pushes `xyne-meet-bot:<commit>` (Jenkins).
+
+## In the cluster
+
+As the other services (xyne-spaces-deployment, MANUAL-STEPS 4al):
+
+- **Secrets** are never in env: `MEET_BOT_API_KEY`, `SSO_PRIVATE_KEY` and `SSO_CERTIFICATE`
+  arrive as Cloud KMS ciphertext, one file each in `/etc/secrets/kms`, and are decrypted at
+  startup with the key `SECRETS_KMS_KEY_NAME` names, through Workload Identity
+  (`src/kmsSecrets.ts`). Without `SECRETS_KMS_KEY_NAME` they come from env or `.env`.
+- **Out:** Chrome reaches Google only through Squid (`BROWSER_PROXY`, with `NO_PROXY`'s hosts
+  direct); LiveKit signaling uses `HTTPS_PROXY`.
+- **In:** only the backend and the generic worker call it (mesh policy, plus the API key); it
+  calls only the backend's `/internal/meet-bot/sessions/*`.
+- **One replica.** Sessions live in the process, so a second one would split them.
 
 ## Google sign-in (SSO)
 

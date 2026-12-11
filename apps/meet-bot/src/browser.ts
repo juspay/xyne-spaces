@@ -6,8 +6,10 @@ import type { Config } from "./config.js";
  * Google sign-in and Meet refuse headless Chrome (containers run it on Xvfb).
  * Closing the context closes the browser.
  */
-export async function openBrowser(config: Pick<Config, "chromePath" | "browserChannel" | "muteAudio">): Promise<BrowserContext> {
-  const { chromePath, browserChannel, muteAudio } = config;
+export async function openBrowser(
+  config: Pick<Config, "chromePath" | "browserChannel" | "muteAudio" | "browserProxy">,
+): Promise<BrowserContext> {
+  const { chromePath, browserChannel, muteAudio, browserProxy } = config;
   const browser = await chromium.launch({
     headless: false,
     args: [
@@ -19,6 +21,8 @@ export async function openBrowser(config: Pick<Config, "chromePath" | "browserCh
     ignoreDefaultArgs: ["--enable-automation"],
     ...(chromePath && { executablePath: chromePath }),
     ...(browserChannel && { channel: browserChannel }),
+    // Chrome ignores HTTPS_PROXY (BROWSER_PROXY, config.ts); in the cluster its only way out is Squid.
+    ...(browserProxy && { proxy: browserProxy }),
   });
   const context = await browser.newContext({
     bypassCSP: true,
