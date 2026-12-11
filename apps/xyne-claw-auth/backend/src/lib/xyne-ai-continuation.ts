@@ -275,9 +275,12 @@ export async function resumeXyneAiContinuation(args: {
   userId: string;
   deviceSignature: string;
 }): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+  // take the parked run — once, and only for the user who owns it. A second click, or
+  // anyone else's click, finds nothing here and stops.
   const parked = await takeParkedContinuation(args.assistantMessageId, args.userId);
   if (!parked) return { ok: false, status: 404, error: "not-found" };
 
+  // the row must still be the failed turn we parked against: two tabs can both reach this
   const status = await chatMessageRepository.statusById(args.assistantMessageId).catch(() => null);
   if (!status) return { ok: false, status: 404, error: "not-found" };
   if (status !== "failed") {
