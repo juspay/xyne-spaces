@@ -8,9 +8,12 @@ import { useSearchNavigation } from '@/src/features/global-search/hooks/use-sear
 import { BlurTarget } from '@/src/ui/chrome-blur';
 import { SearchGlyph } from '@/src/ui/icons';
 
+import { filterCount, forTab, NO_FILTERS, type SearchFilters } from '../filters';
 import { useDeviceSearch } from '../hooks/use-device-search';
 import { useServerSearch } from '../hooks/use-server-search';
 import { DeviceResultsList } from './device-results';
+import { FILTER_CHIPS_HEIGHT, FilterChips } from './filter-chips';
+import { FiltersTray } from './filters-tray';
 import { MessageResults } from './message-results';
 import { SearchChrome, useSearchChromeHeight } from './search-chrome';
 import { SearchHeader } from './search-header';
@@ -28,13 +31,26 @@ const SERVER_TABS: ReadonlySet<SearchTab> = new Set(['files', 'tickets']);
  */
 export function SearchScreen(): ReactElement {
   const background = useCSSVariable(cssVar('background')) as string;
-  const chromeHeight = useSearchChromeHeight();
   const [tab, setTab] = useState<SearchTab>('messages');
+  // Another server tab keeps the filters it can use and drops the rest, as the
+  // dashboard does; People and Channels search the device and leave them be.
+  const changeTab = (next: SearchTab): void => {
+    setTab(next);
+    if (next === 'messages' || next === 'files' || next === 'tickets') {
+      setFilters(current => forTab(current, next));
+    }
+  };
+  const [filters, setFilters] = useState<SearchFilters>(NO_FILTERS);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const activeFilters = filterCount(filters);
+  // The chips show, and the filters apply, only where the server searches.
+  const showChips = activeFilters > 0 && (tab === 'messages' || SERVER_TABS.has(tab));
+  const chromeHeight = useSearchChromeHeight() + (showChips ? FILTER_CHIPS_HEIGHT : 0);
   const [query, setQuery] = useState('');
   const deferredQuery = useDeferredValue(query);
   const results = useDeviceSearch(deferredQuery);
   // Only the tab on screen asks the server; the others keep their last page cached.
-  const messages = useServerSearch('messages', tab === 'messages' ? deferredQuery : '');
+  const messages = useServerSearch('messages', deferredQuery, filters, tab === 'messages');
   const navigation = useSearchNavigation(noop);
 
   return (
@@ -67,10 +83,23 @@ export function SearchScreen(): ReactElement {
         )}
       </BlurTarget>
 
-      <SearchChrome backgroundColor={background}>
-        <SearchHeader onQueryChange={setQuery} />
-        <SearchTabs value={tab} onValueChange={setTab} />
+      <SearchChrome backgroundColor={background} extraHeight={showChips ? FILTER_CHIPS_HEIGHT : 0}>
+        <SearchHeader
+          onQueryChange={setQuery}
+          onOpenFilters={() => setFiltersOpen(true)}
+          filterCount={activeFilters}
+        />
+        <SearchTabs value={tab} onValueChange={changeTab} />
+        {showChips ? <FilterChips filters={filters} onFiltersChange={setFilters} /> : null}
       </SearchChrome>
+
+      <FiltersTray
+        tab='messages'
+        open={filtersOpen}
+        onOpenChange={setFiltersOpen}
+        filters={filters}
+        onFiltersChange={setFilters}
+      />
     </View>
   );
 }

@@ -1,7 +1,7 @@
 import { useNavigation } from 'expo-router';
 import { Search, X } from 'lucide-react-native';
 import { useEffect, useRef, useState, type ReactElement } from 'react';
-import { Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
 import { cssVar } from '@/src/design-system';
@@ -35,6 +35,8 @@ type SearchHeaderProps = {
   onQueryChange?: (query: string) => void;
   /** Opens the filters; without it the button shows but does nothing. */
   onOpenFilters?: () => void;
+  /** How many filters are on: the button turns accent and shows it. */
+  filterCount?: number;
 };
 
 /**
@@ -46,11 +48,16 @@ type SearchHeaderProps = {
  * frames. The text lives here, so typing re-renders the field and nothing
  * else.
  */
-export function SearchHeader({ onQueryChange, onOpenFilters }: SearchHeaderProps): ReactElement {
+export function SearchHeader({
+  onQueryChange,
+  onOpenFilters,
+  filterCount = 0,
+}: SearchHeaderProps): ReactElement {
   const navigation = useNavigation<TransitionNavigation>();
   const glass = useGlassColors();
   const searchGlass = useSearchGlass();
   const muted = useCSSVariable(cssVar('muted')) as string;
+  const accent = useCSSVariable(cssVar('accent')) as string;
   const inputRef = useRef<TextInput>(null);
   const [query, setQuery] = useState('');
 
@@ -117,7 +124,7 @@ export function SearchHeader({ onQueryChange, onOpenFilters }: SearchHeaderProps
 
       <Pressable
         accessibilityRole='button'
-        accessibilityLabel='Filters'
+        accessibilityLabel={filterCount > 0 ? `Filters, ${filterCount} on` : 'Filters'}
         accessibilityState={{ disabled: !onOpenFilters }}
         disabled={!onOpenFilters}
         onPress={() => {
@@ -127,7 +134,14 @@ export function SearchHeader({ onQueryChange, onOpenFilters }: SearchHeaderProps
         hitSlop={4}
         style={[styles.filters, !onOpenFilters && styles.disabled]}
       >
-        <FiltersGlyph size={ICON_SIZE + 2} color={glass.foreground} />
+        <FiltersGlyph size={ICON_SIZE + 2} color={filterCount > 0 ? accent : glass.foreground} />
+        {filterCount > 0 ? (
+          <View style={[styles.badge, { backgroundColor: accent }]}>
+            <Text className='text-[11px] font-semibold text-spaces-accent-foreground'>
+              {filterCount}
+            </Text>
+          </View>
+        ) : null}
       </Pressable>
     </View>
   );
@@ -160,4 +174,15 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   disabled: { opacity: 0.35 },
+  badge: {
+    position: 'absolute',
+    top: 4,
+    right: 2,
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    paddingHorizontal: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
 });

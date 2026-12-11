@@ -26,6 +26,8 @@ export function useSearchChromeHeight(): number {
 type SearchChromeProps = {
   /** The screen's background, which the results fade into under the chrome. */
   backgroundColor: string;
+  /** Rows laid under the tabs, like the filter chips; the fade reaches past them. */
+  extraHeight?: number;
   children: ReactNode;
 };
 
@@ -35,10 +37,15 @@ type SearchChromeProps = {
  * over the tabs, so the results stay sharp and fade as they go under. Lay it
  * after the results, which sit in a `BlurTarget` for the glass.
  */
-export function SearchChrome({ backgroundColor, children }: SearchChromeProps): ReactElement {
+export function SearchChrome({
+  backgroundColor,
+  extraHeight = 0,
+  children,
+}: SearchChromeProps): ReactElement {
   const { top } = useSafeAreaInsets();
   const solidTo = top + (SEARCH_HEADER_HEIGHT + SEARCH_FIELD_HEIGHT) / 2;
-  const height = solidTo + FADE_LENGTH;
+  const fadeLength = FADE_LENGTH + extraHeight;
+  const height = solidTo + fadeLength;
 
   const gradient = useMemo(() => {
     const colors: string[] = [withAlpha(backgroundColor, FADE_ALPHA)];
@@ -46,10 +53,10 @@ export function SearchChrome({ backgroundColor, children }: SearchChromeProps): 
     for (let i = 0; i < FADE_STOPS; i++) {
       const t = i / (FADE_STOPS - 1);
       colors.push(withAlpha(backgroundColor, FADE_ALPHA * (1 - easeInOut(t))));
-      locations.push((solidTo + t * FADE_LENGTH) / height);
+      locations.push((solidTo + t * fadeLength) / height);
     }
     return { colors, locations };
-  }, [backgroundColor, height, solidTo]);
+  }, [backgroundColor, fadeLength, height, solidTo]);
 
   return (
     <View pointerEvents='box-none' style={styles.root}>

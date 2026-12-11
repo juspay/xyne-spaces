@@ -77,7 +77,11 @@ export function MessageResults({
       <ListEmpty
         icon={SearchGlyph}
         title='No messages'
-        body={`Nothing matches "${query.trim()}".`}
+        body={
+          query.trim() === ''
+            ? 'Nothing matches these filters.'
+            : `Nothing matches "${query.trim()}".`
+        }
       />
     );
   }, [error, query, retry, status]);

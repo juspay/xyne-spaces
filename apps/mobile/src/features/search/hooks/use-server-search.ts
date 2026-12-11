@@ -8,30 +8,40 @@ import { buildSearchRequest } from '@/src/features/global-search/utils/search-re
 import type { GlobalSearchTab } from '@/src/features/global-search/utils/search-tabs';
 import { isFlagOn } from '@/src/flags';
 
+import { toRequestFilters, type SearchFilters } from '../filters';
+
 /** The rank profile every schema defines; the backend's own default may not be. */
 const NATIVE_RANK = 'default_native';
 
 /**
- * One server-searched tab's results for `query`, a page at a time. Nothing is
- * sent until there is text. The request is the classic screen's, with its
- * defaults: only channels you are in, no bots, ranked as the backend decides,
- * unless `search.nativeRank` asks for text-only ranking.
+ * One server-searched tab's results for `query` and `filters`, a page at a
+ * time. Nothing is sent while the tab is off screen, or until there is text or
+ * a filter. The request is the classic screen's: a picked channel is searched
+ * even if you are not in it, and it is ranked as the backend decides, unless
+ * `search.nativeRank` asks for text-only ranking.
  */
-export function useServerSearch(tab: GlobalSearchTab, query: string): SearchResults {
+export function useServerSearch(
+  tab: GlobalSearchTab,
+  query: string,
+  filters: SearchFilters,
+  active: boolean,
+): SearchResults {
   const [nativeRank] = useState(() => isFlagOn('search.nativeRank'));
-  const request = useMemo(
-    () =>
-      buildSearchRequest({
-        tab,
-        query,
-        chips: [],
-        onlyMyChannels: true,
-        includeBotMessages: false,
-        exactMatch: false,
-        rankProfile: nativeRank ? NATIVE_RANK : '',
-        scope: null,
-      }),
-    [nativeRank, query, tab],
-  );
+  const request = useMemo(() => {
+    if (!active) return null;
+    const { chips, structured, onlyMyChannels, exactMatch, includeBotMessages } =
+      toRequestFilters(filters);
+    return buildSearchRequest({
+      tab,
+      query,
+      chips,
+      structured,
+      onlyMyChannels,
+      includeBotMessages,
+      exactMatch,
+      rankProfile: nativeRank ? NATIVE_RANK : '',
+      scope: null,
+    });
+  }, [active, filters, nativeRank, query, tab]);
   return useSearchResults(request);
 }
