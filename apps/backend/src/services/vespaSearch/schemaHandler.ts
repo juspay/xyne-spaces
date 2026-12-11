@@ -13,7 +13,7 @@ if (!appConfig.vespa.configServerUrl) {
 
 /**
  * The raw .sd schema definition: `ok` with the schema text, or the status and plain-text message
- * to answer. Shared by the typed route (GET /api/vespaSearch/schema) and the SDK dispatcher.
+ * to answer. For the typed routes (GET /api/vespaSearch/schema, Claw's, and the SDK's through them).
  */
 export async function fetchVespaSchema(schemaName: string): Promise<{ ok: boolean; status: number; text: string }> {
   const url = `${SCHEMA_BASE_URL}/${schemaName}.sd`;
@@ -32,15 +32,3 @@ export async function fetchVespaSchema(schemaName: string): Promise<{ ok: boolea
     return { ok: false, status: 503, text: 'Vespa config server unavailable' };
   }
 }
-
-// DISABLED: route removed (/api/sdk); kept for reference. Re-enable by uncommenting.
-// /** For the SDK dispatcher (api/sdk/direct.ts); the product route is typed (vespaSchema). */
-// export const schemaHandler = async (req: Request, res: Response): Promise<void> => {
-//   const schemaName = req.query['schema'] as string;
-//   const result = await fetchVespaSchema(schemaName);
-//   if (result.ok) {
-//     res.type('text/plain').send(result.text);
-//     return;
-//   }
-//   res.status(result.status).send(result.text);
-// };

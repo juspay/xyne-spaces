@@ -66,8 +66,8 @@ export class CustomEmojiController {
 
   /**
    * Creates a custom emoji from an uploaded file (POST /api/emojis): the answer's body (201), or
-   * the refusal as a ContractError. The typed route (api.emojis.create) and the SDK dispatcher's
-   * Express handler (createCustomEmoji) both answer with it.
+   * the refusal as a ContractError. The typed route (api.emojis.create) answers with it, for the
+   * dashboard and the SDK dispatcher alike.
    */
   private createEmoji = async (
     userId: string | undefined,
@@ -179,21 +179,6 @@ export class CustomEmojiController {
     reply.status(201);
     return answer;
   });
-
-  // DISABLED: route removed (/api/sdk); kept for reference. Re-enable by uncommenting.
-  // /**
-  //  * The same upload as an Express handler, for the SDK dispatcher (api/sdk/direct.ts), which runs
-  //  * it after its own uploadSingle step.
-  //  */
-  // createCustomEmoji = async (req: Request, res: Response): Promise<void> => {
-  //   try {
-  //     const file = (req as Express.Request & { file?: Express.Multer.File }).file;
-  //     res.status(201).json(await this.createEmoji(req.user?.id, file, req.body?.name));
-  //   } catch (error) {
-  //     if (!(error instanceof ContractError)) throw error;
-  //     res.status(error.status).json(error.body);
-  //   }
-  // };
 
   /**
    * Stream emoji image

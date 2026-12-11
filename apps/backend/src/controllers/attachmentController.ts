@@ -1085,20 +1085,6 @@ export class AttachmentController {
   upload = controller(api.attachments.upload, { upload: uploadMultiple }, async ({ user, body, files }) =>
     this.uploadForEntity(user, body, files?.filter(f => f.fieldname === 'files')),
   );
-
-  // DISABLED: route removed (/api/sdk); kept for reference. Re-enable by uncommenting.
-  // /** The SDK's attachment upload (Express): the typed POST /attachments/upload's step, answered on Express. */
-  // uploadAttachments = async (req: Request, res: Response): Promise<void> => {
-  //   try {
-  //     const reqFiles = req.files as { [fieldname: string]: Express.Multer.File[] } | undefined;
-  //     const uploaded = await this.uploadForEntity(req.user, req.body ?? {}, reqFiles?.['files']);
-  //     // The typed route's answer step: its contract opens the sealed file names.
-  //     res.status(200).json(await answerAsContract(api.attachments.upload, req, uploaded));
-  //   } catch (error) {
-  //     if (!(error instanceof ContractError)) throw error;
-  //     res.status(error.status).json(error.body);
-  //   }
-  // };
 }
 
 

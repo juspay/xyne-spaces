@@ -3,10 +3,13 @@
  * member): other people's org_members rows, and the guest token check, which runs before any
  * request user exists. apps/core/guestUtils decides what the app may touch.
  */
-import type { OrgMember } from '@prisma/client';
+import type { InstalledApps, OrgMember } from '@prisma/client';
+import type { GuestTokenClaims } from '@/apps/core/guestToken';
 import type { GuestApp } from '@/apps/core/guestUtils';
 import { db } from '@/database/client';
+import { repositories } from '@/database/repositories';
 import { asService } from './base';
+import type { DbUser } from '@/database/db';
 
 /** Other people's org memberships, to tell who has left the org; the bot only sees its own. */
 export function findOrgMembers(app: GuestApp, memberIds: string[]): Promise<Pick<OrgMember, 'memberId' | 'leftAt'>[]> {
@@ -16,34 +19,33 @@ export function findOrgMembers(app: GuestApp, memberIds: string[]): Promise<Pick
   );
 }
 
-// DISABLED: route removed (/api/sdk); kept for reference. Re-enable by uncommenting.
-// /**
-//  * A guest token is checked before any request user exists; the rows are read in the workspace
-//  * the signed token names, keyed by its own ids.
-//  */
-// export function loadGuestTokenRows(claims: GuestTokenClaims): Promise<{
-//   user: DbUser | null;
-//   member: OrgMember | null;
-//   install: InstalledApps | null;
-//   bot: DbUser | null;
-//   permissions: string[];
-// }> {
-//   return asService(
-//     ['User', 'OrgMember', 'InstalledApps', 'InstalledAppPermission'],
-//     'Spaces token auth: no request user yet; scoped to the workspace in the verified token',
-//     claims.sub,
-//     claims.workspaceId,
-//     async () => {
-//       const install = await db.installedApps.findUnique({ where: { id: claims.app } });
-//       return {
-//         user: await db.user.findUnique({ where: { id: claims.sub } }),
-//         member: await db.orgMember.findUnique({ where: { memberId: claims.memberId } }),
-//         install,
-//         bot: install ? await db.user.findUnique({ where: { id: install.userId } }) : null,
-//         permissions: install
-//           ? (await repositories.appPermissions.getGrantedPermissionsWithMeta(install.id)).effectiveNames
-//           : [],
-//       };
-//     },
-//   );
-// }
+/**
+ * A guest token is checked before any request user exists; the rows are read in the workspace
+ * the signed token names, keyed by its own ids.
+ */
+export function loadGuestTokenRows(claims: GuestTokenClaims): Promise<{
+  user: DbUser | null;
+  member: OrgMember | null;
+  install: InstalledApps | null;
+  bot: DbUser | null;
+  permissions: string[];
+}> {
+  return asService(
+    ['User', 'OrgMember', 'InstalledApps', 'InstalledAppPermission'],
+    'Spaces token auth: no request user yet; scoped to the workspace in the verified token',
+    claims.sub,
+    claims.workspaceId,
+    async () => {
+      const install = await db.installedApps.findUnique({ where: { id: claims.app } });
+      return {
+        user: await db.user.findUnique({ where: { id: claims.sub } }),
+        member: await db.orgMember.findUnique({ where: { memberId: claims.memberId } }),
+        install,
+        bot: install ? await db.user.findUnique({ where: { id: install.userId } }) : null,
+        permissions: install
+          ? (await repositories.appPermissions.getGrantedPermissionsWithMeta(install.id)).effectiveNames
+          : [],
+      };
+    },
+  );
+}
