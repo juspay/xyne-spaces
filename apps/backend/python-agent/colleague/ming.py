@@ -17,6 +17,7 @@ import io
 import json
 import os
 import re
+import time
 import wave
 from dataclasses import dataclass
 from typing import Awaitable, Callable, List, Optional
@@ -127,6 +128,9 @@ class Reply:
     pcm: bytes = b""     # turn: its audio, asked again in a fresh session if this one is lost
     gate: str = ""       # turn: 'held' until its verdict ('released' | 'dropped'), '' once it is over
     timer: Optional[asyncio.TimerHandle] = None   # turn: plays anyway when its verdict is late
+    at: float = 0.0      # when it was asked for (monotonic), for the timing logs
+    sounded: bool = False
+    audio: int = 0       # bytes of audio it came with
 
 
 def _hidden(text: str) -> dict:
@@ -190,7 +194,7 @@ class MingVoice:
     def commit_turn(self, pcm: bytes) -> Reply:
         """Sends a finished turn and asks for its reply, whose audio is held until release() or drop(). While the
         session is being replaced it waits behind the turns the next one replays, so they stay in spoken order."""
-        reply = self._last_turn = Reply("turn", pcm=pcm, gate="held")
+        reply = self._last_turn = Reply("turn", pcm=pcm, gate="held", at=time.monotonic())
         # Held at most what transcribing the turn (~0.4 s + 0.14 s per second of it) and routing it (~0.8 s) take,
         # plus a margin: then it plays anyway.
         hold = min(4.0, 1.8 + 0.14 * len(pcm) / 2 / SAMPLE_RATE)
@@ -206,7 +210,7 @@ class MingVoice:
     def say(self, text: str, exact: bool = False, instruct: bool = False) -> Reply:
         """Says `text` once the reply in progress is done: in the voice's own words, or as written with `exact`.
         With `instruct`, `text` is a whole hidden instruction (prompts.greeting, started...)."""
-        reply = Reply("say", text=text if instruct else (SAY_EXACT if exact else SAY) + text)
+        reply = Reply("say", text=text if instruct else (SAY_EXACT if exact else SAY) + text, at=time.monotonic())
         self._wants.append(reply)
         if self._ws is None:
             self._reconnect()
@@ -219,6 +223,8 @@ class MingVoice:
 
     def release(self, turn: Reply) -> bool:
         """Both return whether the gate was still held, so a caller can tell its verdict took effect."""
+        if turn.gate == "held":
+            logger.info(f"colleague_reply_released | ms={round((time.monotonic() - turn.at) * 1000)} sounded={turn.sounded}")
         return self._settle(turn, "released")
 
     def drop(self, turn: Reply, reason: str) -> bool:
@@ -325,6 +331,9 @@ class MingVoice:
         if reply.timer:
             reply.timer.cancel()
         heard = "" if gate == "dropped" or (interrupted and not self._audible) else self._text
+        logger.info(f"ming_said | kind={reply.kind} gate={gate or '-'} interrupted={interrupted} "
+                    f"heard={bool(heard)} ms={round((time.monotonic() - reply.at) * 1000)} "
+                    f"audio_ms={round(reply.audio / 2 / SAMPLE_RATE * 1000)}: {self._text[:300]}")
         if self._text and (gate == "dropped" or interrupted):
             # The session keeps the whole reply, heard or not, and the model builds on it.
             self.tell("They talked over your last reply, so not all of it was heard." if heard else
@@ -448,6 +457,11 @@ class MingVoice:
             self._text += m.get("delta", "")
         elif kind == "response.output_audio.delta" and self._current and m.get("response_id") not in self._cancelled:
             pcm = base64.b64decode(m.get("delta", ""))
+            self._current.audio += len(pcm)
+            if not self._current.sounded:
+                self._current.sounded = True
+                logger.info(f"ming_first_audio | kind={self._current.kind} gate={self._current.gate or '-'} "
+                            f"ms={round((time.monotonic() - self._current.at) * 1000)}")
             if self._current.gate == "held":
                 self._gated.append(pcm)
             elif self._current.gate != "dropped":

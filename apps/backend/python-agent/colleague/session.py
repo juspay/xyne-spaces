@@ -9,8 +9,8 @@ Asking for control while someone has it is between the dashboards (they show the
 request); the controller approving it sends ai_control_transfer.
 
 The colleague hears the controller's microphone only; Silero ends a turn when they pause, and the
-turn goes to the conductor (colleague/conductor.py), which has Ming answer it out loud or hands it to
-the colleague's claw agent. Call memory is Xyne Automatic's transcript (call:<id>:conversation in
+turn goes to the conductor (colleague/conductor.py), which has Ming answer it out loud or looks it up
+on the web (colleague/search.py). Call memory is Xyne Automatic's transcript (call:<id>:conversation in
 Redis): what others said reaches Ming as notes, never as requests.
 """
 import asyncio
@@ -21,7 +21,6 @@ import redis.asyncio as redis
 from livekit import rtc
 from livekit.agents import JobContext, vad as agents_vad
 
-from colleague.claw import Backend
 from colleague.conductor import Conductor, Person
 from colleague.ming import SAMPLE_RATE
 from config.logging import get_logger
@@ -40,7 +39,7 @@ def _is_person(p: rtc.Participant) -> bool:
 
 class ColleagueSession:
     def __init__(self, ctx: JobContext, vad: agents_vad.VAD, ming_url: str, ming_model: str,
-                 ming_voice: Optional[str], memory: Optional[redis.Redis], backend: Backend):
+                 ming_voice: Optional[str], memory: Optional[redis.Redis]):
         self.ctx = ctx
         self.room = ctx.room
         self.vad = vad
@@ -49,7 +48,7 @@ class ColleagueSession:
         self.listen_task: Optional[asyncio.Task] = None
         self.play_generation = 0
         self.play_buffer = b""
-        self.conductor = Conductor(ctx.room.name, memory, backend, ming_url, ming_model, ming_voice, self._play)
+        self.conductor = Conductor(ctx.room.name, memory, ming_url, ming_model, ming_voice, self._play)
 
     @property
     def identity(self) -> str:

@@ -2,49 +2,58 @@
 
 A voice agent in every call: its own LiveKit worker (`colleague_main.py`, same image as Xyne
 Automatic). One person at a time talks with it through the call bar's button; everyone hears it.
-Real work (web search, Spaces) goes to a claw agent that runs as itself, never on behalf of whoever
-spoke.
+It answers by talking, and looks things up on the web when a question needs it.
 
 ## How a turn flows
 
 ```
 controller's mic ─► Silero turn ─► Ming realtime voice (its reply held) ─► the call
-                        └─► transcribe + route (Ming text calls)
-                              none  → the held reply plays
-                              agent → reply dropped, "on it" line; backend /internal/xyne-colleague
-                                      → claw-auth → claw agent (a turn while it works steers it)
-                              stop  → work cancelled;  clear → asks first, then a fresh start
-claw agent's NOTE: lines, progress labels, SAY: answer ─► line slots ─► said when nobody is talking
+                        └─► transcribe + route (Ming text calls): intent, search query, quick|deep
+                              none  → the held reply plays (talk, explanations, summaries)
+                              agent → reply dropped; a web lookup (search.py) answers instead
+                              stop  → the lookup in hand is cancelled
+                              clear → asks first, then a fresh start
+lookup's SAY line ─► line slots ─► said as written once the floor is free
 ```
 
+### Lookups (`search.py`)
+
+The router also says how deep a lookup goes; words that ask for reasons (compare, why, best, cost
+to...) make it deep whatever the router said, and so does a missing answer.
+
+| | quick: one fact (weather, a score, the latest release) | deep: reasons or weighing up |
+|---|---|---|
+| Searches | the fast model picks them, at most 2 rounds | the fast model picks at least 2 at once (the router's query joins a lone one) |
+| Search | Parallel, 10 results × 1,500 chars, all at once | same |
+| Answer | the fast model | `open-large` from the results as text (≤30k chars); the fast model if it takes over 10 s |
+| Said | ≤70 words | 2–3 sentences, ≤65 words |
+| Time (measured) | median ~1.9 s | median ~4.4 s |
+
+A lookup sees the conversation so far, so follow-ups ("in rupees?", "this game") resolve. It says
+"one sec" only when the answer isn't back after 1.5 s (deep) or 3 s (quick), and its answer is never
+merged into another line. A newer request replaces an answer not said yet; one that fails is said to
+have failed. The voice itself never promises to look something up: a lookup's answer replaces its
+reply, so a promise from the voice would be left hanging.
+
 What it knows of the call: Xyne Automatic's transcript (Redis `call:<id>:conversation`), the
-controller's turns, its own replies and its work. The agent gets the transcript with its first turn.
+controller's turns, its own replies, and what its lookups found.
 
 ## Setup
 
-- **Backend**: `XYNE_COLLEAGUE_AGENT_NAME` (unset: no call gets it), `XYNE_COLLEAGUE_CLAW_AGENT`
-  (claw agent slug, default `xyne-colleague`), `TRANSCRIPTION_AGENT_API_KEY` (the worker's key).
-- **Worker** (`.env.colleague`, or the file `COLLEAGUE_ENV_FILE` names): `LIVEKIT_URL`,
-  `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `XYNE_COLLEAGUE_AGENT_NAME`, `MING_URL` (`ws://`; its chat
-  endpoint is the same host over http), `MING_MODEL`, `MING_VOICE`, `BACKEND_URL`,
-  `TRANSCRIPTION_AGENT_API_KEY`, `REDIS_*`, and `AGENT_TRANSIT_*` for service-issued call keys.
-- **Claw agent** `xyne-colleague`: `agent-prompt.md` as its system prompt, open to everyone,
-  Spaces tools picked under Xyne Spaces plus `web-search`, `config.planTracking: false`, Claude
-  Sonnet with thinking Low (Sonnet refuses Off). Add it to each workspace (Register in Spaces).
+- **Backend**: `XYNE_COLLEAGUE_AGENT_NAME` (unset: no call gets it), `TRANSCRIPTION_AGENT_API_KEY`
+  (the worker's key).
+- **Worker** (the python-agent `.env`, or the file `COLLEAGUE_ENV_FILE` names): `LIVEKIT_URL`,
+  `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `XYNE_COLLEAGUE_AGENT_NAME`, `MING_URL` (`wss://`; its chat
+  endpoint is the same host over https), `MING_MODEL`, `MING_VOICE`, `MING_API_KEY`, `BACKEND_URL`,
+  `TRANSCRIPTION_AGENT_API_KEY`, `REDIS_*`, `AGENT_TRANSIT_*` for service-issued call keys.
+- **Lookups**: `PARALLEL_API_KEY` (web search) and `LITELLM_API_KEY` (the grid models). Optional:
+  `COLLEAGUE_SEARCH_MODEL` (default `glm-flash-experimental`), `COLLEAGUE_SEARCH_DEEP_MODEL` (default
+  `open-large`), `COLLEAGUE_SEARCH_LLM_URL` (default `https://grid.ai.juspay.net/v1`),
+  `COLLEAGUE_SEARCH_LLM_KEY` (default `LITELLM_API_KEY`). Without the keys a lookup says web search
+  isn't set up. Prod pods reach Parallel and the grid through `HTTPS_PROXY`: both need Squid allows.
 
 Locally: `python colleague_main.py dev`. livekit-agents sends its LiveKit connection through
 `HTTPS_PROXY`, so unset it for a local LiveKit.
 
-## Review map
-
-| Change | Files | Lines (+/−) |
-|---|---|---|
-| Turn flow (route, hand to the agent, stop, clear), what it knows of the call, the intent router, when its own lines are said | `conductor.py` | +531 |
-| Voice session: reply gate, queue of lines, transcription and router calls (through the proxy), reconnects | `ming.py` | +351 / −101 |
-| Call hooks: turns, early transcription at a pause, who is talking | `session.py`, `colleague_main.py` | +48 / −74 |
-| Claw agent client: turn stream, NOTE/SAY lines, paced progress, steer, stop | `claw.py` | +363 |
-| Words: voice persona, hidden lines, router prompt | `prompts.py` | +184 |
-| Claw agent's system prompt | `agent-prompt.md` | +166 |
-| Backend relay `/internal/xyne-colleague/:callId/{turn,stop,reset}` | `xyne-colleague.controller.ts`, spec `contract/internal-api/xyne-colleague`, `internal-routes.ts`, `claw-client.ts`, `env.ts` | +227 |
-| claw-auth: the agent's conversation per call (agent-owned runs, steer, cancel) | `agent-conversation.ts`, `webhook.ts`, `agent-owned-run.ts` | +362 / −12 |
-| This file | `README.md` | +51 |
+Logs: `colleague_routed` (intent, deep, query), `colleague_lookup` (each step's time, never the
+words), `colleague_line_waiting` (why a line waits), `ming_said` (what the voice said, and if it was cut).
