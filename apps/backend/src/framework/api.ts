@@ -24,6 +24,7 @@ import {
   type RouteAuth as SharedRouteAuth,
   type RouteAuths,
   internalAuth,
+  sdkApiAuth,
   auth as apiAuth,
 } from '@xyne/spec';
 import { config } from '@/config/env';
@@ -48,7 +49,7 @@ import { requireTransitProxyIngress } from '@/apps/middelware/requireTransitProx
 import type { AuthenticatedUser } from '@/types/express';
 import { logger } from '@/utils/logger';
 import { clawAppAddress, clawUserLogin, clawUserPath } from './clawUser';
-import { API_PREFIX, INTERNAL_API_PREFIX, ROUTER_OPTIONS, registerContract } from './contractGate';
+import { API_PREFIX, INTERNAL_API_PREFIX, ROUTER_OPTIONS, SDK_API_PREFIX, registerContract, registeredContracts } from './contractGate';
 import { isAllowedRedirect } from './redirectTargets';
 import { openResponseFields, UnreadableResponseError } from './unreadableResponse';
 import { answerForCaller } from './answerEncryption';
@@ -444,6 +445,13 @@ const clawUserRouter = express.Router(ROUTER_OPTIONS);
 /** The internal API's typed router (`/internal/...` addresses), mounted at the app's root. */
 const internalTypedRouter = express.Router(ROUTER_OPTIONS);
 
+/**
+ * The SDK API's own typed routes (`sdkApi`): built and registered like every typed route, so
+ * callTyped can run them, but mounted on no router of the app. The SDK dispatcher runs them behind
+ * the SDK API's login, error envelope and flag, so each has one address (`/api/sdk/v3/...`).
+ */
+const sdkTypedRouter = express.Router(ROUTER_OPTIONS);
+
 /** Where a tree of routes is mounted: its router, the prefix the gate matches it with, and its auth map. */
 type Mounting = { router: express.Router; prefix: string; auth: RouteAuths };
 
@@ -758,6 +766,7 @@ function encryptionSteps(
   contract: AnyRouteContract,
   encryption: { resolveWorkspaceId: (req: Request) => Promise<string> } | undefined,
   auth: MountAuth,
+  ruleAddress?: (req: Request) => string,
 ): RequestHandler[] {
   const requestContract = requestContractOf(contract);
   if (!requestContract || !encryption) return [];
@@ -769,7 +778,7 @@ function encryptionSteps(
     // The answer step (sendJson) re-encrypts the answer as it is sent.
     transformAnswer: false,
     // A Claw user call is encrypted like the proxy's calls to the Claw app route; the rules name that route.
-    ...(auth === 'claw-user' ? { ruleAddress: (req: Request) => clawAppAddress(req.originalUrl) } : {}) });
+    ...(auth === 'claw-user' ? { ruleAddress: (req: Request) => clawAppAddress(req.originalUrl) } : ruleAddress ? { ruleAddress } : {}) });
   return steps.length > 0 ? steps : [fieldsAndFacts];
 }
 
@@ -1089,12 +1098,22 @@ function typedRouteErrors(err: unknown, req: Request, res: Response, next: NextF
 
 /** Every mounted route's setup, with its routers' defaults merged in (access checks included), for callTyped. */
 const mountedImpls = new Map<AnyRouteContract, RouteImpl>();
+/** Every mounted route's mount prefix (`/api`, the internal API's root, `/api/sdk/v3`), for its own address. */
+const mountedPrefixes = new Map<AnyRouteContract, string>();
+
+/** A mounted route's own address for these params: `/api/tickets/t1` for PATCH /tickets/:ticketId. */
+function contractAddress(contract: AnyRouteContract, params: unknown): string {
+  const values = (params ?? {}) as Record<string, unknown>;
+  const path = contract.path.replace(/:(\w+)/g, (_match, name: string) => encodeURIComponent(String(values[name] ?? '')));
+  return `${mountedPrefixes.get(contract) ?? API_PREFIX}${path}`;
+}
 
 function mount(route: MountedRoute<AnyRouteContract>, at: Pick<Mounting, 'router' | 'prefix'> = { router: typedRouter, prefix: API_PREFIX }): void {
   if (!registerContract(route.contract, at.prefix)) return;
   const method = route.contract.method.toLowerCase() as 'get' | 'post' | 'put' | 'patch' | 'delete';
   at.router[method](route.contract.path, ...route.handlers);
   mountedImpls.set(route.contract, (route as unknown as { impl: RouteImpl }).impl);
+  mountedPrefixes.set(route.contract, at.prefix);
 }
 
 /**
@@ -1110,18 +1129,56 @@ function mountClawUser(contract: AnyRouteContract, impl: RouteImpl): void {
   clawUserRouter[method](path, ...build(copy, { ...impl, auth: 'claw-user' }).handlers);
 }
 
-// DISABLED: route removed (/api/sdk); kept for reference. Re-enable by uncommenting.
-// /** A typed route's answer for another caller of the same API: status, the shaped body, headers. */
-// export type TypedAnswer = { status: number; body: unknown; headers?: Record<string, string> };
+/**
+ * A typed route's answer for another caller of the same API: status, the shaped body, headers. A
+ * page, file or stream answer has no body: `send` writes it, with its status and headers, to the
+ * caller's response.
+ */
+export type TypedAnswer = {
+  status: number;
+  body: unknown;
+  headers?: Record<string, string>;
+  send?: (res: Response) => Promise<void>;
+};
 
-// DISABLED: route removed (/api/sdk); kept for reference. Re-enable by uncommenting.
-// /**
-//  * A mounted typed route's rate limit, for another caller of the same route (the SDK dispatcher),
-//  * which runs it as Express middleware before `callTyped`. Undefined when the route has none.
-//  */
-// export function typedRateLimit(contract: AnyRouteContract): RequestHandler | undefined {
-//   return mountedImpls.get(contract)?.rateLimit;
-// }
+/**
+ * A mounted typed route's rate limit, for another caller of the same route (the SDK dispatcher),
+ * which runs it as Express middleware before `callTyped`. Undefined when the route has none.
+ */
+export function typedRateLimit(contract: AnyRouteContract): RequestHandler | undefined {
+  return mountedImpls.get(contract)?.rateLimit;
+}
+
+/**
+ * A mounted typed route's upload parsing (multer), for another caller of the same route (the SDK
+ * dispatcher), which runs it as Express middleware before `callTyped`. Undefined when the route
+ * takes no files.
+ */
+export function typedUpload(contract: AnyRouteContract): RequestHandler | undefined {
+  return mountedImpls.get(contract)?.upload;
+}
+
+/** Each route's encryption steps for other callers, built once (encryptedRoute keeps state per route). */
+const typedEncryptionSteps = new Map<AnyRouteContract, RequestHandler[]>();
+
+/**
+ * A mounted typed route's encryption steps, for another caller of the same route (the SDK
+ * dispatcher), which runs them as Express middleware after its upload parsing and before
+ * `callTyped` (passing `encrypted`): the same pipeline the mounted route runs (the encryption
+ * service turns the contract's encrypted fields into storage ciphertext, the facts step), with
+ * the manifest's rule for the route found by the route's own address. The caller's login must
+ * have left those fields for it (leaveBodyForRoute). Undefined when the route has no encrypted fields.
+ */
+export function typedEncryption(contract: AnyRouteContract): RequestHandler[] | undefined {
+  const impl = mountedImpls.get(contract);
+  if (!impl?.encryption || !requestContractOf(contract)) return undefined;
+  let steps = typedEncryptionSteps.get(contract);
+  if (!steps) {
+    steps = encryptionSteps(contract, impl.encryption, impl.auth, (req) => contractAddress(contract, req.params));
+    typedEncryptionSteps.set(contract, steps);
+  }
+  return steps;
+}
 
 /**
  * express-rate-limit's `handler` for a typed route's limiter: the limiter's own 429 answer, unless
@@ -1137,90 +1194,117 @@ export const rateLimitRefusal = (_req: Request, res: Response, next: NextFunctio
   res.status(options.statusCode).send(options.message);
 };
 
-// DISABLED: route removed (/api/sdk); kept for reference. Re-enable by uncommenting.
-// /**
-//  * Runs a mounted typed route's own steps for another caller of the same API (the SDK
-//  * dispatcher), so the two cannot drift: the request check, the route's access checks (its
-//  * routers' included), its controller, and the answer check. The caller has already logged the
-//  * user in and passes the raw params, query and body. A ContractError is the route's refusal.
-//  * A workspace-scoped route is scoped here as it is when mounted.
-//  *
-//  * Not for routes with encrypted fields (their encryption pipeline is Express middleware), for
-//  * app-token routes (`app`, `slack-app`), or for the SAM login: those throw, so
-//  * they fail loudly instead of running without their steps. Nor for a route with a rate limit
-//  * unless the caller ran it first (`typedRateLimit`) and says so with `rateLimited`.
-//  */
-// export function callTyped(
-//   contract: AnyRouteContract,
-//   req: Request,
-//   raw: RequestParts,
-//   options: { rateLimited?: boolean } = {},
-// ): Promise<TypedAnswer> {
-//   return runWithRoute(contract.key, () => callTypedRoute(contract, req, raw, options));
-// }
+/**
+ * Runs a mounted typed route's own steps for another caller of the same API (the SDK
+ * dispatcher), so the two cannot drift: the request check, the route's access checks (its
+ * routers' included), its controller, and the answer check. The caller has already logged the
+ * user in and passes the raw params, query and body. A ContractError is the route's refusal.
+ * A workspace-scoped route is scoped here as it is when mounted. A page, file or stream answer
+ * comes back as `send`, which writes it as the mounted route would (a stream's write awaited).
+ *
+ * The access checks see the route at its own address (`/api/tickets`), as when it is mounted.
+ *
+ * Not for app-token routes (`app`, `slack-app`), or for the SAM login: those throw, so they fail
+ * loudly instead of running without their steps. Nor for a route with a rate limit unless the
+ * caller ran it first (`typedRateLimit`) and says so with `rateLimited`, one that takes files
+ * unless the caller parsed them first (`typedUpload`) and says so with `uploaded`, or one with
+ * encrypted fields unless the caller ran its encryption steps first (`typedEncryption`) and says
+ * so with `encrypted`.
+ */
+export function callTyped(
+  contract: AnyRouteContract,
+  req: Request,
+  raw: RequestParts,
+  options: { rateLimited?: boolean; uploaded?: boolean; encrypted?: boolean } = {},
+): Promise<TypedAnswer> {
+  return runWithRoute(contract.key, () => callTypedRoute(contract, req, raw, options));
+}
 
-// DISABLED: route removed (/api/sdk); kept for reference. Re-enable by uncommenting.
-// async function callTypedRoute(
-//   contract: AnyRouteContract,
-//   req: Request,
-//   raw: RequestParts,
-//   options: { rateLimited?: boolean },
-// ): Promise<TypedAnswer> {
-//   const impl = mountedImpls.get(contract);
-//   if (!impl) throw new Error(`[api] ${contract.key} is not a mounted typed route`);
-//   if (impl.rateLimit && !options.rateLimited) {
-//     throw new Error(`[api] ${contract.key} has a rate limit; run typedRateLimit(contract) before callTyped and pass rateLimited`);
-//   }
-//   if (requestContractOf(contract)) throw new Error(`[api] ${contract.key} has encrypted fields; callTyped has no encryption step`);
-//   if (impl.auth === 'app' || impl.auth === 'slack-app') throw new Error(`[api] ${contract.key} is an app-token route; callTyped serves user routes`);
-//   if (impl.auth !== 'session' && impl.auth !== 'public') {
-//     throw new Error(`[api] ${contract.key} is a ${impl.auth} route; callTyped serves user routes`);
-//   }
-//   if (impl.rawBody || impl.keepRawBody) throw new Error(`[api] ${contract.key} reads the raw body; callTyped has none`);
-//   if (impl.workspaceScoped) inWorkspaceRoute(`typed route ${contract.key} declared workspaceScoped`)(req, undefined as never, () => undefined);
-//
-//   const parts = checkRequest(contract, raw, impl.invalidRequest);
-//   const input: CheckInput<AnyRouteContract> = {
-//     params: parts.params as never,
-//     query: parts.query as never,
-//     body: parts.body as never,
-//     user: req.user,
-//     app: appCaller(req),
-//     route: { method: req.method, path: req.originalUrl.split('?')[0] },
-//     headers: req.headers,
-//     cookies: (req.cookies ?? {}) as Record<string, string | undefined>,
-//     protocol: req.protocol,
-//     transitCaller: transitCaller(req),
-//     rawBody: undefined,
-//   };
-//   const access = impl.checks ? await runChecks(impl.checks, input) : {};
-//   const { reply, state } = newReply(contract);
-//   const result = await impl.run({ ...input, derived: undefined as never, access, files: undefined, rawBody: undefined, ip: req.ip, userAgent: req.get('user-agent') }, reply);
-//   // The SDK answers JSON only: a redirect, a page or a cookie would be lost, so it fails loudly.
-//   if (result instanceof Redirect || result instanceof Html || result instanceof FileAnswer || result instanceof StreamAnswer || state.cookies.length > 0) {
-//     throw new Error(`[api] ${contract.key} answered a redirect, a page, a file, a stream or cookies; callTyped serves JSON answers only`);
-//   }
-//   // The answer step, as sendJson: the caller sends this body as it is.
-//   const answer = await answerForCaller(req, shapeAnswer(contract, result));
-//   if (answer.kind === 'no-key') throw new ContractError(400, TRANSIT_KEY_REQUIRED);
-//   return {
-//     status: state.status,
-//     body: answer.body,
-//     ...(Object.keys(state.headers).length > 0 ? { headers: state.headers } : {}),
-//   };
-// }
+async function callTypedRoute(
+  contract: AnyRouteContract,
+  req: Request,
+  raw: RequestParts,
+  options: { rateLimited?: boolean; uploaded?: boolean; encrypted?: boolean },
+): Promise<TypedAnswer> {
+  const impl = mountedImpls.get(contract);
+  if (!impl) throw new Error(`[api] ${contract.key} is not a mounted typed route`);
+  if (impl.rateLimit && !options.rateLimited) {
+    throw new Error(`[api] ${contract.key} has a rate limit; run typedRateLimit(contract) before callTyped and pass rateLimited`);
+  }
+  if (impl.upload && !options.uploaded) {
+    throw new Error(`[api] ${contract.key} takes files; run typedUpload(contract) before callTyped and pass uploaded`);
+  }
+  const requestContract = requestContractOf(contract);
+  if (requestContract && !options.encrypted) {
+    throw new Error(`[api] ${contract.key} has encrypted fields; run typedEncryption(contract) before callTyped and pass encrypted`);
+  }
+  if (impl.auth === 'app' || impl.auth === 'slack-app') throw new Error(`[api] ${contract.key} is an app-token route; callTyped serves user routes`);
+  if (impl.auth !== 'session' && impl.auth !== 'public') {
+    throw new Error(`[api] ${contract.key} is a ${impl.auth} route; callTyped serves user routes`);
+  }
+  if (impl.rawBody || impl.keepRawBody) throw new Error(`[api] ${contract.key} reads the raw body; callTyped has none`);
+  if (impl.workspaceScoped) inWorkspaceRoute(`typed route ${contract.key} declared workspaceScoped`)(req, undefined as never, () => undefined);
 
-// DISABLED: route removed (/api/sdk); kept for reference. Re-enable by uncommenting.
-// /**
-//  * A typed route's answer step alone (its contract's sealed fields opened, the answer checked,
-//  * then re-encrypted for the caller), for an Express handler that answers with the same contract
-//  * where callTyped cannot run the route (the SDK's multipart upload: callTyped has no files).
-//  */
-// export async function answerAsContract(contract: AnyRouteContract, req: Request, result: unknown): Promise<unknown> {
-//   const answer = await runWithRoute(contract.key, () => answerForCaller(req, shapeAnswer(contract, result)));
-//   if (answer.kind === 'no-key') throw new ContractError(400, TRANSIT_KEY_REQUIRED);
-//   return answer.body;
-// }
+  // A body with encrypted fields was checked against the contract by the encryption steps
+  // (contractFieldsAndFacts), which then sealed those fields, as on the mounted route: only the
+  // params and query are checked here, and the body is taken as they left it.
+  const parts = requestContract
+    ? { ...checkRequest({ ...contract, body: undefined } as AnyRouteContract, raw, impl.invalidRequest), body: raw.body }
+    : checkRequest(contract, raw, impl.invalidRequest);
+  const input: CheckInput<AnyRouteContract> = {
+    params: parts.params as never,
+    query: parts.query as never,
+    body: parts.body as never,
+    user: req.user,
+    app: appCaller(req),
+    // The route at its own address, as when it is mounted: a check keyed by the address (the
+    // route ACL) sees the route it runs, not the other caller's path.
+    route: { method: contract.method, path: contractAddress(contract, parts.params) },
+    headers: req.headers,
+    cookies: (req.cookies ?? {}) as Record<string, string | undefined>,
+    protocol: req.protocol,
+    transitCaller: transitCaller(req),
+    rawBody: undefined,
+  };
+  const access = impl.checks ? await runChecks(impl.checks, input) : {};
+  // As respond does: the contract's encrypted fields in UnreadableString (the encryption steps
+  // sealed them already; makeUnreadable leaves a sealed field as it is), with their facts.
+  const body = requestContract ? makeUnreadable(requestContract, (parts.body ?? {}) as Record<string, unknown>) : parts.body;
+  const { reply, state } = newReply(contract);
+  // As respond reads them: `.array()` / `.fields()` fill req.files, `.single()` fills req.file.
+  const uploaded = impl.upload ? (req.files ?? (req.file ? [req.file] : undefined)) : undefined;
+  const files = Array.isArray(uploaded) ? uploaded : uploaded ? Object.values(uploaded).flat() : undefined;
+  const result = await impl.run({ ...input, body: body as never, derived: req.derived as never, access, files, rawBody: undefined, ip: req.ip, userAgent: req.get('user-agent') }, reply);
+  // The other caller answers in its own shape: a redirect or a cookie would be lost, so it fails loudly.
+  if (result instanceof Redirect || state.cookies.length > 0) {
+    throw new Error(`[api] ${contract.key} answered a redirect or cookies; callTyped serves no redirects or cookies`);
+  }
+  // A page or a file: written as the mounted route writes it (sendAnswer checks the contract allows it).
+  if (result instanceof Html || result instanceof FileAnswer) {
+    return { status: result instanceof Html ? result.status : state.status, body: undefined, send: (res) => sendAnswer(req, res, contract, result, state) };
+  }
+  // A stream: as sendAnswer writes it, but awaited, so the caller sees the write finish or fail.
+  if (result instanceof StreamAnswer) {
+    if (!contract.stream) throw new Error(`[api] ${contract.key} answered a stream, but its contract does not allow streams`);
+    return {
+      status: state.status,
+      body: undefined,
+      send: async (res) => {
+        res.set(state.headers);
+        res.status(state.status);
+        await result.write(res);
+      },
+    };
+  }
+  // The answer step, as sendJson: the caller sends this body as it is.
+  const answer = await answerForCaller(req, shapeAnswer(contract, result));
+  if (answer.kind === 'no-key') throw new ContractError(400, TRANSIT_KEY_REQUIRED);
+  return {
+    status: state.status,
+    body: answer.body,
+    ...(Object.keys(state.headers).length > 0 ? { headers: state.headers } : {}),
+  };
+}
 
 // ─── Controllers and the routes file ────────────────────────────────────────────
 
@@ -1392,14 +1476,83 @@ export function mountInternalApi(implemented: ImplementedApi): void {
   mountTree(implemented.api, implemented.tree, {}, 'internalApi', { router: internalTypedRouter, prefix: INTERNAL_API_PREFIX, auth: internalAuth });
 }
 
+/**
+ * Registers the SDK API's own routes file (`sdkApi`, at /api/sdk/v3/...) for the SDK dispatcher:
+ * built and registered with the gate like every typed route, mounted on no router of the app
+ * (sdkTypedRouter). Called once, at startup, when the SDK API is on.
+ */
+export function mountSdkApi(implemented: ImplementedApi): void {
+  mountTree(implemented.api, implemented.tree, {}, 'sdkApi', { router: sdkTypedRouter, prefix: SDK_API_PREFIX, auth: sdkApiAuth });
+}
+
+/** The routers typedDispatchRouter made, with the contracts each one serves (each route runs one with callTyped). */
+const dispatchRouters = new WeakMap<object, Set<AnyRouteContract>>();
+
+/** A route of a dispatch router: an address of another caller of the typed API, and the typed route it runs. */
+export type DispatchRouter = {
+  readonly router: express.Router;
+  /** Serves `contract`'s typed route at `path` of this router: `handlers` run it with callTyped. */
+  route(method: 'get' | 'post' | 'put' | 'patch' | 'delete', path: string, contract: AnyRouteContract, handlers: RequestHandler[]): void;
+};
+
+/**
+ * A router for another caller of the typed API (the SDK dispatcher, api/sdk/direct.ts), mounted at
+ * `prefix` (its full address, `/api/sdk/v3`), whose every route serves a typed route through
+ * callTyped. `route` names that typed route's contract, and is the only way to add one. Each
+ * address is registered with the contract gate, as the contract's copy at that method and address
+ * (the contract itself when it is mounted there already, as the SDK API's own routes are), so the gate
+ * lets through only the addresses a route serves, as for every typed route. checkNoExpressRoutes
+ * skips these routers as it skips the typed routers, and checks at startup that every contract a
+ * mounted one serves is a mounted typed route.
+ */
+export function typedDispatchRouter(prefix: string): DispatchRouter {
+  const router = express.Router(ROUTER_OPTIONS);
+  const contracts = new Set<AnyRouteContract>();
+  dispatchRouters.set(router, contracts);
+  return {
+    router,
+    route(method, path, contract, handlers) {
+      contracts.add(contract);
+      // The other caller's own address, its method included: it may differ from the route's (the
+      // SDK keeps the method it shipped with when the product route's changes).
+      const upper = method.toUpperCase() as AnyRouteContract['method'];
+      if (registeredContracts().get(`${upper} ${prefix}${path}`) !== contract) {
+        const copy = { ...contract, method: upper, path, key: `${upper} ${path}` } as AnyRouteContract;
+        if (!registerContract(copy, prefix)) return;
+      }
+      router[method](path, ...handlers);
+    },
+  };
+}
+
+/** Whether `router` is a dispatch router (typedDispatchRouter). */
+export function isDispatchRouter(router: unknown): boolean {
+  return typeof router === 'function' && dispatchRouters.has(router);
+}
+
+/** The contracts dispatch router `router` serves that are not mounted typed routes (callTyped would refuse them). */
+export function unmountedDispatchedContracts(router: unknown): string[] {
+  const contracts = typeof router === 'function' ? dispatchRouters.get(router) : undefined;
+  return [...(contracts ?? [])].filter((contract) => !mountedImpls.has(contract)).map((contract) => contract.key);
+}
+
 /** Mount one controller outside the routes file (tests), with its login given here. */
 export function mountRoute<C extends AnyRouteContract>(ctrl: Controller<C>, auth: RouteAuth): void {
   mount(build(ctrl.contract, implOf(ctrl as unknown as Controller<AnyRouteContract>, auth, {})));
 }
 
-/** Whether `router` is one of the typed routers, whose every route has its contract: checkNoExpressRoutes skips them. */
+/**
+ * Whether `router` is one of the typed routers, or a dispatch router (typedDispatchRouter), whose
+ * every route has its contract: checkNoExpressRoutes skips them.
+ */
 export function isTypedRouter(router: unknown): boolean {
-  return router === typedRouter || router === internalTypedRouter || router === clawUserRouter;
+  return (
+    router === typedRouter ||
+    router === internalTypedRouter ||
+    router === clawUserRouter ||
+    router === sdkTypedRouter ||
+    isDispatchRouter(router)
+  );
 }
 
 /**

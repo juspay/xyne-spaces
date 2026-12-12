@@ -20,6 +20,12 @@ export const API_PREFIX = '/api';
  */
 export const INTERNAL_API_PREFIX = '';
 
+/**
+ * The SDK API's address: its own routes' contracts (`sdkApi`) carry paths relative to it. The
+ * SDK dispatcher serves them there, behind the SDK API's login (no router of the app mounts them).
+ */
+export const SDK_API_PREFIX = '/api/sdk/v3';
+
 declare global {
   namespace Express {
     interface Request {
