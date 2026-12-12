@@ -20,7 +20,7 @@ use streamgres::model::*;
 use streamgres::client::ddl_triggers::trigger_stack_sql;
 use streamgres::sync::pg::ddl::DdlSource;
 use streamgres::sync::pg::estimate_cache::EstimateCache;
-use streamgres::sync::pg::{PgStorage, PgStream};
+use streamgres::sync::pg::{PgStorage, PgStream, Transport};
 use streamgres::sync::{
     CatalogHandle, Command, Event, Lsn, Runtime, Service, Sources, Storage, SubId, Transaction,
 };
@@ -35,8 +35,28 @@ fn dsn() -> Option<String> {
 }
 
 /// Run `body` on a current-thread runtime with a local task set (the
-/// engine and its storage are single-threaded).
+/// engine and its storage are single-threaded), beside the other
+/// scenarios but never beside one that installs event triggers
+/// ([`block_on_alone`]).
 fn block_on<F: std::future::Future>(body: F) -> F::Output {
+    let _shared = SCENARIOS.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+    run(body)
+}
+
+/// Run `body` as [`block_on`] does, with no other scenario running: for a
+/// scenario that installs DDL event triggers, which fire on every other
+/// scenario's DDL in the same database while they exist.
+fn block_on_alone<F: std::future::Future>(body: F) -> F::Output {
+    let _alone = SCENARIOS.write().unwrap_or_else(|poisoned| poisoned.into_inner());
+    run(body)
+}
+
+/// What keeps a scenario that installs event triggers apart from the
+/// others.
+static SCENARIOS: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+/// `body` on a fresh current-thread runtime with a local task set.
+fn run<F: std::future::Future>(body: F) -> F::Output {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -134,7 +154,7 @@ async fn prepare(dsn: &str, names: &Names) -> Client {
             "DROP TABLE IF EXISTS {t}; DROP TABLE IF EXISTS {u}; DROP TABLE IF EXISTS {e};
              CREATE TABLE {t} (id int8 PRIMARY KEY, status text, assigned_to int8, points int8);
              CREATE TABLE {u} (id int8 PRIMARY KEY, name text);
-             CREATE PUBLICATION \"{p}\" FOR ALL TABLES;
+             CREATE PUBLICATION \"{p}\" FOR ALL TABLES WITH (publish_via_partition_root = true);
              INSERT INTO {u} VALUES (7, 'meera'), (8, 'arjun');
              INSERT INTO {t} VALUES (1, 'OPEN', 7, 1), (2, 'OPEN', 7, 2), (3, 'OPEN', 8, 3);",
             t = names.tickets,
@@ -620,6 +640,7 @@ fn mutation_results_travel_the_feed() {
         }
         let text = |row: &RowData, column: &str| match row.get(column) {
             Some(Value::String(text)) => text.clone(),
+            Some(Value::Json(json)) => json.text().to_owned(),
             other => panic!("{column}: {other:?}"),
         };
         let WriteQuery::INSERT(recorded) = &seen[0] else {
@@ -1017,7 +1038,7 @@ fn a_json_column_is_filtered_by_value() {
             .batch_execute(&format!(
                 "DROP TABLE IF EXISTS {table};
                  CREATE TABLE {table} (id int8 PRIMARY KEY, fixed jsonb, loose json);
-                 CREATE PUBLICATION \"{publication}\" FOR ALL TABLES;
+                 CREATE PUBLICATION \"{publication}\" FOR ALL TABLES WITH (publish_via_partition_root = true);
                  INSERT INTO {table} VALUES
                    (1, '\"high\"', '\"high\"'), (2, '5', '5'), (3, 'true', 'true'),
                    (4, '{{\"b\": [1, 2], \"a\": \"x\"}}', '{{\"b\":[1,2],   \"a\":\"x\"}}'), (5, NULL, NULL),
@@ -1051,7 +1072,9 @@ fn a_json_column_is_filtered_by_value() {
                 Where::condition(
                     column,
                     ComparisonOperator::EQ,
-                    streamgres::sync::pg::text::jsonb_text(&literal).as_str(),
+                    streamgres::model::Value::json(streamgres::model::JsonText::standard_only(
+                        streamgres::sync::pg::text::jsonb_text(&literal),
+                    )),
                 ),
                 OrderBy::new("id", Order::ASC),
                 u32::MAX,
@@ -1085,9 +1108,9 @@ fn a_json_column_is_filtered_by_value() {
                 assert_eq!(storage.count(&alone, 10).await.expect("count"), 1);
                 assert_eq!(
                     read.rows[0].1.data.get(&ColumnName::from(column)),
-                    Some(&Value::from(
-                        streamgres::sync::pg::text::jsonb_text(&literal).as_str()
-                    )),
+                    Some(&Value::json(JsonText::standard_only(
+                        streamgres::sync::pg::text::jsonb_text(&literal)
+                    ))),
                     "the {column} cell a read brings back is the text the literal was given"
                 );
             }
@@ -1108,7 +1131,9 @@ fn a_json_column_is_filtered_by_value() {
             .cloned();
         assert_eq!(
             cell,
-            Some(Value::from("{\"a\": \"x\", \"b\": [1, 2]}")),
+            Some(Value::json(JsonText::standard_only(
+                "{\"a\": \"x\", \"b\": [1, 2]}".to_owned()
+            ))),
             "the cell a read brings back is the text the literal was given"
         );
         let whole = SingleTableReadQuery::new(
@@ -1179,7 +1204,7 @@ fn a_compound_key_is_served_by_postgres() {
                 "DROP TABLE IF EXISTS {parents}; DROP TABLE IF EXISTS {children};
                  CREATE TABLE {parents} (id int8 PRIMARY KEY, org uuid, ticket int8);
                  CREATE TABLE {children} (id int8 PRIMARY KEY, org uuid, ticket int8);
-                 CREATE PUBLICATION \"{publication}\" FOR ALL TABLES;
+                 CREATE PUBLICATION \"{publication}\" FOR ALL TABLES WITH (publish_via_partition_root = true);
                  INSERT INTO {parents} VALUES {};
                  INSERT INTO {children} VALUES {};",
                 parent_rows.join(", "),
@@ -1472,7 +1497,7 @@ fn owners_added(events: &[Event], table: &str) -> BTreeMap<i64, Option<Value>> {
 #[test]
 fn schema_changes_follow_the_trigger() {
     let Some(dsn) = dsn() else { return };
-    block_on(async {
+    block_on_alone(async {
         let names = Names::new("ddl");
         let client = prepare(&dsn, &names).await;
         let catalog = Arc::new(names.catalog());
@@ -1845,5 +1870,1095 @@ fn unchanged_out_of_line_values_are_never_lost() {
             "the held-open read completed the reply"
         );
         cleanup(&dsn, &client, &names).await;
+    });
+}
+
+/// A table outside `public` is read, counted, joined and estimated under
+/// its own schema, whatever the session's `search_path`: `public` holds a
+/// table of the same name with other rows, which a name left to the
+/// `search_path` would read instead.
+#[test]
+fn a_table_outside_public_is_read_under_its_schema() {
+    let Some(dsn) = dsn() else { return };
+    block_on(async {
+        let schema = "live_billing";
+        let invoices = "live_schema_invoices";
+        let customers = "live_schema_customers";
+        let slot = "xyne_sync_live_schema";
+        let publication = "xyne_sync_live_schema_pub";
+        let client = admin(&dsn).await;
+        PgStream::drop_slot(&dsn, slot, publication)
+            .await
+            .expect("drop slot");
+        // One statement per transaction: a multi-statement batch is one
+        // transaction, and DDL in it would hold the locks of any event
+        // trigger another scenario installs until the whole batch ends.
+        for statement in [
+            format!("DROP SCHEMA IF EXISTS {schema} CASCADE"),
+            format!("DROP TABLE IF EXISTS {invoices}"),
+            format!("DROP TABLE IF EXISTS {customers}"),
+            format!("CREATE SCHEMA {schema}"),
+            format!(
+                "CREATE TABLE {schema}.{invoices} (id int8 PRIMARY KEY, customer int8, status text)"
+            ),
+            format!("CREATE TABLE {invoices} (id int8 PRIMARY KEY, customer int8, status text)"),
+            format!("CREATE TABLE {customers} (id int8 PRIMARY KEY, name text)"),
+            format!(
+                "CREATE PUBLICATION \"{publication}\" FOR ALL TABLES WITH (publish_via_partition_root = true)"
+            ),
+            format!("INSERT INTO {customers} VALUES (1, 'meera'), (2, 'arjun')"),
+            format!(
+                "INSERT INTO {schema}.{invoices}
+                   SELECT g, 1 + g % 2, CASE WHEN g % 4 = 0 THEN 'DUE' ELSE 'PAID' END
+                   FROM generate_series(1, 400) g"
+            ),
+            format!("INSERT INTO {invoices} VALUES (9001, 1, 'DUE')"),
+            format!("ANALYZE {schema}.{invoices}"),
+            format!("ANALYZE {customers}"),
+            format!("ANALYZE {invoices}"),
+        ] {
+            client.batch_execute(&statement).await.expect(&statement);
+        }
+        let qualified = format!("{schema}.{invoices}");
+        let catalog = Arc::new(Catalog::new(vec![
+            DbTable::new(
+                qualified.as_str(),
+                ["id"],
+                vec![
+                    DbColumn::new("id", ValueType::Int),
+                    DbColumn::new("customer", ValueType::Int),
+                    DbColumn::new("status", ValueType::String),
+                ],
+            ),
+            DbTable::new(
+                customers,
+                ["id"],
+                vec![
+                    DbColumn::new("id", ValueType::Int),
+                    DbColumn::new("name", ValueType::String),
+                ],
+            ),
+        ]));
+        let mut stream = PgStream::open(&dsn, slot, publication, catalog.clone())
+            .await
+            .expect("open stream");
+        let storage = PgStorage::connect(&dsn, catalog.clone())
+            .await
+            .expect("connect");
+        let mut runtime = Runtime::new(MultiTableIVM::new());
+        catch_up(&mut runtime, &mut stream, &[&storage]).await;
+
+        let due = SingleTableReadQuery::new(
+            qualified.as_str(),
+            Where::condition("status", ComparisonOperator::EQ, "DUE"),
+            OrderBy::new("id", Order::ASC),
+            u32::MAX,
+        );
+        let read = storage.select(&due).await.expect("the read is served");
+        assert_eq!(read.rows.len(), 100, "the schema's own rows, not public's");
+        assert!(
+            read.rows
+                .iter()
+                .all(|(key, _)| key.pkey_value.get(&ColumnName::from("id"))
+                    != Some(&Value::Int(9001))),
+            "public's table of the same name is not read"
+        );
+
+        let of_meera = MultiTableReadQuery::new(
+            due.clone(),
+            vec![Join::inner(
+                MultiTableReadQuery::single(SingleTableReadQuery::new(
+                    customers,
+                    Where::condition("name", ComparisonOperator::EQ, "meera"),
+                    OrderBy::new("id", Order::ASC),
+                    u32::MAX,
+                )),
+                "customer",
+                "id",
+            )],
+        );
+        let counted = storage.count(&of_meera, 100_000).await.expect("count");
+        assert_eq!(counted, 100, "DUE invoices (even ids) all belong to customer 1, meera");
+        let all_due = MultiTableReadQuery::single(due);
+        assert_eq!(storage.count(&all_due, 100_000).await.expect("count"), 100);
+        storage
+            .estimate(&of_meera, 100_000)
+            .await
+            .expect("the join column's statistics are found under the schema");
+
+        for statement in [
+            format!("DROP SCHEMA IF EXISTS {schema} CASCADE"),
+            format!("DROP TABLE IF EXISTS {invoices}"),
+            format!("DROP TABLE IF EXISTS {customers}"),
+        ] {
+            let _ = client.batch_execute(&statement).await;
+        }
+        let _ = PgStream::drop_slot(&dsn, slot, publication).await;
+    });
+}
+
+/// Tables whose names would read alike as one string, `public."a.b"`,
+/// `a.b` (schema `a`) and `"a.b".x`, are all carried, each read from
+/// its own table, and each write reaches the catalog as its own table's.
+#[test]
+fn tables_with_dots_in_their_names_are_each_their_own() {
+    let Some(dsn) = dsn() else { return };
+    block_on(async {
+        let slot = "xyne_sync_live_dots";
+        let publication = "xyne_sync_live_dots_pub";
+        let client = admin(&dsn).await;
+        PgStream::drop_slot(&dsn, slot, publication)
+            .await
+            .expect("drop slot");
+        let sources = [
+            ("public", "live.dots", "\"public\".\"live.dots\""),
+            ("live", "dots", "live.dots"),
+            ("live.dots", "x", "\"live.dots\".\"x\""),
+        ];
+        // One statement per transaction, as in the other scenarios.
+        let mut statements = vec![
+            "DROP TABLE IF EXISTS public.\"live.dots\"".to_owned(),
+            "DROP SCHEMA IF EXISTS live CASCADE".to_owned(),
+            "DROP SCHEMA IF EXISTS \"live.dots\" CASCADE".to_owned(),
+            "CREATE SCHEMA live".to_owned(),
+            "CREATE SCHEMA \"live.dots\"".to_owned(),
+        ];
+        for (index, (schema, table, _)) in sources.iter().enumerate() {
+            let quoted = format!("\"{schema}\".\"{table}\"");
+            statements.push(format!("CREATE TABLE {quoted} (id int8 PRIMARY KEY, origin text)"));
+            statements.push(format!("INSERT INTO {quoted} VALUES ({}, '{schema}/{table}')", index + 1));
+        }
+        statements.push(format!(
+            "CREATE PUBLICATION \"{publication}\" FOR TABLE public.\"live.dots\", live.dots, \"live.dots\".x WITH (publish_via_partition_root = true)"
+        ));
+        for statement in &statements {
+            client.batch_execute(statement).await.expect(statement);
+        }
+
+        let schemas = ["public".to_owned(), "live".to_owned(), "live.dots".to_owned()];
+        let (catalog, _) = streamgres::sync::pg::load_catalog(&client, publication, &schemas)
+            .await
+            .expect("the catalog loads");
+        for (schema, table, name) in sources {
+            let carried = catalog
+                .table_by_source(schema, table)
+                .unwrap_or_else(|| panic!("{schema}/{table} is carried"));
+            assert_eq!(carried.name.as_str(), name);
+        }
+        let catalog = Arc::new(catalog);
+        let mut stream = PgStream::open(&dsn, slot, publication, catalog.clone())
+            .await
+            .expect("open stream");
+        let storage = PgStorage::connect(&dsn, catalog.clone())
+            .await
+            .expect("connect");
+        let mut runtime = Runtime::new(MultiTableIVM::new());
+        catch_up(&mut runtime, &mut stream, &[&storage]).await;
+
+        for (index, (schema, table, name)) in sources.iter().enumerate() {
+            let whole = SingleTableReadQuery::new(
+                *name,
+                Where::AND(vec![]),
+                OrderBy::new("id", Order::ASC),
+                u32::MAX,
+            );
+            let read = storage.select(&whole).await.expect("the table is read");
+            assert_eq!(read.rows.len(), 1, "{name}");
+            let (key, row) = &read.rows[0];
+            assert_eq!(
+                key.pkey_value.get(&ColumnName::from("id")),
+                Some(&Value::Int(index as i64 + 1)),
+                "{name} is read from its own table"
+            );
+            assert_eq!(
+                row.data.get(&ColumnName::from("origin")),
+                Some(&Value::from(format!("{schema}/{table}").as_str())),
+                "{name}"
+            );
+        }
+
+        for (index, (schema, table, _)) in sources.iter().enumerate() {
+            client
+                .batch_execute(&format!(
+                    "INSERT INTO \"{schema}\".\"{table}\" VALUES ({}, 'fed')",
+                    100 + index
+                ))
+                .await
+                .expect("insert");
+        }
+        let fed = stream.poll().await.expect("poll");
+        let mut routed: Vec<(String, Option<Value>)> = fed
+            .writes
+            .iter()
+            .map(|(write, _)| {
+                (
+                    write.table().as_str().to_owned(),
+                    write.pkey_value().pkey_value.get(&ColumnName::from("id")).cloned(),
+                )
+            })
+            .collect();
+        routed.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut expected: Vec<(String, Option<Value>)> = sources
+            .iter()
+            .enumerate()
+            .map(|(index, (_, _, name))| ((*name).to_owned(), Some(Value::Int(100 + index as i64))))
+            .collect();
+        expected.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(routed, expected, "each write reaches its own table");
+
+        for statement in [
+            "DROP TABLE IF EXISTS public.\"live.dots\"",
+            "DROP SCHEMA IF EXISTS live CASCADE",
+            "DROP SCHEMA IF EXISTS \"live.dots\" CASCADE",
+        ] {
+            let _ = client.batch_execute(statement).await;
+        }
+        let _ = PgStream::drop_slot(&dsn, slot, publication).await;
+    });
+}
+
+/// A change to what the publication sends reaches the feed through the
+/// trigger and stops it when the feed could no longer follow the served
+/// tables: turning off updates and deletes, or adding a row filter to a
+/// served table. A change to another publication does not touch it.
+#[test]
+fn a_publication_change_that_breaks_the_feed_stops_it() {
+    let Some(dsn) = dsn() else { return };
+    block_on_alone(async {
+        let names = Names::new("pubchange");
+        let other = "xyne_sync_live_pubchange_other";
+        let client = prepare(&dsn, &names).await;
+        client
+            .batch_execute(&format!(
+                "DROP PUBLICATION \"{p}\";
+                 CREATE PUBLICATION \"{p}\" FOR TABLE {t}, {u}
+                   WITH (publish_via_partition_root = true);
+                 DROP PUBLICATION IF EXISTS \"{other}\";
+                 CREATE PUBLICATION \"{other}\" FOR TABLE {u};
+                 DROP SCHEMA IF EXISTS xspub_0 CASCADE;",
+                p = names.publication,
+                t = names.tickets,
+                u = names.users,
+            ))
+            .await
+            .expect("publications");
+        client
+            .batch_execute(&trigger_stack_sql("xspub", 0, &[names.publication.as_str()]))
+            .await
+            .expect("install the schema-change trigger stack");
+        let open = || async {
+            let stream = PgStream::open_with(
+                &dsn,
+                &names.slot,
+                &names.publication,
+                Arc::new(names.catalog()),
+                DdlSource {
+                    prefix: "xspub/0/ddl".to_owned(),
+                    schemas: vec!["public".to_owned()],
+                },
+            )
+            .await
+            .expect("open stream");
+            let (transport, mut feed) = stream.split();
+            let (out, transactions) = mpsc::channel(64);
+            let streaming = spawn_local(async move {
+                transport
+                    .stream(Duration::from_millis(50), &mut feed, &[], out)
+                    .await
+            });
+            (streaming, transactions)
+        };
+
+        let (streaming, mut transactions) = open().await;
+        client
+            .batch_execute(&format!(
+                "ALTER PUBLICATION \"{other}\" SET (publish = 'insert');
+                 INSERT INTO {t} VALUES (40, 'OPEN', 7, 40);",
+                t = names.tickets
+            ))
+            .await
+            .expect("another publication changes");
+        tokio::time::timeout(Duration::from_secs(10), transactions.recv())
+            .await
+            .expect("the feed goes on past another publication's change")
+            .expect("a transaction");
+        client
+            .batch_execute(&format!(
+                "ALTER PUBLICATION \"{}\" SET (publish = 'insert')",
+                names.publication
+            ))
+            .await
+            .expect("turn off updates and deletes");
+        let error = tokio::time::timeout(Duration::from_secs(10), streaming)
+            .await
+            .expect("the feed stops")
+            .expect("the feed task")
+            .expect_err("updates and deletes turned off stop the feed");
+        assert!(error.0.contains("no longer publishes update, delete"), "{error}");
+        assert!(error.0.contains("ALTER PUBLICATION"), "{error}");
+
+        client
+            .batch_execute(&format!(
+                "ALTER PUBLICATION \"{}\" SET (publish = 'insert, update, delete, truncate')",
+                names.publication
+            ))
+            .await
+            .expect("restore the publication");
+        Transport::drop_slot_only(&dsn, &names.slot)
+            .await
+            .expect("drop the stopped feed's slot");
+        let (streaming, _transactions) = open().await;
+        client
+            .batch_execute(&format!(
+                "ALTER PUBLICATION \"{p}\" SET TABLE {t} WHERE (points > 0), {u}",
+                p = names.publication,
+                t = names.tickets,
+                u = names.users,
+            ))
+            .await
+            .expect("add a row filter");
+        let error = tokio::time::timeout(Duration::from_secs(10), streaming)
+            .await
+            .expect("the feed stops")
+            .expect("the feed task")
+            .expect_err("a row filter on a served table stops the feed");
+        assert!(error.0.contains("row filter"), "{error}");
+        assert!(error.0.contains(&format!("`{}`", names.tickets)), "{error}");
+
+        let _ = client
+            .batch_execute(&format!(
+                "DROP EVENT TRIGGER IF EXISTS xspub_ddl_start_0;
+                 DROP EVENT TRIGGER IF EXISTS xspub_ddl_end_0;
+                 DROP SCHEMA IF EXISTS xspub_0 CASCADE;
+                 DROP PUBLICATION IF EXISTS \"{other}\";"
+            ))
+            .await;
+        cleanup(&dsn, &client, &names).await;
+    });
+}
+
+/// A column list that names every column of a served table is followed,
+/// and the feed stops once the publication leaves one out, each way it can
+/// come to: a column added to the table that the list does not name, the
+/// list narrowed, a table added with a list that leaves one out.
+#[test]
+fn a_column_left_out_of_a_served_table_stops_the_feed() {
+    let Some(dsn) = dsn() else { return };
+    block_on_alone(async {
+        let names = Names::new("collist");
+        let client = prepare(&dsn, &names).await;
+        let whole = format!(
+            "{t} (id, status, assigned_to, points), {u}",
+            t = names.tickets,
+            u = names.users
+        );
+        client
+            .batch_execute(&format!(
+                "DROP PUBLICATION \"{p}\";
+                 CREATE PUBLICATION \"{p}\" FOR TABLE {whole}
+                   WITH (publish_via_partition_root = true);
+                 CREATE TABLE {e} (id int8 PRIMARY KEY, note text);
+                 DROP SCHEMA IF EXISTS xscol_0 CASCADE;",
+                p = names.publication,
+                e = names.extra,
+            ))
+            .await
+            .expect("a publication listing every column");
+        client
+            .batch_execute(&trigger_stack_sql("xscol", 0, &[names.publication.as_str()]))
+            .await
+            .expect("install the schema-change trigger stack");
+        let open = || async {
+            Transport::drop_slot_only(&dsn, &names.slot)
+                .await
+                .expect("drop the last feed's slot");
+            let stream = PgStream::open_with(
+                &dsn,
+                &names.slot,
+                &names.publication,
+                Arc::new(names.catalog()),
+                DdlSource {
+                    prefix: "xscol/0/ddl".to_owned(),
+                    schemas: vec!["public".to_owned()],
+                },
+            )
+            .await
+            .expect("open stream");
+            let (transport, mut feed) = stream.split();
+            let (out, transactions) = mpsc::channel(64);
+            let streaming = spawn_local(async move {
+                transport
+                    .stream(Duration::from_millis(50), &mut feed, &[], out)
+                    .await
+            });
+            (streaming, transactions)
+        };
+        async fn stopped(
+            streaming: tokio::task::JoinHandle<Result<(), streamgres::sync::StorageError>>,
+            what: &str,
+        ) -> String {
+            tokio::time::timeout(Duration::from_secs(10), streaming)
+                .await
+                .expect("the feed stops")
+                .expect("the feed task")
+                .expect_err(what)
+                .0
+        }
+
+        let (streaming, mut transactions) = open().await;
+        client
+            .batch_execute(&format!("INSERT INTO {} VALUES (40, 'OPEN', 7, 40)", names.tickets))
+            .await
+            .expect("insert");
+        tokio::time::timeout(Duration::from_secs(10), transactions.recv())
+            .await
+            .expect("a list naming every column is followed")
+            .expect("a transaction");
+        client
+            .batch_execute(&format!("ALTER TABLE {} ADD COLUMN priority int8", names.tickets))
+            .await
+            .expect("add a column the list does not name");
+        let error = stopped(streaming, "a column added outside the list").await;
+        assert!(
+            error.contains(&format!("now leaves out columns of `{}` (priority)", names.tickets)),
+            "{error}"
+        );
+
+        client
+            .batch_execute(&format!("ALTER TABLE {} DROP COLUMN priority", names.tickets))
+            .await
+            .expect("drop the column again");
+        let (streaming, _transactions) = open().await;
+        client
+            .batch_execute(&format!(
+                "ALTER PUBLICATION \"{p}\" SET TABLE {t} (id, status), {u}",
+                p = names.publication,
+                t = names.tickets,
+                u = names.users,
+            ))
+            .await
+            .expect("narrow the list");
+        let error = stopped(streaming, "a narrowed list").await;
+        assert!(
+            error.contains(&format!(
+                "now leaves out columns of `{}` (assigned_to, points)",
+                names.tickets
+            )),
+            "{error}"
+        );
+
+        client
+            .batch_execute(&format!(
+                "ALTER PUBLICATION \"{}\" SET TABLE {whole}",
+                names.publication
+            ))
+            .await
+            .expect("restore the list");
+        let (streaming, _transactions) = open().await;
+        client
+            .batch_execute(&format!(
+                "ALTER PUBLICATION \"{}\" ADD TABLE {} (id)",
+                names.publication, names.extra
+            ))
+            .await
+            .expect("add a table with a narrow list");
+        let error = stopped(streaming, "a table added with a narrow list").await;
+        assert!(
+            error.contains(&format!("now leaves out columns of `{}` (note)", names.extra)),
+            "{error}"
+        );
+
+        let _ = client
+            .batch_execute(
+                "DROP EVENT TRIGGER IF EXISTS xscol_ddl_start_0;
+                 DROP EVENT TRIGGER IF EXISTS xscol_ddl_end_0;
+                 DROP SCHEMA IF EXISTS xscol_0 CASCADE;",
+            )
+            .await;
+        cleanup(&dsn, &client, &names).await;
+    });
+}
+
+/// A publication whose name needs quoting (`xyne_sync_live_Quoted-Pub`)
+/// is followed under its exact name, not the lowercased one PostgreSQL
+/// reads from an unquoted name, and the trigger recognizes a change to it
+/// by the object, not by how PostgreSQL spells it (`"xyne_sync_live_Quoted-Pub"`):
+/// turning off updates still stops the feed.
+#[test]
+fn a_change_to_a_publication_with_a_quoted_name_reaches_the_feed() {
+    let Some(dsn) = dsn() else { return };
+    block_on_alone(async {
+        let mut names = Names::new("quotedpub");
+        names.publication = "xyne_sync_live_Quoted-Pub".to_owned();
+        let client = prepare(&dsn, &names).await;
+        client
+            .batch_execute("DROP SCHEMA IF EXISTS xsquoted_0 CASCADE;")
+            .await
+            .expect("no leftover stack");
+        client
+            .batch_execute(&trigger_stack_sql(
+                "xsquoted",
+                0,
+                &[names.publication.as_str()],
+            ))
+            .await
+            .expect("install the schema-change trigger stack");
+        let stream = PgStream::open_with(
+            &dsn,
+            &names.slot,
+            &names.publication,
+            Arc::new(names.catalog()),
+            DdlSource {
+                prefix: "xsquoted/0/ddl".to_owned(),
+                schemas: vec!["public".to_owned()],
+            },
+        )
+        .await
+        .expect("open stream");
+        let (transport, mut feed) = stream.split();
+        let (out, _transactions) = mpsc::channel(64);
+        let streaming = spawn_local(async move {
+            transport
+                .stream(Duration::from_millis(50), &mut feed, &[], out)
+                .await
+        });
+
+        client
+            .batch_execute(&format!(
+                "ALTER PUBLICATION \"{}\" SET (publish = 'insert')",
+                names.publication
+            ))
+            .await
+            .expect("turn off updates and deletes");
+        let error = tokio::time::timeout(Duration::from_secs(10), streaming)
+            .await
+            .expect("the feed stops")
+            .expect("the feed task")
+            .expect_err("updates and deletes turned off stop the feed");
+        assert!(
+            error.0.contains("no longer publishes update, delete"),
+            "{error}"
+        );
+
+        let _ = client
+            .batch_execute(
+                "DROP EVENT TRIGGER IF EXISTS xsquoted_ddl_start_0;
+                 DROP EVENT TRIGGER IF EXISTS xsquoted_ddl_end_0;
+                 DROP SCHEMA IF EXISTS xsquoted_0 CASCADE;",
+            )
+            .await;
+        let _ = client
+            .batch_execute(&format!(
+                "DROP PUBLICATION IF EXISTS \"{}\"",
+                names.publication
+            ))
+            .await;
+        cleanup(&dsn, &client, &names).await;
+    });
+}
+
+/// Every column type reads the same from a snapshot as from the change
+/// feed, exactly: a numeric keeps its digits and scale, a time its
+/// microseconds and infinities, bytea its bytes, and a type the engine
+/// does not interpret its binary form.
+#[test]
+fn every_type_reads_the_same_from_a_snapshot_and_the_feed() {
+    let Some(dsn) = dsn() else { return };
+    block_on(async {
+        let table = "live_exact.values";
+        let slot = "xyne_sync_live_exact";
+        let publication = "xyne_sync_live_exact_pub";
+        let client = admin(&dsn).await;
+        PgStream::drop_slot(&dsn, slot, publication)
+            .await
+            .expect("drop slot");
+        client
+            .batch_execute(&format!(
+                "DROP SCHEMA IF EXISTS live_exact CASCADE;
+                 CREATE SCHEMA live_exact;
+                 CREATE TYPE live_exact.mood AS ENUM ('calm', 'busy');
+                 CREATE EXTENSION IF NOT EXISTS hstore;
+                 CREATE TABLE {table} (
+                   id int8 PRIMARY KEY, i2 int2, i4 int4, f4 real, f8 float8,
+                   n numeric(30, 4), b bool, t text, vc varchar(10), ch char(3), u uuid,
+                   j json, jb jsonb, ts timestamp, tz timestamptz, d date, tm time,
+                   by bytea, iv interval, ints int4[], texts text[], mood live_exact.mood,
+                   moods live_exact.mood[], nm name, hst hstore,
+                   addr inet, tv tsvector, cash money);
+                 CREATE PUBLICATION \"{publication}\" FOR TABLE {table}
+                   WITH (publish_via_partition_root = true);"
+            ))
+            .await
+            .expect("prepare");
+        let loaded =
+            streamgres::sync::pg::catalog::load_catalog(&client, publication, &["live_exact".to_owned()])
+                .await
+                .expect("catalog")
+                .0;
+        let declared = loaded.table(table).expect("the table is carried").clone();
+        let catalog = Arc::new(Catalog::new(vec![declared]));
+        let mut stream = PgStream::open(&dsn, slot, publication, catalog.clone())
+            .await
+            .expect("open stream");
+        let storage = PgStorage::connect(&dsn, catalog.clone())
+            .await
+            .expect("connect");
+        let mut runtime = Runtime::new(MultiTableIVM::new());
+        catch_up(&mut runtime, &mut stream, &[&storage]).await;
+
+        client
+            .batch_execute(&format!(
+                "SET TIME ZONE 'Asia/Kolkata';
+                 INSERT INTO {table} VALUES
+                   (1, -2, 7, 1.5, 0.1, 12345678901234567890.1230, true, 'it''s', 'v', 'ab',
+                    '00010203-0405-0607-0809-0a0b0c0d0e0f', '{{ \"b\":1.50, \"a\":2 }}',
+                    '{{\"a\": 1.50}}', '2026-09-11 10:00:00.123456', '2026-09-11 10:00:00.5+05:30',
+                    '2026-09-11', '23:59:59.999999', '\\x00ff10', '1 year 2 days 03:04:05',
+                    '{{1,NULL,3}}', '{{\"a b\",c}}', 'busy', '{{calm,busy}}', 'alice',
+                    'foo=>bar', '10.0.0.1/8',
+                    'a fat cat:3A sat:5,7B it''s', '-1234.56'),
+                   (2, NULL, NULL, 'NaN', '-Infinity', 'NaN', NULL, NULL, NULL, NULL, NULL,
+                    NULL, NULL, 'infinity', '-infinity', 'infinity', NULL, '\\x', NULL,
+                    '{{}}', NULL, NULL, '{{}}', NULL, NULL, NULL, NULL, NULL);"
+            ))
+            .await
+            .expect("insert");
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut fed: HashMap<DataFrameKey, DataFrameRow> = HashMap::new();
+        let mut last = Lsn(0);
+        while fed.len() < 2 {
+            let batch = stream.poll().await.expect("poll");
+            for (write, at) in batch.writes {
+                if let WriteQuery::INSERT(insert) = write {
+                    fed.insert(insert.pkey_value, insert.record);
+                    last = at;
+                }
+            }
+            assert!(Instant::now() < deadline, "the inserts never arrived");
+        }
+        storage.mint_now();
+        loop {
+            let batch = stream.poll().await.expect("poll");
+            storage.advance(batch.progress);
+            if storage.alias_position().is_some_and(|alias| alias >= last) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "no snapshot past the inserts");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let read = storage
+            .select(&SingleTableReadQuery::new(
+                table,
+                Where::AND(vec![]),
+                OrderBy::new("id", Order::ASC),
+                u32::MAX,
+            ))
+            .await
+            .expect("the read is served");
+        assert_eq!(read.rows.len(), 2);
+        for (key, row) in &read.rows {
+            assert_eq!(
+                Some(&row.data),
+                fed.get(key).map(|fed| &fed.data),
+                "the snapshot and the feed agree on {key:?}"
+            );
+        }
+
+        let first = &read.rows[0].1.data;
+        let cell = |name: &str| {
+            first
+                .get(&ColumnName::from(name))
+                .cloned()
+                .unwrap_or(Value::Null)
+        };
+        assert!(
+            matches!(cell("n"), Value::Numeric(n) if n.to_string() == "12345678901234567890.1230")
+        );
+        assert_eq!(cell("f4"), Value::Float(1.5));
+        assert_eq!(
+            cell("u"),
+            Value::from("00010203-0405-0607-0809-0a0b0c0d0e0f")
+        );
+        assert_eq!(
+            cell("j"),
+            Value::json(JsonText::standard_only("{\"a\": 2, \"b\": 1.5}".to_owned()))
+        );
+        assert!(matches!(cell("j"), Value::Json(json) if json.text() == "{ \"b\":1.50, \"a\":2 }"));
+        assert_eq!(
+            cell("jb"),
+            Value::json(JsonText::standard_only("{\"a\": 1.5}".to_owned()))
+        );
+        assert!(matches!(cell("jb"), Value::Json(json) if json.text() == "{\"a\": 1.50}"));
+        let micros = |text: &str| {
+            let at = chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S%.f").unwrap();
+            Value::Timestamp(Timestamp::from_unix_micros(at.and_utc().timestamp_micros()).unwrap())
+        };
+        assert_eq!(cell("ts"), micros("2026-09-11 10:00:00.123456"));
+        assert_eq!(cell("tz"), micros("2026-09-11 04:30:00.5"));
+        assert_eq!(cell("tm"), Value::Time(Time(86_399_999_999)));
+        assert_eq!(
+            cell("by"),
+            Value::Bytes(bytes::Bytes::from_static(&[0, 255, 16]))
+        );
+        assert!(
+            matches!(cell("iv"), Value::Raw(raw) if raw.type_oid == 1186 && raw.bytes.len() == 16)
+        );
+        assert!(matches!(cell("addr"), Value::Raw(raw) if raw.type_oid == 869));
+        assert_eq!(cell("mood"), Value::from("busy"));
+        assert_eq!(
+            cell("moods"),
+            Value::List(vec![Value::from("calm"), Value::from("busy")]),
+            "an enum array keeps its labels"
+        );
+        // `name` carries a nonzero `typelem` but is a scalar, not an array.
+        assert_eq!(cell("nm"), Value::from("alice"));
+        // A type the engine keeps raw still shows Postgres's own text, as
+        // it did before binary decoding; it is no longer a bare `null`.
+        let Value::Raw(hstore) = cell("hst") else {
+            panic!("hstore is raw");
+        };
+        assert_eq!(
+            hstore.client_text.as_deref(),
+            Some("foo=>bar"),
+            "a raw user type keeps a readable projection"
+        );
+        assert_eq!(
+            cell("ints"),
+            Value::List(vec![Value::Int(1), Value::Null, Value::Int(3)])
+        );
+        assert_eq!(cell("ch"), Value::from("ab "));
+        let expected = client
+            .query_one(
+                &format!(
+                    "SELECT iv::text, addr::text, tv::text, cash::numeric::text FROM {table} WHERE id = 1"
+                ),
+                &[],
+            )
+            .await
+            .expect("Postgres's text");
+        for (index, column) in ["iv", "addr", "tv", "cash"].into_iter().enumerate() {
+            let Value::Raw(raw) = cell(column) else {
+                panic!("{column} is raw");
+            };
+            let shown = raw.client_text.as_ref().map(|t| t.to_string());
+            let postgres: String = expected.get(index);
+            assert_eq!(shown.as_deref(), Some(postgres.as_str()), "{column}");
+        }
+
+        let second = &read.rows[1].1.data;
+        let cell = |name: &str| {
+            second
+                .get(&ColumnName::from(name))
+                .cloned()
+                .unwrap_or(Value::Null)
+        };
+        assert!(matches!(cell("n"), Value::Numeric(Numeric::NaN)));
+        assert_eq!(cell("ts"), Value::Timestamp(Timestamp::INFINITY));
+        assert_eq!(cell("tz"), Value::Timestamp(Timestamp::NEG_INFINITY));
+        assert_eq!(cell("d"), Value::Day(Day::INFINITY));
+        assert_eq!(cell("by"), Value::Bytes(bytes::Bytes::new()));
+        assert_eq!(cell("ints"), Value::List(Vec::new()));
+
+        drop(stream);
+        let _ = PgStream::drop_slot(&dsn, slot, publication).await;
+        let _ = client
+            .batch_execute(&format!(
+                "DROP PUBLICATION IF EXISTS \"{publication}\"; DROP SCHEMA IF EXISTS live_exact CASCADE;"
+            ))
+            .await;
+    });
+}
+
+/// A table with a nested domain and a timestamp domain absorbs an unrelated
+/// column: the catalog's final base classification and the trigger's column
+/// metadata agree, so the feed does not report either existing column as a
+/// changed type.
+#[test]
+fn a_nested_domain_survives_an_unrelated_add_column() {
+    let Some(dsn) = dsn() else { return };
+    block_on_alone(async {
+        let table = "live_domain_mapper.probe";
+        let client = admin(&dsn).await;
+        client
+            .batch_execute(
+                "DROP SCHEMA IF EXISTS live_domain_mapper CASCADE;
+                 CREATE SCHEMA live_domain_mapper;
+                 CREATE DOMAIN live_domain_mapper.cents AS bigint;
+                 CREATE DOMAIN live_domain_mapper.account_id AS live_domain_mapper.cents;
+                 CREATE DOMAIN live_domain_mapper.local_at AS timestamp;
+                 CREATE TABLE live_domain_mapper.probe (
+                   id bigint PRIMARY KEY,
+                   cents live_domain_mapper.cents,
+                   account live_domain_mapper.account_id,
+                   at live_domain_mapper.local_at
+                 );
+                 INSERT INTO live_domain_mapper.probe
+                   VALUES (1, 50, 100, '2026-01-02 03:04:05');
+                 DROP PUBLICATION IF EXISTS domainmap_pub;
+                 CREATE PUBLICATION domainmap_pub FOR TABLE live_domain_mapper.probe
+                   WITH (publish_via_partition_root = true);",
+            )
+            .await
+            .expect("create nested domains");
+        let loaded =
+            streamgres::sync::pg::catalog::load_catalog(&client, "domainmap_pub", &["live_domain_mapper".to_owned()])
+                .await
+                .expect("catalog")
+                .0;
+        let table_info = loaded.table(table).expect("the table is carried");
+        assert_eq!(
+            table_info.column("cents").expect("cents").r#type,
+            ValueType::Int,
+            "a single-level domain maps to Int, not Raw"
+        );
+        assert_eq!(
+            table_info.column("account").expect("account").r#type,
+            ValueType::Int,
+            "domain over domain resolves to its final scalar base"
+        );
+        assert_eq!(
+            table_info.column("at").expect("at").r#type,
+            ValueType::Timestamp
+        );
+        let catalog = Arc::new(Catalog::new(vec![table_info.clone()]));
+        let storage = PgStorage::connect(&dsn, catalog.clone())
+            .await
+            .expect("connect");
+        storage.advance(storage.first_position());
+        client
+            .batch_execute(&format!(
+                "DROP PUBLICATION IF EXISTS domainmap_pub;
+                 CREATE PUBLICATION domainmap_pub FOR TABLE {table}
+                   WITH (publish_via_partition_root = true);"
+            ))
+            .await
+            .expect("create a scoped publication");
+        client
+            .batch_execute(&trigger_stack_sql("domainmap", 0, &["domainmap_pub"]))
+            .await
+            .expect("install the trigger stack");
+        let before: String = client
+            .query_one("SELECT \"domainmap_0\".schema_specs()::text", &[])
+            .await
+            .expect("schema before")
+            .get(0);
+        client
+            .batch_execute(&format!(
+                "ALTER TABLE {table} ADD COLUMN owner text DEFAULT 'nobody';"
+            ))
+            .await
+            .expect("unrelated add column");
+        let after: String = client
+            .query_one("SELECT \"domainmap_0\".schema_specs()::text", &[])
+            .await
+            .expect("schema after")
+            .get(0);
+        let message = streamgres::sync::pg::ddl::DdlMessage::parse(&format!(
+            r#"{{"type":"ddlUpdate","version":1,"event":{{"tag":"ALTER TABLE"}},"context":{{"query":"alter table"}},"previousSchema":{before},"schema":{after}}}"#
+        ))
+        .expect("the trigger's message parses");
+        let classified = streamgres::sync::pg::ddl::classify(
+            &catalog,
+            &["live_domain_mapper".to_owned()],
+            &message,
+        )
+        .expect("an unrelated column does not stop the feed");
+        assert_eq!(classified.changes.len(), 1, "{:?}", classified.changes);
+        let widened = classified.catalog.table(table).expect("the widened table");
+        assert_eq!(
+            widened.column("cents").expect("cents").r#type,
+            ValueType::Int,
+            "the classification agrees with startup: no Raw, no false type change"
+        );
+        assert_eq!(
+            widened.column("account").expect("account").r#type,
+            ValueType::Int,
+            "the nested domain's base survives the migration"
+        );
+        assert_eq!(
+            widened.column("at").expect("at").r#type,
+            ValueType::Timestamp
+        );
+        drop(storage);
+        let _ = client
+            .batch_execute(
+                "DROP PUBLICATION IF EXISTS domainmap_pub;
+                 DROP EVENT TRIGGER IF EXISTS domainmap_ddl_start_0;
+                 DROP EVENT TRIGGER IF EXISTS domainmap_ddl_end_0;
+                 DROP SCHEMA IF EXISTS domainmap_0 CASCADE;
+                 DROP SCHEMA IF EXISTS live_domain_mapper CASCADE;",
+            )
+            .await;
+    });
+}
+
+/// A scalar domain is described by its built-in base OID, so its read can
+/// stream without a separate prepare. A result large enough to pend data
+/// proves that the driver needs no type lookup while the rows are arriving.
+#[test]
+fn a_fresh_connection_reads_a_large_known_domain_without_prepare() {
+    let Some(dsn) = dsn() else { return };
+    block_on(async {
+        let table = "live_known_domain.probe";
+        let client = admin(&dsn).await;
+        client
+            .batch_execute(
+                "DROP SCHEMA IF EXISTS live_known_domain CASCADE;
+                 CREATE SCHEMA live_known_domain;
+                 CREATE DOMAIN live_known_domain.cents AS bigint;
+                 CREATE TABLE live_known_domain.probe (
+                   id bigint PRIMARY KEY,
+                   amount live_known_domain.cents,
+                   note text
+                 );
+                 DROP PUBLICATION IF EXISTS xyne_sync_live_known_domain_pub;
+                 CREATE PUBLICATION xyne_sync_live_known_domain_pub
+                   FOR TABLES IN SCHEMA live_known_domain
+                   WITH (publish_via_partition_root = true);",
+            )
+            .await
+            .expect("create domain and table");
+        let filler = "x".repeat(16 * 1024);
+        for batch in 0..10 {
+            let values: Vec<String> = (0..10)
+                .map(|i| {
+                    let id = batch * 10 + i;
+                    format!("({id}, {}, '{filler}')", id * 100)
+                })
+                .collect();
+            client
+                .batch_execute(&format!("INSERT INTO {table} VALUES {};", values.join(",")))
+                .await
+                .expect("insert domain values");
+        }
+        let loaded =
+            streamgres::sync::pg::catalog::load_catalog(
+                &client,
+                "xyne_sync_live_known_domain_pub",
+                &["live_known_domain".to_owned()],
+            )
+                .await
+                .expect("catalog")
+                .0;
+        let table_info = loaded.table(table).expect("the table is carried");
+        let amount = table_info.column("amount").expect("the amount is carried");
+        assert_eq!(amount.type_oid, 20, "the catalog stores bigint's OID");
+        assert!(amount.is_domain);
+        let catalog = Arc::new(Catalog::new(vec![table_info.clone()]));
+        let storage = PgStorage::connect(&dsn, catalog)
+            .await
+            .expect("connect");
+        storage.advance(storage.first_position());
+        let read = tokio::time::timeout(
+            Duration::from_secs(15),
+            storage.select(&SingleTableReadQuery::new(
+                table,
+                Where::AND(vec![]),
+                OrderBy::new("id", Order::ASC),
+                u32::MAX,
+            )),
+        )
+        .await
+        .expect("a known scalar domain must not wait on a mid-stream type lookup")
+        .expect("the domain read is served");
+        assert_eq!(read.rows.len(), 100);
+        // The unlimited read carries no ORDER BY, so look each row up by
+        // its key rather than relying on the order the rows arrive in.
+        let by_id: BTreeMap<i64, &DataFrameRow> = read
+            .rows
+            .iter()
+            .filter_map(|(key, row)| match key.pkey_value.get(&ColumnName::from("id")) {
+                Some(Value::Int(id)) => Some((*id, row)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(by_id.len(), 100, "every id is present");
+        for (id, row) in &by_id {
+            assert_eq!(
+                row.data.get("amount"),
+                Some(&Value::Int(id * 100)),
+                "the domain keeps its exact bigint value for id {id}"
+            );
+        }
+
+        drop(storage);
+        let _ = client
+            .batch_execute(
+                "DROP PUBLICATION IF EXISTS xyne_sync_live_known_domain_pub;
+                 DROP SCHEMA IF EXISTS live_known_domain CASCADE;",
+            )
+            .await;
+    });
+}
+
+/// A large result containing a custom type must not stall on a fresh
+/// connection: `query_typed_raw` resolves unknown OIDs mid-stream, and
+/// the typeinfo lookup can queue behind the undrained result, deadlocking
+/// the read. Preparing before streaming avoids the stall.
+#[test]
+fn a_fresh_connection_reads_a_large_enum_result_without_stalling() {
+    let Some(dsn) = dsn() else { return };
+    block_on(async {
+        let table = "live_stall.probe";
+        let client = admin(&dsn).await;
+        client
+            .batch_execute(
+                "DROP SCHEMA IF EXISTS live_stall CASCADE;
+                 CREATE SCHEMA live_stall;
+                 CREATE TYPE live_stall.status AS ENUM ('open', 'closed');
+                 CREATE TABLE live_stall.probe (
+                   id int8 PRIMARY KEY,
+                   s live_stall.status,
+                   t text
+                 );
+                 DROP PUBLICATION IF EXISTS xyne_sync_live_stall_pub;
+                 CREATE PUBLICATION xyne_sync_live_stall_pub
+                   FOR TABLES IN SCHEMA live_stall
+                   WITH (publish_via_partition_root = true);",
+            )
+            .await
+            .expect("prepare");
+        let filler = "x".repeat(16 * 1024);
+        for batch in 0..10 {
+            let values: Vec<String> = (0..10)
+                .map(|i| format!("({}, 'open', '{}')", batch * 10 + i, filler))
+                .collect();
+            client
+                .batch_execute(&format!("INSERT INTO {table} VALUES {};", values.join(",")))
+                .await
+                .expect("insert");
+        }
+        let loaded =
+            streamgres::sync::pg::catalog::load_catalog(&client, "xyne_sync_live_stall_pub", &["live_stall".to_owned()])
+                .await
+                .expect("catalog")
+                .0;
+        let declared = loaded.table(table).expect("the table is carried").clone();
+        let catalog = Arc::new(Catalog::new(vec![declared]));
+        let storage = PgStorage::connect(&dsn, catalog)
+            .await
+            .expect("connect");
+        storage.advance(storage.first_position());
+        let read = tokio::time::timeout(
+            Duration::from_secs(15),
+            storage.select(&SingleTableReadQuery::new(
+                table,
+                Where::AND(vec![]),
+                OrderBy::new("id", Order::ASC),
+                u32::MAX,
+            )),
+        )
+        .await
+        .expect("the read must not stall")
+        .expect("the read is served");
+        assert_eq!(read.rows.len(), 100);
+
+        let _ = client
+            .batch_execute(
+                "DROP PUBLICATION IF EXISTS xyne_sync_live_stall_pub;
+                 DROP SCHEMA IF EXISTS live_stall CASCADE;",
+            )
+            .await;
     });
 }
