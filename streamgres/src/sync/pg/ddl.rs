@@ -18,7 +18,7 @@ use std::collections::{HashMap, HashSet};
 use serde::Deserialize;
 use tokio_postgres::Client;
 
-use super::catalog::{scalar_type, table_name};
+use super::publication::{PublicationShape, When};
 use super::text;
 use crate::ivm::SchemaChange;
 use crate::model::{Catalog, DbColumn, DbTable, TableName, Value, ValueType};
@@ -61,14 +61,54 @@ pub struct DdlEvent {
     pub tag: String,
 }
 
-/// The published schema at one moment: its tables (indexes are not read).
+/// The published schema at one moment: its tables (indexes are not read)
+/// and what each of the server's publications sends.
 #[derive(Debug, Deserialize)]
 pub struct PublishedSchema {
     pub tables: Vec<PublishedTable>,
+    #[serde(default)]
+    pub publications: HashMap<String, PublicationFlags>,
 }
 
-/// One published table: its schema and name, its columns by name, and its
-/// primary key in order.
+/// What a publication sends: its change types and whether a partitioned
+/// table's changes come under its root's name, which the publication
+/// rules ([`PublicationShape::check`]) look at.
+#[derive(Debug, Deserialize)]
+pub struct PublicationFlags {
+    pub insert: bool,
+    pub update: bool,
+    pub delete: bool,
+    pub truncate: bool,
+    #[serde(rename = "viaRoot")]
+    pub via_root: bool,
+}
+
+impl PublicationFlags {
+    /// The shape the publication rules look at: these flags of
+    /// publication `name`, the served tables it streams with a row
+    /// filter, and those whose columns it leaves out.
+    fn shape(
+        &self,
+        name: &str,
+        filtered: Vec<(TableName, String)>,
+        left_out: Vec<(TableName, Vec<String>)>,
+    ) -> PublicationShape {
+        PublicationShape {
+            name: name.to_owned(),
+            insert: self.insert,
+            update: self.update,
+            delete: self.delete,
+            truncate: self.truncate,
+            via_root: self.via_root,
+            filtered,
+            left_out,
+        }
+    }
+}
+
+/// One published table: its schema and name, its columns by name, its
+/// primary key in order, and how each of the server's publications
+/// publishes it.
 #[derive(Debug, Deserialize)]
 pub struct PublishedTable {
     pub schema: String,
@@ -76,6 +116,19 @@ pub struct PublishedTable {
     pub columns: HashMap<String, PublishedColumn>,
     #[serde(rename = "primaryKey", default)]
     pub primary_key: Vec<String>,
+    #[serde(default)]
+    pub publications: HashMap<String, TablePublication>,
+}
+
+/// How one publication publishes a table: its row filter, if any, and
+/// the table's columns its column list leaves out (generated ones aside),
+/// in table order.
+#[derive(Debug, Deserialize)]
+pub struct TablePublication {
+    #[serde(rename = "rowFilter")]
+    pub row_filter: Option<String>,
+    #[serde(rename = "leftOut", default)]
+    pub left_out: Vec<String>,
 }
 
 /// One published column: its type as `pg_type` names it (an array as
@@ -83,11 +136,79 @@ pub struct PublishedTable {
 /// expression's text when it has one.
 #[derive(Debug, Deserialize)]
 pub struct PublishedColumn {
-    #[serde(rename = "dataType")]
+    #[serde(rename = "dataType", default)]
     pub data_type: String,
+    #[serde(rename = "typeOID", default)]
+    pub type_oid: Option<i64>,
     #[serde(rename = "pgTypeClass")]
     pub pg_type_class: Option<String>,
+    #[serde(rename = "baseTypeOID", default)]
+    pub base_type_oid: Option<i64>,
+    #[serde(rename = "basePgTypeClass", default)]
+    pub base_pg_type_class: Option<String>,
+    #[serde(rename = "baseSendsText", default)]
+    pub base_sends_text: Option<bool>,
+    #[serde(rename = "baseElemSendsText", default)]
+    pub base_elem_sends_text: Option<bool>,
+    #[serde(rename = "baseType", default)]
+    pub base_type: Option<String>,
+    #[serde(rename = "elementOID", default)]
+    pub element_oid: Option<i64>,
+    #[serde(rename = "baseElemTypeClass", default)]
+    pub base_elem_type_class: Option<String>,
+    #[serde(rename = "isArray", default)]
+    pub is_array: bool,
     pub dflt: Option<String>,
+}
+
+impl PublishedColumn {
+    /// Adapt the trigger's final-base metadata to the shared mapper. Older
+    /// payloads have no base fields and retain their old fallback behavior.
+    fn pg_type(&self) -> super::catalog::PgType<'_> {
+        let oid = |value: i64| u32::try_from(value).unwrap_or(0);
+        let declared_oid = self.type_oid.map_or(0, oid);
+        let base_name = self.base_type.as_deref().unwrap_or_else(|| {
+            self.data_type.trim_end_matches("[]")
+        });
+        let is_array = self.is_array || self.data_type.ends_with("[]");
+        super::catalog::PgType {
+            base_name,
+            base_class: self
+                .base_pg_type_class
+                .as_deref()
+                .or(self.pg_type_class.as_deref())
+                .unwrap_or(""),
+            base_sends_text: self.base_sends_text.unwrap_or(false),
+            base_oid: self.base_type_oid.map_or(declared_oid, oid),
+            // An array's element name comes from the base type's `typname`
+            // (`_int8` → `int8`), which the trigger supplies. Falling back
+            // to stripping `[]` from the declared name breaks a domain over
+            // an array: `data_type` is then the domain's own name, with no
+            // `[]` to strip, so a domain over `text[]` would lose its
+            // element and classify as `List(Raw)`.
+            element_name: if is_array {
+                self.base_type
+                    .as_deref()
+                    .map(|base| base.strip_prefix('_').unwrap_or(base))
+                    .unwrap_or_else(|| self.data_type.trim_end_matches("[]"))
+            } else {
+                ""
+            },
+            element_class: self.base_elem_type_class.as_deref().unwrap_or(""),
+            element_sends_text: self.base_elem_sends_text.unwrap_or(false),
+            element_oid: self.element_oid.map_or_else(
+                || super::binary::array_element(declared_oid).unwrap_or(0),
+                oid,
+            ),
+            is_array,
+            is_domain: self.base_type_oid.is_some() && self.pg_type_class.as_deref() == Some("d"),
+        }
+    }
+
+    /// Both ingestion paths construct a complete column from the shared mapper.
+    pub fn to_db_column(&self, name: &str) -> DbColumn {
+        self.pg_type().to_db_column(name)
+    }
 }
 
 impl DdlMessage {
@@ -111,8 +232,8 @@ impl DdlMessage {
 
 impl PublishedTable {
     /// The catalog name of the table.
-    pub fn catalog_name(&self) -> String {
-        table_name(&self.schema, &self.name)
+    pub fn catalog_name(&self) -> TableName {
+        TableName::of(&self.schema, &self.name)
     }
 
     /// The table as the catalog would carry it: its carriable columns and
@@ -124,17 +245,19 @@ impl PublishedTable {
         }
         let mut columns = Vec::with_capacity(self.columns.len());
         for (name, column) in &self.columns {
-            match column_type(column) {
-                Some(r#type) => columns.push(DbColumn::new(name.as_str(), r#type)),
-                None if self.primary_key.iter().any(|key| key == name) => {
-                    return Err(format!(
-                        "{}: key column `{name}` has an uncarried type {}",
-                        self.catalog_name(),
-                        column.data_type
-                    ));
-                }
-                None => {}
+            // Build the column once; its type is then the one both the key
+            // check and the catalog use.
+            let column = column.to_db_column(name);
+            if self.primary_key.iter().any(|key| key == name)
+                && !super::catalog::keyable(&column.r#type)
+            {
+                return Err(format!(
+                    "{}: key column `{name}` has a type the engine cannot key by, {}",
+                    self.catalog_name(),
+                    self.columns[name].data_type
+                ));
             }
+            columns.push(column);
         }
         Ok(DbTable::new(
             self.catalog_name(),
@@ -142,22 +265,6 @@ impl PublishedTable {
             columns,
         ))
     }
-}
-
-/// The engine's type for a published column, mapped as the startup
-/// catalog maps `information_schema`: an array is a list of its element's
-/// type, an enum is a string, `bytea` is not carried.
-pub fn column_type(column: &PublishedColumn) -> Option<ValueType> {
-    if let Some(element) = column.data_type.strip_suffix("[]") {
-        let element = element.trim_end_matches("[]");
-        return Some(ValueType::List(Box::new(
-            scalar_type(element).unwrap_or(ValueType::String),
-        )));
-    }
-    if column.pg_type_class.as_deref() == Some("e") {
-        return Some(ValueType::String);
-    }
-    scalar_type(&column.data_type)
 }
 
 /// The value every existing row holds for a column added with default
@@ -276,20 +383,27 @@ fn quoted_literal(text: &str) -> Option<String> {
 fn typed(text: &str, declared: &ValueType) -> Option<Value> {
     Some(match declared {
         ValueType::String => Value::String(text.to_owned()),
-        ValueType::Json => Value::String(text::json_as_jsonb(text)),
+        ValueType::Json => Value::json(crate::model::JsonText::standard_only(text::json_as_jsonb(text))),
         ValueType::Int => Value::Int(text.parse().ok()?),
         ValueType::Float => Value::Float(text.parse().ok()?),
+        ValueType::Numeric => Value::Numeric(text::numeric_digits(text)?),
         ValueType::Bool => Value::Bool(match text {
             "t" | "true" | "1" => true,
             "f" | "false" | "0" => false,
             _ => return None,
         }),
-        ValueType::Timestamp => Value::Int(text::epoch_millis(text)?),
+        ValueType::Timestamp => Value::Timestamp(text::timestamp(text)?),
+        ValueType::Day => Value::Day(text::day(text)?),
+        ValueType::Time => Value::Time(text::time_of_day(text)?),
+        ValueType::Bytes => Value::Bytes(text::hex_bytes(text)?),
         ValueType::List(inner) => match text::array_literal(text, inner) {
             Value::List(items) => Value::List(items),
             _ => return None,
         },
-        ValueType::Date | ValueType::Datetime | ValueType::Map(_, _) => return None,
+        ValueType::Date
+        | ValueType::Datetime
+        | ValueType::Raw
+        | ValueType::Map(_, _) => return None,
     })
 }
 
@@ -309,7 +423,26 @@ pub fn classify(
         });
     };
     let served = |table: &PublishedTable| schemas.contains(&table.schema);
-    let before: HashMap<String, &PublishedTable> = message
+    let mut publications: Vec<_> = after.publications.iter().collect();
+    publications.sort_by(|a, b| a.0.cmp(b.0));
+    let mut tables: Vec<&PublishedTable> = after.tables.iter().filter(|table| served(table)).collect();
+    tables.sort_by(|a, b| (&a.schema, &a.name).cmp(&(&b.schema, &b.name)));
+    for (name, flags) in publications {
+        let published = || {
+            tables
+                .iter()
+                .filter_map(|table| Some((table.catalog_name(), table.publications.get(name)?)))
+        };
+        let filtered = published()
+            .filter_map(|(table, publication)| Some((table, publication.row_filter.clone()?)))
+            .collect();
+        let left_out = published()
+            .filter(|(_, publication)| !publication.left_out.is_empty())
+            .map(|(table, publication)| (table, publication.left_out.clone()))
+            .collect();
+        flags.shape(name, filtered, left_out).check(When::Live)?;
+    }
+    let before: HashMap<TableName, &PublishedTable> = message
         .previous
         .iter()
         .flat_map(|schema| schema.tables.iter())
@@ -318,11 +451,11 @@ pub fn classify(
         .collect();
     let mut changes = Vec::new();
     let mut catalog_now = catalog.clone();
-    let mut present: HashSet<String> = HashSet::new();
+    let mut present: HashSet<TableName> = HashSet::new();
     for table in after.tables.iter().filter(|table| served(table)) {
         let name = table.catalog_name();
         present.insert(name.clone());
-        match catalog.table(&name) {
+        match catalog.table(name.as_str()) {
             None => {
                 if before.contains_key(&name) {
                     continue;
@@ -338,7 +471,7 @@ pub fn classify(
             Some(held) => {
                 for change in column_changes(held, table)? {
                     if let SchemaChange::ColumnAdded { column, .. } = &change
-                        && let Some(current) = catalog_now.table(&name)
+                        && let Some(current) = catalog_now.table(name.as_str())
                     {
                         catalog_now =
                             with_table(&catalog_now, with_column(current, column.clone()));
@@ -349,7 +482,7 @@ pub fn classify(
         }
     }
     for (name, _) in before {
-        if !present.contains(&name) && catalog.table(&name).is_some() {
+        if !present.contains(&name) && catalog.table(name.as_str()).is_some() {
             return Err(format!("table `{name}` was removed or renamed"));
         }
     }
@@ -405,8 +538,8 @@ fn column_changes(held: &DbTable, published: &PublishedTable) -> Result<Vec<Sche
                 ));
             }
             Some(after) => {
-                let now = column_type(after);
-                if now.as_ref() != Some(&column.r#type) {
+                let now = after.to_db_column(column_name.as_str()).r#type;
+                if now != column.r#type {
                     return Err(format!(
                         "column `{column_name}` of `{name}` changed type to {} ({:?} from {:?})",
                         after.data_type, now, column.r#type
@@ -423,14 +556,8 @@ fn column_changes(held: &DbTable, published: &PublishedTable) -> Result<Vec<Sche
     added.sort_by(|a, b| a.0.cmp(b.0));
     let mut changes = Vec::new();
     for (column_name, column) in added {
-        let Some(r#type) = column_type(column) else {
-            crate::log::log_warn!(
-                "new column `{column_name}` of `{name}` is not carried: {}",
-                column.data_type
-            );
-            continue;
-        };
-        let Some(value) = parse_default(column.dflt.as_deref(), &r#type) else {
+        let mapped = column.to_db_column(column_name);
+        let Some(value) = parse_default(column.dflt.as_deref(), &mapped.r#type) else {
             return Err(format!(
                 "column `{column_name}` of `{name}` was added with an expression default ({})",
                 column.dflt.as_deref().unwrap_or("")
@@ -438,7 +565,7 @@ fn column_changes(held: &DbTable, published: &PublishedTable) -> Result<Vec<Sche
         };
         changes.push(SchemaChange::ColumnAdded {
             table: TableName::from(name.as_str()),
-            column: DbColumn::new(column_name.as_str(), r#type),
+            column: mapped,
             value,
             schema: held.row_schema().clone(),
         });
@@ -507,6 +634,84 @@ mod tests {
         )])
     }
 
+    /// A migration on a source whose `lc_monetary` is not the usual two
+    /// digits: absorbing a column must keep that scale, and must keep the
+    /// held columns' source metadata (the OIDs used for binary decoding
+    /// and the domain flag used for source type information).
+    #[test]
+    fn a_migration_keeps_the_sources_money_scale_and_the_columns_metadata() {
+        let before = Catalog::new(vec![DbTable::new(
+            "tickets",
+            ["id"],
+            vec![
+                DbColumn::new("id", ValueType::Int)
+                    .with_type_oid(20)
+                    .with_is_domain(true),
+                DbColumn::new("amount", ValueType::Raw).with_type_oid(790),
+            ],
+        )])
+        .with_money_scale(0);
+        let wider = published(
+            "tickets",
+            &[
+                ("id", "int8", None),
+                ("amount", "money", None),
+                ("owner", "text", Some("'nobody'::text")),
+            ],
+            &["id"],
+        );
+        let classified = classify(
+            &before,
+            &["public".into()],
+            &message(&published("tickets", TICKETS, &["id"]), &wider),
+        )
+        .unwrap();
+        assert_eq!(classified.catalog.money_scale(), 0, "a migration does not reset the scale");
+        let held = classified.catalog.table("tickets").unwrap();
+        assert_eq!(held.column("id").unwrap().type_oid, 20);
+        assert!(held.column("id").unwrap().is_domain, "keep source type information");
+        assert_eq!(held.column("amount").unwrap().type_oid, 790);
+        assert_eq!(held.column("owner").unwrap().type_oid, 1);
+    }
+
+    /// Declared domains use the same mapper as startup: nested declarations
+    /// resolve to the final base, never to a user-defined `Raw` type.
+    #[test]
+    fn schema_change_types_resolve_nested_domains_to_the_final_base() {
+        let column: PublishedColumn = serde_json::from_str(r#"{
+            "dataType": "account_id", "pgTypeClass": "d", "typeOID": 50001,
+            "baseTypeOID": 20, "baseType": "int8", "basePgTypeClass": "b",
+            "isArray": false, "elementOID": 0, "baseElemTypeClass": "",
+            "dflt": null
+        }"#)
+        .unwrap();
+        assert_eq!(column.to_db_column("c").r#type, ValueType::Int);
+        let column = column.to_db_column("id");
+        assert_eq!(column.type_oid, 20);
+        assert_eq!(column.element_oid, 0);
+        assert!(column.is_domain);
+    }
+
+    /// A domain over an array has no `[]` in its declared name, so its
+    /// element comes from the base `typname`; it must classify the same way
+    /// startup does rather than falling back to a raw element.
+    #[test]
+    fn a_domain_over_an_array_keeps_its_element_type() {
+        let column: PublishedColumn = serde_json::from_str(r#"{
+            "dataType": "tags", "pgTypeClass": "d", "typeOID": 50010,
+            "baseTypeOID": 1009, "baseType": "_text", "basePgTypeClass": "b",
+            "isArray": true, "elementOID": 25, "baseElemTypeClass": "b",
+            "dflt": null
+        }"#)
+        .unwrap();
+        assert_eq!(
+            column.to_db_column("c").r#type,
+            ValueType::List(Box::new(ValueType::String)),
+            "a domain over text[] stays a list of strings"
+        );
+        assert!(column.to_db_column("c").is_domain);
+    }
+
     const TICKETS: &[(&str, &str, Option<&str>)] =
         &[("id", "int8", None), ("status", "text", None)];
 
@@ -548,7 +753,9 @@ mod tests {
         );
         assert_eq!(
             parse_default(Some("'{\"b\": 1, \"a\": [1.50]}'::jsonb"), &ValueType::Json),
-            Some(Value::from("{\"a\": [1.5], \"b\": 1}")),
+            Some(Value::json(crate::model::JsonText::standard_only(
+                "{\"a\": [1.5], \"b\": 1}".to_owned()
+            ))),
             "a JSON default in the standard form"
         );
         assert_eq!(
@@ -563,9 +770,7 @@ mod tests {
                 Some("'2026-01-02 03:04:05+00'::timestamp with time zone"),
                 &ValueType::Timestamp
             ),
-            Some(Value::Int(
-                text::epoch_millis("2026-01-02 03:04:05+00").unwrap()
-            ))
+            Some(Value::Timestamp(text::timestamp("2026-01-02 03:04:05+00").unwrap()))
         );
         for expression in [
             "now()",
@@ -593,24 +798,198 @@ mod tests {
     fn published_types_map_like_the_catalog() {
         let column = |data_type: &str, class: &str| PublishedColumn {
             data_type: data_type.to_owned(),
+            type_oid: None,
             pg_type_class: Some(class.to_owned()),
+            base_type_oid: None,
+            base_pg_type_class: None,
+            base_sends_text: None,
+            base_elem_sends_text: None,
+            base_type: None,
+            element_oid: None,
+            base_elem_type_class: None,
+            is_array: false,
             dflt: None,
         };
-        assert_eq!(column_type(&column("int8", "b")), Some(ValueType::Int));
+        assert_eq!(column("int8", "b").to_db_column("c").r#type, ValueType::Int);
         assert_eq!(
-            column_type(&column("timestamptz", "b")),
-            Some(ValueType::Timestamp)
+            column("timestamptz", "b").to_db_column("c").r#type,
+            ValueType::Timestamp
         );
-        assert_eq!(column_type(&column("jsonb", "b")), Some(ValueType::Json));
+        assert_eq!(column("jsonb", "b").to_db_column("c").r#type, ValueType::Json);
         assert_eq!(
-            column_type(&column("TicketStatus", "e")),
-            Some(ValueType::String)
+            column("TicketStatus", "e").to_db_column("c").r#type,
+            ValueType::String
         );
         assert_eq!(
-            column_type(&column("text[]", "b")),
-            Some(ValueType::List(Box::new(ValueType::String)))
+            column("text[]", "b").to_db_column("c").r#type,
+            ValueType::List(Box::new(ValueType::String))
         );
-        assert_eq!(column_type(&column("bytea", "b")), None);
+        assert_eq!(column("bytea", "b").to_db_column("c").r#type, ValueType::Bytes);
+        assert_eq!(column("numeric", "b").to_db_column("c").r#type, ValueType::Numeric);
+        assert_eq!(column("money", "b").to_db_column("c").r#type, ValueType::Raw);
+    }
+
+    /// A `ddlUpdate` whose schema after the change carries `publications`
+    /// (the trigger's flags object) beside `after`'s tables.
+    fn message_with_publications(previous: &str, after: &str, publications: &str) -> DdlMessage {
+        DdlMessage::parse(&format!(
+            r#"{{"type": "ddlUpdate", "version": 1, "event": {{"tag": "ALTER PUBLICATION"}},
+                 "previousSchema": {{"tables": [{previous}], "indexes": []}},
+                 "schema": {{"tables": [{after}], "indexes": [], "publications": {publications}}}}}"#
+        ))
+        .expect("a message")
+    }
+
+    /// The trigger's flags object for publication `pub` with every flag on
+    /// but `off`.
+    fn flags_without(off: &str) -> String {
+        let flag = |name: &str| name != off;
+        format!(
+            r#"{{"pub": {{"insert": {}, "update": {}, "delete": {}, "truncate": {}, "viaRoot": {}}}}}"#,
+            flag("insert"),
+            flag("update"),
+            flag("delete"),
+            flag("truncate"),
+            flag("viaRoot")
+        )
+    }
+
+    /// A publication that stops sending a change type, or stops sending
+    /// partitioned tables through their root, stops the feed with the
+    /// command that restores it; one that sends everything changes nothing.
+    #[test]
+    fn a_publication_that_stops_sending_a_change_stops_the_feed() {
+        let tickets = published("tickets", TICKETS, &["id"]);
+        for off in ["insert", "update", "delete", "truncate"] {
+            let error = classify(
+                &catalog(),
+                &["public".into()],
+                &message_with_publications(&tickets, &tickets, &flags_without(off)),
+            )
+            .expect_err(off);
+            assert!(error.contains(&format!("no longer publishes {off}")), "{error}");
+            assert!(
+                error.contains(
+                    "ALTER PUBLICATION \"pub\" SET (publish = 'insert, update, delete, truncate')"
+                ),
+                "{error}"
+            );
+        }
+        let error = classify(
+            &catalog(),
+            &["public".into()],
+            &message_with_publications(&tickets, &tickets, &flags_without("viaRoot")),
+        )
+        .expect_err("via root");
+        assert!(
+            error.contains("SET (publish_via_partition_root = true)"),
+            "{error}"
+        );
+        let intact = classify(
+            &catalog(),
+            &["public".into()],
+            &message_with_publications(&tickets, &tickets, &flags_without("")),
+        )
+        .expect("every flag on");
+        assert!(intact.changes.is_empty());
+    }
+
+    /// A row filter on a served table stops the feed; one on a table of a
+    /// schema the server does not serve changes nothing.
+    #[test]
+    fn a_row_filter_on_a_served_table_stops_the_feed() {
+        let tickets = published("tickets", TICKETS, &["id"]);
+        let filtered = tickets.replace(
+            r#""publications": {}"#,
+            r#""publications": {"pub": {"rowFilter": "(id > 0)"}}"#,
+        );
+        assert_ne!(tickets, filtered, "the payload carries the filter");
+        let error = classify(
+            &catalog(),
+            &["public".into()],
+            &message_with_publications(&tickets, &filtered, &flags_without("")),
+        )
+        .expect_err("a filtered served table");
+        assert!(error.contains("`tickets`"), "{error}");
+        assert!(
+            error.contains("now has a row filter on `tickets` (id > 0)"),
+            "{error}"
+        );
+
+        let elsewhere = filtered.replace(r#""schema": "public""#, r#""schema": "audit""#);
+        let unserved = classify(
+            &catalog(),
+            &["public".into()],
+            &message_with_publications(&tickets, &format!("{tickets}, {elsewhere}"), &flags_without("")),
+        )
+        .expect("a filter outside the served schemas");
+        assert!(unserved.changes.is_empty());
+    }
+
+    /// A served table whose column list leaves out a column, whether the
+    /// list was narrowed or a column was added the list does not name,
+    /// stops the feed naming the columns; a list naming every column, or
+    /// one on a table of a schema the server does not serve, changes
+    /// nothing.
+    #[test]
+    fn a_column_left_out_of_a_served_table_stops_the_feed() {
+        let tickets = published("tickets", TICKETS, &["id"]);
+        let listed = |left_out: &str| {
+            tickets.replace(
+                r#""publications": {}"#,
+                &format!(r#""publications": {{"pub": {{"rowFilter": null, "leftOut": [{left_out}]}}}}"#),
+            )
+        };
+        let narrowed = listed(r#""description""#);
+        assert_ne!(tickets, narrowed, "the payload carries the list");
+        let error = classify(
+            &catalog(),
+            &["public".into()],
+            &message_with_publications(&tickets, &narrowed, &flags_without("")),
+        )
+        .expect_err("a column left out");
+        assert!(
+            error.contains("publication `pub` now leaves out columns of `tickets` (description)"),
+            "{error}"
+        );
+
+        let whole = classify(
+            &catalog(),
+            &["public".into()],
+            &message_with_publications(&tickets, &listed(""), &flags_without("")),
+        )
+        .expect("a list naming every column");
+        assert!(whole.changes.is_empty());
+
+        let elsewhere = narrowed.replace(r#""schema": "public""#, r#""schema": "audit""#);
+        let unserved = classify(
+            &catalog(),
+            &["public".into()],
+            &message_with_publications(&tickets, &format!("{tickets}, {elsewhere}"), &flags_without("")),
+        )
+        .expect("a list outside the served schemas");
+        assert!(unserved.changes.is_empty());
+    }
+
+    /// A table added with a dot in its name is carried under its quoted
+    /// name, never read as schema `weird`'s table `name`.
+    #[test]
+    fn a_new_table_with_a_dotted_name_is_added_under_its_quoted_name() {
+        let tickets = published("tickets", TICKETS, &["id"]);
+        let dotted = published("weird.name", &[("id", "int8", None)], &["id"]);
+        let classified = classify(
+            &catalog(),
+            &["public".into()],
+            &message(&tickets, &format!("{tickets}, {dotted}")),
+        )
+        .unwrap();
+        assert_eq!(classified.changes.len(), 1, "{:?}", classified.changes);
+        assert!(classified.catalog.table("weird.name").is_none());
+        let added = classified
+            .catalog
+            .table_by_source("public", "weird.name")
+            .expect("the dotted table is carried");
+        assert_eq!(added.name.as_str(), "\"public\".\"weird.name\"");
     }
 
     /// A column added with a constant default, a table added, both
