@@ -116,8 +116,11 @@ export const prefersReducedMotion = (): boolean =>
   typeof window.matchMedia === 'function' &&
   window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-// Explicit geometry for one end of the morph. `transform: none` and `max-width: none` lift the
-// palette's centring translate and max-w cap for the length of the animation.
+// Explicit geometry for one end of the morph. `translate: none` and `max-width: none` lift the
+// palette's centring translate and max-w cap for the length of the animation. Tailwind v4's
+// translate utilities set the `translate` property, which `transform: none` leaves in place: the
+// palette would land half its width to the left. `transform` is reset too, for any utility that
+// still writes it.
 const frame = (box: Box, borderRadius: string, boxShadow: string): Keyframe => ({
   top: `${box.top}px`,
   left: `${box.left}px`,
@@ -126,6 +129,7 @@ const frame = (box: Box, borderRadius: string, boxShadow: string): Keyframe => (
   borderRadius,
   boxShadow,
   transform: 'none',
+  translate: 'none',
   maxWidth: 'none',
 });
 
