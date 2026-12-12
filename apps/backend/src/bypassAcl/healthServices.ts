@@ -12,6 +12,6 @@ export function pingDatabase(client: RawCapable): Promise<unknown> {
   return rawQuery(
     [],
     'prisma client bootstrap: SELECT 1 connectivity probe, touches no table',
-    () => client.$queryRaw`SELECT 1`,
+    () => client.$queryRaw`SELECT 1` as Promise<Array<{ [column: string]: number }>>,
   );
 }

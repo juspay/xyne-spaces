@@ -1,7 +1,7 @@
 import { DatabaseClient } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { normalize, type Mention } from '@/services/entityExtraction/pipeline';
-import { fuzzyMatchEntityAlias } from '@/bypassAcl/entityServices';
+import { trigrams, trigramSimilarity } from '@/services/entityExtraction/trigram';
 
 /**
  * Turns raw typed mentions into entities in the registry — the "one entity,
@@ -161,15 +161,27 @@ class EntityResolver {
     return { outcome: 'created', entityId };
   }
 
-  /** Top pg_trgm candidate in the same (workspace, type), gated at the threshold. */
+  /**
+   * Closest alias in the same (workspace, type) by trigram similarity, gated at the threshold. A
+   * plain read (EntityAlias ACL: workspace), scored here with pg_trgm's own measure; it reads every
+   * alias of the type, so its cost grows with the registry.
+   */
   private async fuzzyMatch(
     workspaceId: string,
     type: string,
     normalizedForm: string,
   ): Promise<{ entityId: string; sim: number } | null> {
-    const rows = await fuzzyMatchEntityAlias(this.prisma, workspaceId, type, normalizedForm);
-    const top = rows[0];
-    return top && top.sim >= FUZZY_THRESHOLD ? top : null;
+    const candidates = await this.prisma.entityAlias.findMany({
+      where: { workspaceId, type },
+      select: { entityId: true, normalizedForm: true },
+    });
+    const target = trigrams(normalizedForm);
+    let best: { entityId: string; sim: number } | null = null;
+    for (const c of candidates) {
+      const sim = trigramSimilarity(target, trigrams(c.normalizedForm));
+      if (!best || sim > best.sim) best = { entityId: c.entityId, sim };
+    }
+    return best && best.sim >= FUZZY_THRESHOLD ? best : null;
   }
 
   /** Create a new entity + its first alias; returns the entity id. */

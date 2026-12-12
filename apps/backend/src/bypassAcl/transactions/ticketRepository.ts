@@ -1,4 +1,5 @@
 import { transaction } from '../base';
+import { readLockedTicket } from '@/bypassAcl/utils/lockedTicketRead';
 import { TicketRepository, prisma, type PrismaTransaction } from '@/database/repositories/ticketRepository';
 import { evaluateEta, buildEtaActivityIntents, writeEtaActivitiesPrisma, resolveStepEstimate, isTerminalStatus } from '@/services/etaManagement';
 import { loadBoardEtaContext } from '@/bypassAcl/transactions/prismaContext';
@@ -9,8 +10,6 @@ import type { FormFieldChanges } from '@/automations/triggers/ticket-updated.tri
 import { recordTicketTimelineEvent } from '@/services/ticketTimelineEventService';
 import { TicketStatusV2, TicketPriority, PRStatusEvent, parseTicketEtaManagement, mergeTicketEtaManagement, parseBoardEtaManagement, PRActivityValue, ActivityType } from '@xyne/shared';
 import { Prisma } from '@prisma/client';
-import { lockTicketMetadataAndEta } from '@/bypassAcl/rowLockServices';
-import { lockTicketStatusV2 } from '@/bypassAcl/rowLockServices';
 import type { Db, DbTx } from '@/database/db';
 
 /**
@@ -144,7 +143,7 @@ export function createTicketTx(data: CreateTicketRequest & { xyneId: string; cre
 
 export function updateTicketStageFlowGuardedTx(ticketId: string, oldStatusV2: TicketStatusV2, oldStageName: string, newStageName: string, newStatusV2: TicketStatusV2, updatedBy: string, requiredActiveFlowRootId: string) {
   return transaction(['Ticket'], 'updateTicketStage flow-guarded write: root-status lock plus ticket update must commit atomically; tx is not ACL-wrapped', prisma, async (tx) => {
-    const root = await lockTicketStatusV2(tx, requiredActiveFlowRootId);
+    const root = await readLockedTicket(tx, requiredActiveFlowRootId, ['statusV2']);
     const status = root?.statusV2 ?? null;
     if (status !== TicketStatusV2.STARTED) return null;
     return tx.ticket.update({
@@ -304,7 +303,7 @@ export function updateTicketStageTx(isForwardMovement: boolean, currentStage: an
     // FOR UPDATE locks the row so that can't happen. Both locked values feed evaluateEta:
     // eta is the extend-only baseline and a fingerprint input, so a stale one could decide
     // against - and then overwrite - a due date someone else just moved.
-    const lockedTicket = await lockTicketMetadataAndEta(tx, ticketId);
+    const lockedTicket = await readLockedTicket(tx, ticketId, ['metadata', 'eta']);
     const lockedEta = lockedTicket?.eta ?? null;
     const boardEtaCtx = await loadBoardEtaContext(tx, currentTicket.boardId);
     const currentTicketEtaManagement = parseTicketEtaManagement(lockedTicket?.metadata);

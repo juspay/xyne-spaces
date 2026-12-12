@@ -456,6 +456,37 @@ export async function findFormEntityValue(
   return row ? toRecord(row) : null;
 }
 
+/**
+ * Each value's stored columns as they are, for tickets' metrics: the typed columns, the text hash
+ * and the items in the order they were added. Read for every value of the given tickets.
+ */
+export function findTicketFormEntityValueColumns(client: Client, ticketIds: string[]) {
+  return client.formEntityValues.findMany({
+    where: { entityId: { in: ticketIds }, entityType: 'TICKET' },
+    select: {
+      id: true,
+      entityId: true,
+      fieldId: true,
+      updatedAt: true,
+      textValue: true,
+      textHash: true,
+      plainValue: true,
+      numberValue: true,
+      boolValue: true,
+      dateValue: true,
+      items: { select: { id: true, item: true, createdAt: true } },
+    },
+  });
+}
+
+/** The text of the given values, by id. */
+export function findFormEntityValueTexts(client: Client, ids: string[]) {
+  return client.formEntityValues.findMany({
+    where: { id: { in: ids } },
+    select: { id: true, textValue: true },
+  });
+}
+
 /** Counts rows; no values are read. */
 export async function countFormEntityValues(
   client: Client,

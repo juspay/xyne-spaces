@@ -16,7 +16,6 @@ import { vespaFileWorker } from './workers/vespaFileWorker'
 // Disabled (LLM)
 // import { messageClassificationQueue } from '@/queues/messageClassificationQueue'
 // import { proactiveNudgeWorker } from './workers/proactiveNudgeWorker'
-// import { activityClassificationWorkerService } from '@/services/activity/activityClassificationWorkerService'
 import { ticketCleanupWorkerService } from '@/services/tickets/descriptionCleaner/ticketCleanupWorkerService'
 import { notificationWorker } from '@/notification-service/consumers/notificationWorker'
 import { notificationService } from '@/notification-service'
@@ -98,9 +97,6 @@ class WorkerService {
 
       const vespaEnabled = appConfig.vespaWorkerEnabled
       const vespaFileWorkerEnabled = appConfig.vespaFileWorkerEnabled
-      // Disabled (LLM)
-      // const activityClassificationEnabled =
-      //   appConfig.activityClassificationWorkerEnabled
       const ticketCleanupEnabled = appConfig.ticketCleanupWorkerEnabled
       const notificationWorkerEnabled = appConfig.notificationWorkerEnabled
       const workerSchedulerEnabled = appConfig.workerSchedulerEnabled
@@ -158,12 +154,6 @@ class WorkerService {
       //   )
       //   startRuntimeConfigPolling()
       //   void startDoclingSchedulerRole(appConfig.doclingScheduler.role)
-      // }
-
-      // Disabled (LLM)
-      // if (activityClassificationEnabled) {
-      //   logger.info('Starting activity classification worker service...')
-      //   await activityClassificationWorkerService.start()
       // }
 
       if (ticketCleanupEnabled) {
@@ -479,9 +469,6 @@ class WorkerService {
       }
       const vespaEnabled = appConfig.vespaWorkerEnabled
       const vespaFileWorkerEnabled = appConfig.vespaFileWorkerEnabled
-      // Disabled (LLM)
-      // const activityClassificationEnabled =
-      //   appConfig.activityClassificationWorkerEnabled
       const ticketCleanupEnabled = appConfig.ticketCleanupWorkerEnabled
       const notificationWorkerEnabled = appConfig.notificationWorkerEnabled
       // Disabled (LLM)
@@ -511,10 +498,6 @@ class WorkerService {
       }
       // if (appConfig.enableDriveImportWorker) {
       //   await closeDriveImportQueue()
-      // }
-      // Disabled (LLM)
-      // if (activityClassificationEnabled) {
-      //   await activityClassificationWorkerService.stop()
       // }
       if (ticketCleanupEnabled) {
         await ticketCleanupWorkerService.stop()

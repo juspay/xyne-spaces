@@ -39,7 +39,10 @@ declare -a LABELS=(
   "withWorkspaceScope( (use a named op on bypassAcl/base.ts inWorkspace)"
   "runWithContext( (use a named op on bypassAcl/base.ts inWorkspace)"
   "workspaceScopedRoute (use bypassAcl/base.ts inWorkspaceRoute)"
-  "raw query/execute calls (incl. *Unsafe)"
+  "raw query/execute calls (incl. *Unsafe, *Typed)"
+  "Postgres driver / SQL library import (pg, postgres, knex, kysely, drizzle, ...): SQL that skips Prisma"
+  "SQL text sent through .query()/.execute()/.unsafe() (any driver)"
+  "Zero's raw pg transaction handle (dbTransaction): runs SQL outside Prisma"
 )
 declare -a PATTERNS=(
   'runAsSystem\('
@@ -50,8 +53,32 @@ declare -a PATTERNS=(
   'withWorkspaceScope\('
   'runWithContext\('
   'workspaceScopedRoute'
-  '\$(query|execute)Raw(Unsafe)?'
+  '\$(query|execute)Raw(Unsafe|Typed)?'
+  "(from|import\\(|require\\()[[:space:]]*['\"](pg|pg-promise|pg-pool|postgres|knex|kysely|drizzle-orm[^'\"]*|sequelize|typeorm|slonik|@neondatabase/serverless|@vercel/postgres)['\"]"
+  '\.(query|execute|unsafe)\([[:space:]]*['"'"'"`][[:space:]]*(SELECT|INSERT|UPDATE|DELETE|WITH|MERGE|CREATE|ALTER|DROP|TRUNCATE|LOCK|BEGIN|COMMIT|ROLLBACK|SET|VACUUM|COPY|CALL|DO|LISTEN|NOTIFY|EXPLAIN|ANALYZE|REFRESH|GRANT|REVOKE)([^A-Za-z_]|$)'
+  '(^|[^A-Za-z0-9_$])dbTransaction([^A-Za-z0-9_$]|$)'
 )
+# Zero's own read engine: this file runs SQL that Zero's compiler generates from ZQL on Zero's pg
+# pool. Its access control is Zero's, not Prisma's: each query's defineQuery folds the per-table
+# read permission into the ZQL before any SQL is generated. Exempt from the direct-SQL patterns
+# only (driver import, SQL text, dbTransaction); Prisma raw and every other primitive still apply.
+# Pinned to file:line on purpose: any new direct-SQL line in these files, or an edit that moves one
+# of these, fails the guard until someone reviews it and updates the line here.
+#   zero/server.ts:8      import { Pool } from 'pg' (Zero's pool: every Zero write and read runs on it)
+#   zero/server.ts:100    getServerSchema(tx.dbTransaction, ...) (column types for the compiler)
+#   zero/server.ts:672    executePostgresQuery(tx.dbTransaction, ...) (Zero's executor for catalog reads)
+ZERO_DIRECT_SQL_ALLOWED='apps/backend/src/zero/server\.ts:(8|100|672):'
+# Dynamic-dashboard data source for a CUSTOMER's own Postgres (host and credentials the user
+# enters): it never reaches our database, so our ACL has nothing to guard there. Pinned to
+# file:line like Zero's, so a new direct-SQL line or a moved one is reviewed.
+#   connectors/postgres/index.ts:1    import { Pool, Client } from 'pg' (customer database driver)
+#   connectors/postgres/index.ts:86   pool.query('SELECT 1') (connection check on the customer database)
+EXTERNAL_DB_DIRECT_SQL_ALLOWED='apps/backend/src/services/dynamicDashboard/dataSource/connectors/postgres/index\.ts:(1|86):'
+# Zero's dbTransaction may only be handed, as is, to these bypassAcl/ operations (each takes the
+# handle and runs its own SQL on it). Anything else done with the handle is a violation.
+DB_TRANSACTION_HANDOFF_ALLOWED='[^A-Za-z0-9_$](lockCanvasRow)\(tx\.dbTransaction,'
+# SQL keywords are matched in any case ('select 1' is as much SQL as 'SELECT 1').
+CASE_INSENSITIVE_PATTERN='\.(query|execute|unsafe)\('
 
 # runInRequestContext opens a per-user ACL context from any request-shaped object, so outside
 # bypassAcl/ only these files may call it: each one passes a real request or an identity resolved
@@ -64,11 +91,20 @@ for i in "${!PATTERNS[@]}"; do
   pattern="${PATTERNS[$i]}"
   label="${LABELS[$i]}"
 
-  hits=$(grep -rnE "$pattern" "$ROOT" --include='*.ts' 2>/dev/null \
+  grep_flags='-rnE'
+  case "$pattern" in "$CASE_INSENSITIVE_PATTERN"*) grep_flags='-rniE' ;; esac
+  hits=$(grep $grep_flags "$pattern" "$ROOT" --include='*.ts' 2>/dev/null \
     | grep -v "$ALLOWED_DIR" \
     | grep -vE "$EXCLUDED_RE" \
     | grep -v "$PRIMITIVES_FILE" \
     || true)
+  case "$label" in
+    "Postgres driver / SQL library import"*|"SQL text sent through"*|"Zero's raw pg transaction handle"*)
+      [ -n "$hits" ] && hits=$(echo "$hits" | grep -vE "$ZERO_DIRECT_SQL_ALLOWED" | grep -vE "$EXTERNAL_DB_DIRECT_SQL_ALLOWED" || true) ;;
+  esac
+  if [ "$label" = "Zero's raw pg transaction handle (dbTransaction): runs SQL outside Prisma" ] && [ -n "$hits" ]; then
+    hits=$(echo "$hits" | grep -vE "$DB_TRANSACTION_HANDOFF_ALLOWED" || true)
+  fi
   if [ "$pattern" = 'runInRequestContext\(' ] && [ -n "$hits" ]; then
     hits=$(echo "$hits" | grep -vE "$REQUEST_CONTEXT_ALLOWED" || true)
   fi

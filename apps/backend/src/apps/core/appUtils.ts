@@ -48,8 +48,10 @@ export async function installApp(appId: string, workspaceId: string) {
     let signingSecretEnc = app.signingSecret;
     if (!signingSecretEnc) {
       const fresh = await encrypt(crypto.randomBytes(32).toString('hex'));
-      const rows = await claimAppSigningSecret(appId, fresh);
-      signingSecretEnc = rows[0]?.signingSecret ?? fresh;
+      await claimAppSigningSecret(appId, fresh);
+      // Read back whichever secret is stored now (ours, or a concurrent install's).
+      const stored = await repositories.apps.findById(appId);
+      signingSecretEnc = stored?.signingSecret ?? fresh;
     }
     const signingSecret = decrypt(signingSecretEnc);
 
