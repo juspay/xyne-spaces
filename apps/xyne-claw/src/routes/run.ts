@@ -227,6 +227,7 @@ import { producedNothingVisible, runWithProviderFallback } from "../provider-fal
 import { isDraining } from "../drain.js";
 import {
   buildDesignSystemPromptInjection,
+  expandedCommandTask,
   taskCommandNamed,
   resolveTaskCommandMode,
 } from "../task-commands.js";
@@ -4029,6 +4030,9 @@ async function processBoundTask(
     // (set by `/compact`). The provider-fallback machine still passes `true`
     // explicitly on empty-completion retries; this just makes the FIRST attempt
     // compact too when the user asked for it.
+    // /compact and a /goal loop's first turn: the runtime's own wording around the user's
+    // approved task (task-commands.ts expandedCommandTask); claw-auth sends the task unchanged.
+    const turnTask = expandedCommandTask(requireRun().task?.command, task);
     const runAttempt = (a: Attempt, forceCompactBeforeRun = compactBeforeRun === true) =>
       runTask({
         usageTicketId: ticketIds?.[0],
@@ -4044,7 +4048,7 @@ async function processBoundTask(
         ...(isPlanMode ? { mode: "plan" as const } : mode ? { mode } : {}),
         ...(planContinuation ? { planContinuation: true } : {}),
         userId,
-        task,
+        task: turnTask,
         context: fullContext,
         ...(agentHandoff ? { agentHandoff } : {}),
         // Automation/scheduled runs draw from the low-priority LiteLLM key so

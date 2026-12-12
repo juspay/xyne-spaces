@@ -274,9 +274,11 @@ async function executeStream(
     // signature below is for the conversation the run actually starts in.
     const sessionId = requestBody.sessionId?.trim() || `chat-${crypto.randomUUID()}`;
     // Required: a browser without an approved device can't start a run. The turn then fails
-    // with the card that approves it (ClawDeviceApproval).
+    // with the card that approves it (ClawDeviceApproval). It signs the query exactly as sent:
+    // Spaces and claw-auth pass it on unchanged as the run's task.
     const deviceHeader = await runSignatureHeaders(
       sessionId,
+      requestBody.query,
       transitKeyHeader['x-claw-transit-key'],
     ).catch(() => {
       throw new Error(CLAW_DEVICE_REQUIRED);

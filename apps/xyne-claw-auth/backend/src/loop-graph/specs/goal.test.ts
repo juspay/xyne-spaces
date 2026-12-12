@@ -60,7 +60,7 @@ describe("recordTurnAndDecide", () => {
   it("continues with the next turn while the judge says not met", async () => {
     const decision = await decide();
     expect(decision).toMatchObject({ kind: "continue", runPayload: { agentSlug: "a" }, replyToUser: "_Turn 2/5 — keep going_" });
-    expect(decision.kind === "continue" && decision.nextTurnTask).toContain("Loop state: turn 2 of 5");
+    expect(decision.kind === "continue" && decision.nextTurn).toEqual({ turn: "goal-next", turnCount: 2, maxTurns: 5 });
     expect(state.calls).toEqual(["recordTurn", "judge"]);
   });
 
@@ -74,7 +74,7 @@ describe("recordTurnAndDecide", () => {
     state.verdict = { done: true, reason: "met" };
     const decision = await decide();
     expect(decision).toMatchObject({ kind: "continue", replyToUser: "_Turn 2/5 — judge says done, running audit pass_" });
-    expect(decision.kind === "continue" && decision.nextTurnTask).toContain("AUDIT PASS");
+    expect(decision.kind === "continue" && decision.nextTurn).toEqual({ turn: "goal-audit" });
     expect(state.calls).toEqual(["recordTurn", "judge", "audit:pending"]);
   });
 
@@ -88,7 +88,7 @@ describe("recordTurnAndDecide", () => {
     state.goal = goal({ auditState: "pending" });
     const decision = await decide("GOAL_REOPEN: count was 27 not 58");
     expect(decision).toMatchObject({ kind: "continue", replyToUser: "_Turn 2/5 — audit flagged issues, fixing_" });
-    expect(decision.kind === "continue" && decision.nextTurnTask).toContain("Your audit found errors");
+    expect(decision.kind === "continue" && decision.nextTurn).toEqual({ turn: "goal-audit-fix" });
     expect(state.calls).toEqual(["recordTurn", "audit:done"]);
   });
 

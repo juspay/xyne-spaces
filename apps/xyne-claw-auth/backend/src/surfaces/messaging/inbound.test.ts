@@ -94,6 +94,7 @@ const sendConnectorLink = vi.fn(async (..._args: unknown[]) => undefined);
 vi.mock("./widgets.js", () => ({ sendConnectorLink }));
 
 const { handleInbound, menuChoiceOf } = await import("./inbound.js");
+const { APPROVE_IN_BROWSER_TEXT } = await import("./const.js");
 
 const account = {
   id: "acc-1",
@@ -167,7 +168,7 @@ describe("handleInbound", () => {
   describe("with a question waiting", () => {
     const asked = { questionId: "qs", index: 0, formToken: undefined, questions: [{ id: "q1", question: "Which env?", type: "single_choice" }] };
 
-    it("reads a typed reply as the answer and only dispatches once the set is done", async () => {
+    it("reads a typed reply as the answer, and refuses to run it once the set is done (no browser to approve it)", async () => {
       pendingQuestion.mockResolvedValue(asked);
       answerPendingQuestion.mockResolvedValueOnce({ kind: "next" });
       await handleInbound(ctx, msg({ text: "2" }));
@@ -178,7 +179,8 @@ describe("handleInbound", () => {
       answerPendingQuestion.mockResolvedValueOnce({ kind: "done", task: "The user answered your questions." });
       await handleInbound(ctx, msg({ text: "prod" }));
       await settle();
-      expect(dispatchChannelRun.mock.calls[0]?.[0]).toMatchObject({ task: "The user answered your questions." });
+      expect(dispatchChannelRun).not.toHaveBeenCalled();
+      expect(enqueueOutbound).toHaveBeenCalledWith("acc-1", expect.objectContaining({ text: APPROVE_IN_BROWSER_TEXT }));
     });
 
     it("lets a /slug request and control commands through, clearing the questions on /new", async () => {
@@ -189,12 +191,14 @@ describe("handleInbound", () => {
       expect(answerPendingQuestion).not.toHaveBeenCalled();
     });
 
-    it("answers the whole set from a submitted form", async () => {
+    it("answers the whole set from a submitted form, and refuses to run it unsigned", async () => {
       pendingQuestion.mockResolvedValue({ ...asked, formToken: "tok" });
       answerFromFormReply.mockResolvedValueOnce({ kind: "done", task: "answers" });
       await handleInbound(ctx, msg({ text: "", formReply: { token: "tok", fields: { q0_one: "1" } } }));
       await settle();
-      expect(dispatchChannelRun.mock.calls[0]?.[0]).toMatchObject({ task: "answers" });
+      expect(answerFromFormReply).toHaveBeenCalled();
+      expect(dispatchChannelRun).not.toHaveBeenCalled();
+      expect(enqueueOutbound).toHaveBeenCalledWith("acc-1", expect.objectContaining({ text: APPROVE_IN_BROWSER_TEXT }));
     });
 
     it("drops a form submission nothing is waiting on", async () => {

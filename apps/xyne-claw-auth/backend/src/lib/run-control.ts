@@ -31,9 +31,13 @@ export interface RunFor {
   resolveSpacesAuth?: StartRunInput["resolveSpacesAuth"];
   /** The browser's transit key and device signature, when the turn came from a chat route (transit.ts). */
   browser?: BrowserRun | undefined;
+  /** A /goal loop turn after the first (StartRunInput.goalTurn). */
+  goalTurn?: StartRunInput["goalTurn"];
+  /** The command the runtime expands (StartRunInput.taskCommand). */
+  taskCommand?: string | undefined;
 }
 
-function inputFor(body: Record<string, unknown>, { userId, resolveSpacesAuth, browser }: RunFor, wantsSse: boolean): StartRunInput {
+function inputFor(body: Record<string, unknown>, { userId, resolveSpacesAuth, browser, goalTurn, taskCommand }: RunFor, wantsSse: boolean): StartRunInput {
   const user = userId?.trim() || undefined;
   return {
     // Through JSON, as the body used to travel: undefined fields are dropped.
@@ -43,6 +47,8 @@ function inputFor(body: Record<string, unknown>, { userId, resolveSpacesAuth, br
     authenticatedUserId: user,
     ...(resolveSpacesAuth ? { resolveSpacesAuth } : {}),
     ...(browser ? { browser } : {}),
+    ...(goalTurn ? { goalTurn } : {}),
+    ...(taskCommand ? { taskCommand } : {}),
   };
 }
 

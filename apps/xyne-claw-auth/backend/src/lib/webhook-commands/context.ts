@@ -52,4 +52,6 @@ export type CommandOutcome =
       compactBeforeRun: boolean;
       explicitQueueOnly: boolean;
       pendingGoalStart: PendingGoalStart | null;
+      /** The command the run is for when the task doesn't start with it (autoGoal's /goal). */
+      taskCommand?: string;
     };

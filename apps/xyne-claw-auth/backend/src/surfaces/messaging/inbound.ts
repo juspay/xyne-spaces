@@ -14,6 +14,7 @@ import { consumeOption, parseMenuChoice, peekOption, tokenForMenuChoice } from "
 import {
   DEDUP_TTL_S,
   MAX_INBOUND_AGE_S,
+  APPROVE_IN_BROWSER_TEXT,
   NOT_LINKED_TEXT,
   RATE_LIMITED_TEXT,
   RATE_LIMIT_NOTICE_TTL_S,
@@ -428,6 +429,15 @@ async function handleOne(ctx: InboundContext, msg: InboundMessage): Promise<void
       log.info(`[inbound] form reply with nothing waiting on it account=${account.id} chat=${msg.chatId}`);
       return;
     }
+  }
+
+  // A finished answer (a tapped option, a form, a typed reply) would start the agent's run from
+  // its question card. In Spaces the person's browser signs that click (routes/flow-action.ts);
+  // a messenger can't, so the run isn't started unsigned: say where to approve it instead.
+  if (answered) {
+    log.info(`[inbound] answer refused: no browser to approve its run account=${account.id} chat=${msg.chatId}`);
+    await reply(APPROVE_IN_BROWSER_TEXT);
+    return;
   }
 
   const bound = await findDefaultAgent(account, account.surfaceId);

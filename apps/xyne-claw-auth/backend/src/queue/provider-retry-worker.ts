@@ -41,6 +41,7 @@ const CTX_TTL_SECONDS = 4 * 60 * 60;
 const BACKOFF_MS = [60_000, 120_000, 300_000, 600_000, 900_000];
 /** Give up this long after the first failure, then leave the manual button. */
 const MAX_WINDOW_MS = Number(process.env["PROVIDER_RETRY_MAX_WINDOW_MS"] ?? 3 * 60 * 60 * 1000);
+
 /** An interactive run restarts only with the user's device signature (RetryRedispatch.runApproval),
  *  good for 5 minutes from when they sent the message: past this, stop polling and leave the card
  *  asking them to mention the agent again. */
@@ -71,6 +72,8 @@ export interface RetryRedispatch {
   experiment?: Record<string, unknown>;
   /** The user's device signature for the original run (SessionContext.runApproval). */
   runApproval?: string;
+  /** The Spaces message the run answers, which the signature names (a thread or DM run). */
+  message?: string;
 }
 
 export interface ProviderRetryJob {
@@ -201,8 +204,12 @@ async function redispatch(job: ProviderRetryJob): Promise<boolean> {
   }
 }
 
-/** Start `r` again, with its user's device signature when it carries one. */
-export function rerun(r: RetryRedispatch): ReturnType<typeof runFor> {
+/**
+ * Start `r` again, with the user's device signature: `deviceSignature` (made at the approval
+ * card), else the original run's (the data plane allows 3 starts per signature in its 5 minutes).
+ * It names `r.message` when the run answers a Spaces message.
+ */
+export function rerun(r: RetryRedispatch, deviceSignature = r.runApproval): ReturnType<typeof runFor> {
   return runFor(
     {
       userId: r.userId,
@@ -219,7 +226,10 @@ export function rerun(r: RetryRedispatch): ReturnType<typeof runFor> {
       ...(r.resultForwardUrl ? { resultForwardUrl: r.resultForwardUrl } : {}),
       ...(r.experiment ? { experiment: r.experiment } : {}),
     },
-    { userId: r.userId || undefined, ...(r.runApproval ? { browser: { deviceSignature: r.runApproval } } : {}) },
+    {
+      userId: r.userId || undefined,
+      ...(deviceSignature ? { browser: { deviceSignature, ...(r.message ? { signed: { message: r.message } } : {}) } } : {}),
+    },
   );
 }
 

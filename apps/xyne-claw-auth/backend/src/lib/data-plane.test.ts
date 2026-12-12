@@ -29,7 +29,7 @@ vi.mock("./encryption-scope-token.js", () => ({
 }));
 
 const { credentialHandle } = await import("./provider-credential-scope.js");
-const { addRunCredentials, listRunCredential, prepareDataPlaneRun, claimTicketFor, cancelDataPlaneRun, copyRefs, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf } = await import("./data-plane.js");
+const { addRunCredentials, listRunCredential, prepareDataPlaneRun, claimTicketFor, cancelDataPlaneRun, copyRefs, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf, runStartText, approvedRunIn } = await import("./data-plane.js");
 const { markReplyStreaming, endReplyStream, takeUnfinished, forwardReplyDeltas } = await import("./data-plane-reply.js");
 
 describe("taskCommandName", () => {
@@ -69,7 +69,8 @@ function fakePlane(status = 200) {
           runId: "run_1",
           claimTicket: "discarded",
           expiresAt: 1,
-          task: sealed(body["task"] as string),
+          // A /goal continuation and a card click have no task: the data plane writes it.
+          task: sealed((body["task"] as string | undefined) ?? (body["card"] ? "card click" : `goal turn ${String(body["turn"])}`)),
           ...(typeof body["context"] === "string" ? { context: sealed(body["context"]) } : {}),
           ...(files ? { files: files.map((f) => f.name) } : {}),
           ...(keys ? { streamKeys: keys.map((k) => ({ keyId: k.id, epk: "e", box: "b" })) } : {}),
@@ -216,6 +217,84 @@ describe("transit runs", () => {
     await prepareDataPlaneRun({ sessionId: "sess-p", scopeToken: "t", task: "x", context: undefined, providerConfigs: undefined, tokenScope: scope() });
     expect(calls.find((c) => c.path === "/v1/runs/start")!.body).toEqual({ task: "x", delegation: true });
     expect(await isTransitRun("sess-p")).toBe(false);
+  });
+});
+
+// A chat turn's device signature names sha256Hex(task): runs/start must get the user's text
+// byte for byte, whatever claw-auth makes of it.
+describe("runStartText", () => {
+  it("sends the signed text unchanged, untrimmed", () => {
+    expect(runStartText({ task: "fix it", signedTask: "  fix it\n" })).toEqual({ task: "  fix it\n" });
+  });
+
+  it("carries a /design prefix as the command, never in the task", () => {
+    expect(runStartText({ task: "/design a login page", signedTask: "a login page" })).toEqual({ task: "a login page", command: "/design" });
+  });
+
+  it("sends /compact as typed, for the runtime to expand", () => {
+    expect(runStartText({ task: "/compact the API bits", signedTask: "/compact the API bits" })).toEqual({
+      task: "/compact the API bits",
+      command: "/compact",
+    });
+  });
+
+  it("takes a command claw-auth names (autoGoal) without changing the task", () => {
+    expect(runStartText({ task: "ship the release", signedTask: "ship the release", command: "/goal" })).toEqual({ task: "ship the release", command: "/goal" });
+  });
+
+  it("keeps an unsigned run's task as claw-auth built it", () => {
+    expect(runStartText({ task: "/goal ship it" })).toEqual({ task: "/goal ship it", command: "/goal" });
+  });
+});
+
+describe("run approvals", () => {
+  const key = { id: "laptop", publicKey: "B" + "A".repeat(86) };
+  const convScope = () => ({ ...scope(), conversationId: "chat-1" });
+
+  it("a chat turn starts with the signed text and the signature, and is the run later turns continue", async () => {
+    fakePlane();
+    await prepareDataPlaneRun({
+      sessionId: "s1", scopeToken: "t", tokenScope: convScope(), task: "/design a page", signedTask: "a page ",
+      context: undefined, providerConfigs: undefined, transit: { key, userId: "u1" }, approval: { deviceSignature: "dev_1.p.s" },
+    });
+    expect(calls[0]!.body).toEqual({ task: "a page ", transitKeys: [key], deviceSignature: "dev_1.p.s" });
+    expect(await approvedRunIn("u1", "chat-1")).toEqual({ runId: "run_1", transitKey: key });
+    expect(await approvedRunIn("u1", "chat-2")).toBeUndefined();
+  });
+
+  it("a thread message's run names the message", async () => {
+    fakePlane();
+    await prepareDataPlaneRun({
+      sessionId: "s2", scopeToken: "t", tokenScope: convScope(), task: "Sent a message", context: "thread history",
+      providerConfigs: undefined, approval: { deviceSignature: "dev_1.p.s", message: "0b4c-msg" },
+    });
+    expect(calls[0]!.body).toEqual({ task: "Sent a message", context: "thread history", deviceSignature: "dev_1.p.s", message: "0b4c-msg" });
+    expect(await approvedRunIn("u1", "chat-1")).toEqual({ runId: "run_1" });
+  });
+
+  it("a card click names the card's message and the click, with no task, and is the run later turns continue", async () => {
+    fakePlane();
+    const card = { action: "start-goal", values: { b: 1, a: "x" } };
+    const run = await prepareDataPlaneRun({
+      sessionId: "s4", scopeToken: "t", tokenScope: convScope(), task: "/goal label", context: "the condition",
+      providerConfigs: undefined, approval: { deviceSignature: "dev_1.p.s", message: "card-msg", card },
+    });
+    // The values go as the browser sent them: the data plane hashes their canonical JSON.
+    expect(calls[0]!.body).toEqual({ context: "the condition", deviceSignature: "dev_1.p.s", message: "card-msg", card });
+    expect(run.taskMeta.command).toBeUndefined();
+    expect(await approvedRunIn("u1", "chat-1")).toEqual({ runId: "run_1" });
+  });
+
+  it("a /goal turn continues the approved run with no task, and is never itself the run to continue", async () => {
+    fakePlane();
+    store.set("claw:approved-run:u1:chat-1", JSON.stringify({ runId: "run_origin" }));
+    const run = await prepareDataPlaneRun({
+      sessionId: "s3", scopeToken: "t", tokenScope: convScope(), task: "/goal turn 2", context: "notes",
+      providerConfigs: undefined, approval: { continues: "run_origin", turn: "goal-next", turnCount: 2, maxTurns: 10 },
+    });
+    expect(calls[0]!.body).toEqual({ continues: "run_origin", turn: "goal-next", turnCount: 2, maxTurns: 10, context: "notes" });
+    expect(run.taskMeta.command).toBeUndefined();
+    expect(await approvedRunIn("u1", "chat-1")).toEqual({ runId: "run_origin" });
   });
 });
 

@@ -86,7 +86,7 @@ export const executeFlowAction = controller(api.flow.action, async (input) => {
     });
   }
 
-  const { actionId, type, values, context, applyToDraft, deviceSignature } = reqResult.data;
+  const { actionId, type, values, context, applyToDraft, deviceSignature, runSignature } = reqResult.data;
   const { messageId, conversationId, flowJSON } = context;
   const userId = input.user?.id;
 
@@ -180,6 +180,9 @@ export const executeFlowAction = controller(api.flow.action, async (input) => {
       // (claw-auth relays it to its data plane) gets it, inside the body the event token's
       // `bh` covers.
       ...(agent && deviceSignature ? { deviceSignature } : {}),
+      // Its signature for the run the click starts (a card's message, action and values, as
+      // sent here unchanged), the same way: claw-auth hands it to its data plane.
+      ...(agent && runSignature ? { runSignature } : {}),
     };
     // Serialize exactly once: the HMAC must cover the same bytes fetch sends.
     const body = JSON.stringify(appPayload);

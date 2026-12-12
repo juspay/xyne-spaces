@@ -17,8 +17,9 @@ import type {
   ValidationRule,
 } from '@xyne/shared';
 import { validateFlowDefinition, formatValidationErrors } from '@xyne/shared';
-import { flowActionService, signedWriteAction } from '@/services/flowActionService';
+import { flowActionService, signedCardRun, signedWriteAction } from '@/services/flowActionService';
 import {
+  clawCardRunSignature,
   clawProofErrorText,
   clawToolSignature,
   ClawDeviceSigningError,
@@ -301,16 +302,33 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
             ? draftScope?.valuesForSubmit?.(validatedFlow, action.actionId)
             : null;
 
+        const values = draftValues
+          ? { ...stateRef.current.values, ...draftValues }
+          : stateRef.current.values;
+
         // A Claw write card's approve/retry runs the tool: this browser signs exactly that call
-        // (approving the browser with the passkey first, from this click, when it has to).
+        // (approving the browser with the passkey first, from this click, when it has to). A click
+        // that starts an agent run (continue after a write, answers, plan approval, a proposed
+        // agent run, a /goal) is signed too: the card's message, the action and these values.
         const writeCall =
           action.type === 'submit'
             ? signedWriteAction(validatedFlow, action.actionId, conversationId)
             : null;
+        const cardRun =
+          action.type === 'submit'
+            ? signedCardRun(validatedFlow, action.actionId, conversationId, messageId)
+            : null;
         let deviceSignature: string | undefined;
-        if (writeCall) {
+        let runSignature: string | undefined;
+        if (writeCall || cardRun) {
           try {
-            deviceSignature = await clawToolSignature(writeCall);
+            if (writeCall) deviceSignature = await clawToolSignature(writeCall);
+            if (cardRun) {
+              runSignature = await clawCardRunSignature(cardRun.conversation, cardRun.message, {
+                action: cardRun.action,
+                values,
+              });
+            }
           } catch (signError) {
             toast.error(
               signError instanceof ClawDeviceSigningError
@@ -323,11 +341,10 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
 
         const response = await flowActionService.execute({
           ...(deviceSignature ? { deviceSignature } : {}),
+          ...(runSignature ? { runSignature } : {}),
           actionId: action.actionId,
           type: action.type,
-          values: draftValues
-            ? { ...stateRef.current.values, ...draftValues }
-            : stateRef.current.values,
+          values,
           flowJSON: validatedFlow,
           messageId,
           conversationId,

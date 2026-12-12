@@ -44,8 +44,28 @@ const DeviceSignatureHeader = z.preprocess((v) => (Array.isArray(v) ? v[0] : v),
 export const RunClient = z.object({ ip: z.union([z.ipv4(), z.ipv6()]), userAgent: z.string().max(512).optional() });
 export type RunClient = z.infer<typeof RunClient>;
 
+/**
+ * A click on a card an agent posted: the action chosen and the values the browser sent with it,
+ * unchanged (the device signature names the SHA-256 of their canonical JSON; the data plane
+ * derives it again from these).
+ */
+export const CardClick = z.object({ action: z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/), values: z.record(z.string(), z.unknown()) });
+export type CardClick = z.infer<typeof CardClick>;
+
+/**
+ * What the device signature names besides the conversation: the user's text exactly as sent (a
+ * chat turn; the run starts with it unchanged), or the Spaces message the run answers (a thread
+ * or DM message; the data plane builds the instruction from it), with `card` when the run is a
+ * click on that message's card (the data plane builds the instruction from the click).
+ */
+export const RunSigned = z.union([
+  z.object({ task: z.string() }),
+  z.object({ message: z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/), card: CardClick.optional() }),
+]);
+export type RunSigned = z.infer<typeof RunSigned>;
+
 /** What the user's browser sent with a chat turn (the chat routes pass it to the run). */
-export const BrowserRun = z.object({ transitKey: TransitKey.optional(), deviceSignature: DeviceSignature.optional(), client: RunClient.optional() });
+export const BrowserRun = z.object({ transitKey: TransitKey.optional(), deviceSignature: DeviceSignature.optional(), client: RunClient.optional(), signed: RunSigned.optional() });
 export type BrowserRun = z.infer<typeof BrowserRun>;
 
 /** The browser's key from `x-claw-transit-key`. */

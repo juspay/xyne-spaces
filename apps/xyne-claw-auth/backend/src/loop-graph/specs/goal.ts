@@ -1,100 +1,21 @@
 import { activeGoalRepository, type AuditState } from "../../repositories/activeGoalRepository.js";
+import type { GoalTurn } from "../../lib/data-plane.js";
 import { judgeGoalViaClaw } from "../../services/goalJudgeClient.js";
 import { advanceLoop, passesExhausted, type LoopSpec } from "../engine.js";
 
-export const NEXT_TURN_TASK_TEMPLATE = (
-  condition: string,
-  ctx?: { turnCount?: number; maxTurns?: number },
-): string => {
-  // Turn metadata is optional so old callers (e.g. firstTurn at line 148, where
-  // turnCount is 0) still compile. The throughput-check block only kicks in
-  // when we have at least one turn of progress data — turnCount >= 2.
-  const turnLine =
-    ctx?.turnCount != null && ctx?.maxTurns != null
-      ? `\n\nLoop state: turn ${ctx.turnCount} of ${ctx.maxTurns} (turns remaining: ${Math.max(0, ctx.maxTurns - ctx.turnCount)}).`
-      : "";
-
-  const throughputBlock =
-    (ctx?.turnCount ?? 0) >= 2
-      ? `
-
-## Throughput self-check (BEFORE you start this turn's work)
-
-If the exit condition mentions an explicit COUNT of items (e.g. "all 777 PRs",
-"every microservice", "the 50 files"):
-
-  1. Look at your prior turns. Count items_processed_so_far.
-  2. Estimate rate = items_processed_so_far / turns_elapsed.
-  3. Project turns_needed = remaining_items / rate.
-  4. Compare against turns_remaining (above).
-
-If turns_needed > turns_remaining * 1.5:
-  REPLY ONCE with a single message:
-    "Infeasible at current pace. At {rate}/turn, {remaining} of {total}
-     items would need ~{turns_needed} more turns vs {turns_remaining}
-     remaining. Options: (a) raise concurrency from X to Y per turn,
-     (b) schedule a recurring job that auto-resumes, (c) reduce scope.
-     Pausing for your input."
-  Then STOP this turn — do NOT fire more subagents. The judge will see
-  your message (and arrive at the same math independently) and terminate
-  the loop with a clear reason for the user.
-
-Do NOT silently keep processing at an inadequate rate while turns run
-out. The user would rather see "this won't finish" at turn 2 than
-"turn limit reached, 25/777 done" at turn 5.
-
-For open-ended goals without a target count, ignore this section.`
-      : "";
-
-  return (
-    `You are in an autonomous /goal loop. Continue making progress.\n\nExit condition: ${condition}` +
-    turnLine +
-    throughputBlock +
-    `\n\nThe system will judge after each turn whether the condition is met. If you cannot make further progress without human input, say so explicitly so the judge can stop the loop.`
-  );
-};
-
-/**
- * Audit task — fired ONCE after the boss judge first votes done. Asks the
- * worker to critically re-examine its own previous output for material
- * errors (wrong numbers, missed items, false claims) before terminating.
+/*
+ * The text of each loop turn after the first is the data plane's (its goal-next, goal-audit and
+ * goal-audit-fix templates, ported from what used to live here): a turn continues the run the user
+ * approved with their device (`continues`) and carries no task. claw-auth only decides which turn
+ * comes next. The templates refer to the exit condition the user set with /goal, in the
+ * conversation, rather than quoting it.
  *
- * If the worker finds problems it MUST write the literal token
- * `GOAL_REOPEN` somewhere in its response and describe what's wrong. The
- * relooper then continues the loop with `AUDIT_REOPEN_TASK_TEMPLATE` so
- * the worker fixes the specific issues instead of restarting.
- *
- * If the response is clean (no GOAL_REOPEN token) the goal terminates as
- * the judge originally intended. We only audit once per goal — a second
- * judge-done vote after a reopen-and-fix cycle terminates without
- * re-auditing.
- *
- * Defends against the LLM-judge weakness where a confidently-written but
- * factually wrong worker output passes the judge (e.g. Euler Dispatch's
- * 2026-05-27 dashboard claimed 58 PRs when reality was 27).
+ * Audit: fired ONCE after the boss judge first votes done, asking the worker to re-examine its
+ * previous output for material errors (wrong numbers, missed items, false claims). If it finds
+ * some it writes the literal token `GOAL_REOPEN` and the loop continues with a goal-audit-fix
+ * turn; a clean audit terminates. Defends against a confidently-written but wrong output passing
+ * the judge (e.g. Euler Dispatch's 2026-05-27 dashboard claimed 58 PRs when reality was 27).
  */
-const AUDIT_TASK_TEMPLATE = (condition: string): string =>
-  `AUDIT PASS — the judge thinks your previous response satisfies the exit condition. Before we terminate, reflect critically on what you just wrote.
-
-Exit condition: ${condition}
-
-Re-examine every concrete claim in your previous turn:
-- For any numeric counts: re-query the source system and confirm the count matches what you reported.
-- For any list of items (PRs, tickets, repositories, etc.): verify completeness — did you miss any that should have been included? Did you include any that shouldn't have been?
-- For categorical assertions ("X is correct", "Y didn't happen"): confirm they hold against the source data.
-
-If you find a MATERIAL error (wrong number, missed/extra item, false claim that affects the outcome), write the literal token \`GOAL_REOPEN\` in your response and describe exactly what's wrong. The loop will then continue so you can fix it.
-
-If your previous response was accurate, write a brief 1-2 sentence reflection confirming this WITHOUT the GOAL_REOPEN token. The goal will terminate cleanly.
-
-Do NOT redo the entire task. Only verify and report on what you already produced.`;
-
-const AUDIT_REOPEN_TASK_TEMPLATE = (condition: string): string =>
-  `Your audit found errors in your previous response. Fix the specific issues you just identified — do not start over from scratch.
-
-Exit condition: ${condition}
-
-Output a corrected response that addresses each error you flagged in your audit. The judge will re-evaluate when you're done.`;
 
 /** Literal token the worker emits in its audit response to indicate it
  *  found material errors and the goal should be reopened for a fix turn. */
@@ -119,7 +40,7 @@ function buildSessionTraceDigest(args: {
 export type RelooperDecision =
   | { kind: "noActiveGoal" }
   | { kind: "terminated"; reason: string; replyToUser: string }
-  | { kind: "continue"; nextTurnTask: string; runPayload: Record<string, unknown>; replyToUser: string };
+  | { kind: "continue"; nextTurn: GoalTurn; runPayload: Record<string, unknown>; replyToUser: string };
 
 type ActiveGoal = Awaited<ReturnType<typeof activeGoalRepository.recordTurn>>;
 
@@ -170,7 +91,7 @@ export const goalLoop: GoalSpec = {
         return {
           output: {
             kind: "continue",
-            nextTurnTask: AUDIT_REOPEN_TASK_TEMPLATE(ledger.goal.condition),
+            nextTurn: { turn: "goal-audit-fix" },
             runPayload: runPayloadOf(ledger),
             replyToUser: `_Turn ${turnLine(ledger)} — audit flagged issues, fixing_`,
           },
@@ -207,7 +128,7 @@ export const goalLoop: GoalSpec = {
         return {
           output: {
             kind: "continue",
-            nextTurnTask: AUDIT_TASK_TEMPLATE(ledger.goal.condition),
+            nextTurn: { turn: "goal-audit" },
             runPayload: runPayloadOf(ledger),
             replyToUser: `_Turn ${turnLine(ledger)} — judge says done, running audit pass_`,
           },
@@ -226,10 +147,7 @@ export const goalLoop: GoalSpec = {
       run: async (ledger) => ({
         output: {
           kind: "continue",
-          nextTurnTask: NEXT_TURN_TASK_TEMPLATE(ledger.goal.condition, {
-            turnCount: ledger.goal.turnCount,
-            maxTurns: ledger.goal.maxTurns,
-          }),
+          nextTurn: { turn: "goal-next", turnCount: ledger.goal.turnCount, maxTurns: ledger.goal.maxTurns },
           runPayload: runPayloadOf(ledger),
           replyToUser: `_Turn ${turnLine(ledger)} — ${ledger.verdict?.reason ?? ""}_`,
         },

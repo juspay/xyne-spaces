@@ -25,7 +25,7 @@ import { z } from "zod";
 import { CONFIG } from "../config.js";
 import { redisService } from "../redis.js";
 import { prisma } from "../db.js";
-import { TransitKey, type RunClient } from "./transit.js";
+import { CardClick, TransitKey, type RunClient } from "./transit.js";
 import { createLogger } from "../logger.js";
 import type { RunFile } from "./run-files.js";
 import { errMsg } from "./errors.js";
@@ -93,12 +93,29 @@ const TaskMeta = z.object({ ref: z.string(), facts: RefFacts, command: z.string(
 type TaskMeta = z.infer<typeof TaskMeta>;
 
 /**
- * The user's approval for a run (the data plane's devices.rs): their browser's device signature
- * over the conversation and transit key, or a scheduled job's delegation (the job named here;
- * the data plane looks up what its owner signed and checks the run's task and context).
+ * The user's approval for a run (the data plane's devices.rs):
+ * - their browser's device signature over the conversation, the transit key and what the run is
+ *   for: the SHA-256 of its exact task (a chat turn), or the Spaces message it answers (`message`,
+ *   a thread or DM message; the data plane then builds the instruction itself and ignores the task),
+ *   with `card` for a click on that message's card (the action and the values as the browser sent
+ *   them; no task is sent, the data plane words it from the click);
+ * - a scheduled job's delegation (the job named here; the data plane looks up what its owner
+ *   signed and checks the run's task and context);
+ * - `continues`: a /goal loop turn after the first, inside a run the user approved with their
+ *   device (that run's id, never a continuation's). It carries no task: the data plane writes the
+ *   turn's text from its own template (`turn`), for the same user and conversation, within its
+ *   time and count bounds. claw-auth only decides which turn comes next.
  */
-const RunApproval = z.union([z.object({ deviceSignature: z.string() }), z.object({ delegation: z.object({ job: z.string() }) })]);
-type RunApproval = z.infer<typeof RunApproval>;
+export const GoalTurnKind = z.enum(["goal-next", "goal-audit", "goal-audit-fix"]);
+export type GoalTurnKind = z.infer<typeof GoalTurnKind>;
+const GoalTurn = z.object({ turn: GoalTurnKind, turnCount: z.number().int().optional(), maxTurns: z.number().int().optional() });
+export type GoalTurn = z.infer<typeof GoalTurn>;
+const RunApproval = z.union([
+  z.object({ deviceSignature: z.string(), message: z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/).optional(), card: CardClick.optional() }),
+  z.object({ delegation: z.object({ job: z.string() }) }),
+  GoalTurn.extend({ continues: z.string() }),
+]);
+export type RunApproval = z.infer<typeof RunApproval>;
 
 /** What claw-auth keeps per session (in Redis): the run, its token's scope, the task's metadata. */
 const StoredRun = z.object({
@@ -112,6 +129,21 @@ type StoredRun = z.infer<typeof StoredRun>;
 /** The `/name` a task starts with (followed by whitespace or the end), lowercased. */
 export function taskCommandName(task: string): string | undefined {
   return /^(\/[a-z0-9][a-z0-9_-]*)(?:\s|$)/.exec(task.trimStart().toLowerCase())?.[1];
+}
+
+/**
+ * The task runs/start gets, and the command the runtime is told. A chat turn's device signature
+ * names the SHA-256 of the user's text (`signedTask`): the run starts with it unchanged, byte for
+ * byte, and claw-auth's own wording (`task`, e.g. studio mode's `/design <text>`) is never sent;
+ * only its leading command is, as the run's command, unless claw-auth names one (`command`, an
+ * agent's autoGoal). The runtime expands the command (xyne-claw task-commands.ts).
+ */
+export function runStartText(input: { task: string; signedTask?: string | undefined; command?: string | undefined }): {
+  task: string;
+  command?: string;
+} {
+  const command = input.command ?? taskCommandName(input.task);
+  return { task: input.signedTask ?? input.task, ...(command ? { command } : {}) };
 }
 
 export class DataPlaneError extends Error {
@@ -163,6 +195,23 @@ async function call<S extends z.ZodType>(
   const parsed = schema.safeParse(json);
   if (!parsed.success) throw new DataPlaneError(502, `data plane: bad ${path} reply`);
   return parsed.data;
+}
+
+const approvedRunKey = (userId: string, conversationId: string) => `claw:approved-run:${userId}:${conversationId}`;
+
+/** A run the user approved with their device: its id, and the browser key its reply went to. */
+const ApprovedRun = z.object({ runId: z.string(), transitKey: TransitKey.optional() });
+export type ApprovedRun = z.infer<typeof ApprovedRun>;
+
+/**
+ * The latest run `userId` approved with their device in `conversationId` (never a continuation:
+ * continuations don't chain), which a turn claw-auth starts on its own there names as
+ * `continues`, with that run's transit key (the data plane wants exactly it, or none when the run
+ * had none). Undefined when there is none; kept 6 hours, the data plane's own bound.
+ */
+export async function approvedRunIn(userId: string, conversationId: string): Promise<ApprovedRun | undefined> {
+  const raw = await redisService.getConnection().get(approvedRunKey(userId, conversationId)).catch(() => null);
+  return fromJson(ApprovedRun, raw);
 }
 
 async function storeRun(sessionId: string, run: StoredRun): Promise<void> {
@@ -237,6 +286,19 @@ export async function openForBrowser(scopeToken: string, refs: string[], key: Tr
  */
 export async function deviceCall(op: string, user: { orgId: string; userId: string }, body: Record<string, unknown>): Promise<Record<string, unknown>> {
   return call(`/v1/devices/${op}`, { ...body, org: user.orgId, user: user.userId }, AnyObject);
+}
+
+const PasskeyList = z.object({ passkeys: z.array(z.unknown()) });
+
+/** Whether the user has a passkey at the data plane; undefined when that can't be told. */
+export async function hasPasskey(user: { orgId: string; userId: string }): Promise<boolean | undefined> {
+  try {
+    const list = PasskeyList.safeParse(await deviceCall("list", user, {}));
+    return list.success ? list.data.passkeys.length > 0 : undefined;
+  } catch (err) {
+    log.warn(`passkey lookup failed user=${user.userId}: ${errMsg(err)}`);
+    return undefined;
+  }
 }
 
 export async function dataPlaneRunFor(sessionId: string): Promise<string | null> {
@@ -381,6 +443,10 @@ interface DataPlaneRunInput {
   /** A transit run: the browser's key and the run's user (lib/transit.ts). */
   transit?: { key: TransitKey; userId: string } | undefined;
   approval?: RunApproval | undefined;
+  /** The task text the device signature names (runStartText), sent instead of `task`. */
+  signedTask?: string | undefined;
+  /** The command the runtime expands for this run, when claw-auth names it (runStartText). */
+  command?: string | undefined;
   /** What the user attached, as text (run-files.ts). */
   files?: RunFile[] | undefined;
   /** The browser request that started the run: on every audit line of the run. */
@@ -410,12 +476,16 @@ export async function prepareDataPlaneRun(input: DataPlaneRunInput): Promise<Dat
   if (!input.scopeToken) throw new DataPlaneError(503, "no scope token for the run (CLAW_ENCRYPTION_URL and CLAW_SERVICE_PRIVATE_KEY are required)");
   const { transit } = input;
   const context = input.context?.trim() ? input.context : undefined;
+  // A /goal continuation and a card click carry no task: the data plane writes it (RunApproval).
+  const continuation = !!input.approval && "continues" in input.approval;
+  const cardClick = !!input.approval && "card" in input.approval && !!input.approval.card;
+  const start = runStartText(input);
   // Everything the run starts from is sealed at the data plane here: the task, the context
   // and what the user attached (run-files.ts). claw gets references and names.
   const { runId, streamKeys, task, context: sealedContext, files } = await call(
     "/v1/runs/start",
     {
-      task: input.task,
+      ...(continuation || cardClick ? {} : { task: start.task }),
       ...(context ? { context } : {}),
       ...(input.files?.length ? { files: input.files } : {}),
       ...(transit ? { transitKeys: [transit.key] } : {}),
@@ -433,8 +503,17 @@ export async function prepareDataPlaneRun(input: DataPlaneRunInput): Promise<Dat
     const record: z.infer<typeof TransitRunRecord> = { userId: transit.userId, streamKeys };
     await redisService.getConnection().setex(transitRunKey(runId), RUN_KEY_TTL_SECONDS, JSON.stringify(record));
   }
+  // A run the user approved with their device: later turns claw-auth starts on its own in this
+  // conversation chain to it (`continues`, approvedRunIn).
+  if (input.approval && "deviceSignature" in input.approval && input.tokenScope.conversationId) {
+    const approved: ApprovedRun = { runId, ...(transit ? { transitKey: transit.key } : {}) };
+    await redisService
+      .getConnection()
+      .setex(approvedRunKey(input.tokenScope.userId, input.tokenScope.conversationId), RUN_KEY_TTL_SECONDS, JSON.stringify(approved))
+      .catch((err: unknown) => log.warn(`approved run not kept run=${runId}: ${errMsg(err)}`));
+  }
   const providerConfigs = handOutProviderConfigs(input.providerConfigs, input.tokenScope.creds);
-  const command = taskCommandName(input.task);
+  const command = continuation || cardClick ? undefined : start.command;
   const taskMeta: TaskMeta = { ref: task.ref, facts: task.facts, ...(command ? { command } : {}) };
   await storeRun(input.sessionId, {
     runId,
