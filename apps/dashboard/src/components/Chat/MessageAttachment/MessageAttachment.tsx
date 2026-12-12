@@ -1038,6 +1038,7 @@ const InlineVideoPlayer: React.FC<{
       type: viewerOpen ? 'UPDATE' : 'OPEN',
       ...payload,
     });
+    if (attachmentViewerActor.getSnapshot().value === 'closed') videoRef.current?.pause();
   };
 
   const handleThumbnailOpen = (e: React.MouseEvent<HTMLDivElement>): void => {

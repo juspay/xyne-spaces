@@ -14,6 +14,7 @@ import { useSearchParams, useNavigate } from 'react-router-dom';
 import { useRouteContext } from '../../../hooks/useRouteContext';
 import { useAuthContextValues } from '../../../hooks/useAuth';
 import { isElectronApp } from '../../../utils/electronApp';
+import { artifactPanelCanTakeLinks, openUrlInArtifactPanel } from '../../../utils/artifactOpenMode';
 import { openLink, getLinkOpenExternalDefault } from '../../../utils/openLink';
 
 interface LinksTabProps {
@@ -43,7 +44,9 @@ const LinksTab: React.FC<LinksTabProps> = ({ channelId }) => {
     if (shouldOpenAll && links && links.length > 0) {
       const urls = links.map(link => link.url);
 
-      if (isElectronApp()) {
+      if (artifactPanelCanTakeLinks()) {
+        urls.forEach(url => openUrlInArtifactPanel(url));
+      } else if (isElectronApp()) {
         xyneAIActor.send({ type: 'CLOSE' });
         browserPanelActor.send({ type: 'OPEN', urls });
       } else {
