@@ -9,55 +9,47 @@ Asking for control while someone has it is between the dashboards (they show the
 request); the controller approving it sends ai_control_transfer.
 
 The colleague hears the controller's microphone only; Silero ends a turn when they pause, and the
-turn goes to Ming, which answers out loud. Call memory is Xyne Automatic's transcript
-(call:<id>:conversation in Redis): what others said reaches Ming as notes, never as requests.
+turn goes to the conductor (colleague/conductor.py), which has Ming answer it out loud or hands it to
+the colleague's claw agent. Call memory is Xyne Automatic's transcript (call:<id>:conversation in
+Redis): what others said reaches Ming as notes, never as requests.
 """
 import asyncio
 import json
-from dataclasses import dataclass
 from typing import List, Optional
 
 import redis.asyncio as redis
 from livekit import rtc
 from livekit.agents import JobContext, vad as agents_vad
 
-from colleague.ming import SAMPLE_RATE, MingVoice
+from colleague.claw import Backend
+from colleague.conductor import Conductor, Person
+from colleague.ming import SAMPLE_RATE
 from config.logging import get_logger
 
 logger = get_logger(__name__)
 
 FRAME = SAMPLE_RATE // 50   # 20 ms
-MIN_TURN_SECONDS = 0.3
+MIN_TURN_SECONDS = 0.4        # speech shorter than this (a cough, a click) is not a turn
+PAUSE_SECONDS = 0.2          # quiet this long inside a turn starts transcribing it early
 ANNOUNCE_DELAY = 1.5         # data sent the instant someone connects can reach them before they know us
-MAX_CONTEXT_LINES = 60
 
 
-@dataclass
-class Person:
-    identity: str
-    name: str
-
-
-def _is_person(p: rtc.RemoteParticipant) -> bool:
+def _is_person(p: rtc.Participant) -> bool:
     return not p.identity.startswith("agent-")
 
 
 class ColleagueSession:
     def __init__(self, ctx: JobContext, vad: agents_vad.VAD, ming_url: str, ming_model: str,
-                 ming_voice: Optional[str], memory: Optional[redis.Redis], ming_api_key: Optional[str] = None):
+                 ming_voice: Optional[str], memory: Optional[redis.Redis], backend: Backend):
         self.ctx = ctx
         self.room = ctx.room
         self.vad = vad
-        self.memory = memory
-        self.memory_key = f"call:{ctx.room.name}:conversation"
-        self.memory_seen = 0.0        # spoken_at of the last transcript line already given to Ming
         self.controller: Optional[Person] = None
         self.source = rtc.AudioSource(SAMPLE_RATE, 1)
         self.listen_task: Optional[asyncio.Task] = None
         self.play_generation = 0
         self.play_buffer = b""
-        self.ming = MingVoice(ming_url, ming_model, ming_voice, self._play, lambda: None, ming_api_key)
-        self.speaking_until = 0.0
+        self.conductor = Conductor(ctx.room.name, memory, backend, ming_url, ming_model, ming_voice, self._play)
 
     @property
     def identity(self) -> str:
@@ -72,14 +64,16 @@ class ColleagueSession:
         self.room.on("participant_disconnected", self._on_participant_disconnected)
         self.room.on("track_subscribed", self._on_track_subscribed)
         self.room.on("track_published", self._on_track_published)
+        self.room.on("active_speakers_changed", self._on_active_speakers)
         self.ctx.add_shutdown_callback(self.close)
+        self.conductor.start()
         asyncio.get_running_loop().call_later(ANNOUNCE_DELAY, self._announce)
         logger.info(f"colleague_ready | identity={self.identity}")
 
     async def close(self) -> None:
         if self.listen_task:
             self.listen_task.cancel()
-        await self.ming.close()
+        await self.conductor.close()
 
     # ── Who talks to the colleague ─────────────────────────────────────────────
 
@@ -123,18 +117,9 @@ class ColleagueSession:
         logger.info(f"colleague_controller | {'set' if person else 'cleared'}")
         self._subscribe(person.identity if person else None)
         self._announce()
-        asyncio.ensure_future(self._greet(person, previous))
-
-    async def _greet(self, person: Optional[Person], previous: Optional[Person]) -> None:
-        if person:
-            await self.ming.prepare()
-            await self._give_memory()
-            took_over = f", taking over from {previous.name}" if previous else ""
-            self.ming.tell(f"{person.name} now talks with you{took_over}. Greet them by name in a few words.", reply=True)
-        else:
+        if person is None:
             self._interrupt()
-            if previous:
-                self.ming.tell(f"{previous.name} stopped talking with you. Nobody is talking with you now.")
+        asyncio.ensure_future(self.conductor.on_controller(person, previous))
 
     def _announce(self, to: Optional[List[str]] = None) -> None:
         body = json.dumps({"type": "ai_controller_changed",
@@ -148,6 +133,9 @@ class ColleagueSession:
             for pub in p.track_publications.values():
                 if pub.kind == rtc.TrackKind.KIND_AUDIO:
                     pub.set_subscribed(p.identity == identity and pub.source == rtc.TrackSource.SOURCE_MICROPHONE)
+
+    def _on_active_speakers(self, speakers: List[rtc.Participant]) -> None:
+        self.conductor.people_talking(any(_is_person(p) for p in speakers))
 
     # ── Hearing the controller ─────────────────────────────────────────────────
 
@@ -171,16 +159,32 @@ class ColleagueSession:
                 turns.push_frame(event.frame)
 
         feeder = asyncio.create_task(feed())
+        speech: List[bytes] = []   # the turn so far: Silero's buffer at its start, then each window after
+        paused = kept_talking = False
         try:
             async for ev in turns:
                 if not self.controller or self.controller.identity != identity:
                     break
-                if ev.type == agents_vad.VADEventType.START_OF_SPEECH and self._speaking():
-                    self._interrupt()   # talking over the colleague stops it
+                if ev.type == agents_vad.VADEventType.START_OF_SPEECH:
+                    speech, paused, kept_talking = [bytes(f.data) for f in ev.frames], False, False
+                    if self._speaking():
+                        self._interrupt()   # talking over the colleague stops it
+                elif ev.type == agents_vad.VADEventType.INFERENCE_DONE and ev.speaking:
+                    speech += [bytes(f.data) for f in ev.frames]
+                    if not kept_talking and ev.speech_duration >= MIN_TURN_SECONDS:
+                        kept_talking = True   # a reply still held answers what they said before
+                        self.conductor.voice.drop_held("they kept talking")
+                    if not paused and ev.raw_accumulated_silence >= PAUSE_SECONDS and ev.speech_duration >= MIN_TURN_SECONDS:
+                        paused = True
+                        self.conductor.speculate(b"".join(speech))
+                    elif paused and ev.raw_accumulated_silence == 0:
+                        paused = False
+                        self.conductor.unspeculate()
                 elif ev.type == agents_vad.VADEventType.END_OF_SPEECH:
-                    pcm = b"".join(bytes(f.data) for f in ev.frames)
-                    if len(pcm) / 2 / SAMPLE_RATE >= MIN_TURN_SECONDS:
-                        await self._turn(pcm)
+                    if ev.speech_duration >= MIN_TURN_SECONDS:
+                        await self._turn(b"".join(bytes(f.data) for f in ev.frames))
+                    else:
+                        self.conductor.unspeculate()
         finally:
             feeder.cancel()
             await turns.aclose()
@@ -189,54 +193,23 @@ class ColleagueSession:
     async def _turn(self, pcm: bytes) -> None:
         if self._speaking():
             self._interrupt()
-        await self.ming.prepare()
-        await self._give_memory()
         logger.info(f"colleague_turn | ms={int(len(pcm) / 2 / SAMPLE_RATE * 1000)}")
-        self.ming.commit(pcm)
-
-    async def _give_memory(self) -> None:
-        """New lines of Xyne Automatic's transcript since the last turn, as a note and as history."""
-        if self.memory is None:
-            return
-        try:
-            raw = await self.memory.zrangebyscore(self.memory_key, f"({self.memory_seen}", "+inf", withscores=True)
-        except Exception as e:  # noqa: BLE001 — memory is best effort; the turn still goes out
-            logger.warning(f"colleague_memory_unavailable | error={e}")
-            return
-        others: List[str] = []
-        for line, score in raw[-MAX_CONTEXT_LINES:]:
-            self.memory_seen = max(self.memory_seen, score)
-            try:
-                entry = json.loads(str(line))
-            except ValueError:
-                continue
-            text = (entry.get("text") or "").strip()
-            if not text or entry.get("source") == "ai":
-                continue
-            said = f"{entry.get('user') or 'Someone'}: {text}"
-            self.ming.remember(said)
-            if not self.controller or entry.get("participant_identity") != self.controller.identity:
-                others.append(said)
-        if others:
-            self.ming.tell("From the call's transcript, what others said:\n" + "\n".join(others))
+        await self.conductor.turn(pcm)
 
     # ── Speaking ───────────────────────────────────────────────────────────────
 
     def _speaking(self) -> bool:
-        return self.ming.responding or asyncio.get_running_loop().time() < self.speaking_until
+        return self.conductor.voice.speaking
 
     async def _play(self, pcm: bytes) -> None:
         generation = self.play_generation
         self.play_buffer += pcm
-        loop = asyncio.get_running_loop()
-        self.speaking_until = max(loop.time(), self.speaking_until) + len(pcm) / 2 / SAMPLE_RATE
         while len(self.play_buffer) >= FRAME * 2 and generation == self.play_generation:
             chunk, self.play_buffer = self.play_buffer[:FRAME * 2], self.play_buffer[FRAME * 2:]
             await self.source.capture_frame(rtc.AudioFrame(chunk, SAMPLE_RATE, 1, FRAME))
 
     def _interrupt(self) -> None:
-        self.ming.cancel()
+        self.conductor.voice.interrupt()
         self.play_generation += 1
         self.play_buffer = b""
-        self.speaking_until = 0.0
         self.source.clear_queue()

@@ -22,7 +22,8 @@ from livekit.plugins import silero
 # The transcription agent's .env (LiveKit, backend, Redis, MING_*); COLLEAGUE_ENV_FILE picks another file.
 load_dotenv(os.getenv("COLLEAGUE_ENV_FILE", ".env"))
 
-from colleague.session import ColleagueSession  # noqa: E402  (after the env is loaded)
+from colleague.claw import Backend  # noqa: E402  (after the env is loaded)
+from colleague.session import ColleagueSession  # noqa: E402
 from config.logging import get_logger, set_call_id  # noqa: E402
 from infra.call_session import CallSessionError, fetch_call_session  # noqa: E402
 
@@ -55,16 +56,15 @@ def _memory() -> "redis.Redis | None":
 async def entrypoint(ctx: JobContext) -> None:
     call_id = ctx.room.name
     set_call_id(call_id)
+    backend_url, api_key = os.getenv("BACKEND_URL", "http://localhost:3001"), os.getenv("TRANSCRIPTION_AGENT_API_KEY", "")
     try:
-        call = await fetch_call_session(os.getenv("BACKEND_URL", "http://localhost:3001"),
-                                        os.getenv("TRANSCRIPTION_AGENT_API_KEY", ""), call_id, ctx.job.dispatch_id)
+        call = await fetch_call_session(backend_url, api_key, call_id, ctx.job.dispatch_id)
     except CallSessionError as e:
         logger.error(f"colleague_no_call_session | error={e}")  # never join without the backend's go-ahead
         return
     await ctx.connect(encryption=call.encryption_options(), auto_subscribe=AutoSubscribe.SUBSCRIBE_NONE)
     session = ColleagueSession(ctx, ctx.proc.userdata["vad"], os.getenv("MING_URL", ""), os.getenv("MING_MODEL", "Ming-3.0-audio-flash-NVFP4"),
-                               os.getenv("MING_VOICE") or None, _memory(),
-                               os.getenv("MING_API_KEY") or os.getenv("LITELLM_API_KEY") or None)
+                               os.getenv("MING_VOICE") or None, _memory(), Backend(backend_url, api_key, call_id))
     await session.start()
 
 
