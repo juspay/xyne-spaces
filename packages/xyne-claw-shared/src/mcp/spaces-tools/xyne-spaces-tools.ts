@@ -9,7 +9,6 @@ import { callEnv } from "../call-env.js";
 import { randomUUID } from "node:crypto";
 import { errMsg } from "../errors.js";
 import {
-  interact,
   search,
   spacesFetch,
   spacesFetchBuffer,
@@ -19,6 +18,58 @@ import {
   type SpacesAuthContext,
   SpacesApiError,
 } from "../xyne-spaces-client.js";
+import {
+  getClawAttachment,
+  getClawMessage,
+  getClawMessagesByIds,
+  listClawAttachments,
+  listClawMessages,
+  type ClawAttachment,
+} from "../spaces-api/messages.js";
+import {
+  type ConversationMeta,
+  getConversationMeta,
+  getConversationsMeta,
+  getEmailsMeta,
+  listConversationEmails,
+  listConversations,
+} from "../spaces-api/conversations.js";
+import { channelInfo as getChannelLabels, listChannels } from "../spaces-api/channels.js";
+import {
+  getUsersByIds,
+  listMyActivity,
+  listMyBookmarks,
+  listMyDrafts,
+  listMyEmailDrafts,
+  listMySavedViews,
+  listMyScheduledMessages,
+  listUsers,
+  type SpacesDirectoryUser,
+  type SpacesDraft,
+  type SpacesEmailDraft,
+} from "../spaces-api/users.js";
+import {
+  getSpacesTicket,
+  listSpacesBoards,
+  listSpacesProjectMembers,
+  listSpacesProjects,
+  listSpacesTickets,
+  resolveSpacesTicketRefs,
+  type SpacesTicket,
+} from "../spaces-api/tickets.js";
+import {
+  getClawCall,
+  getClawCanvasesByIds,
+  getClawCollectionItemsByFileIds,
+  getClawWorkflowStats,
+  listClawCalls,
+  listClawCanvases,
+  listClawWorkflows,
+  type ClawCall,
+  type ClawCallListParams,
+  type ClawCallUser,
+  type ClawWorkflow,
+} from "../spaces-api/canvases-calls.js";
 import { isEncryptedBlob, type CanvasStoredContent } from "../canvas-blob.js";
 import { MAX_BULK_TICKETS } from "../bulk-tickets.js";
 import { esc, queryDirect, type DirectSearchResponse } from "../vespa-direct.js";
@@ -97,8 +148,8 @@ interface ToolResult {
 export interface HandlerContext {
   userId: string;
   /**
-   * "user" → run is a real Spaces user; tools use the user session token
-   * against `/api/query` (the default `handler`).
+   * "user" → run is a real Spaces user; tools call the typed `/api/<area>/claw`
+   * reads (the default `handler`).
    * "app"  → run is an agent's app user (no login session); tools use the app
    * token against `/api/apps/*` (the `appHandler`).
    */
@@ -109,7 +160,7 @@ export interface ToolDef {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
-  /** Default (user-session) implementation, hits `/api/query` etc. */
+  /** Default implementation: the typed `/api/<area>/claw` reads. */
   handler: (params: Record<string, unknown>, ctx: HandlerContext) => Promise<ToolResult>;
   /**
    * Optional app-token implementation, hits the `/api/apps/*` routes. As
@@ -117,7 +168,7 @@ export interface ToolDef {
    * those tools an `appHandler` here — no duplicate `apps-*` tool is created;
    * it's the SAME tool, app backend. Tools WITHOUT one still run in app mode
    * through `handler` when that handler only hits dual-auth `/claw` routes
-   * (interact / search / memorySearch — authenticateUserOrApp on the Spaces
+   * (the ../spaces-api reads / search / memorySearch — authenticateUserOrApp on the Spaces
    * side), which is most of the read tools.
    */
   appHandler?: (params: Record<string, unknown>, ctx: HandlerContext) => Promise<ToolResult>;
@@ -308,7 +359,7 @@ function plainLabel(text: string | undefined): string | undefined {
  */
 function pushCallCitation(
   out: Citation[],
-  call: { id: string; externalId?: string; callType?: string; channelId?: string },
+  call: { id: string; externalId?: string; callType?: string; channelId?: string | null },
   conversationId: string | undefined,
   chunkIndex: number,
   label?: string,
@@ -359,14 +410,8 @@ async function resolveChannelInfo(
   try {
     // Also pulls `type` (EMAIL/SLACK/DEFAULT/SUPPORT) so the frontend can
     // detect desk-typed tickets and route them to the Support view rather
-    // than the chat thread panel. The python query gateway returns scalar
-    // columns by default, so adding `type` is free — no extra round trip.
-    const rows = (await interact({
-      model: "channel",
-      operation: "findMany",
-      where: { id: { in: ids } },
-      take: ids.length,
-    })) as Array<{ id: string; name?: string; scopeType?: string; type?: string }>;
+    // than the chat thread panel.
+    const rows = await getChannelLabels(ids);
     const out = new Map<string, { name?: string; scopeType?: string; type?: string }>();
     for (const r of rows) {
       out.set(r.id, {
@@ -379,31 +424,6 @@ async function resolveChannelInfo(
   } catch {
     // Non-fatal — citations still work without channel display info.
     return new Map();
-  }
-}
-
-/**
- * Look up the channelId that owns a given conversationId. Used by tools that
- * query the `message` model (which has no channelId column — channelId lives
- * on the related Conversation). We can't `include: { conversation }` here
- * because the python query gateway at /api/query/claw silently drops `include`
- * relations from the response (verified 2026-06-15). Querying the Conversation
- * model directly returns channelId as a base scalar field, which works.
- */
-async function resolveChannelIdForConversation(
-  conversationId: string | undefined | null,
-): Promise<string | undefined> {
-  if (!conversationId) return undefined;
-  try {
-    const rows = (await interact({
-      model: "conversation",
-      operation: "findMany",
-      where: { conversationId: { equals: conversationId } },
-      take: 1,
-    })) as Array<{ channelId?: string }>;
-    return rows?.[0]?.channelId;
-  } catch {
-    return undefined;
   }
 }
 
@@ -421,20 +441,14 @@ async function resolveTicketByConversation(
 ): Promise<string | undefined> {
   if (!conversationId) return undefined;
   try {
-    const rows = (await interact({
-      model: "ticket",
-      operation: "findMany",
-      where: { conversationId: { equals: conversationId } },
-      take: 1,
-    })) as Array<{ xyneId?: string }>;
-    return rows?.[0]?.xyneId;
+    return (await resolveSpacesTicketRefs({ conversationIds: [conversationId] }))[0]?.xyneId;
   } catch {
     return undefined;
   }
 }
 
-/** Thread-routing ids resolved for a direct-Vespa hit via the ACL'd query
- *  gateway — the raw Vespa doc alone can't supply them (mail needs the
+/** Thread-routing ids resolved for a direct-Vespa hit via the ACL'd Claw
+ *  reads — the raw Vespa doc alone can't supply them (mail needs the
  *  email→ticket join; RCA/ticket-attachment files only carry a ticket id). */
 interface DirectLink {
   channelId?: string;
@@ -454,32 +468,15 @@ interface DirectLink {
  * failure → empty map → the rows render uncited, never a broken chip.
  */
 async function resolveMailLinks(mailDocIds: string[]): Promise<Map<string, DirectLink>> {
-  // Slice to the gateway's take ceiling — it REJECTS (400s) take > MAX_TAKE
-  // rather than clamping, which would silently drop every citation on the
-  // page. Grouped direct-Vespa output can exceed it (up to 1000 groups × 5
-  // sample rows); rows past the cap just render uncited.
-  const ids = [...new Set(mailDocIds.filter(Boolean))].slice(0, GATEWAY_MAX_TAKE);
+  // Grouped direct-Vespa output can be large (up to 1000 groups × 5 sample
+  // rows); the lookup is capped and rows past the cap just render uncited.
+  const ids = [...new Set(mailDocIds.filter(Boolean))].slice(0, LINK_LOOKUP_CAP);
   const out = new Map<string, DirectLink>();
   if (ids.length === 0) return out;
   try {
-    const emails = (await interact({
-      model: "email",
-      operation: "findMany",
-      where: { id: { in: ids } },
-      take: ids.length,
-    })) as Array<{ id: string; conversationId?: string; channelId?: string }>;
-    const convIds = [...new Set(emails.map((e) => e.conversationId).filter((v): v is string => !!v))].slice(
-      0,
-      GATEWAY_MAX_TAKE,
-    );
-    const tickets = convIds.length
-      ? ((await interact({
-          model: "ticket",
-          operation: "findMany",
-          where: { conversationId: { in: convIds } },
-          take: convIds.length,
-        })) as Array<{ conversationId?: string; channelId?: string; xyneId?: string }>)
-      : [];
+    const emails = await getEmailsMeta(ids);
+    const convIds = [...new Set(emails.map((e) => e.conversationId).filter((v): v is string => !!v))];
+    const tickets = convIds.length ? await resolveSpacesTicketRefs({ conversationIds: convIds }) : [];
     const ticketByConv = new Map(
       tickets.filter((t) => t.conversationId).map((t) => [t.conversationId as string, t]),
     );
@@ -506,17 +503,11 @@ async function resolveMailLinks(mailDocIds: string[]): Promise<Map<string, Direc
  * route to /support/<channelId>/<xyneId>.
  */
 async function resolveTicketLinks(ticketIds: Array<string | undefined>): Promise<Map<string, DirectLink>> {
-  // Sliced for the same gateway take-ceiling reason as resolveMailLinks.
-  const ids = [...new Set(ticketIds.filter((v): v is string => !!v))].slice(0, GATEWAY_MAX_TAKE);
+  const ids = [...new Set(ticketIds.filter((v): v is string => !!v))].slice(0, LINK_LOOKUP_CAP);
   const out = new Map<string, DirectLink>();
   if (ids.length === 0) return out;
   try {
-    const rows = (await interact({
-      model: "ticket",
-      operation: "findMany",
-      where: { id: { in: ids } },
-      take: ids.length,
-    })) as Array<{ id: string; channelId?: string; conversationId?: string; xyneId?: string }>;
+    const rows = await resolveSpacesTicketRefs({ ids });
     for (const t of rows) {
       if (!t.channelId) continue;
       out.set(t.id, {
@@ -538,18 +529,11 @@ async function resolveTicketLinks(ticketIds: Array<string | undefined>): Promise
  * simply doesn't resolve.
  */
 async function resolveCanvasViewIds(canvasDocIds: string[]): Promise<Map<string, string>> {
-  // Sliced for the same gateway take-ceiling reason as resolveMailLinks.
-  const ids = [...new Set(canvasDocIds.filter(Boolean))].slice(0, GATEWAY_MAX_TAKE);
+  const ids = [...new Set(canvasDocIds.filter(Boolean))].slice(0, LINK_LOOKUP_CAP);
   const out = new Map<string, string>();
   if (ids.length === 0) return out;
   try {
-    const rows = (await interact({
-      model: "canvas",
-      operation: "findMany",
-      where: { id: { in: ids } },
-      take: ids.length,
-    })) as Array<{ id: string; viewAccessId?: string }>;
-    for (const c of rows) {
+    for (const c of await getClawCanvasesByIds(ids)) {
       if (c.viewAccessId) out.set(c.id, c.viewAccessId);
     }
   } catch {
@@ -568,18 +552,12 @@ async function resolveCanvasViewIds(canvasDocIds: string[]): Promise<Map<string,
  * the Vespa docId straight through and 404 (or resolve to nothing) on the FE.
  */
 async function resolveCollectionItemIds(fileDocIds: string[]): Promise<Map<string, string>> {
-  // Sliced for the same gateway take-ceiling reason as resolveMailLinks.
-  const ids = [...new Set(fileDocIds.filter(Boolean))].slice(0, GATEWAY_MAX_TAKE);
+  // Only each file's current version comes back.
+  const ids = [...new Set(fileDocIds.filter(Boolean))].slice(0, LINK_LOOKUP_CAP);
   const out = new Map<string, string>();
   if (ids.length === 0) return out;
   try {
-    const rows = (await interact({
-      model: "collectionItem",
-      operation: "findMany",
-      where: { fileId: { in: ids } },
-      take: ids.length,
-    })) as Array<{ id: string; fileId: string }>;
-    for (const c of rows) {
+    for (const c of await getClawCollectionItemsByFileIds(ids)) {
       out.set(c.fileId, c.id);
     }
   } catch {
@@ -606,11 +584,9 @@ function applyChannelInfo(
 }
 
 /**
- * Batch-resolve user ids → { name, email } in ONE findMany. Mirrors
- * resolveChannelInfo: the query gateway strips `include`, so a joined
- * sender/creator name never rides back on the parent row — this is the single
- * reliable id→name path. Non-fatal; unresolved ids fall back to the raw id at
- * the render site. `user` is gateway-allowlisted (validator.ts).
+ * Batch-resolve user ids → { name, email }. Mirrors resolveChannelInfo: the
+ * single id→name path for rows that carry only a user id. Non-fatal; unresolved
+ * ids fall back to the raw id at the render site.
  */
 async function resolveUserInfo(
   userIds: Iterable<string>,
@@ -618,12 +594,7 @@ async function resolveUserInfo(
   const ids = [...new Set(Array.from(userIds).filter(Boolean))];
   if (ids.length === 0) return new Map();
   try {
-    const rows = (await interact({
-      model: "user",
-      operation: "findMany",
-      where: { id: { in: ids } },
-      take: ids.length,
-    })) as Array<{ id: string; name?: string; email?: string }>;
+    const rows = await getUsersByIds(ids);
     const out = new Map<string, { name?: string; email?: string }>();
     for (const r of rows) {
       out.set(r.id, { ...(r.name ? { name: r.name } : {}), ...(r.email ? { email: r.email } : {}) });
@@ -648,26 +619,11 @@ function formatUserRef(
   return `${u.name}${u.email ? ` <${u.email}>` : ""}${withId ? ` (id: ${id})` : ""}`;
 }
 
-/**
- * Fetch a conversation's scalars (channelId, replyCount, createdBy,
- * lastActivityAt) in ONE findMany. Supersedes resolveChannelIdForConversation
- * for the message tools — same single round trip, more fields — since the
- * gateway drops `include` so we can't piggy-back on the message query.
- */
-async function resolveConversationMeta(
-  conversationId: string | undefined | null,
-): Promise<
-  { channelId?: string; replyCount?: number; createdBy?: string; lastActivityAt?: string } | undefined
-> {
+/** A conversation's own fields, or undefined when it cannot be read. */
+async function resolveConversationMeta(conversationId: string | undefined | null): Promise<ConversationMeta | undefined> {
   if (!conversationId) return undefined;
   try {
-    const rows = (await interact({
-      model: "conversation",
-      operation: "findMany",
-      where: { conversationId: { equals: conversationId } },
-      take: 1,
-    })) as Array<{ channelId?: string; replyCount?: number; createdBy?: string; lastActivityAt?: string }>;
-    return rows?.[0];
+    return await getConversationMeta(conversationId);
   } catch {
     return undefined;
   }
@@ -681,8 +637,8 @@ async function resolveConversationMeta(
  *   🔥: [user-d]
  *   :::
  * claw-auth can't import @xyne/shared, so this is a tiny local mirror. Returns ""
- * when absent/empty/unparseable. Reaction structured rows (reaction/reactionCount
- * models) are NOT gateway-allowlisted, so this scalar is the only live source.
+ * when absent/empty/unparseable. Claw's message read serves no reaction rows, so this
+ * scalar is the only live source.
  */
 /** Parse a Message.reactions_md blob into [{ emoji, userIds }]. Lines look like
  *  "👍: [user-a, user-b]"; the ":::reactions"/":::" fence lines don't match the
@@ -724,76 +680,8 @@ function formatReactions(
     .join(" · ");
 }
 
-/**
- * Batch-resolve each channel's MOST-RECENTLY-ACTIVE conversation id in ONE
- * findMany. A channel (chat_container) has no `conversationId` scalar — it owns
- * many Conversation threads — so spaces-channels' advertised conversationId was
- * dead. This gives the agent a concrete thread to open/read per channel. Ordered
- * by lastActivityAt desc and capped, so very inactive channels may resolve to
- * none (acceptable — nothing recent to navigate to). `conversation` is
- * gateway-allowlisted.
- */
-async function resolveChannelLatestConversation(channelIds: Iterable<string>): Promise<Map<string, string>> {
-  const ids = [...new Set(Array.from(channelIds).filter(Boolean))];
-  if (ids.length === 0) return new Map();
-  try {
-    const rows = (await interact({
-      model: "conversation",
-      operation: "findMany",
-      where: { channelId: { in: ids } },
-      orderBy: [{ lastActivityAt: "desc" }],
-      take: Math.min(ids.length * 4, 400),
-    })) as Array<{ conversationId?: string; channelId?: string }>;
-    const out = new Map<string, string>();
-    for (const r of rows) {
-      if (r.channelId && r.conversationId && !out.has(r.channelId)) out.set(r.channelId, r.conversationId);
-    }
-    return out;
-  } catch {
-    return new Map();
-  }
-}
-
-/** Query gateway's MAX_TAKE (backend validator.ts). */
-const GATEWAY_MAX_TAKE = 1000;
-
-/**
- * resolveChannelParticipants: batched member lookup for a set of channels.
- *
- * The `Channel.participantCount` scalar is deprecated — XYNE-11666 moved the
- * live count into `channel_stats` (which the query gateway does not allowlist),
- * so the column on `channels` stays at its @default(0) and can't be trusted.
- * The reliable source is the `channel_participants` rows, fetched here in one
- * batched query (the gateway strips relation `include`, so we can't piggy-back
- * on the channel query). Returns channelId → ordered list of member userIds
- * plus a `truncated` flag when the global MAX_TAKE cap was hit (counts for the
- * busiest channels may then be a lower bound, surfaced to the caller as "N+").
- */
-async function resolveChannelParticipants(
-  channelIds: Iterable<string>,
-): Promise<{ byChannel: Map<string, string[]>; truncated: boolean }> {
-  const ids = [...new Set(Array.from(channelIds).filter(Boolean))];
-  const byChannel = new Map<string, string[]>();
-  if (ids.length === 0) return { byChannel, truncated: false };
-  try {
-    const rows = (await interact({
-      model: "channelParticipant",
-      operation: "findMany",
-      where: { channelId: { in: ids } },
-      orderBy: [{ joinedAt: "asc" }],
-      take: GATEWAY_MAX_TAKE,
-    })) as Array<{ channelId?: string; userId?: string }>;
-    for (const r of rows) {
-      if (!r.channelId || !r.userId) continue;
-      const list = byChannel.get(r.channelId) ?? [];
-      list.push(r.userId);
-      byChannel.set(r.channelId, list);
-    }
-    return { byChannel, truncated: rows.length >= GATEWAY_MAX_TAKE };
-  } catch {
-    return { byChannel, truncated: false };
-  }
-}
+/** Most ids one citation lookup resolves (see resolveMailLinks). */
+const LINK_LOOKUP_CAP = 1000;
 
 interface SearchResult {
   id: string;
@@ -1211,41 +1099,17 @@ const spacesTickets: ToolDef = {
     },
   },
   handler: withToolErrors("Tickets error", async (args) => {
-      const include = {
-        assignedToUser: { select: { name: true, email: true } },
-        createdByUser: { select: { name: true, email: true } },
-        board: { select: { name: true } },
-        project: { select: { name: true } },
-        tags: { select: { name: true } },
-      };
-
       // Direct single-ticket fetch. When the caller passes `ticketId` (or
       // `xyneId`) we short-circuit every filter below and return just that
       // ticket. The value may be the internal DB id (cm…) OR the human ticket
-      // key (xyneId, e.g. XYNE-1234) — the model often only has one — so we try
-      // `id` first and fall back to `xyneId`. Two plain `equals` queries, not an
-      // OR clause: the gateway validator rejects OR arrays-of-objects.
+      // key (xyneId, e.g. XYNE-1234) — the model often only has one — and
+      // Spaces tries `id` first, then `xyneId`.
       const directRef = String(args["ticketId"] ?? args["xyneId"] ?? "").trim();
       if (directRef) {
-        let hit = (await interact({
-          model: "ticket",
-          operation: "findMany",
-          where: { id: { equals: directRef } },
-          take: 1,
-          include,
-        })) as TicketRow[];
-        if (!hit?.length) {
-          hit = (await interact({
-            model: "ticket",
-            operation: "findMany",
-            where: { xyneId: { equals: directRef } },
-            take: 1,
-            include,
-          })) as TicketRow[];
-        }
-        if (!hit?.length)
+        const ticket = await getSpacesTicket(directRef);
+        if (!ticket)
           return ok(`No ticket found for '${directRef}' (looked up by internal id and xyneId).`);
-        return await formatTickets(hit, {
+        return await formatTickets([ticket], {
           classifyActionable: args["classifyActionable"] === true,
           summary: args["summary"] === true,
           expectedUserGroup: Array.isArray(args["expectedUserGroup"])
@@ -1253,28 +1117,6 @@ const spacesTickets: ToolDef = {
             : [],
         });
       }
-
-      const baseWhere: Record<string, unknown> = { isArchived: { equals: false } };
-      if (args["status"]) baseWhere["statusV2"] = { equals: args["status"] };
-      if (args["priority"]) baseWhere["priority"] = { equals: args["priority"] };
-      if (args["boardId"]) baseWhere["boardId"] = { equals: args["boardId"] };
-      if (args["projectId"]) baseWhere["projectId"] = { equals: args["projectId"] };
-      if (args["stageName"]) baseWhere["stageName"] = { equals: args["stageName"] };
-      if (args["channelId"]) baseWhere["channelId"] = { equals: args["channelId"] };
-      if (args["merchantId"]) baseWhere["merchantId"] = { equals: args["merchantId"] };
-      if (args["tags"]) {
-        const tagNames = (args["tags"] as string)
-          .split(",")
-          .map((t) => t.trim())
-          .filter(Boolean);
-        if (tagNames.length > 0) {
-          baseWhere["tags"] = { some: { name: { in: tagNames } } };
-        }
-      }
-      const createdAtFilter: Record<string, string> = {};
-      if (args["createdAfter"]) createdAtFilter["gte"] = args["createdAfter"] as string;
-      if (args["createdBefore"]) createdAtFilter["lt"] = args["createdBefore"] as string;
-      if (Object.keys(createdAtFilter).length > 0) baseWhere["createdAt"] = createdAtFilter;
 
       // Coerce an arg to a trimmed, non-empty string[]. Also accepts a bare string
       // or comma-separated string (a common model slip on the array params, e.g.
@@ -1290,235 +1132,86 @@ const spacesTickets: ToolDef = {
                 .map((s) => s.trim())
                 .filter(Boolean)
             : [];
-
-      // Multi-select scalar filters (array → Prisma `in`). Set AFTER the singular
-      // equivalents above so the array form wins when both are supplied.
-      const statusIn = asStrArr(args["statusIn"]);
-      if (statusIn.length) baseWhere["statusV2"] = { in: statusIn };
-      const priorityIn = asStrArr(args["priorityIn"]);
-      if (priorityIn.length) baseWhere["priority"] = { in: priorityIn };
-      const boardIdIn = asStrArr(args["boardIdIn"]);
-      if (boardIdIn.length) baseWhere["boardId"] = { in: boardIdIn };
-      const stageNameIn = asStrArr(args["stageNameIn"]);
-      if (stageNameIn.length) baseWhere["stageName"] = { in: stageNameIn };
-      const merchantIdIn = asStrArr(args["merchantIdIn"]);
-      if (merchantIdIn.length) baseWhere["merchantId"] = { in: merchantIdIn };
-      // Presence filter — only when no explicit id was given, so a concrete MID
-      // always wins over "any merchant" (mirrors the Spaces tickets API).
-      if (!merchantIdIn.length && !args["merchantId"] && typeof args["hasMerchantId"] === "boolean") {
-        baseWhere["merchantId"] = args["hasMerchantId"] ? { not: null } : { equals: null };
-      }
-      const userGroupIds = asStrArr(args["userGroupIds"]);
-      if (userGroupIds.length) baseWhere["userGroupId"] = { in: userGroupIds };
-      const ticketTypes = asStrArr(args["ticketTypes"]);
-      if (ticketTypes.length) baseWhere["ticketType"] = { in: ticketTypes };
-      const aiCategoryIn = asStrArr(args["aiCategory"]);
-      if (aiCategoryIn.length) baseWhere["aiCategory"] = { in: aiCategoryIn };
-
-      // Due-date (ETA) range — mirrors the createdAt handling above. eta is the
-      // ticket's due-date column (DateTime); Prisma accepts ISO strings.
-      const etaFilter: Record<string, string> = {};
-      if (args["dueAfter"]) etaFilter["gte"] = args["dueAfter"] as string;
-      if (args["dueBefore"]) etaFilter["lte"] = args["dueBefore"] as string;
-      if (Object.keys(etaFilter).length > 0) baseWhere["eta"] = etaFilter;
+      // The multi-select (array) form wins over its singular equivalent when both are supplied.
+      const anyOf = (many: string[], one: unknown): string[] | undefined =>
+        many.length ? many : one ? [String(one)] : undefined;
 
       const take = (args["limit"] as number | undefined) ?? 100;
       const skip = (args["offset"] as number | undefined) ?? 0;
-      // Caller-controlled sort, defensively clamped to known date columns so a
-      // bad value can never reach Prisma. Defaults preserve the prior behaviour
-      // (most-recently-updated first).
       const sortField = args["orderBy"] === "createdAt" ? "createdAt" : "updatedAt";
       const sortDir: "asc" | "desc" = args["sortOrder"] === "asc" ? "asc" : "desc";
-      const orderByClause: Array<Record<string, "asc" | "desc">> = [{ [sortField]: sortDir }];
 
-      // Resolve email-form values for assignedTo / createdBy → userId via one
-      // lookup. Saves the caller a round-trip to spaces-users when they only
-      // have an email handy (the common case for merchant-paglu user-tickets).
-      // assignedToIn (multi-assignee) takes precedence over the singular assignedTo,
-      // so resolve it FIRST — a bad singular value must not abort a query that
-      // assignedToIn was meant to drive (mirrors createdBy/createdByIn below).
-      const participantUnresolved: string[] = [];
-      const assignedToInRaw = asStrArr(args["assignedToIn"]);
-      // When assignedToIn is present it drives the assignee match and bypasses the
-      // singular assigned∪created union path so the two don't fight over assignedTo.
-      const assignedToInApplied = assignedToInRaw.length > 0;
+      // People filters take emails or userIds; Spaces resolves the emails and
+      // reports the ones that matched no user. assignedToIn (strict assignee
+      // match) wins over the singular assignedTo, createdByIn over createdBy.
+      const assignedToIn = asStrArr(args["assignedToIn"]);
+      const createdByIn = Array.isArray(args["createdByIn"]) ? asStrArr(args["createdByIn"]) : [];
+      const assignedTo = assignedToIn.length ? "" : String(args["assignedTo"] ?? "").trim();
+      const createdBy = createdByIn.length ? "" : String(args["createdBy"] ?? "").trim();
+      const prReviewers = asStrArr(args["prReviewers"]);
+      const qaAssigned = asStrArr(args["qaAssigned"]);
+      // A lone assignedTo means tickets assigned to OR created by that person.
+      const assignedOrCreated = !!assignedTo && !createdBy && createdByIn.length === 0;
 
-      const assignedToUserId = assignedToInApplied
-        ? null
-        : await resolveUserIdentifier(args["assignedTo"] as string | undefined);
-      if (!assignedToInApplied && args["assignedTo"] && !assignedToUserId) {
+      const { tickets: rows, unresolved } = await listSpacesTickets({
+        // Archived tickets are excluded, matching the Spaces UI.
+        archived: false,
+        statuses: anyOf(asStrArr(args["statusIn"]), args["status"]),
+        priorities: anyOf(asStrArr(args["priorityIn"]), args["priority"]),
+        boardIds: anyOf(asStrArr(args["boardIdIn"]), args["boardId"]),
+        projectIds: anyOf([], args["projectId"]),
+        stageNames: anyOf(asStrArr(args["stageNameIn"]), args["stageName"]),
+        channelIds: anyOf([], args["channelId"]),
+        merchantIds: anyOf(asStrArr(args["merchantIdIn"]), args["merchantId"]),
+        // Only when no explicit id was given: a concrete MID always wins over "any merchant".
+        hasMerchantId: typeof args["hasMerchantId"] === "boolean" ? args["hasMerchantId"] : undefined,
+        tags: asStrArr(args["tags"]),
+        userGroupIds: asStrArr(args["userGroupIds"]),
+        ticketTypes: asStrArr(args["ticketTypes"]),
+        aiCategories: asStrArr(args["aiCategory"]),
+        assignedTo: anyOf(assignedToIn, assignedOrCreated ? "" : assignedTo),
+        createdBy: anyOf(createdByIn, createdBy),
+        assignedOrCreatedBy: assignedOrCreated ? [assignedTo] : undefined,
+        prReviewers,
+        qaAssigned,
+        createdAfter: (args["createdAfter"] as string | undefined) || undefined,
+        createdBefore: (args["createdBefore"] as string | undefined) || undefined,
+        dueAfter: (args["dueAfter"] as string | undefined) || undefined,
+        dueBefore: (args["dueBefore"] as string | undefined) || undefined,
+        orderBy: sortField,
+        order: sortDir,
+        withDescription: true,
+        limit: take,
+        offset: skip,
+      });
+
+      // A people filter none of whose values is a user matches no tickets: say which.
+      const unresolvedIn = (values: string[]) => values.filter((v) => unresolved.includes(v));
+      if (assignedTo && unresolved.includes(assignedTo)) {
         return ok(`No user found for assignedTo='${args["assignedTo"]}'.`);
       }
-
-      if (assignedToInApplied) {
-        const { userIds, unresolved } = await resolveUserIdentifiersBatch(assignedToInRaw);
-        participantUnresolved.push(...unresolved);
-        if (userIds.length === 0) {
-          return ok(
-            `No matching users found for any of the ${assignedToInRaw.length} assignedToIn entries. Unresolved: ${unresolved.join(", ")}.`,
-          );
-        }
-        baseWhere["assignedTo"] = { in: userIds };
+      const unresolvedAssignees = unresolvedIn(assignedToIn);
+      if (assignedToIn.length > 0 && unresolvedAssignees.length === assignedToIn.length) {
+        return ok(
+          `No matching users found for any of the ${assignedToIn.length} assignedToIn entries. Unresolved: ${unresolvedAssignees.join(", ")}.`,
+        );
       }
+      const unresolvedEmails = unresolvedIn(createdByIn);
+      if (createdByIn.length > 0 && unresolvedEmails.length === createdByIn.length) {
+        return ok(
+          `No matching users found for any of the ${createdByIn.length} createdByIn entries. ` +
+            `Unresolved: ${unresolvedEmails.join(", ")}.`,
+        );
+      }
+      if (createdBy && unresolved.includes(createdBy)) return ok(`No user found for createdBy='${args["createdBy"]}'.`);
 
-      // Participant filters (PR reviewer / QA) via the ticket_assignments relation.
-      // The query gateway's validator only accepts arrays of string|number, so an
-      // AND array-of-objects (two `assignments.some` clauses) is REJECTED outright
-      // and would 400 the whole query. A SINGLE participant filter is therefore a
-      // plain relation filter (validates, like `tags`); when BOTH are supplied we
-      // resolve each to its matching ticket-id set and intersect, constraining the
-      // main query by `id IN (…)`.
-      const participantSomes: Array<{ responsibility: "PR_REVIEWER" | "QA"; userIds: string[] }> = [];
-      const collectParticipant = async (
-        raw: string[],
-        responsibility: "PR_REVIEWER" | "QA",
-      ): Promise<void> => {
-        if (!raw.length) return;
-        const { userIds, unresolved } = await resolveUserIdentifiersBatch(raw);
-        participantUnresolved.push(...unresolved);
-        if (userIds.length > 0) participantSomes.push({ responsibility, userIds });
-      };
-      await collectParticipant(asStrArr(args["prReviewers"]), "PR_REVIEWER");
-      await collectParticipant(asStrArr(args["qaAssigned"]), "QA");
-
-      // De-duplicated note appended to whichever success path returns, so unresolved
-      // participant emails are never silently dropped.
+      // De-duplicated note appended to the result, so unresolved participant
+      // emails are never silently dropped.
+      const participantUnresolved = [...unresolvedAssignees, ...unresolvedIn(prReviewers), ...unresolvedIn(qaAssigned)];
       const participantNote =
         participantUnresolved.length > 0
           ? `\n\n_Note: ${participantUnresolved.length} participant email(s) did not match any user and were excluded: ${[...new Set(participantUnresolved)].join(", ")}_`
           : "";
-
-      const participantSome = (p: {
-        responsibility: "PR_REVIEWER" | "QA";
-        userIds: string[];
-      }): Record<string, unknown> => ({
-        some: { userResponsibility: { equals: p.responsibility }, userId: { in: p.userIds } },
-      });
-
-      if (participantSomes.length === 1) {
-        // Single relation filter — validates and composes with every other filter.
-        baseWhere["assignments"] = participantSome(participantSomes[0]!);
-      } else if (participantSomes.length === 2) {
-        // Two relation `some`s can't be AND-ed in one gateway query — resolve each to
-        // its matching ticket-id set (capped at the gateway max) and intersect.
-        const [setA, setB] = await Promise.all(
-          participantSomes.map(async (p) => {
-            const rows = (await interact({
-              model: "ticket",
-              operation: "findMany",
-              where: { assignments: participantSome(p), isArchived: { equals: false } },
-              take: 1000,
-            })) as Array<{ id: string }>;
-            return new Set(rows.map((r) => r.id));
-          }),
-        );
-        const intersection = [...setA!].filter((id) => setB!.has(id));
-        if (intersection.length === 0) {
-          const empty = ok("No tickets found matching both the PR-reviewer and QA participant filters.");
-          if (participantNote) appendText(empty, participantNote);
-          return empty;
-        }
-        baseWhere["id"] = { in: intersection };
-      }
-
-      // Bulk createdByIn — resolve every email-or-userId in a single batch
-      // query, then filter with `createdBy IN (…)`. Lets a single tool call
-      // span a whole team for daily reports, replacing N parallel subagent
-      // calls. If createdByIn is set, the singular createdBy is ignored.
-      let unresolvedEmails: string[] = [];
-      let bulkActive = false;
-      const rawIn = args["createdByIn"];
-      if (Array.isArray(rawIn) && rawIn.length > 0) {
-        bulkActive = true;
-        const { userIds, unresolved } = await resolveUserIdentifiersBatch(
-          (rawIn as unknown[]).map((v) => String(v)),
-        );
-        if (userIds.length === 0) {
-          return ok(
-            `No matching users found for any of the ${rawIn.length} createdByIn entries. ` +
-              `Unresolved: ${unresolved.join(", ")}.`,
-          );
-        }
-        baseWhere["createdBy"] = { in: userIds };
-        unresolvedEmails = unresolved;
-      }
-
-      // Singular createdBy — only when bulk is not active.
-      let createdByUserId: string | null = null;
-      if (!bulkActive) {
-        createdByUserId = await resolveUserIdentifier(args["createdBy"] as string | undefined);
-        if (args["createdBy"] && !createdByUserId)
-          return ok(`No user found for createdBy='${args["createdBy"]}'.`);
-      }
-
-      // Single-user merged fetch (assigned OR created by the same person) only
-      // applies when bulk isn't in play, createdBy wasn't supplied, and the
-      // multi-assignee `assignedToIn` filter isn't driving the assignee match.
-      if (assignedToUserId && !bulkActive && !createdByUserId && !assignedToInApplied) {
-        const [assigned, created] = await Promise.all([
-          interact({
-            model: "ticket",
-            operation: "findMany",
-            where: { ...baseWhere, assignedTo: { equals: assignedToUserId } },
-            orderBy: orderByClause,
-            take,
-            skip,
-            include,
-          }) as Promise<TicketRow[]>,
-          interact({
-            model: "ticket",
-            operation: "findMany",
-            where: { ...baseWhere, createdBy: { equals: assignedToUserId } },
-            orderBy: orderByClause,
-            take,
-            skip,
-            include,
-          }) as Promise<TicketRow[]>,
-        ]);
-        const seen = new Set<string>();
-        const merged: TicketRow[] = [];
-        for (const t of [...(assigned ?? []), ...(created ?? [])]) {
-          if (!seen.has(t.id)) {
-            seen.add(t.id);
-            merged.push(t);
-          }
-        }
-        // Re-sort the merged (assigned ∪ created) set by the same field/direction.
-        merged.sort((a, b) => {
-          const av = new Date(String((a as unknown as Record<string, string>)[sortField] ?? "")).getTime();
-          const bv = new Date(String((b as unknown as Record<string, string>)[sortField] ?? "")).getTime();
-          return sortDir === "asc" ? av - bv : bv - av;
-        });
-        const mergedPage = merged.slice(0, take);
-        const mergedResult = await formatTickets(mergedPage, {
-          classifyActionable: args["classifyActionable"] === true,
-          summary: args["summary"] === true,
-          expectedUserGroup: Array.isArray(args["expectedUserGroup"])
-            ? (args["expectedUserGroup"] as unknown[]).map((v) => String(v))
-            : [],
-        });
-        appendText(
-          mergedResult,
-          paginationFooter({ returned: mergedPage.length, limit: take, offset: skip }),
-        );
-        if (participantNote) appendText(mergedResult, participantNote);
-        return mergedResult;
-      }
-
-      // Explicit single createdBy filter (only when bulk isn't active).
-      if (createdByUserId) {
-        baseWhere["createdBy"] = { equals: createdByUserId };
-      }
-
-      const rows = (await interact({
-        model: "ticket",
-        operation: "findMany",
-        where: baseWhere,
-        orderBy: orderByClause,
-        take,
-        skip,
-        include,
-      })) as TicketRow[];
 
       const classifyActionable = args["classifyActionable"] === true;
       const wantSummary = args["summary"] === true;
@@ -1536,7 +1229,7 @@ const spacesTickets: ToolDef = {
 
       // When the caller did a bulk lookup, surface the unresolved email list
       // so they can flag those users in their downstream report.
-      if (bulkActive && unresolvedEmails.length > 0) {
+      if (unresolvedEmails.length > 0) {
         const note = `\n\n_Note: ${unresolvedEmails.length} email(s) did not match any user and were excluded: ${unresolvedEmails.join(", ")}_`;
         if (result.content[0] && result.content[0].type === "text") {
           result.content[0].text = result.content[0].text + note;
@@ -1546,66 +1239,6 @@ const spacesTickets: ToolDef = {
       return result;
     }),
 };
-
-/**
- * Resolve a mixed list of emails + userIds to a flat userId list in a single
- * `user findMany` query. Returns the resolved userIds and any emails that
- * didn't match any user. Inputs that don't contain '@' are passed through as
- * userIds without DB lookup.
- */
-async function resolveUserIdentifiersBatch(
-  raw: string[],
-): Promise<{ userIds: string[]; unresolved: string[] }> {
-  const trimmed = raw.map((s) => s.trim()).filter((s) => s.length > 0);
-  if (trimmed.length === 0) return { userIds: [], unresolved: [] };
-
-  const emails = trimmed.filter((s) => s.includes("@"));
-  const idPassthrough = trimmed.filter((s) => !s.includes("@"));
-
-  if (emails.length === 0) {
-    return { userIds: idPassthrough, unresolved: [] };
-  }
-
-  const rows = (await interact({
-    model: "user",
-    operation: "findMany",
-    where: { email: { in: emails } },
-    select: { id: true, email: true },
-  })) as Array<{ id: string; email: string }>;
-
-  const emailToId = new Map(rows.map((r) => [r.email, r.id] as const));
-  const resolvedFromEmails: string[] = [];
-  const unresolved: string[] = [];
-  for (const e of emails) {
-    const id = emailToId.get(e);
-    if (id) resolvedFromEmails.push(id);
-    else unresolved.push(e);
-  }
-  return { userIds: [...idPassthrough, ...resolvedFromEmails], unresolved };
-}
-
-/**
- * Accept either a user id (starts with "cm" or any non-email string) or an
- * email address. Emails are resolved to the underlying userId via a single
- * `/api/query` call against the user model. Returns null if nothing was
- * passed in OR if an email didn't match any user. The empty-arg → null path
- * is intentional so callers can write `if (resolved) ...` without juggling
- * undefined separately.
- */
-async function resolveUserIdentifier(raw: string | undefined): Promise<string | null> {
-  if (!raw) return null;
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  if (!trimmed.includes("@")) return trimmed; // already a userId
-  const rows = (await interact({
-    model: "user",
-    operation: "findMany",
-    where: { email: { equals: trimmed } },
-    take: 1,
-    select: { id: true },
-  })) as Array<{ id: string }>;
-  return rows && rows.length > 0 ? rows[0]!.id : null;
-}
 
 interface FormatOptions {
   classifyActionable?: boolean;
@@ -1673,20 +1306,6 @@ interface SummaryShape {
   membersWithNoTickets?: string[];
 }
 
-type TypedFormValueColumns = {
-  textValue?: string | null;
-  plainValue?: string | null;
-  numberValue?: number | null;
-  boolValue?: boolean | null;
-  dateValue?: string | null;
-};
-
-// MULTI_SELECT / USER values live in form_entity_value_items, which the gateway does not serve.
-function readTypedFormValue(v: TypedFormValueColumns): string | null {
-  const value = v.textValue ?? v.plainValue ?? v.numberValue ?? v.boolValue ?? v.dateValue ?? null;
-  return value === null ? null : String(value);
-}
-
 async function formatTickets(rows: TicketRow[], opts: FormatOptions = {}): Promise<ToolResult> {
   if (!rows || rows.length === 0) {
     // Even with zero tickets, the caller may want the expectedUserGroup as
@@ -1706,97 +1325,22 @@ async function formatTickets(rows: TicketRow[], opts: FormatOptions = {}): Promi
     return ok("No tickets found.");
   }
 
-  // Hydrate missing user-relation joins. Spaces' /api/query sometimes
-  // returns `createdByUser`/`assignedToUser` as null even though the scalar
-  // `createdBy`/`assignedTo` userId is present — observed especially on
-  // bulk-IN queries. Without this hydration, the report would render raw
-  // userIds like `n04kedw3hqlpz0Itc75tfvbr` in the Created By column.
-  // One batch lookup covers every missing id across the whole result set.
-  const missingIds = new Set<string>();
+  // id → { name, email } from the people Spaces joins on each ticket (null when
+  // the caller can't see the user: those render as the raw userId).
+  const nameMap = new Map<string, { name: string; email?: string }>();
   for (const t of rows) {
-    if (!t.createdByUser?.name && t.createdBy) missingIds.add(t.createdBy);
-    if (!t.assignedToUser?.name && t.assignedTo) missingIds.add(t.assignedTo);
-    if (t.updatedBy && t.updatedBy !== t.createdBy) missingIds.add(t.updatedBy); // editor (only when it differs from creator)
-    if (t.closedBy) missingIds.add(t.closedBy); // resolver
-  }
-  let nameMap = new Map<string, { name: string; email?: string }>();
-  if (missingIds.size > 0) {
-    try {
-      const users = (await interact({
-        model: "user",
-        operation: "findMany",
-        where: { id: { in: Array.from(missingIds) } },
-        select: { id: true, name: true, email: true },
-      })) as Array<{ id: string; name: string; email?: string }>;
-      nameMap = new Map(
-        users.map((u) => [u.id, u.email ? { name: u.name, email: u.email } : { name: u.name }] as const),
-      );
-    } catch {
-      // Non-fatal — fall through to raw-id rendering for whatever didn't resolve.
+    for (const [id, u] of [
+      [t.createdBy, t.createdByUser],
+      [t.assignedTo, t.assignedToUser],
+      [t.updatedBy, t.updatedByUser],
+      [t.closedBy, t.closedByUser],
+    ] as const) {
+      if (id && u) nameMap.set(id, u);
     }
   }
 
-  // Resolve related/duplicate ticket ids (Ticket.referenceTicket[]) → human
-  // xyneIds in ONE lookup, skipped when no ticket references any. `ticket` is
-  // gateway-allowlisted.
-  const refIds = new Set<string>();
-  for (const t of rows) for (const rid of t.referenceTicket ?? []) refIds.add(rid);
-  let refXyneMap = new Map<string, string>();
-  if (refIds.size > 0) {
-    try {
-      const refs = (await interact({
-        model: "ticket",
-        operation: "findMany",
-        where: { id: { in: Array.from(refIds) } },
-        take: refIds.size,
-      })) as Array<{ id: string; xyneId?: string }>;
-      refXyneMap = new Map(refs.filter((r) => r.xyneId).map((r) => [r.id, r.xyneId!] as const));
-    } catch {
-      // Non-fatal — fall back to raw reference ids.
-    }
-  }
-
-  // Hydrate ticket form-field answers. A ticket's custom-form values live in
-  // FormEntityValues (entityId = ticket.id, entityType = "TICKET"); the field
-  // labels live in FormFields keyed by FormEntityValues.fieldId. There is no
-  // Prisma relation between the two and the query gateway strips `include`, so we
-  // fetch both with two batched gateway calls and join by fieldId in memory.
-  // Non-fatal: any failure (e.g. gateway rejects the model) falls through to
-  // rendering tickets without a Form fields line.
-  const formValuesByTicket = new Map<string, Array<{ fieldId: string; value: string }>>();
-  let fieldNameMap = new Map<string, string>();
-  try {
-    const ticketIds = rows.map((t) => t.id);
-    const values = (await interact({
-      model: "formEntityValues",
-      operation: "findMany",
-      where: { entityId: { in: ticketIds }, entityType: "TICKET" },
-      take: 1000,
-    })) as Array<{ entityId: string; fieldId: string } & TypedFormValueColumns>;
-    if (values && values.length > 0) {
-      for (const v of values) {
-        const value = readTypedFormValue(v);
-        if (value === null) continue;
-        const arr = formValuesByTicket.get(v.entityId) ?? [];
-        arr.push({ fieldId: v.fieldId, value });
-        formValuesByTicket.set(v.entityId, arr);
-      }
-      const fieldIds = Array.from(new Set(values.map((v) => v.fieldId)));
-      const fields = (await interact({
-        model: "formFields",
-        operation: "findMany",
-        where: { id: { in: fieldIds } },
-        take: 1000,
-      })) as Array<{ id: string; fieldName: string }>;
-      fieldNameMap = new Map((fields ?? []).map((f) => [f.id, f.fieldName] as const));
-    }
-  } catch {
-    // Non-fatal — render tickets without form fields if the gateway rejects the model.
-  }
-
-  // "Name <email> (id: …)" for a user id via the batched nameMap (relations are
-  // never hydrated by the gateway, so nameMap is the source of truth).
-  const userLabel = (id?: string): string => {
+  // "Name <email> (id: …)" for a user id via the nameMap.
+  const userLabel = (id?: string | null): string => {
     if (!id) return "";
     const u = nameMap.get(id);
     return u ? `${u.name}${u.email ? ` <${u.email}>` : ""} (id: ${id})` : `userId: ${id}`;
@@ -1851,20 +1395,14 @@ async function formatTickets(rows: TicketRow[], opts: FormatOptions = {}): Promi
       parts.push(`  AI triage: ${[t.aiCategory, t.aiSubCategory].filter(Boolean).join(" / ")}`);
     }
     if (t.userGroupId) parts.push(`  User Group ID: ${t.userGroupId}`);
-    if (t.referenceTicket && t.referenceTicket.length > 0) {
-      parts.push(`  Related tickets: ${t.referenceTicket.map((id) => refXyneMap.get(id) ?? id).join(", ")}`);
+    if (t.relatedTickets.length > 0) {
+      parts.push(`  Related tickets: ${t.relatedTickets.map((r) => r.xyneId ?? r.id).join(", ")}`);
     }
     if (t.board) parts.push(`  Board: ${t.board.name}${t.project ? ` · Project: ${t.project.name}` : ""}`);
-    if (t.tags && t.tags.length > 0) parts.push(`  Tags: ${t.tags.map((tg) => tg.name).join(", ")}`);
+    if (t.tags.length > 0) parts.push(`  Tags: ${t.tags.join(", ")}`);
     if (t.eta) parts.push(`  ETA: ${new Date(t.eta).toLocaleDateString()}`);
-    const formVals = formValuesByTicket.get(t.id);
-    if (formVals && formVals.length > 0) {
-      const rendered = formVals
-        .map((fv) => {
-          const label = fieldNameMap.get(fv.fieldId) ?? fv.fieldId;
-          return `${label}: ${fv.value}`;
-        })
-        .join(" · ");
+    if (t.customFields.length > 0) {
+      const rendered = t.customFields.map((f) => `${f.fieldName ?? f.fieldId}: ${f.value}`).join(" · ");
       parts.push(`  Form fields: ${rendered}`);
     }
     if (t.description && t.description.trim().length > 0) {
@@ -2052,48 +1590,8 @@ function renderSummaryBlock(s: SummaryShape): string {
   return L.join("\n");
 }
 
-interface TicketRow {
-  id: string;
-  title: string;
-  xyneId: string;
-  statusV2: string;
-  priority: string;
-  stageName?: string;
-  eta?: string;
-  createdAt: string;
-  updatedAt: string;
-  channelId?: string;
-  conversationId?: string;
-  // Description body of the ticket (markdown). Often contains the MID (merchant
-  // id) and other free-form context the agent needs but isn't in scalar columns.
-  // Surfacing it here means a single spaces-tickets call gives the agent enough
-  // to fill the MID column without spaces-messages.
-  description?: string;
-  // Raw foreign keys — always present in Prisma scalar output even when the
-  // relation include is omitted / unpopulated. Used as a fallback in
-  // formatTickets so we never lose the creator/assignee identity in bulk
-  // results when Spaces' /api/query doesn't hydrate the relation object.
-  assignedTo?: string;
-  createdBy?: string;
-  // More scalar columns the gateway returns by default (it drops `select`), so
-  // spaces-tickets can surface the full audit/lifecycle without extra calls.
-  updatedBy?: string; // last editor
-  closedBy?: string; // resolver
-  closedAt?: string; // resolution time
-  firstRespondedAt?: string; // SLA: first response
-  userGroupId?: string; // owning group (id; name is gateway-blocked)
-  ticketType?: string; // categorization (e.g. Bug/Fix)
-  merchantId?: string; // linked merchant (MID), when the ticket has one
-  isArchived?: boolean; // live PG archived state
-  aiCategory?: string; // AI triage label
-  aiSubCategory?: string; // AI triage sub-label
-  referenceTicket?: string[]; // related/duplicate ticket ids → resolved to xyneIds
-  assignedToUser?: { name: string; email?: string } | null;
-  createdByUser?: { name: string; email?: string } | null;
-  board?: { name: string } | null;
-  project?: { name: string } | null;
-  tags?: Array<{ name: string }>;
-}
+/** A ticket as spaces-tickets renders it: its people, board, project, tags and fields joined by Spaces. */
+type TicketRow = SpacesTicket;
 
 // ── spaces-messages ──────────────────────────────────────────────────
 
@@ -2140,24 +1638,18 @@ const spacesMessages: ToolDef = {
       const msgTypes = Array.isArray(args["msgType"])
         ? (args["msgType"] as unknown[]).map((v) => String(v)).filter(Boolean)
         : [];
-      const rows = (await interact({
-        model: "message",
-        operation: "findMany",
-        where: {
-          conversationId: { equals: conversationId },
-          isDeleted: { equals: false },
-          ...(args["hasAttachment"] === true ? { hasAttachment: { equals: true } } : {}),
-          ...(msgTypes.length > 0 ? { msgType: { in: msgTypes } } : {}),
-        },
-        orderBy: [{ createdAt: sortDir }],
-        take: (args["limit"] as number | undefined) ?? 100,
-        skip: (args["offset"] as number | undefined) ?? 0,
-      })) as MessageRow[];
+      const rows = await listClawMessages({
+        conversationId,
+        hasAttachment: args["hasAttachment"] === true ? true : undefined,
+        msgType: msgTypes,
+        sort: sortDir,
+        limit: (args["limit"] as number | undefined) ?? 100,
+        offset: (args["offset"] as number | undefined) ?? 0,
+      });
 
       if (!rows || rows.length === 0) return ok(`No messages found in conversation ${conversationId}.`);
 
-      // Resolve, in three cheap batched lookups (the gateway strips `include`,
-      // so relations never ride back on the message rows): the conversation's
+      // Resolve, in three cheap batched lookups (messages carry only ids): the conversation's
       // channelId + reply count, every sender's name/email, and the channel
       // display name. This makes a thread read human-readable ("Name <email>:
       // …") with a "#channel · N replies" header — no follow-up tool calls.
@@ -2182,7 +1674,7 @@ const spacesMessages: ToolDef = {
         const react = reactions ? ` {${reactions}}` : "";
         // Message bodies are stored as rich-text HTML — strip to markdown-ish
         // plain text so the model doesn't wade through <p class=…>/<h2>/<li> noise.
-        return `[${time}] ${formatUserRef(m.senderId, userInfo)}${attach}${edited}${react}: ${cleanSnippet(m.content)}`;
+        return `[${time}] ${formatUserRef(m.senderId, userInfo)}${attach}${edited}${react}: ${cleanSnippet(m.content ?? "")}`;
       });
 
       const context: string[] = [];
@@ -2224,20 +1716,6 @@ const spacesMessages: ToolDef = {
     }),
 };
 
-interface MessageRow {
-  messageId: string;
-  content: string;
-  msgType: string;
-  createdAt: string;
-  hasAttachment: boolean;
-  edited?: boolean;
-  /** Reaction summary blob (":::reactions\n👍: [uid,…]\n:::"); parsed by formatReactions. */
-  reactions_md?: string;
-  conversationId?: string;
-  /** The Prisma scalar — gateway returns this, but NOT the joined `sender.name`. */
-  senderId?: string;
-}
-
 // ── spaces-message-detail ────────────────────────────────────────────
 
 const spacesMessageDetail: ToolDef = {
@@ -2256,18 +1734,12 @@ const spacesMessageDetail: ToolDef = {
   },
   handler: withToolErrors("Message detail error", async (args) => {
       const messageId = String(args["messageId"]);
-      const rows = (await interact({
-        model: "message",
-        operation: "findMany",
-        where: { messageId: { equals: messageId } },
-        take: 1,
-      })) as MessageDetailRow[];
-
-      if (!rows || rows.length === 0) return ok(`Message ${messageId} not found.`);
-      const m = rows[0]!;
-      // Gateway strips `include`, so resolve the conversation (channelId + reply
-      // count), the sender's name/email, the channel name, and reactions in
-      // batched scalar lookups — a human-readable detail view with no follow-ups.
+      // A deleted message reads as not found.
+      const m = await getClawMessage(messageId);
+      if (!m) return ok(`Message ${messageId} not found.`);
+      // Resolve the conversation (channelId + reply count), the sender's
+      // name/email, the channel name, and reactions in batched lookups — a
+      // human-readable detail view with no follow-ups.
       const convMeta = await resolveConversationMeta(m.conversationId);
       const channelId = convMeta?.channelId;
       // Resolve the sender AND every reactor so "Reactions" shows who reacted.
@@ -2288,7 +1760,7 @@ const spacesMessageDetail: ToolDef = {
         ...(typeof convMeta?.replyCount === "number" ? [`Thread replies: ${convMeta.replyCount}`] : []),
         ...(reactions ? [`Reactions: ${reactions}`] : []),
         // Message body is rich-text HTML — clean to markdown-ish plain text.
-        `\n${cleanSnippet(m.content)}`,
+        `\n${cleanSnippet(m.content ?? "")}`,
       ];
 
       if (m.hasAttachment) {
@@ -2311,19 +1783,6 @@ const spacesMessageDetail: ToolDef = {
       return okCited(prefixChunk(1, parts[0]!, parts.slice(1)), citations);
     }),
 };
-
-interface MessageDetailRow {
-  messageId: string;
-  content: string;
-  msgType: string;
-  createdAt: string;
-  edited: boolean;
-  hasAttachment: boolean;
-  /** Reaction summary blob; parsed by formatReactions. */
-  reactions_md?: string;
-  conversationId?: string;
-  senderId?: string;
-}
 
 // ── spaces-channels ──────────────────────────────────────────────────
 
@@ -2414,81 +1873,52 @@ const spacesChannels: ToolDef = {
     },
   },
   handler: withToolErrors("Channels error", async (args) => {
-      const where: Record<string, unknown> = {};
-      if (args["name"]) where["name"] = { contains: args["name"] as string, mode: "insensitive" };
-      if (args["description"])
-        where["description"] = { contains: args["description"] as string, mode: "insensitive" };
-      if (args["visibility"]) where["visibility"] = { equals: args["visibility"] };
-      if (args["scopeType"]) where["scopeType"] = { equals: args["scopeType"] };
-      if (args["channelType"]) where["type"] = { equals: args["channelType"] };
-      if (args["participantName"])
-        where["participants"] = { some: { user: { name: { contains: args["participantName"] as string } } } };
-
       // Caller-controlled sort, clamped to known columns; defaults preserve the
       // prior most-recently-active-first behaviour.
-      const sortField = ["createdAt", "name"].includes(String(args["orderBy"]))
-        ? String(args["orderBy"])
-        : "lastActivityAt";
+      const sortField = args["orderBy"] === "createdAt" || args["orderBy"] === "name" ? args["orderBy"] : "lastActivityAt";
       const sortDir: "asc" | "desc" = args["sortOrder"] === "asc" ? "asc" : "desc";
-
-      const rows = (await interact({
-        model: "channel",
-        operation: "findMany",
-        where,
-        orderBy: [{ [sortField]: sortDir }],
-        take: (args["limit"] as number | undefined) ?? 100,
-        skip: (args["offset"] as number | undefined) ?? 0,
-        include: {
-          project: { select: { name: true } },
-          participants: { select: { user: { select: { name: true } } } },
-        },
-      })) as ChannelRow[];
-
-      if (!rows || rows.length === 0) return ok("No channels found.");
-
       const includeMembers = args["includeMembers"] === true;
       const membersLimit = Math.min(Math.max(Number(args["membersLimit"] ?? 20), 1), 100);
       const membersOffset = Math.max(Number(args["membersOffset"] ?? 0), 0);
 
-      // Three batched lookups (the gateway strips `include`): each channel's
-      // creator name/email, its latest-active conversation id so the advertised
-      // ConversationID is finally populated for navigation, and its real member
-      // list. The Channel.participantCount scalar is deprecated (XYNE-11666
-      // moved the live count to channel_stats), so we count channel_participants
-      // rows instead — otherwise every channel shows "Members: 0".
-      const { byChannel: participantsByChannel, truncated: membersTruncated } =
-        await resolveChannelParticipants(rows.map((c) => c.id));
-      // Resolve NAMES only for the member slice we'll actually print (plus every
-      // creator). Off by default so a broad listing never dumps hundreds of
+      // One read: each channel's exact member count, its creator, its latest
+      // conversation id (for navigation) and, with includeMembers, one page of
+      // its members — off by default so a broad listing never dumps hundreds of
       // names into the model's context.
-      const memberNameIds = includeMembers
-        ? rows.flatMap((c) =>
-            (participantsByChannel.get(c.id) ?? []).slice(membersOffset, membersOffset + membersLimit),
-          )
-        : [];
-      const creatorInfo = await resolveUserInfo([
-        ...rows.map((c) => c.createdBy).filter((v): v is string => !!v),
-        ...memberNameIds,
-      ]);
-      const latestConv = await resolveChannelLatestConversation(rows.map((c) => c.id));
+      const { channels: rows } = await listChannels({
+        ...(args["name"] ? { name: String(args["name"]) } : {}),
+        ...(args["description"] ? { description: String(args["description"]) } : {}),
+        ...(args["visibility"] ? { visibility: args["visibility"] as "PUBLIC" | "PRIVATE" } : {}),
+        ...(args["scopeType"] ? { scopeType: [String(args["scopeType"])] } : {}),
+        ...(args["channelType"] ? { type: [String(args["channelType"])] } : {}),
+        ...(args["participantName"] ? { memberName: String(args["participantName"]) } : {}),
+        orderBy: sortField,
+        sortOrder: sortDir,
+        // The route answers at most 100 channels with their latest thread.
+        limit: Math.min(Number(args["limit"] ?? 100), 100),
+        offset: (args["offset"] as number | undefined) ?? 0,
+        ...(includeMembers ? { members: membersLimit, membersOffset } : {}),
+        latestConversation: true,
+      });
+
+      if (rows.length === 0) return ok("No channels found.");
+
+      const creatorInfo = new Map(rows.flatMap((c) => (c.creator ? [[c.createdBy, c.creator] as const] : [])));
 
       const citations: Citation[] = [];
       const lines = rows.map((c, idx) => {
-        const convId = c.conversationId ?? latestConv.get(c.id);
+        const convId = c.latestConversationId ?? undefined;
         const parts = [`#${c.name} (id: ${c.id}) (${c.scopeType}, ${c.visibility})${c.isArchived ? " [archived]" : ""}`];
         if (c.description) parts.push(`  ${c.description}`);
-        // Real membership from channel_participants (the deprecated
-        // Channel.participantCount scalar is unmaintained and reads 0). The count
-        // is always shown; names only on includeMembers, paged to stay bounded.
-        const memberIds = participantsByChannel.get(c.id) ?? [];
-        const countLabel = membersTruncated ? `${memberIds.length}+` : `${memberIds.length}`;
-        if (includeMembers && memberIds.length > 0) {
-          const page = memberIds.slice(membersOffset, membersOffset + membersLimit);
+        // The count is always shown; names only on includeMembers, paged to stay bounded.
+        const countLabel = `${c.memberCount}`;
+        if (includeMembers && c.memberCount > 0) {
+          const page = c.members ?? [];
           if (page.length > 0) {
-            const names = page.map((uid) => creatorInfo.get(uid)?.name ?? uid);
+            const names = page.map((m) => m.name ?? m.userId);
             const shownTo = membersOffset + page.length;
             const pager =
-              membersOffset > 0 || shownTo < memberIds.length
+              membersOffset > 0 || shownTo < c.memberCount
                 ? ` [members ${membersOffset + 1}-${shownTo} of ${countLabel}; raise membersOffset for more]`
                 : "";
             parts.push(`  Members (${countLabel}): ${names.join(", ")}${pager}`);
@@ -2499,7 +1929,6 @@ const spacesChannels: ToolDef = {
           parts.push(`  Members: ${countLabel}`);
         }
         if (c.createdBy) parts.push(`  Created by: ${formatUserRef(c.createdBy, creatorInfo)}`);
-        if (c.project) parts.push(`  Project: ${c.project.name}`);
         const times: string[] = [];
         if (c.createdAt) times.push(`Created: ${toIST(c.createdAt)} IST`);
         if (c.updatedAt) times.push(`Updated: ${toIST(c.updatedAt)} IST`);
@@ -2510,10 +1939,7 @@ const spacesChannels: ToolDef = {
         pushThreadCitation(citations, c.id, convId, idx + 1, `#${c.name}`);
         return prefixChunk(idx + 1, parts[0]!, parts.slice(1));
       });
-      const channelInfo = await resolveChannelInfo(
-        citations.map((cc) => cc.channelId).filter((v): v is string => !!v),
-      );
-      applyChannelInfo(citations, channelInfo);
+      applyChannelInfo(citations, new Map(rows.map((c) => [c.id, { name: c.name, scopeType: c.scopeType, type: c.type }])));
 
       return okCited(
         `${rows.length} channel(s):\n\n${lines.join("\n\n")}${paginationFooter({ returned: rows.length, limit: Number(args["limit"] ?? 100), offset: Number(args["offset"] ?? 0) })}`,
@@ -2552,26 +1978,6 @@ const spacesChannels: ToolDef = {
     }),
 };
 
-interface ChannelRow {
-  id: string;
-  name: string;
-  description?: string;
-  type: string;
-  scopeType: string;
-  visibility: string;
-  participantCount: number;
-  createdAt?: string;
-  updatedAt?: string;
-  lastActivityAt?: string;
-  /** Creator userId (Channel.createdBy scalar) — resolved to a name via resolveUserInfo. */
-  createdBy?: string;
-  /** Live PG archived state (Channel.isArchived) — the Vespa copy is hardcoded false. */
-  isArchived?: boolean;
-  /** Channel has no conversationId scalar; populated best-effort from the latest thread. */
-  conversationId?: string;
-  project?: { name: string } | null;
-}
-
 // ── spaces-users ─────────────────────────────────────────────────────
 
 const spacesUsers: ToolDef = {
@@ -2588,7 +1994,7 @@ const spacesUsers: ToolDef = {
       nameOrEmail: {
         type: "string",
         description:
-          "Person's name to search by name, or email address (with @ or .) to search by email. Optional when groupId is given (to list a whole group).",
+          "Part of a person's name or email address (matches either, any case). Optional when groupId is given (to list a whole group).",
       },
       groupId: {
         type: "string",
@@ -2635,36 +2041,27 @@ const spacesUsers: ToolDef = {
       if (!nameOrEmail && !groupId) {
         return err("Provide nameOrEmail (to search by name/email) or groupId (to list a group's members).");
       }
-      // No hard status filter by default: a name/email `contains` search is
-      // already narrow, so departed/deactivated users should SURFACE (clearly
-      // tagged in the card) instead of silently vanishing — that's the "did this
-      // person leave?" case. `status` opts into an active-only list.
-      const where: Record<string, unknown> = {};
-      if (nameOrEmail) {
-        const isEmail = nameOrEmail.includes("@") || nameOrEmail.includes(".");
-        if (isEmail) where["email"] = { contains: nameOrEmail, mode: "insensitive" };
-        else where["name"] = { contains: nameOrEmail, mode: "insensitive" };
-      }
-      // Single relation-'some' object — gateway-legal (only the top-level model
-      // is allowlisted; the userGroupMappings relation name passes the validator).
-      if (groupId) where["userGroupMappings"] = { some: { userGroupId: { equals: groupId } } };
-      if (args["status"]) where["status"] = { equals: String(args["status"]) };
-
+      // No hard status filter by default: a name/email search is already
+      // narrow, so departed/deactivated users should SURFACE (clearly tagged in
+      // the card) instead of silently vanishing — that's the "did this person
+      // leave?" case. `status` opts into an active-only list.
       const orderByField = ["name", "createdAt", "lastActiveAt"].includes(String(args["orderBy"]))
-        ? String(args["orderBy"])
+        ? (String(args["orderBy"]) as "name" | "createdAt" | "lastActiveAt")
         : undefined;
       const sortDir: "asc" | "desc" = args["sortOrder"] === "desc" ? "desc" : "asc";
 
-      const rows = (await interact({
-        model: "user",
-        operation: "findMany",
-        where,
-        ...(orderByField ? { orderBy: [{ [orderByField]: sortDir }] } : {}),
-        take: (args["limit"] as number | undefined) ?? 100,
-        skip: (args["offset"] as number | undefined) ?? 0,
-      })) as UserRow[];
+      // nameOrEmail matches a name OR an email, any case.
+      const rows = await listUsers({
+        q: nameOrEmail || undefined,
+        groupId: groupId || undefined,
+        status: args["status"] ? (String(args["status"]) as "ACTIVE" | "INACTIVE") : undefined,
+        sort: orderByField,
+        order: sortDir,
+        limit: (args["limit"] as number | undefined) ?? 100,
+        offset: (args["offset"] as number | undefined) ?? 0,
+      });
 
-      if (!rows || rows.length === 0) {
+      if (rows.length === 0) {
         return ok(
           nameOrEmail ? `No users found matching "${nameOrEmail}".` : "No users found in that group.",
         );
@@ -2677,22 +2074,7 @@ const spacesUsers: ToolDef = {
     }),
 };
 
-interface UserRow {
-  id: string;
-  name: string;
-  email: string;
-  status: string;
-  userType: string;
-  /** All returned by default (gateway drops `select`, so every User scalar rides back). */
-  displayName?: string;
-  role?: string;
-  createdAt?: string;
-  lastActiveAt?: string;
-  leftAt?: string;
-  picture?: string;
-  statusEmoji?: string;
-  statusContent?: string;
-}
+type UserRow = SpacesDirectoryUser;
 
 // ── spaces-user-activity-context ────────────────────────────────────
 
@@ -3044,12 +2426,7 @@ const spacesActivity: ToolDef = {
       },
     },
   },
-  handler: withToolErrors("Activity error", async (args, ctx) => {
-      const where: Record<string, unknown> = {
-        userId: { equals: ctx.userId },
-      };
-      if (args["classification"]) where["classification"] = { equals: args["classification"] };
-      if (args["unreadOnly"] === true) where["isRead"] = { equals: false };
+  handler: withToolErrors("Activity error", async (args) => {
       // Activity-tab → action-type sets, mirroring the dashboard's getActivityTypes
       // (ActivityListView.tsx). A raw `actorActions` array overrides the tab.
       const rawActions = Array.isArray(args["actorActions"])
@@ -3057,19 +2434,19 @@ const spacesActivity: ToolDef = {
         : [];
       const actions =
         rawActions.length > 0 ? rawActions : (ACTIVITY_TAB_ACTIONS[String(args["tab"] ?? "")] ?? []);
-      if (actions.length > 0) where["actorAction"] = { in: actions };
 
       const sortDir: "asc" | "desc" = args["sortOrder"] === "asc" ? "asc" : "desc";
-      const rows = (await interact({
-        model: "activity",
-        operation: "findMany",
-        where,
-        orderBy: [{ createdAt: sortDir }],
-        take: (args["limit"] as number | undefined) ?? 100,
-        skip: (args["offset"] as number | undefined) ?? 0,
-      })) as UserActivityRow[];
+      // Always the caller's own feed.
+      const rows = await listMyActivity({
+        actions: actions.length > 0 ? actions : undefined,
+        classification: args["classification"] ? String(args["classification"]) : undefined,
+        unreadOnly: args["unreadOnly"] === true ? true : undefined,
+        order: sortDir,
+        limit: (args["limit"] as number | undefined) ?? 100,
+        offset: (args["offset"] as number | undefined) ?? 0,
+      });
 
-      if (!rows || rows.length === 0) return ok("No activity found.");
+      if (rows.length === 0) return ok("No activity found.");
 
       const citations: Citation[] = [];
       const lines = rows.map((a, idx) => {
@@ -3110,19 +2487,6 @@ const spacesActivity: ToolDef = {
     }),
 };
 
-interface UserActivityRow {
-  id: string;
-  actorAction: string;
-  classification?: string;
-  isRead: boolean;
-  createdAt: string;
-  channelId?: string;
-  ticketId?: string;
-  conversationId?: string;
-  messageId?: string;
-  actorId: string;
-}
-
 // ── spaces-projects ──────────────────────────────────────────────────
 
 const spacesProjects: ToolDef = {
@@ -3153,45 +2517,10 @@ const spacesProjects: ToolDef = {
       const limit = (args["limit"] as number | undefined) ?? 100;
       const offset = (args["offset"] as number | undefined) ?? 0;
 
-      let rows: ProjectRow[];
-      if (search) {
-        // Match name OR code. The gateway rejects an OR array-of-objects, so run
-        // the two `contains` queries separately and union client-side, then
-        // paginate the merged set (projects are few, so fetching broadly is fine).
-        const [byName, byCode] = await Promise.all([
-          interact({
-            model: "project",
-            operation: "findMany",
-            where: { name: { contains: search, mode: "insensitive" } },
-            orderBy: [{ createdAt: "desc" }],
-            take: 1000,
-          }) as Promise<ProjectRow[]>,
-          interact({
-            model: "project",
-            operation: "findMany",
-            where: { code: { contains: search, mode: "insensitive" } },
-            orderBy: [{ createdAt: "desc" }],
-            take: 1000,
-          }) as Promise<ProjectRow[]>,
-        ]);
-        const seen = new Set<string>();
-        const merged = [...(byName ?? []), ...(byCode ?? [])].filter((p) =>
-          seen.has(p.id) ? false : (seen.add(p.id), true),
-        );
-        merged.sort((a, b) => new Date(b.createdAt ?? 0).getTime() - new Date(a.createdAt ?? 0).getTime());
-        rows = merged.slice(offset, offset + limit);
-      } else {
-        rows = (await interact({
-          model: "project",
-          operation: "findMany",
-          where: {},
-          orderBy: [{ createdAt: "desc" }],
-          take: limit,
-          skip: offset,
-        })) as ProjectRow[];
-      }
+      // `search` matches the name OR the code; newest first.
+      const rows = await listSpacesProjects({ search: search || undefined, orderBy: "createdAt", limit, offset });
 
-      if (!rows || rows.length === 0)
+      if (rows.length === 0)
         return ok(search ? `No projects found matching "${search}".` : "No projects found.");
 
       const lines = rows.map((p, idx) => {
@@ -3207,15 +2536,6 @@ const spacesProjects: ToolDef = {
       );
   }),
 };
-
-interface ProjectRow {
-  id: string;
-  name: string;
-  code?: string;
-  description?: string;
-  createdAt?: string;
-  updatedAt?: string;
-}
 
 // ── spaces-project-team-members ─────────────────────────────────────
 
@@ -3235,39 +2555,15 @@ const spacesProjectTeamMembers: ToolDef = {
       const projectId = String(args["projectId"] ?? "");
       if (!projectId) return err("projectId is required");
 
-      const channels = (await interact({
-        model: "channel",
-        operation: "findMany",
-        where: { projectId: { equals: projectId } },
-        take: 200,
-      })) as Array<{ id: string; name?: string }>;
-
-      if (!channels || channels.length === 0) return ok(`No channels found for project ${projectId}.`);
-
-      const channelIds = channels.map((c) => c.id);
-
-      const participants = (await interact({
-        model: "channelParticipant",
-        operation: "findMany",
-        where: { channelId: { in: channelIds } },
-        take: 1000,
-      })) as Array<{ userId: string }>;
-
-      const uniqueUserIds = [...new Set(participants.map((p) => p.userId))];
-      if (uniqueUserIds.length === 0)
-        return ok(`No team members found in any channel for project ${projectId}.`);
-
-      const users = (await interact({
-        model: "user",
-        operation: "findMany",
-        where: { id: { in: uniqueUserIds } },
-        take: 1000,
-      })) as UserRow[];
+      // The distinct people in the project's channels, by name (at most 500).
+      const { channelCount, members: users, truncated } = await listSpacesProjectMembers(projectId);
+      if (channelCount === 0) return ok(`No channels found for project ${projectId}.`);
+      if (users.length === 0) return ok(`No team members found in any channel for project ${projectId}.`);
 
       const lines = [
         `Project ID: ${projectId}`,
-        `Channels: ${channels.length}`,
-        `Team members: ${users.length}`,
+        `Channels: ${channelCount}`,
+        `Team members: ${users.length}${truncated ? "+" : ""}`,
         "",
         "Members:",
       ];
@@ -3299,32 +2595,17 @@ const EXCLUDED_CALL_GENERATED_SOURCES = new Set([
   "xyne_auto_rca",
 ]);
 
-/** True when a canvas row's metadata.source marks it auto/call-generated. */
-function isCallGeneratedCanvas(metadata: unknown): boolean {
-  let meta = metadata;
-  if (typeof meta === "string") {
-    try {
-      meta = JSON.parse(meta);
-    } catch {
-      return false;
-    }
-  }
-  if (!meta || typeof meta !== "object" || Array.isArray(meta)) return false;
-  const source = (meta as Record<string, unknown>)["source"];
-  return typeof source === "string" && EXCLUDED_CALL_GENERATED_SOURCES.has(source);
-}
-
 const spacesCanvases: ToolDef = {
   name: "spaces-canvases",
   description:
-    "Search and list Canvas documents in Spaces (collaborative docs, slides). " +
-    "Filter by title, channel, project, folder, visibility, doc type, creator, or starred-only; " +
+    "List Canvas documents in Spaces (collaborative docs, slides). " +
+    "Filter by channel, project, folder, visibility, doc type, creator, or starred-only; " +
     "set excludeCallGenerated=true to hide auto-generated RCA/PRD/summary docs (as the dashboard does by default). " +
-    "Returns canvas IDs, titles, channel, creator, and last-edited time.",
+    "Returns canvas IDs, titles, channel, creator, and last-edited time. " +
+    "To find a canvas by words in its title or content, use spaces-vespa-search.",
   inputSchema: {
     type: "object",
     properties: {
-      search: { type: "string", description: "Filter by canvas title (case-insensitive partial match)" },
       channelId: { type: "string", description: "Filter by channel ID" },
       projectId: { type: "string", description: "Filter to canvases in this project" },
       folderId: {
@@ -3354,57 +2635,29 @@ const spacesCanvases: ToolDef = {
       offset: { type: "number", minimum: 0, default: 0, description: "Pagination offset" },
     },
   },
-  handler: withToolErrors("Canvases error", async (args, ctx) => {
-      const where: Record<string, unknown> = {};
-      if (args["search"]) where["title"] = { contains: args["search"] as string, mode: "insensitive" };
-      if (args["channelId"]) where["channelId"] = { equals: args["channelId"] };
-      if (args["projectId"]) where["projectId"] = { equals: args["projectId"] };
-      if (args["folderId"])
-        where["folderId"] = String(args["folderId"]) === "none" ? null : { equals: args["folderId"] };
-      if (args["visibility"]) where["visibility"] = { equals: args["visibility"] };
-      if (args["createdBy"]) where["createdBy"] = { equals: args["createdBy"] };
-      // Single relation-'some' object — gateway-legal. Scopes to canvases the
-      // caller has starred (CanvasUserStatus is per-user).
-      if (args["starredOnly"] === true) {
-        where["userStatuses"] = { some: { userId: { equals: ctx.userId }, isStarred: { equals: true } } };
-      }
+  handler: withToolErrors("Canvases error", async (args) => {
+      // Titles are sealed in Spaces, so there is no title filter here (it could never match).
+      if (args["search"] || args["title"]) return err("spaces-canvases has no title search: use spaces-vespa-search with searchArea \"canvas\".");
+      const rows = await listClawCanvases({
+        ...(args["channelId"] ? { channelId: String(args["channelId"]) } : {}),
+        ...(args["projectId"] ? { projectId: String(args["projectId"]) } : {}),
+        // `none`: the canvases in no folder.
+        ...(args["folderId"] ? { folderId: String(args["folderId"]) } : {}),
+        ...(args["visibility"] ? { visibility: args["visibility"] as "PUBLIC" | "PRIVATE" } : {}),
+        ...(args["createdBy"] ? { createdBy: String(args["createdBy"]) } : {}),
+        // The caller's own stars.
+        ...(args["starredOnly"] === true ? { starred: true } : {}),
+        // Spaces checks metadata.source over the 1000 latest matches, then pages.
+        ...(args["excludeCallGenerated"] === true ? { excludeSources: [...EXCLUDED_CALL_GENERATED_SOURCES] } : {}),
+        limit: (args["limit"] as number | undefined) ?? 100,
+        offset: (args["offset"] as number | undefined) ?? 0,
+      });
 
-      const limit = (args["limit"] as number | undefined) ?? 100;
-      const offset = (args["offset"] as number | undefined) ?? 0;
-      const excludeCallGen = args["excludeCallGenerated"] === true;
-
-      // excludeCallGenerated keys off metadata.source (a JSON column) which the
-      // scalar-only gateway can't filter — post-filter client-side. Over-fetch a
-      // broad window and paginate the filtered set so the page stays full.
-      let rows: CanvasRow[];
-      if (excludeCallGen) {
-        const fetched = (await interact({
-          model: "canvas",
-          operation: "findMany",
-          where,
-          orderBy: [{ updatedAt: "desc" }],
-          take: 1000,
-        })) as CanvasRow[];
-        rows = (fetched ?? [])
-          .filter((c) => !isCallGeneratedCanvas(c.metadata))
-          .slice(offset, offset + limit);
-      } else {
-        rows = (await interact({
-          model: "canvas",
-          operation: "findMany",
-          where,
-          orderBy: [{ updatedAt: "desc" }],
-          take: limit,
-          skip: offset,
-        })) as CanvasRow[];
-      }
-
-      if (!rows || rows.length === 0)
-        return ok(args["search"] ? `No canvases found matching "${args["search"]}".` : "No canvases found.");
+      if (rows.length === 0) return ok("No canvases found.");
 
       const citations: Citation[] = [];
       const lines = rows.map((c, idx) => {
-        const parts = [c.title];
+        const parts = [c.title ?? "(untitled canvas)"];
         parts.push(`  Type: ${c.docType ?? "Canvas"} · Visibility: ${c.visibility}`);
         if (c.channelId) parts.push(`  ChannelID: ${c.channelId}`);
         if (c.createdBy) parts.push(`  Created by: ${c.createdBy}`);
@@ -3417,7 +2670,7 @@ const spacesCanvases: ToolDef = {
         // a valid link too. Without this fallback, canvases that never got a
         // viewAccessId (older/locally-seeded rows) emit no citation at all and
         // render as an empty token in the answer.
-        pushCanvasCitation(citations, c.viewAccessId || c.id, idx + 1, c.title);
+        pushCanvasCitation(citations, c.viewAccessId || c.id, idx + 1, c.title ?? undefined);
         return prefixChunk(idx + 1, parts[0]!, parts.slice(1));
       });
 
@@ -3428,39 +2681,17 @@ const spacesCanvases: ToolDef = {
     }),
 };
 
-interface CanvasRow {
-  id: string;
-  title: string;
-  docType?: string;
-  visibility: string;
-  channelId?: string;
-  createdBy?: string;
-  lastEditedAt?: string;
-  updatedAt?: string;
-  viewAccessId?: string;
-  /** JSON column; parsed for the call-generated exclusion post-filter. */
-  metadata?: unknown;
-}
-
 // ── spaces-calls ────────────────────────────────────────────────────
 
 /**
  * Exact lookup of one call by either identifier. Search results and context
  * blocks hand back the internal id while the call HTTP APIs are keyed by
- * `externalId`, so accept both and normalise here rather than making the model
- * guess which one it is holding. Two point queries, no fuzzy matching.
+ * `externalId`, so accept both (Spaces tries each) rather than making the model
+ * guess which one it is holding. No fuzzy matching.
  */
-async function resolveCallById(ref: string): Promise<CallRow[]> {
-  for (const field of ["id", "externalId"] as const) {
-    const rows = (await interact({
-      model: "call",
-      operation: "findMany",
-      where: { [field]: { equals: ref } },
-      take: 1,
-    })) as CallRow[] | null;
-    if (rows && rows.length > 0) return rows;
-  }
-  return [];
+async function resolveCallById(ref: string): Promise<{ calls: ClawCall[]; users: ClawCallUser[] }> {
+  const found = await getClawCall(ref);
+  return found ? { calls: [found.call], users: found.users } : { calls: [], users: [] };
 }
 
 /**
@@ -3475,13 +2706,13 @@ async function resolveCallById(ref: string): Promise<CallRow[]> {
  * note under the call rather than failing the whole listing.
  */
 async function fetchFullTranscript(
-  call: CallRow,
+  call: ClawCall,
   offset: number,
   limit: number | undefined,
 ): Promise<string> {
   const label = call.title || call.externalId || call.id;
   if (!call.externalId) return `\n\n(No transcript: call "${label}" has no externalId.)`;
-  if (!call.transcript) return `\n\n(No transcript: "${label}" was never transcribed.)`;
+  if (!call.hasTranscript) return `\n\n(No transcript: "${label}" was never transcribed.)`;
 
   let text: string;
   try {
@@ -3514,13 +2745,13 @@ const spacesCalls: ToolDef = {
   name: "spaces-calls",
   description:
     "DETERMINISTIC (exact, non-semantic) lookup of calls, meetings, and RECORDINGS in Spaces, AND the way to read " +
-    "one call's FULL transcript verbatim. Every filter here is an exact database match — title substring, channel, " +
+    "one call's FULL transcript verbatim. Every filter here is an exact database match — channel, " +
     "status (ACTIVE/ENDED/SCHEDULED), call type (VIDEO/AUDIO/HEADLESS), organizer, creator, participant, date range, " +
     "recurring — so the same args always return the same rows, in a defined order, with an exact count. No embeddings, " +
     "no relevance ranking, nothing dropped below a score threshold. " +
     "Use this when you KNOW what you are looking for: a specific call, everything in a channel, every recording last " +
     "week, or the complete text of one meeting. Use spaces-meeting-insights instead when you only know the TOPIC and " +
-    "need semantic/vector search to find which call discussed it. " +
+    "need semantic/vector search to find which call discussed it, and spaces-vespa-search to find a call by words in its title. " +
     "HEADLESS = xyne-automation recordings (the '/recordings' page) — pass callType='HEADLESS' to list only recordings; " +
     "recordings carry transcripts exactly like regular calls and `includeTranscript` works the same for both. " +
     "Returns call ids, titles, organizer + creator names, channel, status, timing, and the participant list with each " +
@@ -3559,7 +2790,6 @@ const spacesCalls: ToolDef = {
         description:
           "Max transcript characters to return (default: the whole transcript). Only set this to page something huge.",
       },
-      search: { type: "string", description: "Filter by call title (case-insensitive partial match)" },
       channelId: { type: "string", description: "Filter by channel ID" },
       status: {
         type: "string",
@@ -3615,47 +2845,42 @@ const spacesCalls: ToolDef = {
     },
   },
   handler: withToolErrors("Calls error", async (args) => {
-      const where: Record<string, unknown> = {};
-      if (args["search"]) where["title"] = { contains: args["search"] as string, mode: "insensitive" };
-      if (args["channelId"]) where["channelId"] = { equals: args["channelId"] };
-      if (args["status"]) where["status"] = { equals: args["status"] };
+      // Titles are sealed in Spaces, so there is no title filter (it could never match).
+      if (args["search"] || args["title"]) return err("spaces-calls has no title search: use spaces-vespa-search with searchArea \"transcript\", or filter by channel, status or time.");
       const statusIn = Array.isArray(args["statusIn"])
         ? (args["statusIn"] as unknown[]).map((v) => String(v)).filter(Boolean)
         : [];
-      if (statusIn.length > 0) where["status"] = { in: statusIn };
-      if (args["callType"]) where["callType"] = { equals: args["callType"] };
-      if (args["callOrigin"]) where["callOrigin"] = { equals: args["callOrigin"] };
-      if (args["organizerId"]) where["organizerId"] = { equals: args["organizerId"] };
-      if (args["createdByUserId"]) where["createdByUserId"] = { equals: args["createdByUserId"] };
-      else if (args["notCreatedByUserId"]) where["createdByUserId"] = { not: args["notCreatedByUserId"] };
-      // Single relation-'some' object — gateway-legal — for participant scoping.
-      if (args["participantId"])
-        where["participants"] = { some: { userId: { equals: args["participantId"] } } };
-      // Date range on actual start time (startedAt is always present; startsAt is
-      // only the scheduled time and is null for many calls/recordings).
-      const startedAt: Record<string, string> = {};
-      if (args["after"]) startedAt["gte"] = args["after"] as string;
-      if (args["before"]) startedAt["lte"] = args["before"] as string;
-      if (Object.keys(startedAt).length > 0) where["startedAt"] = startedAt;
-      if (typeof args["isRecurring"] === "boolean") where["isRecurring"] = { equals: args["isRecurring"] };
+      const str = (key: string): string | undefined => (args[key] ? String(args[key]) : undefined);
 
       // `callId` is an exact single-call lookup, so it replaces the filter set
       // rather than joining it — the caller already knows which call they want.
+      // Calls come back latest activity first, with their participants and the
+      // organizer / creator / participant names, so nothing renders as a raw id.
       const callIdArg = String(args["callId"] ?? "").trim();
-      const rows = callIdArg
+      const { calls: rows, users } = callIdArg
         ? await resolveCallById(callIdArg)
-        : ((await interact({
-            model: "call",
-            operation: "findMany",
-            where,
-            orderBy: [{ lastActivityAt: "desc" }],
-            take: (args["limit"] as number | undefined) ?? 100,
-            skip: (args["offset"] as number | undefined) ?? 0,
-          })) as CallRow[]);
+        : await listClawCalls({
+            channelId: str("channelId"),
+            status: statusIn.length > 0 ? statusIn : args["status"] ? [String(args["status"])] : undefined,
+            callType: str("callType") as ClawCallListParams["callType"],
+            callOrigin: str("callOrigin") as ClawCallListParams["callOrigin"],
+            organizerId: str("organizerId"),
+            createdByUserId: str("createdByUserId"),
+            // Ignored when createdByUserId is set.
+            notCreatedByUserId: str("notCreatedByUserId"),
+            participantId: str("participantId"),
+            // Date range on actual start time (startedAt is always present; startsAt is
+            // only the scheduled time and is null for many calls/recordings).
+            startedFrom: str("after"),
+            startedTo: str("before"),
+            isRecurring: typeof args["isRecurring"] === "boolean" ? args["isRecurring"] : undefined,
+            limit: Math.min(Number(args["limit"] ?? 100), 100),
+            offset: (args["offset"] as number | undefined) ?? 0,
+          });
 
-      if (!rows || rows.length === 0) {
+      if (rows.length === 0) {
         if (callIdArg) return ok(`No call found with id "${callIdArg}" (or you do not have access to it).`);
-        return ok(args["search"] ? `No calls found matching "${args["search"]}".` : "No calls found.");
+        return ok("No calls found.");
       }
 
       // Full transcript is a per-call fetch out of object storage, so only do it
@@ -3684,39 +2909,7 @@ const spacesCalls: ToolDef = {
       // `call.metadata` for thread-linked calls; channelId is on the row. Going
       // through `pushThreadCitation` also earns the Spaces brand icon for free
       // (via citationIconKey), which a generic external link never gets.
-      // Batch-fetch participants for all returned calls in ONE query (the gateway
-      // strips relation includes, so we can't piggy-back on the call query).
-      // CallParticipantsACL scopes this to participants of calls the user can
-      // access. Then resolve every organizer / creator / participant id → name in
-      // a single user lookup so nothing renders as a raw id.
-      const callIds = rows.map((c) => c.id).filter((v): v is string => !!v);
-      const participantsByCall = new Map<string, CallParticipantRow[]>();
-      if (callIds.length > 0) {
-        try {
-          const prows = (await interact({
-            model: "callParticipant",
-            operation: "findMany",
-            where: { callId: { in: callIds } },
-            take: Math.min(callIds.length * 30, 1000),
-          })) as CallParticipantRow[];
-          for (const p of prows) {
-            if (!p.callId) continue;
-            const list = participantsByCall.get(p.callId) ?? [];
-            list.push(p);
-            participantsByCall.set(p.callId, list);
-          }
-        } catch {
-          // Non-fatal — fall back to calls without participant detail.
-        }
-      }
-      const userIds = new Set<string>();
-      for (const c of rows) {
-        if (c.organizerId) userIds.add(c.organizerId);
-        if (c.createdByUserId) userIds.add(c.createdByUserId);
-      }
-      for (const list of participantsByCall.values())
-        for (const p of list) if (p.userId) userIds.add(p.userId);
-      const userInfo = await resolveUserInfo(userIds);
+      const userInfo = new Map(users.map((u) => [u.id, { name: u.name, email: u.email }] as const));
 
       const citations: Citation[] = [];
       const lines = rows.map((c, idx) => {
@@ -3734,7 +2927,7 @@ const spacesCalls: ToolDef = {
         if (c.roomLink) parts.push(`  Link: ${c.roomLink}`);
         // Participants + their attendance (accepted/declined/left, or joined/missed).
         // External guests render their displayName; the count is exact.
-        const plist = participantsByCall.get(c.id) ?? [];
+        const plist = c.participants;
         if (plist.length > 0) {
           const shown = plist.slice(0, 20).map((p) => {
             const name = p.isExternal
@@ -3752,12 +2945,12 @@ const spacesCalls: ToolDef = {
         // The transcript field is a storage path (not text), so advertise the
         // arg that fetches the text rather than dumping a path the agent can't use.
         if (c.aiSummary) parts.push(`  Summary: ${cleanSnippet(c.aiSummary)}`);
-        if (c.transcript)
+        if (c.hasTranscript)
           parts.push(
             `  Transcript: available — re-run with callId=${c.id}, includeTranscript=true to read it in full`,
           );
         parts.push(`  ID: ${c.id}`);
-        const conversationId = (c.metadata as { conversationId?: string } | null | undefined)?.conversationId;
+        const conversationId = c.conversationId ?? undefined;
         // Only prefix the inline citation token when the row actually has a
         // link target — a token with no citation behind it renders as a chip
         // that goes nowhere (it opens the debug panel).
@@ -3788,46 +2981,6 @@ const spacesCalls: ToolDef = {
     }),
 };
 
-interface CallRow {
-  id: string;
-  /** Public id the call HTTP APIs are keyed by (…/download-transcript, recording detail). */
-  externalId?: string;
-  title?: string;
-  description?: string;
-  callType?: string;
-  status: string;
-  channelId?: string;
-  organizerId?: string;
-  createdByUserId?: string;
-  /** AI meeting/recording summary — stored as TEXT on the call row. */
-  aiSummary?: string;
-  /** Storage path to the transcript (NOT the text); non-empty = a transcript exists.
-   *  Set the same way for calls (transcriptService) and HEADLESS recordings
-   *  (noteTakerTranscriptService). Search its text via spaces-meeting-insights /
-   *  type=transcript; fetch the whole document with includeTranscript here. */
-  transcript?: string;
-  startsAt?: string;
-  endsAt?: string;
-  isRecurring?: boolean;
-  recurrenceRule?: string;
-  roomLink?: string;
-  lastActivityAt?: string;
-  /** LiveKit room config etc. — for thread-linked calls this carries the
-   *  `conversationId` of the call's Spaces thread (where the transcript lives). */
-  metadata?: { conversationId?: string } | null;
-}
-
-interface CallParticipantRow {
-  callId?: string;
-  userId?: string;
-  displayName?: string;
-  isExternal?: boolean;
-  /** Invitation response: ACCEPTED / DECLINED / LEFT / … */
-  response?: string;
-  /** Attendance: JOINED / MISSED / … */
-  meetingStatus?: string;
-}
-
 // ── spaces-boards ───────────────────────────────────────────────────
 
 const spacesBoards: ToolDef = {
@@ -3838,7 +2991,7 @@ const spacesBoards: ToolDef = {
   inputSchema: {
     type: "object",
     properties: {
-      search: { type: "string", description: "Filter by board name (partial match)" },
+      search: { type: "string", description: "Filter by board name (case-insensitive partial match)" },
       projectId: {
         type: "string",
         description: "Filter by project ID (use spaces-projects to find project IDs)",
@@ -3854,29 +3007,21 @@ const spacesBoards: ToolDef = {
     },
   },
   handler: withToolErrors("Boards error", async (args) => {
-      const where: Record<string, unknown> = {};
-      if (args["search"]) where["name"] = { contains: args["search"] };
-      if (args["projectId"]) where["projectId"] = { equals: args["projectId"] };
+      // Most recently updated first.
+      const rows = await listSpacesBoards({
+        search: args["search"] ? String(args["search"]) : undefined,
+        projectId: args["projectId"] ? String(args["projectId"]) : undefined,
+        limit: (args["limit"] as number | undefined) ?? 100,
+        offset: (args["offset"] as number | undefined) ?? 0,
+      });
 
-      const rows = (await interact({
-        model: "board",
-        operation: "findMany",
-        where,
-        orderBy: [{ updatedAt: "desc" }],
-        take: (args["limit"] as number | undefined) ?? 100,
-        skip: (args["offset"] as number | undefined) ?? 0,
-        include: {
-          project: { select: { name: true } },
-        },
-      })) as BoardRow[];
-
-      if (!rows || rows.length === 0)
+      if (rows.length === 0)
         return ok(args["search"] ? `No boards found matching "${args["search"]}".` : "No boards found.");
 
       const lines = rows.map((b) => {
         const parts = [b.name];
         if (b.description) parts.push(`  ${b.description}`);
-        if (b.project) parts.push(`  Project: ${b.project.name}`);
+        if (b.projectName) parts.push(`  Project: ${b.projectName}`);
         parts.push(`  ID: ${b.id}`);
         if (b.updatedAt) parts.push(`  Updated: ${toIST(b.updatedAt)}`);
         return parts.join("\n");
@@ -3887,15 +3032,6 @@ const spacesBoards: ToolDef = {
       );
     }),
 };
-
-interface BoardRow {
-  id: string;
-  name: string;
-  description?: string;
-  projectId?: string;
-  project?: { name: string } | null;
-  updatedAt?: string;
-}
 
 /** A plain object argument, or undefined for anything else (the model sends a
  *  bare string often enough that a cast would write junk). */
@@ -4779,13 +3915,8 @@ const spacesWhoami: ToolDef = {
   inputSchema: { type: "object", properties: {} },
   handler: withToolErrors("Whoami error", async (_args, ctx) => {
       if (!ctx.userId) return err("Could not determine current user.");
-      const rows = (await interact({
-        model: "user",
-        operation: "findMany",
-        where: { id: { equals: ctx.userId } },
-        take: 1,
-      })) as Array<{ id: string; name: string; email: string; workspaceId: string }>;
-      const u = rows?.[0];
+      // By id, not /me: the run's user even when the run calls Spaces as the agent's bot.
+      const u = (await getUsersByIds([ctx.userId]))[0];
       if (!u) return ok(`Current user ID: ${ctx.userId} (profile not found)`);
       return ok(
         `Current user:\n- ID: ${u.id}\n- Name: ${u.name}\n- Email: ${u.email}\n- Workspace ID: ${u.workspaceId}`,
@@ -5173,11 +4304,12 @@ const spacesCreateCanvas: ToolDef = {
       await clawAuthCanvas("edit", { canvasId: data.id, userId: ctx.userId, markdown });
 
       const citations: Citation[] = [];
-      pushCanvasCitation(citations, data.viewAccessId, 1, data.title);
+      // The title as sent: the answer's is sealed for the data plane, which an approval (claw-auth) can't open.
+      pushCanvasCitation(citations, data.viewAccessId, 1, title);
       return okCited(
         prefixChunk(1, "Canvas created successfully!", [
           ``,
-          `Title: ${data.title}`,
+          `Title: ${title}`,
           ...(channelId && sdlcFolderId ? [`Filed in the hub folder the user is working in.`] : []),
           `URL: ${data.url}`,
           `Visibility: ${data.visibility}`,
@@ -5713,16 +4845,13 @@ const spacesEmails: ToolDef = {
       const from = (args["from"] as "first" | "last" | undefined) ?? "first";
       const skip = (args["offset"] as number | undefined) ?? 0;
 
-      const rows = (await interact({
-        model: "email",
-        operation: "findMany",
-        where: { conversationId: { equals: conversationId } },
-        orderBy: [{ createdAt: from === "last" ? "desc" : "asc" }],
-        take,
-        skip,
-      })) as EmailRow[];
+      const rows = await listConversationEmails(conversationId, {
+        order: from === "last" ? "desc" : "asc",
+        limit: take,
+        offset: skip,
+      });
 
-      if (!rows || rows.length === 0) return ok(`No emails found for conversation ${conversationId}.`);
+      if (rows.length === 0) return ok(`No emails found for conversation ${conversationId}.`);
       const chronologicalRows = from === "last" ? [...rows].reverse() : rows;
 
       const lines = chronologicalRows.map((e, idx) => {
@@ -5773,20 +4902,6 @@ const spacesEmails: ToolDef = {
     }),
 };
 
-interface EmailRow {
-  id: string;
-  type: string;
-  subject: string;
-  body: string;
-  to: string[];
-  from: string;
-  cc: string[];
-  bcc: string[];
-  conversationId: string;
-  channelId: string;
-  createdAt: string;
-}
-
 // ── spaces-send-ticket-email ────────────────────────────────────────
 
 /** Minimal markdown → email HTML. The desk stores every email body as HTML
@@ -5827,19 +4942,15 @@ async function resolveTicketForEmail(
   args: { ticketId?: string; conversationId?: string },
   auth?: SpacesAuthContext,
 ): Promise<TicketEmailTarget | null> {
-  const lookup = async (where: Record<string, unknown>): Promise<TicketEmailTarget | null> => {
-    const rows = (await interact(
-      { model: "ticket", operation: "findMany", where, take: 1 },
-      auth,
-    )) as TicketEmailTarget[];
-    return rows?.[0] ?? null;
-  };
-  if (args.conversationId) return lookup({ conversationId: { equals: args.conversationId } });
+  if (args.conversationId) {
+    return (await resolveSpacesTicketRefs({ conversationIds: [args.conversationId] }, auth))[0] ?? null;
+  }
   const ticketId = args.ticketId;
   if (!ticketId) return null;
   // Internal id first, then the Xyne id — the same order the queue-time
   // validator resolves in, so both always land on the same ticket.
-  return (await lookup({ id: { equals: ticketId } })) ?? (await lookup({ xyneId: { equals: ticketId } }));
+  const refs = await resolveSpacesTicketRefs({ ids: [ticketId], xyneIds: [ticketId] }, auth);
+  return refs.find((r) => r.id === ticketId) ?? refs.find((r) => r.xyneId === ticketId) ?? null;
 }
 
 const spacesSendTicketEmail: ToolDef = {
@@ -5977,20 +5088,8 @@ function normalizeEmailList(value: unknown): string[] {
 // Surface non-trigger thread attachments to the agent. The webhook path
 // only ships attachments from the @mention message itself; without these
 // tools, the agent has no way to reach files posted earlier in the
-// thread. Both tools rely on the python query gateway's messageAttachment
-// allowlist + the existing MessageAttachmentsACL (workspaceId scoped).
-
-interface MessageAttachmentRow {
-  id: string;
-  originalFilename: string;
-  mimetype: string;
-  size: number;
-  createdAt: string;
-  uploadedByUserId: string;
-  entityId: string;          // messageId for CHAT; ticket/email id for TICKET/EMAIL
-  entityType?: string;       // CHAT, TICKET, EMAIL, ... (present when the query returns it)
-  url?: string;
-}
+// thread. Both tools read attachment details through /api/attachments/claw
+// (MessageAttachmentsACL, workspaceId scoped).
 
 interface AttachmentIngestResponse {
   success?: boolean;
@@ -6180,85 +5279,21 @@ const spacesThreadAttachments: ToolDef = {
       const limit = (args["limit"] as number | undefined) ?? 100;
       const offset = (args["offset"] as number | undefined) ?? 0;
 
-      // Attachments are reliably keyed by entityId == messageId. The
-      // messageAttachment.conversationId column is nullable and is NOT set by
-      // every message-create path, so a conversationId-only filter silently
-      // misses real attachments (this is why "what is this image" always
-      // failed). Messages, by contrast, always carry conversationId — so we
-      // resolve the conversation's messageIds first, then fetch attachments by
-      // entityId, mirroring how Spaces itself looks them up (findByMessageId).
-      const messages = (await interact({
-        model: "message",
-        operation: "findMany",
-        where: { conversationId: { equals: conversationId }, hasAttachment: { equals: true } },
-        orderBy: [{ createdAt: "desc" }],
-        take: 200,
-      })) as Array<{ messageId: string }>;
-
-      const messageIds = (messages ?? []).map((m) => m.messageId).filter(Boolean);
-      // All messages in this query belong to the same conversation, so a
+      // One read, oldest first: the conversation's attachments, its messages' (matched by entityId, since not every
+      // message path stamps conversationId), and an explicit ticket/email entityId's (those rows have conversationId NULL).
+      const { attachments: rows, total } = await listClawAttachments({
+        conversationId,
+        ...(entityId ? { entityId } : {}),
+        sort: "asc",
+        limit,
+        offset,
+      });
+      // Every attachment belongs to this conversation (or its ticket/email), so a
       // single lookup resolves channelId for every attachment chunk.
-      const fallbackChannelId = await resolveChannelIdForConversation(conversationId);
-      const messageIdToChannelId = new Map<string, string>();
-      if (fallbackChannelId) {
-        for (const m of messages ?? []) {
-          if (m.messageId) messageIdToChannelId.set(m.messageId, fallbackChannelId);
-        }
-      }
-
-      // Union both keys: entityId (reliable) and conversationId (covers rows
-      // that do carry it) so we catch every attachment regardless of how it
-      // was stored.
-      //
-      // IMPORTANT: do this as TWO queries merged client-side, NOT `OR: [...]`.
-      // Spaces' pythonQuery Zod validator (backend/src/services/pythonQuery/
-      // validator.ts WhereConditionSchema) only permits arrays of string|number
-      // — an array of condition OBJECTS (what OR needs) fails the parse with
-      // "Invalid query format" before the query ever reaches Prisma. Verified
-      // against prod logs 2026-06-11 12:04:22 + 12:07:08 (requestId
-      // 6c2c30b9-ca74-4877-8dc0-3052e2daaa83) — every call with OR 400'd.
-      //
-      // Exclude soft-deleted attachments (isDeleted true) — the Files-tab UI
-      // hides them client-side, so surfacing them here would show files the user
-      // already removed. MessageAttachment DOES define `isDeleted Boolean`
-      // (schema.prisma), so the equals filter is safe on both queries.
-      const fetchCap = Math.max(limit, 200);
-      const byConversation = (await interact({
-        model: "messageAttachment",
-        operation: "findMany",
-        where: { conversationId: { equals: conversationId }, isDeleted: { equals: false } },
-        orderBy: [{ createdAt: "asc" }],
-        take: fetchCap,
-      })) as MessageAttachmentRow[];
-
-      // Union the conversation's messageIds with an explicit ticket/email
-      // entityId (when supplied). TICKET/EMAIL attachments carry
-      // conversationId = NULL and entityId = <ticket/email id>, so the
-      // conversationId query above can never see them; adding the id to this
-      // entityId `in` filter is the only path that surfaces them.
-      const entityIds = entityId ? [...messageIds, entityId] : messageIds;
-      const byEntity =
-        entityIds.length > 0
-          ? ((await interact({
-              model: "messageAttachment",
-              operation: "findMany",
-              where: { entityId: { in: entityIds }, isDeleted: { equals: false } },
-              orderBy: [{ createdAt: "asc" }],
-              take: fetchCap,
-            })) as MessageAttachmentRow[])
-          : [];
-
-      const rowsRaw = [...(byConversation ?? []), ...(byEntity ?? [])].sort(
-        (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
-      );
-
-      // De-dupe by id, then page the requested window (offset → offset+limit).
-      const seen = new Set<string>();
-      const deduped = (rowsRaw ?? []).filter((r) => (seen.has(r.id) ? false : (seen.add(r.id), true)));
-      const rows = deduped.slice(offset, offset + limit);
+      const fallbackChannelId = (await resolveConversationMeta(conversationId))?.channelId;
 
       console.error(
-        `[spaces-thread-attachments] conv=${conversationId} msgsWithAttach=${messageIds.length} attachments=${rows.length}`,
+        `[spaces-thread-attachments] conv=${conversationId} total=${total} attachments=${rows.length}`,
       );
 
       if (rows.length === 0) {
@@ -6267,7 +5302,6 @@ const spacesThreadAttachments: ToolDef = {
 
       const citations: Citation[] = [];
       const lines = rows.map((r, idx) => {
-        const channelIdForChunk = messageIdToChannelId.get(r.entityId) ?? fallbackChannelId;
         // entityId here IS the messageId the attachment was posted on, so the
         // citation chip can deep-link straight to that message in the thread
         // panel instead of dropping the user at the top.
@@ -6277,15 +5311,15 @@ const spacesThreadAttachments: ToolDef = {
         const isChatRow = !r.entityType || r.entityType === "CHAT";
         pushThreadCitation(
           citations,
-          channelIdForChunk,
+          fallbackChannelId,
           conversationId,
           idx + 1,
-          r.originalFilename,
+          r.originalFilename ?? r.id,
           isChatRow && r.entityId ? { messageId: r.entityId } : undefined,
         );
         return prefixChunk(
           idx + 1,
-          `id=${r.id}  ${r.originalFilename}  (${r.mimetype}, ${r.size}B)  uploadedBy=${r.uploadedByUserId}  at=${r.createdAt}  messageId=${r.entityId}`,
+          `id=${r.id}  ${r.originalFilename ?? r.id}  (${r.mimetype}, ${r.size}B)  uploadedBy=${r.uploadedByUserId}  at=${r.createdAt}  messageId=${r.entityId}`,
           [],
         );
       });
@@ -6294,7 +5328,7 @@ const spacesThreadAttachments: ToolDef = {
       );
       applyChannelInfo(citations, channelInfo);
       return okCited(
-        `${rows.length} attachment(s) in ${conversationId}:\n\n${lines.join("\n")}${paginationFooter({ returned: rows.length, limit, offset, total: deduped.length })}`,
+        `${rows.length} attachment(s) in ${conversationId}:\n\n${lines.join("\n")}${paginationFooter({ returned: rows.length, limit, offset, total })}`,
         citations,
       );
     }),
@@ -6392,16 +5426,9 @@ const spacesFetchAttachment: ToolDef = {
       if (!attachmentId) return err("attachmentId is required");
 
       // Look up metadata so we can name the file correctly downstream.
-      const meta = (await interact({
-        model: "messageAttachment",
-        operation: "findMany",
-        where: { id: { equals: attachmentId }, isDeleted: { equals: false } },
-        take: 1,
-      })) as MessageAttachmentRow[];
-      if (!meta || meta.length === 0) {
-        return err(`Attachment ${attachmentId} not found or deleted`);
-      }
-      const m = meta[0]!;
+      const m = await getClawAttachment(attachmentId);
+      if (!m) return err(`Attachment ${attachmentId} not found or deleted`);
+      const name = m.originalFilename ?? `attachment-${attachmentId}`;
 
       // Resolve the bytes. PRIMARY: ask Spaces for a short-lived signed GCS URL
       // that claw fetches directly. FALLBACK: if that route is unavailable
@@ -6413,7 +5440,7 @@ const spacesFetchAttachment: ToolDef = {
       // fallback never widens access — it only stops a missing endpoint from
       // masquerading as a permission/storage failure.
       let source: AttachmentSource;
-      let resolvedName = m.originalFilename;
+      let resolvedName = name;
       let resolvedMime = m.mimetype || "application/octet-stream";
       let declaredSize = m.size;
       let sourceLabel = "a signed URL";
@@ -6424,7 +5451,7 @@ const spacesFetchAttachment: ToolDef = {
           `/api/attachments/${encodeURIComponent(attachmentId)}/signed-url`,
         )) as SignedAttachmentUrlResponse;
         source = { url: signed.url };
-        resolvedName = signed.filename || m.originalFilename;
+        resolvedName = signed.filename || name;
         resolvedMime = signed.mimeType || m.mimetype || "application/octet-stream";
         declaredSize = Number.isFinite(signed.size) && signed.size > 0 ? signed.size : m.size;
         sourceLabel = `a ${signed.expiresInMinutes} minute${signed.expiresInMinutes === 1 ? "" : "s"} signed URL`;
@@ -6433,7 +5460,7 @@ const spacesFetchAttachment: ToolDef = {
         // a bearer credential) reach the model. Fall through to /download.
         if (declaredSize > ATTACHMENT_DOWNLOAD_FALLBACK_LIMIT_BYTES) {
           return err(
-            `Attachment "${m.originalFilename}" (${m.mimetype}, ${formatAttachmentBytes(declaredSize)}) could not be fetched: the signed-url route is unavailable and the file is over the ${formatAttachmentBytes(ATTACHMENT_DOWNLOAD_FALLBACK_LIMIT_BYTES)} direct-download limit. Ask the user for a smaller file.`,
+            `Attachment "${name}" (${m.mimetype}, ${formatAttachmentBytes(declaredSize)}) could not be fetched: the signed-url route is unavailable and the file is over the ${formatAttachmentBytes(ATTACHMENT_DOWNLOAD_FALLBACK_LIMIT_BYTES)} direct-download limit. Ask the user for a smaller file.`,
           );
         }
         try {
@@ -6450,7 +5477,7 @@ const spacesFetchAttachment: ToolDef = {
           // chasing a re-upload that could never help).
           const sizeText = formatAttachmentBytes(m.size);
           return err(
-            `Could not fetch attachment "${m.originalFilename}" (${m.mimetype}, ${sizeText}) — neither the signed-url nor the direct-download route returned it. ` +
+            `Could not fetch attachment "${name}" (${m.mimetype}, ${sizeText}) — neither the signed-url nor the direct-download route returned it. ` +
             "The file is deleted, or the person who triggered this run does not have access to it in this thread. Confirm it is still posted here and visible to them.",
           );
         }
@@ -6470,17 +5497,10 @@ const spacesFetchAttachment: ToolDef = {
       const attachmentId = String(args["attachmentId"] ?? "");
       if (!attachmentId) return err("attachmentId is required");
 
-      // Metadata via /api/query/claw (dual-auth — accepts the app token).
-      const meta = (await interact({
-        model: "messageAttachment",
-        operation: "findMany",
-        where: { id: { equals: attachmentId }, isDeleted: { equals: false } },
-        take: 1,
-      })) as MessageAttachmentRow[];
-      if (!meta || meta.length === 0) {
-        return err(`Attachment ${attachmentId} not found or deleted`);
-      }
-      const m = meta[0]!;
+      // Metadata via /api/attachments/claw (dual-auth — accepts the app token).
+      const m = await getClawAttachment(attachmentId);
+      if (!m) return err(`Attachment ${attachmentId} not found or deleted`);
+      const name = m.originalFilename ?? `attachment-${attachmentId}`;
 
       let dl: { buffer: Buffer; contentType: string };
       try {
@@ -6491,7 +5511,7 @@ const spacesFetchAttachment: ToolDef = {
         // installed app is missing the `files:read` scope (403). Surface that
         // plainly rather than masquerading as a storage outage.
         return err(
-          `Could not fetch attachment "${m.originalFilename}" (${m.mimetype}, ${formatAttachmentBytes(m.size)}) ` +
+          `Could not fetch attachment "${name}" (${m.mimetype}, ${formatAttachmentBytes(m.size)}) ` +
           `via the app download route: ${errMsg(e)}. ` +
           "If this is a 403, grant the agent's app the `files:read` scope; if 404, the file was deleted.",
         );
@@ -6500,7 +5520,7 @@ const spacesFetchAttachment: ToolDef = {
       const resolvedMime = m.mimetype || dl.contentType || "application/octet-stream";
       return renderFetchedAttachment({
         source: { data: dl.buffer.toString("base64") },
-        resolvedName: m.originalFilename,
+        resolvedName: name,
         resolvedMime,
         declaredSize: dl.buffer.length,
         sourceLabel: "an app-token direct download",
@@ -6783,12 +5803,9 @@ const spacesUploadToKb: ToolDef = {
       //     download below, and this map is only consulted AFTER a download
       //     succeeds, so it never becomes an existence oracle for ids the user
       //     cannot see.
-      const metaRows = (await interact({
-        model: "messageAttachment",
-        operation: "findMany",
-        where: { id: { in: attachmentIds }, isDeleted: { equals: false } },
-        take: attachmentIds.length,
-      }).catch(() => [])) as MessageAttachmentRow[];
+      const metaRows = await listClawAttachments({ ids: attachmentIds, limit: attachmentIds.length })
+        .then((r) => r.attachments)
+        .catch(() => [] as ClawAttachment[]);
       const metaById = new Map(metaRows.map((m) => [m.id, m]));
 
       const results: Array<{
@@ -6848,22 +5865,12 @@ const spacesUploadToKb: ToolDef = {
 // ── spaces-workflow-stats ─────────────────────────────────────────────
 //
 // "How many times did <workflow> run in the last N days, and how many
-// succeeded vs failed?" — answered without modifying spaces backend.
-//
-// Implementation hack: spaces' /api/query (pythonQuery) only supports
-// findMany + count (no groupBy). So we:
-//   1. Resolve the workflow id via findMany on `workflow` model (by name
-//      or workflowType — either works).
-//   2. findMany over `workflowExecution` filtered by workflowId + date,
-//      pulling only the status column.
-//   3. Tally counts by status client-side.
-//
-// Filters applied:
-//   - tag = 'root' + parentWorkflowExecutionId IS NULL — exclude child /
-//     nested runs so we count user invocations, not internal sub-steps.
-//   - take: 1000 (pythonQuery MAX_TAKE). High-volume workflows that
-//     exceed this in the window get undercounted; tool result includes a
-//     `truncated: true` flag so the caller knows.
+// succeeded vs failed?"
+//   1. Resolve the workflow ids by name (workflowType needs no lookup).
+//   2. Spaces counts the runs since the window start, by status and by user
+//      (exact counts: `truncated` is always false). Child / nested runs are
+//      left out unless includeChildren, so we count user invocations, not
+//      internal sub-steps.
 const spacesWorkflowStats: ToolDef = {
   name: "spaces-workflow-stats",
   description:
@@ -6925,37 +5932,18 @@ const spacesWorkflowStats: ToolDef = {
       //   Tier 2 — case-insensitive contains (catches the drift),
       //   Tier 3 — return real candidate names so the caller can self-correct
       //            instead of a dead-end error.
-      // All operators (equals/contains/mode/not/in) are on the /api/query/claw
-      // validator allowlist, so this stays a pure Claw-side change.
-      type WfRow = { id: string; workflowName: string | null };
       let workflowIds: string[] = [];
       let resolvedWorkflowName: string | null = null;
       if (workflowName) {
         // Tier 1: case-insensitive exact.
-        let wfRows = (await interact({
-          model: "workflow",
-          operation: "findMany",
-          where: { workflowName: { equals: workflowName, mode: "insensitive" } },
-          take: 50,
-        })) as WfRow[];
+        let wfRows = await listClawWorkflows({ name: workflowName, limit: 50 });
         // Tier 2: case-insensitive partial.
         if (wfRows.length === 0) {
-          wfRows = (await interact({
-            model: "workflow",
-            operation: "findMany",
-            where: { workflowName: { contains: workflowName, mode: "insensitive" } },
-            take: 50,
-          })) as WfRow[];
+          wfRows = await listClawWorkflows({ nameContains: workflowName, limit: 50 });
         }
         // Tier 3: no match — surface real candidates rather than a dead end.
         if (wfRows.length === 0) {
-          const recent = (await interact({
-            model: "workflow",
-            operation: "findMany",
-            where: { workflowName: { not: null } },
-            orderBy: [{ updatedAt: "desc" }],
-            take: 30,
-          })) as WfRow[];
+          const recent = await listClawWorkflows({ named: true, limit: 30 });
           const candidates = [...new Set(recent.map((r) => r.workflowName).filter((n): n is string => !!n))];
           return ok(
             JSON.stringify(
@@ -6992,45 +5980,12 @@ const spacesWorkflowStats: ToolDef = {
         resolvedWorkflowName = wfRows[0]!.workflowName ?? null;
       }
 
-      // Build the execution filter.
-      const where: Record<string, unknown> = {
-        createdAt: { gte: since },
-      };
-      if (workflowIds.length > 0) where["workflowId"] = { in: workflowIds };
-      if (workflowType) where["workflowType"] = workflowType;
-      if (!includeChildren) {
-        where["tag"] = "root";
-        where["parentWorkflowExecutionId"] = null;
-      }
-
-      // Pull the execution rows (status field is all we need for the tally).
-      const rows = (await interact({
-        model: "workflowExecution",
-        operation: "findMany",
-        where,
-        // Spaces' pythonQuery Zod validator requires orderBy as an array
-        // (even with a single key). Sending `{createdAt: "desc"}` triggers
-        // `Expected array, received object` and the call 400s. Verified
-        // against prod logs 2026-06-02 19:15-19:33 — every workflow-stats
-        // call was failing here, agent fell back to memory-search.
-        orderBy: [{ createdAt: "desc" }],
-        take: 1000,
-      })) as Array<{ status?: string; createdAt?: string; createdBy?: string }>;
-
-      const truncated = rows.length >= 1000;
-      const byStatus = new Map<string, number>();
-      const byUser = new Map<string, number>();
-      let firstAt: string | null = null;
-      let lastAt: string | null = null;
-      for (const r of rows) {
-        const s = (r.status ?? "UNKNOWN").toUpperCase();
-        byStatus.set(s, (byStatus.get(s) ?? 0) + 1);
-        if (r.createdBy) byUser.set(r.createdBy, (byUser.get(r.createdBy) ?? 0) + 1);
-        if (r.createdAt) {
-          if (!lastAt || r.createdAt > lastAt) lastAt = r.createdAt;
-          if (!firstAt || r.createdAt < firstAt) firstAt = r.createdAt;
-        }
-      }
+      const stats = await getClawWorkflowStats({
+        workflowIds: workflowIds.length > 0 ? workflowIds : undefined,
+        workflowType: workflowType || undefined,
+        since,
+        includeChildren,
+      });
 
       const summary = {
         workflowName: resolvedWorkflowName ?? null,
@@ -7039,15 +5994,12 @@ const spacesWorkflowStats: ToolDef = {
         sinceDays,
         windowStart: since,
         includeChildren,
-        totalRuns: rows.length,
-        truncated,
-        byStatus: Object.fromEntries([...byStatus.entries()].sort((a, b) => b[1] - a[1])),
-        topUsersByRunCount: [...byUser.entries()]
-          .sort((a, b) => b[1] - a[1])
-          .slice(0, 10)
-          .map(([userId, count]) => ({ userId, count })),
-        firstRunAt: firstAt,
-        lastRunAt: lastAt,
+        totalRuns: stats.totalRuns,
+        truncated: false,
+        byStatus: Object.fromEntries(stats.byStatus.map((s) => [s.status, s.count])),
+        topUsersByRunCount: stats.topUsers,
+        firstRunAt: stats.firstRunAt,
+        lastRunAt: stats.lastRunAt,
       };
 
       return ok(JSON.stringify(summary, null, 2));
@@ -7219,7 +6171,7 @@ function directEntityIdLines(r: SearchResult): string {
 //
 // Deep-link ids the raw Vespa doc can't supply (mail → email→ticket join,
 // RCA/ticket-attachment → ticket, canvas viewAccessId fallback) are batch-
-// resolved through the ACL'd query gateway BEFORE the render pass, never
+// resolved through the ACL'd Claw reads BEFORE the render pass, never
 // patched in afterwards: the FE resolves a token with no exact chunkIndex
 // match to citations[0], so an optimistically-emitted token whose lookup later
 // failed would silently link to the WRONG source.
@@ -7611,7 +6563,7 @@ const onyxBenchSearch: ToolDef = {
  * different environment and the local ids match nothing in that index.
  *
  * Scope is deliberately narrow: ONLY the ACL + workspace guards of the direct
- * Vespa tools. The gateway-backed tools keep the real session identity, so
+ * Vespa tools. The tools that read Spaces' database keep the real session identity, so
  * they continue to work against local data instead of failing on an identity
  * that has no local Spaces session.
  *
@@ -7859,13 +6811,12 @@ const spacesVespaSearch: ToolDef = {
   },
 };
 
+/** Scheduled sends store their days as "0,1,…", 0 = Sunday. */
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
 // ── spaces-my-items (drafts + scheduled + email-drafts + bookmarks + pinned) ──
-// One consolidated READ-ONLY tool for the user's personal Spaces items — a `type`
-// param selects the surface. Everything is user-scoped by the /api/query/claw
-// gateway ACL (DraftMessagesACL / ScheduledMessagesACL / EmailDraftsACL /
-// BookmarksACL, and ConversationsACL for pinned) AND re-filtered here for defense
-// in depth. Bookmark/pinned targets are resolved through ACL'd lookups too, so an
-// item pointing at something the user can't access simply doesn't resolve.
+// One read-only tool for the user's own items; `type` selects the surface. Drafts, scheduled sends, email drafts
+// and bookmarks come from /api/users/claw/me; pinned threads and bookmark targets go through the ACL'd reads.
 const spacesMyItems: ToolDef = {
   name: "spaces-my-items",
   description:
@@ -7909,33 +6860,26 @@ const spacesMyItems: ToolDef = {
     },
     required: ["type"],
   },
-  handler: withToolErrors("my-items error", async (args, ctx) => {
+  handler: withToolErrors("my-items error", async (args) => {
       const type = String(args["type"] ?? "");
       const limit = Math.min(Math.max(Number(args["limit"] ?? 50), 1), 100);
       const offset = Math.max(Number(args["offset"] ?? 0), 0);
 
       if (type === "bookmarks") {
         const entityFilter = args["entityType"] ? String(args["entityType"]).toUpperCase() : undefined;
-        const rows = (await interact({
-          model: "bookmark",
-          operation: "findMany",
-          where: {
-            userId: ctx.userId,
-            isDeleted: { equals: false },
-            ...(entityFilter ? { entityType: { equals: entityFilter } } : {}),
-            ...(typeof args["completed"] === "boolean" ? { isCompleted: { equals: args["completed"] } } : {}),
-          },
-          orderBy: [{ createdAt: "desc" }],
-          take: limit,
-          skip: offset,
-        })) as Array<{ id: string; entityId?: string; entityType?: string; isCompleted?: boolean }>;
+        const rows = await listMyBookmarks({
+          entityType: entityFilter as "MESSAGE" | "CONVERSATION" | "TICKET" | "CANVAS" | undefined,
+          completed: typeof args["completed"] === "boolean" ? args["completed"] : undefined,
+          limit,
+          offset,
+        });
         if (rows.length === 0) return ok("No bookmarks.");
 
         // Batch-resolve each bookmarked target → title + deep-link, per type. Each
         // lookup is ACL-scoped (Conversations/Messages/Tickets/CanvasesACL), so a
         // target the user can no longer access just renders as an unresolved id.
         const ids = (t: string) =>
-          rows.filter((b) => b.entityType === t && b.entityId).map((b) => b.entityId!) as string[];
+          rows.filter((b) => b.entityType === t && b.entityId).map((b) => b.entityId);
         type Target = {
           title?: string | undefined;
           channelId?: string | undefined;
@@ -7948,12 +6892,7 @@ const spacesMyItems: ToolDef = {
 
         const convIds = ids("CONVERSATION");
         if (convIds.length > 0) {
-          const cs = (await interact({
-            model: "conversation",
-            operation: "findMany",
-            where: { conversationId: { in: convIds } },
-            take: convIds.length,
-          })) as Array<{ conversationId?: string; channelId?: string }>;
+          const cs = await getConversationsMeta(convIds);
           for (const c of cs)
             if (c.conversationId)
               target.set(`CONVERSATION:${c.conversationId}`, {
@@ -7963,12 +6902,8 @@ const spacesMyItems: ToolDef = {
         }
         const msgIds = ids("MESSAGE");
         if (msgIds.length > 0) {
-          const ms = (await interact({
-            model: "message",
-            operation: "findMany",
-            where: { messageId: { in: msgIds } },
-            take: msgIds.length,
-          })) as Array<{ messageId?: string; conversationId?: string; content?: string }>;
+          // A deleted message stays unresolved.
+          const ms = await getClawMessagesByIds(msgIds);
           const needConv = new Set<string>();
           for (const m of ms)
             if (m.messageId) {
@@ -7980,12 +6915,7 @@ const spacesMyItems: ToolDef = {
               if (m.conversationId) needConv.add(m.conversationId);
             }
           if (needConv.size > 0) {
-            const cs = (await interact({
-              model: "conversation",
-              operation: "findMany",
-              where: { conversationId: { in: [...needConv] } },
-              take: needConv.size,
-            })) as Array<{ conversationId?: string; channelId?: string }>;
+            const cs = await getConversationsMeta(needConv);
             const chOf = new Map(
               cs.filter((c) => c.conversationId).map((c) => [c.conversationId!, c.channelId] as const),
             );
@@ -7995,35 +6925,25 @@ const spacesMyItems: ToolDef = {
         }
         const ticketIds = ids("TICKET");
         if (ticketIds.length > 0) {
-          const ts = (await interact({
-            model: "ticket",
-            operation: "findMany",
-            where: { id: { in: ticketIds } },
-            take: ticketIds.length,
-          })) as Array<{ id?: string; xyneId?: string; title?: string; channelId?: string; convId?: string }>;
+          const ts = await resolveSpacesTicketRefs({ ids: ticketIds });
           for (const t of ts)
             if (t.id)
               target.set(`TICKET:${t.id}`, {
                 title: t.title,
                 xyneId: t.xyneId,
                 channelId: t.channelId,
-                conversationId: t.convId,
+                conversationId: t.conversationId,
               });
         }
         const canvasIds = ids("CANVAS");
         if (canvasIds.length > 0) {
-          const cvs = (await interact({
-            model: "canvas",
-            operation: "findMany",
-            where: { id: { in: canvasIds } },
-            take: canvasIds.length,
-          })) as Array<{ id?: string; title?: string; viewAccessId?: string; channelId?: string }>;
+          const cvs = await getClawCanvasesByIds(canvasIds);
           for (const c of cvs)
             if (c.id)
               target.set(`CANVAS:${c.id}`, {
-                title: c.title,
-                viewAccessId: c.viewAccessId,
-                channelId: c.channelId,
+                title: c.title ?? undefined,
+                viewAccessId: c.viewAccessId ?? undefined,
+                channelId: c.channelId ?? undefined,
               });
         }
 
@@ -8060,31 +6980,15 @@ const spacesMyItems: ToolDef = {
         // Pinned "messages" are pinned CONVERSATIONS (Conversation.pinned). ACL:
         // ConversationsACL scopes to threads in channels the user can access.
         const chFilter = args["channelId"] ? String(args["channelId"]) : undefined;
-        const rows = (await interact({
-          model: "conversation",
-          operation: "findMany",
-          where: { pinned: { equals: true }, ...(chFilter ? { channelId: { equals: chFilter } } : {}) },
-          orderBy: [{ lastActivityAt: "desc" }],
-          take: limit,
-          skip: offset,
-        })) as Array<{
-          conversationId?: string;
-          channelId?: string;
-          ticketId?: string;
-          initialMessageId?: string;
-        }>;
+        const rows = await listConversations({ pinned: true, ...(chFilter ? { channelIds: [chFilter] } : {}), limit, offset });
         if (rows.length === 0)
           return ok(chFilter ? "No pinned messages in that channel." : "No pinned messages.");
         // Preview the pinned thread's first message.
         const initIds = rows.map((r) => r.initialMessageId).filter((v): v is string => !!v);
         const preview = new Map<string, string>();
         if (initIds.length > 0) {
-          const ms = (await interact({
-            model: "message",
-            operation: "findMany",
-            where: { messageId: { in: initIds } },
-            take: initIds.length,
-          })) as Array<{ messageId?: string; content?: string }>;
+          // A deleted first message gives no preview.
+          const ms = await getClawMessagesByIds(initIds);
           for (const m of ms) if (m.messageId && m.content) preview.set(m.messageId, cleanSnippet(m.content));
         }
         const channelInfo = await resolveChannelInfo(
@@ -8117,22 +7021,7 @@ const spacesMyItems: ToolDef = {
 
       if (type === "scheduled") {
         const schedChannel = args["channelId"] ? String(args["channelId"]) : undefined;
-        const rows = (await interact({
-          model: "scheduledMessage",
-          operation: "findMany",
-          where: { createdBy: ctx.userId, ...(schedChannel ? { channelId: { equals: schedChannel } } : {}) },
-          orderBy: [{ updatedAt: "desc" }],
-          take: limit,
-          skip: offset,
-        })) as Array<{
-          id: string;
-          title?: string;
-          messageContent?: string;
-          channelId?: string;
-          daysOfWeek?: unknown;
-          scheduledTime?: string;
-          isActive?: boolean;
-        }>;
+        const rows = await listMyScheduledMessages({ channelId: schedChannel, limit, offset });
         if (rows.length === 0) return ok("No scheduled messages.");
         const channelInfo = await resolveChannelInfo(
           rows.map((r) => r.channelId).filter((v): v is string => !!v),
@@ -8144,8 +7033,10 @@ const spacesMyItems: ToolDef = {
           if (r.messageContent) parts.push(`  ${cleanSnippet(r.messageContent)}`);
           const sched: string[] = [];
           if (r.scheduledTime) sched.push(`at ${r.scheduledTime}`);
-          if (Array.isArray(r.daysOfWeek) && r.daysOfWeek.length > 0)
-            sched.push(`on ${(r.daysOfWeek as unknown[]).join(", ")}`);
+          // daysOfWeek "-" marks a monthly schedule.
+          if (r.daysOfWeek && r.daysOfWeek !== "-")
+            sched.push(`on ${r.daysOfWeek.split(",").map((d) => WEEKDAYS[Number(d)] ?? d).join(", ")}`);
+          else if (r.monthlyMode) sched.push(`monthly (${r.monthlyMode}${r.monthlyValue !== null ? ` ${r.monthlyValue}` : ""})`);
           if (sched.length > 0) parts.push(`  Schedule: ${sched.join(" ")}`);
           if (ch) parts.push(`  Channel: #${ch}`);
           if (r.channelId) parts.push(`  channelId: ${r.channelId}`);
@@ -8163,23 +7054,9 @@ const spacesMyItems: ToolDef = {
       // email-drafts are per-desk in the UI, so honor an optional channelId scope.
       const isEmail = type === "email-drafts";
       const draftChannel = isEmail && args["channelId"] ? String(args["channelId"]) : undefined;
-      const rows = (await interact({
-        model: isEmail ? "emailDraft" : "draftMessage",
-        operation: "findMany",
-        where: { userId: ctx.userId, ...(draftChannel ? { channelId: { equals: draftChannel } } : {}) },
-        orderBy: [{ updatedAt: "desc" }],
-        take: limit,
-        skip: offset,
-      })) as Array<{
-        id: string;
-        channelId?: string;
-        conversationId?: string;
-        content?: string;
-        draftContent?: string;
-        hasAttachment?: boolean;
-        autoDraftStatus?: string;
-        updatedAt?: string;
-      }>;
+      const rows: Array<Partial<SpacesDraft & SpacesEmailDraft>> = isEmail
+        ? await listMyEmailDrafts({ channelId: draftChannel, limit, offset })
+        : await listMyDrafts({ limit, offset });
       if (rows.length === 0) return ok(isEmail ? "No email drafts." : "No drafts.");
       const channelInfo = await resolveChannelInfo(
         rows.map((r) => r.channelId).filter((v): v is string => !!v),
@@ -8212,18 +7089,8 @@ const spacesMyItems: ToolDef = {
 };
 
 // ── spaces-saved-views (Project / Ticket board "Views") ──────────────
-// READ-ONLY list of the user's SAVED VIEWS — the named filter presets shown in
-// the VIEWS panel of a Tickets/Project board (e.g. a "Created By" view). Data
-// model: SavedUserConfiguration (the view: name, board = contextId, visibility,
-// isStarred) + SavedUserConfigurationValue (the stored filter rows:
-// entityName/fieldName/fieldValue). Both are exposed through the /api/query/claw
-// gateway and MUST be ACL-scoped there (SavedUserConfigurationsACL /
-// SavedUserConfigurationValuesACL → userId === ctx.userId OR visibility PUBLIC).
-//
-// NOTE: the gateway AST strips `include`/`select`, so the view's filter rows can
-// only be fetched with a SECOND query against `savedUserConfigurationValue` —
-// hence the two interact() calls below. Each view's filters are returned so the
-// agent can reproduce the same filtering with spaces-tickets.
+// The user's saved board views (own or PUBLIC) with their filter rows, from /api/users/claw/me/saved-views, so the
+// agent can repeat the same filtering with spaces-tickets.
 const spacesSavedViews: ToolDef = {
   name: "spaces-saved-views",
   description:
@@ -8262,53 +7129,17 @@ const spacesSavedViews: ToolDef = {
       const nameFilter = args["name"] ? String(args["name"]) : undefined;
       const starredOnly = args["starredOnly"] === true;
 
-      // 1) The views themselves (ACL: own + PUBLIC). No `include` — the gateway
-      //    strips it — so filters come from a second query below.
-      const views = (await interact({
-        model: "savedUserConfiguration",
-        operation: "findMany",
-        where: {
-          ...(contextId ? { contextId: { equals: contextId } } : {}),
-          ...(nameFilter ? { name: { contains: nameFilter, mode: "insensitive" } } : {}),
-          ...(starredOnly ? { isStarred: { equals: true } } : {}),
-        },
-        orderBy: [{ isStarred: "desc" }, { updatedAt: "desc" }],
-        take: limit,
-        skip: offset,
-      })) as Array<{
-        id: string;
-        name?: string;
-        contextType?: string;
-        contextId?: string;
-        visibility?: string;
-        isStarred?: boolean;
-        userId?: string;
-        updatedAt?: string;
-      }>;
+      // The views (ACL: own + PUBLIC), starred first then last changed, each
+      // with its stored filter rows in the order they were saved.
+      const views = await listMySavedViews({
+        contextId,
+        name: nameFilter,
+        starredOnly: starredOnly || undefined,
+        limit,
+        offset,
+      });
 
       if (views.length === 0) return ok(contextId ? "No saved views on that board." : "No saved views.");
-
-      // 2) Stored filter rows for those views. ACL scopes via the parent config,
-      //    so only rows under views you can read come back.
-      const configIds = views.map((v) => v.id);
-      const values = (await interact({
-        model: "savedUserConfigurationValue",
-        operation: "findMany",
-        where: { configId: { in: configIds } },
-        orderBy: [{ createdAt: "asc" }],
-        take: 1000,
-      })) as Array<{ configId?: string; entityName?: string; fieldName?: string; fieldValue?: string }>;
-
-      const valuesByConfig = new Map<
-        string,
-        Array<{ entityName?: string; fieldName?: string; fieldValue?: string }>
-      >();
-      for (const v of values) {
-        if (!v.configId) continue;
-        const list = valuesByConfig.get(v.configId) ?? [];
-        list.push(v);
-        valuesByConfig.set(v.configId, list);
-      }
 
       const lines = views.map((view, idx) => {
         const shared = view.userId && view.userId !== ctx.userId;
@@ -8319,7 +7150,7 @@ const spacesSavedViews: ToolDef = {
           `${shared ? " (shared by another user)" : ""}`;
         const parts = [head];
         if (view.contextId) parts.push(`  boardId (contextId): ${view.contextId}`);
-        const vals = valuesByConfig.get(view.id) ?? [];
+        const vals = view.filters;
         if (vals.length > 0) {
           parts.push(`  Filters (${vals.length}):`);
           for (const v of vals)
@@ -9036,30 +7867,7 @@ function clipJson(value: unknown, max = 600): string {
   return text.length > max ? `${text.slice(0, max)}… [truncated, ${text.length} chars]` : text;
 }
 
-interface WorkflowRow {
-  id: string;
-  workflowName: string | null;
-  status: string;
-  eventType: string | null;
-  context: string | null;
-  metadata: string | null;
-  createdAt: string;
-  updatedAt: string;
-}
-
 const AUTOMATION_WORKFLOW_TYPE = "Automations";
-
-function parseJsonObject(raw: string | null): Record<string, unknown> {
-  if (!raw) return {};
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : {};
-  } catch {
-    return {};
-  }
-}
 
 // Tool args arrive as a string or an array; accept both.
 function asList(value: unknown): string[] {
@@ -9083,13 +7891,8 @@ async function userLabels(ids: string[]): Promise<Map<string, string>> {
   const labels = new Map<string, string>();
   if (unique.length === 0) return labels;
   try {
-    const users = (await interact({
-      model: "user",
-      operation: "findMany",
-      where: { id: { in: unique } },
-      take: unique.length,
-    })) as Array<{ id: string; name?: string | null; email?: string | null }>;
-    for (const u of users ?? []) labels.set(u.id, `${u.name ?? "(no name)"} <${u.email ?? "no email"}> (${u.id})`);
+    const users = await getUsersByIds(unique);
+    for (const u of users) labels.set(u.id, `${u.name ?? "(no name)"} <${u.email ?? "no email"}> (${u.id})`);
   } catch {
     // Names are a convenience; the ids still identify the authors.
   }
@@ -9180,12 +7983,7 @@ const spacesAutomationsList: ToolDef = {
   },
   handler: withToolErrors("Automations list error", async (args, ctx) => {
     const statuses = asList(args["statuses"]);
-    const where: Record<string, unknown> = {
-      workflowType: { equals: AUTOMATION_WORKFLOW_TYPE },
-      status: { in: statuses.length > 0 ? statuses : DEFAULT_AUTOMATION_STATUSES },
-    };
     const triggerTypes = asList(args["triggerTypes"]);
-    if (triggerTypes.length > 0) where["eventType"] = { in: triggerTypes };
     const dateField = args["dateField"] === "updatedAt" ? "updatedAt" : "createdAt";
     const range: Record<string, string> = {};
     for (const [key, op] of [["from", "gte"], ["to", "lte"]] as const) {
@@ -9194,38 +7992,41 @@ const spacesAutomationsList: ToolDef = {
       if (!iso) return err(`${key} must be ISO-8601 or epoch milliseconds, not "${String(args[key])}".`);
       range[op] = iso;
     }
-    if (Object.keys(range).length > 0) where[dateField] = range;
+    const referencesId = String(args["referencesId"] ?? "").trim();
 
-    // The gateway cannot OR conditions or test the JSON config, so — like the
-    // Automations screen — fetch the workspace's automations and filter here.
-    const rows = ((await interact({
-      model: "workflow",
-      operation: "findMany",
-      where,
-      orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
-      take: AUTOMATION_SCAN_CAP,
-    })) as WorkflowRow[] | null) ?? [];
+    // Like the Automations screen, fetch the workspace's automations (most
+    // recently updated first, 500 per read) and filter here; Spaces matches
+    // referencesId (a text match on the config).
+    const rows: ClawWorkflow[] = [];
+    for (let at = 0; at < AUTOMATION_SCAN_CAP; at += 500) {
+      const batch = await listClawWorkflows({
+        workflowType: AUTOMATION_WORKFLOW_TYPE,
+        statuses: statuses.length > 0 ? statuses : DEFAULT_AUTOMATION_STATUSES,
+        eventTypes: triggerTypes,
+        referencesId: referencesId || undefined,
+        dateField,
+        from: range["gte"],
+        to: range["lte"],
+        limit: 500,
+        offset: at,
+      });
+      rows.push(...batch);
+      if (batch.length < 500) break;
+    }
 
     const query = String(args["query"] ?? "").trim().toLowerCase();
     const channelIds = asList(args["channelIds"]);
     const createdBy = asList(args["createdBy"]);
-    const referencesId = String(args["referencesId"] ?? "").trim();
 
     const items = rows
-      .map((row) => {
-        const config = parseJsonObject(row.context);
-        const metadata = parseJsonObject(row.metadata);
-        const trigger = (config["trigger"] ?? {}) as { type?: string; config?: Record<string, unknown> };
-        const rawChannels = trigger.config?.["channelIds"];
-        return {
-          row,
-          triggerType: trigger.type || row.eventType || "(no trigger)",
-          channels: Array.isArray(rawChannels) ? rawChannels.map(String) : [],
-          steps: Array.isArray(config["steps"]) ? (config["steps"] as unknown[]).length : 0,
-          author: metadata["createdById"] ? String(metadata["createdById"]) : "",
-          description: metadata["description"] ? String(metadata["description"]) : "",
-        };
-      })
+      .map((row) => ({
+        row,
+        triggerType: row.trigger?.type || row.eventType || "(no trigger)",
+        channels: row.trigger?.channelIds ?? [],
+        steps: row.stepCount,
+        author: row.authorId ?? "",
+        description: row.description ?? "",
+      }))
       .filter((a) => {
         // Same rule as the Automations screen: drafts and proposals are private to their author.
         if ((a.row.status === "DRAFT" || a.row.status === "PENDING_APPROVAL") && a.author !== ctx.userId) return false;
@@ -9234,7 +8035,6 @@ const spacesAutomationsList: ToolDef = {
         }
         if (channelIds.length > 0 && !channelIds.some((id) => a.channels.includes(id))) return false;
         if (createdBy.length > 0 && !createdBy.includes(a.author)) return false;
-        if (referencesId && !(a.row.context ?? "").includes(referencesId)) return false;
         return true;
       });
 

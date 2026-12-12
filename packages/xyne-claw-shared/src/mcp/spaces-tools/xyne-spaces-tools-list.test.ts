@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  interact: vi.fn(),
   spacesFetchBuffer: vi.fn(),
   spacesFetch: vi.fn(),
   spacesFetchText: vi.fn(),
@@ -10,18 +9,35 @@ const mocks = vi.hoisted(() => ({
   appFetch: vi.fn(),
 }));
 
+// The typed Spaces reads the tools make (../spaces-api/*).
+const api = vi.hoisted(() => ({
+  listSpacesProjects: vi.fn(),
+  listSpacesBoards: vi.fn(),
+  listSpacesTickets: vi.fn(),
+  resolveSpacesTicketRefs: vi.fn(),
+  listChannels: vi.fn(),
+  channelInfo: vi.fn(),
+  listUsers: vi.fn(),
+  getUsersByIds: vi.fn(),
+  listMyActivity: vi.fn(),
+  listMyScheduledMessages: vi.fn(),
+  listClawCanvases: vi.fn(),
+  listClawCalls: vi.fn(),
+  listClawWorkflows: vi.fn(),
+  listConversationEmails: vi.fn(),
+}));
+
 vi.mock("../xyne-spaces-client.js", () => mocks);
+vi.mock("../spaces-api/tickets.js", () => api);
+vi.mock("../spaces-api/channels.js", () => api);
+vi.mock("../spaces-api/users.js", () => api);
+vi.mock("../spaces-api/canvases-calls.js", () => api);
+vi.mock("../spaces-api/conversations.js", () => api);
 
 process.env["ENCRYPTION_KEY"] ||= "00".repeat(32);
 process.env["XYNE_CLAW_URL"] = "http://claw.local";
 // Ticket links in the snapshot are built from the public Spaces URL.
 process.env["PUBLIC_SPACES_URL"] = "http://localhost:3001";
-
-type InteractParams = { model: string };
-
-function mockModels(map: Record<string, unknown>) {
-  mocks.interact.mockImplementation(async (params: InteractParams) => map[params.model] ?? []);
-}
 
 async function loadTool(name: string) {
   const mod = await import("./xyne-spaces-tools.js");
@@ -34,29 +50,51 @@ const ctx = { userId: "u1", authMode: "user" as const };
 
 beforeEach(() => {
   vi.clearAllMocks();
+  api.channelInfo.mockResolvedValue([]);
+  api.getUsersByIds.mockResolvedValue([]);
+  api.resolveSpacesTicketRefs.mockResolvedValue([]);
+});
+
+describe.each([
+  ["spaces-projects", "listSpacesProjects", [], {}, "No projects found."],
+  ["spaces-boards", "listSpacesBoards", [], {}, "No boards found."],
+  ["spaces-channels", "listChannels", { channels: [], hasMore: false }, {}, "No channels found."],
+  ["spaces-users", "listUsers", [], { nameOrEmail: "nobody" }, 'No users found matching "nobody".'],
+  ["spaces-canvases", "listClawCanvases", [], {}, "No canvases found."],
+  ["spaces-calls", "listClawCalls", { calls: [], users: [] }, {}, "No calls found."],
+  ["spaces-tickets", "listSpacesTickets", { tickets: [], unresolved: [] }, {}, "No tickets found."],
+  ["spaces-activity", "listMyActivity", [], {}, "No activity found."],
+  ["spaces-emails", "listConversationEmails", [], { conversationId: "conv-none" }, "No emails found for conversation conv-none."],
+  ["spaces-my-items", "listMyScheduledMessages", [], { type: "scheduled" }, "No scheduled messages."],
+] as const)("%s", (name, fn, empty, args, message) => {
+  it("returns a no-results message when empty", async () => {
+    api[fn].mockResolvedValue(empty);
+    const result = await (await loadTool(name)).handler({ ...args }, ctx);
+    expect(result.isError).toBeUndefined();
+    expect(result.content[0]?.text).toBe(message);
+  });
 });
 
 describe("spaces-projects", () => {
   it("lists projects", async () => {
-    mockModels({
-      project: [
-        {
-          id: "proj-1",
-          name: "Project Alpha",
-          code: "ALPHA",
-          description: "Core platform migration",
-          createdAt: "2026-01-01T00:00:00.000Z",
-          updatedAt: "2026-01-05T00:00:00.000Z",
-        },
-        {
-          id: "proj-2",
-          name: "Project Beta",
-          code: "BETA",
-          createdAt: "2026-02-01T00:00:00.000Z",
-          updatedAt: "2026-02-10T00:00:00.000Z",
-        },
-      ],
-    });
+    api.listSpacesProjects.mockResolvedValue([
+      {
+        id: "proj-1",
+        name: "Project Alpha",
+        code: "ALPHA",
+        description: "Core platform migration",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-05T00:00:00.000Z",
+      },
+      {
+        id: "proj-2",
+        name: "Project Beta",
+        code: "BETA",
+        description: null,
+        createdAt: "2026-02-01T00:00:00.000Z",
+        updatedAt: "2026-02-10T00:00:00.000Z",
+      },
+    ]);
 
     const tool = await loadTool("spaces-projects");
     const result = await tool.handler({ limit: 10 }, ctx);
@@ -77,37 +115,28 @@ describe("spaces-projects", () => {
     `);
   });
 
-  it("returns a no-results message when empty", async () => {
-    mockModels({ project: [] });
-    const tool = await loadTool("spaces-projects");
-    const result = await tool.handler({}, ctx);
-    const text = result.content[0]?.text ?? "";
-
-    expect(result.isError).toBeUndefined();
-    expect(text).toMatchInlineSnapshot(`"No projects found."`);
-  });
 });
 
 describe("spaces-boards", () => {
   it("lists boards", async () => {
-    mockModels({
-      board: [
-        {
-          id: "board-1",
-          name: "Sprint Board",
-          description: "Active sprint tracking",
-          projectId: "proj-1",
-          project: { name: "Project Alpha" },
-          updatedAt: "2026-03-01T00:00:00.000Z",
-        },
-        {
-          id: "board-2",
-          name: "Backlog",
-          project: { name: "Project Alpha" },
-          updatedAt: "2026-03-05T00:00:00.000Z",
-        },
-      ],
-    });
+    api.listSpacesBoards.mockResolvedValue([
+      {
+        id: "board-1",
+        name: "Sprint Board",
+        description: "Active sprint tracking",
+        projectId: "proj-1",
+        projectName: "Project Alpha",
+        updatedAt: "2026-03-01T00:00:00.000Z",
+      },
+      {
+        id: "board-2",
+        name: "Backlog",
+        description: null,
+        projectId: "proj-1",
+        projectName: "Project Alpha",
+        updatedAt: "2026-03-05T00:00:00.000Z",
+      },
+    ]);
 
     const tool = await loadTool("spaces-boards");
     const result = await tool.handler({ limit: 10 }, ctx);
@@ -130,21 +159,12 @@ describe("spaces-boards", () => {
     `);
   });
 
-  it("returns a no-results message when empty", async () => {
-    mockModels({ board: [] });
-    const tool = await loadTool("spaces-boards");
-    const result = await tool.handler({}, ctx);
-    const text = result.content[0]?.text ?? "";
-
-    expect(result.isError).toBeUndefined();
-    expect(text).toMatchInlineSnapshot(`"No boards found."`);
-  });
 });
 
 describe("spaces-channels", () => {
   it("lists channels", async () => {
-    mockModels({
-      channel: [
+    api.listChannels.mockResolvedValue({
+      channels: [
         {
           id: "chan-1",
           name: "general",
@@ -152,38 +172,35 @@ describe("spaces-channels", () => {
           type: "DEFAULT",
           scopeType: "DEFAULT",
           visibility: "PUBLIC",
-          participantCount: 0,
+          projectId: "proj-1",
           createdAt: "2026-01-01T00:00:00.000Z",
           updatedAt: "2026-01-10T00:00:00.000Z",
           lastActivityAt: "2026-01-15T00:00:00.000Z",
           createdBy: "user-1",
+          creator: { name: "Asha Rao", email: "asha@example.com" },
           isArchived: false,
-          project: { name: "Project Alpha" },
+          memberCount: 2,
+          latestConversationId: "conv-1",
         },
         {
           id: "chan-2",
           name: "eng-team",
+          description: null,
           type: "DEFAULT",
           scopeType: "DEFAULT",
           visibility: "PRIVATE",
-          participantCount: 0,
+          projectId: "proj-1",
           createdAt: "2026-02-01T00:00:00.000Z",
           updatedAt: "2026-02-10T00:00:00.000Z",
           lastActivityAt: "2026-02-12T00:00:00.000Z",
           createdBy: "user-2",
+          creator: { name: "Ravi Kumar", email: "ravi@example.com" },
           isArchived: false,
+          memberCount: 1,
+          latestConversationId: null,
         },
       ],
-      channelParticipant: [
-        { channelId: "chan-1", userId: "user-1" },
-        { channelId: "chan-1", userId: "user-2" },
-        { channelId: "chan-2", userId: "user-2" },
-      ],
-      user: [
-        { id: "user-1", name: "Asha Rao", email: "asha@example.com" },
-        { id: "user-2", name: "Ravi Kumar", email: "ravi@example.com" },
-      ],
-      conversation: [{ conversationId: "conv-1", channelId: "chan-1", lastActivityAt: "2026-01-15T00:00:00.000Z" }],
+      hasMore: false,
     });
 
     const tool = await loadTool("spaces-channels");
@@ -198,7 +215,6 @@ describe("spaces-channels", () => {
         Company-wide announcements
         Members: 2
         Created by: Asha Rao <asha@example.com> (id: user-1)
-        Project: Project Alpha
         Created: 1/1/2026, 5:30:00 am IST · Updated: 10/1/2026, 5:30:00 am IST · Last active: 15/1/2026, 5:30:00 am IST
         Latest thread ConversationID: conv-1
         ID: chan-1
@@ -211,41 +227,30 @@ describe("spaces-channels", () => {
     `);
   });
 
-  it("returns a no-results message when empty", async () => {
-    mockModels({ channel: [] });
-    const tool = await loadTool("spaces-channels");
-    const result = await tool.handler({}, ctx);
-    const text = result.content[0]?.text ?? "";
-
-    expect(result.isError).toBeUndefined();
-    expect(text).toMatchInlineSnapshot(`"No channels found."`);
-  });
 });
 
 describe("spaces-users", () => {
   it("lists users matching a name", async () => {
-    mockModels({
-      user: [
-        {
-          id: "user-1",
-          name: "Asha Rao",
-          email: "asha@example.com",
-          status: "ACTIVE",
-          userType: "MEMBER",
-          role: "Engineer",
-          createdAt: "2025-06-01T00:00:00.000Z",
-          lastActiveAt: "2026-08-01T00:00:00.000Z",
-        },
-        {
-          id: "user-2",
-          name: "Asha Mehta",
-          email: "asha.mehta@example.com",
-          status: "INACTIVE",
-          userType: "MEMBER",
-          leftAt: "2026-05-01T00:00:00.000Z",
-        },
-      ],
-    });
+    api.listUsers.mockResolvedValue([
+      {
+        id: "user-1",
+        name: "Asha Rao",
+        email: "asha@example.com",
+        status: "ACTIVE",
+        userType: "MEMBER",
+        role: "Engineer",
+        createdAt: "2025-06-01T00:00:00.000Z",
+        lastActiveAt: "2026-08-01T00:00:00.000Z",
+      },
+      {
+        id: "user-2",
+        name: "Asha Mehta",
+        email: "asha.mehta@example.com",
+        status: "INACTIVE",
+        userType: "MEMBER",
+        leftAt: "2026-05-01T00:00:00.000Z",
+      },
+    ]);
 
     const tool = await loadTool("spaces-users");
     const result = await tool.handler({ nameOrEmail: "Asha" }, ctx);
@@ -264,40 +269,29 @@ describe("spaces-users", () => {
     `);
   });
 
-  it("returns a no-results message when empty", async () => {
-    mockModels({ user: [] });
-    const tool = await loadTool("spaces-users");
-    const result = await tool.handler({ nameOrEmail: "nobody" }, ctx);
-    const text = result.content[0]?.text ?? "";
-
-    expect(result.isError).toBeUndefined();
-    expect(text).toMatchInlineSnapshot(`"No users found matching "nobody"."`);
-  });
 });
 
 describe("spaces-canvases", () => {
   it("lists canvases", async () => {
-    mockModels({
-      canvas: [
-        {
-          id: "canvas-1",
-          title: "Q3 Roadmap",
-          docType: "DOC",
-          visibility: "PUBLIC",
-          channelId: "chan-1",
-          createdBy: "user-1",
-          lastEditedAt: "2026-03-01T00:00:00.000Z",
-          viewAccessId: "view-1",
-        },
-        {
-          id: "canvas-2",
-          title: "Design Review Slides",
-          docType: "SLIDES",
-          visibility: "PRIVATE",
-          updatedAt: "2026-03-05T00:00:00.000Z",
-        },
-      ],
-    });
+    api.listClawCanvases.mockResolvedValue([
+      {
+        id: "canvas-1",
+        title: "Q3 Roadmap",
+        docType: "DOC",
+        visibility: "PUBLIC",
+        channelId: "chan-1",
+        createdBy: "user-1",
+        lastEditedAt: "2026-03-01T00:00:00.000Z",
+        viewAccessId: "view-1",
+      },
+      {
+        id: "canvas-2",
+        title: "Design Review Slides",
+        docType: "SLIDES",
+        visibility: "PRIVATE",
+        updatedAt: "2026-03-05T00:00:00.000Z",
+      },
+    ]);
 
     const tool = await loadTool("spaces-canvases");
     const result = await tool.handler({ limit: 10 }, ctx);
@@ -321,21 +315,12 @@ describe("spaces-canvases", () => {
     `);
   });
 
-  it("returns a no-results message when empty", async () => {
-    mockModels({ canvas: [] });
-    const tool = await loadTool("spaces-canvases");
-    const result = await tool.handler({}, ctx);
-    const text = result.content[0]?.text ?? "";
-
-    expect(result.isError).toBeUndefined();
-    expect(text).toMatchInlineSnapshot(`"No canvases found."`);
-  });
 });
 
 describe("spaces-calls", () => {
   it("lists calls", async () => {
-    mockModels({
-      call: [
+    api.listClawCalls.mockResolvedValue({
+      calls: [
         {
           id: "call-1",
           externalId: "ext-1",
@@ -346,22 +331,22 @@ describe("spaces-calls", () => {
           organizerId: "user-1",
           createdByUserId: "user-1",
           aiSummary: "Discussed Q3 roadmap and blockers.",
-          transcript: "storage://transcript-1",
+          hasTranscript: true,
           startsAt: "2026-04-01T09:00:00.000Z",
           endsAt: "2026-04-01T09:30:00.000Z",
-          metadata: { conversationId: "conv-1" },
+          conversationId: "conv-1",
+          participants: [
+            { userId: "user-1", displayName: null, isExternal: false, response: "ACCEPTED", meetingStatus: "JOINED" },
+            { userId: "user-2", displayName: null, isExternal: false, response: "ACCEPTED", meetingStatus: "JOINED" },
+          ],
         },
       ],
-      callParticipant: [
-        { callId: "call-1", userId: "user-1", response: "ACCEPTED" },
-        { callId: "call-1", userId: "user-2", response: "ACCEPTED" },
-      ],
-      user: [
+      users: [
         { id: "user-1", name: "Asha Rao", email: "asha@example.com" },
         { id: "user-2", name: "Ravi Kumar", email: "ravi@example.com" },
       ],
-      channel: [{ id: "chan-1", name: "general", scopeType: "DEFAULT", type: "DEFAULT" }],
     });
+    api.channelInfo.mockResolvedValue([{ id: "chan-1", name: "general", scopeType: "DEFAULT", type: "DEFAULT" }]);
 
     const tool = await loadTool("spaces-calls");
     const result = await tool.handler({ limit: 10 }, ctx);
@@ -384,21 +369,12 @@ describe("spaces-calls", () => {
     `);
   });
 
-  it("returns a no-results message when empty", async () => {
-    mockModels({ call: [] });
-    const tool = await loadTool("spaces-calls");
-    const result = await tool.handler({}, ctx);
-    const text = result.content[0]?.text ?? "";
-
-    expect(result.isError).toBeUndefined();
-    expect(text).toMatchInlineSnapshot(`"No calls found."`);
-  });
 });
 
 describe("spaces-tickets", () => {
   it("lists tickets", async () => {
-    mockModels({
-      ticket: [
+    api.listSpacesTickets.mockResolvedValue({
+      tickets: [
         {
           id: "ticket-1",
           xyneId: "XYNE-101",
@@ -407,12 +383,14 @@ describe("spaces-tickets", () => {
           priority: "HIGH",
           stageName: "In Progress",
           assignedTo: "user-1",
-          assignedToUser: { name: "Asha Rao", email: "asha@example.com" },
+          assignedToUser: { id: "user-1", name: "Asha Rao", email: "asha@example.com" },
           createdBy: "user-2",
-          createdByUser: { name: "Ravi Kumar", email: "ravi@example.com" },
-          board: { name: "Sprint Board" },
-          project: { name: "Project Alpha" },
-          tags: [{ name: "urgent" }],
+          createdByUser: { id: "user-2", name: "Ravi Kumar", email: "ravi@example.com" },
+          board: { id: "board-1", name: "Sprint Board" },
+          project: { id: "proj-1", name: "Project Alpha" },
+          tags: ["urgent"],
+          relatedTickets: [],
+          customFields: [],
           channelId: "chan-1",
           conversationId: "conv-1",
           createdAt: "2026-05-01T00:00:00.000Z",
@@ -424,13 +402,16 @@ describe("spaces-tickets", () => {
           title: "Add dark mode toggle",
           statusV2: "TODO",
           priority: "LOW",
+          tags: [],
+          relatedTickets: [],
+          customFields: [],
           createdAt: "2026-05-03T00:00:00.000Z",
           updatedAt: "2026-05-03T00:00:00.000Z",
         },
       ],
-      formEntityValues: [],
-      channel: [{ id: "chan-1", name: "general", scopeType: "DEFAULT", type: "DEFAULT" }],
+      unresolved: [],
     });
+    api.channelInfo.mockResolvedValue([{ id: "chan-1", name: "general", scopeType: "DEFAULT", type: "DEFAULT" }]);
 
     const tool = await loadTool("spaces-tickets");
     const result = await tool.handler({ limit: 10 }, ctx);
@@ -456,42 +437,39 @@ describe("spaces-tickets", () => {
     `);
   });
 
-  it("returns a no-results message when empty", async () => {
-    mockModels({ ticket: [], formEntityValues: [] });
+  it("lists live tickets only, and names a person filter that matched no user", async () => {
+    api.listSpacesTickets.mockResolvedValue({ tickets: [], unresolved: ["gone@example.com"] });
     const tool = await loadTool("spaces-tickets");
-    const result = await tool.handler({}, ctx);
-    const text = result.content[0]?.text ?? "";
+    const text = (await tool.handler({ assignedTo: "gone@example.com" }, ctx)).content[0]?.text ?? "";
 
-    expect(result.isError).toBeUndefined();
-    expect(text).toMatchInlineSnapshot(`"No tickets found."`);
+    expect(api.listSpacesTickets).toHaveBeenCalledWith(expect.objectContaining({ archived: false }));
+    expect(text).toBe("No user found for assignedTo='gone@example.com'.");
   });
 });
 
 describe("spaces-activity", () => {
   it("lists activity entries", async () => {
-    mockModels({
-      activity: [
-        {
-          id: "act-1",
-          actorAction: "mentioned_user",
-          classification: "ACTIONABLE",
-          isRead: false,
-          createdAt: "2026-06-01T10:00:00.000Z",
-          channelId: "chan-1",
-          conversationId: "conv-1",
-          messageId: "msg-1",
-          actorId: "user-1",
-        },
-        {
-          id: "act-2",
-          actorAction: "replied",
-          isRead: true,
-          createdAt: "2026-06-02T10:00:00.000Z",
-          actorId: "user-2",
-        },
-      ],
-      channel: [{ id: "chan-1", name: "general", scopeType: "DEFAULT", type: "DEFAULT" }],
-    });
+    api.listMyActivity.mockResolvedValue([
+      {
+        id: "act-1",
+        actorAction: "mentioned_user",
+        classification: "ACTIONABLE",
+        isRead: false,
+        createdAt: "2026-06-01T10:00:00.000Z",
+        channelId: "chan-1",
+        conversationId: "conv-1",
+        messageId: "msg-1",
+        actorId: "user-1",
+      },
+      {
+        id: "act-2",
+        actorAction: "replied",
+        isRead: true,
+        createdAt: "2026-06-02T10:00:00.000Z",
+        actorId: "user-2",
+      },
+    ]);
+    api.channelInfo.mockResolvedValue([{ id: "chan-1", name: "general", scopeType: "DEFAULT", type: "DEFAULT" }]);
 
     const tool = await loadTool("spaces-activity");
     const result = await tool.handler({ limit: 10 }, ctx);
@@ -508,51 +486,40 @@ describe("spaces-activity", () => {
     `);
   });
 
-  it("returns a no-results message when empty", async () => {
-    mockModels({ activity: [] });
-    const tool = await loadTool("spaces-activity");
-    const result = await tool.handler({}, ctx);
-    const text = result.content[0]?.text ?? "";
-
-    expect(result.isError).toBeUndefined();
-    expect(text).toMatchInlineSnapshot(`"No activity found."`);
-  });
 });
 
 describe("spaces-emails", () => {
   it("lists the email thread for a conversation", async () => {
-    mockModels({
-      email: [
-        {
-          id: "email-1",
-          type: "DEFAULT",
-          subject: "Order delayed",
-          body: "<p>My order has not arrived yet.</p>",
-          to: ["support@example.com"],
-          from: "customer@example.com",
-          cc: [],
-          bcc: [],
-          conversationId: "conv-1",
-          channelId: "chan-1",
-          createdAt: "2026-07-01T08:00:00.000Z",
-        },
-        {
-          id: "email-2",
-          type: "OUTBOUND",
-          subject: "Re: Order delayed",
-          body: "<p>We are looking into it.</p>",
-          to: ["customer@example.com"],
-          from: "support@example.com",
-          cc: [],
-          bcc: [],
-          conversationId: "conv-1",
-          channelId: "chan-1",
-          createdAt: "2026-07-01T09:00:00.000Z",
-        },
-      ],
-      ticket: [{ conversationId: "conv-1", xyneId: "XYNE-200" }],
-      channel: [{ id: "chan-1", name: "support", scopeType: "DEFAULT", type: "EMAIL" }],
-    });
+    api.listConversationEmails.mockResolvedValue([
+      {
+        id: "email-1",
+        type: "DEFAULT",
+        subject: "Order delayed",
+        body: "<p>My order has not arrived yet.</p>",
+        to: ["support@example.com"],
+        from: "customer@example.com",
+        cc: [],
+        bcc: [],
+        conversationId: "conv-1",
+        channelId: "chan-1",
+        createdAt: "2026-07-01T08:00:00.000Z",
+      },
+      {
+        id: "email-2",
+        type: "OUTBOUND",
+        subject: "Re: Order delayed",
+        body: "<p>We are looking into it.</p>",
+        to: ["customer@example.com"],
+        from: "support@example.com",
+        cc: [],
+        bcc: [],
+        conversationId: "conv-1",
+        channelId: "chan-1",
+        createdAt: "2026-07-01T09:00:00.000Z",
+      },
+    ]);
+    api.resolveSpacesTicketRefs.mockResolvedValue([{ id: "t-200", conversationId: "conv-1", channelId: "chan-1", xyneId: "XYNE-200" }]);
+    api.channelInfo.mockResolvedValue([{ id: "chan-1", name: "support", scopeType: "DEFAULT", type: "EMAIL" }]);
 
     const tool = await loadTool("spaces-emails");
     const result = await tool.handler({ conversationId: "conv-1", limit: 10 }, ctx);
@@ -578,38 +545,29 @@ describe("spaces-emails", () => {
     `);
   });
 
-  it("returns a no-results message when empty", async () => {
-    mockModels({ email: [] });
-    const tool = await loadTool("spaces-emails");
-    const result = await tool.handler({ conversationId: "conv-none" }, ctx);
-    const text = result.content[0]?.text ?? "";
-
-    expect(result.isError).toBeUndefined();
-    expect(text).toMatchInlineSnapshot(`"No emails found for conversation conv-none."`);
-  });
 });
 
 describe("spaces-my-items", () => {
   it("lists scheduled messages", async () => {
-    mockModels({
-      scheduledMessage: [
-        {
-          id: "sched-1",
-          title: "Weekly status reminder",
-          messageContent: "<p>Reminder: submit your status update.</p>",
-          channelId: "chan-1",
-          daysOfWeek: ["MON"],
-          scheduledTime: "09:00",
-          isActive: true,
-        },
-        {
-          id: "sched-2",
-          title: "Standup nudge",
-          isActive: false,
-        },
-      ],
-      channel: [{ id: "chan-1", name: "general", scopeType: "DEFAULT", type: "DEFAULT" }],
-    });
+    api.listMyScheduledMessages.mockResolvedValue([
+      {
+        id: "sched-1",
+        title: "Weekly status reminder",
+        messageContent: "<p>Reminder: submit your status update.</p>",
+        channelId: "chan-1",
+        daysOfWeek: "1,3",
+        monthlyMode: null,
+        monthlyValue: null,
+        scheduledTime: "09:00",
+        isActive: true,
+      },
+      {
+        id: "sched-2",
+        title: "Standup nudge",
+        isActive: false,
+      },
+    ]);
+    api.channelInfo.mockResolvedValue([{ id: "chan-1", name: "general", scopeType: "DEFAULT", type: "DEFAULT" }]);
 
     const tool = await loadTool("spaces-my-items");
     const result = await tool.handler({ type: "scheduled" }, ctx);
@@ -621,7 +579,7 @@ describe("spaces-my-items", () => {
 
       [clf-__TOOL_CALL_ID__#1] Weekly status reminder
         Reminder: submit your status update.
-        Schedule: at 09:00 on MON
+        Schedule: at 09:00 on Mon, Wed
         Channel: #general
         channelId: chan-1
 
@@ -629,15 +587,6 @@ describe("spaces-my-items", () => {
     `);
   });
 
-  it("returns a no-results message when empty", async () => {
-    mockModels({ scheduledMessage: [] });
-    const tool = await loadTool("spaces-my-items");
-    const result = await tool.handler({ type: "scheduled" }, ctx);
-    const text = result.content[0]?.text ?? "";
-
-    expect(result.isError).toBeUndefined();
-    expect(text).toMatchInlineSnapshot(`"No scheduled messages."`);
-  });
 });
 
 // ── Automations ───────────────────────────────────────────────────────
@@ -647,11 +596,10 @@ const automationRow = {
   workflowName: "Escalate P1s",
   status: "ACTIVE",
   eventType: "MESSAGE_RECEIVED",
-  context: JSON.stringify({
-    trigger: { type: "MESSAGE_RECEIVED", config: { channelIds: ["chan-1"] } },
-    steps: [{ id: "a", type: "RUN_AGENT" }, { id: "b", type: "SEND_MESSAGE" }],
-  }),
-  metadata: JSON.stringify({ description: "Ping oncall", createdById: "u1" }),
+  trigger: { type: "MESSAGE_RECEIVED", channelIds: ["chan-1"] },
+  stepCount: 2,
+  authorId: "u1",
+  description: "Ping oncall",
   createdAt: "2026-01-01T00:00:00.000Z",
   updatedAt: "2026-01-02T00:00:00.000Z",
 };
@@ -662,7 +610,8 @@ const listText = async (args: Record<string, unknown>) =>
 
 describe("spaces-automations-list", () => {
   it("renders trigger, channels, step count and the author's name", async () => {
-    mockModels({ workflow: [automationRow], user: [{ id: "u1", name: "Asha", email: "asha@x.com" }] });
+    api.listClawWorkflows.mockResolvedValue([automationRow]);
+    api.getUsersByIds.mockResolvedValue([{ id: "u1", name: "Asha", email: "asha@x.com" }]);
     const text = await listText({});
 
     expect(text).toContain("Escalate P1s [auto-1]");
@@ -670,25 +619,26 @@ describe("spaces-automations-list", () => {
     expect(text).toContain("author: Asha <asha@x.com> (u1)");
   });
 
-  it("sends the screen's default statuses and server-side filters to the gateway", async () => {
-    mockModels({ workflow: [] });
+  it("asks Spaces for the screen's default statuses and the server-side filters", async () => {
+    api.listClawWorkflows.mockResolvedValue([]);
     await listText({ triggerTypes: ["TICKET_CREATED"], dateField: "updatedAt", from: "2026-01-01T00:00:00.000Z" });
 
-    const where = (mocks.interact.mock.calls[0]?.[0] as { where: Record<string, unknown> }).where;
-    expect(where.workflowType).toEqual({ equals: "Automations" });
-    expect(where.status).toEqual({ in: ["DRAFT", "PENDING_APPROVAL", "ACTIVE", "DISABLED"] });
-    expect(where.eventType).toEqual({ in: ["TICKET_CREATED"] });
-    expect(where.updatedAt).toEqual({ gte: "2026-01-01T00:00:00.000Z" });
+    expect(api.listClawWorkflows).toHaveBeenCalledWith(
+      expect.objectContaining({
+          statuses: ["DRAFT", "PENDING_APPROVAL", "ACTIVE", "DISABLED"],
+        eventTypes: ["TICKET_CREATED"],
+        dateField: "updatedAt",
+        from: "2026-01-01T00:00:00.000Z",
+      }),
+    );
   });
 
   it("filters like the Automations screen", async () => {
-    mockModels({
-      workflow: [
-        automationRow,
-        row({ id: "auto-2", workflowName: "Nightly digest", metadata: JSON.stringify({ createdById: "u1" }), context: JSON.stringify({ trigger: { type: "WEBHOOK" }, steps: [] }) }),
-        row({ id: "auto-3", status: "DRAFT", metadata: JSON.stringify({ createdById: "someone-else" }) }),
-      ],
-    });
+    api.listClawWorkflows.mockResolvedValue([
+      automationRow,
+      row({ id: "auto-2", workflowName: "Nightly digest", description: null, trigger: { type: "WEBHOOK", channelIds: [] }, stepCount: 0 }),
+      row({ id: "auto-3", status: "DRAFT", authorId: "someone-else" }),
+    ]);
 
     // query matches the description too; another user's draft stays private.
     const byDescription = await listText({ query: "oncall" });
@@ -790,7 +740,7 @@ describe("spaces-automation-versions", () => {
   }, "2026-02-01T00:00:00.000Z");
   const run = async (args: Record<string, unknown>) => {
     mocks.spacesFetch.mockResolvedValueOnce({ data: [v2, v1] });
-    mockModels({ user: [{ id: "u1", name: "Asha", email: "asha@x.com" }] });
+    api.getUsersByIds.mockResolvedValue([{ id: "u1", name: "Asha", email: "asha@x.com" }]);
     return (await (await loadTool("spaces-automation-versions")).handler({ automationId: "v2", ...args }, ctx)).content[0]?.text ?? "";
   };
 
@@ -818,7 +768,6 @@ describe("spaces-automation-versions", () => {
     mocks.spacesFetch.mockResolvedValueOnce({
       data: [version("b", "DRAFT", sw("P2"), "2026-02-01T00:00:00.000Z"), version("a", "ACTIVE", sw("P1"), "2026-01-01T00:00:00.000Z")],
     });
-    mockModels({ user: [] });
     const tool = await loadTool("spaces-automation-versions");
     const text = (await tool.handler({ automationId: "b", compareFrom: "a", compareTo: "b" }, ctx)).content[0]?.text ?? "";
 
@@ -1083,10 +1032,14 @@ describe("spaces-send-ticket-email", () => {
     title: "Settlement mismatch",
     conversationId: "conv-1",
     channelId: "chan-1",
+    boardId: "board-1",
+    projectId: "proj-1",
   };
+  const deskChannel = { id: "chan-1", name: "f2program-desk", scopeType: "DEFAULT", type: "EMAIL" };
 
   it("sends on the ticket's own thread, as HTML, and reports where it landed", async () => {
-    mockModels({ ticket: [ticketRow], channel: [{ id: "chan-1", name: "f2program-desk", type: "EMAIL" }] });
+    api.resolveSpacesTicketRefs.mockResolvedValue([ticketRow]);
+    api.channelInfo.mockResolvedValue([deskChannel]);
     mocks.spacesFetch.mockResolvedValue({ emailId: "mail-1", threadId: "thread-1" });
 
     const tool = await loadTool("spaces-send-ticket-email");
@@ -1120,7 +1073,8 @@ describe("spaces-send-ticket-email", () => {
   });
 
   it("sends the subject it was given, verbatim", async () => {
-    mockModels({ ticket: [ticketRow], channel: [{ id: "chan-1", name: "f2program-desk", type: "EMAIL" }] });
+    api.resolveSpacesTicketRefs.mockResolvedValue([ticketRow]);
+    api.channelInfo.mockResolvedValue([deskChannel]);
     mocks.spacesFetch.mockResolvedValue({ emailId: "mail-1", threadId: "thread-1" });
     const tool = await loadTool("spaces-send-ticket-email");
     await tool.handler(
@@ -1132,7 +1086,7 @@ describe("spaces-send-ticket-email", () => {
   });
 
   it("refuses to send without a recipient instead of inventing one", async () => {
-    mockModels({ ticket: [ticketRow] });
+    api.resolveSpacesTicketRefs.mockResolvedValue([ticketRow]);
     const tool = await loadTool("spaces-send-ticket-email");
     const result = await tool.handler({ ticketId: "t-1", to: [], body: "Hello" }, ctx);
     expect(result.isError).toBe(true);
@@ -1141,11 +1095,9 @@ describe("spaces-send-ticket-email", () => {
   });
 
   it("takes the Xyne id too, since that is what people quote", async () => {
-    // First lookup (by internal id) misses, second (by xyneId) hits.
-    mocks.interact
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([ticketRow])
-      .mockResolvedValue([{ id: "chan-1", name: "f2program-desk", type: "EMAIL" }]);
+    // No ticket has that internal id; its xyneId matches.
+    api.resolveSpacesTicketRefs.mockResolvedValue([ticketRow]);
+    api.channelInfo.mockResolvedValue([deskChannel]);
     mocks.spacesFetch.mockResolvedValue({ emailId: "mail-1", threadId: "thread-1" });
 
     const tool = await loadTool("spaces-send-ticket-email");
@@ -1156,7 +1108,6 @@ describe("spaces-send-ticket-email", () => {
   });
 
   it("explains an unknown ticket id instead of posting nowhere", async () => {
-    mockModels({ ticket: [] });
     const tool = await loadTool("spaces-send-ticket-email");
     const result = await tool.handler({ ticketId: "nope", to: ["a@b.com"], body: "Hello" }, ctx);
     expect(result.isError).toBe(true);

@@ -11,11 +11,11 @@
  * it the user's own outgoing messages with no thread, no incoming message, and no
  * "did they answer?" signal. This module reconstructs that context.
  *
- * Everything is fetched through the SAME ACL-checked Spaces HTTP surface the
- * canvas path already uses (`interact()` → POST /api/query/claw). MessagesACL
+ * Spaces reads go through the typed, ACL-checked Claw read routes
+ * (`xyne-claw-shared/mcp/spaces-api` → GET /api/<area>/claw). MessagesACL
  * permits reading every message in a channel the user can see, so full threads
  * (co-participants included, as CONTEXT) are reachable with no Spaces change.
- * The one optional Spaces change is allow-listing `conversationParticipant` for
+ * The one optional Spaces change is a `conversationParticipant` read for
  * EXACT responded/ignored truth; until then we DERIVE it (a later user message
  * in the thread ⇒ responded). Both paths are handled.
  *
@@ -29,9 +29,12 @@
 
 import type { UserMemoryChannelType, UserMemoryRecord, UserMemoryThreadContext } from "xyne-claw-shared";
 import { errMsg } from "../lib/errors.js";
-import { interact } from "xyne-claw-shared/mcp/xyne-spaces-client";
 import { resolveAuthForUser } from "./userMemoryFetcher.js";
 import type { SpacesAuthContext } from "xyne-claw-shared/mcp/xyne-spaces-client";
+import { channelInfo } from "xyne-claw-shared/mcp/spaces-api/channels";
+import { getConversationsMeta } from "xyne-claw-shared/mcp/spaces-api/conversations";
+import { collectClawMessages, getClawMessagesByIds, type ClawMessage } from "xyne-claw-shared/mcp/spaces-api/messages";
+import { getUsersByIds, listMyActivity, type SpacesActivity } from "xyne-claw-shared/mcp/spaces-api/users";
 import { buildYqlFromParams } from "xyne-claw-shared/mcp/vespa-search-areas";
 import { queryDirect } from "xyne-claw-shared/mcp/vespa-direct";
 import { getWorkspaceIdForUser } from "../lib/spaces-db.js";
@@ -52,9 +55,7 @@ const logger = createLogger("twin-context-assembler", createTraceId());
  *  consider "touched", drives ownCount interesting-detection, AND feeds Q3
  *  async-reply hydration). Fetched from claw-auth's OWN direct-Vespa read replica
  *  (fetchOwnMessagesVespa) — the SAME source as the thread-fetch — paginated past
- *  Vespa's per-query hit ceiling, so it is NOT subject to the Spaces
- *  /api/query/claw `take≤1000` cap that used to 400 this fetch → ownMsgs=[] (no
- *  own-only lightweight units, Q3 hydration starved). Off the source-of-truth DB. */
+ *  Vespa's per-query hit ceiling, so it has no per-query row cap. Off the source-of-truth DB. */
 // Not a target — a RUNAWAY GUARD. The Vespa fetch paginates until the user's
 // messages run out (page < PAGE), so a real user gets ALL their messages in the
 // window (Pradeesh: 56). This ceiling only stops an infinite loop on a
@@ -63,13 +64,15 @@ const logger = createLogger("twin-context-assembler", createTraceId());
 const OWN_MSG_LIMIT = 10_000;
 /** Vespa returns at most this many hits per query — paginate to reach OWN_MSG_LIMIT. */
 const OWN_MSG_VESPA_PAGE = 400;
-/** Spaces /api/query/claw hard `take` cap — used only by the no-workspace fallback. */
+/** Cap on the no-workspace fallback's Spaces read. */
 const SPACES_TAKE_MAX = 1000;
 /** Fixed Asia/Kolkata offset — the Vespa date DSL interprets literals in IST
  *  (convertDateLiteralsToMs), so window bounds are formatted as IST wall-clock. */
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 /** Max inbound-mention rows pulled per window. */
 const MENTION_LIMIT = Number(process.env["TWIN_ASM_MENTION_LIMIT"] ?? 1000);
+/** The activity route's largest page. */
+const ACTIVITY_PAGE = 500;
 /** Cap on distinct conversations turned into units per window. High so no
  *  conversation is silently dropped; the cap-hit log below is pure observability. */
 const MAX_CONVERSATIONS = Number(process.env["TWIN_ASM_MAX_CONVERSATIONS"] ?? 1000);
@@ -125,7 +128,7 @@ export function isContextAssemblerEnabled(): boolean {
   return !value || !["0", "false", "off", "no"].includes(value);
 }
 
-// ─── Loose Spaces row shapes (flat scalar rows from /api/query/claw) ───────
+// ─── Loose Spaces row shapes (flat scalar rows from the Claw reads and Vespa) ─
 interface MsgRow {
   messageId: string;
   conversationId: string;
@@ -165,10 +168,6 @@ interface UserRow {
 }
 
 // ─── Small helpers ─────────────────────────────────────────────────────────
-function asRows<T>(data: unknown): T[] {
-  return Array.isArray(data) ? (data as T[]) : [];
-}
-
 function toIso(d: Date): string {
   return d.toISOString();
 }
@@ -287,7 +286,7 @@ function clip(s: string, n: number): string {
   return s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s;
 }
 
-// ─── Spaces fetch primitives (all ACL-checked via /api/query/claw) ─────────
+// ─── Spaces fetch primitives (all ACL-checked by the Spaces Claw reads) ────
 
 /** Format a UTC instant as an IST wall-clock literal (`dd/mm/yy HH:MM:SS`) for
  *  the Vespa date DSL. convertDateLiteralsToMs re-anchors it to IST, so the
@@ -341,197 +340,56 @@ async function fetchOwnMessagesVespa(userId: string, workspaceId: string, window
   return out;
 }
 
-/** No-workspace fallback: the original Spaces /api/query/claw path (capped at the
- *  API's take≤1000). Only used when workspaceId can't be resolved, so the Vespa
- *  replica isn't reachable. */
+const withContent = (ms: ClawMessage[]): MsgRow[] => ms.map((m) => ({ ...m, content: m.content ?? "" }));
+
+/** No-workspace fallback: the Spaces messages read (capped at SPACES_TAKE_MAX).
+ *  Only used when workspaceId can't be resolved, so the Vespa replica isn't
+ *  reachable. Deleted messages never come back. */
 async function fetchOwnMessagesSpaces(auth: SpacesAuthContext, userId: string, window: { from: Date; to: Date }): Promise<MsgRow[]> {
-  const data = await interact(
-    {
-      model: "message",
-      operation: "findMany",
-      where: {
-        senderId: { equals: userId },
-        createdAt: { gte: toIso(window.from), lte: toIso(window.to) },
-      },
-      orderBy: [{ createdAt: "asc" }],
-      take: Math.min(SPACES_TAKE_MAX, OWN_MSG_LIMIT),
-    },
+  const rows = await collectClawMessages(
+    { senderId: userId, createdFrom: window.from, createdTo: window.to },
+    Math.min(SPACES_TAKE_MAX, OWN_MSG_LIMIT),
     auth,
   );
-  return asRows<MsgRow>(data).filter((m) => !m.isDeleted);
+  return withContent(rows);
 }
 
 /**
  * Inbound mentions for a user in a window — the source of responded/ignored
- * behaviour. UNION of two rails, deduped by trigger messageId:
- *   1. `activities` (the Spaces notification feed) — pre-resolves every mention
- *      TYPE per recipient (user, group, @channel, @here) and carries isRead.
- *      Authoritative in prod; often sparse/empty for imported/historical data.
- *   2. `messages.content` — the ground truth. Mentions are HTML spans
- *      (`data-user-id="..."`, `data-group-id="..."`) inside the message body,
- *      so they exist for ALL historical data regardless of whether the
- *      notification feed was populated. This is what makes backfill actually
- *      capture "tagged but never replied".
- * Both rails run on every path (backfill + daily) since both call
- * assembleConversationUnits.
+ * behaviour: the `activities` notification feed, which pre-resolves every
+ * mention TYPE per recipient (user, group, @channel, @here) and carries isRead.
+ * Often sparse/empty for imported/historical data. (A second rail matched
+ * mention spans in `messages.content`; that column is sealed in storage, so the
+ * substring match could never hit, and the rail is gone.)
  */
 async function fetchInboundMentions(
   auth: SpacesAuthContext,
-  userId: string,
   window: { from: Date; to: Date },
 ): Promise<ActivityRow[]> {
-  const [fromActivities, fromContent] = await Promise.all([
-    fetchActivityMentions(auth, window).catch((e) => {
-      logger.info("[assembler] activity-mentions fetch failed", { err: String(e) });
-      return [] as ActivityRow[];
-    }),
-    fetchContentMentions(auth, userId, window).catch((e) => {
-      logger.info("[assembler] content-mentions fetch failed", { err: String(e) });
-      return [] as ActivityRow[];
-    }),
-  ]);
-  // Dedupe by trigger messageId (fallback id). Iterate content first so an
-  // activities row (richer: isRead) overwrites the content-derived one on a
-  // collision.
+  const fromActivities = await fetchActivityMentions(auth, window).catch((e) => {
+    logger.info("[assembler] activity-mentions fetch failed", { err: String(e) });
+    return [] as ActivityRow[];
+  });
+  // Dedupe by trigger messageId (fallback id).
   const byKey = new Map<string, ActivityRow>();
-  for (const r of [...fromContent, ...fromActivities]) {
+  for (const r of fromActivities) {
     const key = r.messageId ?? r.id;
     if (key) byKey.set(key, r);
   }
   return Array.from(byKey.values());
 }
 
-/** Rail 1: the `activities` notification feed. ActivitiesACL auto-scopes to the
- *  requesting user, so this is exactly the mentions THIS user received. */
+/** The `activities` notification feed. The route reads only the caller's own
+ *  feed, so this is exactly the mentions THIS user received. */
 async function fetchActivityMentions(auth: SpacesAuthContext, window: { from: Date; to: Date }): Promise<ActivityRow[]> {
-  const data = await interact(
-    {
-      model: "activity",
-      operation: "findMany",
-      where: {
-        actorAction: { in: MENTION_ACTIONS },
-        createdAt: { gte: toIso(window.from), lte: toIso(window.to) },
-      },
-      orderBy: [{ createdAt: "asc" }],
-      take: MENTION_LIMIT,
-    },
-    auth,
-  );
-  return asRows<ActivityRow>(data).filter((a) => !!a.conversationId);
-}
-
-/** Rail 2: mentions parsed out of `messages.content`. Covers direct user
- *  mentions and named-group mentions the user belongs to. @channel/@here
- *  broadcasts are intentionally NOT included here (they target a whole channel,
- *  need membership resolution, and are the noisiest — a follow-up). */
-async function fetchContentMentions(
-  auth: SpacesAuthContext,
-  userId: string,
-  window: { from: Date; to: Date },
-): Promise<ActivityRow[]> {
-  const groupIds = await fetchUserGroupIds(auth, userId);
-  const targets: Array<{ token: string; action: string }> = [
-    { token: `data-user-id="${userId}"`, action: "mentioned_user" },
-    ...groupIds.map((g) => ({ token: `data-group-id="${g}"`, action: "group_mention" })),
-  ];
-  const perTarget = await mapPool(targets, 4, (t) =>
-    queryMentionMessages(auth, t.token, userId, window)
-      .then((rows) => rows.map((m) => contentMentionRow(m, t.action)))
-      .catch((e) => {
-        logger.info("[assembler] content-mention query failed", { token: t.token, err: String(e) });
-        return [] as ActivityRow[];
-      }),
-  );
-  return perTarget.flat();
-}
-
-/** Messages in the window whose content tags `token`, authored by someone else.
- *  ALL message types are kept (USER/BOT/SYSTEM) — "don't ignore anything": a
- *  bot/automation ping the user was tagged in is still a real inbound mention
- *  and part of their responded/ignored behaviour. Only deleted (retracted) and
- *  empty-content messages are skipped downstream. */
-async function queryMentionMessages(
-  auth: SpacesAuthContext,
-  token: string,
-  userId: string,
-  window: { from: Date; to: Date },
-): Promise<MsgRow[]> {
-  const data = await interact(
-    {
-      model: "message",
-      operation: "findMany",
-      where: {
-        content: { contains: token },
-        senderId: { not: userId },
-        createdAt: { gte: toIso(window.from), lte: toIso(window.to) },
-      },
-      orderBy: [{ createdAt: "asc" }],
-      take: MENTION_LIMIT,
-    },
-    auth,
-  );
-  return asRows<MsgRow>(data).filter((m) => !!m.conversationId && !m.isDeleted);
-}
-
-function contentMentionRow(m: MsgRow, action: string): ActivityRow {
-  return {
-    id: m.messageId,
-    conversationId: m.conversationId,
-    messageId: m.messageId,
-    actorId: m.senderId,
-    actorAction: action,
-    createdAt: m.createdAt,
-  };
-}
-
-/** The user's named-group memberships (for `data-group-id` mentions). */
-async function fetchUserGroupIds(auth: SpacesAuthContext, userId: string): Promise<string[]> {
-  try {
-    const data = await interact(
-      { model: "userGroupMapping", operation: "findMany", where: { userId: { equals: userId } }, take: 100 },
-      auth,
-    );
-    return uniq(asRows<{ userGroupId?: string }>(data).map((r) => r.userGroupId ?? "").filter(Boolean));
-  } catch (e) {
-    logger.info("[assembler] user-group fetch failed — skipping group mentions", { err: String(e) });
-    return [];
+  const rows: SpacesActivity[] = [];
+  for (let offset = 0; offset < MENTION_LIMIT; offset += ACTIVITY_PAGE) {
+    const limit = Math.min(ACTIVITY_PAGE, MENTION_LIMIT - offset);
+    const page = await listMyActivity({ actions: MENTION_ACTIONS, from: window.from, to: window.to, order: "asc", limit, offset }, auth);
+    rows.push(...page);
+    if (page.length < limit) break;
   }
-}
-
-async function fetchConversations(auth: SpacesAuthContext, convIds: string[]): Promise<ConvRow[]> {
-  if (convIds.length === 0) return [];
-  const data = await interact(
-    { model: "conversation", operation: "findMany", where: { conversationId: { in: convIds } }, take: convIds.length },
-    auth,
-  );
-  return asRows<ConvRow>(data);
-}
-
-async function fetchChannels(auth: SpacesAuthContext, channelIds: string[]): Promise<ChannelRow[]> {
-  if (channelIds.length === 0) return [];
-  const data = await interact(
-    { model: "channel", operation: "findMany", where: { id: { in: channelIds } }, take: channelIds.length },
-    auth,
-  );
-  return asRows<ChannelRow>(data);
-}
-
-async function fetchUsers(auth: SpacesAuthContext, userIds: string[]): Promise<UserRow[]> {
-  if (userIds.length === 0) return [];
-  const data = await interact(
-    { model: "user", operation: "findMany", where: { id: { in: userIds } }, take: userIds.length },
-    auth,
-  );
-  return asRows<UserRow>(data);
-}
-
-async function fetchMessagesByIds(auth: SpacesAuthContext, ids: string[]): Promise<MsgRow[]> {
-  if (ids.length === 0) return [];
-  const data = await interact(
-    { model: "message", operation: "findMany", where: { messageId: { in: ids } }, take: ids.length },
-    auth,
-  );
-  return asRows<MsgRow>(data);
+  return rows.filter((a) => !!a.conversationId);
 }
 
 /** Batched thread-fetch against claw-auth's OWN direct-Vespa read replica —
@@ -730,7 +588,7 @@ export async function assembleConversationUnits(
   }
 
   // 1. What the user said + what came at them. Own-messages come from Vespa (the
-  //    read replica) — mentions stay on the Spaces API (content-substring match).
+  //    read replica) — mentions stay on the Spaces API (the activity feed).
   const [ownMsgs, mentions] = await Promise.all([
     (workspaceId
       ? fetchOwnMessagesVespa(spacesUserId, workspaceId, window)
@@ -739,7 +597,7 @@ export async function assembleConversationUnits(
       logger.warn("[assembler] own-messages fetch failed", { userId, err: String(e) });
       return [] as MsgRow[];
     }),
-    fetchInboundMentions(auth, spacesUserId, window).catch((e) => {
+    fetchInboundMentions(auth, window).catch((e) => {
       logger.info("[assembler] inbound-mentions fetch failed", { userId, err: String(e) });
       return [] as ActivityRow[];
     }),
@@ -770,10 +628,10 @@ export async function assembleConversationUnits(
   // 3. Conversation + channel metadata. (Responded/ignored is derived from
   //    message authorship below — NOT from ConversationParticipant, whose
   //    lastReplyAt is conversation-level and misreports "responded".)
-  const convRows = await fetchConversations(auth, convIds).catch(() => [] as ConvRow[]);
+  const convRows = await getConversationsMeta(convIds, auth).catch(() => [] as ConvRow[]);
   const convById = new Map(convRows.map((c) => [c.conversationId, c]));
   const channelIds = uniq(convRows.map((c) => c.channelId ?? "").filter(Boolean));
-  const chanRows = await fetchChannels(auth, channelIds).catch(() => [] as ChannelRow[]);
+  const chanRows = await channelInfo(channelIds, auth).catch(() => [] as ChannelRow[]);
   const chanById = new Map(chanRows.map((c) => [c.id, c]));
 
   // 4. Decide which conversations deserve a full thread fetch (the expensive
@@ -813,7 +671,7 @@ export async function assembleConversationUnits(
   const parentIds = uniq(
     convIds.map((cid) => convById.get(cid)?.parentMessageId ?? "").filter(Boolean),
   );
-  const parentMsgs = await fetchMessagesByIds(auth, parentIds).catch(() => [] as MsgRow[]);
+  const parentMsgs = await getClawMessagesByIds(parentIds, auth).then(withContent).catch(() => [] as MsgRow[]);
   const parentById = new Map(parentMsgs.map((m) => [m.messageId, m]));
 
   const senderIds = new Set<string>([userId]);
@@ -822,7 +680,7 @@ export async function assembleConversationUnits(
   for (const a of mentions) if (a.actorId) senderIds.add(a.actorId);
   for (const m of parentMsgs) senderIds.add(m.senderId);
   // DM participants who never spoke in the window aren't message authors, so
-  // fold them in here — this WIDENS the single fetchUsers call below rather
+  // fold them in here — this WIDENS the single getUsersByIds call below rather
   // than adding a second one, and it's what lets channelLabel() name everyone
   // in the conversation instead of only the people with a line in it.
   for (const cid of convIds) {
@@ -831,7 +689,7 @@ export async function assembleConversationUnits(
     const ids = dmParticipantIds(ch?.name ?? undefined, channelTypeOf(ch?.scopeType, ch?.visibility));
     for (const id of ids) senderIds.add(id);
   }
-  const userRows = await fetchUsers(auth, Array.from(senderIds)).catch(() => [] as UserRow[]);
+  const userRows = await getUsersByIds(Array.from(senderIds), auth).catch(() => [] as UserRow[]);
   const nameById = new Map(userRows.map((u) => [u.id, u.name || u.email || u.id]));
   const nameOf = (id: string): string => (id === userId ? "you" : nameById.get(id) ?? "someone");
 

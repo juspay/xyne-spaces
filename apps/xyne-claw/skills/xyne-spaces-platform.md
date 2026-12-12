@@ -78,7 +78,7 @@ Google Meet, Zoom, in-person.
 Design docs, runbooks, reports, decks.
 
 - Each canvas has a **`viewAccessId`** — the id in its URL `/chat/canvas/<viewAccessId>`.
-- **`spaces-canvases`** finds them (by title, channel, visibility `PUBLIC|PRIVATE|ORG|CHANNEL`, creator). **`spaces-read-canvas`** reads the full markdown body — always read the body before answering questions about a canvas.
+- **`spaces-canvases`** lists them (by channel, visibility `PUBLIC|PRIVATE|ORG|CHANNEL`, creator); to find one by words in its title or body, use **`spaces-vespa-search`** with searchArea `canvas`. **`spaces-read-canvas`** reads the full markdown body — always read the body before answering questions about a canvas.
 - "Is there a doc/spec/runbook about X?" → canvases are usually the answer.
 
 ## Files & attachments — two distinct things

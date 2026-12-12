@@ -518,6 +518,16 @@ export async function revealRefs(runId: string, refs: string[]): Promise<Record<
   return (await call("/v1/refs/reveal", { runId, refs }, z.object({ texts: z.record(z.string(), z.string()) }))).texts;
 }
 
+/**
+ * The envelope a Claw call to Spaces as a user carries (/internal/claw/user/...): the run's user
+ * token and the call's JSON body, sealed to Spaces with a fresh timestamp (POST /v1/spaces/envelope).
+ * Only the data plane holds Claw's Spaces transit key, so claw-auth can't read that lane's answers.
+ */
+export async function sealClawUserEnvelope(jwt: string, payload?: unknown): Promise<string> {
+  const body = payload === undefined ? { jwt } : { jwt, payload };
+  return (await call("/v1/spaces/envelope", body, z.object({ envelope: z.string().min(1) }))).envelope;
+}
+
 // ── MCP connections ────────────────────────────────────────────────────────────
 //
 // claw-auth never opens a person's MCP connection (lib/mcp-credential-vault.ts). Whatever it
