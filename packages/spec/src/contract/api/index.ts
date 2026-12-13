@@ -1,6 +1,6 @@
 // Entry point of the public API's route contracts (mounted under /api). One folder per URL segment;
 // each folder's index.ts holds its routes. Internal service routes are in ../internal-api.
-import { defineAuth, route } from '../../core/api-route.js';
+import { defineAuth, defineRouteNames, route } from '../../core/api-route.js';
 import { apps } from './apps/index.js';
 import { appManagement } from './app-management/index.js';
 import { clawAgents } from './claw-agents/index.js';
@@ -204,6 +204,9 @@ export const api = route('', {
   clawAgents,
   workflowsV2,
 });
+
+/** Every route's name, its path in `api` (`tickets.bulkTags`): what the manifest rules name it by. */
+export const routeNames = defineRouteNames(api);
 
 /**
  * The login every route needs: a session (`session`), a Xyne App's bot token (`app`), a

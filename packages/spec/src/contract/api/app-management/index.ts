@@ -108,6 +108,8 @@ export const appManagement = route('/app-management', {
     method: 'POST',
     path: '/upload-picture/:appId',
     params: appId,
+    /** No text fields: the multipart form carries only the `picture` file. */
+    body: z.object({}),
     response: z.object({ picture: z.string() }),
   },
   /**

@@ -10,7 +10,7 @@ export { canvasBlobSchema, canvasStoredContentSchema, isMutatorName, mutatorCont
 export { GATEWAY_ANSWERS } from './contract/gateway-answers.js';
 export type { GatewayAnswerName } from './contract/gateway-answers.js';
 export type { MutatorName } from './contract/mutators.js';
-export { api, auth } from './contract/api/index.js';
+export { api, auth, routeNames } from './contract/api/index.js';
 export { internalApi, internalAuth } from './contract/internal-api/index.js';
 export type { AccessibleNode } from './contract/api/collections/index.js';
 export { appsContentFormatSchema, appsFlowInputSchema, appsChatPostMessageFields, refineAppsChatPostMessage, appsChatPostMessageBodySchema, appsChatPostEphemeralBodySchema, appsChatPostEphemeralResponseSchema, appsChatUpdateMessageBodySchema, appsChatActionResponseSchema, appsChatDeleteMessageBodySchema, appsChatAgentProgressBodySchema, appsChatAgentProgressResponseSchema } from './contract/api/apps/chat/index.js';
@@ -39,7 +39,7 @@ export type { Door } from './core/unreadable-string.js';
 export { holdsUnreadableSchema } from './core/unreadable-string.js';
 export type { DerivedSpec, Encrypted, FieldDerived, RequestContract, RequestBody, RequestDerived, RequestOf, SourceToDerived, UnreadableBody } from './core/define.js';
 export { SEALED_COLUMNS, SEALED_ON_ROW, UNREADABLE_COLUMNS, UNREADABLE_ON_ROW } from './core/columns.js';
-export { ROUTE_METHODS, defineAuth, defineRoute, defineRouter, requestContractOf, route, routeAllowsCookie, routeContracts, routeSpecProblems, unreadableResponsePaths, REPEAT_SEGMENT_PREFIX } from './core/api-route.js';
-export type { AnyRouteContract, AuthMap, ResponseFieldPath, FactsFor, Prefixed, RouteBody, RouteBodyInput, RouteContract, RouteDerived, RouteGroup, RouteMethod, RouteParams, RouteQuery, RouteAuth, RouteAuths, RouteEntries, RouteResponse, RouteTable, UnreadableKeys } from './core/api-route.js';
+export { ROUTE_METHODS, defineAuth, defineRoute, defineRouteNames, defineRouter, requestContractOf, route, routeAllowsCookie, routeContracts, routeSpecProblems, unreadableResponsePaths, REPEAT_SEGMENT_PREFIX } from './core/api-route.js';
+export type { AnyRouteContract, AuthMap, ResponseFieldPath, FactsFor, Prefixed, RouteBody, RouteBodyInput, RouteContract, RouteDerived, RouteGroup, RouteMethod, RouteParams, RouteQuery, RouteAuth, RouteAuths, RouteEntries, RouteNames, RouteResponse, RouteTable, UnreadableKeys } from './core/api-route.js';
 export { declareComposeTemplate } from './core/compose.js';
 export type { ComposeInputs, ComposeResult, ComposeTemplate } from './core/compose.js';

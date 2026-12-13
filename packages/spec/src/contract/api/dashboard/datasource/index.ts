@@ -4,11 +4,28 @@ import { z } from 'zod';
 // `/datasource` (dashboardDataSourceRouter), moved out of dashboards/: its contracts and its own copies of the schemas.
 
 // Dynamic dashboards (dashboard login): data sources and query execution (/dashboard), and the
-// dashboards themselves with their participants and tiles (/dashboards). The bodies are checked by
-// the controller with its own schemas (its 400 is `ValidationError` with the field errors), so they
-// are declared loosely here. The AI chat (POST /dashboard/ai/create) streams and stays untyped.
+// dashboards themselves with their participants and tiles (/dashboards). The controller checks each
+// body again with its own schemas (its 400 is `ValidationError` with the field errors: lengths, the
+// source type enum, the port range, the CA certificate), so the bodies here list the controller's
+// fields with plain types only. The AI chat (POST /dashboard/ai/create) streams and stays untyped.
 
-const body = z.record(z.string(), z.unknown());
+/** How to reach the database. Holds the database credentials (`password`) and the CA certificate. */
+const connectionConfig = z.object({
+  host: z.string(),
+  port: z.number(),
+  user: z.string(),
+  password: z.string(),
+  database: z.string(),
+  ssl: z.boolean().optional(),
+  ca: z.string().optional(),
+});
+/** `/test` and `/discover-tables`: just the connection. */
+const connectionBody = z.object({ sourceType: z.string(), connectionConfig });
+const createBody = connectionBody.extend({
+  name: z.string(),
+  description: z.string().optional(),
+  includedTables: z.array(z.object({ schemaName: z.string(), tableName: z.string() })).optional(),
+});
 const dateish = z.union([z.date(), z.string()]);
 
 // Dashboard rows send epoch-ms timestamps.
@@ -55,9 +72,9 @@ const dataSourceRow = z.object({
 export const dashboardDataSource = route('/datasource', {
   list: { method: 'GET', path: '/list', response: z.object({ dataSources: z.array(dataSourceRow) }) },
   config: { method: 'GET', path: '/config', response: z.object({ ingestTableLimit: z.number() }) },
-  create: { method: 'POST', path: '/create', body, response: z.object({ id: z.string(), status: z.string(), name: z.string(), sourceType: z.string(), createdAt: dateish }) },
-  test: { method: 'POST', path: '/test', body, response: z.object({ ok: z.boolean(), version: z.string().optional() }) },
-  discoverTables: { method: 'POST', path: '/discover-tables', body, response: z.object({ tables: z.array(z.object({ schemaName: z.string(), tableName: z.string(), rowCountEstimate: z.string().nullable() })) }) },
+  create: { method: 'POST', path: '/create', body: createBody, response: z.object({ id: z.string(), status: z.string(), name: z.string(), sourceType: z.string(), createdAt: dateish }) },
+  test: { method: 'POST', path: '/test', body: connectionBody, response: z.object({ ok: z.boolean(), version: z.string().optional() }) },
+  discoverTables: { method: 'POST', path: '/discover-tables', body: connectionBody, response: z.object({ tables: z.array(z.object({ schemaName: z.string(), tableName: z.string(), rowCountEstimate: z.string().nullable() })) }) },
   get: { method: 'GET', path: '/:id', params: z.object({ id: z.string().min(1) }), response: dataSourceRow.extend({ tableCount: z.number(), columnCount: z.number() }) },
   schema: { method: 'GET', path: '/:id/schema', params: z.object({ id: z.string().min(1) }), response: z.object({
       dataSourceId: z.string(),

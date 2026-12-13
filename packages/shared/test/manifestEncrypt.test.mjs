@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 // Imports the BUILT output on purpose, like the other tests here.
-import { clientEncryptsField, encryptBodyWithRule } from '../dist/crypto/manifest-encrypt.js';
+import { clientEncryptsField, encryptBodyWithRule, findRequestRule } from '../dist/crypto/manifest-encrypt.js';
 
 const encrypt = async value => `CEK(${value})`;
 
@@ -23,4 +23,21 @@ test('a fields rule encrypts only its client fields and reports the fields it do
   assert.deepEqual(body, { content: 'CEK(hi)', msgType: 'USER', extra: 'x' });
   assert.deepEqual(unknownKeys, ['extra']);
   assert.equal(clientEncryptsField(rule, 'extra'), undefined);
+});
+
+test('where two routes match, the rule with the more specific one is found, whatever their order', () => {
+  const update = { type: 'REQUEST', value: 'POST /tickets/:ticketId', revision: 1, plaintextFields: ['title'] };
+  const bulkTags = { type: 'REQUEST', value: 'POST /tickets/bulk-tags', revision: 1, plaintextFields: ['ticketIds', 'tags'] };
+  for (const rules of [[update, bulkTags], [bulkTags, update]]) {
+    const manifest = { schemaKey: 'default', version: 1, rules };
+    assert.equal(findRequestRule(manifest, 'POST', '/api/tickets/bulk-tags'), bulkTags);
+    assert.equal(findRequestRule(manifest, 'post', '/tickets/t1?x=1'), update);
+    assert.equal(findRequestRule(manifest, 'GET', '/tickets/t1'), undefined);
+  }
+  // The first segment that differs decides: /a/:x/c beats /a/:x/:y, /a/b/:y beats /a/:x/c.
+  const rules = ['GET /a/:x/:y', 'GET /a/:x/c', 'GET /a/b/:y'].map((value) => ({ type: 'REQUEST', value, revision: 1, plaintextFields: [] }));
+  const manifest = { schemaKey: 'default', version: 1, rules };
+  assert.equal(findRequestRule(manifest, 'GET', '/a/b/c').value, 'GET /a/b/:y');
+  assert.equal(findRequestRule(manifest, 'GET', '/a/z/c').value, 'GET /a/:x/c');
+  assert.equal(findRequestRule(manifest, 'GET', '/a/z/q').value, 'GET /a/:x/:y');
 });

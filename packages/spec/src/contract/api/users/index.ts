@@ -184,10 +184,11 @@ export const users = route('/users', {
     body: z.object({ questionnaireType: z.unknown().optional(), payload: z.unknown().optional() }),
     response: z.object({ id: z.string(), questionnaireType: z.string(), payload: z.unknown() }),
   },
-  /** Multipart, one file `picture` (JPG, PNG or WebP, at most 5MB). */
+  /** Multipart, one file `picture` (JPG, PNG or WebP, at most 5MB); no text fields. */
   uploadPicture: {
     method: 'POST',
     path: '/me/picture',
+    body: z.object({}),
     response: z.object({ picture: z.string() }),
   },
   removePicture: {
@@ -195,10 +196,11 @@ export const users = route('/users', {
     path: '/me/picture',
     response: z.object({ success: z.literal(true) }),
   },
-  /** Multipart, one file `audio` (WAV/OGG/MP3/WebM/MP4, at most 50MB). */
+  /** Multipart, one file `audio` (WAV/OGG/MP3/WebM/MP4, at most 50MB); no text fields. */
   uploadVoiceSignature: {
     method: 'POST',
     path: '/me/voice-signature',
+    body: z.object({}),
     response: z.object({ hasVoiceSignature: z.boolean() }),
   },
   deleteVoiceSignature: {

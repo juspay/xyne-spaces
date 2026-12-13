@@ -8,6 +8,21 @@ import { z } from 'zod';
 const field = z.unknown().optional();
 const dateish = z.union([z.date(), z.string()]);
 
+/**
+ * A desk's auto-label rule, typed field by field (the controller re-checks it with
+ * DeskLabelRulesPayloadSchema). `emailFilters` is the email-received trigger's config without `channelIds`.
+ */
+const deskLabelRulesBody = z.object({
+  channelId: z.string(),
+  labelName: z.string(),
+  color: z.string().optional(),
+  labelId: z.string().optional(),
+  name: z.string().optional(),
+  emailFilters: z.record(z.string(), z.unknown()).optional(),
+  keepInInbox: z.boolean().optional(),
+  applyToExisting: z.boolean().optional(),
+});
+
 /** The answer envelope of the automations API: `{ success, data, timestamp }`. */
 const answer = <T extends z.ZodType>(data: T) => z.object({ success: z.boolean(), data, timestamp: z.string() });
 const pagination = z.object({ limit: z.number(), nextCursor: z.string().nullable(), hasMore: z.boolean() });
@@ -97,7 +112,7 @@ export const automations = route('/automations', {
         valid: z.boolean(),
         issues: z.array(z.object({ path: z.string(), code: z.enum(['shape', 'unknownReference', 'forwardReference', 'typeMismatch']), message: z.string() })),
       })) },
-  createDeskLabelRules: { method: 'POST', path: '/desk-label-rules', body: z.record(z.string(), z.unknown()), response: answer(z.object({
+  createDeskLabelRules: { method: 'POST', path: '/desk-label-rules', body: deskLabelRulesBody, response: answer(z.object({
         automations: z.array(automationView),
         created: z.boolean(),
         backfill: z.enum(['enqueued', 'already-running', 'cooldown', 'inactive']).nullable(),

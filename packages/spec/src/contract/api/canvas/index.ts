@@ -96,8 +96,16 @@ export const canvas = route('/canvas', {
     method: 'POST',
     path: '/:canvasId/mentions',
     params: canvasId,
-    // Checked by the handler (its own 400 with zod's `flatten()`), before the access check.
-    body: z.unknown(),
+    // Each field checked by the handler (its own 400 with zod's `flatten()`), before the access check.
+    body: z.object({
+      mentionType: z.unknown().optional(),
+      mentionId: z.unknown().optional(),
+      blockId: z.unknown().optional(),
+      commentThreadId: z.unknown().optional(),
+      canvasTitle: z.unknown().optional(),
+      mentionContext: z.unknown().optional(),
+      slackUrl: z.unknown().optional(),
+    }),
     // `skippedReason`: a direct comment mention of a user who cannot open the canvas (nobody notified).
     response: z.object({ success: z.literal(true), notified: z.number(), skippedReason: z.literal('no_canvas_access').optional() }),
   },
@@ -119,12 +127,19 @@ export const canvas = route('/canvas', {
       canvasContentKey: z.string().optional(),
     }),
   },
-  /** Replaces the canvas's content with `markdown`, when the caller can edit it (the SDK's PATCH). The controller checks the body. */
+  /**
+   * Replaces the canvas's content with `markdown`, when the caller can edit it (the SDK's PATCH); a
+   * keyed canvas takes `content` (the sealed blob) on `baseRev` instead. The controller checks the body.
+   */
   updateMarkdown: {
     method: 'PATCH',
     path: '/:canvasId/markdown',
     params: canvasId,
-    body: z.unknown(),
+    body: z.object({
+      markdown: z.unknown().optional(),
+      content: z.unknown().optional(),
+      baseRev: z.unknown().optional(),
+    }),
     response: z.object({ id: z.string(), title: unreadableString(), url: z.string() }),
   },
   /** A new canvas from `title` and `markdown`, owned by the caller (201). */

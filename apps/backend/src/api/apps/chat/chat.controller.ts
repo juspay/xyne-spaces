@@ -1,5 +1,5 @@
 import { api } from '@xyne/spec';
-import { appPermission, botChannel, encryptUnderBotWorkspace } from '@/apps/access';
+import { appPermission, botChannel } from '@/apps/access';
 import { ChatController } from '@/apps/controllers/chatController';
 import { controller } from '@/framework/api';
 
@@ -16,7 +16,6 @@ export const postMessage = controller(
   api.apps.chat.postMessage,
   {
     checks: { permission: appPermission('chat:write'), channel: botChannel({ allowDm: true }) },
-    encryption: encryptUnderBotWorkspace,
   },
   async ({ body, derived, user, app, access }, reply) => {
     reply.status(201);
@@ -42,7 +41,6 @@ export const postEphemeral = controller(
   api.apps.chat.postEphemeral,
   {
     checks: { permission: appPermission('chat:write'), channel: botChannel({ allowDm: false }) },
-    encryption: encryptUnderBotWorkspace,
   },
   async ({ body, derived, user, app }, reply) => {
     reply.status(201);
@@ -61,7 +59,6 @@ export const updateMessage = controller(
   api.apps.chat.updateMessage,
   {
     checks: { permission: appPermission('chat:write'), channel: botChannel({ allowDm: false }) },
-    encryption: encryptUnderBotWorkspace,
   },
   async ({ body, derived, user, app }) =>
     chat.editMessage({ body, workspaceId: user?.workspaceId, appId: app?.appId, markdownFacts: derived?.fields.markdownText, textFacts: derived?.fields.text }),

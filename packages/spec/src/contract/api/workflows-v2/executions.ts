@@ -318,6 +318,8 @@ export const executions = route('', {
   uploadFiles: {
     method: 'POST',
     path: '/uploads',
+    /** No text fields: the multipart form carries only files; the package route reads none. */
+    body: z.object({}),
     response: z.object({ attachments: z.array(attachment) }),
   },
   /**

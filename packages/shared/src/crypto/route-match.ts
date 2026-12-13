@@ -20,3 +20,19 @@ export function matchesRoute(route: string, method: string, path: string): boole
     segment.startsWith(':') ? pathSegments[i] !== '' : segment === pathSegments[i],
   );
 }
+
+/**
+ * Whether route `a` is more specific than route `b`, both matching the same request: at the
+ * first segment where one is literal and the other a `:param`, the literal one is.
+ * `POST /tickets/bulk-tags` is more specific than `POST /tickets/:ticketId`, whatever their order.
+ */
+export function isMoreSpecificRoute(a: string, b: string): boolean {
+  const segmentsA = (a.split(' ')[1] ?? '').split('/');
+  const segmentsB = (b.split(' ')[1] ?? '').split('/');
+  for (let i = 0; i < segmentsA.length; i++) {
+    const paramA = segmentsA[i].startsWith(':');
+    const paramB = (segmentsB[i] ?? '').startsWith(':');
+    if (paramA !== paramB) return paramB;
+  }
+  return false;
+}
