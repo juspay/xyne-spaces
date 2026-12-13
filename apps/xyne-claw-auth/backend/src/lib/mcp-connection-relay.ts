@@ -3,8 +3,7 @@
  * (lib/data-plane.ts): an approved write, a health check or tool list on the connections
  * screens, an artifact app's call. claw-auth resolves which row (credentials-loader.ts, by
  * handle), builds the dispatch, and passes the person's proof through; the data plane opens the
- * row. Credentials claw-auth issued itself (Spaces agent and bot tokens) never reach the data
- * plane: those calls still run here (mcp/runner.ts).
+ * row. A Spaces write runs at the data plane as the approver (mcp/runner.ts callTool).
  */
 import { canonicalJson } from "xyne-claw-shared/mcp/canonical-json";
 import { ToolResultError } from "xyne-claw-shared/mcp/shape";
@@ -14,10 +13,10 @@ import { callTool, prepareDispatch } from "../mcp/runner.js";
 import type { McpCallResult } from "../mcp/types.js";
 import { loadEffectiveCredentials, type EffectiveCredentials } from "./credentials-loader.js";
 import {
+  connectionActor,
   connectionHealth,
   connectionTools,
   executeApproved,
-  type ConnectionActor,
   type ConnectionHealth,
   type ConnectionOwner,
   type ConnectionProof,
@@ -37,13 +36,6 @@ export function deviceSignatureOf(headers: Record<string, string | string[] | un
   const raw = headers[DEVICE_SIGNATURE_HEADER];
   const value = Array.isArray(raw) ? raw[0] : raw;
   return value?.trim() || undefined;
-}
-
-/** The person acting (the scope token's owner): their org and id. */
-export async function connectionActor(userId: string): Promise<ConnectionActor> {
-  const user = await prisma.user.findUnique({ where: { id: userId }, select: { orgId: true } });
-  if (!user?.orgId) throw new Error(`no org for user ${userId}`);
-  return { orgId: user.orgId, userId };
 }
 
 /** The org of the agent behind a Spaces app (the org a card's agent and subagent resolve in). */
@@ -100,7 +92,7 @@ export interface ApprovedMcpWrite {
 /**
  * Run a write a person approved on the identity /mcp/call resolved when it queued it (the
  * subagent pin, the agent, the user, the org). A stored row runs at the data plane under the
- * person's proof; an issued credential (Spaces) runs here. Throws NoConnectionError when nothing
+ * person's proof; an issued credential goes through callTool. Throws NoConnectionError when nothing
  * resolves, DeviceSignatureRequiredError with no proof for a stored row, and the tool's error
  * otherwise.
  */

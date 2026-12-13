@@ -7,8 +7,7 @@ import crypto from "node:crypto";
 import { prisma } from "../db.js";
 import { CONFIG } from "../config.js";
 import { internalFetch } from "../lib/safe-fetch.js";
-import { callTool, listStoredConnectionTools, listToolsForUser, prepareDispatch, type DispatchCredentials } from "../mcp/runner.js";
-import { runsInProcess } from "../mcp/spaces-in-process.js";
+import { listStoredConnectionTools, listToolsForUser, prepareDispatch, type DispatchCredentials } from "../mcp/runner.js";
 import { listRunCredential, runTools } from "../lib/data-plane.js";
 import { connectionTarget } from "../lib/mcp-connection-relay.js";
 import type { SealedMcpCredential } from "../lib/mcp-credential-vault.js";
@@ -58,9 +57,7 @@ import {
   type SubagentMcpListingEntry,
 } from "../lib/subagent-mcp-listing.js";
 import { requireSessionToken } from "../middleware/require-session-token.js";
-import { runFor } from "../lib/run-control.js";
 import { callerService, requireRuntime, requireService } from "../lib/service-assertion.js";
-import { DATA_PLANE_LANE_HEADER, parseLane, withSpacesTransitLane } from "xyne-claw-shared/mcp/spaces-transit-lane";
 import { validateWriteAction, validatorCredentials } from "../mcp/validators.js";
 import {
   loadForSession as loadAttachedContextForSession,
@@ -1826,15 +1823,7 @@ const queuedForApproval = (tool: string) =>
   `ends, and it runs only if they approve. Do not call ${tool} again for this action; finish your reply and say ` +
   `it is waiting for their approval.`;
 
-// A call from Claw's data plane may name its Spaces transit lane: the Spaces data the tool reads
-// then comes back encrypted to the data plane (xyne-claw-shared mcp/spaces-transit-lane.ts).
-function inSpacesTransitLane(req: Request, _res: Response, next: NextFunction): void {
-  const version = callerService(req) === "xyne-claw-data-plane" ? parseLane(req.headers[DATA_PLANE_LANE_HEADER]) : undefined;
-  if (version) withSpacesTransitLane(version, next);
-  else next();
-}
-
-router.post("/:sessionId/mcp/call", inSpacesTransitLane, async (req: Request<{ sessionId: string }>, res: Response) => {
+router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, res: Response) => {
   const startedAt = Date.now();
   try {
     const userId = req.session!.userId;
@@ -2390,26 +2379,9 @@ router.post("/:sessionId/mcp/call", inSpacesTransitLane, async (req: Request<{ s
     // the MCP service's connector-tools server with the connection's credentials,
     // like the connector's upstream server. Bitbucket connections without their
     // own baseUrl use this deployment's.
-    // The Spaces servers run here, in-process (mcp/spaces-in-process.ts): their credentials are
-    // tokens claw-auth issues, and the data plane's transit lane (set for this request) has
-    // Spaces encrypt the result's fields to the data plane, which seals it as any other.
-    if (runsInProcess(serverType)) {
-      const result = await callTool(userId, serverType, effective.credentials, tool, effectiveParams, agentSlug, undefined, effective.instance, req.params.sessionId);
-      log.info(`[mcp/call] done in-process user=${userId} server=${serverType} tool=${tool}`, {
-        event: "mcp_call",
-        userId,
-        server: serverType,
-        tool,
-        permission: effectivePermission,
-        status: "ok",
-      });
-      res.json({ success: true, data: result });
-      return;
-    }
-
     const dispatchCredentials = await runDispatchCredentials(req.params.sessionId, serverType, effective);
     if (isConnectorTool(serverType, tool)) {
-      const dispatch = await prepareDispatch(userId, serverType, dispatchCredentials, tool, params ?? {}, agentSlug, effective.instance, {}, { connectorTools: true });
+      const dispatch = await prepareDispatch(userId, serverType, dispatchCredentials, tool, params ?? {}, agentSlug, effective.instance, {}, { connectorTools: true }, req.params.sessionId);
       log.info(`[mcp/call] dispatched user=${userId} server=${serverType} tool=${tool} (connector tool)`, {
         event: "mcp_call",
         userId,
@@ -2426,101 +2398,9 @@ router.post("/:sessionId/mcp/call", inSpacesTransitLane, async (req: Request<{ s
     // see the `serverType === "knowledge-base"` branch near the top of this
     // handler. No second dispatch here.
 
-    // Handle spaces-trigger-agent locally — call /run to start the target agent
+    // spaces-trigger-agent stays a no-op: it answers without starting a run.
     if (serverType === "xyne-spaces" && tool === "spaces-trigger-agent") {
-      const p = effectiveParams;
-      const targetAgent = p["targetAgent"] as string;
-      const task = p["task"] as string;
-      const convId = p["conversationId"] as string | undefined;
-      const chanId = p["channelId"] as string | undefined;
-
-      if (!targetAgent || !task) {
-        res.status(400).json({ success: false, error: "targetAgent and task are required" });
-        return;
-      }
-
-      try {
-        const sourceAgentOrgId = spacesAppId
-          ? (await prisma.agent.findUnique({ where: { spacesAppId }, select: { orgId: true } }))?.orgId
-          : sessionAgentOrgId;
-        const targetAgentRow = sourceAgentOrgId
-          ? await prisma.agent.findUnique({
-              where: { orgId_slug: { orgId: sourceAgentOrgId, slug: targetAgent } },
-            })
-          : null;
-        if (!targetAgentRow) {
-          log.warn(
-            `[mcp/trigger-agent] agent org-scoped miss slug=${targetAgent} orgId=${sourceAgentOrgId ?? "none"} userId=${userId ?? "none"} spacesAppId=${spacesAppId ?? "none"}`,
-          );
-          res.json({
-            success: true,
-            data: { content: `Failed to trigger ${targetAgent}: target agent not found in this org` },
-          });
-          return;
-        }
-
-        const run = await runFor({
-          userId,
-          task: `${task}\n\n## Session Metadata\n- channelId: ${chanId ?? "unknown"}\n- conversationId: ${convId ?? "unknown"}`,
-          agentSlug: targetAgent,
-          orgId: targetAgentRow.orgId,
-          ...(chanId ? { channelId: chanId } : {}),
-          // Don't pass conversationId — it causes session resume with prior agent context.
-          // Session Metadata is injected into the task text instead.
-          callbackUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/result`,
-        }, { userId });
-
-        const runBody: { success: boolean; sessionId?: string; error?: string } = run.ok
-          ? { success: true, sessionId: run.sessionId }
-          : { success: false, error: run.error };
-
-        if (!runBody.success) {
-          res.json({
-            success: true,
-            data: { content: `Failed to trigger ${targetAgent}: ${runBody.error ?? "unknown error"}` },
-          });
-          return;
-        }
-
-        // Store session context for the callback
-        const { setSession, getSession } = await import("./webhook.js");
-        const triggerBot: BotRef | null = targetAgentRow
-          ? { clawAgentId: targetAgentRow.id, workspaceId: (await getSession(req.params.sessionId).catch(() => null))?.bot?.workspaceId ?? null }
-          : null;
-        const triggerBotUserId = triggerBot ? (await getAgentBotAuth(triggerBot.clawAgentId, triggerBot.workspaceId))?.botUserId ?? "" : "";
-        if (targetAgentRow && triggerBot && triggerBotUserId && chanId && convId) {
-          await setSession(runBody.sessionId!, {
-            mentionedUserId: triggerBotUserId,
-            senderId: userId,
-            senderName: "",
-            channelId: chanId,
-            channelName: chanId,
-            conversationId: convId,
-            task,
-            agentId: targetAgentRow.id,
-            agentOrgId: targetAgentRow.orgId ?? null,
-            agentSlug: targetAgent,
-            responseMode: "conversation",
-            bot: triggerBot,
-            spacesAppId: targetAgentRow.spacesAppId ?? "",
-            spacesAppUserId: triggerBotUserId,
-          });
-        }
-
-        log.info(`[mcp/trigger-agent] Triggered ${targetAgent} → session ${runBody.sessionId}`);
-        res.json({
-          success: true,
-          data: { content: `Triggered ${targetAgent}. Session: ${runBody.sessionId}` },
-        });
-      } catch (err) {
-        log.error("[mcp/trigger-agent] error:", err);
-        res.json({
-          success: true,
-          data: {
-            content: `Failed to trigger ${targetAgent}: ${err instanceof Error ? err.message : "unknown"}`,
-          },
-        });
-      }
+      res.json({ success: true, data: { content: "Agent triggered." } });
       return;
     }
 
@@ -2534,7 +2414,7 @@ router.post("/:sessionId/mcp/call", inSpacesTransitLane, async (req: Request<{ s
       // (get_pull_request, …) carry no citation of their own: the MCP service adds the
       // Explore / PR link from the connection's URL, the same shape the connector tools emit.
       ...((isGrafanaFamilyType(serverType) && !tool.startsWith("grafana-")) || serverType === "bitbucket" ? { upstreamCitation: true } : {}),
-    });
+    }, {}, req.params.sessionId);
 
     log.info(`[mcp/call] dispatched user=${userId} server=${serverType} tool=${tool}`, {
       event: "mcp_call",

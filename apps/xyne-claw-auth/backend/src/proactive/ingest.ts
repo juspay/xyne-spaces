@@ -1,8 +1,7 @@
 import type { InboxSource, Prisma, TrackedThread } from "@prisma/client";
 import { prisma } from "../db.js";
 import { errMsg } from "../lib/errors.js";
-import { proxyConnection } from "../lib/data-plane.js";
-import { connectionActor } from "../lib/mcp-connection-relay.js";
+import { connectionActor, proxyConnection } from "../lib/data-plane.js";
 import { sealedMcpCredential } from "../lib/mcp-credential-vault.js";
 import { createLogger } from "../logger.js";
 import { enqueueInboxIngest } from "../queue/proactive-queue.js";

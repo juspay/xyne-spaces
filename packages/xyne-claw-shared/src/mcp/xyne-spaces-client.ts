@@ -11,9 +11,11 @@
  * Callers can override auth per request for user-scoped routes.
  */
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { callEnv } from "./call-env.js";
-import { spacesTransitLaneHeaders } from "./spaces-transit-lane.js";
-import { serversHost } from "./spaces-tools/host.js";
+import type { SpacesAnswer, SpacesBodyEntry, SpacesCall, SpacesCallRecord, SpacesGetEntry, SpacesHostEntry, SpacesHostOp, SpacesNeeds, SpacesSealNeed } from "./protocol.js";
+import { bodyHash } from "./protocol.js";
+import { SPACES_LANE_HEADER } from "./spaces-transit-lane.js";
 import { errMsg } from "./errors.js";
 import { configuredFetch } from "./safe-fetch.js";
 
@@ -228,51 +230,320 @@ export function appTokenPath(path: string): string {
 /** A Spaces Claw route, `/api/<area>/claw[/...]`. */
 const CLAW_ROUTE = /^\/api\/([^/]+)\/claw(\/.*)?$/;
 /** Credentials a Claw user call never sends: the envelope is its only one, and its answer is always for Claw. */
-const NOT_ON_USER_CALLS = new Set(["authorization", "cookie", "x-claw-transit-lane"]);
+const NOT_ON_USER_CALLS = new Set(["authorization", "cookie", SPACES_LANE_HEADER]);
+/** A whole JSON string value Spaces encrypted to the data plane's lane. */
+const ENC_TOKEN = /^ENC:v1\|tk-(\d{1,9})\|([A-Za-z0-9+/]+={0,2})$/;
+const NO_DOOR_ENVELOPE = "Spaces call as the user failed: the call has no door envelope.";
 
 /**
- * A Claw route called as the run's user (Spaces framework/clawUser.ts), when the call carries the
- * user's token (XYNE_SPACES_CLAW_USER_TOKEN) and the host can seal: `/api/<area>/claw/...` goes to
- * `/internal/claw/user/<area>/...` with a fresh envelope of the token, as the JSON body
- * `{ envelope }` (the real body its payload) or, without a JSON body, in the
- * `x-xyne-claw-envelope` header (the body as it is). Undefined for any other call, which goes as before.
+ * A Spaces tool call's record (docs/claw-spaces-tools.md): the data plane runs the tool in rounds, and each round
+ * replays what earlier rounds recorded, so a write is sent at most once and tools only see plaintext.
  */
-async function clawUserRequest(
-  resolved: { agent: boolean; app: boolean },
-  url: string,
-  init: RequestInit | undefined,
-  headers: Record<string, string>,
-): Promise<{ url: string; headers: Record<string, string>; body?: string } | undefined> {
-  const jwt = callEnv("XYNE_SPACES_CLAW_USER_TOKEN") ?? "";
-  const seal = serversHost().sealClawUserEnvelope;
-  // Only in place of the agent's own token: a call with any other identity keeps it. And only in
-  // the data plane's lane: Spaces always encrypts this door's answer to the data plane.
-  if (!jwt || !seal || !resolved.agent || resolved.app || !Object.keys(spacesTransitLaneHeaders()).length) return undefined;
+interface CallRecordCtx {
+  spaces: SpacesCall;
+  gets: Map<string, SpacesGetEntry>;
+  bodies: Map<number, SpacesBodyEntry>;
+  host: Map<number, SpacesHostEntry>;
+  clock?: SpacesHostEntry;
+  /** This round's entries. */
+  added: SpacesCallRecord;
+  flights: Map<string, Promise<SpacesGetEntry>>;
+  inFlight: Set<Promise<unknown>>;
+  nextBody: number;
+  nextHost: number;
+  open: Set<string>;
+  seal: SpacesSealNeed[];
+  door: boolean;
+  /** Sticky: tools catch errors, so every later request of the round throws again. */
+  stopped: boolean;
+  failed?: Error;
+}
+
+const callRecord = new AsyncLocalStorage<CallRecordCtx>();
+
+/** Ends a round early; the runner replies with `needs`. */
+class RoundStopped extends Error {
+  constructor() {
+    super("Spaces call round stopped.");
+    this.name = "RoundStopped";
+  }
+}
+
+function stop(ctx: CallRecordCtx): never {
+  ctx.stopped = true;
+  throw new RoundStopped();
+}
+
+function check(ctx: CallRecordCtx): void {
+  if (ctx.failed) throw ctx.failed;
+  if (ctx.stopped) throw new RoundStopped();
+}
+
+function diverged(ctx: CallRecordCtx): never {
+  ctx.failed = new Error("Spaces replay diverged after a write.");
+  throw ctx.failed;
+}
+
+function track<T>(ctx: CallRecordCtx, p: Promise<T>): Promise<T> {
+  ctx.inFlight.add(p);
+  p.finally(() => ctx.inFlight.delete(p)).catch(() => {});
+  return p;
+}
+
+/**
+ * Run one Spaces tool call's round against its call record: `{ result }` when the tool finished,
+ * `{ needs }` when it stopped for tokens to open, a body to seal or a fresh door envelope (the
+ * tool's own return value is then ignored). Throws when the replay diverged after a write.
+ */
+export async function runWithSpacesRecord<T>(spaces: SpacesCall, fn: () => Promise<T>): Promise<{ result: T } | { needs: SpacesNeeds }> {
+  const clock = spaces.record.host.find((e) => e.op === "clock");
+  const ctx: CallRecordCtx = {
+    spaces,
+    gets: new Map(spaces.record.gets.map((e) => [e.key, e])),
+    bodies: new Map(spaces.record.bodies.map((e) => [e.k, e])),
+    host: new Map(spaces.record.host.filter((e) => e.op !== "clock").map((e) => [e.k, e])),
+    ...(clock ? { clock } : {}),
+    added: { gets: [], bodies: [], host: [] },
+    flights: new Map(),
+    inFlight: new Set(),
+    nextBody: 0,
+    nextHost: 0,
+    open: new Set(),
+    seal: [],
+    door: false,
+    stopped: false,
+  };
+  let outcome: { result: T } | { error: unknown };
+  try {
+    outcome = { result: await callRecord.run(ctx, fn) };
+  } catch (error) {
+    outcome = { error };
+  }
+  while (ctx.inFlight.size) await Promise.allSettled([...ctx.inFlight]);
+  if (ctx.failed) throw ctx.failed;
+  if (ctx.stopped) return { needs: { open: [...ctx.open], seal: ctx.seal, door: ctx.door, record: ctx.added } };
+  if ("error" in outcome) throw outcome.error;
+  return outcome;
+}
+
+/** `{ x-claw-transit-lane }` under a call record: Spaces encrypts its answer to the data plane's lane. */
+function spacesTransitLaneHeaders(): Record<string, string> {
+  const lane = callRecord.getStore()?.spaces.lane;
+  return lane ? { [SPACES_LANE_HEADER]: lane } : {};
+}
+
+/** Host op numbers skip the clock's, which later rounds read from the record wherever the tool reads it. */
+function nextHostK(ctx: CallRecordCtx): number {
+  const k = ctx.nextHost++;
+  return k === ctx.clock?.k ? ctx.nextHost++ : k;
+}
+
+/**
+ * Now, for a time a tool puts into a Spaces request: frozen for the whole call under a call record,
+ * or a new URL every round would bring fresh ciphertext every round and never converge.
+ */
+export function spacesNow(): number {
+  const ctx = callRecord.getStore();
+  if (!ctx) return Date.now();
+  if (!ctx.clock) {
+    ctx.clock = { k: nextHostK(ctx), op: "clock", status: 200, answer: Date.now() };
+    ctx.added.host.push(ctx.clock);
+  }
+  return Number(ctx.clock.answer);
+}
+
+/** A copy of `answer` with opened values substituted; stops the round for any token not yet opened. */
+function openAnswer(ctx: CallRecordCtx, answer: unknown): unknown {
+  const missing: string[] = [];
+  const walk = (v: unknown): unknown => {
+    if (typeof v === "string") {
+      if (!ENC_TOKEN.test(v)) return v;
+      if (Object.hasOwn(ctx.spaces.opened, v)) return ctx.spaces.opened[v];
+      missing.push(v);
+      return v;
+    }
+    if (Array.isArray(v)) return v.map(walk);
+    if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]));
+    return v;
+  };
+  const copy = walk(answer);
+  if (missing.length) {
+    for (const t of missing) ctx.open.add(t);
+    stop(ctx);
+  }
+  return copy;
+}
+
+/** Sends one request and keeps its answer; never throws. */
+async function sendOnce(send: () => Promise<Response>): Promise<SpacesAnswer> {
+  try {
+    const res = await send();
+    if (!res.ok) return { status: res.status, answer: (await res.text().catch(() => "")).slice(0, 500) };
+    return { status: res.status, answer: await res.json() };
+  } catch (err) {
+    return { status: 0, answer: errMsg(err) };
+  }
+}
+
+/** Spaces' Claw user login refuses an expired envelope with this answer (framework/clawUser.ts refuse); it gives no reason. */
+function doorRefused(a: SpacesAnswer): boolean {
+  if (a.status !== 401 || typeof a.answer !== "string") return false;
+  try {
+    const body = JSON.parse(a.answer) as { error?: unknown; message?: unknown };
+    return body.error === "Unauthorized" && body.message === "Authentication failed";
+  } catch {
+    return false;
+  }
+}
+
+function doorExpired(ctx: CallRecordCtx): never {
+  ctx.door = true;
+  return stop(ctx);
+}
+
+/** The answer for the tool: a 2xx's JSON (opened, under a record), or the error it threw. */
+function answerFor(ctx: CallRecordCtx | undefined, a: SpacesAnswer, label: string): unknown {
+  if (a.status >= 200 && a.status < 300) return ctx ? openAnswer(ctx, a.answer) : a.answer;
+  throw new SpacesApiError(a.status, `${label} ${a.status || "network error"}: ${String(a.answer)}`);
+}
+
+export interface SpacesRequest {
+  method: string;
+  /** Absolute, as sent. */
+  url: string;
+  /** What the write's digest binds: the JSON body as sent ("" for none), or a content string for a raw body. */
+  bodyText: string;
+  /** Error text prefix: `<label> <status>: …`. */
+  label: string;
+  /** Sends it. On the user door `envelope` is the body's sealed envelope, or the door envelope for a request without a body. */
+  send: (envelope?: string) => Promise<Response>;
+  /** On the user door: the JSON body to seal, undefined for none. */
+  door?: { body: unknown };
+}
+
+/**
+ * One Spaces request. Under a call record a GET is answered from the record by its URL, or sent once
+ * and recorded; any other method is body request k, sent at most once across rounds. Outside a
+ * record it is simply sent. Returns the JSON answer; a non-2xx throws SpacesApiError.
+ */
+export async function recordedSpacesRequest(req: SpacesRequest): Promise<unknown> {
+  const ctx = callRecord.getStore();
+  if (!ctx) return answerFor(undefined, await sendOnce(() => req.send()), req.label);
+  check(ctx);
+  return req.method === "GET" ? recordedGet(ctx, req) : recordedBody(ctx, req);
+}
+
+async function recordedGet(ctx: CallRecordCtx, req: SpacesRequest): Promise<unknown> {
+  const key = `GET ${req.url}`;
+  let entry = ctx.gets.get(key);
+  if (!entry) {
+    const envelope = ctx.spaces.doorEnvelope;
+    if (req.door && !envelope) throw new Error(NO_DOOR_ENVELOPE);
+    let flight = ctx.flights.get(key);
+    if (!flight) {
+      flight = track(
+        ctx,
+        sendOnce(() => req.send(envelope)).then((a) => {
+          if (req.door && doorRefused(a)) doorExpired(ctx);
+          const e = { key, ...a };
+          ctx.gets.set(key, e);
+          ctx.added.gets.push(e);
+          return e;
+        }),
+      );
+      ctx.flights.set(key, flight);
+    }
+    entry = await flight;
+    check(ctx);
+  }
+  return answerFor(ctx, entry, req.label);
+}
+
+async function recordedBody(ctx: CallRecordCtx, req: SpacesRequest): Promise<unknown> {
+  const k = ctx.nextBody++;
+  const { pathname, search } = new URL(req.url);
+  const path = pathname + search;
+  const digest = bodyHash(`${req.method} ${path}\n${req.bodyText}`);
+  const done = ctx.bodies.get(k);
+  if (done) {
+    if (done.method !== req.method || done.path !== path || done.digest !== digest) diverged(ctx);
+    return answerFor(ctx, done, req.label);
+  }
+  let envelope: string | undefined;
+  if (req.door) {
+    if (req.door.body === undefined) {
+      envelope = ctx.spaces.doorEnvelope;
+      if (!envelope) throw new Error(NO_DOOR_ENVELOPE);
+    } else {
+      const sealed = ctx.spaces.sealed[String(k)];
+      if (!sealed) {
+        ctx.seal.push({ k, method: req.method, path, digest, body: req.door.body });
+        stop(ctx);
+      }
+      // An envelope sealed for another body is never sent.
+      if (sealed.digest !== digest) diverged(ctx);
+      envelope = sealed.envelope;
+    }
+  }
+  const entry = await track(
+    ctx,
+    sendOnce(() => req.send(envelope)).then((a) => {
+      // A refused login ran nothing: the data plane seals body k afresh.
+      if (req.door && doorRefused(a)) doorExpired(ctx);
+      const e = { k, method: req.method, path, digest, ...a };
+      ctx.bodies.set(k, e);
+      ctx.added.bodies.push(e);
+      return e;
+    }),
+  );
+  check(ctx);
+  return answerFor(ctx, entry, req.label);
+}
+
+/**
+ * A host operation (canvas, attachment ingest) under a call record: like a body request, by its
+ * order, run at most once across rounds. Outside a record it simply runs. A failure keeps its
+ * HTTP `status`.
+ */
+export async function recordedHostOp<T>(op: SpacesHostOp, run: () => Promise<T>): Promise<T> {
+  const ctx = callRecord.getStore();
+  if (!ctx) return run();
+  check(ctx);
+  const k = nextHostK(ctx);
+  let entry = ctx.host.get(k);
+  if (entry && entry.op !== op) diverged(ctx);
+  if (!entry) {
+    entry = await track(
+      ctx,
+      run().then(
+        (answer): SpacesHostEntry => ({ k, op, status: 200, answer: answer ?? null }),
+        (e: unknown): SpacesHostEntry => {
+          const status = (e as { status?: unknown } | null)?.status;
+          return { k, op, status: typeof status === "number" && status >= 300 ? status : 0, answer: errMsg(e) };
+        },
+      ),
+    );
+    ctx.host.set(k, entry);
+    ctx.added.host.push(entry);
+    check(ctx);
+  }
+  if (entry.status >= 200 && entry.status < 300) return openAnswer(ctx, entry.answer) as T;
+  throw entry.status ? Object.assign(new Error(String(entry.answer)), { status: entry.status }) : new Error(String(entry.answer));
+}
+
+/**
+ * Under a call record, a Claw route called as the run's user (Spaces framework/clawUser.ts), when the
+ * call carries the user's token (XYNE_SPACES_CLAW_USER_TOKEN) in place of the agent's own:
+ * `/api/<area>/claw/...` goes to `/internal/claw/user/<area>/...` with the envelopes the data plane
+ * sealed (the token itself is never sent). Undefined for any other call, which goes as before.
+ */
+function userDoor(resolved: { agent: boolean; app: boolean }, url: string, headers: Record<string, string>): { url: string; headers: Record<string, string> } | undefined {
+  if (!callRecord.getStore() || !callEnv("XYNE_SPACES_CLAW_USER_TOKEN") || !resolved.agent || resolved.app) return undefined;
   const target = new URL(url);
   const route = CLAW_ROUTE.exec(target.pathname);
   if (!route) return undefined;
   target.pathname = `/internal/claw/user/${route[1]}${route[2] ?? ""}`;
-  const own = Object.fromEntries(Object.entries(headers).filter(([k]) => !NOT_ON_USER_CALLS.has(k.toLowerCase())));
-  const method = (init?.method ?? "GET").toUpperCase();
-  const json = typeof init?.body === "string" && method !== "GET" && method !== "HEAD" ? init.body : undefined;
-  let payload: unknown;
-  if (json !== undefined) {
-    try {
-      payload = JSON.parse(json);
-    } catch {
-      throw new Error("Spaces call as the user: the request body is not JSON.");
-    }
-  }
-  let envelope: string;
-  try {
-    envelope = json !== undefined ? await seal(jwt, payload) : await seal(jwt);
-  } catch (err) {
-    // Never on to the agent's own token: the call fails instead.
-    throw new Error(`Spaces call as the user failed: the request could not be sealed (${errMsg(err).split(jwt).join("[token]").slice(0, 300)}).`);
-  }
-  return json !== undefined
-    ? { url: target.toString(), headers: { ...own, "Content-Type": "application/json" }, body: JSON.stringify({ envelope }) }
-    : { url: target.toString(), headers: { ...own, "x-xyne-claw-envelope": envelope } };
+  return { url: target.toString(), headers: Object.fromEntries(Object.entries(headers).filter(([k]) => !NOT_ON_USER_CALLS.has(k.toLowerCase()))) };
 }
 
 /** The user id in the call's Spaces token (XYNE_SPACES_TOKEN), or "". */
@@ -300,35 +571,49 @@ export async function spacesFetch(
     "Content-Type": "application/json",
     ...(init?.headers as Record<string, string> | undefined),
   };
+  const method = (init?.method ?? "GET").toUpperCase();
+  const signed = (url: string) => (auth?.serviceSigner ? { ...headers, ...auth.serviceSigner(method, new URL(url).pathname) } : headers);
 
-  type Attempt =
-    | { ok: true; json: unknown }
-    | { ok: false; status: number | null; text: string };
-
-  const attempt = async (p: string): Promise<Attempt> => {
-    const url = new URL(p, `${baseUrl}/`).toString();
-    // Outside the try: a call as the user that can't be sealed fails, never as a network error.
-    const asUser = await clawUserRequest(resolved, url, init, headers);
-    try {
-      // Fresh timeout signal per attempt (unless the caller supplied one) so a
-      // first-attempt timeout doesn't instantly fail the fallback.
-      const response = await configuredFetch(asUser?.url ?? url, {
-        ...init,
-        ...(asUser?.body ? { body: asUser.body } : {}),
-        headers: asUser?.headers ?? (auth?.serviceSigner
-          ? { ...headers, ...auth.serviceSigner(init?.method ?? "GET", new URL(url).pathname) }
-          : headers),
-        signal: init?.signal ?? AbortSignal.timeout(30_000),
-      }, { origins: [baseUrl] });
-      if (!response.ok) {
-        const text = await response.text().catch(() => "");
-        return { ok: false, status: response.status, text };
+  // Under a call record: recorded, maybe through the user door, and no session fallback (it would renumber body requests).
+  if (callRecord.getStore()) {
+    const url = new URL(resolved.app ? appTokenPath(path) : path, `${baseUrl}/`).toString();
+    const door = userDoor(resolved, url, headers);
+    const hasBody = typeof init?.body === "string" && method !== "GET";
+    let body: unknown;
+    if (door && hasBody) {
+      try {
+        body = JSON.parse(init.body as string);
+      } catch {
+        throw new Error("Spaces call as the user: the request body is not JSON.");
       }
-      return { ok: true, json: await response.json() };
-    } catch (err) {
-      // Network error / timeout — the endpoint is unreachable.
-      return { ok: false, status: null, text: errMsg(err) };
     }
+    return recordedSpacesRequest({
+      method,
+      url: door?.url ?? url,
+      bodyText: hasBody ? (init.body as string) : "",
+      label: "Spaces API",
+      ...(door ? { door: { body } } : {}),
+      send: (envelope) =>
+        configuredFetch(door?.url ?? url, {
+          ...init,
+          ...(door && hasBody ? { body: JSON.stringify({ envelope }) } : {}),
+          headers: door
+            ? hasBody ? { ...door.headers, "Content-Type": "application/json" } : { ...door.headers, "x-xyne-claw-envelope": envelope ?? "" }
+            : signed(url),
+          signal: init?.signal ?? AbortSignal.timeout(30_000),
+        }, { origins: [baseUrl] }),
+    });
+  }
+
+  const attempt = (p: string): Promise<SpacesAnswer> => {
+    const url = new URL(p, `${baseUrl}/`).toString();
+    // Fresh timeout signal per attempt (unless the caller supplied one) so a
+    // first-attempt timeout doesn't instantly fail the fallback.
+    return sendOnce(() => configuredFetch(url, {
+      ...init,
+      headers: signed(url),
+      signal: init?.signal ?? AbortSignal.timeout(30_000),
+    }, { origins: [baseUrl] }));
   };
 
   let res = await attempt(resolved.app ? appTokenPath(path) : path);
@@ -337,7 +622,7 @@ export async function spacesFetch(
   // method-mismatched) in every environment / deploy. Fall back to the original
   // (non-/claw) endpoint — battle-tested and also user-token-capable — on any
   // signal that the /claw ROUTE itself is the problem:
-  //   - network error / timeout  (status null) — unreachable
+  //   - network error / timeout  (status 0) — unreachable
   //   - 404 Not Found            — the /claw route isn't mounted
   //   - 405 Method Not Allowed   — route exists but not for this verb
   //   - 502 / 503 / 504          — gateway down / rolling
@@ -351,11 +636,11 @@ export async function spacesFetch(
   // Not for the agent's own calls: the route without `/claw` reads only a user's session.
   const clawless = path.replace(/\/claw(?=\/|$)/, "");
   if (
-    !res.ok &&
+    !(res.status >= 200 && res.status < 300) &&
     !resolved.agent &&
     opts.sessionFallback !== false &&
     clawless !== path &&
-    (res.status === null ||
+    (res.status === 0 ||
       res.status === 404 ||
       res.status === 405 ||
       res.status === 502 ||
@@ -365,15 +650,12 @@ export async function spacesFetch(
     const safePath = sanitizeForLog(path);
     const safeClawless = sanitizeForLog(clawless);
     console.warn(
-      `[spaces-client] /claw route unavailable (${res.status ?? "network"}) for ${safePath} — falling back to ${safeClawless}`,
+      `[spaces-client] /claw route unavailable (${res.status || "network"}) for ${safePath} — falling back to ${safeClawless}`,
     );
     res = await attempt(clawless);
   }
 
-  if (!res.ok) {
-    throw new SpacesApiError(res.status ?? 0, `Spaces API ${res.status ?? "network error"}: ${res.text.slice(0, 500)}`);
-  }
-  return res.json;
+  return answerFor(undefined, res, "Spaces API");
 }
 
 /**
@@ -389,38 +671,27 @@ export async function spacesFetchBuffer(
   const resolved = resolveSpacesAuth(auth);
 
   const url = new URL(resolved.app ? appTokenPath(path) : path, `${baseUrl}/`).toString();
-  const asUser = await clawUserRequest(resolved, url, undefined, resolved.headers);
-  const response = await configuredFetch(asUser?.url ?? url, {
-    headers: asUser?.headers ?? (auth?.serviceSigner ? { ...resolved.headers, ...auth.serviceSigner("GET", new URL(url).pathname) } : resolved.headers),
+  // Not recorded (bytes re-run every round), but under a record it still goes through the user door.
+  const ctx = callRecord.getStore();
+  if (ctx) check(ctx);
+  const door = userDoor(resolved, url, resolved.headers);
+  if (door && !ctx?.spaces.doorEnvelope) throw new Error(NO_DOOR_ENVELOPE);
+  const response = await configuredFetch(door?.url ?? url, {
+    headers: door
+      ? { ...door.headers, "x-xyne-claw-envelope": ctx?.spaces.doorEnvelope ?? "" }
+      : auth?.serviceSigner ? { ...resolved.headers, ...auth.serviceSigner("GET", new URL(url).pathname) } : resolved.headers,
     signal: AbortSignal.timeout(30_000),
   }, { origins: [baseUrl], maxResponseBytes: MAX_DOWNLOAD_BYTES });
 
   if (!response.ok) {
-    const text = await response.text().catch(() => "");
-    throw new SpacesApiError(response.status, `Spaces API ${response.status}: ${text.slice(0, 300)}`);
+    const text = (await response.text().catch(() => "")).slice(0, 300);
+    if (ctx && door && doorRefused({ status: response.status, answer: text })) {
+      doorExpired(ctx);
+    }
+    throw new SpacesApiError(response.status, `Spaces API ${response.status}: ${text}`);
   }
   const buffer = Buffer.from(await response.arrayBuffer());
   return { buffer, contentType: response.headers.get("content-type") ?? "application/octet-stream" };
-}
-
-/** Plain-text variant of spacesFetch — returns the response body as a string. */
-export async function spacesFetchText(path: string, auth?: SpacesAuthContext): Promise<string> {
-  const baseUrl = resolveBaseUrl(auth?.baseUrl);
-  if (!baseUrl) throw new Error("Spaces base URL not configured");
-  const resolved = resolveSpacesAuth(auth);
-
-  const url = new URL(resolved.app ? appTokenPath(path) : path, `${baseUrl}/`).toString();
-  const asUser = await clawUserRequest(resolved, url, undefined, resolved.headers);
-  const response = await configuredFetch(asUser?.url ?? url, {
-    headers: asUser?.headers ?? (auth?.serviceSigner ? { ...resolved.headers, ...auth.serviceSigner("GET", new URL(url).pathname) } : resolved.headers),
-    signal: AbortSignal.timeout(30_000),
-  }, { origins: [baseUrl] });
-
-  if (!response.ok) {
-    const text = await response.text().catch(() => "");
-    throw new SpacesApiError(response.status, `Spaces API ${response.status}: ${text.slice(0, 300)}`);
-  }
-  return response.text();
 }
 
 /**
@@ -439,21 +710,22 @@ export async function appFetch(path: string, init?: RequestInit, auth?: SpacesAu
   if (!token) throw new Error("Spaces app token is missing for this request.");
 
   const url = `${baseUrl}/api/apps${path}`;
-  const response = await configuredFetch(url, {
-    ...init,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-      ...(init?.headers as Record<string, string> | undefined),
-    },
-    signal: init?.signal ?? AbortSignal.timeout(30_000),
-  }, { origins: [baseUrl] });
-
-  if (!response.ok) {
-    const text = await response.text().catch(() => "");
-    throw new SpacesApiError(response.status, `Spaces app API ${response.status}: ${text.slice(0, 500)}`);
-  }
-  return response.json();
+  return recordedSpacesRequest({
+    method: (init?.method ?? "GET").toUpperCase(),
+    url,
+    bodyText: typeof init?.body === "string" ? init.body : "",
+    label: "Spaces app API",
+    send: () =>
+      configuredFetch(url, {
+        ...init,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+          ...(init?.headers as Record<string, string> | undefined),
+        },
+        signal: init?.signal ?? AbortSignal.timeout(30_000),
+      }, { origins: [baseUrl] }),
+  });
 }
 
 /**

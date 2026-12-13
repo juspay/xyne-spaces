@@ -55,6 +55,8 @@ export interface McpCallResult {
    * takeDebug() and pins on the persisted ToolInvocation row.
    */
   readonly debug?: Record<string, unknown>;
+  /** Set only for a Spaces call: its non-sealed facts (ids, links, kinds, counts); `content` is a summary of them. */
+  readonly facts?: Readonly<Record<string, string>>;
 }
 
 

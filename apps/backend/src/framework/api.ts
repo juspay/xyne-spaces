@@ -777,23 +777,27 @@ function encryptionSteps(
  * encryptAnswer: the call runs with DEK passthrough and its answer is re-encrypted for its
  * caller's pinned key. On an `app` route that is the ingress transit proxy: where the proxy is not
  * deployed (TRANSIT_PROXY_ENABLED off) bots call directly and the answer is sent as before, as
- * encryptedRoute does for requests; with it on, the proxy check refuses any call that skipped it.
- * On a Claw user route (`claw-user`) it is Claw's own key, always.
+ * encryptedRoute does for requests, except a Claw-lane call (an agent token asking for Claw's
+ * lane), which is answered for Claw's key; with it on, the proxy check refuses any call that
+ * skipped it. On a Claw user route (`claw-user`) it is Claw's own key, always; a `session` route's
+ * Claw user copy has the steps and its own callers are answered as before.
  */
 function answerSteps(contract: AnyRouteContract, auth: MountAuth, seal: readonly SealPath[]): RequestHandler[] {
   if (requestContractOf(contract)) {
     throw new Error(`[api] ${contract.key}: encryptAnswer is for routes without encrypted request fields (their encryption already covers the answer)`);
   }
+  if (auth === 'session' && clawUserPath(contract.path)) return [];
   if (auth !== 'app' && auth !== 'claw-user') {
     throw new Error(`[api] ${contract.key}: encryptAnswer is for \`app\` routes (their callers come through the ingress transit proxy)`);
   }
-  if (auth === 'app' && !config.internal.transitProxyEnabled) return [];
   // Without `seal`: DEK passthrough, then re-encryption (rows keep their stored ciphertext). With
   // it: no passthrough (the handler may need plaintext, e.g. search highlighting refilled hits),
   // the listed fields sealed and the whole answer re-encrypted for the proxy.
   // Without `seal`, only the passthrough here: the answer step (sendJson) re-encrypts the answer as
   // it is sent, as it does for every answer under passthrough.
-  return seal.length > 0 ? [sealAnswerFields(seal)] : encryptedAnswer({ transformAnswer: false });
+  const steps: RequestHandler[] = seal.length > 0 ? [sealAnswerFields(seal)] : encryptedAnswer({ transformAnswer: false });
+  if (auth !== 'app' || config.internal.transitProxyEnabled) return steps;
+  return steps.map((step): RequestHandler => (req, res, next) => (req.proxyClient?.role === 'claw' ? step(req, res, next) : next()));
 }
 
 /**

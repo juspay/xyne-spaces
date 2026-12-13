@@ -38,7 +38,7 @@ export interface ClawCanvas {
 export interface ClawCanvasFilters {
   /** At most 200 (getClawCanvasesByIds takes any number); every match is returned, `limit` and `offset` do not apply. */
   ids?: string[] | undefined;
-  /** At most 200 (getClawCanvasesByViewAccessIds takes any number), like `ids`. */
+  /** At most 200, like `ids`. */
   viewAccessIds?: string[] | undefined;
   channelId?: string | undefined;
   projectId?: string | undefined;
@@ -76,24 +76,9 @@ export async function countClawCanvases(filters: ClawCanvasFilters = {}, auth?: 
   return (await clawGet<{ count: number }>(`/api/canvas/claw/count${queryString({ ...filters })}`, auth)).count;
 }
 
-async function canvasesBy(key: "ids" | "viewAccessIds", ids: Iterable<string>, auth?: SpacesAuthContext): Promise<ClawCanvas[]> {
-  const pages = await Promise.all(
-    chunks(ids, ID_CHUNK).map((chunk) => listClawCanvases(key === "ids" ? { ids: chunk } : { viewAccessIds: chunk }, auth)),
-  );
-  return pages.flat();
-}
-
 /** The given canvases the caller can read, any number of ids (in chunks). */
 export async function getClawCanvasesByIds(ids: Iterable<string>, auth?: SpacesAuthContext): Promise<ClawCanvas[]> {
-  return canvasesBy("ids", ids, auth);
-}
-
-/** The canvases the given view links open, that the caller can read, any number of them (in chunks). */
-export async function getClawCanvasesByViewAccessIds(
-  viewAccessIds: Iterable<string>,
-  auth?: SpacesAuthContext,
-): Promise<ClawCanvas[]> {
-  return canvasesBy("viewAccessIds", viewAccessIds, auth);
+  return (await Promise.all(chunks(ids, ID_CHUNK).map((chunk) => listClawCanvases({ ids: chunk }, auth)))).flat();
 }
 
 // ── Calls (/api/calls/claw) ──────────────────────────────────────────

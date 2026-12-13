@@ -19,17 +19,18 @@ vi.mock("./service-assertion.js", () => ({
 }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ warn: () => {}, info: () => {}, error: () => {} }) }));
 vi.mock("../config.js", () => ({
-  CONFIG: { clawDataPlaneUrl: "http://plane", selfUrl: "http://claw-auth", litellmBaseUrl: "http://litellm:4000", xorUrl: "https://xor.example/v1/decisions", xorApiKey: "xor-key", litellmApiKey: "platform-key", litellmAutomationApiKey: "automation-key" },
+  CONFIG: { clawDataPlaneUrl: "http://plane", clawEncryptionUrl: "http://enc", selfUrl: "http://claw-auth", litellmBaseUrl: "http://litellm:4000", xorUrl: "https://xor.example/v1/decisions", xorApiKey: "xor-key", litellmApiKey: "platform-key", litellmAutomationApiKey: "automation-key" },
 }));
 
 vi.mock("./encryption-scope-token.js", () => ({
   ENCRYPTION_SCOPE_TOKEN_HEADER: "x-claw-scope-token",
   MAX_RUN_CREDENTIALS: 64,
   runEncryptionScopeToken: (s: { creds: unknown[] }) => `token-with-${s.creds.length}-creds`,
+  mintEncryptionScopeToken: (s: { userId: string; creds: unknown[] }) => `scope-${s.userId}-${s.creds.length}-creds`,
 }));
 
 const { credentialHandle } = await import("./provider-credential-scope.js");
-const { addRunCredentials, listRunCredential, prepareDataPlaneRun, claimTicketFor, cancelDataPlaneRun, copyRefs, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf, sealClawUserEnvelope, runStartText, approvedRunIn } = await import("./data-plane.js");
+const { addRunCredentials, listRunCredential, prepareDataPlaneRun, claimTicketFor, cancelDataPlaneRun, copyRefs, streamKeysForRun, isTransitRun, DataPlaneError, taskCommandName, progressTargetFor, progressTargetOf, executeSpacesCall, runStartText, approvedRunIn } = await import("./data-plane.js");
 const { markReplyStreaming, endReplyStream, takeUnfinished, forwardReplyDeltas } = await import("./data-plane-reply.js");
 
 describe("taskCommandName", () => {
@@ -82,7 +83,7 @@ function fakePlane(status = 200) {
         return json({ copied: refs.filter((r) => r !== "r_gone"), missing: refs.filter((r) => r === "r_gone"), failed: [] });
       }
       if (path === "/v1/runs/reissue") return json({ runId: body["runId"], claimTicket: "ticket-2", expiresAt: 2 });
-      if (path === "/v1/spaces/envelope") return json({ envelope: "ENC:v1|tk-2|sealed" });
+      if (path === "/v1/mcp/execute") return json({ result: { isError: true, httpStatus: 404, facts: { id: "t1" } } });
       const items = body["items"] as Array<{ text: string }>;
       return json({
         items: items.map((it) => {
@@ -169,18 +170,14 @@ describe("claimTicketFor", () => {
   });
 });
 
-describe("sealClawUserEnvelope", () => {
-  it("has the data plane seal the user token and the call's body, as claw-auth", async () => {
+describe("executeSpacesCall", () => {
+  it("runs a Spaces call as the person, with no stored credential, and reads facts only", async () => {
     fakePlane();
-    expect(await sealClawUserEnvelope("jwt-1", { title: "t" })).toBe("ENC:v1|tk-2|sealed");
-    expect(await sealClawUserEnvelope("jwt-1")).toBe("ENC:v1|tk-2|sealed");
+    const dispatch = { tool: "spaces-create-ticket" } as never;
+    expect(await executeSpacesCall({ actor: { orgId: "o1", userId: "u1" }, dispatch, argsJson: "{}" })).toEqual({ isError: true, httpStatus: 404, facts: { id: "t1" } });
     expect(calls).toEqual([
-      { path: "/v1/spaces/envelope", headers: expect.objectContaining({ "x-service-assertion": "xyne-claw-data-plane POST /v1/spaces/envelope" }), body: { jwt: "jwt-1", payload: { title: "t" } } },
-      { path: "/v1/spaces/envelope", headers: expect.anything(), body: { jwt: "jwt-1" } },
+      { path: "/v1/mcp/execute", headers: expect.objectContaining({ "x-claw-scope-token": "scope-u1-0-creds" }), body: { dispatch, argsJson: "{}", proof: { spacesUser: true } } },
     ]);
-    vi.unstubAllGlobals();
-    fakePlane(503);
-    await expect(sealClawUserEnvelope("jwt-1")).rejects.toMatchObject({ status: 503 });
   });
 });
 

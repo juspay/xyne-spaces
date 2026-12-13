@@ -27,20 +27,18 @@ import { CONFIG } from "../config.js";
 import { internalFetch } from "../lib/safe-fetch.js";
 import { prisma } from "../db.js";
 import { executeTwinApprovalDelivery, twinDeliveryContextFromFlowData } from "../lib/twin-approval-delivery.js";
-import { fetchTicketForCard, parseSentEmailFromToolResult, parseXyneIdFromToolResult } from "../lib/ticket-card.js";
 import { verifySpacesSignature } from "../middleware/verify-spaces-signature.js";
 import { runFor } from "../lib/run-control.js";
 import { DeviceSignature, type BrowserRun } from "../lib/transit.js";
 import { EVENT_HEADER, FLOW_ACTION_PURPOSE, verifySpacesEvent } from "../lib/spaces-delegation.js";
 import { clawUserTokenFromRequest, rememberRunClawUserToken } from "../lib/spaces-request-auth.js";
-import { withSpacesTransitLane } from "xyne-claw-shared/mcp/spaces-transit-lane";
 import { claimEventJti } from "../lib/spaces-event-replay.js";
 import { findAgentInstall } from "../lib/spaces-agent-client.js";
 import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
 import { recordTwinApprovalOutcome } from "../services/twinResponseFeedback.js";
 import type { FlowDefinition } from "xyne-claw-shared";
 import { FORK_TO_CONVERSATION_TOOL, cardClickStartsRun } from "xyne-claw-shared";
-import { mdToMrkdwn, FlowBuilder, buildWriteResultFlow, buildPlanFlow, buildUserQuestionFlow, buildTicketFlow, buildEmailSentFlow, buildAgentCardFlow, userQuestionOptionLabel, PLAN_COMPONENT_ID, AGENT_COMPONENT_ID, AGENT_EDITS_STATE_KEY } from "xyne-claw-shared";
+import { mdToMrkdwn, FlowBuilder, buildWriteResultFlow, buildPlanFlow, buildUserQuestionFlow, buildAgentCardFlow, userQuestionOptionLabel, PLAN_COMPONENT_ID, AGENT_COMPONENT_ID, AGENT_EDITS_STATE_KEY } from "xyne-claw-shared";
 import {
   clearActivePlanCard,
   getActivePlanCard,
@@ -412,9 +410,16 @@ function summarizeToolResult(
   return { heading, details };
 }
 
-/** Replace a flow card with a NEW flow (rich result card). Mirrors replaceFlowCardWithText.
- *  Returns "flow-schema-400" when Spaces rejected the flow's component schema (a
- *  400 "Invalid flowJSON") so the caller can retry with a generic-component card. */
+const FACT_LABELS: Readonly<Record<string, string>> = { xyneId: "Ticket", url: "Link", id: "ID", count: "Count" };
+
+/** A Spaces write's card details, from its facts alone. */
+function factDetails(facts: Readonly<Record<string, string>>): Array<{ label: string; value: string }> {
+  return Object.entries(facts)
+    .filter(([k]) => k !== "kind")
+    .map(([k, value]) => ({ label: FACT_LABELS[k] ?? k, value }));
+}
+
+/** Replace a flow card with a NEW flow (rich result card). Mirrors replaceFlowCardWithText. */
 async function replaceFlowCardWithFlow(
   messageId: string,
   agentSlug: string | undefined,
@@ -422,7 +427,7 @@ async function replaceFlowCardWithFlow(
   conversationId?: string,
   channelId?: string,
   spacesAppId?: string,
-): Promise<"ok" | "flow-schema-400" | "failed"> {
+): Promise<"ok" | "failed"> {
   if (!messageId) return "failed";
   const agent = await getAgentTokenAndUserId(agentSlug, spacesAppId);
   if (!agent) {
@@ -447,9 +452,6 @@ async function replaceFlowCardWithFlow(
     if (res.ok) return "ok";
     const body = await res.text().catch(() => "");
     log.warn(`[flow-action] updateMessage(flowJSON) HTTP ${res.status} for message ${messageId}: ${body.slice(0, 200)}`);
-    if (res.status === 400 && /invalid\s*flowjson|flowjson|discriminator/i.test(body)) {
-      return "flow-schema-400";
-    }
     return "failed";
   } catch (err) {
     log.warn(`[flow-action] Failed to replace flow card (flowJSON) for message ${messageId}:`, errMsg(err));
@@ -596,8 +598,7 @@ function withXyneAiCardFields(flow: FlowDefinition, card: XyneAiWriteCard): Flow
   };
 }
 
-/** Spaces edits the channel message; Xyne AI swaps the card on its own row.
- *  Only the Spaces path can report a flow-schema rejection. */
+/** Spaces edits the channel message; Xyne AI swaps the card on its own row. */
 async function deliverWriteCardUpdate(opts: {
   messageId: string;
   agentSlug: string | undefined;
@@ -606,7 +607,7 @@ async function deliverWriteCardUpdate(opts: {
   channelId?: string | undefined;
   spacesAppId?: string | undefined;
   xyneAi?: XyneAiWriteCard | undefined;
-}): Promise<"ok" | "flow-schema-400" | "failed"> {
+}): Promise<"ok" | "failed"> {
   if (opts.xyneAi) {
     const { replaceFlowCardOnRow } = await import("../lib/flow-card-delivery.js");
     const ok = await replaceFlowCardOnRow({
@@ -681,6 +682,8 @@ async function finishWriteSuccess(opts: {
   conversationId?: string | undefined;
   channelId?: string | undefined;
   resultText: string;
+  /** A Spaces write's facts (mcp/runner.ts): its card is built from these, never from its text. */
+  facts?: Readonly<Record<string, string>> | undefined;
   xyneAi?: XyneAiWriteCard | undefined;
   /** Fires once the card is final, before the harness resume and continuation
    *  dispatch — those can wait out a session lock for minutes. */
@@ -688,49 +691,15 @@ async function finishWriteSuccess(opts: {
   /** The click's signature for the continuation run (approve/retry & continue). */
   cardRun?: BrowserRun | undefined;
 }): Promise<void> {
-  let flow: FlowDefinition | null = null;
-  let usedRichFlow = false;
-  if (opts.tool === "spaces-create-ticket") {
-    const xyneId = parseXyneIdFromToolResult(opts.resultText);
-    const agent = xyneId ? await getAgentTokenAndUserId(opts.agentSlug, opts.spacesAppId) : null;
-    if (xyneId && agent) {
-      const ticket = await fetchTicketForCard(xyneId, agent.bot);
-      if (ticket) {
-        flow = buildTicketFlow(ticket);
-        usedRichFlow = true;
-      }
-    }
-  }
-  if (opts.tool === "spaces-send-ticket-email") {
-    // Recipients, subject and the ticket are the whole story of a send; the
-    // generic card would dump the tool's raw text as one "Result:" blob.
-    const sent = parseSentEmailFromToolResult(opts.resultText);
-    if (sent) {
-      // The ticket chip is a bonus, not a requirement: without it the card
-      // still says who was written to and about what.
-      const agent = sent.ticketXyneId
-        ? await getAgentTokenAndUserId(opts.agentSlug, opts.spacesAppId)
-        : null;
-      const ticket =
-        sent.ticketXyneId && agent ? await fetchTicketForCard(sent.ticketXyneId, agent.bot) : null;
-      flow = buildEmailSentFlow({
-        to: sent.to,
-        ...(sent.cc.length ? { cc: sent.cc } : {}),
-        ...(sent.bcc.length ? { bcc: sent.bcc } : {}),
-        ...(sent.subject ? { subject: sent.subject } : {}),
-        ...(ticket ? { ticket } : {}),
-      });
-      // Arms the generic-card retry below: if Spaces rejects this flow, the
-      // card must still flip out of its Approve/Decline state.
-      usedRichFlow = true;
-    }
-  }
-  if (!flow) {
-    const { heading, details } = summarizeToolResult(opts.tool, opts.resultText);
-    flow = buildWriteResultFlow({ tool: opts.tool, ok: true, heading, details });
-  }
+  const { heading, details } = summarizeToolResult(opts.tool, opts.resultText);
+  const flow = buildWriteResultFlow({
+    tool: opts.tool,
+    ok: true,
+    heading,
+    details: opts.facts ? factDetails(opts.facts) : details,
+  });
   resolveXyneAiPendingAction(opts.xyneAi, "approved");
-  const status = await deliverWriteCardUpdate({
+  await deliverWriteCardUpdate({
     messageId: opts.messageId,
     agentSlug: opts.agentSlug,
     flow: opts.xyneAi ? withXyneAiCardFields(flow, opts.xyneAi) : flow,
@@ -739,18 +708,6 @@ async function finishWriteSuccess(opts: {
     spacesAppId: opts.spacesAppId,
     xyneAi: opts.xyneAi,
   });
-  if (status === "flow-schema-400" && usedRichFlow) {
-    // The rich `ticket` component isn't supported by this Spaces backend, so the
-    // update was rejected and the approval card would stay stuck on Approve/
-    // Decline. Fall back to the generic result card (supported components) so the
-    // card still flips to a completed state; the write itself already succeeded.
-    log.warn(
-      `[flow-action] rich result card rejected by the Spaces flow schema; falling back to the generic card tool=${opts.tool} conversationId=${opts.conversationId ?? ""}`,
-    );
-    const { heading, details } = summarizeToolResult(opts.tool, opts.resultText);
-    const fallback = buildWriteResultFlow({ tool: opts.tool, ok: true, heading, details });
-    await replaceFlowCardWithFlow(opts.messageId, opts.agentSlug, fallback, opts.conversationId, opts.channelId, opts.spacesAppId);
-  }
   opts.afterCard?.();
   const { resumeLocalHarnessRunForAction } = await import("../lib/local-harness-approval.js");
   const resumed = await resumeLocalHarnessRunForAction({
@@ -1384,14 +1341,14 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       // automation card approved by someone else in its org) the owner's
       // standing "automation-approve" delegation for the server.
       const approvedByOwner = callerUserId === writeClawUserId || matchesCallerUserId(writeUserId);
-      // The owner's own approval runs the write as them (the Claw user door, in the data plane's
-      // lane), as their run's Spaces calls do; otherwise it runs as the agent.
+      // The owner's own approval runs a Spaces write as them (the Claw user door); without their
+      // token it is refused (mcp/runner.ts).
       const clawUserToken = approvedByOwner ? (res.locals["clawUserToken"] as string | undefined) : undefined;
-      const runId = clawUserToken && CONFIG.clawSpacesTransitVersion ? `flow-action:${messageId}` : undefined;
+      const runId = clawUserToken ? `flow-action:${messageId}` : undefined;
       if (runId) await rememberRunClawUserToken(runId, clawUserToken);
       let toolResult: Awaited<ReturnType<typeof runApprovedMcpWrite>>["result"];
       try {
-        const write = async () => runApprovedMcpWrite({
+        const { result, effective } = await runApprovedMcpWrite({
           ownerUserId: writeClawUserId,
           actorUserId: writeClawUserId,
           serverType,
@@ -1408,7 +1365,6 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
           claims: { conversation: conversationId || undefined, agent: agentSlug || undefined, subagent: subagentId },
           runId,
         });
-        const { result, effective } = runId ? await withSpacesTransitLane(CONFIG.clawSpacesTransitVersion, write) : await write();
         // Private user credential on an approved write → flag the run for the ACL
         // (excludes the ambient Spaces session — see isPrivateUserCredential).
         if (isPrivateUserCredential(serverType, effective.source)) flagUserTokenRun(conversationId, agentSlug);
@@ -1454,7 +1410,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       resp = { type: "close_screen", finalMessage: `${tool} ran successfully.` };
       await completeWriteSuccess({
         actionId, tool, serverType, params, writeUserId, signature, agentSlug, spacesAppId,
-        messageId, conversationId, channelId: continueChannelId, resultText: toolResult.content,
+        messageId, conversationId, channelId: continueChannelId, resultText: toolResult.content, facts: toolResult.facts,
         xyneAi: xyneAiCard,
       }, resp);
       return;

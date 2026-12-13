@@ -36,6 +36,8 @@ vi.mock("./executor.js", async () => {
 vi.mock("../lib/mcp-tool-name-index.js", () => ({
   recordKnownMcpTools: vi.fn(async () => undefined),
 }));
+const recordServerTools = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock("../tool-sync.js", () => ({ recordServerTools }));
 vi.mock("./connector-definitions.js", () => ({
   resolveConnectorDefinition: vi.fn(async () => ({
     transport: "stdio",
@@ -89,11 +91,19 @@ describe("listToolsForUser shared tool-list cache", () => {
     for (const r of results) expect(r.tools.map((t) => t.name)).toEqual(["t1"]);
   });
 
-  it("lists the Spaces app-tools in claw-auth, without starting a server", async () => {
+  it("lists the Spaces app-tools through the MCP service, once for every agent", async () => {
     await listToolsForUser(user("u1"), "xyne-spaces-app-tools", "App Tools", {}, "agent-a");
     await listToolsForUser(user("u1"), "xyne-spaces-app-tools", "App Tools", {}, "agent-b");
     await listToolsForUser(user("u2"), "xyne-spaces-app-tools", "App Tools", {}, "agent-c");
-    expect(state.spawns).toBe(0);
+    expect(state.listCalls).toBe(1);
+  });
+
+  it("records a shared server's listing in the tool catalog, once per listing made", async () => {
+    recordServerTools.mockClear();
+    await listToolsForUser(user("u1"), "xyne-spaces", "Xyne Spaces", {});
+    await listToolsForUser(user("u2"), "xyne-spaces", "Xyne Spaces", {});
+    await listToolsForUser(user("u1"), "bitbucket", "Bitbucket", {});
+    expect(recordServerTools.mock.calls).toEqual([["xyne-spaces", state.tools]]);
   });
 
   it("coalesces concurrent first listings onto one spawn", async () => {

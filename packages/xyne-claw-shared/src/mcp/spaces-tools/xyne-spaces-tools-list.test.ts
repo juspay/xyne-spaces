@@ -3,10 +3,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   spacesFetchBuffer: vi.fn(),
   spacesFetch: vi.fn(),
-  spacesFetchText: vi.fn(),
   search: vi.fn(),
   memorySearch: vi.fn(),
   appFetch: vi.fn(),
+  spacesNow: vi.fn(() => 1_000),
 }));
 
 // The typed Spaces reads the tools make (../spaces-api/*).
@@ -840,8 +840,9 @@ describe("spaces-automation-create / -update", () => {
     expect(text).toContain("NOT running yet");
   });
 
-  it("assigns builder-style ids to steps without one, including inside branches", async () => {
-    mocks.spacesFetch.mockResolvedValueOnce({ data: { automation: { id: "auto-9", name: "X", status: "DRAFT" } } });
+  it("assigns builder-style ids to steps without one, including inside branches, the same in every round", async () => {
+    const created = { data: { automation: { id: "auto-9", name: "X", status: "DRAFT" } } };
+    mocks.spacesFetch.mockResolvedValueOnce(created).mockResolvedValueOnce(created);
     const tool = await loadTool("spaces-automation-create");
     const config = {
       trigger: { type: "WEBHOOK", config: {} },
@@ -850,9 +851,13 @@ describe("spaces-automation-create / -update", () => {
         { type: "CONDITIONAL", config: { condition: {}, if_true: [{ type: "DELAY", config: { amount: 2 } }] } },
       ],
     };
-    const text = (await tool.handler({ name: "X", config }, ctx)).content[0]?.text ?? "";
+    const text = (await tool.handler({ name: "X", config: structuredClone(config) }, ctx)).content[0]?.text ?? "";
+    // Another round of the same call sends the same ids.
+    await tool.handler({ name: "X", config }, ctx);
+    const bodies = mocks.spacesFetch.mock.calls.map((c) => (c[1] as { body: string }).body);
+    expect(bodies[1]).toBe(bodies[0]);
 
-    const sent = JSON.parse(String((mocks.spacesFetch.mock.calls[0]?.[1] as { body: string }).body)) as {
+    const sent = JSON.parse(String(bodies[0])) as {
       config: { steps: Array<{ id: string; config: { if_true?: Array<{ id: string }> } }> };
     };
     const [kept, conditional] = sent.config.steps;

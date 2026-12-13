@@ -9,6 +9,9 @@
  *                issued itself, or a person's just-typed ones it is verifying before it seals
  *                them). It can never name a stored connection here: `sealed` is refused from
  *                every caller and `opened` from claw-auth.
+ *   Spaces       (SPACES_SERVERS) run in this process, never the pool. Either caller may list;
+ *                only the data plane may call, and only with its call record (`spaces`), which
+ *                claw-auth may never send.
  */
 import express, { type NextFunction, type Request, type Response } from "express";
 import { errMsg } from "xyne-claw-shared/mcp/errors";
@@ -25,18 +28,24 @@ import {
 import { shapeCallResult, ToolResultError, withExtraCitations } from "xyne-claw-shared/mcp/shape";
 import { callBitbucketThrottled } from "./bitbucket-throttle.js";
 import { buildConnectorLaunch, connectorCredentials, type ConnectorSpec, type HttpTemplate } from "xyne-claw-shared/mcp/connectors/launch";
+import { callSpacesTool, listSpacesTools, SPACES_SERVERS } from "xyne-claw-shared/mcp/spaces-tools/servers";
 import { buildUpstreamBitbucketCitation } from "xyne-claw-mcp-common/connector-tools/bitbucket";
 import { buildUpstreamGrafanaCitation, inlineCitationToken } from "xyne-claw-mcp-common/connector-tools/grafana";
 import { isGrafanaFamilyType } from "xyne-claw-shared/mcp/connector-tools/index";
+import { parseLane } from "xyne-claw-shared/mcp/spaces-transit-lane";
 import {
   LaunchRequiredError,
   MCP_SERVICE_PATHS,
+  SPACES_HOST_OPS,
   type DispatchFlags,
   type LaunchSpec,
   type EvictRequest,
   type RestartRequest,
   type ServiceResponse,
   type SessionTarget,
+  type SpacesCall,
+  type SpacesCallRecord,
+  type SpacesDispatchReply,
 } from "xyne-claw-shared/mcp/protocol";
 
 const log = createLogger("mcp-service");
@@ -128,6 +137,28 @@ function parseConnector(v: unknown, caller: string | undefined): ConnectorSpec |
     ...(v["connectorTools"] === true ? { connectorTools: true } : {}),
     credentials: creds as ConnectorSpec["credentials"],
   };
+}
+
+const nat = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0;
+const strings = (v: unknown): v is Record<string, string> => isRecord(v) && Object.values(v).every((s) => typeof s === "string");
+const sealedOk = (v: unknown): v is SpacesCall["sealed"] =>
+  isRecord(v) &&
+  Object.entries(v).every(([k, e]) => /^(0|[1-9]\d{0,8})$/.test(k) && isRecord(e) && typeof e["digest"] === "string" && typeof e["envelope"] === "string");
+const recorded = (e: unknown): e is Record<string, unknown> => isRecord(e) && nat(e["status"]) && "answer" in e;
+const HOST_OPS = new Set<string>([...SPACES_HOST_OPS, "clock"]);
+
+/** The data plane's call record for a Spaces call round; null when any field is off. */
+function parseSpaces(v: unknown): SpacesCall | null {
+  if (!isRecord(v) || !isRecord(v["record"])) return null;
+  const { round, lane, doorEnvelope, opened, sealed } = v;
+  const { gets, bodies, host } = v["record"];
+  if (!nat(round) || round < 1 || typeof lane !== "string" || parseLane(lane) === undefined) return null;
+  if (doorEnvelope !== undefined && (typeof doorEnvelope !== "string" || !doorEnvelope)) return null;
+  if (!strings(opened) || !sealedOk(sealed)) return null;
+  if (!Array.isArray(gets) || !gets.every((e) => recorded(e) && typeof e["key"] === "string" && e["key"].startsWith("GET "))) return null;
+  if (!Array.isArray(bodies) || !bodies.every((e) => recorded(e) && nat(e["k"]) && typeof e["method"] === "string" && typeof e["path"] === "string" && typeof e["digest"] === "string")) return null;
+  if (!Array.isArray(host) || !host.every((e) => recorded(e) && nat(e["k"]) && HOST_OPS.has(e["op"] as string))) return null;
+  return { round, lane, ...(doorEnvelope ? { doorEnvelope } : {}), opened, sealed, record: { gets, bodies, host } as SpacesCallRecord };
 }
 
 /** The Grafana Explore / Bitbucket PR link for an upstream call, from the connection's URL. */
@@ -229,6 +260,11 @@ export function createMcpServiceApp(
     ) {
       return send(res, 400, { ok: false, code: "bad-request", error: "invalid dispatch" });
     }
+    const caller = (req as RawRequest).caller;
+    const spacesServer = Object.hasOwn(SPACES_SERVERS, connector.serverType);
+    if (body["spaces"] !== undefined && (caller !== DATA_PLANE || !spacesServer)) {
+      return send(res, 400, { ok: false, code: "bad-request", error: "spaces is only for the data plane's Spaces calls" });
+    }
     const args = (rawArgs as Record<string, unknown> | undefined) ?? {};
     const credentials = connectorCredentials(connector);
     let launch: LaunchSpec;
@@ -236,6 +272,40 @@ export function createMcpServiceApp(
       launch = buildConnectorLaunch(connector, credentials);
     } catch (err) {
       return send(res, 400, { ok: false, code: "bad-request", error: errMsg(err) });
+    }
+    const meta = isRecord(body["meta"]) ? body["meta"] : undefined;
+    if (spacesServer) {
+      const serverType = connector.serverType;
+      if (action === "list") {
+        try {
+          send(res, 200, { ok: true, result: { tools: listSpacesTools(serverType, launch) } });
+        } catch (err) {
+          handleError(res, err, `list ${serverType}`);
+        }
+        return;
+      }
+      if (caller !== DATA_PLANE) return send(res, 403, { ok: false, code: "unauthorized", error: "Spaces tools run only for the data plane" });
+      const spaces = parseSpaces(body["spaces"]);
+      if (!spaces) return send(res, 400, { ok: false, code: "bad-request", error: "invalid spaces call record" });
+      try {
+        const round = await callSpacesTool(serverType, launch, tool, args, meta, spaces);
+        const reply: SpacesDispatchReply =
+          "needs" in round
+            ? { ok: true, needs: round.needs }
+            : {
+                ok: true,
+                result: shapeCallResult(round.result, { tool, serverType, forwardFiles: flags.forwardFiles === true }, (names) =>
+                  log.warn(`[mcp-service] dropped ${names.length} binary file(s) from ${serverType}/${tool}: forwardFiles is off`),
+                ),
+              };
+        res.status(200).json(reply);
+      } catch (err) {
+        const httpStatus = err instanceof ToolResultError ? err.httpStatus : undefined;
+        // The message may carry Spaces data: it goes to the data plane only, never to the log.
+        if (!(err instanceof ToolResultError)) log.warn(`[mcp-service] Spaces call ${serverType}/${tool} failed`);
+        send(res, 502, { ok: false, code: "tool-error", error: errMsg(err), ...(httpStatus !== undefined ? { httpStatus } : {}) });
+      }
+      return;
     }
     const target: SessionTarget = { ...session, launch };
     if (await launchRefused(res, req, target, policy, check)) return;
@@ -247,7 +317,6 @@ export function createMcpServiceApp(
       }
       return;
     }
-    const meta = isRecord(body["meta"]) ? body["meta"] : undefined;
     const call = async () =>
       shapeCallResult(
         await poolCallTool(target, tool, args, meta),

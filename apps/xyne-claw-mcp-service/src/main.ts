@@ -10,8 +10,19 @@
  *   MCP_HTTP_ONLY_LISTED        "true": http launches only to MCP_ALLOWED_HTTP_HOSTS
  *   MCP_MAX_SESSIONS            optional cap on live sessions
  *   MCP_NPM_DIR / MCP_PY_DIR    installed npm / Python MCP servers
+ *   XYNE_CLAW_AUTH_URL          claw-auth, for the Spaces tools' canvas and attachment ingest relay
+ *                               (default http://localhost:3003)
+ *   SPACES_BACKEND_URL          the only Spaces origin the Spaces tools call
+ *   PUBLIC_SPACES_URL           public Spaces URL for links in Spaces tool output
+ *   DIRECT_VESPA_SEARCH / VESPA_QUERY_ENDPOINT
+ *                               optional: the Spaces Vespa search tools (same value as claw-auth)
  */
 import { createLogger } from "xyne-claw-shared";
+import { callEnv } from "xyne-claw-shared/mcp/call-env";
+import { SPACES_HOST_RELAY_PATH, SPACES_HOST_TOKEN_HEADER } from "xyne-claw-shared/mcp/protocol";
+import { configuredFetch } from "xyne-claw-shared/mcp/safe-fetch";
+import { setMcpServersHost } from "xyne-claw-shared/mcp/spaces-tools/host";
+import { clawAuthUrl } from "xyne-claw-shared/tools/claw-auth-url";
 import { AssertionVerifier, callerKeysFromEnv } from "./auth.js";
 import { createMcpServiceApp } from "./app.js";
 import { poolCloseAll } from "./pool.js";
@@ -27,6 +38,33 @@ if (!verifier.configured) {
   process.exit(1);
 }
 log.info(`[mcp-service] accepting calls from: ${verifier.callerNames.join(", ")}`);
+
+const clawAuthBase = clawAuthUrl();
+const CANVAS_RELAY_TIMEOUT_MS = 60_000;
+/** As long as claw-auth's attachment ingest may take (routes/attachments.ts). */
+const INGEST_RELAY_TIMEOUT_MS = 120_000;
+
+/** A Spaces tool's host op, through claw-auth's relay with the host token claw-auth minted for this call. */
+async function hostRelay<T>(op: string, body: unknown, timeoutMs: number): Promise<T> {
+  const token = callEnv("XYNE_SPACES_HOST_TOKEN");
+  if (!token) throw new Error("Canvas and attachment tools are not available here.");
+  const url = `${clawAuthBase}${SPACES_HOST_RELAY_PATH}${op}`;
+  const res = await configuredFetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", [SPACES_HOST_TOKEN_HEADER]: token },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(timeoutMs),
+  }, { origins: [clawAuthBase] });
+  const data = (await res.json().catch(() => undefined)) as { error?: unknown } | undefined;
+  if (!res.ok) throw Object.assign(new Error(typeof data?.error === "string" ? data.error : `claw-auth relay ${res.status}`), { status: res.status });
+  if (data === undefined) throw new Error("claw-auth relay answered without JSON");
+  return data as T;
+}
+
+setMcpServersHost({
+  canvas: (op, body) => hostRelay(`/canvas/${op}`, body, CANVAS_RELAY_TIMEOUT_MS),
+  ingestAttachments: (attachments) => hostRelay("/attachments/ingest", { attachments }, INGEST_RELAY_TIMEOUT_MS),
+});
 
 const port = Number(process.env["CLAW_MCP_PORT"] ?? 3010);
 const server = createMcpServiceApp(verifier).listen(port, () => {

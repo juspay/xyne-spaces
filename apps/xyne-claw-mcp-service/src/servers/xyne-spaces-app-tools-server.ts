@@ -1,7 +1,8 @@
 /**
  * Xyne Spaces App Tools MCP server, run as its own process: agent-level tools on the agent's
  * app token (bot credentials), not the user's. The tools live in
- * xyne-claw-shared/mcp/spaces-tools/app-tools.ts; claw-auth also runs them in-process.
+ * xyne-claw-shared/mcp/spaces-tools/app-tools.ts; the MCP service also runs them
+ * in-process (spaces-tools/servers.ts).
  *
  * Env: XYNE_SPACES_APP_TOKEN, XYNE_SPACES_URL, XYNE_SPACES_WORKSPACE_ID, XYNE_USER_ID.
  */

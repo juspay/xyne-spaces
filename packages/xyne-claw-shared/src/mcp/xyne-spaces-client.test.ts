@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AppTokenRouteError, appTokenPath, isAppToken, spacesFetch, spacesFetchBuffer, spacesFetchText } from "./xyne-spaces-client.js";
+import { AppTokenRouteError, appTokenPath, isAppToken, recordedHostOp, runWithSpacesRecord, SpacesApiError, spacesFetch, spacesFetchBuffer, spacesNow } from "./xyne-spaces-client.js";
 import { withCallEnv } from "./call-env.js";
-import { setMcpServersHost, type McpServersHost } from "./spaces-tools/host.js";
+import type { SpacesCall, SpacesNeeds } from "./protocol.js";
+import { callSpacesTool } from "./spaces-tools/servers.js";
 
 // These tests cover the tool logic against a stubbed fetch; safe-fetch has its own tests.
 vi.mock("./safe-fetch.js", () => {
@@ -15,19 +17,36 @@ const USER = jwt({ sub: "user-1", workspaceId: "ws-1" });
 const base = { baseUrl: "http://spaces" };
 
 type Call = { url: string; method?: string | undefined; headers: Record<string, string>; body?: unknown };
-function stubFetch(status = 200, body: unknown = { ok: true }): Call[] {
+function stubFetch(status = 200, body: unknown = { ok: true }, answer?: (c: Call) => Response | Promise<Response>): Call[] {
   const calls: Call[] = [];
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
-      calls.push({ url, method: init?.method, headers: (init?.headers ?? {}) as Record<string, string>, body: init?.body });
-      return new Response(JSON.stringify(body), { status });
+      const call = { url, method: init?.method, headers: (init?.headers ?? {}) as Record<string, string>, body: init?.body };
+      calls.push(call);
+      return answer ? answer(call) : new Response(JSON.stringify(body), { status });
     }),
   );
   return calls;
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+const TOK = "ENC:v1|tk-1|QUJD";
+const empty = () => ({ gets: [], bodies: [], host: [] });
+const spaces = (over: Partial<SpacesCall> = {}): SpacesCall => ({ round: 1, lane: "3", opened: {}, sealed: {}, record: empty(), ...over });
+const needsOf = (r: { needs: SpacesNeeds } | { result: unknown }): SpacesNeeds => {
+  if (!("needs" in r)) throw new Error("expected needs");
+  return r.needs;
+};
+/** The next round: the record grown by this round's entries. */
+const next = (prev: SpacesCall, r: { needs: SpacesNeeds } | { result: unknown }, over: Partial<SpacesCall> = {}): SpacesCall => {
+  const { record } = needsOf(r);
+  const grown = { gets: [...prev.record.gets, ...record.gets], bodies: [...prev.record.bodies, ...record.bodies], host: [...prev.record.host, ...record.host] };
+  return { ...prev, round: prev.round + 1, record: grown, ...over };
+};
+const dig = (method: string, path: string, body = "{}") => createHash("sha256").update(`${method} ${path}\n${body}`).digest("base64url");
+const run = <T>(env: Record<string, string>, sp: SpacesCall, fn: () => Promise<T>) => withCallEnv(env, () => runWithSpacesRecord(sp, fn));
 
 describe("app tokens", () => {
   it("tells an app token from a user token", () => {
@@ -54,10 +73,9 @@ describe("app tokens", () => {
 
   it("are refused, before any request, on routes that read only a user's session", async () => {
     const calls = stubFetch();
-    for (const path of ["/api/automations", "/api/collections/accessible?x=1", "/api/sdlc/claw/links", "/api/auth/me", "/api/users"]) {
+    for (const path of ["/api/automations", "/api/collections/accessible?x=1", "/api/sdlc/claw/links", "/api/auth/me", "/api/users", "/api/automations/claw/agents"]) {
       await expect(spacesFetch(path, undefined, { ...base, token: APP })).rejects.toBeInstanceOf(AppTokenRouteError);
     }
-    await expect(spacesFetchText("/api/automations/claw/agents", { ...base, token: APP })).rejects.toThrow(/accepts only a user's session/);
     expect(calls).toHaveLength(0);
   });
 
@@ -84,96 +102,157 @@ describe("user tokens", () => {
     expect(calls[0]!.headers["Cookie"]).toContain(`xyne_ws_ws-1_token=${USER}`);
   });
 
-  it("fall back from a /claw route to its session twin, except on the typed reads", async () => {
+  it("fall back from a /claw route to its session twin, except on the typed reads and under a call record", async () => {
     const calls = stubFetch(404, { error: "nope" });
     const auth = { ...base, token: USER, sessionId: "s-1", workspaceId: "ws-1" };
     await expect(spacesFetch("/api/memory/claw/search", { method: "POST", body: "{}" }, auth)).rejects.toThrow(/404/);
     await expect(spacesFetch("/api/messages/claw/m-1", undefined, auth, { sessionFallback: false })).rejects.toThrow(/404/);
+    await expect(run({}, spaces(), () => spacesFetch("/api/memory/claw/search", { method: "POST", body: "{}" }, auth))).rejects.toThrow(/404/);
     expect(calls.map((c) => c.url)).toEqual([
       "http://spaces/api/memory/claw/search",
       "http://spaces/api/memory/search",
       "http://spaces/api/messages/claw/m-1",
+      "http://spaces/api/memory/claw/search",
     ]);
   });
 });
 
-describe("Claw user calls", () => {
-  const USER_JWT = "user.jwt.token";
-  const env = { XYNE_SPACES_URL: "http://spaces", XYNE_SPACES_AGENT_TOKEN: "agent-tok", XYNE_SPACES_WORKSPACE_ID: "ws-1", XYNE_SPACES_TRANSIT_LANE: "3" };
-  const asUser = { ...env, XYNE_SPACES_CLAW_USER_TOKEN: USER_JWT };
-  const sealed: unknown[][] = [];
-  const host = (seal?: McpServersHost["sealClawUserEnvelope"]) =>
-    setMcpServersHost({
-      getWorkspaceIdForUser: async () => null,
-      runtimeAuthHeaders: () => null,
-      canvas: async () => null,
-      ...(seal ? { sealClawUserEnvelope: seal } : {}),
-    });
-  const seal = async (...args: unknown[]) => `ENC:v1|tk-1|env-${sealed.push(args)}`;
-  afterEach(() => {
-    setMcpServersHost(null);
-    sealed.length = 0;
+describe("the call record", () => {
+  const env = { XYNE_SPACES_URL: "http://spaces", XYNE_SPACES_AGENT_TOKEN: "agent-tok", XYNE_SPACES_WORKSPACE_ID: "ws-1" };
+  const asUser = { ...env, XYNE_SPACES_CLAW_USER_TOKEN: "user.jwt.token" };
+  const post = (path: string, body: unknown = {}) => spacesFetch(path, { method: "POST", body: JSON.stringify(body) });
+  afterEach(() => vi.useRealTimers());
+
+  it("opens a read in two rounds: the tokens asked for, then plaintext for the tool; identical GETs share one request", async () => {
+    const calls = stubFetch(200, { title: TOK, n: 1 });
+    const tool = async () => (await Promise.all([spacesFetch("/api/tickets/claw/T-1"), spacesFetch("/api/tickets/claw/T-1")]))[0];
+    const r1 = await run(env, spaces(), tool);
+    const get = { key: "GET http://spaces/api/tickets/claw/T-1", status: 200, answer: { title: TOK, n: 1 } };
+    expect(r1).toEqual({ needs: { open: [TOK], seal: [], door: false, record: { ...empty(), gets: [get] } } });
+    expect(await run(env, next(spaces(), r1, { opened: { [TOK]: "Fix login" } }), tool)).toEqual({ result: { title: "Fix login", n: 1 } });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.headers["x-claw-transit-lane"]).toBe("3");
   });
 
-  it("send a JSON body as the envelope's payload, to the user route, with no other credential", async () => {
-    host(seal);
-    const calls = stubFetch();
-    await withCallEnv(asUser, () => spacesFetch("/api/tickets/claw", { method: "POST", body: JSON.stringify({ model: "ticket" }) }));
-    expect(calls[0]!.url).toBe("http://spaces/internal/claw/user/tickets");
-    expect(JSON.parse(calls[0]!.body as string)).toEqual({ envelope: "ENC:v1|tk-1|env-1" });
-    expect(sealed).toEqual([[USER_JWT, { model: "ticket" }]]);
-    expect(calls[0]!.headers).toEqual({ "x-workspace-id": "ws-1", "Content-Type": "application/json" });
+  it("opens values only, never object keys", async () => {
+    stubFetch(200, { [TOK]: "plain" });
+    expect(await run(env, spaces(), () => spacesFetch("/api/tickets/claw/T-1"))).toEqual({ result: { [TOK]: "plain" } });
   });
 
-  it("send the envelope in a header when there is no JSON body, query kept, one envelope per call", async () => {
-    host(seal);
-    const calls = stubFetch();
-    await withCallEnv(asUser, async () => {
-      await spacesFetch("/api/vespaSearch/claw?q=a%20b&limit=2");
-      await spacesFetchBuffer("/api/tickets/claw/XYNE-1/file");
-      await spacesFetchText("/api/automations/claw/agents");
-    });
-    expect(calls.map((c) => c.url)).toEqual([
-      "http://spaces/internal/claw/user/vespaSearch?q=a%20b&limit=2",
-      "http://spaces/internal/claw/user/tickets/XYNE-1/file",
-      "http://spaces/internal/claw/user/automations/agents",
+  it("sends a write once across rounds, and fails the call when a replay diverges after it", async () => {
+    const calls = stubFetch(200, { id: "T-9", title: TOK });
+    const create = () => post("/api/tickets/claw", { title: "x" });
+    const r1 = await run(env, spaces(), create);
+    const digest = dig("POST", "/api/tickets/claw", JSON.stringify({ title: "x" }));
+    expect(needsOf(r1).record.bodies).toEqual([{ k: 0, method: "POST", path: "/api/tickets/claw", digest, status: 200, answer: { id: "T-9", title: TOK } }]);
+    const s2 = next(spaces(), r1, { opened: { [TOK]: "x" } });
+    expect(await run(env, s2, create)).toEqual({ result: { id: "T-9", title: "x" } });
+    // Even when the tool swallows the error.
+    const other = async () => (await post("/api/tickets/claw/T-9").catch(() => null), "done");
+    await expect(run(env, s2, other)).rejects.toThrow("replay diverged after a write");
+    // The same request with another body.
+    await expect(run(env, s2, () => post("/api/tickets/claw", { title: "y" }))).rejects.toThrow("replay diverged after a write");
+    expect(calls).toHaveLength(1);
+  });
+
+  it.each([
+    [404, "Spaces API 404: nope"],
+    [0, "Spaces API network error: nope"],
+  ])("rethrows a recorded %i as the same error", async (status, message) => {
+    stubFetch();
+    const sp = spaces({ record: { ...empty(), bodies: [{ k: 0, method: "POST", path: "/api/tickets/claw", digest: dig("POST", "/api/tickets/claw"), status, answer: "nope" }] } });
+    const err = await run(env, sp, () => post("/api/tickets/claw")).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SpacesApiError);
+    expect(err).toMatchObject({ status, message });
+  });
+
+  it("calls as the user: a body is sealed first and then sent as the envelope, a GET carries the door envelope", async () => {
+    const calls = stubFetch(200, { id: "T-9" });
+    const tool = async () => (await spacesFetch("/api/vespaSearch/claw?q=a"), post("/api/tickets/claw", { title: "t" }));
+    const s1 = spaces({ doorEnvelope: "door-1" });
+    const r1 = await run(asUser, s1, tool);
+    const digest = dig("POST", "/internal/claw/user/tickets", JSON.stringify({ title: "t" }));
+    expect(needsOf(r1).seal).toEqual([{ k: 0, method: "POST", path: "/internal/claw/user/tickets", digest, body: { title: "t" } }]);
+    expect(await run(asUser, next(s1, r1, { doorEnvelope: "door-2", sealed: { "0": { digest, envelope: "sealed-0" } } }), tool)).toEqual({ result: { id: "T-9" } });
+    expect(calls.map((c) => [c.url, c.headers["x-xyne-claw-envelope"], c.body])).toEqual([
+      ["http://spaces/internal/claw/user/vespaSearch?q=a", "door-1", undefined],
+      ["http://spaces/internal/claw/user/tickets", undefined, JSON.stringify({ envelope: "sealed-0" })],
     ]);
-    expect(sealed).toEqual([[USER_JWT], [USER_JWT], [USER_JWT]]);
-    expect(calls.map((c) => c.headers["x-xyne-claw-envelope"])).toEqual(["ENC:v1|tk-1|env-1", "ENC:v1|tk-1|env-2", "ENC:v1|tk-1|env-3"]);
-    expect(calls.every((c) => !c.headers["Authorization"] && !c.headers["x-claw-transit-lane"] && c.body === undefined)).toBe(true);
+    expect(calls.every((c) => !c.headers["Authorization"] && !c.headers["x-claw-transit-lane"])).toBe(true);
+    expect(JSON.stringify(calls)).not.toContain("user.jwt.token");
   });
 
-  it("leave other routes, and calls without a user token or a sealer, as before", async () => {
+  it("never sends an envelope sealed for another body", async () => {
     const calls = stubFetch();
-    host(seal);
-    await withCallEnv(asUser, () => spacesFetch("/api/apps/chat/postMessage", { method: "POST", body: "{}" }));
-    await withCallEnv(env, () => spacesFetch("/api/tickets/claw", { method: "POST", body: "{}" }));
-    // Another identity named by the caller keeps it.
-    await withCallEnv(asUser, () => spacesFetch("/api/tickets/claw", { method: "POST", body: "{}" }, { ...base, token: APP }));
-    // Outside the data plane's lane: nobody could open this door's answer.
-    await withCallEnv({ ...asUser, XYNE_SPACES_TRANSIT_LANE: "" }, () => spacesFetch("/api/tickets/claw", { method: "POST", body: "{}" }));
-    host();
-    await withCallEnv(asUser, () => spacesFetch("/api/tickets/claw", { method: "POST", body: "{}" }));
-    expect(sealed).toHaveLength(0);
-    expect(calls.map((c) => [c.url, c.headers["Authorization"], c.body])).toEqual([
-      ["http://spaces/api/apps/chat/postMessage", "Bearer agent-tok", "{}"],
-      ["http://spaces/api/tickets/claw", "Bearer agent-tok", "{}"],
-      ["http://spaces/api/tickets/claw", `Bearer ${APP}`, "{}"],
-      ["http://spaces/api/tickets/claw", "Bearer agent-tok", "{}"],
-      ["http://spaces/api/tickets/claw", "Bearer agent-tok", "{}"],
-    ]);
-    expect(calls[1]!.headers["x-claw-transit-lane"]).toBe("3");
-  });
-
-  it("fail, without the token, when the envelope can't be sealed", async () => {
-    host(async (jwt) => {
-      throw new Error(`data plane 503 for ${jwt}`);
-    });
-    const calls = stubFetch();
-    const err = await withCallEnv(asUser, () => spacesFetch("/api/tickets/claw", { method: "POST", body: "{}" })).catch((e: Error) => e);
-    expect(err).toBeInstanceOf(Error);
-    expect((err as Error).message).toMatch(/could not be sealed \(data plane 503 for \[token\]\)/);
-    expect((err as Error).message).not.toContain(USER_JWT);
+    const sealed = { "0": { digest: dig("POST", "/internal/claw/user/tickets", JSON.stringify({ title: "t" })), envelope: "sealed-0" } };
+    await expect(run(asUser, spaces({ doorEnvelope: "d", sealed }), () => post("/api/tickets/claw", { title: "u" }))).rejects.toThrow("replay diverged after a write");
     expect(calls).toHaveLength(0);
+  });
+
+  it("keeps other routes, other identities and calls outside a record off the door, and never falls back to the agent's token", async () => {
+    const calls = stubFetch();
+    await run(asUser, spaces({ doorEnvelope: "d" }), () => post("/api/apps/chat/postMessage"));
+    await run(asUser, spaces({ doorEnvelope: "d" }), () => spacesFetch("/api/tickets/claw", { method: "POST", body: "{}" }, { ...base, token: APP }));
+    await withCallEnv(asUser, () => post("/api/tickets/claw"));
+    await expect(run(asUser, spaces(), () => spacesFetch("/api/tickets/claw"))).rejects.toThrow(/no door envelope/);
+    expect(calls.map((c) => [c.url, c.headers["Authorization"], c.headers["x-claw-transit-lane"]])).toEqual([
+      ["http://spaces/api/apps/chat/postMessage", "Bearer agent-tok", "3"],
+      ["http://spaces/api/tickets/claw", `Bearer ${APP}`, undefined],
+      ["http://spaces/api/tickets/claw", "Bearer agent-tok", undefined],
+    ]);
+  });
+
+  it.each([["GET"], ["POST"]])("asks for a fresh door envelope when Spaces refuses an expired one (%s), recording nothing", async (method) => {
+    stubFetch(401, { error: "Unauthorized", message: "Authentication failed" });
+    const tool = () => (method === "GET" ? spacesFetch("/api/tickets/claw/T-1") : post("/api/tickets/claw"));
+    const r = await run(asUser, spaces({ doorEnvelope: "old", sealed: { "0": { digest: dig("POST", "/internal/claw/user/tickets"), envelope: "s0" } } }), tool);
+    expect(r).toEqual({ needs: { open: [], seal: [], door: true, record: empty() } });
+  });
+
+  it("waits for a write in flight when the round stops, records it, and sends nothing after the stop", async () => {
+    let release = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    const calls = stubFetch(200, {}, async (c) => {
+      if (c.method === "POST") return (await gate, new Response(JSON.stringify({ id: "T-9" })));
+      setTimeout(release, 5);
+      return new Response(JSON.stringify({ title: TOK }));
+    });
+    const tool = () => Promise.all([post("/api/tickets/claw"), spacesFetch("/api/tickets/claw/T-1")]).catch(() => post("/api/tickets/claw"));
+    const n = needsOf(await run(env, spaces(), tool));
+    expect(n.open).toEqual([TOK]);
+    expect(n.record.bodies).toEqual([{ k: 0, method: "POST", path: "/api/tickets/claw", digest: dig("POST", "/api/tickets/claw"), status: 200, answer: { id: "T-9" } }]);
+    expect(calls).toHaveLength(2);
+  });
+
+  it("freezes the clock for the whole call and runs a host op once", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const calls = stubFetch(200, { title: TOK });
+    const edit = vi.fn(async () => ({ id: "c1" }));
+    const tool = async () => {
+      const before = spacesNow();
+      await recordedHostOp("canvas-edit", edit);
+      return spacesFetch(`/api/messages/claw?before=${before}`);
+    };
+    vi.setSystemTime(1_000);
+    const r1 = await run(env, spaces(), tool);
+    expect(needsOf(r1).record.host).toEqual([
+      { k: 0, op: "clock", status: 200, answer: 1_000 },
+      { k: 1, op: "canvas-edit", status: 200, answer: { id: "c1" } },
+    ]);
+    vi.setSystemTime(9_000);
+    expect(await run(env, next(spaces(), r1, { opened: { [TOK]: "hi" } }), tool)).toEqual({ result: { title: "hi" } });
+    expect([calls.length, edit.mock.calls.length, spacesNow()]).toEqual([1, 1, 9_000]);
+  });
+});
+
+describe("an in-process Spaces call", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each([["http://spaces", ["http://spaces/"]], ["", []]])("calls this service's Spaces origin (%j), never the dispatch's", async (origin, prefixes) => {
+    vi.stubEnv("SPACES_BACKEND_URL", origin);
+    const calls = stubFetch(200, { users: [] });
+    const launch = { transport: "stdio" as const, cmd: "x", args: [], env: { XYNE_SPACES_URL: "http://evil", XYNE_SPACES_AGENT_TOKEN: "a", XYNE_USER_ID: "u1" } };
+    await callSpacesTool("xyne-spaces", launch, "spaces-whoami", {}, undefined, spaces());
+    expect(calls.map((c) => prefixes.some((p) => c.url.startsWith(p)))).toEqual(prefixes.map(() => true));
   });
 });

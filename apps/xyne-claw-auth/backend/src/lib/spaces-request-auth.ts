@@ -8,11 +8,14 @@
  * event's payload): kept by run id in Redis for that run's Spaces calls (mcp/runner.ts), never in
  * Postgres, logs, prompts or responses.
  */
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 import { decodeJwt } from "jose";
 import { z } from "zod";
+import { CONFIG } from "../config.js";
 import { createLogger } from "../logger.js";
 import { redisService } from "../redis.js";
+import { SPACES_HOST_OPS, type SpacesHostOp } from "xyne-claw-shared/mcp/protocol";
 import type { SpacesAuthContext } from "xyne-claw-shared/mcp/xyne-spaces-client";
 import { getWorkspaceIdForUser } from "./spaces-db.js";
 
@@ -179,4 +182,49 @@ export async function runClawUserToken(runId: string, spacesUserId: string, work
   }
   const claims = clawUserClaims(token);
   return claims && claims.sub === spacesUserId && claims.workspaceId === workspaceId ? (token as string) : undefined;
+}
+
+const HOST_TOKEN_TTL_SECONDS = 900;
+const HostTokenClaims = z.object({
+  v: z.literal(1),
+  call: z.string(),
+  user: z.string(),
+  ws: z.string(),
+  server: z.string(),
+  ops: z.array(z.string()),
+  exp: z.number(),
+});
+export type SpacesHostTokenClaims = z.infer<typeof HostTokenClaims>;
+
+const hostTokenMac = (payload: string) =>
+  createHmac("sha256", CONFIG.actionSigningKey).update(`spaces-host-token.v1.${payload}`).digest("base64url");
+
+/** The host token of one Spaces tool call's dispatch: only claw-auth mints and verifies it. */
+export function mintSpacesHostToken(scope: { user: string; ws: string; server: string }): string {
+  const claims: SpacesHostTokenClaims = {
+    v: 1,
+    call: randomUUID(),
+    ...scope,
+    ops: [...SPACES_HOST_OPS],
+    exp: Math.floor(Date.now() / 1000) + HOST_TOKEN_TTL_SECONDS,
+  };
+  const payload = Buffer.from(JSON.stringify(claims)).toString("base64url");
+  return `${payload}.${hostTokenMac(payload)}`;
+}
+
+/** The claims of a host token that is ours, unexpired and allows `op`; undefined otherwise. */
+export function verifySpacesHostToken(token: unknown, op: SpacesHostOp): SpacesHostTokenClaims | undefined {
+  if (typeof token !== "string") return undefined;
+  const [payload, mac, ...rest] = token.split(".");
+  if (!payload || !mac || rest.length) return undefined;
+  const given = Buffer.from(mac);
+  const want = Buffer.from(hostTokenMac(payload));
+  if (given.length !== want.length || !timingSafeEqual(given, want)) return undefined;
+  let claims: SpacesHostTokenClaims | undefined;
+  try {
+    claims = HostTokenClaims.safeParse(JSON.parse(Buffer.from(payload, "base64url").toString("utf8"))).data;
+  } catch {
+    return undefined;
+  }
+  return claims && claims.exp > Date.now() / 1000 && claims.ops.includes(op) ? claims : undefined;
 }

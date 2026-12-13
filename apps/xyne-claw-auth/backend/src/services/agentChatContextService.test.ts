@@ -3,11 +3,18 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const getClawMessage = vi.fn();
 vi.mock("xyne-claw-shared/mcp/spaces-api/messages", () => ({
   getClawMessage: (...args: unknown[]) => getClawMessage(...args),
-  listClawMessages: vi.fn(),
 }));
+const ENC = "ENC:v1|tk-1|c2VhbGVkIHRleHQ=";
+vi.mock("xyne-claw-shared/mcp/spaces-api/tickets", () => ({
+  getSpacesTicket: async () => ({ id: "t1", xyneId: "PLAT-9", title: "Fix login", description: ENC, conversationId: "c3" }),
+}));
+vi.mock("xyne-claw-shared/mcp/spaces-api/canvases-calls", () => ({
+  getClawCanvasesByIds: async () => [{ id: "cv1", title: ENC, viewAccessId: "va1" }],
+  getClawCall: async () => ({ call: { id: "call1", title: ENC, status: "ENDED" } }),
+}));
+vi.mock("xyne-claw-shared/mcp/spaces-api/conversations", () => ({ listConversations: async () => [] }));
 vi.mock("xyne-claw-shared/mcp/xyne-spaces-client", () => ({
   spacesFetch: vi.fn(),
-  spacesFetchText: vi.fn(),
   spacesFetchBuffer: vi.fn(),
 }));
 
@@ -28,14 +35,23 @@ describe("context picked from the composer's @ menu", () => {
     expect(items.map(item => item.type)).toEqual(["message", "user", "attachment"]);
   });
 
-  it("inlines a picked message's text so the agent needs no lookup", async () => {
+  it("never puts sealed Spaces text into the prompt, only ids, titles the client sent and read hints", async () => {
     getClawMessage.mockResolvedValueOnce(
-      { messageId: "m1", conversationId: "c1", senderId: "u9", content: "Barclays wants the demo moved", createdAt: "2026-10-07T10:00:00Z" },
+      { messageId: "m1", conversationId: "c1", senderId: "u9", content: ENC, createdAt: "2026-10-07T10:00:00Z" },
     );
-    const res = await buildAttachedContextPayload([{ type: "message", id: "m1", title: "Prakhar: Barclays…", threadId: "c1" }]);
-    expect(res.promptPrefix).toContain('Message "Prakhar: Barclays…" (id=m1)');
-    expect(res.promptPrefix).toContain("Barclays wants the demo moved");
-    expect(res.promptPrefix).toContain("spaces-message-detail");
+    const res = await buildAttachedContextPayload([
+      { type: "message", id: "m1", title: "Prakhar: Barclays…", threadId: "c1" },
+      { type: "ticket", id: "t1", title: "PLAT-9" },
+      { type: "canvas", id: "cv1", title: "Plan" },
+      { type: "call", id: "call1", title: "Standup" },
+    ], undefined, { threadConversationId: "c2", canvasViewAccessId: "va2" });
+    expect(res.promptPrefix).not.toContain("ENC:v1");
+    for (const text of [
+      'Message "Prakhar: Barclays…" (id=m1)', "`spaces-message-detail` (messageId=m1)",
+      "`spaces-tickets` (ticketId=t1)", "`spaces-messages` (conversationId=c3)",
+      '"Plan" (id=cv1)', "`spaces-read-canvas` (viewAccessId=va1)",
+      "Call: Standup (id=call1)", "`spaces-messages` (conversationId=c2)", "`spaces-read-canvas` (viewAccessId=va2)",
+    ]) expect(res.promptPrefix).toContain(text);
   });
 
   it("names the person behind an @mention and the shared file's fetch tool", async () => {

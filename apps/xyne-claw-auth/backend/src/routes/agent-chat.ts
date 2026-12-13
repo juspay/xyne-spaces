@@ -1691,7 +1691,7 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
     }
 
     const user = await userRepository.findById(userId);
-    let resolvedContext: { promptPrefix?: string; contextFiles: Array<{ path: string; content: string }> } = { contextFiles: [] };
+    let resolvedContext: { promptPrefix?: string } = {};
     if (attachedContextItems.length > 0) {
       try {
         resolvedContext = await buildAttachedContextPayload(attachedContextItems, spacesAuth, { userId });
@@ -2008,7 +2008,6 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
       callbackUrl,
       progressUrl,
       ...(resolvedContext.promptPrefix ? { context: resolvedContext.promptPrefix } : {}),
-      ...(resolvedContext.contextFiles.length > 0 ? { contextFiles: resolvedContext.contextFiles } : {}),
       ...(attachedContextItems.length > 0 ? { attachedContext: attachedContextItems } : {}),
       ...(hydratedAttachments.length ? { attachments: hydratedAttachments } : {}),
       ...(additionalInstructions && additionalInstructions.trim()

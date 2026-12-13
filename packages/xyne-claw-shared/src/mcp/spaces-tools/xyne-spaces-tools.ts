@@ -6,13 +6,16 @@
  */
 
 import { callEnv } from "../call-env.js";
-import { randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { errMsg } from "../errors.js";
 import {
   search,
   spacesFetch,
   spacesFetchBuffer,
-  spacesFetchText,
+  recordedHostOp,
+  recordedSpacesRequest,
+  resolveBaseUrl,
+  spacesNow,
   appFetch,
   appFetchBuffer,
   type SpacesAuthContext,
@@ -76,7 +79,8 @@ import { esc, queryDirect, type DirectSearchResponse } from "../vespa-direct.js"
 import { buildYqlFromParams, AREA_NAMES, AREA_ALIASES, describeAreasForPrompt } from "../vespa-search-areas.js";
 import { validateCorpusScan, buildCorpusScanYql, parseBucketKey, termToQuery, MAX_SCAN_TERMS, type CorpusScanScope } from "./vespa-corpus-scan.js";
 import { validateEvidencePack, bucketRange, buildPackFetchYql, formatIstDate, toSnippet, MAX_PACK_PER_BUCKET, DEFAULT_PACK_PER_BUCKET, MAX_BUCKET_FETCHES } from "./vespa-evidence-pack.js";
-import { serversHost } from "./host.js";
+import { serversHost, type SpacesAttachmentIngestResult, type SpacesAttachmentSource } from "./host.js";
+import { SPACES_FACT_MAX_CHARS, type SpacesFacts } from "../protocol.js";
 import { configuredFetch, safeFetch } from "../safe-fetch.js";
 import { extractCleanTextFromFlowJson, isFlowJsonContent } from "../../flow/flow-text.js";
 import { SDLC_TOOL_NAMES } from "../../sdlc/registry.js";
@@ -84,11 +88,6 @@ import type { Citation } from "../../types/citation.js";
 import { SERVER_ENV as CONFIG } from "../env.js";
 import { createLogger } from "../../logger.js";
 import { stripAnsi, summarizeError } from "../error-summary.js";
-
-// Spaces directory lookups need claw-auth's signing key: available when claw-auth
-// runs this code in-process, never inside an MCP server process (see host.ts).
-const getWorkspaceIdForUser = (userId: string, caller?: string, requestedWorkspaceId?: string): Promise<string | null> =>
-  serversHost().getWorkspaceIdForUser(userId, caller, requestedWorkspaceId);
 
 const log = createLogger("xyne-spaces-tools");
 
@@ -108,9 +107,6 @@ if (!CONFIG.directVespaSearch) {
     "Set DIRECT_VESPA_SEARCH=true plus VESPA_QUERY_ENDPOINT / VESPA_NAMESPACE / VESPA_CLUSTER.",
   );
 }
-const ATTACHMENT_INGEST_TIMEOUT_MS = Number(
-  callEnv("SPACES_FETCH_ATTACHMENT_INGEST_TIMEOUT_MS") ?? 120_000,
-);
 // Ceiling for the /download fallback (below). The signed-url path streams
 // straight from GCS to claw and handles arbitrarily large files; the fallback
 // instead pulls the whole blob into THIS process and base64-inflates it over
@@ -185,6 +181,11 @@ export interface ToolDef {
 
 function ok(text: string): ToolResult {
   return { content: [{ type: "text", text }] };
+}
+
+/** _meta.facts for a write's approval card: ids, links, kinds and counts only, never sealed text. */
+function withFacts(result: ToolResult, facts: { [K in keyof SpacesFacts]?: string | null | undefined }): ToolResult {
+  return { ...result, _meta: { ...result._meta, facts: Object.fromEntries(Object.entries(facts).filter(([, v]) => v)) } };
 }
 
 function okCited(text: string, citations: Citation[]): ToolResult {
@@ -3296,7 +3297,12 @@ const spacesCreateTicket: ToolDef = {
         ...(attachLine ? [attachLine.trimStart()] : []),
         ...(isEmailDesk ? ["Email desk: yes — the customer can be emailed from this ticket."] : []),
       ];
-      return okCited(prefixChunk(1, "Ticket created:", bodyLines), citations);
+      return withFacts(okCited(prefixChunk(1, "Ticket created:", bodyLines), citations), {
+        id: data.id,
+        xyneId: data.xyneId,
+        url: buildTicketUrl(channelId, data.conversationId),
+        kind: "ticket",
+      });
     }),
 };
 
@@ -3477,7 +3483,18 @@ const spacesCreateBulkTickets: ToolDef = {
         lines.push(`  ${f.index}. ${f.title}: ${f.reason}`);
       }
     }
-    return ok(lines.join("\n"));
+    // A fact over SPACES_FACT_MAX_CHARS is dropped whole, so list as many ids as fit (count stays full).
+    let ids = "";
+    for (const c of created) {
+      const next = ids ? `${ids}, ${c.xyneId}` : c.xyneId;
+      if (next.length > SPACES_FACT_MAX_CHARS) break;
+      ids = next;
+    }
+    return withFacts(ok(lines.join("\n")), {
+      xyneId: ids,
+      kind: "ticket",
+      count: String(created.length),
+    });
   },
 };
 
@@ -3595,7 +3612,10 @@ const spacesUpdateTicket: ToolDef = {
       })) as { success: boolean; updated?: string[] };
 
       const updates = result.updated ?? [];
-      return ok(`Ticket ${ticketId} updated${updates.length > 0 ? `: ${updates.join(", ")}` : ""}.`);
+      return withFacts(ok(`Ticket ${ticketId} updated${updates.length > 0 ? `: ${updates.join(", ")}` : ""}.`), {
+        id: ticketId,
+        kind: "ticket",
+      });
     }),
 };
 // ── spaces-update-bulk-tickets ──────────────────────────────────────
@@ -3786,7 +3806,7 @@ const spacesUpdateBulkTickets: ToolDef = {
         lines.push(`  ${f.index}. ${f.ticketId}: ${f.reason}`);
       }
     }
-    return ok(lines.join("\n"));
+    return withFacts(ok(lines.join("\n")), { kind: "ticket", count: String(updated.length) });
   },
 };
 
@@ -3833,13 +3853,16 @@ const spacesScheduleCall: ToolDef = {
       })) as { success: boolean; callId?: string; externalId?: string; channelId?: string };
 
       if (!data.success) return err("Failed to schedule call.");
-      return ok(
-        [
-          `Call scheduled:`,
-          `  callId: ${data.callId}`,
-          `  externalId: ${data.externalId}`,
-          `  channelId: ${data.channelId}`,
-        ].join("\n"),
+      return withFacts(
+        ok(
+          [
+            `Call scheduled:`,
+            `  callId: ${data.callId}`,
+            `  externalId: ${data.externalId}`,
+            `  channelId: ${data.channelId}`,
+          ].join("\n"),
+        ),
+        { id: data.callId, kind: "call" },
       );
     }),
 };
@@ -3890,16 +3913,19 @@ const spacesStartCall: ToolDef = {
 
       if (data.success === false) return err("Failed to start the call.");
       const who = targets.length > 0 ? `${targets.length} person(s)` : `channel ${String(args["channelId"])}`;
-      return ok(
-        [
-          `Ringing ${who} on Spaces now.`,
-          data.callId ? `  callId: ${data.callId}` : "",
-          data.externalId ? `  externalId: ${data.externalId}` : "",
-          data.roomLink ? `  join: ${data.roomLink}` : "",
-          "They can accept or decline; tell the user it is ringing, not that it was answered.",
-        ]
-          .filter(Boolean)
-          .join("\n"),
+      return withFacts(
+        ok(
+          [
+            `Ringing ${who} on Spaces now.`,
+            data.callId ? `  callId: ${data.callId}` : "",
+            data.externalId ? `  externalId: ${data.externalId}` : "",
+            data.roomLink ? `  join: ${data.roomLink}` : "",
+            "They can accept or decline; tell the user it is ringing, not that it was answered.",
+          ]
+            .filter(Boolean)
+            .join("\n"),
+        ),
+        { id: data.callId, url: data.roomLink, kind: "call" },
       );
     }),
 };
@@ -3925,10 +3951,10 @@ const spacesWhoami: ToolDef = {
 };
 
 // TODO(claw-enc): move to the claw encryption service
-// Canvas content is decrypted only in claw-auth (interim): the Spaces tools run there and call it directly.
+// Canvas content is decrypted only in claw-auth (interim), reached through its host relay.
 async function clawAuthCanvas<T>(op: "read" | "edit", body: Record<string, unknown>): Promise<T> {
   try {
-    return (await serversHost().canvas(op, body)) as T;
+    return (await recordedHostOp(`canvas-${op}`, () => serversHost().canvas(op, body))) as T;
   } catch (e) {
     const status = (e as { status?: unknown }).status;
     if (typeof status === "number") throw new SpacesApiError(status, `Spaces API ${status}: ${errMsg(e).slice(0, 500)}`);
@@ -4010,12 +4036,15 @@ const spacesEditCanvas: ToolDef = {
       });
       const citations: Citation[] = [];
       pushCanvasCitation(citations, viewAccessId, 1, result.title ?? title);
-      return okCited(
-        prefixChunk(1, "Canvas updated.", [
-          `Title: ${result.title ?? "(unknown)"}`,
-          `URL: ${result.url ?? "(unknown)"}`,
-        ]),
-        citations,
+      return withFacts(
+        okCited(
+          prefixChunk(1, "Canvas updated.", [
+            `Title: ${result.title ?? "(unknown)"}`,
+            `URL: ${result.url ?? "(unknown)"}`,
+          ]),
+          citations,
+        ),
+        { id: viewAccessId, url: result.url, kind: "canvas" },
       );
     }),
 };
@@ -4306,16 +4335,19 @@ const spacesCreateCanvas: ToolDef = {
       const citations: Citation[] = [];
       // The title as sent: the answer's is sealed for the data plane, which an approval (claw-auth) can't open.
       pushCanvasCitation(citations, data.viewAccessId, 1, title);
-      return okCited(
-        prefixChunk(1, "Canvas created successfully!", [
-          ``,
-          `Title: ${title}`,
-          ...(channelId && sdlcFolderId ? [`Filed in the hub folder the user is working in.`] : []),
-          `URL: ${data.url}`,
-          `Visibility: ${data.visibility}`,
-          `View Access ID: ${data.viewAccessId}`,
-        ]),
-        citations,
+      return withFacts(
+        okCited(
+          prefixChunk(1, "Canvas created successfully!", [
+            ``,
+            `Title: ${title}`,
+            ...(channelId && sdlcFolderId ? [`Filed in the hub folder the user is working in.`] : []),
+            `URL: ${data.url}`,
+            `Visibility: ${data.visibility}`,
+            `View Access ID: ${data.viewAccessId}`,
+          ]),
+          citations,
+        ),
+        { id: data.viewAccessId, url: data.url, kind: "canvas" },
       );
     }),
 };
@@ -5068,7 +5100,12 @@ const spacesSendTicketEmail: ToolDef = {
         ...(ticket?.xyneId ? [`Ticket: ${ticket.xyneId}`] : []),
         "It is on the ticket's email thread now, and replies will land there.",
       ];
-      return okCited(prefixChunk(1, "Email sent:", lines), citations);
+      return withFacts(okCited(prefixChunk(1, "Email sent:", lines), citations), {
+        id: response?.emailId,
+        xyneId: ticket?.xyneId,
+        url: buildTicketUrl(ticket?.channelId, conversationId),
+        kind: "email",
+      });
     }),
 };
 
@@ -5090,12 +5127,6 @@ function normalizeEmailList(value: unknown): string[] {
 // tools, the agent has no way to reach files posted earlier in the
 // thread. Both tools read attachment details through /api/attachments/claw
 // (MessageAttachmentsACL, workspaceId scoped).
-
-interface AttachmentIngestResponse {
-  success?: boolean;
-  files?: Array<{ path: string; content: string }>;
-  error?: string;
-}
 
 interface SignedAttachmentUrlResponse {
   url: string;
@@ -5172,44 +5203,21 @@ function isReadableAttachment(fileName: string, mimeType: string): boolean {
 }
 
 /**
- * Where the bytes come from. `url` is a signed GCS link claw fetches itself
+ * `source` is where the bytes come from. `url` is a signed GCS link claw fetches itself
  * (cheap, no proxying); `data` is base64 we already hold because the signed-url
  * route was unavailable and we fell back to an authenticated `/download`. claw's
  * /internal/attachments/ingest accepts either (routes/attachments.ts).
  */
-type AttachmentSource = { url: string } | { data: string };
-
 async function ingestAttachmentToMarkdown(
   fileName: string,
   mimeType: string,
-  source: AttachmentSource,
+  source: SpacesAttachmentSource,
   size: number,
 ): Promise<Array<{ path: string; content: string }>> {
-  const ingestUrl = `${CONFIG.xyneClawUrl.replace(/\/+$/, "")}/internal/attachments/ingest`;
-  const response = await configuredFetch(ingestUrl, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      // Signed by claw-auth's key, which only the parent process holds.
-      ...(serversHost().runtimeAuthHeaders("POST", ingestUrl) ?? {}),
-    },
-    body: JSON.stringify({
-      attachments: [{
-        fileName,
-        mimeType,
-        ...source,
-        size,
-      }],
-    }),
-    signal: AbortSignal.timeout(ATTACHMENT_INGEST_TIMEOUT_MS),
-  }, { origins: [CONFIG.xyneClawUrl] });
-
-  const data = (await response
-    .json()
-    .catch(() => ({ success: false, error: "invalid JSON from attachment ingest service" }))) as AttachmentIngestResponse;
-  if (!response.ok || data.success !== true) {
-    throw new Error(data.error ?? `attachment ingest service returned HTTP ${response.status}`);
-  }
+  const data: SpacesAttachmentIngestResult = await recordedHostOp("attachments-ingest", () =>
+    serversHost().ingestAttachments([{ fileName, mimeType, ...source, size }]),
+  );
+  if (data.success !== true) throw new Error(data.error ?? "attachment ingest service failed");
   return Array.isArray(data.files) ? data.files : [];
 }
 
@@ -5342,7 +5350,7 @@ const spacesThreadAttachments: ToolDef = {
  * identical output — only the byte-fetch step differs.
  */
 async function renderFetchedAttachment(params: {
-  source: AttachmentSource;
+  source: SpacesAttachmentSource;
   resolvedName: string;
   resolvedMime: string;
   declaredSize: number;
@@ -5439,7 +5447,7 @@ const spacesFetchAttachment: ToolDef = {
       // genuine "you can't see this file" surfaces the same way on both, so the
       // fallback never widens access — it only stops a missing endpoint from
       // masquerading as a permission/storage failure.
-      let source: AttachmentSource;
+      let source: SpacesAttachmentSource;
       let resolvedName = name;
       let resolvedMime = m.mimetype || "application/octet-stream";
       let declaredSize = m.size;
@@ -5707,10 +5715,7 @@ const spacesUploadToKb: ToolDef = {
       //    its own multipart boundary. Auth is replicated from the client:
       //    bearer + session/workspace via both header AND cookie (the refresh
       //    middleware reads user_session_id).
-      const baseUrl = (callEnv("XYNE_SPACES_URL") ?? callEnv("SPACES_BACKEND_URL") ?? "").replace(
-        /\/+$/,
-        "",
-      );
+      const baseUrl = resolveBaseUrl();
       // NOTE: env name split to dodge a credential-pattern linter false
       // positive, NOT to hide the read. This is process.env.XYNE_SPACES_TOKEN —
       // the per-user Spaces token this stdio server was spawned with.
@@ -5747,25 +5752,25 @@ const spacesUploadToKb: ToolDef = {
           const formData = new FormData();
           formData.append("files", new Blob([buffer], { type: mimetype }), fileName);
           formData.append("duplicateStrategy", duplicateStrategy);
-          const response = await configuredFetch(uploadUrl, {
+          const bytes = createHash("sha256").update(buffer).digest("hex");
+          await recordedSpacesRequest({
             method: "POST",
-            headers: uploadHeaders,
-            body: formData,
-            signal: AbortSignal.timeout(120_000),
-          }, { origins: [baseUrl] });
-          if (!response.ok) {
-            const text = await response.text().catch(() => "");
-            if (response.status === 403) {
-              return {
-                ok: false,
-                error: `403 — you need EDITOR or OWNER on collection ${collectionId}. ${text.slice(0, 150)}`,
-              };
-            }
-            return { ok: false, error: `HTTP ${response.status}: ${text.slice(0, 200)}` };
-          }
+            url: uploadUrl,
+            bodyText: `kb-upload\n${fileName}\n${mimetype}\n${duplicateStrategy}\n${bytes}`,
+            label: "KB upload",
+            send: () => configuredFetch(uploadUrl, {
+              method: "POST",
+              headers: uploadHeaders,
+              body: formData,
+              signal: AbortSignal.timeout(120_000),
+            }, { origins: [baseUrl] }),
+          });
           return { ok: true };
         } catch (e) {
-          return { ok: false, error: `network error: ${errMsg(e)}` };
+          if ((e as { status?: unknown }).status === 403) {
+            return { ok: false, error: `you need EDITOR or OWNER on collection ${collectionId}. ${errMsg(e).slice(0, 200)}` };
+          }
+          return { ok: false, error: errMsg(e).slice(0, 250) };
         }
       };
 
@@ -5779,21 +5784,24 @@ const spacesUploadToKb: ToolDef = {
           .replace(/\.{2,}/g, ".")
           .replace(/^\.+/, "")
           .slice(0, 200);
-        const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+        const stamp = new Date(spacesNow()).toISOString().replace(/[:.]/g, "-");
         const fileName = rawName || `session-learning-${stamp}.md`;
         const mimetype = /\.txt$/i.test(fileName) ? "text/plain" : "text/markdown";
         const buffer = Buffer.from(content, "utf8");
         const res = await uploadOne(buffer, fileName, mimetype);
         if (!res.ok) return err(`Upload failed to collection ${collectionId}: ${res.error}`);
-        return ok(
-          [
-            "Queued file for the Knowledge Base:",
-            "Source: inline content",
-            `File: ${fileName} (${mimetype}, ${buffer.length}B)`,
-            `Collection: ${targetDesc}`,
-            `Duplicate strategy: ${duplicateStrategy}`,
-            "Ingestion: queued in the background (status starts PENDING). It becomes searchable in the KB once indexing completes — not instantly.",
-          ].join("\n"),
+        return withFacts(
+          ok(
+            [
+              "Queued file for the Knowledge Base:",
+              "Source: inline content",
+              `File: ${fileName} (${mimetype}, ${buffer.length}B)`,
+              `Collection: ${targetDesc}`,
+              `Duplicate strategy: ${duplicateStrategy}`,
+              "Ingestion: queued in the background (status starts PENDING). It becomes searchable in the KB once indexing completes — not instantly.",
+            ].join("\n"),
+          ),
+          { id: collectionId, kind: "kb-collection", count: "1" },
         );
       }
 
@@ -5858,7 +5866,7 @@ const spacesUploadToKb: ToolDef = {
       // Every file failed -> surface as an error so the agent doesn't report
       // a successful upload when nothing actually landed.
       if (uploaded.length === 0) return err(summary);
-      return ok(summary);
+      return withFacts(ok(summary), { id: collectionId, kind: "kb-collection", count: String(uploaded.length) });
     }),
 };
 
@@ -5914,7 +5922,7 @@ const spacesWorkflowStats: ToolDef = {
       }
       const sinceDaysRaw = typeof args["sinceDays"] === "number" ? args["sinceDays"] : 7;
       const sinceDays = Math.min(Math.max(sinceDaysRaw, 1), 90);
-      const since = new Date(Date.now() - sinceDays * 24 * 60 * 60 * 1000).toISOString();
+      const since = new Date(spacesNow() - sinceDays * 24 * 60 * 60 * 1000).toISOString();
       const includeChildren = args["includeChildren"] === true;
 
       // Resolve workflowId from workflowName if a name was given. (workflowType
@@ -6102,7 +6110,10 @@ const userSendMessage: ToolDef = {
         )) as { messageId?: string; conversationId?: string } | undefined;
 
         const msgId = result?.messageId ? ` (messageId=${result.messageId})` : "";
-        return ok(`Message sent as user to conversation ${conversationId}${msgId}.`);
+        return withFacts(ok(`Message sent as user to conversation ${conversationId}${msgId}.`), {
+          id: result?.messageId,
+          kind: "message",
+        });
       }
 
       const result = (await spacesFetch(`/api/channels/${encodeURIComponent(channelId)}/conversations`, {
@@ -6124,7 +6135,11 @@ const userSendMessage: ToolDef = {
       ]
         .filter(Boolean)
         .join(", ");
-      return ok(`Message sent as user to channel ${channelId}${ids ? ` (${ids})` : ""}.`);
+      return withFacts(ok(`Message sent as user to channel ${channelId}${ids ? ` (${ids})` : ""}.`), {
+        id: resultMessageId,
+        url: buildTicketUrl(channelId, resultConversationId),
+        kind: "message",
+      });
     } catch (e) {
       const msg = errMsg(e);
       return err(
@@ -6555,8 +6570,8 @@ const onyxBenchSearch: ToolDef = {
  * Caller identity for the DIRECT-VESPA tools, with a LOCAL-ONLY override.
  *
  * These tools do not go through the MCP credentials path: they read
- * `ctx.userId` (the Spaces user id on the claw session) and resolve the tenant
- * with `getWorkspaceIdForUser`, a lookup against the local Spaces DB. Locally
+ * `ctx.userId` (the Spaces user id on the claw session) and take the tenant
+ * from XYNE_SPACES_WORKSPACE_ID. Locally
  * that pins every query to whichever seeded user your Spaces instance
  * authenticates as, so a query cannot be aimed at another tenant — which is
  * exactly what you need when the Vespa endpoint is port-forwarded to a
@@ -6576,12 +6591,10 @@ async function directVespaIdentity(
   const devUser = CONFIG.isProduction ? "" : (callEnv("XYNE_SPACES_DEV_USER_ID") ?? "").trim();
   const devWorkspace = CONFIG.isProduction ? "" : (callEnv("XYNE_SPACES_DEV_WORKSPACE_ID") ?? "").trim();
   const userId = devUser || ctxUserId;
-  // Env-first workspace resolution: the tool server's spawn env already carries
-  // XYNE_SPACES_WORKSPACE_ID when the adapter is bound — bench + session modes.
-  // Falls back to the Spaces-DB user row when no env set.
+  // The call's environment carries XYNE_SPACES_WORKSPACE_ID when the adapter
+  // is bound — bench + session modes.
   const envWorkspace = (callEnv("XYNE_SPACES_WORKSPACE_ID") ?? "").trim();
-  const workspaceId =
-    devWorkspace || envWorkspace || (await getWorkspaceIdForUser(userId, "mcp-runner", envWorkspace || undefined));
+  const workspaceId = devWorkspace || envWorkspace || null;
   if (devUser || devWorkspace) {
     log.warn(
       `[xyne-spaces-tools] DEV vespa identity override: user ${ctxUserId} -> ${userId}, workspace -> ${workspaceId}`,
@@ -7254,7 +7267,7 @@ const spacesCorpusScan: ToolDef = {
       // rewrites); a caller who really wants more passes scope.after.
       let autoBounded = false;
       if (bucket === "month" && !rawScope.after) {
-        const d = new Date(Date.now() - 730 * 24 * 3600 * 1000);
+        const d = new Date(spacesNow() - 730 * 24 * 3600 * 1000);
         rawScope.after = `01/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}`;
         autoBounded = true;
       }
@@ -8216,7 +8229,7 @@ const spacesAutomationRuns: ToolDef = {
       range[key] = String(Date.parse(iso));
     }
     if (!range["from"] && Number(args["sinceHours"]) > 0) {
-      range["from"] = String(Date.now() - Number(args["sinceHours"]) * 3_600_000);
+      range["from"] = String(spacesNow() - Number(args["sinceHours"]) * 3_600_000);
     }
 
     // The endpoint filters one status at a time; fetch each and merge.
@@ -8496,7 +8509,8 @@ function assignMissingStepIds(config: unknown): string[] {
     const id = step["id"];
     const missing = id === undefined || id === null || (typeof id === "string" && !id.trim());
     if (!missing) return;
-    step["id"] = `stp_${randomUUID().replace(/-/g, "")}`;
+    // Derived from the call's frozen clock, so every round of one call sends the same body.
+    step["id"] = `stp_${createHash("sha256").update(`${spacesNow()}:${i}`).digest("hex").slice(0, 32)}`;
     assigned.push(`step ${i + 1} (${String(step["type"] ?? "?")}${branch ? `, in ${branch}` : ""}) → ${String(step["id"])}`);
   });
   return assigned;
@@ -8687,10 +8701,13 @@ const spacesAutomationSubmit: ToolDef = {
     })) as { data?: { automation?: AutomationView } };
 
     const a = res.data?.automation;
-    return ok(
-      a
-        ? `Submitted "${a.name}" (${a.id}) for approval — status is now ${a.status}. Admins have been notified; one of them must approve it before it runs.`
-        : `Submitted ${id} for approval.`,
+    return withFacts(
+      ok(
+        a
+          ? `Submitted "${a.name}" (${a.id}) for approval — status is now ${a.status}. Admins have been notified; one of them must approve it before it runs.`
+          : `Submitted ${id} for approval.`,
+      ),
+      { id: a?.id ?? id, kind: "automation" },
     );
   }),
 };
@@ -9106,19 +9123,27 @@ const spacesAutomationWebhookIssue: ToolDef = {
       body: JSON.stringify({}),
     })) as { data?: { url?: string | null; alreadyIssued?: boolean } };
 
+    // Never the URL: it carries the webhook secret.
+    const facts = { id, kind: "automation" };
     if (res.data?.alreadyIssued || !res.data?.url) {
-      return ok(
-        "A webhook secret has already been issued for this automation, so no new URL was minted. " +
-          "The original URL cannot be re-read, reissued or rotated from Spaces.",
+      return withFacts(
+        ok(
+          "A webhook secret has already been issued for this automation, so no new URL was minted. " +
+            "The original URL cannot be re-read, reissued or rotated from Spaces.",
+        ),
+        facts,
       );
     }
-    return ok(
-      `Webhook URL (contains the secret — shown ONCE, store it now):\n${res.data.url}\n\n` +
-        `POST JSON to this URL to fire the automation — it only fires while the automation is ACTIVE. ` +
-        `CAVEAT: the inbound route matches only automationSeriesId, which a brand-new automation ` +
-        `(and in-place DRAFT edits) leave null, so a first version 404s even when ACTIVE. The series ` +
-        `id is set when a live automation is edited (that forks a new version); from that approved ` +
-        `version on, this URL works.`,
+    return withFacts(
+      ok(
+        `Webhook URL (contains the secret — shown ONCE, store it now):\n${res.data.url}\n\n` +
+          `POST JSON to this URL to fire the automation — it only fires while the automation is ACTIVE. ` +
+          `CAVEAT: the inbound route matches only automationSeriesId, which a brand-new automation ` +
+          `(and in-place DRAFT edits) leave null, so a first version 404s even when ACTIVE. The series ` +
+          `id is set when a live automation is edited (that forks a new version); from that approved ` +
+          `version on, this URL works.`,
+      ),
+      facts,
     );
   }),
 };
@@ -9130,9 +9155,9 @@ const spacesAutomationAgents: ToolDef = {
     "automation that uses RUN_AGENT so you reference a real agent, never a guessed name.",
   inputSchema: { type: "object", properties: {} },
   handler: withToolErrors("Automation agents error", async () => {
-    // Not spacesFetch: its /claw fallback turns a 502 here into GET /api/automations/agents,
+    // No session fallback: it turns a 502 here into GET /api/automations/agents,
     // which hits /:id and reports a misleading "404 Automation not found".
-    const res = JSON.parse(await spacesFetchText("/api/automations/claw/agents")) as {
+    const res = (await spacesFetch("/api/automations/claw/agents", undefined, undefined, { sessionFallback: false })) as {
       data?: Array<{ slug?: string; name?: string; description?: string | null }>;
     };
     const agents = res.data ?? [];

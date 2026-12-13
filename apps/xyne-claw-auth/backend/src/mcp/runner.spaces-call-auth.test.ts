@@ -10,8 +10,9 @@ const state = vi.hoisted(() => ({
   // The run's kept Claw user token (lib/spaces-request-auth.ts), and who asked for it.
   userToken: undefined as string | undefined,
   tokenLookups: [] as unknown[][],
-  // The credentials each Spaces call was launched with.
-  launches: [] as Array<Record<string, unknown>>,
+  // What the data plane is asked to run, and its answer.
+  executed: [] as Array<{ actor: unknown; dispatch: Record<string, unknown>; argsJson: string }>,
+  reply: { facts: { id: "t1" } } as Record<string, unknown>,
 }));
 
 const FakeClient = vi.hoisted(() => class {
@@ -31,15 +32,9 @@ const FakeClient = vi.hoisted(() => class {
   }
   async close() {}
 });
-// The Spaces servers run in claw-auth: record what each in-process call is given.
-const inProcess = vi.hoisted(() => [] as Array<{ serverType: string; tool: string; meta: unknown }>);
-vi.mock("./spaces-in-process.js", () => ({
-  runsInProcess: (t: string) => ["xyne-spaces", "xyne-dashboard", "xyne-spaces-app-tools"].includes(t),
-  listSpacesToolsInProcess: () => [],
-  callSpacesToolInProcess: async (serverType: string, _launch: unknown, tool: string, _args: unknown, meta: unknown) => {
-    inProcess.push({ serverType, tool, meta });
-    return { content: [{ type: "text", text: "ok" }] };
-  },
+vi.mock("../lib/data-plane.js", () => ({
+  connectionActor: async (userId: string) => ({ orgId: "o1", userId }),
+  executeSpacesCall: vi.fn(async (input: (typeof state.executed)[number]) => (state.executed.push(input), state.reply)),
 }));
 vi.mock("./executor.js", async () => {
   const { createFakeMcpService } = await import("./fake-mcp-service.testkit.js");
@@ -47,14 +42,12 @@ vi.mock("./executor.js", async () => {
   return { mcpExecutor: () => service, mcpServiceConfigured: () => true };
 });
 vi.mock("../lib/mcp-tool-name-index.js", () => ({ recordKnownMcpTools: vi.fn(async () => undefined) }));
+vi.mock("../tool-sync.js", () => ({ recordServerTools: vi.fn(async () => undefined) }));
 vi.mock("./connector-definitions.js", () => ({
   resolveConnectorDefinition: vi.fn(async () => ({
     transport: "stdio",
     writeTools: [],
-    buildStdioCommand: (credentials: Record<string, unknown>) => {
-      state.launches.push(credentials);
-      return { cmd: "node", args: [], env: {} };
-    },
+    buildStdioCommand: () => ({ cmd: "node", args: [], env: {} }),
   })),
 }));
 vi.mock("./static-adapters.js", () => ({ STATIC_ADAPTERS: {} }));
@@ -70,6 +63,7 @@ vi.mock("../lib/spaces-request-auth.js", () => ({
     state.tokenLookups.push(args);
     return state.userToken;
   }),
+  mintSpacesHostToken: (scope: Record<string, string>) => `host:${scope["user"]}:${scope["ws"]}:${scope["server"]}`,
 }));
 vi.mock("../db.js", () => ({
   prisma: { agent: { findFirst: vi.fn(async () => null) } },
@@ -95,47 +89,59 @@ describe("xyne-spaces per-call auth", () => {
     state.bot = null;
     state.userToken = undefined;
     state.tokenLookups = [];
-    state.launches = [];
+    state.executed = [];
+    state.reply = { facts: { id: "t1" } };
   });
 
-  it("runs in claw-auth with the current agent token on each call, no child process", async () => {
+  it("runs a Spaces call at the data plane as the run's user, with the current agent token, and answers its facts", async () => {
+    state.userToken = "user-jwt";
     const user = `u-${run}`;
-    await callTool(user, "xyne-spaces", CREDS, "spaces-search", { q: "a" });
+    expect(await callTool(user, "xyne-spaces", CREDS, "spaces-create-ticket", { q: "a" }, undefined, undefined, undefined, "run-1")).toEqual({
+      content: "spaces-create-ticket done (id: t1).",
+      facts: { id: "t1" },
+    });
     state.live = { agentToken: "tok-2", workspaceId: "ws-1" };
-    await callTool(user, "xyne-spaces", CREDS, "spaces-search", { q: "b" });
+    await callTool(user, "xyne-spaces", CREDS, "spaces-create-ticket", { q: "b" }, undefined, undefined, undefined, "run-1");
     expect(state.spawns).toBe(0);
-    expect(inProcess.splice(0).map((c) => c.meta)).toEqual([
-      { xyneSpacesAuth: { agentToken: "tok-1" } },
-      { xyneSpacesAuth: { agentToken: "tok-2" } },
+    expect(state.executed.map((e) => [e.actor, e.argsJson, e.dispatch["meta"]])).toEqual([
+      [{ orgId: "o1", userId: user }, '{"q":"a"}', { xyneSpacesAuth: { agentToken: "tok-1", clawUserToken: "user-jwt" } }],
+      [{ orgId: "o1", userId: user }, '{"q":"b"}', { xyneSpacesAuth: { agentToken: "tok-2", clawUserToken: "user-jwt" } }],
     ]);
+    expect(state.executed[0]?.dispatch).toMatchObject({
+      connector: { credentials: { inline: { clawUserToken: "user-jwt", hostToken: "host:spaces-user:ws-1:xyne-spaces" } } },
+    });
   });
 
-  it("uses the agent's bot token when the agent can't act for the user", async () => {
+  it("refuses a Spaces call without the person's Claw user token: outside a run, a run without one, or the agent's bot", async () => {
     const user = `u-${run}`;
-    state.live = null;
-    state.bot = { token: "app-tok", botUserId: user, workspaceId: "ws-1" };
-    await callTool(user, "xyne-spaces", CREDS, "spaces-search", {});
-    expect(inProcess.splice(0).map((c) => c.meta)).toEqual([{ xyneSpacesAuth: { token: "app-tok" } }]);
-  });
-
-  it("gives a person's run its Claw user token, for their Spaces id and workspace; never a stored one", async () => {
-    state.userToken = "user-jwt";
-    await callTool(`u-${run}`, "xyne-spaces", { ...CREDS, clawUserToken: "stored" }, "spaces-search", {}, undefined, undefined, undefined, "run-1");
-    expect(state.tokenLookups).toEqual([["run-1", "spaces-user", "ws-1"]]);
-    expect(state.launches).toMatchObject([{ agentToken: "tok-1", clawUserToken: "user-jwt" }]);
-  });
-
-  it("gives no Claw user token to a call outside a run, a run without one, or the agent's bot", async () => {
-    const user = `u-${run}`;
-    await callTool(user, "xyne-spaces", CREDS, "spaces-search", {});
-    await callTool(user, "xyne-spaces", CREDS, "spaces-search", {}, undefined, undefined, undefined, "run-2");
+    const refused = { reason: "spaces-user-token-required", message: expect.stringContaining("runs only as the person who approves it") };
+    await expect(callTool(user, "xyne-spaces", { ...CREDS, clawUserToken: "stored" }, "spaces-search", {})).rejects.toMatchObject(refused);
+    await expect(callTool(user, "xyne-spaces", CREDS, "spaces-search", {}, undefined, undefined, undefined, "run-2")).rejects.toMatchObject(refused);
     state.userToken = "user-jwt";
     state.live = null;
     state.bot = { token: "app-tok", botUserId: user, workspaceId: "ws-1" };
-    await callTool(user, "xyne-spaces", { ...CREDS, clawUserToken: "stored" }, "spaces-search", {}, undefined, undefined, undefined, "run-1");
+    await expect(callTool(user, "xyne-spaces", CREDS, "spaces-search", {}, undefined, undefined, undefined, "run-1")).rejects.toMatchObject(refused);
     expect(state.tokenLookups).toEqual([["run-2", "spaces-user", "ws-1"]]);
-    expect(state.launches.map((c) => c["clawUserToken"])).toEqual([undefined, undefined, undefined]);
-    expect(inProcess.splice(0).at(-1)?.meta).toEqual({ xyneSpacesAuth: { token: "app-tok" } });
+    expect(state.executed).toEqual([]);
+  });
+
+  it("throws a failed Spaces call with its upstream status only", async () => {
+    state.userToken = "user-jwt";
+    state.reply = { isError: true, httpStatus: 404 };
+    await expect(callTool(`u-${run}`, "xyne-spaces", CREDS, "spaces-update-ticket", {}, undefined, undefined, undefined, "run-1")).rejects.toMatchObject({
+      message: "spaces-update-ticket failed",
+      httpStatus: 404,
+    });
+  });
+
+  it("dispatches a run's call with its Claw user token, or the agent's bot token", async () => {
+    state.userToken = "user-jwt";
+    const d = await prepareDispatch(`u-${run}`, "xyne-spaces", { credentials: CREDS }, "spaces-search", {}, undefined, undefined, {}, {}, "run-1");
+    expect(d.meta).toEqual({ xyneSpacesAuth: { agentToken: "tok-1", clawUserToken: "user-jwt" } });
+    state.live = null;
+    state.bot = { token: "app-tok", botUserId: `u-${run}`, workspaceId: "ws-1" };
+    const bot = await prepareDispatch(`u-${run}`, "xyne-spaces", { credentials: CREDS }, "spaces-search", {}, undefined, undefined, {}, {}, "run-1");
+    expect(bot.meta).toEqual({ xyneSpacesAuth: { token: "app-tok" } });
   });
 
   it("does not attach Spaces auth to other servers", async () => {
@@ -178,7 +184,7 @@ describe("prepareDispatch", () => {
     expect(state.spawns + state.calls.length).toBe(0);
     expect(d).toMatchObject({
       session: { key: "u-dispatch:xyne-spaces:ws:ws-1", serverType: "xyne-spaces" },
-      connector: { serverType: "xyne-spaces", credentials: { inline: { agentToken: "tok-9", workspaceId: "ws-1" } } },
+      connector: { serverType: "xyne-spaces", credentials: { inline: { agentToken: "tok-9", workspaceId: "ws-1", hostToken: "host:spaces-user:ws-1:xyne-spaces" } } },
       tool: "spaces-search",
       arguments: { q: "a" },
       meta: { xyneSpacesAuth: { agentToken: "tok-9" } },
