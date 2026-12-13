@@ -4,10 +4,8 @@ import {
   ACLAuditTargetType,
   SDLC_GITHUB_HOST,
   sdlcTokenSchemaFor,
-  type BootstrapSdlcRuntimeCredentialInput,
   type CreateSdlcPullRequestInput,
   type CreateSdlcVcsCredentialInput,
-  type SdlcSandboxGitCredential,
   type UpdateSdlcVcsCredentialInput,
 } from '@xyne/shared';
 import { DatabaseClient } from '@/database/client';
@@ -20,11 +18,6 @@ import { BitbucketServerVcsAdapter } from './BitbucketServerVcsAdapter';
 import { SdlcVcsCredentialStore, type StoredSdlcVcsCredential } from './SdlcVcsCredentialStore';
 import { classifyRuntimeAccessFailure } from './accessCheckPolicy';
 import { blockedCapabilities, deriveAccessStatus, readCapabilities } from './accessStatus';
-import {
-  encryptSandboxCredentialEnvelope,
-  parseSandboxPublicKey,
-  type SandboxCredentialEnvelope,
-} from './sandboxCredentialEnvelope';
 import { providerForHost, repositoryHost } from './repositoryHost';
 import type {
   ParsedRepository,
@@ -69,11 +62,6 @@ interface RepositoryAccess {
   repository: ParsedRepository;
   credential: StoredSdlcVcsCredential | null;
   token: string | undefined;
-}
-
-export interface SandboxCredentialBootstrap {
-  envelope: SandboxCredentialEnvelope | null;
-  repository: { name: string; cloneUrl: string; baseBranch: string };
 }
 
 function isUsable(credential: StoredSdlcVcsCredential | null): credential is StoredSdlcVcsCredential & {
@@ -506,57 +494,6 @@ export class SdlcVcsService implements SdlcVcs {
     }
   }
 
-  async bootstrapSandboxCredential(
-    binding: BootstrapSdlcRuntimeCredentialInput
-  ): Promise<SandboxCredentialBootstrap> {
-    const repo = await this.prisma.repo.findUnique({ where: { id: binding.repoId } });
-    if (!repo?.workspaceId) throw new AppError('SDLC repository not found', 404);
-    const actor = this.runActor(binding, repo);
-    await this.requireRepositoryMember(actor, repo.id);
-    let sandboxPublicKey: ReturnType<typeof parseSandboxPublicKey>;
-    try {
-      sandboxPublicKey = parseSandboxPublicKey(binding.sandboxPublicKey);
-    } catch {
-      throw new AppError('Invalid sandbox public key', 400);
-    }
-    await this.requireCapabilities(actor, repo.id, ['READ_REPOSITORY']);
-    const access = await this.repositoryAccess(this.prisma, repo);
-    const repository = {
-      name: repo.name,
-      cloneUrl: access.repository.cloneUrl,
-      baseBranch: requireSdlcBaseBranch(repo.baseBranch),
-    };
-    if (!access.token || !access.credential) return { envelope: null, repository };
-
-    const credential = await this.withAccountIdentity(actor, access.credential, access.adapter);
-    const auth = access.adapter.buildGitAuthentication({
-      token: access.token,
-      identityLogin: credential.identityLogin,
-    });
-    const payload: SdlcSandboxGitCredential = {
-      provider: access.repository.provider,
-      host: access.repository.host,
-      cloneUrl: access.repository.cloneUrl,
-      username: auth.username,
-      password: auth.password,
-      accountName: credential.accountName!,
-      accountEmail: credential.accountEmail!,
-    };
-    const envelope = encryptSandboxCredentialEnvelope(
-      payload,
-      {
-        workspaceId: repo.workspaceId,
-        repoId: repo.id,
-        actorUserId: actor.userId,
-        sandboxId: binding.sandboxId,
-        credentialRevision: credential.revision,
-        expiresAt: new Date(Date.now() + 15 * 60_000).toISOString(),
-      },
-      sandboxPublicKey
-    );
-    return { envelope, repository };
-  }
-
   async createPullRequest(input: CreateSdlcPullRequestInput) {
     const repo = await this.prisma.repo.findUnique({ where: { id: input.repoId } });
     if (!repo?.workspaceId) throw new AppError('SDLC repository not found', 404);
@@ -671,31 +608,6 @@ export class SdlcVcsService implements SdlcVcs {
       credential,
       token: isUsable(credential) ? credential.token : undefined,
     };
-  }
-
-  /** Rows saved before identity was stored get it on first use. */
-  private async withAccountIdentity(
-    actor: SdlcActor,
-    credential: StoredSdlcVcsCredential & { token: string | null },
-    adapter: VcsProviderAdapter
-  ): Promise<StoredSdlcVcsCredential> {
-    if (credential.accountName && credential.accountEmail && credential.identityLogin) {
-      return credential;
-    }
-    let validation;
-    try {
-      validation = await adapter.validateCredential(credential.token!);
-    } catch (error) {
-      throw this.toAppError(error);
-    }
-    return this.credentialStore.save(this.prisma, {
-      ...credential,
-      identityLogin: validation.identityLogin,
-      accountName: validation.accountName,
-      accountEmail: validation.accountEmail,
-      updatedBy: actor.userId,
-      updatedAt: new Date().toISOString(),
-    });
   }
 
   private runActor(

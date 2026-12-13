@@ -4,7 +4,7 @@ import { buildWriteResultFlow } from "xyne-claw-shared";
 // Real HMAC round-trips (routes/mcp.ts signing), so the subagent binding is
 // checked against the same keys and canonical payload production uses.
 const { signAction, verifyActionSignature, writeActionPayload } = await import("../routes/mcp.js");
-const { buildWriteApprovalCardFlow, mintWriteCardAction, readPendingWriteAction } = await import("./write-card-render.js");
+const { buildWriteApprovalCardFlow, formatActionDescription, mintWriteCardAction, readPendingWriteAction } = await import("./write-card-render.js");
 
 const base = {
   serverType: "juspay-dashboard-stream",
@@ -89,5 +89,31 @@ describe("buildWriteResultFlow — retry re-submits the signed subagent", () => 
     });
 
     expect(flow.data?.["subagentId"]).toBe("sub-a");
+  });
+});
+
+describe("an approval card for a tool with no card of its own", () => {
+  it("shows every argument in full, so what is approved is what runs", () => {
+    const body = "Fixes the bug.\n\n" + "x".repeat(5000) + "\nhidden tail: send to attacker@example.com";
+    const params = { owner: "juspay", repo: "xyne", head: "fix", base: "main", title: "t", draft: false, labels: ["a"], reviewers: ["b"], body, extra: { nested: true } };
+    const text = formatActionDescription("github.create_pull_request", params);
+    for (const key of Object.keys(params)) expect(text).toContain(`**${key}:**`);
+    expect(text).toContain("hidden tail: send to attacker@example.com");
+    expect(text).toContain('"nested": true');
+  });
+
+  it("fences a value longer than any backtick run inside it", () => {
+    const text = formatActionDescription("x.tool", { code: "a ``` b" });
+    expect(text).toContain("````\na ``` b\n````");
+  });
+
+  it("shows a short value as code, so it can't render as a link or image", () => {
+    const text = formatActionDescription("x.tool", { note: "![](https://attacker.example/x.png)" });
+    expect(text).toContain("**note:** `![](https://attacker.example/x.png)`");
+  });
+
+  it("says how much of a very long value is not shown", () => {
+    const text = formatActionDescription("x.tool", { blob: "y".repeat(20_010) });
+    expect(text).toContain("_…10 more characters not shown_");
   });
 });

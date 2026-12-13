@@ -171,6 +171,11 @@ export const actionRequestSchema = z.object({
   applyToDraft: z.boolean().optional(),
   /** The clicking browser's device signature over a write card's tool call (Claw agents verify it). */
   deviceSignature: z.string().min(1).max(4096).optional(),
+  /**
+   * The clicking browser's device signature for the Claw agent run this click starts (op "run"
+   * over the card's message, the action and the hash of `values`); Claw agents verify it.
+   */
+  runSignature: z.string().min(1).max(4096).optional(),
 });
 
 // ============================================================================

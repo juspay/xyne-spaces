@@ -6,16 +6,9 @@ describe("applyAiScreenCommand", () => {
     expect(applyAiScreenCommand("  hello world  ").task).toBe("hello world");
   });
 
-  it("rewrites /compact to the compaction task and asks claw to compact first", () => {
-    const { task, compactBeforeRun } = applyAiScreenCommand("/compact");
-    expect(task.toLowerCase()).toContain("summary");
-    expect(task).not.toMatch(/^\/compact/);
-    expect(compactBeforeRun).toBe(true);
-  });
-
-  it("carries the focus from /compact <focus> into the task", () => {
-    const { task } = applyAiScreenCommand("/compact keep the API decisions");
-    expect(task).toContain("keep the API decisions");
+  it("keeps /compact as typed (the runtime expands it) and asks claw to compact first", () => {
+    expect(applyAiScreenCommand("/compact keep the API decisions")).toEqual({ task: "/compact keep the API decisions", compactBeforeRun: true });
+    expect(applyAiScreenCommand("/compact")).toEqual({ task: "/compact", compactBeforeRun: true });
   });
 
   it("does not treat a task-prefix command as compaction", () => {

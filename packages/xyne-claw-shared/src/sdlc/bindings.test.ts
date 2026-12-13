@@ -35,7 +35,7 @@ describe("SDLC trusted bindings", () => {
     expect(bindings?.[SDLC_TOOL_NAMES.readArtifact]).not.toHaveProperty("generationCommit");
   });
 
-  it("packs the Actor for sdlc-repository-access and nothing credential-shaped", () => {
+  it("packs the Actor and nothing credential-shaped", () => {
     expect(packSdlcRunMeta(context)).toEqual({
       sdlcChannelId: "channel-1",
       sdlcWorkspaceId: "workspace-1",
