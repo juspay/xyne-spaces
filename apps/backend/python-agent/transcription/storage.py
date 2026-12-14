@@ -23,6 +23,7 @@ from transcription.sealed import (
     parse_jsonl,
     sealed_path,
 )
+from infra.e2ee_trace import trace_call_e2ee
 
 logger = get_logger(__name__)
 
@@ -437,6 +438,10 @@ class TranscriptionStorage:
             await asyncio.to_thread(self.cloud_streamer.stop)
             self._has_uploaded = self.cloud_streamer.has_uploaded()
             logger.info(f"Cloud streamer stopped, has_uploaded={self._has_uploaded}")
+            # Streaming is never sealed (sealed storage always buffers), so it is plaintext at rest.
+            trace_call_e2ee(self.call_id, "transcript.stored_raw", "ok" if self._has_uploaded else "skipped",
+                            writer="agent", mode="streaming", path=self.storage_filename,
+                            uploaded=self._has_uploaded, locked=False, stored_as="plaintext")
             return
         
         # Buffered mode: final flush — upload the full buffer as one complete object,
@@ -452,6 +457,11 @@ class TranscriptionStorage:
                 try:
                     await self._upload_current(stage="final")
                     logger.info(f"transcript_flush_completed | file={self.storage_filename}")
+                    # Sealed with the call's transcript key when it has one; plaintext at rest otherwise.
+                    trace_call_e2ee(self.call_id, "transcript.stored_raw", "ok" if self._has_uploaded else "skipped",
+                                    writer="agent", mode="buffered", path=self.storage_filename,
+                                    uploaded=self._has_uploaded, locked=self.sealed,
+                                    stored_as="sealed" if self.sealed else "plaintext")
                 except Exception as e:
                     logger.error(f"Error uploading transcript: {e}")
 

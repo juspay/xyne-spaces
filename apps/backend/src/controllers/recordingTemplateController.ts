@@ -7,6 +7,7 @@ import { callEncryptionService } from '@/services/callEncryptionService';
 import { callRecordingService } from '@/services/callRecordingService';
 import { getEncryptionProvider } from '@/services/encryption';
 import { logger } from '@/utils/logger';
+import { traceCallE2ee, withCallE2eeTrace } from '@/utils/callE2eeTrace';
 
 const egressKeyBodySchema = z.object({
   /** A LiveKit token the egress signed itself: identity = its egress id, recorder grant, its room. */
@@ -144,16 +145,22 @@ export class RecordingTemplateController {
         return { status: 403, body: { success: false, error: 'Not this egress' } };
       }
       if (!config.callRecording.segmentEncryption || !callEncryptionService.isCallEncrypted(call)) {
+        traceCallE2ee(room, 'recording.segment_key_issued', 'skipped', {
+          recordingId: recording.id,
+          segmentsLocked: false,
+          segmentEncryption: config.callRecording.segmentEncryption,
+        });
         return { status: 200, body: { encrypt: false } };
       }
-      const key = await getEncryptionProvider().sealRecordingStorageKey({
+      const key = await withCallE2eeTrace(room, () => getEncryptionProvider().sealRecordingStorageKey({
         workspaceId: call.workspaceId,
         recordingId: recording.id,
         proxyClient: { role: 'recording', version: keyVersion },
-      });
+      }));
       logger.info(
         `[RecordingTemplate] egress_key_released | egress=${egressId}, recording=${recording.id}`
       );
+      traceCallE2ee(room, 'recording.segment_key_issued', 'ok', { recordingId: recording.id, segmentsLocked: true, keyVersion: key.keyVersion });
       return { status: 200, body: {
         encrypt: true,
         recordingId: recording.id,

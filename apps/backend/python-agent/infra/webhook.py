@@ -3,6 +3,7 @@ import asyncio
 from typing import List, Optional
 import aiohttp
 from config.logging import get_logger
+from .e2ee_trace import trace_call_e2ee
 
 logger = get_logger(__name__)
 
@@ -52,6 +53,7 @@ class WebhookNotifier:
                     ) as response:
                         if response.status in (200, 204):
                             logger.info(f"[WEBHOOK] API success for call {call_id}, has_transcript={has_transcript}")
+                            trace_call_e2ee(call_id, "transcript.ready_sent", has_transcript=has_transcript)
                             return True
                         if response.status == 401:
                             break
@@ -64,6 +66,7 @@ class WebhookNotifier:
                 await asyncio.sleep(2 ** attempt)
 
         logger.error(f"[WEBHOOK] API failed for call {call_id}, has_transcript={has_transcript}")
+        trace_call_e2ee(call_id, "transcript.ready_sent", "failed", has_transcript=has_transcript)
         return False
 
     async def fetch_voiceprints(self) -> List[dict]:

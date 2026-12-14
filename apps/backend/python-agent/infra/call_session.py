@@ -21,6 +21,7 @@ from livekit import rtc
 
 from config.logging import get_logger
 from infra.agent_transit import AgentTransit, AgentTransitError, agent_transit
+from infra.e2ee_trace import trace_call_e2ee
 from transcription.sealed import SealedTranscriptError, TranscriptKey
 
 logger = get_logger(__name__)
@@ -138,18 +139,27 @@ async def fetch_call_session(backend_url: str, api_key: str, room_name: str, dis
                         data = await response.json()
                         transcript_key = _open_transcript_key(room_name, transit, data)
                         if not data.get("encrypted"):
+                            trace_call_e2ee(room_name, "agent.key_opened", "skipped", encrypted=False,
+                                            transcript_sealed=transcript_key is not None)
                             return CallSession(call_key=None, transcript_key=transcript_key)
                         if data.get("encryptedKey"):
                             if transit is None:
                                 raise CallSessionError(transit_error)
-                            return CallSession(
+                            session = CallSession(
                                 call_key=transit.open_call_key(room_name, data["encryptedKey"]),
                                 transcript_key=transcript_key,
                             )
-                        return CallSession(
+                            trace_call_e2ee(room_name, "agent.key_opened", encrypted=True, mode="service_transit",
+                                            transit_key_version=transit.version,
+                                            transcript_sealed=transcript_key is not None)
+                            return session
+                        session = CallSession(
                             call_key=_unseal(room_name, private_key, data["sealedKey"]),
                             transcript_key=transcript_key,
                         )
+                        trace_call_e2ee(room_name, "agent.key_opened", encrypted=True, mode="sealed_x25519",
+                                        transcript_sealed=transcript_key is not None)
+                        return session
                     reason = ""
                     if response.status == 403:
                         try:

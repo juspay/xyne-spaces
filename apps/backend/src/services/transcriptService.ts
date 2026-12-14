@@ -34,6 +34,7 @@ import {
 import { isGatewayLlmEnabled } from '@/services/callAi/gatewayLlm';
 import { boundSealedTranscriptStats, type SealedTranscriptStats } from '@/services/sealedTranscriptStats';
 import { runWithDekPassthrough } from '@/services/encryption';
+import { ciphertextPrefix, storedPrefixFields, traceCallE2ee, traceStoredObject } from '@/utils/callE2eeTrace';
 import { callRecordingService } from '@/services/callRecordingService';
 import { callLabelService } from '@/services/callLabelService';
 import { TagMethod } from '@xyne/shared';
@@ -677,6 +678,13 @@ export class TranscriptService {
     const { stats: bounded, clamped } = boundSealedTranscriptStats(stats, buffer.length);
     if (clamped) logger.warn(`[${callId}] sealed_transcript_stats_clamped`, { bytes: buffer.length });
     logger.info(`[${callId}] sealed_transcript_loaded`, { bytes: buffer.length, entry_count: bounded.entryCount });
+    // The backend holds the agent's sealed object and reads only its counts, never the text.
+    traceCallE2ee(callId, 'transcript.sealed_loaded', 'ok', {
+      path,
+      entryCount: bounded.entryCount,
+      locked: true,
+      boundary: 'header_only',
+    });
     return { callId, sealed: buffer.toString('base64'), nonce: newSealedTranscriptNonce(), stats: bounded };
   }
 
@@ -706,6 +714,9 @@ export class TranscriptService {
         throw new Error(`Transcript file not found: ${storagePath}`);
       }
 
+      // The raw transcript is read as the agent stored it: plaintext unless its metadata says otherwise.
+      void traceStoredObject(callId, 'transcript.read_by_backend', this.transcriptStorage, storagePath, { boundary: 'backend' });
+
       logger.info(`[${callId}] transcript_download_started`);
       const downloadStart = Date.now();
       const buffer = await this.transcriptStorage.getFileBuffer(storagePath);
@@ -730,6 +741,7 @@ export class TranscriptService {
       metadata: { callId, type: 'transcript' },
     });
     logger.info(`[${callId}] raw_transcript_stored`, { entries_count: entries.length });
+    void traceStoredObject(callId, 'transcript.stored_raw', this.transcriptStorage, `transcriptions/${callId}.jsonl`, { writer: 'backend' });
   }
 
   /**
@@ -832,6 +844,7 @@ export class TranscriptService {
     });
 
     logger.info(`[${callId}] transcript_upload_completed`, { type: 'formatted_transcript', path: filepath });
+    void traceStoredObject(callId, 'transcript.stored_formatted', this.transcriptStorage, filepath, { writer: 'backend' });
     return filepath;
   }
 
@@ -1649,6 +1662,7 @@ export class TranscriptService {
     } else {
       try {
         await runWithDekPassthrough(() => repositories.calls.update(call.id, data));
+        traceCallE2ee(callId, 'summary.stored', 'ok', { ...storedPrefixFields(data), engine: 'gateway', path: 'live_call' });
         logger.info(`[${callId}] call_record_updated`, {
           fields_updated: Object.keys(data).join(','),
           path: 'live_call',
@@ -1660,6 +1674,7 @@ export class TranscriptService {
         });
       } catch (error) {
         logger.error(`[${callId}] call_record_update_failed`, { stage: 'sealed_summary_save', path: 'live_call', error });
+        traceCallE2ee(callId, 'summary.stored', 'failed', { engine: 'gateway', path: 'live_call' });
       }
     }
 
@@ -1667,6 +1682,7 @@ export class TranscriptService {
     if (aiSummary) {
       try {
         await runWithDekPassthrough(() => this.postSummaryAsReply(conversationId, callId, aiSummary));
+        traceCallE2ee(callId, 'summary.posted', 'ok', { engine: 'gateway', content: ciphertextPrefix(aiSummary) });
       } catch (error) {
         logger.error(`[${callId}] post_summary_reply_failed`, { stage: 'post_summary_reply', path: 'live_call', error });
       }
@@ -2148,8 +2164,21 @@ export class TranscriptService {
     }
     if (!isGatewayLlmEnabled()) {
       logger.error(`[${callId}] ai_summary_skipped`, { reason: 'sealed_transcript_needs_gateway', transcript: 'sealed' });
+      // A sealed transcript never goes to LiteLLM directly: without the gateway there is no summary.
+      traceCallE2ee(callId, 'summary.engine_selected', 'failed', {
+        engine: 'none',
+        path: 'live_call',
+        transcript: 'sealed',
+        reason: 'sealed_transcript_needs_gateway',
+      });
       return;
     }
+    traceCallE2ee(callId, 'summary.engine_selected', 'ok', {
+      engine: 'gateway',
+      path: 'live_call',
+      transcript: 'sealed',
+      boundary: 'sealed_to_egress_proxy',
+    });
 
     const transcriptToken = sealedTranscriptPlaceholder(sealedTranscript);
     let titleInput = transcriptToken;
@@ -2382,6 +2411,13 @@ export class TranscriptService {
       // backend calls LiteLLM directly.
       const engine = isGatewayLlmEnabled() ? 'gateway' : 'direct';
       logger.info(`[${callId}] call_ai_engine_selected`, { engine, path: 'live_call' });
+      // gateway: the LLM request is sealed for the egress transit proxy and the outputs come back
+      // as workspace-DEK ciphertext. direct: the backend calls LiteLLM and holds the outputs in clear.
+      traceCallE2ee(callId, 'summary.engine_selected', 'ok', {
+        engine,
+        path: 'live_call',
+        boundary: engine === 'gateway' ? 'sealed_to_egress_proxy' : 'plaintext_in_backend',
+      });
 
       // Retrieve and format transcript for AI.
       const transcriptContent = await this.retrieveTranscript(callId);
@@ -2461,6 +2497,13 @@ export class TranscriptService {
         try {
           await repositories.calls.update(call.id, { aiSummary: summary });
           logger.info(`[${callId}] call_record_updated`, { fields_updated: 'aiSummary' });
+          // Generated in clear here; any encryption at rest is applied by the database layer on write.
+          traceCallE2ee(callId, 'summary.stored', 'ok', {
+            engine: 'direct',
+            path: 'live_call',
+            locked: false,
+            boundary: 'plaintext_in_backend',
+          });
         } catch (updateError) {
           if (updateError instanceof Prisma.PrismaClientKnownRequestError && updateError.code === 'P2025') {
             logger.warn(`[${callId}] call_deleted_before_summary_save | skipping update`);

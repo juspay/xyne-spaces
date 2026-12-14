@@ -18,6 +18,7 @@ import {
 import type { SummaryModelType } from '@/services/callLlmRetry';
 import { isGatewayLlmEnabled } from '@/services/callAi/gatewayLlm';
 import { runWithDekPassthrough } from '@/services/encryption';
+import { storedPrefixFields, traceCallE2ee } from '@/utils/callE2eeTrace';
 import {
   callDocumentService,
   INITIAL_DETAILED_SUMMARY_CANVAS_VERSION,
@@ -186,6 +187,11 @@ class NoteTakerTranscriptService {
       // backend calls LiteLLM directly.
       const engine = isGatewayLlmEnabled() ? 'gateway' : 'direct';
       logger.info(`[${callId}] call_ai_engine_selected`, { engine, path: 'note_taker' });
+      traceCallE2ee(callId, 'summary.engine_selected', 'ok', {
+        engine,
+        path: 'note_taker',
+        boundary: engine === 'gateway' ? 'sealed_to_egress_proxy' : 'plaintext_in_backend',
+      });
       if (engine === 'gateway') {
         await this.generateSealedAiOutputs(call, formattedTranscript, entries.length);
       } else {
@@ -297,8 +303,21 @@ class NoteTakerTranscriptService {
     }
     if (!isGatewayLlmEnabled()) {
       logger.error(`[${callId}] ai_summary_skipped`, { reason: 'sealed_transcript_needs_gateway', path: 'note_taker' });
+      // A sealed transcript never goes to LiteLLM directly: without the gateway there is no summary.
+      traceCallE2ee(callId, 'summary.engine_selected', 'failed', {
+        engine: 'none',
+        path: 'note_taker',
+        transcript: 'sealed',
+        reason: 'sealed_transcript_needs_gateway',
+      });
       return;
     }
+    traceCallE2ee(callId, 'summary.engine_selected', 'ok', {
+      engine: 'gateway',
+      path: 'note_taker',
+      transcript: 'sealed',
+      boundary: 'sealed_to_egress_proxy',
+    });
     await this.generateSealedAiOutputs(call, sealedTranscriptPlaceholder(sealedTranscript), entryCount, sealedTranscript);
     logger.info(`[${callId}] transcript_indexing_skipped`, { reason: 'sealed_transcript', path: 'note_taker' });
   }
@@ -354,6 +373,7 @@ class NoteTakerTranscriptService {
     } else {
       try {
         await runWithDekPassthrough(() => repositories.calls.update(call.id, data));
+        traceCallE2ee(callId, 'summary.stored', 'ok', { ...storedPrefixFields(data), engine: 'gateway', path: 'note_taker' });
         logger.info(`[${callId}] call_record_updated`, {
           fields_updated: Object.keys(data).join(','),
           path: 'note_taker',
@@ -365,6 +385,7 @@ class NoteTakerTranscriptService {
         });
       } catch (error) {
         logger.error(`[${callId}] call_record_update_failed`, { stage: 'sealed_summary_save', path: 'note_taker', error });
+        traceCallE2ee(callId, 'summary.stored', 'failed', { engine: 'gateway', path: 'note_taker' });
       }
     }
 

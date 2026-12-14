@@ -70,6 +70,7 @@ import {
   shouldConfirmTranscriptionAgentLeft,
 } from '../utils/livekitAgent';
 import { logger, Event } from '../utils/logger';
+import { traceCallE2ee } from '../utils/callE2eeTrace';
 import { createEncryptionErrorReporter } from '../utils/callEncryptionErrors';
 import { getCallJoinSettings } from '../hooks/useCallJoinSettings';
 import {
@@ -678,12 +679,15 @@ export const roomMachine = setup({
         // Start-up missing-key glitches are logged but only toasted if they persist.
         const encryptionErrors = createEncryptionErrorReporter({
           log: fields => logger.error(Event.LIVEKIT_ROOM_EVENT, { callId, ...fields }),
-          notify: () =>
+          notify: kind => {
+            // Once per call, when decryption keeps failing (not start-up glitches).
+            traceCallE2ee(callId, 'client.decrypt_failed', 'failed', { kind });
             toast.error('Could not decrypt this call', {
               id: `encryption-error-${callId}`,
               description:
                 'Media from a participant could not be decrypted. Try rejoining the call.',
-            }),
+            });
+          },
         });
         room.on(
           LiveKitRoomEvent.EncryptionError,
@@ -1185,8 +1189,21 @@ export const roomMachine = setup({
 
         // The key must be in the provider before the first frame goes out or comes in.
         if (encryption) {
-          await applyRoomEncryption(room, encryption, externalId);
+          const keySource = encryption.encryptedKey !== undefined ? 'service' : 'derived';
+          try {
+            await applyRoomEncryption(room, encryption, externalId);
+          } catch (error) {
+            traceCallE2ee(externalId, 'client.e2ee_enabled', 'failed', {
+              keySource,
+              error: error instanceof Error ? error.message : String(error),
+            });
+            throw error;
+          }
           logRoomMachineEvent(externalId, 'encryption_enabled');
+          // The key was opened, matched this call and loaded: frames are encrypted on this device.
+          traceCallE2ee(externalId, 'client.e2ee_enabled', 'ok', { keySource, locked: true });
+        } else {
+          traceCallE2ee(externalId, 'client.e2ee_enabled', 'skipped', { encrypted: false });
         }
 
         const MAX_RETRIES = 5;

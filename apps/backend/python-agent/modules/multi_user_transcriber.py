@@ -1318,6 +1318,10 @@ class MultiUserTranscriber:
             return bool(self._azure_endpoint and self._azure_api_key)
         return False
 
+    def effective_stt_model(self) -> str:
+        """The STT provider this call's decrypted audio goes to (for the call's encryption trace)."""
+        return "chutes" if self._stt_provider == "chutes" else self._resolve_stt_model()
+
     def _resolve_stt_model(self) -> str:
         """The STT model the provider chain in _create_stt actually runs for this call.
 
