@@ -7294,8 +7294,9 @@ export const mutators = defineMutators({
         content: canvasStoredContentSchema,
         contentHash: z.string().min(1),
         timestamp: z.number(),
+        duplicateOf: z.string().optional(),
       }),
-      async ({ tx, ctx, args: { id, content, contentHash, timestamp } }) => {
+      async ({ tx, ctx, args: { id, content, contentHash, timestamp, duplicateOf } }) => {
         const version = await tx.run(zql.canvas_versions.where('id', id).one());
         if (!version) {
           throw new Error('Canvas version not found');
@@ -7317,6 +7318,22 @@ export const mutators = defineMutators({
         }
         // A replay (Zero rebase, push retry) finds its own blob: no-op, never blob over blob.
         if (isCanvasBlob(version.content)) return;
+        // the unique (canvasId, contentHash) key: a version whose resealed content another version
+        // already holds is dropped, never written.
+        if (duplicateOf) {
+          const original = await tx.run(
+            zql.canvas_versions
+              .where('id', duplicateOf)
+              .where('canvasId', version.canvasId)
+              .where('contentHash', contentHash)
+              .one(),
+          );
+          if (!original || original.id === id) {
+            throw new Error('CANVAS_VERSION_RESEAL_REFUSED: duplicateOf must be another version with this contentHash');
+          }
+          await tx.mutate.canvas_versions.delete({ id });
+          return;
+        }
         await tx.mutate.canvas_versions.update({ id, content, contentHash, updatedAt: timestamp });
       },
     ),

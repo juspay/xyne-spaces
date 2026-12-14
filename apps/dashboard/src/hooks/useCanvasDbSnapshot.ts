@@ -30,7 +30,7 @@ import {
   registerCanvasWriter,
   trackCanvasWrite,
 } from '../utils/canvasDbSnapshot';
-import { normalizeCanvasContent } from '../utils/canvasVersioning';
+import { normalizeCanvasContent, stableStringifyCanvasContent } from '../utils/canvasVersioning';
 import { logger, Event } from '../utils/logger';
 
 const WRITE_DEBOUNCE_MS = 5000;
@@ -244,6 +244,15 @@ export function useCanvasDbSnapshot({
       const versions = (await z.run(queries.canvasVersions({ canvasId: docId }), {
         type: 'complete',
       })) as unknown as { id: string; content: CanvasStoredContent | ReadonlyJSONValue }[];
+      const sealedByHash = new Map<string, { id: string; content: CanvasBlob }>();
+      for (const version of versions) {
+        if (isEncryptedBlob(version.content) && version.content.contentHash) {
+          sealedByHash.set(version.content.contentHash, {
+            id: version.id,
+            content: version.content,
+          });
+        }
+      }
       for (const version of versions) {
         if (!editor || !Array.isArray(version.content)) continue;
         const blocks = normalizeCanvasContent(version.content);
@@ -254,12 +263,33 @@ export function useCanvasDbSnapshot({
           blocks,
           editor.blocksToMarkdownLossy(blocks as never[]),
         );
+        const contentHash = sealed.contentHash as string;
+        const holder = sealedByHash.get(contentHash);
+        let duplicateOf: string | undefined;
+        if (holder) {
+          const opened = await openCanvasContent(keys, docId, holder.content).catch(() => null);
+          if (
+            !opened?.blocks ||
+            stableStringifyCanvasContent(normalizeCanvasContent(opened.blocks)) !==
+              stableStringifyCanvasContent(blocks)
+          ) {
+            logger.error(Event.CANVAS_SAVE_FAILED, {
+              canvasId: docId,
+              phase: 'reseal',
+              versionId: version.id,
+              error: `contentHash clash with version ${holder.id}, content differs`,
+            });
+            continue;
+          }
+          duplicateOf = holder.id;
+        }
         const result = await z.mutate(
           mutators.canvasVersion.reseal({
             id: version.id,
             content: sealed as unknown as ReadonlyJSONValue,
-            contentHash: sealed.contentHash as string,
+            contentHash,
             timestamp: Date.now(),
+            ...(duplicateOf && { duplicateOf }),
           }),
         ).server;
         // one bad version must not hold the canvas: it stays plaintext and the next open retries it.
@@ -270,6 +300,8 @@ export function useCanvasDbSnapshot({
             versionId: version.id,
             error: result.error.message,
           });
+        } else if (!duplicateOf) {
+          sealedByHash.set(contentHash, { id: version.id, content: sealed });
         }
       }
     },
