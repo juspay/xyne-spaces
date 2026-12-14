@@ -140,6 +140,8 @@ class NotificationService {
 
   // AppState subscription for foreground recovery; removed on stop().
   private foregroundRecoverySub: { remove: () => void } | null = null;
+  // The tap listener; attached for the whole session, removed on stop().
+  private notificationOpenSub: (() => void) | null = null;
 
   /** Run the full boot sequence. Call once after the user signs in. */
   async start(authToken: string): Promise<void> {
@@ -169,6 +171,7 @@ class NotificationService {
     this.authToken = authToken;
     this.bootPhase = 'booting';
     this.attachForegroundRecovery();
+    this.attachNotificationOpen();
     this.detachTokenWait();
 
     try {
@@ -221,6 +224,7 @@ class NotificationService {
   stop(): void {
     this.lifecycleGeneration += 1;
     this.detachForegroundRecovery();
+    this.detachNotificationOpen();
     this.detachTokenWait();
     this.bootPhase = 'idle';
     this.registrationConfirmed = false;
@@ -470,39 +474,48 @@ class NotificationService {
         }
       }),
     );
+  }
 
-    this.cleanups.push(
-      subscribeToNotificationOpen(remoteMessage => {
-        if (this.lifecycleGeneration !== lifecycleGeneration || !this.started) return;
-        void (async (): Promise<void> => {
-          const data = normalizeData(remoteMessage.data);
-          const sosAlert = extractSosAlert(data);
-          if (sosAlert) {
-            if (sosAlert.ownerUserId) {
-              addSosAlert(sosAlert);
-            } else {
-              getOwnedSosAlert(sosAlert.id);
-            }
-            return;
+  /**
+   * Attached when a boot starts, not when it finishes: a boot stopped early (no FCM token yet, a
+   * failed registration) must still route a tap on a banner the OS already showed.
+   */
+  private attachNotificationOpen(): void {
+    if (this.notificationOpenSub) return;
+    this.notificationOpenSub = subscribeToNotificationOpen(remoteMessage => {
+      void (async (): Promise<void> => {
+        const data = normalizeData(remoteMessage.data);
+        const sosAlert = extractSosAlert(data);
+        if (sosAlert) {
+          if (sosAlert.ownerUserId) {
+            addSosAlert(sosAlert);
+          } else {
+            getOwnedSosAlert(sosAlert.id);
           }
+          return;
+        }
 
-          const message = extractMessageContext(data, { sentAt: remoteMessage.sentTime });
-          if (!message) {
-            queueNonChatNotificationNavigationFromData(data);
-            return;
-          }
-          try {
-            await queueTapNavigation(message);
-          } catch {
-            const target = routeTargetFromParsedMessage(message);
-            if (target) persistNavIntent(target);
-          }
-          // iOS APNS taps don't fire a tray DISMISS — clear after cache is warm.
-          clearMessageGroup(message.storeKey);
-          void cancelConversationTray(message.notificationId, message.storeKey).catch(() => {});
-        })();
-      }),
-    );
+        const message = extractMessageContext(data, { sentAt: remoteMessage.sentTime });
+        if (!message) {
+          queueNonChatNotificationNavigationFromData(data);
+          return;
+        }
+        try {
+          await queueTapNavigation(message);
+        } catch {
+          const target = routeTargetFromParsedMessage(message);
+          if (target) persistNavIntent(target);
+        }
+        // iOS APNS taps don't fire a tray DISMISS — clear after cache is warm.
+        clearMessageGroup(message.storeKey);
+        void cancelConversationTray(message.notificationId, message.storeKey).catch(() => {});
+      })();
+    });
+  }
+
+  private detachNotificationOpen(): void {
+    this.notificationOpenSub?.();
+    this.notificationOpenSub = null;
   }
 
   /**
