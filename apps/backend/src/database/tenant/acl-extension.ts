@@ -15,6 +15,7 @@ import { rawSqlHooks } from '@/bypassAcl/rawSqlHooks';
 import { ACLFactory } from '@/database/acl';
 import { BaseQueryACL } from '@/database/acl/base-acl';
 import { UnscopedACL } from '@/database/acl/tables/unscoped-acl';
+import { ORG_SCOPED_MODELS, TENANT_KEY_EXCLUDED_MODELS } from './tenant-key-exclusions';
 import { recordAclNotAttached, type AclNotAttachedReason } from '@/services/otel/aclMetrics';
 import type { Db } from '@/database/db';
 import { logger } from '@/utils/logger';
@@ -58,6 +59,52 @@ const WORKSPACE_MODELS = new Set(
  */
 export function isWorkspaceScopedModel(name: string): boolean {
   return WORKSPACE_MODELS.has(name.toLowerCase());
+}
+
+/** Model names (lowercased) with a scalar orgId and no workspaceId, from the Prisma metadata. */
+const ORG_MODELS = new Set(
+  Prisma.dmmf.datamodel.models
+    .filter((m) => m.fields.some((f) => f.name === 'orgId' && f.kind === 'scalar'))
+    .map((m) => m.name.toLowerCase())
+    .filter((name) => !WORKSPACE_MODELS.has(name)),
+);
+
+const ORG_SCOPED = new Set<string>(ORG_SCOPED_MODELS);
+const TENANT_KEY_EXCLUDED = new Set<string>(TENANT_KEY_EXCLUDED_MODELS);
+
+/** Org-scoped when the Prisma metadata says orgId-without-workspaceId AND the model is on ORG_SCOPED_MODELS. */
+function isOrgScopedModel(name: string): boolean {
+  return ORG_MODELS.has(name.toLowerCase()) && ORG_SCOPED.has(name);
+}
+
+/** A table with no workspaceId that runs unfiltered under bypassAcl: no org scope, and listed on TENANT_KEY_EXCLUDED_MODELS. */
+function isListedUnscopedModel(name: string): boolean {
+  return !isOrgScopedModel(name) && TENANT_KEY_EXCLUDED.has(name);
+}
+
+/** Workspace id → its org id. A workspace's org does not change, so entries never go stale. */
+const workspaceOrg = new Map<string, string | null>();
+
+/**
+ * The org a query is scoped to: the caller's own org when the context carries a memberId (an
+ * active member only), else the org of the context's workspace. Null when neither resolves.
+ */
+async function scopeOrgId(memberId: string | undefined, ws: string, lookup: Db): Promise<string | null> {
+  if (memberId) {
+    const member = await lookup.orgMember.findUnique({ where: { memberId }, select: { orgId: true, leftAt: true } });
+    return member && !member.leftAt ? member.orgId : null;
+  }
+  if (workspaceOrg.has(ws)) return workspaceOrg.get(ws) ?? null;
+  const workspace = await lookup.workspace.findUnique({ where: { id: ws }, select: { orgId: true } });
+  const orgId = workspace?.orgId ?? null;
+  if (workspaceOrg.size >= 5000) workspaceOrg.clear();
+  workspaceOrg.set(ws, orgId);
+  return orgId;
+}
+
+/** `{ orgId }` for the scope org; an unresolved org matches nothing (`in: []`). */
+function orgWhere(orgId: string | null): Record<string, unknown> {
+  return orgId ? { orgId } : { orgId: { in: [] } };
 }
 
 /** An explicit "no restriction" from a table's ACL (see UnscopedACL). */
@@ -309,15 +356,25 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
             if (!aclWhere) {
               // Reached when the table's ACL expressed no opinion, or the caller is a
               // service actor: fall back to plain workspace scope.
-              if (!isWorkspaceScopedModel(model)) {
-                // bypassAcl (asService / inWorkspace) is allowed: only a request context is refused here.
-                if (!isRequestContext()) { countNotAttached(model, operation, 'no_workspace_column'); return query(args); }
+              if (isWorkspaceScopedModel(model)) {
+                aclWhere = { workspaceId: ws };
+              } else if (isOrgScopedModel(model)) {
+                // No workspaceId column but an orgId one: scope to the org instead.
+                const orgId = await internal(() => scopeOrgId(ctx?.memberId, ws, lookup));
+                aclWhere = orgWhere(orgId);
+              } else {
+                // Not org-scoped. bypassAcl (asService / inWorkspace) runs a listed table as-is; a request context is refused here.
+                if (!isRequestContext()) {
+                  // Only a table listed on TENANT_KEY_EXCLUDED_MODELS; an unlisted one has to be added on purpose.
+                  if (!isListedUnscopedModel(model)) denyUnscoped(model, operation, 'unlisted-no-workspace-table');
+                  countNotAttached(model, operation, 'no_workspace_column');
+                  return query(args);
+                }
                 if (declaresUnscoped(camel, base)) { countNotAttached(model, operation, 'table_opted_out'); return query(args); }
                 denyUnscoped(model, operation, 'no-workspace-column');
                 countNotAttached(model, operation, 'no_workspace_column');
                 return query(args);
               }
-              aclWhere = { workspaceId: ws };
             }
             // A table that declared itself unscoped (UnscopedACL) — pass straight through so
             // findUnique keeps its native, transaction-safe behaviour.
@@ -417,15 +474,25 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
           let mutateWhere = acl ? ((await internal(() => acl.getMutateWhere(mutateQueryWhere))) as Record<string, unknown> | null) : null;
           if (!mutateWhere) {
             // Service actors only — see the read branch.
-            if (!isWorkspaceScopedModel(model)) {
-              // bypassAcl (asService / inWorkspace) is allowed: only a request context is refused here.
-              if (!isRequestContext()) { countNotAttached(model, operation, 'no_workspace_column'); return query(args); }
+            if (isWorkspaceScopedModel(model)) {
+              mutateWhere = { workspaceId: ws };
+            } else if (isOrgScopedModel(model)) {
+              // Same org fallback as reads.
+              const orgId = await internal(() => scopeOrgId(ctx?.memberId, ws, lookup));
+              mutateWhere = orgWhere(orgId);
+            } else {
+              // Not org-scoped. bypassAcl (asService / inWorkspace) runs a listed table as-is; a request context is refused here.
+              if (!isRequestContext()) {
+                // Only a table listed on TENANT_KEY_EXCLUDED_MODELS; an unlisted one has to be added on purpose.
+                if (!isListedUnscopedModel(model)) denyUnscoped(model, operation, 'unlisted-no-workspace-table');
+                countNotAttached(model, operation, 'no_workspace_column');
+                return query(args);
+              }
               if (declaresUnscoped(camel, base)) { countNotAttached(model, operation, 'table_opted_out'); return query(args); }
               denyUnscoped(model, operation, 'no-workspace-column');
               countNotAttached(model, operation, 'no_workspace_column');
               return query(args);
             }
-            mutateWhere = { workspaceId: ws };
           }
           if (isUnrestricted(mutateWhere)) {
             if (isWorkspaceScopedModel(String(model))) {
