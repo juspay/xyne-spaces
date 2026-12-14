@@ -189,6 +189,15 @@ export function redactSecrets(text: string): string {
   return out;
 }
 
+/** Names of the secret patterns found in `text` (e.g. "GITHUB_PAT_CLASSIC"), never the values. */
+export function findSecretKinds(text: string): string[] {
+  if (!text) return [];
+  // search() ignores the lastIndex state of these /g patterns, unlike test().
+  return PATTERNS.filter(({ re }) => text.search(re) !== -1).map(
+    ({ tag }) => /\[REDACTED_([A-Z_]+)\]/.exec(tag)?.[1] ?? "SECRET",
+  );
+}
+
 /**
  * Convenience: redact stdout/stderr fields in a result object then JSON.stringify.
  * Use at every sandbox tool return site that pipes raw command output back.
