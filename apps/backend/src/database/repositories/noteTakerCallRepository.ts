@@ -140,6 +140,17 @@ export class NoteTakerCallRepository {
   }
 
   /** Update activity when the creator reconnects to an existing headless room. */
+  /**
+   * Activates the Meet bot's carrier call (services/meetBotService.ts) on its first
+   * participant. Not a recording: no canvases, recording participants or anchor message.
+   */
+  async activateMeetBotCarrier(call: DbCall, now: Date): Promise<void> {
+    await this.db.call.updateMany({
+      where: { id: call.id, status: CallStatus.PENDING },
+      data: { status: CallStatus.ACTIVE, startedAt: now, lastActivityAt: now },
+    });
+  }
+
   async touchCallActivity(callId: string, now: Date): Promise<void> {
     await this.db.call.update({ where: { id: callId }, data: { lastActivityAt: now } });
   }

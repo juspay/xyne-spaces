@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { CallOrigin } from '@xyne/shared';
 import { repositories } from '@/database/repositories';
 import { db } from '@/database/client';
 import { noteTakerCallRepository } from '@/database/repositories/noteTakerCallRepository';
@@ -139,6 +140,22 @@ class NoteTakerTranscriptService {
 
       // A sealed transcript (TRANSCRIPT_SEALING_ENABLED) is never read here: only its stats.
       const sealedTranscript = await transcriptService.loadSealedTranscript(callId);
+      // The Meet bot's carrier: its transcript belongs to the attendees' own calls, sealed or not.
+      if (sealedTranscript && call.callOrigin === CallOrigin.MEET_BOT) {
+        const storedEntryCount = this.getStoredEntryCount(call);
+        if (sealedTranscript.stats.entryCount <= storedEntryCount) {
+          logger.info(`[${callId}] note_taker_process_skipped`, {
+            reason: 'already_processed',
+            current_entry_count: sealedTranscript.stats.entryCount,
+            stored_entry_count: storedEntryCount,
+            transcript: 'sealed',
+          });
+          return;
+        }
+        const { meetBotService } = await import('@/services/meetBotService');
+        await meetBotService.deliverTranscript(call, { sealed: sealedTranscript });
+        return;
+      }
       if (sealedTranscript) {
         await this.processSealedTranscript(call, sealedTranscript);
         await this.shareThreadRecordingIfLinked(call);
@@ -163,6 +180,14 @@ class NoteTakerTranscriptService {
           current_entry_count: entries.length,
           stored_entry_count: storedEntryCount,
         });
+        return;
+      }
+
+      // The Meet bot's carrier: its transcript belongs to the attendees' own calendar calls.
+      // Imported here: meetBotService runs this pipeline on those calls itself.
+      if (call.callOrigin === CallOrigin.MEET_BOT) {
+        const { meetBotService } = await import('@/services/meetBotService');
+        await meetBotService.deliverTranscript(call, { entries });
         return;
       }
 

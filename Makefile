@@ -10,6 +10,7 @@ EXTERNAL_DASHBOARD_IMAGE_NAME ?= xyne-spaces-dashboard-external
 LIGHTON_OCR_WRAPPER_IMAGE_NAME ?= xyne-spaces-lighton-ocr-server
 TEI_BATCH_PROXY_IMAGE_NAME ?= xyne-spaces-tei-batch-proxy
 TRANSCRIPTION_AGENT_IMAGE_NAME ?= xyne-spaces-transcription-agent
+MEET_BOT_IMAGE_NAME ?= xyne-meet-bot
 CLAW_IMAGE_NAME ?= xyne-spaces-claw
 CLAW_AUTH_BACKEND_IMAGE_NAME ?= xyne-spaces-claw-auth-backend
 CLAW_AUTH_FRONTEND_IMAGE_NAME ?= xyne-spaces-claw-auth-frontend
@@ -165,6 +166,22 @@ clean-transcription-agent:
 	docker rmi $(TRANSCRIPTION_AGENT_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) || true
 	docker rmi $(NS)/$(TRANSCRIPTION_AGENT_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) || true
 
+# Meet bot targets (Xyne Automatic, apps/meet-bot). Root build context (.) because the
+# Dockerfile installs the pnpm workspace; its build stage runs the bot's typecheck and tests.
+# amd64: Google ships Chrome only for amd64 (arm64 gets Debian's Chromium).
+build-meet-bot:
+	$(info Building $(MEET_BOT_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) / git-head: $(SOURCE_COMMIT))
+	docker buildx build --platform linux/amd64 -f apps/meet-bot/Dockerfile -t $(MEET_BOT_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --load .
+
+push-meet-bot:
+	$(info Pushing to registry: $(NS)/$(MEET_BOT_IMAGE_NAME):$(SOURCE_SHORT_COMMIT))
+	docker buildx build --platform linux/amd64 -f apps/meet-bot/Dockerfile -t $(NS)/$(MEET_BOT_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --push .
+	$(info Successfully pushed: $(NS)/$(MEET_BOT_IMAGE_NAME):$(SOURCE_SHORT_COMMIT))
+
+clean-meet-bot:
+	docker rmi $(MEET_BOT_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) || true
+	docker rmi $(NS)/$(MEET_BOT_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) || true
+
 # Claw runtime targets (xyne-claw — the agent runtime). Root build context (.)
 # because the Dockerfile COPYs packages/xyne-claw-shared/ and packages/kata-sdk/ too.
 build-claw:
@@ -306,4 +323,4 @@ configure-docker:
 revoke-sa:
 	gcloud auth revoke $$(gcloud config get account 2>/dev/null) -q || true
 
-.PHONY: build-backend push-backend clean-backend prisma-generate build-runner push-runner clean-runner build-dashboard push-dashboard clean-dashboard export-dashboard-bundle build-dashboard-edge push-dashboard-edge clean-dashboard-edge build-external-dashboard push-external-dashboard clean-external-dashboard build-lighton-ocr-wrapper push-lighton-ocr-wrapper clean-lighton-ocr-wrapper build-tei-batch-proxy push-tei-batch-proxy clean-tei-batch-proxy build-transcription-agent push-transcription-agent clean-transcription-agent build-claw push-claw clean-claw build-claw-auth-backend push-claw-auth-backend clean-claw-auth-backend build-claw-auth-frontend push-claw-auth-frontend clean-claw-auth-frontend build-claw-mcp-service push-claw-mcp-service clean-claw-mcp-service build-claw-all push-claw-all clean-claw-all lint-dashboard agent-checks typecheck run-pr-police build-all push-all clean-all test configure-docker revoke-sa
+.PHONY: build-backend push-backend clean-backend prisma-generate build-runner push-runner clean-runner build-dashboard push-dashboard clean-dashboard export-dashboard-bundle build-dashboard-edge push-dashboard-edge clean-dashboard-edge build-external-dashboard push-external-dashboard clean-external-dashboard build-lighton-ocr-wrapper push-lighton-ocr-wrapper clean-lighton-ocr-wrapper build-tei-batch-proxy push-tei-batch-proxy clean-tei-batch-proxy build-transcription-agent push-transcription-agent clean-transcription-agent build-meet-bot push-meet-bot clean-meet-bot build-claw push-claw clean-claw build-claw-auth-backend push-claw-auth-backend clean-claw-auth-backend build-claw-auth-frontend push-claw-auth-frontend clean-claw-auth-frontend build-claw-mcp-service push-claw-mcp-service clean-claw-mcp-service build-claw-all push-claw-all clean-claw-all lint-dashboard agent-checks typecheck run-pr-police build-all push-all clean-all test configure-docker revoke-sa

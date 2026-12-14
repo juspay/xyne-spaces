@@ -205,6 +205,18 @@ describe('callEncryptionService with keys from the encryption service', () => {
     expect(generateKey).toHaveBeenCalledTimes(1);
   });
 
+  it("encrypts the Meet bot's key to its own pinned key (role meet-bot), never an agent's", async () => {
+    const serviceKeyed = row('ACTIVE', { enabled: true, keyVersion: SERVICE_KEY_VERSION });
+    await expect(callEncryptionService.credentialsForMeetBot(serviceKeyed, noPin, 4)).resolves.toEqual({ encryptedKey: 'ENC:v1|tk-1|abc' });
+    expect(transformResponse).toHaveBeenCalledWith({ encryptedKey: 'ENC:v1|dek-1|wrapped' }, { proxyClient: { role: 'meet-bot', version: 4 } });
+    await expect(callEncryptionService.credentialsForMeetBot(serviceKeyed, noPin, undefined)).rejects.toThrow(/Meet bot has no transit key/);
+    await expect(callEncryptionService.credentialsForMeetBot(row('ACTIVE', { enabled: true, keyVersion: 1 }), noPin, undefined)).resolves.toEqual({ key: keyAt(1) });
+    // An unencrypted call has no key to give.
+    await expect(callEncryptionService.credentialsForMeetBot(row('ACTIVE', undefined), noPin, 4)).resolves.toBeUndefined();
+    // Pinned at creation, so no later write of the carrier's metadata can lose it.
+    expect(callEncryptionService.stateForMeetBotCall()).toEqual({ enabled: true, keyVersion: callEncryptionService.currentKeyVersion() });
+  });
+
   it('refuses a service key to an agent with no transit key, before asking the service', async () => {
     await expect(callEncryptionService.credentialsForAgent(row('ACTIVE', { enabled: true, keyVersion: SERVICE_KEY_VERSION }), noPin, undefined)).rejects.toThrow(/no transit key/);
     expect(generateKey).not.toHaveBeenCalled();

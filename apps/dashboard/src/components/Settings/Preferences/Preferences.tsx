@@ -593,22 +593,31 @@ const VoiceSection: FC<{ state: PreferencesState }> = ({ state }) => (
 // ─── Calls ──────────────────────────────────────────────────────────────────
 
 /**
- * Google Meet's own transcript for the meetings I organise, fetched by Xyne (no bot
- * joins). Opt-in, and hidden unless the feature is switched on.
+ * Transcripts of my Google Meet meetings, from one of two sources the deployment picks:
+ * Xyne Automatic joining the meeting, or Meet's own transcript for the ones I organise.
+ * Opt-in, and hidden unless the feature is switched on.
  */
 const MeetTranscriptsToggle: FC = () => {
-  const { available, meetTranscripts, setMeetTranscripts, error } = useMeetTranscripts();
+  const { available, source, meetTranscripts, setMeetTranscripts, error } = useMeetTranscripts();
   if (!available) return null;
   return (
     <div className='flex items-center justify-between gap-4 p-3 rounded-lg border border-border bg-muted/30'>
       <div>
         <p className='text-sm font-medium text-foreground'>Google Meet transcripts</p>
-        <p className='text-xs text-muted-foreground mt-0.5'>
-          For Google Meet meetings you organize, Xyne turns on Meet&apos;s transcription and adds
-          the transcript to the call afterwards. Everyone in the meeting sees that it is being
-          transcribed. If you connected your calendar before turning this on, disconnect and connect
-          it again to grant access.
-        </p>
+        {source === 'bot' ? (
+          <p className='text-xs text-muted-foreground mt-0.5'>
+            Xyne Automatic joins the Google Meet meetings on your calendar to take notes, and adds
+            the transcript to the call afterwards. Everyone in the meeting sees it join, and anyone
+            in the meeting can remove it.
+          </p>
+        ) : (
+          <p className='text-xs text-muted-foreground mt-0.5'>
+            For Google Meet meetings you organize, Xyne turns on Meet&apos;s transcription and adds
+            the transcript to the call afterwards. Everyone in the meeting sees that it is being
+            transcribed. If you connected your calendar before turning this on, disconnect and
+            connect it again to grant access.
+          </p>
+        )}
         {error && (
           <p role='alert' className='text-xs text-destructive mt-1.5'>
             {error}
