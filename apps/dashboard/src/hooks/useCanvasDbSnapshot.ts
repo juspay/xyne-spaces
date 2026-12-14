@@ -510,14 +510,15 @@ export function useCanvasDbSnapshot({
   }, [canWrite, doc, docId, provider]);
 
   // True while this editor will migrate (or is migrating) the canvas: its plaintext doc stays hidden
-  // until the sealed blob replaces the row.
+  // until the sealed blob replaces the row. A marker with no key and a peer is never resumed here: show the doc.
+  const hasKeys = !!canvasCipherFor(docId)?.keys;
   return (
     canWrite &&
     migrationEnabled &&
     !migrationFailed &&
     content !== undefined &&
     !isEncryptedBlob(content) &&
-    (isCanvasMigrating(content) || (!canvasCipherFor(docId)?.keys && peers === 0))
+    (isCanvasMigrating(content) ? hasKeys || peers === 0 : !hasKeys && peers === 0)
   );
 }
 
