@@ -75,3 +75,18 @@ export function meetNotetakerStatusText(call: NotetakerCarrier | null | undefine
       return null;
   }
 }
+
+/**
+ * Whether a call has a sealed (end-to-end encrypted) transcript, from its metadata: the
+ * pipeline counts a sealed transcript's entries (sealedTranscriptEntryCount), and a Meet the
+ * bot attended points at the bot's sealed transcript (meetBotTranscriptFrom). Either way the
+ * transcript opens in the browser (GET /calls/:callId/sealed-transcript).
+ */
+export function hasSealedTranscript(metadata: unknown): boolean {
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return false;
+  const { sealedTranscriptEntryCount, meetBotTranscriptFrom } = metadata as Record<string, unknown>;
+  return (
+    (typeof sealedTranscriptEntryCount === 'number' && sealedTranscriptEntryCount > 0) ||
+    (typeof meetBotTranscriptFrom === 'string' && meetBotTranscriptFrom.length > 0)
+  );
+}

@@ -80,6 +80,63 @@ export function findCalendarCopiesOfMeeting(occurrence: MeetOccurrence): Promise
   );
 }
 
+/**
+ * The user's own synced calendar Calls with a Meet link in a time window: for a link send,
+ * the event that says who the meeting's invitees are (the caller matches the exact code).
+ */
+export function findOwnCalendarMeetsBetween(
+  userId: string,
+  workspaceId: string,
+  meetCode: string,
+  from: Date,
+  to: Date,
+): Promise<MeetBotCalendarCall[]> {
+  return asSystem(
+    ['Call'],
+    "meet bot has no user context; finds the sender's own calendar event of a meeting sent by link",
+    async () =>
+      await db.call.findMany({
+        where: {
+          workspaceId,
+          createdByUserId: userId,
+          callOrigin: CallOrigin.GOOGLE_CALENDAR,
+          roomLink: { contains: `meet.google.com/${meetCode}` },
+          startsAt: { gte: from, lte: to },
+          status: { not: CallStatus.CANCELLED },
+        },
+        select: CALENDAR_CALL_FIELDS,
+      }),
+  );
+}
+
+/** How many meetings a user has the bot in by link right now (their live MEET_LINK Calls). */
+export function countLiveMeetLinkCalls(workspaceId: string, userId: string): Promise<number> {
+  return asSystem(
+    ['Call'],
+    "meet bot has no user context; counts the sender's live link sends to cap them",
+    async () =>
+      await db.call.count({
+        where: {
+          workspaceId,
+          createdByUserId: userId,
+          callOrigin: CallOrigin.MEET_LINK,
+          status: { in: [CallStatus.PENDING, CallStatus.ACTIVE] },
+        },
+      }),
+  );
+}
+
+/** Sign-in emails of users in a workspace, by id (lowercase). */
+export async function findUserEmails(workspaceId: string, userIds: string[]): Promise<Map<string, string>> {
+  if (userIds.length === 0) return new Map();
+  const users = await asSystem(
+    ['User'],
+    'meet bot has no user context; matches people to the invitees of the meeting it attends',
+    async () => await db.user.findMany({ where: { workspaceId, id: { in: userIds } }, select: { id: true, email: true } }),
+  );
+  return new Map(users.map((user) => [user.id, user.email.trim().toLowerCase()]));
+}
+
 /** The latest carrier Call for a meeting occurrence, if the bot was ever sent to it. */
 export function findMeetBotCarrier(occurrence: MeetOccurrence): Promise<DbCall | null> {
   return asSystem(

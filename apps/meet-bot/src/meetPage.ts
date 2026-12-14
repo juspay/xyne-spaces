@@ -159,9 +159,12 @@ export async function startCapture(
   page: Page,
   onAudio: (base64Pcm: string, speaker: Speaker | null) => void,
 ): Promise<void> {
-  await page.exposeFunction("__xyneAudio", (base64Pcm: string, key: unknown, name: unknown) =>
-    onAudio(base64Pcm, speakerFromPage(key, name)),
-  );
+  // A binding is callable from every frame of the page, Meet's embedded ones included: only the
+  // meeting page itself (our capture script) may hand over audio and say who is speaking.
+  await page.exposeBinding("__xyneAudio", (source, base64Pcm: unknown, key: unknown, name: unknown) => {
+    if (source.frame !== page.mainFrame() || typeof base64Pcm !== "string") return;
+    onAudio(base64Pcm, speakerFromPage(key, name));
+  });
   await page.evaluate("window.__xyneMeetBot.startCapture()");
 }
 

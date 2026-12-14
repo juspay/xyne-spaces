@@ -49,6 +49,7 @@ import { mapWithConcurrency } from '@/utils/concurrency';
 import type { DbCall } from '@/database/db';
 import { processCallWithSummaryTx } from '@/bypassAcl/transactions/transcriptService';
 import { recordCallSealedTranscriptEntryCount } from '@/bypassAcl/callServices';
+import { sealedTranscriptSourceId } from '@/bypassAcl/meetBotTranscriptSource';
 import { emitCallSummaryReadyToApp } from '@/services/callSummaryAppEventService';
 
 const SPEAKER_IDENTIFICATION_CAC_KEY = 'speaker_identification_config';
@@ -656,7 +657,9 @@ export class TranscriptService {
    * can or tries to open it. The stats come from the object's metadata. Throws on a malformed object.
    */
   async loadSealedTranscript(callId: string): Promise<SealedTranscript | null> {
-    const path = this.sealedTranscriptPath(callId);
+    // A Meet bot attendee's call reads the meeting's transcript on the bot's call, under its key.
+    const sourceId = await sealedTranscriptSourceId(callId);
+    const path = this.sealedTranscriptPath(sourceId);
     if (!(await this.transcriptStorage.fileExists(path))) return null;
     const [buffer, info] = await Promise.all([
       this.transcriptStorage.getFileBuffer(path),
@@ -677,7 +680,8 @@ export class TranscriptService {
     const { stats: bounded, clamped } = boundSealedTranscriptStats(stats, buffer.length);
     if (clamped) logger.warn(`[${callId}] sealed_transcript_stats_clamped`, { bytes: buffer.length });
     logger.info(`[${callId}] sealed_transcript_loaded`, { bytes: buffer.length, entry_count: bounded.entryCount });
-    return { callId, sealed: buffer.toString('base64'), nonce: newSealedTranscriptNonce(), stats: bounded };
+    // `callId` names the key the object is under (transcript:<callId>), so it is the source's.
+    return { callId: sourceId, sealed: buffer.toString('base64'), nonce: newSealedTranscriptNonce(), stats: bounded };
   }
 
   /**
@@ -685,13 +689,13 @@ export class TranscriptService {
    * for the viewer's download; null when the agent wrote none.
    */
   async openSealedTranscriptObject(callId: string): Promise<AsyncIterable<Buffer> | null> {
-    const path = this.sealedTranscriptPath(callId);
+    const path = this.sealedTranscriptPath(await sealedTranscriptSourceId(callId));
     if (!(await this.transcriptStorage.fileExists(path))) return null;
     return (await this.transcriptStorage.createReadStream(path)) as unknown as AsyncIterable<Buffer>;
   }
 
   async transcriptIsSealed(callId: string): Promise<boolean> {
-    return this.transcriptStorage.fileExists(this.sealedTranscriptPath(callId));
+    return this.transcriptStorage.fileExists(this.sealedTranscriptPath(await sealedTranscriptSourceId(callId)));
   }
 
   async retrieveTranscript(callId: string): Promise<string | null> {
@@ -1004,7 +1008,7 @@ export class TranscriptService {
       const [formatted, raw, sealed] = await Promise.all([
         this.transcriptStorage.fileExists(`attachments/${callId}_formatted.txt`),
         this.transcriptStorage.fileExists(`transcriptions/${callId}.jsonl`),
-        this.transcriptStorage.fileExists(this.sealedTranscriptPath(callId)),
+        sealedTranscriptSourceId(callId).then((sourceId) => this.transcriptStorage.fileExists(this.sealedTranscriptPath(sourceId))),
       ]);
       return formatted || raw || sealed;
     } catch (error) {
