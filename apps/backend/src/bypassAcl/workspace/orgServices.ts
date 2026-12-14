@@ -122,49 +122,6 @@ export function assertOrgMemberLimitInWorkspace(
   );
 }
 
-/** The user row whose resource access is being reconciled, whoever's it is. */
-export function findUserForPermissionReconcile(userId: string) {
-  return inWorkspace(
-    ['User'],
-    "permission reconcile: reads the target user's role, not the caller's",
-    currentWorkspaceScope(),
-    async () =>
-      db.user.findUnique({
-        where: { id: userId },
-        select: { id: true, email: true, role: true, workspaceId: true },
-      }),
-  );
-}
-
-/** Whether `email` is an active org member with one of `adminRoles` in an org linked to the workspace. */
-export function isOrgAdminForWorkspace(
-  workspaceId: string,
-  email: string,
-  adminRoles: readonly string[],
-): Promise<boolean> {
-  return inWorkspace(
-    ['WorkspaceOrganization', 'OrgMember'],
-    "permission reconcile: reads the target user's org role, not the caller's",
-    currentWorkspaceScope(),
-    async () => {
-      const links = await db.workspaceOrganization.findMany({
-        where: { workspaceId, leftAt: null },
-        select: { orgId: true },
-      });
-      if (links.length === 0) return false;
-      const member = await db.orgMember.findFirst({
-        where: {
-          orgId: { in: links.map((l) => l.orgId) },
-          email: { equals: email, mode: 'insensitive' },
-          leftAt: null,
-        },
-        select: { role: true },
-      });
-      return !!member && adminRoles.includes(member.role);
-    },
-  );
-}
-
 /**
  * Every workspace-user row for `email` across the workspaces linked to an org. Org-wide by
  * design: this fans out across every workspace in the org, above the caller's own workspace.
@@ -186,7 +143,7 @@ export function findOrgUsersByEmail(orgId: string, email: string) {
           workspaceId: { in: links.map((l) => l.workspaceId) },
           email: { equals: email, mode: 'insensitive' },
         },
-        select: { id: true },
+        select: { id: true, workspaceId: true },
       });
     },
   );

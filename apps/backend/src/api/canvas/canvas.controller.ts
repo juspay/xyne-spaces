@@ -5,7 +5,8 @@ import { z } from 'zod';
 import { v4 as uuidv4 } from 'uuid';
 import { ContractError, controller } from '@/framework/api';
 import { DatabaseClient } from '@/database/client';
-import { checkMentionedUserCanvasAccess } from '@/bypassAcl/workspace/api';
+import { getUserIdentityData, identityRequest } from '@/bypassAcl/userServices';
+import { runInRequestContext } from '@/database/tenant/context';
 import { fileTrackItemsTx } from '@/bypassAcl/transactions/sdlcTrackItemFiling';
 import { tagRepository } from '@/database/repositories/tagRepository';
 import { MessageAttachmentRepository } from '@/database/repositories/messageAttachmentRepository';
@@ -682,8 +683,13 @@ export async function notifyCanvasMention(user: AuthenticatedUser | undefined, p
     // Direct comment mentions use the same access rules as opening the canvas.
     const isDirectCommentMention = mentionContext === 'comment' && mentionType === 'user';
     if (isDirectCommentMention) {
-      const access = await checkMentionedUserCanvasAccess(canvasId, mentionId);
-      if (!access.canView) {
+      // Checked as the mentioned user, under their own ACLs. One who has left the workspace or
+      // is inactive (no identity) has no access.
+      const identity = user?.workspaceId ? await getUserIdentityData(mentionId, user.workspaceId) : null;
+      const access = identity
+        ? await runInRequestContext(identityRequest(identity), () => canvasAuthService.checkCanvasAccess(canvasId, mentionId))
+        : null;
+      if (!access?.canView) {
         return { success: true as const, notified: 0, skippedReason: 'no_canvas_access' as const };
       }
     }

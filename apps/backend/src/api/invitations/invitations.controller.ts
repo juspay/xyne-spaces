@@ -1,9 +1,8 @@
-import { WorkspaceRole } from '@xyne/shared';
+import { OrgRole, WorkspaceRole } from '@xyne/shared';
 import { api, UnreadableString } from '@xyne/spec';
 import { approveInvitationTx } from '@/bypassAcl/transactions/invitationService';
-import { isOrgAdmin } from '@/bypassAcl/workspace/api';
 import { config } from '@/config/env';
-import { DatabaseClient } from '@/database/client';
+import { DatabaseClient, db } from '@/database/client';
 import { ContractError, controller } from '@/framework/api';
 import { PENDING_AUTH_COOKIE } from '@/services/accessTokenService';
 import { CacConfigService } from '@/services/cacConfigService';
@@ -198,6 +197,19 @@ export const verifyInvitation = controller(api.invitations.verify, async (input)
     throw new ContractError(500, { error: 'Failed to verify invitation' });
   }
 });
+
+/**
+ * Whether the caller is an active ADMIN/OWNER of `orgId`. The caller's own org membership row, read
+ * under OrgMembersACL: it shows a member their own row (and an org admin their org's rows), so no
+ * bypass is needed. Anyone not in that org gets false.
+ */
+async function isOrgAdmin(callerEmail: string, orgId: string): Promise<boolean> {
+  const orgMember = await db.orgMember.findFirst({
+    where: { email: callerEmail.toLowerCase(), orgId, leftAt: null, role: { in: [OrgRole.ADMIN, OrgRole.OWNER] } },
+    select: { memberId: true },
+  });
+  return !!orgMember;
+}
 
 /** GET /invitations/pending-approvals?orgId= : invites waiting for an org admin. */
 export const pendingApprovals = controller(api.invitations.pendingApprovals, async (input) => {

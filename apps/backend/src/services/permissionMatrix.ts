@@ -3,11 +3,9 @@ import { AccessType, OrgRole, WorkspaceRole } from '@xyne/shared';
 import { logger } from '../utils/logger';
 import { repositories } from '../database/repositories/index';
 import { db } from '../database/client';
-import {
-  findOrgUsersByEmail,
-  findUserForPermissionReconcile,
-  isOrgAdminForWorkspace,
-} from '../bypassAcl/workspace/orgServices';
+import { findOrgUsersByEmail } from '../bypassAcl/workspace/orgServices';
+import { getUserIdentityData, identityRequest } from '../bypassAcl/userServices';
+import { runInRequestContext } from '../database/tenant/context';
 import { aclAuditService } from './aclAuditService';
 
 /**
@@ -332,6 +330,28 @@ export async function syncResourceAdminAccess(
 
 const ORG_ADMIN_ROLES: readonly string[] = [OrgRole.OWNER, OrgRole.ADMIN];
 
+/**
+ * Whether `email` is an active org ADMIN/OWNER in an org linked to the workspace. Run inside the
+ * user's own context: WorkspaceOrganizationsACL lets them see their workspace's org links and
+ * OrgMembersACL their own membership row, which is the row matched here.
+ */
+async function isOwnOrgAdmin(workspaceId: string, email: string): Promise<boolean> {
+  const links = await db.workspaceOrganization.findMany({
+    where: { workspaceId, leftAt: null },
+    select: { orgId: true },
+  });
+  if (links.length === 0) return false;
+  const member = await db.orgMember.findFirst({
+    where: {
+      orgId: { in: links.map((l) => l.orgId) },
+      email: { equals: email, mode: 'insensitive' },
+      leftAt: null,
+    },
+    select: { role: true },
+  });
+  return !!member && ORG_ADMIN_ROLES.includes(member.role);
+}
+
 const MANAGED_RESOURCES: readonly ResourceName[] = [
   ...new Set<ResourceName>([
     ...Object.values(PERMISSION_MATRIX).flatMap((entries) => entries.map((e) => e.resourceName)),
@@ -349,12 +369,27 @@ const MANAGED_RESOURCES: readonly ResourceName[] = [
  */
 export async function reconcileUserPermissions(
   userId: string,
-  actorUserId: string
+  actorUserId: string,
+  workspaceId: string
 ): Promise<void> {
   const logPrefix = '[reconcileUserPermissions]';
 
   try {
-    const user = await findUserForPermissionReconcile(userId);
+    // The target's roles are read as the target themselves, under their own ACLs: their user row
+    // and their own org membership. A user who cannot act (inactive, left the workspace or org)
+    // has no identity and is skipped.
+    const identity = await getUserIdentityData(userId, workspaceId);
+    if (!identity) {
+      logger.warn(`${logPrefix} User ${userId} cannot act in workspace ${workspaceId} (inactive or left). Skipping.`);
+      return;
+    }
+    const { user, orgAdmin } = await runInRequestContext(identityRequest(identity), async () => {
+      const user = await db.user.findUnique({
+        where: { id: userId },
+        select: { id: true, email: true, role: true, workspaceId: true },
+      });
+      return { user, orgAdmin: user ? await isOwnOrgAdmin(user.workspaceId, user.email) : false };
+    });
     if (!user) {
       logger.warn(`${logPrefix} User ${userId} not found. Skipping.`);
       return;
@@ -365,8 +400,6 @@ export async function reconcileUserPermissions(
       logger.warn(`${logPrefix} Unknown role "${user.role}" for user ${userId}. Skipping.`);
       return;
     }
-
-    const orgAdmin = await isOrgAdminForWorkspace(user.workspaceId, user.email, ORG_ADMIN_ROLES);
 
     const adminResources = new Set<ResourceName>(
       PERMISSION_MATRIX[role]
@@ -416,7 +449,7 @@ export async function syncOrgResourceAdminAccess(
     const users = await findOrgUsersByEmail(orgId, email);
 
     for (const user of users) {
-      await reconcileUserPermissions(user.id, actorUserId);
+      await reconcileUserPermissions(user.id, actorUserId, user.workspaceId);
     }
   } catch (error) {
     logger.error(`${logPrefix} Failed to sync access for org ${orgId}, email ${email}:`, error);

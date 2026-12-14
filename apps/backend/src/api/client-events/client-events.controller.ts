@@ -1,6 +1,6 @@
 import { AccessType } from '@xyne/shared';
 import { api } from '@xyne/spec';
-import { listWorkspaceUserIds } from '@/bypassAcl/workspace/api';
+import { db } from '@/database/client';
 import { ContractError, controller } from '@/framework/api';
 import { resourceAccess } from '@/framework/dashboardAccess';
 import { redisService } from '@/services/redisService';
@@ -41,11 +41,15 @@ function validateHeaders(headers: unknown): Record<string, string> {
   return normalized;
 }
 
-/** The ids that belong to the caller's workspace. */
+/**
+ * The ids that belong to the caller's workspace, read under the caller's Users ACL: a member sees
+ * the whole workspace, a guest only the users they share a channel with, so a guest cannot target
+ * anyone else.
+ */
 async function filterToCallerWorkspace(user: AuthenticatedUser | undefined, userIds: string[]): Promise<Set<string>> {
   const workspaceId = user?.workspaceId;
   if (!workspaceId || userIds.length === 0) return new Set();
-  const users = await listWorkspaceUserIds(userIds, workspaceId);
+  const users = await db.user.findMany({ where: { id: { in: userIds }, workspaceId }, select: { id: true } });
   return new Set(users.map((u) => u.id));
 }
 

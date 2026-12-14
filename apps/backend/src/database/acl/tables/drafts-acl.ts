@@ -22,18 +22,32 @@ export class DraftMessagesACL extends BaseQueryACL<Prisma.DraftMessageWhereInput
 }
 
 /**
- * ACL for scheduled messages. Scoped to the creator (ScheduledMessage.createdBy)
- * — the "Scheduled messages" view is the user's own upcoming/recurring sends.
+ * ACL for scheduled messages: the creator's own (ScheduledMessage.createdBy), plus every scheduled
+ * message in a channel the caller is ADMIN of. A channel admin manages the channel's scheduled
+ * sends; the controller's checkMutatePermission adds the finer rule (only the creator may edit
+ * while they are still a channel admin). ScheduledMessage has no Channel relation, so the admin
+ * channels are a separate lookup.
  */
 export class ScheduledMessagesACL extends BaseQueryACL<Prisma.ScheduledMessageWhereInput> {
   async getWhereClause(): Promise<Prisma.ScheduledMessageWhereInput> {
     if (!this.ctx.userId) throw new Error('ScheduledMessagesACL: userId is required')
-    return { createdBy: this.ctx.userId }
+    return this.ownOrAdministeredChannels()
   }
 
   async getMutateWhere(): Promise<Prisma.ScheduledMessageWhereInput> {
     if (!this.ctx.userId) throw new Error('ScheduledMessagesACL: userId is required')
-    return { workspaceId: this.ctx.workspaceId, createdBy: this.ctx.userId }
+    return { workspaceId: this.ctx.workspaceId, ...(await this.ownOrAdministeredChannels()) }
+  }
+
+  private async ownOrAdministeredChannels(): Promise<Prisma.ScheduledMessageWhereInput> {
+    const adminOf = await this.prisma.channelParticipant.findMany({
+      where: { userId: this.ctx.userId, role: 'ADMIN' },
+      select: { channelId: true },
+    })
+    if (adminOf.length === 0) return { createdBy: this.ctx.userId }
+    return {
+      OR: [{ createdBy: this.ctx.userId }, { channelId: { in: adminOf.map((p) => p.channelId) } }],
+    }
   }
 }
 

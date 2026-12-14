@@ -15132,7 +15132,7 @@ export function createMutators(
           if (updates.role !== undefined) {
             // Promote or demote: reconcile the full resource set against the new role
             // (and the user's org role), granting missing and revoking excess ADMIN access.
-            asyncTasks.push(() => reconcileUserPermissions(userId, authData.sub));
+            asyncTasks.push(() => reconcileUserPermissions(userId, authData.sub, authData.workspaceId));
           }
         }
       ),

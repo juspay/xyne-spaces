@@ -810,7 +810,7 @@ export class InvitationService {
 
     // Reconcile role-based resource permissions via the centralized permission matrix.
     // Not add-only: a re-accepted invitation can demote an existing user (workspace or org role).
-    await reconcileUserPermissions(newWorkspaceUser.id, newWorkspaceUser.id);
+    await reconcileUserPermissions(newWorkspaceUser.id, newWorkspaceUser.id, newWorkspaceUser.workspaceId);
     logger.info(`[InvitationService] Permission grants completed for ${invitation.role} user ${userData.email}`);
 
     if (
