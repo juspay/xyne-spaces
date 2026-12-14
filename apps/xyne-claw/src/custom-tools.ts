@@ -17,6 +17,7 @@ import { SandboxUnavailableError, isSandboxUnavailableDeferEnabled, isSandboxUna
 import { CREATE_AGENT_TOOL, checkCreateAgent, createAgentDroppedToolsNote, createAgentRefusedText, createAgentUnknownToolsText } from "./create-agent-check.js";
 import { clawAuthHeaders } from "./run-credentials.js";
 import { signerFor } from "./service-assertion.js";
+import { judgeWebEgress } from "./xor-decide.js";
 const log = createLogger("custom-tools");
 
 interface Attachment {
@@ -312,6 +313,7 @@ export function loadCustomTools(
       // Tools sign calls through this; they never see a key.
       serviceAuth: signerFor(sessionToken),
       ...(sessionToken ? { sessionToken } : {}),
+      judgeWebEgress,
     };
 
     return {

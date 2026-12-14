@@ -31,6 +31,8 @@ export interface XorRequest {
   signal?: AbortSignal | undefined;
   model?: string | undefined;
   cache?: boolean | undefined;
+  /** A dedicated key: xor is called directly with it, never through the data plane. */
+  apiKey?: string | undefined;
 }
 
 const IMAGE_DATA_URL = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
@@ -56,10 +58,10 @@ function xorModel(): string {
   return env("XOR_MODEL", "OUR_NORMAL_JEV_MODEL") || "xor-latest";
 }
 
-export function xorConfig(): { backend: "xor" | "llm"; url: string; key: string; model: string; timeoutMs: number } {
-  if (env("XOR_BACKEND", "JUDGE_BACKEND").toLowerCase() === "llm") {
+export function xorConfig(apiKey?: string): { backend: "xor" | "llm"; url: string; key: string; model: string; timeoutMs: number; direct: boolean } {
+  if (!apiKey && env("XOR_BACKEND", "JUDGE_BACKEND").toLowerCase() === "llm") {
     const llm = llmJudgeConfig();
-    return { backend: "llm", url: llm.url, key: llm.key, model: llm.model, timeoutMs: Math.min(XOR_TIMEOUT_MS, llm.timeoutMs) };
+    return { backend: "llm", url: llm.url, key: llm.key, model: llm.model, timeoutMs: Math.min(XOR_TIMEOUT_MS, llm.timeoutMs), direct: false };
   }
   const litellm = env("LITELLM_URL").replace(/\/$/, "").replace(/\/v1$/, "");
   const url = (env("XOR_URL", "OUR_NORMAL_JEV_URL", "OUR_JEV_URL") || (litellm ? `${litellm}/v1/decisions` : "")).replace(/\/v1\/systemone\/?$/, "/v1/decisions");
@@ -67,9 +69,10 @@ export function xorConfig(): { backend: "xor" | "llm"; url: string; key: string;
   return {
     backend: "xor",
     url,
-    key: env("XOR_API_KEY", "OUR_NORMAL_JEV_API_KEY", "OUR_JEV_API_KEY", "LITELLM_API_KEY"),
+    key: apiKey || env("XOR_API_KEY", "OUR_NORMAL_JEV_API_KEY", "OUR_JEV_API_KEY", "LITELLM_API_KEY"),
     model: url.endsWith("/v1/decisions") && model === "jev-latest" ? "xor-latest" : model,
     timeoutMs: XOR_TIMEOUT_MS,
+    direct: Boolean(apiKey),
   };
 }
 
@@ -128,7 +131,7 @@ async function post(
   images: string[],
   modelOverride?: string,
 ): Promise<Record<string, XorAnswer>> {
-  const run = currentDataPlaneRun();
+  const run = cfg.direct ? undefined : currentDataPlaneRun();
   if (run) {
     if (images.length > 0) throw new Error("images are not sent through the data plane");
     const answers = await decideClassifier<XorAnswer>(run, { state, questions, model: modelOverride || xorModel() }, signal);
@@ -237,8 +240,8 @@ async function postWithRetry(...args: Parameters<typeof post>): Promise<Record<s
 export async function xor(req: XorRequest): Promise<Record<string, XorAnswer> | null> {
   const { state, questions, purpose, signal } = req;
   const images = req.images ?? [];
-  const cfg = xorConfig();
-  if (!xorEnabled() || !state.trim() || Object.keys(questions).length === 0) return null;
+  const cfg = xorConfig(req.apiKey);
+  if (!(cfg.direct ? Boolean(cfg.url && cfg.model) : xorEnabled()) || !state.trim() || Object.keys(questions).length === 0) return null;
   if (images.some((img) => !isImageDataUrl(img))) {
     log.warn(`[xor] ${purpose} refused: images must be base64 image data URLs`);
     return null;
