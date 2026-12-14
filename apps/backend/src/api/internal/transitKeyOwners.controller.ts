@@ -1,24 +1,8 @@
-import { timingSafeEqual } from 'node:crypto';
 import { api } from '@xyne/spec';
-import { config } from '@/config/env';
-import { ContractError, controller, type CheckInput } from '@/framework/api';
+import { controller } from '@/framework/api';
+import { encS2sKey } from '@/api/internal/encS2sKey';
 import { authSessionService } from '@/services/authSessionService';
 import { logger } from '@/utils/logger';
-
-// ─── The encryption service's routes back into the backend. Only it holds ENC_S2S_KEY for ──────
-// ─── them: INTERNAL_S2S_KEY and the Claw keys are not accepted here. ────────────────────────────
-
-/** `x-s2s-key` must be ENC_S2S_KEY (compared in constant time), else 401. Unset key: nobody gets in. */
-async function encS2sKey(input: CheckInput<unknown>): Promise<void> {
-  const expected = config.internal.encryptionS2sKey;
-  const supplied = input.headers['x-s2s-key'];
-  const given = Buffer.from(typeof supplied === 'string' ? supplied : '');
-  const wanted = Buffer.from(expected ?? '');
-  // timingSafeEqual throws on buffers of different lengths, so compare lengths first.
-  if (wanted.length === 0 || given.length !== wanted.length || !timingSafeEqual(given, wanted)) {
-    throw new ContractError(401, { error: 'Invalid or missing S2S key' });
-  }
-}
 
 /**
  * POST /internal/transit-key-owners/dead: which of the named workspace logins and auth sessions

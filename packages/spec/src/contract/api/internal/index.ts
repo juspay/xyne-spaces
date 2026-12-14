@@ -77,6 +77,31 @@ export const internal = route('/internal', {
     }),
     response: z.object({ workspaceAccessIds: z.array(z.string()), sessionIds: z.array(z.string()) }),
   },
+  /**
+   * The encryption service's access check before it prepares a request with an outbound
+   * credential (seal-event target `credential`): is this the request the backend registered under
+   * `requestId`? `{ allowed: true }` only then; the id is spent either way. `x-s2s-key` must be
+   * ENC_S2S_KEY (the controller's check).
+   */
+  outboundVerify: {
+    method: 'POST',
+    path: '/outbound/verify',
+    body: z.object({
+      requestId: z.string().min(16).max(64),
+      credentialId: z.string().min(1),
+      name: z.string().min(1),
+      orgId: z.string().min(1),
+      workspaceId: z.string().min(1),
+      /** The caller's Istio identity, as the encryption service read it. */
+      caller: z.string().min(1),
+      purpose: z.string().min(1),
+      method: z.string().min(1),
+      path: z.string().min(1),
+      /** SHA-256 (hex) of the body exactly as the caller sent it to the encryption service. */
+      bodySha256: z.string().regex(/^[0-9a-f]{64}$/),
+    }),
+    response: z.object({ allowed: z.boolean() }),
+  },
   /** The DM channel between `userId` and `targetUserId` in `workspaceId`, created when missing. */
   getOrCreateDm: {
     method: 'POST',

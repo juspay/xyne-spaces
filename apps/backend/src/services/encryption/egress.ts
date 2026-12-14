@@ -10,6 +10,8 @@
  *   the gateway does not support is refused by it: there is no direct fallback.
  * - Egress proxy off (local, the public build: nothing is encrypted): the request goes direct, with
  *   the text the boxes hold, as webhooks and call AI already do.
+ * - A request with an outbound credential (`sendWithCredential`) goes through the gateway only: the
+ *   URL host and the login belong to the encryption service, so there is no direct way.
  *
  * The gateway opens only whole string values of the body, never ciphertext inside a longer string,
  * so text mixing plain parts and boxes is a SealedText list, kept apart until here (see chatMessages).
@@ -17,7 +19,8 @@
 import { UnreadableString, openForEgress } from '@xyne/spec';
 import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption/provider';
-import type { SealEventTarget } from '@/services/encryption/types';
+import type { OutboundMethod, SealEventTarget } from '@/services/encryption/types';
+import { outboundPendingRequests } from '@/services/encryption/outboundPendingRequests';
 import { logger } from '@/utils/logger';
 import { recordApiEgress } from '@/services/otel/apiMetrics';
 
@@ -154,27 +157,7 @@ async function sendExternalRequest(request: ExternalRequest): Promise<ExternalRe
       headers: { 'Content-Type': 'application/json', ...request.direct.headers },
       ...(request.timeoutMs ? { timeoutSecs: Math.ceil(request.timeoutMs / 1000) } : {}),
     };
-    const { sealed } = await getEncryptionProvider().sealEvent({
-      proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion },
-      body,
-      ...(request.workspaceId ? { workspaceId: request.workspaceId } : {}),
-      target,
-    });
-    const response = await fetch(`${config.internal.transitProxyEgressUrl}/deliver`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sealed }),
-      redirect: 'manual',
-      signal: timeout,
-    });
-    const text = await response.text().catch(() => '');
-    if (!response.ok) {
-      // The proxy's own errors are short reasons, never request text.
-      logger.warn('[egress] gateway refused the request', { operation: request.operation, target: target.type, status: response.status });
-      throw new Error(`Egress gateway refused ${request.operation} (${target.type}) with status ${response.status}: ${text.slice(0, 200)}`);
-    }
-    const delivered = JSON.parse(text) as { status?: unknown; body?: unknown };
-    return { status: typeof delivered.status === 'number' ? delivered.status : 0, body: delivered.body, viaGateway: true };
+    return deliverViaGateway({ operation: request.operation, target, body, workspaceId: request.workspaceId, signal: timeout });
   }
 
   const method = request.direct.method ?? 'POST';
@@ -195,4 +178,100 @@ async function sendExternalRequest(request: ExternalRequest): Promise<ExternalRe
     // Not JSON: returned as text.
   }
   return { status: response.status, body: parsed, viaGateway: false };
+}
+
+/**
+ * One request through the egress gateway: sealed by the encryption service (`seal-event`), then
+ * posted to the gateway's `/deliver`, which sends it. The gateway's own refusals throw; the
+ * target's answer (any status) is returned.
+ */
+async function deliverViaGateway(input: { operation: string; target: SealEventTarget; body: string; workspaceId?: string; signal: AbortSignal }): Promise<ExternalResponse> {
+  const { sealed } = await getEncryptionProvider().sealEvent({
+    proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion },
+    body: input.body,
+    ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
+    target: input.target,
+  });
+  const response = await fetch(`${config.internal.transitProxyEgressUrl}/deliver`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sealed }),
+    redirect: 'manual',
+    signal: input.signal,
+  });
+  const text = await response.text().catch(() => '');
+  if (!response.ok) {
+    // The proxy's own errors are short reasons, never request text.
+    logger.warn('[egress] gateway refused the request', { operation: input.operation, target: input.target.type, status: response.status });
+    throw new Error(`Egress gateway refused ${input.operation} (${input.target.type}) with status ${response.status}: ${text.slice(0, 200)}`);
+  }
+  const delivered = JSON.parse(text) as { status?: unknown; body?: unknown };
+  return { status: typeof delivered.status === 'number' ? delivered.status : 0, body: delivered.body, viaGateway: true };
+}
+
+/** A request with an outbound credential: the backend names the credential, never its URL host or login. */
+export interface CredentialRequest {
+  /** The credential's name, registered in the encryption service for this system and the workspace's org. */
+  credential: string;
+  /** This system's resource or API that needs the credential, e.g. `desk.jira.sync` (a-z 0-9 . _ -). */
+  purpose: string;
+  /** The workspace the request is for: decides the credential's org, and whose sealed values the body may carry. */
+  workspaceId: string;
+  /** GET when not given. */
+  method?: OutboundMethod;
+  /** Under the credential's base URL, starting with `/`, with its query. */
+  path: string;
+  /** Extra headers (never Authorization: the credential sets it). */
+  headers?: Record<string, string>;
+  /** The JSON body, boxes included; ignored for GET. */
+  body?: unknown;
+  timeoutMs?: number;
+  /** For logs and metrics only. */
+  operation: string;
+}
+
+/**
+ * Sends a request with an outbound credential, through the egress gateway only.
+ *
+ * 1. Records the request under a fresh one-time id (outboundPendingRequests).
+ * 2. The encryption service checks this system's mesh identity, finds the credential for the
+ *    workspace's org, checks its expiry, and asks the backend to confirm the id
+ *    (`POST /internal/outbound/verify`); then it adds the URL host and login inside the seal.
+ * 3. The gateway sends it once (the seal is single-use) and returns the answer, every string
+ *    encrypted for the backend's lane.
+ */
+export async function sendWithCredential(request: CredentialRequest): Promise<ExternalResponse> {
+  if (!isEgressGatewayOn()) {
+    throw new Error(`${request.operation}: a request with an outbound credential needs the egress gateway (TRANSIT_PROXY_EGRESS_URL)`);
+  }
+  const method = request.method ?? 'GET';
+  // The encryption service requires a JSON body; GET sends none to the target.
+  const body = externalBody(method === 'GET' ? {} : (request.body ?? {}));
+  const requestId = await outboundPendingRequests.register({
+    credential: request.credential,
+    purpose: request.purpose,
+    workspaceId: request.workspaceId,
+    method,
+    path: request.path,
+    body,
+  });
+  const target: SealEventTarget = {
+    type: 'credential',
+    name: request.credential,
+    purpose: request.purpose,
+    requestId,
+    path: request.path,
+    method,
+    ...(request.headers ? { headers: request.headers } : {}),
+    ...(request.timeoutMs ? { timeoutSecs: Math.min(900, Math.max(1, Math.ceil(request.timeoutMs / 1000))) } : {}),
+  };
+  let ok = false;
+  try {
+    const signal = AbortSignal.timeout(request.timeoutMs ?? config.internal.transitProxyEgressTimeoutMs);
+    const response = await deliverViaGateway({ operation: request.operation, target, body, workspaceId: request.workspaceId, signal });
+    ok = response.status < 400;
+    return response;
+  } finally {
+    recordApiEgress({ operation: request.operation, via: 'gateway', status: ok ? 'ok' : 'error' });
+  }
 }
