@@ -678,6 +678,13 @@ export class TranscriptService {
     const { stats: bounded, clamped } = boundSealedTranscriptStats(stats, buffer.length);
     if (clamped) logger.warn(`[${callId}] sealed_transcript_stats_clamped`, { bytes: buffer.length });
     logger.info(`[${callId}] sealed_transcript_loaded`, { bytes: buffer.length, entry_count: bounded.entryCount });
+    // The backend holds the agent's sealed object and reads only its counts, never the text.
+    traceCallE2ee(callId, 'transcript.sealed_loaded', 'ok', {
+      path,
+      entryCount: bounded.entryCount,
+      locked: true,
+      boundary: 'header_only',
+    });
     return { callId, sealed: buffer.toString('base64'), nonce: newSealedTranscriptNonce(), stats: bounded };
   }
 
@@ -2157,8 +2164,21 @@ export class TranscriptService {
     }
     if (!isGatewayLlmEnabled()) {
       logger.error(`[${callId}] ai_summary_skipped`, { reason: 'sealed_transcript_needs_gateway', transcript: 'sealed' });
+      // A sealed transcript never goes to LiteLLM directly: without the gateway there is no summary.
+      traceCallE2ee(callId, 'summary.engine_selected', 'failed', {
+        engine: 'none',
+        path: 'live_call',
+        transcript: 'sealed',
+        reason: 'sealed_transcript_needs_gateway',
+      });
       return;
     }
+    traceCallE2ee(callId, 'summary.engine_selected', 'ok', {
+      engine: 'gateway',
+      path: 'live_call',
+      transcript: 'sealed',
+      boundary: 'sealed_to_egress_proxy',
+    });
 
     const transcriptToken = sealedTranscriptPlaceholder(sealedTranscript);
     let titleInput = transcriptToken;

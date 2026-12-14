@@ -303,8 +303,21 @@ class NoteTakerTranscriptService {
     }
     if (!isGatewayLlmEnabled()) {
       logger.error(`[${callId}] ai_summary_skipped`, { reason: 'sealed_transcript_needs_gateway', path: 'note_taker' });
+      // A sealed transcript never goes to LiteLLM directly: without the gateway there is no summary.
+      traceCallE2ee(callId, 'summary.engine_selected', 'failed', {
+        engine: 'none',
+        path: 'note_taker',
+        transcript: 'sealed',
+        reason: 'sealed_transcript_needs_gateway',
+      });
       return;
     }
+    traceCallE2ee(callId, 'summary.engine_selected', 'ok', {
+      engine: 'gateway',
+      path: 'note_taker',
+      transcript: 'sealed',
+      boundary: 'sealed_to_egress_proxy',
+    });
     await this.generateSealedAiOutputs(call, sealedTranscriptPlaceholder(sealedTranscript), entryCount, sealedTranscript);
     logger.info(`[${callId}] transcript_indexing_skipped`, { reason: 'sealed_transcript', path: 'note_taker' });
   }

@@ -39,6 +39,7 @@ import { transitCaller } from '@/middleware/decryptionMiddleware';
 import { currentRequest } from '@/database/tenant/context';
 import { isRecording } from '@/utils/callTypeUtils';
 import { isTranscriptUnlinked } from '@/utils/transcriptUnlink';
+import { traceCallE2ee } from '@/utils/callE2eeTrace';
 import { logger } from '@/utils/logger';
 
 // ─── One call's actions (/calls/:callId/...) ────────────────────────────────────
@@ -865,7 +866,10 @@ export const sealedTranscript = controller(api.calls.call.sealedTranscript, asyn
   if (isTranscriptUnlinked(call)) throw new ContractError(404, { success: false, error: 'Transcript not available for this call' });
 
   const caller = sealedTranscriptCaller();
-  if (!caller) throw new ContractError(409, { success: false, error: 'TRANSIT_KEY_REQUIRED' });
+  if (!caller) {
+    traceCallE2ee(callId, 'transcript.viewer_opened', 'failed', { userId, reason: 'transit_key_required' });
+    throw new ContractError(409, { success: false, error: 'TRANSIT_KEY_REQUIRED' });
+  }
   const source = await transcriptService.openSealedTranscriptObject(callId);
   if (!source) throw new ContractError(404, { success: false, error: 'Transcript not available for this call' });
 
@@ -877,6 +881,7 @@ export const sealedTranscript = controller(api.calls.call.sealedTranscript, asyn
   } catch (error) {
     const { status, body } = error as { status?: number; body?: { code?: unknown } };
     logger.warn(`[${callId}] sealed_transcript_open_failed`, { status, userId });
+    traceCallE2ee(callId, 'transcript.viewer_opened', 'failed', { userId, statusCode: status, reason: 'reencrypt_failed' });
     if (status === 409 || body?.code === 'TRANSIT_KEY_REQUIRED') {
       throw new ContractError(409, { success: false, error: 'TRANSIT_KEY_REQUIRED' });
     }
@@ -888,6 +893,8 @@ export const sealedTranscript = controller(api.calls.call.sealedTranscript, asyn
     // Re-encrypted by the encryption service for this session: opened only by its browser.
     transcriptHeldByBackend: 'sealed_only',
   });
+  // Re-encrypted from the call's transcript key to this session's transit key: only its browser opens it.
+  traceCallE2ee(callId, 'transcript.viewer_opened', 'ok', { userId, locked: true, boundary: 'viewer_session_transit_key' });
   reply.header('Content-Type', 'application/octet-stream');
   reply.header('Cache-Control', 'no-store');
   return file(stream);
