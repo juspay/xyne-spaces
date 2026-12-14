@@ -11,6 +11,7 @@
  */
 import { createHash, randomBytes } from 'node:crypto';
 import { redisService } from '@/services/redisService';
+import type { OutboundResource } from '@/services/encryption/types';
 
 const KEY_PREFIX = 'outbound:pending:';
 /** Covers the seal, the callback and the gateway's own minute. */
@@ -26,6 +27,8 @@ export interface PendingOutboundRequest {
   path: string;
   /** SHA-256 (hex) of the body exactly as sent to the encryption service. */
   bodySha256: string;
+  /** What the request is made for. */
+  resource: OutboundResource;
 }
 
 /** What the encryption service says it was asked for (its verify callback's body). */
@@ -37,6 +40,7 @@ export interface OutboundVerifyQuestion {
   method: string;
   path: string;
   bodySha256: string;
+  resource: OutboundResource;
 }
 
 const key = (requestId: string) => `${KEY_PREFIX}${requestId}`;
@@ -77,6 +81,10 @@ export const outboundPendingRequests = {
     } catch {
       return false;
     }
-    return record.credential === question.name && MATCHED.every((field) => record[field] === question[field]);
+    return record.credential === question.name && MATCHED.every((field) => record[field] === question[field]) && sameResource(record.resource, question.resource);
   },
 };
+
+function sameResource(a: OutboundResource | undefined, b: OutboundResource): boolean {
+  return !!a && a.type === b.type && a.id === b.id && (a.part ?? null) === (b.part ?? null);
+}

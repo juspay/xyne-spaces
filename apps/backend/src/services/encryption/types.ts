@@ -152,9 +152,14 @@ export type SealEventTarget =
       /** Under the credential's base URL, with its query. */
       path: string;
       method?: OutboundMethod;
+      /** What the request is made for; the credential's verifier checks it in its own data. */
+      resource: OutboundResource;
     };
 
 export type OutboundMethod = 'GET' | 'POST';
+
+/** E.g. `{ type: 'WORKFLOW_EXECUTION', id: executionId, part: stepName }`; `type` is UPPER_SNAKE. */
+export type OutboundResource = { type: string; id: string; part?: string };
 
 /**
  * A canvas whose text the egress proxy puts in place of `{{canvasRef:<nonce>:N}}` in `body`. `content` is

@@ -80,7 +80,8 @@ export const internal = route('/internal', {
   /**
    * The encryption service's access check before it prepares a request with an outbound
    * credential (seal-event target `credential`): is this the request the backend registered under
-   * `requestId`? `{ allowed: true }` only then; the id is spent either way. `x-s2s-key` must be
+   * `requestId`, and may its `resource` use the credential? `{ allowed: true }` only then; the id
+   * is spent either way. `x-s2s-key` must be
    * ENC_S2S_KEY (the controller's check).
    */
   outboundVerify: {
@@ -99,6 +100,12 @@ export const internal = route('/internal', {
       path: z.string().min(1),
       /** SHA-256 (hex) of the body exactly as the caller sent it to the encryption service. */
       bodySha256: z.string().regex(/^[0-9a-f]{64}$/),
+      /** What the request is made for, as the caller named it (shape checked by the encryption service). */
+      resource: z.object({
+        type: z.string().regex(/^[A-Z][A-Z0-9_]{0,39}$/),
+        id: z.string().min(1).max(128),
+        part: z.string().min(1).max(128).optional(),
+      }),
     }),
     response: z.object({ allowed: z.boolean() }),
   },

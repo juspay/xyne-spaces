@@ -19,7 +19,7 @@
 import { UnreadableString, openForEgress } from '@xyne/spec';
 import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption/provider';
-import type { OutboundMethod, SealEventTarget } from '@/services/encryption/types';
+import type { OutboundMethod, OutboundResource, SealEventTarget } from '@/services/encryption/types';
 import { outboundPendingRequests } from '@/services/encryption/outboundPendingRequests';
 import { logger } from '@/utils/logger';
 import { recordApiEgress } from '@/services/otel/apiMetrics';
@@ -223,6 +223,11 @@ export interface CredentialRequest {
   path: string;
   /** The JSON body, boxes included; ignored for GET. */
   body?: unknown;
+  /**
+   * What the request is made for (e.g. a workflow execution and its step). The credential's
+   * verifier checks it in its own data; a resource type it has no check for is refused.
+   */
+  resource: OutboundResource;
   /** For logs and metrics only. */
   operation: string;
 }
@@ -232,7 +237,7 @@ export interface CredentialRequest {
  *
  * 1. Records the request under a fresh one-time id (outboundPendingRequests).
  * 2. The encryption service checks this system's mesh identity, finds the credential for the
- *    workspace's org, checks its expiry, and asks the backend to confirm the id
+ *    workspace's org, checks its expiry, and asks the backend to confirm the id and the resource
  *    (`POST /internal/outbound/verify`); then it adds the URL host and login inside the seal.
  * 3. The gateway sends it once (the seal is single-use) and returns the answer, every string
  *    encrypted for the backend's lane.
@@ -251,6 +256,7 @@ export async function sendWithCredential(request: CredentialRequest): Promise<Ex
     method,
     path: request.path,
     body,
+    resource: request.resource,
   });
   const target: SealEventTarget = {
     type: 'credential',
@@ -259,6 +265,7 @@ export async function sendWithCredential(request: CredentialRequest): Promise<Ex
     requestId,
     path: request.path,
     method,
+    resource: request.resource,
   };
   let ok = false;
   try {
