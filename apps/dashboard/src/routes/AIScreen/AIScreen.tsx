@@ -429,9 +429,7 @@ const AIScreen = (): ReactElement => {
 
   const handleCreateChat = useCallback(
     (projectId?: string): void => {
-      // Only a real project id parks a move. Passing this straight to onClick put a
-      // MouseEvent here, which is truthy, so every plain new chat tried to join a project.
-      setPendingProjectId(typeof projectId === 'string' && projectId ? projectId : null);
+      setPendingProjectId(projectId ?? null);
       attemptedFileIdsRef.current = new Set();
       setActiveSessionId('');
       setInitialQuery('');
