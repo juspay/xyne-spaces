@@ -54,7 +54,7 @@ needs an audio device to decode the meeting), non-root. Each meeting is one Chro
 
 ## In the cluster
 
-As the other services (xyne-spaces-deployment, MANUAL-STEPS 4al):
+As the other services (xyne-spaces-deployment, MANUAL-STEPS 4ap):
 
 - **Secrets** are never in env: `MEET_BOT_API_KEY`, `SSO_PRIVATE_KEY` and `SSO_CERTIFICATE`
   arrive as Cloud KMS ciphertext, one file each in `/etc/secrets/kms`, and are decrypted at
