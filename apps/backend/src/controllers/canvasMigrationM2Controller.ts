@@ -6,12 +6,14 @@ import { resourceAccess } from '@/framework/dashboardAccess';
 import { BACKFILL_ADMIN_RESOURCE } from '@/middleware/backfillAdminAuth';
 import { logger } from '@/utils/logger';
 import { backfillM2, statusM2, verifyM2 } from '@/services/canvasMigration/m2';
+import { userIds } from './canvasMigrationM1Controller';
 import { sweepCanvasVersionObjects } from '@/services/canvasMigration/sweep';
 
 const backfillAdmin = { backfillAdmin: resourceAccess(BACKFILL_ADMIN_RESOURCE, AccessType.ADMIN) };
 const page = {
   batchSize: z.number().int().min(1).max(1000).default(100),
   cursor: z.string().nullable().default(null),
+  userIds,
 };
 
 export const canvasMigrationM2Backfill = controller(api.admin.canvasMigration.m2Backfill, { checks: backfillAdmin }, async (input) => {
@@ -31,10 +33,11 @@ export const canvasMigrationM2Verify = controller(api.admin.canvasMigration.m2Ve
   return { success: true as const, ...result };
 });
 
-export const canvasMigrationM2Status = controller(api.admin.canvasMigration.m2Status, { checks: backfillAdmin }, async () => ({
-  success: true as const,
-  ...(await statusM2()),
-}));
+export const canvasMigrationM2Status = controller(api.admin.canvasMigration.m2Status, { checks: backfillAdmin }, async (input) => {
+  const opts = z.object({ userIds }).parse(input.query ?? {});
+  logger.info('[canvas-migration] m2 status called', { actorId: input.user?.id, ...opts });
+  return { success: true as const, ...(await statusM2(opts.userIds)) };
+});
 
 export const canvasMigrationSweep = controller(api.admin.canvasMigration.sweep, { checks: backfillAdmin }, async (input) => {
   const { dryRun } = z.object({ dryRun: z.boolean().default(true) }).parse(input.body ?? {});

@@ -145,15 +145,12 @@ export async function openCanvasContent(
 }
 
 /** plaintext of a version blob: blocks only, same AAD as the head, so `openCanvasContent` reads its `.blocks`. */
-export interface CanvasVersionContent {
+interface CanvasVersionContent {
   v: 2;
   blocks: unknown[];
 }
 
 const versionPlaintextOf = (blocks: unknown[]): string => JSON.stringify({ v: 2, blocks } satisfies CanvasVersionContent);
-
-export const canvasVersionHash = (keys: CanvasContentKeys, blocks: unknown[]): Promise<string> =>
-  contentHash(keys, versionPlaintextOf(blocks));
 
 export async function sealCanvasVersion(
   keys: CanvasContentKeys,
@@ -169,12 +166,3 @@ export async function sealCanvasVersion(
 }
 
 export const isCanvasVersionV2 = (content: unknown): boolean => isEncryptedBlob(content) && content.v === 2;
-
-/** a version blob (v2) or an older head-format version (v1, `blocks` null for a markdown reply). */
-export async function openCanvasVersion(
-  keys: CanvasContentKeys,
-  canvasId: string,
-  blob: CanvasBlob,
-): Promise<CanvasVersionContent | CanvasDbContent> {
-  return JSON.parse(await openBlob(keys, canvasContentAad(canvasId), blob)) as CanvasVersionContent | CanvasDbContent;
-}

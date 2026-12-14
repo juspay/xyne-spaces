@@ -128,7 +128,7 @@ export function useCanvasDbSnapshot({
   canWrite,
   ready,
   replaceBlocks,
-}: UseCanvasDbSnapshotOptions): void {
+}: UseCanvasDbSnapshotOptions): boolean {
   const z = useZero();
   const contentRef = useRef(content);
   contentRef.current = content;
@@ -137,6 +137,7 @@ export function useCanvasDbSnapshot({
   const migratedHereRef = useRef(false);
   const [rerun, setRerun] = useState(0);
   const [peers, setPeers] = useState(0);
+  const [migrationFailed, setMigrationFailed] = useState(false);
 
   useEffect(() => {
     if (!awareness) return;
@@ -298,6 +299,7 @@ export function useCanvasDbSnapshot({
     // The backend closes every socket of the doc; the reconnect brings the key (keyedOpen).
     const { canvasContentKey } = await canvasService.openCanvas({ docId, migrate: true });
     if (canvasContentKey) migratedHereRef.current = true;
+    else setMigrationFailed(true);
   }, [doc, docId, editor, z]);
 
   // end: no legacy item may stay alive in Y-Sweet once the marker is gone.
@@ -400,6 +402,7 @@ export function useCanvasDbSnapshot({
     busyRef.current = true;
     void job
       .catch((error: unknown) => {
+        setMigrationFailed(true);
         logger.error(Event.CANVAS_SAVE_FAILED, {
           canvasId: docId,
           phase: keys ? 'keyed' : 'legacy',
@@ -473,6 +476,17 @@ export function useCanvasDbSnapshot({
       unregister();
     };
   }, [canWrite, doc, docId, provider]);
+
+  // True while this editor will migrate (or is migrating) the canvas: its plaintext doc stays hidden
+  // until the sealed blob replaces the row.
+  return (
+    canWrite &&
+    migrationEnabled &&
+    !migrationFailed &&
+    content !== undefined &&
+    !isEncryptedBlob(content) &&
+    (isCanvasMigrating(content) || (!canvasCipherFor(docId)?.keys && peers === 0))
+  );
 }
 
 /** the plaintext of a comment's `anchorText`; legacy plaintext passes, a sealed one opens. */

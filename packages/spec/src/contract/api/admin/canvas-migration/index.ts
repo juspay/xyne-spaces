@@ -4,11 +4,13 @@ import { z } from 'zod';
 // ── Canvas content migration (/admin/canvas-migration). TICKET-MIGRATION admins. ──
 
 const failures = z.array(z.object({ versionId: z.string(), error: z.string() }));
-const page = { batchSize: z.unknown().optional(), cursor: z.unknown().optional() };
+/** Only the canvases these users created (`Canvas.createdBy`), 1..100 ids. Without it: every canvas. */
+const userIds = z.unknown().optional();
+const page = { batchSize: z.unknown().optional(), cursor: z.unknown().optional(), userIds };
 
 /** `/admin/canvas-migration`: M2 copies version blobs to GCS; the sweep deletes orphan objects. Key order is the mount order. */
 export const canvasMigration = route('/canvas-migration', {
-  /** M1, body `{ dryRun?: true, batchSize?: 50, cursor?, concurrency?: 1 }`: one page of canvases; pass `nextCursor` back. */
+  /** M1, body `{ dryRun?: true, batchSize?: 50, cursor?, concurrency?: 1, userIds? }`: one page of canvases; pass `nextCursor` back. */
   m1Run: {
     method: 'POST',
     path: '/m1/run',
@@ -34,6 +36,7 @@ export const canvasMigration = route('/canvas-migration', {
   status: {
     method: 'GET',
     path: '/status',
+    query: z.object({ userIds }),
     response: z.object({
       success: z.literal(true),
       canvases: z.number(),
@@ -58,7 +61,7 @@ export const canvasMigration = route('/canvas-migration', {
   /** Sets `canvas-migration:stop`: every run stops before its next item. */
   stop: { method: 'POST', path: '/stop', response: z.object({ success: z.literal(true), stopped: z.boolean() }) },
   resume: { method: 'POST', path: '/resume', response: z.object({ success: z.literal(true), stopped: z.boolean() }) },
-  /** Body `{ dryRun?: true, batchSize?: 100, cursor?, concurrency?: 1 }`: one page of versions; pass `nextCursor` back. */
+  /** Body `{ dryRun?: true, batchSize?: 100, cursor?, concurrency?: 1, userIds? }`: one page of versions; pass `nextCursor` back. */
   m2Backfill: {
     method: 'POST',
     path: '/m2/backfill',
@@ -98,6 +101,8 @@ export const canvasMigration = route('/canvas-migration', {
   m2Status: {
     method: 'GET',
     path: '/m2/status',
+    /** With `userIds`, `orphanRows` is 0 and `objects` is still the whole bucket. */
+    query: z.object({ userIds }),
     response: z.object({
       success: z.literal(true),
       total: z.number(),

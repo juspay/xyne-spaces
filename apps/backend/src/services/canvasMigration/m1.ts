@@ -17,7 +17,7 @@ import { writeCanvasEdit, writeCanvasRowContent } from '@/bypassAcl/ysweetServic
 import { convertBlockNoteToMarkdown } from '@/services/canvasService';
 import { getEncryptionProvider, type CanvasBlobEnvelope } from '@/services/encryption';
 import { redisService } from '@/services/redisService';
-import { canvasKeyOrgId, withCanvasWriteLock } from '@/utils/canvasContentWriter';
+import { canvasKeyOrgId, isEmptyDoc, withCanvasWriteLock } from '@/utils/canvasContentWriter';
 import { logger } from '@/utils/logger';
 import { getServerEditor, YSWEET_XML_FRAGMENT, YSweetHttpError, ysweetCloseSessions, ysweetGetAsUpdate, ysweetUpdateDoc } from '@/utils/ysweetUtils';
 import { CANVAS_MIGRATION_STOP_KEY } from './m2';
@@ -51,9 +51,8 @@ export function docOf(state: Uint8Array): Y.Doc {
   return doc;
 }
 
-const isEmpty = (doc: Y.Doc) => doc.store.clients.size === 0;
 const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64');
-const envelope = (b: CanvasBlob): CanvasBlobEnvelope => ({ _enc: 'v1', keyVersion: b.keyVersion, data: b.data });
+const envelope = (b: CanvasBlob): CanvasBlobEnvelope => ({ _enc: 'v1', data: b.data });
 
 /** Items the state vector covers that are still alive: the pre-migration (plaintext) items. Same as the browser's. */
 function liveItemsBelow(doc: Y.Doc, sv: Uint8Array): Y.Item[] {
@@ -108,7 +107,7 @@ async function backup(row: CanvasRow, state: Uint8Array, versions: VersionRow[])
     && (await stateHash(docOf(oldState))) === (await stateHash(docOf(state)));
 }
 
-type Source = { clone: true; blocks: unknown[] } | { clone: false; blocks: unknown[] };
+type Source = { clone: boolean; blocks: unknown[] };
 
 const liveBlocks = (doc: Y.Doc) => getServerEditor().yDocToBlocks(doc, YSWEET_XML_FRAGMENT) as unknown[];
 const hasFragment = (doc: Y.Doc) => doc.getXmlFragment(YSWEET_XML_FRAGMENT).length > 0;
@@ -281,7 +280,7 @@ async function fillEmptyDoc(kind: 'L5' | 'L6', row: CanvasRow, step: Step) {
   // The browser's applied tag is sealed in the doc and the backend cannot open it, so a non-empty doc stays manual.
   const update = await withCanvasWriteLock(row.id, async () => {
     // no stored state of the doc at reply time exists, so only an empty doc is known to be unchanged
-    if (!isEmpty(docOf(await ysweetGetAsUpdate(row.id)))) {
+    if (!isEmptyDoc(await ysweetGetAsUpdate(row.id))) {
       step.name = 'manual';
       throw new Error('the doc has content the blob would replace: check by hand');
     }
@@ -331,7 +330,7 @@ async function migrateCanvas(canvasId: string, dryRun: boolean, failures: M1Fail
   const step: Step = { name: 'read' };
   try {
     const [state, versions] = await Promise.all([ysweetGetAsUpdate(row.id), readCanvasMigrationVersions(row.workspaceId, row.id)]);
-    const head = headState(row, isEmpty(docOf(state)));
+    const head = headState(row, isEmptyDoc(state));
     const oldVersions = versions.filter(v => !isCanvasVersionV2(v.content)).length;
     const states = [...(head ? [head] : []), ...(oldVersions ? ['L4'] : [])];
     if (states.length === 0) return { kind: 'clean', states };
@@ -366,9 +365,9 @@ async function migrateCanvas(canvasId: string, dryRun: boolean, failures: M1Fail
   }
 }
 
-/** One page of canvases by id, every workspace, no filter. A stop ends the page; its cursor resumes at the first unfinished canvas. */
-export async function runM1(opts: { dryRun: boolean; batchSize: number; cursor: string | null; concurrency: number }) {
-  const page = await readCanvasMigrationPage(opts.cursor, opts.batchSize);
+/** One page of canvases by id, every workspace, or only those `userIds` created. A stop ends the page; its cursor resumes at the first unfinished canvas. */
+export async function runM1(opts: { dryRun: boolean; batchSize: number; cursor: string | null; concurrency: number; userIds?: string[] }) {
+  const page = await readCanvasMigrationPage(opts.cursor, opts.batchSize, opts.userIds);
   const limit = pLimit(opts.concurrency);
   const failures: M1Failure[] = [];
   const byState: Record<string, number> = {};
@@ -397,8 +396,8 @@ export async function runM1(opts: { dryRun: boolean; batchSize: number; cursor: 
 }
 
 /** What is left, by Prisma counts. L6 needs a y-sweet read per canvas, so only a run (dryRun) counts it. */
-export async function statusM1() {
-  const { canvases, ...left } = await countCanvasMigrationLeft();
+export async function statusM1(userIds?: string[]) {
+  const { canvases, ...left } = await countCanvasMigrationLeft(userIds);
   return {
     canvases,
     left,

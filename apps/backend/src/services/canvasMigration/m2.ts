@@ -11,10 +11,10 @@ import { getStorageService } from '@/services/storage';
 export const CANVAS_MIGRATION_STOP_KEY = 'canvas-migration:stop';
 
 type VersionRow = { id: string; canvasId: string; workspaceId: string; content: unknown };
-type Page = { batchSize: number; cursor: string | null };
+type Page = { batchSize: number; cursor: string | null; userIds?: string[] };
 
-async function readPage({ batchSize, cursor }: Page) {
-  const { rows, scanned, lastId } = await readCanvasVersionMigrationPage(cursor, batchSize);
+async function readPage({ batchSize, cursor, userIds }: Page) {
+  const { rows, scanned, lastId } = await readCanvasVersionMigrationPage(cursor, batchSize, userIds);
   return { rows: rows as VersionRow[], scanned, orphanRows: scanned - rows.length, lastId };
 }
 
@@ -74,12 +74,12 @@ export async function verifyM2(opts: Page) {
   return { scanned, matched, notV2, orphanRows, missing, mismatches, failures, nextCursor: lastId, done: scanned < opts.batchSize };
 }
 
-/** Totals from the DB and one bucket listing. Mismatches come from verify. */
-export async function statusM2() {
+/** Totals from the DB and one bucket listing (`objects` is always the whole bucket). Mismatches come from verify. */
+export async function statusM2(userIds?: string[]) {
   const bucket = config.gcs.canvasVersionsBucketName;
   // an empty name would list the default bucket
   if (!bucket) throw new Error('GCS_CANVAS_VERSIONS_BUCKET_NAME is not set');
-  const [{ total, orphanRows, v2Rows }, objects] = await Promise.all([countCanvasVersionsM2(), getStorageService(bucket).listFiles('')]);
+  const [{ total, orphanRows, v2Rows }, objects] = await Promise.all([countCanvasVersionsM2(userIds), getStorageService(bucket).listFiles('')]);
   const objectIds = new Set(objects.map(f => f.name.slice(f.name.indexOf('/') + 1, -'.json'.length)));
   const withObject = v2Rows.filter(r => objectIds.has(r.id)).length;
   return { total, v2: v2Rows.length, notV2: total - orphanRows - v2Rows.length, orphanRows, withObject, missing: v2Rows.length - withObject, objects: objects.length };

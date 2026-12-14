@@ -10,6 +10,8 @@ import { runM1, setM1Stopped, statusM1 } from '@/services/canvasMigration/m1';
 import { restoreM1 } from '@/services/canvasMigration/restore';
 
 const backfillAdmin = { backfillAdmin: resourceAccess(BACKFILL_ADMIN_RESOURCE, AccessType.ADMIN) };
+/** Only the canvases these users created. A query string gives `a,b` or a repeated key. */
+export const userIds = z.preprocess(v => (typeof v === 'string' ? v.split(',') : v), z.array(z.string().min(1)).min(1).max(100)).optional();
 
 /** POST /admin/canvas-migration/m1/run */
 export const canvasMigrationM1Run = controller(api.admin.canvasMigration.m1Run, { checks: backfillAdmin }, async (input) => {
@@ -18,6 +20,7 @@ export const canvasMigrationM1Run = controller(api.admin.canvasMigration.m1Run, 
     batchSize: z.number().int().min(1).max(500).default(50),
     cursor: z.string().nullable().default(null),
     concurrency: z.number().int().min(1).max(10).default(1),
+    userIds,
   }).parse(input.body ?? {});
   logger.info('[canvas-migration] m1 run called', { actorId: input.user?.id, ...opts });
   const result = await runM1(opts);
@@ -26,10 +29,11 @@ export const canvasMigrationM1Run = controller(api.admin.canvasMigration.m1Run, 
 });
 
 /** GET /admin/canvas-migration/status */
-export const canvasMigrationStatus = controller(api.admin.canvasMigration.status, { checks: backfillAdmin }, async () => ({
-  success: true as const,
-  ...(await statusM1()),
-}));
+export const canvasMigrationStatus = controller(api.admin.canvasMigration.status, { checks: backfillAdmin }, async (input) => {
+  const opts = z.object({ userIds }).parse(input.query ?? {});
+  logger.info('[canvas-migration] m1 status called', { actorId: input.user?.id, ...opts });
+  return { success: true as const, ...(await statusM1(opts.userIds)) };
+});
 
 /** POST /admin/canvas-migration/restore */
 export const canvasMigrationRestore = controller(api.admin.canvasMigration.restore, { checks: backfillAdmin }, async (input) => {

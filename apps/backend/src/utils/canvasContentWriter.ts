@@ -115,7 +115,7 @@ export async function writeCanvasContent(
   }
 }
 
-function isEmptyDoc(state: Uint8Array): boolean {
+export function isEmptyDoc(state: Uint8Array): boolean {
   const doc = new Y.Doc();
   if (state.length > 0) Y.applyUpdate(doc, state);
   const sv = Y.encodeStateVector(doc);
@@ -151,7 +151,7 @@ export async function replaceBlocksDiff(canvasId: string, blocks: BlockNoteBlock
     getServerEditor().blocksToYXmlFragment(blocks as never, fragment);
   });
   // a diff, so Enc remaps only this write's client ids.
-  return { state, diff: Y.encodeStateAsUpdate(doc, sv), empty: sv.length === 1 && sv[0] === 0 };
+  return { state, diff: Y.encodeStateAsUpdate(doc, sv), empty: isEmptyDoc(state) };
 }
 
 async function writeOnce(

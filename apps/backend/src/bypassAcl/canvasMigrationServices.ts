@@ -11,17 +11,21 @@ import { asSystem, inWorkspace, transaction } from './base';
 // array_contains [] compiles to `@> '[]' AND jsonb_typeof = 'array'`: plain blocks only.
 const plainBlocks = { array_contains: [] } satisfies Prisma.JsonFilter;
 
-/** M1 work left in every workspace. L4 is total minus v2: a `NOT path` filter drops rows without the key. */
-export function countCanvasMigrationLeft() {
+// no ids: every canvas
+const byCreator = (userIds?: string[]) => (userIds ? { createdBy: { in: userIds } } : {}) satisfies Prisma.CanvasWhereInput;
+
+/** M1 work left in every workspace, or in the canvases these users created. L4 is total minus v2: a `NOT path` filter drops rows without the key. */
+export function countCanvasMigrationLeft(userIds?: string[]) {
   return asSystem(['Canvas', 'CanvasVersion'], 'canvas migration M1 status: counts across every workspace', async () => {
+    const c = byCreator(userIds);
     const [canvases, L1, L2, L3, versions, v2, L5] = await Promise.all([
-      db.canvas.count(),
-      db.canvas.count({ where: { content: plainBlocks, isCollaborative: true } }),
-      db.canvas.count({ where: { content: { path: ['_migrating'], equals: 'v1' } } }),
-      db.canvas.count({ where: { content: plainBlocks, isCollaborative: false } }),
-      db.canvasVersion.count({ where: { canvas: { is: {} } } }),
-      db.canvasVersion.count({ where: { canvas: { is: {} }, content: { path: ['v'], equals: 2 } } }),
-      db.canvas.count({ where: { AND: [{ content: { path: ['_enc'], equals: 'v1' } }, { content: { path: ['apply'], equals: 'markdown' } }] } }),
+      db.canvas.count({ where: c }),
+      db.canvas.count({ where: { ...c, content: plainBlocks, isCollaborative: true } }),
+      db.canvas.count({ where: { ...c, content: { path: ['_migrating'], equals: 'v1' } } }),
+      db.canvas.count({ where: { ...c, content: plainBlocks, isCollaborative: false } }),
+      db.canvasVersion.count({ where: { canvas: { is: c } } }),
+      db.canvasVersion.count({ where: { canvas: { is: c }, content: { path: ['v'], equals: 2 } } }),
+      db.canvas.count({ where: { ...c, AND: [{ content: { path: ['_enc'], equals: 'v1' } }, { content: { path: ['apply'], equals: 'markdown' } }] } }),
     ]);
     return { canvases, L1, L2, L3, L4: versions - v2, L5 };
   });
@@ -118,16 +122,20 @@ export function readCanvasMigrationRow(canvasId: string) {
   );
 }
 
-export function readCanvasMigrationPage(cursor: string | null, take: number) {
+export function readCanvasMigrationPage(cursor: string | null, take: number, userIds?: string[]) {
   return asSystem(['Canvas'], 'canvas migration M1 walks every canvas', async () =>
-    await db.canvas.findMany({ where: cursor ? { id: { gt: cursor } } : {}, select: { id: true }, orderBy: { id: 'asc' }, take }),
+    await db.canvas.findMany({ where: { ...byCreator(userIds), ...(cursor ? { id: { gt: cursor } } : {}) }, select: { id: true }, orderBy: { id: 'asc' }, take }),
   );
 }
 
-/** One page of version rows by id, every workspace. No DB FK: rows of a canvas already deleted are only counted. */
-export function readCanvasVersionMigrationPage(cursor: string | null, take: number) {
+/** One page of version rows by id, every workspace. No DB FK: rows of a canvas already deleted are only counted, and left out with `userIds`. */
+export function readCanvasVersionMigrationPage(cursor: string | null, take: number, userIds?: string[]) {
   return asSystem(['CanvasVersion', 'Canvas'], 'canvas migration M2 spans every workspace', async () => {
-    const page = await db.canvasVersion.findMany({ where: cursor ? { id: { gt: cursor } } : {}, select: { id: true }, orderBy: { id: 'asc' }, take });
+    const page = await db.canvasVersion.findMany({
+      where: { ...(userIds ? { canvas: { is: byCreator(userIds) } } : {}), ...(cursor ? { id: { gt: cursor } } : {}) },
+      select: { id: true }, orderBy: { id: 'asc' },
+      take,
+    });
     const rows = await db.canvasVersion.findMany({
       where: { id: { in: page.map(r => r.id) }, canvas: { is: {} } },
       select: { id: true, canvasId: true, workspaceId: true, content: true },
@@ -137,12 +145,14 @@ export function readCanvasVersionMigrationPage(cursor: string | null, take: numb
   });
 }
 
-export function countCanvasVersionsM2() {
+/** With `userIds`, orphan rows have no creator: left out, `orphanRows` is 0. */
+export function countCanvasVersionsM2(userIds?: string[]) {
   return asSystem(['CanvasVersion', 'Canvas'], 'canvas migration M2 status: counts across every workspace', async () => {
+    const own = userIds ? { canvas: { is: byCreator(userIds) } } : {};
     const [total, orphanRows, v2Rows] = await Promise.all([
-      db.canvasVersion.count(),
-      db.canvasVersion.count({ where: { canvas: { isNot: {} } } }),
-      db.canvasVersion.findMany({ where: { content: { path: ['v'], equals: 2 }, canvas: { is: {} } }, select: { id: true } }),
+      db.canvasVersion.count({ where: own }),
+      userIds ? 0 : db.canvasVersion.count({ where: { canvas: { isNot: {} } } }),
+      db.canvasVersion.findMany({ where: { content: { path: ['v'], equals: 2 }, canvas: { is: byCreator(userIds) } }, select: { id: true } }),
     ]);
     return { total, orphanRows, v2Rows };
   });

@@ -574,7 +574,7 @@ export const CollaborativeCanvasEditor = forwardRef<
       (blocks: unknown[]): void => replaceNow(blocks as PartialBlock[]),
       [replaceNow],
     );
-    useCanvasDbSnapshot({
+    const isPreparingCanvas = useCanvasDbSnapshot({
       docId,
       doc,
       provider,
@@ -895,8 +895,15 @@ export const CollaborativeCanvasEditor = forwardRef<
           >
             <CanvasWidthHandles surfaceRef={containerRef} />
             {header}
+            {isPreparingCanvas && (
+              <div className='absolute inset-0 z-10 flex items-center justify-center gap-2 text-sm text-muted-foreground'>
+                <Loader2 size={16} className='animate-spin' />
+                Preparing canvas…
+              </div>
+            )}
             <div
-              className='blocknote-editor-wrapper w-full max-w-full'
+              className={`blocknote-editor-wrapper w-full max-w-full ${isPreparingCanvas ? 'invisible' : ''}`}
+              aria-hidden={isPreparingCanvas}
               style={{
                 wordBreak: 'break-word',
                 overflowWrap: 'break-word',
