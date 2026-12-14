@@ -5,7 +5,7 @@ import type { SealedChatMessage } from '@/services/encryption/egress';
 import { chatCompletion } from '@/services/llm/llmTransport';
 import { JoinedSealed, type ShapedSealed, sealedJson, shaped } from '@/services/llm/sealedPrompt';
 import { logLLMCallStart } from '@/agents/agentLogger';
-import { formatErrors, validate } from '@/services/entityExtraction/pipeline';
+import { formatErrors, validate } from '@/services/radar/radarSchemaValidate';
 
 const TAG = '[RADAR-PARSER]';
 const AGENT_NAME = 'RadarParser';

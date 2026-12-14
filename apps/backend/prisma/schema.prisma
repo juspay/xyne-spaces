@@ -2388,6 +2388,7 @@ model Email {
   updatedAt DateTime @updatedAt
 
   channel Channel @relation(fields: [channelId], references: [id]) // emulated (relationMode="prisma"), no DB FK
+  tags    Tag[]   @relation("EmailTags") // desk-email tags (Tag.sourceType = 'desk-email'), emulated, no DB FK
   @@unique([externalMessageId, channelId])
   @@index([conversationId])
   @@index([externalThreadId])
@@ -4259,6 +4260,9 @@ model CollectionItem {
   deletedAt        DateTime?
 
   collection  Collection @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+  // The file's Docling scheduler row, when it has one (most items have none). Emulated
+  // (relationMode="prisma"), no DB FK. Restrict: a Prisma Docling-file delete fails while items point at it.
+  doclingFile DoclingAsyncFile @relation("CollectionItemDoclingFile", fields: [fileId], references: [fileId], onDelete: Restrict, onUpdate: Restrict)
 
   @@index([fileId], map: "idx_items_file_id")
   @@index([rootCollectionId, isLatest, deletedAt, createdAt, id], map: "idx_items_root_collection_latest")
@@ -5200,6 +5204,10 @@ model Tag {
   updatedAt   DateTime
   isDeleted   Boolean
 
+  // sourceId is an email's id only when sourceType = 'desk-email': filter sourceType on every use.
+  // Emulated (relationMode="prisma"), no DB FK. Restrict: a Prisma email delete fails while it has tags.
+  email Email @relation("EmailTags", fields: [sourceId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
   @@index([sourceId, sourceType, tagCategory])
   @@index([workspaceId, sourceType, configKey, tagCategory, tag])
   @@map("tags")
@@ -5285,6 +5293,8 @@ model DoclingAsyncFile {
   updatedAt        DateTime  @default(now()) @updatedAt @map("updated_at")
 
   parts DoclingAsyncPart[]
+
+  collectionItems CollectionItem[] @relation("CollectionItemDoclingFile") // every version of this file; emulated, no DB FK
 
   @@index([status, availableAt, basePriority, createdAt], map: "docling_async_files_status_priority_idx")
   @@index([status, leaseUntil], map: "docling_async_files_active_status_idx")

@@ -1,13 +1,8 @@
 /**
- * Minimal JSON Schema validator — only the subset the framework's schemas use
+ * Minimal JSON Schema validator — only the subset radar's output schemas use
  * (object, array, string, integer, number, boolean, enum, required,
- * additionalProperties: false).
- *
- * This exists so the LlmClient contract is real rather than aspirational: the
- * framework requires that an out-of-schema type is *rejected and retried*,
- * not leniently parsed. A provider that ignores `response_format` will happily
- * return a plausible wrong shape, and without this it would flow straight into
- * the registry.
+ * additionalProperties: false). An out-of-schema LLM answer is rejected, not
+ * leniently parsed.
  */
 
 export interface ValidationError {

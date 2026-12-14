@@ -325,27 +325,6 @@ const envSchema = Joi.object({
   // LiteLLM Configuration for AI Agents
   LITELLM_BASE_URL: Joi.string().default(''),
   LITELLM_API_KEY: Joi.string().allow('').default(''),
-  // OFF by default — entity extraction is an opt-in LLM cost per thread.
-  ENABLE_ENTITY_EXTRACTION: Joi.boolean().default(false),
-  ENTITY_EXTRACTION_MODEL: Joi.string().default('open-fast'),
-  ENTITY_EXTRACTION_CONCURRENCY: Joi.number().default(2),
-  // How long a thread's job sits delayed before it runs. This is the debounce
-  // window: every message on the thread inside it collapses into one job, so a
-  // busy thread costs one extraction per window, not one per message.
-  ENTITY_EXTRACTION_DEBOUNCE_MS: Joi.number().default(15 * 60 * 1000),
-  // Org-level framing prepended to the mention-extraction prompt, so the model
-  // knows whose data it is reading. Fixes identity-relative errors like listing
-  // the org itself as an external ORGANISATION, and sharpens ORG vs MERCHANT.
-  ENTITY_EXTRACTION_ORG_CONTEXT: Joi.string()
-    .allow('')
-    .default(
-      'The data belongs to Juspay, a payments orchestration company. Juspay routes and ' +
-        'processes online transactions for its merchant clients across many payment gateways, ' +
-        'payment methods, card networks and banks. MERCHANTS are Juspay customers who use it to ' +
-        'accept payments. Payment gateways/PSPs, card networks, banks and regulators such as NPCI ' +
-        'are external ecosystem entities. Juspay itself is the operator, NOT an external ' +
-        'organisation — never classify Juspay (or its own products/teams) as ORGANISATION.'
-    ),
   ASK_AI_LITELLM_API_KEY: Joi.string().allow('').default(''),
   // Document outline generation (BaseStrategy.buildDocumentOutline) — an extra LLM
   // call per ingested document. Disable independently of the shared LiteLLM config.
@@ -1287,15 +1266,6 @@ export const config = {
     serverToken: envVars.Y_SWEET_SERVER_TOKEN,
     storagePrefix: envVars.Y_SWEET_STORAGE_PREFIX,
     contentEncryption: envVars.CANVAS_CONTENT_ENCRYPTION_ENABLED,
-  },
-  entityExtraction: {
-    enabled: envVars.ENABLE_ENTITY_EXTRACTION,
-    model: envVars.ENTITY_EXTRACTION_MODEL,
-    // A single extraction call takes 20-75s on this endpoint. Raising this
-    // makes calls contend and time out rather than finish faster.
-    concurrency: envVars.ENTITY_EXTRACTION_CONCURRENCY,
-    debounceMs: envVars.ENTITY_EXTRACTION_DEBOUNCE_MS,
-    orgContext: envVars.ENTITY_EXTRACTION_ORG_CONTEXT,
   },
 
   litellm: {

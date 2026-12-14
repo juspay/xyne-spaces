@@ -4,7 +4,6 @@ import { BaseVespaHandler } from '../core/base-handler';
 import type { VespaQueueHandler } from '../core/types';
 import type { QueryContext } from '../../acl/core/types';
 import { messageSchema } from '@/vespa/src/types';
-import { entityExtractionQueue } from '@/queues/entityExtractionQueue';
 import { messageClassificationQueue } from '@/queues/messageClassificationQueue';
 
 type MessagesSchema = Schema['tables']['messages'];
@@ -20,8 +19,7 @@ export class MessagesVespaHandler extends BaseVespaHandler<'messages'> {
   }
 
   onInsert(args: InsertValue<MessagesSchema>, _tx: Transaction<Schema>): VespaQueueHandler[] {
-    // Fire-and-forget: both are guarded internally and must never affect ingestion.
-    void entityExtractionQueue.enqueueForMessage(args.conversationId);
+    // Fire-and-forget: guarded internally and must never affect ingestion.
     void messageClassificationQueue.enqueueForMessage(args.conversationId);
     return [{
       schema: messageSchema,
@@ -41,7 +39,6 @@ export class MessagesVespaHandler extends BaseVespaHandler<'messages'> {
   }
 
   onUpsert(args: UpsertValue<MessagesSchema>, _tx: Transaction<Schema>): VespaQueueHandler[] {
-    void entityExtractionQueue.enqueueForMessage(args.conversationId);
     return [{
       schema: messageSchema,
       jobType: 'feed',

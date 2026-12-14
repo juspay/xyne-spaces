@@ -52,7 +52,6 @@ import { emailClassificationQueue } from '@/queues/emailClassificationQueue';
 import { autoDraftWorker } from '@/workers/autoDraftWorker';
 // Disabled (LLM)
 // import { radarExecutionWorker } from '@/workers/radarExecutionWorker';
-// import { entityExtractionWorker } from '@/workers/entityExtractionWorker';
 // import { aiProvisioningWorker } from '@/workers/aiProvisioningWorker';
 import { tagGenerationPipeline, registerDeskEmailTags, DESK_EMAIL_SOURCE_TYPE, enqueueTagVespaRefeed } from '@/tags';
 import { emitTagGenerated } from '@/automations/triggers/tag-generated.trigger';
@@ -402,14 +401,6 @@ class WorkerService {
 
       logger.info('Starting auto draft worker...');
       await autoDraftWorker.start();
-
-      // Disabled (LLM)
-      // if (appConfig.entityExtraction.enabled) {
-      //   logger.info('Starting entity extraction worker...');
-      //   await entityExtractionWorker.start();
-      // } else {
-      //   logger.info('Entity extraction is disabled; skipping worker startup');
-      // }
 
       if (appConfig.enableTagGenerationPipeline) {
         logger.info('Initializing tag generation pipeline...');
