@@ -53,6 +53,12 @@ import { defineRequestContract, type RequestContract } from '../core/define.js';
 import { derive } from '../core/extractors.js';
 import { unreadableString } from '../core/unreadable-string.js';
 
+/**
+ * A Claw device signature (`<device id>.<payload>.<signature>`, base64url parts) approving the
+ * agent runs a message starts (backend claw/runApproval.ts).
+ */
+const clawRunApproval = z.string().min(1).max(4096).regex(/^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/);
+
 // JSON as Zero's ReadonlyJSONValue, which this package cannot import.
 type Json = string | number | boolean | null | readonly Json[] | { readonly [key: string]: Json | undefined };
 // a block is any JSON object: BlockNote owns its shape. Unlisted keys are kept, not checked.
@@ -1166,7 +1172,7 @@ export const mutatorContracts = {
       attachmentIds: z.array(z.string()).optional(),
       entityLinkContext: entityLinkContextSchema.optional(),
       /** Server-only: the sender's Claw run approval (claw/runApproval.ts); not stored with the message. */
-      clawRunApproval: z.string().max(4096).optional(),
+      clawRunApproval: clawRunApproval.optional(),
     }),
   }),
 
@@ -1781,7 +1787,7 @@ export const mutatorContracts = {
       childConversationId: z.string().optional(),
       attachmentIds: z.array(z.string()).optional(),
       /** Server-only: the sender's Claw run approval (claw/runApproval.ts); not stored with the message. */
-      clawRunApproval: z.string().max(4096).optional(),
+      clawRunApproval: clawRunApproval.optional(),
     }),
   }),
 

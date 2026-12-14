@@ -172,7 +172,8 @@ const cursors: Record<string, number> = {};
  * set configured, returns it unchanged (non-rotated templates are untouched).
  */
 export function rotateTemplate(base: string): string {
-  const variants = ROTATION_SETS[base];
+  // own members only, as in isSameTemplateFamily below
+  const variants = Object.hasOwn(ROTATION_SETS, base) ? ROTATION_SETS[base] : undefined;
   if (!variants || variants.length === 0) return base;
   // Seed at a random offset rather than 0 — see the note on `cursors` above.
   const n = cursors[base] ?? Math.floor(Math.random() * variants.length);
@@ -190,7 +191,8 @@ export function rotateTemplate(base: string): string {
 export function isSameTemplateFamily(candidate: string | undefined, base: string): boolean {
   if (!candidate) return false;
   if (candidate === base) return true;
-  const variants = ROTATION_SETS[base];
+  // own members only: a template named like something every object has ("constructor") has no variants
+  const variants = Object.hasOwn(ROTATION_SETS, base) ? ROTATION_SETS[base] : undefined;
   return !!variants && variants.includes(candidate);
 }
 

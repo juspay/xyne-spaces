@@ -485,18 +485,6 @@ export type ResolveSdlcAgentRepositoryInput = z.infer<
   typeof resolveSdlcAgentRepositorySchema
 >;
 
-export const bootstrapSdlcRuntimeCredentialSchema = z
-  .object({
-    repoId: z.string().min(1),
-    sandboxId: z.string().min(1).max(256),
-    sandboxPublicKey: z.string().min(32).max(1024),
-    ...sdlcRunAuthorityFields,
-  });
-
-export type BootstrapSdlcRuntimeCredentialInput = z.infer<
-  typeof bootstrapSdlcRuntimeCredentialSchema
->;
-
 export interface SdlcEnvironmentRow {
   repoId: string;
   name: string;
@@ -519,16 +507,6 @@ export interface SdlcSandboxProfileList {
   profiles: SdlcSandboxProfile[];
   /** Repos the viewer may add a profile to. */
   canCreateRepoIds: string[];
-}
-
-export interface SdlcSandboxGitCredential {
-  provider: SdlcVcsProvider;
-  host: string;
-  cloneUrl: string;
-  username: string;
-  password: string;
-  accountName: string;
-  accountEmail: string;
 }
 
 export type ListSdlcEntityLinksInput = z.infer<typeof listSdlcEntityLinksSchema>;

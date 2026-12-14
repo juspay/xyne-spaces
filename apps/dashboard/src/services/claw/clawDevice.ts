@@ -5,13 +5,14 @@
  */
 import axios from 'axios';
 import {
+  cardRunSignature,
   connectionSignatureHeaders,
   currentDevice,
   deviceClient,
   forgetDevice,
   HttpError,
-  runSignature,
   toolSignature,
+  type CardClick,
   type ConnectionDelegation,
   type ConnectionFeature,
   type ConnectionOwner,
@@ -175,15 +176,17 @@ export function clawToolSignature(
 }
 
 /**
- * The device signature that lets a run start in `conversationId` — the same proof sending a
- * message makes. Answering a card continues the task in a run the SERVER starts, which has no
- * browser of its own: sign it here, from the click, and the continuation needs no second step.
+ * The device signature that approves the run one card click starts (`runSignature` in the flow
+ * action): `click` on the card in `messageId`, in `conversationId`. Like a write, approves this
+ * browser first from the same click when it has to.
  */
-export function clawRunSignature(
+export function clawCardRunSignature(
   conversationId: string,
+  messageId: string,
+  click: CardClick,
   user: ClawPasskeyUser = signedInPasskeyUser(),
 ): Promise<string> {
-  return signWithClawDevice(() => runSignature(conversationId), user);
+  return signWithClawDevice(() => cardRunSignature(conversationId, messageId, click), user);
 }
 
 /**

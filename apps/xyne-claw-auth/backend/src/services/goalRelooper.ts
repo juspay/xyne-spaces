@@ -14,7 +14,6 @@
  */
 
 import { activeGoalRepository } from "../repositories/activeGoalRepository.js";
-import { NEXT_TURN_TASK_TEMPLATE } from "../loop-graph/specs/goal.js";
 import type { Prisma } from "@prisma/client";
 
 export const GOAL_CONDITION_MAX_LENGTH = 2_000;
@@ -31,7 +30,6 @@ export type SlashIntercept =
   | {
       kind: "goalStarted";
       condition: string;
-      firstTurnTask: string;
       replyToUser: string;
       providerOverride?: { provider: string; model?: string };
     }
@@ -43,8 +41,8 @@ export type SlashIntercept =
  * Decide what to do with a user message that may or may not be a slash
  * command. Returns one of:
  *   - "goalStarted"      : caller should record the goal, then run claw with
- *                          firstTurnTask AS the task (DO post replyToUser
- *                          first as an acknowledgement).
+ *                          the user's /goal message as the task (DO post
+ *                          replyToUser first as an acknowledgement).
  *   - "goalStatusReply"  : caller should post replyToUser and return — DO NOT
  *                          run claw for this message.
  *   - "goalCleared"      : caller should post replyToUser and return — DO NOT
@@ -95,12 +93,11 @@ export async function handleSlashCommandBeforeRun(args: {
   if (command.kind !== "goalStart") return { kind: "passthrough" };
 
   // goalStart — the caller still has to record the row with the run-dispatch
-  // payload (only they assemble it). We surface the condition + the first
-  // turn's task here so the caller doesn't need to know the wording.
+  // payload (only they assemble it). The first turn is the user's own /goal
+  // message, sent unchanged; the runtime expands the /goal command.
   return {
     kind: "goalStarted",
     condition: command.condition,
-    firstTurnTask: NEXT_TURN_TASK_TEMPLATE(command.condition),
     ...(command.providerOverride ? { providerOverride: command.providerOverride } : {}),
     // Don't echo the condition back — the user just typed it, the thread
     // already contains it. A short, fixed ack keeps the thread clean even

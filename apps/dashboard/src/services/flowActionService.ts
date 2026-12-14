@@ -7,6 +7,7 @@ import {
   type FlowDefinition,
 } from '@xyne/shared';
 import type { ToolCall } from '../../../../packages/xyne-claw-shared/browser/device';
+import { cardClickStartsRun } from '../../../../packages/xyne-claw-shared/src/flow/card-runs';
 
 export const flowActionService = {
   /**
@@ -21,11 +22,10 @@ export const flowActionService = {
     messageId: string;
     conversationId: string;
     applyToDraft?: boolean;
-    /**
-     * This browser's proof: over a write card's tool call (signedWriteAction), or over the run
-     * a question card's answers continue into (startsSignedContinuation).
-     */
+    /** This browser's signature over a write card's tool call (signedWriteAction). */
     deviceSignature?: string;
+    /** This browser's signature for the Claw agent run the click starts (signedCardRun). */
+    runSignature?: string;
   }): Promise<AppActionResponse> => {
     // Ephemeral cards are never persisted, so the server cannot look up which app
     // owns this one. It signs a token into the flow's `data` at post time and
@@ -45,6 +45,7 @@ export const flowActionService = {
       },
       ...(params.applyToDraft ? { applyToDraft: true } : {}),
       ...(params.deviceSignature ? { deviceSignature: params.deviceSignature } : {}),
+      ...(params.runSignature ? { runSignature: params.runSignature } : {}),
     };
 
     const response = await apiInstance.post('/flow/action', body);
@@ -67,22 +68,6 @@ const SIGNED_WRITE_ACTIONS = new Set([
   'retry-write',
   'retry-continue',
 ]);
-
-/**
- * Whether submitting this card continues the task in a run claw-auth starts for us
- * (flow-action.ts, actionType "user-answer" on the /ai surface — dispatchXyneAiContinuationRun).
- * That run needs a signature of this browser's and the server has none of its own, so the
- * click signs for the conversation. Every other card returns false: no needless passkey work.
- */
-export function startsSignedContinuation(
-  flowJSON: FlowDefinition,
-  type: 'submit' | 'inputChange',
-): boolean {
-  const data = flowJSON.data;
-  return (
-    type === 'submit' && data?.['actionType'] === 'user-answer' && data['surface'] === 'xyne-ai'
-  );
-}
 
 /**
  * The tool call a Claw write card's `actionId` would run, when it runs one: the card's
@@ -117,4 +102,35 @@ export function signedWriteAction(
     agent: text(data['agentSlug']),
     subagent: text(data['subagentId']),
   };
+}
+
+/** A card click that starts a Claw agent run: what the clicking browser signs for it. */
+export interface CardRun {
+  /** The conversation the run starts in. */
+  conversation: string;
+  /** The card's message. */
+  message: string;
+  action: string;
+}
+
+/**
+ * The run a click on a Claw agent's card starts, when it starts one (cardClickStartsRun): in the
+ * card's `data.conversationId` (a write card's continuation runs in the card's own
+ * `conversationId`), answering the card's `messageId`. The clicking browser signs it with the
+ * values it sends (clawCardRunSignature); claw-auth starts the run only with that signature.
+ */
+export function signedCardRun(
+  flowJSON: FlowDefinition,
+  actionId: string,
+  conversationId: string,
+  messageId: string,
+): CardRun | null {
+  const data = flowJSON.data;
+  if (!data || !cardClickStartsRun(data['actionType'], actionId)) return null;
+  const cardConversation = data['conversationId'];
+  const conversation =
+    data['actionType'] !== 'write' && typeof cardConversation === 'string' && cardConversation
+      ? cardConversation
+      : conversationId;
+  return { conversation, message: messageId, action: actionId };
 }

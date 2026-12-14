@@ -14,10 +14,10 @@
 * uploading fixture file "sample-notes.txt" as attachment "attachment-other-ws" for stored user "user-10" dm "dm-prm-08-other"
 * switching to main browser
 * uploading fixture file "sample-notes.txt" as attachment "attachment-own" for stored user "user-13" dm "dm-prm-08-self"
-* sending zero mutation "conversations.send" with args "channelId=user:user-13.dms.dm-prm-08-self.id, content=Message with my own file, type=USER, conversationId=$uuid, messageId=$uuid, timestamp=$now, attachmentIds=[user:user-13.dms.dm-prm-08-self.attachments.attachment-own.id]"
-* verifying zero mutation succeeded
-* sending zero mutation "conversations.send" with args "channelId=user:user-13.dms.dm-prm-08-self.id, content=Message with a foreign file, type=USER, conversationId=$uuid, messageId=$uuid, timestamp=$now, attachmentIds=[user:user-10.dms.dm-prm-08-other.attachments.attachment-other-ws.id]"
-* verifying zero mutation was rejected with "not found in this workspace"
+* sending sync mutation "conversations.send" with args "channelId=user:user-13.dms.dm-prm-08-self.id, content=Message with my own file, type=USER, conversationId=$uuid, messageId=$uuid, timestamp=$now, attachmentIds=[user:user-13.dms.dm-prm-08-self.attachments.attachment-own.id]"
+* verifying sync mutation succeeded
+* sending sync mutation "conversations.send" with args "channelId=user:user-13.dms.dm-prm-08-self.id, content=Message with a foreign file, type=USER, conversationId=$uuid, messageId=$uuid, timestamp=$now, attachmentIds=[user:user-10.dms.dm-prm-08-other.attachments.attachment-other-ws.id]"
+* verifying sync mutation was rejected with "not found in this workspace"
 
 ## CHAT-PRM-14 Cannot start a DM with a user in another workspace
 * Using browser
@@ -47,7 +47,7 @@
 * typing "user:user-10.dms.dm-prm-15-other.messages.message-other-ws.id" key by key in "[data-testid='message-input']"
 * waiting for "[data-testid='send-message-button']" to be enabled
 * clicking on "[data-testid='send-message-button']"
-* waiting for zero sync to settle
+* waiting for sync engine to settle
 * waiting for "5" seconds
 * verifying text containing "user:user-10.dms.dm-prm-15-other.messages.message-other-ws.text" is not visible in "[data-testid='virtuoso-item-list']"
 * verifying text "View message" is visible in "[data-testid='virtuoso-item-list']"
@@ -59,6 +59,6 @@
 * creating dm "dm-prm-16-self" via API for user "user-13" with user "user-13"
 * sending POST to "/api/test/auth/logout" with args ""
 * verifying response status is "200"
-* sending zero mutation "conversations.send" with args "channelId=user:user-13.dms.dm-prm-16-self.id, content=Sent after the session ended, type=USER, conversationId=$uuid, messageId=$uuid, timestamp=$now"
+* sending sync mutation "conversations.send" with args "channelId=user:user-13.dms.dm-prm-16-self.id, content=Sent after the session ended, type=USER, conversationId=$uuid, messageId=$uuid, timestamp=$now"
 * verifying response status is "401"
 * Unauthenticated user opening "/chat" should land on login

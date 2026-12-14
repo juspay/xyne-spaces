@@ -17,14 +17,10 @@ import type {
   ValidationRule,
 } from '@xyne/shared';
 import { validateFlowDefinition, formatValidationErrors } from '@xyne/shared';
+import { flowActionService, signedCardRun, signedWriteAction } from '@/services/flowActionService';
 import {
-  flowActionService,
-  signedWriteAction,
-  startsSignedContinuation,
-} from '@/services/flowActionService';
-import {
+  clawCardRunSignature,
   clawProofErrorText,
-  clawRunSignature,
   clawToolSignature,
   ClawDeviceSigningError,
 } from '@/services/claw/clawDevice';
@@ -306,16 +302,33 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
             ? draftScope?.valuesForSubmit?.(validatedFlow, action.actionId)
             : null;
 
+        const values = draftValues
+          ? { ...stateRef.current.values, ...draftValues }
+          : stateRef.current.values;
+
         // A Claw write card's approve/retry runs the tool: this browser signs exactly that call
-        // (approving the browser with the passkey first, from this click, when it has to).
+        // (approving the browser with the passkey first, from this click, when it has to). A click
+        // that starts an agent run (continue after a write, answers, plan approval, a proposed
+        // agent run, a /goal) is signed too: the card's message, the action and these values.
         const writeCall =
           action.type === 'submit'
             ? signedWriteAction(validatedFlow, action.actionId, conversationId)
             : null;
+        const cardRun =
+          action.type === 'submit'
+            ? signedCardRun(validatedFlow, action.actionId, conversationId, messageId)
+            : null;
         let deviceSignature: string | undefined;
-        if (writeCall) {
+        let runSignature: string | undefined;
+        if (writeCall || cardRun) {
           try {
-            deviceSignature = await clawToolSignature(writeCall);
+            if (writeCall) deviceSignature = await clawToolSignature(writeCall);
+            if (cardRun) {
+              runSignature = await clawCardRunSignature(cardRun.conversation, cardRun.message, {
+                action: cardRun.action,
+                values,
+              });
+            }
           } catch (signError) {
             toast.error(
               signError instanceof ClawDeviceSigningError
@@ -324,28 +337,14 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
             );
             return false;
           }
-        } else if (startsSignedContinuation(validatedFlow, action.type)) {
-          // Unsigned is not a reason to drop the answers: the server still stores them and
-          // parks the continuation, and the turn offers to resume it (CONTINUATION_RESUMABLE).
-          // So submit either way — unlike a write, nothing runs here without the proof.
-          try {
-            deviceSignature = await clawRunSignature(conversationId);
-          } catch (signError) {
-            logger.warn(LogEvent.FRONTEND_ERROR, {
-              type: 'claw_device',
-              message: '[claw-device] answers submitted unsigned; the turn will offer to resume',
-              context: [String(signError)],
-            });
-          }
         }
 
         const response = await flowActionService.execute({
           ...(deviceSignature ? { deviceSignature } : {}),
+          ...(runSignature ? { runSignature } : {}),
           actionId: action.actionId,
           type: action.type,
-          values: draftValues
-            ? { ...stateRef.current.values, ...draftValues }
-            : stateRef.current.values,
+          values,
           flowJSON: validatedFlow,
           messageId,
           conversationId,

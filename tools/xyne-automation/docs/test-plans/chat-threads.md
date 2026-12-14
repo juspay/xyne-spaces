@@ -2,7 +2,7 @@
 
 Source: feature inventory of `apps/dashboard` + `apps/backend` (2026-10-15).
 Thread = a `conversation`; parent = `conversation.initialMessageId`; replies share `conversationId`.
-Writes go through Zero mutators (`messages.send/update/delete/react`, `conversations.*`), not REST.
+Writes go through sync mutators (`messages.send/update/delete/react`, `conversations.*`), not REST.
 
 ## Legend
 
@@ -57,7 +57,7 @@ Writes go through Zero mutators (`messages.send/update/delete/react`, `conversat
 | TH-17 | Send blocked while upload in flight | Attach large file → send immediately | Toast "Attachment is still uploading"; not sent | P2 | Step |
 | TH-18 | Reply in DM thread | Baseline DM → open thread → reply | Reply visible to both DM users | P1 | Step |
 | TH-19 | Reply in group DM thread | Group DM → reply in thread | All members see reply | P2 | Step |
-| TH-20 | Long reply (40,000 char limit) | Send reply > 40,000 visible chars | **Known gap**: Zero mutator doesn't enforce limit. Assert expected behavior with product (reject vs accept) | P2 | Step |
+| TH-20 | Long reply (40,000 char limit) | Send reply > 40,000 visible chars | **Known gap**: sync mutator doesn't enforce limit. Assert expected behavior with product (reject vs accept) | P2 | Step |
 | TH-21 | No nested threads | Hover a reply inside thread | No "Reply in thread" action on replies | P1 | Step |
 
 ## 3. "Send to channel"
@@ -147,7 +147,7 @@ Writes go through Zero mutators (`messages.send/update/delete/react`, `conversat
 | TH-110 | Non-member in public channel | Non-member opens thread deeplink | Join prompt instead of composer | P1 | Fixture |
 | TH-111 | Private channel non-member | Non-member opens deeplink | No access; server rejects send ("You need to be a participant…") | P1 | Fixture |
 | TH-112 | Archived channel thread | Open thread in archived channel | Banner "You are viewing a thread from an archived channel"; no composer, no edit, no call/ticket actions | P1 | Fixture |
-| TH-113 | Archived channel via API (**gap**) | Send reply via Zero push to archived channel | Should be rejected; server currently doesn't check `isArchived` | P2 | Fixture (API) |
+| TH-113 | Archived channel via API (**gap**) | Send reply via sync push to archived channel | Should be rejected; server currently doesn't check `isArchived` | P2 | Fixture (API) |
 | TH-114 | Deactivated DM thread | Open thread in DM with deactivated user | Read-only, no composer/header actions | P2 | Fixture |
 | TH-115 | Non-member cannot react | Non-member reacts via API | Rejected "Only member of the channel can react…" | P2 | Fixture (API) |
 
@@ -269,7 +269,7 @@ as `02_group-chat.spec`. Unless noted, all users are members of baseline `channe
 Multi-user notes:
 - Use unique temp browser names per scenario (`<user>-browser-<caseId>`), so parallel runs don't collide.
 - After switching browsers, wait on the specific reply text (`waiting for message with text … to appear`), not a fixed sleep.
-- For "simultaneous" cases (TH-152), send from each page without awaiting the sync in between, then `waiting for zero sync to settle` and assert on all pages.
+- For "simultaneous" cases (TH-152), send from each page without awaiting the sync in between, then `waiting for sync engine to settle` and assert on all pages.
 - Users not involved in a scenario may still be posting into `channel-1` from other scenarios: assert presence/order of *your* replies, never total counts in the channel.
 
 ---

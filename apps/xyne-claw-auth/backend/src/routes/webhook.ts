@@ -43,6 +43,8 @@ import { dispatchLocalHarnessRun, pinnedModelForProvider, resolveLocalHarnessTar
 import { expandSpacesMentions, resolveUnboundMentions } from "xyne-claw-shared/mcp/mention-transform";
 import { type RunDispatchResult } from "../lib/dispatch-run.js";
 import { RUN_APPROVAL_REQUIRED, startRun, type StartRunResult } from "../lib/start-run.js";
+import { hasPasskey } from "../lib/data-plane.js";
+import { runApprovalNotice } from "../lib/approval-retry.js";
 import { keepApprovalRetry } from "../lib/approval-retry.js";
 import { runAttachmentRefsEnabled, uploadRunAttachment } from "../lib/run-attachment-store.js";
 import { twinGateAllowsDispatch } from "../services/twinMentionIntake.js";
@@ -235,6 +237,7 @@ async function scheduleCapacityRetryIfNeeded(
     conversationId: ctx.conversationId,
     channelId: ctx.channelId ?? "",
     ...(ctx.runApproval ? { runApproval: ctx.runApproval } : {}),
+    ...(ctx.runMessage ? { message: ctx.runMessage } : {}),
     // Automation retries MUST re-declare their run type: claw's read-only tool
     // gating (isReadOnlyJob) keys on eventType, and losing it would hand the
     // retried automation write tools the original never had.
@@ -1087,6 +1090,10 @@ async function handleWebhook(req: Request, res: Response): Promise<void> {
 
   const userText = payload.cleanContent?.trim();
   if (!userText) return;
+  // The sender's device signature for the run this message starts (Spaces claw/runApproval.ts):
+  // it names the conversation and this message. Never logged.
+  const rawRunApproval = (payload as { clawRunApproval?: unknown }).clawRunApproval;
+  const clawRunApproval = typeof rawRunApproval === "string" && payload.messageId ? rawRunApproval : undefined;
   // Task commands must reach claw verbatim at byte zero, so strip only THIS
   // agent's leading mention (a generic @-strip would eat user prose) and keep
   // these messages out of the auto-goal/plan transforms below. The command
@@ -1156,7 +1163,7 @@ async function handleWebhook(req: Request, res: Response): Promise<void> {
   });
   if (commandOutcome.kind === "handled") return;
 
-  const { compactBeforeRun, explicitQueueOnly } = commandOutcome;
+  const { compactBeforeRun, explicitQueueOnly, taskCommand } = commandOutcome;
   const pendingGoalStart: PendingGoalStart | null = commandOutcome.pendingGoalStart;
   let task = commandOutcome.task;
 
@@ -1196,6 +1203,7 @@ async function handleWebhook(req: Request, res: Response): Promise<void> {
         orgId: agent.orgId,
         task,
         eventType,
+        ...(clawRunApproval ? { runApproval: clawRunApproval } : {}),
       },
       explicitQueueOnly,
     });
@@ -1614,12 +1622,17 @@ async function handleWebhook(req: Request, res: Response): Promise<void> {
         })
       : undefined;
 
-    // The sender's device signature for this run, when they tagged the agent from the Spaces
-    // dashboard (Spaces claw/runApproval.ts); the data plane checks it is for this run's user
-    // and conversation. A twin run is for someone else, so it never carries the sender's.
+    // The sender's device signature for this run, when they sent the message from the Spaces
+    // dashboard (Spaces claw/runApproval.ts). It names the conversation and this message's id;
+    // the data plane checks both, and that it is this run's user's, and builds the run's
+    // instruction from the message itself (it ignores `task`). A twin run is for someone else, so
+    // it never carries the sender's.
     const approval = runAsTwin
       ? undefined
-      : BrowserRun.safeParse({ deviceSignature: (payload as { clawRunApproval?: unknown }).clawRunApproval }).data;
+      : BrowserRun.safeParse({
+          deviceSignature: clawRunApproval,
+          ...(clawRunApproval ? { signed: { message: payload.messageId } } : {}),
+        }).data;
 
     let body: RunDispatchResult;
     try {
@@ -1648,6 +1661,7 @@ async function handleWebhook(req: Request, res: Response): Promise<void> {
             isInternalRun: true,
             wantsSse: false,
             ...(approval?.deviceSignature ? { browser: approval } : {}),
+            ...(taskCommand ? { taskCommand } : {}),
           },
         );
         body = started.ok
@@ -1720,8 +1734,11 @@ async function handleWebhook(req: Request, res: Response): Promise<void> {
       // sessionContext before persisting. On the twin path this is a no-op.
       if (progressMessageId) sessionContext.progressMessageId = progressMessageId;
       // Kept for a retry of this run (scheduleCapacityRetryIfNeeded): a server-side restart has
-      // no browser to sign again.
-      if (approval?.deviceSignature) sessionContext.runApproval = approval.deviceSignature;
+      // no browser to sign again, so it sends the same signature, for the same message.
+      if (approval?.deviceSignature) {
+        sessionContext.runApproval = approval.deviceSignature;
+        if (approval.signed && "message" in approval.signed) sessionContext.runMessage = approval.signed.message;
+      }
 
       await setSession(body.sessionId, sessionContext);
 
@@ -1782,20 +1799,24 @@ async function handleWebhook(req: Request, res: Response): Promise<void> {
             conversationId: payload.conversationId,
             channelId: payload.channelId,
             eventType,
+            // What the sender's browser signs at the card (`message`): this message.
+            ...(payload.messageId ? { message: payload.messageId } : {}),
             ...(resolvedParentProvider ? { provider: resolvedParentProvider } : {}),
           }, sessionContext).catch((err) => {
             log.warn("Failed to keep the mention for after approval", { error: errMsg(err) });
             return undefined;
           })
         : undefined;
+      // Someone with a passkey only has to approve this run from a browser (the dashboard's
+      // button then says "Approve and run"); someone without one sets it up first. Unknown (the
+      // data plane didn't answer) reads as no passkey, which the button handles too.
+      const passkey = refusal === RUN_APPROVAL_REQUIRED
+        ? await hasPasskey({ orgId: agent.orgId, userId: targetUserId })
+        : undefined;
       const notice = /disabled/i.test(refusal)
         ? systemNote(`**${agent.slug}** is currently disabled — an admin can re-enable it in the agent dashboard.`)
         : refusal === RUN_APPROVAL_REQUIRED
-          ? systemNote(
-              approvalRetry
-                ? `A passkey is required before I can run for you. Set it up below and I'll pick up your message.`
-                : `A passkey is required before I can run for you. Set it up in [Claw settings](${CONFIG.frontendUrl}v3/settings), then mention me again.`,
-            )
+          ? systemNote(runApprovalNotice({ passkey: passkey === true, retry: !!approvalRetry, settingsUrl: `${CONFIG.frontendUrl}v3/settings` }))
           : systemNote(`I couldn't start this request: ${refusal}`);
       await postAgentMessage(
         { spacesAppUserId: agent.spacesAppUserId, bot: agent.bot },
@@ -1806,7 +1827,16 @@ async function handleWebhook(req: Request, res: Response): Promise<void> {
           metadata: {
             contentFormat: "markdown",
             ...(approvalRetry
-              ? { clawApproval: { retryToken: approvalRetry, userId: payload.userId, conversationId: payload.conversationId } }
+              ? {
+                  clawApproval: {
+                    retryToken: approvalRetry,
+                    userId: payload.userId,
+                    conversationId: payload.conversationId,
+                    // What the button signs: this message (Spaces' id, as the composer signed it).
+                    ...(payload.messageId ? { messageId: payload.messageId } : {}),
+                    ...(passkey ? { passkey: true } : {}),
+                  },
+                }
               : {}),
           },
         }
@@ -2114,7 +2144,15 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
     // persist normally on drain.
     ...(msg.alreadyPersisted ? { __skipUserMessagePersist: true } : {}),
     fastMode: fastModeEnabled,
-  }, { userId: msg.userId });
+  }, {
+    userId: msg.userId,
+    // The sender's approval for this message (it names the message, eventId, or the card it
+    // clicked and the click); without it the data plane refuses the run, as it would have
+    // refused the message itself.
+    ...(msg.runApproval
+      ? { browser: { deviceSignature: msg.runApproval, signed: { message: msg.runMessage ?? msg.eventId, ...(msg.runCard ? { card: msg.runCard } : {}) } } }
+      : {}),
+  });
   if (!res.ok) {
     throw new Error(`run for queued message failed with HTTP ${res.status}: ${res.error}`);
   }
@@ -3668,7 +3706,7 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
             target: channelTarget,
             userId: channelUserId,
             agentSlug: ctx.agentSlug,
-            task: decision.nextTurnTask,
+            turn: decision.nextTurn,
             idempotencyKey: `goal-${sessionId}`,
           });
           if (next) {
@@ -5276,14 +5314,18 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
               { sessionId, conversationId: ctx.conversationId, channelId: ctx.channelId, agentSlug: ctx.agentSlug, spacesAppUserId: ctx.spacesAppUserId, bot: token },
               decision.replyToUser,
             );
-            // Refire claw's /run with the stashed dispatch payload, overriding
-            // the task with the relooper template. claw mints a fresh
-            // sessionId; the result callback will route back here and feed the
-            // next iteration. No await on the actual run completion — claw
-            // ACKs immediately with the sessionId, work happens async.
+            // Refire claw's /run with the stashed dispatch payload as the
+            // next loop turn: it continues the run the user approved, and the
+            // data plane writes the turn's text from `decision.nextTurn` (the
+            // task below is only claw-auth's label for its records). claw mints
+            // a fresh sessionId; the result callback will route back here and
+            // feed the next iteration. No await on the actual run completion —
+            // claw ACKs immediately with the sessionId, work happens async.
             const refire: Record<string, unknown> = {
               ...(decision.runPayload as Record<string, unknown>),
-              task: decision.nextTurnTask,
+              task: `/goal ${decision.nextTurn.turn}`,
+              // The first turn's command and compaction belong to that turn only.
+              compactBeforeRun: undefined,
             };
             if (typeof refire["orgId"] !== "string" || !refire["orgId"]) {
               if (ctx.agentOrgId) {
@@ -5298,7 +5340,8 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
               log.warn("[goal] refire missing userId; refusing to dispatch");
               return;
             }
-            void runFor(refire, { userId: refireUserId })
+            // The first turn's signature is never sent again (data-plane.ts approvedRunIn).
+            void runFor(refire, { userId: refireUserId, goalTurn: decision.nextTurn })
               .then((run) => {
                 if (!run.ok) log.warn("[goal] refire failed", { status: run.status, error: run.error });
               })
