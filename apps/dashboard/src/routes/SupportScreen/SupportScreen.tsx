@@ -20,6 +20,7 @@ import React, {
   useCallback,
   useRef,
 } from 'react';
+import { flushSync } from 'react-dom';
 import { toast } from 'sonner';
 import {
   parsePath,
@@ -103,8 +104,6 @@ import {
   File02Plus,
   File02Text,
   Dock02 as DockIcon,
-  ListSortAlphabetically,
-  SwapArrowVertical,
 } from '@xyne/icons';
 import ChannelIcon from '../../components/Chat/ChannelIcon/ChannelIcon';
 import { logger, Event } from '../../utils/logger';
@@ -115,7 +114,12 @@ import { useTicketKeysetWindow } from '../../hooks/useTicketKeysetWindow';
 import { QueryResultType } from '@rocicorp/zero';
 import ThreadMessages from '../../components/Chat/ThreadPannel';
 import { ChannelsDeskSourceChannel, ChannelsDeskSourceThread } from './ChannelsDeskSourceThread';
-import { useChannel, useEmailChannels, useUserChannelStatuses } from '../../hooks/useChannels';
+import {
+  useChannel,
+  useChannelParticipation,
+  useEmailChannels,
+  useUserChannelStatuses,
+} from '../../hooks/useChannels';
 import { useRefetchExternalSource } from '../../hooks/useRefetchExternalSource';
 import { useChannelFetchSources } from '../../hooks/useChannelFetchSources';
 import { useDlMemberSyncStatus } from '../../hooks/useDlMemberSyncStatus';
@@ -172,7 +176,6 @@ import {
   DropdownMenuTrigger,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuSeparator,
 } from '../../components/ui/dropdown-menu';
 import { useMachine } from '@xstate/react';
@@ -305,7 +308,9 @@ import {
 } from './DeskFilterTrigger';
 import { useDeskToolbarOverflow } from './useDeskToolbarOverflow';
 import { TICKET_DOCK_LIMIT, useTicketDock, type DockedTicket } from './useTicketDock';
-import { sortDesksByType, useDeskSidebarSort } from './useDeskSidebarSort';
+import { DESK_TYPE_BADGE_CLASS, DeskTypeGroups, deskTypeGroupOf } from './DeskTypeGroups';
+import { DeskDockStrip, TicketDock } from './TicketDock';
+import { TicketDockLimitDialog } from './TicketDockLimitDialog';
 import { TicketDockWindow } from './TicketDockWindow';
 import StreamRouterScope from '../../components/Streams/components/StreamRouterScope/StreamRouterScope';
 import { useStableNavigate } from '../../hooks/useStableRouter';
@@ -2193,16 +2198,11 @@ const SupportScreen = (): ReactElement => {
     for (const status of userChannelStatuses) map.set(status.channelId, status);
     return map;
   }, [userChannelStatuses]);
-  // The sidebar's own sort (header menu): by name, as the hook returns them, or grouped by
-  // desk type. Only the sidebar's sections follow it.
-  const [deskSidebarSort, setDeskSidebarSort] = useDeskSidebarSort();
   const { starredEmailChannels, joinedEmailChannels, notJoinedEmailChannels } = useMemo(() => {
     const starred: typeof sortedEmailChannels = [];
     const joined: typeof sortedEmailChannels = [];
     const notJoined: typeof sortedEmailChannels = [];
-    const ordered =
-      deskSidebarSort === 'type' ? sortDesksByType(sortedEmailChannels) : sortedEmailChannels;
-    for (const c of ordered) {
+    for (const c of sortedEmailChannels) {
       if (starredChannelIds.has(c.id)) starred.push(c);
       else if (joinedChannelIds.has(c.id)) joined.push(c);
       else notJoined.push(c);
@@ -2212,7 +2212,12 @@ const SupportScreen = (): ReactElement => {
       joinedEmailChannels: joined,
       notJoinedEmailChannels: notJoined,
     };
-  }, [sortedEmailChannels, starredChannelIds, joinedChannelIds, deskSidebarSort]);
+  }, [sortedEmailChannels, starredChannelIds, joinedChannelIds]);
+  // Desks by id, so each docked ticket's window can name its desk.
+  const deskById = useMemo(
+    () => new Map(sortedEmailChannels.map(c => [c.id, c])),
+    [sortedEmailChannels],
+  );
   // Used to gate member-only affordances (My Tickets toggle, fetch, settings)
   // and to flip the body to a Join-channel CTA when the user is on a public
   // channel they haven't joined yet.
@@ -3268,56 +3273,47 @@ const SupportScreen = (): ReactElement => {
     [setSelectedChannelId],
   );
 
-  const renderChannelRow = (c: (typeof sortedEmailChannels)[number]): ReactElement => {
+  // New activity since the user last looked, on a desk that is neither open nor muted. Its
+  // row goes bold, and a closed type group holding it counts it.
+  const isDeskUnread = (c: (typeof sortedEmailChannels)[number]): boolean => {
+    const status = statusByChannelId.get(c.id);
+    return (
+      selectedChannelId !== c.id &&
+      status?.desktopNotificationLevel !== NotificationLevel.NONE &&
+      !!status?.lastViewedAt &&
+      !!c.channelStats?.lastActivityAt &&
+      c.channelStats.lastActivityAt > status.lastViewedAt
+    );
+  };
+
+  const renderChannelRow = (
+    c: (typeof sortedEmailChannels)[number],
+    // Inside a type group, a badge naming that type repeats the group's name, so it is left
+    // off. A social desk keeps its Instagram, Facebook or X badge.
+    groupLabel?: string,
+  ): ReactElement => {
     const isPrivate = c.visibility === ChannelVisibility.PRIVATE;
+    // The type's own badge, which its group's header wears too, unless a social desk names
+    // its platform.
+    const typeGroup = deskTypeGroupOf(c.type);
+    const socialSource = c.type === ChannelType.SOCIAL_MEDIA ? socialSourceTypes[c.id] : undefined;
     const deskSource =
-      c.type === ChannelType.SLACK
+      socialSource === 'instagram'
         ? {
-            label: 'Slack',
-            className:
-              'bg-fuchsia-100 text-fuchsia-700 dark:bg-fuchsia-500/20 dark:text-fuchsia-200',
+            label: 'Instagram',
+            className: 'bg-pink-100 text-pink-700 dark:bg-pink-500/20 dark:text-pink-200',
           }
-        : c.type === ChannelType.APP
+        : socialSource === 'facebook'
           ? {
-              label: 'App',
-              className:
-                'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-200',
+              label: 'Facebook',
+              className: 'bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-200',
             }
-          : c.type === ChannelType.SOCIAL_MEDIA
-            ? socialSourceTypes[c.id] === 'instagram'
-              ? {
-                  label: 'Instagram',
-                  className: 'bg-pink-100 text-pink-700 dark:bg-pink-500/20 dark:text-pink-200',
-                }
-              : socialSourceTypes[c.id] === 'facebook'
-                ? {
-                    label: 'Facebook',
-                    className: 'bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-200',
-                  }
-                : socialSourceTypes[c.id] === SOCIAL_MEDIA_SOURCE_TYPE.X
-                  ? {
-                      label: 'X',
-                      className: 'bg-zinc-200 text-zinc-800 dark:bg-zinc-500/20 dark:text-zinc-100',
-                    }
-                  : {
-                      label: 'Social',
-                      className:
-                        'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-200',
-                    }
-            : c.type === ChannelType.CALL
-              ? {
-                  label: 'Call',
-                  className: 'bg-lime-100 text-lime-700 dark:bg-lime-500/20 dark:text-lime-200',
-                }
-              : c.type === ChannelType.CHANNELS
-                ? {
-                    label: 'Channels',
-                    className: 'bg-sky-100 text-sky-700 dark:bg-sky-500/20 dark:text-sky-200',
-                  }
-                : {
-                    label: 'Mailbox',
-                    className: 'bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-200',
-                  };
+          : socialSource === SOCIAL_MEDIA_SOURCE_TYPE.X
+            ? {
+                label: 'X',
+                className: 'bg-zinc-200 text-zinc-800 dark:bg-zinc-500/20 dark:text-zinc-100',
+              }
+            : { label: typeGroup.label, className: typeGroup.badgeClassName };
     const isJoined = joinedChannelIds.has(c.id);
     // Labels apply to every desk type; mailbox folders come in two forms — the full email
     // set for email desks and a single "All items" entry for Slack, App, Call and social
@@ -3327,14 +3323,7 @@ const SupportScreen = (): ReactElement => {
     const canExpandDesk = isJoined;
     const isExpanded = canExpandDesk && expandedDeskIds.has(c.id);
     const isActive = selectedChannelId === c.id;
-    const status = statusByChannelId.get(c.id);
-    const isMuted = status?.desktopNotificationLevel === NotificationLevel.NONE;
-    const shouldShowBold =
-      !isActive &&
-      !isMuted &&
-      !!status?.lastViewedAt &&
-      !!c.channelStats?.lastActivityAt &&
-      c.channelStats.lastActivityAt > status.lastViewedAt;
+    const shouldShowBold = isDeskUnread(c);
     return (
       <div key={c.id}>
         <div
@@ -3396,15 +3385,11 @@ const SupportScreen = (): ReactElement => {
           >
             {c.name?.trim() || 'Unnamed Channel'}
           </span>
-          <Badge
-            variant='secondary'
-            className={cn(
-              'shrink-0 border-transparent px-1.5 py-0 text-[10px] font-medium leading-tight',
-              deskSource.className,
-            )}
-          >
-            {deskSource.label}
-          </Badge>
+          {deskSource.label !== groupLabel && (
+            <Badge variant='secondary' className={cn(DESK_TYPE_BADGE_CLASS, deskSource.className)}>
+              {deskSource.label}
+            </Badge>
+          )}
         </div>
         {isExpanded && (
           <div className='mt-0.5 ml-3 pl-2 border-l border-border/60 flex flex-col gap-1'>
@@ -3462,63 +3447,11 @@ const SupportScreen = (): ReactElement => {
     );
   };
 
-  // The desk sort menu sits on the first section heading shown (Starred, else Joined, else
-  // Not joined), so it stays at the top of the list.
-  const deskSortSection =
-    starredEmailChannels.length > 0
-      ? 'starred'
-      : joinedEmailChannels.length > 0
-        ? 'joined'
-        : 'notJoined';
-  const deskSortMenu = (
-    <DropdownMenu>
-      <Tooltip content='Sort desks'>
-        <DropdownMenuTrigger asChild>
-          <button
-            type='button'
-            aria-label='Sort desks'
-            className='-mr-1 p-1 rounded-md text-sidebar-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground'
-            data-track-category='Support'
-            data-track-name='OpenDeskSortMenu'
-          >
-            <SwapArrowVertical size={14} />
-          </button>
-        </DropdownMenuTrigger>
-      </Tooltip>
-      <DropdownMenuContent
-        align='end'
-        className='min-w-[160px]'
-        onCloseAutoFocus={e => e.preventDefault()}
-      >
-        <DropdownMenuLabel>Sort desks by</DropdownMenuLabel>
-        <DropdownMenuItem
-          onClick={() => setDeskSidebarSort('name')}
-          className='gap-2'
-          data-track-category='Support'
-          data-track-name='SortDesksByName'
-        >
-          <ListSortAlphabetically size={14} className='shrink-0' />
-          <span className='flex-1'>Name</span>
-          {deskSidebarSort === 'name' && <Check size={14} className='shrink-0' />}
-        </DropdownMenuItem>
-        <DropdownMenuItem
-          onClick={() => setDeskSidebarSort('type')}
-          className='gap-2'
-          data-track-category='Support'
-          data-track-name='SortDesksByType'
-        >
-          <TagIcon size={14} className='shrink-0' />
-          <span className='flex-1'>Desk type</span>
-          {deskSidebarSort === 'type' && <Check size={14} className='shrink-0' />}
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-
   const visibleComposeInstances =
     isSelectedChannelJoined && !COMPOSE_DISABLED_CHANNEL_TYPES.has(selectedChannelFull?.type)
       ? composeInstances.filter(inst => inst.channelId === selectedChannelId)
       : [];
+  const isTicketDockShown = !isMobile && ticketDock.tickets.length > 0;
 
   return (
     <div
@@ -3630,29 +3563,38 @@ const SupportScreen = (): ReactElement => {
                       <div className='space-y-4'>
                         {starredEmailChannels.length > 0 && (
                           <div>
-                            <div className='flex items-center justify-between h-7 px-3 text-sidebar-foreground text-xs font-medium'>
+                            <div className='flex items-center h-7 px-3 text-sidebar-foreground text-xs font-medium'>
                               Starred
-                              {deskSortSection === 'starred' && deskSortMenu}
                             </div>
                             {starredEmailChannels.map(c => renderChannelRow(c))}
                           </div>
                         )}
                         {joinedEmailChannels.length > 0 && (
                           <div>
-                            <div className='flex items-center justify-between h-7 px-3 text-sidebar-foreground text-xs font-medium'>
+                            <div className='flex items-center h-7 px-3 text-sidebar-foreground text-xs font-medium'>
                               Joined
-                              {deskSortSection === 'joined' && deskSortMenu}
                             </div>
-                            {joinedEmailChannels.map(c => renderChannelRow(c))}
+                            <DeskTypeGroups
+                              scope='joined'
+                              desks={joinedEmailChannels}
+                              activeDeskId={selectedChannelId}
+                              isUnread={isDeskUnread}
+                              renderDesk={(c, group) => renderChannelRow(c, group.label)}
+                            />
                           </div>
                         )}
                         {notJoinedEmailChannels.length > 0 && (
                           <div>
-                            <div className='flex items-center justify-between h-7 px-3 text-sidebar-foreground text-xs font-medium'>
+                            <div className='flex items-center h-7 px-3 text-sidebar-foreground text-xs font-medium'>
                               Not joined
-                              {deskSortSection === 'notJoined' && deskSortMenu}
                             </div>
-                            {notJoinedEmailChannels.map(c => renderChannelRow(c))}
+                            <DeskTypeGroups
+                              scope='notJoined'
+                              desks={notJoinedEmailChannels}
+                              activeDeskId={selectedChannelId}
+                              isUnread={isDeskUnread}
+                              renderDesk={(c, group) => renderChannelRow(c, group.label)}
+                            />
                           </div>
                         )}
                       </div>
@@ -4714,14 +4656,14 @@ const SupportScreen = (): ReactElement => {
                             <CalendarRange size={16} />
                           </button>
                         </div>
-                        {/* Ticket dock: when on, a ticket clicked in the list opens in a window
+                        {/* Ticket dock: when on, a ticket clicked in the list opens as a card
                             along the bottom instead of replacing the list. */}
                         {!isMobile && (
                           <Tooltip
                             content={
                               ticketDockMode
-                                ? `Docking on: tickets open in windows (up to ${TICKET_DOCK_LIMIT})`
-                                : 'Open tickets in docked windows'
+                                ? `Docking on: tickets open in the dock (up to ${TICKET_DOCK_LIMIT})`
+                                : 'Open tickets in the dock'
                             }
                             side='bottom'
                           >
@@ -5346,12 +5288,10 @@ const SupportScreen = (): ReactElement => {
           fit on screen, the strip becomes horizontally scrollable; the user
           scrolls left to reveal older windows. pointer-events-none on the strip
           itself prevents it from blocking clicks on the ticket list beneath.
-          The ticket dock's windows share it, left of the compose windows. */}
-      {(visibleComposeInstances.length > 0 || ticketDock.tickets.length > 0) && (
-        <div
-          className='fixed bottom-0 left-0 right-0 z-50 flex flex-row-reverse items-end gap-3 overflow-x-auto pointer-events-none pr-6'
-          style={{ scrollbarWidth: 'none' }}
-        >
+          The ticket dock shares it, left of the compose windows, and can run the
+          page's whole width, over the desk sidebar too. */}
+      {(visibleComposeInstances.length > 0 || isTicketDockShown) && (
+        <DeskDockStrip>
           {visibleComposeInstances.map(inst => (
             <ComposeEmailModal
               key={inst.id}
@@ -5372,28 +5312,44 @@ const SupportScreen = (): ReactElement => {
               onDiscard={() => discardCompose(inst.id)}
             />
           ))}
-          {/* Newest first, so with the row reversed it lands nearest the right edge. */}
-          {[...ticketDock.tickets].reverse().map(ticket => (
-            <TicketDockWindow
-              key={ticket.id}
-              ticket={ticket}
-              active={ticketDock.activeId === ticket.id}
-              onActivate={ticketDock.activate}
-              onMinimizedChange={ticketDock.setMinimized}
-              onClose={closeDockedTicket}
-              onOpenFullPage={openDockedTicketFullPage}
-            >
-              <DockedSupportTicket
-                ticket={ticket}
-                workspaceId={workspaceId}
-                shortcutsEnabled={ticketDock.activeId === ticket.id && !ticket.minimized}
-                onClose={closeDockedTicket}
-                onCompose={openNewCompose}
-                onNavigateOut={navigateOutOfDock}
-              />
-            </TicketDockWindow>
-          ))}
-        </div>
+          {isTicketDockShown && (
+            <TicketDock reveal={ticketDock.reveal}>
+              {/* In the order they were opened, so the newest is nearest the right edge. */}
+              {ticketDock.tickets.map(ticket => (
+                <TicketDockWindow
+                  key={ticket.id}
+                  ticket={ticket}
+                  active={ticketDock.activeId === ticket.id}
+                  onActivate={ticketDock.activate}
+                  onMinimizedChange={ticketDock.setMinimized}
+                  onClose={closeDockedTicket}
+                  onOpenFullPage={openDockedTicketFullPage}
+                  deskName={deskById.get(ticket.channelId)?.name?.trim() || undefined}
+                  isDeskPrivate={
+                    deskById.get(ticket.channelId)?.visibility === ChannelVisibility.PRIVATE
+                  }
+                >
+                  <DockedSupportTicket
+                    ticket={ticket}
+                    workspaceId={workspaceId}
+                    shortcutsEnabled={ticketDock.activeId === ticket.id && !ticket.minimized}
+                    onClose={closeDockedTicket}
+                    onCompose={openNewCompose}
+                    onNavigateOut={navigateOutOfDock}
+                  />
+                </TicketDockWindow>
+              ))}
+            </TicketDock>
+          )}
+        </DeskDockStrip>
+      )}
+      {ticketDock.pendingTicket && (
+        <TicketDockLimitDialog
+          pending={ticketDock.pendingTicket}
+          tickets={ticketDock.tickets}
+          onReplace={ticketDock.replaceWithPending}
+          onCancel={ticketDock.cancelPending}
+        />
       )}
     </div>
   );
@@ -5559,6 +5515,31 @@ export const SupportTicketDetail = ({
   const shareableOrigin = useShareableOrigin();
   const { workspaceId } = useAuthContextValues();
   const [isRightPanelOpen, setIsRightPanelOpen] = useState<boolean>(defaultRightPanelOpen);
+  // A docked window is too narrow to split, so there the thread takes the conversation's
+  // place under the ticket's header, rather than sitting beside it as it does on the full
+  // page, and the header's thread button switches between the two. While the thread is up
+  // the conversation's shortcuts stand down, so a key cannot open a reply hidden under it.
+  const isThreadOverConversation = host === 'dock' && isRightPanelOpen;
+  const isThreadBesideConversation = host !== 'dock' && isRightPanelOpen;
+  const conversationShortcutsEnabled = shortcutsEnabled && !isThreadOverConversation;
+  // The header's height, which is where a docked window's thread starts, and the spot in
+  // the header that takes the thread's own tools (Ask AI, call, notes, its menu) in place
+  // of the thread's title bar, which would repeat the ticket's ID and title.
+  const [ticketHeaderEl, setTicketHeaderEl] = useState<HTMLDivElement | null>(null);
+  const [ticketHeaderHeight, setTicketHeaderHeight] = useState(0);
+  const [threadToolsEl, setThreadToolsEl] = useState<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (host !== 'dock' || !ticketHeaderEl) return undefined;
+    // The observer reports the size it starts with, so there is no read here to force a
+    // layout. It runs after layout and before paint; flushing there puts the thread at the
+    // header's new height in the same frame, where a plain update would land a frame late
+    // and the thread would jump.
+    const observer = new ResizeObserver(() =>
+      flushSync(() => setTicketHeaderHeight(ticketHeaderEl.offsetHeight)),
+    );
+    observer.observe(ticketHeaderEl);
+    return (): void => observer.disconnect();
+  }, [host, ticketHeaderEl]);
   const isAIPanelOpen = useSelector(
     xyneAIActor,
     snapshot => snapshot.context.xyneAIState === 'open',
@@ -5782,6 +5763,19 @@ export const SupportTicketDetail = ({
 
   const channelId = ticket?.channelId || routeChannelId;
   const conversationId = ticket?.conversationId ?? stateConversationId;
+  // A docked window shows the thread in the conversation's place, so it loads the thread's
+  // query ahead, with the arguments the thread builds for itself. The thread then draws
+  // whole on its first frame, instead of its reply box alone until the messages arrive.
+  const threadMembership = useChannelParticipation(host === 'dock' ? (channelId ?? '') : '');
+  const threadQuery = useMemo(
+    () =>
+      queries.threadConversationV2({
+        conversationId: conversationId || ' ',
+        ...(channelId ? { channelId, ...(threadMembership ? { isMember: true } : {}) } : {}),
+      }),
+    [conversationId, channelId, threadMembership],
+  );
+  useCachedQuery(threadQuery, { enabled: host === 'dock' && !!conversationId });
   const title = ticket?.title ?? null;
   // DB ticket id (not the xyneId) for per-user mailbox actions; router state carries it
   // on list navigation, else it comes from the fetched ticket row.
@@ -6104,7 +6098,7 @@ export const SupportTicketDetail = ({
       scope: 'global',
       description: 'Collapse / expand all emails',
       category: 'Support',
-      enabled: shortcutsEnabled && emailCollapseState.canToggleAll,
+      enabled: conversationShortcutsEnabled && emailCollapseState.canToggleAll,
     },
   );
   useShortcut(
@@ -6120,7 +6114,7 @@ export const SupportTicketDetail = ({
       scope: 'global',
       description: 'Reply',
       category: 'Support',
-      enabled: shortcutsEnabled && !composerOpen,
+      enabled: conversationShortcutsEnabled && !composerOpen,
     },
   );
   useShortcut(
@@ -6136,7 +6130,7 @@ export const SupportTicketDetail = ({
       scope: 'global',
       description: 'Reply all',
       category: 'Support',
-      enabled: shortcutsEnabled && !composerOpen,
+      enabled: conversationShortcutsEnabled && !composerOpen,
     },
   );
 
@@ -6335,23 +6329,129 @@ export const SupportTicketDetail = ({
     );
   }
 
+  // The ticket's own message thread, with the dialogs that open from it. A column beside
+  // the conversation on the full page; over it in a docked window.
+  const threadPanel = (
+    <div className='h-full flex flex-col overflow-hidden relative' data-thread-citation-host>
+      {conversationId && channelId ? (
+        <>
+          <ThreadMessages
+            channelId={channelId}
+            conversationId={conversationId}
+            ticketId={ticket?.id ?? null}
+            matchedMessageId={targetMessageId}
+            skipInputAutoFocus
+            headerActionsContainer={host === 'dock' ? threadToolsEl : null}
+            onClose={() => setIsRightPanelOpen(false)}
+            onAskAI={() => {
+              if (isAIPanelOpen) {
+                xyneAIActor.send({ type: 'CLOSE' });
+              } else {
+                void openDraftAgentSession();
+              }
+            }}
+          />
+        </>
+      ) : (
+        <div className='h-full flex items-center justify-center'>
+          <div className='text-lg font-semibold text-muted-foreground'>No conversation found</div>
+        </div>
+      )}
+      {/* Call Participants Selection Modal */}
+      {conversationId && (
+        <CallParticipantsSelectionModal
+          isOpen={showParticipantsModal}
+          onClose={() => setShowParticipantsModal(false)}
+          channelId={channelId}
+          conversationId={conversationId}
+        />
+      )}
+      {/* Schedule Call Modal — single modal that always allows guests
+          (people outside Xyne) to be invited alongside internal members. */}
+      <ScheduleCallModal
+        isOpen={isScheduleCallModalOpen}
+        onClose={() => setIsScheduleCallModalOpen(false)}
+        externalInviteDelivery='conversation_reply'
+        {...(channelId ? { channelId } : {})}
+        {...(conversationId ? { conversationId } : {})}
+      />
+      {ticket?.id && (
+        <AddThreadToCanvasDialog
+          open={showAddToCanvasDialog}
+          onOpenChange={setShowAddToCanvasDialog}
+          ticket={ticket}
+          onSuccess={canvasId => {
+            toast.success('Building canvas from this thread');
+            void navigate(`${supportBase}/${ticket.channelId}/canvases/${canvasId}`);
+          }}
+        />
+      )}
+      {showArchiveConfirmDialog && (
+        <Dialog
+          open={showArchiveConfirmDialog}
+          onOpenChange={setShowArchiveConfirmDialog}
+          title='Archive Ticket'
+        >
+          <div className='p-6'>
+            <div className='flex items-center gap-3 mb-4'>
+              <div className='p-2 rounded-full bg-destructive/10'>
+                <AlertCircle className='w-6 h-6 text-destructive' />
+              </div>
+              <h3 className='text-lg font-semibold'>This action is irreversible</h3>
+            </div>
+            <p className='text-sm text-muted-foreground mb-6'>
+              {ticket?.isArchived
+                ? 'This ticket is already archived. It is hidden from the Desk ticket list, while the existing conversation data stays preserved.'
+                : 'Once archived, this ticket cannot be unarchived. It will be hidden from the Desk ticket list, while the existing conversation data stays preserved.'}
+            </p>
+
+            <div className='flex justify-end gap-3'>
+              <Button
+                variant='secondary'
+                onClick={() => setShowArchiveConfirmDialog(false)}
+                data-track-category='Support'
+                data-track-name='CANCEL_ARCHIVE_TICKET'
+              >
+                Cancel
+              </Button>
+              <Button
+                onClick={() => handleArchiveTicket()}
+                data-track-category='Support'
+                data-track-name='CONFIRM_ARCHIVE_TICKET'
+                disabled={!ticket || !!ticket.isArchived || isArchivingTicket}
+                loading={isArchivingTicket}
+                className='bg-destructive text-destructive-foreground hover:bg-destructive/90'
+              >
+                {ticket?.isArchived ? 'Already Archived' : 'Archive Ticket'}
+              </Button>
+            </div>
+          </div>
+        </Dialog>
+      )}
+    </div>
+  );
+
   return (
     <div className='h-full flex flex-col overflow-hidden'>
       <ResizableGroup
         orientation='horizontal'
         className='flex-1 overflow-hidden'
-        // A docked window saves its own split, so resizing one leaves the full page alone.
-        autoSaveId={host === 'dock' ? 'support-ticket-detail-dock' : 'support-ticket-detail'}
-        panelIds={isRightPanelOpen ? ['ticket-main', 'ticket-side-panel'] : ['ticket-main']}
+        autoSaveId='support-ticket-detail'
+        panelIds={
+          isThreadBesideConversation ? ['ticket-main', 'ticket-side-panel'] : ['ticket-main']
+        }
       >
         <Panel
           id='ticket-main'
-          defaultSize={isRightPanelOpen ? '65%' : '100%'}
-          minSize={isRightPanelOpen ? '30%' : '100%'}
-          maxSize={isRightPanelOpen ? '70%' : '100%'}
+          defaultSize={isThreadBesideConversation ? '65%' : '100%'}
+          minSize={isThreadBesideConversation ? '30%' : '100%'}
+          maxSize={isThreadBesideConversation ? '70%' : '100%'}
         >
           <div className='h-full flex flex-col overflow-hidden relative'>
-            <div className='w-full px-6 py-4 flex flex-col gap-2.5 shrink-0 sticky top-0 bg-background z-10 border-b border-border'>
+            <div
+              ref={setTicketHeaderEl}
+              className='w-full px-6 py-4 flex flex-col gap-2.5 shrink-0 sticky top-0 bg-background z-10 border-b border-border'
+            >
               <div className='flex flex-wrap items-center gap-2 min-w-0 overflow-hidden'>
                 {/* Hidden in the search-results pane (showAdjacentNav=false): it hosts the ticket
                     with its own close header and has no ticket list to return to. */}
@@ -6371,8 +6471,8 @@ export const SupportTicketDetail = ({
                     <ArrowLeft size={18} />
                   </button>
                 )}
-                {/* The open thread panel already carries the ticket ID. */}
-                {!isRightPanelOpen && (
+                {/* A thread open beside the ticket already carries its ID. */}
+                {!isThreadBesideConversation && (
                   <span className='bg-border py-[3px] px-3 flex items-center justify-center text-xs text-foreground rounded-md font-mono shrink-0 whitespace-nowrap'>
                     {ticketIdParam}
                   </span>
@@ -6474,15 +6574,26 @@ export const SupportTicketDetail = ({
                     </div>
                   )}
 
-                  {!isRightPanelOpen && (
-                    <Tooltip content='Open thread' side='bottom'>
+                  {!isThreadBesideConversation && (
+                    <Tooltip
+                      content={isThreadOverConversation ? 'Back to conversation' : 'Open thread'}
+                      side='bottom'
+                    >
                       <button
                         type='button'
-                        onClick={() => setIsRightPanelOpen(true)}
-                        className='p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors shrink-0'
-                        aria-label='Open thread'
+                        onClick={() => setIsRightPanelOpen(open => !open)}
+                        className={cn(
+                          'p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors shrink-0',
+                          isThreadOverConversation && 'bg-muted text-foreground',
+                        )}
+                        aria-label={
+                          isThreadOverConversation ? 'Back to conversation' : 'Open thread'
+                        }
+                        aria-pressed={host === 'dock' ? isThreadOverConversation : undefined}
                         data-track-category='Support'
-                        data-track-name='OpenThreadPanel'
+                        data-track-name={
+                          isThreadOverConversation ? 'CloseThreadPanel' : 'OpenThreadPanel'
+                        }
                       >
                         <PanelRight size={18} />
                       </button>
@@ -6791,6 +6902,17 @@ export const SupportTicketDetail = ({
                         </div>
                       );
                     })()}
+                  {host === 'dock' && (
+                    <div
+                      ref={setThreadToolsEl}
+                      // As tall as the chips, so the thread's 28px buttons arriving do
+                      // not grow the header and move everything under it.
+                      className={cn(
+                        'ml-auto flex h-6 items-center',
+                        !isThreadOverConversation && 'hidden',
+                      )}
+                    />
+                  )}
                 </div>
                 {ticket && (
                   <div className='pl-9'>
@@ -6801,12 +6923,13 @@ export const SupportTicketDetail = ({
             </div>
             {/* A Channels desk ticket opens the merchant's thread in the regular thread view, composer included. */}
             {channel?.type === ChannelType.CHANNELS && emails[0]?.externalThreadId && (
-              <div className='flex-1 min-h-0 flex flex-col'>
+              <div className='flex-1 min-h-0 flex flex-col' inert={isThreadOverConversation}>
                 <ChannelsDeskSourceThread sourceConversationId={emails[0].externalThreadId} />
               </div>
             )}
             <div
               ref={threadScrollRef}
+              inert={isThreadOverConversation}
               className={cn(
                 'flex-1 overflow-y-auto no-scrollbar px-6 py-4',
                 channel?.type === ChannelType.CHANNELS && 'hidden',
@@ -7005,7 +7128,9 @@ export const SupportTicketDetail = ({
                     </div>
                   </div>
                 )}
-              {emails.length > 0 && (
+              {/* Left to the full page in a docked window, where they cover the
+                  conversation more than they help: Summarize and Add to canvas. */}
+              {host !== 'dock' && emails.length > 0 && (
                 <Tooltip content='Summarize thread' side='left'>
                   <button
                     type='button'
@@ -7036,7 +7161,7 @@ export const SupportTicketDetail = ({
                   </button>
                 </Tooltip>
               )}
-              {(emails.length > 0 || !!conversationId) && (
+              {host !== 'dock' && (emails.length > 0 || !!conversationId) && (
                 <Tooltip content='Add to canvas' side='left'>
                   <button
                     type='button'
@@ -7093,17 +7218,20 @@ export const SupportTicketDetail = ({
               channelIntegrationInfo.sourceType === 'facebook') &&
               channelId &&
               conversationId && (
-                <InstagramCustomerHistory
-                  channelId={channelId}
-                  conversationId={conversationId}
-                  onTicketClick={xyneId => {
-                    void navigate(`${navBasePath ?? supportBase}/${channelId}/${xyneId}`);
-                  }}
-                />
+                <div className='contents' inert={isThreadOverConversation}>
+                  <InstagramCustomerHistory
+                    channelId={channelId}
+                    conversationId={conversationId}
+                    onTicketClick={xyneId => {
+                      void navigate(`${navBasePath ?? supportBase}/${channelId}/${xyneId}`);
+                    }}
+                  />
+                </div>
               )}
             <div
               className='absolute inset-x-0 bottom-0 z-20 bg-background'
               ref={composerOverlayRef}
+              inert={isThreadOverConversation}
             >
               <DuplicateTicketsBanner ticketId={mailboxTicketId} />
               {/* Channels desk tickets reply in the thread view above. */}
@@ -7243,116 +7371,25 @@ export const SupportTicketDetail = ({
                 </AnimatePresence>
               ) : null}
             </div>
+            {/* The conversation stays mounted underneath, so a half-written reply survives. */}
+            {isThreadOverConversation && (
+              <div
+                className='absolute inset-x-0 bottom-0 z-30 bg-background'
+                style={{ top: ticketHeaderHeight }}
+              >
+                {threadPanel}
+              </div>
+            )}
           </div>
         </Panel>
-        {isRightPanelOpen && (
+        {isThreadBesideConversation && (
           <>
             {' '}
             <Separator className='w-1 hover:bg-blue-50 active:bg-blue-100 transition-colors duration-200 cursor-col-resize flex items-center justify-center group'>
               <div className='w-px h-full bg-border'></div>
             </Separator>
             <Panel id='ticket-side-panel' defaultSize='35%' minSize='30%' maxSize='70%'>
-              <div
-                className='h-full flex flex-col overflow-hidden relative'
-                data-thread-citation-host
-              >
-                {conversationId && channelId ? (
-                  <>
-                    <ThreadMessages
-                      channelId={channelId}
-                      conversationId={conversationId}
-                      ticketId={ticket?.id ?? null}
-                      matchedMessageId={targetMessageId}
-                      skipInputAutoFocus
-                      onClose={() => setIsRightPanelOpen(false)}
-                      onAskAI={() => {
-                        if (isAIPanelOpen) {
-                          xyneAIActor.send({ type: 'CLOSE' });
-                        } else {
-                          void openDraftAgentSession();
-                        }
-                      }}
-                    />
-                  </>
-                ) : (
-                  <div className='h-full flex items-center justify-center'>
-                    <div className='text-lg font-semibold text-muted-foreground'>
-                      No conversation found
-                    </div>
-                  </div>
-                )}
-                {/* Call Participants Selection Modal */}
-                {conversationId && (
-                  <CallParticipantsSelectionModal
-                    isOpen={showParticipantsModal}
-                    onClose={() => setShowParticipantsModal(false)}
-                    channelId={channelId}
-                    conversationId={conversationId}
-                  />
-                )}
-                {/* Schedule Call Modal — single modal that always allows guests
-                    (people outside Xyne) to be invited alongside internal members. */}
-                <ScheduleCallModal
-                  isOpen={isScheduleCallModalOpen}
-                  onClose={() => setIsScheduleCallModalOpen(false)}
-                  externalInviteDelivery='conversation_reply'
-                  {...(channelId ? { channelId } : {})}
-                  {...(conversationId ? { conversationId } : {})}
-                />
-                {ticket?.id && (
-                  <AddThreadToCanvasDialog
-                    open={showAddToCanvasDialog}
-                    onOpenChange={setShowAddToCanvasDialog}
-                    ticket={ticket}
-                    onSuccess={canvasId => {
-                      toast.success('Building canvas from this thread');
-                      void navigate(`${supportBase}/${ticket.channelId}/canvases/${canvasId}`);
-                    }}
-                  />
-                )}
-                {showArchiveConfirmDialog && (
-                  <Dialog
-                    open={showArchiveConfirmDialog}
-                    onOpenChange={setShowArchiveConfirmDialog}
-                    title='Archive Ticket'
-                  >
-                    <div className='p-6'>
-                      <div className='flex items-center gap-3 mb-4'>
-                        <div className='p-2 rounded-full bg-destructive/10'>
-                          <AlertCircle className='w-6 h-6 text-destructive' />
-                        </div>
-                        <h3 className='text-lg font-semibold'>This action is irreversible</h3>
-                      </div>
-                      <p className='text-sm text-muted-foreground mb-6'>
-                        {ticket?.isArchived
-                          ? 'This ticket is already archived. It is hidden from the Desk ticket list, while the existing conversation data stays preserved.'
-                          : 'Once archived, this ticket cannot be unarchived. It will be hidden from the Desk ticket list, while the existing conversation data stays preserved.'}
-                      </p>
-
-                      <div className='flex justify-end gap-3'>
-                        <Button
-                          variant='secondary'
-                          onClick={() => setShowArchiveConfirmDialog(false)}
-                          data-track-category='Support'
-                          data-track-name='CANCEL_ARCHIVE_TICKET'
-                        >
-                          Cancel
-                        </Button>
-                        <Button
-                          onClick={() => handleArchiveTicket()}
-                          data-track-category='Support'
-                          data-track-name='CONFIRM_ARCHIVE_TICKET'
-                          disabled={!ticket || !!ticket.isArchived || isArchivingTicket}
-                          loading={isArchivingTicket}
-                          className='bg-destructive text-destructive-foreground hover:bg-destructive/90'
-                        >
-                          {ticket?.isArchived ? 'Already Archived' : 'Archive Ticket'}
-                        </Button>
-                      </div>
-                    </div>
-                  </Dialog>
-                )}
-              </div>
+              {threadPanel}
             </Panel>
           </>
         )}
