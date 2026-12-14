@@ -1,3 +1,5 @@
+// Must stay the first import: sets the flavor's userData before any store is created.
+import './user-data-path';
 import { app, dialog, Menu, MenuItem } from 'electron';
 import path from 'path';
 import log from 'electron-log/main';
@@ -42,9 +44,6 @@ import Store from 'electron-store';
 
 const store = new Store();
 
-if (process.platform === 'darwin') {
-  app.setName(config.APP_NAME);
-}
 app.setAppUserModelId(config.APP_ID);
 
 // Initialize electron-log for main process
@@ -65,12 +64,8 @@ if (config.useBundledUI) {
   registerProtocolScheme();
 }
 
-// Set userData path BEFORE requesting single-instance lock
-// This ensures each flavor has its own lock, session storage, and electron-store data
-if (config.USER_DATA_SUFFIX) {
-  const currentUserData = app.getPath('userData');
-  app.setPath('userData', `${currentUserData}${config.USER_DATA_SUFFIX}`);
-}
+// The flavor's userData (its own lock, session storage and electron-store data) is set in
+// ./user-data-path, imported first.
 
 // Let hidden windows actually go hidden (frames stop), while keeping the timer
 // guarantees Zero and the sync socket rely on: the 1/min intensive clamp after 5min
@@ -235,7 +230,10 @@ async function initializeApp(): Promise<void> {
  * Start agent authorization server in the background
  */
 function startAgentAuthServerInBackground(): void {
-  agentAuthService.startServer(49231)
+  // Prod keeps 49231 (the CLIs and MCP plugins call it); other flavors take 49232 so they can
+  // run beside an installed prod app. XYNE_AGENT_AUTH_PORT overrides either.
+  const port = Number(process.env['XYNE_AGENT_AUTH_PORT']) || (config.USER_DATA_SUFFIX ? 49232 : 49231);
+  agentAuthService.startServer(port)
     .then((port) => {
       log.info(`[App] Agent authorization server started on port ${port}`);
     })
