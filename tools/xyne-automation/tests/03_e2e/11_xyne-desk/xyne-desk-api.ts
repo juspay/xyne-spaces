@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { type APIRequestContext, type APIResponse, request } from '@playwright/test';
 import { config } from '@/config';
 import { buildRandomSuffix, getStoredUser } from '@/fixtures/fixture-helpers';
@@ -41,11 +42,14 @@ async function createDevAuthenticatedApiContext(userAlias: string): Promise<APIR
   // test-auth cookie path as the browser. In Docker/Jenkins the backend sees
   // API calls from another container, so x-dev-mode headers can be rejected by
   // the auth middleware's safe-network guard before the Desk test route runs.
+  // The backend binds the login session to x-device-id, so every request on
+  // this context carries the device key the login used.
   const apiContext = await request.newContext({
     baseURL: config.backend.baseUrl,
     extraHTTPHeaders: {
       Accept: 'application/json',
       'x-workspace-id': user.workspaceId,
+      'x-device-id': randomUUID(),
     },
   });
 
