@@ -19,6 +19,7 @@ import { logger } from '@/utils/logger';
 import { handleWorkflowClawCallback } from '@/workflowsV2/agents/callback';
 import { getServerEditor, YSWEET_XML_FRAGMENT } from '@/utils/ysweetUtils';
 import { convertBlockNoteToMarkdown } from '@/services/canvasService';
+import { canonicalBlocks } from '@xyne/shared/crypto/canvasBlob';
 import { s2sKey } from './sdlc.controller';
 import { clawService } from './clawService';
 
@@ -162,11 +163,7 @@ type CanvasInputs = { doc?: string; blocks?: BlockNoteBlock[]; markdown?: string
 const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64');
 const stateOf = (doc: string) => new Uint8Array(Buffer.from(doc, 'base64'));
 const blocksOf = (state: Uint8Array) => getServerEditor().yDocToBlocks(docOf(state), YSWEET_XML_FRAGMENT) as BlockNoteBlock[];
-// sorted keys, undefined as null: the browser hashes blocks this way (normalizeCanvasContent), Enc hashes what we return.
-const canonical = (v: unknown): unknown =>
-  v === undefined ? null : v === null || typeof v !== 'object' ? v : Array.isArray(v) ? v.map(canonical)
-    : Object.fromEntries(Object.keys(v).sort().map(k => [k, canonical((v as Record<string, unknown>)[k])]));
-const withMarkdown = async (blocks: BlockNoteBlock[]) => ({ blocks: canonical(blocks), markdown: await convertBlockNoteToMarkdown(blocks) });
+const withMarkdown = async (blocks: BlockNoteBlock[]) => ({ blocks: canonicalBlocks(blocks), markdown: await convertBlockNoteToMarkdown(blocks) });
 
 /**
  * The canvas templates: @xyne/transform passes the inputs through, the editor schema is here. A change is built on

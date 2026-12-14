@@ -15,6 +15,7 @@ import { mutators } from '../zero/mutators';
 import { queries } from '../zero/queries';
 import { BlockNoteEditor } from '@blocknote/core';
 import {
+  canonicalBlocks,
   isEncryptedBlob,
   openCanvasContent,
   sealCanvasContent,
@@ -580,20 +581,8 @@ export const useCanvasVersionCopyCreatedHandler = <TCanvas, TContent, TPreviewVe
 export const isVisibleCanvasContentDiffPart = (part: CanvasContentDiffPart): boolean =>
   part.type !== 'same' && part.value.trim().length > 0;
 
-const normalizeCanvasValue = (value: unknown): unknown => {
-  if (value === undefined) return null;
-  if (value === null || typeof value !== 'object') return value;
-  if (Array.isArray(value)) return value.map(item => normalizeCanvasValue(item));
-
-  const normalized: Record<string, unknown> = {};
-  for (const key of Object.keys(value as Record<string, unknown>).sort()) {
-    normalized[key] = normalizeCanvasValue((value as Record<string, unknown>)[key]);
-  }
-  return normalized;
-};
-
 export const stableStringifyCanvasContent = (content: unknown): string =>
-  JSON.stringify(normalizeCanvasValue(content));
+  JSON.stringify(canonicalBlocks(content));
 
 /** A version with its content, read from the server (GCS or the row) and opened with the canvas key. */
 export const openCanvasVersion = async <
@@ -717,7 +706,7 @@ const isCanvasBlockEmpty = (block: unknown): boolean => {
 };
 
 export const isCanvasContentEmpty = (content: unknown): boolean => {
-  const normalizedContent = normalizeCanvasValue(content);
+  const normalizedContent = canonicalBlocks(content);
 
   if (!Array.isArray(normalizedContent)) {
     return isInlineContentEmpty(normalizedContent);
@@ -792,7 +781,7 @@ const canvasBlockToPlainText = (block: unknown, depth = 0): string => {
 };
 
 export const canvasContentToPlainText = (content: unknown): string => {
-  const normalizedContent = normalizeCanvasValue(content);
+  const normalizedContent = canonicalBlocks(content);
 
   if (!Array.isArray(normalizedContent)) {
     return extractInlineContentText(normalizedContent).trim();
