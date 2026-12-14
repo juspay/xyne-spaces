@@ -60,8 +60,6 @@ import { emailClassificationQueue } from '@/queues/emailClassificationQueue';
 import { callTranscriptionQueue } from '@/queues/callTranscriptionQueue';
 import { transcriptReadyQueue } from '@/queues/transcriptReadyQueue';
 import { autoDraftQueue } from '@/queues/autoDraftQueue';
-// Disabled (LLM)
-// import { entityExtractionQueue } from '@/queues/entityExtractionQueue';
 import { initStorage } from '@/services/storage';
 
 import { GenericFieldRegistry } from '@/services/queryService/genericFieldRegistry';
@@ -266,12 +264,6 @@ export class App {
 
       // Call transcription is producer-only here (lazy queue on enqueue); the consumer
       // runs in the worker process — see ENABLE_CALL_TRANSCRIPTION_WORKER.
-
-      // Producer only — messages are enqueued here at ingest; the worker (a
-      // separate process) drains each thread once its debounce window elapses.
-      // Disabled (LLM)
-      // logger.info('Initializing entity extraction queue...');
-      // await entityExtractionQueue.initialize();
 
       logger.info('Initializing auto draft queue...');
       await autoDraftQueue.initialize();

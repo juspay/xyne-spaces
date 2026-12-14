@@ -2,7 +2,7 @@ import { DatabaseClient } from '../client';
 import { Prisma, Tag, TagsConfig } from '@prisma/client';
 import { TagMethod } from '@xyne/shared';
 import { logger } from '../../utils/logger';
-import { queryConversationIdsByEmailTags } from '@/bypassAcl/tagRawServices';
+import { DESK_EMAIL_SOURCE_TYPE, deskEmailConfigKey } from '@/tags/deskEmail';
 import type { DbTx } from '@/database/db';
 
 export type TxClient = DbTx;
@@ -347,12 +347,28 @@ export class TagRepository {
 
     if (pairs.length === 0) return [];
 
-    const conditions = pairs.map(
-      ({ category, tag }) => Prisma.sql`(t."tagCategory" = ${category} AND t.tag = ${tag})`
-    );
-    const whereClause = Prisma.join(conditions, ' OR ');
+    // Two plain reads (Email has no relation to Tag): the tagged email ids of this desk channel
+    // (Tag ACL: workspace), then their threads, newest tagged email first (Email ACL: public or
+    // participant channel).
+    const tagged = await this.db.tag.findMany({
+      where: {
+        configKey: deskEmailConfigKey(channelId),
+        sourceType: DESK_EMAIL_SOURCE_TYPE,
+        isDeleted: false,
+        OR: pairs.map(({ category, tag }) => ({ tagCategory: category, tag })),
+      },
+      select: { sourceId: true },
+    });
+    const emailIds = [...new Set(tagged.map(t => t.sourceId))];
+    if (emailIds.length === 0) return [];
 
-    const rows = await queryConversationIdsByEmailTags(this.db, channelId, whereClause);
+    const rows = await this.db.email.groupBy({
+      by: ['conversationId'],
+      where: { channelId, id: { in: emailIds } },
+      _max: { createdAt: true },
+      orderBy: { _max: { createdAt: 'desc' } },
+      take: 1000,
+    });
 
     logger.info('[TAG-REPO] findConversationIdsByEmailTags success', { channelId, count: rows.length });
 

@@ -35,72 +35,6 @@ import type { DbTx } from '@/database/db';
 /** Every table the raw claim/lease/admission SQL in this file reads or writes. */
 const DOCLING_TABLES: TableName[] = ['DoclingAsyncFile', 'DoclingAsyncPart', 'CollectionItem'];
 
-type RawRow = Record<string, unknown>;
-
-const dateOrNull = (value: unknown): Date | null =>
-  value instanceof Date ? value : value ? new Date(String(value)) : null;
-
-const numberValue = (value: unknown, fallback = 0): number => {
-  const parsed = typeof value === 'number' ? value : Number(value);
-  return Number.isFinite(parsed) ? parsed : fallback;
-};
-
-const fileFromRow = (row: RawRow): DoclingFile => ({
-  fileId: String(row.file_id),
-  workspaceId: row.workspace_id ? String(row.workspace_id) : null,
-  collectionId: String(row.collection_id),
-  sourcePath: String(row.source_path),
-  sourceStorageKey: row.source_storage_key ? String(row.source_storage_key) : null,
-  stageDir: row.stage_dir ? String(row.stage_dir) : null,
-  resultsDir: row.results_dir ? String(row.results_dir) : null,
-  basePriority: numberValue(row.base_priority),
-  priorityOverride:
-    row.priority_override === null || row.priority_override === undefined
-      ? null
-      : numberValue(row.priority_override),
-  status: String(row.status),
-  totalPages: numberValue(row.total_pages),
-  totalParts: numberValue(row.total_parts),
-  pageChunkSize: numberValue(row.page_chunk_size),
-  readyPartsCount: numberValue(row.ready_parts_count),
-  writeAttemptCount: numberValue(row.write_attempt_count),
-  splitAttemptCount: numberValue(row.split_attempt_count),
-  availableAt: dateOrNull(row.available_at) || new Date(),
-  leaseOwner: row.lease_owner ? String(row.lease_owner) : null,
-  leaseToken: row.lease_token ? String(row.lease_token) : null,
-  leaseUntil: dateOrNull(row.lease_until),
-  ocrActivatedAt: dateOrNull(row.ocr_activated_at),
-  completedAt: dateOrNull(row.completed_at),
-  errorMessage: row.error_message ? String(row.error_message) : null,
-  createdAt: dateOrNull(row.created_at) || new Date(),
-  updatedAt: dateOrNull(row.updated_at) || new Date(),
-});
-
-const partFromRow = (row: RawRow): DoclingPart => ({
-  fileId: String(row.file_id),
-  partIndex: numberValue(row.part_index),
-  docId: String(row.doc_id),
-  currentJobId: row.current_job_id ? String(row.current_job_id) : null,
-  partPath: String(row.part_path),
-  resultPath: row.result_path ? String(row.result_path) : null,
-  startPage: numberValue(row.start_page),
-  endPage: numberValue(row.end_page),
-  pageCount: numberValue(row.page_count, Math.max(numberValue(row.end_page) - numberValue(row.start_page), 0)),
-  partSizeBytes: numberValue(row.part_size_bytes),
-  status: String(row.status),
-  attemptCount: numberValue(row.attempt_count),
-  availableAt: dateOrNull(row.available_at) || new Date(),
-  submittedAt: dateOrNull(row.submitted_at),
-  readyAt: dateOrNull(row.ready_at),
-  writtenAt: dateOrNull(row.written_at),
-  leaseOwner: row.lease_owner ? String(row.lease_owner) : null,
-  leaseUntil: dateOrNull(row.lease_until),
-  submitPermitId: row.submit_permit_id ? String(row.submit_permit_id) : null,
-  errorMessage: row.error_message ? String(row.error_message) : null,
-  createdAt: dateOrNull(row.created_at) || new Date(),
-  updatedAt: dateOrNull(row.updated_at) || new Date(),
-});
-
 /**
  * A file that fails terminally is never written and never cleaned up by the
  * writer, so its staged parts and per-part OCR results — document-derived
@@ -171,15 +105,20 @@ export const upsertDoclingAsyncFileForSplit = async (
   }
 };
 
+/**
+ * Claims the next file waiting to be split. The claim is raw (`FOR UPDATE SKIP LOCKED`, so two
+ * workers never take the same file) and returns only the claimed count, 0 or 1; the claimed row is
+ * then read back with a plain query by the lease token this call generated.
+ */
 export const claimNextDoclingFileToSplit = async (
   workerId: string,
   leaseMs: number,
 ): Promise<DoclingFile | null> => {
   const leaseToken = randomUUID();
-  const rows = await rawQuery(
+  const claimed = await rawQuery(
     DOCLING_TABLES,
-    'claim next file to split: FOR UPDATE SKIP LOCKED lease claim, oldest-priority-first',
-    () => db.$queryRaw<RawRow[]>`
+    'claim next file to split: FOR UPDATE SKIP LOCKED lease claim, oldest-priority-first; returns 0/1 only',
+    () => db.$executeRaw`
     UPDATE non_zero.docling_async_files
     SET status = ${DOCLING_FILE_STATUS.Splitting},
         lease_owner = ${workerId},
@@ -195,10 +134,10 @@ export const claimNextDoclingFileToSplit = async (
       ORDER BY COALESCE(priority_override, base_priority) DESC, created_at ASC
       FOR UPDATE SKIP LOCKED
       LIMIT 1
-    )
-    RETURNING *`,
+    )`,
   );
-  return rows[0] ? fileFromRow(rows[0]) : null;
+  if (claimed === 0) return null;
+  return db.doclingAsyncFile.findFirst({ where: { leaseToken } });
 };
 
 export const markDoclingFileSplitComplete = async (
@@ -206,11 +145,11 @@ export const markDoclingFileSplitComplete = async (
   stagedParts: DoclingStagedParts,
   resultsDir: string,
 ): Promise<boolean> => {
-  return await rawQuery(
+  const done = await rawQuery(
     DOCLING_TABLES,
     'mark split complete: raw claim UPDATE inside the file/parts transition transaction',
     () => db.$transaction(async (tx) => {
-      const claimed = await tx.$queryRaw<RawRow[]>`
+      const claimed = await tx.$executeRaw`
       UPDATE non_zero.docling_async_files
       SET status = ${DOCLING_FILE_STATUS.QueuedForOcr},
           total_pages = ${stagedParts.totalPages},
@@ -228,11 +167,10 @@ export const markDoclingFileSplitComplete = async (
         AND status = ${DOCLING_FILE_STATUS.Splitting}
         AND lease_owner = ${file.leaseOwner}
         AND lease_token = ${file.leaseToken}
-        AND lease_until IS NOT NULL AND lease_until >= NOW()
-      RETURNING file_id`;
+        AND lease_until IS NOT NULL AND lease_until >= NOW()`;
 
-      if (claimed.length === 0) {
-        return false;
+      if (claimed === 0) {
+        return 0;
       }
 
       const workspaceId = await resolveWorkspaceIdFromModel(tx, 'doclingAsyncFile', { fileId: file.fileId });
@@ -263,9 +201,10 @@ export const markDoclingFileSplitComplete = async (
           availableAt: new Date(),
         })),
       });
-      return true;
+      return 1;
     }),
   );
+  return done === 1;
 };
 
 export const markDoclingFileSplitRetry = async (
@@ -276,7 +215,7 @@ export const markDoclingFileSplitRetry = async (
   const rows = await rawQuery(
     DOCLING_TABLES,
     'mark split retry: reset a split lease back to pending_split after a worker failure',
-    () => db.$queryRaw<RawRow[]>`
+    () => db.$executeRaw`
     UPDATE non_zero.docling_async_files
     SET status = ${DOCLING_FILE_STATUS.PendingSplit},
         available_at = ${availableAt},
@@ -290,10 +229,9 @@ export const markDoclingFileSplitRetry = async (
       AND status = ${DOCLING_FILE_STATUS.Splitting}
       AND lease_owner = ${file.leaseOwner}
       AND lease_token = ${file.leaseToken}
-      AND lease_until IS NOT NULL AND lease_until >= NOW()
-    RETURNING file_id`,
+      AND lease_until IS NOT NULL AND lease_until >= NOW()`,
   );
-  return rows.length > 0;
+  return rows > 0;
 };
 
 export const admitDoclingOcrFiles = async (input: {
@@ -306,7 +244,7 @@ export const admitDoclingOcrFiles = async (input: {
   const rows = await rawQuery(
     DOCLING_TABLES,
     'admit OCR files: advisory-locked CTE that ranks queued files by priority/age and admits as many as fit the page budget',
-    () => db.$queryRaw<RawRow[]>`
+    () => db.$executeRaw`
     WITH admit_lock AS (
       SELECT pg_try_advisory_xact_lock(hashtext('docling_ocr_file_admit')) AS locked
     ),
@@ -389,10 +327,9 @@ export const admitDoclingOcrFiles = async (input: {
         ocr_activated_at = COALESCE(f.ocr_activated_at, NOW()),
         updated_at = NOW()
     FROM selected
-    WHERE f.file_id = selected.file_id
-    RETURNING f.file_id`,
+    WHERE f.file_id = selected.file_id`,
   );
-  return rows.length;
+  return rows;
 };
 
 export type DoclingOcrPageCounters = {
@@ -459,37 +396,16 @@ export const markDoclingPartSubmitRetry = async (input: {
 
 export const getDoclingPartByJobId = async (
   jobId: string,
-): Promise<DoclingPart | null> => {
-  const rows = await rawQuery(
-    DOCLING_TABLES,
-    'look up a docling part by its current job id',
-    () => db.$queryRaw<RawRow[]>`
-    SELECT * FROM non_zero.docling_async_parts WHERE current_job_id = ${jobId} LIMIT 1`,
-  );
-  return rows[0] ? partFromRow(rows[0]) : null;
-};
+): Promise<DoclingPart | null> =>
+  db.doclingAsyncPart.findUnique({ where: { currentJobId: jobId } });
 
-export const getDoclingFile = async (fileId: string): Promise<DoclingFile | null> => {
-  const rows = await rawQuery(
-    DOCLING_TABLES,
-    'look up a docling file by id',
-    () => db.$queryRaw<RawRow[]>`
-    SELECT * FROM non_zero.docling_async_files WHERE file_id = ${fileId} LIMIT 1`,
-  );
-  return rows[0] ? fileFromRow(rows[0]) : null;
-};
+export const getDoclingFile = async (fileId: string): Promise<DoclingFile | null> =>
+  db.doclingAsyncFile.findUnique({ where: { fileId } });
 
 export const getDoclingPartsForFile = async (
   fileId: string,
-): Promise<DoclingPart[]> => {
-  const rows = await rawQuery(
-    DOCLING_TABLES,
-    'list every part of a docling file, in split order',
-    () => db.$queryRaw<RawRow[]>`
-    SELECT * FROM non_zero.docling_async_parts WHERE file_id = ${fileId} ORDER BY part_index ASC`,
-  );
-  return rows.map(partFromRow);
-};
+): Promise<DoclingPart[]> =>
+  db.doclingAsyncPart.findMany({ where: { fileId }, orderBy: { partIndex: 'asc' } });
 
 export const markDoclingPartReady = async (input: {
   fileId: string;
@@ -501,7 +417,7 @@ export const markDoclingPartReady = async (input: {
     DOCLING_TABLES,
     'mark part ready: claim UPDATE plus the ready-count bump and file-completion check, inside one transaction',
     () => db.$transaction(async (tx) => {
-      const ready = await tx.$queryRaw<RawRow[]>`
+      const ready = await tx.$executeRaw`
       UPDATE non_zero.docling_async_parts
       SET status = ${DOCLING_PART_STATUS.Ready},
           result_path = ${input.resultPath},
@@ -512,10 +428,9 @@ export const markDoclingPartReady = async (input: {
       WHERE file_id = ${input.fileId}
         AND part_index = ${input.partIndex}
         AND current_job_id = ${input.jobId}
-        AND status IN (${DOCLING_PART_STATUS.Submitting}, ${DOCLING_PART_STATUS.Submitted})
-      RETURNING file_id`;
+        AND status IN (${DOCLING_PART_STATUS.Submitting}, ${DOCLING_PART_STATUS.Submitted})`;
 
-      if (ready.length === 0) {
+      if (ready === 0) {
         return;
       }
 
@@ -574,7 +489,7 @@ export const failDoclingFileIfOwned = async (
     DOCLING_TABLES,
     'fail file if owned: raw claim UPDATE plus part failure, inside the terminal-transition transaction',
     () => db.$transaction(async (tx) => {
-      const claimed = await tx.$queryRaw<RawRow[]>`
+      const claimed = await tx.$executeRaw`
       UPDATE non_zero.docling_async_files
       SET status = ${DOCLING_FILE_STATUS.Failed},
           lease_owner = NULL, lease_token = NULL, lease_until = NULL,
@@ -583,11 +498,10 @@ export const failDoclingFileIfOwned = async (
         AND status = ${expectedStatus}
         AND lease_owner = ${file.leaseOwner}
         AND lease_token = ${file.leaseToken}
-        AND lease_until IS NOT NULL AND lease_until >= NOW()
-      RETURNING file_id`;
+        AND lease_until IS NOT NULL AND lease_until >= NOW()`;
 
-      if (claimed.length === 0) {
-        return false;
+      if (claimed === 0) {
+        return 0;
       }
 
       await tx.$executeRaw`
@@ -597,25 +511,29 @@ export const failDoclingFileIfOwned = async (
           lease_owner = NULL, lease_until = NULL, updated_at = NOW()
       WHERE file_id = ${file.fileId}`;
       await setCollectionItemStatus(tx, file.fileId, IngestionStatus.FAILED);
-      return true;
+      return 1;
     }),
   );
-  if (owned) {
+  if (owned === 1) {
     void maybeNotifyCollectionIngestionComplete(file.fileId).catch(() => {});
     cleanupStageAfterTerminalFailure(file.fileId);
   }
-  return owned;
+  return owned === 1;
 };
 
+/**
+ * Claims the next file ready to be written. Same pattern as claimNextDoclingFileToSplit: the raw
+ * `FOR UPDATE SKIP LOCKED` claim returns only 0/1, and the row is read back by its lease token.
+ */
 export const claimNextDoclingFileToWrite = async (
   workerId: string,
   leaseMs: number,
 ): Promise<DoclingFile | null> => {
   const leaseToken = randomUUID();
-  const rows = await rawQuery(
+  const claimed = await rawQuery(
     DOCLING_TABLES,
-    'claim next file to write: FOR UPDATE SKIP LOCKED lease claim, oldest-priority-first',
-    () => db.$queryRaw<RawRow[]>`
+    'claim next file to write: FOR UPDATE SKIP LOCKED lease claim, oldest-priority-first; returns 0/1 only',
+    () => db.$executeRaw`
     UPDATE non_zero.docling_async_files
     SET status = ${DOCLING_FILE_STATUS.Writing},
         lease_owner = ${workerId},
@@ -631,10 +549,10 @@ export const claimNextDoclingFileToWrite = async (
       ORDER BY COALESCE(priority_override, base_priority) DESC, created_at ASC
       FOR UPDATE SKIP LOCKED
       LIMIT 1
-    )
-    RETURNING *`,
+    )`,
   );
-  return rows[0] ? fileFromRow(rows[0]) : null;
+  if (claimed === 0) return null;
+  return db.doclingAsyncFile.findFirst({ where: { leaseToken } });
 };
 
 export const markDoclingFileWriteRetry = async (
@@ -645,7 +563,7 @@ export const markDoclingFileWriteRetry = async (
   const rows = await rawQuery(
     DOCLING_TABLES,
     'mark write retry: reset a write lease back to ready_to_write after a worker failure',
-    () => db.$queryRaw<RawRow[]>`
+    () => db.$executeRaw`
     UPDATE non_zero.docling_async_files
     SET status = ${DOCLING_FILE_STATUS.ReadyToWrite},
         available_at = ${availableAt},
@@ -655,10 +573,9 @@ export const markDoclingFileWriteRetry = async (
       AND status = ${DOCLING_FILE_STATUS.Writing}
       AND lease_owner = ${file.leaseOwner}
       AND lease_token = ${file.leaseToken}
-      AND lease_until IS NOT NULL AND lease_until >= NOW()
-    RETURNING file_id`,
+      AND lease_until IS NOT NULL AND lease_until >= NOW()`,
   );
-  return rows.length > 0;
+  return rows > 0;
 };
 
 export const markDoclingFileCompleted = async (input: {
@@ -671,7 +588,7 @@ export const markDoclingFileCompleted = async (input: {
     DOCLING_TABLES,
     'mark file completed: raw claim UPDATE plus part-written status, inside the terminal-transition transaction',
     () => db.$transaction(async (tx) => {
-      const claimed = await tx.$queryRaw<RawRow[]>`
+      const claimed = await tx.$executeRaw`
       UPDATE non_zero.docling_async_files
       SET status = ${DOCLING_FILE_STATUS.Completed},
           completed_at = NOW(),
@@ -681,11 +598,10 @@ export const markDoclingFileCompleted = async (input: {
         AND status = ${DOCLING_FILE_STATUS.Writing}
         AND lease_owner = ${input.leaseOwner}
         AND lease_token = ${input.leaseToken}
-        AND lease_until IS NOT NULL AND lease_until >= NOW()
-      RETURNING file_id`;
+        AND lease_until IS NOT NULL AND lease_until >= NOW()`;
 
-      if (claimed.length === 0) {
-        return false;
+      if (claimed === 0) {
+        return 0;
       }
 
       await setCollectionItemStatus(tx, input.fileId, IngestionStatus.COMPLETED);
@@ -693,13 +609,13 @@ export const markDoclingFileCompleted = async (input: {
       UPDATE non_zero.docling_async_parts
       SET status = ${DOCLING_PART_STATUS.Written}, written_at = NOW(), updated_at = NOW()
       WHERE file_id = ${input.fileId}`;
-      return true;
+      return 1;
     }),
   );
-  if (completed) {
+  if (completed === 1) {
     void maybeNotifyCollectionIngestionComplete(input.fileId).catch(() => {});
   }
-  return completed;
+  return completed === 1;
 };
 
 /**
@@ -776,39 +692,29 @@ export const requeueExpiredDoclingLeases = async (now = new Date()): Promise<voi
 
 export const listExpiredSubmittingDoclingParts = async (
   limit: number,
-): Promise<DoclingPart[]> => {
-  const rows = await rawQuery(
-    DOCLING_TABLES,
-    'list parts stuck submitting past their lease, for lease expiry recovery',
-    () => db.$queryRaw<RawRow[]>`
-    SELECT * FROM non_zero.docling_async_parts
-    WHERE status = ${DOCLING_PART_STATUS.Submitting}
-      AND lease_until IS NOT NULL
-      AND lease_until < NOW()
-      AND submit_permit_id IS NOT NULL
-    ORDER BY lease_until ASC
-    LIMIT ${Math.max(limit, 1)}`,
-  );
-  return rows.map(partFromRow);
-};
+): Promise<DoclingPart[]> =>
+  db.doclingAsyncPart.findMany({
+    where: {
+      status: DOCLING_PART_STATUS.Submitting,
+      leaseUntil: { not: null, lt: new Date() },
+      submitPermitId: { not: null },
+    },
+    orderBy: { leaseUntil: 'asc' },
+    take: Math.max(limit, 1),
+  });
 
 export const listTimedOutSubmittedDoclingParts = async (
   timeoutMs: number,
   limit: number,
-): Promise<DoclingPart[]> => {
-  const rows = await rawQuery(
-    DOCLING_TABLES,
-    'list parts submitted but not confirmed within the timeout window, for stuck-submission recovery',
-    () => db.$queryRaw<RawRow[]>`
-    SELECT * FROM non_zero.docling_async_parts
-    WHERE status = ${DOCLING_PART_STATUS.Submitted}
-      AND submitted_at IS NOT NULL
-      AND submitted_at < NOW() - (${timeoutMs}::int * interval '1 millisecond')
-    ORDER BY submitted_at ASC
-    LIMIT ${Math.max(limit, 1)}`,
-  );
-  return rows.map(partFromRow);
-};
+): Promise<DoclingPart[]> =>
+  db.doclingAsyncPart.findMany({
+    where: {
+      status: DOCLING_PART_STATUS.Submitted,
+      submittedAt: { not: null, lt: new Date(Date.now() - timeoutMs) },
+    },
+    orderBy: { submittedAt: 'asc' },
+    take: Math.max(limit, 1),
+  });
 
 export type ClaimDoclingPartsForSubmitBatchInput = {
   workerId: string;
@@ -833,10 +739,10 @@ export const claimDoclingPartsForSubmitBatch = async (
   const attemptToken = randomUUID();
   const permitValues = permitIds.map((id, i) => `(${i + 1}, '${id.replace(/'/g, "''")}')`).join(', ');
 
-  const rows = await rawQuery(
+  const claimed = await rawQuery(
     DOCLING_TABLES,
-    'claim parts for submit batch: advisory-locked CTE ranking queued parts by file priority/age within per-file and global page budgets',
-    () => db.$queryRaw<RawRow[]>`
+    'claim parts for submit batch: advisory-locked CTE ranking queued parts by file priority/age within per-file and global page budgets; returns the claimed count only',
+    () => db.$executeRaw`
     WITH ocr_page_budget_lock AS MATERIALIZED (
       SELECT pg_advisory_xact_lock(672945, 42001)
     ),
@@ -962,12 +868,17 @@ export const claimDoclingPartsForSubmitBatch = async (
       WHERE p.file_id = selected.file_id
         AND p.part_index = selected.part_index
         AND p.status = ${DOCLING_PART_STATUS.Queued}
-      RETURNING p.*
+      RETURNING p.file_id
     )
-    SELECT * FROM claimed
-    ORDER BY part_index ASC`,
+    SELECT 1 FROM claimed`,
   );
-  return rows.map(partFromRow);
+  if (claimed === 0) return [];
+  // Read the claimed parts back: each got one of this batch's fresh permits and a job id carrying
+  // this call's attempt token.
+  return db.doclingAsyncPart.findMany({
+    where: { submitPermitId: { in: permitIds }, currentJobId: { contains: attemptToken } },
+    orderBy: { partIndex: 'asc' },
+  });
 };
 
 export const releaseClaimedDoclingPartForSubmitCapacity = async (input: {
@@ -999,62 +910,66 @@ export const releaseClaimedDoclingPartForSubmitCapacity = async (input: {
   );
 };
 
+/**
+ * Files still in progress in the scheduler whose collection item was deleted, oldest deletion
+ * first, for the reaper to fail. Two plain reads (the tables share fileId but no relation): the
+ * in-progress files, then which of them have a deleted collection item.
+ */
 export const listDeletedActiveDoclingFileIds = async (
   limit = 50,
 ): Promise<string[]> => {
-  const rows = await rawQuery(
-    DOCLING_TABLES,
-    'list files whose owning collection item was deleted while the file was still active, for cleanup',
-    () => db.$queryRaw<RawRow[]>`
-    SELECT f.file_id
-    FROM non_zero.docling_async_files f
-    JOIN collection_items ci ON ci."fileId" = f.file_id
-    WHERE ci."deletedAt" IS NOT NULL
-      AND f.status NOT IN (${DOCLING_FILE_STATUS.Completed}, ${DOCLING_FILE_STATUS.Failed})
-    ORDER BY ci."deletedAt" ASC, f.updated_at ASC
-    LIMIT ${Math.max(limit, 1)}`,
-  );
-  return rows.map((row) => String(row.file_id));
+  const active = await db.doclingAsyncFile.findMany({
+    where: { status: { notIn: [DOCLING_FILE_STATUS.Completed, DOCLING_FILE_STATUS.Failed] } },
+    select: { fileId: true, updatedAt: true },
+  });
+  if (active.length === 0) return [];
+
+  const deleted = await db.collectionItem.findMany({
+    where: { fileId: { in: active.map((f) => f.fileId) }, deletedAt: { not: null } },
+    select: { fileId: true, deletedAt: true },
+  });
+  // Earliest deletion per file (a file has one collection item per version).
+  const deletedAt = new Map<string, number>();
+  for (const item of deleted) {
+    const at = item.deletedAt!.getTime();
+    const seen = deletedAt.get(item.fileId);
+    if (seen === undefined || at < seen) deletedAt.set(item.fileId, at);
+  }
+  const updatedAt = new Map(active.map((f) => [f.fileId, f.updatedAt.getTime()]));
+  return [...deletedAt.keys()]
+    .sort((x, y) => deletedAt.get(x)! - deletedAt.get(y)! || updatedAt.get(x)! - updatedAt.get(y)!)
+    .slice(0, Math.max(limit, 1));
 };
 
+/** Which of the given submit-permit ids still belong to a part being submitted or in OCR. */
 export const listLiveDoclingSubmitPermitIds = async (
   permitIds: string[],
 ): Promise<Set<string>> => {
   const unique = Array.from(new Set(permitIds.filter(Boolean)));
   if (unique.length === 0) return new Set();
-  const rows = await rawQuery(
-    DOCLING_TABLES,
-    'filter submit-permit ids down to the ones still live (part still submitting/submitted)',
-    () => db.$queryRaw<RawRow[]>`
-    SELECT DISTINCT submit_permit_id
-    FROM non_zero.docling_async_parts
-    WHERE submit_permit_id = ANY(${unique}::text[])
-      AND status IN (${DOCLING_PART_STATUS.Submitting}, ${DOCLING_PART_STATUS.Submitted})`,
-  );
-  return new Set(
-    rows
-      .map((row) => row.submit_permit_id)
-      .filter((id): id is string => typeof id === 'string'),
-  );
+  const rows = await db.doclingAsyncPart.findMany({
+    where: {
+      submitPermitId: { in: unique },
+      status: { in: [DOCLING_PART_STATUS.Submitting, DOCLING_PART_STATUS.Submitted] },
+    },
+    select: { submitPermitId: true },
+    distinct: ['submitPermitId'],
+  });
+  return new Set(rows.map((row) => row.submitPermitId).filter((id): id is string => typeof id === 'string'));
 };
 
+/** Which of the given job ids still belong to a part being submitted or in OCR. */
 export const listLiveDoclingCurrentJobIds = async (
   jobIds: string[],
 ): Promise<Set<string>> => {
   const unique = Array.from(new Set(jobIds.filter(Boolean)));
   if (unique.length === 0) return new Set();
-  const rows = await rawQuery(
-    DOCLING_TABLES,
-    'filter job ids down to the ones still live (part still submitting/submitted)',
-    () => db.$queryRaw<RawRow[]>`
-    SELECT DISTINCT current_job_id
-    FROM non_zero.docling_async_parts
-    WHERE current_job_id = ANY(${unique}::text[])
-      AND status IN (${DOCLING_PART_STATUS.Submitting}, ${DOCLING_PART_STATUS.Submitted})`,
-  );
-  return new Set(
-    rows
-      .map((row) => row.current_job_id)
-      .filter((id): id is string => typeof id === 'string'),
-  );
+  const rows = await db.doclingAsyncPart.findMany({
+    where: {
+      currentJobId: { in: unique },
+      status: { in: [DOCLING_PART_STATUS.Submitting, DOCLING_PART_STATUS.Submitted] },
+    },
+    select: { currentJobId: true },
+  });
+  return new Set(rows.map((row) => row.currentJobId).filter((id): id is string => typeof id === 'string'));
 };

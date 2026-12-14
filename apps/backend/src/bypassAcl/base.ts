@@ -89,7 +89,46 @@ export function transaction<T>(
   return options ? client.$transaction(fn, options) : client.$transaction(fn);
 }
 
-export function rawQuery<T>(tables: TableName[], reason: string, fn: () => Promise<T>): Promise<T> {
+/** One value raw SQL may hand back: a number (bigint for COUNT/int8), or null. */
+export type RawNumber = number | bigint | null;
+
+/**
+ * Everything a raw statement may return: an affected-row count ($executeRaw), nothing, numbers, or
+ * rows whose every column is a number. Text, dates, JSON and booleans are read with plain queries,
+ * where the per-table ACL applies; raw SQL only ever answers "how many" or "which position".
+ */
+export type RawNumberOutput =
+  | RawNumber
+  | void
+  | readonly RawNumber[]
+  | ReadonlyArray<{ readonly [column: string]: RawNumber }>;
+
+const isRawNumber = (value: unknown): boolean =>
+  value === null || value === undefined || typeof value === 'number' || typeof value === 'bigint';
+
+/**
+ * The runtime half of RawNumberOutput: `$queryRaw<T>`'s type parameter is only an assertion, so a
+ * statement typed as numbers can still hand back text. Throws on anything that is not a number, a
+ * list of numbers, or rows whose every column is a number.
+ */
+function assertRawNumberOutput(result: unknown, reason: string): void {
+  const fail = (where: string): never => {
+    throw new Error(`rawQuery returned a non-number ${where} (${reason})`);
+  };
+  if (isRawNumber(result)) return;
+  if (!Array.isArray(result)) fail('value');
+  for (const item of result as unknown[]) {
+    if (isRawNumber(item)) continue;
+    if (typeof item !== 'object' || Array.isArray(item)) fail('list element');
+    for (const [column, value] of Object.entries(item as Record<string, unknown>)) {
+      if (!isRawNumber(value)) fail(`in column "${column}"`);
+    }
+  }
+}
+
+export async function rawQuery<T extends RawNumberOutput>(tables: TableName[], reason: string, fn: () => Promise<T>): Promise<T> {
   recordBypass({ kind: 'raw', tables, reason });
-  return withRawTables(tables, fn);
+  const result = await withRawTables(tables, fn);
+  assertRawNumberOutput(result, reason);
+  return result;
 }

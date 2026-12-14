@@ -78,18 +78,21 @@ function encodeFlowContent(flow: FlowDefinition): string | null {
 }
 
 /**
- * Relocated from apps/core/appUtils' installApp. The write is atomic (COALESCE) so concurrent
- * first-installs cannot generate competing secrets: only the first writer sets it and every
- * caller reads back the persisted (winning) value. Statement unchanged.
+ * Relocated from apps/core/appUtils' installApp. Sets the per-app signing secret only if none is
+ * stored yet, so concurrent first-installs cannot overwrite each other's secret: the first writer
+ * wins. Returns only the affected count (1 = this call set it, 0 = already set); the caller reads
+ * the stored secret back with a plain query. Raw because the plain update would go through the
+ * Apps mutate ACL (own org or creator), which refuses installs from another org.
  */
-export async function claimAppSigningSecret(appId: string, fresh: string) {
-  return rawQuery(
+export async function claimAppSigningSecret(appId: string, fresh: string): Promise<0 | 1> {
+  const updated = await rawQuery(
     ['Apps'],
-    'app install: atomic COALESCE claim of the per-app signing secret so concurrent first-installs cannot generate competing secrets',
-    () => db.$queryRaw<{ signingSecret: string | null }[]>`
-        UPDATE apps SET "signingSecret" = COALESCE("signingSecret", ${fresh})
-        WHERE id = ${appId} RETURNING "signingSecret"`,
+    'app install: set the per-app signing secret only if unset, so concurrent first-installs cannot generate competing secrets; returns 0/1 only',
+    () => db.$executeRaw`
+        UPDATE apps SET "signingSecret" = ${fresh}
+        WHERE id = ${appId} AND "signingSecret" IS NULL`,
   );
+  return updated > 0 ? 1 : 0;
 }
 
 /**

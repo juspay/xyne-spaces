@@ -14,6 +14,7 @@
 
 import { Request, Response } from 'express';
 import { deskMetricsRepository } from '../database/repositories/deskMetricsRepository.js';
+import { getDeskMetrics, queryDeskMetrics } from '@/bypassAcl/deskMetricsWorkspace';
 import { EmailChannelPreferenceRepository } from '../database/repositories/emailChannelPreferenceRepository.js';
 import { ChannelRepository } from '../database/repositories/channelRepository.js';
 import { ChannelParticipantRepository } from '../database/repositories/channelParticipantRepository.js';
@@ -222,7 +223,7 @@ export class DeskMetricsController {
       customFieldFilter?: CustomFieldFilterArg;
     },
   ): Promise<DeskMetricsResponse> {
-    return deskMetricsRepository.getMetrics({
+    return getDeskMetrics({
       channelId,
       timeRange: query.timeRange,
       dateBasis: query.dateBasis,
@@ -432,7 +433,7 @@ export class DeskMetricsController {
           const channel = await this.channelRepo.findById(channelId);
           const frtStageNames = this.parseFrtStageNames(preference);
           if (frtStageNames.length === 0) desksWithoutFrtStages += 1;
-          const partial = await deskMetricsRepository.queryMetrics({
+          const partial = await queryDeskMetrics({
             channelId,
             timeRange,
             frtStageNames,
