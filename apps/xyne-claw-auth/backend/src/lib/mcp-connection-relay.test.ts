@@ -15,7 +15,7 @@ vi.mock("../db.js", () => ({ prisma: { user: { findUnique: vi.fn(async () => ({ 
 vi.mock("../mcp/connector-definitions.js", () => ({ resolveConnectorDefinition: vi.fn() }));
 vi.mock("../mcp/runner.js", () => ({ callTool, prepareDispatch }));
 vi.mock("./credentials-loader.js", () => ({ loadEffectiveCredentials: vi.fn(async () => state.effective) }));
-vi.mock("./data-plane.js", () => ({ executeApproved, connectionHealth: vi.fn(), connectionTools: vi.fn() }));
+vi.mock("./data-plane.js", () => ({ executeApproved, connectionHealth: vi.fn(), connectionTools: vi.fn(), connectionActor: async (userId: string) => ({ orgId: "org-1", userId }) }));
 
 const { DeviceSignatureRequiredError, NoConnectionError, runApprovedMcpWrite } = await import("./mcp-connection-relay.js");
 const { ToolResultError } = await import("xyne-claw-shared/mcp/shape");

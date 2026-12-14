@@ -46,13 +46,15 @@ env:
   NODE_ENV: production
   CLAW_MCP_PORT: "3010"
   SPACES_BACKEND_URL: http://xyne-backend
+  # claw-auth, for the Spaces tools' canvas and attachment ingest relay.
+  XYNE_CLAW_AUTH_URL: http://xyne-claw-auth:3003
+  # PUBLIC_SPACES_URL: set per install to the public Spaces URL, for links in Spaces tool output
+  # (an empty value would hide the fallbacks, so the chart sets none).
   # Comma list of internal hosts http MCP launches may reach.
   MCP_ALLOWED_HTTP_HOSTS: ""
   # Read by the connector adapters, which build launches here (keep in step with claw-auth):
-  # the Spaces transit lane for agent-token children, DocuSign's sandbox/production MCP URL,
-  # and the one Bitbucket server connections may reach (required for the Bitbucket connector;
-  # not a per-connection setting).
-  CLAW_SPACES_TRANSIT_VERSION: ""
+  # DocuSign's sandbox/production MCP URL, and the one Bitbucket server connections may reach
+  # (required for the Bitbucket connector; not a per-connection setting).
   DOCUSIGN_ENVIRONMENT: ""
   BITBUCKET_BASE_URL: ""
   OTEL_SERVICE_NAME: xyne-claw-mcp-service

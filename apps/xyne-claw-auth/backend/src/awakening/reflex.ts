@@ -15,7 +15,8 @@
  *                      run (requirement 6 — the agent adapts mid-task)
  */
 
-import { boundedInteract } from "./spaces-read.js";
+import { listConversations } from "xyne-claw-shared/mcp/spaces-api/conversations";
+import { countClawMessages } from "xyne-claw-shared/mcp/spaces-api/messages";
 import type { AgentSpacesIdentity, ResolvedChannel } from "./types.js";
 import type { AwakeningConfig } from "./config.js";
 import { createLogger } from "../logger.js";
@@ -44,40 +45,24 @@ export async function countEventsSince(
   if (channels.length === 0) return 0;
   const auth = { agentToken: identity.agentToken, workspaceId: identity.workspaceId };
 
-  const conversations = await boundedInteract<Array<{ conversationId: string }>>(
-    {
-      model: "conversation",
-      operation: "findMany",
-      where: {
-        channelId: { in: channels.map((c) => c.id) },
-        lastActivityAt: { gte: new Date(sinceMs).toISOString() },
-      },
-      orderBy: [{ lastActivityAt: "desc" }],
-      take: COUNT_THREAD_CAP,
-    },
+  const conversations = await listConversations(
+    { channelIds: channels.map((c) => c.id), since: new Date(sinceMs), limit: COUNT_THREAD_CAP },
     auth,
   );
   if (conversations.length === 0) return 0;
 
-  const count = await boundedInteract<number>(
+  return countClawMessages(
     {
-      model: "message",
-      operation: "count",
-      where: {
-        conversationId: { in: conversations.map((c) => c.conversationId) },
-        createdAt: { gt: new Date(sinceMs).toISOString(), lte: new Date(untilMs).toISOString() },
-        isDeleted: { equals: false },
-        // Exclude the agent's own posts from the TRIGGER count. Without this an
-        // agent that replies to N threads re-triggers itself on its own output,
-        // which is the classic way this feature becomes an infinite loop.
-        senderId: { not: identity.spacesAppUserId },
-      },
-      take: 1,
+      conversationId: conversations.map((c) => c.conversationId),
+      createdAfter: new Date(sinceMs),
+      createdTo: new Date(untilMs),
+      // Exclude the agent's own posts from the TRIGGER count. Without this an
+      // agent that replies to N threads re-triggers itself on its own output,
+      // which is the classic way this feature becomes an infinite loop.
+      excludeSenderId: identity.spacesAppUserId,
     },
     auth,
   );
-
-  return typeof count === "number" ? count : 0;
 }
 
 export type ReflexDecision =

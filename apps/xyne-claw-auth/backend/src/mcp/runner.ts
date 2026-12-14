@@ -5,38 +5,42 @@ import { STATIC_ADAPTERS } from "./static-adapters.js";
 import { resolveConnectorDefinition, effectiveWriteTools } from "./connector-definitions.js";
 import { resolveAgentSpacesAuth } from "../surfaces/spaces/user-auth.js";
 import { spacesUserIdForClawUser } from "../lib/users-jit.js";
+import { mintSpacesHostToken, runClawUserToken } from "../lib/spaces-request-auth.js";
 import { SPACES_SESSION_CREDENTIAL_SERVER_TYPES } from "../lib/spaces-session-server-types.js";
 import { prisma } from "../db.js";
 import { CONFIG } from "../config.js";
 import { redisService } from "../redis.js";
 import { createLogger } from "../logger.js";
 import { recordKnownMcpTools } from "../lib/mcp-tool-name-index.js";
+import { recordServerTools } from "../tool-sync.js";
 import { PER_CALL_AUTH_SERVER_TYPES, spacesCallAuthMeta } from "xyne-claw-shared/mcp/spaces-call-auth";
 import { getAgentBotAuth, type AgentBotAuth } from "../lib/spaces-bot.js";
 import { EXTRA_CONNECTORS } from "./extra-connectors.js";
 import { mcpExecutor, mcpServiceConfigured } from "./executor.js";
-import { callSpacesToolInProcess, listSpacesToolsInProcess, runsInProcess } from "./spaces-in-process.js";
-import type { DispatchFlags, DispatchRequest, LaunchSpec } from "xyne-claw-shared/mcp/protocol";
+import { connectionActor, executeSpacesCall } from "../lib/data-plane.js";
+import { SPACES_USER_TOKEN_REQUIRED } from "../lib/flow-action-error.js";
+import { canonicalJson } from "xyne-claw-shared/mcp/canonical-json";
+import type { DispatchFlags, DispatchRequest } from "xyne-claw-shared/mcp/protocol";
 import type { ConnectorSpec } from "xyne-claw-shared/mcp/connectors/launch";
 import type { SealedMcpCredential } from "../lib/mcp-credential-vault.js";
-import { MISSING_TOOL_ERROR, shapeCallResult, ToolResultError } from "xyne-claw-shared/mcp/shape";
+import { MISSING_TOOL_ERROR } from "xyne-claw-shared/mcp/shape";
 
 /*
  * Builds session keys, credential fingerprints and dispatches, keeps tool-list caches and
  * post-processes results. claw-auth lists and calls a connection itself only with credentials
  * it holds (ones it issued, or ones a person just typed); those go to the MCP service as an
- * `inline` dispatch (mcp/executor.ts), or run here for the Spaces servers. A stored connection
- * is named by handle (prepareDispatch) and only the data plane opens it.
+ * `inline` dispatch (mcp/executor.ts); a Spaces server's call goes to the data plane, which runs
+ * its call record loop. A stored connection is named by handle (prepareDispatch) and only the
+ * data plane opens it.
  */
 
 const log = createLogger("runner");
 
-/** A session as claw-auth names it; `launch` is built only for the Spaces servers run here. */
+/** A session as claw-auth names it. */
 interface McpSessionRef {
   key: string;
   serverType: string;
   fingerprint: string;
-  launch: () => Promise<LaunchSpec>;
 }
 
 /**
@@ -117,6 +121,9 @@ const SPACES_WORKSPACE_SCOPED_SERVER_TYPES = new Set<string>([
   "xyne-spaces-app-tools",
 ]);
 
+/** The Spaces servers (shared spaces-tools/servers.ts SPACES_SERVERS): the data plane runs their calls. */
+const isSpacesServer = (serverType: string) => SPACES_WORKSPACE_SCOPED_SERVER_TYPES.has(serverType);
+
 function sessionKey(
   userId: string,
   serverType: string,
@@ -158,8 +165,12 @@ async function resolveSession(
   agentSlug?: string,
   lane?: SessionLane,
   instance?: string,
+  runId?: string,
 ): Promise<{ ref: McpSessionRef; credentials: Record<string, unknown> }> {
   if (SPACES_SESSION_CREDENTIAL_SERVER_TYPES.has(serverType)) {
+    // A Claw user token comes only from the run (below), never from a connection's stored fields.
+    const { clawUserToken: _cut, ...stored } = credentials;
+    credentials = stored;
     // Benchmark lane: the onyx-ask-ai agent ALWAYS routes to the benchmark Vespa
     // cluster, regardless of whether a live login session exists. The agent's
     // bot token is resolved so the spaces tools authenticate via the bot API
@@ -210,6 +221,9 @@ async function resolveSession(
         // hand the child the Spaces id; the Claw-canonical `userId` argument
         // still keys the session cache and every Claw-side lookup.
         const spacesUserId = await spacesUserIdForClawUser(userId, live.workspaceId).catch(() => userId);
+        // The person's own token, when Spaces gave this run one for this user and workspace:
+        // the Spaces tools then call /internal/claw/user/... as them.
+        const clawUserToken = runId ? await runClawUserToken(runId, spacesUserId, live.workspaceId) : undefined;
         const { token: _t, sessionId: _s, ...rest } = credentials;
         credentials = {
           ...rest,
@@ -217,6 +231,7 @@ async function resolveSession(
           agentAppId: live.appId,
           workspaceId: live.workspaceId,
           userId: spacesUserId,
+          ...(clawUserToken ? { clawUserToken } : {}),
         };
       } else {
         // No person behind this userId: if it is the agent's own bot, run the
@@ -278,27 +293,7 @@ async function resolveSession(
       ? `tok:${createHash("sha256").update(incomingToken).digest("hex").slice(0, 32)}`
       : "";
 
-  const launchCredentials = credentials;
-  return {
-    ref: { key, serverType, fingerprint, launch: () => buildLaunchSpec(serverType, launchCredentials) },
-    credentials,
-  };
-}
-
-/** Launch spec for a session: the command or URL plus the user's credentials. */
-async function buildLaunchSpec(serverType: string, credentials: Record<string, unknown>): Promise<LaunchSpec> {
-  const definition = await resolveConnectorDefinition(serverType);
-  if (!definition) {
-    throw new Error(`No connector definition for server type: ${serverType}`);
-  }
-  if (definition.transport === "http") {
-    const { url, headers } = definition.buildHttpConfig(credentials);
-    if (!url) throw new Error(`Missing HTTP URL in connector definition for ${serverType}`);
-    return { transport: "http", url, headers };
-  }
-  const { cmd, args, env, files } = definition.buildStdioCommand(credentials);
-  if (!cmd) throw new Error(`Missing stdio command in connector definition for ${serverType}`);
-  return { transport: "stdio", cmd, args: [...args], env, ...(files ? { files } : {}) };
+  return { ref: { key, serverType, fingerprint }, credentials };
 }
 
 const SHARED_TOOL_LIST_SERVER_TYPES = new Set<string>([
@@ -415,12 +410,18 @@ export async function listToolsForUser(
   agentSlug?: string,
   options: { fresh?: boolean; lane?: SessionLane; cutoff?: boolean } = {},
 ): Promise<McpServerTools> {
-  const fetchTools = () => fetchToolsFromServer(userId, serverType, credentials, agentSlug, options.lane);
+  const shared = SHARED_TOOL_LIST_SERVER_TYPES.has(serverType);
+  const fetchTools = async () => {
+    const listed = await fetchToolsFromServer(userId, serverType, credentials, agentSlug, options.lane);
+    // No data-plane listing ever covers a server claw-auth lists itself, so this is the only way a
+    // tool it gains (e.g. the Vespa search tools) reaches the catalog the agent-config picker reads.
+    if (shared) void recordServerTools(serverType, listed).catch((err: unknown) => log.warn(`[mcp/runner] catalog record failed for ${serverType}: ${errMsg(err)}`));
+    return listed;
+  };
   let tools: McpToolInfo[];
   if (options.fresh) {
     tools = await fetchTools();
   } else {
-    const shared = SHARED_TOOL_LIST_SERVER_TYPES.has(serverType);
     const key = shared
       ? serverType
       : `${sessionKey(userId, serverType, agentSlug, credentials, options.lane)}#${credentialFingerprint(credentials)}`;
@@ -503,7 +504,6 @@ async function fetchToolsFromServer(
   lane?: SessionLane,
 ): Promise<McpToolInfo[]> {
   const { ref, credentials: resolved } = await resolveSession(userId, serverType, credentials, agentSlug, lane);
-  if (runsInProcess(serverType)) return listSpacesToolsInProcess(serverType, await ref.launch());
   return mcpExecutor().listTools(await buildDispatch(ref, resolved, serverType, { credentials }, "", {}, {}));
 }
 
@@ -551,15 +551,16 @@ export async function callTool(
   agentSlug?: string,
   lane?: SessionLane,
   instance?: string,
+  /** The run making the call (its session id): picks up the run's Claw user token. */
+  runId?: string,
 ): Promise<McpCallResult> {
-  const { ref, credentials: resolved } = await resolveSession(userId, serverType, credentials, agentSlug, lane, instance);
-  const callMeta = PER_CALL_AUTH_SERVER_TYPES.has(serverType) ? spacesCallAuthMeta(resolved) : undefined;
+  const { ref, credentials: resolved } = await resolveSession(userId, serverType, credentials, agentSlug, lane, instance, runId);
   const forgetIfMissing = (message: string) => {
     if (MISSING_TOOL_ERROR.test(message)) forgetToolList(userId, serverType, agentSlug, credentials, lane);
   };
 
   // Every other connector runs in the MCP service, which shapes the result itself.
-  if (!runsInProcess(serverType)) {
+  if (!isSpacesServer(serverType)) {
     const dispatch = await buildDispatch(ref, resolved, serverType, { credentials }, tool, params, {});
     return (await mcpExecutor()
       .callTool(dispatch)
@@ -569,22 +570,19 @@ export async function callTool(
       })) as McpCallResult;
   }
 
-  // The Spaces servers run here (spaces-in-process.ts).
-  const result = await callSpacesToolInProcess(serverType, await ref.launch(), tool, params, callMeta);
-  try {
-    return shapeCallResult(result, { tool, serverType, forwardFiles: await shouldForwardFiles(serverType) }, (names) =>
-      log.warn(
-        `[mcp/runner] dropped ${names.length} binary file(s) from ${serverType}/${tool} — forwardFiles is disabled for this server (user=${userId} agent=${agentSlug ?? "-"})`,
-      ),
-    ) as McpCallResult;
-  } catch (err) {
-    if (!(err instanceof ToolResultError)) throw err;
-    forgetIfMissing(err.message);
-    // Callers like /flow-action classify the failure by the upstream HTTP status.
-    const error = new Error(err.message) as Error & { httpStatus?: number };
-    if (err.httpStatus !== undefined) error.httpStatus = err.httpStatus;
-    throw error;
+  // A Spaces call runs only as the person with a Claw user token; the data plane answers facts only.
+  if (typeof resolved["clawUserToken"] !== "string" || !resolved["clawUserToken"]) {
+    throw Object.assign(new Error(SPACES_USER_TOKEN_REQUIRED.message), { reason: SPACES_USER_TOKEN_REQUIRED.reason });
   }
+  const dispatch = await buildDispatch(ref, resolved, serverType, { credentials }, tool, params, {});
+  const reply = await executeSpacesCall({ actor: await connectionActor(userId), dispatch, argsJson: canonicalJson(params) });
+  if (reply.isError) {
+    // Callers like /flow-action classify the failure by the upstream HTTP status.
+    throw Object.assign(new Error(`${tool} failed`), reply.httpStatus !== undefined ? { httpStatus: reply.httpStatus } : {});
+  }
+  const facts = reply.facts ?? {};
+  const listed = Object.entries(facts).map(([k, v]) => `${k}: ${v}`);
+  return { content: listed.length ? `${tool} done (${listed.join(", ")}).` : `${tool} done.`, facts };
 }
 
 /**
@@ -620,8 +618,10 @@ export async function prepareDispatch(
   instance: string | undefined,
   flags: Omit<DispatchFlags, "forwardFiles">,
   opts: { connectorTools?: boolean } = {},
+  /** The run making the call (its session id): its Claw user token rides in the dispatch. */
+  runId?: string,
 ): Promise<DispatchRequest> {
-  const { ref, credentials: resolved } = await resolveSession(userId, serverType, creds.credentials, agentSlug, undefined, instance);
+  const { ref, credentials: resolved } = await resolveSession(userId, serverType, creds.credentials, agentSlug, undefined, instance, runId);
   return buildDispatch(ref, resolved, serverType, creds, tool, params, flags, opts);
 }
 
@@ -643,13 +643,18 @@ async function buildDispatch(
   const fingerprint = creds.sealed
     ? `seal:${createHash("sha256").update(creds.sealed.ciphertext).digest("hex").slice(0, 32)}`
     : ref.fingerprint;
+  // A Spaces tool call's host token: the MCP service's canvas and ingest ops go through claw-auth's relay with it.
+  const inline =
+    tool && isSpacesServer(serverType)
+      ? { ...resolved, hostToken: mintSpacesHostToken({ user: String(resolved["userId"] ?? ""), ws: String(resolved["workspaceId"] ?? ""), server: serverType }) }
+      : resolved;
   const connector: ConnectorSpec = {
     serverType,
     // Claw's own tools for the connector run in their own session (connector-tools-server)
     // next to the upstream server's, with the same credentials.
     ...(opts.connectorTools ? { connectorTools: true } : definition.httpTemplate ? { httpTemplate: definition.httpTemplate } : {}),
     credentials: {
-      ...(creds.sealed ? { sealed: creds.sealed.handle } : { inline: resolved }),
+      ...(creds.sealed ? { sealed: creds.sealed.handle } : { inline }),
       ...(creds.defaults ? { defaults: creds.defaults } : {}),
     },
   };

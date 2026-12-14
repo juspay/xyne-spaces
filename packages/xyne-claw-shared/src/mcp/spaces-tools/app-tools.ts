@@ -1,8 +1,9 @@
 /**
  * The Spaces app-tools server's tools: the shared Spaces registry run in app mode (the agent's
  * bot token), plus `ping` and `apps-send-message`. Run by the stdio server
- * (xyne-claw-mcp-service servers/xyne-spaces-app-tools-server.ts) or in-process by claw-auth
- * (servers.ts); the connection comes from the call's environment (call-env.ts).
+ * (xyne-claw-mcp-service servers/xyne-spaces-app-tools-server.ts) or in-process by the MCP service
+ * under the data plane's call record (servers.ts); the connection comes from the call's environment
+ * (call-env.ts).
  *
  * No user approval is required — the bot acts autonomously using its own app token
  * (XYNE_SPACES_APP_TOKEN, from the adapter's buildCommand).
@@ -10,8 +11,8 @@
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { callEnv } from "../call-env.js";
 import { errMsg } from "../errors.js";
-import { configuredFetch } from "../safe-fetch.js";
 import { expandSpacesMentions } from "../mention-transform.js";
+import { appFetch } from "../xyne-spaces-client.js";
 import { tools as spacesTools } from "./xyne-spaces-tools.js";
 
 const appToken = (): string => callEnv("XYNE_SPACES_APP_TOKEN") ?? "";
@@ -27,23 +28,7 @@ async function prepareMessageContent(rawContent: string): Promise<string> {
 }
 
 async function spacesAppFetch(path: string, body: Record<string, unknown>): Promise<unknown> {
-  const url = `${spacesUrl()}/api/apps${path}`;
-  const res = await configuredFetch(url, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${appToken()}`,
-    },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(30_000),
-  }, { origins: [spacesUrl()] });
-
-  if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    throw new Error(`Spaces app API ${res.status}: ${text.slice(0, 500)}`);
-  }
-
-  return res.json();
+  return appFetch(path, { method: "POST", body: JSON.stringify(body) }, { token: appToken(), baseUrl: spacesUrl() });
 }
 
 const PING_TOOL = {

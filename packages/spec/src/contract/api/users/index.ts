@@ -2,6 +2,7 @@ import { route } from '../../../core/api-route.js';
 import { unreadableString } from '../../../core/unreadable-string.js';
 import { z } from 'zod';
 import { CalendarVisibility } from '../../enums.js';
+import { claw } from './claw/index.js';
 
 const dateish = z.union([z.date(), z.string()]);
 
@@ -37,6 +38,7 @@ const historyPreviewEntry = z.object({
 });
 
 export const users = route('/users', {
+  claw,
   /** The workspace directory, a page at a time: `limit` 1-400 (default 10), `offset` (default 0). The handler answers its own 400s. */
   list: {
     method: 'GET',

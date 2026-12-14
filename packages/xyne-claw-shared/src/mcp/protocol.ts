@@ -6,6 +6,7 @@
  */
 import { createHash } from "node:crypto";
 import type { ConnectorSpec } from "./connectors/launch.js";
+import type { ShapedResult } from "./shape.js";
 
 export const MCP_SERVICE_NAME = "xyne-claw-mcp";
 
@@ -80,7 +81,91 @@ export interface DispatchRequest {
   arguments: Record<string, unknown>;
   meta?: Record<string, unknown>;
   flags: DispatchFlags;
+  /** The call record of a Spaces call (docs/claw-spaces-tools.md). Set only by the data plane; never from claw-auth. */
+  spaces?: SpacesCall;
 }
+
+/** Where claw-auth serves the Spaces tools' host operations (`/canvas/read`, `/canvas/edit`, `/attachments/ingest`). */
+export const SPACES_HOST_RELAY_PATH = "/claw/api/v1/internal/spaces-tools";
+/** Header carrying the host token claw-auth minted into the dispatch (`credentials.inline.hostToken`). */
+export const SPACES_HOST_TOKEN_HEADER = "x-claw-spaces-host-token";
+/** The only keys of a Spaces write's `facts`: values are short strings, never sealed text. */
+export const SPACES_FACT_KEYS = ["id", "xyneId", "url", "kind", "count"] as const;
+export const SPACES_FACT_MAX_CHARS = 512;
+export type SpacesFacts = Partial<Record<(typeof SPACES_FACT_KEYS)[number], string>>;
+
+export const SPACES_HOST_OPS = ["canvas-read", "canvas-edit", "attachments-ingest"] as const;
+export type SpacesHostOp = (typeof SPACES_HOST_OPS)[number];
+
+/**
+ * One recorded answer. `status` is the HTTP status, 0 when there was no usable answer (network error,
+ * timeout, a 2xx body that is not JSON). `answer`: a 2xx's JSON as returned, ENC tokens included;
+ * otherwise the error text.
+ */
+export interface SpacesAnswer {
+  status: number;
+  answer: unknown;
+}
+export interface SpacesGetEntry extends SpacesAnswer {
+  /** `GET <absolute URL as sent>` */
+  key: string;
+}
+/** The k-th request with a body (counted from 0, in the order the tool issues them). */
+export interface SpacesBodyEntry extends SpacesAnswer {
+  k: number;
+  method: string;
+  /** path?query as sent */
+  path: string;
+  /** base64url(sha256(`${method} ${path}\n${bodyText}`)): binds the write to its exact body. */
+  digest: string;
+}
+export interface SpacesHostEntry extends SpacesAnswer {
+  k: number;
+  op: SpacesHostOp | "clock";
+}
+export interface SpacesCallRecord {
+  gets: SpacesGetEntry[];
+  bodies: SpacesBodyEntry[];
+  host: SpacesHostEntry[];
+}
+
+/** What the data plane sends with each round of a Spaces call. */
+export interface SpacesCall {
+  /** 1-based; logs and checks only. */
+  round: number;
+  /** The data plane's transit lane version (digits). */
+  lane: string;
+  /** Sealed `{ jwt, iat }`, present iff the dispatch carries a Claw user token; fresh every round. */
+  doorEnvelope?: string;
+  /** ENC token → plaintext. */
+  opened: Record<string, string>;
+  /** Body k (decimal) → its seal request's digest and the sealed `{ jwt, iat, payload: body }`; fresh every round. */
+  sealed: Record<string, { digest: string; envelope: string }>;
+  record: SpacesCallRecord;
+}
+
+export interface SpacesSealNeed {
+  k: number;
+  method: string;
+  path: string;
+  digest: string;
+  body: unknown;
+}
+
+/** What a round needs before the next: tokens to open, bodies to seal, a fresh door envelope. */
+export interface SpacesNeeds {
+  open: string[];
+  seal: SpacesSealNeed[];
+  door: boolean;
+  /** Only the entries added this round. */
+  record: SpacesCallRecord;
+}
+
+/** The MCP service's reply to a Spaces call round. */
+export type SpacesDispatchReply =
+  | { ok: true; result: ShapedResult }
+  | { ok: true; needs: SpacesNeeds }
+  | Extract<ServiceResponse<never>, { ok: false }>;
 
 /** What a dispatch with `action: "list"` returns. */
 export interface ListResult {
@@ -108,7 +193,8 @@ export type ServiceErrorCode = "launch-required" | "launch-not-allowed" | "tool-
 
 export type ServiceResponse<T> =
   | { ok: true; result: T }
-  | { ok: false; code: ServiceErrorCode; error: string };
+  /** httpStatus: a Spaces call's upstream status, when the tool set `_meta.httpStatus`. */
+  | { ok: false; code: ServiceErrorCode; error: string; httpStatus?: number };
 
 /** sha256 of the exact request body, base64url. Signed into the service assertion. */
 export function bodyHash(body: string | Buffer): string {

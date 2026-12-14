@@ -5,12 +5,13 @@ const opts = { tool: "export", serverType: "q-analytics-mcp", forwardFiles: fals
 const png = { type: "image", data: "iVBORw0=", mimeType: "image/png" };
 
 describe("shapeCallResult", () => {
-  it("joins text and lifts citations and debug out of _meta", () => {
+  it("joins text and lifts citations, debug and allowed facts out of _meta", () => {
+    const facts = { id: "PLAT-9", title: "sealed", count: 2, url: "x".repeat(513) };
     const shaped = shapeCallResult(
-      { content: [{ type: "text", text: "a" }, { type: "text", text: "b" }], _meta: { citations: [{ id: 1 }], debug: { yql: "q" } } },
+      { content: [{ type: "text", text: "a" }, { type: "text", text: "b" }], _meta: { citations: [{ id: 1 }], debug: { yql: "q" }, facts } },
       opts,
     );
-    expect(shaped).toEqual({ content: "a\nb", citations: [{ id: 1 }], debug: { yql: "q" } });
+    expect(shaped).toEqual({ content: "a\nb", citations: [{ id: 1 }], debug: { yql: "q" }, facts: { id: "PLAT-9" } });
   });
 
   it("forwards binary content as attachments only when asked", () => {

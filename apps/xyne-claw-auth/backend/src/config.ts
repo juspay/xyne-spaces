@@ -136,8 +136,6 @@ export const CONFIG = {
    * its task, context and provider keys are sealed there, and claw gets references only.
    */
   clawDataPlaneUrl: (process.env["CLAW_DATA_PLANE_URL"] ?? "").trim().replace(/\/+$/, ""),
-  /** Claw's data plane's Spaces transit lane (its key version there); MCP children's Spaces reads come back encrypted to it. */
-  clawSpacesTransitVersion: /^\d{1,9}$/.exec((process.env["CLAW_SPACES_TRANSIT_VERSION"] ?? "").trim())?.[0] ?? "",
   /**
    * Platform LiteLLM keys (the "spaces" provider). claw-auth seals them per run for the data
    * plane; the runtime no longer holds them. The automation key serves automation and

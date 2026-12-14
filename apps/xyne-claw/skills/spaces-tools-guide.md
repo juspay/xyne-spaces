@@ -37,7 +37,7 @@ For multi-part user tasks, mix — do simple parts yourself, farm deep sub-queri
 | Projects | `spaces-projects` |
 | Who's on a project team | `spaces-project-team-members` |
 | Boards (for ticket creation) | `spaces-boards` |
-| Finding a doc | `spaces-canvases` |
+| Finding a doc by words | `spaces-vespa-search` (searchArea `canvas`); listing docs by channel or creator: `spaces-canvases` |
 | Reading a doc's contents | `spaces-read-canvas` |
 | A call/meeting list — titles/times/status | `spaces-calls` |
 | Meeting/call content — decisions, action items, what someone said | `spaces-meeting-insights` — NOT spaces-vespa-search |

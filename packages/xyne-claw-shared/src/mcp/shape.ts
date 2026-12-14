@@ -4,6 +4,7 @@
  * for dispatched calls and by claw-auth for the calls it still makes itself.
  */
 import { extForMime, fileNameFromResource } from "./attachment-filename.js";
+import { SPACES_FACT_KEYS, SPACES_FACT_MAX_CHARS, type SpacesFacts } from "./protocol.js";
 
 export interface ShapedAttachment {
   fileName: string;
@@ -16,6 +17,8 @@ export interface ShapedResult {
   citations?: unknown[];
   attachments?: ShapedAttachment[];
   debug?: Record<string, unknown>;
+  /** A Spaces write's non-sealed facts (`_meta.facts`): allowed keys, short string values. */
+  facts?: SpacesFacts;
 }
 
 /** The server reported the call as failed (`isError`). */
@@ -116,6 +119,7 @@ export function shapeCallResult(
   const meta = result._meta;
   const citations = Array.isArray(meta?.["citations"]) ? (meta["citations"] as unknown[]) : undefined;
   const debug = meta?.["debug"] && typeof meta["debug"] === "object" ? (meta["debug"] as Record<string, unknown>) : undefined;
+  const facts = factsOf(meta?.["facts"]);
 
   // Forwarded files go to the user; the model only needs a short confirmation.
   let content =
@@ -137,7 +141,18 @@ export function shapeCallResult(
     ...(citations && citations.length > 0 ? { citations } : {}),
     ...(attachments && attachments.length > 0 ? { attachments } : {}),
     ...(debug ? { debug } : {}),
+    ...(facts ? { facts } : {}),
   };
+}
+
+function factsOf(raw: unknown): SpacesFacts | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const facts: SpacesFacts = {};
+  for (const key of SPACES_FACT_KEYS) {
+    const v = (raw as Record<string, unknown>)[key];
+    if (typeof v === "string" && v.length <= SPACES_FACT_MAX_CHARS) facts[key] = v;
+  }
+  return Object.keys(facts).length ? facts : undefined;
 }
 
 /** Add citations claw-auth computed for this call, with `prefix` on the first line of the content. */

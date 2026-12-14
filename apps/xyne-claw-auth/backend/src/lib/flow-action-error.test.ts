@@ -50,6 +50,13 @@ describe("classifyToolError (XYNE-66467)", () => {
     });
   });
 
+  it("tells the person a Spaces write runs only as its approver, from the runner or the data plane", () => {
+    const message = "This Spaces action runs only as the person who approves it. Approve it from its card in the Spaces thread.";
+    for (const err of [Object.assign(new Error(message), { reason: "spaces-user-token-required" }), { status: 403, reason: "spaces-user-token-required" }]) {
+      expect(classifyToolError(err, { tool: "spaces-create-ticket" })).toMatchObject({ code: "PERMISSION_DENIED", message });
+    }
+  });
+
   it("keeps the old conversation-not-found guidance", () => {
     const out = classifyToolError(new Error("conversation not found"), { tool: "spaces-send-message" });
     expect(out.code).toBe("NOT_FOUND");

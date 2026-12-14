@@ -1,11 +1,13 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import JSZip from "jszip";
 
-const interact = vi.fn();
+const listClawAttachments = vi.fn();
 const spacesFetchBuffer = vi.fn();
 vi.mock("xyne-claw-shared/mcp/xyne-spaces-client", () => ({
-  interact: (...a: unknown[]) => interact(...a),
   spacesFetchBuffer: (...a: unknown[]) => spacesFetchBuffer(...a),
+}));
+vi.mock("xyne-claw-shared/mcp/spaces-api/messages", () => ({
+  listClawAttachments: (...a: unknown[]) => listClawAttachments(...a),
 }));
 
 const { buildExperimentProofBundle } = await import("./experiment-bundle.js");
@@ -26,11 +28,7 @@ function finding(over: Partial<{ id: string; epoch: number; title: string; proof
   } as Parameters<typeof buildExperimentProofBundle>[0]["findings"][number];
 }
 
-/** interact() is called three times, in order:
- *   1. messageAttachment by conversationId  (denormalised path)
- *   2. message by conversationId            (to collect messageIds)
- *   3. messageAttachment by entityId in [..] (message-hop path)
- *  Both attachment queries return the same rows here; the impl dedupes by id. */
+/** The thread's attachments, newest first, as Spaces lists them. */
 function mockThread(attachments: Array<{ id: string; originalFilename: string; size?: number }>) {
   const rows = attachments.map((a) => ({
     id: a.id,
@@ -39,11 +37,8 @@ function mockThread(attachments: Array<{ id: string; originalFilename: string; s
     size: a.size ?? 100,
     entityId: "m0",
   }));
-  interact.mockReset();
-  interact
-    .mockResolvedValueOnce(rows)
-    .mockResolvedValueOnce(attachments.map((_, i) => ({ messageId: `m${i}` })))
-    .mockResolvedValueOnce(rows);
+  listClawAttachments.mockReset();
+  listClawAttachments.mockResolvedValue({ attachments: rows, total: rows.length });
   spacesFetchBuffer.mockReset();
   spacesFetchBuffer.mockImplementation((path: string) =>
     Promise.resolve({ buffer: Buffer.from(`bytes-for-${path}`), contentType: "text/plain" }),
@@ -132,8 +127,8 @@ describe("buildExperimentProofBundle", () => {
   });
 
   it("returns null when the thread has no attachments at all", async () => {
-    interact.mockReset();
-    interact.mockResolvedValue([]);
+    listClawAttachments.mockReset();
+    listClawAttachments.mockResolvedValue({ attachments: [], total: 0 });
     const bundle = await buildExperimentProofBundle({
       run,
       findings: [finding({})],

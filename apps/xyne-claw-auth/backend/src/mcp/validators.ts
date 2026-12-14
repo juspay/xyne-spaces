@@ -1,6 +1,9 @@
 import { createLogger } from "../logger.js";
 import { errMsg } from "../lib/errors.js";
-import { appFetch, interact, spacesFetch, SpacesApiError, type SpacesAuthContext } from "xyne-claw-shared/mcp/xyne-spaces-client";
+import { appFetch, spacesFetch, SpacesApiError, type SpacesAuthContext } from "xyne-claw-shared/mcp/xyne-spaces-client";
+import { channelInfo, listChannels } from "xyne-claw-shared/mcp/spaces-api/channels";
+import { getConversationMeta, listConversationEmails } from "xyne-claw-shared/mcp/spaces-api/conversations";
+import { resolveSpacesTicketRefs } from "xyne-claw-shared/mcp/spaces-api/tickets";
 import { MAX_BULK_TICKETS } from "xyne-claw-shared/mcp/bulk-tickets";
 import { SDLC_TOOL_NAMES } from "xyne-claw-shared";
 import { spacesConversationExists } from "../lib/spaces-post-target.js";
@@ -67,7 +70,7 @@ function targetChannelId(params: Record<string, unknown>): string | undefined {
 
 /**
  * App-MEMBERSHIP check for a write target channel, AT QUEUE TIME. Existence
- * (`interact` findMany) is not enough: a real channel the agent's Spaces app is
+ * (the channel info read) is not enough: a real channel the agent's Spaces app is
  * not a member of passes existence but 403s at card-post time in webhook.ts
  * (`pendingActionTargetValidation` → `/channel/info`), so the action queued,
  * the model said "queued, approve it", and the approval card was silently
@@ -166,17 +169,14 @@ async function validateTargetConversationId(
   // was promised an approval that never arrives, and retrying repeats the
   // identical dead end (prod 2026-08-07, fe-autocoder spaces-create-ticket).
   //
-  // This is an EXACT-id findMany, not the paginated workspace list whose
+  // This is an EXACT-id lookup, not the paginated workspace list whose
   // `.includes` false-negatives got pre-checks removed here before (see the
   // create-ticket note below): only a definitive empty result rejects; any
   // lookup failure fails open so the authoritative Spaces API stays the
   // final judge.
   try {
-    const rows = (await interact(
-      { model: "channel", operation: "findMany", where: { id: { equals: channelId } }, take: 1 },
-      auth,
-    )) as unknown[];
-    if (Array.isArray(rows) && rows.length === 0) {
+    const rows = await channelInfo([channelId], auth);
+    if (rows.length === 0) {
       // Did-you-mean recovery: ids that reach us corrupted are almost always
       // near-misses of a real id the model re-typed from its own prose
       // (prod 2026-08-10: fe-autocoder dropped 2 chars mid-cuid). Cuids share
@@ -187,17 +187,8 @@ async function validateTargetConversationId(
       try {
         const prefix = channelId.slice(0, 12);
         if (prefix.length >= 8) {
-          const near = (await interact(
-            {
-              model: "channel",
-              operation: "findMany",
-              where: { id: { startsWith: prefix } },
-              select: { id: true, name: true },
-              take: 3,
-            },
-            auth,
-          )) as Array<{ id?: string; name?: string }>;
-          if (Array.isArray(near) && near.length > 0) {
+          const near = (await listChannels({ idPrefix: prefix, limit: 3 }, auth)).channels;
+          if (near.length > 0) {
             suggestion =
               " Close id matches: " +
               near.map((c) => `${c.name ?? "(unnamed)"} = ${c.id}`).join("; ") +
@@ -598,11 +589,7 @@ register("xyne-spaces", "spaces-update-ticket", async (params, credentials) => {
   if (customFieldMap && hasCustomFields) {
     const auth = spacesAuthFromCredentials(credentials);
     try {
-      const rows = (await interact(
-        { model: "ticket", operation: "findMany", where: { id: { equals: ticketId } }, take: 1 },
-        auth,
-      )) as Array<{ boardId?: string }>;
-      const boardId = rows?.[0]?.boardId;
+      const boardId = (await resolveSpacesTicketRefs({ ids: [ticketId] }, auth))[0]?.boardId;
       if (boardId) {
         // Only the names are judged on an update: a partial write must not be
         // made to supply every required field on the board.
@@ -665,43 +652,29 @@ register("xyne-spaces", "spaces-send-ticket-email", async (params, credentials) 
   // module: that module is the MCP child process's, and importing it here to
   // reuse one lookup would load all of it into claw-auth.
   const auth = spacesAuthFromCredentials(credentials);
-  const findTicket = async (
-    where: Record<string, unknown>,
-  ): Promise<{ conversationId?: string; channelId?: string } | null> => {
-    const rows = (await interact({ model: "ticket", operation: "findMany", where, take: 1 }, auth)) as Array<{
-      conversationId?: string;
-      channelId?: string;
-    }>;
-    return rows?.[0] ?? null;
+  const findTicket = async (): Promise<{ conversationId?: string; channelId?: string } | null> => {
+    if (conversationId) return (await resolveSpacesTicketRefs({ conversationIds: [conversationId] }, auth))[0] ?? null;
+    const ref = ticketId ?? "";
+    const refs = await resolveSpacesTicketRefs({ ids: [ref], xyneIds: [ref] }, auth);
+    return refs.find((r) => r.id === ticketId) ?? refs.find((r) => r.xyneId === ticketId) ?? null;
   };
   const conversationTarget = async (
     id: string,
     ctxAuth: SpacesAuthContext,
   ): Promise<{ conversationId?: string; channelId?: string } | null> => {
     try {
-      const rows = (await interact(
-        { model: "conversation", operation: "findMany", where: { conversationId: { equals: id } }, take: 1 },
-        ctxAuth,
-      )) as Array<{ conversationId?: string; channelId?: string }>;
-      return rows?.[0] ?? null;
+      const conv = await getConversationMeta(id, ctxAuth);
+      return conv ? { conversationId: conv.conversationId, channelId: conv.channelId } : null;
     } catch {
       // Fails open like every other lookup here.
       return { conversationId: id };
     }
   };
-  const findChannel = async (id: string): Promise<{ name?: string; type?: string } | null> => {
-    const rows = (await interact(
-      { model: "channel", operation: "findMany", where: { id: { equals: id } }, take: 1 },
-      auth,
-    )) as Array<{ name?: string; type?: string }>;
-    return rows?.[0] ?? null;
-  };
+  const findChannel = async (id: string): Promise<{ name?: string; type?: string } | null> =>
+    (await channelInfo([id], auth))[0] ?? null;
   try {
     // A Xyne id (PROG-412) is what people quote, so the tool accepts it too.
-    const ticket = conversationId
-      ? await findTicket({ conversationId: { equals: conversationId } })
-      : ((await findTicket({ id: { equals: ticketId } })) ??
-        (await findTicket({ xyneId: { equals: ticketId } })));
+    const ticket = await findTicket();
     if (!ticket && ticketId) {
       return `no ticket found for ${ticketId} — resolve it with spaces-tickets and pass its Internal ID`;
     }
@@ -725,16 +698,8 @@ register("xyne-spaces", "spaces-send-ticket-email", async (params, credentials) 
     }
 
     if (!subject) {
-      const existing = (await interact(
-        {
-          model: "email",
-          operation: "findMany",
-          where: { conversationId: { equals: target.conversationId } },
-          take: 1,
-        },
-        auth,
-      )) as unknown[];
-      if (Array.isArray(existing) && existing.length === 0) {
+      const existing = await listConversationEmails(target.conversationId, { limit: 1 }, auth);
+      if (existing.length === 0) {
         return "subject is required for the first email on this ticket — there is no earlier email to take one from, and the approver has to see what the customer will";
       }
     }

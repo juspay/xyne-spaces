@@ -1,5 +1,6 @@
 import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
+import { claw } from './claw/index.js';
 
 // Email channels (dashboard login; channel members): compose, contact lookups, auto-draft,
 // attachment uploads (multipart `files`, up to 10, 25MB each), demerge and the reply. The send
@@ -23,8 +24,10 @@ const uploaded = z.object({
 /** A ticket a demerge touched. */
 const ticketRef = z.object({ ticketId: z.string(), xyneId: z.string(), conversationId: z.string() });
 
-/** `/email`. Key order is the mount order (`/compose` and `/people` before the `/:id/...` ones). */
+/** `/email`. Key order is the mount order (`/claw`, `/compose` and `/people` before the `/:id/...` ones). */
 export const email = route('/email', {
+  /** Claw's reads (`/claw/...`, app login), before anything a `:param` path could capture. */
+  claw,
   /** A new outbound email from an email channel. */
   composeEmail: {
     method: 'POST',

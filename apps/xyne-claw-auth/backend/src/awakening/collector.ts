@@ -11,12 +11,14 @@
  * than by message time. A thread whose last activity predates the window
  * cannot contain a message inside it, so this is a safe and very large cut.
  *
- * Every read is bounded (see spaces-read.ts) and the whole collection is capped
- * at config.limits.maxEvents. Hitting the cap sets `truncated`, which the
+ * Every read is bounded (each Claw read route caps its page) and the whole
+ * collection is capped at config.limits.maxEvents. Hitting the cap sets `truncated`, which the
  * renderer surfaces to the agent — a silent cut would read as "quiet window".
  */
 
-import { boundedInteract, pageBounded, SPACES_MAX_TAKE } from "./spaces-read.js";
+import { listConversations } from "xyne-claw-shared/mcp/spaces-api/conversations";
+import { collectClawMessages, type ClawMessage } from "xyne-claw-shared/mcp/spaces-api/messages";
+import { getUsersByIds } from "xyne-claw-shared/mcp/spaces-api/users";
 import { messageToText, threadTitleFrom } from "./message-text.js";
 import type { AgentSpacesIdentity, ResolvedChannel, WindowEvent } from "./types.js";
 import type { AwakeningConfig } from "./config.js";
@@ -24,32 +26,7 @@ import { createLogger } from "../logger.js";
 
 const log = createLogger("awakening-collector");
 
-const MESSAGE_PAGE = 500;
 const CONVERSATION_PAGE = 500;
-
-interface RawConversation {
-  conversationId: string;
-  channelId: string;
-  initialMessageId: string;
-  initial_message_md: string | null;
-  createdAt: string;
-}
-
-interface RawMessage {
-  messageId: string;
-  conversationId: string;
-  senderId: string;
-  content: string;
-  msgType: string;
-  edited: boolean;
-  createdAt: string;
-}
-
-interface RawUser {
-  id: string;
-  name: string | null;
-  email: string | null;
-}
 
 /** Words that mark a message as needing someone to do something. */
 const ACTION_PATTERNS: Array<{ signal: string; re: RegExp }> = [
@@ -75,22 +52,21 @@ function mentionsUser(text: string, userId: string): boolean {
   return userId.length > 0 && text.includes(userId);
 }
 
-function titleOf(conv: RawConversation | undefined): string {
-  return threadTitleFrom(conv?.initial_message_md);
+function titleOf(conv: { initialMessageMd?: string | null } | undefined): string {
+  return threadTitleFrom(conv?.initialMessageMd);
 }
 
 /**
  * Resolve display names for the senders in a window.
  *
- * A separate query because the Spaces query AST supports neither `select` nor
- * `include` — QueryASTSchema drops both, so a relation select is silently a
- * no-op and every row comes back whole. Names matter: an artifact full of raw
- * cuids is unreadable, and the agent cannot address anyone by name.
+ * A separate read because a message carries only its sender's id. Names
+ * matter: an artifact full of raw cuids is unreadable, and the agent cannot
+ * address anyone by name.
  *
  * Best-effort. If the lookup fails the window still renders, just with ids.
  */
 async function resolveSenderNames(
-  messages: RawMessage[],
+  messages: ClawMessage[],
   auth: { agentToken: string; workspaceId: string },
 ): Promise<Map<string, string>> {
   const names = new Map<string, string>();
@@ -98,15 +74,7 @@ async function resolveSenderNames(
   if (ids.length === 0) return names;
 
   try {
-    const users = await boundedInteract<RawUser[]>(
-      {
-        model: "user",
-        operation: "findMany",
-        where: { id: { in: ids } },
-        take: Math.min(ids.length, SPACES_MAX_TAKE),
-      },
-      auth,
-    );
+    const users = await getUsersByIds(ids, auth);
     for (const u of users) {
       const label = u.name?.trim() || u.email?.trim();
       if (u.id && label) names.set(u.id, label);
@@ -142,16 +110,12 @@ export async function collectWindow(
   const channelNameById = new Map(channels.map((c) => [c.id, c.name]));
   const overlapStart = new Date(startMs - config.cursor.overlapMs).toISOString();
 
-  const conversations = await boundedInteract<RawConversation[]>(
+  const conversations = await listConversations(
     {
-      model: "conversation",
-      operation: "findMany",
-      where: {
-        channelId: { in: channels.map((c) => c.id) },
-        lastActivityAt: { gte: overlapStart },
-      },
-      orderBy: [{ lastActivityAt: "desc" }],
-      take: Math.min(config.limits.maxActiveThreads, CONVERSATION_PAGE),
+      channelIds: channels.map((c) => c.id),
+      since: overlapStart,
+      limit: Math.min(config.limits.maxActiveThreads, CONVERSATION_PAGE),
+      withInitialMessage: true,
     },
     auth,
   );
@@ -159,27 +123,15 @@ export async function collectWindow(
   if (conversations.length === 0) return { events: [], truncated: false, activeChannels };
 
   const convById = new Map(conversations.map((c) => [c.conversationId, c]));
-  const messages = await pageBounded<RawMessage>(
+  // By (createdAt, messageId); offset paging is stable here because the window is closed at endMs.
+  const messages = await collectClawMessages(
     {
-      model: "message",
-      operation: "findMany",
-      where: {
-        conversationId: { in: conversations.map((c) => c.conversationId) },
-        createdAt: { gt: new Date(startMs).toISOString(), lte: new Date(endMs).toISOString() },
-        isDeleted: { equals: false },
-      },
-      orderBy: [{ createdAt: "asc" }, { messageId: "asc" }],
+      conversationId: conversations.map((c) => c.conversationId),
+      createdAfter: new Date(startMs),
+      createdTo: new Date(endMs),
     },
-    auth,
     config.limits.maxEvents + 1,
-    MESSAGE_PAGE,
-    // Keyset resume: strictly after (createdAt, messageId) of the last row.
-    (last) => ({
-      OR: [
-        { createdAt: { gt: last.createdAt } },
-        { AND: [{ createdAt: { equals: last.createdAt } }, { messageId: { gt: last.messageId } }] },
-      ],
-    }),
+    auth,
   );
 
   const senderNames = await resolveSenderNames(messages, auth);

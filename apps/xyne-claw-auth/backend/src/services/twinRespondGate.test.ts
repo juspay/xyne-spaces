@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
   findMany: vi.fn(),
   upsert: vi.fn(),
   recall: vi.fn(),
-  interact: vi.fn(),
+  listClawMessages: vi.fn(),
   resolveAuthForUser: vi.fn(),
   recordGateEvent: vi.fn(),
   loggerWarn: vi.fn(),
@@ -28,7 +28,7 @@ vi.mock("xyne-claw-shared", async (importOriginal) => ({
   ...(await importOriginal<typeof import("xyne-claw-shared")>()),
   getMemoryProvider: () => ({ recall: mocks.recall }),
 }));
-vi.mock("xyne-claw-shared/mcp/xyne-spaces-client", () => ({ interact: mocks.interact }));
+vi.mock("xyne-claw-shared/mcp/spaces-api/messages", () => ({ listClawMessages: mocks.listClawMessages }));
 vi.mock("./userMemoryFetcher.js", () => ({ resolveAuthForUser: mocks.resolveAuthForUser }));
 vi.mock("./digitalTwinPipelineEvents.js", () => ({ recordGateEvent: mocks.recordGateEvent }));
 vi.mock("../config.js", () => ({ CONFIG: mocks.config }));
@@ -112,7 +112,7 @@ beforeEach(() => {
     mocks.findMany,
     mocks.upsert,
     mocks.recall,
-    mocks.interact,
+    mocks.listClawMessages,
     mocks.resolveAuthForUser,
     mocks.recordGateEvent,
     mocks.loggerWarn,
@@ -125,7 +125,7 @@ beforeEach(() => {
   mocks.recordGateEvent.mockResolvedValue("evt");
   mocks.upsert.mockResolvedValue({});
   mocks.resolveAuthForUser.mockResolvedValue({ token: "auth" });
-  mocks.interact.mockResolvedValue([]);
+  mocks.listClawMessages.mockResolvedValue([]);
   setRecall({});
   setFindMany({});
   setGroupBy({});
@@ -157,7 +157,7 @@ describe("shouldTwinRespond: request to claw", () => {
       corrections: [{ channelType: "dm", triggerPreview: "missed me" }],
       ignored: [{ channelType: "channel", triggerPreview: "spam" }],
     });
-    mocks.interact.mockResolvedValue([{ id: "m1" }]);
+    mocks.listClawMessages.mockResolvedValue([{ id: "m1" }]);
 
     await shouldTwinRespond("u1", {
       incoming: "hello there",
@@ -193,25 +193,17 @@ describe("shouldTwinRespond: request to claw", () => {
       }),
     );
     expect(mocks.resolveAuthForUser).toHaveBeenCalledWith("u1");
-    expect(mocks.interact).toHaveBeenCalledWith(
-      {
-        model: "message",
-        operation: "findMany",
-        where: { senderId: { equals: "u1" }, conversationId: { equals: "conv1" } },
-        take: 1,
-      },
-      { token: "auth" },
-    );
+    expect(mocks.listClawMessages).toHaveBeenCalledWith({ senderId: "u1", conversationId: "conv1", limit: 1 }, { token: "auth" });
     expect(mocks.groupBy).toHaveBeenCalledWith({ by: ["outcome"], where: { userId: "u1" }, _count: { _all: true } });
     expect(mocks.groupBy).toHaveBeenCalledWith({ by: ["outcome"], where: { userId: "u1", channelId: "ch1" }, _count: { _all: true } });
     expect(mocks.groupBy).toHaveBeenCalledWith({ by: ["outcome"], where: { userId: "u1", actorId: "s1" }, _count: { _all: true } });
   });
 
-  it("without conversationId: isThreadParticipant is false and interact is never called", async () => {
+  it("without conversationId: isThreadParticipant is false and no messages are read", async () => {
     await shouldTwinRespond("u1", { incoming: "hello there", channelName: "general", senderName: "alice" });
     const body = postedJson();
     expect(body["isThreadParticipant"]).toBe(false);
-    expect(mocks.interact).not.toHaveBeenCalled();
+    expect(mocks.listClawMessages).not.toHaveBeenCalled();
     expect(mocks.resolveAuthForUser).not.toHaveBeenCalled();
   });
 
@@ -274,7 +266,7 @@ describe("shouldTwinRespond: best-effort reads", () => {
     mocks.recall.mockRejectedValue(new Error("hindsight down"));
     mocks.findMany.mockRejectedValue(new Error("db down"));
     mocks.groupBy.mockRejectedValue(new Error("db down"));
-    mocks.interact.mockRejectedValue(new Error("spaces down"));
+    mocks.listClawMessages.mockRejectedValue(new Error("spaces down"));
     const d = await shouldTwinRespond("u1", { incoming: "hi", conversationId: "conv1" });
     expect(d).toEqual({ respond: true, confidence: 0.9, reason: "because", source: "llm" });
     expect(postedBody()).toBe(
@@ -286,16 +278,11 @@ describe("shouldTwinRespond: best-effort reads", () => {
     mocks.resolveAuthForUser.mockResolvedValue(null);
     await shouldTwinRespond("u1", { incoming: "hi", conversationId: "conv1" });
     expect(postedJson()["isThreadParticipant"]).toBe(false);
-    expect(mocks.interact).not.toHaveBeenCalled();
+    expect(mocks.listClawMessages).not.toHaveBeenCalled();
 
     fetchMock.mockClear();
     mocks.resolveAuthForUser.mockResolvedValue({ token: "auth" });
-    mocks.interact.mockResolvedValue([]);
-    await shouldTwinRespond("u1", { incoming: "hi", conversationId: "conv1" });
-    expect(postedJson()["isThreadParticipant"]).toBe(false);
-
-    fetchMock.mockClear();
-    mocks.interact.mockResolvedValue({ not: "an array" });
+    mocks.listClawMessages.mockResolvedValue([]);
     await shouldTwinRespond("u1", { incoming: "hi", conversationId: "conv1" });
     expect(postedJson()["isThreadParticipant"]).toBe(false);
   });

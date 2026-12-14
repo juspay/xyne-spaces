@@ -127,8 +127,21 @@ export function flowActionError(code: FlowActionErrorCode, message?: string): Fl
   };
 }
 
+/** Approved Spaces writes run only as the approver (mcp/runner.ts and the data plane refuse otherwise). */
+export const SPACES_USER_TOKEN_REQUIRED = {
+  reason: "spaces-user-token-required",
+  message: "This Spaces action runs only as the person who approves it. Approve it from its card in the Spaces thread.",
+} as const;
+
+/** claw-auth's own refusal (mcp/runner.ts) or the data plane's 403 (DataPlaneError.reason). */
+export const isSpacesUserTokenRequired = (err: unknown): boolean =>
+  (err as { reason?: unknown } | null)?.reason === SPACES_USER_TOKEN_REQUIRED.reason;
+
 /** Classify a thrown / returned tool failure into a typed, user-readable error. */
 export function classifyToolError(err: unknown, ctx: ClassifyToolErrorContext): FlowActionErrorResponse {
+  if (isSpacesUserTokenRequired(err)) {
+    return flowActionError("PERMISSION_DENIED", SPACES_USER_TOKEN_REQUIRED.message);
+  }
   const raw = errMsg(err);
   const status = ctx.status ?? extractErrorStatus(err);
   let code: FlowActionErrorCode;
