@@ -229,56 +229,99 @@ type NavigateOptions = {
   mode?: 'push' | 'replace';
 };
 
-// Fire-and-forget so the target message lands in MMKV. After warm completes,
-// drain fresh MMKV data into the queryCacheActor so the mounted chat screen
-// picks it up via its subscribeMessages listener. Started before navigating so
-// the fetch overlaps the route transition instead of trailing it.
+type TapWarm = {
+  key: string;
+  startedAt: number;
+  /** The notified message once fetched; null when none came. */
+  message: Promise<unknown>;
+  /** Whether any of the chat was stored. */
+  stored: Promise<boolean>;
+};
+
+// A warm started when the tap was queued, for the open to join. The open waits on the app being
+// active, the shell and (V3) the chat database; on a cold start that is seconds the fetch can use.
+let tapWarm: TapWarm | null = null;
+const TAP_WARM_REUSE_MS = 20_000;
+
+const tapWarmKey = (channelId: string, target: ChatRouteTarget): string =>
+  [channelId, target.threadId ?? '', target.messageId ?? ''].join('|');
+
+// Fetches only the destination chat. The background receive path still performs the full startup
+// warm, but repeating that large users/channels/activity batch here can delay the target chat
+// reaching the mounted screen and leave it behind the open shimmer.
+function startTapWarm(channelId: string, target: ChatRouteTarget): TapWarm | null {
+  const ctx = notificationService.readWarmUserContext();
+  if (!ctx) return null;
+  const warmTarget: WarmTarget = {
+    channelId,
+    isThread: !!target.threadId,
+    isDm: target.scopeType === 'DM' || target.scopeType === 'GROUP_DM',
+    ...(target.messageId ? { messageId: target.messageId } : {}),
+    ...(target.conversationId ? { conversationId: target.conversationId } : {}),
+    ...(target.threadId ? { threadId: target.threadId } : {}),
+    ...(target.createdAt && Number.isFinite(Number(target.createdAt))
+      ? { createdAt: Number(target.createdAt) }
+      : {}),
+  };
+  let settle: (message: unknown) => void = () => undefined;
+  const message = new Promise<unknown>(resolve => {
+    settle = resolve;
+  });
+  const stored = warmZeroFromNotification(ctx, warmTarget, {
+    scope: 'chat',
+    // Handed over as soon as the response arrives, before the chat is stored.
+    ...(target.messageId ? { onMessage: settle } : {}),
+  })
+    .then(summary => summary.outcomes.some(o => o.ok && !o.isLookup))
+    .catch(() => false)
+    .finally(() => settle(null));
+  return { key: tapWarmKey(channelId, target), startedAt: Date.now(), message, stored };
+}
+
+/** Starts the destination chat's fetch as soon as a chat tap is queued. */
+function prewarmTapTarget(target: ChatRouteTarget): void {
+  const channelId = target.channelId?.trim() ?? '';
+  if (!channelId || target.desk || target.ticketId) return;
+  try {
+    tapWarm = startTapWarm(channelId, target);
+  } catch {
+    tapWarm = null;
+  }
+}
+
+// Fire-and-forget so the target chat lands in local storage, joining the warm the queued tap
+// started. When it stored anything, drain it into the queryCacheActor so a mounted V2 chat screen
+// picks it up via its subscribeMessages listener.
 function warmNotificationTarget(
   channelId: string,
   target: ChatRouteTarget,
   settleMessageLookup: ((message: unknown) => void) | null = null,
 ): void {
-  void (async () => {
-    try {
-      const ctx = notificationService.readWarmUserContext();
-      if (!ctx) {
-        return;
-      }
-      const warmTarget: WarmTarget = {
-        channelId,
-        isThread: !!target.threadId,
-        isDm: target.scopeType === 'DM' || target.scopeType === 'GROUP_DM',
-        ...(target.messageId ? { messageId: target.messageId } : {}),
-        ...(target.conversationId ? { conversationId: target.conversationId } : {}),
-        ...(target.threadId ? { threadId: target.threadId } : {}),
-        ...(target.createdAt && Number.isFinite(Number(target.createdAt))
-          ? { createdAt: Number(target.createdAt) }
-          : {}),
-      };
-      // The tap path only needs the destination chat. The background receive
-      // path still performs the full startup warm, but repeating that large
-      // users/channels/activity batch here can delay the target chat entity
-      // reaching the mounted screen and leave it behind the open shimmer.
-      const summary = await warmZeroFromNotification(ctx, warmTarget, {
-        scope: 'chat',
-        ...(settleMessageLookup ? { onMessage: settleMessageLookup } : {}),
-      });
-      if (summary.outcomes.some(o => o.ok && !o.isLookup)) {
-        restorePersistedChatWindow({
-          channelId,
-          ...(target.threadId
-            ? { threadId: target.threadId, kind: 'thread' as const }
-            : { kind: 'channel' as const }),
-          ...(target.messageId ? { messageId: target.messageId } : {}),
-        });
-      }
-    } catch {
-      // Safety-net warm failed; navigation still proceeds.
-    } finally {
-      // Every path that did not hand the message over: nothing arrived.
-      settleMessageLookup?.(null);
-    }
-  })();
+  const key = tapWarmKey(channelId, target);
+  const queued =
+    tapWarm?.key === key && Date.now() - tapWarm.startedAt < TAP_WARM_REUSE_MS ? tapWarm : null;
+  tapWarm = null;
+  let warm: TapWarm | null = queued;
+  try {
+    warm ??= startTapWarm(channelId, target);
+  } catch {
+    // Safety-net warm failed; navigation still proceeds.
+  }
+  if (!warm) {
+    settleMessageLookup?.(null);
+    return;
+  }
+  if (settleMessageLookup) void warm.message.then(settleMessageLookup);
+  void warm.stored.then(stored => {
+    if (!stored) return;
+    restorePersistedChatWindow({
+      channelId,
+      ...(target.threadId
+        ? { threadId: target.threadId, kind: 'thread' as const }
+        : { kind: 'channel' as const }),
+      ...(target.messageId ? { messageId: target.messageId } : {}),
+    });
+  });
 }
 
 // A tap waits briefly for a database nobody is opening yet, longer for one already opening.
@@ -594,6 +637,7 @@ export async function queueTapNavigation(message: ParsedMessage): Promise<void> 
   }
 
   tapQueuedThisBoot = true;
+  prewarmTapTarget(target);
   persistNavIntent(target);
   rememberConsumedLaunchData(message.rawData);
 }
