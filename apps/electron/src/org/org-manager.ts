@@ -1,8 +1,10 @@
 import { BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent } from 'electron';
+import { X509Certificate } from 'crypto';
+import { existsSync } from 'fs';
 import log from 'electron-log/main';
 import { DEV_ORG } from '../app/config';
 import { keychain } from '../keychain';
-import { withDeviceCaName } from '../keychain/deviceCa';
+import { commonNameOf, withDeviceCaName } from '../keychain/deviceCa';
 import { isCallActive, isRecordingInProgress } from '../services/recording-controller';
 import { getMainWindow } from '../window/manager';
 import { activeOrg, type ActiveOrg } from './active-org';
@@ -14,6 +16,7 @@ import {
   orgBrowserTabsSession,
   orgPanelSession,
   orgSession,
+  scopedOrgDataDir,
 } from './org-context';
 import {
   cachedDirectory,
@@ -33,10 +36,41 @@ import { closeOrgPicker, getOrgPickerWindow, showOrgPicker } from './picker-wind
 
 let openMainWindow: () => Promise<void> = async () => undefined;
 let switching = false;
+/** Settles when the change of organization under way, if any, is over. */
+let changing: Promise<void> | null = null;
+
+let startupDone: () => void = () => undefined;
+const startup = new Promise<void>((resolve) => {
+  startupDone = resolve;
+});
 
 /** True while one organization's windows are closed to open another's: the app is not quitting. */
 export function isSwitchingOrganization(): boolean {
   return switching;
+}
+
+/** Runs one change of organization at a time; null when another is already under way. */
+async function exclusively<T>(run: () => Promise<T>): Promise<T | null> {
+  if (changing) return null;
+  let done: () => void = () => undefined;
+  changing = new Promise<void>((resolve) => {
+    done = resolve;
+  });
+  try {
+    return await run();
+  } finally {
+    changing = null;
+    done();
+  }
+}
+
+/**
+ * Resolves once launch has opened an organization or the picker, and no change of organization
+ * is under way.
+ */
+export async function organizationSettled(): Promise<void> {
+  await startup;
+  while (changing) await changing;
 }
 
 const toActive = (config: OrgConfig): ActiveOrg => ({
@@ -116,11 +150,15 @@ async function resolveStartupOrg(): Promise<ActiveOrg | null> {
 
 /** Opens the organization in use, or the picker when none has been chosen. */
 export async function startOrganization(): Promise<void> {
-  const org = await resolveStartupOrg();
-  if (org) {
-    await enter(org);
-  } else {
-    showOrgPicker();
+  try {
+    const org = await resolveStartupOrg();
+    if (org) {
+      await enter(org);
+    } else {
+      showOrgPicker();
+    }
+  } finally {
+    startupDone();
   }
 }
 
@@ -170,11 +208,35 @@ async function showBusyMessage(): Promise<void> {
 }
 
 /**
+ * An existing install is not always recognised at launch: the directory or the config may have
+ * been unreachable, or the directory entry may name no CA. The first time an organization is
+ * opened, its own CA is looked for in the keychain, so the install still keeps the app's original
+ * storage. Runs while no organization is in use, as the lookup stands in for the device CA.
+ */
+async function claimLegacyStorage(config: OrgConfig): Promise<void> {
+  if (legacyOrgId() || existsSync(scopedOrgDataDir(config.id))) return;
+  try {
+    const caName = commonNameOf(new X509Certificate(config.deviceCaPem).subject);
+    if (!caName || !(await withDeviceCaName(caName, () => keychain.checkIdentity()))) return;
+  } catch (error) {
+    log.warn(`[Org] Could not look for an existing identity for ${config.id}:`, error);
+    return;
+  }
+  setLegacyOrgId(config.id);
+  markLegacyChecked();
+  log.info(`[Org] Found an existing identity for ${config.id}`);
+}
+
+/**
  * Leaves the organization in use and opens another. Returns false when it could not: a call or
- * a recording is running, or the other organization's config is not available.
+ * a recording is running, another change of organization is under way, or the other
+ * organization's config is not available.
  */
 export async function switchOrganization(id: string): Promise<boolean> {
-  if (switching) return false;
+  return (await exclusively(() => performSwitch(id))) ?? false;
+}
+
+async function performSwitch(id: string): Promise<boolean> {
   if (activeOrg()?.config.id === id) {
     await openOrganizationWindow();
     return true;
@@ -197,6 +259,7 @@ export async function switchOrganization(id: string): Promise<boolean> {
       closeOrgWindows();
       await deactivateOrg();
     }
+    await claimLegacyStorage(config);
     setSelectedOrgId(id);
     await enter(toActive(config));
   } finally {
@@ -255,9 +318,14 @@ export function setupOrganizations(open: () => Promise<void>): void {
     if (!isPickerSender(event)) throw new Error('Unauthorized sender');
     // The directory may not have been reachable at launch, when an existing identity is looked for.
     if (!activeOrg() && hasOrgDirectory()) {
-      const existing = await detectLegacyOrg();
-      if (existing) {
+      const entered = await exclusively(async () => {
+        if (activeOrg()) return false;
+        const existing = await detectLegacyOrg();
+        if (!existing) return false;
         await enter(existing);
+        return true;
+      });
+      if (entered) {
         closeOrgPicker();
         return { orgs: [] };
       }

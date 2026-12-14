@@ -43,12 +43,15 @@ export function orgBrowserTabsSession(): Electron.Session {
   return session.fromPartition(orgPartition(BROWSER_TABS_PARTITION));
 }
 
+/** The data directory of an organization that does not use the legacy locations. */
+export function scopedOrgDataDir(id: string): string {
+  return path.join(app.getPath('userData'), 'orgs', id);
+}
+
 /** A path in the organization's data directory. */
 export function orgDataPath(...segments: string[]): string {
   const org = scoped();
-  const root = org
-    ? path.join(app.getPath('userData'), 'orgs', org.config.id)
-    : app.getPath('userData');
+  const root = org ? scopedOrgDataDir(org.config.id) : app.getPath('userData');
   return path.join(root, ...segments);
 }
 

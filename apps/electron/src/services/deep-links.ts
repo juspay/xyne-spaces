@@ -1,8 +1,8 @@
 import { app, dialog, net, BrowserWindow, IncomingMessage } from 'electron';
 import { activeOrg } from '../org/active-org';
 import { orgSession } from '../org/org-context';
-import { orgForHost, switchOrganization } from '../org/org-manager';
-import { showOrgPicker } from '../org/picker-window';
+import { organizationSettled, orgForHost, switchOrganization } from '../org/org-manager';
+import { closeOrgPicker, showOrgPicker } from '../org/picker-window';
 import { takeLinkHost } from '../utils/linkHost';
 import path from 'path';
 import { config } from '../app/config';
@@ -48,20 +48,36 @@ function isSafeDeepLinkPath(pathStr: string): boolean {
 }
 
 /**
- * Brings the organization a link belongs to into use. A link is externally triggerable, so
- * leaving the organization in use is the reader's decision. Returns false when the link is not
- * to be followed.
+ * Brings the organization a link belongs to into use. A link without a host is for the
+ * organization in use. A link is externally triggerable, so leaving the organization in use is
+ * the reader's decision. Returns false when the link is not to be followed.
  */
-async function enterLinkOrganization(host: string): Promise<boolean> {
+async function enterLinkOrganization(host: string | null): Promise<boolean> {
+  const current = activeOrg()?.config;
+  if (!host) {
+    if (current) return true;
+    showOrgPicker();
+    return false;
+  }
   const org = orgForHost(host);
   if (!org) {
     log.info('[DeepLinks] Link is for an organization this app has not opened:', host);
     showOrgPicker();
     return false;
   }
-  const current = activeOrg()?.config;
-  if (!current || current.id === org.id) return true;
+  if (current?.id === org.id) return true;
+  if (current && !(await confirmLeaving(current.name, org.name))) return false;
+  try {
+    const switched = await switchOrganization(org.id);
+    if (switched) closeOrgPicker();
+    return switched;
+  } catch (error) {
+    log.error('[DeepLinks] Could not switch organization for a link:', error);
+    return false;
+  }
+}
 
+async function confirmLeaving(currentName: string, linkOrgName: string): Promise<boolean> {
   const options: Electron.MessageBoxOptions = {
     type: 'question',
     buttons: ['Cancel', 'Switch'],
@@ -69,19 +85,13 @@ async function enterLinkOrganization(host: string): Promise<boolean> {
     cancelId: 0,
     noLink: true,
     title: 'Switch organization',
-    message: `This link opens in ${org.name}.`,
-    detail: `Switching closes ${current.name}.`,
+    message: `This link opens in ${linkOrgName}.`,
+    detail: `Switching closes ${currentName}.`,
   };
   const { response } = await (mainWindow && !mainWindow.isDestroyed()
     ? dialog.showMessageBox(mainWindow, options)
     : dialog.showMessageBox(options));
-  if (response !== 1) return false;
-  try {
-    return await switchOrganization(org.id);
-  } catch (error) {
-    log.error('[DeepLinks] Could not switch organization for a link:', error);
-    return false;
-  }
+  return response === 1;
 }
 
 /** Parse JSON body from an Electron IncomingMessage stream */
@@ -174,8 +184,10 @@ async function handleDeepLink(rawUrl: string): Promise<void> {
   // Ensure app is ready and services (like mTLS) are initialized
   await app.whenReady();
 
+  // The link is compared with the organization launch, or a switch under way, settles on.
+  await organizationSettled();
   const { url, host } = takeLinkHost(rawUrl);
-  if (host && !(await enterLinkOrganization(host))) return;
+  if (!(await enterLinkOrganization(host))) return;
 
   const INVITATION_ID_BYTE_SIZE = 16;
 
