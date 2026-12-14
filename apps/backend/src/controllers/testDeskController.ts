@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { Prisma } from '@prisma/client';
 import {
   AttachmentEntityType,
   EmailMergeMode,
@@ -77,6 +78,21 @@ function withMockMailStatus<T>(run: () => T): T {
     return run();
   } catch (error) {
     if (hasHttpStatus(error)) throw refuse(error.status, error.message);
+    throw error;
+  }
+}
+
+/**
+ * Runs an upsert, and once more if it lost a race. A Postgres upsert is not atomic: two
+ * scenarios running in parallel that create the same row (a workspace's shared mailbox or
+ * Slack install) can both insert, and one fails on the unique key (P2002). The second
+ * attempt finds the row and updates it.
+ */
+async function upsertRetryingUniqueRace<T>(upsert: () => Promise<T>): Promise<T> {
+  try {
+    return await upsert();
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') return upsert();
     throw error;
   }
 }
@@ -450,27 +466,29 @@ export const workspaceMailbox = controller(api.test.desk.workspaceMailbox, async
   });
   rejectNonMockSourceOverwrite(existingSource);
 
-  const externalSource = await db.externalSource.upsert({
-    where: { name },
-    create: {
-      name,
-      sourceType,
-      displayName: email,
-      workspaceId,
-      // Workspace-level sources carry no channel/owner (see WORKSPACE_LEVEL in
-      // integrations/core/sourceScope.ts); shared-desk lookups filter on it.
-      ownerUserId: null,
-      credentials: buildMockDeskCredentials({ email, sourceType }),
-      isActive: true,
-    },
-    update: {
-      displayName: email,
-      ownerUserId: null,
-      credentials: buildMockDeskCredentials({ email, sourceType }),
-      isActive: true,
-    },
-    select: EXTERNAL_SOURCE_SUMMARY,
-  });
+  const externalSource = await upsertRetryingUniqueRace(() =>
+    db.externalSource.upsert({
+      where: { name },
+      create: {
+        name,
+        sourceType,
+        displayName: email,
+        workspaceId,
+        // Workspace-level sources carry no channel/owner (see WORKSPACE_LEVEL in
+        // integrations/core/sourceScope.ts); shared-desk lookups filter on it.
+        ownerUserId: null,
+        credentials: buildMockDeskCredentials({ email, sourceType }),
+        isActive: true,
+      },
+      update: {
+        displayName: email,
+        ownerUserId: null,
+        credentials: buildMockDeskCredentials({ email, sourceType }),
+        isActive: true,
+      },
+      select: EXTERNAL_SOURCE_SUMMARY,
+    })
+  );
 
   logger.info('[TestDesk] Mock workspace Desk mailbox configured', {
     workspaceId,
@@ -525,16 +543,18 @@ export const channelSource = controller(api.test.desk.channelSource, async ({ bo
   }
   rejectNonMockSourceOverwrite(existingSource);
 
-  const externalSource = await upsertMockDeskChannelSourceTx({
-    name,
-    workspaceId,
-    userId,
-    channelId,
-    boardId,
-    email,
-    sourceType,
-    credentials: buildMockDeskCredentials({ email, sourceType }),
-  });
+  const externalSource = await upsertRetryingUniqueRace(() =>
+    upsertMockDeskChannelSourceTx({
+      name,
+      workspaceId,
+      userId,
+      channelId,
+      boardId,
+      email,
+      sourceType,
+      credentials: buildMockDeskCredentials({ email, sourceType }),
+    })
+  );
 
   logger.info('[TestDesk] Mock channel Desk source configured', {
     workspaceId,
@@ -653,27 +673,29 @@ export const slackWorkspace = controller(api.test.desk.slackWorkspace, async ({ 
     signingSecret: 'mock-slack-signing-secret',
     botOauthToken: MOCK_SLACK_BOT_OAUTH_TOKEN,
   });
-  const externalSource = await db.externalSource.upsert({
-    where: { name },
-    create: {
-      name,
-      sourceType: ExternalSourcePlatform.SLACK,
-      displayName: 'Mock Slack Workspace',
-      workspaceId,
-      // Workspace-level (no channel/owner) like a real Slack install; the
-      // slack-desk routes look it up with WORKSPACE_LEVEL.
-      ownerUserId: null,
-      credentials,
-      isActive: true,
-    },
-    update: {
-      displayName: 'Mock Slack Workspace',
-      ownerUserId: null,
-      credentials,
-      isActive: true,
-    },
-    select: EXTERNAL_SOURCE_SUMMARY,
-  });
+  const externalSource = await upsertRetryingUniqueRace(() =>
+    db.externalSource.upsert({
+      where: { name },
+      create: {
+        name,
+        sourceType: ExternalSourcePlatform.SLACK,
+        displayName: 'Mock Slack Workspace',
+        workspaceId,
+        // Workspace-level (no channel/owner) like a real Slack install; the
+        // slack-desk routes look it up with WORKSPACE_LEVEL.
+        ownerUserId: null,
+        credentials,
+        isActive: true,
+      },
+      update: {
+        displayName: 'Mock Slack Workspace',
+        ownerUserId: null,
+        credentials,
+        isActive: true,
+      },
+      select: EXTERNAL_SOURCE_SUMMARY,
+    })
+  );
 
   logger.info('[TestDesk] Mock Slack workspace configured', {
     workspaceId,
