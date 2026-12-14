@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import type { Locator } from '@playwright/test';
 import { config } from '@/config';
 import { getStoredUser } from '@/fixtures/fixture-helpers';
@@ -116,11 +117,16 @@ async function ensureBrowserAuthenticatedForDesk(
     setAsNewUser: 'false',
   });
 
-  const response = await testContext.currentSession.context.request.post(
+  // The backend binds the login session to x-device-id; the dashboard sends the
+  // key it keeps in localStorage `xd`, so store the same key for every page.
+  const deviceKey = randomUUID();
+  const { context } = testContext.currentSession;
+  const response = await context.request.post(
     `${config.backend.baseUrl}/api/test/auth/login?${params.toString()}`,
     {
       data: {},
       timeout: DESK_UI_TIMEOUT_MS,
+      headers: { 'x-device-id': deviceKey },
     }
   );
 
@@ -131,7 +137,17 @@ async function ensureBrowserAuthenticatedForDesk(
     );
   }
 
-  await mirrorBackendAuthCookiesToDashboard(testContext.currentSession.context, response);
+  await context.addInitScript((key) => {
+    try {
+      localStorage.setItem('xd', key);
+    } catch {
+      // Pages without storage (about:blank) have no dashboard to authenticate.
+    }
+  }, deviceKey);
+  await testContext.activePage
+    .evaluate((key) => localStorage.setItem('xd', key), deviceKey)
+    .catch(() => undefined);
+  await mirrorBackendAuthCookiesToDashboard(context, response);
   await assertDashboardAuthCookieForWorkspace(storedUser.workspaceId, userAlias);
 }
 
