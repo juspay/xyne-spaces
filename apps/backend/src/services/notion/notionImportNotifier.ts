@@ -8,17 +8,24 @@
  */
 import { ActivityClassification, NotificationType } from '@xyne/shared';
 import { notificationService } from '@/notification-service';
-import {
-  createNotionActivityInWorkspace,
-  deleteNotionActivitiesBySourceIdsInWorkspace,
-  deleteNotionActivitiesBySourceInWorkspace,
-  replaceNotionActivityInWorkspace,
-} from '@/bypassAcl/workspace/notion';
+import { activityService } from '@/services/activity/activityService';
+import { getUserIdentityData, identityRequest } from '@/bypassAcl/userServices';
+import { runInRequestContext } from '@/database/tenant/context';
 import { logger } from '@/utils/logger';
 
 const ACTIVITY_SOURCE = 'notion_import';
 const PAGE_AVAILABLE_SOURCE = 'notion_page_available';
 const pageAvailableId = (userId: string, pageKey: string) => `${userId}:${pageKey}`;
+
+/** The activity is the user's own, so it is written as them; skipped when they can no longer act there. */
+async function asActivityOwner(userId: string, workspaceId: string, fn: () => Promise<unknown>): Promise<void> {
+  const identity = await getUserIdentityData(userId, workspaceId);
+  if (!identity) {
+    logger.warn('[NotionMigration] Skipped activity: user can no longer act in the workspace', { userId, workspaceId });
+    return;
+  }
+  await runInRequestContext(identityRequest(identity), fn);
+}
 
 interface ReadyJob {
   id: string;
@@ -51,7 +58,7 @@ export async function notifyNotionImportReady(job: ReadyJob, pages: number): Pro
   }
 
   try {
-    await createNotionActivityInWorkspace(job.userId, job.workspaceId, {
+    await asActivityOwner(job.userId, job.workspaceId, () => activityService.createActivity({
       userId: job.userId,
       actorId: job.userId,
       actorAction: 'notion_import_ready',
@@ -61,7 +68,7 @@ export async function notifyNotionImportReady(job: ReadyJob, pages: number): Pro
       classification: ActivityClassification.ACTIONABLE,
       // The page count at this moment (rendered by NotionImportActivity).
       blockId: String(pages),
-    });
+    }));
   } catch (err) {
     logger.warn('[NotionMigration] Could not record the ready-to-organise activity', { jobId: job.id, err: String(err) });
   }
@@ -70,7 +77,7 @@ export async function notifyNotionImportReady(job: ReadyJob, pages: number): Pro
 /** The import was started or discarded: nothing left to organise. */
 export async function clearNotionImportActivity(job: Pick<ReadyJob, 'id' | 'userId' | 'workspaceId'>): Promise<void> {
   try {
-    await deleteNotionActivitiesBySourceInWorkspace(job.userId, job.workspaceId, ACTIVITY_SOURCE, job.id);
+    await asActivityOwner(job.userId, job.workspaceId, () => activityService.deleteActivitiesBySource(ACTIVITY_SOURCE, job.id));
   } catch (err) {
     logger.warn('[NotionMigration] Could not remove the ready-to-organise activity', { jobId: job.id, err: String(err) });
   }
@@ -97,15 +104,18 @@ export async function notifyNotionPageAvailable(userId: string, workspaceId: str
     logger.warn('[NotionMigration] Could not send the page-available notification', { pageKey, err: String(err) });
   }
   try {
-    await replaceNotionActivityInWorkspace(userId, workspaceId, PAGE_AVAILABLE_SOURCE, pageAvailableId(userId, pageKey), {
-      userId,
-      actorId: userId,
-      actorAction: 'notion_page_available',
-      actionSource: PAGE_AVAILABLE_SOURCE,
-      actionSourceId: pageAvailableId(userId, pageKey),
-      workspaceId,
-      classification: ActivityClassification.ACTIONABLE,
-      blockId: title, // the page title, rendered by NotionPageAvailableActivity
+    await asActivityOwner(userId, workspaceId, async () => {
+      await activityService.deleteActivitiesBySource(PAGE_AVAILABLE_SOURCE, pageAvailableId(userId, pageKey));
+      await activityService.createActivity({
+        userId,
+        actorId: userId,
+        actorAction: 'notion_page_available',
+        actionSource: PAGE_AVAILABLE_SOURCE,
+        actionSourceId: pageAvailableId(userId, pageKey),
+        workspaceId,
+        classification: ActivityClassification.ACTIONABLE,
+        blockId: title, // the page title, rendered by NotionPageAvailableActivity
+      });
     });
   } catch (err) {
     logger.warn('[NotionMigration] Could not record the page-available activity', { pageKey, err: String(err) });
@@ -116,7 +126,9 @@ export async function notifyNotionPageAvailable(userId: string, workspaceId: str
 export async function clearNotionPageAvailable(userId: string, workspaceId: string, pageKeys: string[]): Promise<void> {
   if (!pageKeys.length) return;
   try {
-    await deleteNotionActivitiesBySourceIdsInWorkspace(userId, workspaceId, PAGE_AVAILABLE_SOURCE, pageKeys.map(key => pageAvailableId(userId, key)));
+    await asActivityOwner(userId, workspaceId, () =>
+      activityService.deleteActivitiesBySourceIds(PAGE_AVAILABLE_SOURCE, pageKeys.map(key => pageAvailableId(userId, key))),
+    );
   } catch (err) {
     logger.warn('[NotionMigration] Could not remove page-available activities', { err: String(err) });
   }

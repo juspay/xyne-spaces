@@ -19,7 +19,10 @@ import type { Request } from 'express';
 import { z } from 'zod';
 import { UserStatus, UserType } from '@xyne/shared';
 import { db } from '@/database/client';
-import { findAgentBotInstall } from '@/bypassAcl/workspace/claw';
+import { getUserIdentityData, identityRequest } from '@/bypassAcl/userServices';
+import { runInRequestContext } from '@/database/tenant/context';
+import { logger } from '@/utils/logger';
+import { directoryUser, groupsByAlias, usersByEmail, usersByHandle, usersByName } from './directory';
 import { SPACES_API_AUDIENCE, SPACES_ISSUER, signSpacesJwt, spacesPublicKey, verifyEs256 } from './jwt';
 
 export const CLAW_APP_TYP = 'claw-app+jwt';
@@ -62,6 +65,48 @@ export async function findAgentInstall(appId: string, workspaceId: string): Prom
     select: { id: true, userId: true },
   });
   return row ? { appId, installedAppId: row.id, botUserId: row.userId, workspaceId } : null;
+}
+
+/** The agent install claw-auth acts for. */
+export type AgentBotClaim = { appId: string; botUserId: string; workspaceId: string };
+
+/**
+ * Reads as the agent's bot, once that bot is checked to be the agent's active install in the
+ * claimed workspace; null when it is not, or when the bot can no longer act there.
+ */
+async function asCheckedAgentBot<T>(claim: AgentBotClaim, read: (install: AgentInstall) => Promise<T>): Promise<T | null> {
+  const identity = await getUserIdentityData(claim.botUserId, claim.workspaceId);
+  if (!identity) {
+    logger.warn('[claw] agent bot can no longer act in the workspace', claim);
+    return null;
+  }
+  return runInRequestContext(identityRequest(identity), async () => {
+    const install = await findAgentInstall(claim.appId, claim.workspaceId);
+    if (!install || install.botUserId !== claim.botUserId) return null;
+    return read(install);
+  });
+}
+
+/** The agent install claw-auth names, or null when that bot isn't the agent's live install. */
+export function findAgentBotInstall(claim: AgentBotClaim): Promise<AgentInstall | null> {
+  return asCheckedAgentBot(claim, async (install) => install);
+}
+
+/** A directory user, read as the agent bot; null when the bot isn't the live install. */
+export function agentBotDirectoryUser(claim: AgentBotClaim, id: string) {
+  return asCheckedAgentBot(claim, async () => ({ value: await directoryUser(id) }));
+}
+
+/** Users by exactly one of name, email or handle, read as the agent bot. */
+export function agentBotFindUsers(claim: AgentBotClaim, by: { name: string } | { email: string } | { handle: string }) {
+  return asCheckedAgentBot(claim, async () => ({
+    value: await ('name' in by ? usersByName(by.name) : 'email' in by ? usersByEmail(by.email) : usersByHandle(by.handle)),
+  }));
+}
+
+/** Groups by alias, read as the agent bot. */
+export function agentBotGroupsByAlias(claim: AgentBotClaim, alias: string) {
+  return asCheckedAgentBot(claim, async () => ({ value: await groupsByAlias(alias) }));
 }
 
 /** A 10-minute token for the agent install, or undefined when Spaces has no signing key. */

@@ -83,7 +83,7 @@ CASE_INSENSITIVE_PATTERN='\.(query|execute|unsafe)\('
 # runInRequestContext opens a per-user ACL context from any request-shaped object, so outside
 # bypassAcl/ only these files may call it: each one passes a real request or an identity resolved
 # through bypassAcl (getUserIdentityData + identityRequest).
-REQUEST_CONTEXT_ALLOWED='apps/backend/src/(api/canvas/canvas\.controller|middleware/upload|queues/callCalendarPushQueue|services/fcmService|services/meetTranscriptService|services/permissionMatrix|workflowsV2/agents/callback)\.ts:'
+REQUEST_CONTEXT_ALLOWED='apps/backend/src/(api/canvas/canvas\.controller|claw/agentApps|middleware/upload|queues/callCalendarPushQueue|queues/googleCalendarSyncQueue|queues/microsoftCalendarSyncQueue|services/fcmService|services/meetTranscriptService|services/notion/notionImportNotifier|services/permissionMatrix|services/voiceInputKeyterms|workflowsV2/agents/callback)\.ts:'
 
 violations=0
 

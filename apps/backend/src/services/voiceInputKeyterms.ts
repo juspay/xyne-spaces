@@ -1,5 +1,9 @@
 import { logger } from '@/utils/logger';
-import { listPersonalNames, listWorkspaceBotNames } from '@/bypassAcl/voiceInputServices';
+import { ChannelScopeType } from '@xyne/shared';
+import { listWorkspaceBotNames } from '@/bypassAcl/voiceInputServices';
+import { getUserIdentityData, identityRequest } from '@/bypassAcl/userServices';
+import { db } from '@/database/client';
+import { runInRequestContext } from '@/database/tenant/context';
 
 const TAG = '[VoiceInputStream]';
 
@@ -90,6 +94,40 @@ function createNamesCache(
     });
     return Promise.race([pending, timeout]).finally(() => clearTimeout(timer));
   };
+}
+
+/**
+ * The user's own name and their recent DM partners' names, read as that user so their per-table
+ * ACLs apply. Empty when they can no longer act in the workspace.
+ */
+async function listPersonalNames(user: VoiceInputUser, recentDmPartners: number): Promise<string[]> {
+  const identity = await getUserIdentityData(user.userId, user.workspaceId);
+  if (!identity) {
+    logger.warn(`${TAG} Skipping personal names: user can no longer act in the workspace`, user);
+    return [];
+  }
+  return runInRequestContext(identityRequest(identity), async () => {
+    const [self, dms] = await Promise.all([
+      db.user.findUnique({ where: { id: user.userId }, select: { name: true } }),
+      db.channel.findMany({
+        where: {
+          scopeType: ChannelScopeType.DM,
+          participants: { some: { userId: user.userId } },
+        },
+        orderBy: { lastActivityAt: 'desc' },
+        take: recentDmPartners,
+        select: {
+          participants: {
+            where: { userId: { not: user.userId } },
+            select: { user: { select: { name: true } } },
+          },
+        },
+      }),
+    ]);
+    return [self?.name, ...dms.flatMap((d) => d.participants.map((p) => p.user.name))]
+      .map((name) => (name || '').trim())
+      .filter(Boolean);
+  });
 }
 
 // The explicit workspaceId keeps the filter right even if the tenant scope is ever dropped.

@@ -20,11 +20,10 @@ import { redisService } from '@/services/redisService';
 import { logger } from '@/utils/logger';
 import { repositories } from '@/database/repositories';
 import { getCalendarCredentialsBySourceId } from '@/services/calendarTokenRefresh';
-import {
-  reconcileAndStoreGoogleCalendarChanges,
-  reconcileGoogleCalendarCallLinks,
-  storeGoogleCalendarEventsAsCalls,
-} from '@/bypassAcl/workspace/calendarSync';
+import { storeGCalEventsAsCallsForUser } from '@/services/googleCalendarCallStore';
+import { reconcileXyneCallLinks } from '@/services/xyneCallLinkInjector';
+import { getUserIdentityData, identityRequest } from '@/bypassAcl/userServices';
+import { runInRequestContext } from '@/database/tenant/context';
 import {
   fetchGoogleEventsInRange,
   fetchGoogleIncrementalChanges,
@@ -105,6 +104,14 @@ async function performManualSync(sourceId: string): Promise<void> {
     throw new Error(`User not found: ${userId}`);
   }
 
+  // Sync as the calendar's owner, so their per-table ACLs apply. Skipped when they can no longer act there.
+  const identity = await getUserIdentityData(userId, user.workspaceId);
+  if (!identity) {
+    logger.warn(`${TAG} Skipping sync: user can no longer act in the workspace`, { sourceId, userId });
+    return;
+  }
+  const asOwner = <T>(fn: () => Promise<T>): Promise<T> => runInRequestContext(identityRequest(identity), fn);
+
   logger.info(`${TAG} Manual sync for user ${user.email}`, { sourceId, userId });
 
   const now = new Date();
@@ -119,19 +126,13 @@ async function performManualSync(sourceId: string): Promise<void> {
       MAX_CALENDAR_EVENTS_PER_SYNC
     );
 
-    const reconciledEvents = await reconcileGoogleCalendarCallLinks(
-      userId,
-      user.workspaceId,
-      events,
-      credentials,
-      user.email,
-    );
+    const reconciledEvents = await asOwner(() => reconcileXyneCallLinks(events, credentials, user.email, user.workspaceId));
 
-    await storeGoogleCalendarEventsAsCalls(userId, user.workspaceId, reconciledEvents, user.email, {
+    await asOwner(() => storeGCalEventsAsCallsForUser(reconciledEvents, userId, user.email, {
       isFullSync: true,
       timeRange: { startsAfter: now, startsBefore: future },
       skipCancelRemoved: truncated,
-    });
+    }));
 
     await GoogleCalendarWatchService.updateSyncStateBySourceId(sourceId, undefined, true);
 
@@ -170,6 +171,14 @@ async function performIncrementalSync(
     throw new Error(`User not found: ${userId}`);
   }
 
+  // Sync as the calendar's owner, so their per-table ACLs apply. Skipped when they can no longer act there.
+  const identity = await getUserIdentityData(userId, user.workspaceId);
+  if (!identity) {
+    logger.warn(`${TAG} Skipping sync: user can no longer act in the workspace`, { sourceId, userId });
+    return null;
+  }
+  const asOwner = <T>(fn: () => Promise<T>): Promise<T> => runInRequestContext(identityRequest(identity), fn);
+
   const subscription = await repositories.externalSources.findById(sourceId);
 
   if (!subscription?.lastSyncCursor) {
@@ -183,18 +192,12 @@ async function performIncrementalSync(
       MAX_CALENDAR_EVENTS_PER_SYNC
     );
 
-    const reconciledEvents = await reconcileGoogleCalendarCallLinks(
-      userId,
-      user.workspaceId,
-      events,
-      credentials,
-      user.email,
-    );
+    const reconciledEvents = await asOwner(() => reconcileXyneCallLinks(events, credentials, user.email, user.workspaceId));
 
-    await storeGoogleCalendarEventsAsCalls(userId, user.workspaceId, reconciledEvents, user.email, {
+    await asOwner(() => storeGCalEventsAsCallsForUser(reconciledEvents, userId, user.email, {
       isFullSync: true,
       skipCancelRemoved: truncated,
-    });
+    }));
     await GoogleCalendarWatchService.updateSyncStateBySourceId(sourceId, nextSyncToken, true);
 
     logger.info(`${TAG} Baseline established for user ${user.email}: ${events.length} event(s)`, {
@@ -230,18 +233,12 @@ async function performIncrementalSync(
         MAX_CALENDAR_EVENTS_PER_SYNC
       );
 
-      const reconciledEvents = await reconcileGoogleCalendarCallLinks(
-        userId,
-        user.workspaceId,
-        events,
-        credentials,
-        user.email,
-      );
+      const reconciledEvents = await asOwner(() => reconcileXyneCallLinks(events, credentials, user.email, user.workspaceId));
 
-      await storeGoogleCalendarEventsAsCalls(userId, user.workspaceId, reconciledEvents, user.email, {
+      await asOwner(() => storeGCalEventsAsCallsForUser(reconciledEvents, userId, user.email, {
         isFullSync: true,
         skipCancelRemoved: truncated,
-      });
+      }));
       await GoogleCalendarWatchService.updateSyncStateBySourceId(sourceId, nextSyncToken, true);
 
       logger.info(
@@ -257,7 +254,10 @@ async function performIncrementalSync(
       return null;
     }
 
-    await reconcileAndStoreGoogleCalendarChanges(userId, user.workspaceId, result.events, credentials, user.email);
+    await asOwner(async () => {
+      const reconciled = await reconcileXyneCallLinks(result.events, credentials, user.email, user.workspaceId);
+      await storeGCalEventsAsCallsForUser(reconciled, userId, user.email, { isFullSync: false });
+    });
 
     if (result.nextPageToken) {
       logger.warn(`${TAG} Incremental sync hit event cap, scheduling continuation`, {

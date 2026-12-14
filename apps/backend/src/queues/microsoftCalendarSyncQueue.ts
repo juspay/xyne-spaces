@@ -26,7 +26,9 @@ import {
   fetchMicrosoftDeltaChanges,
   fetchAllMicrosoftEventsForBaseline,
 } from '@/services/microsoftCalendarApi';
-import { storeMicrosoftCalendarEventsAsCalls } from '@/bypassAcl/workspace/calendarSync';
+import { storeMsCalEventsAsCallsForUser } from '@/services/microsoftCalendarCallStore';
+import { getUserIdentityData, identityRequest } from '@/bypassAcl/userServices';
+import { runInRequestContext } from '@/database/tenant/context';
 import { MicrosoftCalendarSubscriptionService } from '@/services/microsoftCalendarSubscriptionService';
 import {
   CALENDAR_INCREMENTAL_CONTINUATION_DELAY_MS,
@@ -95,6 +97,14 @@ async function performManualSync(sourceId: string): Promise<void> {
     throw new Error(`User not found: ${userId}`);
   }
 
+  // Sync as the calendar's owner, so their per-table ACLs apply. Skipped when they can no longer act there.
+  const identity = await getUserIdentityData(userId, user.workspaceId);
+  if (!identity) {
+    logger.warn(`${TAG} Skipping sync: user can no longer act in the workspace`, { sourceId, userId });
+    return;
+  }
+  const asOwner = <T>(fn: () => Promise<T>): Promise<T> => runInRequestContext(identityRequest(identity), fn);
+
   logger.info(`${TAG} Manual sync for user ${user.email}`, { sourceId, userId });
 
   const now = new Date();
@@ -109,11 +119,11 @@ async function performManualSync(sourceId: string): Promise<void> {
       MAX_CALENDAR_EVENTS_PER_SYNC
     );
 
-    await storeMicrosoftCalendarEventsAsCalls(userId, user.workspaceId, events, user.email, {
+    await asOwner(() => storeMsCalEventsAsCallsForUser(events, userId, user.email, {
       isFullSync: true,
       timeRange: { startsAfter: now, startsBefore: future },
       skipCancelRemoved: truncated,
-    });
+    }));
 
     await MicrosoftCalendarSubscriptionService.updateSyncStateBySourceId(sourceId, undefined, true);
 
@@ -156,6 +166,14 @@ async function performIncrementalSync(
     throw new Error(`User not found: ${userId}`);
   }
 
+  // Sync as the calendar's owner, so their per-table ACLs apply. Skipped when they can no longer act there.
+  const identity = await getUserIdentityData(userId, user.workspaceId);
+  if (!identity) {
+    logger.warn(`${TAG} Skipping sync: user can no longer act in the workspace`, { sourceId, userId });
+    return null;
+  }
+  const asOwner = <T>(fn: () => Promise<T>): Promise<T> => runInRequestContext(identityRequest(identity), fn);
+
   const subscription = await repositories.externalSources.findById(sourceId);
 
   if (!subscription?.lastSyncCursor) {
@@ -170,10 +188,10 @@ async function performIncrementalSync(
       MAX_CALENDAR_EVENTS_PER_SYNC
     );
 
-    await storeMicrosoftCalendarEventsAsCalls(userId, user.workspaceId, events, user.email, {
+    await asOwner(() => storeMsCalEventsAsCallsForUser(events, userId, user.email, {
       isFullSync: true,
       skipCancelRemoved: truncated,
-    });
+    }));
     await MicrosoftCalendarSubscriptionService.updateSyncStateBySourceId(sourceId, deltaLink, true);
 
     logger.info(`${TAG} Baseline established for user ${user.email}: ${events.length} event(s)`, {
@@ -215,10 +233,10 @@ async function performIncrementalSync(
         MAX_CALENDAR_EVENTS_PER_SYNC
       );
 
-      await storeMicrosoftCalendarEventsAsCalls(userId, user.workspaceId, events, user.email, {
+      await asOwner(() => storeMsCalEventsAsCallsForUser(events, userId, user.email, {
         isFullSync: true,
         skipCancelRemoved: truncated,
-      });
+      }));
       await MicrosoftCalendarSubscriptionService.updateSyncStateBySourceId(
         sourceId,
         newDeltaLink,
@@ -238,7 +256,7 @@ async function performIncrementalSync(
       return null;
     }
 
-    await storeMicrosoftCalendarEventsAsCalls(userId, user.workspaceId, result.events, user.email, { isFullSync: false });
+    await asOwner(() => storeMsCalEventsAsCallsForUser(result.events, userId, user.email, { isFullSync: false }));
 
     if (result.nextLink) {
       logger.warn(`${TAG} Incremental sync hit event cap, scheduling continuation`, {

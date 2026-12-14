@@ -2,9 +2,15 @@ import { api } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
 import { clawService } from '@/api/internal/clawService';
 import { logger } from '@/utils/logger';
-import { agentBotDirectoryUser, agentBotFindUsers, agentBotGroupsByAlias, findAgentBotInstall } from '@/bypassAcl/workspace/claw';
 import { BindBody, bindClawUser, mintPasskeyVouch, VouchBody } from '@/claw/passkeyVouch';
-import { ClawAgentError, mintAgentAppToken } from '@/claw/agentApps';
+import {
+  agentBotDirectoryUser,
+  agentBotFindUsers,
+  agentBotGroupsByAlias,
+  ClawAgentError,
+  findAgentBotInstall,
+  mintAgentAppToken,
+} from '@/claw/agentApps';
 
 /**
  * /api/claw-agents (claw/routes.ts before): Claw agents, which are Spaces apps with an AGENT bot
@@ -15,7 +21,7 @@ import { ClawAgentError, mintAgentAppToken } from '@/claw/agentApps';
  *   GET  /service/users/:id?appId=&workspaceId=&botUserId=      one user of that workspace (minimal fields)
  *   GET  /service/users?appId=&workspaceId=&botUserId=&name= | email= | handle=   mention lookup (≤ 2 active users)
  *   GET  /service/groups?appId=&workspaceId=&botUserId=&alias=  mention lookup (≤ 2 active groups)
- * claw-auth names the agent install it acts for; Spaces checks it and reads for that bot (bypassAcl/workspace/claw.ts), so the
+ * claw-auth names the agent install it acts for; Spaces checks it and reads as that bot (claw/agentApps.ts), so the
  * answer covers only that workspace.
  *
  * Agents call the app API itself, /api/apps, with their 10-minute app token (authenticateApp
