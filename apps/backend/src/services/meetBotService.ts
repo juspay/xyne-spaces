@@ -446,7 +446,7 @@ class MeetBotService {
     // Removing it ends the notes for everyone: only whoever started or sent it, or the organizer.
     if (!mayRemoveBot(meetBot, userId, calendarCall)) {
       const optedOut = [...new Set([...(meetBot.optedOut ?? []), userId])];
-      await updateMeetBotCarrier(carrier.id, { metadata: withMeetBot(carrier, { optedOut }) });
+      await updateMeetBotCarrier(carrier, { metadata: withMeetBot(carrier, { optedOut }) });
       logger.info('[MEET-BOT] opted_out', { callId: carrier.externalId, userId });
       throw new MeetBotError(
         403,
@@ -459,7 +459,7 @@ class MeetBotService {
     const response = await this.botRequest('DELETE', `/sessions/${encodeURIComponent(carrier.externalId)}`).catch(() => null);
     // The bot leaves and reports `ended`; when it no longer knows the session, end it here.
     if (response?.status === 404) await this.finish(carrier, 'ended', 'stopped');
-    const latest = await findMeetBotCarrierByExternalId(carrier.externalId);
+    const latest = await findMeetBotCarrierByExternalId(carrier.externalId, carrier.workspaceId ?? undefined);
     return publicState(meetBotOf(latest ?? carrier)!);
   }
 
@@ -533,13 +533,13 @@ class MeetBotService {
    * ignored, as for any finished session.
    */
   private async markBotDone(carrier: DbCall): Promise<void> {
-    const latest = (await findMeetBotCarrierByExternalId(carrier.externalId)) ?? carrier;
+    const latest = (await findMeetBotCarrierByExternalId(carrier.externalId, carrier.workspaceId ?? undefined)) ?? carrier;
     const meetBot = meetBotOf(latest);
     if (!meetBot || isTerminal(meetBot.status)) return;
     // Only ever joined people get notes; one that never got in couldn't take any.
     const status = meetBot.status === 'in_call' ? 'ended' : 'failed';
     const reason = status === 'ended' ? null : 'bot_lost';
-    await updateMeetBotCarrier(latest.id, { metadata: withMeetBot(latest, { status, reason, message: null }) });
+    await updateMeetBotCarrier(latest, { metadata: withMeetBot(latest, { status, reason, message: null }) });
     await this.mirrorOnLinkCalls(latest, { status, reason });
   }
 
@@ -566,7 +566,7 @@ class MeetBotService {
         if (!options.requestedBy || meetBot.requestedBy.includes(options.requestedBy)) return existing!;
         this.assertMayJoin(existing!, options.requestedBy, options.senderEmails ?? []);
         return (
-          (await updateMeetBotCarrier(existing!.id, {
+          (await updateMeetBotCarrier(existing!, {
             metadata: withMeetBot(existing!, {
               requestedBy: [...meetBot.requestedBy, options.requestedBy],
               // Sending it again undoes an earlier "leave" that only opted them out.
@@ -690,8 +690,7 @@ class MeetBotService {
       await this.finish(carrier, event.status, event.reason ?? null, event.message ?? null);
       return;
     }
-    const updated = await updateMeetBotCarrier(
-      carrier.id,
+    const updated = await updateMeetBotCarrier(carrier,
       { metadata: withMeetBot(carrier, { status: event.status, reason: event.reason ?? null, message: event.message ?? null }) },
       LIVE_CARRIER,
     );
@@ -770,7 +769,7 @@ class MeetBotService {
   private async createRoom(carrier: DbCall): Promise<void> {
     const lock = await acquireLock(`lock:meet-bot:room:${carrier.externalId}`, { ttlSeconds: 60, waitTimeoutMs: 20_000 });
     try {
-      const latest = (await findMeetBotCarrierByExternalId(carrier.externalId)) ?? carrier;
+      const latest = (await findMeetBotCarrierByExternalId(carrier.externalId, carrier.workspaceId ?? undefined)) ?? carrier;
       if (meetBotOf(latest)?.roomCreated) return;
       const workspaceId = latest.workspaceId!;
       const agentName = await livekitService.resolveAgentNameForUser(latest.createdByUserId, { roomName: latest.externalId });
@@ -788,7 +787,7 @@ class MeetBotService {
           ...(agentName && { agentName }),
         }),
       });
-      await updateMeetBotCarrier(latest.id, { metadata: withMeetBot(latest, { roomCreated: true }) });
+      await updateMeetBotCarrier(latest, { metadata: withMeetBot(latest, { roomCreated: true }) });
       logger.info('[MEET-BOT] livekit_room_created', { callId: latest.externalId, agentName });
       if (agentName) {
         await livekitService.dispatchTranscriptionAgentForCall(latest.externalId, agentName);
@@ -807,9 +806,9 @@ class MeetBotService {
    * transcribe, so the carrier is retired here.
    */
   private async finish(carrier: DbCall, status: 'ended' | 'failed', reason: string | null, message: string | null = null): Promise<void> {
-    const latest = (await findMeetBotCarrierByExternalId(carrier.externalId)) ?? carrier;
+    const latest = (await findMeetBotCarrierByExternalId(carrier.externalId, carrier.workspaceId ?? undefined)) ?? carrier;
     // The callback token dies with the session: its hash goes too, so no later check can match it.
-    const updated = await updateMeetBotCarrier(latest.id, {
+    const updated = await updateMeetBotCarrier(latest, {
       metadata: withMeetBot(latest, { status, reason, message, tokenHash: '' }),
     });
     await this.mirrorOnLinkCalls(latest, { status, reason });
@@ -822,8 +821,7 @@ class MeetBotService {
         logger.warn('[MEET-BOT] room_delete_failed', { callId: latest.externalId, error });
       }
     }
-    await updateMeetBotCarrier(
-      latest.id,
+    await updateMeetBotCarrier(latest,
       { status: latest.status === CallStatus.ACTIVE ? CallStatus.ENDED : CallStatus.CANCELLED, endedAt: new Date() },
       LIVE_CARRIER,
     );
@@ -880,9 +878,9 @@ class MeetBotService {
     });
     if ('sealed' in transcript) {
       // Listed on the carrier first: an attendee's pointer counts only once the carrier names them.
-      const latest = (await findMeetBotCarrierByExternalId(carrier.externalId)) ?? carrier;
+      const latest = (await findMeetBotCarrierByExternalId(carrier.externalId, carrier.workspaceId ?? undefined)) ?? carrier;
       const delivered = new Set([...(meetBotOf(latest)?.deliveredTo ?? []), ...recipients.map((copy) => copy.externalId)]);
-      await updateMeetBotCarrier(latest.id, { metadata: withMeetBot(latest, { deliveredTo: [...delivered] }) });
+      await updateMeetBotCarrier(latest, { metadata: withMeetBot(latest, { deliveredTo: [...delivered] }) });
     }
     for (const copy of recipients) {
       try {
@@ -897,8 +895,8 @@ class MeetBotService {
       }
     }
     // processTranscript skips a carrier whose transcript has no new entries since this.
-    const latest = (await findMeetBotCarrierByExternalId(carrier.externalId)) ?? carrier;
-    await updateMeetBotCarrier(latest.id, {
+    const latest = (await findMeetBotCarrierByExternalId(carrier.externalId, carrier.workspaceId ?? undefined)) ?? carrier;
+    await updateMeetBotCarrier(latest, {
       metadata: { ...metadataObject(latest), transcriptEntryCount: entryCount } as Prisma.InputJsonValue,
     });
     // The pipeline runs once the bot has left the room, so the notes are done even if the

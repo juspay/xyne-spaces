@@ -2,8 +2,10 @@ import type { Prisma } from '@prisma/client';
 import { CallOrigin, CallStatus } from '@xyne/shared';
 import { db } from '@/database/client';
 import type { DbCall } from '@/database/db';
+import { currentWorkspaceScope, type WorkspaceScope } from '@/database/tenant/context';
 import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service';
-import { asSystem } from './base';
+import { asSystem, inWorkspace } from './base';
+import { forEachWorkspace } from './tenantUtils';
 
 /**
  * Database access for the Xyne Automatic Meet bot (services/meetBotService.ts) that the table
@@ -11,11 +13,27 @@ import { asSystem } from './base';
  * touches the bot user's carrier Call and other people's Calls. The sender's own rows in a
  * send go through their ACL instead (services/meetBotSenderQueries.ts).
  *
+ * Every query runs in one workspace's scope (inWorkspace): the per-user ACLs are skipped, the
+ * workspace boundary is not, so a query can't reach another tenant even if its own filter
+ * were wrong. The worker's sweeps go one workspace at a time (forEachWorkspace). The only
+ * reads as system are the two that start from an id alone and must first find its workspace.
+ *
  * Each meeting the bot attends has one carrier Call (callOrigin MEET_BOT, callType
  * HEADLESS) owned by the workspace's Xyne Automatic bot user: its LiveKit room carries the
  * meeting's audio to the transcription agent. People never see it; the transcript is
  * delivered to their own calendar Calls.
  */
+
+/** The bot's own work, as a synthetic actor (no table's per-user ACL applies to it). */
+const MEET_BOT_ACTOR = 'meet-bot';
+
+/**
+ * `workspaceId`'s scope for the bot's work. The audit keeps whoever is asking when a person's
+ * request led here (a send), and no one for the worker and the bot's callbacks.
+ */
+function botScope(workspaceId: string): WorkspaceScope {
+  return { userId: MEET_BOT_ACTOR, workspaceId, auditUserId: currentWorkspaceScope()?.auditUserId ?? null };
+}
 
 /** A synced Google Calendar copy of a Meet, as the bot needs it. */
 export type MeetBotCalendarCall = Pick<
@@ -43,11 +61,18 @@ export interface MeetOccurrence {
   startsAt: Date;
 }
 
-/** Synced Google Calendar events with a Meet link that start between `from` and `to`. */
-export function findCalendarMeetsStarting(from: Date, to: Date): Promise<MeetBotCalendarCall[]> {
-  return asSystem(
+/** A Call row's workspace; every Call the bot touches has one. */
+function workspaceOf(call: { id: string; workspaceId: string | null }): string {
+  if (!call.workspaceId) throw new Error(`Call ${call.id} has no workspace`);
+  return call.workspaceId;
+}
+
+/** Synced Google Calendar events with a Meet link that start between `from` and `to`, in every workspace. */
+export async function findCalendarMeetsStarting(from: Date, to: Date): Promise<MeetBotCalendarCall[]> {
+  const perWorkspace = await forEachWorkspace(
     ['Call'],
-    'meet bot worker has no user context; reads synced Google Calendar meetings about to start',
+    'meet bot worker: synced Google Calendar meetings about to start, one workspace at a time',
+    MEET_BOT_ACTOR,
     async () =>
       await db.call.findMany({
         where: {
@@ -59,13 +84,15 @@ export function findCalendarMeetsStarting(from: Date, to: Date): Promise<MeetBot
         select: CALENDAR_CALL_FIELDS,
       }),
   );
+  return perWorkspace.flat();
 }
 
 /** Every synced Google Calendar copy (one per attendee who synced) of a meeting occurrence. */
 export function findCalendarCopiesOfMeeting(occurrence: MeetOccurrence): Promise<MeetBotCalendarCall[]> {
-  return asSystem(
+  return inWorkspace(
     ['Call'],
-    "meet bot has no user context; finds every attendee's calendar copy of the meeting it attends",
+    "meet bot: finds every attendee's calendar copy of the meeting it attends",
+    botScope(occurrence.workspaceId),
     async () =>
       await db.call.findMany({
         where: {
@@ -83,9 +110,10 @@ export function findCalendarCopiesOfMeeting(occurrence: MeetOccurrence): Promise
 /** Sign-in emails of users in a workspace, by id (lowercase). */
 export async function findUserEmails(workspaceId: string, userIds: string[]): Promise<Map<string, string>> {
   if (userIds.length === 0) return new Map();
-  const users = await asSystem(
+  const users = await inWorkspace(
     ['User'],
-    'meet bot has no user context; matches people to the invitees of the meeting it attends',
+    'meet bot: matches people to the invitees of the meeting it attends',
+    botScope(workspaceId),
     async () => await db.user.findMany({ where: { workspaceId, id: { in: userIds } }, select: { id: true, email: true } }),
   );
   return new Map(users.map((user) => [user.id, user.email.trim().toLowerCase()]));
@@ -93,9 +121,10 @@ export async function findUserEmails(workspaceId: string, userIds: string[]): Pr
 
 /** The latest carrier Call for a meeting occurrence, if the bot was ever sent to it. */
 export function findMeetBotCarrier(occurrence: MeetOccurrence): Promise<DbCall | null> {
-  return asSystem(
+  return inWorkspace(
     ['Call'],
-    'meet bot has no user context; finds the carrier call of a meeting occurrence',
+    'meet bot: finds the carrier call of a meeting occurrence',
+    botScope(occurrence.workspaceId),
     async () =>
       await db.call.findFirst({
         where: {
@@ -111,9 +140,10 @@ export function findMeetBotCarrier(occurrence: MeetOccurrence): Promise<DbCall |
 
 /** The live carrier Call for a meeting (any occurrence), when the bot is on its way or in it. */
 export function findLiveMeetBotCarrierForMeeting(workspaceId: string, meetCode: string): Promise<DbCall | null> {
-  return asSystem(
+  return inWorkspace(
     ['Call'],
-    'meet bot has no user context; finds whether the bot is already in a meeting someone sent it to by link',
+    'meet bot: finds whether the bot is already in a meeting someone sent it to by link',
+    botScope(workspaceId),
     async () =>
       await db.call.findFirst({
         where: {
@@ -129,9 +159,10 @@ export function findLiveMeetBotCarrierForMeeting(workspaceId: string, meetCode: 
 
 /** A user's own Calls for a Google Meet they sent the bot to by link, for one occurrence. */
 export function findMeetLinkCalls(occurrence: MeetOccurrence): Promise<MeetBotCalendarCall[]> {
-  return asSystem(
+  return inWorkspace(
     ['Call'],
-    'meet bot has no user context; finds the calls of people who sent it to this meeting by link',
+    'meet bot: finds the calls of people who sent it to this meeting by link',
+    botScope(occurrence.workspaceId),
     async () =>
       await db.call.findMany({
         where: {
@@ -155,9 +186,10 @@ export async function mirrorMeetBotOnLinkCalls(
 ): Promise<void> {
   const done = meetBot.status === 'ended' || meetBot.status === 'failed';
   const now = new Date();
-  await asSystem(
+  await inWorkspace(
     ['Call'],
-    "meet bot has no user context; shows its progress on the calls of people who sent it by link",
+    'meet bot: shows its progress on the calls of people who sent it by link',
+    botScope(occurrence.workspaceId),
     async () => {
       const calls = await db.call.findMany({
         where: {
@@ -188,21 +220,38 @@ export async function mirrorMeetBotOnLinkCalls(
   );
 }
 
-/** A carrier Call by its external id (the LiveKit room and the bot's session id). */
-export async function findMeetBotCarrierByExternalId(externalId: string): Promise<DbCall | null> {
-  const call = await asSystem(
+/**
+ * A carrier Call by its external id (the LiveKit room and the bot's session id). With
+ * `workspaceId` (a carrier read again) it is read in that workspace. Without it (a bot
+ * callback, which knows only the session id) the one read as system finds the carrier's
+ * workspace, by the unique id, and nothing else; the row itself is then read in that workspace.
+ */
+export async function findMeetBotCarrierByExternalId(externalId: string, workspaceId?: string): Promise<DbCall | null> {
+  const scope =
+    workspaceId ??
+    (
+      await asSystem(
+        ['Call'],
+        "meet bot callbacks know only the session id: finds the carrier's workspace",
+        async () =>
+          await db.call.findFirst({ where: { externalId, callOrigin: CallOrigin.MEET_BOT }, select: { workspaceId: true } }),
+      )
+    )?.workspaceId;
+  if (!scope) return null;
+  return inWorkspace(
     ['Call'],
-    "meet bot callbacks have no user context; load the session's carrier call",
-    async () => await db.call.findUnique({ where: { externalId } }),
+    "meet bot: loads the session's carrier call",
+    botScope(scope),
+    async () => await db.call.findFirst({ where: { externalId, workspaceId: scope, callOrigin: CallOrigin.MEET_BOT } }),
   );
-  return call?.callOrigin === CallOrigin.MEET_BOT ? call : null;
 }
 
-/** Carrier Calls the bot may still be working on, started before `before`. */
-export function findOpenMeetBotCarriers(before: Date): Promise<DbCall[]> {
-  return asSystem(
+/** Carrier Calls the bot may still be working on, started before `before`, in every workspace. */
+export async function findOpenMeetBotCarriers(before: Date): Promise<DbCall[]> {
+  const perWorkspace = await forEachWorkspace(
     ['Call'],
-    'meet bot worker has no user context; checks carrier calls whose bot may have been lost',
+    'meet bot worker: carrier calls whose bot may have been lost, one workspace at a time',
+    MEET_BOT_ACTOR,
     async () =>
       await db.call.findMany({
         where: {
@@ -213,17 +262,19 @@ export function findOpenMeetBotCarriers(before: Date): Promise<DbCall[]> {
         take: 100,
       }),
   );
+  return perWorkspace.flat();
 }
 
 /**
  * Carrier Calls that are closed (the note-taker pipeline ends them when the bot leaves the
  * room) while the bot's own state never reached ended or failed: the bot stopped without
- * saying so (crashed, restarted). Only recent ones, since `since`.
+ * saying so (crashed, restarted). Only recent ones, since `since`, in every workspace.
  */
-export function findClosedCarriersWithLiveBot(since: Date): Promise<DbCall[]> {
-  return asSystem(
+export async function findClosedCarriersWithLiveBot(since: Date): Promise<DbCall[]> {
+  const perWorkspace = await forEachWorkspace(
     ['Call'],
-    'meet bot worker has no user context; finishes the bot state of carriers closed without it',
+    'meet bot worker: finishes the bot state of carriers closed without it, one workspace at a time',
+    MEET_BOT_ACTOR,
     async () =>
       await db.call.findMany({
         where: {
@@ -238,6 +289,7 @@ export function findClosedCarriersWithLiveBot(since: Date): Promise<DbCall[]> {
         take: 100,
       }),
   );
+  return perWorkspace.flat();
 }
 
 export function createMeetBotCarrier(data: {
@@ -253,9 +305,10 @@ export function createMeetBotCarrier(data: {
   metadata: Prisma.InputJsonValue;
 }): Promise<DbCall> {
   const now = new Date();
-  return asSystem(
+  return inWorkspace(
     ['Call'],
-    'meet bot has no user context; creates the carrier call (owned by the Xyne Automatic bot user) for a meeting',
+    'meet bot: creates the carrier call (owned by the Xyne Automatic bot user) for a meeting',
+    botScope(data.workspaceId),
     async () =>
       await db.call.create({
         data: {
@@ -277,28 +330,26 @@ export function createMeetBotCarrier(data: {
  * returns null when it was not (another update got there first).
  */
 export function updateMeetBotCarrier(
-  id: string,
+  carrier: Pick<DbCall, 'id' | 'workspaceId'>,
   data: Prisma.CallUpdateManyMutationInput,
   fromStatuses?: CallStatus[],
 ): Promise<DbCall | null> {
-  return asSystem(
-    ['Call'],
-    "meet bot has no user context; records the bot's progress on its carrier call",
-    async () => {
-      const { count } = await db.call.updateMany({
-        where: { id, callOrigin: CallOrigin.MEET_BOT, ...(fromStatuses && { status: { in: fromStatuses } }) },
-        data,
-      });
-      return count === 0 ? null : await db.call.findUnique({ where: { id } });
-    },
-  );
+  const workspaceId = workspaceOf(carrier);
+  return inWorkspace(['Call'], "meet bot: records the bot's progress on its carrier call", botScope(workspaceId), async () => {
+    const { count } = await db.call.updateMany({
+      where: { id: carrier.id, workspaceId, callOrigin: CallOrigin.MEET_BOT, ...(fromStatuses && { status: { in: fromStatuses } }) },
+      data,
+    });
+    return count === 0 ? null : await db.call.findFirst({ where: { id: carrier.id, workspaceId } });
+  });
 }
 
 /** The workspace's Xyne Automatic bot user: the owner of its carrier Calls. */
 export async function findXyneAutomaticUserId(workspaceId: string): Promise<string | null> {
-  const bot = await asSystem(
+  const bot = await inWorkspace(
     ['User'],
-    'meet bot has no user context; carrier calls belong to the workspace Xyne Automatic bot user',
+    'meet bot: carrier calls belong to the workspace Xyne Automatic bot user',
+    botScope(workspaceId),
     async () => await unifiedBotUserService.getBotByBotId('xyne-automatic', workspaceId),
   );
   return bot?.id ?? null;

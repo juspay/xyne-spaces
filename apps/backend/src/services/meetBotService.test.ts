@@ -167,7 +167,7 @@ beforeEach(() => {
     async (_ws: string, ids: string[]) => new Map(ids.map((id) => [id, `${id}@x.com`])),
   );
   (findOwnEmail as jest.Mock).mockImplementation(async (id: string) => `${id}@x.com`);
-  (updateMeetBotCarrier as jest.Mock).mockImplementation(async (id: string, data: { metadata?: unknown }) => ({
+  (updateMeetBotCarrier as jest.Mock).mockImplementation(async ({ id }: { id: string }, data: { metadata?: unknown }) => ({
     ...carrier('PENDING'),
     id,
     ...(data.metadata ? { metadata: data.metadata } : {}),

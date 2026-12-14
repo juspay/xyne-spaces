@@ -1,7 +1,8 @@
 import type { Prisma } from '@prisma/client';
 import { CallOrigin } from '@xyne/shared';
 import { db } from '@/database/client';
-import { asSystem } from './base';
+import { currentWorkspaceScope } from '@/database/tenant/context';
+import { asSystem, inWorkspace } from './base';
 
 /**
  * Where a call's sealed transcript is stored, for the Xyne Automatic Meet bot's meetings.
@@ -22,17 +23,33 @@ function objectOf(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 }
 
-/** The call whose sealed transcript `callId` reads: the bot's carrier for a delivered Meet, else itself. */
+/** The bot's own work, as a synthetic actor (no table's per-user ACL applies to it). */
+const MEET_BOT_ACTOR = 'meet-bot';
+
+/**
+ * The call whose sealed transcript `callId` reads: the bot's carrier for a delivered Meet, else
+ * itself. Its callers know only the call's id, so the one read as system finds that call's
+ * workspace, by the unique id, and nothing else; the rest is read in that workspace.
+ */
 export async function sealedTranscriptSourceId(callId: string): Promise<string> {
-  return asSystem(
+  const workspaceId = (
+    await asSystem(
+      ['Call'],
+      "a sealed-transcript read knows only the call's id: finds the call's workspace",
+      async () => await db.call.findUnique({ where: { externalId: callId }, select: { workspaceId: true } }),
+    )
+  )?.workspaceId;
+  if (!workspaceId) return callId;
+  return inWorkspace(
     ['Call'],
     "a Meet bot attendee's call reads the meeting's sealed transcript from the bot's carrier call",
+    { userId: MEET_BOT_ACTOR, workspaceId, auditUserId: currentWorkspaceScope()?.auditUserId ?? null },
     async () => {
-      const call = await db.call.findUnique({ where: { externalId: callId }, select: { workspaceId: true, metadata: true } });
+      const call = await db.call.findFirst({ where: { externalId: callId, workspaceId }, select: { metadata: true } });
       const from = objectOf(call?.metadata)[MEET_BOT_TRANSCRIPT_FROM];
-      if (!call?.workspaceId || typeof from !== 'string' || from === callId) return callId;
+      if (typeof from !== 'string' || from === callId) return callId;
       const carrier = await db.call.findFirst({
-        where: { externalId: from, workspaceId: call.workspaceId, callOrigin: CallOrigin.MEET_BOT },
+        where: { externalId: from, workspaceId, callOrigin: CallOrigin.MEET_BOT },
         select: { metadata: true },
       });
       const deliveredTo = objectOf(objectOf(carrier?.metadata).meetBot).deliveredTo;
@@ -43,16 +60,24 @@ export async function sealedTranscriptSourceId(callId: string): Promise<string> 
 
 /** Points an attendee's own Call at the carrier's sealed transcript (see above). */
 export async function setMeetBotTranscriptSource(
-  recipient: { id: string; externalId: string },
+  recipient: { id: string; externalId: string; workspaceId: string | null },
   carrierExternalId: string,
 ): Promise<void> {
-  await asSystem(['Call'], "meet bot delivers a sealed transcript to an attendee's own call", async () => {
-    const current = await db.call.findUnique({ where: { id: recipient.id }, select: { metadata: true } });
-    await db.call.update({
-      where: { id: recipient.id },
-      data: {
-        metadata: { ...objectOf(current?.metadata), [MEET_BOT_TRANSCRIPT_FROM]: carrierExternalId } as Prisma.InputJsonValue,
-      },
-    });
-  });
+  const workspaceId = recipient.workspaceId;
+  if (!workspaceId) throw new Error(`Call ${recipient.id} has no workspace`);
+  await inWorkspace(
+    ['Call'],
+    "meet bot delivers a sealed transcript to an attendee's own call",
+    { userId: MEET_BOT_ACTOR, workspaceId, auditUserId: currentWorkspaceScope()?.auditUserId ?? null },
+    async () => {
+      const current = await db.call.findFirst({ where: { id: recipient.id, workspaceId }, select: { metadata: true } });
+      if (!current) throw new Error(`Call ${recipient.id} not found in its workspace`);
+      await db.call.updateMany({
+        where: { id: recipient.id, workspaceId },
+        data: {
+          metadata: { ...objectOf(current.metadata), [MEET_BOT_TRANSCRIPT_FROM]: carrierExternalId } as Prisma.InputJsonValue,
+        },
+      });
+    },
+  );
 }
