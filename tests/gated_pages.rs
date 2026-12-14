@@ -11,6 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use streamgres::ivm::{
     Engine, Fetch, FetchKind, MultiTableIVM, QueryPart, SubId, evaluate_with, order_rows,
@@ -42,7 +43,7 @@ fn node(name: &str, filter: Where, order: &[(&str, Order)], limit: u32) -> Singl
     order_by.push(OrderBy::new("id", Order::ASC));
     SingleTableReadQuery {
         table: TableName::from(name),
-        filter,
+        filter: Arc::new(filter),
         order_by,
         limit,
     }

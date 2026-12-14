@@ -543,6 +543,7 @@ pub fn quote_literal(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
     use super::*;
     use crate::model::{DbColumn, Join, OrderBy, SharedSet};
 
@@ -837,9 +838,9 @@ mod tests {
         assert!(!sql.contains("IS TRUE"), "{sql}");
         assert!(sql.contains("(\"status\" = 'OPEN' AND FALSE)"), "{sql}");
         let alone = SingleTableReadQuery {
-            filter: query
-                .filter
-                .assuming_true(&|leaf| leaf.comparison_operator == ComparisonOperator::EXISTS),
+            filter: Arc::new(query.filter.assuming_true(&|leaf| {
+                leaf.comparison_operator == ComparisonOperator::EXISTS
+            })),
             ..query
         };
         let catalog = Catalog::new([tickets()]);

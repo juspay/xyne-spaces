@@ -70,10 +70,10 @@ fn n_is_null_selects_null_rows_and_comparisons_still_do_not() {
 
     let parsed = parse_read("SELECT * FROM messages WHERE visibleTo IS NULL", &catalog())
         .expect("IS NULL parses");
-    assert_eq!(parsed.filter, Where::is_null("visibleTo"));
+    assert_eq!(*parsed.filter, Where::is_null("visibleTo"));
     let parsed = parse_read("SELECT * FROM tickets WHERE rootId IS NOT NULL", &catalog())
         .expect("IS NOT NULL parses");
-    assert_eq!(parsed.filter, Where::is_not_null("rootId"));
+    assert_eq!(*parsed.filter, Where::is_not_null("rootId"));
     let error = parse_read("SELECT * FROM messages WHERE visibleTo IS 'x'", &catalog())
         .expect_err("IS takes NULL only");
     assert!(error.message.contains("expected NULL after IS"), "{error}");

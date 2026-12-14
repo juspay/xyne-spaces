@@ -2167,10 +2167,10 @@ fn xy_channel_access(user: &str) -> MultiTableReadQuery {
 /// their participants.
 fn xy_browsable(user: &str) -> MultiTableReadQuery {
     let mut spec = xy_channel_access(user);
-    spec.main_table.filter = Where::AND(vec![
+    spec.main_table.filter = Arc::new(Where::AND(vec![
         Where::condition("scopeType", EQ, "DEFAULT"),
-        spec.main_table.filter,
-    ]);
+        (*spec.main_table.filter).clone(),
+    ]));
     spec.joins.push(xy_left(
         "channels",
         "participants",

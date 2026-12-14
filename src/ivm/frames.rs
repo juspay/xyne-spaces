@@ -72,10 +72,10 @@ impl SingleTableIVM {
             Value::List(values.to_vec()),
         ));
         let narrowed = SingleTableReadQuery {
-            filter: Where::AND(vec![
+            filter: Arc::new(Where::AND(vec![
                 narrow_set_leaves(&query.filter, column, &narrowed),
                 narrowed,
-            ]),
+            ])),
             limit: window::storage_limit(query, self.windows.get(&sub)),
             ..query.clone()
         };
@@ -124,7 +124,7 @@ impl SingleTableIVM {
                     kind: FetchKind::Row,
                     query: Arc::new(SingleTableReadQuery {
                         table: table.clone(),
-                        filter: key_filter(key),
+                        filter: Arc::new(key_filter(key)),
                         order_by: Vec::new(),
                         limit: u32::MAX,
                     }),

@@ -1251,7 +1251,7 @@ mod tests {
         );
         assert_eq!(q.table, "tickets");
         assert_eq!(
-            q.filter,
+            *q.filter,
             Where::AND(vec![
                 Where::condition("status", ComparisonOperator::EQ, "OPEN"),
                 Where::condition("points", ComparisonOperator::GTE, 8),
@@ -1281,7 +1281,7 @@ mod tests {
     #[test]
     fn select_defaults_no_filter_pkey_order_unbounded_limit() {
         let q = read("SELECT * FROM tickets");
-        assert_eq!(q.filter, Where::AND(vec![]));
+        assert_eq!(*q.filter, Where::AND(vec![]));
         assert_eq!(q.order_by, vec![OrderBy::new("id", Order::ASC)]);
         assert_eq!(q.limit, u32::MAX);
     }
@@ -1306,10 +1306,10 @@ mod tests {
     #[test]
     fn and_binds_tighter_than_or_and_parens_override() {
         let q = read("SELECT * FROM tickets WHERE status = 'a' AND points > 1 OR status = 'b'");
-        assert!(matches!(&q.filter, Where::OR(parts) if parts.len() == 2));
+        assert!(matches!(&*q.filter, Where::OR(parts) if parts.len() == 2));
 
         let q = read("SELECT * FROM tickets WHERE status = 'a' AND (points > 1 OR status = 'b')");
-        let Where::AND(parts) = &q.filter else {
+        let Where::AND(parts) = &*q.filter else {
             panic!("expected a top-level AND");
         };
         assert!(matches!(parts.as_slice(), [_, Where::OR(_)]));
@@ -1321,7 +1321,7 @@ mod tests {
     fn in_not_in_and_operator_spellings() {
         let q = read("SELECT * FROM tickets WHERE priority IN ('HIGH', 'URGENT')");
         assert_eq!(
-            q.filter,
+            *q.filter,
             Where::condition(
                 "priority",
                 ComparisonOperator::IN,
@@ -1331,7 +1331,7 @@ mod tests {
 
         let q = read("SELECT * FROM tickets WHERE priority NOT IN ('LOW')");
         assert!(matches!(
-            &q.filter,
+            &*q.filter,
             Where::Condition(c) if c.comparison_operator == ComparisonOperator::NOT_IN
         ));
 
@@ -1346,11 +1346,11 @@ mod tests {
     #[test]
     fn parses_null_tests() {
         assert_eq!(
-            read("SELECT * FROM tickets WHERE status IS NULL").filter,
+            *read("SELECT * FROM tickets WHERE status IS NULL").filter,
             Where::is_null("status")
         );
         assert_eq!(
-            read("SELECT * FROM tickets WHERE status is not null").filter,
+            *read("SELECT * FROM tickets WHERE status is not null").filter,
             Where::is_not_null("status")
         );
         let error = parse_read("SELECT * FROM tickets WHERE points IS 3", &catalog())
@@ -1381,11 +1381,11 @@ mod tests {
     #[test]
     fn true_false_filters_and_keyword_case() {
         assert_eq!(
-            read("SELECT * FROM tickets WHERE TRUE").filter,
+            *read("SELECT * FROM tickets WHERE TRUE").filter,
             Where::AND(vec![])
         );
         assert_eq!(
-            read("SELECT * FROM tickets WHERE FALSE").filter,
+            *read("SELECT * FROM tickets WHERE FALSE").filter,
             Where::OR(vec![])
         );
         assert_eq!(
@@ -1400,10 +1400,10 @@ mod tests {
     #[test]
     fn values_parse_with_types() {
         let q = read("SELECT * FROM tickets WHERE points = -3");
-        assert!(matches!(&q.filter, Where::Condition(c) if c.value == Value::Int(-3)));
+        assert!(matches!(&*q.filter, Where::Condition(c) if c.value == Value::Int(-3)));
         let q = read("SELECT * FROM tickets WHERE points > 1.5");
         assert_eq!(
-            q.filter,
+            *q.filter,
             Where::condition(
                 "points",
                 crate::model::ComparisonOperator::GT,
@@ -1411,10 +1411,10 @@ mod tests {
             )
         );
         let q = read("SELECT * FROM tickets WHERE status = NULL");
-        assert!(matches!(&q.filter, Where::Condition(c) if c.value == Value::Null));
+        assert!(matches!(&*q.filter, Where::Condition(c) if c.value == Value::Null));
         let q = read("SELECT * FROM tickets WHERE status = 'it''s'");
         assert!(
-            matches!(&q.filter, Where::Condition(c) if c.value == Value::String("it's".into()))
+            matches!(&*q.filter, Where::Condition(c) if c.value == Value::String("it's".into()))
         );
     }
 
@@ -1435,19 +1435,19 @@ mod tests {
         let n = |text: &str| crate::model::Numeric::parse(text).unwrap();
         let read = parse_read("SELECT * FROM amounts WHERE n = 1.25", &catalog).expect("parses");
         assert_eq!(
-            read.filter,
+            *read.filter,
             Where::condition("n", crate::model::ComparisonOperator::EQ, Value::Numeric(n("1.25"))),
             "a decimal literal is exact for a numeric column"
         );
         let read = parse_read("SELECT * FROM amounts WHERE n = 1.50", &catalog).expect("parses");
         assert_eq!(
-            read.filter,
+            *read.filter,
             Where::condition("n", crate::model::ComparisonOperator::EQ, Value::Numeric(n("1.50"))),
             "scale survives into the engine"
         );
         let read = parse_read("SELECT * FROM amounts WHERE score = 1.50", &catalog).expect("parses");
         assert!(
-            matches!(&read.filter, Where::Condition(c) if c.value == Value::Float(1.5)),
+            matches!(&*read.filter, Where::Condition(c) if c.value == Value::Float(1.5)),
             "a float column still widens a decimal literal"
         );
 
@@ -1475,7 +1475,7 @@ mod tests {
         let read = parse_read("SELECT * FROM events WHERE at > 1000", &catalog).expect("should parse");
         let at = |millis: i64| Value::Timestamp(crate::model::Timestamp::from_unix_millis(millis).unwrap());
         assert_eq!(
-            read.filter,
+            *read.filter,
             Where::condition("at", ComparisonOperator::GT, at(1_000))
         );
 
@@ -1485,7 +1485,7 @@ mod tests {
         )
         .expect("should parse");
         assert_eq!(
-            read.filter,
+            *read.filter,
             Where::condition(
                 "at",
                 ComparisonOperator::IN,
