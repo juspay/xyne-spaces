@@ -52,14 +52,22 @@ type KeyedCall = Pick<DbCall, 'id' | 'externalId' | 'metadata' | 'status' | 'wor
  * Whom a service-issued call key is encrypted to: a signed-in user's session key, or the key
  * pinned in the encryption service for the transcription agent or the voice agent (Xyne
  * Colleague). An agent names the version it holds; the service only accepts versions ops pinned,
- * so agents can roll keys one pod at a time. Guests have neither, so they are refused one for now.
+ * so agents can roll keys one pod at a time. A guest has no session, so its join goes through the
+ * ingress transit proxy and its key to the proxy's pinned key (role `ingress`): the proxy opens it
+ * and hands it to the guest over HTTPS. The version is the one the proxy names in
+ * `x-xyne-transit-proxy`; a join that did not come through it names none and is refused.
  */
 type KeyRecipient =
   | { authToken: string | undefined }
   | { agentKeyVersion: number | undefined }
-  | { voiceAgentKeyVersion: number | undefined };
+  | { voiceAgentKeyVersion: number | undefined }
+  | { guestProxyKeyVersion: number | undefined };
 
 const transitCallerOf = (recipient: KeyRecipient): TransitCaller => {
+  if ('guestProxyKeyVersion' in recipient) {
+    if (recipient.guestProxyKeyVersion === undefined) throw new Error('A guest gets a service-issued call key only through the ingress transit proxy');
+    return { proxyClient: { role: 'ingress', version: recipient.guestProxyKeyVersion } };
+  }
   if ('agentKeyVersion' in recipient) {
     if (recipient.agentKeyVersion === undefined) throw new Error('The agent has no transit key for a service-issued call key');
     return { proxyClient: { role: 'transcription', version: recipient.agentKeyVersion } };
@@ -209,6 +217,20 @@ class CallEncryptionService {
   }
 
   /**
+   * Same, for an admitted guest (no session): a service-issued key comes back encrypted to the
+   * ingress transit proxy's pinned key (`proxyKeyVersion`, from its `x-xyne-transit-proxy` header),
+   * which the proxy opens for the guest; a derived one in clear, as every participant gets it.
+   */
+  async credentialsForGuest(
+    call: KeyedCall,
+    pinKeyVersion: (callId: string, keyVersion: number) => Promise<number | null>,
+    proxyKeyVersion: number | undefined,
+  ): Promise<CallEncryptionCredentials | undefined> {
+    const keyVersion = await this.keyVersionForJoin(call, pinKeyVersion);
+    return keyVersion === undefined ? undefined : this.credentials(call, keyVersion, { guestProxyKeyVersion: proxyKeyVersion });
+  }
+
+  /**
    * Same, for the transcription agent: a service-issued key comes back encrypted to the agent's
    * pinned key, a derived one in clear (the controller seals it to the job's one-time key).
    */
@@ -233,6 +255,17 @@ class CallEncryptionService {
   ): Promise<CallEncryptionCredentials | undefined> {
     const keyVersion = await this.keyVersionForJoin(call, pinKeyVersion);
     return keyVersion === undefined ? undefined : this.credentials(call, keyVersion, { voiceAgentKeyVersion });
+  }
+
+  /**
+   * Whether a join now would get a service-issued key: the call is pinned to the service, or is
+   * not activated yet and the first join will pin it there. keyVersionForJoin, without the write.
+   */
+  joinUsesServiceKey(call: Pick<DbCall, 'metadata' | 'status'>): boolean {
+    const state = encryptionStateOf(call);
+    if (state?.enabled !== true) return false;
+    if (state.keyVersion !== undefined) return state.keyVersion === SERVICE_KEY_VERSION;
+    return isNotYetActivated(call) && this.currentKeyVersion() === SERVICE_KEY_VERSION;
   }
 
   private async keyVersionForJoin(
@@ -348,7 +381,7 @@ class CallEncryptionService {
       return { encryptedKey: body.encryptedKey };
     } catch (error) {
       // An encrypted call with no usable key would leave every client in silence; fail loudly.
-      logger.error(`[${roomName}] e2ee_key_unavailable | key_version=${keyVersion}, recipient=${'agentKeyVersion' in recipient ? 'agent' : 'voiceAgentKeyVersion' in recipient ? 'voice-agent' : recipient.authToken ? 'user' : 'none'}`, error);
+      logger.error(`[${roomName}] e2ee_key_unavailable | key_version=${keyVersion}, recipient=${'agentKeyVersion' in recipient ? 'agent' : 'voiceAgentKeyVersion' in recipient ? 'voice-agent' : 'guestProxyKeyVersion' in recipient ? 'guest' : recipient.authToken ? 'user' : 'none'}`, error);
       throw error;
     }
   }
