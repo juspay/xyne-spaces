@@ -17,6 +17,7 @@ import {
   type JiraMigrationPurgeProjectMigrationResponse,
   type JiraMigrationResolveUsersResponse,
 } from '../../services/JiraMigration/jiraMigrationService';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 import { Button } from '../../components/ui/Button/Button';
 import Input from '../../components/ui/Input/Input';
 import Dialog from '../../components/ui/Dialog';
@@ -62,6 +63,22 @@ type JiraMigrationUseCase =
   | 'purge-project'
   | 'move-jira-project-board'
   | 'move-jira-project-channel';
+
+const JIRA_USE_CASES: { value: JiraMigrationUseCase; label: string; trackName: string }[] = [
+  { value: 'issues', label: 'Issue Migration', trackName: 'use_case_issues' },
+  { value: 'channel-only', label: 'Move Channel', trackName: 'use_case_channel_only' },
+  { value: 'purge-project', label: 'Purge Migration', trackName: 'use_case_purge_project' },
+  {
+    value: 'move-jira-project-channel',
+    label: 'Move Jira Project Channel',
+    trackName: 'use_case_move_jira_project_channel',
+  },
+  {
+    value: 'move-jira-project-board',
+    label: 'Move Jira Project Tickets',
+    trackName: 'use_case_move_jira_project_board',
+  },
+];
 
 type PerBoardMapping = {
   jiraBoard: JiraBoard;
@@ -1474,7 +1491,7 @@ const JiraMigrationScreen = (): ReactElement => {
     <div className='h-full w-full bg-background md:rounded-2xl overflow-hidden shadow-md'>
       <div className='h-full overflow-y-auto'>
         <div className='border-b border-border bg-[linear-gradient(135deg,rgba(15,118,110,0.08),rgba(14,165,233,0.04),transparent)] p-6'>
-          <div className='flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between'>
+          <div className='flex flex-col gap-4 2xl:flex-row 2xl:items-end 2xl:justify-between'>
             <div>
               <div className='inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-medium uppercase tracking-[0.12em] text-emerald-800'>
                 Admin Migration Console
@@ -1486,75 +1503,27 @@ const JiraMigrationScreen = (): ReactElement => {
                 Preview Jira issue mappings, validate board fit, and run a resumable import into the
                 selected Xyne project, board, and channel.
               </p>
-              <div className='mt-4 inline-flex rounded-xl border border-border bg-background/70 p-1'>
-                <button
-                  type='button'
-                  data-track-category='jira_migration'
-                  data-track-name='use_case_issues'
-                  onClick={() => setUseCase('issues')}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-                    useCase === 'issues'
-                      ? 'bg-foreground text-background'
-                      : 'text-muted-foreground hover:text-foreground'
-                  }`}
-                >
-                  Issue Migration
-                </button>
-                <button
-                  type='button'
-                  data-track-category='jira_migration'
-                  data-track-name='use_case_channel_only'
-                  onClick={() => setUseCase('channel-only')}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-                    useCase === 'channel-only'
-                      ? 'bg-foreground text-background'
-                      : 'text-muted-foreground hover:text-foreground'
-                  }`}
-                >
-                  Move Channel
-                </button>
-                <button
-                  type='button'
-                  data-track-category='jira_migration'
-                  data-track-name='use_case_purge_project'
-                  onClick={() => setUseCase('purge-project')}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-                    useCase === 'purge-project'
-                      ? 'bg-foreground text-background'
-                      : 'text-muted-foreground hover:text-foreground'
-                  }`}
-                >
-                  Purge Migration
-                </button>
-                <button
-                  type='button'
-                  data-track-category='jira_migration'
-                  data-track-name='use_case_move_jira_project_channel'
-                  onClick={() => setUseCase('move-jira-project-channel')}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-                    useCase === 'move-jira-project-channel'
-                      ? 'bg-foreground text-background'
-                      : 'text-muted-foreground hover:text-foreground'
-                  }`}
-                >
-                  Move Jira Project Channel
-                </button>
-                <button
-                  type='button'
-                  data-track-category='jira_migration'
-                  data-track-name='use_case_move_jira_project_board'
-                  onClick={() => setUseCase('move-jira-project-board')}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-                    useCase === 'move-jira-project-board'
-                      ? 'bg-foreground text-background'
-                      : 'text-muted-foreground hover:text-foreground'
-                  }`}
-                >
-                  Move Jira Project Tickets
-                </button>
-              </div>
+              <Tabs
+                value={useCase}
+                onValueChange={value => setUseCase(value as JiraMigrationUseCase)}
+                className='mt-4'
+              >
+                <TabsList variant='enclosed' size='lg' aria-label='Migration type'>
+                  {JIRA_USE_CASES.map(option => (
+                    <TabsTrigger
+                      key={option.value}
+                      value={option.value}
+                      className='flex-none'
+                      data-track-category='jira_migration'
+                      data-track-name={option.trackName}
+                    >
+                      {option.label}
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
+              </Tabs>
             </div>
-            <div className='grid grid-cols-2 gap-3 text-left lg:min-w-[320px]'>
+            <div className='grid grid-cols-2 gap-3 text-left 2xl:min-w-[320px]'>
               <div className='rounded-xl border border-border bg-background/80 p-3 shadow-xs'>
                 <p className='text-[11px] uppercase tracking-wide text-muted-foreground'>
                   Execution
@@ -4343,30 +4312,31 @@ const JiraMigrationScreen = (): ReactElement => {
                       Focus on one area at a time instead of scanning the full migration report.
                     </p>
                   </div>
-                  <div className='flex flex-wrap items-center gap-2'>
-                    {(
-                      [
-                        ['overview', 'Overview'],
-                        ['fields', `Custom Fields (${preview.customFieldMappings.length})`],
-                        ['issues', `Issue Samples (${preview.issueSamples.length})`],
-                      ] as Array<[PreviewSection, string]>
-                    ).map(([sectionKey, label]) => (
-                      <button
-                        key={sectionKey}
-                        type='button'
-                        data-track-category='jira_migration'
-                        data-track-name={`preview_section_${sectionKey}`}
-                        onClick={() => setPreviewSection(sectionKey)}
-                        className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
-                          previewSection === sectionKey
-                            ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
-                            : 'border-border bg-background text-muted-foreground hover:text-foreground'
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
+                  <Tabs
+                    value={previewSection}
+                    onValueChange={value => setPreviewSection(value as PreviewSection)}
+                    className='min-w-0'
+                  >
+                    <TabsList size='sm' aria-label='Preview sections'>
+                      {(
+                        [
+                          ['overview', 'Overview'],
+                          ['fields', `Custom Fields (${preview.customFieldMappings.length})`],
+                          ['issues', `Issue Samples (${preview.issueSamples.length})`],
+                        ] as Array<[PreviewSection, string]>
+                      ).map(([sectionKey, label]) => (
+                        <TabsTrigger
+                          key={sectionKey}
+                          value={sectionKey}
+                          className='flex-none'
+                          data-track-category='jira_migration'
+                          data-track-name={`preview_section_${sectionKey}`}
+                        >
+                          {label}
+                        </TabsTrigger>
+                      ))}
+                    </TabsList>
+                  </Tabs>
                 </div>
 
                 <div className='mt-4 flex flex-col gap-3 rounded-xl border border-border bg-muted/10 p-4 lg:flex-row lg:items-center lg:justify-between'>

@@ -1,6 +1,7 @@
 import { logger, Event as LogEvent } from '../../utils/logger';
 import React, { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 import { BaseViewerProps } from './utils';
 import { usePlatform } from '../../hooks/usePlatform';
 import ExcelParserWorker from './excelParser.worker?worker';
@@ -302,24 +303,26 @@ const ExcelViewer: React.FC<BaseViewerProps> = ({ source, searchable }) => {
   return (
     <div className='pt-[65px] h-full'>
       {/* Sheet selector */}
-      <div className='flex space-x-2 mb-2 overflow-x-auto'>
-        {sheets.map((sheet, idx) => (
-          <button
-            key={sheet.name}
-            onClick={() => onSheetChange(idx)}
-            className={`${isMobile ? 'px-2 py-1 text-xs' : 'px-3 py-1 text-sm'} border rounded whitespace-nowrap shrink-0 ${
-              idx === activeSheet
-                ? 'bg-action-primary text-action-primary-foreground'
-                : 'bg-background text-foreground '
-            }`}
-            data-track-category='FileViewer'
-            data-track-name='SWITCH_SHEET'
-            data-track-metadata={JSON.stringify({ sheetName: sheet.name, sheetIndex: idx })}
-          >
-            {sheet.name}
-          </button>
-        ))}
-      </div>
+      <Tabs
+        value={String(activeSheet)}
+        onValueChange={value => onSheetChange(Number(value))}
+        className='mb-2'
+      >
+        <TabsList variant='line' size={isMobile ? 'xs' : 'sm'} aria-label='Sheets'>
+          {sheets.map((sheet, idx) => (
+            <TabsTrigger
+              key={sheet.name}
+              value={String(idx)}
+              className='flex-none'
+              data-track-category='FileViewer'
+              data-track-name='SWITCH_SHEET'
+              data-track-metadata={JSON.stringify({ sheetName: sheet.name, sheetIndex: idx })}
+            >
+              {sheet.name}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </Tabs>
 
       {/* Scrollable content */}
       <div ref={parentRef} className='overflow-auto' style={{ height: 'calc(100% - 40px)' }}>

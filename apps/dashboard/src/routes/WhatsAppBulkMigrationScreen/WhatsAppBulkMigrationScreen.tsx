@@ -22,6 +22,7 @@ import { queries } from '../../zero/queries';
 import { getDMParticipantIdsToFetch } from '../../components/Chat/ChatDirectory/ChatDirectory.utils';
 import { getUserDisplayName } from '../../utils/userDisplayName';
 import { channelService } from '../../services/Chat/channelService';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 import { Button } from '../../components/ui/Button/Button';
 import Input from '../../components/ui/Input/Input';
 import Textarea from '../../components/ui/Textarea/Textarea';
@@ -555,34 +556,29 @@ const WhatsAppBulkMigrationScreen = (): ReactElement => {
         <div className='space-y-6 p-6'>
           <section className='overflow-hidden rounded-3xl border border-border/70 bg-card/80 shadow-xs'>
             <div className='border-b border-border/70 bg-background/90 px-5 py-4'>
-              <div className='flex flex-wrap gap-2'>
-                <button
-                  type='button'
-                  onClick={() => setActiveTab('import')}
-                  data-track-category='whatsapp-migration'
-                  data-track-name='open-bulk-import-tab'
-                  className={`rounded-full px-4 py-2 text-sm font-medium transition ${
-                    activeTab === 'import'
-                      ? 'bg-sky-600 text-white shadow-xs'
-                      : 'border border-border/70 bg-background text-muted-foreground hover:text-foreground'
-                  }`}
-                >
-                  Bulk Import
-                </button>
-                <button
-                  type='button'
-                  onClick={() => setActiveTab('delete')}
-                  data-track-category='whatsapp-migration'
-                  data-track-name='open-bulk-delete-tab'
-                  className={`rounded-full px-4 py-2 text-sm font-medium transition ${
-                    activeTab === 'delete'
-                      ? 'bg-rose-600 text-white shadow-xs'
-                      : 'border border-border/70 bg-background text-muted-foreground hover:text-foreground'
-                  }`}
-                >
-                  Delete Imported Messages
-                </button>
-              </div>
+              <Tabs
+                value={activeTab}
+                onValueChange={value => setActiveTab(value as typeof activeTab)}
+              >
+                <TabsList size='lg' aria-label='WhatsApp migration'>
+                  <TabsTrigger
+                    value='import'
+                    className='flex-none'
+                    data-track-category='whatsapp-migration'
+                    data-track-name='open-bulk-import-tab'
+                  >
+                    Bulk Import
+                  </TabsTrigger>
+                  <TabsTrigger
+                    value='delete'
+                    className='flex-none'
+                    data-track-category='whatsapp-migration'
+                    data-track-name='open-bulk-delete-tab'
+                  >
+                    Delete Imported Messages
+                  </TabsTrigger>
+                </TabsList>
+              </Tabs>
             </div>
 
             {activeTab === 'import' ? (

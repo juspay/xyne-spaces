@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, type ReactElement, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 import { cn } from '../../utils/classNames';
 import type { FindProvider } from './find';
 import type { PreviewSkeleton } from './types';
@@ -116,32 +117,26 @@ export function PreviewSegmented<T extends string>(props: {
   onChange: (value: T) => void;
 }): ReactElement {
   return (
-    <div
-      role='radiogroup'
-      aria-label={props.label}
-      className='flex h-7 shrink-0 items-center rounded-md bg-muted p-0.5'
+    <Tabs
+      value={props.value}
+      onValueChange={value => props.onChange(value as T)}
+      className='shrink-0'
     >
-      {props.options.map(option => (
-        <button
-          key={option.value}
-          type='button'
-          role='radio'
-          aria-checked={props.value === option.value}
-          onClick={() => props.onChange(option.value)}
-          className={cn(
-            'outline-hidden h-6 rounded-[5px] px-2.5 text-xs font-medium transition-colors',
-            props.value === option.value
-              ? 'bg-background text-foreground shadow-xs'
-              : 'text-muted-foreground hover:text-foreground focus-visible:text-foreground',
-          )}
-          data-track-category='FilePreview'
-          data-track-name='PreviewViewChanged'
-          data-track-metadata={JSON.stringify({ view: option.value })}
-        >
-          {option.label}
-        </button>
-      ))}
-    </div>
+      <TabsList variant='enclosed' size='sm' aria-label={props.label}>
+        {props.options.map(option => (
+          <TabsTrigger
+            key={option.value}
+            value={option.value}
+            className='flex-none'
+            data-track-category='FilePreview'
+            data-track-name='PreviewViewChanged'
+            data-track-metadata={JSON.stringify({ view: option.value })}
+          >
+            {option.label}
+          </TabsTrigger>
+        ))}
+      </TabsList>
+    </Tabs>
   );
 }
 

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 import {
   Activity,
   AlertCircle,
@@ -535,20 +536,25 @@ function ToolResultView({ value }: { value: unknown }) {
           <span className='min-w-0 flex-1 truncate text-[10px] font-semibold text-xyne-fg-secondary'>
             Result
           </span>
-          <div className='flex items-center gap-0.5 rounded border border-xyne-border bg-xyne-surface p-0.5'>
-            {views.map(v => (
-              <button
-                key={v.id}
-                type='button'
-                data-track-category='XyneAI'
-                data-track-name='DEBUG_TOOL_RESULT_VIEW'
-                onClick={() => setView(v.id)}
-                className={`rounded px-1.5 py-0.5 text-[10px] font-medium transition ${activeView === v.id ? 'bg-xyne-brand text-xyne-fg-inverse' : 'text-xyne-fg-muted hover:text-xyne-fg-primary'}`}
-              >
-                {v.label}
-              </button>
-            ))}
-          </div>
+          <Tabs
+            value={activeView}
+            onValueChange={value => setView(value as ResultView)}
+            className='shrink-0'
+          >
+            <TabsList variant='enclosed' size='xs' aria-label='Result view'>
+              {views.map(v => (
+                <TabsTrigger
+                  key={v.id}
+                  value={v.id}
+                  className='flex-none'
+                  data-track-category='XyneAI'
+                  data-track-name='DEBUG_TOOL_RESULT_VIEW'
+                >
+                  {v.label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
           <CopyJsonButton value={isString ? rawText : parsed} />
           {activeView !== 'markdown' && (
             <button

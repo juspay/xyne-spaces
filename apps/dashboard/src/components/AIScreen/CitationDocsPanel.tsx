@@ -1,5 +1,6 @@
 import { Suspense, lazy, useEffect, useRef, useState, type ReactElement } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 import {
   ChevronDown,
   FileText,
@@ -186,38 +187,30 @@ function CitationMarkdownView({ doc }: { doc: CitationKbFileDoc }): ReactElement
         <span className='min-w-0 truncate text-sm font-medium text-foreground' title={doc.title}>
           {doc.title}
         </span>
-        <div className='flex shrink-0 items-center gap-1 rounded-md bg-muted p-0.5'>
-          <button
-            type='button'
-            onClick={() => setMode('raw')}
-            aria-pressed={mode === 'raw'}
-            className={cn(
-              'rounded px-2.5 py-1 text-xs font-medium transition-colors',
-              mode === 'raw'
-                ? 'bg-background text-foreground shadow-xs'
-                : 'text-muted-foreground hover:text-foreground',
-            )}
-            data-track-category='AskAI'
-            data-track-name='citation-doc-raw'
-          >
-            Raw
-          </button>
-          <button
-            type='button'
-            onClick={() => setMode('preview')}
-            aria-pressed={mode === 'preview'}
-            className={cn(
-              'rounded px-2.5 py-1 text-xs font-medium transition-colors',
-              mode === 'preview'
-                ? 'bg-background text-foreground shadow-xs'
-                : 'text-muted-foreground hover:text-foreground',
-            )}
-            data-track-category='AskAI'
-            data-track-name='citation-doc-preview'
-          >
-            Preview
-          </button>
-        </div>
+        <Tabs
+          value={mode}
+          onValueChange={value => setMode(value as typeof mode)}
+          className='shrink-0'
+        >
+          <TabsList variant='enclosed' size='sm' aria-label='Document view'>
+            <TabsTrigger
+              value='raw'
+              className='flex-none'
+              data-track-category='AskAI'
+              data-track-name='citation-doc-raw'
+            >
+              Raw
+            </TabsTrigger>
+            <TabsTrigger
+              value='preview'
+              className='flex-none'
+              data-track-category='AskAI'
+              data-track-name='citation-doc-preview'
+            >
+              Preview
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
       </div>
       <div className='relative min-h-0 flex-1'>
         {loading ? (
