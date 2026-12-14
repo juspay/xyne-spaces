@@ -467,6 +467,7 @@ export const mapAndUpdatePreviousMessagesMentions = async (
 export const mapMessage = async (
   args: InsertValue<MessagesSchema>
 ): Promise<VespaChatMessageDocument> => {
+  const content = textForIndex(args.content) ?? '';
   const conversation = await db.conversation.findUnique({
     where: { conversationId: args.conversationId }
   });
@@ -488,7 +489,7 @@ export const mapMessage = async (
     sender,
     attachments
   ] = await Promise.all([
-    extractMentionsFromContent(args.content),
+    extractMentionsFromContent(content),
     db.user.findUnique({
       where: { id: args.senderId }
     }),
@@ -505,10 +506,10 @@ export const mapMessage = async (
   // that instead of the message. Reuses the same extraction the notification
   // path uses; plain HTML content falls through unchanged.
   const messageContent =
-    flowMessageSearchText(args.content || '') ||
-    extractPlainTextFromHtml(args.content || '') || '';
+    flowMessageSearchText(content) ||
+    extractPlainTextFromHtml(content) || '';
 
-  const messageLinks = extractLinksFromContent(args.content || '');
+  const messageLinks = extractLinksFromContent(content);
 
   // Older messages still get the current thread fields on their own doc; they just don't
   // push them to the rest of the thread.
@@ -583,8 +584,8 @@ export const mapMessage = async (
     replyCount: conversation.replyCount || 0,
     replyUsersCount: 0, // TODO
     mentions: mentions?.map(v => v.userId) || [],
-    channelMentions: extractChannelMentions(args.content || ''),
-    groupMentions: extractGroupMentions(args.content || ''),
+    channelMentions: extractChannelMentions(content),
+    groupMentions: extractGroupMentions(content),
     metadata: JSON.stringify(args.metadata || {}),
     threadMentions: threadInfo.threadMentions,
     threadSenders: threadInfo.threadSenders,
@@ -654,6 +655,7 @@ export const mapApp = async (args: Apps): Promise<VespaAppDocument> => {
 
 
 export const mapTicket = async (args: InsertValue<TicketsSchema>): Promise<VespaTicketDocument> => {
+  const description = textForIndex(args.description);
   const [
     conversation,
     attachments,
@@ -704,7 +706,7 @@ export const mapTicket = async (args: InsertValue<TicketsSchema>): Promise<Vespa
       where: { id: args.closedBy },
       select: { name: true }
     }) : Promise.resolve(null),
-    extractMentionsFromContent(args.description),
+    extractMentionsFromContent(description),
   ])
 
   // Resolve parent/child ticket relationships
@@ -764,8 +766,8 @@ export const mapTicket = async (args: InsertValue<TicketsSchema>): Promise<Vespa
     closedBy: args.closedBy || "",
     title: args.title,
     workflowType: "",// later we should populate workflow type
-    description: args.description,
-    chunks: chunkPlainText(extractPlainTextFromHtml(args.description || '')),
+    description,
+    chunks: chunkPlainText(extractPlainTextFromHtml(description || '')),
     ticketType: args.ticketType ?? '',
     isArchived: args.isArchived ?? false,
     priority: args.priority,
@@ -1040,7 +1042,7 @@ export const mapCanvas = async (args: InsertValue<CanvasesSchema>, workspaceId?:
   return {
     docId: args.id,
     docType: VespaDocType.FILE,
-    fileName: args.title || 'Untitled Canvas',
+    fileName: textForIndex(args.title) || 'Untitled Canvas',
     description: `Canvas document in ${channel?.name || 'Unknown Channel'}`,
     chunks: chunks,
     chunks_pos: chunks.map((_, index) => String(index)),
@@ -1146,8 +1148,8 @@ export const mapTranscript = async (args: InsertValue<TranscriptsSchema>, worksp
   return {
     docId: args.id,
     docType: VespaDocType.FILE,
-    fileName: args.title || 'Transcript',
-    description: args.aiSummary || '',
+    fileName: textForIndex(args.title) || 'Transcript',
+    description: textForIndex(args.aiSummary) || '',
     chunks: chunks,
     chunks_pos: chunks.map((_, index) => String(index)),
     image_chunks: [],
@@ -1354,6 +1356,7 @@ export const mapFile = async (
   // in content on the same docId.
   metadataOnly?: boolean,
 ): Promise<VespaFileDocument> => {
+  const originalFilename = textForIndex(args.originalFilename);
   // Resolve channel from conversation
   let channelRef: string | undefined;
   let channelId: string | undefined;
@@ -1415,7 +1418,7 @@ export const mapFile = async (
     };
   } else if (metadataOnly) {
     // Name-only feed: leave chunks empty and skip the GCS-download + parse.
-    logger.info(`[Mapper] metadataOnly feed for file ${args.id} (${args.originalFilename}); skipping content extraction`);
+    logger.info(`[Mapper] metadataOnly feed for file ${args.id}; skipping content extraction`);
   } else
   try {
     if (args.url) {
@@ -1446,23 +1449,23 @@ export const mapFile = async (
       const result = await FileProcessor.processBufferWithFallback(
         buffer,
         args.id,
-        args.originalFilename || 'file',
+        originalFilename || 'file',
         args.mimetype
       );
       chunks = result.chunks;
       processingResult = result;
 
-      logger.info(`[Mapper] Extracted ${chunks.length} chunks from file ${args.id} (${args.originalFilename}) using ${result.processingMethod}`);
+      logger.info(`[Mapper] Extracted ${chunks.length} chunks from file ${args.id} using ${result.processingMethod}`);
     }
   } catch (error) {
-    logger.error(`[Mapper] Failed to process file ${args.id} (${args.originalFilename}):`, error);
+    logger.error(`[Mapper] Failed to process file ${args.id}:`, error);
     // Continue with empty chunks - don't fail the entire operation
   }
 
   return {
     docId: args.id,
     docType: VespaDocType.FILE,
-    fileName: args.originalFilename || 'Untitled File',
+    fileName: originalFilename || 'Untitled File',
     description: `File uploaded in ${channel?.name || 'Unknown Channel'}`,
     chunks: chunks,
     chunks_pos: processingResult?.chunks_pos
