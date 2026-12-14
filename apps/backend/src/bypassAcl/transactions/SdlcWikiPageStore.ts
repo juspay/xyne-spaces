@@ -105,10 +105,13 @@ export function createTx(self: SdlcWikiPageStore, scope: WikiScope, page: { titl
   });
 }
 
+// recordVersion calls Enc and uploads to GCS inside the transaction: Prisma's 5 s default is too short.
+const VERSION_TX = { timeout: 30_000 };
+
 /** The first version of a new page, once its content is written (the row had to exist first). */
 export function recordVersionTx(self: SdlcWikiPageStore, scope: WikiScope, canvasId: string, markdown: string, written: WrittenCanvas, commitSha: string | undefined) {
   return transaction(['CanvasVersion'], 'create wiki page: its first version, after the content write', self.prisma, (tx) =>
-    recordVersion(tx, scope, canvasId, markdown, written.content, 'created', commitSha));
+    recordVersion(tx, scope, canvasId, markdown, written.content, 'created', commitSha), VERSION_TX);
 }
 
 export function editTx(self: SdlcWikiPageStore, existing: Pick<Canvas, 'id'>, page: PageAction<"update" | "replace_section" | "insert_section" | "remove_section">, content: CanvasContentWrite, baseRev: number, scope: WikiScope, markdown: string, commitSha: string | undefined) {
@@ -130,7 +133,7 @@ export function editTx(self: SdlcWikiPageStore, existing: Pick<Canvas, 'id'>, pa
       });
     }
     return existing.id as string;
-  });
+  }, VERSION_TX);
 }
 export function moveTx(self: SdlcWikiPageStore, scope: WikiScope, existing: any, parentId: string, page: { canvasId: string; action: "move"; folderPath: string; title?: string | undefined; }) {
   return transaction(['Canvas', 'SdlcEntityLink'], 'move wiki page: removing the old hub placement and adding the new one must commit together; tx is not ACL-wrapped', self.prisma, async (tx) => {

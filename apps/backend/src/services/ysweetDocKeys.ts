@@ -1,3 +1,4 @@
+import { readCanvasDocIdPage } from '@/bypassAcl/canvasMigrationServices';
 import { resolveYSweetDocWorkspaceId } from '@/bypassAcl/ysweetServices';
 import { config } from '@/config/env';
 import { getEncryptionProvider, type YSweetDocKey } from '@/services/encryption';
@@ -114,3 +115,37 @@ export async function createYSweetDocKey(docId: string, knownWorkspaceId?: strin
   }
 }
 
+
+/**
+ * One page of the one-time store key repair. Some docs got a STORAGE row on 2026-12-01 with a key their object was
+ * never encrypted with, and the by-id lookup returns it. Asking by the object's keySha256 makes Enc replace that row
+ * (the old one kept as `<docId>_REDACTED`); a correct row is left as it is. TODO: remove with the fallback above.
+ */
+export async function repairYSweetDocKeys(opts: { dryRun: boolean; cursor: string | null; limit: number }) {
+  if (!config.enc.enableStorageEncryption) throw new Error('ENABLE_STORAGE_ENCRYPTION is off: y-sweet docs have no store keys');
+  const canvases = await readCanvasDocIdPage(opts.cursor, opts.limit);
+  const result = { docs: 0, withKeySha256: 0, alreadyCorrect: 0, repaired: [] as string[], failed: [] as { docId: string; error: string }[] };
+  const one = async (workspaceId: string, docId: string) => {
+    result.docs++;
+    try {
+      const object = await headDocObject(docId);
+      if (!object?.keySha256) return;
+      result.withKeySha256++;
+      if (opts.dryRun) return;
+      const before = await sealRecorded(workspaceId, docId);
+      const after = await sealFromObject(workspaceId, docId, object);
+      if (before?.wrappedKey === after.wrappedKey) return void result.alreadyCorrect++;
+      // the cached entry holds the wrong key for up to 50 min
+      await redisService.set(docKeyRedisKey(docId), JSON.stringify(after), DOC_KEY_TTL_SECONDS);
+      result.repaired.push(docId);
+    } catch (error) {
+      // Enc's reason is in the body, not the message.
+      const body = (error as { body?: unknown }).body;
+      const message = error instanceof Error ? error.message : String(error);
+      result.failed.push({ docId, error: body === undefined ? message : `${message}: ${JSON.stringify(body)}` });
+    }
+  };
+  const jobs = canvases.flatMap(c => [...new Set([c.id, c.viewAccessId, c.editAccessId])].filter((id): id is string => !!id).map(id => () => one(c.workspaceId, id)));
+  for (let i = 0; i < jobs.length; i += 10) await Promise.all(jobs.slice(i, i + 10).map(job => job()));
+  return { dryRun: opts.dryRun, ...result, nextCursor: canvases.at(-1)?.id ?? opts.cursor, done: canvases.length < opts.limit };
+}

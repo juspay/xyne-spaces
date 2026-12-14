@@ -201,7 +201,7 @@ export const V1_MAPPER: Readonly<Record<string, V1Target>> = {
   'canvases.saveVersion': {
     kind: 'direct',
     method: 'POST',
-    path: (args) => `/canvases/${encodeURIComponent(String(args['canvasId'] ?? ''))}/versions`,
+    path: (args) => `/canvas/${encodeURIComponent(String(args['canvasId'] ?? ''))}/versions`,
   },
   'canvases.renameVersion': { kind: 'mutator', name: 'canvasVersion.rename' },
   'canvases.restoreVersion': { kind: 'mutator', name: 'canvasVersion.restore' },

@@ -122,6 +122,18 @@ export function readCanvasMigrationRow(canvasId: string) {
   );
 }
 
+/** A page of canvases by id with every doc id they may have (legacy view/edit access ids), for the store key repair. */
+export function readCanvasDocIdPage(cursor: string | null, take: number) {
+  return asSystem(['Canvas'], 'y-sweet store key repair walks every canvas', async () =>
+    await db.canvas.findMany({
+      where: cursor ? { id: { gt: cursor } } : {},
+      orderBy: { id: 'asc' },
+      take,
+      select: { id: true, workspaceId: true, viewAccessId: true, editAccessId: true },
+    }),
+  );
+}
+
 export function readCanvasMigrationPage(cursor: string | null, take: number, userIds?: string[]) {
   return asSystem(['Canvas'], 'canvas migration M1 walks every canvas', async () =>
     await db.canvas.findMany({ where: { ...byCreator(userIds), ...(cursor ? { id: { gt: cursor } } : {}) }, select: { id: true }, orderBy: { id: 'asc' }, take }),

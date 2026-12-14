@@ -17,6 +17,7 @@ import {
   openBlob,
   openCanvasContent,
   sealCanvasContent,
+  sealCanvasVersion,
 } from '@xyne/shared/crypto/canvasBlob';
 import { useZero } from './useZero';
 import { isCanvasMigrating, canvasContentRev as revOf } from '@xyne/shared/zero/mutators';
@@ -256,13 +257,8 @@ export function useCanvasDbSnapshot({
       for (const version of versions) {
         if (!editor || !Array.isArray(version.content)) continue;
         const blocks = normalizeCanvasContent(version.content);
-        // a version is sealed as content is: same AAD, same hash.
-        const sealed = await sealCanvasContent(
-          keys,
-          docId,
-          blocks,
-          editor.blocksToMarkdownLossy(blocks as never[]),
-        );
+        // a v2 version blob, as a new save makes: M2 copies it to GCS and its hash dedupes with saves.
+        const sealed = await sealCanvasVersion(keys, docId, blocks);
         const contentHash = sealed.contentHash as string;
         const holder = sealedByHash.get(contentHash);
         let duplicateOf: string | undefined;
@@ -387,7 +383,12 @@ export function useCanvasDbSnapshot({
         // a new copy's doc is filled by the server after commit: filling it here too doubles every block.
         const wait =
           revOf(row) <= 2 ? COPY_FILL_WAIT_MS - (Date.now() - (await readUpdatedAt())) : 0;
-        if (!(wait > 0 && (await docUpdatedWithin(doc, provider, wait)))) replaceBlocks(source);
+        // what the user typed during the wait stays.
+        if (
+          !(wait > 0 && (await docUpdatedWithin(doc, provider, wait))) &&
+          isDocumentEmpty(editor.document)
+        )
+          replaceBlocks(source);
       }
       if (!blob) return write(keys);
       // a tab closed before its debounced write. Yjs history alone (type, then delete) is no change.
@@ -510,7 +511,7 @@ export function useCanvasDbSnapshot({
   }, [canWrite, doc, docId, provider]);
 
   // True while this editor will migrate (or is migrating) the canvas: its plaintext doc stays hidden
-  // until the sealed blob replaces the row. A marker with no key and a peer is never resumed here: show the doc.
+  // until the sealed blob replaces the row. With no key and a peer this tab never migrates: show the doc.
   const hasKeys = !!canvasCipherFor(docId)?.keys;
   return (
     canWrite &&
@@ -518,7 +519,7 @@ export function useCanvasDbSnapshot({
     !migrationFailed &&
     content !== undefined &&
     !isEncryptedBlob(content) &&
-    (isCanvasMigrating(content) ? hasKeys || peers === 0 : !hasKeys && peers === 0)
+    (hasKeys || peers === 0)
   );
 }
 

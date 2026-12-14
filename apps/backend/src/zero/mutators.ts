@@ -1,6 +1,7 @@
 import { ReadonlyJSONValue, defineMutators, ApplicationError } from '@rocicorp/zero';
 import { canvasAuthService } from '@/services/canvasAuthService';
-import { keyNewCanvas, readCanvasRowForWrite, writeCanvasContent, writeCanvasContentIfEmpty, writeSealedCanvasContent } from '@/utils/canvasContentWriter';
+import { resolveYSweetDocWorkspaceId } from '@/bypassAcl/ysweetServices';
+import { keyNewCanvas, writeCanvasContent, writeCanvasContentIfEmpty, writeSealedCanvasContent } from '@/utils/canvasContentWriter';
 import type { BlockNoteBlock } from '@/types/blockNoteTypes';
 import { AutomationStatus } from '../automations/types/status';
 import { toDisplayFilename } from '@/utils/filename';
@@ -9517,7 +9518,7 @@ export function createMutators(
             throw new Error('canvas.create takes content as plain blocks');
           }
           // the Y-Sweet write below would replace that canvas's doc before the insert fails on the id.
-          if (await readCanvasRowForWrite(id)) throw new Error(`Canvas ${id} already exists`);
+          if (await resolveYSweetDocWorkspaceId(id)) throw new Error(`Canvas ${id} already exists`);
           await keyNewCanvas(id, { workspaceId: authData.workspaceId });
           const written = await writeCanvasContent(id, (content ?? []) as BlockNoteBlock[], { dbWrite: false, workspaceId: authData.workspaceId });
           if (!written) throw new Error(`Saving canvas ${id} to Y-Sweet failed`);

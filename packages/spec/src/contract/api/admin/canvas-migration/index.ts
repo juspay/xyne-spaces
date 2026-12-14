@@ -129,4 +129,24 @@ export const canvasMigration = route('/canvas-migration', {
       failed: z.number(),
     }),
   },
+  /**
+   * Body `{ dryRun?: true, cursor?, limit?: 200 }`: one page of canvases. Fixes store keys recorded wrong on 2026-12-01
+   * (the doc's object names another key). The dry run only counts docs whose object names a key.
+   */
+  docKeyRepair: {
+    method: 'POST',
+    path: '/doc-key-repair',
+    body: z.object({ dryRun: z.unknown().optional(), cursor: z.unknown().optional(), limit: z.unknown().optional() }),
+    response: z.object({
+      success: z.literal(true),
+      dryRun: z.boolean(),
+      docs: z.number(),
+      withKeySha256: z.number(),
+      alreadyCorrect: z.number(),
+      repaired: z.array(z.string()),
+      failed: z.array(z.object({ docId: z.string(), error: z.string() })),
+      nextCursor: z.string().nullable(),
+      done: z.boolean(),
+    }),
+  },
 });

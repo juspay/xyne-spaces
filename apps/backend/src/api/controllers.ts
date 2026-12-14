@@ -136,7 +136,7 @@ export { GmailWatchRenewalController } from '@/controllers/gmailWatchRenewalCont
 export { invitationController } from '@/controllers/invitationController';
 export { linkPreviewController } from '@/controllers/linkPreviewController';
 export { canvasMigrationM1Run, canvasMigrationStatus, canvasMigrationRestore, canvasMigrationStop, canvasMigrationResume } from '@/controllers/canvasMigrationM1Controller';
-export { canvasMigrationM2Backfill, canvasMigrationM2Verify, canvasMigrationM2Status, canvasMigrationSweep } from '@/controllers/canvasMigrationM2Controller';
+export { canvasMigrationM2Backfill, canvasMigrationM2Verify, canvasMigrationM2Status, canvasMigrationSweep, canvasMigrationDocKeyRepair } from '@/controllers/canvasMigrationM2Controller';
 export { searchMetricsController } from '@/controllers/searchMetricsController';
 export { TicketMigrationController } from '@/controllers/ticketMigrationController';
 export { ingestWebhook, ingestWebhookCheck, listChannelSources, refetchChannelSources } from '@/api/external-source-sync/external-source-sync.controller';
