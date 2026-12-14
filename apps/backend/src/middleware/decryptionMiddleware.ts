@@ -3,7 +3,7 @@ import { AppError } from '@/middleware/errorHandler';
 import { getCryptoOperations } from '@/services/otel/cryptoMetrics';
 import { logger } from '@/utils/logger';
 import { getEncryptionProvider, isDekPassthrough } from '@/services/encryption';
-import type { TransitCaller } from '@/services/encryption/types';
+import type { AnswerRoute, TransitCaller } from '@/services/encryption/types';
 import { sdkMutatorNameFor } from '@/api/sdk/operations';
 
 export function sanitizeForLog(value: unknown): string {
@@ -148,6 +148,11 @@ export function transitCaller(req: Request): TransitCaller {
 //   return transitCaller(req);
 // }
 
+/** The route a JSON answer to `req` with `status` answers; none for an error answer. */
+export function answerRoute(req: Request, status: number): AnswerRoute | undefined {
+  return status < 400 ? { method: req.method, path: req.originalUrl } : undefined;
+}
+
 /** Whether the request names a transit key at all (the proxy or an access token). */
 export function hasTransitCaller(caller: TransitCaller): boolean {
   return Boolean(caller.proxyClient || caller.authToken);
@@ -182,7 +187,7 @@ export function encryptResponseBodyMiddleware(
     }
 
     void getEncryptionProvider()
-      .encryptResponse(body, transitCaller(req))
+      .encryptResponse(body, transitCaller(req), answerRoute(req, res.statusCode))
       .then((result) => originalJson(result.body))
       .catch((error) => {
         // The service's own verdict (no client key for a body that needs encrypting) goes

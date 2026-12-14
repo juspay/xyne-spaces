@@ -1,6 +1,7 @@
 import type { FieldFacts } from '@xyne/spec';
 import { config } from '@/config/env';
 import type {
+  AnswerRoute,
   ClientEncryptionConfig,
   ComposeInput,
   ComposeItemResult,
@@ -94,7 +95,7 @@ const provider: EncryptionProvider = {
     return unsupported('decryptBatch');
   },
 
-  async encryptResponse<T>(body: T, _caller: TransitCaller): Promise<TransitEncryptResult<T>> {
+  async encryptResponse<T>(body: T, _caller: TransitCaller, _route?: AnswerRoute): Promise<TransitEncryptResult<T>> {
     if (!config.enc.apiClientEncryptionEnabled) return { body };
     return unsupported('encryptResponse');
   },
@@ -117,7 +118,7 @@ const provider: EncryptionProvider = {
     return unsupported('compose');
   },
 
-  async transformResponse<T>(body: T, _caller: TransitCaller): Promise<TransitEncryptResult<T>> {
+  async transformResponse<T>(body: T, _caller: TransitCaller, _route?: AnswerRoute): Promise<TransitEncryptResult<T>> {
     if (!config.enc.apiClientEncryptionEnabled) return { body };
     return unsupported('transformResponse');
   },

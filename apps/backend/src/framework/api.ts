@@ -38,7 +38,7 @@ import { inWorkspaceRoute } from '@/bypassAcl/base';
 import { encryptedAnswer, encryptedRoute } from '@/middleware/encryptedRoute';
 import { isDekPassthrough } from '@/services/encryption/dekPassthrough';
 import { getEncryptionProvider } from '@/services/encryption';
-import { encryptResponseBodyMiddleware, leaveBodyForRoute, transitCaller } from '@/middleware/decryptionMiddleware';
+import { answerRoute, encryptResponseBodyMiddleware, leaveBodyForRoute, transitCaller } from '@/middleware/decryptionMiddleware';
 import type { TransitCaller } from '@/services/encryption/types';
 import { AppError, errorHandler } from '@/middleware/errorHandler';
 import multer from 'multer';
@@ -642,7 +642,7 @@ const TRANSIT_KEY_REQUIRED = {
  * the encryption service fails; nothing is sent then.
  */
 async function sendJson(req: Request, res: Response, status: number, body: unknown): Promise<void> {
-  const answer = await answerForCaller(req, body);
+  const answer = await answerForCaller(req, body, answerRoute(req, status));
   // Always JSON: a reply header a controller set for a file answer (an upload's own MIME type,
   // e.g. text/html) must never become the type of a JSON answer or refusal that echoes input.
   res.set('Content-Type', 'application/json; charset=utf-8');
@@ -844,7 +844,7 @@ function sealAnswerFields(paths: readonly SealPath[]): RequestHandler {
           sealed.forEach((ciphertext, i) => {
             slots[i].holder[slots[i].key] = ciphertext;
           });
-          return provider.transformResponse(body, transitCaller(req));
+          return provider.transformResponse(body, transitCaller(req), answerRoute(req, res.statusCode));
         })
         .then((result) => originalJson(result.body))
         .catch((error: unknown) => {

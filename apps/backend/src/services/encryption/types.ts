@@ -322,6 +322,13 @@ export type FileChunk = {
   data: Buffer;
 };
 
+/**
+ * The request a JSON body answers (`method` + `path` as made), for the encryption service to apply
+ * what it has for that route's answer. Named for a successful answer only: an error body has its
+ * own shape.
+ */
+export type AnswerRoute = { method: string; path: string };
+
 export type SealFileChunksInput = TransitCaller & {
   /** Workspace whose storage key the file goes under. */
   workspaceId: string;
@@ -463,7 +470,7 @@ export interface EncryptionProvider {
    * Without a key the body comes back as is when it has nothing to encrypt,
    * else the service answers 400 `TRANSIT_KEY_REQUIRED`.
    */
-  encryptResponse<T>(body: T, caller: TransitCaller): Promise<TransitEncryptResult<T>>;
+  encryptResponse<T>(body: T, caller: TransitCaller, route?: AnswerRoute): Promise<TransitEncryptResult<T>>;
   /** Decrypt the transit ciphertext in `body`, which the client of `caller` encrypted. */
   decryptRequest<T>(body: T, caller: TransitCaller): Promise<T>;
   initializeOrg(orgId: string): Promise<void>;
@@ -541,7 +548,7 @@ export interface EncryptionProvider {
    * plaintext configured fields are transit-encrypted as encryptResponse does;
    * the backend never sees the plaintext.
    */
-  transformResponse<T>(body: T, caller: TransitCaller): Promise<TransitEncryptResult<T>>;
+  transformResponse<T>(body: T, caller: TransitCaller, route?: AnswerRoute): Promise<TransitEncryptResult<T>>;
   /** Opens a Claw user call's envelope (see OpenClawUserEnvelopeInput). */
   openClawUserEnvelope(input: OpenClawUserEnvelopeInput): Promise<OpenClawUserEnvelopeResult>;
   /**
