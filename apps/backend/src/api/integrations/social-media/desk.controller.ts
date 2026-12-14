@@ -11,6 +11,7 @@ import { ExternalSourcePlatform } from '@/integrations/core/types';
 import { SOCIAL_MEDIA_PLATFORMS } from '@/integrations/social-media/constants';
 import { toGooglePlayErrorResponse } from '@/integrations/adapters/social-media/google-play/client';
 import { socialMediaService } from '@/integrations/social-media/socialMediaService';
+import { emitEmailSent } from '@/automations/triggers/email-sent.trigger';
 import {
   authorizeSocialMediaManager,
   canAccessSocialMediaChannel,
@@ -61,6 +62,7 @@ export const replyFromSocialMedia = controller(api.integrations.socialMedia.soci
         userId: input.user!.id,
         body,
       });
+      void emitEmailSent(interaction.id);
       return { interaction };
     } catch (error) {
       if (error instanceof ContractError) throw error;

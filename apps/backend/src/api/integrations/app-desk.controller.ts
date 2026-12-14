@@ -3,6 +3,7 @@ import { api } from '@xyne/spec';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { appDeskService } from '@/services/appDeskService';
+import { emitEmailSent } from '@/automations/triggers/email-sent.trigger';
 import { resolveAppDeskInstalledAppId } from '@/integrations/core/deskSources';
 import { ExternalSourceRepository } from '@/database/repositories/externalSourceRepository';
 import { ChannelParticipantRepository } from '@/database/repositories/channelParticipantRepository';
@@ -182,6 +183,7 @@ export const replyFromAppDesk = controller(api.integrations.appDesk.reply, async
       userId,
       attachmentIds: ids,
     });
+    void emitEmailSent(result.emailId);
 
     return result;
   } catch (error) {
