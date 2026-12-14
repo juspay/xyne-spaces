@@ -863,7 +863,6 @@ export function SdlcKnowledgeSection(props: {
                     ]}
                     value={aiDraft.kind}
                     onChange={kind => setAiDraft({ ...aiDraft, kind })}
-                    tone='primary'
                     trackCategory='SdlcHub'
                     trackPrefix='HubKnowledgeAiKind'
                   />

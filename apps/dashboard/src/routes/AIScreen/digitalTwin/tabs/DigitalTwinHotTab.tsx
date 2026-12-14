@@ -51,7 +51,6 @@ const DigitalTwinHotTab = (): ReactElement => {
             options={RANGES.map(r => ({ value: r, label: r }))}
             value={range}
             onChange={setRange}
-            tone='primary'
             trackCategory='Claw Agents'
             trackPrefix='Digital Twin hot range'
           />

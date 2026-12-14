@@ -34,7 +34,6 @@ const DigitalTwinMetricsTab = (): ReactElement => {
           onChange={label =>
             setDays(DAY_OPTIONS.find(option => option.label === label)?.value ?? null)
           }
-          tone='primary'
           trackCategory='Claw Agents'
           trackPrefix='Digital Twin metrics range'
         />

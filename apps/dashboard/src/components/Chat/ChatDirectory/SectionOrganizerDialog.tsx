@@ -386,7 +386,6 @@ export const SectionOrganizerDialog = ({
           options={MODE_OPTIONS}
           value={mode}
           onChange={onModeChange}
-          tone='primary'
           trackCategory='CHAT_SIDEBAR'
           trackPrefix='ORGANIZER_SET_MODE'
         />

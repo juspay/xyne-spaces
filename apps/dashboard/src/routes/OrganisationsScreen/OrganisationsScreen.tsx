@@ -364,7 +364,6 @@ const OrgMembersSection = ({
                 ]}
                 value={selectedRole}
                 onChange={setSelectedRole}
-                tone='primary'
                 trackCategory='Organisations'
                 trackPrefix='SelectOrgMemberRole'
               />

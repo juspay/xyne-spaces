@@ -6,17 +6,11 @@ export type SegmentedToggleOption<T extends string> = {
   icon?: React.ReactNode;
 } & ({ label: string; title?: string } | { label?: undefined; title: string });
 
-const TONE = {
-  accent: { pill: 'bg-action-primary', label: 'text-action-primary-foreground' },
-  primary: { pill: 'bg-primary', label: 'text-primary-foreground' },
-} as const;
-
 interface SegmentedToggleProps<T extends string> {
   options: SegmentedToggleOption<T>[];
   value: T;
   onChange: (value: T) => void;
   className?: string;
-  tone?: keyof typeof TONE;
   trackCategory?: string;
   trackPrefix?: string;
   /** Mount with the pill on this option and slide it to `value`, e.g. for a value that just changed
@@ -29,12 +23,10 @@ export function SegmentedToggle<T extends string>({
   value,
   onChange,
   className,
-  tone = 'accent',
   trackCategory,
   trackPrefix,
   animateFrom,
 }: SegmentedToggleProps<T>): React.ReactElement {
-  const toneClass = TONE[tone];
   const containerRef = useRef<HTMLDivElement>(null);
   const [pillStyle, setPillStyle] = useState<{ left: number; width: number }>({
     left: 0,
@@ -76,17 +68,19 @@ export function SegmentedToggle<T extends string>({
     <div
       ref={containerRef}
       data-slot='segmented-toggle'
+      // Drawn like @xyne/ui Tabs, variant enclosed, size sm, so option pickers match the tab rows.
+      // They stay toggle buttons (aria-pressed) until @xyne/ui has a ToggleGroup.
       className={cn(
-        'relative inline-flex h-7 items-center rounded-full border border-border bg-muted/40 p-0.5',
+        'relative inline-flex h-7 items-center rounded-lg bg-muted p-[3px] text-muted-foreground',
         className,
       )}
     >
       {/* Inline style required: pill position is dynamically measured from DOM via ResizeObserver */}
       <div
         className={cn(
-          'absolute top-0.5 bottom-0.5 rounded-full',
-          animated && 'transition-[left,width] duration-200 ease-in-out',
-          toneClass.pill,
+          'absolute top-[3px] bottom-[3px] rounded-md bg-background shadow-sm dark:border dark:border-input dark:bg-input/30',
+          animated &&
+            'transition-[left,width] duration-200 ease-in-out motion-reduce:transition-none',
         )}
         style={{ left: pillStyle.left, width: pillStyle.width }}
       />
@@ -109,9 +103,9 @@ export function SegmentedToggle<T extends string>({
             aria-label={hasLabel ? undefined : option.title}
             aria-pressed={isActive}
             className={cn(
-              'relative z-10 flex h-full items-center justify-center gap-1.5 rounded-full whitespace-nowrap',
-              hasLabel ? 'px-2.5 text-sm font-normal' : 'size-8',
-              isActive ? toneClass.label : 'text-muted-foreground hover:text-foreground',
+              'relative z-10 flex h-full items-center justify-center gap-1.5 rounded-md border border-transparent text-[0.8rem] font-medium whitespace-nowrap transition-colors outline-hidden focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset',
+              hasLabel ? 'px-2.5' : 'aspect-square',
+              isActive ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
             )}
           >
             {option.icon}

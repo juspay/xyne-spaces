@@ -123,7 +123,6 @@ const EmailInviteForm = ({ workspaceId, onDone }: EmailInviteFormProps): ReactEl
               ]}
               value={inviteRole}
               onChange={setInviteRole}
-              tone='primary'
               trackCategory='WorkspaceInviteDialog'
               trackPrefix='InviteRole'
             />

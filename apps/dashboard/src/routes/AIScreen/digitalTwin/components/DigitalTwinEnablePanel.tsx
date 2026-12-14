@@ -94,7 +94,6 @@ export const DigitalTwinEnablePanel = (): ReactElement => {
               onChange={value =>
                 value === CUSTOM_VALUE ? r.selectCustom() : r.selectPreset(Number(value))
               }
-              tone='primary'
               trackCategory='Claw Agents'
               trackPrefix='Digital Twin enable range'
             />
