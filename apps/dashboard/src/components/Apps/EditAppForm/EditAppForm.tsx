@@ -29,7 +29,7 @@ import {
   Link2,
   DownloadCloud,
 } from 'lucide-react';
-import { cn } from '../../../utils/classNames';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 import { toast } from 'sonner';
 import { copyTextToClipboard } from '../../../utils/clipboardUtils';
 import {
@@ -921,6 +921,17 @@ export const EditAppForm = ({
   const [activeSection, setActiveSection] = useState<EditAppSection>(
     canEditInstallSettings ? 'basic' : 'incoming',
   );
+  // The section list stands up beside the form from md (768px) and lies along the top below it,
+  // so the tab list's orientation (and its arrow keys) follow the same breakpoint.
+  const [isWide, setIsWide] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(min-width: 768px)').matches,
+  );
+  useEffect(() => {
+    const query = window.matchMedia('(min-width: 768px)');
+    const update = (): void => setIsWide(query.matches);
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [botChannels, setBotChannels] = useState<BotChannel[]>([]);
   const [webhooks, setWebhooks] = useState<IncomingWebhook[]>([]);
@@ -1332,36 +1343,30 @@ export const EditAppForm = ({
         </button>
       </div>
 
-      <div className='flex flex-col md:flex-row flex-1 min-h-0 overflow-hidden'>
+      <Tabs
+        orientation={isWide ? 'vertical' : 'horizontal'}
+        animatePanels={false}
+        value={activeSection}
+        onValueChange={value => setActiveSection(value as EditAppSection)}
+        className='flex flex-col md:flex-row flex-1 min-h-0 overflow-hidden'
+      >
         {/* Left navigation */}
-        <div
-          role='tablist'
-          aria-label='App settings sections'
-          className='flex md:flex-col md:w-52 shrink-0 border-b md:border-b-0 md:border-r border-border p-2 gap-0.5 overflow-x-auto md:overflow-visible'
-        >
-          {navItems.map(item => {
-            const isActive = activeSection === item.id;
-            return (
-              <button
+        <div className='md:w-52 shrink-0 overflow-x-auto md:overflow-visible border-b md:border-b-0 md:border-r border-border p-2'>
+          <TabsList size='lg' aria-label='App settings sections' className='md:w-full'>
+            {navItems.map(item => (
+              <TabsTrigger
                 key={item.id}
-                type='button'
-                role='tab'
-                aria-selected={isActive}
-                onClick={() => setActiveSection(item.id)}
-                className={cn(
-                  'flex items-center gap-2.5 px-2 py-2 rounded-md text-sm transition-colors text-left whitespace-nowrap shrink-0 md:w-full',
-                  isActive
-                    ? 'bg-accent text-accent-foreground font-medium'
-                    : 'text-muted-foreground hover:bg-muted hover:text-foreground',
-                )}
+                value={item.id}
+                // The rows keep their old 8px padding and 10px icon gap.
+                className='flex-none gap-2.5 px-[7px]'
                 data-track-category='Apps'
                 data-track-name={`EditAppSection_${item.id}`}
               >
                 {item.icon}
                 {item.label}
-              </button>
-            );
-          })}
+              </TabsTrigger>
+            ))}
+          </TabsList>
         </div>
 
         {/* Section content */}
@@ -2037,7 +2042,7 @@ export const EditAppForm = ({
             />
           )}
         </div>
-      </div>
+      </Tabs>
 
       <div className='flex gap-2 justify-end p-4 border-t border-border bg-background shrink-0'>
         <Button

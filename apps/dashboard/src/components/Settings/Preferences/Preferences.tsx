@@ -52,6 +52,7 @@ import { Tooltip } from '../../ui/Tooltip';
 import { usePlatform } from '../../../hooks/usePlatform';
 import type { Theme } from '../../../hooks/useTheme';
 
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 import { cn } from '../../../utils/classNames';
 import { isElectronApp } from '../../../utils/electronApp';
 import { detectReactNativeWebView, reactNativeBridge } from '../../../utils/reactNativeBridge';
@@ -1884,12 +1885,14 @@ const Preferences = ({ open, onClose, initialSection }: PreferencesProps): React
               </button>
             </div>
 
-            <div className='flex flex-1 overflow-hidden'>
-              <div
-                role='tablist'
-                aria-label='Preference sections'
-                className='w-52 shrink-0 border-r border-border flex flex-col p-2 gap-0.5 overflow-y-auto'
-              >
+            <Tabs
+              orientation='vertical'
+              animatePanels={false}
+              value={activeSection ?? 'appearance'}
+              onValueChange={value => setActiveSection(value as PreferenceSection)}
+              className='flex flex-1 flex-row overflow-hidden'
+            >
+              <div className='w-52 shrink-0 border-r border-border flex flex-col p-2 gap-0.5 overflow-y-auto'>
                 <SettingsSearchInput
                   value={searchQuery}
                   onChange={changeSearchQuery}
@@ -1910,28 +1913,21 @@ const Preferences = ({ open, onClose, initialSection }: PreferencesProps): React
                     onHover={setActiveResultIndex}
                   />
                 ) : (
-                  navItems.map(item => {
-                    const isActive = activeSection === item.id;
-                    return (
-                      <button
+                  <TabsList size='lg' aria-label='Preference sections' className='w-full shrink-0'>
+                    {navItems.map(item => (
+                      <TabsTrigger
                         key={item.id}
-                        role='tab'
-                        aria-selected={isActive}
-                        onClick={() => setActiveSection(item.id)}
-                        className={cn(
-                          'flex items-center gap-2.5 px-2 py-2 rounded-md text-sm transition-colors text-left w-full',
-                          isActive
-                            ? 'bg-accent text-accent-foreground font-medium'
-                            : 'text-muted-foreground hover:bg-muted hover:text-foreground',
-                        )}
+                        value={item.id}
+                        // The rows keep their old 8px padding and 10px icon gap.
+                        className='gap-2.5 px-[7px]'
                         data-track-category='PREFERENCES'
                         data-track-name={`Open_${item.id}`}
                       >
                         {item.icon}
                         {item.label}
-                      </button>
-                    );
-                  })
+                      </TabsTrigger>
+                    ))}
+                  </TabsList>
                 )}
               </div>
 
@@ -1959,7 +1955,7 @@ const Preferences = ({ open, onClose, initialSection }: PreferencesProps): React
                   </div>
                 )}
               </div>
-            </div>
+            </Tabs>
           </div>
         )}
       </Dialog>
