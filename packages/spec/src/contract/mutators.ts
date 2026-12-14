@@ -699,6 +699,7 @@ export const mutatorContracts = {
       content: canvasStoredContentSchema,
       contentHash: z.string().min(1),
       timestamp: z.number(),
+      duplicateOf: z.string().optional(),
     }),
   }),
 

@@ -10583,7 +10583,7 @@ export function createMutators(
         },
       ),
       reseal: defineContractMutator('canvasVersion.reseal',
-        async ({ tx, args: { id, content, contentHash, timestamp } }) => {
+        async ({ tx, args: { id, content, contentHash, timestamp, duplicateOf } }) => {
           const version = await tx.run(zql.canvas_versions.where('id', id).one());
           if (!version) {
             throw new Error('Canvas version not found');
@@ -10602,6 +10602,22 @@ export function createMutators(
           }
           // A replay (Zero rebase, push retry) finds its own blob: no-op, never blob over blob.
           if (isEncryptedBlob(version.content)) return;
+          // the unique (canvasId, contentHash) key: a version whose resealed content another version
+          // already holds is dropped, never written.
+          if (duplicateOf) {
+            const original = await tx.run(
+              zql.canvas_versions
+                .where('id', duplicateOf)
+                .where('canvasId', version.canvasId)
+                .where('contentHash', contentHash)
+                .one(),
+            );
+            if (!original || original.id === id) {
+              throw new Error('CANVAS_VERSION_RESEAL_REFUSED: duplicateOf must be another version with this contentHash');
+            }
+            await tx.mutate.canvas_versions.delete({ id });
+            return;
+          }
           await tx.mutate.canvas_versions.update({ id, content: content as never, contentHash, updatedAt: timestamp });
         },
       ),
