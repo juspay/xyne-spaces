@@ -46,8 +46,8 @@ export const canvasMigration = route('/canvas-migration', {
     }),
   },
   /**
-   * Body `{ canvasIds | userIds, dryRun?: true, cursor?, limit?: 50 }`: writes the M1 backup back. A canvas edited since is left in
-   * `conflicts`; 409 only when all given canvasIds are. userIds: one page of their canvases, pass `nextCursor` back.
+   * Body `{ canvasIds | userIds, dryRun?: true, cursor?, limit?: 50 }`: writes the M1 backup back. A canvas edited since keeps its
+   * content and gets only its versions back, listed in `conflicts`. userIds: one page of their canvases, pass `nextCursor` back.
    */
   restore: {
     method: 'POST',
@@ -78,7 +78,7 @@ export const canvasMigration = route('/canvas-migration', {
       scanned: z.number(),
       copied: z.number(),
       present: z.number(),
-      notV2: z.number(),
+      plain: z.number(),
       orphanRows: z.number(),
       failures,
       stopped: z.boolean(),
@@ -95,7 +95,7 @@ export const canvasMigration = route('/canvas-migration', {
       success: z.literal(true),
       scanned: z.number(),
       matched: z.number(),
-      notV2: z.number(),
+      plain: z.number(),
       orphanRows: z.number(),
       missing: z.array(z.string()),
       mismatches: z.array(z.string()),
@@ -112,8 +112,8 @@ export const canvasMigration = route('/canvas-migration', {
     response: z.object({
       success: z.literal(true),
       total: z.number(),
-      v2: z.number(),
-      notV2: z.number(),
+      sealed: z.number(),
+      plain: z.number(),
       /** version rows whose canvas is gone; not in `missing` */
       orphanRows: z.number(),
       withObject: z.number(),

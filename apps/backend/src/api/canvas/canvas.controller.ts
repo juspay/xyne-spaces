@@ -21,12 +21,11 @@ import { getSlackRecipientEmails } from '@/utils/notificationHelper';
 import { cleanupProxiedFile } from '@/utils/attachmentUtils';
 import { uploadFiles } from '@/services/fileUploadService';
 import { config } from '@/config/env';
-import { keyNewCanvas, writeCanvasContent } from '@/utils/canvasContentWriter';
+import { keyNewCanvas, readCanvasContent, writeCanvasContent } from '@/utils/canvasContentWriter';
 import { logger } from '@/utils/logger';
 import { uploadSingle } from '@/middleware/upload';
 import { isCanvasContentKeyed } from '@xyne/shared/zero/mutators';
-import { isCanvasVersionV2, isEncryptedBlob, type CanvasBlob } from '@xyne/shared/crypto/canvasBlob';
-import { getEncryptionProvider } from '@/services/encryption/provider';
+import { isEncryptedBlob } from '@xyne/shared/crypto/canvasBlob';
 import { readCanvasVersionContent, saveCanvasVersion } from '@/services/canvasVersions';
 
 // ─── Canvas labels ──────────────────────────────────────────────────────────
@@ -1095,12 +1094,14 @@ export const saveCanvasVersionRoute = controller(api.canvas.saveVersion, async (
     if (isCanvasContentKeyed(canvas)) {
       if (content === undefined) {
         if (!isEncryptedBlob(canvas.content)) throw new ContractError(409, { error: 'The canvas content is not encrypted yet' });
-        ({ content } = await getEncryptionProvider().sealCanvasVersion({ workspaceId: canvas.workspaceId, canvasId, content: canvas.content }));
+        // the live doc: the row is no longer kept in step with it
+        const read = await readCanvasContent({ id: canvasId, ...canvas }, { strict: true });
+        if (read.encrypted) content = read.blob;
       }
-      if (!isCanvasVersionV2(content) || !(content as CanvasBlob).contentHash) {
-        throw new ContractError(400, { error: 'A keyed canvas version is a sealed v2 blob with its contentHash' });
+      if (!isEncryptedBlob(content) || !content.contentHash || content.apply) {
+        throw new ContractError(400, { error: 'A keyed canvas version is a sealed blob with its contentHash' });
       }
-      contentHash = (content as CanvasBlob).contentHash;
+      contentHash = content.contentHash;
     } else if (!Array.isArray(content) || !contentHash) {
       throw new ContractError(400, { error: 'Send the version content and its hash' });
     }

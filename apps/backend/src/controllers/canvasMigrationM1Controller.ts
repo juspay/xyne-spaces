@@ -4,7 +4,7 @@ import { api } from '@xyne/spec';
 import { controller } from '@/framework/api';
 import { resourceAccess } from '@/framework/dashboardAccess';
 import { BACKFILL_ADMIN_RESOURCE } from '@/middleware/backfillAdminAuth';
-import { AppError, zodErrorToAppError } from '@/middleware/errorHandler';
+import { zodErrorToAppError } from '@/middleware/errorHandler';
 import { logger } from '@/utils/logger';
 import { runM1, setM1Stopped, statusM1 } from '@/services/canvasMigration/m1';
 import { restoreM1 } from '@/services/canvasMigration/restore';
@@ -53,7 +53,6 @@ export const canvasMigrationRestore = controller(api.admin.canvasMigration.resto
   logger.info('[canvas-migration] m1 restore called', { actorId: input.user?.id, ...opts });
   const result = await restoreM1(opts);
   logger.info('[canvas-migration] m1 restore', result);
-  if (opts.canvasIds && result.conflicts.length === opts.canvasIds.length) throw new AppError(`Edited after the migration, not restored: ${result.conflicts.join(', ')}`, 409, 'CANVAS_REV_CONFLICT');
   return { success: true as const, ...result };
 });
 

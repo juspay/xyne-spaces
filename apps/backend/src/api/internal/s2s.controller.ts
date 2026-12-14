@@ -146,9 +146,9 @@ export const internalContentComposeBatch = controller(api.internal.contentCompos
         : `template ${template} cannot be built from these inputs`;
       throw new ContractError(400, { error: 'Bad request', message: `items[${index}]: ${message}`, index });
     }
-    if (template === 'canvasRender' || template === 'markdownToBlocks') {
+    if (template === 'canvasRender') {
       try {
-        built = await buildCanvasTemplate(template, built);
+        built = await buildCanvasRender(built);
       } catch {
         throw new ContractError(400, { error: 'Bad request', message: `items[${index}]: template ${template} cannot be built from these inputs`, index });
       }
@@ -158,16 +158,16 @@ export const internalContentComposeBatch = controller(api.internal.contentCompos
   return { results };
 });
 
-/** canvasRender and markdownToBlocks: @xyne/transform passes the inputs through, the editor schema is here. */
-async function buildCanvasTemplate(template: 'canvasRender' | 'markdownToBlocks', built: string): Promise<string> {
-  if (template === 'markdownToBlocks') {
-    const { markdown } = JSON.parse(built) as { markdown: string };
-    return JSON.stringify({ blocks: await getServerEditor().tryParseMarkdownToBlocks(markdown) });
+/** canvasRender: @xyne/transform passes the inputs through, the editor schema is here. */
+async function buildCanvasRender(built: string): Promise<string> {
+  const { state, blocks: given } = JSON.parse(built) as { state?: string; blocks?: BlockNoteBlock[] };
+  let blocks = given;
+  if (state !== undefined) {
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, Buffer.from(state, 'base64'));
+    blocks = getServerEditor().yDocToBlocks(doc, YSWEET_XML_FRAGMENT) as BlockNoteBlock[];
   }
-  const { state } = JSON.parse(built) as { state: string };
-  const doc = new Y.Doc();
-  Y.applyUpdate(doc, Buffer.from(state, 'base64'));
-  const blocks = getServerEditor().yDocToBlocks(doc, YSWEET_XML_FRAGMENT);
+  if (!blocks) throw new Error('canvasRender needs state or blocks');
   return JSON.stringify({ blocks, markdown: await convertBlockNoteToMarkdown(blocks) });
 }
 

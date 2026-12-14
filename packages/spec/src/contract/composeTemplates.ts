@@ -692,25 +692,19 @@ export const canvasMarkdownTemplate = declareComposeTemplate({
 });
 
 /**
- * A canvas head from its live doc: the encryption service sets `state` (the doc's Yjs v1 update, decrypted, base64).
- * Returns `{ blocks, markdown }`; the backend builds it (it holds the editor schema).
+ * A canvas head or version: from its live doc (`state`, the doc's Yjs v1 update, decrypted by the encryption
+ * service, base64) or from plain legacy `blocks`. Returns `{ blocks, markdown }`; the backend builds it (it holds the editor schema).
  */
 export const canvasRenderTemplate = declareComposeTemplate({
   name: 'canvasRender',
-  inputs: z.object({ state: z.string() }),
-});
-
-/** A markdown-only canvas reply's blocks, for a version blob. Returns `{ blocks }`; the backend builds it. */
-export const markdownToBlocksTemplate = declareComposeTemplate({
-  name: 'markdownToBlocks',
-  inputs: z.object({ markdown: z.string() }),
+  // one of the two: the backend refuses a call with neither
+  inputs: z.object({ state: z.string().optional(), blocks: z.array(z.unknown()).optional() }),
 });
 
 /** Every compose template, by name: the names the encryption service and the transformer accept. */
 export const COMPOSE_TEMPLATES = {
   canvasMarkdown: canvasMarkdownTemplate,
   canvasRender: canvasRenderTemplate,
-  markdownToBlocks: markdownToBlocksTemplate,
   forwardedMessage: forwardedMessageTemplate,
   forwardedMessageEdit: forwardedMessageEditTemplate,
   initialMessageMd: initialMessageMdTemplate,

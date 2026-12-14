@@ -58,29 +58,3 @@ export const parseSealedText = (text: string): CanvasBlob | null => {
     return null;
   }
 };
-
-// per canvas: the open editor's debounced-write flush, and the DB writes in flight. A version copies
-// the DB blob, so it waits for both; the editor may already be gone.
-const writers = new Map<string, () => void>();
-const inflight = new Map<string, Promise<void>>();
-
-export function registerCanvasWriter(canvasId: string, flush: () => void): () => void {
-  writers.set(canvasId, flush);
-  return (): void => {
-    if (writers.get(canvasId) === flush) writers.delete(canvasId);
-  };
-}
-
-export function trackCanvasWrite<T>(canvasId: string, write: Promise<T>): Promise<T> {
-  const settled = Promise.allSettled([inflight.get(canvasId), write]).then(() => undefined);
-  inflight.set(canvasId, settled);
-  void settled.then(() => {
-    if (inflight.get(canvasId) === settled) inflight.delete(canvasId);
-  });
-  return write;
-}
-
-export async function settleCanvasWrite(canvasId: string): Promise<void> {
-  writers.get(canvasId)?.();
-  await inflight.get(canvasId);
-}

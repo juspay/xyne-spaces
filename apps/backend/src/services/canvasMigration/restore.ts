@@ -13,8 +13,9 @@ type Backup = Pick<CanvasRow, 'content' | 'isCollaborative'> & { versions: Versi
 const withoutRev = (c: unknown) => JSON.stringify(c && typeof c === 'object' && !Array.isArray(c) ? { ...c, rev: undefined } : c);
 
 /**
- * The row content, isCollaborative and versions as backed up, only while the row and the y-sweet doc are as M1 left them
- * (done.json), else listed in `conflicts`. No done.json (M1 stopped half way, or a rerun over an older backup): conflict.
+ * The row content, isCollaborative and versions as backed up, while the row and the y-sweet doc are as M1 left them
+ * (done.json). Edited since (or no done.json: M1 stopped half way, or a rerun over an older backup): only the versions
+ * are restored, the content stays, and the canvas is listed in `conflicts`.
  * With userIds: one page of the canvases they created, M1 never backed up in `noBackup`.
  */
 export async function restoreM1(opts: { canvasIds?: string[]; userIds?: string[]; cursor: string | null; limit: number; dryRun: boolean }) {
@@ -41,12 +42,24 @@ export async function restoreM1(opts: { canvasIds?: string[]; userIds?: string[]
         const current = await readCanvasRow(canvasId);
         // M1 changed the row, so a row equal to the backup is this restore's own write
         if (done.rev !== canvasContentRev(backup.content as never) && withoutRev(current?.content) === withoutRev(backup.content)) return null;
-        // a browser edit reaches y-sweet first and the row rev up to 5 s later: both must be as M1 left them
+        // a browser edit changes only y-sweet, a server write both: both must be as M1 left them
         if (canvasContentRev(current?.content as never) !== done.rev || (await stateHash(docOf(await ysweetGetAsUpdate(canvasId)))) !== done.stateHash) throw canvasRevConflict();
         return done.rev;
       };
-      if (opts.dryRun) {
+      const restoreVersions = async () => {
+        // upsert: M1 deleted a version whose resealed hash clashed with another
+        for (const v of backup.versions) await restoreCanvasMigrationVersion(row.workspaceId, canvasId, v);
+      };
+      try {
         await unchangedRev();
+      } catch (error) {
+        if (!(error instanceof AppError && error.code === 'CANVAS_REV_CONFLICT')) throw error;
+        // edited after M1: its content is keyed and in use, so it stays
+        if (!opts.dryRun) await withCanvasWriteLock(canvasId, restoreVersions);
+        conflicts.push(canvasId);
+        continue;
+      }
+      if (opts.dryRun) {
         restored.push(canvasId);
         continue;
       }
@@ -57,8 +70,7 @@ export async function restoreM1(opts: { canvasIds?: string[]; userIds?: string[]
           const content = envelope ? { ...(backup.content as object), rev: rev + 1 } : backup.content;
           await restoreCanvasRow(row.workspaceId, canvasId, content, backup.isCollaborative, rev);
         }
-        // upsert: M1 deleted a version whose resealed hash clashed with another
-        for (const v of backup.versions) await restoreCanvasMigrationVersion(row.workspaceId, canvasId, v);
+        await restoreVersions();
         if (!Array.isArray(backup.content)) return;
         // pushing the old state back changes nothing (its items are deleted), so its blocks are written as new items
         const old = docOf(state);

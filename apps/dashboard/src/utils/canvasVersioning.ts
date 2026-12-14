@@ -18,7 +18,6 @@ import {
   isEncryptedBlob,
   openCanvasContent,
   sealCanvasContent,
-  sealCanvasVersion,
 } from '@xyne/shared/crypto/canvasBlob';
 import { canvasContentRev, isCanvasMigrating } from '@xyne/shared/zero/mutators';
 import { canvasKeysFor, openCanvasSession } from '../services/Canvas/contentCipherSocket';
@@ -242,7 +241,14 @@ export const useCanvasVersionSave = <TCanvas extends { id?: string; isCollaborat
         id: uuidv4(),
         name: formatCanvasVersionName(Date.now()),
         ...(keys
-          ? { content: await sealCanvasVersion(keys, canvasToVersion.id, normalizedBlocks) }
+          ? {
+              content: await sealCanvasContent(
+                keys,
+                canvasToVersion.id,
+                normalizedBlocks,
+                blocksToMarkdown(normalizedBlocks),
+              ),
+            }
           : {
               content: normalizedBlocks,
               contentHash: await createCanvasContentHash(normalizedBlocks),

@@ -63,8 +63,8 @@ export const canvas = route('/canvas', {
     response: z.object({ canvasContentKey: z.string().nullable() }),
   },
   /**
-   * Saves a version of a canvas the caller can edit. A keyed canvas sends its `{ v: 2 }` blob (with
-   * `contentHash`), or nothing: the server seals the current content. An unkeyed one sends blocks and
+   * Saves a version of a canvas the caller can edit. A keyed canvas sends its sealed blob (with
+   * `contentHash`), or nothing: the server seals the live doc. An unkeyed one sends blocks and
    * `contentHash`. `id` is the saved row: the existing one when the same content is already saved.
    */
   saveVersion: {

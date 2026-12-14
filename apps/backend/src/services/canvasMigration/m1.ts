@@ -1,7 +1,7 @@
 import * as Y from 'yjs';
 import pLimit from 'p-limit';
 import { Prisma } from '@prisma/client';
-import { isCanvasVersionV2, isEncryptedBlob, stateHash, type CanvasBlob, type CanvasMigratingMarker } from '@xyne/shared/crypto/canvasBlob';
+import { isEncryptedBlob, stateHash, type CanvasBlob, type CanvasMigratingMarker } from '@xyne/shared/crypto/canvasBlob';
 import { canvasContentRev, isCanvasMigrating } from '@xyne/shared/zero/mutators';
 import {
   countCanvasMigrationLeft,
@@ -175,24 +175,25 @@ function checkText(blocks: unknown[], step: Step): void {
  * doc as our write alone left it: when others edited after it, our write is checked on `ours` and the head is the
  * live render. Enc's render opens every attribute value, so a plain attribute item fails it.
  */
-async function verify(row: CanvasRow, legacySv: Uint8Array | null, intended: { blocks: unknown[] } | { content: CanvasBlobEnvelope }, ours?: Y.Doc) {
+async function verify(row: CanvasRow, legacySv: Uint8Array | null, intended: { blocks: unknown[] } | { contentHash: string }, ours?: Y.Doc) {
   const state = await ysweetGetAsUpdate(row.id);
   const doc = docOf(state);
   if (legacySv && liveItemsBelow(doc, legacySv).length > 0) throw new Error('plaintext items are still alive in the doc');
   const enc = getEncryptionProvider();
   const ids = { workspaceId: row.workspaceId, canvasId: row.id };
   const rendered = async (s: Uint8Array) => {
-    const { content } = await enc.renderCanvas({ ...ids, state: b64(s) });
-    return { render: envelope(content), hash: (await enc.sealCanvasVersion({ ...ids, content: envelope(content) })).content.contentHash };
+    const { content } = await enc.composeCanvas({ ...ids, state: b64(s) });
+    return { render: envelope(content), hash: content.contentHash };
   };
-  const want = 'blocks' in intended ? { blocks: editorShape(intended.blocks) } : intended;
-  const [live, wanted] = await Promise.all([rendered(state), enc.sealCanvasVersion({ ...ids, ...want })]);
+  const wantedHash = async () =>
+    'blocks' in intended ? (await enc.composeCanvas({ ...ids, blocks: editorShape(intended.blocks) })).content.contentHash : intended.contentHash;
+  const [live, wanted] = await Promise.all([rendered(state), wantedHash()]);
   const liveHash = await stateHash(doc);
   const head = { ...live.render, stateHash: liveHash };
-  if (live.hash && live.hash === wanted.content.contentHash) return { head, concurrent: false };
+  if (live.hash && live.hash === wanted) return { head, concurrent: false };
   if (ours && liveHash !== (await stateHash(ours)) && covers(doc, ours)) {
     const mine = await rendered(Y.encodeStateAsUpdate(ours));
-    if (mine.hash && mine.hash === wanted.content.contentHash) return { head, concurrent: true };
+    if (mine.hash && mine.hash === wanted) return { head, concurrent: true };
   }
   throw new Error('the render does not match the intended content');
 }
@@ -291,21 +292,21 @@ async function fillEmptyDoc(kind: 'L5' | 'L6', row: CanvasRow, step: Step) {
   step.name = 'verify';
   // The blob's blocks are sealed, so the editor round trip only happens in Enc: check the doc against a render of
   // our own update (markdown also parses to new random block ids each time).
-  const { content } = await enc.renderCanvas({ ...ids, state: update });
-  return { ...(await verify(row, null, { content: envelope(content) }, docOf(Buffer.from(update, 'base64')))), baseRev: canvasContentRev(row.content as never) };
+  const { content } = await enc.composeCanvas({ ...ids, state: update });
+  if (!content.contentHash) throw new Error('Enc returned no contentHash');
+  return { ...(await verify(row, null, { contentHash: content.contentHash }, docOf(Buffer.from(update, 'base64')))), baseRev: canvasContentRev(row.content as never) };
 }
 
-/** L4: each version that is not v2, oldest first. A hash clash keeps the row already there and deletes this one after its backup. */
+/** L4: each plaintext version, oldest first. A hash clash keeps the row already there and deletes this one after its backup. */
 async function resealVersions(row: CanvasRow, versions: VersionRow[], failures: M1Failure[]): Promise<void> {
   const enc = getEncryptionProvider();
   for (const v of versions) {
-    if (isCanvasVersionV2(v.content)) continue;
-    const input = Array.isArray(v.content) ? { blocks: v.content as unknown[] } : isEncryptedBlob(v.content) ? { content: envelope(v.content) } : null;
-    if (!input) {
+    if (isEncryptedBlob(v.content)) continue;
+    if (!Array.isArray(v.content)) {
       failures.push({ canvasId: row.id, step: 'L4', error: `version ${v.id}: content is neither blocks nor a blob` });
       continue;
     }
-    const { content } = await enc.sealCanvasVersion({ workspaceId: row.workspaceId, canvasId: row.id, ...input });
+    const { content } = await enc.composeCanvas({ workspaceId: row.workspaceId, canvasId: row.id, blocks: v.content as unknown[] });
     if (!content.contentHash) throw new Error(`version ${v.id}: Enc returned no contentHash`);
     try {
       await resealCanvasMigrationVersion(row.workspaceId, v.id, content as Prisma.InputJsonValue, content.contentHash);
@@ -331,7 +332,7 @@ async function migrateCanvas(canvasId: string, dryRun: boolean, failures: M1Fail
   try {
     const [state, versions] = await Promise.all([ysweetGetAsUpdate(row.id), readCanvasMigrationVersions(row.workspaceId, row.id)]);
     const head = headState(row, isEmptyDoc(state));
-    const oldVersions = versions.filter(v => !isCanvasVersionV2(v.content)).length;
+    const oldVersions = versions.filter(v => !isEncryptedBlob(v.content)).length;
     const states = [...(head ? [head] : []), ...(oldVersions ? ['L4'] : [])];
     if (states.length === 0) return { kind: 'clean', states };
     if (dryRun) return { kind: 'done', states };

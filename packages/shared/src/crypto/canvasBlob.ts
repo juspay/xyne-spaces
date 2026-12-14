@@ -10,10 +10,8 @@ export type CanvasBlob = {
   keyVersion?: number;
   data: string;
   stateHash?: string;
-  /** keyed HMAC of the sealed plaintext; set by the browser, claw-auth and Enc's seal-version. */
+  /** keyed HMAC of the blocks alone (`JSON.stringify(blocks)`): browser and server markdown differ. */
   contentHash?: string;
-  /** a version blob (`{ v: 2, blocks }` inside); plain so SQL can count the unmigrated ones. */
-  v?: 2;
   apply?: 'markdown';
   /** bumped by every DB write; a write sends the rev it read as `baseRev`. */
   rev?: number;
@@ -104,7 +102,7 @@ export async function stateHash(doc: Y.Doc): Promise<string> {
   return hex(await crypto.subtle.digest('SHA-256', Y.encodeSnapshot(Y.snapshot(doc)).slice()));
 }
 
-/** plaintext of `canvases.content`. `blocks` is null in a markdown reply (`apply: "markdown"`). */
+/** plaintext of a canvas blob, the head and every version. `blocks` is null in a markdown reply (`apply: "markdown"`). */
 export interface CanvasDbContent {
   v: 1;
   blocks: unknown[] | null;
@@ -114,13 +112,6 @@ export interface CanvasDbContent {
 const plaintextOf = (blocks: unknown[], markdown: string): string =>
   JSON.stringify({ v: 1, blocks, markdown } satisfies CanvasDbContent);
 
-/** the `contentHash` a blob of these blocks gets: same text, same hash. */
-export const canvasContentHash = (
-  keys: CanvasContentKeys,
-  blocks: unknown[],
-  markdown: string,
-): Promise<string> => contentHash(keys, plaintextOf(blocks, markdown));
-
 export async function sealCanvasContent(
   keys: CanvasContentKeys,
   canvasId: string,
@@ -128,10 +119,9 @@ export async function sealCanvasContent(
   markdown: string,
   stateHash?: string,
 ): Promise<CanvasBlob> {
-  const plain = plaintextOf(blocks, markdown);
   const [blob, hash] = await Promise.all([
-    sealBlob(keys, canvasContentAad(canvasId), plain),
-    contentHash(keys, plain),
+    sealBlob(keys, canvasContentAad(canvasId), plaintextOf(blocks, markdown)),
+    contentHash(keys, JSON.stringify(blocks)),
   ]);
   return { ...blob, contentHash: hash, ...(stateHash ? { stateHash } : {}) };
 }
@@ -144,25 +134,3 @@ export async function openCanvasContent(
   return JSON.parse(await openBlob(keys, canvasContentAad(canvasId), blob)) as CanvasDbContent;
 }
 
-/** plaintext of a version blob: blocks only, same AAD as the head, so `openCanvasContent` reads its `.blocks`. */
-interface CanvasVersionContent {
-  v: 2;
-  blocks: unknown[];
-}
-
-const versionPlaintextOf = (blocks: unknown[]): string => JSON.stringify({ v: 2, blocks } satisfies CanvasVersionContent);
-
-export async function sealCanvasVersion(
-  keys: CanvasContentKeys,
-  canvasId: string,
-  blocks: unknown[],
-): Promise<CanvasBlob> {
-  const plain = versionPlaintextOf(blocks);
-  const [blob, hash] = await Promise.all([
-    sealBlob(keys, canvasContentAad(canvasId), plain),
-    contentHash(keys, plain),
-  ]);
-  return { ...blob, v: 2, contentHash: hash };
-}
-
-export const isCanvasVersionV2 = (content: unknown): boolean => isEncryptedBlob(content) && content.v === 2;

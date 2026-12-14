@@ -262,11 +262,8 @@ export type SealedMarkedItem = {
 /** An SDK write's sealed canvas content, whose markdown replaces the live doc. */
 export type ApplyCanvasMarkdownInput = { workspaceId: string; canvasId: string; content: CanvasBlobEnvelope };
 
-/** A canvas's live doc as y-sweet returns it (`state`: encrypted Yjs v1 update, base64), to seal as its head. */
-export type RenderCanvasInput = { workspaceId: string; canvasId: string; state: string };
-
-/** Plain legacy `blocks`, or a v1/v2 blob of this canvas, to seal as a `{ v: 2, blocks }` version blob. */
-export type SealCanvasVersionInput = { workspaceId: string; canvasId: string; blocks?: unknown[]; content?: CanvasBlobEnvelope };
+/** A canvas's live doc as y-sweet returns it (`state`: encrypted Yjs v1 update, base64), or plain legacy `blocks`. */
+export type ComposeCanvasInput = { workspaceId: string; canvasId: string } & ({ state: string } | { blocks: unknown[] });
 
 /** A whole stored object of the canvas versions bucket: its storage container's header (base64) and every chunk. */
 export type OpenCanvasVersionObjectInput = { workspaceId: string; canvasId: string; header: string; chunks: FileChunk[] };
@@ -666,10 +663,8 @@ export interface EncryptionProvider {
   buildCanvasReply(input: BuildCanvasReplyInput): Promise<Omit<SealedCanvasReply, 'rawSummary'>>;
   /** The live doc's change to an SDK write's markdown, encrypted (Yjs v1, base64), to push to Y-Sweet. */
   applyCanvasMarkdown(input: ApplyCanvasMarkdownInput): Promise<{ update: string }>;
-  /** The canvas head `{ v: 1, blocks, markdown }` built from its live doc, sealed. */
-  renderCanvas(input: RenderCanvasInput): Promise<{ content: CanvasBlobEnvelope }>;
-  /** A version blob `{ v: 2, blocks }`, sealed, with its `contentHash`. */
-  sealCanvasVersion(input: SealCanvasVersionInput): Promise<{ content: CanvasBlobEnvelope }>;
+  /** Enc's compose-batch in canvas mode: `{ v: 1, blocks, markdown }` sealed, with the blocks' `contentHash`. A head or a version. */
+  composeCanvas(input: ComposeCanvasInput): Promise<{ content: CanvasBlobEnvelope }>;
   /**
    * A versions-bucket object without its storage layer: the canvas blob inside, still sealed with the
    * canvas key. The encryption service answers 422 `NOT_A_SEALED_CANVAS_BLOB` for anything else.

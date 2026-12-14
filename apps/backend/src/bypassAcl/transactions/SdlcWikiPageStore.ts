@@ -11,7 +11,6 @@ import { randomUUID, createHash } from 'crypto';
 import { advisoryXactLock } from '@/bypassAcl/lockServices';
 import type { DbTx } from '@/database/db';
 import { writeCanvasRowContent, type CanvasContentWrite } from '@/bypassAcl/ysweetServices';
-import { getEncryptionProvider } from '@/services/encryption/provider';
 import { saveCanvasVersion } from '@/services/canvasVersions';
 
 
@@ -162,13 +161,10 @@ export function moveTx(self: SdlcWikiPageStore, scope: WikiScope, existing: any,
   });
 }
 
-/** A keyed canvas's version is its content blob resealed by Enc as a `{ v: 2 }` version blob. */
+/** A keyed canvas's version is its content blob: heads and versions share one shape. */
 export async function recordVersion(tx: DbTx, scope: WikiScope, canvasId: string, markdown: string, content: CanvasContentWrite, action: string, commitSha: string | undefined): Promise<void> {
-    const blob = isEncryptedBlob(content)
-      ? (await getEncryptionProvider().sealCanvasVersion({ workspaceId: scope.workspaceId, canvasId, content })).content
-      : null;
     // its HMAC is not stored: wiki versions never dedupe on content.
-    if (blob) delete blob.contentHash;
+    const blob = isEncryptedBlob(content) ? { _enc: content._enc, data: content.data } : null;
     // a fresh id per keyed version: the unique key never merges wiki versions, as before.
     const contentHash = blob ? randomUUID() : createHash('sha256')
       .update(`${markdown}\0${commitSha ?? ''}`)
