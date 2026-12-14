@@ -117,12 +117,17 @@ export function agentFlowActionUrl(appId: string): string {
  * user who clicked (`sub`) and binding the body. Returns the raw response so
  * the caller handles errors and the next screen exactly as for apps.
  */
-export async function postAgentFlowAction(agent: AgentInstall, clickingUserId: string, body: string): Promise<globalThis.Response> {
+export async function postAgentFlowAction(
+  agent: AgentInstall,
+  clickingUserId: string,
+  body: string,
+  headers: Record<string, string> = {},
+): Promise<globalThis.Response> {
   const token = mintEventToken({ agent, senderUserId: clickingUserId, eventType: 'flow_action', body });
   if (!token) throw new Error('Spaces signing key not configured; cannot deliver agent flow actions');
   return fetch(agentFlowActionUrl(agent.appId), {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', [CLAW_EVENT_HEADER]: token, 'X-Xyne-Event': 'flow_action', 'X-Source': 'XyneSpaces' },
+    headers: { ...headers, 'Content-Type': 'application/json', [CLAW_EVENT_HEADER]: token, 'X-Xyne-Event': 'flow_action', 'X-Source': 'XyneSpaces' },
     body,
     redirect: 'manual',
     signal: AbortSignal.timeout(30_000),

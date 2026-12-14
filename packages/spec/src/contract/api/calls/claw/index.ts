@@ -1,16 +1,94 @@
 import { route } from '../../../../core/api-route.js';
+import { unreadableString } from '../../../../core/unreadable-string.js';
 import { z } from 'zod';
+import { CallType } from '../../../enums.js';
 import { callCredentials, callInitiateBody, callJoinBody } from '../credentials.js';
+import { clawPage, commaList, queryFlag } from '../../claw-query.js';
 
 // ── Calls for Claw (/calls/claw): copies of the dashboard's call routes, app login ──
 // The same logic as /calls/initiate, /calls/join, /calls/:callId/leave, the downloads and the
 // whiteboard save (CallController), and /calls/backgrounds/:id/image (callBackgroundController).
 // The bodies are checked by the handlers, as on those routes: fields are declared loosely here.
+// The list and the lookup read with the caller's call ACL and workspace.
 
 const callParams = z.object({ callId: z.string().min(1) });
 
+const id = z.string().min(1).max(64);
+
+/** Which calls: every filter given must match. */
+const callFilters = {
+  channelId: id.optional(),
+  /** Any of these statuses, comma-separated. */
+  status: commaList(10, z.enum(['PENDING', 'SCHEDULED', 'ACTIVE', 'IN_PROGRESS', 'ENDED', 'CANCELLED'])).optional(),
+  callType: z.enum(CallType).optional(),
+  callOrigin: z.enum(['CHANNEL', 'CONVERSATION', 'GOOGLE_CALENDAR', 'MICROSOFT_CALENDAR']).optional(),
+  organizerId: id.optional(),
+  createdByUserId: id.optional(),
+  /** Calls someone else started; ignored with `createdByUserId`. */
+  notCreatedByUserId: id.optional(),
+  /** Calls this user is a participant of. */
+  participantId: id.optional(),
+  /** Started at or after. */
+  startedFrom: z.coerce.date().optional(),
+  /** Started at or before. */
+  startedTo: z.coerce.date().optional(),
+  isRecurring: queryFlag.optional(),
+};
+
+/** A call as Claw reads it, with its participants. */
+const clawCall = z.object({
+  id: z.string(),
+  /** The id the call links and the transcript and recording routes take. */
+  externalId: z.string(),
+  /** Sealed (Call.title). */
+  title: unreadableString().nullable(),
+  description: z.string().nullable(),
+  callType: z.string(),
+  status: z.string(),
+  channelId: z.string().nullable(),
+  organizerId: z.string().nullable(),
+  createdByUserId: z.string(),
+  /** Sealed (Call.aiSummary). */
+  aiSummary: unreadableString().nullable(),
+  /** A transcript is stored: `transcript` (/:callId/download-transcript) reads it. */
+  hasTranscript: z.boolean(),
+  startsAt: z.string().nullable(),
+  endsAt: z.string().nullable(),
+  startedAt: z.string(),
+  lastActivityAt: z.string(),
+  isRecurring: z.boolean(),
+  recurrenceRule: z.string().nullable(),
+  roomLink: z.string().nullable(),
+  /** The call's Spaces thread (`metadata.conversationId`), when it has one. */
+  conversationId: z.string().nullable(),
+  participants: z.array(
+    z.object({
+      userId: z.string(),
+      /** An external guest's name. */
+      displayName: z.string().nullable(),
+      isExternal: z.boolean(),
+      /** The invitation's answer (INVITED, REQUESTED, ACCEPTED); null once declined or left. */
+      response: z.string().nullable(),
+      meetingStatus: z.string(),
+    }),
+  ),
+});
+
+/** The users the calls name (organizer, creator, participants) that the caller can see. */
+const callUsers = z.array(z.object({ id: z.string(), name: z.string(), email: z.string() }));
+
 /** `/calls/claw`. Key order is the mount order: the literal paths before `/:callId/...`. */
 export const claw = route('/claw', {
+  /** The calls the caller can see that match, latest activity first. */
+  list: {
+    method: 'GET',
+    path: '',
+    query: z.object({
+      ...callFilters,
+      ...clawPage(100, 50, 10_000),
+    }),
+    response: z.object({ calls: z.array(clawCall), users: callUsers }),
+  },
   /** Start a call in a channel (or a DM with `invitedUserIds`), or a headless recording; joins the channel's running call. */
   initiate: {
     method: 'POST',
@@ -33,6 +111,13 @@ export const claw = route('/claw', {
     query: z.object({ variant: z.unknown().optional() }),
     response: z.never(),
     file: true,
+  },
+  /** One call by its id or its externalId; 404 when the caller can see none. */
+  get: {
+    method: 'GET',
+    path: '/:callId',
+    params: callParams,
+    response: z.object({ call: clawCall, users: callUsers }),
   },
   /**
    * A call's formatted transcript, as JSON (the dashboard's GET /calls/:callId/download-transcript

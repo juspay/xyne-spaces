@@ -801,9 +801,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
     };
     const attachedThreadConversationId = readAgentConfigString("SPACES_CONVERSATION_ID");
     const attachedCanvasViewAccessId = readAgentConfigString("SPACES_CANVAS_VIEW_ACCESS_ID");
-    let resolvedAttachedContext:
-      | { contextFiles: Array<{ path: string; content: string }>; promptPrefix?: string }
-      | undefined;
+    let resolvedAttachedContext: { promptPrefix?: string } | undefined;
     let normalizedAttached: AttachedContextRef[] = [];
     if (attachedContext?.length) {
       const normalized = normalizeAttachedContext(attachedContext);
@@ -825,7 +823,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
             ...(attachedCanvasViewAccessId ? { canvasViewAccessId: attachedCanvasViewAccessId } : {}),
           });
           log.info(
-            `[run] Resolved ${normalizedAttached.length} attached item(s)${attachedThreadConversationId ? " + thread" : ""}${attachedCanvasViewAccessId ? " + canvas" : ""} to ${resolvedAttachedContext.contextFiles.length} context files`,
+            `[run] Resolved ${normalizedAttached.length} attached item(s)${attachedThreadConversationId ? " + thread" : ""}${attachedCanvasViewAccessId ? " + canvas" : ""}`,
           );
         } catch (err) {
           log.warn(
@@ -837,10 +835,6 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
         log.warn("[run] No Spaces auth available to resolve attachedContext");
       }
     }
-
-    // Forward to xyne-claw (returns sessionId immediately)
-    // Include resolved attached context (contextFiles + promptPrefix) if available
-    const mergedContextFiles = [...(contextFiles ?? []), ...(resolvedAttachedContext?.contextFiles ?? [])];
 
     let additionalInstructions =
       (body as { additionalInstructions?: string }).additionalInstructions ?? "";
@@ -1254,7 +1248,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
     try {
       // Uploads are converted here and kept at the data plane with the context files; claw
       // gets their names, and only images and videos as attachments (run-files.ts).
-      const run = await runFiles(attachments, mergedContextFiles, (m) => log.info(`[run] ${m}`));
+      const run = await runFiles(attachments, contextFiles ?? [], (m) => log.info(`[run] ${m}`));
       claimAttachments = run.forClaw;
       dataPlaneRun = await prepareDataPlaneRun({
         files: run.files,

@@ -91,7 +91,7 @@ export const sdlcClawCreateLink = controller(api.sdlc.claw.createLink, { invalid
 );
 
 /** POST /sdlc/claw/entity-links/list. `otherName` is plain (a ticket, a channel) or a sealed title (a canvas, a call). */
-export const sdlcClawListEntityLinks = controller(api.sdlc.claw.listEntityLinks, { invalidRequest }, async ({ body, user, headers }) =>
+export const sdlcClawListEntityLinks = controller(api.sdlc.claw.listEntityLinks, { invalidRequest, encryptAnswer: true }, async ({ body, user, headers }) =>
   clientErrors(async () => {
     const links = await sdlcHub.listEntityLinks(await actorFor(user, headers), body);
     return {
@@ -122,7 +122,7 @@ export const sdlcClawListRepositories = controller(api.sdlc.claw.listRepositorie
 );
 
 /** POST /sdlc/claw/tracks/list */
-export const sdlcClawListTracks = controller(api.sdlc.claw.listTracks, { invalidRequest }, async ({ body, user, headers }) =>
+export const sdlcClawListTracks = controller(api.sdlc.claw.listTracks, { invalidRequest, encryptAnswer: true }, async ({ body, user, headers }) =>
   clientErrors(async () => {
     const channelId = channelIdFrom(body);
     if (!channelId) throw new AppError('channelId is required', 400);
@@ -132,7 +132,7 @@ export const sdlcClawListTracks = controller(api.sdlc.claw.listTracks, { invalid
 );
 
 /** POST /sdlc/claw/tracks */
-export const sdlcClawCreateTrack = controller(api.sdlc.claw.createTrack, { invalidRequest }, async ({ body, user, headers }, reply) =>
+export const sdlcClawCreateTrack = controller(api.sdlc.claw.createTrack, { invalidRequest, encryptAnswer: true }, async ({ body, user, headers }, reply) =>
   clientErrors(async () => {
     const track = await sdlcHub.createTrack(await actorFor(user, headers), body);
     reply.status(201);

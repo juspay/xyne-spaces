@@ -44,7 +44,7 @@ import { organizationsRouter } from "../routes/organizations.js";
 import { adminBackfillDesignSystemsRouter } from "../routes/admin-backfill-design-systems.js";
 import { dashboardRouter } from "../routes/dashboard.js";
 // TODO(claw-enc): move to the claw encryption service
-import { canvasInternalRouter, canvasSdkRouter, deskCanvasCallbackRouter, requireLoopback } from "../routes/canvas-internal.js";
+import { canvasSdkRouter, deskCanvasCallbackRouter, spacesToolsRelayRouter } from "../routes/canvas-internal.js";
 import { messagingRouter } from "../surfaces/messaging/routes/index.js";
 import { agentChatRouter, agentChatInternalRouter } from "../routes/agent-chat.js";
 import { devicesRouter } from "../routes/devices.js";
@@ -244,9 +244,9 @@ function mountCoreApi(app: Express): void {
   app.use(`${BASE}/internal/skills`, skillsInternalRouter);
   app.use(`${BASE}/internal/artifact-apps`, artifactAppsInternalRouter);
   app.use(`${BASE}/internal/runs`, runsInternalRouter);
-  // Interim canvas read/edit only from this pod's xyne-spaces MCP child (its loopback secret);
+  // The MCP service's host relay for the Spaces tools (each route checks the call's host token);
   // desk result from xyne-claw; SDK markdown routes for keyed canvases.
-  app.use(`${BASE}/internal/canvas`, requireLoopback, canvasInternalRouter);
+  app.use(`${BASE}/internal/spaces-tools`, spacesToolsRelayRouter);
   app.use(`${BASE}/internal/desk-canvas`, requireRuntime, deskCanvasCallbackRouter);
   app.use(`${BASE}/canvases`, requireUserAuth, canvasSdkRouter);
 }

@@ -33,6 +33,7 @@ import {
 import { agentRunRepository } from "../repositories/index.js";
 import { isOAuthProvider } from "./oauth-custom-tool.js";
 import { DataPlaneError } from "./data-plane.js";
+import { isSpacesUserTokenRequired, SPACES_USER_TOKEN_REQUIRED } from "./flow-action-error.js";
 
 const log = createLogger("approved-write");
 
@@ -174,6 +175,9 @@ export async function executeApprovedWrite(input: {
         reason: "unsupported",
         message: `${serverType} isn't allowed from WhatsApp yet. Turn on "Allow on WhatsApp" for it in Xyne Spaces, or approve ${tool} there.`,
       };
+    }
+    if (isSpacesUserTokenRequired(err)) {
+      return { ok: false, reason: "unsupported", message: SPACES_USER_TOKEN_REQUIRED.message };
     }
     // The raw error can carry connector internals; keep the detail in the log
     // and give the person the short version.

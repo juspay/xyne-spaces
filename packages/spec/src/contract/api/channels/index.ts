@@ -1,6 +1,7 @@
 import { route } from '../../../core/api-route.js';
 import { unreadableString } from '../../../core/unreadable-string.js';
 import { z } from 'zod';
+import { claw } from './claw/index.js';
 import { tagsConfig } from './tags-config/index.js';
 import { aiRetrigger, classification, priorityClassification } from './classification/index.js';
 import { desk } from './desk/index.js';
@@ -34,6 +35,7 @@ const mentionResult = z.union([
 
 /** `/channels`: channel lookups and checks, and a channel's tags config. Key order is the mount order. */
 export const channels = route('/channels', {
+  claw,
   /**
    * Creates a channel, desk or DM: 201 with the channel, or 200 when the DM already exists. The
    * handler checks every field itself (its own 400s, with the old messages).

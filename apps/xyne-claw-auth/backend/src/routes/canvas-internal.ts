@@ -1,9 +1,11 @@
 // TODO(claw-enc): move to the claw encryption service
 // Interim canvas routes. No /decrypt route: hub knowledge and the twin decrypt in-process.
-import { randomBytes, timingSafeEqual } from "node:crypto";
-import { Router, type NextFunction, type Request, type Response } from "express";
-import { asyncHandler, badRequest, HttpError } from "../lib/http.js";
+import { Router, type Request, type Response } from "express";
+import { SPACES_HOST_TOKEN_HEADER, type SpacesHostOp } from "xyne-claw-shared/mcp/protocol";
+import { asyncHandler, badRequest, errMsg, HttpError } from "../lib/http.js";
+import { verifySpacesHostToken } from "../lib/spaces-request-auth.js";
 import { createLogger } from "../logger.js";
+import { forwardAttachmentIngest } from "./attachments.js";
 import {
   CanvasFailure,
   editCanvasMarkdown,
@@ -18,29 +20,6 @@ const log = createLogger("canvas-internal");
 
 const SECTION_ACTIONS: ReadonlySet<string> = new Set(["replace_section", "insert_section", "remove_section"]);
 const str = (v: unknown): string | undefined => (typeof v === "string" && v.trim() ? v.trim() : undefined);
-
-/** A secret only this process and the xyne-spaces MCP children it spawns know (adapters/xyne-spaces.ts). */
-const LOOPBACK_SECRET = randomBytes(32).toString("base64url");
-export function canvasLoopbackSecret(): string {
-  return LOOPBACK_SECRET;
-}
-
-/**
- * Only the xyne-spaces MCP child this pod spawns may call: from loopback (the Istio sidecar
- * forwards inbound traffic from 127.0.0.6, so an exact match also refuses other pods and the
- * edge), carrying this process's loopback secret, which other MCP children never get.
- */
-export function requireLoopback(req: Request, res: Response, next: NextFunction): void {
-  const addr = req.socket.remoteAddress;
-  const loopback = addr === "127.0.0.1" || addr === "::1" || addr === "::ffff:127.0.0.1";
-  const given = Buffer.from(String(req.headers["x-claw-canvas-secret"] ?? ""));
-  const want = Buffer.from(LOOPBACK_SECRET);
-  if (loopback && given.length === want.length && timingSafeEqual(given, want)) {
-    next();
-    return;
-  }
-  res.status(403).json({ success: false, error: "Canvas routes are reachable only from inside claw-auth" });
-}
 
 function sectionOf(v: unknown): { action: SectionAction; heading: string } | undefined {
   if (v === undefined) return undefined;
@@ -66,11 +45,8 @@ function sdlcOf(v: unknown): SdlcScope | undefined {
   };
 }
 
-/**
- * A canvas read or edit for the Spaces tools: over the loopback routes below, or called directly
- * when the tools run in claw-auth's own process (mcp/spaces-in-process.ts).
- */
-export async function canvasOp(op: "read" | "edit", body: Record<string, unknown> | undefined): Promise<unknown> {
+/** A canvas read or edit for the Spaces tools, over the host relay below. */
+async function canvasOp(op: "read" | "edit", body: Record<string, unknown> | undefined): Promise<unknown> {
   const canvasId = str(body?.["canvasId"]);
   const userId = str(body?.["userId"]);
   if (!canvasId || !userId) throw badRequest("canvasId and userId are required");
@@ -87,20 +63,44 @@ export async function canvasOp(op: "read" | "edit", body: Record<string, unknown
   return result;
 }
 
-/** `${BASE}/internal/canvas`. */
-export const canvasInternalRouter = Router();
+/**
+ * `${BASE}/internal/spaces-tools`: the MCP service's host relay for the Spaces tools, under the
+ * host token claw-auth minted into the call's dispatch (lib/spaces-request-auth.ts).
+ */
+export const spacesToolsRelayRouter = Router();
 
-canvasInternalRouter.post(
-  "/read",
-  asyncHandler(async (req, res) => {
-    res.json(await canvasOp("read", req.body));
-  }),
-);
+function hostOp(op: SpacesHostOp, run: (body: Record<string, unknown>, user: string) => Promise<unknown>) {
+  return async (req: Request, res: Response): Promise<void> => {
+    const claims = verifySpacesHostToken(req.headers[SPACES_HOST_TOKEN_HEADER], op);
+    if (!claims) {
+      res.status(403).json({ error: "Invalid Spaces host token" });
+      return;
+    }
+    try {
+      res.json(await run((req.body ?? {}) as Record<string, unknown>, claims.user));
+    } catch (err) {
+      const status = err instanceof HttpError ? err.status : 500;
+      if (status >= 500) log.warn(`[spaces-tools] ${op} failed: ${errMsg(err)}`);
+      res.status(status).json({ error: status >= 500 ? "Internal server error" : errMsg(err) });
+    }
+  };
+}
 
-canvasInternalRouter.post(
-  "/edit",
-  asyncHandler(async (req, res) => {
-    res.json(await canvasOp("edit", req.body));
+const canvasAs = (op: "read" | "edit") => (body: Record<string, unknown>, user: string) => {
+  if (!user || str(body["userId"]) !== user) throw new HttpError(403, "userId is not the call's user");
+  return canvasOp(op, body);
+};
+
+spacesToolsRelayRouter.post("/canvas/read", hostOp("canvas-read", canvasAs("read")));
+spacesToolsRelayRouter.post("/canvas/edit", hostOp("canvas-edit", canvasAs("edit")));
+spacesToolsRelayRouter.post(
+  "/attachments/ingest",
+  hostOp("attachments-ingest", async (body) => {
+    if (!Array.isArray(body["attachments"])) throw badRequest("attachments must be an array");
+    const { ok, status, data } = await forwardAttachmentIngest({ attachments: body["attachments"] });
+    const err = (data as { error?: unknown }).error;
+    if (!ok) throw new HttpError(status, typeof err === "string" ? err : `ingest HTTP ${status}`);
+    return data;
   }),
 );
 

@@ -45,6 +45,7 @@ import { type RunDispatchResult } from "../lib/dispatch-run.js";
 import { RUN_APPROVAL_REQUIRED, startRun, type StartRunResult } from "../lib/start-run.js";
 import { hasPasskey } from "../lib/data-plane.js";
 import { runApprovalNotice } from "../lib/approval-retry.js";
+import { rememberRunClawUserToken, takeEventClawUserToken } from "../lib/spaces-request-auth.js";
 import { keepApprovalRetry } from "../lib/approval-retry.js";
 import { runAttachmentRefsEnabled, uploadRunAttachment } from "../lib/run-attachment-store.js";
 import { twinGateAllowsDispatch } from "../services/twinMentionIntake.js";
@@ -930,7 +931,7 @@ async function postWriteApprovalAction(args: {
 
 // ── POST /webhook and /webhook/:agentSlug — receive events from Xyne Spaces ──
 
-async function handleWebhook(req: Request, res: Response): Promise<void> {
+async function handleWebhook(req: Request, res: Response, clawUserToken?: string): Promise<void> {
   const traceId = createTraceId();
   const log = createLogger("webhook", traceId);
   const event = req.body as WebhookEvent;
@@ -1655,9 +1656,13 @@ async function handleWebhook(req: Request, res: Response): Promise<void> {
         });
         body = { success: true, sessionId: dispatched.sessionId, status: 200 };
       } else {
+        // The mention's token is kept under the run's id before the run starts, so its first
+        // Spaces call already finds it.
+        const runSessionId = clawUserToken ? crypto.randomUUID() : undefined;
+        if (runSessionId) await rememberRunClawUserToken(runSessionId, clawUserToken);
         const started = await startRun(
           {
-            body: dispatchPayload as unknown as Record<string, unknown>,
+            body: { ...dispatchPayload, ...(runSessionId ? { sessionId: runSessionId } : {}) } as unknown as Record<string, unknown>,
             isInternalRun: true,
             wantsSse: false,
             ...(approval?.deviceSignature ? { browser: approval } : {}),
@@ -6781,10 +6786,13 @@ router.post("/app/:appId", async (req: Request, res: Response): Promise<void> =>
     res.status(401).json({ success: false, error: "identity mismatch" });
     return;
   }
+  // A person's mention carries their Claw user token: off the payload before anything logs,
+  // stores or prompts it, kept only for the run's Spaces calls.
+  const clawUserToken = takeEventClawUserToken(req.body, ev.spacesUserId);
 
   res.locals["clawAgentRow"] = agentRow;
   res.locals["spacesEvent"] = ev;
-  return handleWebhook(req, res);
+  return handleWebhook(req, res, clawUserToken);
 });
 
 export { router as webhookRouter };

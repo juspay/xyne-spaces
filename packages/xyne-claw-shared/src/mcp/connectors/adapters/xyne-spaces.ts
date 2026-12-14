@@ -1,15 +1,15 @@
 import { BUILTIN_SERVER_CMD } from "../../protocol.js";
 import type { StdioMcpAdapter } from "../types.js";
 
-/** The deployment's Spaces transit lane for agent-token children (CLAW_SPACES_TRANSIT_VERSION). */
-const SPACES_TRANSIT_VERSION = /^\d{1,9}$/.exec((process.env["CLAW_SPACES_TRANSIT_VERSION"] ?? "").trim())?.[0] ?? "";
-
 export const xyneSpacesAdapter: StdioMcpAdapter = {
   transport: "stdio",
   type: "xyne-spaces",
   // Tools that run without approval. Every other tool, including any the server adds later, asks.
   readTools: [
     "spaces-whoami",
+    "spaces-vespa-search",
+    "spaces-corpus-scan",
+    "spaces-evidence-pack",
     "spaces-my-items",
     "spaces-saved-views",
     "spaces-workflow-stats",
@@ -79,7 +79,7 @@ export const xyneSpacesAdapter: StdioMcpAdapter = {
     const userId = (credentials["userId"] as string | undefined) ?? "";
     // "app" when the run is an agent's app user (no login session): `token` is
     // the agent's app token and the server routes tools to the /api/apps/*
-    // routes. Defaults to "user" (session token → /api/query). Set by the
+    // routes. Defaults to "user" (the /api/<area>/claw reads). Set by the
     // runner's app-user fallback.
     const authMode = (credentials["authMode"] as string | undefined) === "app" ? "app" : "user";
     // Agent token (lib/spaces-agent-client.ts): the run's agent acting for its
@@ -93,10 +93,12 @@ export const xyneSpacesAdapter: StdioMcpAdapter = {
         XYNE_SPACES_TOKEN: agentToken ? "" : token,
         XYNE_SPACES_SESSION_ID: agentToken ? "" : sessionId,
         XYNE_SPACES_AGENT_TOKEN: agentToken,
+        // The run's user, for Spaces' Claw user door (xyne-spaces-client.ts): only beside the agent token.
+        XYNE_SPACES_CLAW_USER_TOKEN: agentToken ? ((credentials["clawUserToken"] as string | undefined) ?? "") : "",
         XYNE_SPACES_WORKSPACE_ID: workspaceId,
-        // Spaces data this child reads comes back encrypted to Claw's data plane (xyne-claw-shared mcp/spaces-transit-lane.ts).
-        ...(agentToken && SPACES_TRANSIT_VERSION ? { XYNE_SPACES_TRANSIT_LANE: SPACES_TRANSIT_VERSION } : {}),
         XYNE_SPACES_AUTH_MODE: authMode,
+        // claw-auth's host relay (canvas, attachment ingest) for this call.
+        XYNE_SPACES_HOST_TOKEN: (credentials["hostToken"] as string | undefined) ?? "",
         XYNE_USER_ID: userId,
         // Bench lane — set ONLY when the cred lane stamped directVespa + the
         // benchmark Vespa endpoint on this session. Direct-query the bench

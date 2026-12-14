@@ -624,19 +624,26 @@ export interface ConnectionActor {
   userId: string;
 }
 
+/** The person acting (the scope token's owner): their org and id. */
+export async function connectionActor(userId: string): Promise<ConnectionActor> {
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { orgId: true } });
+  if (!user?.orgId) throw new Error(`no org for user ${userId}`);
+  return { orgId: user.orgId, userId };
+}
+
 const MCP_SCOPE_TOKEN_TTL_SECONDS = 120;
 /** A tool call or a cold server start can take long; the data plane has its own limits. */
 const MCP_TIMEOUT_MS = 10 * 60_000;
 
-/** A scope token for one MCP row, owned by the acting person. */
-function connectionScopeToken(actor: ConnectionActor, credential: CredentialScope): string {
+/** A scope token for one MCP row (none for a Spaces call), owned by the acting person. */
+function connectionScopeToken(actor: ConnectionActor, credential: CredentialScope | undefined): string {
   if (!CONFIG.clawEncryptionUrl) throw new DataPlaneError(503, "CLAW_ENCRYPTION_URL not configured");
   return mintEncryptionScopeToken({
     sessionId: `mcp-${randomUUID()}`,
     orgId: actor.orgId,
     userId: actor.userId,
     ops: ["decrypt", "encrypt"],
-    creds: [credential],
+    creds: credential ? [credential] : [],
     ttlSeconds: MCP_SCOPE_TOKEN_TTL_SECONDS,
   });
 }
@@ -671,6 +678,24 @@ export async function executeApproved(input: {
   };
   const headers = { [ENCRYPTION_SCOPE_TOKEN_HEADER]: connectionScopeToken(input.actor, input.credential) };
   return (await call("/v1/mcp/execute", body, z.object({ result: McpToolResult }), headers, MCP_TIMEOUT_MS)).result;
+}
+
+const SpacesCallResult = z.object({
+  isError: z.boolean().optional(),
+  httpStatus: z.number().int().optional(),
+  facts: z.record(z.string(), z.string()).optional(),
+});
+export type SpacesCallResult = z.infer<typeof SpacesCallResult>;
+
+/**
+ * A Spaces tool call claw-auth makes (an approved write): POST /v1/mcp/execute with the `spacesUser`
+ * proof. It runs as the person whose Claw user token rides in `dispatch`, with no stored credential,
+ * and the data plane answers facts only, never the result's text.
+ */
+export async function executeSpacesCall(input: { actor: ConnectionActor; dispatch: DispatchRequest; argsJson: string }): Promise<SpacesCallResult> {
+  const body = { dispatch: input.dispatch, argsJson: input.argsJson, proof: { spacesUser: true } };
+  const headers = { [ENCRYPTION_SCOPE_TOKEN_HEADER]: connectionScopeToken(input.actor, undefined) };
+  return (await call("/v1/mcp/execute", body, z.object({ result: SpacesCallResult }), headers, MCP_TIMEOUT_MS)).result;
 }
 
 const ToolDescriptorShape = z.object({

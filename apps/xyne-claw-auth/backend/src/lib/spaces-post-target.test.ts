@@ -1,37 +1,40 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const interact = vi.fn();
-vi.mock("xyne-claw-shared/mcp/xyne-spaces-client", () => ({ interact: (...args: unknown[]) => interact(...args) }));
+const spaces = {
+  getConversationMeta: vi.fn(),
+  listClawMessages: vi.fn(),
+  getUsersByIds: vi.fn(),
+  channelInfo: vi.fn(),
+};
+vi.mock("xyne-claw-shared/mcp/spaces-api/conversations", () => ({ getConversationMeta: spaces.getConversationMeta }));
+vi.mock("xyne-claw-shared/mcp/spaces-api/messages", () => ({ listClawMessages: spaces.listClawMessages }));
+vi.mock("xyne-claw-shared/mcp/spaces-api/users", () => ({ getUsersByIds: spaces.getUsersByIds }));
+vi.mock("xyne-claw-shared/mcp/spaces-api/channels", () => ({ channelInfo: spaces.channelInfo }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 
 const { getSpacesPostTarget, spacesConversationExists, directMessageMemberIds, looksLikeMemberIdList } = await import("./spaces-post-target.js");
 
 const auth = { token: "t", workspaceId: "ws" };
-const rowsFor: Record<string, unknown[]> = {
-  conversation: [{ conversationId: "eed03881", channelId: "ch-general" }],
-  message: [{ content: "<p>Build agents</p>", senderId: "usr-samit" }],
-  user: [{ name: "Samit Barai" }],
-  channel: [{ name: "general" }],
-};
 
 beforeEach(() => {
-  interact.mockReset();
-  interact.mockImplementation(async (ast: { model: string }) => rowsFor[ast.model] ?? []);
+  spaces.getConversationMeta.mockReset().mockResolvedValue({ conversationId: "eed03881", channelId: "ch-general" });
+  spaces.listClawMessages.mockReset().mockResolvedValue([{ content: "<p>Build agents</p>", senderId: "usr-samit" }]);
+  spaces.getUsersByIds.mockReset().mockResolvedValue([{ name: "Samit Barai" }]);
+  spaces.channelInfo.mockReset().mockResolvedValue([{ name: "general", scopeType: "DEFAULT" }]);
 });
 
 describe("getSpacesPostTarget", () => {
-  it("resolves a thread's channel, author and opening post through the query gateway", async () => {
+  it("resolves a thread's channel, author and opening post", async () => {
     await expect(getSpacesPostTarget({ conversationId: "eed03881" }, auth)).resolves.toEqual({
       channelName: "general",
       thread: { author: "Samit Barai", html: "<p>Build agents</p>" },
     });
-    expect(interact.mock.calls.map((c) => (c[0] as { model: string }).model)).toEqual(["conversation", "message", "user", "channel"]);
-    expect(interact.mock.calls.every((c) => c[1] === auth)).toBe(true);
+    expect(spaces.channelInfo).toHaveBeenCalledWith(["ch-general"], auth);
   });
 
   it("names a channel target and returns null when the gateway fails", async () => {
     await expect(getSpacesPostTarget({ channelId: "ch-general" }, auth)).resolves.toEqual({ channelName: "general" });
-    interact.mockRejectedValue(new Error("Spaces API 500"));
+    spaces.channelInfo.mockRejectedValue(new Error("Spaces API 500"));
     await expect(getSpacesPostTarget({ channelId: "ch-general" }, auth)).resolves.toBeNull();
   });
 });
@@ -39,26 +42,23 @@ describe("getSpacesPostTarget", () => {
 describe("spacesConversationExists", () => {
   it("is true for a found conversation, false for none, null on error", async () => {
     await expect(spacesConversationExists("eed03881", auth)).resolves.toBe(true);
-    interact.mockResolvedValueOnce([]);
+    spaces.getConversationMeta.mockResolvedValueOnce(undefined);
     await expect(spacesConversationExists("missing", auth)).resolves.toBe(false);
-    interact.mockRejectedValueOnce(new Error("boom"));
+    spaces.getConversationMeta.mockRejectedValueOnce(new Error("boom"));
     await expect(spacesConversationExists("x", auth)).resolves.toBeNull();
   });
 });
 
 describe("direct messages", () => {
   it("resolves the other members' names and never returns the id-list name", async () => {
-    interact.mockImplementation(async (ast: { model: string; where: { id: { equals?: string; in?: string[] } } }) => {
-      if (ast.model === "channel") return [{ name: "usr-anurag000000000,usr-venkat00000000", scopeType: "DM" }];
-      if (ast.model === "user") return (ast.where.id.in ?? []).map((id) => ({ name: id === "usr-venkat00000000" ? "Venkatesan S" : "Anurag Dwivedi" }));
-      return [];
-    });
+    spaces.channelInfo.mockResolvedValue([{ name: "usr-anurag000000000,usr-venkat00000000", scopeType: "DM" }]);
+    spaces.getUsersByIds.mockImplementation(async (ids: string[]) =>
+      ids.map((id) => ({ name: id === "usr-venkat00000000" ? "Venkatesan S" : "Anurag Dwivedi" })),
+    );
     await expect(getSpacesPostTarget({ channelId: "dm-1" }, auth, "usr-anurag000000000")).resolves.toEqual({
       channelName: null,
       directMessage: { with: ["Venkatesan S"] },
     });
-    const userQuery = interact.mock.calls.find((c) => (c[0] as { model: string }).model === "user")?.[0] as { where: { id: { in: string[] } } };
-    expect(userQuery.where.id.in).toEqual(["usr-venkat00000000"]);
   });
 
   it("recognises DMs by scope type or by an id-list name, and leaves normal channels alone", () => {

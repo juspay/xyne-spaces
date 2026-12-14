@@ -16,6 +16,9 @@ export const xyneSpacesAppToolsAdapter: StdioMcpAdapter = {
   // Tools that run without approval. Every other tool, including any the server adds later, asks.
   readTools: [
     "spaces-whoami",
+    "spaces-vespa-search",
+    "spaces-corpus-scan",
+    "spaces-evidence-pack",
     "spaces-my-items",
     "spaces-saved-views",
     "spaces-workflow-stats",
@@ -90,6 +93,8 @@ export const xyneSpacesAppToolsAdapter: StdioMcpAdapter = {
         XYNE_SPACES_TOKEN: appToken,
         XYNE_SPACES_AUTH_MODE: "app",
         XYNE_USER_ID: userId,
+        // claw-auth's host relay (canvas, attachment ingest) for this call.
+        XYNE_SPACES_HOST_TOKEN: (credentials["hostToken"] as string | undefined) ?? "",
       },
     };
   },

@@ -69,7 +69,7 @@ import { createLogger } from "../logger.js";
 import { internalServiceHeaders } from "../lib/internal-service-auth.js";
 import { callerService, serviceAuthHeaders } from "../lib/service-assertion.js";
 import { cancelRun, consumeRunStream, runFor, type RunFor } from "../lib/run-control.js";
-import { spacesAuthFromHeaders } from "../lib/spaces-request-auth.js";
+import { clawUserTokenFromRequest, rememberRunClawUserToken, spacesAuthFromHeaders } from "../lib/spaces-request-auth.js";
 import { revealAnswerBody, revealProgressBody } from "../lib/reveal-answer.js";
 /** /webhook/progress's handling, loaded when first needed (webhook.ts is a large module). */
 const runProgress = async (body: Record<string, unknown>) => (await import("./webhook.js")).handleRunProgress(body);
@@ -1140,6 +1140,9 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
         return;
       }
     }
+    // Spaces' token for this user's run, kept by the run id before dispatch so every Spaces
+    // call the run makes can go as them.
+    await rememberRunClawUserToken(runSessionId, clawUserTokenFromRequest(req));
 
     // Branched PI session clone (regenerate / edit-user).
     if (cloneSourcePiConversationId && assistantMsg && cloneOwnerSlug && cloneOwnerSlug !== slug) {
@@ -1700,7 +1703,6 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
     // has no resolver of its own, so resolve it here and ship the block in the
     // envelope — otherwise a run with context could only go to the server.
     let attachedContextPrefix = '';
-    let attachedContextFiles: Array<{ path: string; content: string }> = [];
     if (Array.isArray(forwardedAttachedContext) && forwardedAttachedContext.length > 0) {
       try {
         const { buildAttachedContextPayload, normalizeAttachedContext } = await import(
@@ -1717,7 +1719,6 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
         if (auth && normalized.items.length > 0) {
           const payload = await buildAttachedContextPayload(normalized.items, auth, { userId });
           attachedContextPrefix = payload.promptPrefix ?? '';
-          attachedContextFiles = payload.contextFiles ?? [];
         }
       } catch (err) {
         log.warn(`[run-stream] attached context resolution failed: ${errMsg(err)}`);
@@ -1751,8 +1752,7 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
     // writes those into the run's workspace.
     const contextResolved =
       !(Array.isArray(forwardedAttachedContext) && forwardedAttachedContext.length > 0) ||
-      Boolean(attachedContextPrefix) ||
-      attachedContextFiles.length > 0;
+      Boolean(attachedContextPrefix);
     const harnessEligible =
       workspaceRun ||
       ((!isTaskCommandRun || localSandboxRequested) &&

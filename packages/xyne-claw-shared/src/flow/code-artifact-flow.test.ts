@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildChartFlow, buildCodeFlow, buildDiffFlow, buildTicketFlow, buildTicketProposalFlow } from "./builder.js";
+import { buildChartFlow, buildCodeFlow, buildDiffFlow, buildTicketProposalFlow } from "./builder.js";
 
 describe("buildCodeFlow", () => {
   it("emits one static code component with no action surface", () => {
@@ -84,37 +84,6 @@ describe("buildDiffFlow", () => {
     const { patch } = flow.components[0]?.props as { patch: string };
     expect(patch.length).toBeLessThan(huge.length);
     expect(patch.endsWith("… diff truncated")).toBe(true);
-  });
-});
-
-describe("buildTicketFlow", () => {
-  it("emits a static ticket component carrying only server-derived fields", () => {
-    const flow = buildTicketFlow({
-      xyneId: "XYS-0441",
-      title: "Fix Android push: stale FCM token after SDK bump",
-      status: "TODO",
-      priority: "HIGH",
-      eta: "2026-02-02T00:00:00.000Z",
-      url: "/chat/dir/c1/conv1/tkt1",
-    });
-    expect(flow.components).toHaveLength(1);
-    expect(flow.components[0]).toMatchObject({
-      id: "ticket",
-      type: "ticket",
-      props: { xyneId: "XYS-0441", status: "TODO", priority: "HIGH" },
-    });
-    expect(flow.data).toBeUndefined();
-  });
-
-  it("omits eta when the ticket has no due date", () => {
-    const flow = buildTicketFlow({
-      xyneId: "XYS-0442",
-      title: "No due date",
-      status: "STARTED",
-      priority: "LOW",
-      url: "/chat/dir/c1/conv1/tkt2",
-    });
-    expect(flow.components[0]?.props).not.toHaveProperty("eta");
   });
 });
 

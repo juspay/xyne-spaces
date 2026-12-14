@@ -572,7 +572,7 @@ pdb:
 {{- define "xyne-root.appValues.xyne-claw-mcp-service" -}}
 {{- $root := .root }}
 {{- $v := include "xyne-root.appBase" (dict "root" $root "xyneImage" true "pool" "general") | fromYaml }}
-{{- $env := dict "SPACES_BACKEND_URL" "http://xyne-backend" }}
+{{- $env := dict "SPACES_BACKEND_URL" "http://xyne-backend" "XYNE_CLAW_AUTH_URL" "http://xyne-claw-auth:3003" "PUBLIC_SPACES_URL" (include "xyne-root.publicUrl" $root) }}
 {{- $env = mergeOverwrite $env (include "xyne-root.otelEnv" (dict "root" $root) | fromYaml) }}
 {{- $_ := set $v "env" $env }}
 {{- toYaml $v }}
