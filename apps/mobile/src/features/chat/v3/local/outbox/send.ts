@@ -35,6 +35,9 @@ const NO_RUN = '';
 const isRejection = (error: unknown): boolean =>
   !(error && typeof error === 'object' && (error as { type?: unknown }).type === 'zero');
 
+const messageOf = (error: unknown): string =>
+  error && typeof error === 'object' && 'message' in error ? String(error.message) : String(error);
+
 const connectionOf = (zero: Zero): ZeroStateName =>
   zero.connection.state.current.name as ZeroStateName;
 
@@ -64,35 +67,45 @@ export function fireOutbox(
     }
   };
 
+  const send = (): void => {
+    const now = outboxEntry(db, messageId);
+    if (now?.state === 'sending' && now.runId === RUN_ID && now.timestamp === timestamp) {
+      dispatchOutbox(zero, entry, timestamp, explicitAttachments, settle);
+    }
+  };
+  // If loading fails the message waits as `queued` for the next try.
+  const loadThenSend = (): void => {
+    hydrateThread(zero, entry).then(send, () => settle({ state: 'queued' }));
+  };
+
   if (entry.kind === 'channel') {
-    dispatchOutbox(zero, entry, timestamp, explicitAttachments, settle);
+    // A channel message's mutator reads only its channel from Zero's memory, so it is sent at
+    // once. After a restart, before anything has loaded the channel, it throws without pushing:
+    // then the channel is loaded and the message sent once more.
+    dispatchOutbox(zero, entry, timestamp, explicitAttachments, settle, loadThenSend);
     return;
   }
   // A reply's mutator reads its thread and channel from Zero's memory and throws without pushing
   // when they are not there, as after a restart before the thread is opened. So they are loaded
-  // first; if that fails the reply waits as `queued` for the next try.
-  hydrateThread(zero, entry).then(
-    () => {
-      const now = outboxEntry(db, messageId);
-      if (now?.state === 'sending' && now.runId === RUN_ID && now.timestamp === timestamp) {
-        dispatchOutbox(zero, entry, timestamp, explicitAttachments, settle);
-      }
-    },
-    () => settle({ state: 'queued' }),
-  );
+  // first.
+  loadThenSend();
 }
 
 async function hydrateThread(zero: Zero, entry: OutboxEntry): Promise<void> {
-  const conversation = queries.getConversationById({ conversationId: entry.conversationId });
+  // A new conversation (a channel message) does not exist yet: only its channel is read.
+  const conversation =
+    entry.kind === 'channel'
+      ? null
+      : queries.getConversationById({ conversationId: entry.conversationId });
   const channel = queries.getChannelById({ channelId: entry.channelId });
   const [haveConversation, haveChannel] = await Promise.all([
-    zero.run(conversation),
+    conversation ? zero.run(conversation) : true,
     zero.run(channel),
   ]);
   if (haveConversation && haveChannel) return;
   await withTimeout(
     Promise.all([
-      zero.run(conversation, { type: 'complete' }),
+      conversation && zero.run(conversation, { type: 'complete' }),
       zero.run(channel, { type: 'complete' }),
     ]),
     HYDRATE_MS,
@@ -105,6 +118,8 @@ function dispatchOutbox(
   timestamp: number,
   explicitAttachments: boolean,
   settle: (patch: Partial<OutboxEntry>) => void,
+  /** First try of a channel message: its channel was not in Zero's memory, so nothing was sent. */
+  onChannelMissing?: () => void,
 ): void {
   const { messageId } = entry;
   const attachmentIds = (entry.attachments ?? []).map(a => a.attachmentId);
@@ -145,15 +160,25 @@ function dispatchOutbox(
 
   // A `zero` error on the client half means Zero turned the mutation away (offline, or in its
   // error state) without running it, so Zero will not replay it: it waits as `queued` again.
-  const failClient = (error: unknown): void =>
-    settle({ state: isRejection(error) ? 'failed' : 'queued' });
+  const channelMissing = (error: unknown): boolean =>
+    onChannelMissing !== undefined && /Channel doesn't exist/.test(messageOf(error));
+  const failClient = (error: unknown): void => {
+    if (onChannelMissing && channelMissing(error)) onChannelMissing();
+    else settle({ state: isRejection(error) ? 'failed' : 'queued' });
+  };
+  const missedChannel = mutation.client.then(
+    r => r.type === 'error' && channelMissing(r.error),
+    channelMissing,
+  );
   // A `zero` error on the server half means Zero lost its connection with the mutation
   // outstanding: it may replay it on reconnect, and this send will never hear the answer. The
   // entry stays `sending`, so it cannot be deleted or retried while it may still land, but as no
-  // run's send, so the outbox sender checks the server before it sends it again.
+  // run's send, so the outbox sender checks the server before it sends it again. When the
+  // client half found no channel, the server half repeats that error and the retry answers.
   const failServer = (error: unknown): void =>
-    settle(isRejection(error) ? { state: 'failed' } : { runId: NO_RUN });
-  // The server half never resolves when the client half fails.
+    void missedChannel.then(missed => {
+      if (!missed) settle(isRejection(error) ? { state: 'failed' } : { runId: NO_RUN });
+    });
   mutation.client.then(r => r.type === 'error' && failClient(r.error), failClient);
   mutation.server.then(
     r => (r.type === 'error' ? failServer(r.error) : settle({ state: 'accepted' })),
