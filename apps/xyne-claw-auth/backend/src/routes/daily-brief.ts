@@ -1,9 +1,11 @@
 import { Router, type Request, type Response } from "express";
+import { randomUUID } from "node:crypto";
 import { prisma } from "../db.js";
 import { getRequesterId, getOrgId, isClawAdmin, isOrgAdmin , requireRequester} from "../middleware/agent-acl.js";
 import { asyncHandler, ok, badRequest, unauthorized, forbidden } from "../lib/http.js";
 import { createLogger } from "../logger.js";
 import { CONFIG } from "../config.js";
+import { clawUserTokenFromRequest, rememberRunClawUserToken } from "../lib/spaces-request-auth.js";
 import {
   userAgentInstructionRepository,
   generatedContentRepository,
@@ -220,6 +222,11 @@ router.post("/regenerate", async (req: Request, res: Response) => {
     res.status(401).json({ success: false, error: "Unauthorized" });
     return;
   }
+  // Spaces' token for this user's brief: the run gets its id up front and the token is kept
+  // under it, so the brief's Spaces calls go as the user.
+  const clawUserToken = clawUserTokenFromRequest(req);
+  const runSessionId = clawUserToken ? randomUUID() : undefined;
+  if (runSessionId) await rememberRunClawUserToken(runSessionId, clawUserToken);
 
   res.writeHead(200, {
     "Content-Type": "text/event-stream",
@@ -264,6 +271,7 @@ router.post("/regenerate", async (req: Request, res: Response) => {
       signal: abort.signal,
       trigger: "regenerate",
       attempt,
+      ...(runSessionId ? { sessionId: runSessionId } : {}),
       onProgress: (label) => send("progress", { label }),
     });
     if (result) {

@@ -8,7 +8,13 @@ import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+// Spaces rounds are stubbed per test; everything else in the module is real.
+vi.mock("xyne-claw-shared/mcp/spaces-tools/servers", async (importOriginal) => {
+  const real = await importOriginal<typeof import("xyne-claw-shared/mcp/spaces-tools/servers")>();
+  return { ...real, callSpacesTool: vi.fn(real.callSpacesTool) };
+});
 
 const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
 const PRIVATE_PEM = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
@@ -26,6 +32,8 @@ const { checkLaunch } = await import("xyne-claw-mcp-common/launch-policy");
 const { bodyHash, MCP_SERVICE_PATHS } = await import("xyne-claw-shared/mcp/protocol");
 const { poolCloseAll, poolStats } = await import("./pool.js");
 const { createMcpServiceClient, McpServiceError } = await import("xyne-claw-shared/mcp/client");
+
+const { callSpacesTool } = await import("xyne-claw-shared/mcp/spaces-tools/servers");
 
 const FIXTURE = path.join(path.dirname(fileURLToPath(import.meta.url)), "__fixtures__", "echo-server.mjs");
 
@@ -297,6 +305,57 @@ describe("xyne-claw-mcp service", () => {
     const err = await mcpExecutor().callTool(req("u7:echo", "", { serverType: "echo-missing" })).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(McpServiceError);
     expect((err as InstanceType<typeof McpServiceError>).code).toBe("tool-error");
+  });
+});
+
+describe("Spaces dispatches", () => {
+  const dp = { iss: "xyne-claw-data-plane", kid: "dp-1" };
+  const claw = { iss: "xyne-claw-auth", kid: "claw-1" };
+  const d = MCP_SERVICE_PATHS.dispatch;
+  const BODY = { k: 0, method: "POST", path: "/api/tickets/claw", digest: "dg", status: 200, answer: {} };
+  const SPACES = { round: 2, lane: "1", opened: {}, sealed: { "1": { digest: "dg", envelope: "env" } }, record: { gets: [], bodies: [BODY], host: [] } };
+  const spacesBody = (extra: Record<string, unknown> = {}, serverType = "xyne-spaces") => ({
+    session: { key: "u20:xyne-spaces", serverType, fingerprint: "" },
+    connector: { serverType, credentials: { inline: { url: "http://127.0.0.1:9", token: "t" } } },
+    tool: "spaces-whoami",
+    arguments: {},
+    flags: {},
+    ...extra,
+  });
+  const post = (caller: typeof dp, value: unknown) => {
+    const body = JSON.stringify(value);
+    return rawPostJson(d, body, signedBy(caller, caller === dp ? ENC_PRIVATE_PEM : PRIVATE_PEM, d, body));
+  };
+
+  it.each([
+    ["a call from claw-auth", claw, spacesBody(), 403],
+    ["a call record from claw-auth", claw, spacesBody({ spaces: SPACES }), 400],
+    ["a data plane call without a record", dp, spacesBody(), 400],
+    ["a malformed record", dp, spacesBody({ spaces: { ...SPACES, sealed: { first: "x" } } }), 400],
+    ["a sealed envelope without its digest", dp, spacesBody({ spaces: { ...SPACES, sealed: { "1": "env" } } }), 400],
+    ["a body entry without its digest", dp, spacesBody({ spaces: { ...SPACES, record: { ...SPACES.record, bodies: [{ ...BODY, digest: undefined }] } } }), 400],
+    ["a record for another server type", dp, { ...dispatchBody("u21:echo", "s", {}), spaces: SPACES }, 400],
+  ])("refuses %s", async (_name, caller, value, status) => {
+    expect((await post(caller, value)).status).toBe(status);
+  });
+
+  it.each([["claw-auth", claw], ["the data plane", dp]])("lists the static tools for %s", async (_name, caller) => {
+    const { status, json } = await post(caller, spacesBody({ action: "list", tool: "" }));
+    expect(status).toBe(200);
+    expect((json["result"] as { tools: Array<{ name: string }> }).tools.map((t) => t.name)).toContain("spaces-whoami");
+  });
+
+  const NEEDS = { open: ["ENC:v1|tk-1|AAAA"], seal: [], door: false, record: { gets: [{ key: "GET http://127.0.0.1:9/x", status: 200, answer: { a: "ENC:v1|tk-1|AAAA" } }], bodies: [], host: [] } };
+  it.each([
+    ["needs", { needs: NEEDS }, 200, { ok: true, needs: NEEDS }],
+    ["a result's facts", { result: { content: [{ type: "text", text: "Created PLAT-1" }], _meta: { facts: { id: "PLAT-1", title: "sealed" } } } }, 200, { ok: true, result: { content: "Created PLAT-1", facts: { id: "PLAT-1" } } }],
+    ["a tool error's status", { result: { isError: true, content: [{ type: "text", text: "not found" }], _meta: { httpStatus: 404 } } }, 502, { ok: false, code: "tool-error", error: "not found", httpStatus: 404 }],
+    ["a replay divergence", new Error("replay diverged after a write"), 502, { ok: false, code: "tool-error", error: "replay diverged after a write" }],
+  ])("passes on %s", async (_name, round, status, reply) => {
+    if (round instanceof Error) vi.mocked(callSpacesTool).mockRejectedValueOnce(round);
+    else vi.mocked(callSpacesTool).mockResolvedValueOnce(round as Awaited<ReturnType<typeof callSpacesTool>>);
+    expect(await post(dp, spacesBody({ spaces: SPACES }))).toEqual({ status, json: reply });
+    expect(vi.mocked(callSpacesTool)).toHaveBeenLastCalledWith("xyne-spaces", expect.objectContaining({ transport: "stdio" }), "spaces-whoami", {}, undefined, SPACES);
   });
 });
 

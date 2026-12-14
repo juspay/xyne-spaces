@@ -55,7 +55,7 @@
 * Opening more actions for stored message <messageAlias> in channel <channelAlias> for user <userAlias> in open thread
 * clicking on "[data-testid='hover-action-delete-message']"
 * clicking on "[data-testid='confirm-delete-message']"
-* waiting for zero sync to settle fast
+* waiting for sync engine to settle fast
 
 # Closing thread panel
 * clicking on "[data-testid='thread-panel'] button[aria-label='Close thread panel' i]"

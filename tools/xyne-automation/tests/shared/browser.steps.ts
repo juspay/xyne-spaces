@@ -152,6 +152,8 @@ async function uploadDraftAttachment(
 const FIXTURE_FILES_DIR = path.resolve(__dirname, '../../fixtures/files');
 
 const SIDEBAR_NAVIGATION_TIMEOUT_MS = 10000;
+// How long the URL must stay unchanged before the post-sign-in redirects count as done.
+const URL_SETTLE_MS = 1000;
 
 async function getSidebarDestinationPath(page: Page, item: Locator): Promise<string> {
   const href = await item.getAttribute('href');
@@ -220,12 +222,29 @@ async function waitForPath(page: Page, expectedPath: string): Promise<void> {
   );
 }
 
+// After sign-in the app walks / -> /<workspace> -> /<workspace>/ai -> /<workspace>/ai/chat/new on
+// the client, the last hop ~0.5s after the sidebar mounts. A route change closes the "More"
+// popover, so opening it before the walk ends leaves the step clicking a closing menu.
+async function waitForUrlToSettle(page: Page): Promise<void> {
+  const deadline = Date.now() + SIDEBAR_NAVIGATION_TIMEOUT_MS;
+  let url = page.url();
+  let stableSince = Date.now();
+  while (Date.now() - stableSince < URL_SETTLE_MS && Date.now() < deadline) {
+    await page.waitForTimeout(100);
+    if (page.url() !== url) {
+      url = page.url();
+      stableSince = Date.now();
+    }
+  }
+}
+
 // Navigates through a sidebar toolbar link, first pinning it to the toolbar
 // when it currently lives in the "More" overflow.
 async function navigateViaSidebar(page: Page, itemId: string): Promise<void> {
   // Wait for the sidebar to be mounted before deciding toolbar vs overflow.
   const moreTrigger = page.locator("[data-testid='nav-more']").first();
   await moreTrigger.waitFor({ state: 'visible' });
+  await waitForUrlToSettle(page);
 
   // Scope to links: the bottom Support popover button also uses nav-support.
   const toolbarItem = page.locator(`a[data-testid='nav-${itemId}']`).first();
@@ -362,6 +381,15 @@ export default class BrowserSteps {
     const resolvedText = resolveStoredText(text);
 
     await testContext.activePage.getByText(resolvedText, { exact: false }).first().click();
+  }
+
+  // Picks from an open select/listbox (e.g. a Radix Select in a portal). Matching role="option"
+  // skips the trigger buttons and hidden native <option>s that carry the same label.
+  @Step('clicking option <text>')
+  public async clickOption(text: string): Promise<void> {
+    const resolvedText = resolveStoredText(text);
+
+    await testContext.activePage.getByRole('option', { name: resolvedText, exact: true }).click();
   }
 
   @Step('clicking button with text <text>')
@@ -653,40 +681,40 @@ export default class BrowserSteps {
     await testContext.activePage.waitForLoadState('load', { timeout: 30000 });
   }
 
-  @Step('waiting for zero sync to settle')
-  public async waitForZeroSyncToSettle(): Promise<void> {
+  @Step('waiting for sync engine to settle')
+  public async waitForSyncEngineToSettle(): Promise<void> {
     // The bridge is dormant by default - patches do effectively nothing while
     // inactive. Calling activate() flips the bookkeeping on, then we poll
     // isSettled until 400ms of WebSocket silence have passed.
     const page = testContext.activePage;
     await page.evaluate(() => {
-      // biome-ignore lint/suspicious/noTsIgnore: __zeroSync injected via addInitScript
-      // @ts-ignore - __zeroSync is injected before page load
-      if (typeof window.__zeroSync !== 'undefined') window.__zeroSync.activate();
+      // biome-ignore lint/suspicious/noTsIgnore: __syncEngine injected via addInitScript
+      // @ts-ignore - __syncEngine is injected before page load
+      if (typeof window.__syncEngine !== 'undefined') window.__syncEngine.activate();
     });
     await page.waitForFunction(
-      // biome-ignore lint/suspicious/noTsIgnore: __zeroSync injected via addInitScript
-      // @ts-ignore - __zeroSync is injected before page load
-      () => typeof window.__zeroSync !== 'undefined' && window.__zeroSync.isSettled(400),
+      // biome-ignore lint/suspicious/noTsIgnore: __syncEngine injected via addInitScript
+      // @ts-ignore - __syncEngine is injected before page load
+      () => typeof window.__syncEngine !== 'undefined' && window.__syncEngine.isSettled(400),
       null,
       { timeout: 15000, polling: 100 }
     );
   }
 
-  @Step('waiting for zero sync to settle fast')
-  public async waitForZeroSyncToSettleFast(): Promise<void> {
+  @Step('waiting for sync engine to settle fast')
+  public async waitForSyncEngineToSettleFast(): Promise<void> {
     // Fast variant: only waits 150ms of WebSocket silence (62% faster than default).
     // Use for simple operations like message sends where full 400ms is overkill.
     const page = testContext.activePage;
     await page.evaluate(() => {
-      // biome-ignore lint/suspicious/noTsIgnore: __zeroSync injected via addInitScript
-      // @ts-ignore - __zeroSync is injected before page load
-      if (typeof window.__zeroSync !== 'undefined') window.__zeroSync.activate();
+      // biome-ignore lint/suspicious/noTsIgnore: __syncEngine injected via addInitScript
+      // @ts-ignore - __syncEngine is injected before page load
+      if (typeof window.__syncEngine !== 'undefined') window.__syncEngine.activate();
     });
     await page.waitForFunction(
-      // biome-ignore lint/suspicious/noTsIgnore: __zeroSync injected via addInitScript
-      // @ts-ignore - __zeroSync is injected before page load
-      () => typeof window.__zeroSync !== 'undefined' && window.__zeroSync.isSettled(150),
+      // biome-ignore lint/suspicious/noTsIgnore: __syncEngine injected via addInitScript
+      // @ts-ignore - __syncEngine is injected before page load
+      () => typeof window.__syncEngine !== 'undefined' && window.__syncEngine.isSettled(150),
       null,
       { timeout: 10000, polling: 50 }
     );
@@ -1605,24 +1633,24 @@ export default class BrowserSteps {
     message.id = messageId;
   }
 
-  @Step('sending zero mutation <mutationName> with args <mutationArgs>')
-  public async sendZeroMutation(mutationName: string, mutationArgs: string): Promise<void> {
+  @Step('sending sync mutation <mutationName> with args <mutationArgs>')
+  public async sendSyncMutation(mutationName: string, mutationArgs: string): Promise<void> {
     testContext.lastResponse = await testContext.activePage.request.post(
       `${config.dashboard.baseUrl}/api/zero/push-fallback`,
       { data: { name: mutationName, args: parseStepArgs(mutationArgs) }, timeout: 60000 }
     );
   }
 
-  @Step('verifying zero mutation succeeded')
-  public async verifyZeroMutationSucceeded(): Promise<void> {
-    const body = await this.readZeroMutationResult();
+  @Step('verifying sync mutation succeeded')
+  public async verifySyncMutationSucceeded(): Promise<void> {
+    const body = await this.readSyncMutationResult();
     assert.equal(body.success, true, `Expected mutation to succeed, got ${JSON.stringify(body)}.`);
   }
 
   // `expectedError` may list alternatives as `a|b` when more than one guard can refuse first.
-  @Step('verifying zero mutation was rejected with <expectedError>')
-  public async verifyZeroMutationRejected(expectedError: string): Promise<void> {
-    const body = await this.readZeroMutationResult();
+  @Step('verifying sync mutation was rejected with <expectedError>')
+  public async verifySyncMutationRejected(expectedError: string): Promise<void> {
+    const body = await this.readSyncMutationResult();
     assert.equal(
       body.success,
       false,
@@ -1636,9 +1664,9 @@ export default class BrowserSteps {
   }
 
   // push-fallback answers HTTP 200 and reports mutator/ACL rejections in the body.
-  private async readZeroMutationResult(): Promise<{ success?: boolean; message?: string }> {
+  private async readSyncMutationResult(): Promise<{ success?: boolean; message?: string }> {
     const response = testContext.lastResponse;
-    assert.ok(response, 'Expected a zero mutation response to be available.');
+    assert.ok(response, 'Expected a sync mutation response to be available.');
     assert.equal(
       response.status(),
       200,

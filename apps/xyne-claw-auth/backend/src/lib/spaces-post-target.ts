@@ -1,4 +1,8 @@
-import { interact, type QueryAST, type SpacesAuthContext } from "xyne-claw-shared/mcp/xyne-spaces-client";
+import type { SpacesAuthContext } from "xyne-claw-shared/mcp/xyne-spaces-client";
+import { channelInfo } from "xyne-claw-shared/mcp/spaces-api/channels";
+import { getConversationMeta } from "xyne-claw-shared/mcp/spaces-api/conversations";
+import { listClawMessages } from "xyne-claw-shared/mcp/spaces-api/messages";
+import { getUsersByIds } from "xyne-claw-shared/mcp/spaces-api/users";
 import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
 
@@ -25,18 +29,9 @@ export function directMessageMemberIds(channel: { name?: string | null; scopeTyp
     : [];
 }
 
-async function first<T>(query: QueryAST, auth: SpacesAuthContext): Promise<T | undefined> {
-  const rows = (await interact(query, auth)) as T[] | undefined;
-  return Array.isArray(rows) ? rows[0] : undefined;
-}
-
 export async function spacesConversationExists(conversationId: string, auth: SpacesAuthContext): Promise<boolean | null> {
   try {
-    const conv = await first<{ conversationId?: string }>(
-      { model: "conversation", operation: "findMany", where: { conversationId: { equals: conversationId } }, take: 1 },
-      auth,
-    );
-    return conv !== undefined;
+    return (await getConversationMeta(conversationId, auth)) !== undefined;
   } catch (err) {
     log.warn(`[post-target] conversation-exists conversationId=${conversationId} err=${errMsg(err)}`);
     return null;
@@ -52,38 +47,19 @@ export async function getSpacesPostTarget(
     let channelId = target.channelId ?? "";
     let thread: SpacesPostTarget["thread"];
     if (target.conversationId) {
-      const conv = await first<{ channelId?: string }>(
-        { model: "conversation", operation: "findMany", where: { conversationId: { equals: target.conversationId } }, take: 1 },
-        auth,
-      );
+      const conv = await getConversationMeta(target.conversationId, auth);
       channelId = conv?.channelId ?? channelId;
-      const opening = await first<{ content?: string; senderId?: string }>(
-        {
-          model: "message",
-          operation: "findMany",
-          where: { conversationId: { equals: target.conversationId }, isDeleted: { equals: false } },
-          orderBy: [{ createdAt: "asc" }],
-          take: 1,
-        },
-        auth,
-      );
+      const [opening] = await listClawMessages({ conversationId: target.conversationId, sort: "asc", limit: 1 }, auth);
       if (opening) {
-        const sender = opening.senderId
-          ? await first<{ name?: string }>({ model: "user", operation: "findMany", where: { id: { equals: opening.senderId } }, take: 1 }, auth)
-          : undefined;
+        const sender = opening.senderId ? (await getUsersByIds([opening.senderId], auth))[0] : undefined;
         thread = { author: sender?.name ?? null, html: opening.content ?? "" };
       }
     }
-    const channel = channelId
-      ? await first<{ name?: string; scopeType?: string }>({ model: "channel", operation: "findMany", where: { id: { equals: channelId } }, take: 1 }, auth)
-      : undefined;
+    const channel = channelId ? (await channelInfo([channelId], auth))[0] : undefined;
     const memberIds = directMessageMemberIds(channel);
     if (memberIds) {
       const others = memberIds.filter((id) => id !== actingUserId);
-      const users = others.length
-        ? ((await interact({ model: "user", operation: "findMany", where: { id: { in: others } }, take: others.length }, auth)) as Array<{ name?: string }> | undefined)
-        : [];
-      const names = (Array.isArray(users) ? users : []).map((u) => u.name?.trim() ?? "").filter(Boolean);
+      const names = (await getUsersByIds(others, auth)).map((u) => u.name?.trim() ?? "").filter(Boolean);
       return { channelName: null, directMessage: { with: names }, ...(thread ? { thread } : {}) };
     }
     return { channelName: channel?.name ?? null, ...(thread ? { thread } : {}) };

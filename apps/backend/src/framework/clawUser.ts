@@ -33,14 +33,14 @@ const FUTURE_SKEW_MS = 5_000;
 
 const CLAW_PATH = /^\/([^/]+)\/claw(\/.*)?$/;
 
-/** A Claw route's address as Claw calls it as a user: `/query/claw` → `/internal/claw/user/query`; undefined for any other route. */
+/** A Claw route's address as Claw calls it as a user: `/messages/claw` → `/internal/claw/user/messages`; undefined for any other route. */
 export function clawUserPath(path: string): string | undefined {
   const match = CLAW_PATH.exec(path);
   return match ? `${CLAW_USER_PREFIX}/${match[1]}${match[2] ?? ''}` : undefined;
 }
 
 /**
- * The app route's address of a Claw user call (`/internal/claw/user/query?x` → `/api/query/claw?x`):
+ * The app route's address of a Claw user call (`/internal/claw/user/messages?x` → `/api/messages/claw?x`):
  * the encryption service's rules name the Claw routes by it.
  */
 export function clawAppAddress(originalUrl: string): string {
@@ -69,7 +69,9 @@ export function clawUserLogin(encryptFields: readonly string[]): RequestHandler 
 
       let opened: Awaited<ReturnType<ReturnType<typeof getEncryptionProvider>['openClawUserEnvelope']>>;
       try {
-        opened = await getEncryptionProvider().openClawUserEnvelope({ envelope, encryptFields: [...encryptFields] });
+        // With API client encryption off the route takes plaintext, as transformRequest leaves it.
+        const fields = config.enc.apiClientEncryptionEnabled ? [...encryptFields] : [];
+        opened = await getEncryptionProvider().openClawUserEnvelope({ envelope, encryptFields: fields });
       } catch (error) {
         logger.warn('[claw-user] envelope could not be opened', { error: error instanceof Error ? error.message : String(error) });
         return refuse(res, 'envelope not opened', req);
@@ -79,7 +81,7 @@ export function clawUserLogin(encryptFields: readonly string[]): RequestHandler 
       if (!Number.isFinite(opened.iat) || opened.iat > now + FUTURE_SKEW_MS || now - opened.iat > config.clawUser.requestMaxAgeSeconds * 1000) {
         return refuse(res, 'envelope expired', req);
       }
-      // Claw's: the envelope opened with its pinned key.
+      // Claw's: the envelope opened with its pinned key; the token inside is checked here (signature, audience, issuer).
       const claims = clawUserTokenClaims(opened.jwt);
       if (!claims) return refuse(res, 'token claims invalid', req);
 

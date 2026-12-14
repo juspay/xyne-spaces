@@ -1,4 +1,9 @@
-import { interact, spacesFetch, type SpacesAuthContext } from "xyne-claw-shared/mcp/xyne-spaces-client";
+import { spacesFetch, type SpacesAuthContext } from "xyne-claw-shared/mcp/xyne-spaces-client";
+import { getClawCall, getClawCanvasesByIds, listClawCalls, listClawCanvases } from "xyne-claw-shared/mcp/spaces-api/canvases-calls";
+import { channelInfo, listChannels } from "xyne-claw-shared/mcp/spaces-api/channels";
+import { listConversations } from "xyne-claw-shared/mcp/spaces-api/conversations";
+import { getClawMessage } from "xyne-claw-shared/mcp/spaces-api/messages";
+import { getSpacesTicket, listSpacesTickets } from "xyne-claw-shared/mcp/spaces-api/tickets";
 import { errMsg } from "../lib/errors.js";
 import { prisma } from "../db.js";
 import { getWorkspaceIdForUser } from "../lib/spaces-db.js";
@@ -64,81 +69,13 @@ export interface AttachedContextRef {
   relatedData?: Record<string, unknown>;
 }
 
-export interface ContextFile {
-  path: string;
-  content: string;
-}
-
-interface ChannelRow {
-  id: string;
-  name: string;
-  scopeType?: string;
-  visibility?: string;
-  participantCount?: number;
-  lastActivityAt?: string;
-  conversationId?: string;
-}
-
-interface TicketRow {
-  id: string;
-  title: string;
-  xyneId?: string;
-  statusV2?: string;
-  priority?: string;
-  stageName?: string;
-  description?: string;
-  conversationId?: string;
-  updatedAt?: string;
-}
-
-interface CanvasRow {
-  id: string;
-  title: string;
-  docType?: string;
-  visibility?: string;
-  updatedAt?: string;
-}
-
-interface CallRow {
-  id: string;
-  title?: string;
-  description?: string;
-  status?: string;
-  callType?: string;
-  channelId?: string;
-  startsAt?: string;
-  endsAt?: string;
-  organizerId?: string;
-  createdByUserId?: string;
-  aiSummary?: string;
-  transcript?: string;
-  updatedAt?: string;
-}
-
-interface ConversationRow {
-  callId?: string;
-  conversationId: string;
-}
-
-interface MessageRow {
-  messageId?: string;
-  conversationId: string;
-  senderId?: string;
-  content?: string;
-  createdAt?: string;
-}
-
 interface ResolvedContextSection {
   header: string;
   inlineText?: string;
-  file?: ContextFile;
-  fileCharCount?: number;
 }
 
 const MAX_CONTEXT_TOTAL = 20;
 const PER_TYPE_LIMIT = 20;
-const INLINE_THRESHOLD = 2_000;
-const TICKET_MESSAGE_LIMIT = 12;
 
 export function normalizeAttachedContext(input: unknown): { items: AttachedContextRef[]; error?: string } {
   if (input == null) return { items: [] };
@@ -268,11 +205,11 @@ export async function buildAttachedContextPayload(
     /** The run's user — artifact apps are resolved against their access. */
     userId?: string;
   },
-): Promise<{ promptPrefix?: string; contextFiles: ContextFile[] }> {
+): Promise<{ promptPrefix?: string }> {
   const threadConversationId = opts?.threadConversationId;
   const canvasViewAccessId = opts?.canvasViewAccessId;
   if (items.length === 0 && !threadConversationId && !canvasViewAccessId) {
-    return { contextFiles: [] };
+    return {};
   }
 
   const sections = await Promise.all(items.map(async (item) => {
@@ -298,15 +235,7 @@ export async function buildAttachedContextPayload(
     !threadConversationId.startsWith("scheduled_") &&
     !items.some((i) => i.threadId === threadConversationId)
   ) {
-    try {
-      sections.unshift(await resolveThreadSection(threadConversationId, auth));
-    } catch (err) {
-      const message = errMsg(err);
-      sections.unshift({
-        header: `Spaces thread (conversationId=${threadConversationId})`,
-        inlineText: `Unable to resolve thread: ${message}. Read it with \`spaces-messages\` (conversationId=${threadConversationId}).`,
-      });
-    }
+    sections.unshift(resolveThreadSection(threadConversationId));
   }
 
   // The canvas the assistant was opened from (with an optional selected section
@@ -314,15 +243,7 @@ export async function buildAttachedContextPayload(
   // the query otherwise, never explained. Fold it in as the FIRST section so
   // the agent reads the full canvas before explaining a quoted snippet.
   if (canvasViewAccessId) {
-    try {
-      sections.unshift(await resolveCanvasByViewAccessSection(canvasViewAccessId, auth));
-    } catch (err) {
-      const message = errMsg(err);
-      sections.unshift({
-        header: `Canvas (viewAccessId=${canvasViewAccessId})`,
-        inlineText: `Unable to resolve canvas: ${message}. Read it with \`spaces-read-canvas\` (viewAccessId=${canvasViewAccessId}).`,
-      });
-    }
+    sections.unshift(resolveCanvasByViewAccessSection(canvasViewAccessId));
   }
 
   const lines: string[] = [
@@ -330,16 +251,9 @@ export async function buildAttachedContextPayload(
     "",
     "I have attached the following item(s) with my message:",
   ];
-  const contextFiles: ContextFile[] = [];
 
   for (const section of sections) {
     lines.push("", `## ${section.header}`);
-    if (section.file) {
-      contextFiles.push(section.file);
-      lines.push(`Context written to \`${section.file.path}\` (${section.fileCharCount ?? section.file.content.length} chars).`);
-      lines.push("Use the Read tool to access it.");
-      continue;
-    }
     if (section.inlineText && section.inlineText.trim()) {
       lines.push(section.inlineText.trim());
       continue;
@@ -393,34 +307,22 @@ export async function buildAttachedContextPayload(
     "- Never state unverified information. When your answer draws on org data, back each claim with an inline citation token — and never repeat the same token more than once.",
   );
 
-  return {
-    promptPrefix: lines.join("\n"),
-    contextFiles,
-  };
+  return { promptPrefix: lines.join("\n") };
 }
 
 async function searchChannels(q: string, limit: number, auth?: SpacesAuthContext): Promise<ContextItem[]> {
-  const where: Record<string, unknown> = {};
-  if (q) where["name"] = { contains: q, mode: "insensitive" };
+  const { channels: rows } = await listChannels({ name: q, limit, latestConversation: true }, auth);
 
-  const rows = (await interact({
-    model: "channel",
-    operation: "findMany",
-    where,
-    orderBy: [{ lastActivityAt: "desc" }],
-    take: limit,
-  }, auth)) as ChannelRow[];
-
-  return (rows ?? []).map((row) => ({
+  return rows.map((row) => ({
     id: row.id,
     type: "channel",
     title: `#${row.name}`,
-    subtitle: [row.scopeType, row.visibility, typeof row.participantCount === "number" ? `${row.participantCount} members` : undefined]
+    subtitle: [row.scopeType, row.visibility, `${row.memberCount} members`]
       .filter((v): v is string => Boolean(v))
       .join(" · "),
-    ...((row.lastActivityAt || row.conversationId) ? { meta: {
+    ...((row.lastActivityAt || row.latestConversationId) ? { meta: {
       ...(row.lastActivityAt ? { lastActivityAt: row.lastActivityAt } : {}),
-      ...(row.conversationId ? { conversationId: row.conversationId } : {}),
+      ...(row.latestConversationId ? { conversationId: row.latestConversationId } : {}),
     } } : {}),
   }));
 }
@@ -498,23 +400,9 @@ async function searchRepositories(q: string, limit: number, auth?: SpacesAuthCon
 }
 
 async function searchTickets(q: string, limit: number, auth?: SpacesAuthContext): Promise<ContextItem[]> {
-  const where: Record<string, unknown> = {};
-  if (q) {
-    where["OR"] = [
-      { title: { contains: q, mode: "insensitive" } },
-      { xyneId: { contains: q, mode: "insensitive" } },
-    ];
-  }
+  const { tickets: rows } = await listSpacesTickets({ search: q || undefined, limit }, auth);
 
-  const rows = (await interact({
-    model: "ticket",
-    operation: "findMany",
-    where,
-    orderBy: [{ updatedAt: "desc" }],
-    take: limit,
-  }, auth)) as TicketRow[];
-
-  return (rows ?? []).map((row) => ({
+  return rows.map((row) => ({
     id: row.id,
     type: "ticket",
     title: row.xyneId ? `${row.xyneId} — ${row.title}` : row.title,
@@ -524,64 +412,36 @@ async function searchTickets(q: string, limit: number, auth?: SpacesAuthContext)
 }
 
 async function searchCanvases(q: string, limit: number, auth?: SpacesAuthContext): Promise<ContextItem[]> {
-  const where: Record<string, unknown> = {};
-  if (q) where["title"] = { contains: q, mode: "insensitive" };
+  // Canvas.title is sealed: no substring match can run on it, and no Vespa search serves this picker.
+  if (q) return [];
+  const rows = await listClawCanvases({ limit }, auth);
 
-  const rows = (await interact({
-    model: "canvas",
-    operation: "findMany",
-    where,
-    orderBy: [{ updatedAt: "desc" }],
-    take: limit,
-  }, auth)) as CanvasRow[];
-
-  return (rows ?? []).map((row) => ({
+  return rows.map((row) => ({
     id: row.id,
     type: "canvas",
-    title: row.title,
+    title: row.title ?? "(untitled canvas)",
     subtitle: [row.docType ?? "Canvas", row.visibility].filter((v): v is string => Boolean(v)).join(" · "),
   }));
 }
 
 async function searchCalls(q: string, limit: number, auth?: SpacesAuthContext): Promise<ContextItem[]> {
-  const where: Record<string, unknown> = {};
-  if (q) where["title"] = { contains: q, mode: "insensitive" };
+  // Call.title is sealed: no substring match can run on it, and no Vespa search serves this picker.
+  if (q) return [];
+  const { calls: callRows } = await listClawCalls({ limit }, auth);
 
-  const rows = (await interact({
-    model: "call",
-    operation: "findMany",
-    where,
-    orderBy: [{ lastActivityAt: "desc" }],
-    take: limit,
-  }, auth)) as CallRow[];
-
-  const callRows = rows ?? [];
   const channelIds = [...new Set(callRows.map((r) => r.channelId).filter((v): v is string => typeof v === "string" && v.length > 0))];
   const callIds = callRows.map((r) => r.id);
 
   let channelNameById = new Map<string, string>();
   if (channelIds.length > 0) {
-    const channels = (await interact({
-      model: "channel",
-      operation: "findMany",
-      where: { id: { in: channelIds } },
-      take: Math.max(channelIds.length, 20),
-      select: { id: true, name: true },
-    }, auth)) as Array<{ id: string; name?: string }>;
-    channelNameById = new Map((channels ?? []).map((c) => [c.id, c.name ?? ""]));
+    const channels = await channelInfo(channelIds, auth);
+    channelNameById = new Map(channels.map((c) => [c.id, c.name]));
   }
 
   let conversationIdByCallId = new Map<string, string>();
   if (callIds.length > 0) {
-    const conversations = (await interact({
-      model: "conversation",
-      operation: "findMany",
-      where: { callId: { in: callIds } },
-      orderBy: [{ lastActivityAt: "desc" }],
-      take: Math.max(callIds.length * 2, 20),
-      select: { callId: true, conversationId: true },
-    }, auth)) as ConversationRow[];
-    for (const row of conversations ?? []) {
+    const conversations = await listConversations({ callIds, limit: Math.max(callIds.length * 2, 20) }, auth);
+    for (const row of conversations) {
       if (!row.callId || !row.conversationId) continue;
       if (!conversationIdByCallId.has(row.callId)) conversationIdByCallId.set(row.callId, row.conversationId);
     }
@@ -597,7 +457,7 @@ async function searchCalls(q: string, limit: number, auth?: SpacesAuthContext): 
     return {
       id: row.id,
       type: "call" as const,
-      title: row.title?.trim() || fallbackTitle,
+      title: row.title || fallbackTitle,
       subtitle: [
         row.status,
         row.callType,
@@ -709,16 +569,9 @@ async function resolveFolderSection(item: AttachedContextRef): Promise<ResolvedC
 }
 
 /** A single Spaces message picked in the composer's @ picker. `id` is the
- *  messageId and `threadId` the conversation it was posted in; the text is
- *  inlined so a question about "this message" needs no lookup. */
+ *  messageId and `threadId` the conversation it was posted in. */
 async function resolveMessageSection(item: AttachedContextRef, auth?: SpacesAuthContext): Promise<ResolvedContextSection> {
-  const rows = (await interact({
-    model: "message",
-    operation: "findMany",
-    where: { messageId: { equals: item.id }, isDeleted: { equals: false } },
-    take: 1,
-  }, auth)) as MessageRow[];
-  const message = rows[0];
+  const message = await getClawMessage(item.id, auth);
   const header = `Message "${item.title}" (id=${item.id})`;
   if (!message) {
     return { header, inlineText: "Message is not accessible or no longer exists." };
@@ -727,12 +580,9 @@ async function resolveMessageSection(item: AttachedContextRef, auth?: SpacesAuth
   const content = [
     `Message: ${item.id} · sent ${formatDate(message.createdAt)} by ${message.senderId ?? "unknown"}`,
     `Thread conversationId: ${conversationId}`,
-    `Fetch: reactions and attachments with \`spaces-message-detail\` (messageId=${item.id}); the surrounding discussion with \`spaces-messages\` (conversationId=${conversationId}).`,
-    "",
-    "Text:",
-    message.content?.trim() ? message.content.trim() : "(no text)",
+    `Fetch: its text, reactions and attachments with \`spaces-message-detail\` (messageId=${item.id}); the surrounding discussion with \`spaces-messages\` (conversationId=${conversationId}).`,
   ].join("\n");
-  return inlineOrFile(header, content, "message", item.id);
+  return { header, inlineText: content };
 }
 
 /** A person picked in the composer's @ picker — the query names them as
@@ -781,50 +631,25 @@ async function resolveActivitySection(item: AttachedContextRef): Promise<Resolve
 /** A Spaces thread/conversation the user opened the assistant from. It arrives
  *  as agentConfig.SPACES_CONVERSATION_ID (NOT via the attachedContext array),
  *  so it's resolved here and folded into the same "# Attached context" block. */
-async function resolveThreadSection(conversationId: string, auth?: SpacesAuthContext): Promise<ResolvedContextSection> {
+function resolveThreadSection(conversationId: string): ResolvedContextSection {
   const header = `Spaces thread (conversationId=${conversationId})`;
-  const rows = (await interact({
-    model: "message",
-    operation: "findMany",
-    where: {
-      conversationId: { equals: conversationId },
-      isDeleted: { equals: false },
-    },
-    orderBy: [{ createdAt: "desc" }],
-    take: TICKET_MESSAGE_LIMIT,
-  }, auth)) as MessageRow[];
-  const recent = (rows ?? []).slice().reverse();
-
   const lines = [
     "This is the Spaces thread the user opened the assistant from — the query is most likely about this discussion.",
     `Fetch: read the full thread with \`spaces-messages\` (conversationId=${conversationId}); use \`spaces-message-detail\` (messageId) for a single message's reactions/attachments.`,
   ];
-  if (recent.length > 0) {
-    lines.push("", "Recent messages:");
-    for (const message of recent) {
-      lines.push(`- [${formatDate(message.createdAt)}] ${message.senderId ?? "unknown"}: ${truncate(message.content ?? "", 280)}`);
-    }
-  }
   return { header, inlineText: lines.join("\n") };
 }
 
 async function resolveChannelSection(item: AttachedContextRef, auth?: SpacesAuthContext): Promise<ResolvedContextSection> {
-  const channelRows = (await interact({
-    model: "channel",
-    operation: "findMany",
-    where: { id: { equals: item.id } },
-    take: 1,
-  }, auth)) as ChannelRow[];
-
-  const channel = channelRows[0];
+  const channel = (await listChannels({ ids: [item.id], limit: 1, latestConversation: true }, auth)).channels[0];
   const header = `Channel "${item.title}" (id=${item.id})`;
   if (!channel) {
     return { header, inlineText: "Channel is not accessible or no longer exists." };
   }
-  const threadId = item.threadId ?? channel.conversationId;
+  const threadId = item.threadId ?? channel.latestConversationId ?? undefined;
   const lines = [
     `Channel: #${channel.name} (channelId=${item.id})`,
-    `Scope: ${channel.scopeType ?? "UNKNOWN"} · Visibility: ${channel.visibility ?? "UNKNOWN"} · Participants: ${typeof channel.participantCount === "number" ? channel.participantCount : "unknown"}`,
+    `Scope: ${channel.scopeType ?? "UNKNOWN"} · Visibility: ${channel.visibility ?? "UNKNOWN"} · Participants: ${channel.memberCount}`,
     ...(threadId ? [`Thread conversationId: ${threadId}`] : []),
     `Fetch: search inside it with \`spaces-search\` (in=${item.id}); ${threadId ? `read the thread with \`spaces-messages\` (conversationId=${threadId})` : `use \`spaces-activity\` (channelId=${item.id}) to find a conversationId, then \`spaces-messages\``}; \`spaces-channels\` for metadata.`,
   ];
@@ -832,15 +657,7 @@ async function resolveChannelSection(item: AttachedContextRef, auth?: SpacesAuth
 }
 
 async function resolveTicketSection(item: AttachedContextRef, auth?: SpacesAuthContext): Promise<ResolvedContextSection> {
-  const ticketRows = (await interact({
-    model: "ticket",
-    operation: "findMany",
-    where: { id: { equals: item.id } },
-    orderBy: [{ updatedAt: "desc" }],
-    take: 1,
-  }, auth)) as TicketRow[];
-
-  const ticket = ticketRows[0];
+  const ticket = await getSpacesTicket(item.id, auth);
   const header = `Ticket "${item.title}" (id=${item.id})`;
   if (!ticket) {
     return { header, inlineText: "Ticket is not accessible or no longer exists." };
@@ -850,54 +667,17 @@ async function resolveTicketSection(item: AttachedContextRef, auth?: SpacesAuthC
     `Ticket: ${ticket.xyneId ? `${ticket.xyneId} — ` : ""}${ticket.title}`,
     `Priority: ${ticket.priority ?? "UNKNOWN"} · Status: ${ticket.statusV2 ?? "UNKNOWN"}${ticket.stageName ? ` · Stage: ${ticket.stageName}` : ""}`,
     ticket.updatedAt ? `Updated: ${formatDate(ticket.updatedAt)}` : undefined,
-    "",
-    "Description:",
-    ticket.description?.trim() ? ticket.description.trim() : "(no description)",
+    ticket.conversationId ? `Thread conversationId: ${ticket.conversationId}` : undefined,
+    `Fetch: its description with \`spaces-tickets\` (ticketId=${item.id})${ticket.conversationId ? `; its recent activity with \`spaces-messages\` (conversationId=${ticket.conversationId})` : ""}.`,
   ].filter((v): v is string => typeof v === "string");
 
-  if (ticket.conversationId) {
-    const rows = (await interact({
-      model: "message",
-      operation: "findMany",
-      where: {
-        conversationId: { equals: ticket.conversationId },
-        isDeleted: { equals: false },
-      },
-      orderBy: [{ createdAt: "desc" }],
-      take: TICKET_MESSAGE_LIMIT,
-    }, auth)) as MessageRow[];
-    const recent = (rows ?? []).slice().reverse();
-    ticketLines.push("", "Recent activity:");
-    if (recent.length === 0) {
-      ticketLines.push("- No recent activity found.");
-    } else {
-      for (const message of recent) {
-        ticketLines.push(`- [${formatDate(message.createdAt)}] ${message.senderId ?? "unknown"}: ${truncate(message.content ?? "", 280)}`);
-      }
-    }
-  } else {
-    ticketLines.push("", "Recent activity:", "- No linked conversation found.");
-  }
-
-  return inlineOrFile(header, ticketLines.join("\n"), "ticket", item.id);
+  return { header, inlineText: ticketLines.join("\n") };
 }
 
 /** The canvas the assistant was opened from, keyed by viewAccessId (the id in
- *  the /chat/canvas/<viewAccessId> URL — the same id spaces-read-canvas takes).
- *  Title lookup is best-effort (view-link-only access may not resolve via the
- *  PG gateway); the fetch hint works regardless since spaces-read-canvas honors
- *  view access. */
-async function resolveCanvasByViewAccessSection(viewAccessId: string, auth?: SpacesAuthContext): Promise<ResolvedContextSection> {
-  const rows = (await interact({
-    model: "canvas",
-    operation: "findMany",
-    where: { viewAccessId: { equals: viewAccessId } },
-    take: 1,
-  }, auth)) as CanvasRow[];
-  const title = rows[0]?.title;
-  const header = title
-    ? `Canvas "${title}" (viewAccessId=${viewAccessId})`
-    : `Canvas (viewAccessId=${viewAccessId})`;
+ *  the /chat/canvas/<viewAccessId> URL — the same id spaces-read-canvas takes). */
+function resolveCanvasByViewAccessSection(viewAccessId: string): ResolvedContextSection {
+  const header = `Canvas (viewAccessId=${viewAccessId})`;
   const inlineText = [
     "This is the canvas the user opened the assistant from — the query may be about a specific section quoted from it (look for a `from canvas(...)` block in the query).",
     `Fetch: read the full markdown with \`spaces-read-canvas\` (viewAccessId=${viewAccessId}) before answering, so you can explain any quoted section in its full context.`,
@@ -906,15 +686,7 @@ async function resolveCanvasByViewAccessSection(viewAccessId: string, auth?: Spa
 }
 
 async function resolveCanvasSection(item: AttachedContextRef, auth?: SpacesAuthContext): Promise<ResolvedContextSection> {
-  const rows = (await interact({
-    model: "canvas",
-    operation: "findMany",
-    where: { id: { equals: item.id } },
-    take: 1,
-  }, auth)) as CanvasRow[];
-  const row = rows[0];
-
-  const title = row?.title ?? item.title;
+  const [row] = await getClawCanvasesByIds([item.id], auth);
   // Label the role in the header too — the model scans headers first, and
   // "Canvas" alone would make the AI summary and the user's notes look
   // interchangeable when a recording attaches both.
@@ -924,7 +696,7 @@ async function resolveCanvasSection(item: AttachedContextRef, auth?: SpacesAuthC
       : item.canvasRole === "call-summary"
         ? "AI summary"
         : "Canvas";
-  const header = `${roleLabel} "${title}" (id=${item.id})`;
+  const header = `${roleLabel} "${item.title}" (id=${item.id})`;
   const roleLine =
     item.canvasRole === "call-notes"
       ? "What this is: MY OWN notes, typed by me during the call. Human-written and authoritative about what I " +
@@ -936,75 +708,34 @@ async function resolveCanvasSection(item: AttachedContextRef, auth?: SpacesAuthC
           "repeating it as fact."
         : null;
   const inlineText = [
-    `Canvas: ${title} (id=${item.id})`,
+    `Canvas: ${item.title} (id=${item.id})`,
     ...(roleLine ? [roleLine] : []),
-    `Fetch: read its full content with \`spaces-read-canvas\` (id=${item.id}).`,
+    row?.viewAccessId
+      ? `Fetch: read its full content with \`spaces-read-canvas\` (viewAccessId=${row.viewAccessId}).`
+      : `Fetch: find its viewAccessId with \`spaces-canvases\`, then read it with \`spaces-read-canvas\`.`,
   ].join("\n");
   return { header, inlineText };
 }
 
 async function resolveCallSection(item: AttachedContextRef, auth?: SpacesAuthContext): Promise<ResolvedContextSection> {
-  const callRows = (await interact({
-    model: "call",
-    operation: "findMany",
-    where: { id: { equals: item.id } },
-    take: 1,
-  }, auth)) as CallRow[];
-  const call = callRows[0];
+  const call = (await getClawCall(item.id, auth))?.call;
   const header = `Call "${item.title}" (id=${item.id})`;
   if (!call) {
     return { header, inlineText: "Call is not accessible or no longer exists." };
   }
 
-  const conversations = (await interact({
-    model: "conversation",
-    operation: "findMany",
-    where: { callId: { equals: item.id } },
-    orderBy: [{ lastActivityAt: "desc" }],
-    take: 1,
-  }, auth)) as ConversationRow[];
+  const conversations = await listConversations({ callIds: [call.id], limit: 1 }, auth);
 
   const threadId = item.threadId ?? conversations[0]?.conversationId;
-  const callSearch = (call.title?.trim() || item.title).replace(/"/g, "'");
   const lines = [
-    `Call: ${call.title?.trim() || "(untitled call)"} (id=${item.id})`,
+    `Call: ${item.title} (id=${item.id})`,
     `Status: ${call.status ?? "UNKNOWN"} · Type: ${call.callType ?? "UNKNOWN"}${call.channelId ? ` · channelId=${call.channelId}` : ""}`,
     ...(threadId ? [`Thread conversationId: ${threadId}`] : []),
     ...(call.startsAt ? [`Starts: ${formatDate(call.startsAt)}`] : []),
     ...(call.endsAt ? [`Ends: ${formatDate(call.endsAt)}`] : []),
-    `Fetch: the FULL transcript with \`spaces-calls\` (callId=${item.id}, includeTranscript=true); search across calls with \`spaces-meeting-insights\`; metadata/participants with \`spaces-calls\` (${call.channelId ? `channelId=${call.channelId}, ` : ""}search="${callSearch}")${threadId ? `; read the call thread with \`spaces-messages\` (conversationId=${threadId})` : ""}.`,
+    `Fetch: the FULL transcript with \`spaces-calls\` (callId=${item.id}, includeTranscript=true); search across calls with \`spaces-meeting-insights\`; metadata/participants with \`spaces-calls\` (callId=${item.id})${threadId ? `; read the call thread with \`spaces-messages\` (conversationId=${threadId})` : ""}.`,
   ];
   return { header, inlineText: lines.join("\n") };
-}
-
-function inlineOrFile(header: string, content: string, type: ContextType, id: string): ResolvedContextSection {
-  if (content.length <= INLINE_THRESHOLD) {
-    return { header, inlineText: content };
-  }
-  const file = toContextFile(type, id, content);
-  return { header, file, fileCharCount: content.length };
-}
-
-function toContextFile(type: ContextType, id: string, content: string): ContextFile {
-  const dir = dirForType(type);
-  const safeId = sanitizeId(id);
-  return {
-    path: `.context/${dir}/${safeId}.md`,
-    content,
-  };
-}
-
-function dirForType(type: ContextType): string {
-  if (type === "channel") return "channels";
-  if (type === "ticket") return "tickets";
-  if (type === "canvas") return "canvases";
-  if (type === "message") return "messages";
-  return "calls";
-}
-
-function sanitizeId(input: string): string {
-  const out = input.replace(/[^a-zA-Z0-9._-]/g, "_");
-  return out.length > 0 ? out.slice(0, 120) : "item";
 }
 
 function formatDate(value?: string): string {

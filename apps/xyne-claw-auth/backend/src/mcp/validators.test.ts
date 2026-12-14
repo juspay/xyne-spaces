@@ -1,20 +1,34 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 // Mock the Spaces client so validateWriteAction's target checks are driven from
-// the test: `interact` decides channel EXISTENCE, `appFetch` decides app
+// the test: `channelInfo` decides channel EXISTENCE, `appFetch` decides app
 // MEMBERSHIP (the /api/apps/channel/info access call the card path also makes).
-const interact = vi.fn();
 const appFetch = vi.fn();
 const spacesFetch = vi.fn();
 vi.mock("xyne-claw-shared/mcp/xyne-spaces-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("xyne-claw-shared/mcp/xyne-spaces-client")>();
   return {
     ...actual, // keep the real SpacesApiError so `instanceof` matches in validators.ts
-    interact: (...args: unknown[]) => interact(...args),
     appFetch: (...args: unknown[]) => appFetch(...args),
     spacesFetch: (...args: unknown[]) => spacesFetch(...args),
   };
 });
+const channelInfo = vi.fn();
+const listChannels = vi.fn();
+const getConversationMeta = vi.fn();
+const listConversationEmails = vi.fn();
+const resolveSpacesTicketRefs = vi.fn();
+vi.mock("xyne-claw-shared/mcp/spaces-api/channels", () => ({
+  channelInfo: (...args: unknown[]) => channelInfo(...args),
+  listChannels: (...args: unknown[]) => listChannels(...args),
+}));
+vi.mock("xyne-claw-shared/mcp/spaces-api/conversations", () => ({
+  getConversationMeta: (...args: unknown[]) => getConversationMeta(...args),
+  listConversationEmails: (...args: unknown[]) => listConversationEmails(...args),
+}));
+vi.mock("xyne-claw-shared/mcp/spaces-api/tickets", () => ({
+  resolveSpacesTicketRefs: (...args: unknown[]) => resolveSpacesTicketRefs(...args),
+}));
 
 const spacesConversationExists = vi.fn(async (_id: string) => null as boolean | null);
 vi.mock("../lib/spaces-post-target.js", () => ({
@@ -36,14 +50,14 @@ const ticketParams = {
 afterEach(() => {
   spacesConversationExists.mockReset();
   spacesConversationExists.mockResolvedValue(null);
-  interact.mockReset();
+  for (const fn of [channelInfo, listChannels, getConversationMeta, listConversationEmails, resolveSpacesTicketRefs]) fn.mockReset();
   appFetch.mockReset();
   spacesFetch.mockReset();
 });
 
 describe("spaces-create-ticket target channel access (queue-time)", () => {
   it("rejects a channel the app is not a member of, so it never queues", async () => {
-    interact.mockResolvedValue([{ id: ticketParams.channelId }]); // channel EXISTS
+    channelInfo.mockResolvedValue([{ id: ticketParams.channelId }]); // channel EXISTS
     appFetch.mockRejectedValue(new SpacesApiError(403, "Spaces app API 403: forbidden")); // app NOT a member
 
     const err = await validateWriteAction("xyne-spaces", "spaces-create-ticket", ticketParams, CREDS);
@@ -57,7 +71,7 @@ describe("spaces-create-ticket target channel access (queue-time)", () => {
   });
 
   it("allows a channel the app can reach (nothing to correct)", async () => {
-    interact.mockResolvedValue([{ id: ticketParams.channelId }]);
+    channelInfo.mockResolvedValue([{ id: ticketParams.channelId }]);
     appFetch.mockResolvedValue({ name: "consumer-credit" }); // app IS a member
 
     const err = await validateWriteAction("xyne-spaces", "spaces-create-ticket", ticketParams, CREDS);
@@ -66,7 +80,8 @@ describe("spaces-create-ticket target channel access (queue-time)", () => {
   });
 
   it("rejects a non-existent channel before ever calling the access endpoint", async () => {
-    interact.mockResolvedValue([]); // definitively not found
+    channelInfo.mockResolvedValue([]); // definitively not found
+    listChannels.mockResolvedValue({ channels: [], hasMore: false });
 
     const err = await validateWriteAction("xyne-spaces", "spaces-create-ticket", ticketParams, CREDS);
 
@@ -75,7 +90,7 @@ describe("spaces-create-ticket target channel access (queue-time)", () => {
   });
 
   it("fails OPEN on a non-403/404 access error (Spaces API stays the judge)", async () => {
-    interact.mockResolvedValue([{ id: ticketParams.channelId }]);
+    channelInfo.mockResolvedValue([{ id: ticketParams.channelId }]);
     appFetch.mockRejectedValue(new SpacesApiError(500, "Spaces app API 500: upstream"));
 
     const err = await validateWriteAction("xyne-spaces", "spaces-create-ticket", ticketParams, CREDS);
@@ -91,7 +106,7 @@ describe("spaces-create-ticket target channel access (queue-time)", () => {
       CREDS,
     );
     expect(err).toBe("title is required");
-    expect(interact).not.toHaveBeenCalled();
+    expect(channelInfo).not.toHaveBeenCalled();
     expect(appFetch).not.toHaveBeenCalled();
   });
 });
@@ -125,7 +140,7 @@ describe("spaces-create-ticket custom fields (queue-time)", () => {
 
   /** Channel exists and the app can reach it, so only the fields are judged. */
   function channelIsFine(): void {
-    interact.mockResolvedValue([{ id: ticketParams.channelId }]);
+    channelInfo.mockResolvedValue([{ id: ticketParams.channelId }]);
     appFetch.mockResolvedValue({ ok: true });
   }
 
@@ -271,7 +286,7 @@ describe("spaces-create-ticket custom fields (queue-time)", () => {
     });
 
     it("takes the string form of a number or boolean on an update, where Spaces converts it", async () => {
-      interact.mockResolvedValue([{ boardId: "board_1" }]);
+      resolveSpacesTicketRefs.mockResolvedValue([{ boardId: "board_1" }]);
       spacesFetch.mockResolvedValue(typed);
       const err = await validateWriteAction(
         "xyne-spaces",
@@ -283,7 +298,7 @@ describe("spaces-create-ticket custom fields (queue-time)", () => {
     });
 
     it("refuses a ticket-link field on an update, where Spaces has no way to store it", async () => {
-      interact.mockResolvedValue([{ boardId: "board_1" }]);
+      resolveSpacesTicketRefs.mockResolvedValue([{ boardId: "board_1" }]);
       spacesFetch.mockResolvedValue(typed);
       const err = await validateWriteAction(
         "xyne-spaces",
@@ -337,7 +352,7 @@ describe("spaces-send-ticket-email (queue-time)", () => {
   });
 
   it("rejects a ticket that does not exist before anyone approves the send", async () => {
-    interact.mockResolvedValue([]);
+    resolveSpacesTicketRefs.mockResolvedValue([]);
     const err = await validateWriteAction(
       "xyne-spaces",
       "spaces-send-ticket-email",
@@ -348,9 +363,9 @@ describe("spaces-send-ticket-email (queue-time)", () => {
   });
 
   it("passes a real ticket on an email desk through", async () => {
-    interact
-      .mockResolvedValueOnce([{ id: "t-1", conversationId: "conv-1", channelId: "chan-1" }])
-      .mockResolvedValueOnce([{ name: "f2program-desk", type: "EMAIL" }]);
+    resolveSpacesTicketRefs.mockResolvedValue([{ id: "t-1", conversationId: "conv-1", channelId: "chan-1" }]);
+    channelInfo.mockResolvedValue([{ name: "f2program-desk", type: "EMAIL" }]);
+    listConversationEmails.mockResolvedValue([{ id: "email-1" }]);
     const err = await validateWriteAction(
       "xyne-spaces",
       "spaces-send-ticket-email",
@@ -364,9 +379,8 @@ describe("spaces-send-ticket-email (queue-time)", () => {
   // approved it, and the Spaces email route's 404 came back relabelled as
   // "target conversation not found — re-run the agent".
   it("refuses a ticket on an app desk, naming the real reason", async () => {
-    interact
-      .mockResolvedValueOnce([{ id: "t-1", conversationId: "conv-1", channelId: "chan-1" }])
-      .mockResolvedValueOnce([{ name: "test-app-2", type: "APP" }]);
+    resolveSpacesTicketRefs.mockResolvedValue([{ id: "t-1", conversationId: "conv-1", channelId: "chan-1" }]);
+    channelInfo.mockResolvedValue([{ name: "test-app-2", type: "APP" }]);
     const err = await validateWriteAction(
       "xyne-spaces",
       "spaces-send-ticket-email",
@@ -379,9 +393,8 @@ describe("spaces-send-ticket-email (queue-time)", () => {
   });
 
   it("still sends when the channel lookup breaks — the API stays the judge", async () => {
-    interact
-      .mockResolvedValueOnce([{ id: "t-1", conversationId: "conv-1", channelId: "chan-1" }])
-      .mockRejectedValueOnce(new Error("gateway down"));
+    resolveSpacesTicketRefs.mockResolvedValue([{ id: "t-1", conversationId: "conv-1", channelId: "chan-1" }]);
+    channelInfo.mockRejectedValue(new Error("gateway down"));
     const err = await validateWriteAction(
       "xyne-spaces",
       "spaces-send-ticket-email",
@@ -423,11 +436,12 @@ describe("bulk ticket batch size (queue-time)", () => {
       CREDS,
     );
     expect(err).toMatch(/101 > 100/);
-    expect(interact).not.toHaveBeenCalled();
+    expect(channelInfo).not.toHaveBeenCalled();
     expect(spacesFetch).not.toHaveBeenCalled();
   });
 
   it("lets a create batch at the cap through", async () => {
+    channelInfo.mockResolvedValue([{ id: ticketParams.channelId }]);
     const err = await validateWriteAction(
       "xyne-spaces",
       "spaces-create-bulk-tickets",

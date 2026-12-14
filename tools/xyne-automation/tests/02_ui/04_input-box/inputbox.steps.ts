@@ -42,7 +42,7 @@ export default class InputBoxSteps {
         // chat-list-loading may not render at all; safe to continue
       });
 
-    // Second call absorbs drafts arriving just after the first clear (Zero sync race).
+    // Second call absorbs drafts arriving just after the first clear (sync engine race).
     await page.evaluate(InputBoxSteps.clearProseMirrorScript);
     await page.waitForTimeout(150);
     await page.evaluate(InputBoxSteps.clearProseMirrorScript);

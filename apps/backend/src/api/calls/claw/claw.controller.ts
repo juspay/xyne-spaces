@@ -1,4 +1,6 @@
-import { api } from '@xyne/spec';
+import type { Prisma } from '@prisma/client';
+import { api, type RouteQuery } from '@xyne/spec';
+import { clawReader, type ClawReader } from '@/api/clawReader';
 import { backgroundImagePath, setBackgroundImageHeaders } from '@/controllers/callBackgroundController';
 import { callController, recordingFile, type RecordingDownload } from '@/controllers/callController';
 import { repositories } from '@/database/repositories';
@@ -11,7 +13,119 @@ import { logger } from '@/utils/logger';
 // ─── Calls for Claw (/calls/claw/...) ───────────────────────────────────────────
 // The same logic as the dashboard's call routes (CallController, callBackgroundController),
 // with the Claw login. The transcript is CallController.loadTranscript, shared with the
-// dashboard's text-file download.
+// dashboard's text-file download. The list and the lookup read the replica with the caller's
+// ACL and workspace for each model they answer (calls, participants, users).
+
+/** At most this many participants across one answer's calls (as the tools asked for). */
+const MAX_PARTICIPANTS = 1000;
+
+/** The contract's fields, and what `hasTranscript` and `conversationId` are read from. */
+const callFields = {
+  id: true,
+  externalId: true,
+  title: true,
+  description: true,
+  callType: true,
+  status: true,
+  channelId: true,
+  organizerId: true,
+  createdByUserId: true,
+  aiSummary: true,
+  transcript: true,
+  startsAt: true,
+  endsAt: true,
+  startedAt: true,
+  lastActivityAt: true,
+  isRecurring: true,
+  recurrenceRule: true,
+  roomLink: true,
+  metadata: true,
+} as const;
+
+/** The filters as a where. */
+function callWhere(q: RouteQuery<typeof api.calls.claw.list>): Prisma.CallWhereInput {
+  return {
+    channelId: q.channelId,
+    status: q.status && { in: q.status },
+    callType: q.callType,
+    callOrigin: q.callOrigin,
+    organizerId: q.organizerId,
+    createdByUserId: q.createdByUserId ?? (q.notCreatedByUserId ? { not: q.notCreatedByUserId } : undefined),
+    participants: q.participantId ? { some: { userId: q.participantId } } : undefined,
+    startedAt: { gte: q.startedFrom, lte: q.startedTo },
+    isRecurring: q.isRecurring,
+  };
+}
+
+const iso = (date: Date | null) => date?.toISOString() ?? null;
+
+/** The calls as answered: each with its participants, and the users they name, each model read with its own ACL. */
+async function answerCalls(reader: ClawReader, rows: Awaited<ReturnType<typeof readCalls>>) {
+  const participants = rows.length
+    ? await reader.db.callParticipant.findMany({
+        where: await reader.scope('callParticipant', { callId: { in: rows.map((call) => call.id) } }),
+        select: { callId: true, userId: true, displayName: true, isExternal: true, response: true, meetingStatus: true },
+        orderBy: [{ invitedAt: 'asc' }, { id: 'asc' }],
+        take: MAX_PARTICIPANTS,
+      })
+    : [];
+  const userIds = new Set<string>();
+  for (const call of rows) {
+    userIds.add(call.createdByUserId);
+    if (call.organizerId) userIds.add(call.organizerId);
+  }
+  const byCall = new Map<string, Omit<(typeof participants)[number], 'callId'>[]>();
+  for (const { callId, ...participant } of participants) {
+    const list = byCall.get(callId);
+    if (list) list.push(participant);
+    else byCall.set(callId, [participant]);
+    userIds.add(participant.userId);
+  }
+  const users = await reader.users([...userIds]);
+  return {
+    calls: rows.map(({ transcript, metadata, startsAt, endsAt, startedAt, lastActivityAt, ...call }) => {
+      const conversationId = (metadata as { conversationId?: unknown } | null)?.conversationId;
+      return {
+        ...call,
+        hasTranscript: !!transcript,
+        startsAt: iso(startsAt),
+        endsAt: iso(endsAt),
+        startedAt: startedAt.toISOString(),
+        lastActivityAt: lastActivityAt.toISOString(),
+        conversationId: typeof conversationId === 'string' ? conversationId : null,
+        participants: byCall.get(call.id) ?? [],
+      };
+    }),
+    users,
+  };
+}
+
+/** The calls the caller can see matching `where`. */
+async function readCalls(reader: ClawReader, where: Prisma.CallWhereInput, page: { take: number; skip?: number }) {
+  return reader.db.call.findMany({
+    where: await reader.scope('call', where),
+    select: callFields,
+    orderBy: [{ lastActivityAt: 'desc' }, { id: 'desc' }],
+    ...page,
+  });
+}
+
+/** GET /calls/claw: the matching calls the caller can see, latest activity first. */
+export const clawCalls = controller(api.calls.claw.list, { encryptAnswer: true }, async ({ query, user }) => {
+  const reader = clawReader(user);
+  return answerCalls(reader, await readCalls(reader, callWhere(query), { take: query.limit, skip: query.offset }));
+});
+
+/** GET /calls/claw/:callId: one call by its id or its externalId. */
+export const clawCall = controller(api.calls.claw.get, { encryptAnswer: true }, async ({ params, user }) => {
+  const reader = clawReader(user);
+  const ref = params.callId;
+  const rows = await readCalls(reader, { OR: [{ id: ref }, { externalId: ref }] }, { take: 2 });
+  const row = rows.find((call) => call.id === ref) ?? rows[0];
+  if (!row) throw new ContractError(404, { error: 'Call not found' });
+  const { calls, users } = await answerCalls(reader, [row]);
+  return { call: calls[0]!, users };
+});
 
 /**
  * GET /calls/claw/:callId/download-transcript: the transcript as `{ transcript }`. It is stored

@@ -12,7 +12,7 @@
  */
 
 import { redisService } from "../redis.js";
-import { boundedInteract } from "./spaces-read.js";
+import { listChannels } from "xyne-claw-shared/mcp/spaces-api/channels";
 import { hashChannelRules, type AwakeningChannelRules } from "./config.js";
 import { applyChannelRules, type ChannelRuleResult } from "./channel-rules.js";
 import type { AgentSpacesIdentity, ResolvedChannel } from "./types.js";
@@ -22,6 +22,8 @@ const log = createLogger("awakening-channels");
 
 const CACHE_TTL_MAX_MS = 15 * 60_000;
 const MEMBERSHIP_PAGE = 1000;
+/** The channels route's largest page. */
+const CHANNEL_PAGE = 500;
 
 interface CachedResolution extends ChannelRuleResult {
   resolvedAtMs: number;
@@ -31,45 +33,19 @@ function cacheKey(agentId: string, rules: AwakeningChannelRules): string {
   return `claw:awk:chan:${agentId}:${hashChannelRules(rules)}`;
 }
 
-/**
- * The bot's channel memberships, as full rows.
- *
- * No `select` on either query: the Spaces query AST (QueryASTSchema in
- * apps/backend/src/services/pythonQuery/validator.ts) defines only
- * model/operation/where/orderBy/take/skip, so a `select` is silently stripped
- * and the row comes back whole. Projecting here would be a lie about what the
- * wire actually carries.
- */
+/** The bot's live (unarchived) DEFAULT channel memberships, most recently active first, up to MEMBERSHIP_PAGE. */
 async function fetchMemberships(identity: AgentSpacesIdentity): Promise<ResolvedChannel[]> {
   const auth = { agentToken: identity.agentToken, workspaceId: identity.workspaceId };
 
-  const participants = await boundedInteract<Array<{ channelId: string }>>(
-    {
-      model: "channelParticipant",
-      operation: "findMany",
-      where: { userId: { equals: identity.spacesAppUserId } },
-      take: MEMBERSHIP_PAGE,
-    },
-    auth,
-  );
-
-  const ids = [...new Set(participants.map((p) => p.channelId).filter(Boolean))];
-  if (ids.length === 0) return [];
-
-  const channels = await boundedInteract<Array<{ id: string; name: string; lastActivityAt: string }>>(
-    {
-      model: "channel",
-      operation: "findMany",
-      where: {
-        id: { in: ids },
-        isArchived: { equals: false },
-        scopeType: { equals: "DEFAULT" },
-      },
-      orderBy: [{ lastActivityAt: "desc" }],
-      take: MEMBERSHIP_PAGE,
-    },
-    auth,
-  );
+  const channels: Array<{ id: string; name: string; lastActivityAt: string }> = [];
+  for (let offset = 0; offset < MEMBERSHIP_PAGE; offset += CHANNEL_PAGE) {
+    const page = await listChannels(
+      { memberUserId: identity.spacesAppUserId, archived: false, scopeType: ["DEFAULT"], limit: CHANNEL_PAGE, offset },
+      auth,
+    );
+    channels.push(...page.channels);
+    if (!page.hasMore) break;
+  }
 
   return channels.map((c) => ({
     id: c.id,

@@ -1,6 +1,7 @@
 import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
 import { unreadableString } from '../../../core/unreadable-string.js';
+import { claw } from './claw/index.js';
 
 // ─── Attachment files (/attachments/...): dashboard login. ───────────────────────────────
 // Reading an attachment's bytes: the stream (Range / 206 for players), the download and the
@@ -9,8 +10,10 @@ import { unreadableString } from '../../../core/unreadable-string.js';
 
 const attachmentId = z.object({ attachmentId: z.string() });
 
-/** `/attachments`: an attachment's file, and the upload. Key order is the mount order. */
+/** `/attachments`: Claw's reads, an attachment's file, and the upload. Key order is the mount order. */
 export const attachments = route('/attachments', {
+  /** Claw's reads (`/claw/...`), before anything a `:param` path could capture. */
+  claw,
   /**
    * Files (multipart field `files`) attached to entity `entityId` of `entityType` (IMPACT,
    * FORM_ENTITY_VALUE or SDLC_HUB; a hub file may be filed under `sdlcParentType` /

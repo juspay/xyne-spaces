@@ -25,23 +25,29 @@ export const attachmentsInternalRouter = Router();
 // generous headroom before we give up and let the caller fall back to text-only.
 const INGEST_TIMEOUT_MS = 120_000;
 
+/** Forwards an ingest request to the runtime; also used by the Spaces tools host relay (canvas-internal.ts). */
+export async function forwardAttachmentIngest(body: unknown): Promise<{ ok: boolean; status: number; data: unknown }> {
+  const ingestUrl = `${CONFIG.xyneClawUrl}/internal/attachments/ingest`;
+  const clawRes = await internalFetch(ingestUrl, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...serviceAuthHeaders("xyne-claw", "POST", ingestUrl),
+    },
+    body: JSON.stringify(body ?? {}),
+    signal: AbortSignal.timeout(INGEST_TIMEOUT_MS),
+  });
+
+  const data = await clawRes
+    .json()
+    .catch(() => ({ success: false, error: "invalid JSON from ingest service" }));
+  return { ok: clawRes.ok, status: clawRes.status, data };
+}
+
 attachmentsInternalRouter.post("/ingest", async (req: Request, res: Response) => {
   try {
-    const ingestUrl = `${CONFIG.xyneClawUrl}/internal/attachments/ingest`;
-    const clawRes = await internalFetch(ingestUrl, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...serviceAuthHeaders("xyne-claw", "POST", ingestUrl),
-      },
-      body: JSON.stringify(req.body ?? {}),
-      signal: AbortSignal.timeout(INGEST_TIMEOUT_MS),
-    });
-
-    const data = await clawRes
-      .json()
-      .catch(() => ({ success: false, error: "invalid JSON from ingest service" }));
-    res.status(clawRes.status).json(data);
+    const { status, data } = await forwardAttachmentIngest(req.body);
+    res.status(status).json(data);
   } catch (err) {
     log.error("[attachments] ingest proxy error:", err);
     res.status(502).json({ success: false, error: "Failed to reach attachment ingest service" });

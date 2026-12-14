@@ -132,6 +132,8 @@ export async function generateDailyBrief(
     signal?: AbortSignal;
     trigger?: DailyBriefTrigger;
     attempt?: number;
+    /** The run's id, minted by the caller (the regenerate route keeps the user's token under it). */
+    sessionId?: string;
   } = {},
 ): Promise<GenerateBriefResult | null> {
   const trigger = opts.trigger ?? "scheduled";
@@ -248,6 +250,7 @@ export async function generateDailyBrief(
         conversationId,
         // We already wrote the user row above, parented correctly.
         __skipUserMessagePersist: true,
+        ...(opts.sessionId ? { sessionId: opts.sessionId } : {}),
         ...(briefInstructions ? { additionalInstructions: briefInstructions } : {}),
       },
       { userId },

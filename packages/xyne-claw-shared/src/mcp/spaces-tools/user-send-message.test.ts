@@ -1,23 +1,21 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  interact: vi.fn(),
   spacesFetchBuffer: vi.fn(),
   spacesFetch: vi.fn(),
-  spacesFetchText: vi.fn(),
   search: vi.fn(),
   memorySearch: vi.fn(),
   appFetch: vi.fn(),
   appFetchBuffer: vi.fn(),
-  getWorkspaceIdForUser: vi.fn(async (_userId: string) => "ws-1" as string | null),
 }));
 
 vi.mock("../xyne-spaces-client.js", () => mocks);
 const { setMcpServersHost } = await import("./host.js");
 setMcpServersHost({
-  getWorkspaceIdForUser: (userId: string) => mocks.getWorkspaceIdForUser(userId),
-  runtimeAuthHeaders: () => null,
   canvas: async () => {
+    throw new Error("unused");
+  },
+  ingestAttachments: async () => {
     throw new Error("unused");
   },
 });

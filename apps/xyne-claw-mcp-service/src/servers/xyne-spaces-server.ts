@@ -1,6 +1,7 @@
 /**
  * Xyne Spaces MCP server, run as its own process (the xyne-spaces adapter). The tools live in
- * xyne-claw-shared/mcp/spaces-tools; claw-auth also runs them in-process.
+ * xyne-claw-shared/mcp/spaces-tools; the MCP service also runs them
+ * in-process (spaces-tools/servers.ts).
  *
  * Env: XYNE_SPACES_URL and a credential: XYNE_SPACES_TOKEN (a user's session or an app token)
  * or XYNE_SPACES_AGENT_TOKEN (the run's agent acting for its user); per-call Spaces auth may
