@@ -265,8 +265,8 @@ export async function emitTicketUpdated(params: {
   if (wakesGroup || previousGroupId) {
     void import('@/queues/assignmentDrainQueue')
       .then(({ requestGroupDrain }) => {
-        if (wakesGroup) requestGroupDrain(ticket.userGroupId, 'ticket updated');
-        if (previousGroupId) requestGroupDrain(String(previousGroupId), 'group changed');
+        if (wakesGroup) requestGroupDrain(ticket.userGroupId, ticket.workspaceId, 'ticket updated');
+        if (previousGroupId) requestGroupDrain(String(previousGroupId), ticket.workspaceId, 'group changed');
       })
       .catch(err => logger.error(`[automations] assignment drain hook failed for ${ticket.id}:`, err));
   }

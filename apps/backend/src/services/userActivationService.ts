@@ -141,7 +141,7 @@ export class UserActivationService {
           }
         }
         for (const userGroupId of new Set(membershipsToHandOff.map(m => m.userGroupId))) {
-          requestGroupDrain(userGroupId, 'members removed');
+          requestGroupDrain(userGroupId, workspaceId, 'members removed');
         }
 
         // Mark all as successful

@@ -764,7 +764,7 @@ export class UserManagementService {
           workspaceId: group.workspaceId,
         }
       });
-      requestGroupDrain(groupId, 'members added');
+      requestGroupDrain(groupId, group.workspaceId, 'members added');
 
       return { success: true, message: `User assigned to group ${group.name}` };
     } catch (error) {
@@ -808,7 +808,7 @@ export class UserManagementService {
           }
         }
       });
-      requestGroupDrain(groupId, 'members removed');
+      requestGroupDrain(groupId, mapping.workspaceId, 'members removed');
 
       return { success: true, message: 'User removed from group.' };
     } catch (error) {

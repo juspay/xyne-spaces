@@ -4,6 +4,7 @@ import { redisService } from '@/services/redisService';
 
 interface AssignmentDrainJobData {
   userGroupId?: string;
+  workspaceId?: string;
   why: string;
 }
 
@@ -43,7 +44,7 @@ class AssignmentDrainQueue {
     return this.queue;
   }
 
-  async enqueue(userGroupId: string, why: string): Promise<void> {
+  async enqueue(userGroupId: string, workspaceId: string, why: string): Promise<void> {
     const now = Date.now();
     const bucket = Math.floor(now / BUCKET_MS);
     let timer: NodeJS.Timeout | undefined;
@@ -51,7 +52,7 @@ class AssignmentDrainQueue {
       await Promise.race([
         this.ensureQueue().add(
           DRAIN_JOB,
-          { userGroupId, why },
+          { userGroupId, workspaceId, why },
           { jobId: `drain:${userGroupId}:${bucket}`, delay: (bucket + 1) * BUCKET_MS - now },
         ),
         new Promise((_, reject) => {
@@ -71,10 +72,10 @@ class AssignmentDrainQueue {
       const queue = this.ensureQueue();
 
       queue.process(DRAIN_JOB, DRAIN_CONCURRENCY, async (job) => {
-        const { userGroupId, why } = job.data;
-        if (!userGroupId) return;
+        const { userGroupId, workspaceId, why } = job.data;
+        if (!userGroupId || !workspaceId) return;
         const { drainGroup } = await import('@/services/assignmentDrainService');
-        const result = await drainGroup(userGroupId);
+        const result = await drainGroup(userGroupId, workspaceId);
         logger.info(
           `${TAG} Drained group ${userGroupId} (${why}): assigned ${result.claimed.length}, ${result.remaining} waiting`,
         );
@@ -83,9 +84,9 @@ class AssignmentDrainQueue {
       queue.process(SAFETY_NET_JOB, 1, async () => {
         const { listQueuedGroups, retryFailedAutoAssignEnqueues } = await import('@/services/assignmentDrainService');
         await retryFailedAutoAssignEnqueues();
-        const groupIds = await listQueuedGroups();
-        for (const groupId of groupIds) {
-          requestGroupDrain(groupId, 'safety-net');
+        const groups = await listQueuedGroups();
+        for (const { groupId, workspaceId } of groups) {
+          requestGroupDrain(groupId, workspaceId, 'safety-net');
         }
       });
 
@@ -139,12 +140,12 @@ class AssignmentDrainQueue {
 
 export const assignmentDrainQueue = new AssignmentDrainQueue();
 
-export function requestGroupDrain(userGroupId: string | null | undefined, why: string): void {
+export function requestGroupDrain(userGroupId: string | null | undefined, workspaceId: string, why: string): void {
   if (!userGroupId) return;
-  assignmentDrainQueue.enqueue(userGroupId, why).catch((error) => {
+  assignmentDrainQueue.enqueue(userGroupId, workspaceId, why).catch((error) => {
     logger.warn(`${TAG} Could not enqueue a drain for group ${userGroupId} (${why}); draining inline`, error);
     import('@/services/assignmentDrainService')
-      .then(({ drainGroup }) => drainGroup(userGroupId))
+      .then(({ drainGroup }) => drainGroup(userGroupId, workspaceId))
       .then((result) =>
         logger.info(
           `${TAG} Inline drain of group ${userGroupId} (${why}): assigned ${result.claimed.length}, ${result.remaining} waiting`,

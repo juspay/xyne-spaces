@@ -1,6 +1,6 @@
 import { ActivityType } from '@xyne/shared';
 import { db } from '@/database/client';
-import { asService, asSystem, rawQuery, transaction } from './base';
+import { inWorkspace, rawQuery, transaction } from './base';
 import { advisoryXactLock } from './lockServices';
 import { countWeightedOpenLoad } from '@/utils/workloadUtils';
 import { recordTicketTimelineEvent } from '@/services/ticketTimelineEventService';
@@ -20,28 +20,16 @@ export type QueuedTicketClaim =
   | { outcome: 'no-candidate'; reason?: string }
   | { outcome: 'over-capacity'; userId: string };
 
-export function findAutoAssignGroup(userGroupId: string): Promise<AutoAssignGroup | null> {
-  return asSystem(
-    ['UserGroup'],
-    'auto-assign drain: a drain request names only the group, so its workspace is read here to open that scope',
-    () =>
-      db.userGroup.findUnique({
-        where: { id: userGroupId },
-        select: { id: true, workspaceId: true, isActive: true, maxWorkload: true, metadata: true },
-      }),
-  );
-}
-
-export function drainGroupAsService(
-  group: AutoAssignGroup,
+export function drainGroupInWorkspace(
+  userGroupId: string,
+  workspaceId: string,
   opts: { maxClaims?: number; budgetMs?: number },
 ): Promise<DrainResult> {
-  return asService(
-    ['Ticket', 'TicketActivity', 'Message', 'SubTicket', 'UserWorkloadMapping', 'Activity'],
+  return inWorkspace(
+    ['UserGroup', 'Ticket', 'TicketActivity', 'Message', 'SubTicket', 'UserWorkloadMapping', 'Activity'],
     'auto-assign drain: a background job assigns queued tickets for the workspace, not as any one member',
-    'assignment-drain',
-    group.workspaceId,
-    () => drainGroupInScope(group, opts),
+    { userId: 'assignment-drain', workspaceId, auditUserId: null },
+    () => drainGroupInScope(userGroupId, opts),
   );
 }
 

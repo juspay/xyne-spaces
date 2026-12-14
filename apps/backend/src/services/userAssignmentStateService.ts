@@ -349,7 +349,7 @@ export class UserAssignmentStateService {
       await this.notifySubscribersOfResume(userId, userGroupIds);
 
       for (const userGroupId of userGroupIds) {
-        requestGroupDrain(userGroupId, 'unpause');
+        requestGroupDrain(userGroupId, groupWorkspaceMap.get(userGroupId)!, 'unpause');
       }
 
       logger.info(

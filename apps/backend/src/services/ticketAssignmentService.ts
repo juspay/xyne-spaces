@@ -546,7 +546,7 @@ export class TicketAssignmentService {
       }
       await queueTicketForAutoAssign({ ticketId, userGroupId: groupId, source: 'Automation' });
       try {
-        await drainGroup(groupId);
+        await drainGroup(groupId, ticket.workspaceId);
       } catch (error) {
         logger.error(`[AUTO-ASSIGN] Inline drain failed for group ${groupId}; ticket ${ticketId} stays queued`, error);
       }

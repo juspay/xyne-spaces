@@ -9,8 +9,9 @@ import { syncConversationTicketMdFromPrismaTicket } from '@/utils/ticketMd';
 import { getAutomationsBotUserId } from '@/automations/steps/automations-bot';
 import { redisService } from '@/services/redisService';
 import { requestGroupDrain } from '@/queues/assignmentDrainQueue';
+import { currentWorkspaceId } from '@/database/tenant/context';
 import { processSideEffectJobsInWorkspace } from '@/bypassAcl/workspace/zero';
-import { claimQueuedTicket, drainGroupAsService, findAutoAssignGroup } from '@/bypassAcl/assignmentDrainServices';
+import { claimQueuedTicket, drainGroupInWorkspace } from '@/bypassAcl/assignmentDrainServices';
 
 const prisma = DatabaseClient.getInstance();
 const TAG = '[ASSIGNMENT-DRAIN]';
@@ -20,7 +21,7 @@ const DEFAULT_MAX_CLAIMS = 200;
 const DEFAULT_BUDGET_MS = 20_000;
 const ENQUEUE_RETRY_EVERY_MS = 60_000;
 const INLINE_DRAIN_BUDGET_MS = 3_000;
-const GROUPS_KEY = 'autoassign:groups';
+const GROUPS_KEY = 'autoassign:group-workspaces';
 const DROP_CONTEXT_SCRIPT = "if redis.call('ZSCORE', KEYS[1], ARGV[1]) then return 0 end return redis.call('HDEL', KEYS[2], ARGV[1])";
 
 export type AutoAssignSource =
@@ -122,7 +123,13 @@ export function boardUsesRoleSlots(metadata: unknown): boolean {
   );
 }
 
-async function writeQueueEntry(userGroupId: string, ticketId: string, score: number, context: string): Promise<void> {
+async function writeQueueEntry(
+  userGroupId: string,
+  workspaceId: string,
+  ticketId: string,
+  score: number,
+  context: string,
+): Promise<void> {
   const client = redisService.getClient();
   const parsed = JSON.parse(context);
   const multi = client.multi();
@@ -133,7 +140,7 @@ async function writeQueueEntry(userGroupId: string, ticketId: string, score: num
   const results = await multi.zadd(queueKey(userGroupId), score, ticketId).exec();
   const failed = results?.find(([error]) => error);
   if (failed) throw failed[0];
-  await client.sadd(GROUPS_KEY, userGroupId);
+  await client.hset(GROUPS_KEY, userGroupId, workspaceId);
 }
 
 async function removeQueueEntry(userGroupId: string, ticketId: string): Promise<void> {
@@ -154,18 +161,25 @@ export async function retryFailedAutoAssignEnqueues(): Promise<void> {
   }
 }
 
-export async function queueTicketForAutoAssign(params: QueueTicketParams): Promise<void> {
+export async function queueTicketForAutoAssign(params: QueueTicketParams): Promise<string | null> {
   const { ticketId, userGroupId, source, sourceChannelId } = params;
   try {
-    const ticket = await prisma.ticket.findUnique({ where: { id: ticketId }, select: { priority: true, createdAt: true } });
+    const ticket = await prisma.ticket.findUnique({
+      where: { id: ticketId },
+      select: { priority: true, createdAt: true, workspaceId: true },
+    });
+    const workspaceId = ticket?.workspaceId ?? currentWorkspaceId();
+    if (!workspaceId) throw new Error(`no workspace for ticket ${ticketId}`);
     await writeQueueEntry(
       userGroupId,
+      workspaceId,
       ticketId,
       ticket ? queueScore(ticket) : Date.now(),
       JSON.stringify({ source, sourceChannelId: sourceChannelId ?? null, enqueuedAt: Date.now() }),
     );
     logger.info(`${TAG} Queued ticket ${ticketId} for group ${userGroupId} (${source})`);
-    requestGroupDrain(userGroupId, `queued:${source}`);
+    requestGroupDrain(userGroupId, workspaceId, `queued:${source}`);
+    return workspaceId;
   } catch (error) {
     logger.error(`${TAG} Failed to queue ticket ${ticketId} for group ${userGroupId}; retrying in-process:`, error);
     failedEnqueues.set(`${userGroupId}:${ticketId}`, params);
@@ -177,13 +191,14 @@ export async function queueTicketForAutoAssign(params: QueueTicketParams): Promi
       }, ENQUEUE_RETRY_EVERY_MS);
       retryTimer.unref();
     }
+    return null;
   }
 }
 
 export async function queueTicketAndAssignNow(params: QueueTicketParams): Promise<string | null> {
-  await queueTicketForAutoAssign(params);
+  const workspaceId = await queueTicketForAutoAssign(params);
   try {
-    await drainGroup(params.userGroupId, { budgetMs: INLINE_DRAIN_BUDGET_MS });
+    if (workspaceId) await drainGroup(params.userGroupId, workspaceId, { budgetMs: INLINE_DRAIN_BUDGET_MS });
   } catch (error) {
     logger.error(`${TAG} Inline drain failed for group ${params.userGroupId}; ticket ${params.ticketId} stays queued`, error);
   }
@@ -195,11 +210,11 @@ export async function rescoreQueuedTicket(ticketId: string): Promise<void> {
   try {
     const ticket = await prisma.ticket.findUnique({
       where: { id: ticketId },
-      select: { priority: true, createdAt: true, userGroupId: true, assignedTo: true },
+      select: { priority: true, createdAt: true, userGroupId: true, assignedTo: true, workspaceId: true },
     });
     if (!ticket?.userGroupId || ticket.assignedTo) return;
     const changed = await redisService.getClient().zadd(queueKey(ticket.userGroupId), 'XX', 'CH', queueScore(ticket), ticketId);
-    if (Number(changed) > 0) requestGroupDrain(ticket.userGroupId, 'priority changed');
+    if (Number(changed) > 0) requestGroupDrain(ticket.userGroupId, ticket.workspaceId, 'priority changed');
   } catch (error) {
     logger.error(`${TAG} Failed to re-sort ticket ${ticketId} in its queue:`, error);
   }
@@ -218,22 +233,22 @@ export async function clearAutoAssignQueue(ticketId: string, userGroupId: string
 async function dropGroupQueue(userGroupId: string): Promise<void> {
   const client = redisService.getClient();
   await client.del(queueKey(userGroupId), contextKey(userGroupId));
-  await client.srem(GROUPS_KEY, userGroupId);
+  await client.hdel(GROUPS_KEY, userGroupId);
 }
 
-export async function listQueuedGroups(): Promise<string[]> {
+export async function listQueuedGroups(): Promise<Array<{ groupId: string; workspaceId: string }>> {
   const client = redisService.getClient();
-  const groupIds = await client.smembers(GROUPS_KEY);
-  const queued: string[] = [];
-  for (const groupId of groupIds) {
+  const groups = await client.hgetall(GROUPS_KEY);
+  const queued: Array<{ groupId: string; workspaceId: string }> = [];
+  for (const [groupId, workspaceId] of Object.entries(groups)) {
     if ((await client.zcard(queueKey(groupId))) > 0) {
-      queued.push(groupId);
+      queued.push({ groupId, workspaceId });
       continue;
     }
-    await client.srem(GROUPS_KEY, groupId);
+    await client.hdel(GROUPS_KEY, groupId);
     if ((await client.zcard(queueKey(groupId))) > 0) {
-      await client.sadd(GROUPS_KEY, groupId);
-      queued.push(groupId);
+      await client.hset(GROUPS_KEY, groupId, workspaceId);
+      queued.push({ groupId, workspaceId });
     }
   }
   return queued;
@@ -271,23 +286,27 @@ export async function listAutoAssignQueue(
   };
 }
 
-export async function drainGroup(
+export function drainGroup(
   userGroupId: string,
+  workspaceId: string,
   opts?: { maxClaims?: number; budgetMs?: number },
 ): Promise<DrainResult> {
-  const group = await findAutoAssignGroup(userGroupId);
+  return drainGroupInWorkspace(userGroupId, workspaceId, opts ?? {});
+}
+
+export async function drainGroupInScope(
+  userGroupId: string,
+  opts: { maxClaims?: number; budgetMs?: number },
+): Promise<DrainResult> {
+  const group = await prisma.userGroup.findUnique({
+    where: { id: userGroupId },
+    select: { id: true, workspaceId: true, isActive: true, maxWorkload: true, metadata: true },
+  });
   if (!group) {
     await dropGroupQueue(userGroupId);
     logger.warn(`${TAG} Group ${userGroupId} not found; dropped its queue`);
     return { claimed: [], remaining: 0 };
   }
-  return drainGroupAsService(group, opts ?? {});
-}
-
-export async function drainGroupInScope(
-  group: AutoAssignGroup,
-  opts: { maxClaims?: number; budgetMs?: number },
-): Promise<DrainResult> {
   const maxClaims = opts.maxClaims ?? DEFAULT_MAX_CLAIMS;
   const budgetMs = opts.budgetMs ?? DEFAULT_BUDGET_MS;
   const startedAt = Date.now();
@@ -418,10 +437,10 @@ export async function drainGroupInScope(
           } else if (ticket!.userGroupId === group.id) {
             await client.zadd(key, queueScore(ticket!), ticketId);
           } else {
-            await writeQueueEntry(ticket!.userGroupId!, ticketId, queueScore(ticket!), JSON.stringify(context));
+            await writeQueueEntry(ticket!.userGroupId!, group.workspaceId, ticketId, queueScore(ticket!), JSON.stringify(context));
             await removeQueueEntry(group.id, ticketId);
             kept--;
-            requestGroupDrain(ticket!.userGroupId, 'queue moved');
+            requestGroupDrain(ticket!.userGroupId, group.workspaceId, 'queue moved');
             logger.info(`${TAG} Ticket ${ticketId} moved from group ${group.id} to ${ticket!.userGroupId}; queue entry moved`);
           }
           continue;
@@ -429,10 +448,10 @@ export async function drainGroupInScope(
         if (!ticket) continue;
         if (ticket.statusV2 === TicketStatusV2.PAUSED) continue;
         if (ticket.userGroupId !== group.id) {
-          await writeQueueEntry(ticket.userGroupId!, ticketId, queueScore(ticket), JSON.stringify(context));
+          await writeQueueEntry(ticket.userGroupId!, group.workspaceId, ticketId, queueScore(ticket), JSON.stringify(context));
           await removeQueueEntry(group.id, ticketId);
           kept--;
-          requestGroupDrain(ticket.userGroupId, 'queue moved');
+          requestGroupDrain(ticket.userGroupId, group.workspaceId, 'queue moved');
           logger.info(`${TAG} Ticket ${ticketId} moved from group ${group.id} to ${ticket.userGroupId}; queue entry moved`);
           continue;
         }
@@ -530,7 +549,7 @@ export async function drainGroupInScope(
   if (remaining === 0) {
     await clearCapacityAlert(group.id);
   } else if (stoppedEarly || rescored) {
-    requestGroupDrain(group.id, 'drain:continue');
+    requestGroupDrain(group.id, group.workspaceId, 'drain:continue');
   }
   logger.info(`${TAG} Group ${group.id}: assigned ${claimed.length}, ${remaining} still waiting${stoppedEarly ? ', continuing' : ''}`);
   return { claimed, remaining };
