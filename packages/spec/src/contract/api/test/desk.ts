@@ -3,8 +3,8 @@ import { unreadableString } from '../../../core/unreadable-string.js';
 import { z } from 'zod';
 
 // `/test/desk`: mock Desk fixtures for the xyne-automation Desk suite. Mounted with the rest of
-// `/test` (tests, or dev auth in development), and every handler also refuses (403) unless
-// DESK_MOCK_ENABLED is on. Request fields stay `unknown` so the handlers keep validating them
+// `/test` (tests, or dev auth in development), and every handler also refuses (403) outside
+// those environments. Request fields stay `unknown` so the handlers keep validating them
 // themselves, with the error messages the suite asserts on.
 
 const optional = z.unknown().optional();

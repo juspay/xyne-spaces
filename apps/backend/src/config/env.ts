@@ -126,7 +126,6 @@ const envSchema = Joi.object({
   DESK_TICKET_DEBUG: Joi.boolean().default(false),
   // Mock Desk mail provider for local/CI automation only. Never enable in a
   // horizontally scaled or public-facing deployment (state is process-local).
-  DESK_MOCK_ENABLED: Joi.boolean().default(false),
   DESK_MOCK_DEFAULT_EMAIL_DOMAIN: Joi.string().default('desk-mock.xyne.test'),
   // Per-channel ceiling on mock inbound mail injection. Validated here rather
   // than read raw from process.env so a typo fails startup instead of silently
@@ -954,15 +953,6 @@ if (error) {
   throw new Error(`Config validation error: ${error.message}`);
 }
 
-// Defense-in-depth: the mock Desk provider stores captured mail in process
-// memory and short-circuits real outbound send. It must never be reachable in
-// production, where enabling it would silently swallow real customer mail.
-if (envVars.DESK_MOCK_ENABLED && envVars.NODE_ENV === 'production') {
-  throw new Error(
-    'DESK_MOCK_ENABLED must not be true when NODE_ENV=production: the in-memory mock Desk provider would silently capture real outbound mail instead of sending it.'
-  );
-}
-
 /** SUPERPOSITION_DEFAULTS as a key -> value map; a malformed value stops the boot. */
 function parseSuperpositionDefaults(raw: string): Readonly<Record<string, unknown>> {
   if (!raw.trim()) return {};
@@ -1150,7 +1140,6 @@ export const config = {
   X_API_BASE: envVars.X_API_BASE as string,
   X_AUTHORIZE_URL: envVars.X_AUTHORIZE_URL as string,
   deskTicketDebug: envVars.DESK_TICKET_DEBUG as boolean,
-  isDeskMockEnabled: envVars.DESK_MOCK_ENABLED as boolean,
   deskMockDefaultEmailDomain: envVars.DESK_MOCK_DEFAULT_EMAIL_DOMAIN as string,
   mockDeskIncomingEmailLimit: envVars.MOCK_DESK_INCOMING_EMAIL_LIMIT as number,
   enableEmailClassificationWorker: envVars.ENABLE_EMAIL_CLASSIFICATION_WORKER,
@@ -1755,6 +1744,12 @@ export const config = {
   deepResearchBaseUrl: envVars.DEEP_RESEARCH_BASE_URL as string,
   // ── Formerly read straight from process.env ──
   enableDevAuth: envVars.ENABLE_DEV_AUTH as boolean,
+  /**
+   * The test-only API (/api/test/*: test login, fixtures, the mock Desk) is on: in tests, or with
+   * dev auth in development. Never in production.
+   */
+  testRoutesEnabled:
+    envVars.NODE_ENV === 'test' || (envVars.ENABLE_DEV_AUTH === true && envVars.NODE_ENV === 'development'),
   enableOrgCreation: envVars.ENABLE_ORG_CREATION as boolean,
   allowedRedirectOrigins: envVars.ALLOWED_REDIRECT_ORIGINS as string,
   defaultAdminEmail: envVars.DEFAULT_ADMIN_EMAIL as string,

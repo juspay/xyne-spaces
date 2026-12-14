@@ -1,12 +1,10 @@
 import crypto from 'crypto';
-import { config } from '@/config/env';
 
 // Mock storage is capped and evicts oldest records first so long CI runs do not
 // grow process memory without bound. Tests should not assert exact totals above
 // this mock-provider capacity.
 const MAX_STORED_MOCK_MAILS = 500;
 const MAX_DL_MEMBERS = 100;
-const deskMockEnabled = config.isDeskMockEnabled;
 
 function createMockDeskValidationError(message: string): Error & { status: number } {
   const error = new Error(message) as Error & { status: number };
@@ -67,16 +65,12 @@ interface MockDlGroup {
 }
 
 class MockDeskMailService {
-  // Mock Desk state is intentionally process-local. Local and CI automation run
-  // a single backend process; do not enable DESK_MOCK_ENABLED for horizontally
-  // scaled or public-facing deployments.
+  // Mock Desk state is intentionally process-local. It is only reachable where
+  // the test API is on (config.testRoutesEnabled), and local and CI automation
+  // run a single backend process.
   private readonly sentMails: CapturedDeskMail[] = [];
   private readonly dlMembersByEmail = new Map<string, Set<string>>();
   private readonly inboxByEmail = new Map<string, MockDlMail[]>();
-
-  isEnabled(): boolean {
-    return deskMockEnabled;
-  }
 
   private trimStoredMails<T>(items: T[]): void {
     if (items.length > MAX_STORED_MOCK_MAILS) {

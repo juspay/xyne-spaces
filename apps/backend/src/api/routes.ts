@@ -1572,7 +1572,7 @@ export const routes = implement(api, {
       dlMemberSyncInit,
     },
   },
-  test: group({ enabled: () => config.isTestEnv || (config.enableDevAuth && config.env === 'development') }, {
+  test: group({ enabled: () => config.testRoutesEnabled }, {
     login: testAuthController.testLogin,
     logout: testAuthController.testLogout,
     channelParticipants: testFixturesController.addChannelParticipants,

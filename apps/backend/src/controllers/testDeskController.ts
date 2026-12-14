@@ -38,7 +38,7 @@ import {
 /**
  * Mock Desk fixtures for the xyne-automation Desk suite (api.test.desk), mounted under
  * /api/test/desk/* with the rest of /test: only in tests, or with dev auth in development.
- * Every handler also refuses (403) unless DESK_MOCK_ENABLED is on.
+ * Every handler also refuses (403) outside those environments (config.testRoutesEnabled).
  * @security NEVER expose in production.
  */
 
@@ -60,19 +60,9 @@ function refuse(status: number, error: string, extra: Record<string, unknown> = 
   return new ContractError(status, { error, ...extra });
 }
 
-function isDeskMockRouteEnvironment(): boolean {
-  return (
-    config.isTestEnv ||
-    (process.env.ENABLE_DEV_AUTH === 'true' && process.env.NODE_ENV === 'development')
-  );
-}
-
 function requireMockDeskEnabled(): void {
-  if (!isDeskMockRouteEnvironment()) {
+  if (!config.testRoutesEnabled) {
     throw refuse(403, 'Desk test mail routes are only available in test/dev auth mode');
-  }
-  if (!mockDeskMailService.isEnabled()) {
-    throw refuse(403, 'DESK_MOCK_ENABLED must be true to use Desk test mail routes');
   }
 }
 
