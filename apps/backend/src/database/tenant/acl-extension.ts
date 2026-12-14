@@ -310,6 +310,8 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
               // Reached when the table's ACL expressed no opinion, or the caller is a
               // service actor: fall back to plain workspace scope.
               if (!isWorkspaceScopedModel(model)) {
+                // bypassAcl (asService / inWorkspace) is allowed: only a request context is refused here.
+                if (!isRequestContext()) { countNotAttached(model, operation, 'no_workspace_column'); return query(args); }
                 if (declaresUnscoped(camel, base)) { countNotAttached(model, operation, 'table_opted_out'); return query(args); }
                 denyUnscoped(model, operation, 'no-workspace-column');
                 countNotAttached(model, operation, 'no_workspace_column');
@@ -416,6 +418,8 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
           if (!mutateWhere) {
             // Service actors only — see the read branch.
             if (!isWorkspaceScopedModel(model)) {
+              // bypassAcl (asService / inWorkspace) is allowed: only a request context is refused here.
+              if (!isRequestContext()) { countNotAttached(model, operation, 'no_workspace_column'); return query(args); }
               if (declaresUnscoped(camel, base)) { countNotAttached(model, operation, 'table_opted_out'); return query(args); }
               denyUnscoped(model, operation, 'no-workspace-column');
               countNotAttached(model, operation, 'no_workspace_column');
