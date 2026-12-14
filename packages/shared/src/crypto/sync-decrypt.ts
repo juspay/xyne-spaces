@@ -1,6 +1,5 @@
 import type { TransitKeyring } from './keyring.js';
-import { decryptField, encryptField, isEncryptedField } from './field-decrypt.js';
-import { parseTransitKeyId } from './keyring.js';
+import { decryptField, encryptField, isTransitCiphertextValue } from './field-decrypt.js';
 import { getCryptoLogger } from './crypto-logger.js';
 import { getClientManifest } from './client-manifest.js';
 import type { ClientManifestRule } from './client-manifest.js';
@@ -10,7 +9,7 @@ import { Event as LogEvent } from '../logger/events.js';
 /**
  * Decrypt-on-ingest for Zero's sync socket.
  *
- * The encryption proxy re-encrypts enforced fields for the client (`ENC:v1|tk-N|…`). Zero
+ * The encryption proxy re-encrypts fields for the client (`ENC:v1|tk-N|…`). Zero
  * stores rows and evaluates every `useQuery` against its local store, so a `where` on such a
  * field would compare ciphertext. Decrypting each `pokePart` before Zero reads it keeps the
  * local store, and therefore every client-side filter, in plaintext. The wire (and the
@@ -28,51 +27,19 @@ export type SyncKeyring = TransitKeyring | null | 'disabled';
 type KeyringSource = () => SyncKeyring;
 
 /**
- * `encrypted_field_configs` as the transit config serves it. A table's `fields` are decrypted
- * as they sync when `enforceClientEncryption` is set: those are the fields the proxy
- * re-encrypts for this client.
- */
-export type SyncEncryptedFields = Readonly<
-  Record<string, { readonly fields: readonly string[]; readonly enforceClientEncryption: boolean }>
->;
-type EncryptedFieldsSource = () => SyncEncryptedFields;
-
-/**
  * Set by the proxy on every row it rewrote; not a column. Dropped from rows that are fully
  * decrypted here and kept on rows that still hold ciphertext, which `useQuery` decrypts by it.
  */
 const TABLE_NAME_KEY = '__tableName';
 
-interface DecryptPlan {
-  /** Fields to decrypt, by table. */
-  fields: ReadonlyMap<string, ReadonlySet<string>>;
-  /** `"tableName":"<table>"`: a frame with rows of the table contains this text (Zero's frames are compact JSON). */
-  markers: readonly string[];
-}
-
-const plans = new WeakMap<SyncEncryptedFields, DecryptPlan>();
-
-function decryptPlan(encryptedFields: SyncEncryptedFields): DecryptPlan {
-  const cached = plans.get(encryptedFields);
-  if (cached) return cached;
-  const fields = new Map<string, ReadonlySet<string>>();
-  for (const [table, config] of Object.entries(encryptedFields)) {
-    if (config?.enforceClientEncryption && config.fields?.length) fields.set(table, new Set(config.fields));
-  }
-  const plan = { fields, markers: [...fields.keys()].map(table => `"tableName":${JSON.stringify(table)}`) };
-  plans.set(encryptedFields, plan);
-  return plan;
-}
+/** Every transit ciphertext value in a frame starts with this (Zero's frames are compact JSON). */
+const TRANSIT_VALUE_MARKER = '"ENC:v1|tk-';
 
 /** How many times in a row an undecryptable message closes the socket for a resync before it is let through. */
 const MAX_RESYNC_ATTEMPTS = 3;
 /** A frame whose decrypt hasn't settled by then counts as failed, so it can't hold up sync. */
 const DECRYPT_TIMEOUT_MS = 10_000;
 const RETRY_DELAY_MS = 300;
-
-/** `ENC:v1|tk-N|…`: encrypted for this client. Other ciphertext can't be decrypted here and is left alone. */
-const isTransitCiphertext = (value: unknown): value is string =>
-  isEncryptedField(value) && parseTransitKeyId(value.split('|')[1] ?? '') !== null;
 
 // A key lookup that failed (e.g. the refetch after a rotation) is retried once. A failed AES-GCM
 // check (OperationError) is final: retrying can't change it.
@@ -93,7 +60,7 @@ interface PokeDecryption {
   failed: number;
 }
 
-async function decryptPoke(message: unknown, keyring: TransitKeyring | null, plan: DecryptPlan): Promise<PokeDecryption> {
+async function decryptPoke(message: unknown, keyring: TransitKeyring | null): Promise<PokeDecryption> {
   if (!Array.isArray(message) || message[0] !== 'pokePart') return { message: null, failed: 0 };
   const body = message[1] as { rowsPatch?: unknown } | undefined;
   if (!body || !Array.isArray(body.rowsPatch)) return { message: null, failed: 0 };
@@ -108,10 +75,7 @@ async function decryptPoke(message: unknown, keyring: TransitKeyring | null, pla
       if (!key) return patch;
       const row = op[key] as Record<string, unknown>;
       const tagged = TABLE_NAME_KEY in row;
-      const tableFields = typeof op.tableName === 'string' ? plan.fields.get(op.tableName) : undefined;
-      const fields = tableFields
-        ? Object.entries(row).filter(([field, value]) => tableFields.has(field) && isTransitCiphertext(value))
-        : [];
+      const fields = Object.entries(row).filter(([, value]) => isTransitCiphertextValue(value));
       if (fields.length === 0 && !tagged) return patch;
 
       const decrypted = { ...row };
@@ -152,16 +116,15 @@ async function decryptPoke(message: unknown, keyring: TransitKeyring | null, pla
 }
 
 /**
- * Returns the message with the encrypted fields of its `pokePart` rows decrypted, per
- * `encryptedFields`, and the proxy's `__tableName` tag dropped; null when it carries neither.
+ * Returns the message with the transit-encrypted fields of its `pokePart` rows decrypted and
+ * the proxy's `__tableName` tag dropped; null when it carries neither.
  * A field that fails to decrypt is left as ciphertext.
  */
 export async function decryptPokeMessage(
   message: unknown,
   keyring: TransitKeyring,
-  encryptedFields: SyncEncryptedFields,
 ): Promise<unknown | null> {
-  return (await decryptPoke(message, keyring, decryptPlan(encryptedFields))).message;
+  return (await decryptPoke(message, keyring)).message;
 }
 
 interface FrameDecryption {
@@ -169,7 +132,7 @@ interface FrameDecryption {
   failed: number;
 }
 
-async function decryptFrame(data: string, keyring: TransitKeyring | null, plan: DecryptPlan): Promise<FrameDecryption> {
+async function decryptFrame(data: string, keyring: TransitKeyring | null): Promise<FrameDecryption> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(data);
@@ -180,7 +143,7 @@ async function decryptFrame(data: string, keyring: TransitKeyring | null, plan: 
   const timedOut = new Promise<PokeDecryption>(resolve => {
     timer = setTimeout(() => resolve({ message: null, failed: 1 }), DECRYPT_TIMEOUT_MS);
   });
-  const { message, failed } = await Promise.race([decryptPoke(parsed, keyring, plan), timedOut]).finally(() => clearTimeout(timer));
+  const { message, failed } = await Promise.race([decryptPoke(parsed, keyring), timedOut]).finally(() => clearTimeout(timer));
   return { data: message === null ? data : JSON.stringify(message), failed };
 }
 
@@ -198,7 +161,6 @@ function closeEventLike(event: CloseEvent): Event {
 export function createDecryptingWebSocket(
   Base: typeof WebSocket,
   getKeyring: KeyringSource,
-  getEncryptedFields: EncryptedFieldsSource,
 ): typeof WebSocket {
   const released = new WeakSet<Event>();
   // Counted across sockets: each resync is a new connection.
@@ -227,12 +189,10 @@ export function createDecryptingWebSocket(
       // A pong carries no rows and must not wait: Zero drops the connection if it is late.
       if (typeof data === 'string' && data.startsWith('["pong"')) return;
       const keyring = getKeyring();
-      const plan = keyring === 'disabled' ? null : decryptPlan(getEncryptedFields());
       const rewrite =
-        plan !== null &&
+        keyring !== 'disabled' &&
         typeof data === 'string' &&
-        (data.includes(`"${TABLE_NAME_KEY}"`) ||
-          (data.includes('"ENC:') && plan.markers.some(marker => data.includes(marker))));
+        (data.includes(`"${TABLE_NAME_KEY}"`) || data.includes(TRANSIT_VALUE_MARKER));
       // Only a whole poke applied counts as recovered; a part that decrypts fine says nothing
       // about the part after it.
       const pokeEnd = typeof data === 'string' && data.startsWith('["pokeEnd"');
@@ -244,8 +204,8 @@ export function createDecryptingWebSocket(
 
       event.stopImmediatePropagation();
       // Decrypts start at once (frames overlap); delivery stays in arrival order.
-      const ready: Promise<FrameDecryption> = rewrite && plan && keyring !== 'disabled'
-        ? decryptFrame(data as string, keyring, plan).catch(() => ({ data: data as string, failed: 1 }))
+      const ready: Promise<FrameDecryption> = rewrite
+        ? decryptFrame(data as string, keyring).catch(() => ({ data: data as string, failed: 1 }))
         : Promise.resolve({ data: data as string, failed: 0 });
       this.#deliverInOrder(async () => {
         const frame = await ready;
@@ -431,7 +391,6 @@ export function createEncryptingWebSocket(Base: typeof WebSocket, getKeyring: Ke
 
 let installed = false;
 let currentKeyring: KeyringSource = () => null;
-let currentEncryptedFields: EncryptedFieldsSource = () => ({});
 let currentMutationKeyring: KeyringSource | null = null;
 
 /**
@@ -453,19 +412,13 @@ export function isSyncEncryptionInstalled(): boolean {
  */
 export function installSyncDecryption(
   getKeyring: KeyringSource,
-  getEncryptedFields: EncryptedFieldsSource,
   getMutationKeyring?: KeyringSource,
 ): void {
   currentKeyring = getKeyring;
-  currentEncryptedFields = getEncryptedFields;
   currentMutationKeyring = getMutationKeyring ?? null;
   if (installed || typeof globalThis.WebSocket !== 'function') return;
   globalThis.WebSocket = createEncryptingWebSocket(
-    createDecryptingWebSocket(
-      globalThis.WebSocket,
-      () => currentKeyring(),
-      () => currentEncryptedFields(),
-    ),
+    createDecryptingWebSocket(globalThis.WebSocket, () => currentKeyring()),
     () => currentMutationKeyring?.() ?? 'disabled',
   );
   installed = true;

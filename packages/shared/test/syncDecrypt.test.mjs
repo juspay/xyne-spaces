@@ -7,12 +7,8 @@ import { decryptPokeMessage, createDecryptingWebSocket } from '../dist/crypto/sy
 
 const ECDH = { name: 'ECDH', namedCurve: 'P-256' };
 const SYNC_URL = 'wss://zero.example/sync/v51/connect?clientID=c1';
-const FIELDS = {
-  form_entity_values: { fields: ['textValue', 'a', 'b'], enforceClientEncryption: true },
-  messages: { fields: ['content'], enforceClientEncryption: true },
-  tickets: { fields: ['title'], enforceClientEncryption: false },
-};
-const fields = () => FIELDS;
+/** Well-formed transit ciphertext that no key opens. */
+const FORGED = `ENC:v1|tk-1|${Buffer.alloc(40, 7).toString('base64')}`;
 
 async function keyring() {
   const pair = await generateTransitKeyPair();
@@ -50,7 +46,7 @@ test('decryptPokeMessage decrypts put and update rows, leaves the rest as they a
     ],
   }];
 
-  const out = await decryptPokeMessage(message, ring, FIELDS);
+  const out = await decryptPokeMessage(message, ring);
   assert.equal(out[0], 'pokePart');
   assert.equal(out[1].pokeID, 'p1');
   assert.deepEqual(out[1].rowsPatch[0].value, { id: 'v1', textValue: 'Chennai', numberValue: 42 });
@@ -61,23 +57,23 @@ test('decryptPokeMessage decrypts put and update rows, leaves the rest as they a
 
 test('decryptPokeMessage returns null when there is nothing to decrypt', async () => {
   const ring = await keyring();
-  assert.equal(await decryptPokeMessage(['pong', {}], ring, FIELDS), null);
-  assert.equal(await decryptPokeMessage(['pokePart', { rowsPatch: [{ op: 'put', tableName: 'form_entity_values', value: { a: 'x' } }] }], ring, FIELDS), null);
+  assert.equal(await decryptPokeMessage(['pong', {}], ring), null);
+  assert.equal(await decryptPokeMessage(['pokePart', { rowsPatch: [{ op: 'put', tableName: 'form_entity_values', value: { a: 'x' } }] }], ring), null);
 });
 
 test('a field that fails to decrypt stays encrypted; its siblings still decrypt', async () => {
   const ring = await keyring();
-  const bad = 'ENC:v1|tk-1|bm90LXJlYWwtY2lwaGVydGV4dC1ieXRlcw==';
+  const bad = FORGED;
   const out = await decryptPokeMessage(['pokePart', { rowsPatch: [
     { op: 'put', tableName: 'form_entity_values', value: { a: bad, b: await encryptField('ok', ring) } },
-  ] }], ring, FIELDS);
+  ] }], ring);
   assert.equal(out[1].rowsPatch[0].value.a, bad);
   assert.equal(out[1].rowsPatch[0].value.b, 'ok');
 });
 
 test('the sync socket hands listeners decrypted messages, in arrival order', async () => {
   const ring = await keyring();
-  const Socket = createDecryptingWebSocket(FakeSocket, () => ring, fields);
+  const Socket = createDecryptingWebSocket(FakeSocket, () => ring);
   const ws = new Socket(SYNC_URL);
   const seen = [];
   ws.addEventListener('message', event => seen.push(JSON.parse(event.data)));
@@ -96,7 +92,7 @@ test('other sockets pass messages through untouched', async () => {
   const ring = await keyring();
   const encrypted = JSON.stringify(['pokePart', { rowsPatch: [{ op: 'put', tableName: 'form_entity_values', value: { a: await encryptField('x', ring) } }] }]);
 
-  const Socket = createDecryptingWebSocket(FakeSocket, () => ring, fields);
+  const Socket = createDecryptingWebSocket(FakeSocket, () => ring);
   const canvas = new Socket('wss://app.example/canvas/socket');
   const canvasSeen = [];
   canvas.addEventListener('message', event => canvasSeen.push(event.data));
@@ -107,10 +103,10 @@ test('other sockets pass messages through untouched', async () => {
 test('a message that cannot be decrypted is not delivered: the socket closes so Zero resyncs', async () => {
   const ring = await keyring();
   const frame = async text => JSON.stringify(['pokePart', { rowsPatch: [{ op: 'put', tableName: 'form_entity_values', value: { textValue: await encryptField(text, ring) } }] }]);
-  const bad = JSON.stringify(['pokePart', { rowsPatch: [{ op: 'put', tableName: 'form_entity_values', value: { textValue: 'ENC:v1|tk-1|bm90LXJlYWwtY2lwaGVydGV4dC1ieXRlcw==' } }] }]);
+  const bad = JSON.stringify(['pokePart', { rowsPatch: [{ op: 'put', tableName: 'form_entity_values', value: { textValue: FORGED } }] }]);
 
   for (const [label, source, data] of [['failed decrypt', () => ring, bad], ['no keyring', () => null, await frame('Chennai')]]) {
-    const Socket = createDecryptingWebSocket(FakeSocket, source, fields);
+    const Socket = createDecryptingWebSocket(FakeSocket, source);
     const ws = new Socket(SYNC_URL);
     const seen = [];
     ws.addEventListener('message', event => seen.push(event.data));
@@ -126,7 +122,7 @@ test('a message that cannot be decrypted is not delivered: the socket closes so 
 test('after three resyncs in a row the message is delivered as it is; a whole applied poke resets the count', async () => {
   const ring = await keyring();
   let source = () => null;
-  const Socket = createDecryptingWebSocket(FakeSocket, () => source(), fields);
+  const Socket = createDecryptingWebSocket(FakeSocket, () => source());
   const encrypted = JSON.stringify(['pokePart', { rowsPatch: [{ op: 'put', tableName: 'form_entity_values', value: { textValue: await encryptField('Chennai', ring) } }] }]);
   const pokeEnd = JSON.stringify(['pokeEnd', { pokeID: 'p1' }]);
   const connect = async (...frames) => {
@@ -160,9 +156,9 @@ test('after three resyncs in a row the message is delivered as it is; a whole ap
 
 test('a poke part that decrypts does not reset the count while a later part keeps failing', async () => {
   const ring = await keyring();
-  const Socket = createDecryptingWebSocket(FakeSocket, () => ring, fields);
+  const Socket = createDecryptingWebSocket(FakeSocket, () => ring);
   const good = JSON.stringify(['pokePart', { rowsPatch: [{ op: 'put', tableName: 'form_entity_values', value: { textValue: await encryptField('Chennai', ring) } }] }]);
-  const bad = JSON.stringify(['pokePart', { rowsPatch: [{ op: 'put', tableName: 'form_entity_values', value: { textValue: 'ENC:v1|tk-1|bm90LXJlYWwtY2lwaGVydGV4dC1ieXRlcw==' } }] }]);
+  const bad = JSON.stringify(['pokePart', { rowsPatch: [{ op: 'put', tableName: 'form_entity_values', value: { textValue: FORGED } }] }]);
   const closes = [];
   for (let attempt = 1; attempt <= 4; attempt++) {
     const ws = new Socket(SYNC_URL);
@@ -177,7 +173,7 @@ test('a poke part that decrypts does not reset the count while a later part keep
 test('with client encryption off, ciphertext passes through without a resync', async () => {
   const ring = await keyring();
   const encrypted = JSON.stringify(['pokePart', { rowsPatch: [{ op: 'put', tableName: 'form_entity_values', value: { textValue: await encryptField('x', ring) } }] }]);
-  const Socket = createDecryptingWebSocket(FakeSocket, () => 'disabled', fields);
+  const Socket = createDecryptingWebSocket(FakeSocket, () => 'disabled');
   const ws = new Socket(SYNC_URL);
   const seen = [];
   ws.addEventListener('message', event => seen.push(event.data));
@@ -190,14 +186,14 @@ test('a failed authentication check is not retried', async () => {
   const ring = await keyring();
   let lookups = 0;
   const counting = { forKeyId: keyId => { lookups++; return ring.forKeyId(keyId); } };
-  const bad = 'ENC:v1|tk-1|bm90LXJlYWwtY2lwaGVydGV4dC1ieXRlcw==';
-  await decryptPokeMessage(['pokePart', { rowsPatch: [{ op: 'put', tableName: 'form_entity_values', value: { a: bad } }] }], counting, FIELDS);
+  const bad = FORGED;
+  await decryptPokeMessage(['pokePart', { rowsPatch: [{ op: 'put', tableName: 'form_entity_values', value: { a: bad } }] }], counting);
   assert.equal(lookups, 1);
 });
 
 test('a close that arrives behind a held message is delivered after it, with its code', async () => {
   const ring = await keyring();
-  const Socket = createDecryptingWebSocket(FakeSocket, () => ring, fields);
+  const Socket = createDecryptingWebSocket(FakeSocket, () => ring);
   const ws = new Socket(SYNC_URL);
   const seen = [];
   ws.addEventListener('message', () => seen.push('message'));
@@ -213,7 +209,7 @@ test('a close that arrives behind a held message is delivered after it, with its
 
 test('a pong is not held behind a message that is still being decrypted', async () => {
   const ring = await keyring();
-  const Socket = createDecryptingWebSocket(FakeSocket, () => ring, fields);
+  const Socket = createDecryptingWebSocket(FakeSocket, () => ring);
   const ws = new Socket(SYNC_URL);
   const seen = [];
   ws.addEventListener('message', event => seen.push(JSON.parse(event.data)[0]));
@@ -225,49 +221,39 @@ test('a pong is not held behind a message that is still being decrypted', async 
   assert.deepEqual(seen, ['pong', 'pokePart']);
 });
 
-test('only the configured fields of tables enforced for client encryption are decrypted', async () => {
+test('every transit-encrypted value is decrypted, whatever its table or column', async () => {
   const ring = await keyring();
-  const content = await encryptField('hello', ring);
-  const other = await encryptField('not configured', ring);
-  const title = await encryptField('not enforced', ring);
   const message = ['pokePart', { rowsPatch: [
-    { op: 'put', tableName: 'messages', value: { id: 'm1', content, other } },
-    { op: 'put', tableName: 'tickets', value: { id: 't1', title } },
-    { op: 'put', tableName: 'channels', value: { id: 'c1', name: title } },
+    { op: 'put', tableName: 'messages', value: { id: 'm1', content: await encryptField('hello', ring), other: await encryptField('any column', ring) } },
+    { op: 'put', tableName: 'conversations', value: { id: 'c1', ticket_md: await encryptField(':::ticket', ring) } },
+    { op: 'put', tableName: 'channels', value: { id: 'ch1', name: 'plain name' } },
   ] }];
 
-  const out = await decryptPokeMessage(message, ring, FIELDS);
-  assert.deepEqual(out[1].rowsPatch[0].value, { id: 'm1', content: 'hello', other });
-  assert.deepEqual(out[1].rowsPatch[1], message[1].rowsPatch[1]);
+  const out = await decryptPokeMessage(message, ring);
+  assert.deepEqual(out[1].rowsPatch[0].value, { id: 'm1', content: 'hello', other: 'any column' });
+  assert.deepEqual(out[1].rowsPatch[1].value, { id: 'c1', ticket_md: ':::ticket' });
   assert.deepEqual(out[1].rowsPatch[2], message[1].rowsPatch[2]);
 });
 
-test('a frame with ciphertext only in tables that are not enforced is not held', async () => {
+test('text that only looks like ciphertext, and ciphertext under a server key, are left alone', async () => {
   const ring = await keyring();
-  const message = ['pokePart', { rowsPatch: [{ op: 'put', tableName: 'tickets', value: { id: 't1', title: await encryptField('x', ring) } }] }];
-  const Socket = createDecryptingWebSocket(FakeSocket, () => ring, fields);
+  const serverCiphertext = FORGED.replace('|tk-1|', '|dek-1|');
+  const message = ['pokePart', { rowsPatch: [
+    { op: 'put', tableName: 'tickets', value: { id: 't1', title: 'ENC: plan', description: serverCiphertext } },
+  ] }];
+
+  assert.equal(await decryptPokeMessage(message, ring), null);
+});
+
+test('a frame with no transit ciphertext and no proxy tag is not held', async () => {
+  const ring = await keyring();
+  const message = ['pokePart', { rowsPatch: [{ op: 'put', tableName: 'tickets', value: { id: 't1', title: 'ENC: plan' } }] }];
+  const Socket = createDecryptingWebSocket(FakeSocket, () => ring);
   const ws = new Socket(SYNC_URL);
   const seen = [];
   ws.addEventListener('message', event => seen.push(event.data));
   ws.receive(JSON.stringify(message));
   assert.deepEqual(seen, [JSON.stringify(message)]);
-});
-
-test('tables added to the config later are decrypted from the next frame on', async () => {
-  const ring = await keyring();
-  let config = {};
-  const Socket = createDecryptingWebSocket(FakeSocket, () => ring, () => config);
-  const ws = new Socket(SYNC_URL);
-  const seen = [];
-  ws.addEventListener('message', event => seen.push(JSON.parse(event.data)[1].rowsPatch[0].value.content));
-  const frame = JSON.stringify(['pokePart', { rowsPatch: [{ op: 'put', tableName: 'messages', value: { content: await encryptField('hello', ring) } }] }]);
-
-  ws.receive(frame);
-  config = FIELDS;
-  ws.receive(frame);
-  await settle();
-  assert.match(seen[0], /^ENC:/);
-  assert.equal(seen[1], 'hello');
 });
 
 test("the proxy's __tableName tag is dropped from every row", async () => {
@@ -276,11 +262,11 @@ test("the proxy's __tableName tag is dropped from every row", async () => {
     { op: 'put', tableName: 'messages', value: { id: 'm1', content: await encryptField('hello', ring), __tableName: 'messages' } },
     { op: 'update', tableName: 'channels', id: { id: 'c1' }, merge: { name: 'general', __tableName: 'channels' } },
   ] }];
-  const out = await decryptPokeMessage(message, ring, FIELDS);
+  const out = await decryptPokeMessage(message, ring);
   assert.deepEqual(out[1].rowsPatch[0].value, { id: 'm1', content: 'hello' });
   assert.deepEqual(out[1].rowsPatch[1].merge, { name: 'general' });
 
-  const Socket = createDecryptingWebSocket(FakeSocket, () => ring, fields);
+  const Socket = createDecryptingWebSocket(FakeSocket, () => ring);
   const ws = new Socket(SYNC_URL);
   const seen = [];
   ws.addEventListener('message', event => seen.push(JSON.parse(event.data)[1].rowsPatch[0].merge));
@@ -291,19 +277,19 @@ test("the proxy's __tableName tag is dropped from every row", async () => {
 
 test('a row left with ciphertext keeps its __tableName tag so useQuery can still decrypt it', async () => {
   const ring = await keyring();
-  const bad = 'ENC:v1|tk-1|bm90LXJlYWwtY2lwaGVydGV4dC1ieXRlcw==';
+  const bad = FORGED;
   const message = ['pokePart', { rowsPatch: [
     { op: 'put', tableName: 'messages', value: { id: 'm1', content: bad, __tableName: 'messages' } },
     { op: 'put', tableName: 'messages', value: { id: 'm2', content: bad } },
     { op: 'put', tableName: 'messages', value: { id: 'm3', content: await encryptField('ok', ring), __tableName: 'messages' } },
   ] }];
-  const out = await decryptPokeMessage(message, ring, FIELDS);
+  const out = await decryptPokeMessage(message, ring);
   assert.deepEqual(out[1].rowsPatch[0].value, { id: 'm1', content: bad, __tableName: 'messages' });
   assert.deepEqual(out[1].rowsPatch[1].value, { id: 'm2', content: bad, __tableName: 'messages' });
   assert.deepEqual(out[1].rowsPatch[2].value, { id: 'm3', content: 'ok' });
 
   // Delivered as it is once the resyncs run out: the tag is still there.
-  const Socket = createDecryptingWebSocket(FakeSocket, () => null, fields);
+  const Socket = createDecryptingWebSocket(FakeSocket, () => null);
   const frame = JSON.stringify(['pokePart', { rowsPatch: [message[1].rowsPatch[0]] }]);
   let last;
   for (let attempt = 0; attempt < 4; attempt++) {
@@ -321,7 +307,7 @@ test('a field whose first decrypt attempt fails is retried', async () => {
   let calls = 0;
   const flaky = { forKeyId: keyId => (calls++ === 0 ? Promise.reject(new Error('key fetch failed')) : ring.forKeyId(keyId)) };
 
-  const out = await decryptPokeMessage(['pokePart', { rowsPatch: [{ op: 'put', tableName: 'form_entity_values', value: { textValue } }] }], flaky, FIELDS);
+  const out = await decryptPokeMessage(['pokePart', { rowsPatch: [{ op: 'put', tableName: 'form_entity_values', value: { textValue } }] }], flaky);
   assert.equal(out[1].rowsPatch[0].value.textValue, 'Chennai');
   assert.equal(calls, 2);
 });
@@ -334,7 +320,7 @@ test('a held message that fails to deliver does not block the ones behind it', a
       return super.dispatchEvent(event);
     }
   }
-  const Socket = createDecryptingWebSocket(FailsOnce, () => ring, fields);
+  const Socket = createDecryptingWebSocket(FailsOnce, () => ring);
   const ws = new Socket(SYNC_URL);
   const seen = [];
   ws.addEventListener('message', event => seen.push(JSON.parse(event.data)[1].rowsPatch[0].value.textValue));

@@ -1,4 +1,4 @@
-export { encryptField, decryptField, isCiphertextValue, isEncryptedField } from './field-decrypt.js';
+export { encryptField, decryptField, isCiphertextValue, isEncryptedField, isTransitCiphertextValue } from './field-decrypt.js';
 export { decryptTransitFields } from './decrypt-transit-fields.js';
 export { decryptionCache } from './decryption-cache.js';
 export {
@@ -8,7 +8,7 @@ export {
   installSyncDecryption,
   isSyncEncryptionInstalled,
 } from './sync-decrypt.js';
-export type { SyncEncryptedFields, SyncKeyring } from './sync-decrypt.js';
+export type { SyncKeyring } from './sync-decrypt.js';
 export { getCryptoLogger, setCryptoLogger } from './crypto-logger.js';
 export {
   fetchEncryptionConfig,
