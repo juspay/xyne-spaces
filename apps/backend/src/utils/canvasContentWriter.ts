@@ -284,7 +284,8 @@ async function readLiveDoc(canvas: { id: string; workspaceId?: string | null }, 
     if (!workspaceId) throw new Error(`Canvas ${canvas.id} has no workspace`);
     const doc = Buffer.from(await ysweetGetAsUpdate(canvas.id)).toString('base64');
     const { content } = await getEncryptionProvider().composeCanvas({ workspaceId, canvasId: canvas.id, template: 'canvasSealedYsweetDoc', inputs: { doc } });
-    return { encrypted: true, blob: content as CanvasBlob };
+    // the row's rev: a writer sends it back as baseRev.
+    return { encrypted: true, blob: { ...(content as CanvasBlob), rev: stored.rev } };
   } catch (error) {
     if (opts.strict) throw error;
     logger.warn(`[CanvasContentWriter] Live read of canvas ${canvas.id} failed, using its stored blob`, { error: error instanceof Error ? error.message : String(error) });
