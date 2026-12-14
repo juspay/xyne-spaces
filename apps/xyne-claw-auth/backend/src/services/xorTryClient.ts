@@ -23,7 +23,7 @@ export async function tryChecksViaClaw(req: {
   questions: DecideQuestion[];
   item: { text?: string; image?: string };
   context?: string;
-}): Promise<XorTryResult> {
+}, opts: { timeoutMs?: number } = {}): Promise<XorTryResult> {
   if (!serviceCallsConfigured()) return { ok: false, status: 503, error: "claw is not reachable from this deployment" };
   const url = `${CONFIG.xyneClawUrl.replace(/\/$/, "")}/xor-decide/try`;
   try {
@@ -31,7 +31,7 @@ export async function tryChecksViaClaw(req: {
       method: "POST",
       headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", url) },
       body: JSON.stringify(req),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.timeout(opts.timeoutMs ?? TIMEOUT_MS),
     });
     const data = (await res.json().catch(() => ({}))) as {
       success?: boolean;
