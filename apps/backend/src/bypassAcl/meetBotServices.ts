@@ -4,7 +4,7 @@ import { db } from '@/database/client';
 import type { DbCall } from '@/database/db';
 import { currentWorkspaceScope, type WorkspaceScope } from '@/database/tenant/context';
 import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service';
-import { asSystem, inWorkspace } from './base';
+import { inWorkspace } from './base';
 import { forEachWorkspace } from './tenantUtils';
 
 /**
@@ -15,8 +15,8 @@ import { forEachWorkspace } from './tenantUtils';
  *
  * Every query runs in one workspace's scope (inWorkspace): the per-user ACLs are skipped, the
  * workspace boundary is not, so a query can't reach another tenant even if its own filter
- * were wrong. The worker's sweeps go one workspace at a time (forEachWorkspace). The only
- * reads as system are the two that start from an id alone and must first find its workspace.
+ * were wrong. The worker's sweeps go one workspace at a time (forEachWorkspace). Nothing here
+ * runs as system: a bot callback's workspace comes from its callback token.
  *
  * Each meeting the bot attends has one carrier Call (callOrigin MEET_BOT, callType
  * HEADLESS) owned by the workspace's Xyne Automatic bot user: its LiveKit room carries the
@@ -220,29 +220,13 @@ export async function mirrorMeetBotOnLinkCalls(
   );
 }
 
-/**
- * A carrier Call by its external id (the LiveKit room and the bot's session id). With
- * `workspaceId` (a carrier read again) it is read in that workspace. Without it (a bot
- * callback, which knows only the session id) the one read as system finds the carrier's
- * workspace, by the unique id, and nothing else; the row itself is then read in that workspace.
- */
-export async function findMeetBotCarrierByExternalId(externalId: string, workspaceId?: string): Promise<DbCall | null> {
-  const scope =
-    workspaceId ??
-    (
-      await asSystem(
-        ['Call'],
-        "meet bot callbacks know only the session id: finds the carrier's workspace",
-        async () =>
-          await db.call.findFirst({ where: { externalId, callOrigin: CallOrigin.MEET_BOT }, select: { workspaceId: true } }),
-      )
-    )?.workspaceId;
-  if (!scope) return null;
+/** A carrier Call by its external id (the LiveKit room and the bot's session id), in its workspace. */
+export function findMeetBotCarrierByExternalId(externalId: string, workspaceId: string): Promise<DbCall | null> {
   return inWorkspace(
     ['Call'],
     "meet bot: loads the session's carrier call",
-    botScope(scope),
-    async () => await db.call.findFirst({ where: { externalId, workspaceId: scope, callOrigin: CallOrigin.MEET_BOT } }),
+    botScope(workspaceId),
+    async () => await db.call.findFirst({ where: { externalId, workspaceId, callOrigin: CallOrigin.MEET_BOT } }),
   );
 }
 

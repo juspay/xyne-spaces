@@ -265,6 +265,23 @@ export function dispatchDecision(carrier: DbCall | null, manual: boolean): 'send
   return meetBot?.reason && RETRYABLE_REASONS.has(meetBot.reason) ? 'send' : 'skip';
 }
 
+/**
+ * A session's callback token: `<workspaceId>.<random>`. The bot treats it as opaque and sends it
+ * back on every callback, so the backend knows which workspace to look the session up in
+ * without reading across workspaces. Only its hash is stored, and the hash covers the whole
+ * token, so a token with its workspace changed matches nothing.
+ */
+export function newCallbackToken(workspaceId: string): string {
+  if (!/^[A-Za-z0-9_-]+$/.test(workspaceId)) throw new Error(`Unexpected workspace id format: ${workspaceId}`);
+  return `${workspaceId}.${randomBytes(32).toString('base64url')}`;
+}
+
+/** The workspace a callback token names, or null when it isn't one. */
+export function callbackTokenWorkspace(token: string): string | null {
+  const match = /^([A-Za-z0-9_-]+)\.[A-Za-z0-9_-]{43}$/.exec(token);
+  return match ? match[1] : null;
+}
+
 export function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');
 }
@@ -459,7 +476,7 @@ class MeetBotService {
     const response = await this.botRequest('DELETE', `/sessions/${encodeURIComponent(carrier.externalId)}`).catch(() => null);
     // The bot leaves and reports `ended`; when it no longer knows the session, end it here.
     if (response?.status === 404) await this.finish(carrier, 'ended', 'stopped');
-    const latest = await findMeetBotCarrierByExternalId(carrier.externalId, carrier.workspaceId ?? undefined);
+    const latest = await findMeetBotCarrierByExternalId(carrier.externalId, carrier.workspaceId!);
     return publicState(meetBotOf(latest ?? carrier)!);
   }
 
@@ -533,7 +550,7 @@ class MeetBotService {
    * ignored, as for any finished session.
    */
   private async markBotDone(carrier: DbCall): Promise<void> {
-    const latest = (await findMeetBotCarrierByExternalId(carrier.externalId, carrier.workspaceId ?? undefined)) ?? carrier;
+    const latest = (await findMeetBotCarrierByExternalId(carrier.externalId, carrier.workspaceId!)) ?? carrier;
     const meetBot = meetBotOf(latest);
     if (!meetBot || isTerminal(meetBot.status)) return;
     // Only ever joined people get notes; one that never got in couldn't take any.
@@ -604,7 +621,7 @@ class MeetBotService {
   ): Promise<DbCall> {
     const botUserId = await findXyneAutomaticUserId(occurrence.workspaceId);
     if (!botUserId) throw new Error(`Xyne Automatic bot user missing in workspace ${occurrence.workspaceId}`);
-    const callbackToken = randomBytes(32).toString('base64url');
+    const callbackToken = newCallbackToken(occurrence.workspaceId);
     const externalId = randomUUID();
     const meetingUrl = `https://meet.google.com/${occurrence.meetCode}`;
     const meetBot: MeetBotMetadata = {
@@ -668,7 +685,8 @@ class MeetBotService {
   async authenticate(sessionId: string, key: string | undefined, bearer: string | undefined): Promise<DbCall> {
     if (!this.enabled || !keyMatches(key, config.meetBot.apiKey)) throw new MeetBotError(401, 'unauthorized', 'Invalid bot key');
     const token = bearer?.startsWith('Bearer ') ? bearer.slice('Bearer '.length).trim() : '';
-    const carrier = await findMeetBotCarrierByExternalId(sessionId);
+    const workspaceId = callbackTokenWorkspace(token);
+    const carrier = workspaceId ? await findMeetBotCarrierByExternalId(sessionId, workspaceId) : null;
     const meetBot = carrier && meetBotOf(carrier);
     if (!carrier || !meetBot || !token || !tokenMatches(token, meetBot.tokenHash)) {
       throw new MeetBotError(403, 'forbidden', 'Not this session');
@@ -769,7 +787,7 @@ class MeetBotService {
   private async createRoom(carrier: DbCall): Promise<void> {
     const lock = await acquireLock(`lock:meet-bot:room:${carrier.externalId}`, { ttlSeconds: 60, waitTimeoutMs: 20_000 });
     try {
-      const latest = (await findMeetBotCarrierByExternalId(carrier.externalId, carrier.workspaceId ?? undefined)) ?? carrier;
+      const latest = (await findMeetBotCarrierByExternalId(carrier.externalId, carrier.workspaceId!)) ?? carrier;
       if (meetBotOf(latest)?.roomCreated) return;
       const workspaceId = latest.workspaceId!;
       const agentName = await livekitService.resolveAgentNameForUser(latest.createdByUserId, { roomName: latest.externalId });
@@ -806,7 +824,7 @@ class MeetBotService {
    * transcribe, so the carrier is retired here.
    */
   private async finish(carrier: DbCall, status: 'ended' | 'failed', reason: string | null, message: string | null = null): Promise<void> {
-    const latest = (await findMeetBotCarrierByExternalId(carrier.externalId, carrier.workspaceId ?? undefined)) ?? carrier;
+    const latest = (await findMeetBotCarrierByExternalId(carrier.externalId, carrier.workspaceId!)) ?? carrier;
     // The callback token dies with the session: its hash goes too, so no later check can match it.
     const updated = await updateMeetBotCarrier(latest, {
       metadata: withMeetBot(latest, { status, reason, message, tokenHash: '' }),
@@ -878,7 +896,7 @@ class MeetBotService {
     });
     if ('sealed' in transcript) {
       // Listed on the carrier first: an attendee's pointer counts only once the carrier names them.
-      const latest = (await findMeetBotCarrierByExternalId(carrier.externalId, carrier.workspaceId ?? undefined)) ?? carrier;
+      const latest = (await findMeetBotCarrierByExternalId(carrier.externalId, carrier.workspaceId!)) ?? carrier;
       const delivered = new Set([...(meetBotOf(latest)?.deliveredTo ?? []), ...recipients.map((copy) => copy.externalId)]);
       await updateMeetBotCarrier(latest, { metadata: withMeetBot(latest, { deliveredTo: [...delivered] }) });
     }
@@ -895,7 +913,7 @@ class MeetBotService {
       }
     }
     // processTranscript skips a carrier whose transcript has no new entries since this.
-    const latest = (await findMeetBotCarrierByExternalId(carrier.externalId, carrier.workspaceId ?? undefined)) ?? carrier;
+    const latest = (await findMeetBotCarrierByExternalId(carrier.externalId, carrier.workspaceId!)) ?? carrier;
     await updateMeetBotCarrier(latest, {
       metadata: { ...metadataObject(latest), transcriptEntryCount: entryCount } as Prisma.InputJsonValue,
     });

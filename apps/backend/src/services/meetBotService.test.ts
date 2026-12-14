@@ -125,6 +125,9 @@ function calendarCall(overrides: Partial<MeetBotCalendarCall> = {}): MeetBotCale
   } as MeetBotCalendarCall;
 }
 
+/** A callback token as the backend makes them: `<workspaceId>.<random>`. */
+const SESSION_TOKEN = `ws.${'t'.repeat(43)}`;
+
 function meetBot(overrides: Partial<MeetBotMetadata> = {}): MeetBotMetadata {
   return {
     meetCode: 'abc-defg-hij',
@@ -132,7 +135,7 @@ function meetBot(overrides: Partial<MeetBotMetadata> = {}): MeetBotMetadata {
     reason: null,
     message: null,
     updatedAt: NOW.toISOString(),
-    tokenHash: hashToken('secret-token'),
+    tokenHash: hashToken(SESSION_TOKEN),
     roomCreated: false,
     requestedBy: [],
     ...overrides,
@@ -257,6 +260,8 @@ describe('sending the bot', () => {
     const sent = JSON.parse(init.body);
     expect(sent).toMatchObject({ sessionId: created.externalId, meetingUrl: 'https://meet.google.com/abc-defg-hij' });
     expect(created.metadata.meetBot.tokenHash).toBe(hashToken(sent.callbackToken));
+    // The token names the carrier's workspace, for the callbacks to look it up in.
+    expect(sent.callbackToken).toMatch(new RegExp(`^${created.workspaceId}\\.[A-Za-z0-9_-]{43}$`));
     expect(created.metadata.meetBot.requestedBy).toEqual(['u1']);
     // Who was invited, as the sender's own calendar event lists them.
     expect(created.metadata.meetBot.invited).toEqual(['u1@x.com', 'b@x.com']);
@@ -491,12 +496,19 @@ describe("the bot's callbacks", () => {
   it('accepts only the bot key together with that session token', async () => {
     (findMeetBotCarrierByExternalId as jest.Mock).mockResolvedValue(carrier('PENDING'));
     const key = 'k'.repeat(32);
-    await expect(meetBotService.authenticate('room-1', key, 'Bearer secret-token')).resolves.toMatchObject({ id: 'carrier-1' });
-    await expect(meetBotService.authenticate('room-1', 'wrong', 'Bearer secret-token')).rejects.toMatchObject({ status: 401 });
+    await expect(meetBotService.authenticate('room-1', key, `Bearer ${SESSION_TOKEN}`)).resolves.toMatchObject({ id: 'carrier-1' });
+    // The carrier is looked up in the workspace the token names.
+    expect(findMeetBotCarrierByExternalId).toHaveBeenCalledWith('room-1', 'ws');
+    await expect(meetBotService.authenticate('room-1', 'wrong', `Bearer ${SESSION_TOKEN}`)).rejects.toMatchObject({ status: 401 });
     await expect(meetBotService.authenticate('room-1', key, 'Bearer other')).rejects.toMatchObject({ status: 403 });
     await expect(meetBotService.authenticate('room-1', key, undefined)).rejects.toBeInstanceOf(MeetBotError);
+    // The token's workspace is covered by its hash: another workspace in it matches nothing.
+    await expect(meetBotService.authenticate('room-1', key, `Bearer other-ws.${'t'.repeat(43)}`)).rejects.toMatchObject({ status: 403 });
+    (findMeetBotCarrierByExternalId as jest.Mock).mockClear();
+    await expect(meetBotService.authenticate('room-1', key, 'Bearer no-workspace')).rejects.toMatchObject({ status: 403 });
+    expect(findMeetBotCarrierByExternalId).not.toHaveBeenCalled();
     (findMeetBotCarrierByExternalId as jest.Mock).mockResolvedValue(null);
-    await expect(meetBotService.authenticate('room-9', key, 'Bearer secret-token')).rejects.toMatchObject({ status: 403 });
+    await expect(meetBotService.authenticate('room-9', key, `Bearer ${SESSION_TOKEN}`)).rejects.toMatchObject({ status: 403 });
   });
 
   it('makes the room and sends the agent on the first LiveKit request only', async () => {
