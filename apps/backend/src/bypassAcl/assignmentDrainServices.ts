@@ -8,6 +8,7 @@ import type { TicketPreviousValue } from '@/zero/side-effects/types';
 import {
   WAITING_TICKET,
   drainGroupInScope,
+  overflowsCap,
   type AutoAssignContext,
   type AutoAssignGroup,
   type DrainResult,
@@ -26,7 +27,7 @@ export function findAutoAssignGroup(userGroupId: string): Promise<AutoAssignGrou
     () =>
       db.userGroup.findUnique({
         where: { id: userGroupId },
-        select: { id: true, workspaceId: true, isActive: true, maxWorkload: true },
+        select: { id: true, workspaceId: true, isActive: true, maxWorkload: true, metadata: true },
       }),
   );
 }
@@ -84,14 +85,18 @@ export function claimQueuedTicket(
       });
       if (!ticket) return { outcome: 'gone' };
 
+      let overLimit = false;
       if (group.maxWorkload !== null) {
         const loads = await countWeightedOpenLoad(tx, group.id, ticket.projectId, [userId]);
-        if ((loads.get(userId) ?? 0) >= group.maxWorkload) return { outcome: 'over-capacity', userId };
+        if ((loads.get(userId) ?? 0) >= group.maxWorkload) {
+          if (!overflowsCap(group, ticket.priority)) return { outcome: 'over-capacity', userId };
+          overLimit = true;
+        }
       }
 
       const now = new Date();
       const { count } = await tx.ticket.updateMany({
-        where: { ...WAITING_TICKET, id: ticketId, userGroupId: group.id },
+        where: { ...WAITING_TICKET, id: ticketId, userGroupId: group.id, priority: ticket.priority },
         data: { assignedTo: userId, updatedAt: now },
       });
       if (count === 0) return { outcome: 'gone' };
@@ -116,6 +121,7 @@ export function claimQueuedTicket(
               reason: context.source,
               autoAssigned: true,
               waitedMs,
+              ...(overLimit && { overLimit: true }),
             },
             timestamp: now,
           },

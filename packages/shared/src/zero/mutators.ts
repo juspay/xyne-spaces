@@ -4986,6 +4986,7 @@ export const mutators = defineMutators({
         description: z.string().optional(),
         reassignOnUnavailable: z.boolean().optional(),
         maxWorkload: z.number().int().positive().nullable().optional(),
+        capOverflowPriority: z.enum([TicketPriority.CRITICAL, TicketPriority.HIGH]).nullable().optional(),
         userResponsibilityUpdates: z
           .record(z.string(), z.nativeEnum(UserResponsibility))
           .optional(),
@@ -5002,11 +5003,15 @@ export const mutators = defineMutators({
           description,
           reassignOnUnavailable,
           maxWorkload,
+          capOverflowPriority,
           userResponsibilityUpdates,
           userRoleUpdates,
           timestamp,
         },
       }) => {
+        const current = capOverflowPriority !== undefined
+          ? await tx.run(zql.user_groups.where('id', userGroupId).one())
+          : undefined;
         await tx.mutate.user_groups.update({
           id: userGroupId,
           ...(name !== undefined && { name }),
@@ -5014,6 +5019,9 @@ export const mutators = defineMutators({
           ...(description !== undefined && { description }),
           ...(reassignOnUnavailable !== undefined && { reassignOnUnavailable }),
           ...(maxWorkload !== undefined && { maxWorkload }),
+          ...(capOverflowPriority !== undefined && {
+            metadata: { ...((current?.metadata as Record<string, unknown> | undefined) ?? {}), capOverflowPriority },
+          }),
           updatedAt: timestamp,
         });
 

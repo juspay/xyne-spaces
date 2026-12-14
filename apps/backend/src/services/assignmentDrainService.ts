@@ -61,6 +61,7 @@ export interface AutoAssignGroup {
   workspaceId: string;
   isActive: boolean;
   maxWorkload: number | null;
+  metadata: Prisma.JsonValue;
 }
 
 export const WAITING_TICKET: Prisma.TicketWhereInput = {
@@ -81,6 +82,17 @@ const PRIORITY_BANDS: Record<string, number> = {
 
 const queueScore = (ticket: { priority: string; createdAt: Date }) =>
   (PRIORITY_BANDS[ticket.priority] ?? 0) * PRIORITY_BAND_MS + ticket.createdAt.getTime();
+
+const overflowCutoff = (group: AutoAssignGroup): number | null => {
+  const level = (group.metadata as { capOverflowPriority?: string } | null)?.capOverflowPriority;
+  if (group.maxWorkload === null || !level || !Object.prototype.hasOwnProperty.call(PRIORITY_BANDS, level)) return null;
+  return (PRIORITY_BANDS[level] + 1) * PRIORITY_BAND_MS;
+};
+
+export const overflowsCap = (group: AutoAssignGroup, priority: string): boolean => {
+  const cutoff = overflowCutoff(group);
+  return cutoff !== null && (PRIORITY_BANDS[priority] ?? 0) * PRIORITY_BAND_MS < cutoff;
+};
 
 const queueKey = (userGroupId: string) => `autoassign:{${userGroupId}}:q`;
 const contextKey = (userGroupId: string) => `autoassign:{${userGroupId}}:ctx`;
@@ -186,7 +198,8 @@ export async function rescoreQueuedTicket(ticketId: string): Promise<void> {
       select: { priority: true, createdAt: true, userGroupId: true, assignedTo: true },
     });
     if (!ticket?.userGroupId || ticket.assignedTo) return;
-    await redisService.getClient().zadd(queueKey(ticket.userGroupId), 'XX', queueScore(ticket), ticketId);
+    const changed = await redisService.getClient().zadd(queueKey(ticket.userGroupId), 'XX', 'CH', queueScore(ticket), ticketId);
+    if (Number(changed) > 0) requestGroupDrain(ticket.userGroupId, 'priority changed');
   } catch (error) {
     logger.error(`${TAG} Failed to re-sort ticket ${ticketId} in its queue:`, error);
   }
@@ -281,6 +294,8 @@ export async function drainGroupInScope(
   const client = redisService.getClient();
   const key = queueKey(group.id);
   const claimed: DrainResult['claimed'] = [];
+  const cutoff = overflowCutoff(group);
+  let overflowOnly = false;
 
   if (!group.isActive) {
     const remaining = await client.zcard(key);
@@ -312,16 +327,35 @@ export async function drainGroupInScope(
       }
     }
     if (!hasRoom) {
-      if (memberIds.length > 0) {
+      if (cutoff !== null) {
+        const urgent = await prisma.ticket.findMany({
+          where: {
+            ...WAITING_TICKET,
+            userGroupId: group.id,
+            priority: { in: Object.keys(PRIORITY_BANDS).filter(priority => overflowsCap(group, priority)) },
+          },
+          select: { id: true, priority: true, createdAt: true },
+          take: LIST_SCAN_LIMIT,
+        });
+        if (urgent.length > 0) {
+          const multi = client.multi();
+          for (const ticket of urgent) multi.zadd(key, 'XX', queueScore(ticket), ticket.id);
+          await multi.exec();
+        }
+        overflowOnly = (await client.zcount(key, '-inf', `(${cutoff}`)) > 0;
+      }
+      if (memberIds.length > 0 && (!overflowOnly || (await client.zcount(key, cutoff!, '+inf')) > 0)) {
         notifyGroupAtCapacity(group.id).catch(error =>
           logger.error(`${TAG} Failed to send the capacity alert for group ${group.id}:`, error),
         );
       }
-      const remaining = await client.zcard(key);
-      logger.info(
-        `${TAG} Group ${group.id}: no active member below maxWorkload ${maxWorkload}; ${remaining} ticket(s) keep waiting`,
-      );
-      return { claimed, remaining };
+      if (!overflowOnly) {
+        const remaining = await client.zcard(key);
+        logger.info(
+          `${TAG} Group ${group.id}: no active member below maxWorkload ${maxWorkload}; ${remaining} ticket(s) keep waiting`,
+        );
+        return { claimed, remaining };
+      }
     }
   }
 
@@ -354,7 +388,9 @@ export async function drainGroupInScope(
   let hasMorePages = true;
 
   while (hasMorePages && !stoppedEarly) {
-    const raw = await client.zrange(key, offset, offset + PAGE_SIZE - 1, 'WITHSCORES');
+    const raw = overflowOnly
+      ? await client.zrangebyscore(key, '-inf', `(${cutoff}`, 'WITHSCORES', 'LIMIT', offset, PAGE_SIZE)
+      : await client.zrange(key, offset, offset + PAGE_SIZE - 1, 'WITHSCORES');
     const page: Array<{ ticketId: string; score: number }> = [];
     for (let i = 0; i < raw.length; i += 2) page.push({ ticketId: raw[i], score: Number(raw[i + 1]) });
     const contexts = page.length > 0
@@ -407,18 +443,25 @@ export async function drainGroupInScope(
           continue;
         }
 
-        const pool = `${ticket.boardId}|${ticket.channelId}|${context.sourceChannelId ?? ''}`;
+        const overflow = overflowsCap(group, ticket.priority);
+        const pool = `${ticket.boardId}|${ticket.channelId}|${context.sourceChannelId ?? ''}|${overflow}`;
         if (skippedPools.has(pool)) continue;
 
-        const result = await evaluateAssignmentRule(
-          group.id,
-          ticket.boardId,
-          AssignmentType.TICKET_ASSIGNEE,
-          undefined,
-          ticket.projectId,
-          ticket.channelId,
-          context.sourceChannelId ?? undefined,
-        );
+        const evaluate = (ignoreMaxWorkload: boolean) =>
+          evaluateAssignmentRule(
+            group.id,
+            ticket!.boardId,
+            AssignmentType.TICKET_ASSIGNEE,
+            undefined,
+            ticket!.projectId,
+            ticket!.channelId,
+            context.sourceChannelId ?? undefined,
+            ignoreMaxWorkload,
+          );
+        let result = await evaluate(overflowOnly);
+        if (overflow && !overflowOnly && !result.assignedUserId && result.reason === 'AT_CAPACITY') {
+          result = await evaluate(true);
+        }
         const claim = result.assignedUserId
           ? await claimQueuedTicket(ticketId, group, actorId, context, context.enqueuedAt ?? ticket.createdAt.getTime(), result.assignedUserId)
           : { outcome: 'no-candidate' as const, reason: result.reason };

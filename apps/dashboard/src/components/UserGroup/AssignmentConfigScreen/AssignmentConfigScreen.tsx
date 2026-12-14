@@ -18,7 +18,7 @@ import { queries } from '../../../zero/queries';
 import { mutators } from '../../../zero/mutators';
 import { useActiveUsers } from '../../../hooks/useUsers';
 import type { Board, UserAssignmentState } from '@xyne/shared';
-import { AuditEntityType, RotationInterval } from '@xyne/shared';
+import { AuditEntityType, RotationInterval, TicketPriority } from '@xyne/shared';
 import type { User } from '../../../machines/stateMachine';
 import { useCachedQuery } from '../../../hooks/useCachedQuery';
 import { v4 as uuidv4 } from 'uuid';
@@ -148,6 +148,7 @@ export const AssignmentConfigScreen = ({
   const [localReassignOnUnavailable, setLocalReassignOnUnavailable] = useState<boolean>(false);
   const [localMaxWorkloadEnabled, setLocalMaxWorkloadEnabled] = useState<boolean>(false);
   const [maxWorkloadInput, setMaxWorkloadInput] = useState<string>('');
+  const [localCapOverflow, setLocalCapOverflow] = useState<string>('OFF');
   const [localRotationInterval, setLocalRotationInterval] = useState<RotationInterval>(
     RotationInterval.WEEKLY,
   );
@@ -380,12 +381,17 @@ export const AssignmentConfigScreen = ({
       const savedMaxWorkload = userGroup.maxWorkload ?? null;
       setLocalMaxWorkloadEnabled(savedMaxWorkload !== null);
       setMaxWorkloadInput(savedMaxWorkload !== null ? String(savedMaxWorkload) : '');
+      setLocalCapOverflow(
+        (userGroup.metadata as { capOverflowPriority?: string } | undefined)?.capOverflowPriority ??
+          'OFF',
+      );
     }
   }, [
     userGroup?.autoRotationEnabled,
     userGroup?.rotationInterval,
     userGroup?.reassignOnUnavailable,
     userGroup?.maxWorkload,
+    userGroup?.metadata,
   ]);
 
   const boards = useMemo(() => allBoards || [], [allBoards]);
@@ -874,11 +880,19 @@ export const AssignmentConfigScreen = ({
       // null clears the cap; the mutator skips the field entirely when undefined.
       const nextMaxWorkload = localMaxWorkloadEnabled ? parsedMaxWorkload : null;
       const maxWorkloadChanged = nextMaxWorkload !== (userGroup?.maxWorkload ?? null);
+      const nextCapOverflow =
+        localMaxWorkloadEnabled && localCapOverflow !== 'OFF'
+          ? (localCapOverflow as TicketPriority.CRITICAL | TicketPriority.HIGH)
+          : null;
+      const capOverflowChanged =
+        nextCapOverflow !==
+        ((userGroup?.metadata as { capOverflowPriority?: string } | undefined)
+          ?.capOverflowPriority ?? null);
 
       const pendingServerResults = [
         // Ordered before batchUpdate on purpose: its post-commit handoff reads both settings
         // from committed rows — reassignOnUnavailable gates it, maxWorkload caps candidates.
-        ...(reassignOnUnavailableChanged || maxWorkloadChanged
+        ...(reassignOnUnavailableChanged || maxWorkloadChanged || capOverflowChanged
           ? [
               zero.mutate(
                 mutators.userGroup.update({
@@ -887,6 +901,7 @@ export const AssignmentConfigScreen = ({
                     reassignOnUnavailable: localReassignOnUnavailable,
                   }),
                   ...(maxWorkloadChanged && { maxWorkload: nextMaxWorkload }),
+                  ...(capOverflowChanged && { capOverflowPriority: nextCapOverflow }),
                   timestamp: Date.now(),
                 }),
               ).server,
@@ -1429,6 +1444,39 @@ export const AssignmentConfigScreen = ({
                     {maxWorkloadError && (
                       <p className='text-[13px] text-destructive'>{maxWorkloadError}</p>
                     )}
+                  </div>
+                )}
+
+                {localMaxWorkloadEnabled && (
+                  <div className='mt-4 flex flex-col gap-2 border-t border-border pt-4'>
+                    <span className='text-[13px] font-medium text-foreground'>
+                      Skip the limit for urgent tickets
+                    </span>
+                    <p className='text-xs leading-[1.4] text-muted-foreground'>
+                      Tickets at this priority are assigned right away, even when every member is at
+                      the limit. They still count toward the member&apos;s workload.
+                    </p>
+                    <Select
+                      value={localCapOverflow}
+                      onValueChange={value => {
+                        setLocalCapOverflow(value);
+                        setHasChanges(true);
+                      }}
+                    >
+                      <SelectTrigger
+                        className='mt-1 w-full max-w-[240px]'
+                        aria-label='Skip the limit for urgent tickets'
+                        data-track-category='UserGroups'
+                        data-track-name='SelectCapOverflow'
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value='OFF'>Off</SelectItem>
+                        <SelectItem value={TicketPriority.CRITICAL}>Critical only</SelectItem>
+                        <SelectItem value={TicketPriority.HIGH}>High and critical</SelectItem>
+                      </SelectContent>
+                    </Select>
                   </div>
                 )}
               </div>

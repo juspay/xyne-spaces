@@ -293,6 +293,7 @@ export async function evaluateAssignmentRule(
   channelId: string | null,
   // Channels desks: the ticket's conversation is in another channel, so candidates must be in that one too.
   sourceChannelId?: string,
+  ignoreMaxWorkload = false,
 ): Promise<AssignmentResult> {
   logger.info(`[Assignment] Evaluating for userGroupId: ${userGroupId}, boardId: ${boardId}, type: ${assignmentType}${excludeUserId ? `, excludeUserId: ${excludeUserId}` : ''}${projectId ? `, projectId: ${projectId}` : ''}${channelId ? `, channelId: ${channelId}` : ''}`);
 
@@ -418,7 +419,7 @@ export async function evaluateAssignmentRule(
     repositories.userGroups.findById(userGroupId),
   ]);
 
-  const maxWorkload = userGroup?.maxWorkload ?? null;
+  const maxWorkload = ignoreMaxWorkload ? null : userGroup?.maxWorkload ?? null;
 
   // Filter workload and board scores to project boards only
   if (projectBoardIds) {

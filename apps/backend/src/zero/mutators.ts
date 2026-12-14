@@ -8171,6 +8171,7 @@ export function createMutators(
             description,
             reassignOnUnavailable,
             maxWorkload,
+            capOverflowPriority,
             userResponsibilityUpdates,
             userRoleUpdates,
             timestamp,
@@ -8212,11 +8213,17 @@ export function createMutators(
             ...(description !== undefined && { description }),
             ...(reassignOnUnavailable !== undefined && { reassignOnUnavailable }),
             ...(maxWorkload !== undefined && { maxWorkload }),
+            ...(capOverflowPriority !== undefined && {
+              metadata: { ...((userGroup.metadata as Record<string, unknown> | undefined) ?? {}), capOverflowPriority },
+            }),
             updatedAt: timestamp,
           });
 
           if (maxWorkload !== undefined && maxWorkload !== userGroup.maxWorkload) {
             asyncTasks.push(async () => requestGroupDrain(userGroupId, 'max workload'));
+          }
+          if (capOverflowPriority) {
+            asyncTasks.push(async () => requestGroupDrain(userGroupId, 'cap overflow'));
           }
 
           if (userRoleUpdates) {
