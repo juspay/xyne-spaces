@@ -70,6 +70,7 @@ import { requestWorkspaceHint } from "../lib/spaces-db.js";
 import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
 import { callerService, serviceAuthHeaders } from "../lib/service-assertion.js";
 import { findAgentInstall, findAgentInstalls, getSpacesAuthForAgent, recordAgentInstall, SpacesAgentError } from "../lib/spaces-agent-client.js";
+import { adminPasskey } from "../lib/admin-passkey.js";
 const log = createLogger("agents");
 
 const router = Router();
@@ -1912,7 +1913,7 @@ router.get("/requests/pending", requireClawAdmin, async (req: Request, res: Resp
 });
 
 // POST /agents/requests/:requestId/approve — admin approves
-router.post("/requests/:requestId/approve", requireClawAdmin, async (req: Request<{ requestId: string }>, res: Response) => {
+router.post("/requests/:requestId/approve", requireClawAdmin, adminPasskey, async (req: Request<{ requestId: string }>, res: Response) => {
   try {
     const reviewerId = getRequesterId(req)!;
     const request = await agentRequestRepository.findById(req.params.requestId);
@@ -2355,7 +2356,7 @@ router.post("/clone-requests/:requestId/reject", async (req: Request<{ requestId
 // ── Promote / Demote (Admin only) ─────────────────────────────────────────────
 
 // POST /agents/:slug/promote — move agent from personal → global
-router.post("/:slug/promote", requireClawAdmin, async (req: Request<{ slug: string }>, res: Response) => {
+router.post("/:slug/promote", requireClawAdmin, adminPasskey, async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const requesterId = getRequesterId(req)!;
     const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));

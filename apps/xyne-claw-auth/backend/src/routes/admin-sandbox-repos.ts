@@ -12,6 +12,7 @@ import {
 } from "../lib/sandbox-repo-configs.js";
 import { createLogger } from "../logger.js";
 import { writeAuditLog } from "../lib/audit.js";
+import { adminPasskey } from "../lib/admin-passkey.js";
 
 const log = createLogger("admin-sandbox-repos");
 
@@ -58,6 +59,7 @@ adminSandboxReposRouter.get(
 
 adminSandboxReposRouter.put(
   "/:key",
+  adminPasskey,
   asyncHandler(async (req, res) => {
     const key = String(req.params["key"] ?? "");
     if (!SANDBOX_REPO_KEY_PATTERN.test(key)) {

@@ -13,6 +13,7 @@ import {
   summarizeAdminBackfill,
   type AdminBackfillWindowInput,
 } from "../services/adminDigitalTwinControl.js";
+import { adminPasskey } from "../lib/admin-passkey.js";
 
 const log = createLogger("admin-digital-twin");
 const router = Router();
@@ -142,7 +143,7 @@ router.get("/users", async (req: Request, res: Response) => {
   }
 });
 
-router.post("/users/:userId/enable", async (req: Request<{ userId: string }>, res: Response) => {
+router.post("/users/:userId/enable", adminPasskey, async (req: Request<{ userId: string }>, res: Response) => {
   try {
     // The URL parameter may be a canonical Claw id OR a Spaces alias —
     // normalize when resolvable; the service layer rejects unknown ids.

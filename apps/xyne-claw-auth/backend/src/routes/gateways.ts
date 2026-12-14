@@ -5,6 +5,7 @@ import { prisma } from "../db.js";
 import { findUserByAnyId } from "../lib/users-jit.js";
 
 import { createLogger } from "../logger.js";
+import { adminPasskey } from "../lib/admin-passkey.js";
 const log = createLogger("gateways");
 
 const router = Router();
@@ -18,7 +19,7 @@ router.get("/", asyncHandler(async (_req: Request, res: Response) => {
   ok(res, gateways);
 }));
 
-router.post("/", asyncHandler(async (req: Request, res: Response) => {
+router.post("/", adminPasskey, asyncHandler(async (req: Request, res: Response) => {
   const { type, name, config } = req.body as {
     type?: string;
     name?: string;
@@ -71,7 +72,7 @@ router.get("/:id/identities", asyncHandler(async (req, res) => {
   ok(res, identities);
 }));
 
-router.post("/:id/identities", asyncHandler(async (req, res) => {
+router.post("/:id/identities", adminPasskey, asyncHandler(async (req, res) => {
   const { id: gatewayId } = req.params as { id: string };
   const { externalUserId, userId } = req.body as {
     externalUserId?: string;

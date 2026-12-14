@@ -253,6 +253,25 @@ function ensureDevice(api: DeviceApi, user: User, vouch: SpacesVouch, recheck = 
   return approving;
 }
 
+/** True for claw-auth's refusal of a request that needs the admin's passkey (lib/admin-passkey.ts). */
+export function isAdminPasskeyRequired(err: unknown): boolean {
+  return err instanceof Error && (err as { status?: unknown }).status === 403 && err.message === "admin-passkey-required";
+}
+
+/**
+ * What a passkey approval of an admin write names (claw-auth lib/admin-passkey.ts adminWriteTarget):
+ * `url`'s path after `/api/v1` with its query, and the SHA-256 of the body. The action is the HTTP
+ * method. `URL` reads the path out of a full URL or a bare path (the base only lets a bare path
+ * parse), encoded the way fetch sends it. Undefined for a URL outside `/api/v1`.
+ */
+export async function adminWriteTarget(url: string, body: string = ""): Promise<string | undefined> {
+  const u = new URL(url, "http://claw.invalid");
+  const path = `${u.pathname}${u.search}`;
+  const at = path.indexOf("/api/v1/");
+  if (at < 0) return undefined;
+  return `${path.slice(at + "/api/v1".length)}#${await sha256Hex(body)}`;
+}
+
 /**
  * The admin's passkey approving one admin action on one target (Touch ID every time; the device
  * key is not used), for the `x-claw-admin-passkey` header: base64url JSON { challenge, assertion }.
@@ -305,6 +324,16 @@ export function deviceClient(baseUrl: string, vouch: SpacesVouch) {
     list: () => api("list", {}, DeviceList),
     /** The `x-claw-admin-passkey` header value for one admin action on one target. */
     adminPasskey: (user: User, action: string, target: string) => adminPasskey(api, user, vouch, action, target),
+    /**
+     * The `x-claw-admin-passkey` header for one request to claw-auth (`url` under `/api/v1`): the
+     * admin's passkey for exactly its method, path and body. Send it when the route answered
+     * `admin-passkey-required` (isAdminPasskeyRequired). Call from a click.
+     */
+    adminRequestHeaders: async (user: User, method: string, url: string, body = ""): Promise<Record<string, string>> => {
+      const target = await adminWriteTarget(url, body);
+      if (!target) throw new HttpError(400, "admin-passkey-wrong-url");
+      return { "x-claw-admin-passkey": await adminPasskey(api, user, vouch, method.toUpperCase(), target) };
+    },
     revoke: async (target: { deviceId: string } | { delegationId: string } | { all: true }) => {
       await api("revoke", target, z.unknown());
     },

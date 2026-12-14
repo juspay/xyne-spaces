@@ -5,6 +5,7 @@
  */
 import axios from 'axios';
 import {
+  isAdminPasskeyRequired,
   cardRunSignature,
   connectionSignatureHeaders,
   credentialSignature,
@@ -292,22 +293,21 @@ export async function setClawConnectionDelegation(
   }
 }
 
-/** Admin actions claw-auth gates on the admin's passkey (lib/admin-passkey.ts). */
-export type ClawAdminAction = 'mcp-connector-on' | 'mcp-connector-off' | 'mcp-connector-revoke';
-
 /**
- * The `x-claw-admin-passkey` header for one admin action on one target: asks for the admin's
- * passkey (Touch ID) every time. Call from the click that asked for the action.
+ * The `x-claw-admin-passkey` header for one request to claw-auth (`path` after `/api/v1`): asks for
+ * the admin's passkey (Touch ID) every time, for exactly this method, path and body (claw-auth
+ * lib/admin-passkey.ts). Call from the click that asked for it.
  */
 export async function clawAdminPasskeyHeaders(
-  action: ClawAdminAction,
-  target: string,
+  method: string,
+  path: string,
+  body = '',
   user: ClawPasskeyUser = signedInPasskeyUser(),
 ): Promise<Record<string, string>> {
-  const proof = await devices.adminPasskey(passkeyUser(user), action, target);
-  // eslint-disable-next-line @typescript-eslint/naming-convention -- an HTTP header name
-  return { 'x-claw-admin-passkey': proof };
+  return devices.adminRequestHeaders(passkeyUser(user), method, `/api/v1${path}`, body);
 }
+
+export { isAdminPasskeyRequired };
 
 /* eslint-disable @typescript-eslint/naming-convention -- keyed by claw-auth's reason codes */
 const PROOF_ERROR_TEXT: Record<string, string> = {

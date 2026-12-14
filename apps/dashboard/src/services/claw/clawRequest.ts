@@ -63,12 +63,31 @@ export async function clawRequest<T>(path: string, init?: RequestInit): Promise<
 /** Calls a standard `/api/v1` endpoint and unwraps its `{ success, data }` envelope. */
 export async function clawApiRequest<T>(path: string, init: ClawApiRequestInit = {}): Promise<T> {
   const { userId, headers, ...rest } = init;
-  const body = await clawRequest<{ success: boolean; data: T }>(`/api/v1${path}`, {
-    ...rest,
-    headers: {
-      ...(userId ? { 'x-user-id': userId } : {}),
-      ...headers,
-    },
-  });
+  const send = (extra: Record<string, string> = {}) =>
+    clawRequest<{ success: boolean; data: T }>(`/api/v1${path}`, {
+      ...rest,
+      headers: {
+        ...(userId ? { 'x-user-id': userId } : {}),
+        ...headers,
+        ...extra,
+      },
+    });
+  let body: { success: boolean; data: T };
+  try {
+    body = await send();
+  } catch (err) {
+    // A route that changes the system needs the admin's passkey for this exact request: ask,
+    // send again. clawDevice.ts is loaded only here: the stream worker imports this module, and
+    // shouldn't pull in the device and auth code.
+    const { clawAdminPasskeyHeaders, isAdminPasskeyRequired } = await import('./clawDevice');
+    if (!isAdminPasskeyRequired(err)) throw err;
+    body = await send(
+      await clawAdminPasskeyHeaders(
+        rest.method ?? 'GET',
+        path,
+        typeof rest.body === 'string' ? rest.body : '',
+      ),
+    );
+  }
   return body.data;
 }

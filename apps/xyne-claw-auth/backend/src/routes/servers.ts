@@ -12,6 +12,7 @@ import { isOAuthConnector } from "./oauth-token.js";
 import { type ConnectorMeta, isVisibleToUser, parseConnectorMeta } from "../lib/connector-visibility.js";
 
 import { createLogger } from "../logger.js";
+import { adminPasskey } from "../lib/admin-passkey.js";
 const log = createLogger("servers");
 
 /**
@@ -459,7 +460,7 @@ router.get("/publish-requests", requireClawAdmin, asyncHandler(async (_req, res)
   ok(res, pending);
 }));
 
-router.post("/publish-requests/:id/approve", requireClawAdmin, asyncHandler(async (req, res) => {
+router.post("/publish-requests/:id/approve", requireClawAdmin, adminPasskey, asyncHandler(async (req, res) => {
   const { id } = req.params as { id: string };
   const reviewerId = getRequesterId(req)!;
   const server = await mcpServerAny.findUnique({ where: { id } });
@@ -544,7 +545,7 @@ router.get("/edit-requests", requireClawAdmin, asyncHandler(async (_req: Request
   ok(res, requests);
 }));
 
-router.post("/edit-requests/:id/approve", requireClawAdmin, asyncHandler(async (req, res) => {
+router.post("/edit-requests/:id/approve", requireClawAdmin, adminPasskey, asyncHandler(async (req, res) => {
   const { id } = req.params as { id: string };
   const reviewerId = getRequesterId(req)!;
   const editRequest = await prisma.mcpConnectorEditRequest.findUnique({
