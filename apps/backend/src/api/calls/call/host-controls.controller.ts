@@ -1,6 +1,6 @@
 import { ParticipantInfo_Kind } from '@livekit/protocol';
 import { Prisma } from '@prisma/client';
-import { normalizeHostControls } from '@xyne/shared';
+import { InvitationResponse, normalizeHostControls } from '@xyne/shared';
 import { api } from '@xyne/spec';
 import { repositories } from '@/database/repositories';
 import { ContractError, controller } from '@/framework/api';
@@ -242,6 +242,33 @@ export const removeCallParticipant = controller(
     } catch (error) {
       return failure(error, 'Failed to remove participant', () =>
         logger.error(`[CallHostControlController] remove-participant failed | callId=${callId}, targetUserId=${participantUserId}, error=`, error));
+    }
+  },
+);
+
+/** POST /calls/:callId/guest-key-box: stores the call key the host locked to a lobby guest's public key. */
+export const setGuestKeyBox = controller(
+  api.calls.call.guestKeyBox,
+  { invalidRequest: badBody('participantId and keyBox are required') },
+  async ({ params, body, user }) => {
+    const { callId } = params;
+    const { participantId, keyBox } = body;
+    try {
+      const call = await hostedCall(callId, user!.id, 'guest-key-box', 'share the call key');
+      const guest = await repositories.calls.findExternalParticipantById({ participantId, callId: call.id });
+      const metadata = metadataObject(guest?.metadata ?? null);
+      // Only a guest still waiting or admitted, who sent a key to lock to.
+      const waitingOrAdmitted = guest?.response === InvitationResponse.REQUESTED || guest?.response === InvitationResponse.ACCEPTED;
+      if (!guest || !waitingOrAdmitted || typeof metadata.guestPublicKey !== 'string') {
+        throw new ContractError(409, { success: false, error: 'Guest is not waiting for the call key' });
+      }
+
+      await repositories.calls.updateParticipantMetadata(guest.id, { ...metadata, guestKeyBox: keyBox } as Prisma.InputJsonValue);
+      logger.info(`[CallHostControlController] guest-key-box stored | callId=${callId}, participantId=${participantId}`);
+      return { success: true as const };
+    } catch (error) {
+      return failure(error, 'Failed to store guest key box', () =>
+        logger.error(`[CallHostControlController] guest-key-box failed | callId=${callId}, participantId=${participantId}, error=`, error));
     }
   },
 );

@@ -2,6 +2,7 @@ import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
 import { unreadableString } from '../../../core/unreadable-string.js';
 import { derive } from '../../../core/extractors.js';
+import { guestCallKeyBox } from '../calls/credentials.js';
 
 // ── Public call lobby (/call-lobby): external (guest) participants of a call ──
 //
@@ -63,13 +64,16 @@ export const callLobby = route('/call-lobby', {
     }),
     cookies: [guestCookie],
   },
-  /** Ask to join (201 `{ participantId }` and the guest cookie), or restore an existing session. */
+  /**
+   * Ask to join (201 `{ participantId }` and the guest cookie), or restore an existing session.
+   * `publicKey`: the guest's P-256 public key (base64 raw) the host locks the call key to.
+   */
   request: {
     method: 'POST',
     path: '/:externalId/request',
     params: externalIdParams,
-    // The handler checks displayName itself (400 `{ error }`).
-    body: z.object({ displayName: z.unknown().optional() }),
+    // The handler checks displayName and publicKey itself (400 `{ error }`).
+    body: z.object({ displayName: z.unknown().optional(), publicKey: z.unknown().optional() }),
     response: z.object({
       skipApproval: z.boolean().optional(),
       participantId: z.string().optional(),
@@ -84,7 +88,10 @@ export const callLobby = route('/call-lobby', {
     response: z.object({ response: z.string().nullable() }),
     cookies: [guestCookie],
   },
-  /** Join as an admitted guest: a LiveKit token (and the media key on encrypted calls). */
+  /**
+   * Join as an admitted guest: a LiveKit token and, on encrypted calls, the media key
+   * (`keyBox` on service-keyed calls: only the guest's private key opens it).
+   */
   join: {
     method: 'POST',
     path: '/:externalId/join',
@@ -96,7 +103,7 @@ export const callLobby = route('/call-lobby', {
       callType: z.string(),
       participantId: z.string(),
       encryption: z
-        .object({ key: z.string().optional(), encryptedKey: z.string().optional() })
+        .object({ key: z.string().optional(), encryptedKey: z.string().optional(), keyBox: guestCallKeyBox.optional() })
         .optional(),
     }),
     cookies: [guestCookie],

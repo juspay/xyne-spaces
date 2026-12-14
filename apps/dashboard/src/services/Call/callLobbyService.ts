@@ -3,6 +3,11 @@ import type { CallChatMessage, CallEncryptionCredentials } from '@xyne/shared';
 import axios from 'axios';
 import { apiInstance, BASE_URL } from '../clients/apiClient';
 import { refreshSessionOnce } from '../clients/sessionRefresh';
+import {
+  guestCallPublicKey,
+  openGuestCallKeyBox,
+  type GuestCallKeyBox,
+} from '../../utils/guestCallKeyBox';
 
 export interface CallInfo {
   title: string | null;
@@ -129,7 +134,7 @@ export const callLobbyService = {
   async requestToJoin(externalId: string, displayName: string): Promise<RequestToJoinResponse> {
     const response = await apiInstance.post<RequestToJoinResponse>(
       `${BASE}/${externalId}/request`,
-      { displayName },
+      { displayName, publicKey: await guestCallPublicKey(externalId) },
     );
     return response.data;
   },
@@ -147,8 +152,20 @@ export const callLobbyService = {
    * Identity comes from session cookie.
    */
   async externalJoin(externalId: string): Promise<ExternalJoinResponse> {
-    const response = await apiInstance.post<ExternalJoinResponse>(`${BASE}/${externalId}/join`);
-    return response.data;
+    const response = await apiInstance.post<
+      Omit<ExternalJoinResponse, 'encryption'> & {
+        encryption?: CallEncryptionCredentials & { keyBox?: GuestCallKeyBox };
+      }
+    >(`${BASE}/${externalId}/join`);
+    const { encryption, ...data } = response.data;
+    // A service-keyed call's key comes as the box the host locked to this guest's key.
+    if (encryption?.keyBox) {
+      return {
+        ...data,
+        encryption: { key: await openGuestCallKeyBox(encryption.keyBox, data.externalId) },
+      };
+    }
+    return { ...data, ...(encryption && { encryption }) };
   },
 
   /**
