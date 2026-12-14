@@ -1,7 +1,6 @@
 import { ReadonlyJSONValue, defineMutators, ApplicationError } from '@rocicorp/zero';
 import { canvasAuthService } from '@/services/canvasAuthService';
-import { keyNewCanvas, writeCanvasContent, writeCanvasContentIfEmpty, writeSealedCanvasContent } from '@/utils/canvasContentWriter';
-import { readCanvasRowForWrite } from '@/bypassAcl/ysweetServices';
+import { keyNewCanvas, readCanvasRowForWrite, writeCanvasContent, writeCanvasContentIfEmpty, writeSealedCanvasContent } from '@/utils/canvasContentWriter';
 import type { BlockNoteBlock } from '@/types/blockNoteTypes';
 import { AutomationStatus } from '../automations/types/status';
 import { toDisplayFilename } from '@/utils/filename';
