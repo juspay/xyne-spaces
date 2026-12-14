@@ -5,7 +5,7 @@ import {
   SDLC_CONTAINMENT_RELATION,
   SDLC_TRACK_FLAT_RELATION,
 } from '@xyne/shared';
-import { type UnreadableString } from '@xyne/spec';
+import { type Unreadable } from '@xyne/spec';
 import { DatabaseClient } from '@/database/client';
 import { AppError } from '@/middleware/errorHandler';
 import { isEncryptedBlob } from '@xyne/shared/crypto/canvasBlob';
@@ -33,7 +33,7 @@ export interface SdlcArtifactListInput extends SdlcActorInput {
 interface ResolvedArtifact {
   canvasId: string;
   /** Sealed (Canvas.title). */
-  title: UnreadableString;
+  title: Unreadable<string>;
   artifactKind: 'WIKI' | 'ARTIFACT';
 }
 

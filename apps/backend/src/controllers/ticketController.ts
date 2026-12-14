@@ -863,7 +863,7 @@ export class TicketController {
         // No-ops unless the channel has auto-draft switched on; fire-and-forget,
         // because a draft is a convenience and must never fail or delay the
         // ticket.
-        // A description from an encrypted call is sealed (an UnreadableString, opened only at the
+        // A description from an encrypted call is sealed (an Unreadable, opened only at the
         // boundaries): the draft goes without it then.
         void emailService
           .triggerOpeningAutoDraft({

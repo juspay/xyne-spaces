@@ -1,5 +1,5 @@
 import { ChannelType, RecordingType } from '@xyne/shared';
-import { type api, type RouteBody, type RouteResponse, UnreadableString } from '@xyne/spec';
+import { AnyUnreadable, type api, type RouteBody, type RouteResponse } from '@xyne/spec';
 import { config } from '@/config/env';
 import { db } from '@/database/client';
 import { repositories } from '@/database/repositories';
@@ -68,7 +68,7 @@ const normalizeRecipients = (recipients: readonly string[]): string[] => [
 ];
 
 const withFallbacks = (text: MailText): string =>
-  typeof text === 'string' ? text : text instanceof UnreadableString ? '' : text.map((p) => (typeof p === 'string' ? p : p instanceof UnreadableString ? '' : (p.fallback ?? ''))).join('');
+  typeof text === 'string' ? text : text instanceof AnyUnreadable ? '' : text.map((p) => (typeof p === 'string' ? p : p instanceof AnyUnreadable ? '' : (p.fallback ?? ''))).join('');
 
 const filenameFromStoragePath = (path: string, fallback: string): string =>
   path.split('/').filter(Boolean).pop() || fallback;

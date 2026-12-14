@@ -27,7 +27,7 @@ import {
   type AddGroupDmParticipantsResponse,
 } from '@xyne/shared';
 import { forwardedMessageTemplate } from '@xyne/spec';
-import { derive, UnreadableString, api } from '@xyne/spec';
+import { derive, Unreadable, api } from '@xyne/spec';
 import '../types/express'; // Import to enable Express types augmentation
 import { unreadService } from '../services/unreadService';
 import { redisService } from '../services/redisService';
@@ -336,7 +336,7 @@ export class ChannelController {
     conversationId: string;
     initialMessage: {
       messageId: string;
-      content: UnreadableString;
+      content: Unreadable<string>;
       msgType: MessageType;
       hasAttachment: boolean;
       attachments: any[];
@@ -544,7 +544,7 @@ export class ChannelController {
     conversationId: string;
     forwardedMessage: {
       messageId: string;
-      content: UnreadableString;
+      content: Unreadable<string>;
       msgType: MessageType;
       hasAttachment: boolean;
       attachments: any[];
@@ -638,7 +638,7 @@ export class ChannelController {
             originalContent: originalMessage.content,
             // This untyped route receives the optional text as plain text; it is boxed as the
             // template's input (until the route moves to a contract that hands it over sealed).
-            optionalText: forwardedMessage.optionalMessage ? UnreadableString.make(forwardedMessage.optionalMessage) : null,
+            optionalText: forwardedMessage.optionalMessage ? Unreadable.text(forwardedMessage.optionalMessage) : null,
           },
         },
         { workspaceId: originalMessage.workspaceId },

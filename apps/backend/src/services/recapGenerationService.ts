@@ -12,7 +12,7 @@ import { AgentsConfig } from '../agents/config';
 import { calculateUnreadCount } from '../utils/recapUtils';
 import { ChannelScopeType, RecapEntityType } from '@xyne/shared';
 import { recapSummaryTemplate } from '@xyne/spec';
-import { type UnreadableString } from '@xyne/spec';
+import { type Unreadable } from '@xyne/spec';
 
 /**
  * Get the start and end of day for a given date in IST
@@ -48,7 +48,7 @@ export class RecapGenerationService {
    * The recap's stored JSON (`{ points, messageCount }`), sealed: the summariser's reply is never
    * opened here; the recapSummary compose parses it and resolves each point's citation.
    */
-  private async sealedRecapSummary(input: ThreadSummaryInput, context: SummarizerContext, workspaceId: string): Promise<UnreadableString> {
+  private async sealedRecapSummary(input: ThreadSummaryInput, context: SummarizerContext, workspaceId: string): Promise<Unreadable<string>> {
     const { reply, messageCount, targets } = await summarizeThreadSealed(input, context);
     const result = await composeSafe({ template: recapSummaryTemplate, inputs: { reply, targets, messageCount } }, { workspaceId });
     if (result.unchanged) throw new Error('recapSummary compose returned unchanged');
@@ -401,7 +401,7 @@ export class RecapGenerationService {
   private async persistRecap(
     channelId: string,
     recapDate: Date,
-    summary: UnreadableString,
+    summary: Unreadable<string>,
     userId: string | null = null
   ): Promise<void> {
     // The recap's JSON, sealed (built by the recapSummary compose): stored as it is.

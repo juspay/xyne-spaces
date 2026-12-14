@@ -5,15 +5,15 @@
  * (SEALED_ON_ROW). Whether it changed is decided on the two descriptions' digests, never on the text.
  */
 import { descriptionActivityTemplate } from '@xyne/spec';
-import { UnreadableString, derive } from '@xyne/spec';
+import { AnyUnreadable, Unreadable, derive } from '@xyne/spec';
 import { readFacts } from '@/database/readFacts';
 import { composeSafe } from '@/services/encryption/sealedBuilder';
 
 /** A description as a caller has it: sealed (read through db, or from a contract) or request text. */
-type Description = UnreadableString | string | null | undefined;
+type Description = Unreadable<string> | string | null | undefined;
 
-const asSealed = (value: Description): UnreadableString | null =>
-  value === null || value === undefined ? null : value instanceof UnreadableString ? value : UnreadableString.make(value);
+const asSealed = (value: Description): Unreadable<string> | null =>
+  value === null || value === undefined ? null : value instanceof AnyUnreadable ? value : Unreadable.text(value);
 
 /**
  * The DESCRIPTION activity value for a change from `previous` to `next`, or null when the text is
@@ -23,7 +23,7 @@ export async function descriptionActivityValue(
   previous: Description,
   next: Description,
   workspaceId: string,
-): Promise<UnreadableString | null> {
+): Promise<Unreadable<string> | null> {
   const before = asSealed(previous);
   const after = asSealed(next);
   if (before === null && after === null) return null;

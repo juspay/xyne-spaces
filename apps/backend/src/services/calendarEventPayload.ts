@@ -12,7 +12,7 @@
  */
 
 import { createHash } from 'crypto';
-import type { UnreadableString } from '@xyne/spec';
+import type { Unreadable } from '@xyne/spec';
 
 /**
  * Value of the `xyneOrigin` extended property on a Calendar event that Xyne
@@ -54,7 +54,7 @@ export function escapeHtmlAttribute(value: string): string {
 
 export interface GoogleEventBodyParams {
   /** Call.title is sealed: it is the event's `summary` as a whole value (see writeGoogleEventSealed). */
-  title: string | UnreadableString;
+  title: string | Unreadable<string>;
   /** Organizer-authored agenda, if any. Rendered above the join block. */
   description?: string | null;
   roomLink: string;

@@ -1,7 +1,7 @@
 import { BaseSideEffectHandler } from '../base-handler';
 import { ActivityClassification, ActivityType } from '@xyne/shared';
 import { joinTextTemplate } from '@xyne/spec';
-import { type UnreadableString } from '@xyne/spec';
+import { type Unreadable } from '@xyne/spec';
 import { composeSafe } from '@/services/encryption/sealedBuilder';
 import type { SideEffectJobConfig } from '../types';
 import { db } from '@/database/client';
@@ -24,14 +24,14 @@ async function fetchTicketActors(ticketId: string): Promise<string[]> {
 }
 
 /** A timeline line naming the RCA: its title is sealed, so the line is composed. */
-async function rcaLine(prefix: string, title: UnreadableString, workspaceId: string): Promise<UnreadableString> {
+async function rcaLine(prefix: string, title: Unreadable<string>, workspaceId: string): Promise<Unreadable<string>> {
   const result = await composeSafe({ template: joinTextTemplate, inputs: { parts: [prefix, { sealed: title }] } }, { workspaceId });
   if (result.unchanged) throw new Error('RCA line: compose returned unchanged without a current value');
   return result.value;
 }
 
 interface RcaContext {
-  rca: { ticketId: string; ownerId: string | null; title: UnreadableString };
+  rca: { ticketId: string; ownerId: string | null; title: Unreadable<string> };
   ticket: { id: string; createdBy: string | null; assignedTo: string | null; conversationId: string | null; channelId: string | null; workspaceId: string; xyneId: string | null };
   actorId: string;
   activityRecipients: string[];

@@ -7,7 +7,7 @@ import {
   CallVisibility,
   CanvasRole,
 } from '@xyne/shared';
-import { type UnreadableString } from '@xyne/spec';
+import { type Unreadable } from '@xyne/spec';
 import { isRecording, shareEntityTypeFor } from '@/utils/callTypeUtils';
 import { logger } from '@/utils/logger';
 import { queueRecordingTranscriptRefresh } from '@/services/callVespaQueue';
@@ -57,7 +57,7 @@ export interface LoadedRecording {
   id: string;
   externalId: string;
   /** Sealed (Call.title). */
-  title: UnreadableString | null;
+  title: Unreadable<string> | null;
   metadata: Prisma.JsonValue;
   callType: string;
   channelId: string | null;

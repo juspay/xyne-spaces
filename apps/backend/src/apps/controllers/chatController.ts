@@ -1,4 +1,4 @@
-import type { UnreadableString } from '@xyne/spec';
+import type { Unreadable } from '@xyne/spec';
 import { z } from 'zod';
 import { logger } from '@/utils/logger';
 import { findOrCreateConversation, updateConversation, deleteConversationMessage, getChannelHistory, getConversationReplies } from '../core/conversationUtils';
@@ -122,7 +122,7 @@ export class ChatController {
       for (const field of postMessageRequest.unreadableFields) {
         if (field in sentBody) checked[field] = sentBody[field];
       }
-      const derived = deriveFactsFromPlaintext(checked, derivedNames(postMessageRequest));
+      const derived = deriveFactsFromPlaintext(checked, derivedNames(postMessageRequest), postMessageRequest.fieldKinds);
       return await this.sendMessage({
         body: makeUnreadable(postMessageRequest, checked) as AppsChatPostMessageBody,
         markdownFacts: derived?.fields.markdownText,
@@ -193,7 +193,7 @@ export class ChatController {
       const workspaceId =
         input.workspaceId ?? (await repositories.channels.findById(resolvedChannelId))?.workspaceId ?? config.defaultWorkspaceId;
 
-      let content: string | UnreadableString;
+      let content: string | Unreadable<string>;
       /** Facts of `content`, for the insert side effects (they never parse it). */
       let contentFacts: FieldFacts | undefined;
       let isMarkdown = !!markdownText || contentFormat === ContentFormat.MARKDOWN;
@@ -423,7 +423,7 @@ export class ChatController {
     try {
       const { messageId, text, markdownText, flowJSON, attachments } = input.body;
 
-      let content: string | UnreadableString;
+      let content: string | Unreadable<string>;
 
       if (flowJSON) {
         const flowResult = validateFlowDefinition(flowJSON);

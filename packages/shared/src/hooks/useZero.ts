@@ -13,14 +13,16 @@ import type { Logger, MetricsRecorder } from '../logger/index.js';
 import { noopLogger, noopMetrics } from '../logger/index.js';
 import { Event } from '../logger/events.js';
 import { useEncryptionConfig } from './useEncryptionConfig.js';
-import { encryptField, decryptField, isEncryptedField } from '../crypto/field-decrypt.js';
+import { isEncryptedField } from '../crypto/field-decrypt.js';
+import { decryptFieldValue, encryptFieldValue } from '../crypto/field-codec.js';
 import {
   CLIENT_MANIFEST_STALE_CODE,
   getClientManifest,
   refetchClientManifest,
 } from '../crypto/client-manifest.js';
-import { clientEncryptsField, findMutatorRule } from '../crypto/manifest-encrypt.js';
+import { encryptBodyWithRule, findMutatorRule } from '../crypto/manifest-encrypt.js';
 import { isSyncEncryptionInstalled } from '../crypto/sync-decrypt.js';
+import { isMutatorName, mutatorContracts } from '@xyne/spec';
 import type { TransitKeyring } from '../crypto/keyring.js';
 import { validateQueryWhereClause } from '../zero/query-validation.js';
 import { registerLocalArgs } from '../zero/localMutationArgs.js';
@@ -55,7 +57,7 @@ async function decryptQueryResult(
   if (typeof result === 'string' && isEncryptedField(result)) {
     const startTime = performance.now();
     try {
-      const decrypted = await decryptField(result, keyring);
+      const decrypted = await decryptFieldValue(result, keyring);
       const duration = performance.now() - startTime;
       metrics.recordLatency('crypto.decrypt.field', duration, {
         query: queryName,
@@ -215,8 +217,8 @@ export function useZero(): Zero {
             return result;
           }
 
-          // Encrypt the fields the rule has the client encrypt (clientEncryptsField) here; the local
-          // (optimistic) run of this mutation keeps its plaintext args.
+          // Encrypt the fields the rule has the client encrypt (clientEncryptsField) here, each by the
+          // kind its contract declares; the local (optimistic) run of this mutation keeps its plaintext args.
           if (hookEncryptsArgs && keyring) {
             const plainArgs = mutationRequest.args;
 
@@ -227,12 +229,11 @@ export function useZero(): Zero {
               const record = (plainArgs ?? {}) as Record<string, ReadonlyJSONValue>;
               let args: Record<string, ReadonlyJSONValue> = record;
               if (manifest && rule) {
-                args = { ...record };
-                for (const [field, value] of Object.entries(record)) {
-                  if (clientEncryptsField(rule, field) && typeof value === 'string' && value.length > 0) {
-                    args[field] = await encryptField(value, keyring);
-                  }
-                }
+                const kinds = isMutatorName(mutationName) ? mutatorContracts[mutationName].fieldKinds : undefined;
+                const encrypted = await encryptBodyWithRule(record, rule, kinds, (field, name) =>
+                  encryptFieldValue(field, keyring, name),
+                );
+                args = encrypted.body as Record<string, ReadonlyJSONValue>;
               }
               const release = registerLocalArgs(originalMutator, args, plainArgs);
               try {

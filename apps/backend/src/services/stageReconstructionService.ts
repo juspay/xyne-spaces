@@ -3,7 +3,7 @@ export {};
 // import { applyReconstructedStateTx } from '@/bypassAcl/transactions/stageReconstructionService';
 // import { Prisma } from '@prisma/client';
 // import { ActivityType, ExternalEntityType, TicketStatusV2 } from '@xyne/shared';
-// import { derive, type UnreadableString } from '@xyne/spec';
+// import { derive, type Unreadable } from '@xyne/spec';
 // import { readFacts } from '@/database/readFacts';
 // import { randomUUID } from 'crypto';
 // import { DatabaseClient } from '@/database/client';
@@ -90,7 +90,7 @@ export {};
 //
 // /** The messages as snapshots: each one's stage move read as a fact, per workspace (one call each). */
 // async function withStageMoveTo(
-//   rows: { messageId: string; conversationId: string; createdAt: Date; content: UnreadableString; metadata: Prisma.JsonValue; workspaceId: string }[],
+//   rows: { messageId: string; conversationId: string; createdAt: Date; content: Unreadable; metadata: Prisma.JsonValue; workspaceId: string }[],
 // ): Promise<MessageSnapshot[]> {
 //   const moveTo = new Map<string, string | null>();
 //   const byWorkspace = new Map<string, typeof rows>();

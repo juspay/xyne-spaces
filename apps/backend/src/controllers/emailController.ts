@@ -17,7 +17,7 @@ import { logger } from '@/utils/logger';
 import { resolveChannelDefaultBoard } from '@/utils/channelDefaultBoard';
 import { Prisma } from '@prisma/client';
 import { EmailType, MessageDirection, ExternalEntityType, AttachmentEntityType, ActivityType } from '@xyne/shared';
-import { api, type UnreadableString } from '@xyne/spec';
+import { api, type Unreadable } from '@xyne/spec';
 import { db } from '@/database/client';
 import { websocketService } from '@/services/websocketService';
 import { advanceLastEmailAt } from '@/database/ticketLastEmailAt';
@@ -640,7 +640,7 @@ export class EmailController {
       let storedAttachments: Array<{
         id: string;
         url: string;
-        originalFilename: UnreadableString;
+        originalFilename: Unreadable<string>;
         size: number;
         mimetype: string;
       }> = [];

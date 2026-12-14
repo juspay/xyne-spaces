@@ -1,7 +1,7 @@
 import { isCiphertextValue } from '@xyne/shared';
 import { runComposeTemplate } from '@xyne/transform';
-import { type ComposeInputs, type ComposeResult, type ComposeTemplate } from '@xyne/spec';
-import { UnreadableString, openForEncryptionService } from '@xyne/spec';
+import { type ComposeInputs, type ComposeOutput, type ComposeResult, type ComposeTemplate } from '@xyne/spec';
+import { AnyUnreadable, Unreadable, openForEncryptionService } from '@xyne/spec';
 import { config } from '@/config/env';
 import { getEncryptionProvider } from './provider';
 import type { ComposeItemResult } from './types';
@@ -16,13 +16,13 @@ export type ComposeRequest<T extends ComposeTemplate = ComposeTemplate> = {
   template: T;
   inputs: ComposeInputs<T>;
   /** The value stored now, if any: an equal result comes back `unchanged`, so the write can be skipped. */
-  current?: UnreadableString | null;
+  current?: Unreadable<ComposeOutput<T>> | null;
 };
 
 /**
  * Builds a value the server stores but cannot build itself, because it holds its parts only
  * encrypted (see COMPOSE_TEMPLATES). The caller passes the parts as it holds them, the
- * unreadable ones as `UnreadableString`, and gets the result back as an `UnreadableString`
+ * unreadable ones as `Unreadable`, and gets the result back as an `Unreadable`
  * (ciphertext under `workspaceId`'s key, to store as it is), or `unchanged`. It never reads the
  * text.
  *
@@ -34,16 +34,16 @@ export type ComposeRequest<T extends ComposeTemplate = ComposeTemplate> = {
 export async function composeSafe<T extends ComposeTemplate>(
   request: ComposeRequest<T>,
   options: { workspaceId: string },
-): Promise<ComposeResult> {
-  const [result] = await composeBatch([request as ComposeRequest], options);
+): Promise<ComposeResult<ComposeOutput<T>>> {
+  const [result] = await composeBatch([request], options);
   return result;
 }
 
 /** `composeSafe` for many values, in one encryption-service call; one result per request, in order. */
-export async function composeBatch(
-  requests: readonly ComposeRequest[],
+export async function composeBatch<T extends ComposeTemplate>(
+  requests: readonly ComposeRequest<T>[],
   options: { workspaceId: string },
-): Promise<ComposeResult[]> {
+): Promise<ComposeResult<ComposeOutput<T>>[]> {
   if (requests.length === 0) return [];
   const items = requests.map(({ template, inputs, current }) => ({
     template: template.name,
@@ -74,13 +74,17 @@ export async function composeBatch(
   const record = activeMutatorName() ? recordComposed : recordApiComposed;
   for (const [template, unchanged] of byTemplate) record({ template, source, unchanged });
 
-  return results.map(result => (result.unchanged ? result : { unchanged: false, value: UnreadableString.make(result.value) }));
+  return results.map((result, index) =>
+    result.unchanged
+      ? result
+      : { unchanged: false, value: Unreadable.ofKind(requests[index].template.output, result.value) as Unreadable<ComposeOutput<T>> },
+  );
 }
 
 /**
  * `inputs` as they go to the encryption service: each of the template's unreadable fields as
- * the value it holds (stored ciphertext, or plaintext), the rest as they are. An
- * `UnreadableString` in any other field is refused: it would go out as "<redacted>".
+ * text (stored ciphertext as it is, plaintext encoded by its kind), the rest as they are. An
+ * `Unreadable` in any other field is refused: it would go out as "<redacted>".
  */
 function heldInputs(template: ComposeTemplate, inputs: Record<string, unknown>): Record<string, unknown> {
   const wire: Record<string, unknown> = {};
@@ -94,9 +98,9 @@ function heldInputs(template: ComposeTemplate, inputs: Record<string, unknown>):
   return wire;
 }
 
-/** `value` with every UnreadableString in it (at any depth: a list of attachment names) as the value it holds. */
+/** `value` with every Unreadable in it (at any depth: a list of attachment names) as the text it holds (openForEncryptionService). */
 function heldValue(value: unknown): { value: unknown; hadBox: boolean } {
-  if (value instanceof UnreadableString) return { value: openForEncryptionService(value), hadBox: true };
+  if (value instanceof AnyUnreadable) return { value: openForEncryptionService(value), hadBox: true };
   if (Array.isArray(value)) {
     const items = value.map(heldValue);
     return { value: items.map((item) => item.value), hadBox: items.some((item) => item.hadBox) };

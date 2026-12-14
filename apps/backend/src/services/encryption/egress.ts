@@ -1,5 +1,5 @@
 /**
- * The way a sealed value (UnreadableString) leaves the backend for another service: an AI model, a
+ * The way a sealed value (Unreadable) leaves the backend for another service: an AI model, a
  * mail / calendar / chat provider, an app's webhook. Callers build the request with the boxes in
  * it; this module is the one place their bodies open them.
  *
@@ -14,7 +14,7 @@
  * The gateway opens only whole string values of the body, never ciphertext inside a longer string,
  * so text mixing plain parts and boxes is a SealedText list, kept apart until here (see chatMessages).
  */
-import { UnreadableString, openForEgress } from '@xyne/spec';
+import { AnyUnreadable, Unreadable, openForEgress } from '@xyne/spec';
 import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption/provider';
 import type { SealEventTarget } from '@/services/encryption/types';
@@ -22,7 +22,7 @@ import { logger } from '@/utils/logger';
 import { recordApiEgress } from '@/services/otel/apiMetrics';
 
 /** One part of a text: plain, or a sealed value. */
-export type SealedPart = string | UnreadableString;
+export type SealedPart = string | Unreadable<string>;
 
 /** A text made of plain parts and sealed values, joined only where it leaves the backend. */
 export type SealedText = readonly SealedPart[];
@@ -51,7 +51,7 @@ export function isEgressGatewayOn(): boolean {
 
 /** `value` with every box replaced by the value it holds (deep): the request body as sent. */
 function withStoredValues(value: unknown, seen = new WeakSet<object>()): unknown {
-  if (value instanceof UnreadableString) return openForEgress(value);
+  if (value instanceof AnyUnreadable) return openForEgress(value);
   if (!value || typeof value !== 'object' || seen.has(value)) return value;
   seen.add(value);
   if (Array.isArray(value)) return value.map((item) => withStoredValues(item, seen));
@@ -62,7 +62,7 @@ function withStoredValues(value: unknown, seen = new WeakSet<object>()): unknown
 
 /** The parts of a SealedText as the stored values, for a direct request (nothing is encrypted). */
 function joinForDirect(text: SealedText): string {
-  return text.map((part) => (part instanceof UnreadableString ? openForEgress(part) : part)).join('');
+  return text.map((part) => (part instanceof AnyUnreadable ? openForEgress(part) : part)).join('');
 }
 
 export type ChatRole = 'system' | 'user' | 'assistant';

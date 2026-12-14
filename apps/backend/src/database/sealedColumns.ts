@@ -13,8 +13,8 @@ export type StringField<M extends Prisma.ModelName> = {
 
 /**
  * Per Prisma model, the columns whose value the backend carries but does not read: the unreadableLayer
- * (unreadableLayer.ts) returns them from `db` as `UnreadableString` and stores the value an
- * `UnreadableString` holds when one is written. Every column not listed is plain text.
+ * (unreadableLayer.ts) returns them from `db` as `Unreadable` and stores the value an
+ * `Unreadable` holds when one is written. Every column not listed is plain text.
  *
  * The list is in @xyne/spec (core/columns.ts); checked here against the Prisma models: a
  * model or column name that does not exist, or a column that is not a `String`, is a compile error.

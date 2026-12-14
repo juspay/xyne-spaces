@@ -229,7 +229,7 @@ type ModelDelegate = {
 export function withAclExtension<T extends PrismaClient>(prisma: T): T {
   // `base` = the un-filtered client, reused for ACL construction and the pre-check/redirect
   // reads so neither recurses back through this extension. client.ts applies the unreadable
-  // reads before this layer, so its rows carry sealed columns as UnreadableString: typed as `Db`.
+  // reads before this layer, so its rows carry sealed columns as Unreadable: typed as `Db`.
   const base = prisma as unknown as Db;
   const queryExtended = prisma.$extends({
     query: {

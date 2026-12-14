@@ -10,7 +10,7 @@
 
 import { z } from 'zod';
 import type { TraceEvent } from '@/agents/llmClient';
-import type { UnreadableString } from '@xyne/spec';
+import type { Unreadable } from '@xyne/spec';
 import { chatCompletion } from '@/services/llm/llmTransport';
 import { sealedJson, type ShapedSealed } from '@/services/llm/sealedPrompt';
 
@@ -24,7 +24,7 @@ import { OrgLLMServiceAccountPurpose } from '@xyne/shared';
 export interface TicketDescriptionCleanerInput {
   title: string;
   /** Plain text, or the sealed description (shaped: HTML stripped inside the compose). */
-  description: string | UnreadableString | ShapedSealed;
+  description: string | Unreadable<string> | ShapedSealed;
   description_images?: string[];
 }
 

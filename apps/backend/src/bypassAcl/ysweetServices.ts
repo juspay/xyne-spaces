@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { db, DatabaseClient } from '@/database/client';
 import type { DbTx } from '@/database/db';
-import type { UnreadableString } from '@xyne/spec';
+import type { Unreadable } from '@xyne/spec';
 import { isCanvasMigrating } from '@xyne/shared/zero/mutators';
 import { isEncryptedBlob, type CanvasStoredContent } from '@xyne/shared/crypto/canvasBlob';
 import type { BlockNoteBlock } from '@/types/blockNoteTypes';
@@ -67,12 +67,12 @@ export async function writeCanvasRowContent(canvasId: string, content: CanvasCon
 }
 
 /** The DB JSON on `baseRev` and other fields of the row, in one transaction. */
-/** `title` may be sealed (an UnreadableString): the unreadable layer unwraps it on write. */
+/** `title` may be sealed (an Unreadable): the unreadable layer unwraps it on write. */
 export function writeCanvasEdit(
   canvasId: string,
   content: CanvasContentWrite,
   baseRev: number,
-  data: Omit<Prisma.CanvasUpdateInput, 'title'> & { title?: string | UnreadableString },
+  data: Omit<Prisma.CanvasUpdateInput, 'title'> & { title?: string | Unreadable<string> },
 ): Promise<void> {
   return DatabaseClient.getInstance().$transaction(async (tx) => {
     await writeCanvasRowContent(canvasId, content, baseRev, tx);

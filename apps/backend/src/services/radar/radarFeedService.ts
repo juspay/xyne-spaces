@@ -9,7 +9,7 @@ export {};
 // import { radarScopeFor, scopeKeyFor, type RadarScope } from '@/services/radar/radarScope';
 // import { explainItemMute, mutedItemIds } from '@/services/radar/radarRuleEvaluator';
 // import { radarThreadPreviewTemplate } from '@xyne/spec';
-// import { type UnreadableString } from '@xyne/spec';
+// import { type Unreadable } from '@xyne/spec';
 // import { composeSafe } from '@/services/encryption/sealedBuilder';
 // import { shapedText } from '@/services/llm/sealedPrompt';
 //
@@ -34,16 +34,16 @@ export {};
 //  * the headline is built next to the plaintext and comes back sealed.
 //  */
 // const threadPreviewOf = async (
-//   md: UnreadableString | null | undefined,
+//   md: Unreadable | null | undefined,
 //   workspaceId: string
-// ): Promise<UnreadableString | null> => {
+// ): Promise<Unreadable | null> => {
 //   if (!md) return null;
 //   const result = await composeSafe({ template: radarThreadPreviewTemplate, inputs: { md } }, { workspaceId });
 //   return result.unchanged ? null : result.value;
 // };
 //
 // /** A message's opening as text (HTML stripped, cut), sealed like the message. */
-// const messagePreviewOf = (content: UnreadableString, workspaceId: string): Promise<UnreadableString> =>
+// const messagePreviewOf = (content: Unreadable, workspaceId: string): Promise<Unreadable> =>
 //   shapedText(content, { workspaceId, steps: ['stripHtml'], maxLength: MESSAGE_PREVIEW_CHARS });
 //
 // interface AuthContext {
@@ -76,7 +76,7 @@ export {};
 // interface FeedConversation {
 //   conversationId: string;
 //   channelId: string;
-//   initial_message_md: UnreadableString | null;
+//   initial_message_md: Unreadable | null;
 //   lastActivityAt: Date;
 //   /** Decides whether this conversation is a card of its own or folds into its channel. */
 //   scopeType: string | null;
@@ -126,7 +126,7 @@ export {};
 //   conversationId: string;
 //   channelId: string;
 //   /** Sealed (built from the opening message); null for a DM card. */
-//   threadPreview: UnreadableString | null;
+//   threadPreview: Unreadable | null;
 //   lastActivityAt: Date | null;
 //   items: FeedItem[];
 // }
@@ -638,7 +638,7 @@ export {};
 //       : null;
 //
 //     const asPreview = async (
-//       m: { messageId: string; createdAt: Date; senderId: string | null; content: UnreadableString } | null
+//       m: { messageId: string; createdAt: Date; senderId: string | null; content: Unreadable } | null
 //     ) =>
 //       m && {
 //         messageId: m.messageId,

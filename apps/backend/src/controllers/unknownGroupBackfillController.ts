@@ -9,7 +9,7 @@ export {};
 // import { getBotConfigByWorkspaceId } from '@/migration/slack/slackMigrationBotConfig';
 // import { composeSafe } from '@/services/encryption/sealedBuilder';
 // import { unknownGroupMentionsTemplate, unknownGroupProbeTemplate, type ComposeInputs } from '@xyne/spec';
-// import { type UnreadableString } from '@xyne/spec';
+// import { type Unreadable } from '@xyne/spec';
 //
 // const TAG = '[UnknownGroupBackfill]';
 //
@@ -81,10 +81,10 @@ export {};
 //  * since the server cannot read the HTML. Null when nothing changed.
 //  */
 // async function resolveUnknownGroupsInContent(
-//   storedHtml: UnreadableString,
+//   storedHtml: Unreadable,
 //   groups: ResolvedGroups,
 //   workspaceId: string,
-// ): Promise<UnreadableString | null> {
+// ): Promise<Unreadable | null> {
 //   if (groups.length === 0) return null;
 //   const result = await composeSafe(
 //     { template: unknownGroupMentionsTemplate, inputs: { html: storedHtml, groups }, current: storedHtml },
@@ -98,7 +98,7 @@ export {};
 //  * removes the marker, so its result equals the stored value (`unchanged`) exactly when the marker
 //  * is absent. Nothing is stored.
 //  */
-// async function holdsUnknownGroup(html: UnreadableString | null, workspaceId: string): Promise<boolean> {
+// async function holdsUnknownGroup(html: Unreadable | null, workspaceId: string): Promise<boolean> {
 //   if (!html) return false;
 //   const probe = await composeSafe(
 //     { template: unknownGroupProbeTemplate, inputs: { html }, current: html },
@@ -108,7 +108,7 @@ export {};
 // }
 //
 // /** holdsUnknownGroup for many values, PROBE_CONCURRENCY at a time; one answer per value, in order. */
-// async function holdUnknownGroup(htmls: readonly (UnreadableString | null)[], workspaceId: string): Promise<boolean[]> {
+// async function holdUnknownGroup(htmls: readonly (Unreadable | null)[], workspaceId: string): Promise<boolean[]> {
 //   const answers: boolean[] = [];
 //   for (let i = 0; i < htmls.length; i += PROBE_CONCURRENCY) {
 //     answers.push(...(await Promise.all(htmls.slice(i, i + PROBE_CONCURRENCY).map(html => holdsUnknownGroup(html, workspaceId)))));

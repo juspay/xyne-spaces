@@ -18,7 +18,7 @@ import {
   isInternalBot,
 } from '../types/index.js';
 import {logger} from '@/utils/logger';
-import { UnreadableString } from '@xyne/spec';
+import { AnyUnreadable } from '@xyne/spec';
 
 
 /**
@@ -129,7 +129,7 @@ class InternalBotRuntime {
 
     // If no parameters, try to create input object from message
     if (!rawInput || Object.keys(rawInput).length === 0) {
-      if (options.forQueue && request.message instanceof UnreadableString) {
+      if (options.forQueue && request.message instanceof AnyUnreadable) {
         rawInput = { messageId: request.userMessageId };
       } else {
         rawInput = {
@@ -147,7 +147,7 @@ class InternalBotRuntime {
       } catch (error) {
         // If validation fails, try just the message
         try {
-          if (options.forQueue && request.message instanceof UnreadableString) throw error;
+          if (options.forQueue && request.message instanceof AnyUnreadable) throw error;
           return definition.inputSchema.parse({ message: request.message });
         } catch {
           // Return raw input if all validation fails

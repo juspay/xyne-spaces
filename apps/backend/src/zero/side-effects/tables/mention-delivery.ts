@@ -27,7 +27,7 @@ import { MessageAttachmentRepository } from '@/database/repositories/messageAtta
 import type { AppMentionEventPayload } from '@/apps/types';
 import { logger } from '@/utils/logger';
 import { ActivityClassification, ChannelScopeType, MessageType, UserType } from '@xyne/shared';
-import { derive, type UnreadableString } from '@xyne/spec';
+import { derive, type Unreadable } from '@xyne/spec';
 
 const channelRepository = new ChannelRepository();
 
@@ -93,7 +93,7 @@ export async function appMentionPayload(msg: {
   conversationId: string;
   channelId: string;
   channelName: string;
-  content: string | UnreadableString;
+  content: string | Unreadable<string>;
   cleanContent: string;
   createdAt: Date;
   hasAttachment: boolean;

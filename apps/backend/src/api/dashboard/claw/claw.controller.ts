@@ -1,5 +1,5 @@
 import { DashboardToolCallSchema, type DashboardToolCall } from '@xyne/shared';
-import { api, type UnreadableString } from '@xyne/spec';
+import { api, type Unreadable } from '@xyne/spec';
 import type { z } from 'zod';
 import { db } from '@/database/client';
 import { repositories } from '@/database/repositories';
@@ -237,7 +237,7 @@ export async function runEmitTool(
   ctx: ClawContext,
   input: { dataSourceId: string; draftId: string; args: Record<string, unknown> },
   /** set_dashboard_meta's sealed description: kept out of `args` (its schema takes text) and written as it is. */
-  sealed: { description?: UnreadableString } = {},
+  sealed: { description?: Unreadable<string> } = {},
 ): Promise<{ text: string; id?: string }> {
   const { dataSourceId, draftId, args } = input;
   await requireDataSource(ctx, dataSourceId);
@@ -296,7 +296,7 @@ export async function runEmitTool(
 async function applyToolCall(
   call: Exclude<DashboardToolCall, { tool: 'suggest_components' }>,
   ctx: ClawContext & { draftId: string },
-  sealed: { description?: UnreadableString } = {},
+  sealed: { description?: Unreadable<string> } = {},
 ): Promise<{ text: string; id?: string }> {
   switch (call.tool) {
     case 'set_dashboard_meta': {

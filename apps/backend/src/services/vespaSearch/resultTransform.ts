@@ -14,7 +14,7 @@
      VespaCallDocument
    } from '@/vespa/src/types';
    import { logger } from '@/utils/logger';
-import type { UnreadableString } from '@xyne/spec';
+import type { Unreadable } from '@xyne/spec';
 import type { Db } from '@/database/db';
 
 /**
@@ -22,7 +22,7 @@ import type { Db } from '@/database/db';
  * attachment name, canvas / call title, call or RCA summary; see displayFields.ts). The search answer's
  * contract opens the sealed ones for the caller.
  */
-export type HitText = string | UnreadableString;
+export type HitText = string | Unreadable<string>;
 
    // Frontend-compatible result type (matches DisplaySearchResult from dashboard/src/types/search.ts)
    

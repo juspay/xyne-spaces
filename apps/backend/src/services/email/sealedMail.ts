@@ -10,7 +10,7 @@
 import { randomBytes, randomUUID } from 'crypto';
 import { buildMailMime, toBase64Url } from '@xyne/transform';
 import { mailTextTemplate, mailMimeTemplate, type ComposeInputs } from '@xyne/spec';
-import { UnreadableString } from '@xyne/spec';
+import { AnyUnreadable, Unreadable } from '@xyne/spec';
 import { config } from '@/config/env';
 import { db } from '@/database/client';
 import { composeSafe } from '@/services/encryption/sealedBuilder';
@@ -22,11 +22,11 @@ export type MailTextStep = 'trim' | 'escapeHtml' | 'filenameStem';
 /** One part of a mail text: plain, a sealed value, or a sealed value with steps (see mailText). */
 export type MailPart =
   | string
-  | UnreadableString
-  | { sealed: UnreadableString | null; steps?: MailTextStep[]; fallback?: string };
+  | Unreadable<string>
+  | { sealed: Unreadable<string> | null; steps?: MailTextStep[]; fallback?: string };
 
 /** Text that goes into a mail: plain, one sealed value, or parts joined where the mail is built. */
-export type MailText = string | UnreadableString | readonly MailPart[];
+export type MailText = string | Unreadable<string> | readonly MailPart[];
 
 /** An attachment's bytes, or a text (UTF-8) that may hold sealed parts. */
 export type MailAttachmentContent = Buffer | string | { text: MailText };
@@ -68,18 +68,18 @@ export class SealedMailTooLargeError extends Error {
   }
 }
 
-type WirePart = string | { sealed: UnreadableString | null; steps?: MailTextStep[]; fallback?: string };
+type WirePart = string | { sealed: Unreadable<string> | null; steps?: MailTextStep[]; fallback?: string };
 
 /** A mail text as template parts. */
 export function mailTextParts(text: MailText): WirePart[] {
-  const parts: readonly MailPart[] = typeof text === 'string' || text instanceof UnreadableString ? [text] : text;
-  return parts.map((part) => (part instanceof UnreadableString ? { sealed: part } : part));
+  const parts: readonly MailPart[] = typeof text === 'string' || text instanceof AnyUnreadable ? [text] : text;
+  return parts.map((part) => (part instanceof AnyUnreadable ? { sealed: part } : part));
 }
 
 /** The text, when nothing in it is sealed; null otherwise. */
 export function plainMailText(text: MailText): string | null {
   if (typeof text === 'string') return text;
-  if (text instanceof UnreadableString) return null;
+  if (text instanceof AnyUnreadable) return null;
   let out = '';
   for (const part of text) {
     if (typeof part !== 'string') return null;
@@ -90,14 +90,14 @@ export function plainMailText(text: MailText): string | null {
 
 /** Mail texts joined into one (nothing is opened). */
 export function concatMailText(...texts: MailText[]): MailPart[] {
-  return texts.flatMap((text) => (typeof text === 'string' || text instanceof UnreadableString ? [text] : [...text]));
+  return texts.flatMap((text) => (typeof text === 'string' || text instanceof AnyUnreadable ? [text] : [...text]));
 }
 
 /** A mail text with escapeHtml applied to every part (plain parts here, sealed ones where the mail is built). */
 export function escapeHtmlMailText(text: MailText, escape: (plain: string) => string): MailPart[] {
   return concatMailText(text).map((part) => {
     if (typeof part === 'string') return escape(part);
-    if (part instanceof UnreadableString) return { sealed: part, steps: ['escapeHtml'] };
+    if (part instanceof AnyUnreadable) return { sealed: part, steps: ['escapeHtml'] };
     return { ...part, steps: [...(part.steps ?? []), 'escapeHtml'] };
   });
 }
@@ -146,7 +146,7 @@ function hasSealedPart(message: MailMessage): boolean {
  * Gmail's `raw` for a message: the base64url text when nothing in it is sealed, or a box (built
  * by the `mailMime` template under `workspaceId`'s key) to send whole as `{ raw }`.
  */
-export async function buildGmailRaw(message: MailMessage, workspaceId?: string): Promise<string | UnreadableString> {
+export async function buildGmailRaw(message: MailMessage, workspaceId?: string): Promise<string | Unreadable<string>> {
   const random = { boundaryKey: randomBytes(8).toString('hex'), messageId: randomUUID(), date: Date.now() };
   const attachments = message.attachments ?? [];
 
@@ -210,7 +210,7 @@ const GMAIL_SEND_PATH = '/gmail/v1/users/me/messages/send';
  * token, or direct when the gateway is off. A plain `raw` keeps going through the Gmail client.
  */
 export async function sendSealedGmailRaw(params: {
-  raw: UnreadableString;
+  raw: Unreadable<string>;
   accessToken: string;
   threadId?: string;
   workspaceId: string;
@@ -249,7 +249,7 @@ export async function graphMailField(
   text: MailText,
   workspaceId: string | undefined,
   encoding: 'text' | 'base64' = 'text',
-): Promise<string | UnreadableString> {
+): Promise<string | Unreadable<string>> {
   const plain = plainMailText(text);
   if (plain !== null) return encoding === 'base64' ? Buffer.from(plain, 'utf8').toString('base64') : plain;
   if (!workspaceId) throw new Error('A mail with protected text needs its workspace');
@@ -263,7 +263,7 @@ export async function graphMailField(
 
 /** Whether a JSON body holds a box anywhere. */
 function holdsBox(value: unknown): boolean {
-  if (value instanceof UnreadableString) return true;
+  if (value instanceof AnyUnreadable) return true;
   if (Array.isArray(value)) return value.some(holdsBox);
   if (value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
     return Object.values(value).some(holdsBox);

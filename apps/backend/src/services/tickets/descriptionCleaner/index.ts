@@ -3,7 +3,7 @@ import { cleanTicketDescriptionHtml } from './htmlCleaner';
 import { cleanTicketDescriptionWithLlm } from '@/agents/ticket-cleaning-and-themes';
 import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
 import { OrgLLMServiceAccountPurpose, ChannelType } from '@xyne/shared';
-import { UnreadableString, derive } from '@xyne/spec';
+import { Unreadable, derive } from '@xyne/spec';
 import { readRowFacts } from '@/database/readFacts';
 import { shaped } from '@/services/llm/sealedPrompt';
 
@@ -69,7 +69,7 @@ export async function descCleaner(
  * `usedLlm: false` with the reason, as descCleaner reports it.
  */
 export async function descCleanerSealed(
-  description: UnreadableString,
+  description: Unreadable<string>,
   title: string,
   projectId: string | null,
   workspaceId: string,

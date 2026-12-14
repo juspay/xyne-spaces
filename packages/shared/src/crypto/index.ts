@@ -54,7 +54,7 @@ export {
   encryptBodyWithRule,
   encryptFormDataWithRule,
 } from './manifest-encrypt.js';
-export type { FieldEncryptor } from './manifest-encrypt.js';
+export type { FieldEncryptor, FieldKinds } from './manifest-encrypt.js';
 export {
   FILE_CONTAINER_MAGIC,
   FILE_ENCRYPTION_HEADER,
@@ -81,3 +81,5 @@ export type { TransitCrypto, TransitAesKey } from './transit-crypto.js';
 export { setTransitPlatform, getTransitPlatform } from './transit-platform.js';
 export type { TransitPlatform, TransitHttp, TransitResponse } from './transit-platform.js';
 export { matchesRoute, normalizeRequestPath } from './route-match.js';
+export { decryptFieldValue, encryptFieldValue } from './field-codec.js';
+export { routeFieldKinds } from './request-kinds.js';

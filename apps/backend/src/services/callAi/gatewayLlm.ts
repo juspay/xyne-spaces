@@ -3,7 +3,7 @@ import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption';
 import { chatMessages, externalBody, type ExternalResponse, type SealedChatMessage, type SealedPart, type SealedText } from '@/services/encryption/egress';
 import { deriveFactsFromPlaintext } from '@/services/encryption/facts';
-import { GATEWAY_ANSWERS, UnreadableString, derivedNames, sourceFieldNames, type FieldFacts, type GatewayAnswerName } from '@xyne/spec';
+import { GATEWAY_ANSWERS, Unreadable, derivedNames, sourceFieldNames, type FieldFacts, type GatewayAnswerName } from '@xyne/spec';
 import { holdsSealed } from '@/services/llm/sealedPrompt';
 import { isEncryptedBlob } from '@xyne/shared/crypto/canvasBlob';
 import type { ReplyCanvas, SealedCanvasReply } from '@/services/encryption';
@@ -355,7 +355,7 @@ export async function gatewayAnswerSealed(
   name: GatewayAnswerName,
   response: ExternalResponse,
   workspaceId: string,
-): Promise<{ facts: Record<string, FieldFacts>; sealed: Record<string, UnreadableString> }> {
+): Promise<{ facts: Record<string, FieldFacts>; sealed: Record<string, Unreadable<string>> }> {
   const { path, contract } = GATEWAY_ANSWERS[name];
   const derived = derivedNames(contract);
   const answer = response.body && typeof response.body === 'object' ? (response.body as Record<string, unknown>) : {};
@@ -365,10 +365,10 @@ export async function gatewayAnswerSealed(
     Object.fromEntries(
       sourceFieldNames(contract)
         .filter((field) => typeof values[field] === 'string')
-        .map((field) => [field, UnreadableString.make(values[field] as string)]),
+        .map((field) => [field, Unreadable.text(values[field] as string)]),
     );
   if (!response.viaGateway) {
-    return { facts: deriveFactsFromPlaintext(body, derived)?.fields ?? {}, sealed: boxed(body) };
+    return { facts: deriveFactsFromPlaintext(body, derived, contract.fieldKinds)?.fields ?? {}, sealed: boxed(body) };
   }
   // A variable, not a literal: the public and private TransformRequestInput differ in `environment`.
   const input = {

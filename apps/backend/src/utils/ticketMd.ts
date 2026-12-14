@@ -5,7 +5,7 @@ import {
   SUB_TICKETS_MD_LIMIT,
 } from '@xyne/shared';
 import { parentMessageMdTemplate, ticketMdTemplate } from '@xyne/spec';
-import { UnreadableString, derive } from '@xyne/spec';
+import { Unreadable, derive } from '@xyne/spec';
 import type { TicketCardSummary, ParentMessageSummary } from '@xyne/shared';
 import type { Db, DbTicket } from '@/database/db';
 import { readRowFacts } from '@/database/readFacts';
@@ -26,8 +26,8 @@ type TicketMdOverrides = Omit<Partial<TicketCardSummary>, 'description' | 'id'>;
  */
 export const composeTicketMd = async (
   ticket: DbTicket,
-  options: { current?: UnreadableString | null; overrides?: TicketMdOverrides } = {},
-): Promise<UnreadableString | null> => {
+  options: { current?: Unreadable<string> | null; overrides?: TicketMdOverrides } = {},
+): Promise<Unreadable<string> | null> => {
   const result = await composeSafe(
     {
       template: ticketMdTemplate,
@@ -185,7 +185,7 @@ export const writeConversationAnchor = async (
         conversationId: summary.conversationId ?? null,
         channelId: summary.channelId ?? null,
         senderId: summary.senderId,
-        content: UnreadableString.make(summary.content),
+        content: Unreadable.text(summary.content),
         msgType: summary.msgType,
         createdAt: summary.createdAt,
         anchorType: summary.anchorType ?? null,

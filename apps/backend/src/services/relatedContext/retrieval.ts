@@ -1,6 +1,6 @@
 // DISABLED: route removed (POST /api/vespaSearch/related); kept for reference. Re-enable by uncommenting.
 export {};
-// import { UnreadableString } from '@xyne/spec';
+// import { AnyUnreadable, Unreadable } from '@xyne/spec';
 // import { db } from '@/database/client';
 // import type { ACLContext } from '@/database/acl/base-acl';
 // import { logger } from '@/utils/logger';
@@ -30,14 +30,14 @@ export {};
 // }
 //
 // /** One line of a candidate's text: plain parts and sealed values (HTML stripped in the compose). */
-// export type CandidateLine = (string | { sealed: UnreadableString })[];
+// export type CandidateLine = (string | { sealed: Unreadable })[];
 //
 // /**
 //  * A candidate's text that holds sealed values: a chat thread's first messages, or, when none
 //  * of them has text (or it is not a thread), the search hit's lines.
 //  */
 // export interface SealedCandidateText {
-//   messages?: UnreadableString[];
+//   messages?: Unreadable[];
 //   lines: CandidateLine[];
 // }
 //
@@ -122,7 +122,7 @@ export {};
 //
 // /** A hit's text as a line part: plain text cleaned here, a sealed value cleaned in the compose. */
 // const part = (value: HitText | undefined): CandidateLine[number] =>
-//   value instanceof UnreadableString ? { sealed: value } : plain(value);
+//   value instanceof AnyUnreadable ? { sealed: value } : plain(value);
 //
 // const clip = (value: string): string =>
 //   value.length > MAX_CANDIDATE_CHARS ? `${value.slice(0, MAX_CANDIDATE_CHARS)}…` : value;
@@ -261,8 +261,8 @@ export {};
 //  * replies, which the matching hit alone does not show. Messages visible only to
 //  * someone else, and deleted ones, are left out.
 //  */
-// async function threadTexts(conversationIds: string[]): Promise<Map<string, UnreadableString[]>> {
-//   const texts = new Map<string, UnreadableString[]>();
+// async function threadTexts(conversationIds: string[]): Promise<Map<string, Unreadable[]>> {
+//   const texts = new Map<string, Unreadable[]>();
 //   const readThread = async (conversationId: string): Promise<void> => {
 //     // The thread came from the person's own search; a reply meant for someone else
 //     // still stays out.
@@ -350,7 +350,7 @@ export {};
 //     0,
 //     limits.perKind
 //   );
-//   let texts = new Map<string, UnreadableString[]>();
+//   let texts = new Map<string, Unreadable[]>();
 //   try {
 //     texts = await threadTexts(threads.map(([conversationId]) => conversationId));
 //   } catch (error) {

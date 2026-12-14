@@ -9,7 +9,7 @@ import { getStorageService } from '@/services/storage';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
 import { AttachmentEntityType } from '@xyne/shared';
-import { type UnreadableString } from '@xyne/spec';
+import { type Unreadable } from '@xyne/spec';
 import type { DbMessageAttachment } from '@/database/db';
 
 // ============================================================================
@@ -28,7 +28,7 @@ export interface Base64AttachmentResult {
     /** Original attachment ID */
     id: string;
     /** Original filename (sealed) */
-    originalFilename: UnreadableString;
+    originalFilename: Unreadable<string>;
     /** MIME type (e.g., 'image/png', 'video/mp4') */
     mimetype: string;
     /** Categorized media type */

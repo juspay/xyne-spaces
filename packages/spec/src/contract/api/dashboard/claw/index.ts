@@ -1,5 +1,5 @@
 import { route } from '../../../../core/api-route.js';
-import { unreadableString } from '../../../../core/unreadable-string.js';
+import { unreadable } from '../../../../core/unreadable.js';
 import { z } from 'zod';
 
 // ── Dashboard-ai Claw tools (/dashboard/claw): schema reads, exploration queries and dashboard writes ──
@@ -61,7 +61,7 @@ export const claw = route('/claw', {
       draftId: z.string().min(1),
       focusedComponentId: z.string().nullable().optional(),
       args: z.record(z.string(), z.unknown()),
-      description: unreadableString().optional(),
+      description: unreadable.text().optional(),
     }),
     sourceToDerived: { description: {} },
     response: emitAnswer,

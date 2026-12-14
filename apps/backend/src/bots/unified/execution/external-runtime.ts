@@ -24,7 +24,7 @@ import {
 import { sseParserRegistry } from '../adapters/index.js';
 import { logger } from '@/utils/logger';
 import { botStreamTextTemplate, joinTextTemplate } from '@xyne/spec';
-import { UnreadableString } from '@xyne/spec';
+import { AnyUnreadable, Unreadable } from '@xyne/spec';
 import { type ExternalResponse, externalBody, isEgressGatewayOn, sendExternal } from '@/services/encryption/egress';
 import { gatewayAnswerSealed } from '@/services/callAi/gatewayLlm';
 import { composeSafe } from '@/services/encryption/sealedBuilder';
@@ -127,7 +127,7 @@ class ExternalBotRuntime {
     definition: ExternalBotDefinition,
     delivered: ExternalResponse,
     workspaceId: string,
-  ): Promise<UnreadableString> {
+  ): Promise<Unreadable<string>> {
     const body = delivered.body;
     if (definition.externalApi.responseType === 'streaming' || typeof body === 'string') {
       // An SSE stream (or any non-JSON answer, a JSON string too) comes back as one string.
@@ -257,9 +257,9 @@ class ExternalBotRuntime {
 
     // A sealed message fills `{{message}}` as a sealed value: the whole value when the template
     // string is just the placeholder, else a composed text (the other placeholders filled in).
-    const fillMessage = async (text: string): Promise<string | UnreadableString> => {
+    const fillMessage = async (text: string): Promise<string | Unreadable<string>> => {
       const message = request.message;
-      if (!(message instanceof UnreadableString)) return replaceOthers(text.replace('{{message}}', message));
+      if (!(message instanceof AnyUnreadable)) return replaceOthers(text.replace('{{message}}', message));
       const at = text.indexOf('{{message}}');
       if (at === -1) return replaceOthers(text);
       if (text === '{{message}}') return message;

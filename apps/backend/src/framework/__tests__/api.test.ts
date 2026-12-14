@@ -2,7 +2,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import multer from 'multer';
 import request from 'supertest';
 import { z } from 'zod';
-import { defineRoute, unreadableString } from '@xyne/spec';
+import { defineRoute, unreadable } from '@xyne/spec';
 
 const mockConfig = {
   env: 'test',
@@ -146,7 +146,7 @@ const appGroup = {
   post: defineRoute({
     method: 'POST',
     path: '/test/apps/post',
-    body: z.object({ channelId: z.string().min(1), note: unreadableString().optional() }),
+    body: z.object({ channelId: z.string().min(1), note: unreadable.text().optional() }),
     sourceToDerived: { note: {} },
     response: z.object({ channel: z.string(), app: z.string().nullable(), facts: z.array(z.string()) }),
   }),
@@ -177,7 +177,7 @@ mountRoute(appFail, 'public');
 const sessionEncrypted = defineRoute({
   method: 'PUT',
   path: '/test/session/note',
-  body: z.object({ note: unreadableString() }),
+  body: z.object({ note: unreadable.text() }),
   sourceToDerived: { note: {} },
   response: z.object({ ok: z.boolean() }),
 });
@@ -187,7 +187,7 @@ mountRoute(controller(sessionEncrypted, { encryption: { resolveWorkspaceId: asyn
 const sessionEncryptedPlain = defineRoute({
   method: 'POST',
   path: '/test/session/titled',
-  body: z.object({ note: unreadableString(), title: z.string().trim().min(1), meta: z.object({ tag: z.string() }).optional() }),
+  body: z.object({ note: unreadable.text(), title: z.string().trim().min(1), meta: z.object({ tag: z.string() }).optional() }),
   sourceToDerived: { note: {} },
   response: z.object({ title: z.string(), keys: z.array(z.string()) }),
 });
@@ -460,7 +460,7 @@ describe('with the ingress transit proxy deployed', () => {
     const contract = shared.defineRoute({
       method: 'POST',
       path: '/apps/test/proxied',
-      body: z.object({ note: shared.unreadableString().optional() }),
+      body: z.object({ note: shared.unreadable.text().optional() }),
       sourceToDerived: { note: {} },
       response: z.object({ facts: z.array(z.string()) }),
     });

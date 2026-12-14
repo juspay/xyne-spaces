@@ -9,7 +9,7 @@
  * With client encryption on, one encryption-service call derives every fact asked for (the values
  * may be workspace-DEK ciphertext); off, they are extracted here (deriveFactsFor).
  */
-import type { DerivedSpec, FieldDerived } from '@xyne/spec';
+import type { DerivedSpec, FieldDerived, UnreadableKind } from '@xyne/spec';
 import { deriveFactsFor } from '@/services/encryption/facts';
 import { type SealedColumn, type SealedModel, sealedColumnsOf } from './sealedColumns';
 
@@ -28,7 +28,8 @@ export async function readFacts<M extends SealedModel, const S extends ReadFacts
 ): Promise<RowFacts<S>[]> {
   const facts = await deriveFactsFor(
     model,
-    sealedColumnsOf(model),
+    // Sealed Prisma columns hold text.
+    Object.fromEntries([...sealedColumnsOf(model)].map((column): [string, UnreadableKind] => [column, 'string'])),
     rows.map((row) => row ?? {}),
     spec as Record<string, DerivedSpec | undefined>,
     workspaceId,

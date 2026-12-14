@@ -1,6 +1,6 @@
 import { route } from '../../../../core/api-route.js';
 import { derive } from '../../../../core/extractors.js';
-import { unreadableString } from '../../../../core/unreadable-string.js';
+import { unreadable } from '../../../../core/unreadable.js';
 import { z } from 'zod';
 import { MessageType } from '../../../enums.js';
 
@@ -37,7 +37,7 @@ const attachment = z.object({
 const replyAnswer = z.object({
   messageId: z.string(),
   conversationId: z.string(),
-  content: unreadableString(),
+  content: unreadable.text(),
   msgType: z.string(),
   createdAt: dateish,
   sender,
@@ -104,7 +104,7 @@ export const claw = route('/claw', {
     path: '/:conversationId/messages',
     params: z.object({ conversationId: z.string().min(1) }),
     body: z.object({
-      content: unreadableString().optional(),
+      content: unreadable.text().optional(),
       msgType: z.enum([MessageType.USER, MessageType.BOT]).optional(),
       visibleTo: z.string().nullable().optional(),
       showInChannel: z

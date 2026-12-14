@@ -29,7 +29,7 @@ import {
   type MoveSdlcClawArtifactInput,
   type ArchiveSdlcClawArtifactInput,
 } from '@xyne/shared';
-import { UnreadableString, derive } from '@xyne/spec';
+import { AnyUnreadable, Unreadable, derive } from '@xyne/spec';
 import type { SdlcNavTarget } from '@xyne/shared/sdlc';
 import { ChannelRepository } from '@/database/repositories/channelRepository';
 import { readFacts } from '@/database/readFacts';
@@ -748,7 +748,7 @@ export class SdlcHubService implements SdlcHub {
     actor: SdlcActor,
     channelId: string,
     folderId: string,
-    title: string | UnreadableString
+    title: string | Unreadable<string>
   ) {
     const { participants } = await this.requireChannelRole(actor, channelId, false);
     if (participants[0]?.role !== ChannelRole.ADMIN) {
@@ -1125,7 +1125,7 @@ export class SdlcHubService implements SdlcHub {
     actor: SdlcActor,
     hubId: string,
     edges: ReadonlyArray<{ otherType: string; otherId: string }>
-  ): Promise<Map<string, string | UnreadableString>> {
+  ): Promise<Map<string, string | Unreadable<string>>> {
     const idsOf = (type: string) => [
       ...new Set(edges.filter((edge) => edge.otherType === type).map((edge) => edge.otherId)),
     ];
@@ -1199,9 +1199,9 @@ export class SdlcHubService implements SdlcHub {
 
     // Sealed names (canvas/call titles, message content) pass as they are, untruncated: the
     // server cannot cut their text.
-    const names = new Map<string, string | UnreadableString>();
-    const put = (type: string, id: string, name: string | UnreadableString | null | undefined) => {
-      if (name instanceof UnreadableString) names.set(`${type}:${id}`, name);
+    const names = new Map<string, string | Unreadable<string>>();
+    const put = (type: string, id: string, name: string | Unreadable<string> | null | undefined) => {
+      if (name instanceof AnyUnreadable) names.set(`${type}:${id}`, name);
       else if (name) names.set(`${type}:${id}`, name.slice(0, 200));
     };
     canvases.forEach((row) => canSee(row.channelId) && put('CANVAS', row.id, row.title));

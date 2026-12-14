@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Where the backend may touch an encrypted field's value. A mutator carries an unreadable value as
-# an UnreadableString, decides on facts and writes it through tx.mutate; the conversions between
+# an Unreadable, decides on facts and writes it through tx.mutate; the conversions between
 # CEK, DEK, facts and plaintext each have one home:
 #
 #   CEK -> DEK + facts   encryption provider transformRequest  zero/encryptedMutation.ts (mutators),
@@ -10,7 +10,7 @@ set -euo pipefail
 #                                                                services/callAi/gatewayLlm.ts (call-AI reply)
 #   DEK -> facts         encryption provider deriveFacts        zero/unreadableTransaction.ts (tx.read)
 #   DEK -> new DEK       encryption provider compose            services/encryption/sealedBuilder.ts (composeBatch)
-#   UnreadableString ->  one of five doors, exported by @xyne/spec (core/unreadable-string.ts; reveal()
+#   Unreadable ->  one of five doors, exported by @xyne/spec (core/unreadable.ts; reveal()
 #   its value            itself is not exported): openForZeroWrite, openForPrismaWrite (the database writes),
 #                        openForClient (answers, socket events), openForEncryptionService (compose, facts),
 #                        openForEgress (requests to other services, the search index). Each door, and each
@@ -27,7 +27,7 @@ set -euo pipefail
 #
 # Caught, outside comments and string literals:
 #   - reveal: any reference (a call, `reveal as x`, `{ reveal: x } = ...`), by name in brackets
-#     (`shared['reveal']`), and any import or require of the unreadable-string module itself;
+#     (`shared['reveal']`), and any import or require of the core/unreadable module itself;
 #   - the provider methods: member access (`.deriveFacts(`, `?.compose(`), by name in brackets
 #     (`provider['compose']`), and one-line destructuring (`const { deriveFacts } = provider`).
 #     The provider's own definitions (`async compose(...)`) are not member access.
@@ -43,7 +43,7 @@ REPO_ROOT="${SCRIPT_DIR%/*}"
 EXCLUDED_RE='(^|/)(node_modules|dist|build|generated|__tests__)/|\.(test|spec)\.tsx?$'
 
 # One rule per line: scanned directory | name | kind (word: any reference, and any import of the
-# unreadable-string module; name: any reference only; member: a method of the provider; new:
+# core/unreadable module; name: any reference only; member: a method of the provider; new:
 # constructing the class, or aliasing or subclassing it; module: importing or requiring the module) | allowed
 # files, comma-separated, relative to the scanned directory, each with its number of uses
 # (`file:N`; `file:N/M` when the private overlay replaces the file and the combined build counts
@@ -59,12 +59,12 @@ EXCLUDED_RE='(^|/)(node_modules|dist|build|generated|__tests__)/|\.(test|spec)\.
 IFS= read -r -d '' RULES <<'EOF' || true
 apps/backend/src|reveal|word||Decide on facts: the mutator's `facts`, or tx.read(query, { <column>: { <fact>: derive.<fact> } }). Write the value as it is through tx.mutate, which stores what it holds.
 apps/backend/src|openForZeroWrite|name|zero/unreadableTransaction.ts:1|Door 1, a Zero write: write the value through tx.mutate, which opens it.
-apps/backend/src|openForPrismaWrite|name|database/unreadableLayer.ts:1|Door 2, a Prisma write: write the UnreadableString through db, which opens it.
-apps/backend/src|openForClient|name|framework/unreadableResponse.ts:2,services/websocketService.ts:1|Door 3, the answer to the client: mark the response field unreadableString() in its contract, or send a socket event through openForSocket.
+apps/backend/src|openForPrismaWrite|name|database/unreadableLayer.ts:1|Door 2, a Prisma write: write the Unreadable through db, which opens it.
+apps/backend/src|openForClient|name|framework/unreadableResponse.ts:2,services/websocketService.ts:1|Door 3, the answer to the client: mark the response field unreadable.text() in its contract, or send a socket event through openForSocket.
 apps/backend/src|openForEncryptionService|name|services/encryption/sealedBuilder.ts:2,services/encryption/facts.ts:1|Door 4, the encryption service: build the value with composeSafe(), or ask for facts with tx.read / readFacts.
 apps/backend/src|openForEgress|name|services/encryption/egress.ts:2,vespa/indexText.ts:1|Door 5, a request to another service: send it with sendExternal() (services/encryption/egress.ts); a search document field through textForIndex.
 apps/backend/src|unwrapColumns|name|zero/unreadableTransaction.ts:2,database/unreadableLayer.ts:1|Opens a row at a database write door: write through tx.mutate or db instead.
-apps/backend/src|unwrapForWrite|name|zero/unreadableTransaction.ts:2,api/ysweet/ysweet.controller.ts:1|Opens a row at the Zero write door: write through tx.mutate instead. (ysweet.controller.ts: canvas/open stores the title it opens here; to move to a db write of the UnreadableString.)
+apps/backend/src|unwrapForWrite|name|zero/unreadableTransaction.ts:2,api/ysweet/ysweet.controller.ts:1|Opens a row at the Zero write door: write through tx.mutate instead. (ysweet.controller.ts: canvas/open stores the title it opens here; to move to a db write of the Unreadable.)
 apps/backend/src|openForSocket|name|services/websocketService.ts:1,api/apps/slack/chat.controller.ts:1,apps/controllers/chatController.ts:3,controllers/channelController.ts:4,controllers/conversationController.ts:4,services/conversationService.ts:2,services/emailService.ts:1,services/shareAgentConversationService.ts:1|Opens a value at door 3 for a socket event. A new caller needs the owners' review: is the value going to the recipient's socket, right before it is published?
 apps/backend/src|openEventField|name|framework/unreadableResponse.ts:1,controllers/summarizeController.ts:1|Opens a server-sent event's sealed field at door 3. A new stream needs the owners' review.
 apps/backend/src|textForIndex|name|vespa/indexText.ts:3,zero/vespa-injection/core/mapper.ts:11|Opens a search document field at door 5. Only the Vespa mapper builds search documents.
@@ -75,12 +75,12 @@ apps/backend/src|[A-Za-z]*PrismaClient|new|database/client.ts:2,database/commonC
 apps/backend/src|pg|module|zero/server.ts:1,services/dynamicDashboard/dataSource/connectors/postgres/index.ts:1|A pg connection skips Prisma, its ACL and the unreadable layer. The app database is read through db; zero-cache and dashboard data sources are the two places that connect directly.
 apps/backend/src|pg-pool|module||A pg pool skips Prisma, its ACL and the unreadable layer. Use db from database/.
 apps/backend/src|postgres|module||A postgres connection skips Prisma, its ACL and the unreadable layer. Use db from database/.
-packages/shared/src|openFor[A-Z][A-Za-z]*|name||Shared (client) code never holds an UnreadableString, so it never opens one.
+packages/shared/src|openFor[A-Z][A-Za-z]*|name||Shared (client) code never holds an Unreadable, so it never opens one.
 packages/transform/src|openFor[A-Z][A-Za-z]*|name||Transform gets the unreadable inputs as plain strings: the backend opens them at its doors before they arrive.
-packages/spec/src|openFor[A-Z][A-Za-z]*|name|core/unreadable-string.ts:5,index.ts:1|The doors are defined in core/unreadable-string.ts; no other spec helper may open a value on the backend's behalf.
-packages/shared/src|reveal|name||Shared (client) code never holds an UnreadableString: UnreadableString and reveal live in @xyne/spec.
-packages/spec/src|reveal|name|core/unreadable-string.ts:6|reveal() is private to core/unreadable-string.ts: the five doors there are the only way to open a value.
-packages/transform/src|reveal|name||Transform code never reads an UnreadableString: the compose runner gets the unreadable inputs as plain strings.
+packages/spec/src|openFor[A-Z][A-Za-z]*|name|core/unreadable.ts:14,index.ts:1|The doors are defined in core/unreadable.ts; no other spec helper may open a value on the backend's behalf.
+packages/shared/src|reveal|name||Shared (client) code never holds an Unreadable: Unreadable and reveal live in @xyne/spec.
+packages/spec/src|reveal|name|core/unreadable.ts:5|reveal() is private to core/unreadable.ts: the five doors there are the only way to open a value.
+packages/transform/src|reveal|name||Transform code never reads an Unreadable: the compose runner gets the unreadable inputs as their plain values.
 EOF
 
 if [ -t 1 ]; then
@@ -113,7 +113,7 @@ scan() {
         # By name in brackets, before string literals are blanked: x["name"], x[`name`].
         if (line ~ ("\\[[ \t]*[\"\047`]" name "[\"\047`][ \t]*\\]")) hit = 1
         # reveal: the module itself, from any import, export or require.
-        if (kind == "word" && line ~ /unreadable-string/ && line ~ /(import|export|require|from)/) hit = 1
+        if (kind == "word" && line ~ /core\/unreadable(\.js)?["\047]/ && line ~ /(import|export|require|from)/) hit = 1
         # Everything else: blank string literals, drop a trailing comment, then look for the name.
         code = line
         gsub(/"([^"\\]|\\.)*"/, "\"\"", code)
@@ -152,10 +152,10 @@ failed=0
 while IFS='|' read -r dir name kind allowed hint; do
   [ -n "$name" ] || continue
   FILES=$(find "$REPO_ROOT/$dir" \( -name '*.ts' -o -name '*.tsx' \) -type f 2>/dev/null | grep -vE "$EXCLUDED_RE" | sort)
-  # Only files that mention the name (or, for reveal, the unreadable-string module) can hit: a
+  # Only files that mention the name (or, for reveal, the core/unreadable module) can hit: a
   # plain-text search narrows them before the awk below parses each one.
   needles=(-e "$name")
-  [ "$kind" = "word" ] && needles+=(-e unreadable-string)
+  [ "$kind" = "word" ] && needles+=(-e core/unreadable)
   [ -n "$FILES" ] && FILES=$(printf '%s\n' "$FILES" | tr '\n' '\0' | xargs -0 grep -lE "${needles[@]}" 2>/dev/null || true)
   hits=""
   miscounts=""
@@ -253,7 +253,7 @@ if [ -f "$SEALED_FILE" ]; then
     echo ""
     echo "$RAW_HITS" | sed '/^$/d' | sed 's/^/    /'
     echo ""
-    echo "  Read sealed columns through db (they come back as UnreadableString), or add"
+    echo "  Read sealed columns through db (they come back as Unreadable), or add"
     echo "  \`unreadable-raw-sql-ok: <reason>\` in the query when its rows never reach code as text."
     echo ""
   fi
@@ -265,5 +265,5 @@ if [ "$failed" -ne 0 ]; then
   exit 1
 fi
 
-echo -e "${GREEN}✅ Unreadable boundary guard: the five UnreadableString doors, transformRequest, deriveFacts and compose stay in their files, and no new Prisma client or pg connection (apps/backend, packages/shared, packages/spec, packages/transform).${RESET}"
+echo -e "${GREEN}✅ Unreadable boundary guard: the five Unreadable doors, transformRequest, deriveFacts and compose stay in their files, and no new Prisma client or pg connection (apps/backend, packages/shared, packages/spec, packages/transform).${RESET}"
 exit 0

@@ -1,6 +1,6 @@
 import type { ActivityWithRelatedData } from '@/services/userActivityService';
 import { NudgeKind, SurfaceAreaType, Platform } from '@xyne/shared';
-import { type UnreadableString } from '@xyne/spec';
+import { type Unreadable } from '@xyne/spec';
 import type { AgentsConfig } from '@/agents/config';
 
 export type NudgeMode = 'explicit' | 'implicit';
@@ -122,7 +122,7 @@ export interface MessageNudgeEvaluationContext extends NudgeEvaluationContext {
   threadMessages: Array<{
     messageId: string;
     /** The message's sealed content, or 'Sent an attachment' for an attachment-only one. */
-    content: UnreadableString | string;
+    content: Unreadable<string> | string;
     senderId: string;
     createdAt: Date;
   }>;

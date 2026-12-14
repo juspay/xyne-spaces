@@ -1,5 +1,5 @@
 import { route } from '../../../core/api-route.js';
-import { unreadableString, type UnreadableString } from '../../../core/unreadable-string.js';
+import { unreadable, type Unreadable } from '../../../core/unreadable.js';
 import { z } from 'zod';
 import { items } from './items/index.js';
 
@@ -23,7 +23,7 @@ const accessibleItem = z.object({
 export type AccessibleNode = {
   id: string;
   name: string;
-  description: UnreadableString | null;
+  description: Unreadable<string> | null;
   isPrivate: boolean;
   ownerId: string;
   scopeType: string;
@@ -46,7 +46,7 @@ export type AccessibleNode = {
 const accessibleNode: z.ZodType<AccessibleNode, unknown> = z.object({
   id: z.string(),
   name: z.string(),
-  description: unreadableString().nullable(),
+  description: unreadable.text().nullable(),
   isPrivate: z.boolean(),
   ownerId: z.string(),
   scopeType: z.string(),

@@ -1,5 +1,5 @@
 import { route } from '../../../../core/api-route.js';
-import { unreadableString } from '../../../../core/unreadable-string.js';
+import { unreadable } from '../../../../core/unreadable.js';
 import { z } from 'zod';
 
 const dateish = z.union([z.date(), z.string()]);
@@ -14,7 +14,7 @@ const userResponse = z.object({
   status: z.string(),
   joined: dateish,
   statusEmoji: z.string().nullable(),
-  statusContent: unreadableString().nullable(),
+  statusContent: unreadable.text().nullable(),
   statusExpiryAt: dateish.nullable(),
   activityStatus: z.string().nullable(),
 });

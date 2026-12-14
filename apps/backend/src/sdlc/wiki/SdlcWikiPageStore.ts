@@ -8,7 +8,7 @@ import {
   type SdlcWikiPageAction,
   type WriteSdlcWikiPageInput,
 } from '@xyne/shared';
-import { type UnreadableString } from '@xyne/spec';
+import { type Unreadable } from '@xyne/spec';
 import { DatabaseClient } from '@/database/client';
 import { AppError } from '@/middleware/errorHandler';
 import { vespaQueue } from '@/queues/vespaQueue';
@@ -39,7 +39,7 @@ export interface WikiScope {
 export interface WikiPageEntry {
   canvasId: string;
   /** The canvas title, sealed. */
-  title: UnreadableString;
+  title: Unreadable<string>;
   folderPath: string;
   archived: boolean;
   lastCommitSha: string | null;

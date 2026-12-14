@@ -1,6 +1,6 @@
 import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
-import { unreadableString } from '../../../core/unreadable-string.js';
+import { unreadable } from '../../../core/unreadable.js';
 
 // ─── Attachment files (/attachments/...): dashboard login. ───────────────────────────────
 // Reading an attachment's bytes: the stream (Range / 206 for players), the download and the
@@ -35,7 +35,7 @@ export const attachments = route('/attachments', {
         z.object({
           id: z.string(),
           /** Sealed (MessageAttachment.originalFilename): opened as the answer goes out. */
-          originalFilename: unreadableString(),
+          originalFilename: unreadable.text(),
           mimetype: z.string(),
           size: z.number(),
           url: z.string(),

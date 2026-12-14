@@ -16,7 +16,7 @@ import {
   PRStatusEvent,
   EmailType,
 } from '@xyne/shared';
-import { type UnreadableString } from '@xyne/spec';
+import { type Unreadable } from '@xyne/spec';
 import { syncConversationTicketMdFromPrismaTicket } from '@/utils/ticketMd';
 import { syncWorkloadForTicket } from '@/utils/workloadUtils';
 import { generateKeyBetween } from 'fractional-indexing';
@@ -828,7 +828,7 @@ export class TicketRepository {
     let prevSnapshot: {
       statusV2: TicketStatusV2 | null;
       title: string | null;
-      description: UnreadableString | null;
+      description: Unreadable<string> | null;
       priority: TicketPriority | null;
       eta: Date | null;
       ticketType?: string | null;
@@ -892,7 +892,7 @@ export class TicketRepository {
 
     // Consolidate all field changes into a single TICKET_UPDATED emit.
     if (prevSnapshot) {
-      const activities: Array<{ activityType: ActivityType; value: Prisma.InputJsonValue | UnreadableString }> = [];
+      const activities: Array<{ activityType: ActivityType; value: Prisma.InputJsonValue | Unreadable<string> }> = [];
       const changes: TicketChanges = {};
 
       if (fields.statusV2 !== undefined && previousStatus !== fields.statusV2) {

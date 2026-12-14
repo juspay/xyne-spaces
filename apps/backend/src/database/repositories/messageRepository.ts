@@ -2,7 +2,7 @@ import { BaseRepository } from './base';
 import { PaginationOptions, PaginatedResult, QueryOptions } from '@/types/database';
 import { sanitizeMessageContent } from '@/utils/contentUtils';
 import { getMessageContentLength, isEncryptedField, MAX_MESSAGE_CONTENT_LENGTH, MessageType } from '@xyne/shared';
-import { UnreadableString } from '@xyne/spec';
+import { AnyUnreadable, Unreadable } from '@xyne/spec';
 import type { DbMessage } from '@/database/db';
 
 //import { queueMessageIngestion } from '@/queues/vespaQueue';
@@ -14,7 +14,7 @@ export interface CreateMessageInput {
   conversationId: string;
   childConversationId?: string;
   senderId: string;
-  content: string | UnreadableString;
+  content: string | Unreadable<string>;
   msgType?: MessageType; // 'USER' | 'BOT'
   hasAttachment?: boolean;
   showInChannel?: boolean;
@@ -27,7 +27,7 @@ export interface CreateMessageInput {
 }
 
 export interface UpdateMessageInput {
-  content?: string | UnreadableString;
+  content?: string | Unreadable<string>;
   childConversationId?: string;
   msgType?: MessageType;
   hasAttachment?: boolean;
@@ -95,7 +95,7 @@ export class MessageRepository extends BaseRepository<DbMessage, CreateMessageIn
 
   // Markdown messages render via rehype-raw on the client (raw HTML executes),
   // A sealed content was cleaned by compose when it was built (markdownContentTemplate).
-  private sanitizeMarkdownContent(data: { content?: string | UnreadableString; metadata?: Record<string, any> | null }): void {
+  private sanitizeMarkdownContent(data: { content?: string | Unreadable<string>; metadata?: Record<string, any> | null }): void {
     if (data.metadata?.contentFormat === 'markdown' && typeof data.content === 'string' && data.content) {
       data.content = sanitizeMessageContent(data.content);
     }
@@ -165,7 +165,7 @@ export class MessageRepository extends BaseRepository<DbMessage, CreateMessageIn
     const isSystemMessageWithMetadata = data.msgType === MessageType.SYSTEM && data.metadata;
     // A sealed content (a box) has no text to look at here: it is checked like stored ciphertext,
     // by the length the encryption service measured when the caller passes it.
-    const sealed = data.content instanceof UnreadableString;
+    const sealed = data.content instanceof AnyUnreadable;
     const text = typeof data.content === 'string' ? data.content : undefined;
     if (!data.hasAttachment && !isSystemMessageWithMetadata && !sealed && (!text || text.trim() === '')) {
       throw new Error('content is required when no attachments are present');
@@ -352,7 +352,7 @@ export class MessageRepository extends BaseRepository<DbMessage, CreateMessageIn
     conversationId: string,
     limit: number,
     cursor?: { messageId: string; createdAt: number }
-  ): Promise<Array<{ messageId: string; conversationId: string; content: UnreadableString; senderId: string; createdAt: Date; hasAttachment: boolean }>> {
+  ): Promise<Array<{ messageId: string; conversationId: string; content: Unreadable<string>; senderId: string; createdAt: Date; hasAttachment: boolean }>> {
     const where: any = { conversationId };
 
     if (cursor) {
@@ -488,7 +488,7 @@ export class MessageRepository extends BaseRepository<DbMessage, CreateMessageIn
     await this.validateString(data.conversationId, 'conversationId');
     await this.validateString(data.senderId, 'senderId');
     
-    const sealedContent = data.content instanceof UnreadableString;
+    const sealedContent = data.content instanceof AnyUnreadable;
     const plainContent = typeof data.content === 'string' ? data.content : undefined;
     if (!data.hasAttachment && !sealedContent && (!plainContent || plainContent.trim() === '')) {
       throw new Error('content is required when no attachments are present');

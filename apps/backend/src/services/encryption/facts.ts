@@ -1,7 +1,7 @@
 import { isCiphertextValue } from '@xyne/shared';
-import { runExtractors } from '@xyne/transform';
-import { UnreadableString, openForEncryptionService } from '@xyne/spec';
-import type { DerivedSpec, ExtractorName, FieldFacts } from '@xyne/spec';
+import { runExtractorsOn } from '@xyne/transform';
+import { AnyUnreadable, decodePlaintext, encodePlaintext, openForEncryptionService } from '@xyne/spec';
+import type { DerivedSpec, ExtractorName, FieldFacts, KindValue, UnreadableKind } from '@xyne/spec';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 import { activeMutatorName, recordFactsDerived, recordFactsError } from '@/zero/zeroMetrics';
@@ -24,31 +24,39 @@ function logDerivedFacts(table: string, source: FactsSource): void {
 }
 
 /**
- * deriveRowFacts for any list of unreadable columns (`name`, the table or model, is for errors and
- * metrics). A row's value may be the stored string or an `UnreadableString` holding it (a row read
- * through `db`, see database/readFacts.ts); either way it goes to the extractors as stored.
+ * deriveRowFacts for any unreadable columns, by the kind of each (`name`, the table or model, is
+ * for errors and metrics). A row's value may be the stored value or an `Unreadable` holding it (a
+ * row read through `db`, see database/readFacts.ts); either way it goes to the extractors as
+ * stored, plaintext encoded by its kind.
  */
 export async function deriveFactsFor(
   table: string,
-  columns: readonly string[] | ReadonlySet<string>,
+  kinds: Readonly<Record<string, UnreadableKind>>,
   rows: unknown[],
   spec: Record<string, DerivedSpec | undefined>,
   workspaceId: string,
 ): Promise<Record<string, FieldFacts>[]> {
-  const isUnreadable = (column: string) => (Array.isArray(columns) ? columns.includes(column) : (columns as ReadonlySet<string>).has(column));
-  const wanted: [string, ExtractorName[]][] = [];
+  const wanted: [string, UnreadableKind, ExtractorName[]][] = [];
   for (const [column, derived] of Object.entries(spec)) {
-    if (!isUnreadable(column)) throw new Error(`tx.read: ${table}.${column} is not an unreadable column`);
+    const kind = kinds[column];
+    if (!kind) throw new Error(`tx.read: ${table}.${column} is not an unreadable column`);
     const names = Object.values(derived ?? {}).flatMap(d => (d ? [d.name] : []));
-    if (names.length > 0) wanted.push([column, names]);
+    if (names.length > 0) wanted.push([column, kind, names]);
   }
 
+  // Each value as text: ciphertext as stored, plaintext encoded by its column's kind.
   const items: { row: number; column: string; value: string; derive: ExtractorName[] }[] = [];
   rows.forEach((row, index) => {
-    for (const [column, names] of wanted) {
+    for (const [column, kind, names] of wanted) {
       const stored = (row as Record<string, unknown>)[column];
-      const value = stored instanceof UnreadableString ? openForEncryptionService(stored) : stored;
-      if (typeof value === 'string') items.push({ row: index, column, value, derive: names });
+      if (stored === undefined || stored === null) continue;
+      const value =
+        stored instanceof AnyUnreadable
+          ? openForEncryptionService(stored)
+          : isCiphertextValue(stored)
+            ? stored
+            : encodePlaintext(kind, stored as KindValue[typeof kind]);
+      items.push({ row: index, column, value, derive: names });
     }
   });
 
@@ -71,7 +79,7 @@ export async function deriveFactsFor(
     } else {
       results = items.map(({ column, value, derive }) => {
         if (isCiphertextValue(value)) throw new Error(`tx.read: ${table}.${column} is ciphertext and client encryption is off`);
-        return runExtractors(value, derive);
+        return runExtractorsOn(decodePlaintext(value), derive);
       });
     }
   } catch (error) {

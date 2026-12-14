@@ -1,6 +1,6 @@
 import { route } from '../../../../core/api-route.js';
 import { z } from 'zod';
-import { unreadableString } from '../../../../core/unreadable-string.js';
+import { unreadable } from '../../../../core/unreadable.js';
 import { TicketPriority, TicketStatusV2 } from '../../../enums.js';
 
 /**
@@ -217,7 +217,7 @@ const ticketSearchBody = z
 /** A stored email attachment of a ticket's thread; the file name is sealed. */
 const ticketEmailAttachment = z.object({
   id: z.string(),
-  originalFilename: unreadableString(),
+  originalFilename: unreadable.text(),
   mimetype: z.string(),
   size: z.number(),
   url: z.string(),
@@ -426,8 +426,8 @@ export const ticket = route('/ticket', {
     params: z.object({ xyneId: z.string() }),
     query: z.object({ historyLimit: z.string().optional() }),
     response: z.looseObject({
-      description: unreadableString().nullable(),
-      history: z.array(z.looseObject({ value: z.unknown(), valueText: unreadableString().optional() })),
+      description: unreadable.text().nullable(),
+      history: z.array(z.looseObject({ value: z.unknown(), valueText: unreadable.text().optional() })),
     }),
   },
 });

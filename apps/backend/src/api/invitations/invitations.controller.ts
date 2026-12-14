@@ -1,5 +1,5 @@
 import { WorkspaceRole } from '@xyne/shared';
-import { api, UnreadableString } from '@xyne/spec';
+import { api, Unreadable } from '@xyne/spec';
 import {
   countActiveUsersByEmail,
   deleteInvitationOrgWide,
@@ -172,8 +172,8 @@ export const verifyInvitation = controller(api.invitations.verify, async (input)
 
     let entityType: string | undefined;
     // A canvas title is sealed; channel and project names are boxed too so the one contract field
-    // (unreadableString) carries every kind of entity title.
-    let entityTitle: UnreadableString | null = null;
+    // (unreadable.text) carries every kind of entity title.
+    let entityTitle: Unreadable<string> | null = null;
     if (invitation.entityType && invitation.entityId) {
       entityType = invitation.entityType;
       const prisma = DatabaseClient.getInstance();
@@ -181,10 +181,10 @@ export const verifyInvitation = controller(api.invitations.verify, async (input)
         entityTitle = (await prisma.canvas.findUnique({ where: { id: invitation.entityId }, select: { title: true } }))?.title ?? null;
       } else if (invitation.entityType === 'CHANNEL') {
         const name = (await prisma.channel.findUnique({ where: { id: invitation.entityId }, select: { name: true } }))?.name;
-        entityTitle = name != null ? UnreadableString.make(name) : null;
+        entityTitle = name != null ? Unreadable.text(name) : null;
       } else if (invitation.entityType === 'PROJECT') {
         const name = (await prisma.project.findUnique({ where: { id: invitation.entityId }, select: { name: true } }))?.name;
-        entityTitle = name != null ? UnreadableString.make(name) : null;
+        entityTitle = name != null ? Unreadable.text(name) : null;
       }
     }
 

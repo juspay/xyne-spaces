@@ -1,18 +1,18 @@
 /**
  * What TypeScript knows about `db` once the unreadable layer is on (unreadableLayer.ts):
  *
- * - `Db`: the client. Reads return the sealed columns (SEALED_COLUMNS) as `UnreadableString`;
- *   the writes of a sealed model also take an `UnreadableString` for its sealed columns.
+ * - `Db`: the client. Reads return the sealed columns (SEALED_COLUMNS) as `Unreadable`;
+ *   the writes of a sealed model also take an `Unreadable` for its sealed columns.
  * - `DbTx`: the `tx` of `db.$transaction(async (tx) => ...)`, the same for reads and writes.
  * - `DbMessage`, `DbTicket`, ... (one per sealed model): a row as `db` returns it (`Message`, with
- *   `content: UnreadableString`); `DbTicket<{ include: ... }>` for one read with relations.
+ *   `content: Unreadable`); `DbTicket<{ include: ... }>` for one read with relations.
  *
  * Use these instead of `PrismaClient`, `Prisma.TransactionClient` and the generated types of the
  * sealed models outside src/database: those say `string` where the value is an
- * `UnreadableString` (.eslintrc.cjs enforces it).
+ * `Unreadable` (.eslintrc.cjs enforces it).
  */
 import type { Prisma, PrismaClient } from '@prisma/client';
-import type { UnreadableString } from '@xyne/spec';
+import type { Unreadable } from '@xyne/spec';
 import type { SEALED_ON_ROW, SealedColumn, SealedModel } from './sealedColumns';
 import { unreadableReads } from './unreadableLayer';
 
@@ -31,11 +31,11 @@ type BoxColumn<M extends BoxModel> =
   | (M extends SealedModel ? SealedColumn<M> : never)
   | (M extends OnRowModel ? (typeof SEALED_ON_ROW)[M]['column'] : never);
 
-/** A write value where the sealed columns `C` also take an `UnreadableString`. */
+/** A write value where the sealed columns `C` also take an `Unreadable`. */
 type BoxIn<V, C extends PropertyKey> = V extends readonly (infer E)[]
   ? BoxIn<E, C>[]
   : V extends object
-    ? { [K in keyof V]: K extends C ? V[K] | UnreadableString | { set: UnreadableString } : V[K] }
+    ? { [K in keyof V]: K extends C ? V[K] | Unreadable<string> | { set: Unreadable<string> } : V[K] }
     : V;
 
 /** Write args with their `data` / `create` / `update` taking boxes. */
@@ -45,7 +45,7 @@ type WithBox<A, C extends PropertyKey> = {
 
 type WriteOperation = 'create' | 'createMany' | 'createManyAndReturn' | 'update' | 'updateMany' | 'upsert';
 
-/** The same writes, taking an `UnreadableString` for the sealed columns (unwrapped by the layer). */
+/** The same writes, taking an `Unreadable` for the sealed columns (unwrapped by the layer). */
 type BoxWrites<M extends BoxModel> = {
   [O in WriteOperation]: <A extends WithBox<Prisma.Args<Delegate<M>, O>, BoxColumn<M>>>(
     args: A,
@@ -82,7 +82,7 @@ export type DbOrTx = Db | DbTx;
 /**
  * A row of model `M` as `db` returns it, read with args `A` (`{ include: ... }` / `{ select: ... }`,
  * none for the plain row): Prisma's row / `<M>GetPayload<A>` with the sealed columns, nested ones
- * too, as `UnreadableString`. Code uses the per-model names below.
+ * too, as `Unreadable`. Code uses the per-model names below.
  */
 type DbRow<M extends Prisma.ModelName, A = object> = Prisma.Result<Extended[Key<M>], A, 'findFirstOrThrow'>;
 

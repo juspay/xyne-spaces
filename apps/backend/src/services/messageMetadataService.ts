@@ -8,7 +8,7 @@ import {
   serializeRepliesMd,
 } from '@xyne/shared';
 import { initialMessageMdTemplate, parentMessageMdTemplate, repliesMdAddReplierTemplate } from '@xyne/spec';
-import { type UnreadableString } from '@xyne/spec';
+import { type Unreadable } from '@xyne/spec';
 import type { Db } from '@/database/db';
 import { composeSafe } from '@/services/encryption/sealedBuilder';
 
@@ -73,10 +73,10 @@ export class MessageMetadataService {
    * stored one, and the result is that same box when the replier is already its latest.
    */
   async buildRepliesMdAfterReply(
-    currentMd: UnreadableString | null | undefined,
+    currentMd: Unreadable<string> | null | undefined,
     replierUserId: string,
     workspaceId: string,
-  ): Promise<UnreadableString> {
+  ): Promise<Unreadable<string>> {
     const result = await composeSafe(
       { template: repliesMdAddReplierTemplate, inputs: { repliesMd: currentMd ?? null, replierId: replierUserId }, current: currentMd ?? null },
       { workspaceId },

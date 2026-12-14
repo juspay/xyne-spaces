@@ -1,5 +1,5 @@
 import { OrgRole } from '@xyne/shared';
-import type { UnreadableString } from '@xyne/spec';
+import type { Unreadable } from '@xyne/spec';
 import { db } from '@/database/client';
 import { repositories } from '@/database/repositories';
 import { currentWorkspaceScope } from '@/database/tenant/context';
@@ -26,7 +26,7 @@ export function findOrCreateAppBotOrgMember(email: string, orgId: string): Promi
 }
 
 /** Rewrite an app action message's content; the bot's own message, which the acting user did not author. */
-export function rewriteAppActionMessageContent(messageId: string, content: UnreadableString) {
+export function rewriteAppActionMessageContent(messageId: string, content: Unreadable<string>) {
   return inWorkspace(
     ['Message'],
     "rewrites the bot's own message, which the acting user did not author",

@@ -1,6 +1,6 @@
 import { route } from '../../../../core/api-route.js';
 import { z } from 'zod';
-import { unreadableString } from '../../../../core/unreadable-string.js';
+import { unreadable } from '../../../../core/unreadable.js';
 import { email as deskEmail } from '../../email/index.js';
 
 // ─── Xyne Apps email (/apps/email/...), bot token ─────────────────────────────
@@ -57,7 +57,7 @@ export const email = route('/email', {
       emailId: z.string(),
       threadId: z.string(),
       attachments: z.array(
-        z.object({ id: z.string(), url: z.string(), originalFilename: unreadableString(), size: z.number(), mimetype: z.string() }),
+        z.object({ id: z.string(), url: z.string(), originalFilename: unreadable.text(), size: z.number(), mimetype: z.string() }),
       ),
     }),
   },

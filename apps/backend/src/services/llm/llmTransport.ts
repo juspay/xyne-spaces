@@ -11,7 +11,7 @@
 import { config } from '@/config/env';
 import { type ExternalResponse, type SealedChatMessage, chatMessages, isEgressGatewayOn, sendExternal } from '@/services/encryption/egress';
 import { gatewayAnswerFacts, gatewayAnswerSealed } from '@/services/callAi/gatewayLlm';
-import type { FieldFacts, GatewayAnswerName, UnreadableString } from '@xyne/spec';
+import type { FieldFacts, GatewayAnswerName, Unreadable } from '@xyne/spec';
 import { logger } from '@/utils/logger';
 
 export interface LlmCredential {
@@ -105,7 +105,7 @@ export async function chatCompletionFacts(
 export async function chatCompletionSealed(
   request: ChatCompletionRequest,
   answer: GatewayAnswerName,
-): Promise<{ reply: UnreadableString; facts: FieldFacts; usage?: ChatCompletionResult['usage'] }> {
+): Promise<{ reply: Unreadable<string>; facts: FieldFacts; usage?: ChatCompletionResult['usage'] }> {
   const { response, content, usage } = await requestChat(request);
   if (typeof content !== 'string') {
     throw new Error(`LLM ${request.operation} returned no content`);

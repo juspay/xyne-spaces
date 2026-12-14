@@ -1,7 +1,7 @@
 import { logger } from '../utils/logger';
 import { decodeUploadFilename } from '../utils/filename';
 import { isHeicBuffer } from '@xyne/shared';
-import { type UnreadableString } from '@xyne/spec';
+import { type Unreadable } from '@xyne/spec';
 import { heicRenditionQueue } from '../queues/heicRenditionQueue';
 import { videoRenditionQueue } from '../queues/videoRenditionQueue';
 import { config } from '../config/env';
@@ -12,8 +12,8 @@ export interface UploadedFileResult {
   /** Row id the file is stored under; create (or update) the row with it. */
   attachmentId?: string;
   /** Sealed when copied from a stored attachment (originalFilename); stored as it is. */
-  originalName: string | UnreadableString;
-  fileName: string | UnreadableString;
+  originalName: string | Unreadable<string>;
+  fileName: string | Unreadable<string>;
   fileSize: number;
   mimeType: string;
   fileUrl: string;

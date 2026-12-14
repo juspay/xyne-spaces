@@ -6,7 +6,7 @@ import {
   MAX_DUPLICATE_SCOPE_FIELDS,
   TicketReferenceRelation,
 } from '@xyne/shared';
-import { UnreadableString, derive } from '@xyne/spec';
+import { Unreadable, derive } from '@xyne/spec';
 import { findFormEntityValues } from '@/database/repositories/formEntityValueRepository';
 import {
   resolveBoardTicketFormId,
@@ -213,7 +213,7 @@ const QUERY_DESCRIPTION_MAX_LENGTH = 1500;
 // lexical term and the embedding.
 // A saved ticket's description is sealed: there is no sealed-capable search query yet, so
 // the query is its title alone then (the LLM / Jev analysis still gets the description).
-const buildDuplicateSearchQuery = (title: string, description: string | UnreadableString): string => {
+const buildDuplicateSearchQuery = (title: string, description: string | Unreadable<string>): string => {
   const plainTitle = extractPlainTextFromHtml(title).trim() || title.trim();
   const plainDescription = typeof description === 'string' ? extractPlainTextFromHtml(description).trim() : '';
   return `${plainTitle}\n\n${plainDescription.slice(0, QUERY_DESCRIPTION_MAX_LENGTH)}`.trim();
@@ -598,7 +598,7 @@ class TicketDuplicateService {
 
   async checkDuplicates(params: {
     title: string;
-    description: string | UnreadableString;
+    description: string | Unreadable<string>;
     projectId: string;
     userId: string;
     limit: number;
@@ -746,7 +746,7 @@ class TicketDuplicateService {
   }
 
   async analyzeDuplicate(
-    ticket: { title: string; description: string | UnreadableString },
+    ticket: { title: string; description: string | Unreadable<string> },
     candidates: TicketDuplicateCandidate[],
     context: TicketDuplicateContext,
     options: { jevOnly?: boolean } = {},
@@ -805,7 +805,7 @@ class TicketDuplicateService {
 
   private async getDuplicateCandidates(params: {
     title: string;
-    description: string | UnreadableString;
+    description: string | Unreadable<string>;
     projectId: string;
     userId: string;
     limit: number;
@@ -899,7 +899,7 @@ class TicketDuplicateService {
     ticketId: string;
     ticketCreatedBy: string;
     title: string;
-    description: string | UnreadableString;
+    description: string | Unreadable<string>;
     projectId: string;
     userId: string;
     parentTicketId?: string;

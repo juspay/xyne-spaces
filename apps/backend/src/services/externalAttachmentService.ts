@@ -1,4 +1,4 @@
-import type { UnreadableString } from '@xyne/spec';
+import type { Unreadable } from '@xyne/spec';
 import { toDisplayFilename } from '@/utils/filename';
 import { storageService, getStorageService } from './storage/index';
 import { decryptStream } from '../migration/self-serve/migrationCrypto';
@@ -423,7 +423,7 @@ export class ExternalAttachmentService {
   }): Promise<{
     attachments: Array<{
       /** A staged row's name is sealed (MessageAttachment.originalFilename); it goes into the mail as it is. */
-      name: string | UnreadableString;
+      name: string | Unreadable<string>;
       contentType: string;
       content: Buffer | string;
       attachmentId?: string;
@@ -433,7 +433,7 @@ export class ExternalAttachmentService {
     const ids = params.attachmentIds ?? [];
     const stagedRowIds: string[] = [];
     let stagedAttachments: Array<{
-      name: UnreadableString;
+      name: Unreadable<string>;
       contentType: string;
       content: Buffer;
       attachmentId: string;

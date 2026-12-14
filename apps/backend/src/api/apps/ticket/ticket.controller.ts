@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { EmailType } from '@xyne/shared';
-import { UnreadableString, api } from '@xyne/spec';
+import { AnyUnreadable, api } from '@xyne/spec';
 import { appPermission } from '@/apps/access';
 import { config } from '@/config/env';
 import type { DbTicket } from '@/database/db';
@@ -172,7 +172,7 @@ export const ticketInfo = controller(api.apps.ticket.info, { checks: { permissio
       createdByUser: userInfoOrNull(userMap, createdBy),
       customFormData: info.customFormData,
       history: info.history.map((row) =>
-        row.value instanceof UnreadableString ? { ...row, value: null, valueText: row.value } : row,
+        row.value instanceof AnyUnreadable ? { ...row, value: null, valueText: row.value } : row,
       ),
     };
   } catch (error) {

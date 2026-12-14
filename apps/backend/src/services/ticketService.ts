@@ -13,7 +13,7 @@ import { ticketStageTransitionService } from './stageTransition/ticketStageTrans
 import { assertFlowStepSkippable } from '@/services/flowCascadeService';
 import { updateTicketTagsTx } from '@/bypassAcl/transactions/ticketService';
 import { bulkUpdateTicketTagsTx } from '@/bypassAcl/transactions/ticketService';
-import type { UnreadableString } from '@xyne/spec';
+import type { Unreadable } from '@xyne/spec';
 import { descriptionActivityValue } from '@/utils/descriptionActivity';
 
 export const prisma = DatabaseClient.getInstance();
@@ -293,7 +293,7 @@ export class TicketService {
     // Best-effort: the ticket update above is already committed, so an audit
     // write failure must not fail the request.
     try {
-      const activities: Array<{ activityType: ActivityType; value: Prisma.InputJsonValue | UnreadableString }> = [];
+      const activities: Array<{ activityType: ActivityType; value: Prisma.InputJsonValue | Unreadable<string> }> = [];
       if (prevSnapshot) {
         if (params.assigneeId && prevSnapshot.assignedTo !== params.assigneeId) {
           activities.push({

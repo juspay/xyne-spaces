@@ -24,7 +24,7 @@ import {
 import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service.js';
 import { MessageType, AttachmentEntityType, RecordingType } from '@xyne/shared';
 import { joinTextTemplate } from '@xyne/spec';
-import { type UnreadableString } from '@xyne/spec';
+import { type Unreadable } from '@xyne/spec';
 import { isRecording } from '@/utils/callTypeUtils';
 import type { CreateMessageAttachmentInput } from '@/database/repositories/messageAttachmentRepository';
 import type { DbCall } from '@/database/db';
@@ -35,10 +35,10 @@ import { composeSafe } from '@/services/encryption/sealedBuilder';
  * alone without a title). A sealed title is joined by compose, so the name comes back sealed.
  */
 async function recordingFilename(
-  callTitle: string | UnreadableString | null,
+  callTitle: string | Unreadable<string> | null,
   recordingName: string,
   workspaceId: string,
-): Promise<string | UnreadableString> {
+): Promise<string | Unreadable<string>> {
   if (callTitle === null || callTitle === '') return `${recordingName}.mp4`;
   if (typeof callTitle === 'string') return `${callTitle} - ${recordingName}.mp4`;
   const composed = await composeSafe(
@@ -670,7 +670,7 @@ class CallRecordingService {
    * (newly generated) call title. Called when a call title is generated late.
    * Operates per-recording — each recording owns its own thread message + attachment.
    */
-  async updateRecordingFilename(callExternalId: string, callTitle: string | UnreadableString): Promise<void> {
+  async updateRecordingFilename(callExternalId: string, callTitle: string | Unreadable<string>): Promise<void> {
     try {
       const call = await repositories.calls.findByExternalId(callExternalId);
       if (!call) return;

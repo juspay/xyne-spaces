@@ -1,6 +1,6 @@
 import { route } from '../../../../core/api-route.js';
 import { z } from 'zod';
-import { unreadableString } from '../../../../core/unreadable-string.js';
+import { unreadable } from '../../../../core/unreadable.js';
 
 // ─── Xyne Apps files (/apps/files/...), bot token: uploads, a file's metadata and its download ──────
 // Rules are the controllers' own (FilesController), moved here. The stored file name is sealed.
@@ -55,7 +55,7 @@ export const files = route('/files', {
     params: z.object({ attachmentId: z.string().min(1) }),
     response: z.object({
       id: z.string(),
-      originalFilename: unreadableString(),
+      originalFilename: unreadable.text(),
       mimetype: z.string(),
       size: z.number(),
       width: z.number().nullable(),

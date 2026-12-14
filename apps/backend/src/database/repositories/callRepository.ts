@@ -12,7 +12,7 @@ import { config } from '@/config/env';
 import { messageMetadataService } from '@/services/messageMetadataService';
 import { callEncryptionService } from '@/services/callEncryptionService';
 import type { CallParticipantMetadata } from '@xyne/shared';
-import type { UnreadableString } from '@xyne/spec';
+import type { Unreadable } from '@xyne/spec';
 import { normalizeEmailList } from '@/utils/email';
 import { CALENDAR_CALL_ORIGINS } from '@/utils/callTypeUtils';
 import { CallVespaFeedSource, queueCallVespaDelete, queueCallVespaFeed } from '@/services/callVespaQueue';
@@ -1068,7 +1068,7 @@ export class CallRepository {
     id: string;
     externalId: string;
     workspaceId: string;
-    title: UnreadableString | null;
+    title: Unreadable<string> | null;
     description: string | null;
     status: string;
     callOrigin: string;
@@ -1807,7 +1807,7 @@ export class CallRepository {
    * Never exposes internal id, channelId, createdByUserId, etc.
    */
   async getPublicCallInfo(externalId: string): Promise<{
-    title: UnreadableString | null;
+    title: Unreadable<string> | null;
     callType: CallType;
     status: CallStatus;
     callId: string;

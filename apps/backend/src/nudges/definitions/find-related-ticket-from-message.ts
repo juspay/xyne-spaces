@@ -27,7 +27,7 @@ import type {
 import { isEligibleMessage, buildMessageNudgeContext, nudgeText, readNudgeMessageText } from './helpers';
 import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
 import { sealedJson, shaped } from '@/services/llm/sealedPrompt';
-import { UnreadableString } from '@xyne/spec';
+import { AnyUnreadable } from '@xyne/spec';
 
 const prisma = DatabaseClient.getInstance();
 
@@ -91,7 +91,7 @@ function createSearchTicketsTool(): Tool<SearchTicketsArgs, NudgeToolContext> {
             status: r.searchContext?.ticketStatus || r.metadata.status || 'UNKNOWN',
             // Hit text can be sealed: it is cut inside the compose that builds the result JSON.
             description:
-              r.context instanceof UnreadableString
+              r.context instanceof AnyUnreadable
                 ? shaped(r.context, { maxLength: 200 })
                 : (r.context || '').slice(0, 200),
             relevance: r.relevanceScore,

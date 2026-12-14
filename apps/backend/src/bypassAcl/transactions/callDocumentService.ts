@@ -1,5 +1,5 @@
 import { CanvasVisibility, CallOrigin, CanvasRole } from '@xyne/shared';
-import { type UnreadableString } from '@xyne/spec';
+import { type Unreadable } from '@xyne/spec';
 import {  INITIAL_DETAILED_SUMMARY_CANVAS_VERSION } from '@/services/callDocumentService';
 import { newConnectId, createConnectGroupForEntity, resolveCanvasConnectId, ConnectEntityType } from '@/database/connectGroup';
 import { asService, transaction, type TableName } from '../base';
@@ -107,7 +107,7 @@ export async function createPRDCanvasTx(prisma: Db, canvasId: string, title: str
   return { result, accessMode };
 }
 
-export async function createDetailedSummaryCanvasTx(prisma: Db, canvasId: string, title: string | UnreadableString, channelId: string | null, workspaceId: string, createdByUserId: string, now: Date, callId: string, conversationId: string | null, mentionedUserIds: string[], options: { deferInsertSideEffects?: boolean; summaryModelPreference?: "fast" | "thinking"; isRecording?: boolean; }, accessMode: string, callCreatorUserId: string) {
+export async function createDetailedSummaryCanvasTx(prisma: Db, canvasId: string, title: string | Unreadable<string>, channelId: string | null, workspaceId: string, createdByUserId: string, now: Date, callId: string, conversationId: string | null, mentionedUserIds: string[], options: { deferInsertSideEffects?: boolean; summaryModelPreference?: "fast" | "thinking"; isRecording?: boolean; }, accessMode: string, callCreatorUserId: string) {
   const tables: TableName[] = ['Call', 'CallParticipant', 'Canvas', 'CanvasParticipant', 'ConnectGroup'];
   // The app sets up this canvas and its first owners, not the person whose request started the call:
   // they are not a participant of the new canvas yet, so their own ACL could not add them.

@@ -1,6 +1,6 @@
 import type { Prisma, SummaryTemplate } from '@prisma/client';
 import { SUMMARY_TEMPLATE_SELECTION_MAX_TRANSCRIPT_CHARS } from '@xyne/shared';
-import { UnreadableString } from '@xyne/spec';
+import { AnyUnreadable, Unreadable } from '@xyne/spec';
 import type { SealedText } from './encryption/egress';
 import { sealedTextValue } from './llm/sealedPrompt';
 import { getEnabledSummaryTemplateSections } from './summaryTemplateSections';
@@ -69,9 +69,9 @@ export function formatSummaryTemplateSections(rawSections: Prisma.JsonValue): st
 export function buildSummaryTemplateSelectionPrompt(
   transcript: string,
   templates: SummaryTemplateCandidate[],
-  meetingTitle?: string | UnreadableString | null
+  meetingTitle?: string | Unreadable<string> | null
 ): string | SealedText {
-  if (meetingTitle instanceof UnreadableString) {
+  if (meetingTitle instanceof AnyUnreadable) {
     return buildTitleFirstSelectionPrompt(transcript, templates, meetingTitle);
   }
   const title = meetingTitle?.trim();
@@ -100,7 +100,7 @@ ${truncate(transcript, SUMMARY_TEMPLATE_SELECTION_MAX_TRANSCRIPT_CHARS)}`;
 function buildTitleFirstSelectionPrompt(
   transcript: string,
   templates: SummaryTemplateCandidate[],
-  meetingTitle: string | UnreadableString
+  meetingTitle: string | Unreadable<string>
 ): string | SealedText {
   const candidates = toSelectionCandidates(templates);
 
@@ -160,7 +160,7 @@ const XOR_MAX_OPTIONS = 255;
 export async function pickSummaryTemplateWithXor(
   transcript: string,
   templates: SummaryTemplateCandidate[],
-  meetingTitle?: string | UnreadableString | null,
+  meetingTitle?: string | Unreadable<string> | null,
   /** The workspace a sealed meeting title is under (required with one). */
   workspaceId?: string
 ): Promise<string | null> {
@@ -173,7 +173,7 @@ export async function pickSummaryTemplateWithXor(
   const firstPart = typeof prompt === 'string' ? prompt : prompt[0];
   const instructions = typeof firstPart === 'string' ? firstPart.slice(0, firstPart.indexOf('\n')) : '';
   // A prompt with a sealed title goes as one value, opened only by the egress gateway.
-  let state: string | UnreadableString;
+  let state: string | Unreadable<string>;
   if (typeof prompt === 'string') state = prompt;
   else if (workspaceId) state = await sealedTextValue(prompt, { workspaceId });
   else return null;

@@ -6,7 +6,7 @@
  */
 
 import type { ToolOutput, FlowJson } from './unified-bot.js';
-import type { UnreadableString } from '@xyne/spec';
+import type { Unreadable } from '@xyne/spec';
 
 // ============================================================================
 // Event Types
@@ -57,7 +57,7 @@ export interface ContentEvent extends BotEventBase {
  */
 export interface SealedContentEvent extends BotEventBase {
   readonly type: 'sealed_content';
-  readonly content: UnreadableString;
+  readonly content: Unreadable<string>;
   readonly messageId?: string | null;
 }
 
@@ -163,7 +163,7 @@ export type BotEvent =
 // ============================================================================
 
 /** Create a sealed content event: a reply the backend stores without opening. */
-export function createSealedContentEvent(content: UnreadableString): SealedContentEvent {
+export function createSealedContentEvent(content: Unreadable<string>): SealedContentEvent {
   return { type: 'sealed_content', content, timestamp: new Date() };
 }
 

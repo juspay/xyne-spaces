@@ -1,4 +1,4 @@
-import { api, UnreadableString } from '@xyne/spec';
+import { api, Unreadable } from '@xyne/spec';
 import type { z } from 'zod';
 import {
   addCanvasLabelsFor,
@@ -35,7 +35,7 @@ export const clawCreateCanvas = controller(
     const created = await createCanvasFromMarkdown(user, { ...rest, ...(stored !== undefined ? { title: stored } : {}) });
     reply.status(201);
     // The title as the caller sent it, opened only as the answer goes out.
-    return { ...created, title: title as UnreadableString };
+    return { ...created, title: title as Unreadable<string> };
   },
 );
 

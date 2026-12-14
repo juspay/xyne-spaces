@@ -1,7 +1,7 @@
 import type { Transaction } from '@rocicorp/zero';
 import { updateParentSubTicketsMdFromZero } from '@xyne/shared';
 import { initialMessageMdTemplate, parentMessageMdTemplate } from '@xyne/spec';
-import { UnreadableString, derive } from '@xyne/spec';
+import { Unreadable, derive } from '@xyne/spec';
 import type { Schema } from '@xyne/shared';
 import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { zql } from '../queries';
@@ -157,7 +157,7 @@ export async function composeSubTicketAnchorMd(
         channelId: parent.channelId ?? null,
         senderId: parent.createdBy,
         // New text from plain ticket fields (xyneId, title are not sealed), sealed for the md.
-        content: UnreadableString.make(`${parent.xyneId} · ${parent.title}`),
+        content: Unreadable.text(`${parent.xyneId} · ${parent.title}`),
         msgType: 'SYSTEM',
         createdAt: parent.createdAt,
         anchorType: 'SUBTICKET',

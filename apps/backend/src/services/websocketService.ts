@@ -1,6 +1,6 @@
 import { Server as SocketIOServer, Socket } from 'socket.io';
 import { NotificationDeliveryMethod, NotificationType, UserPresenceStatus } from '@xyne/shared';
-import { openForClient, type UnreadableString } from '@xyne/spec';
+import { openForClient, type Unreadable } from '@xyne/spec';
 import { Server as HttpServer } from 'http';
 
 import { redisService, ChatMessage, PresenceEvent, OrgMemberEvent, TicketCountsEvent, LabelUnreadCountsEvent, SdlcResourceChangedEvent } from './redisService';
@@ -26,12 +26,12 @@ import {
 
 /**
  * The socket exit, as unwrapForWrite (zero/unreadableTransaction.ts) is the database write's:
- * an UnreadableString a socket event carries (an ephemeral bot message, never stored) as the
+ * an Unreadable a socket event carries (an ephemeral bot message, never stored) as the
  * value it holds, right before the event is published. It goes through Redis to the sockets,
  * where emitPerRecipient re-encrypts storage ciphertext for each recipient's transit key.
  * Opened at door 3 (openForClient, @xyne/spec).
  */
-export function openForSocket(value: UnreadableString): string {
+export function openForSocket(value: Unreadable<string>): string {
   return openForClient(value);
 }
 

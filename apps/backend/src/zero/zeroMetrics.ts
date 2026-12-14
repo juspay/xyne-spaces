@@ -16,7 +16,7 @@ import {
  * - `zero_contract_applied`: a mutation ran with a request contract;
  * - `zero_facts_derived`: a value facts were derived from (`side` args or db_read, `source`
  *   local or enc-rust); `zero_facts_errors` when that failed;
- * - `zero_unreadable_wrapped`: a value turned into an UnreadableString (args or db_read);
+ * - `zero_unreadable_wrapped`: a value turned into an Unreadable (args or db_read);
  * - `zero_storage_writes`: an encrypted column written plaintext and encrypted at rest
  *   (`dek_at_rest`), or written already encrypted (`dek_passthrough`);
  * - `zero_composed`: a value built by a compose template (`source` local or enc-rust, `result`

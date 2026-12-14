@@ -1,6 +1,6 @@
 import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
-import { unreadableString } from '../../../core/unreadable-string.js';
+import { unreadable } from '../../../core/unreadable.js';
 
 // ─── Invitations (/invitations/...): accept only. The caller's identity is the pending-login ───
 // ─── cookie (xyne_pending_auth), not a session, so the route is public. Verify, create, ───────
@@ -39,7 +39,7 @@ export const invitations = route('/invitations', {
         role: z.string(),
         workspaceName: z.string().optional(),
         entityType: z.string().optional(),
-        entityTitle: unreadableString().nullable(),
+        entityTitle: unreadable.text().nullable(),
         pendingApproval: z.boolean(),
       }),
     }),
