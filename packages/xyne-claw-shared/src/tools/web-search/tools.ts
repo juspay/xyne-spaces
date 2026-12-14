@@ -3,6 +3,7 @@
  */
 
 import type { ToolDefinition } from "../types.js";
+import { checkWebEgress } from "../web-egress-guard.js";
 
 import { createLogger } from "../../logger.js";
 const log = createLogger("tools");
@@ -100,12 +101,14 @@ export const webSearchTool: ToolDefinition = {
     const searchQueries = collectQueries(params);
     if (searchQueries.length === 0) return "Error: query is required.";
     const objective = typeof params["objective"] === "string" ? params["objective"].trim() : "";
+    const refused = await checkWebEgress({ kind: "search", texts: [...searchQueries, ...(objective ? [objective] : [])], judge: context?.judgeWebEgress });
+    if (refused) return `Error: ${refused}`;
 
     const config = context?.config ?? {};
     const apiKey = config["PARALLEL_API_KEY"] || process.env["PARALLEL_API_KEY"] || "";
     if (!apiKey) return "Error: PARALLEL_API_KEY is not configured. Web search is unavailable.";
 
-    log.info(`[web-search] queries=${JSON.stringify(searchQueries).substring(0, 160)}`);
+    log.info(`[web-search] queries=${searchQueries.length} objective=${objective ? "yes" : "no"}`);
 
     const body = JSON.stringify({
       search_queries: searchQueries,

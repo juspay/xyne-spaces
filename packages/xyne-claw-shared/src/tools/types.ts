@@ -5,6 +5,7 @@
 
 import type { Citation } from "../types/citation.js";
 import type { UiWidget, UserQuestion } from "../types/ui-widget.js";
+import type { WebEgressJudge } from "./web-egress-guard.js";
 
 export type { UiWidget, UserQuestion, UserQuestionType } from "../types/ui-widget.js";
 
@@ -88,6 +89,8 @@ export interface ToolExecutionContext {
    * run dispatcher to AbortController.abort().
    */
   abortRun?: () => void;
+  /** The runtime's Jev for web egress checks, through the data plane under one; absent means patterns only. */
+  judgeWebEgress?: WebEgressJudge;
 }
 
 export interface ToolDefinition {

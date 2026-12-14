@@ -19,3 +19,8 @@ export function isAgentRunUser(userId: string | undefined | null): boolean {
 export function agentRunConversationId(sessionId: string): string {
   return `automation-${createHash("sha256").update(sessionId).digest("hex").slice(0, 32)}`;
 }
+
+/** A conversation the agent holds with a caller across turns (lib/agent-conversation.ts): one stable id per key, so its history resumes. */
+export function agentConversationId(conversationKey: string): string {
+  return `agent-${createHash("sha256").update(conversationKey).digest("hex").slice(0, 32)}`;
+}

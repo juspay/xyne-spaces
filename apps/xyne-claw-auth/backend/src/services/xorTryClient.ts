@@ -1,4 +1,4 @@
-import type { DecideQuestion } from "xyne-claw-shared";
+import { siteOf, WEB_EGRESS_JEV_QUESTIONS, webEgressJevContext, webEgressJevFinding, webEgressJevItem, type DecideQuestion, type WebEgressJudge } from "xyne-claw-shared";
 import { CONFIG } from "../config.js";
 import { errMsg } from "../lib/errors.js";
 import { runtimeAuthHeaders, serviceCallsConfigured } from "../lib/internal-call.js";
@@ -48,6 +48,35 @@ export async function tryChecksViaClaw(req: {
   } catch (err) {
     logger.error("[xor-try-client] call failed", { err: errMsg(err) });
     return { ok: false, status: 502, error: "xor try failed — claw did not answer" };
+  }
+}
+
+/** Jev for web egress checks: one try call per text, in parallel. Any failure means "could not answer". */
+export const judgeWebEgressViaClaw: WebEgressJudge = async (texts, kind, timeoutMs) => {
+  const results = await Promise.all(
+    texts.map((t) =>
+      tryChecksViaClaw(
+        { questions: WEB_EGRESS_JEV_QUESTIONS, item: { text: webEgressJevItem(t, kind) }, context: webEgressJevContext(kind) },
+        { timeoutMs },
+      ),
+    ),
+  );
+  if (results.some((r) => !r.ok || r.unavailable)) return null;
+  return results.map((result, i) => {
+    if (!result.ok) return null;
+    const finding = webEgressJevFinding(result.answers);
+    const site = kind === "url" ? ` site=${urlSite(texts[i]!)}` : "";
+    const scores = WEB_EGRESS_JEV_QUESTIONS.map(({ id }) => `${id}=${result.answers[id]?.value ?? "none"}(${result.answers[id]?.confidence ?? "-"})`).join(" ");
+    logger.info(`[web-egress] jev kind=${kind}${site} hit=${finding?.rule ?? "none"} ${scores} ms=${result.ms}`);
+    return finding;
+  });
+};
+
+function urlSite(url: string): string {
+  try {
+    return siteOf(new URL(url).hostname);
+  } catch {
+    return "-";
   }
 }
 

@@ -193,20 +193,6 @@ export const CONFIG = {
     .map((p) => p.trim().toLowerCase())
     .filter(Boolean),
   /**
-   * Outbound data checks on webfetch URLs (mcp/adapters/webfetch-guard.ts). PII and secret patterns always block.
-   * WEBFETCH_PRIVATE_TERMS: comma-separated internal hostnames / code names that must not appear in a URL.
-   * WEBFETCH_JEV_MODE: "block" (default), "log" (score only) or "off".
-   */
-  webfetchPrivateTerms: (process.env["WEBFETCH_PRIVATE_TERMS"] ?? "")
-    .split(",")
-    .map((t) => t.trim().toLowerCase())
-    .filter(Boolean),
-  webfetchJevMode: ((): "block" | "log" | "off" => {
-    const mode = process.env["WEBFETCH_JEV_MODE"]?.trim().toLowerCase();
-    return mode === "log" || mode === "off" ? mode : "block";
-  })(),
-  webfetchJevTimeoutMs: Math.max(200, Number(process.env["WEBFETCH_JEV_TIMEOUT_MS"]) || 2_000),
-  /**
    * Flip the claw → claw-auth transport from per-chunk HTTP POSTs to a single
    * SSE stream. When on, run-stream.ts opens an SSE connection to claw's
    * /internal/run and dispatches frames into the same pendingStreams /

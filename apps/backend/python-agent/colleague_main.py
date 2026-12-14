@@ -22,6 +22,7 @@ from livekit.plugins import silero
 # The transcription agent's .env (LiveKit, backend, Redis, MING_*); COLLEAGUE_ENV_FILE picks another file.
 load_dotenv(os.getenv("COLLEAGUE_ENV_FILE", ".env"))
 
+from colleague.claw import Backend  # noqa: E402  (after the env is loaded)
 from colleague.session import ColleagueSession  # noqa: E402
 from config.logging import get_logger, set_call_id  # noqa: E402
 from infra.call_session import CallSessionError, fetch_call_session  # noqa: E402
@@ -63,7 +64,7 @@ async def entrypoint(ctx: JobContext) -> None:
         return
     await ctx.connect(encryption=call.encryption_options(), auto_subscribe=AutoSubscribe.SUBSCRIBE_NONE)
     session = ColleagueSession(ctx, ctx.proc.userdata["vad"], os.getenv("MING_URL", ""), os.getenv("MING_MODEL", "Ming-3.0-audio-flash-NVFP4"),
-                               os.getenv("MING_VOICE") or None, _memory())
+                               os.getenv("MING_VOICE") or None, _memory(), Backend(backend_url, api_key, call_id))
     await session.start()
 
 

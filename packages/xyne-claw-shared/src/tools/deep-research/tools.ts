@@ -7,6 +7,7 @@
  */
 
 import type { ToolDefinition, ToolExecutionContext } from "../types.js";
+import { checkWebEgress } from "../web-egress-guard.js";
 
 import { createLogger } from "../../logger.js";
 const log = createLogger("tools");
@@ -70,12 +71,14 @@ export const deepResearchTool: ToolDefinition = {
   async execute(params, context) {
     const topic = (params["topic"] as string | undefined)?.trim();
     if (!topic) return "Error: topic is required.";
+    const refused = await checkWebEgress({ kind: "search", texts: [topic], judge: context?.judgeWebEgress });
+    if (refused) return `Error: ${refused}`;
 
     const configResult = resolveConfig(context);
     if (typeof configResult === "string") return configResult;
     const { url } = configResult;
 
-    log.info(`[deep-research] topic="${topic.substring(0, 80)}..."`);
+    log.info(`[deep-research] topic chars=${topic.length}`);
 
     let threadId: string | null = null;
     let runId: string | null = null;

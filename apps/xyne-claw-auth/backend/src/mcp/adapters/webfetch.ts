@@ -22,7 +22,8 @@ import { parseHTML } from "linkedom";
 import TurndownService from "turndown";
 import type { McpToolInfo } from "../types.js";
 import { safeFetch } from "../../lib/safe-fetch.js";
-import { checkOutboundUrl, siteOf } from "./webfetch-guard.js";
+import { checkWebEgress, siteOf } from "xyne-claw-shared";
+import { judgeWebEgressViaClaw } from "../../services/xorTryClient.js";
 
 import { createLogger } from "../../logger.js";
 const log = createLogger("webfetch");
@@ -150,7 +151,7 @@ export async function handleWebfetch(
   } catch {
     return "Error: invalid URL";
   }
-  const blocked = await checkOutboundUrl(url, parsed);
+  const blocked = await checkWebEgress({ kind: "url", texts: [url], parsed, judge: judgeWebEgressViaClaw });
   if (blocked) return `Error: ${blocked}`;
 
   const queryFragmentLen = parsed.search.length + parsed.hash.length;
