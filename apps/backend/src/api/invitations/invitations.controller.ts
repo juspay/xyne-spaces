@@ -110,10 +110,10 @@ export const createInvitation = controller(api.invitations.create, async (input,
     // temp password (that's generated at approval).
     if (invitation.isOrgApproved === false) return { success: true as const, pendingApproval: true, invitation: summary };
 
-    // A temp password only for brand-new invitees with no workspace access: existing users may
-    // have set their own, and overwriting it would be destructive.
-    const existingWorkspaceUsers = await DatabaseClient.getInstance().user.count({ where: { email: normalizedEmail, leftAt: null } });
-    const tempPassword = existingWorkspaceUsers === 0 && role !== 'GUEST' ? await invitationService.generateOrgMemberPassword(normalizedEmail) : null;
+    // A temp password only for an invitee with no active user in any workspace (guests included) and
+    // no password yet: an existing user signs in as they already do, and a password is never overwritten.
+    const existingWorkspaceUsers = await countActiveUsersByEmail(normalizedEmail);
+    const tempPassword = existingWorkspaceUsers === 0 ? await invitationService.generateOrgMemberPassword(normalizedEmail) : null;
 
     const publicInvitationId = invitation.invitationId || invitation.id;
     const invitationLink = await buildInvitationLink({ origin: originOf(input.headers), workspaceId, invitationId: publicInvitationId });
@@ -281,7 +281,7 @@ export const approveInvitation = controller(api.invitations.approve, async (inpu
       await markInvitationEmailSentOrgWide(invitation.id);
     } else {
       const existingWorkspaceUsers = await countActiveUsersByEmail(invitation.email);
-      const tempPassword = existingWorkspaceUsers === 0 && invitation.role !== 'GUEST' ? await generateOrgMemberPasswordOrgWide(invitation.email) : null;
+      const tempPassword = existingWorkspaceUsers === 0 ? await generateOrgMemberPasswordOrgWide(invitation.email) : null;
       const publicInvitationId = invitation.invitationId || invitation.id;
       const invitationLink = await buildInvitationLink({ origin: originOf(input.headers), workspaceId: invitation.workspaceId, invitationId: publicInvitationId });
       const emailResult = await invitationService.sendInvitationEmail({
