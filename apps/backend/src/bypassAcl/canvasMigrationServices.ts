@@ -32,16 +32,19 @@ export function countCanvasMigrationLeft(userIds?: string[]) {
 }
 
 /** The M1 undo: the backed-up content, only while the row is still at `rev`. Any write since bumps updatedAt. */
-export function restoreCanvasRow(canvasId: string, content: unknown, isCollaborative: boolean, rev: number): Promise<void> {
-  return transaction(['Canvas'], 'canvas migration M1 restore: the backed-up row on the current rev', DatabaseClient.getInstance(), async (tx) => {
-    const row = await tx.canvas.findUnique({ where: { id: canvasId }, select: { content: true, updatedAt: true } });
-    if (!row || canvasContentRev(row.content as never) !== rev) throw canvasRevConflict();
-    const { count } = await tx.canvas.updateMany({
-      where: { id: canvasId, updatedAt: row.updatedAt },
-      data: { content: content as Prisma.InputJsonValue, isCollaborative },
-    });
-    if (count !== 1) throw canvasRevConflict();
-  });
+// in the canvas's workspace: the calling admin's access would hide most canvases, and that reads as a conflict
+export function restoreCanvasRow(workspaceId: string, canvasId: string, content: unknown, isCollaborative: boolean, rev: number): Promise<void> {
+  return inWorkspace(['Canvas'], M1_REASON, inCanvasWorkspace(workspaceId), () =>
+    transaction(['Canvas'], 'canvas migration M1 restore: the backed-up row on the current rev', DatabaseClient.getInstance(), async (tx) => {
+      const row = await tx.canvas.findUnique({ where: { id: canvasId }, select: { content: true, updatedAt: true } });
+      if (!row || canvasContentRev(row.content as never) !== rev) throw canvasRevConflict();
+      const { count } = await tx.canvas.updateMany({
+        where: { id: canvasId, updatedAt: row.updatedAt },
+        data: { content: content as Prisma.InputJsonValue, isCollaborative },
+      });
+      if (count !== 1) throw canvasRevConflict();
+    }),
+  );
 }
 
 export const canvasRevConflict = () => new AppError('The canvas content changed; read it again and retry', 409, 'CANVAS_REV_CONFLICT');

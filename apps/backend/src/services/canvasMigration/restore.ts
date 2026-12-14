@@ -55,7 +55,7 @@ export async function restoreM1(opts: { canvasIds?: string[]; userIds?: string[]
         if (rev !== null) {
           const envelope = isEncryptedBlob(backup.content) || isCanvasMigrating(backup.content);
           const content = envelope ? { ...(backup.content as object), rev: rev + 1 } : backup.content;
-          await restoreCanvasRow(canvasId, content, backup.isCollaborative, rev);
+          await restoreCanvasRow(row.workspaceId, canvasId, content, backup.isCollaborative, rev);
         }
         // upsert: M1 deleted a version whose resealed hash clashed with another
         for (const v of backup.versions) await restoreCanvasMigrationVersion(row.workspaceId, canvasId, v);

@@ -49,7 +49,7 @@ export const canvasMigrationRestore = controller(api.admin.canvasMigration.resto
     cursor: z.string().nullable().default(null),
     limit: z.number().int().min(1).max(100).default(50),
     dryRun: z.boolean().default(true),
-  }).refine(o => !o.canvasIds !== !o.userIds, { message: 'Give canvasIds or userIds, not both' }), input.body ?? {});
+  }).refine(o => !o.canvasIds !== !o.userIds, { message: 'Give either canvasIds or userIds' }), input.body ?? {});
   logger.info('[canvas-migration] m1 restore called', { actorId: input.user?.id, ...opts });
   const result = await restoreM1(opts);
   logger.info('[canvas-migration] m1 restore', result);
