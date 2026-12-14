@@ -109,6 +109,7 @@ class AdapterRegistry {
     instagram: ExternalSourcePlatform.INSTAGRAM,
     facebook: ExternalSourcePlatform.FACEBOOK,
     x: ExternalSourcePlatform.X,
+    linkedin: ExternalSourcePlatform.LINKEDIN,
   };
 
   private tryMapStringToPlatform(platformStr: string): ExternalSourcePlatform | undefined {

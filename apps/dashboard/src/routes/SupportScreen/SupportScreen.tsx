@@ -217,6 +217,7 @@ import {
   connectGooglePlayDesk,
   startInstagramOAuth,
   startFacebookOAuth,
+  startLinkedInOAuth,
   startXOAuth,
   type XAppKeys,
 } from '../../services/clients/socialMediaDeskApi';
@@ -1970,6 +1971,48 @@ const SupportScreen = (): ReactElement => {
         },
         { replace: true },
       );
+    } else if (socialMediaOAuth === 'success' && socialMediaProvider === 'linkedin') {
+      toast.success('LinkedIn Page connected successfully');
+      setSearchParams(
+        prev => {
+          const p = new URLSearchParams(prev);
+          p.delete('socialMediaOAuth');
+          p.delete('socialMediaProvider');
+          return p;
+        },
+        { replace: true },
+      );
+    } else if (socialMediaError && socialMediaProvider === 'linkedin') {
+      // payload formats: "linkedin_page_mismatch:Page name", "linkedin_no_pages:<sentence>", "linkedin_page_disconnected:<sentence>"
+      const separator = socialMediaError.indexOf(':');
+      const errorCode = separator === -1 ? socialMediaError : socialMediaError.slice(0, separator);
+      const errorPayload = separator === -1 ? '' : socialMediaError.slice(separator + 1);
+      const linkedInErrorMessages: Record<string, string> = {
+        linkedin_page_mismatch: `This connection belongs to ${errorPayload || 'a different Page'}. Sign in as an administrator of that Page and try reconnecting.`,
+        linkedin_auth_denied: 'LinkedIn authorization was denied. Please try again.',
+        linkedin_invalid_state: 'The LinkedIn authorization expired. Please try again.',
+        linkedin_no_pages:
+          errorPayload || 'This LinkedIn account is not an administrator of any LinkedIn Page.',
+        linkedin_page_disconnected: `${errorPayload || 'This Page is disconnected on another desk'}. Open that desk's settings and reconnect it there.`,
+        linkedin_page_already_connected:
+          'The selected LinkedIn Page is already connected to a desk.',
+        linkedin_user_removed: 'You are no longer a member of this workspace.',
+        linkedin_connection_failed: 'Failed to connect LinkedIn. Please try again.',
+      };
+      toast.error(
+        linkedInErrorMessages[errorCode] ||
+          errorPayload ||
+          'LinkedIn connection error. Please try again.',
+      );
+      setSearchParams(
+        prev => {
+          const p = new URLSearchParams(prev);
+          p.delete('socialMediaError');
+          p.delete('socialMediaProvider');
+          return p;
+        },
+        { replace: true },
+      );
     } else if (socialMediaError && socialMediaProvider === 'x') {
       toast.error(xRedirectErrorMessage(socialMediaError));
       setSearchParams(
@@ -2292,6 +2335,8 @@ const SupportScreen = (): ReactElement => {
   const isFacebookDesk = selectedChannelIntegration.sourceType === 'facebook';
   // X is stream-driven; manual fetch polls mentions, DMs and XChat for a time range.
   const isXDesk = selectedChannelIntegration.sourceType === SOCIAL_MEDIA_SOURCE_TYPE.X;
+  const isLinkedInDesk =
+    selectedChannelIntegration.sourceType === SOCIAL_MEDIA_SOURCE_TYPE.LINKEDIN;
   const isCallDesk = selectedChannelFull?.type === ChannelType.CALL;
 
   // Artifact apps added to this desk (channel_published_tabs). Every member sees
@@ -2335,7 +2380,13 @@ const SupportScreen = (): ReactElement => {
     refetchChannelId,
     isSocialMediaDesk,
     isCallDesk,
-    isFacebookDesk ? 'Facebook activity' : isXDesk ? 'X activity' : 'reviews',
+    isFacebookDesk
+      ? 'Facebook activity'
+      : isXDesk
+        ? 'X activity'
+        : isLinkedInDesk
+          ? 'LinkedIn activity'
+          : 'reviews',
   );
   const canRefetch = !!refetchChannelId;
   const {
@@ -2904,6 +2955,15 @@ const SupportScreen = (): ReactElement => {
         );
         return;
       }
+
+      if (socialProvider === 'LINKEDIN') {
+        startOAuthDesk(
+          () => startLinkedInOAuth(oauthDeskInput),
+          error =>
+            error instanceof Error ? error.message : 'Failed to start LinkedIn authorization',
+        );
+        return;
+      }
     }
 
     if (deskType === 'SLACK') {
@@ -3209,11 +3269,16 @@ const SupportScreen = (): ReactElement => {
                       label: 'X',
                       className: 'bg-zinc-200 text-zinc-800 dark:bg-zinc-500/20 dark:text-zinc-100',
                     }
-                  : {
-                      label: 'Social',
-                      className:
-                        'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-200',
-                    }
+                  : socialSourceTypes[c.id] === SOCIAL_MEDIA_SOURCE_TYPE.LINKEDIN
+                    ? {
+                        label: 'LinkedIn',
+                        className: 'bg-sky-100 text-sky-700 dark:bg-sky-500/20 dark:text-sky-200',
+                      }
+                    : {
+                        label: 'Social',
+                        className:
+                          'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-200',
+                      }
             : c.type === ChannelType.CALL
               ? {
                   label: 'Call',
@@ -3734,7 +3799,9 @@ const SupportScreen = (): ReactElement => {
                                       ? 'Fetch from Facebook'
                                       : isXDesk
                                         ? 'Fetch from X'
-                                        : 'Fetch reviews',
+                                        : isLinkedInDesk
+                                          ? 'Fetch from LinkedIn'
+                                          : 'Fetch reviews',
                                     // No sourceId => the hook routes to the
                                     // review sync; the dialog supplies the range.
                                     onSelect: () => {
@@ -3774,11 +3841,13 @@ const SupportScreen = (): ReactElement => {
                                   ? 'Fetch from Facebook'
                                   : isXDesk
                                     ? 'Fetch from X'
-                                    : isSocialMediaDesk
-                                      ? 'Fetch reviews'
-                                      : isCallDesk
-                                        ? 'Fetch missed calls'
-                                        : 'Fetch latest emails'
+                                    : isLinkedInDesk
+                                      ? 'Fetch from LinkedIn'
+                                      : isSocialMediaDesk
+                                        ? 'Fetch reviews'
+                                        : isCallDesk
+                                          ? 'Fetch missed calls'
+                                          : 'Fetch latest emails'
                             }
                             side='bottom'
                           >
@@ -3790,11 +3859,13 @@ const SupportScreen = (): ReactElement => {
                                     ? 'Fetch from Facebook'
                                     : isXDesk
                                       ? 'Fetch from X'
-                                      : isSocialMediaDesk
-                                        ? 'Fetch reviews'
-                                        : isCallDesk
-                                          ? 'Fetch missed calls'
-                                          : 'Fetch latest emails'
+                                      : isLinkedInDesk
+                                        ? 'Fetch from LinkedIn'
+                                        : isSocialMediaDesk
+                                          ? 'Fetch reviews'
+                                          : isCallDesk
+                                            ? 'Fetch missed calls'
+                                            : 'Fetch latest emails'
                               }
                               onClick={() => {
                                 // Single-source desks skip the picker but still
@@ -5086,14 +5157,21 @@ const SupportScreen = (): ReactElement => {
                       'Pull messages, comments and mentions from the connected Pages for a time range. Anything already on the desk is skipped. Messenger returns at most the 20 latest messages per conversation.',
                     summaryLabel: 'Will fetch Facebook activity from',
                   }
-                : isSocialMediaDesk
+                : isLinkedInDesk
                   ? {
-                      title: 'Fetch reviews',
+                      title: 'Fetch from LinkedIn',
                       subtitle:
-                        'Pull new reviews or backfill a specific time range from the connected apps.',
-                      summaryLabel: 'Will fetch reviews posted',
+                        'Pull comments and mentions from the connected Pages for a time range. Anything already on the desk is skipped. LinkedIn keeps only the last 60 days of Page activity.',
+                      summaryLabel: 'Will fetch LinkedIn activity from',
                     }
-                  : {})}
+                  : isSocialMediaDesk
+                    ? {
+                        title: 'Fetch reviews',
+                        subtitle:
+                          'Pull new reviews or backfill a specific time range from the connected apps.',
+                        summaryLabel: 'Will fetch reviews posted',
+                      }
+                    : {})}
           {...(isCallDesk && {
             ...(!fetchTarget?.sourceName && {
               title: 'Fetch calls',
@@ -6901,7 +6979,10 @@ export const SupportTicketDetail = ({
                           ? 'Reply to this message…'
                           : channelIntegrationInfo.sourceType === SOCIAL_MEDIA_SOURCE_TYPE.X
                             ? 'Reply on X… (posts: 280 characters)'
-                            : 'Reply to this review…'
+                            : channelIntegrationInfo.sourceType ===
+                                SOCIAL_MEDIA_SOURCE_TYPE.LINKEDIN
+                              ? 'Reply to this comment…'
+                              : 'Reply to this review…'
                     }
                     // Play caps replies at 350; Apple documents no maximum, so do not invent one.
                     {...(channelIntegrationInfo.sourceType === SOCIAL_MEDIA_SOURCE_TYPE.INSTAGRAM
@@ -6913,7 +6994,10 @@ export const SupportTicketDetail = ({
                           : channelIntegrationInfo.sourceType === SOCIAL_MEDIA_SOURCE_TYPE.X
                             ? // X's DM limit; posts (280, weighted) are checked by the backend per thread.
                               { maxLength: 10_000 }
-                            : {})}
+                            : channelIntegrationInfo.sourceType ===
+                                SOCIAL_MEDIA_SOURCE_TYPE.LINKEDIN
+                              ? { maxLength: 1250 }
+                              : {})}
                     trackingCategory='social-media-composer'
                   />
                 ) : null

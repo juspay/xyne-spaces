@@ -61,7 +61,7 @@ export const useRefetchExternalSource = (
   isSocialMedia = false,
   isCallDesk = false,
   /** What a social-media desk fetches, for the toasts: reviews, Facebook activity or X activity. */
-  socialItems: 'reviews' | 'Facebook activity' | 'X activity' = 'reviews',
+  socialItems: 'reviews' | 'Facebook activity' | 'X activity' | 'LinkedIn activity' = 'reviews',
 ): {
   refetch: (range?: RefetchRange, target?: RefetchTarget) => void;
   isPending: boolean;

@@ -160,14 +160,23 @@ function areGooglePlayApplicationsValid(applications: GooglePlayApplicationInput
   );
 }
 
-export type SocialProvider = 'GOOGLE_PLAY' | 'APP_STORE' | 'INSTAGRAM' | 'FACEBOOK' | 'X';
+export type SocialProvider =
+  | 'GOOGLE_PLAY'
+  | 'APP_STORE'
+  | 'INSTAGRAM'
+  | 'FACEBOOK'
+  | 'X'
+  | 'LINKEDIN';
 
 /**
  * Providers connected by an OAuth redirect: the board is optional. Instagram and Facebook need no
  * extra fields; X also needs the customer's own app keys (validated separately).
  */
 export const isOAuthSocialProvider = (provider: SocialProvider | undefined): boolean =>
-  provider === 'INSTAGRAM' || provider === 'FACEBOOK' || provider === 'X';
+  provider === 'INSTAGRAM' ||
+  provider === 'FACEBOOK' ||
+  provider === 'X' ||
+  provider === 'LINKEDIN';
 
 export interface AppStoreDeskInput {
   keyId: string;
@@ -1124,6 +1133,7 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
                 <SelectItem value='INSTAGRAM'>Instagram DMs</SelectItem>
                 <SelectItem value='FACEBOOK'>Facebook Page</SelectItem>
                 <SelectItem value='X'>X (Twitter)</SelectItem>
+                <SelectItem value='LINKEDIN'>LinkedIn Page</SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -1417,6 +1427,16 @@ export const AddChannelForm: React.FC<AddChannelFormProps> = ({
           <p className='text-xs text-muted-foreground'>
             You&apos;ll be redirected to Facebook to choose the Pages to connect. Messages, comments
             and mentions on those Pages will create tickets.
+          </p>
+        </div>
+      )}
+
+      {requireConnector && deskType === DeskType.SOCIAL_MEDIA && socialProvider === 'LINKEDIN' && (
+        <div className='space-y-2 rounded-lg border border-border bg-muted/20 p-3'>
+          <p className='text-sm text-foreground font-medium'>Connect via LinkedIn</p>
+          <p className='text-xs text-muted-foreground'>
+            You&apos;ll be redirected to LinkedIn to connect the LinkedIn Pages you administer.
+            Comments and mentions on those Pages will create tickets.
           </p>
         </div>
       )}

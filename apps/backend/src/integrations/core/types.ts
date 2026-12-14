@@ -28,6 +28,7 @@ export enum ExternalSourcePlatform {
   INSTAGRAM = 'instagram',
   FACEBOOK = 'facebook',
   X = 'x',
+  LINKEDIN = 'linkedin',
 }
 
 export interface IngestionOptions {
