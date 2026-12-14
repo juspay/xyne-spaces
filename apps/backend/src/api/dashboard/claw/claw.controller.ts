@@ -389,8 +389,6 @@ export const setMeta = controller(
   api.dashboard.claw.setMeta,
   {
     invalidRequest,
-    // The description is stored under the caller's workspace DEK.
-    encryption: { resolveWorkspaceId: async (req) => req.user!.workspaceId },
   },
   async ({ body, user }) => {
     const ctx = clawContext(user);

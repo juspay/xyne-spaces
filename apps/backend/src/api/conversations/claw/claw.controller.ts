@@ -21,10 +21,6 @@ type ReplyAnswer = RouteResponse<typeof api.conversations.claw.reply>;
  */
 export const clawReply = controller(
   api.conversations.claw.reply,
-  {
-    // The message is stored under the caller's workspace DEK.
-    encryption: { resolveWorkspaceId: async (req) => req.user!.workspaceId },
-  },
   async ({ params, body, user, derived }, reply) => {
     if (!user) throw new ContractError(401, { error: 'Unauthorized' });
     let outcome: Awaited<ReturnType<ConversationController['reply']>>;

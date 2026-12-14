@@ -315,14 +315,33 @@ interface PushMutation {
   [key: string]: unknown;
 }
 
-/** Encrypts the fields of the mutation's args that the rule has the client encrypt; the rest stays as it is. */
+/**
+ * Every non-empty string in `value`, nested objects and arrays included, encrypted; the rest as
+ * it is. What the REST interceptor does for a route with no manifest rule.
+ */
+async function encryptAllStrings(value: unknown, keyring: TransitKeyring, fieldName?: string): Promise<unknown> {
+  if (typeof value === 'string') return value.length > 0 ? encryptField(value, keyring, fieldName) : value;
+  if (value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return Promise.all(value.map(item => encryptAllStrings(item, keyring)));
+  const encrypted: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(value)) {
+    encrypted[key] = await encryptAllStrings(item, keyring, key);
+  }
+  return encrypted;
+}
+
+/**
+ * Encrypts the fields of the mutation's args that the rule has the client encrypt; the rest stays
+ * as it is. With no rule, every string in the args is encrypted.
+ */
 async function encryptMutation(
   mutation: PushMutation,
   rule: ClientManifestRule | undefined,
   keyring: TransitKeyring,
 ): Promise<PushMutation> {
-  if (!rule || !Array.isArray(mutation.args)) return mutation;
+  if (!Array.isArray(mutation.args)) return mutation;
   const [first, ...rest] = mutation.args as unknown[];
+  if (!rule) return { ...mutation, args: [await encryptAllStrings(first, keyring), ...rest] };
   if (Array.isArray(first) || (first !== null && first !== undefined && typeof first !== 'object')) return mutation;
   const { body } = await encryptBodyWithRule((first ?? {}) as Record<string, unknown>, rule, value =>
     encryptField(value, keyring),
@@ -331,8 +350,8 @@ async function encryptMutation(
 }
 
 /**
- * A WebSocket class that encrypts the args of the mutations in Zero's push frames, for the
- * mutators the client manifest has a rule for, before the frame is sent. Frames leave in the
+ * A WebSocket class that encrypts the args of the mutations in Zero's push frames before the
+ * frame is sent: by the mutator's client manifest rule, or every string when it has none. Frames leave in the
  * order `send` was called: one that needs no encryption still waits behind an earlier one that
  * is being encrypted. Pings never wait.
  *
@@ -353,7 +372,7 @@ export function createEncryptingWebSocket(Base: typeof WebSocket, getKeyring: Ke
       if (this.#syncSocket) super.addEventListener('close', () => (this.#closed = true));
     }
 
-    send(data: string | ArrayBufferLike | Blob | ArrayBufferView): void {
+    send(data: Parameters<WebSocket['send']>[0]): void {
       // A ping must not wait: Zero drops the connection if the pong is late.
       if (!this.#syncSocket || typeof data !== 'string' || data.startsWith('["ping"') || this.readyState !== SOCKET_OPEN) {
         super.send(data);
@@ -380,10 +399,10 @@ export function createEncryptingWebSocket(Base: typeof WebSocket, getKeyring: Ke
       }
       const mutations = frame[1]?.mutations;
       if (!Array.isArray(mutations)) return null;
+      if (!mutations.some(mutation => Array.isArray(mutation?.args))) return null;
       const rules = mutations.map(mutation =>
         typeof mutation?.name === 'string' && Array.isArray(mutation.args) ? findMutatorRule(manifest, mutation.name) : undefined,
       );
-      if (!rules.some(Boolean)) return null;
 
       // Encryption starts at once (frames overlap); sending stays in call order.
       return (async () => {

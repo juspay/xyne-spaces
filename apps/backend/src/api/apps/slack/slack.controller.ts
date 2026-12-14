@@ -1,5 +1,5 @@
 import { api } from '@xyne/spec';
-import { appPermission, encryptUnderBotWorkspace } from '@/apps/access';
+import { appPermission } from '@/apps/access';
 import { checkBotMessageDelete } from '@/apps/core/botMessageDelete';
 import { deleteConversationMessage } from '@/apps/core/conversationUtils';
 import { slackChannel, slackError, slackHandle } from '@/apps/platform-adapters/slack/access';
@@ -52,21 +52,21 @@ export const slackChatDelete = controller(
  */
 export const slackChatPostMessage = controller(
   api.apps.slack.chatPostMessage,
-  { checks: { permission: appPermission('chat:write'), channel: slackChannel() }, encryption: encryptUnderBotWorkspace },
+  { checks: { permission: appPermission('chat:write'), channel: slackChannel() } },
   ({ body, user, app, access, derived }) =>
     slackHandle(() => postSlackMessage({ body, user, app, channel: access.channel, textFacts: derived?.fields.text })),
 );
 
 export const slackChatPostEphemeral = controller(
   api.apps.slack.chatPostEphemeral,
-  { checks: { permission: appPermission('chat:write'), channel: slackChannel() }, encryption: encryptUnderBotWorkspace },
+  { checks: { permission: appPermission('chat:write'), channel: slackChannel() } },
   ({ body, user, app, access, derived }) =>
     slackHandle(() => postSlackEphemeral({ body, user, app, channel: access.channel, textFacts: derived?.fields.text })),
 );
 
 export const slackChatUpdate = controller(
   api.apps.slack.chatUpdate,
-  { checks: { permission: appPermission('chat:write'), channel: slackChannel() }, encryption: encryptUnderBotWorkspace },
+  { checks: { permission: appPermission('chat:write'), channel: slackChannel() } },
   ({ body, user, app, access, derived }) =>
     slackHandle(() => updateSlackMessage({ body, user, app, channel: access.channel, textFacts: derived?.fields.text })),
 );

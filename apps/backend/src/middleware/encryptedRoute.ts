@@ -7,7 +7,6 @@ import {
   derivedFactsSchema,
   derivedNames,
   makeUnreadable,
-  sourceFieldNames,
 } from '@xyne/spec';
 import type { RequestContract } from '@xyne/spec';
 import { config } from '@/config/env';
@@ -18,6 +17,7 @@ import {
 } from '@/services/encryption';
 import type { TransitCaller } from '@/services/encryption';
 import { decryptRequestBody, hasTransitCaller, sanitizeForLog, transitCaller } from './decryptionMiddleware';
+import { measureEncTransform, recordEncTransformRefused, recordEncTransformSkipped } from '@/services/otel/transformRequestMetrics';
 
 /**
  * Everything a route whose body is under a client manifest rule runs, in order:
@@ -46,7 +46,7 @@ export function encryptedRoute(contract: RequestContract, options: Omit<Encrypte
     return [];
   }
   return [
-    enterDekPassthrough,
+    ...(options.dekPassthrough === false ? [] : [enterDekPassthrough]),
     transformRequest({ contract, ...options }),
     ...(options.afterTransform ? [options.afterTransform] : []),
     makeBodyUnreadable(contract),
@@ -92,10 +92,17 @@ export type EncryptedRouteOptions = {
    */
   transformAnswer?: boolean;
   /**
+   * Whether step 1 (enterDekPassthrough) is added. False for a body with no encrypted field: it
+   * goes through its rule, and the handler reads rows as it did before.
+   */
+  dekPassthrough?: boolean;
+  /**
    * The address the encryption service's rules name this route by, when it is served at another
    * one too (a Claw user call names its Claw app route). Default: the request's own.
    */
   ruleAddress?: (req: Request) => string;
+  /** The route's name (`routeNames` in @xyne/spec): the encryption service picks its rule by it. */
+  operation?: string;
 };
 
 /** Entity type of the keys the Prisma encryption extension writes rows under. */
@@ -127,23 +134,24 @@ function makeBodyUnreadable(contract: RequestContract) {
  * there is no DEK to re-encrypt under, so it decrypts to plaintext as before.
  */
 function transformRequest(options: EncryptedRouteOptions) {
-  const contractFields = Object.keys(options.contract.schema.shape);
-  const contractEncrypted = sourceFieldNames(options.contract);
   const contractDerived = derivedNames(options.contract);
+  const labels = { kind: 'api', name: options.operation ?? 'unnamed' } as const;
   return async function transformRequestMiddleware(
     req: Request,
     res: Response,
     next: NextFunction,
   ): Promise<void> {
     if (!config.enc.apiClientEncryptionEnabled) {
+      recordEncTransformSkipped({ ...labels, reason: 'client_encryption_off' });
       return next();
     }
 
     // Shape check against the route's contract. passthrough() on purpose: keys the
     // contract does not list are allowed for now. Only validates; req.body is not replaced
     // with the parsed (coerced) value.
-    const parsed = options.contract.schema.passthrough().safeParse(req.body);
+    const parsed = options.contract.schema.passthrough().safeParse(req.body ?? {});
     if (!parsed.success) {
+      recordEncTransformRefused({ ...labels, stage: 'before', code: 'ENC_CONTRACT_VIOLATION' });
       res.status(400).json({
         error: 'Request body does not match its contract',
         code: 'ENC_CONTRACT_VIOLATION',
@@ -153,11 +161,13 @@ function transformRequest(options: EncryptedRouteOptions) {
     }
 
     if (!config.enc.enableDbEncryption) {
+      recordEncTransformSkipped({ ...labels, reason: 'db_encryption_off' });
       return decryptRequestBody(req, next);
     }
     // The response goes back as transit ciphertext, so the caller's key must be known first.
     const caller = transitCaller(req);
     if (!hasTransitCaller(caller)) {
+      recordEncTransformRefused({ ...labels, stage: 'before', code: 'TRANSIT_KEY_REQUIRED' });
       getCryptoOperations().add(1, {
         operation: 'transform_request_body',
         status: 'error',
@@ -170,7 +180,7 @@ function transformRequest(options: EncryptedRouteOptions) {
       });
       return;
     }
-    return transformRequestBody(req, res, next, options, caller, { contractFields, contractEncrypted, contractDerived });
+    return transformRequestBody(req, res, next, options, caller, contractDerived);
   };
 }
 
@@ -185,23 +195,27 @@ async function transformRequestBody(
   next: NextFunction,
   options: EncryptedRouteOptions,
   caller: TransitCaller,
-  contract: { contractFields: string[]; contractEncrypted: string[]; contractDerived: Record<string, string[]> },
+  contractDerived: Record<string, string[]>,
 ): Promise<void> {
   try {
-    if (!req.body || typeof req.body !== 'object') {
-      return next();
-    }
-
-    const { body, derived } = await getEncryptionProvider().transformRequest({
-      body: req.body,
+    // A request with no body still goes through its rule (an empty body), so a route without a
+    // rule is refused even when it sends nothing.
+    const sent = req.body && typeof req.body === 'object' ? req.body : {};
+    const entityId = await options.resolveWorkspaceId(req);
+    const labels = { kind: 'api', name: options.operation ?? 'unnamed' } as const;
+    const { body, derived } = await measureEncTransform(labels, () => getEncryptionProvider().transformRequest({
+      body: sent,
       ...caller,
       method: req.method,
       path: options.ruleAddress ? options.ruleAddress(req) : req.originalUrl,
-      ...contract,
-      entityId: await options.resolveWorkspaceId(req),
+      ...(options.operation ? { operation: options.operation } : {}),
+      contractDerived,
+      entityId,
       entityType: WORKSPACE_ENTITY_TYPE,
-    });
+    }));
     req.body = body;
+    // The checks after this step count their refusals as the answer's (stage `after`).
+    res.locals.encTransformRequest = labels.name;
 
     // Facts the encryption service extracted from the plaintext; validated before any
     // consumer trusts them in place of parsing `content`.
@@ -214,6 +228,7 @@ async function transformRequestBody(
           issues: parsedDerived.error.issues,
         });
         recordApiFactsError({ side: 'body', source: 'enc-rust' });
+        recordEncTransformRefused({ ...labels, stage: 'after', code: 'ENC_DERIVED_INVALID' });
         getCryptoOperations().add(1, {
           operation: 'transform_request_body',
           status: 'error',

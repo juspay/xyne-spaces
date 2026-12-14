@@ -176,8 +176,16 @@ export const call = route('', {
     method: 'POST',
     path: '/:callId/host-controls',
     params: callParams,
-    // Read by normalizeHostControls, which keeps the current value of any field that is not a boolean.
-    body: z.record(z.string(), z.unknown()),
+    // Read by normalizeHostControls: a field left out keeps its current value; lockMic,
+    // lockCamera and lockScreenShare are the older names, read when the new one is not given.
+    body: z.object({
+      turnOffAudio: z.boolean().optional(),
+      turnOffCamera: z.boolean().optional(),
+      turnOffScreenShare: z.boolean().optional(),
+      lockMic: z.boolean().optional(),
+      lockCamera: z.boolean().optional(),
+      lockScreenShare: z.boolean().optional(),
+    }),
     response: z.object({
       success: z.literal(true),
       hostControls: z.object({ turnOffAudio: z.boolean(), turnOffCamera: z.boolean(), turnOffScreenShare: z.boolean() }),

@@ -367,13 +367,12 @@ export type TransformRequestInput<T> = TransitCaller & {
    */
   method?: string;
   path?: string;
-  mutator?: string;
   /**
-   * The route's request contract, compared with the rule: its field names, which of them
-   * the client encrypts, and the extractors its handler reads.
+   * The API's name (`routeNames` in @xyne/spec, "tickets.update"): the encryption service picks the
+   * REQUEST rule by it, so two routes whose paths overlap each get their own.
    */
-  contractFields?: string[];
-  contractEncrypted?: string[];
+  operation?: string;
+  mutator?: string;
   /** `{ <field>: [<fact names>] }` from the contract's sourceToDerived. */
   contractDerived?: Record<string, string[]>;
   /** Owner of the row the request writes: the workspace whose DEK its fields go under. */

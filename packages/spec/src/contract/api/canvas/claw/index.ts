@@ -150,7 +150,7 @@ export const claw = route('/claw', {
     method: 'POST',
     path: '/:canvasId/labels',
     params: canvasId,
-    body: z.unknown(),
+    body: z.object({ names: z.unknown().optional() }),
     response: z.object({ labels: z.array(canvasLabel) }),
   },
   /** Body `{ labelIds: string[] }` (1-20), checked by the backend after the access check. */
@@ -158,7 +158,7 @@ export const claw = route('/claw', {
     method: 'DELETE',
     path: '/:canvasId/labels',
     params: canvasId,
-    body: z.unknown(),
+    body: z.object({ labelIds: z.unknown().optional() }),
     response: z.object({ success: z.literal(true) }),
   },
   /**
@@ -170,7 +170,15 @@ export const claw = route('/claw', {
     method: 'POST',
     path: '/:canvasId/mentions',
     params: canvasId,
-    body: z.unknown(),
+    body: z.object({
+      mentionType: z.unknown().optional(),
+      mentionId: z.unknown().optional(),
+      blockId: z.unknown().optional(),
+      commentThreadId: z.unknown().optional(),
+      canvasTitle: z.unknown().optional(),
+      mentionContext: z.unknown().optional(),
+      slackUrl: z.unknown().optional(),
+    }),
     response: z.object({
       success: z.literal(true),
       notified: z.number(),

@@ -458,6 +458,28 @@ export function defineAuth<const T extends RouteTable>(api: T, map: AuthMap<T>):
   return { of: (contract) => byContract.get(contract) };
 }
 
+// ─── The name of each route ────────────────────────────────────────────────────
+
+/** The name of each route, by contract. */
+export type RouteNames = { readonly of: (contract: AnyRouteContract) => string | undefined };
+
+/**
+ * Each route's name: its path in the API tree, `tickets.bulkTags` for `api.tickets.bulkTags`.
+ * Unique by construction, unlike `<METHOD> <path>`, which two routes can both match
+ * (`POST /tickets/bulk-tags` and `POST /tickets/:ticketId`). The manifest rules name a route by it.
+ */
+export function defineRouteNames(api: RouteTable): RouteNames {
+  const byContract = new Map<AnyRouteContract, string>();
+  const walk = (table: object, prefix: string): void => {
+    for (const [name, value] of Object.entries(table)) {
+      if (isRouteContract(value)) byContract.set(value, `${prefix}${name}`);
+      else if (value && typeof value === 'object') walk(value, `${prefix}${name}.`);
+    }
+  };
+  walk(api, '');
+  return { of: (contract) => byContract.get(contract) };
+}
+
 // ─── The encryption side of a contract ─────────────────────────────────────────
 
 const requestContracts = new WeakMap<object, RequestContract | null>();

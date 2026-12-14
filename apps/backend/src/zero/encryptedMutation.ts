@@ -11,11 +11,13 @@ import {
   isMutatorName,
   mutatorContracts,
 } from '@xyne/spec';
+import { isCiphertextValue } from '@xyne/shared';
 import type { DerivedFacts, FieldDerived, MutatorName, RequestContract } from '@xyne/spec';
 import { config } from '@/config/env';
 import { getEncryptionProvider, runWithDekPassthrough } from '@/services/encryption';
 import type { TransitCaller } from '@/services/encryption';
 import { getCryptoOperations } from '@/services/otel/cryptoMetrics';
+import { measureEncTransform, recordEncTransformRefused, recordEncTransformSkipped } from '@/services/otel/transformRequestMetrics';
 import { logger } from '@/utils/logger';
 import { type UnreadableTransaction, unreadableTransaction } from './unreadableTransaction';
 import { recordContractApplied, recordFactsDerived, recordFactsError, recordUnreadableWrapped } from './zeroMetrics';
@@ -28,9 +30,10 @@ import { recordContractApplied, recordFactsDerived, recordFactsError, recordUnre
  *
  * - Client encryption on (API_CLIENT_ENCRYPTION_ENABLED, the client gets the manifest): the client
  *   sent the args its rule does not list as transit ciphertext. The encryption service turns them
- *   into workspace-DEK ciphertext and extracts the facts, after checking the contract against the
- *   rule (no rule, or a disagreement, is refused) and the args against the rule. The mutator runs
- *   under DEK passthrough, so the ciphertext is stored as it is.
+ *   into workspace-DEK ciphertext and extracts the facts, after checking the args against the
+ *   rule (no rule is refused). The answer is then checked against the contract
+ *   (assertArgsMatchContract). The mutator runs under DEK passthrough, so the ciphertext is stored
+ *   as it is.
  * - Off: the args are plaintext. The same extractors run here; the Prisma extension encrypts the
  *   plaintext at rest on write.
  *
@@ -51,6 +54,46 @@ function hasTransitCiphertext(value: unknown): boolean {
   if (Array.isArray(value)) return value.some(hasTransitCiphertext);
   if (value && typeof value === 'object') return Object.values(value).some(hasTransitCiphertext);
   return false;
+}
+
+/** Whether `value` is, or holds at any depth, a ciphertext string. */
+function containsCiphertext(value: unknown): boolean {
+  if (typeof value === 'string') return isCiphertextValue(value);
+  if (Array.isArray(value)) return value.some(containsCiphertext);
+  if (value && typeof value === 'object') return Object.values(value).some(containsCiphertext);
+  return false;
+}
+
+/**
+ * Checks the encryption service's answer for mutator `name` against its contract. The service only
+ * holds the args to the manifest rule; this is where the rule and the contract are held to agree:
+ *
+ * - ciphertext in a field the contract keeps plaintext: the rule's plaintext list misses the field
+ *   (a new non-sensitive field nobody listed), so the client encrypted it;
+ * - plaintext in an `unreadableString()` field: the rule lists a sensitive field as plaintext, and
+ *   the value would be stored as plaintext under DEK passthrough.
+ *
+ * Only for args the encryption service transformed: with client encryption off the args are
+ * plaintext throughout and are encrypted at rest on write. Empty strings are never encrypted.
+ */
+function assertArgsMatchContract(name: MutatorName, contract: RequestContract, args: Record<string, unknown>): void {
+  for (const [field, value] of Object.entries(args)) {
+    const unreadable = contract.unreadableFields.includes(field);
+    const problem =
+      !unreadable && containsCiphertext(value)
+        ? 'is plaintext in the contract but arrived encrypted: list it as plaintext in its manifest rule, or mark it unreadableString()'
+        : unreadable && typeof value === 'string' && value.length > 0 && !isCiphertextValue(value)
+          ? "is unreadableString() in the contract but arrived as plaintext: remove it from its manifest rule's plaintext fields"
+          : undefined;
+    if (!problem) continue;
+    logger.error('[encryptedMutation] arg does not match its type in the contract', { mutator: name, field, problem });
+    getCryptoOperations().add(1, {
+      operation: 'mutation_arg_form',
+      status: 'error',
+      reason: unreadable ? 'plaintext_in_encrypted' : 'ciphertext_in_plain',
+    });
+    throw new MutationEncryptionError('ENC_CONTRACT_VIOLATION', `${name}: "${field}" ${problem}`);
+  }
 }
 
 /** Who is mutating, for the encryption service: the transit caller (transitCaller). */
@@ -179,27 +222,29 @@ async function transformMutationArgs(
   enc: MutationEncryptionContext | undefined,
   workspaceId: string,
 ): Promise<{ body: Record<string, unknown>; derived?: DerivedFacts }> {
+  const labels = { kind: 'mutator', name } as const;
   if (!config.enc.enableDbEncryption) {
+    recordEncTransformRefused({ ...labels, stage: 'before', code: 'ENC_NOT_CONFIGURED' });
     throw new MutationEncryptionError('ENC_NOT_CONFIGURED', 'Client-encrypted mutations need DB encryption enabled');
   }
   // The encryption service finds the client's key from the access token's session; no fallback key.
   if (!enc?.authToken) {
+    recordEncTransformRefused({ ...labels, stage: 'before', code: 'TRANSIT_KEY_REQUIRED' });
     throw new MutationEncryptionError('TRANSIT_KEY_REQUIRED', 'Client-encrypted mutation without an access token');
   }
+  const authToken = enc.authToken;
   const contract = mutatorContracts[name];
 
   let transformed: { body: unknown; derived?: unknown };
   try {
-    transformed = await getEncryptionProvider().transformRequest({
+    transformed = await measureEncTransform(labels, () => getEncryptionProvider().transformRequest({
       body: args,
-      authToken: enc.authToken,
+      authToken,
       mutator: name,
-      contractFields: Object.keys(contract.schema.shape),
-      contractEncrypted: [...contract.unreadableFields],
       contractDerived: derivedNames(contract),
       entityId: workspaceId,
       entityType: 'WORKSPACE',
-    });
+    }));
   } catch (error) {
     const verdict = (error as { body?: { code?: unknown; message?: unknown; problem?: unknown } }).body;
     getCryptoOperations().add(1, {
@@ -226,11 +271,19 @@ async function transformMutationArgs(
         mutator: name,
         issues: parsed.error.issues,
       });
+      recordEncTransformRefused({ ...labels, stage: 'after', code: 'ENC_DERIVED_INVALID' });
       throw new MutationEncryptionError('ENC_DERIVED_INVALID', 'Derived content facts are invalid');
     }
     derived = parsed.data;
   }
-  return { body: transformed.body as Record<string, unknown>, derived };
+  const body = transformed.body as Record<string, unknown>;
+  try {
+    assertArgsMatchContract(name, contract, body);
+  } catch (error) {
+    recordEncTransformRefused({ ...labels, stage: 'after', code: error instanceof MutationEncryptionError ? error.code : 'ENC_CONTRACT_VIOLATION' });
+    throw error;
+  }
+  return { body, derived };
 }
 
 /**
@@ -283,6 +336,7 @@ export async function prepareEncryptedMutations(
       // (an old tab); it is refused, never decrypted or stored.
       if (hasTransitCiphertext(plain)) {
         getCryptoOperations().add(1, { operation: 'mutation_args', status: 'error', reason: 'transit_without_rule' });
+        if (isMutatorName(name)) recordEncTransformRefused({ kind: 'mutator', name, stage: 'before', code: 'TRANSIT_WITHOUT_RULE' });
         logger.warn('[encryptedMutation] transit ciphertext in a mutation sent as plaintext', { mutator: name });
         prepared.set(key, {
           error: new MutationEncryptionError('TRANSIT_WITHOUT_RULE', `${name} args must be sent as plaintext; reload the page`),
@@ -294,6 +348,7 @@ export async function prepareEncryptedMutations(
         set(plain);
         return;
       }
+      recordEncTransformSkipped({ kind: 'mutator', name, reason: 'client_encryption_off' });
       let derived: DerivedFacts | undefined;
       try {
         derived = deriveFactsFromPlaintext(plain, derivedNames(mutatorContracts[name]));

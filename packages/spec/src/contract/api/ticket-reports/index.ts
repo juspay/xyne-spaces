@@ -11,8 +11,12 @@ export const ticketReports = route('/ticket-reports', {
   downloadExport: {
     method: 'POST',
     path: '/exports/download',
-    // Checked by the handler (its own 400 with the zod issues).
-    body: z.unknown(),
+    // `{ exportId }` or `{ workspaceId, filters }`: checked by the handler (its own 400 with the zod issues).
+    body: z.object({
+      exportId: z.unknown().optional(),
+      workspaceId: z.unknown().optional(),
+      filters: z.unknown().optional(),
+    }),
     response: z.never(),
     file: true,
   },
