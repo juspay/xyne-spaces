@@ -138,7 +138,7 @@ export const callLobbyController = {
     const { call, callSession, clearCookie } = input.access.lobby;
     if (clearCookie) clearExtCallCookie(reply, externalId);
     try {
-      const { displayName } = input.body as { displayName?: string };
+      const { displayName, publicKey } = input.body as { displayName?: string; publicKey?: unknown };
 
       // Session exists — only restore an already-approved participant.
       if (callSession) {
@@ -187,9 +187,15 @@ export const callLobbyController = {
         throw new ContractError(400, { error: 'displayName must be 100 characters or fewer' });
       }
 
+      // Raw uncompressed P-256 point: 65 bytes, 88 base64 characters.
+      if (publicKey !== undefined && (typeof publicKey !== 'string' || Buffer.from(publicKey, 'base64').length !== 65)) {
+        throw new ContractError(400, { error: 'publicKey must be a base64 raw P-256 public key' });
+      }
+
       const participant = await repositories.calls.createLobbyRequest({
         callId: call.callId,
         displayName: displayName.trim(),
+        ...(publicKey && { guestPublicKey: publicKey }),
       });
 
       // Set cookie at creation time — all subsequent requests are cookie-authenticated
@@ -260,6 +266,13 @@ export const callLobbyController = {
       }
 
       const callRecord = await repositories.calls.findById(call.callId);
+      // A service-issued call key reaches a guest only as the box the host locked to the guest's key.
+      const keyBox = (participant.metadata as CallParticipantMetadata | null)?.guestKeyBox;
+      const serviceKeyed = callRecord ? callEncryptionService.isServiceKeyed(callRecord) : false;
+      if (serviceKeyed && !keyBox) {
+        logger.warn(`[call-lobby] externalJoin: no guest key box | callId=${call.roomName}, participantId=${participant.id}`);
+        throw new ContractError(409, { error: 'Call key not shared with this guest' });
+      }
       const hostControls = getHostControls(callRecord);
       const hostControlledSources = hasTurnedOffHostControl(hostControls)
         ? allowedSourcesForHostControls(hostControls)
@@ -287,9 +300,11 @@ export const callLobbyController = {
       setSessionCookie(reply, participant.id, call.callId, call.roomName);
 
       // An admitted guest is a participant like any other and needs the media key.
-      const encryption = callRecord
-        ? await callEncryptionService.credentialsForJoin(callRecord, pinCallEncryptionKeyVersion)
-        : undefined;
+      const encryption = serviceKeyed && keyBox
+        ? { keyBox }
+        : callRecord
+          ? await callEncryptionService.credentialsForJoin(callRecord, pinCallEncryptionKeyVersion)
+          : undefined;
       if (encryption) reply.header('Cache-Control', 'no-store');
       return {
         token,

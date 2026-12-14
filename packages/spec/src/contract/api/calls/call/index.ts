@@ -1,6 +1,7 @@
 import { route } from '../../../../core/api-route.js';
 import { z } from 'zod';
 import { CallRingNotification, MeetingStatus, RecordingType, RingStatus } from '../../../enums.js';
+import { guestCallKeyBox } from '../credentials.js';
 import { recordingEmailContext, recordingSendEmail, recordingSharing } from '../recordings/index.js';
 
 // ── One call's actions (/calls/:callId/...) ──
@@ -275,6 +276,14 @@ export const call = route('', {
     path: '/:callId/remove-participant',
     params: callParams,
     body: z.object({ participantUserId: z.string().min(1) }),
+    response: done,
+  },
+  /** The host stores the call key locked to a lobby guest's public key (service-keyed calls). */
+  guestKeyBox: {
+    method: 'POST',
+    path: '/:callId/guest-key-box',
+    params: callParams,
+    body: z.object({ participantId: z.string().min(1), keyBox: guestCallKeyBox }),
     response: done,
   },
 });

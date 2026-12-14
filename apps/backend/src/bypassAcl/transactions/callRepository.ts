@@ -260,7 +260,7 @@ export function handleRoomFinishedTx(callExternalId: string, endedAt: Date, self
     return { shouldEndCall, messageUpdated, call };
   });
 }
-export function createLobbyRequestTx(id: string, callId: string, workspaceId: string, displayName: string) {
+export function createLobbyRequestTx(id: string, callId: string, workspaceId: string, displayName: string, guestPublicKey?: string) {
   return transaction(['CallParticipant'], 'createLobbyRequest: external lobby request participant creation must commit atomically; tx is not ACL-wrapped', DatabaseClient.getInstance(), async (tx) => {
     const participant = await tx.callParticipant.create({
       data: {
@@ -274,6 +274,7 @@ export function createLobbyRequestTx(id: string, callId: string, workspaceId: st
         isExternal: true,
         displayName,
         meetingStatus: MeetingStatus.PENDING,
+        ...(guestPublicKey && { metadata: { guestPublicKey } }),
       },
     });
     return participant;

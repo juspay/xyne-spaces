@@ -1866,11 +1866,12 @@ export class CallRepository {
   async createLobbyRequest(params: {
     callId: string;
     displayName: string;
+    guestPublicKey?: string;
   }): Promise<CallParticipant> {
-    const { callId, displayName } = params;
+    const { callId, displayName, guestPublicKey } = params;
     const id = uuidv4();
     const workspaceId = await this.getCallWorkspaceId(callId);
-    const participant = await createLobbyRequestTx(id, callId, workspaceId, displayName);
+    const participant = await createLobbyRequestTx(id, callId, workspaceId, displayName, guestPublicKey);
     queueCallVespaFeed(participant.callId, { source: CallVespaFeedSource.CallRepositoryCreateLobbyRequest });
     return participant;
   }

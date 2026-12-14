@@ -1,5 +1,9 @@
 export type CallParticipantMetadata = Record<string, unknown> & {
     removedByHost?: boolean;
+    /** A lobby guest's P-256 public key (base64 raw); the host locks the call key to it. */
+    guestPublicKey?: string;
+    /** The call key locked to guestPublicKey, on service-keyed calls (see guestCallKeyBox in @xyne/spec). */
+    guestKeyBox?: { ephemeralPublicKey: string; nonce: string; ciphertext: string };
 }
 
 export type HostControls = {

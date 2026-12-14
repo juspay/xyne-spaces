@@ -1,7 +1,12 @@
 import { useEffect, useCallback, useMemo, useState, useRef } from 'react';
 import { useSelector } from '@xstate/react';
 import type { Zero } from '@rocicorp/zero';
-import { CallType, InvitationResponse, type CallEncryptionCredentials } from '@xyne/shared';
+import {
+  CallType,
+  InvitationResponse,
+  type CallEncryptionCredentials,
+  type CallParticipantMetadata,
+} from '@xyne/shared';
 import { toast } from 'sonner';
 import { roomActor } from '../../../machines/roomMachine';
 import { MiniCallView } from './MiniCallView';
@@ -32,6 +37,8 @@ import { useUsers } from '../../../hooks/useUsers';
 import { getUserDisplayName } from '../../../utils/userDisplayName';
 import { mutators } from '../../../zero/mutators';
 import { playAudio } from '../../../utils/audioPlayer';
+import { openCallKey } from '../../../utils/callKey';
+import { sealCallKeyForGuest } from '../../../utils/guestCallKeyBox';
 
 import { isParticipantScreenShareEnabled } from '../../../utils/livekitScreenShare';
 import { logger, Logger } from '../../../utils/logger';
@@ -310,11 +317,36 @@ export function CustomLiveKitRoom({
   const handleApproveLobbyRequest = useCallback(
     (participantId: string) => {
       if (!zero || !internalCallId) return;
-      void zero.mutate(
-        mutators.calls.approveLobbyRequest({ callId: internalCallId, participantId }),
-      );
+      // Service-keyed call: the guest gets the call key only as a box locked to its public key, stored before admitting.
+      const guestPublicKey = (
+        lobbyRequests.find(p => p.id === participantId)?.metadata as CallParticipantMetadata | null
+      )?.guestPublicKey;
+      void (async (): Promise<void> => {
+        if (encryption?.encryptedKey !== undefined && guestPublicKey) {
+          try {
+            const keyBox = await sealCallKeyForGuest(
+              openCallKey(encryption, externalId),
+              guestPublicKey,
+              externalId,
+            );
+            await callService.setGuestKeyBox(externalId, participantId, keyBox);
+          } catch (error) {
+            toast.error('Could not share the call key with the guest');
+            logger.error(Logger.Event.FRONTEND_ERROR, {
+              feature: 'call-lobby',
+              reason: 'guest-key-box-failed',
+              callId: externalId,
+              error: error instanceof Error ? error.message : String(error),
+            });
+            return;
+          }
+        }
+        void zero.mutate(
+          mutators.calls.approveLobbyRequest({ callId: internalCallId, participantId }),
+        );
+      })();
     },
-    [zero, internalCallId],
+    [zero, internalCallId, lobbyRequests, encryption, externalId],
   );
 
   const handleRejectLobbyRequest = useCallback(
