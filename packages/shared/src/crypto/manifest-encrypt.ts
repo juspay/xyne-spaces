@@ -1,11 +1,13 @@
 import type { ClientEncryptionManifest, ClientManifestRule } from './client-manifest.js';
-import { matchesRoute, normalizeRequestPath } from './route-match.js';
+import { isMoreSpecificRoute, matchesRoute, normalizeRequestPath } from './route-match.js';
 
 export type FieldEncryptor = (value: string, fieldName: string) => Promise<string>;
 
 /**
  * REQUEST rule for `method` + `path`. `path` may carry a query string and the `/api`
- * prefix; both are stripped so client and server match the same way.
+ * prefix; both are stripped so client and server match the same way. Where two rules' routes
+ * match (`/tickets/bulk-tags` and `/tickets/:ticketId`), the more specific one: a literal
+ * segment beats a `:param`, whatever the rules' order.
  */
 export function findRequestRule(
   manifest: ClientEncryptionManifest,
@@ -13,9 +15,12 @@ export function findRequestRule(
   path: string,
 ): ClientManifestRule | undefined {
   const normalizedPath = normalizeRequestPath(path);
-  return manifest.rules.find(
-    rule => rule.type === 'REQUEST' && matchesRoute(rule.value, method, normalizedPath),
-  );
+  let found: ClientManifestRule | undefined;
+  for (const rule of manifest.rules) {
+    if (rule.type !== 'REQUEST' || !matchesRoute(rule.value, method, normalizedPath)) continue;
+    if (!found || isMoreSpecificRoute(rule.value, found.value)) found = rule;
+  }
+  return found;
 }
 
 /** MUTATOR rule for the Zero mutator `name` ("conversations.send"). */

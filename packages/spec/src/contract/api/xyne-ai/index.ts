@@ -119,6 +119,88 @@ const channelAgent = z.object({
   description: z.string().nullish(),
 });
 
+/**
+ * The Ask AI run's body: every key the handler's XyneAIRequestSchemaV2 (xyneAIControllerV2.ts)
+ * names, which checks them all itself (400 'Invalid input' with the field errors). Most come in
+ * both camelCase and snake_case (the dashboard's stream worker sends snake_case).
+ */
+const askAiRunBody = z.object({
+  query: anyField,
+  sessionId: anyField,
+  session_id: anyField,
+  channelIds: anyField,
+  channel_ids: anyField,
+  conversationId: anyField,
+  conversation_id: anyField,
+  canvasId: anyField,
+  canvas_id: anyField,
+  canvasViewAccessId: anyField,
+  canvas_view_access_id: anyField,
+  selectionContexts: anyField,
+  createCanvasEnabled: anyField,
+  create_canvas_enabled: anyField,
+  webSearchEnabled: anyField,
+  web_search_enabled: anyField,
+  deepResearchEnabled: anyField,
+  deep_research_enabled: anyField,
+  instant: anyField,
+  tab: anyField,
+  thinkingLevel: anyField,
+  speed: anyField,
+  approvedAction: anyField,
+  studioMode: anyField,
+  sandboxMode: anyField,
+  designArtifactAttachmentId: anyField,
+  designSelection: anyField,
+  pageSelection: anyField,
+  openItems: anyField,
+  researchContext: anyField,
+  research_context: anyField,
+  attachments: anyField,
+  messageAttachmentIds: anyField,
+  parentMessageId: anyField,
+  parent_message_id: anyField,
+  parentAssistantMessageId: anyField,
+  parent_assistant_message_id: anyField,
+  editedUserMessageId: anyField,
+  edited_user_message_id: anyField,
+  isRegenerate: anyField,
+  is_regenerate: anyField,
+  isEditUserMessage: anyField,
+  is_edit_user_message: anyField,
+  canvasIds: anyField,
+  canvas_ids: anyField,
+  ticketIds: anyField,
+  ticket_ids: anyField,
+  callIds: anyField,
+  call_ids: anyField,
+  attachedContext: anyField,
+  attached_context: anyField,
+  displayQuery: anyField,
+  draftMode: anyField,
+  provider: anyField,
+  model: anyField,
+  modelProvider: anyField,
+  agentSlug: anyField,
+  // Sent by the dashboard's stream worker (xyneAIStream.worker.ts) but not named by the handler's
+  // schema, which drops them.
+  display_query: anyField,
+  message_attachment_ids: anyField,
+  draft_mode: anyField,
+  version: anyField,
+  disable_tools: anyField,
+});
+
+/** A chat project's fields, as claw-auth's parseProjectBody reads them (it checks them itself). */
+const chatProjectBody = z.object({
+  name: anyField,
+  icon: anyField,
+  instructions: anyField,
+  instructionsEnabled: anyField,
+  spacesProjectId: anyField,
+  defaultAgentSlug: anyField,
+});
+
 /** `/xyne-ai`: Ask AI. Key order is the mount order. */
 export const xyneAi = route('/xyne-ai', {
   /**
@@ -128,7 +210,7 @@ export const xyneAi = route('/xyne-ai', {
   query: {
     method: 'POST',
     path: '',
-    body: z.unknown(),
+    body: askAiRunBody,
     stream: true,
     response: z.never(),
   },
@@ -349,13 +431,13 @@ export const xyneAi = route('/xyne-ai', {
   chatProjectCreate: {
     method: 'POST',
     path: '/v2/chat-projects',
-    body: z.unknown(),
+    body: chatProjectBody,
     response: chatProjectAnswer,
   },
   chatProjectsReorder: {
     method: 'PUT',
     path: '/v2/chat-projects/reorder',
-    body: z.unknown(),
+    body: z.object({ projectIds: anyField }),
     response: known({ success: z.boolean(), data: known({ reordered: z.number() }) }),
   },
   chatProject: {
@@ -368,7 +450,7 @@ export const xyneAi = route('/xyne-ai', {
     method: 'PATCH',
     path: '/v2/chat-projects/:projectId',
     params: projectIdParams,
-    body: z.unknown(),
+    body: chatProjectBody,
     response: chatProjectAnswer,
   },
   chatProjectDelete: {
@@ -381,7 +463,7 @@ export const xyneAi = route('/xyne-ai', {
   designSharePublish: {
     method: 'POST',
     path: '/v2/design-shares',
-    body: z.unknown(),
+    body: z.object({ attachmentId: anyField, conversationId: anyField, title: anyField }),
     response: known({ success: z.boolean(), data: designShare }),
   },
   designShare: {

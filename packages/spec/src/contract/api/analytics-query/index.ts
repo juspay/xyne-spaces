@@ -75,7 +75,25 @@ const fieldInfo = z.object({
   fieldId: z.string().optional(),
 });
 
-const anyBody = z.record(z.string(), z.unknown());
+/**
+ * An analytics query. The query service's parser checks it again (its own 400 `PARSE_ERROR`: the
+ * operators, the aggregation functions, positive limits), so the nested parts stay loose here.
+ * `visualizationType` is not read: the dashboard stores it with the saved query and sends the
+ * stored query back as is.
+ */
+const analyticsQueryBody = z.object({
+  entityType: z.string(),
+  projectId: z.string().optional(),
+  select: z.array(z.string()).optional(),
+  filters: z.unknown().optional(),
+  aggregations: z.array(z.unknown()).optional(),
+  groupBy: z.array(z.string()).optional(),
+  orderBy: z.array(z.unknown()).optional(),
+  limit: z.number().optional(),
+  offset: z.number().optional(),
+  dateGranularity: z.string().optional(),
+  visualizationType: z.unknown().optional(),
+});
 
 // ─── Channels desks (`/channels-desks`): a desk fed by an app's channels ───────
 
@@ -94,6 +112,6 @@ const deskId = z.object({ channelId: z.string() });
 /** `/analytics-query`: the analytics query language. Key order is the mount order. */
 export const analyticsQuery = route('/analytics-query', {
   fields: { method: 'GET', path: '/fields', query: z.object({ entityType: z.string().optional() }), response: z.object({ success: z.boolean(), data: z.object({ system: z.array(fieldInfo), custom: z.array(fieldInfo) }) }) },
-  validate: { method: 'POST', path: '/validate', body: anyBody, response: z.object({ success: z.boolean(), valid: z.boolean() }) },
-  execute: { method: 'POST', path: '', body: anyBody, response: queryResult },
+  validate: { method: 'POST', path: '/validate', body: analyticsQueryBody, response: z.object({ success: z.boolean(), valid: z.boolean() }) },
+  execute: { method: 'POST', path: '', body: analyticsQueryBody, response: queryResult },
 });

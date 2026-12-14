@@ -25,6 +25,39 @@ export const memorySearchBodySchema = z.object({
   reviewStatus: z.enum(['pending', 'verified', 'rejected']).optional(),
 });
 
+/**
+ * POST /memory/index and POST /memory/claw/index: a VespaMemoryDocument, stored as sent (the
+ * backend sets `userId` to the caller's email and `workspaceId` to the owner's, and drops
+ * `orgId`). The keys are the fields of the Vespa `memory` document (vespa-core memory.sd), the
+ * only fields Vespa's feed accepts; values stay loose, as the backend never checked them.
+ * `docId` is required by the backend, which answers its own 400 `docId is required`.
+ */
+export const memoryIndexBodySchema = z.object({
+  docId: z.unknown().optional(),
+  docType: z.unknown().optional(),
+  orgId: z.unknown().optional(),
+  workspaceId: z.unknown().optional(),
+  userId: z.unknown().optional(),
+  sessionId: z.unknown().optional(),
+  repoUrl: z.unknown().optional(),
+  commitId: z.unknown().optional(),
+  ticketId: z.unknown().optional(),
+  userQuery: z.unknown().optional(),
+  tags: z.unknown().optional(),
+  filePointers: z.unknown().optional(),
+  chatSummary: z.unknown().optional(),
+  rawContent: z.unknown().optional(),
+  documentType: z.unknown().optional(),
+  createdAt: z.unknown().optional(),
+  updatedAt: z.unknown().optional(),
+  committedAt: z.unknown().optional(),
+  agentUsed: z.unknown().optional(),
+  modelUsed: z.unknown().optional(),
+  parentRef: z.unknown().optional(),
+  reviewStatus: z.unknown().optional(),
+  fileStoragePath: z.unknown().optional(),
+});
+
 const pullRequest = z.object({
   prId: z.number(),
   repoName: z.string(),
@@ -81,7 +114,7 @@ export const claw = route('/claw', {
   index: {
     method: 'POST',
     path: '/index',
-    body: z.record(z.string(), z.unknown()),
+    body: memoryIndexBodySchema,
     response: z.object({ success: z.literal(true), docId: z.unknown(), message: z.string() }),
   },
 });

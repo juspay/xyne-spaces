@@ -1,5 +1,4 @@
 import type { Prisma } from '@prisma/client';
-import type { Request } from 'express';
 import { AccessType, FormEntityType, type FormEntityValueRead } from '@xyne/shared';
 import { api, type UnreadableString } from '@xyne/spec';
 import type { z } from 'zod';
@@ -194,13 +193,10 @@ export const clawCanvasFromThread = controller(
 // The dashboard's (api/tickets/tickets.controller.ts), `description` encrypted: claw sends it
 // through the apps transit proxy, which encrypts it.
 
-/** The description is stored under the caller's workspace DEK. */
-const encryption = { resolveWorkspaceId: async (req: Request) => req.user!.workspaceId };
-
 /** POST /tickets/claw: a new ticket (201), JSON or multipart (`files`). */
 export const clawCreateTicket = controller(
   api.tickets.claw.create,
-  { upload: uploadMultiple, encryption, invalidRequest },
+  { upload: uploadMultiple, invalidRequest },
   async ({ body, user, files, headers }, reply) =>
     createTicketAnswer({ user, body, files, supportTicket: headers['x-support-ticket'] === 'true' }, reply),
 );
@@ -208,7 +204,7 @@ export const clawCreateTicket = controller(
 /** POST /tickets/claw/:ticketId: the dashboard's ticket update (applyTicketUpdate), `description` encrypted. */
 export const clawUpdateTicket = controller(
   api.tickets.claw.update,
-  { invalidRequest, encryption },
+  { invalidRequest },
   async ({ params, body, user }) => updateTicketAnswer(user, params.ticketId, body),
 );
 

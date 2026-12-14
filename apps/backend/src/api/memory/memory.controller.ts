@@ -1,11 +1,5 @@
 import { AccessType } from '@xyne/shared';
-import {
-  api,
-  memoryDeleteSessionsBodySchema,
-  memoryReplaceSessionBodySchema,
-  memorySearchBodySchema,
-  memoryUpdateBodySchema,
-} from '@xyne/spec';
+import { api } from '@xyne/spec';
 import type { z } from 'zod';
 import { ContractError, controller } from '@/framework/api';
 import { resourceAccess } from '@/framework/dashboardAccess';
@@ -26,15 +20,13 @@ import { logger } from '@/utils/logger';
 /** The admin routes' check, as `authorize('MEMORY', AccessType.ADMIN)` did. */
 const memoryAdmin = { memory: resourceAccess('MEMORY', AccessType.ADMIN) };
 
-/** The body checked as validateZod did: its 400 names every issue. */
-function checkBody<S extends z.ZodType>(schema: S, body: unknown): z.output<S> {
-  const result = schema.safeParse(body);
-  if (!result.success) {
-    const errorMessage = result.error.issues.map((err) => `${err.path.join('.')}: ${err.message}`).join(', ');
-    throw new ContractError(400, { success: false, error: `Validation error: ${errorMessage}`, timestamp: new Date().toISOString() });
-  }
-  return result.data;
-}
+/** A body that breaks its contract, answered as validateZod did: its 400 names every issue. */
+const invalidRequest = (issues: z.core.$ZodIssue[]) =>
+  new ContractError(400, {
+    success: false,
+    error: `Validation error: ${issues.map((err) => `${err.path.join('.')}: ${err.message}`).join(', ')}`,
+    timestamp: new Date().toISOString(),
+  });
 
 /** The 500 the handlers answer when something fails. */
 function failure(error: unknown, logMessage: string, message: string, withStack = true): ContractError {
@@ -51,11 +43,10 @@ function failure(error: unknown, logMessage: string, message: string, withStack 
 }
 
 /** POST /memory/search: MemoryController.searchFor, shared with Claw's POST /memory/claw/search. */
-export const memorySearch = controller(api.memory.search, async ({ body, user }) => {
-  const checked = checkBody(memorySearchBodySchema, body);
+export const memorySearch = controller(api.memory.search, { invalidRequest }, async ({ body, user }) => {
   if (!user?.id) throw new ContractError(401, { success: false, error: 'Unauthorized' });
   try {
-    return { success: true as const, data: await memoryController.searchFor(user.id, checked) };
+    return { success: true as const, data: await memoryController.searchFor(user.id, body) };
   } catch (error) {
     throw failure(error, 'Error searching memory documents', 'Failed to search documents');
   }
@@ -72,8 +63,8 @@ export const memoryIndex = controller(
  * POST /memory/replaceSession: replaces all SOPs and Facts of a session. Inherits repoUrl,
  * commitId and ticketId from one existing doc, deletes the current docs, then inserts the given ones.
  */
-export const memoryReplaceSession = controller(api.memory.replaceSession, async ({ body, user }) => {
-  const { sessionId, reviewStatus, docs } = checkBody(memoryReplaceSessionBodySchema, body);
+export const memoryReplaceSession = controller(api.memory.replaceSession, { invalidRequest }, async ({ body, user }) => {
+  const { sessionId, reviewStatus, docs } = body;
   try {
     const userId = user?.id;
     if (!userId) throw new ContractError(401, { success: false, error: 'Unauthorized' });
@@ -153,8 +144,8 @@ export const memorySessionHistory = controller(
 );
 
 /** DELETE /memory/sessions: deletes every memory doc of the given sessions (MEMORY admin). 204. */
-export const memoryDeleteSessions = controller(api.memory.deleteSessions, { checks: memoryAdmin }, async ({ body, user }, reply) => {
-  const { sessionIds } = checkBody(memoryDeleteSessionsBodySchema, body);
+export const memoryDeleteSessions = controller(api.memory.deleteSessions, { checks: memoryAdmin, invalidRequest }, async ({ body, user }, reply) => {
+  const { sessionIds } = body;
   try {
     if (!user?.id) throw new ContractError(401, { success: false, error: 'Unauthorized' });
 
@@ -207,8 +198,8 @@ export const memoryCleanupAll = controller(api.memory.vespaMemory, { checks: mem
 });
 
 /** PATCH /memory/:docId: the owner's partial update. */
-export const memoryUpdate = controller(api.memory.update, async ({ params, body, user }) => {
-  const fields = checkBody(memoryUpdateBodySchema, body);
+export const memoryUpdate = controller(api.memory.update, { invalidRequest }, async ({ params, body, user }) => {
+  const fields = body;
   const { docId } = params;
   try {
     logger.info('Updating memory document', { docId });

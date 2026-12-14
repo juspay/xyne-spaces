@@ -22,6 +22,9 @@ import {
 /** A row as SdlcHubService returns it (a link, track, folder, artifact type or artifact), sent as it is. */
 const row = z.unknown();
 
+/** A body field the controller reads leniently or checks itself. */
+const anyField = z.unknown().optional();
+
 /**
  * A track as the hub service answers it; its other fields pass through. Its description is stored
  * sealed, so it is `unreadableString()` and the framework opens it.
@@ -54,7 +57,7 @@ export const claw = route('/claw', {
     method: 'POST',
     path: '/repositories/list',
     // Read leniently by the controller: { query?: string, limit?: number, channelId?: string }.
-    body: z.unknown(),
+    body: z.object({ query: anyField, limit: anyField, channelId: anyField }),
     response: z.object({ success: z.literal(true), repositories: z.array(row) }),
   },
   listTracks: {
@@ -80,7 +83,7 @@ export const claw = route('/claw', {
     method: 'POST',
     path: '/artifact-types/list',
     // Read leniently by the controller: { channelId: string }, its own "channelId is required".
-    body: z.unknown(),
+    body: z.object({ channelId: anyField }),
     // { artifactTypes: [...], canWriteWiki }, as SdlcHubService.listArtifactTypes returns it.
     response: z.object({ success: z.literal(true), artifactTypes: row }),
   },
@@ -96,7 +99,7 @@ export const claw = route('/claw', {
     params: z.object({ folderId: z.string() }),
     // renameSdlcArtifactTypeSchema without folderId; the controller checks it with the path's
     // folderId merged in, as one object, so a bad body answers as it always has.
-    body: z.unknown(),
+    body: z.object({ channelId: anyField, name: anyField, repoId: anyField }),
     response: z.object({ success: z.literal(true), artifactType: row }),
   },
   createArtifact: {

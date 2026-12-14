@@ -93,11 +93,6 @@ export function botChannel(options: { allowDm: boolean; source?: 'body' | 'query
   };
 }
 
-/** The bot's workspace: whose key a bot route's encrypted fields are stored under (`encryption`). */
-export const encryptUnderBotWorkspace = {
-  resolveWorkspaceId: async (req: { user?: { workspaceId: string } }) => req.user!.workspaceId,
-};
-
 const IncomingWebhookParamsSchema = z.object({
   workspaceId: z.string().min(1).trim(),
   appId: z.string().min(1).trim(),

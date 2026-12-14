@@ -181,7 +181,7 @@ const options = { invalidRequest };
 // ── Analytics ──
 
 /** GET /workflows-v2/analytics/summary: runs since `since`, by day, status and workflow. */
-export const workflowsAnalyticsSummary = controller(contracts.analytics.summary, options, async ({ query, headers, user }, reply) =>
+export const workflowsAnalyticsSummary = controller(contracts.analytics.summary, { ...options }, async ({ query, headers, user }, reply) =>
   answer<Out<typeof contracts.analytics.summary.response>>(
     KEYS.analyticsSummary,
     await run(KEYS.analyticsSummary, { query, body: undefined, headers, user }),
@@ -190,7 +190,7 @@ export const workflowsAnalyticsSummary = controller(contracts.analytics.summary,
 );
 
 /** GET /workflows-v2/analytics/approvals: approvals decided since `since`, on time or late. */
-export const workflowsAnalyticsApprovals = controller(contracts.analytics.approvals, options, async ({ query, headers, user }, reply) =>
+export const workflowsAnalyticsApprovals = controller(contracts.analytics.approvals, { ...options }, async ({ query, headers, user }, reply) =>
   answer<Out<typeof contracts.analytics.approvals.response>>(
     KEYS.analyticsApprovals,
     await run(KEYS.analyticsApprovals, { query, body: undefined, headers, user }),
@@ -199,7 +199,7 @@ export const workflowsAnalyticsApprovals = controller(contracts.analytics.approv
 );
 
 /** GET /workflows-v2/analytics/top-errors: the most frequent failure messages. */
-export const workflowsAnalyticsTopErrors = controller(contracts.analytics.topErrors, options, async ({ query, headers, user }, reply) =>
+export const workflowsAnalyticsTopErrors = controller(contracts.analytics.topErrors, { ...options }, async ({ query, headers, user }, reply) =>
   answer<Out<typeof contracts.analytics.topErrors.response>>(
     KEYS.analyticsTopErrors,
     await run(KEYS.analyticsTopErrors, { query, body: undefined, headers, user }),
@@ -208,7 +208,7 @@ export const workflowsAnalyticsTopErrors = controller(contracts.analytics.topErr
 );
 
 /** GET /workflows-v2/analytics/conversations: one conversational flow's analytics. */
-export const workflowsAnalyticsConversations = controller(contracts.analytics.conversations, options, async ({ query, headers, user }, reply) =>
+export const workflowsAnalyticsConversations = controller(contracts.analytics.conversations, { ...options }, async ({ query, headers, user }, reply) =>
   answer<Out<typeof contracts.analytics.conversations.response>>(
     KEYS.analyticsConversations,
     await run(KEYS.analyticsConversations, { query, body: undefined, headers, user }),
@@ -219,7 +219,7 @@ export const workflowsAnalyticsConversations = controller(contracts.analytics.co
 // ── Schema metadata ──
 
 /** GET /workflows-v2/schema/credentials: every credential type, by connector. */
-export const workflowsSchemaCredentials = controller(contracts.schema.credentials, options, async ({ headers, user }, reply) =>
+export const workflowsSchemaCredentials = controller(contracts.schema.credentials, { ...options }, async ({ headers, user }, reply) =>
   answer<Out<typeof contracts.schema.credentials.response>>(
     KEYS.schemaCredentials,
     await run(KEYS.schemaCredentials, { body: undefined, headers, user }),
@@ -228,37 +228,37 @@ export const workflowsSchemaCredentials = controller(contracts.schema.credential
 );
 
 /** GET /workflows-v2/schema/triggers: every trigger's summary. */
-export const workflowsSchemaTriggers = controller(contracts.schema.triggers, options, async ({ headers, user }, reply) =>
+export const workflowsSchemaTriggers = controller(contracts.schema.triggers, { ...options }, async ({ headers, user }, reply) =>
   answer<Out<typeof contracts.schema.triggers.response>>(KEYS.schemaTriggers, await run(KEYS.schemaTriggers, { body: undefined, headers, user }), reply),
 );
 
 /** GET /workflows-v2/schema/steps: every step's summary. */
-export const workflowsSchemaSteps = controller(contracts.schema.steps, options, async ({ headers, user }, reply) =>
+export const workflowsSchemaSteps = controller(contracts.schema.steps, { ...options }, async ({ headers, user }, reply) =>
   answer<Out<typeof contracts.schema.steps.response>>(KEYS.schemaSteps, await run(KEYS.schemaSteps, { body: undefined, headers, user }), reply),
 );
 
 /** GET /workflows-v2/schema/triggers/:type: one trigger with its JSON Schemas (404 unknown). */
-export const workflowsSchemaTrigger = controller(contracts.schema.trigger, options, async ({ params, headers, user }, reply) =>
+export const workflowsSchemaTrigger = controller(contracts.schema.trigger, { ...options }, async ({ params, headers, user }, reply) =>
   answer<Out<typeof contracts.schema.trigger.response>>(KEYS.schemaTrigger, await run(KEYS.schemaTrigger, { params, body: undefined, headers, user }), reply),
 );
 
 /** GET /workflows-v2/schema/steps/:type: one step with its JSON Schemas (404 unknown). */
-export const workflowsSchemaStep = controller(contracts.schema.step, options, async ({ params, headers, user }, reply) =>
+export const workflowsSchemaStep = controller(contracts.schema.step, { ...options }, async ({ params, headers, user }, reply) =>
   answer<Out<typeof contracts.schema.step.response>>(KEYS.schemaStep, await run(KEYS.schemaStep, { params, body: undefined, headers, user }), reply),
 );
 
 /** POST /workflows-v2/schema/:kind/:type/options: choices for one config field's picker. */
-export const workflowsSchemaFieldOptions = controller(contracts.schema.options, options, async ({ params, body, headers, user }, reply) =>
+export const workflowsSchemaFieldOptions = controller(contracts.schema.options, { ...options }, async ({ params, body, headers, user }, reply) =>
   answer<Out<typeof contracts.schema.options.response>>(KEYS.schemaOptions, await run(KEYS.schemaOptions, { params, body, headers, user }), reply),
 );
 
 /** GET /workflows-v2/schema/operators: the condition operators. */
-export const workflowsSchemaOperators = controller(contracts.schema.operators, options, async ({ headers, user }, reply) =>
+export const workflowsSchemaOperators = controller(contracts.schema.operators, { ...options }, async ({ headers, user }, reply) =>
   answer<Out<typeof contracts.schema.operators.response>>(KEYS.schemaOperators, await run(KEYS.schemaOperators, { body: undefined, headers, user }), reply),
 );
 
 /** POST /workflows-v2/schema/available-context: the variables in scope at a step. */
-export const workflowsSchemaAvailableContext = controller(contracts.schema.availableContext, options, async ({ body, headers, user }, reply) =>
+export const workflowsSchemaAvailableContext = controller(contracts.schema.availableContext, { ...options }, async ({ body, headers, user }, reply) =>
   answer<Out<typeof contracts.schema.availableContext.response>>(
     KEYS.schemaAvailableContext,
     await run(KEYS.schemaAvailableContext, { body, headers, user }),
@@ -269,21 +269,21 @@ export const workflowsSchemaAvailableContext = controller(contracts.schema.avail
 // ── Credentials (the answers never hold a credential's values: strict contract objects) ──
 
 /** GET /workflows-v2/credentials: a page of credential summaries. */
-export const workflowsCredentialsList = controller(contracts.credentials.list, options, async ({ query, headers, user }, reply) =>
+export const workflowsCredentialsList = controller(contracts.credentials.list, { ...options }, async ({ query, headers, user }, reply) =>
   answer<Out<typeof contracts.credentials.list.response>>(KEYS.credentialsList, await run(KEYS.credentialsList, { query, body: undefined, headers, user }), reply),
 );
 
 /** POST /workflows-v2/credentials: create a credential in the caller's workspace; 201 with its summary. */
-export const workflowsCredentialsCreate = controller(contracts.credentials.create, options, async ({ body, headers, user }, reply) =>
+export const workflowsCredentialsCreate = controller(contracts.credentials.create, { ...options }, async ({ body, headers, user }, reply) =>
   answer<Out<typeof contracts.credentials.create.response>>(KEYS.credentialsCreate, await run(KEYS.credentialsCreate, { body, headers, user }, true), reply),
 );
 
 /** PUT /workflows-v2/credentials/:name: replace a credential's values; its summary. */
-export const workflowsCredentialsReplace = controller(contracts.credentials.replace, options, async ({ params, body, headers, user }, reply) =>
+export const workflowsCredentialsReplace = controller(contracts.credentials.replace, { ...options }, async ({ params, body, headers, user }, reply) =>
   answer<Out<typeof contracts.credentials.replace.response>>(KEYS.credentialsReplace, await run(KEYS.credentialsReplace, { params, body, headers, user }), reply),
 );
 
 /** POST /workflows-v2/credentials/:name/revoke: revoke a credential; its summary. */
-export const workflowsCredentialsRevoke = controller(contracts.credentials.revoke, options, async ({ params, body, headers, user }, reply) =>
+export const workflowsCredentialsRevoke = controller(contracts.credentials.revoke, { ...options }, async ({ params, body, headers, user }, reply) =>
   answer<Out<typeof contracts.credentials.revoke.response>>(KEYS.credentialsRevoke, await run(KEYS.credentialsRevoke, { params, body, headers, user }), reply),
 );

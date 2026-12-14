@@ -192,62 +192,62 @@ async function answer<T>(name: Name, input: RunInput, reply: Reply): Promise<T> 
 // ── Workflows ──
 
 /** GET /workflows-v2/workflows: the workflows the caller may see, a page at a time. */
-export const listWorkflows = controller(contracts.list, common, async ({ query, body, headers, user }, reply) =>
+export const listWorkflows = controller(contracts.list, { ...common }, async ({ query, body, headers, user }, reply) =>
   answer<Out<'list'>>('list', { params: undefined, query, body, headers, user }, reply),
 );
 
 /** GET /workflows-v2/workflows/pending: the workflows awaiting review, a page at a time. */
-export const listPendingWorkflows = controller(contracts.pending, common, async ({ query, body, headers, user }, reply) =>
+export const listPendingWorkflows = controller(contracts.pending, { ...common }, async ({ query, body, headers, user }, reply) =>
   answer<Out<'pending'>>('pending', { params: undefined, query, body, headers, user }, reply),
 );
 
 /** GET /workflows-v2/workflows/last-runs: each workflow's latest run. */
-export const workflowLastRuns = controller(contracts.lastRuns, common, async ({ query, body, headers, user }, reply) =>
+export const workflowLastRuns = controller(contracts.lastRuns, { ...common }, async ({ query, body, headers, user }, reply) =>
   answer<Out<'lastRuns'>>('lastRuns', { params: undefined, query, body, headers, user }, reply),
 );
 
 /** GET /workflows-v2/workflows/counts: how many workflows, in all and per folder. */
-export const workflowCounts = controller(contracts.counts, common, async ({ body, headers, user }, reply) =>
+export const workflowCounts = controller(contracts.counts, { ...common }, async ({ body, headers, user }, reply) =>
   answer<Out<'counts'>>('counts', { params: undefined, query: undefined, body, headers, user }, reply),
 );
 
 /** POST /workflows-v2/workflows/validate: a definition's issues. */
-export const validateWorkflow = controller(contracts.validate, common, async ({ query, body, headers, user }, reply) =>
+export const validateWorkflow = controller(contracts.validate, { ...common }, async ({ query, body, headers, user }, reply) =>
   answer<Out<'validate'>>('validate', { params: undefined, query, body, headers, user }, reply),
 );
 
 /** GET /workflows-v2/workflows/:id: one workflow, with what the caller may do with it. */
-export const getWorkflow = controller(contracts.get, common, async ({ params, body, headers, user }, reply) =>
+export const getWorkflow = controller(contracts.get, { ...common }, async ({ params, body, headers, user }, reply) =>
   answer<Out<'get'>>('get', { params, query: undefined, body, headers, user }, reply),
 );
 
 /** POST /workflows-v2/workflows: create a workflow (201). */
-export const createWorkflow = controller(contracts.create, common, async ({ body, headers, user }, reply) =>
+export const createWorkflow = controller(contracts.create, { ...common }, async ({ body, headers, user }, reply) =>
   answer<Out<'create'>>('create', { params: undefined, query: undefined, body, headers, user }, reply),
 );
 
 /** PUT /workflows-v2/workflows/:id: change a workflow. */
-export const updateWorkflow = controller(contracts.update, common, async ({ params, body, headers, user }, reply) =>
+export const updateWorkflow = controller(contracts.update, { ...common }, async ({ params, body, headers, user }, reply) =>
   answer<Out<'update'>>('update', { params, query: undefined, body, headers, user }, reply),
 );
 
 /** POST /workflows-v2/workflows/:id/activate: turn a workflow on (or send it for review). */
-export const activateWorkflow = controller(contracts.activate, common, async ({ params, body, headers, user }, reply) =>
+export const activateWorkflow = controller(contracts.activate, { ...common }, async ({ params, body, headers, user }, reply) =>
   answer<Out<'activate'>>('activate', { params, query: undefined, body, headers, user }, reply),
 );
 
 /** POST /workflows-v2/workflows/:id/deactivate: turn a workflow off. */
-export const deactivateWorkflow = controller(contracts.deactivate, common, async ({ params, body, headers, user }, reply) =>
+export const deactivateWorkflow = controller(contracts.deactivate, { ...common }, async ({ params, body, headers, user }, reply) =>
   answer<Out<'deactivate'>>('deactivate', { params, query: undefined, body, headers, user }, reply),
 );
 
 /** POST /workflows-v2/workflows/:id/approve: approve a workflow awaiting review. */
-export const approveWorkflow = controller(contracts.approve, common, async ({ params, body, headers, user }, reply) =>
+export const approveWorkflow = controller(contracts.approve, { ...common }, async ({ params, body, headers, user }, reply) =>
   answer<Out<'approve'>>('approve', { params, query: undefined, body, headers, user }, reply),
 );
 
 /** POST /workflows-v2/workflows/:id/reject: decline a workflow awaiting review. */
-export const rejectWorkflow = controller(contracts.reject, common, async ({ params, body, headers, user }, reply) =>
+export const rejectWorkflow = controller(contracts.reject, { ...common }, async ({ params, body, headers, user }, reply) =>
   answer<Out<'reject'>>('reject', { params, query: undefined, body, headers, user }, reply),
 );
 
@@ -259,36 +259,36 @@ export const triggerWorkflowManually = controller(contracts.trigger, common, asy
 // ── Folders ──
 
 /** GET /workflows-v2/folders: the folders the caller may see, a page at a time. */
-export const listWorkflowFolders = controller(contracts.listFolders, common, async ({ query, body, headers, user }, reply) =>
+export const listWorkflowFolders = controller(contracts.listFolders, { ...common }, async ({ query, body, headers, user }, reply) =>
   answer<Out<'listFolders'>>('listFolders', { params: undefined, query, body, headers, user }, reply),
 );
 
 /** GET /workflows-v2/folders/:id: one folder, with what the caller may do with it and in it. */
-export const getWorkflowFolder = controller(contracts.getFolder, common, async ({ params, body, headers, user }, reply) =>
+export const getWorkflowFolder = controller(contracts.getFolder, { ...common }, async ({ params, body, headers, user }, reply) =>
   answer<Out<'getFolder'>>('getFolder', { params, query: undefined, body, headers, user }, reply),
 );
 
 /** GET /workflows-v2/capabilities: what the caller may do at the top level. */
-export const workflowCapabilities = controller(contracts.capabilities, common, async ({ body, headers, user }, reply) =>
+export const workflowCapabilities = controller(contracts.capabilities, { ...common }, async ({ body, headers, user }, reply) =>
   answer<Out<'capabilities'>>('capabilities', { params: undefined, query: undefined, body, headers, user }, reply),
 );
 
 /** POST /workflows-v2/folders: create a folder (201). */
-export const createWorkflowFolder = controller(contracts.createFolder, common, async ({ body, headers, user }, reply) =>
+export const createWorkflowFolder = controller(contracts.createFolder, { ...common }, async ({ body, headers, user }, reply) =>
   answer<Out<'createFolder'>>('createFolder', { params: undefined, query: undefined, body, headers, user }, reply),
 );
 
 /** PUT /workflows-v2/folders/:id: rename or move a folder. */
-export const updateWorkflowFolder = controller(contracts.updateFolder, common, async ({ params, body, headers, user }, reply) =>
+export const updateWorkflowFolder = controller(contracts.updateFolder, { ...common }, async ({ params, body, headers, user }, reply) =>
   answer<Out<'updateFolder'>>('updateFolder', { params, query: undefined, body, headers, user }, reply),
 );
 
 /** DELETE /workflows-v2/folders/:id: delete an empty folder. */
-export const deleteWorkflowFolder = controller(contracts.deleteFolder, common, async ({ params, body, headers, user }, reply) =>
+export const deleteWorkflowFolder = controller(contracts.deleteFolder, { ...common }, async ({ params, body, headers, user }, reply) =>
   answer<Out<'deleteFolder'>>('deleteFolder', { params, query: undefined, body, headers, user }, reply),
 );
 
 /** POST /workflows-v2/move-batch: move folders and workflows in one go. */
-export const moveWorkflowsBatch = controller(contracts.moveBatch, common, async ({ body, headers, user }, reply) =>
+export const moveWorkflowsBatch = controller(contracts.moveBatch, { ...common }, async ({ body, headers, user }, reply) =>
   answer<Out<'moveBatch'>>('moveBatch', { params: undefined, query: undefined, body, headers, user }, reply),
 );

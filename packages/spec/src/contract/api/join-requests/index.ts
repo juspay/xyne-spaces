@@ -25,6 +25,9 @@ export const joinRequestCreatedResponse = z.object({
   joinRequest: z.object({ id: z.string(), status: z.string(), isExisting: z.boolean() }),
 });
 
+/** A review's body (`action`: APPROVE or REJECT; `reviewNote`), each field checked by the handler. */
+export const joinRequestReviewBody = z.object({ action: z.unknown().optional(), reviewNote: z.unknown().optional() });
+
 /** A join request reviewed (`action`: APPROVE or REJECT, optional `reviewNote`). */
 export const joinRequestReviewedResponse = z.object({
   success: z.literal(true),
@@ -55,7 +58,7 @@ export const joinRequests = route('/join-requests', {
     method: 'POST',
     path: '/:workspaceId/:requestId/review',
     params: z.object({ workspaceId: z.string(), requestId: z.string() }),
-    body: z.unknown(),
+    body: joinRequestReviewBody,
     response: joinRequestReviewedResponse,
   },
 });

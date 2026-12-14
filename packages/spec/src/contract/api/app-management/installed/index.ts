@@ -143,7 +143,19 @@ export const installed = route('/installed', {
     method: 'PUT',
     path: '/:installedAppId/fetch-config',
     params: installedAppId,
-    body: z.unknown(),
+    // The top-level keys of AppFetchConfigSchema (apps/core/appFetchConfig.ts), each checked there.
+    body: z.object({
+      url: z.unknown().optional(),
+      method: z.unknown().optional(),
+      headers: z.unknown().optional(),
+      secretHeaders: z.unknown().optional(),
+      encoding: z.unknown().optional(),
+      body: z.unknown().optional(),
+      timeoutMs: z.unknown().optional(),
+      pagination: z.unknown().optional(),
+      pageSize: z.unknown().optional(),
+      response: z.unknown().optional(),
+    }),
     response: z.object({ configured: z.literal(true), config: fetchConfig }),
   },
   /**

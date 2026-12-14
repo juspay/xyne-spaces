@@ -142,6 +142,40 @@ const slackListLimit = z
   .optional()
   .transform((val) => (val ? Number(val) : 100));
 
+// ─── File uploads' arguments ──────────────────────────────────────────────────
+// The fields the upload controllers read (apps/slack/files.controller.ts), each loose here: the
+// controller checks them itself and answers a bad one Slack's `invalid_arguments` (HTTP 200),
+// not a contract 400. Slack SDKs send JSON, form-encoded (every value a string, arrays and
+// objects as JSON text) or, for files.upload, multipart. Any other field a Slack client sends
+// (`token`, `team_id`, `alt_text`, `snippet_type`, `blocks`) is not read and is dropped.
+const slackUploadArg = z.unknown().optional();
+
+/** files.upload (v1): the text fields of the multipart form (the bytes are `file` / `files` parts), or a `content` snippet. */
+const slackFilesUploadArgs = z.object({
+  channels: slackUploadArg,
+  initial_comment: slackUploadArg,
+  thread_ts: slackUploadArg,
+  title: slackUploadArg,
+  filename: slackUploadArg,
+  filetype: slackUploadArg,
+  content: slackUploadArg,
+});
+
+/** files.getUploadURLExternal (v2 step 1). */
+const slackFilesGetUploadURLExternalArgs = z.object({
+  filename: slackUploadArg,
+  length: slackUploadArg,
+});
+
+/** files.completeUploadExternal (v2 step 3): `files` is `[{ id, title? }]`, or that array as JSON text. */
+const slackFilesCompleteUploadExternalArgs = z.object({
+  files: slackUploadArg,
+  channel_id: slackUploadArg,
+  channels: slackUploadArg,
+  initial_comment: slackUploadArg,
+  thread_ts: slackUploadArg,
+});
+
 const conversationsInfoArgs = z.object({ channel: z.string().min(1, 'channel is required') });
 const conversationsListArgs = z.object({ types: z.string().optional(), limit: slackListLimit, cursor: z.string().optional() });
 const usersInfoArgs = z.object({ user: z.string().min(1, 'user is required') });
@@ -322,7 +356,7 @@ export const slack = route('/slack', {
   filesUpload: {
     method: 'POST',
     path: '/files.upload',
-    body: z.unknown(),
+    body: slackFilesUploadArgs,
     response: z.never(),
     stream: true,
   },
@@ -330,7 +364,7 @@ export const slack = route('/slack', {
   filesGetUploadURLExternal: {
     method: 'POST',
     path: '/files.getUploadURLExternal',
-    body: z.unknown(),
+    body: slackFilesGetUploadURLExternalArgs,
     response: z.never(),
     stream: true,
   },
@@ -338,7 +372,7 @@ export const slack = route('/slack', {
   filesCompleteUploadExternal: {
     method: 'POST',
     path: '/files.completeUploadExternal',
-    body: z.unknown(),
+    body: slackFilesCompleteUploadExternalArgs,
     response: z.never(),
     stream: true,
   },

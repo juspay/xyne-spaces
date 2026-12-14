@@ -111,8 +111,6 @@ export const clawCreateCanvas = controller(
   api.canvas.claw.create,
   {
     invalidRequest,
-    // The title is stored under the caller's workspace DEK.
-    encryption: { resolveWorkspaceId: async (req) => req.user!.workspaceId },
   },
   async ({ body, user }, reply) => {
     const { title, ...rest } = body;

@@ -20,11 +20,12 @@ const version = z.object({
 
 /** `/collections/items/:itemId/versions`: upload (multipart `file`), list, restore and download versions. Key order is the mount order. */
 export const versions = route('/:itemId/versions', {
-  /** Uploads a new version (multipart, one `file`). Editors and owners only. */
+  /** Uploads a new version (multipart, one `file`; no text fields). Editors and owners only. */
   upload: {
     method: 'POST',
     path: '',
     params: itemId,
+    body: z.object({}),
     response: versionNumber,
   },
   list: {

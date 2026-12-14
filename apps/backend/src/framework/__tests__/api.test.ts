@@ -158,7 +158,7 @@ const appGroup = {
 } as const;
 const appPost = controller(
   appGroup.post,
-  { checks: { channel: channelCheck }, encryption: { resolveWorkspaceId: async () => 'ws-1' } },
+  { checks: { channel: channelCheck } },
   async ({ access, app, derived }, reply) => {
     reply.status(201);
     return {
@@ -181,7 +181,7 @@ const sessionEncrypted = defineRoute({
   sourceToDerived: { note: {} },
   response: z.object({ ok: z.boolean() }),
 });
-mountRoute(controller(sessionEncrypted, { encryption: { resolveWorkspaceId: async () => 'ws-1' } }, async () => ({ ok: true })), 'session');
+mountRoute(controller(sessionEncrypted, async () => ({ ok: true })), 'session');
 
 /** An encrypted field next to plain ones, one of them nested: the handler echoes the plain ones. */
 const sessionEncryptedPlain = defineRoute({
@@ -192,7 +192,7 @@ const sessionEncryptedPlain = defineRoute({
   response: z.object({ title: z.string(), keys: z.array(z.string()) }),
 });
 mountRoute(
-  controller(sessionEncryptedPlain, { encryption: { resolveWorkspaceId: async () => 'ws-1' } }, async ({ body }) => ({ title: body.title, keys: Object.keys(body).sort() })),
+  controller(sessionEncryptedPlain, async ({ body }) => ({ title: body.title, keys: Object.keys(body).sort() })),
   'session',
 );
 
@@ -465,7 +465,7 @@ describe('with the ingress transit proxy deployed', () => {
       response: z.object({ facts: z.array(z.string()) }),
     });
     freshMountRoute(
-      freshController(contract, { encryption: { resolveWorkspaceId: async () => 'ws-1' } }, async ({ derived }) => ({
+      freshController(contract, async ({ derived }) => ({
         facts: (derived?.fields as Record<string, { userIds?: string[] }> | undefined)?.note?.userIds ?? [],
       })),
       'app',

@@ -117,6 +117,8 @@ export const callsAdmin = route('/admin', {
   uploadBackground: {
     method: 'POST',
     path: '/backgrounds',
+    /** No text fields: the multipart form carries only the `image` and `thumb` files. */
+    body: z.object({}),
     response: z.object({ success: z.literal(true), id: z.string() }),
   },
 });

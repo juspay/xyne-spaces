@@ -48,6 +48,9 @@ const NOTIFICATION_TYPES = [
   'WORKFLOW_FAILURE',
 ] as const;
 
+/** One notification type's delivery settings. */
+const deliverySettings = z.object({ browserEnabled: z.boolean(), emailEnabled: z.boolean(), slackEnabled: z.boolean() });
+
 /** `/notifications`: subscriptions, counts, marks, preferences (literal paths before `/:id/...`). Key order is the mount order. */
 export const notifications = route('/notifications', {
   /** The caller's notifications, newest first, a page at a time; the handler reads `page`, `limit` and `status` itself. */
@@ -118,19 +121,18 @@ export const notifications = route('/notifications', {
     path: '/preferences',
     response: z.record(z.string(), z.object({ browserEnabled: z.boolean(), emailEnabled: z.boolean(), slackEnabled: z.boolean() })),
   },
-  /** Keys that are not a known notification type are dropped first (old types such as SYSTEM_ALERTS), then the rest are checked. */
+  /**
+   * The delivery settings of the notification types given (each optional: a type left out keeps
+   * its settings). Keys that are not a known notification type are dropped (old types such as
+   * SYSTEM_ALERTS, and DIRECT_MESSAGE), then the rest are checked.
+   */
   preferencesSet: {
     method: 'PUT',
     path: '/preferences',
-    body: z.preprocess(
-      (value) =>
-        value && typeof value === 'object'
-          ? Object.fromEntries(Object.entries(value).filter(([key]) => (NOTIFICATION_TYPES as readonly string[]).includes(key)))
-          : value,
-      z.record(
-        z.enum(NOTIFICATION_TYPES),
-        z.object({ browserEnabled: z.boolean(), emailEnabled: z.boolean(), slackEnabled: z.boolean() }),
-      ),
+    body: z.object(
+      Object.fromEntries(NOTIFICATION_TYPES.map((type) => [type, deliverySettings.optional()])) as {
+        [K in (typeof NOTIFICATION_TYPES)[number]]: z.ZodOptional<typeof deliverySettings>;
+      },
     ),
     response: success,
   },

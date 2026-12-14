@@ -83,18 +83,20 @@ export const email = route('/email', {
     body: z.object({ channelId: field }),
     response: z.object({ conversationId: z.string(), agentSlug: z.string() }),
   },
-  /** Attachments for a reply in a conversation. */
+  /** Attachments for a reply in a conversation: multipart, up to 10 `files`; no text fields. */
   uploadAttachments: {
     method: 'POST',
     path: '/:conversationId/upload-attachments',
     params: z.object({ conversationId: z.string() }),
+    body: z.object({}),
     response: uploaded,
   },
-  /** Attachments for a new email in a channel (no conversation yet). */
+  /** Attachments for a new email in a channel (no conversation yet): multipart, up to 10 `files`; no text fields. */
   uploadComposeAttachments: {
     method: 'POST',
     path: '/channels/:channelId/upload-attachments',
     params: z.object({ channelId: z.string() }),
+    body: z.object({}),
     response: uploaded,
   },
   /**

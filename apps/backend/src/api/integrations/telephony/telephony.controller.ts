@@ -193,12 +193,12 @@ async function fromProvider<T>(connection: CallConnection, call: () => Promise<T
 }
 
 /** GET /integrations/telephony/providers */
-export const telephonyProviders = controller(api.integrations.telephony.providers, supportRead, async ({ user }) =>
+export const telephonyProviders = controller(api.integrations.telephony.providers, { ...supportRead }, async ({ user }) =>
   telephony(user, async () => ({ providers: listCallProviders().map(providerView) })),
 );
 
 /** GET /integrations/telephony/softphone: softphones the viewer can open; the desk's own connection and phone fields when it has them. */
-export const telephonySoftphone = controller(api.integrations.telephony.softphone, supportRead, async ({ user, query }) =>
+export const telephonySoftphone = controller(api.integrations.telephony.softphone, { ...supportRead }, async ({ user, query }) =>
   telephony(user, async ({ workspaceId }) => {
     const channelId = typeof query.channelId === 'string' ? query.channelId.trim() : '';
     const connections = await callConnectionService.list(workspaceId);
@@ -219,7 +219,7 @@ export const telephonySoftphone = controller(api.integrations.telephony.softphon
 );
 
 /** GET /integrations/telephony/connections */
-export const telephonyConnections = controller(api.integrations.telephony.connections, supportRead, async ({ user }) =>
+export const telephonyConnections = controller(api.integrations.telephony.connections, { ...supportRead }, async ({ user }) =>
   telephony(user, async ({ workspaceId }) => {
     const [connections, desks] = await Promise.all([
       callConnectionService.list(workspaceId),
@@ -281,7 +281,7 @@ export const telephonyLinkCall = controller(
 );
 
 /** GET /integrations/telephony/connections/:connectionId */
-export const telephonyConnection = controller(api.integrations.telephony.connection, supportAdmin, async ({ user, params }) =>
+export const telephonyConnection = controller(api.integrations.telephony.connection, { ...supportAdmin }, async ({ user, params }) =>
   telephony(user, async ({ workspaceId }) => {
     const connection = await requireConnection(workspaceId, params.connectionId);
     return { connection: detailsView(connection) };
@@ -307,7 +307,7 @@ export const telephonyConnectionUpdate = controller(
 );
 
 /** POST /integrations/telephony/connections/:connectionId/delete */
-export const telephonyConnectionDelete = controller(api.integrations.telephony.connectionDelete, supportAdmin, async ({ user, params }) =>
+export const telephonyConnectionDelete = controller(api.integrations.telephony.connectionDelete, { ...supportAdmin }, async ({ user, params }) =>
   telephony(user, async ({ workspaceId }) => {
     await callConnectionService.remove(workspaceId, params.connectionId);
     return { ok: true as const };
@@ -315,7 +315,7 @@ export const telephonyConnectionDelete = controller(api.integrations.telephony.c
 );
 
 /** GET /integrations/telephony/connections/:connectionId/routing-keys: read access, so desk owners pick campaigns without being support admins. */
-export const telephonyRoutingKeys = controller(api.integrations.telephony.routingKeys, supportRead, async ({ user, params }) =>
+export const telephonyRoutingKeys = controller(api.integrations.telephony.routingKeys, { ...supportRead }, async ({ user, params }) =>
   telephony(user, async ({ workspaceId }) => {
     const connection = await requireConnection(workspaceId, params.connectionId);
     const listRoutingKeys = connection.provider.listRoutingKeys?.bind(connection.provider);
@@ -327,7 +327,7 @@ export const telephonyRoutingKeys = controller(api.integrations.telephony.routin
 );
 
 /** POST /integrations/telephony/connections/:connectionId/subscribe */
-export const telephonySubscribe = controller(api.integrations.telephony.subscribe, supportAdmin, async ({ user, params }) =>
+export const telephonySubscribe = controller(api.integrations.telephony.subscribe, { ...supportAdmin }, async ({ user, params }) =>
   telephony(user, async ({ workspaceId }) => {
     const connection = await requireConnection(workspaceId, params.connectionId);
     if (!connection.provider.subscribeEvents) {
