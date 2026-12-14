@@ -2,10 +2,8 @@ import { api } from '@xyne/spec';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { config } from '@/config/env';
 import { ContractError, controller, rateLimitRefusal } from '@/framework/api';
-import { bearerToken, isSessionJwt } from '@/middleware/bearerToken';
-import { LAST_WORKSPACE_COOKIE, workspaceTokenCookieName } from '@/services/accessTokenService';
-import { resolveDevicePlatform } from '@/services/authSessionService';
-import { getEncryptionProvider, type TransitKeyDevice } from '@/services/encryption';
+import { type DevicePlatform, resolveDevicePlatform } from '@/services/authSessionService';
+import { getEncryptionProvider, type TransitCaller, type TransitKeyDevice } from '@/services/encryption';
 import { deliverSealedEmail } from '@/services/transitKeyEmailDelivery';
 import type { AuthenticatedUser } from '@/types/express';
 import { logger } from '@/utils/logger';
@@ -64,24 +62,38 @@ const optionalString = (value: unknown, max: number): string | undefined | null 
   value === undefined || value === null ? undefined : typeof value === 'string' && value.length > 0 && value.length <= max ? value : null;
 const challengeIdOf = (value: unknown): string | null => (typeof value === 'string' && value && value.length <= 64 ? value : null);
 
-type TransitInput = CookieRequest & { user: AuthenticatedUser | undefined; ip: string | undefined };
+type TransitInput = CookieRequest & {
+  user: AuthenticatedUser | undefined;
+  ip: string | undefined;
+  /** The access token the login verified (`req.authToken`), or the proxy; set by the framework. */
+  transitCaller: TransitCaller;
+  route: { method: string; path: string };
+};
 
 /**
- * The caller's access token, picked as the login picked it (`authenticateSession`): a session-JWT
- * Bearer (the SDK API), else the workspace token cookie (workspace from `x-workspace-id`, else the
- * last workspace cookie). The encryption service reads the session, workspace login, member and
- * email from it. Refuses without a session.
+ * The device platform sent to the encryption service, which asks for an emailed code only on
+ * `web` and `electron`. A request on the SDK API (`/api/sdk/...`) is `sdk`: SDK clients cannot
+ * show the code screen. Anything else is `resolveDevicePlatform`'s guess from the request headers.
+ *
+ * This only scopes the rollout; it is not a security boundary. A client can send headers that
+ * claim mobile, and the SDK route takes the same session token as the dashboard's, so a stolen
+ * access token can skip the code through either.
+ */
+function devicePlatform(input: TransitInput): DevicePlatform {
+  return input.route.path.startsWith('/api/sdk/') ? 'sdk' : resolveDevicePlatform(input);
+}
+
+/**
+ * The caller's access token: the one the login verified (the framework's `transitCaller`), never
+ * picked again from the headers or cookies, so the key is bound to the login that was
+ * authenticated. The encryption service reads the session, workspace login, member and email
+ * from it. Refuses without a session.
  */
 function transitCaller(input: TransitInput): { authToken: string; device: TransitKeyDevice } {
-  const authorization = input.headers.authorization;
-  const header = typeof authorization === 'string' ? bearerToken({ headers: { authorization } } as Parameters<typeof bearerToken>[0]) : undefined;
-  const bearer = header && isSessionJwt(header) ? header : undefined;
-  const workspaceHeader = input.headers['x-workspace-id'];
-  const workspaceId = (typeof workspaceHeader === 'string' ? workspaceHeader : undefined) || input.cookies?.[LAST_WORKSPACE_COOKIE];
-  const authToken = bearer ?? (workspaceId ? input.cookies?.[workspaceTokenCookieName(workspaceId)] : undefined);
+  const authToken = input.transitCaller.authToken;
   if (!input.user?.sid || !authToken) throw new ContractError(401, { error: 'Unauthorized' });
   const userAgent = input.headers['user-agent'];
-  return { authToken, device: { platform: resolveDevicePlatform(input), userAgent, ip: input.ip } };
+  return { authToken, device: { platform: devicePlatform(input), userAgent, ip: input.ip } };
 }
 
 /** An encryption service failure: its 401 (a token it does not accept) as is, else 502. */
