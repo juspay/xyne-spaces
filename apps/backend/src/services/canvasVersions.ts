@@ -4,7 +4,7 @@ import { config } from '@/config/env';
 import { DatabaseClient } from '@/database/client';
 import type { DbTx } from '@/database/db';
 import { logger } from '@/utils/logger';
-import { deleteCanvasVersionObject, getCanvasVersionObject, putCanvasVersionObject } from '@/bypassAcl/canvasVersionServices';
+import { deleteCanvasVersionObject, getCanvasVersionObject, hasCanvasVersionObject, putCanvasVersionObject } from '@/bypassAcl/canvasVersionServices';
 
 export type CanvasVersionRow = {
   id: string;
@@ -48,6 +48,20 @@ export async function saveCanvasVersion(
     throw error;
   }
   return row.id;
+}
+
+/**
+ * Dual write while the row keeps a copy: call before a version row is written with `content`. A sealed version gets
+ * its object (a replay finds it there), a plain one has none: plain versions stay in the row until they are sealed.
+ */
+export async function syncCanvasVersionObject(workspaceId: string, canvasId: string, versionId: string, content: unknown): Promise<void> {
+  if (!config.gcs.canvasVersionsBucketName) return;
+  const has = await hasCanvasVersionObject(workspaceId, canvasId, versionId);
+  if (!isEncryptedBlob(content)) {
+    if (has) await deleteCanvasVersionObject(workspaceId, canvasId, versionId);
+  } else if (!has) {
+    await putCanvasVersionObject(workspaceId, canvasId, versionId, content);
+  }
 }
 
 /** A version's content (sealed blob, or plain blocks), or null when the version is not on this canvas. */

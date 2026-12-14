@@ -3,9 +3,10 @@ import { canvasContentRev, isCanvasMigrating } from '@xyne/shared/zero/mutators'
 import { canvasRevConflict, getCanvasMigrationBackup, hasCanvasMigrationBackup, readCanvasDocIdPage, restoreCanvasMigrationVersion, restoreCanvasRow } from '@/bypassAcl/canvasMigrationServices';
 import { AppError } from '@/middleware/errorHandler';
 import type { BlockNoteBlock } from '@/types/blockNoteTypes';
-import { replaceBlocksDiff, withCanvasWriteLock } from '@/utils/canvasContentWriter';
+import { docOf, replaceBodyDiff, withCanvasWriteLock } from '@/utils/canvasContentWriter';
 import { getServerEditor, YSWEET_XML_FRAGMENT, ysweetCloseSessions, ysweetGetAsUpdate, ysweetUpdateDoc } from '@/utils/ysweetUtils';
-import { backupPath, docOf, readCanvasRow, type CanvasRow, type M1Done, type VersionRow } from './m1';
+import { syncCanvasVersionObject } from '@/services/canvasVersions';
+import { backupPath, readCanvasRow, type CanvasRow, type M1Done, type VersionRow } from './m1';
 
 type Backup = Pick<CanvasRow, 'content' | 'isCollaborative'> & { versions: VersionRow[] };
 
@@ -48,7 +49,10 @@ export async function restoreM1(opts: { canvasIds?: string[]; userIds?: string[]
       };
       const restoreVersions = async () => {
         // upsert: M1 deleted a version whose resealed hash clashed with another
-        for (const v of backup.versions) await restoreCanvasMigrationVersion(row.workspaceId, canvasId, v);
+        for (const v of backup.versions) {
+          await syncCanvasVersionObject(row.workspaceId, canvasId, v.id, v.content);
+          await restoreCanvasMigrationVersion(row.workspaceId, canvasId, v);
+        }
       };
       try {
         await unchangedRev();
@@ -75,8 +79,7 @@ export async function restoreM1(opts: { canvasIds?: string[]; userIds?: string[]
         // pushing the old state back changes nothing (its items are deleted), so its blocks are written as new items
         const old = docOf(state);
         const blocks = (old.getXmlFragment(YSWEET_XML_FRAGMENT).length > 0 ? getServerEditor().yDocToBlocks(old, YSWEET_XML_FRAGMENT) : backup.content) as BlockNoteBlock[];
-        const { diff } = await replaceBlocksDiff(canvasId, blocks);
-        await ysweetUpdateDoc(canvasId, diff);
+        await ysweetUpdateDoc(canvasId, replaceBodyDiff(await ysweetGetAsUpdate(canvasId), blocks));
         await ysweetCloseSessions([], [canvasId]);
       });
       restored.push(canvasId);

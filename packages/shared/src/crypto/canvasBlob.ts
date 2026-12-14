@@ -34,7 +34,7 @@ export type CanvasStoredContent = CanvasBlob | CanvasMigratingMarker | CanvasBlo
 export const canvasContentAad = (canvasId: string): string => `canvas-content/v1|${canvasId}`;
 export const canvasAnchorAad = (canvasId: string, threadId: string): string =>
   `canvas-anchor/v1|${canvasId}|${threadId}`;
-/** `id` is the item's index in Enc's canvas/reply answer, stored on the item. */
+/** `id` is the item's index in Enc's call-summary compose answer, stored on the item. */
 export const canvasMarkedAad = (canvasId: string, id: number): string =>
   `canvas-marked/v1|${canvasId}|${id}`;
 

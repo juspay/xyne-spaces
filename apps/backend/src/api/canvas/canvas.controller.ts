@@ -917,7 +917,7 @@ export async function createCanvasFromMarkdown(user: AuthenticatedUser | undefin
 
     await keyNewCanvas(canvasId);
     // also the key, while the doc is empty, so claw-auth never writes a keyless new canvas.
-    if (!(await writeCanvasContent(canvasId, blocks, markdown ? { markdown } : {}))) {
+    if (!(await writeCanvasContent(canvasId, blocks))) {
       throw new ContractError(500, { error: 'Failed to initialize canvas content' });
     }
 

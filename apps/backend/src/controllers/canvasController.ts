@@ -10,7 +10,7 @@ import { readCanvasContent, withCanvasWriteLock, writeCanvasContent } from '@/ut
 import { canvasContentRev, checkCanvasContentWrite, isCanvasContentKeyed, isCanvasMigrating } from '@xyne/shared/zero/mutators';
 import { isEncryptedBlob, type CanvasBlob } from '@xyne/shared/crypto/canvasBlob';
 import { getEncryptionProvider } from '@/services/encryption';
-import { ysweetUpdateDoc } from '@/utils/ysweetUtils';
+import { ysweetGetAsUpdate, ysweetUpdateDoc } from '@/utils/ysweetUtils';
 import { isCanvasRevConflict, writeCanvasEdit } from '@/bypassAcl/ysweetServices';
 import {
   convertMarkdownToBlockNote,
@@ -208,8 +208,14 @@ export async function updateCanvasAs(user: CanvasActor, canvasId: string | undef
       // the markdown goes into the live doc here; if that fails it stays a markdown reply that the next
       // editor or claw-auth applies.
       try {
-        const { update } = await getEncryptionProvider().applyCanvasMarkdown({ workspaceId: canvas.workspaceId, canvasId: canvas.id, content: blob });
-        await ysweetUpdateDoc(canvas.id, Buffer.from(update, 'base64'));
+        const doc = Buffer.from(await ysweetGetAsUpdate(canvas.id)).toString('base64');
+        const { update } = await getEncryptionProvider().composeCanvas({
+          workspaceId: canvas.workspaceId,
+          canvasId: canvas.id,
+          template: 'canvasSealedMarkdown',
+          inputs: { content: blob, doc },
+        });
+        await ysweetUpdateDoc(canvas.id, update);
       } catch (error) {
         logger.warn(`[CANVAS-UPDATE] Canvas ${canvas.id} not pushed to Y-Sweet; stored as a markdown reply`, error);
         stored = { ...(stored as CanvasBlob), apply: 'markdown' as const };
@@ -239,7 +245,7 @@ export async function updateCanvasAs(user: CanvasActor, canvasId: string | undef
     }
     const blocks = await convertMarkdownToBlockNote(markdown, existing.blocks);
 
-    if (!(await writeCanvasContent(canvas.id, blocks, { markdown }))) {
+    if (!(await writeCanvasContent(canvas.id, blocks))) {
       logger.warn(`[CANVAS-UPDATE] Content write failed for canvas ${canvas.id}`);
     }
 

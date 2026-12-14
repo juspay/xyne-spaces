@@ -14,10 +14,10 @@ import {
   resealCanvasMigrationVersion,
 } from '@/bypassAcl/canvasMigrationServices';
 import { writeCanvasEdit, writeCanvasRowContent } from '@/bypassAcl/ysweetServices';
-import { convertBlockNoteToMarkdown } from '@/services/canvasService';
+import { syncCanvasVersionObject } from '@/services/canvasVersions';
 import { getEncryptionProvider, type CanvasBlobEnvelope } from '@/services/encryption';
 import { redisService } from '@/services/redisService';
-import { canvasKeyOrgId, isEmptyDoc, withCanvasWriteLock } from '@/utils/canvasContentWriter';
+import { canvasKeyOrgId, docOf, isEmptyDoc, liveItemsBelow, withCanvasWriteLock } from '@/utils/canvasContentWriter';
 import { logger } from '@/utils/logger';
 import { getServerEditor, YSWEET_XML_FRAGMENT, YSweetHttpError, ysweetCloseSessions, ysweetGetAsUpdate, ysweetUpdateDoc } from '@/utils/ysweetUtils';
 import { CANVAS_MIGRATION_STOP_KEY } from './m2';
@@ -44,29 +44,8 @@ export const backupPath = (canvasId: string, file: 'canvas-row.json' | 'state.bi
 
 export const readCanvasRow = (canvasId: string) => readCanvasMigrationRow(canvasId) as Promise<CanvasRow | null>;
 
-
-export function docOf(state: Uint8Array): Y.Doc {
-  const doc = new Y.Doc();
-  if (state.length > 0) Y.applyUpdate(doc, state);
-  return doc;
-}
-
 const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64');
 const envelope = (b: CanvasBlob): CanvasBlobEnvelope => ({ _enc: 'v1', data: b.data });
-
-/** Items the state vector covers that are still alive: the pre-migration (plaintext) items. Same as the browser's. */
-function liveItemsBelow(doc: Y.Doc, sv: Uint8Array): Y.Item[] {
-  const below = Y.decodeStateVector(sv);
-  const live: Y.Item[] = [];
-  doc.store.clients.forEach((structs, client) => {
-    const end = below.get(client) ?? 0;
-    for (const s of structs) {
-      if (s.id.clock >= end) break;
-      if (s instanceof Y.Item && !s.deleted) live.push(s);
-    }
-  });
-  return live;
-}
 
 const isSealedValue = (v: unknown): boolean =>
   typeof v === 'string' ? v.startsWith('ENC:')
@@ -127,19 +106,6 @@ function sourceFor(state: M1State, row: CanvasRow, doc: Y.Doc, sv: Uint8Array): 
   return hasFragment(doc) ? { clone: true, blocks: liveBlocks(doc) } : { clone: false, blocks: db };
 }
 
-/** Fresh items for the whole doc and every older item deleted, in one transaction: the Yjs diff for Enc to seal. */
-function rebuild(doc: Y.Doc, sv: Uint8Array, source: Source): Uint8Array {
-  doc.transact(tr => {
-    const fragment = doc.getXmlFragment(YSWEET_XML_FRAGMENT);
-    const fresh = source.clone ? (fragment.toArray().map(node => node.clone()) as (Y.XmlElement | Y.XmlText)[]) : null;
-    fragment.delete(0, fragment.length);
-    if (fresh) fragment.insert(0, fresh);
-    else getServerEditor().blocksToYXmlFragment(source.blocks as never, fragment);
-    for (const item of liveItemsBelow(doc, sv)) item.delete(tr);
-  });
-  return Y.encodeStateAsUpdate(doc, sv);
-}
-
 const covers = (live: Y.Doc, ours: Y.Doc) => {
   const have = Y.decodeStateVector(Y.encodeStateVector(live));
   return [...Y.decodeStateVector(Y.encodeStateVector(ours))].every(([client, clock]) => (have.get(client) ?? 0) >= clock);
@@ -182,11 +148,13 @@ async function verify(row: CanvasRow, legacySv: Uint8Array | null, intended: { b
   const enc = getEncryptionProvider();
   const ids = { workspaceId: row.workspaceId, canvasId: row.id };
   const rendered = async (s: Uint8Array) => {
-    const { content } = await enc.composeCanvas({ ...ids, state: b64(s) });
+    const { content } = await enc.composeCanvas({ ...ids, template: 'canvasSealedYsweetDoc', inputs: { doc: b64(s) } });
     return { render: envelope(content), hash: content.contentHash };
   };
   const wantedHash = async () =>
-    'blocks' in intended ? (await enc.composeCanvas({ ...ids, blocks: editorShape(intended.blocks) })).content.contentHash : intended.contentHash;
+    'blocks' in intended
+      ? (await enc.composeCanvas({ ...ids, template: 'canvasPlainBlockNote', returnType: 'blob', inputs: { blocks: editorShape(intended.blocks) } })).content.contentHash
+      : intended.contentHash;
   const [live, wanted] = await Promise.all([rendered(state), wantedHash()]);
   const liveHash = await stateHash(doc);
   const head = { ...live.render, stateHash: liveHash };
@@ -235,22 +203,21 @@ async function migrateLegacy(kind: M1State, row: CanvasRow, step: Step) {
   await ysweetCloseSessions([], [row.id]);
 
   step.name = 'rebuild';
-  const diff = rebuild(doc, sv, source);
-  const enc = await getEncryptionProvider().encryptCanvasUpdate({
-    workspaceId: row.workspaceId,
-    canvasId: row.id,
-    create: true,
-    orgId: await canvasKeyOrgId(row.workspaceId),
-    update: diff,
-    document: { blocks: source.blocks, markdown: await convertBlockNoteToMarkdown(source.blocks) },
+  const enc = getEncryptionProvider();
+  const ids = { workspaceId: row.workspaceId, canvasId: row.id };
+  await enc.provisionEntity({ entityId: row.workspaceId, orgId: await canvasKeyOrgId(row.workspaceId), entityType: 'WORKSPACE_CANVAS', canvasId: row.id });
+  // the pinned plain snapshot goes to Enc as is; a clone copies its body, else `blocks` take its place.
+  const { update } = await enc.composeCanvas({
+    ...ids,
+    template: 'canvasPlainYsweetDoc',
+    inputs: { doc: b64(state), ...(source.clone ? {} : { blocks: source.blocks }) },
   });
-  if (!enc.encrypted) throw new Error('Enc made no key: is CANVAS_CONTENT_ENCRYPTION_ENABLED on?');
-  await ysweetUpdateDoc(row.id, enc.update).catch((error: unknown) => {
-    if (error instanceof YSweetHttpError && error.status === 413) throw new Error(`y-sweet refused the ${enc.update.byteLength}-byte update (413): raise its max body size`);
+  await ysweetUpdateDoc(row.id, update).catch((error: unknown) => {
+    if (error instanceof YSweetHttpError && error.status === 413) throw new Error(`y-sweet refused the ${update.byteLength}-byte update (413): raise its max body size`);
     throw error;
   });
   const ours = docOf(state);
-  Y.applyUpdate(ours, enc.update);
+  Y.applyUpdate(ours, update);
 
   step.name = 'verify';
   // The retry only checks again: the doc now holds sealed items, and no later pin may cover them.
@@ -281,20 +248,21 @@ async function fillEmptyDoc(kind: 'L5' | 'L6', row: CanvasRow, step: Step) {
   // The browser's applied tag is sealed in the doc and the backend cannot open it, so a non-empty doc stays manual.
   const update = await withCanvasWriteLock(row.id, async () => {
     // no stored state of the doc at reply time exists, so only an empty doc is known to be unchanged
-    if (!isEmptyDoc(await ysweetGetAsUpdate(row.id))) {
+    const state = await ysweetGetAsUpdate(row.id);
+    if (!isEmptyDoc(state)) {
       step.name = 'manual';
       throw new Error('the doc has content the blob would replace: check by hand');
     }
-    const { update } = await enc.applyCanvasMarkdown({ ...ids, content: envelope(row.content as CanvasBlob) });
-    await ysweetUpdateDoc(row.id, Buffer.from(update, 'base64'));
+    const { update } = await enc.composeCanvas({ ...ids, template: 'canvasSealedMarkdown', inputs: { content: envelope(row.content as CanvasBlob), doc: b64(state) } });
+    await ysweetUpdateDoc(row.id, update);
     return update;
   });
   step.name = 'verify';
   // The blob's blocks are sealed, so the editor round trip only happens in Enc: check the doc against a render of
   // our own update (markdown also parses to new random block ids each time).
-  const { content } = await enc.composeCanvas({ ...ids, state: update });
+  const { content } = await enc.composeCanvas({ ...ids, template: 'canvasSealedYsweetDoc', inputs: { doc: b64(update) } });
   if (!content.contentHash) throw new Error('Enc returned no contentHash');
-  return { ...(await verify(row, null, { contentHash: content.contentHash }, docOf(Buffer.from(update, 'base64')))), baseRev: canvasContentRev(row.content as never) };
+  return { ...(await verify(row, null, { contentHash: content.contentHash }, docOf(update))), baseRev: canvasContentRev(row.content as never) };
 }
 
 /** L4: each plaintext version, oldest first. A hash clash keeps the row already there and deletes this one after its backup. */
@@ -306,15 +274,18 @@ async function resealVersions(row: CanvasRow, versions: VersionRow[], failures: 
       failures.push({ canvasId: row.id, step: 'L4', error: `version ${v.id}: content is neither blocks nor a blob` });
       continue;
     }
-    const { content } = await enc.composeCanvas({ workspaceId: row.workspaceId, canvasId: row.id, blocks: v.content as unknown[] });
+    const { content } = await enc.composeCanvas({ workspaceId: row.workspaceId, canvasId: row.id, template: 'canvasPlainBlockNote', returnType: 'blob', inputs: { blocks: v.content as unknown[] } });
     if (!content.contentHash) throw new Error(`version ${v.id}: Enc returned no contentHash`);
     try {
+      await syncCanvasVersionObject(row.workspaceId, row.id, v.id, content);
       await resealCanvasMigrationVersion(row.workspaceId, v.id, content as Prisma.InputJsonValue, content.contentHash);
     } catch (error) {
       if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) throw error;
       // the canvas backup may predate this version (a rerun), so it gets its own
       await putJson(row, backupPath(row.id, `versions/${v.id}.json`), v);
       await deleteCanvasMigrationVersion(row.workspaceId, v.id);
+      // its plain content: the object written above goes with the row
+      await syncCanvasVersionObject(row.workspaceId, row.id, v.id, v.content);
       logger.info('[canvas-migration] m1 deleted a duplicate version', { canvasId: row.id, versionId: v.id });
     }
   }

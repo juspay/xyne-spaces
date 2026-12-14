@@ -43,13 +43,9 @@ import type {
   OpenCanvasContentKeyInput,
   GrantCanvasKeyToIngressInput,
   CanvasProxyGrant,
-  ApplyCanvasMarkdownInput,
+  ComposeCanvasAnswer,
   ComposeCanvasInput,
-  CanvasBlobEnvelope,
-  BuildCanvasReplyInput,
-  SealedCanvasReply,
-  EncryptCanvasUpdateInput,
-  EncryptCanvasUpdateResult,
+  ComposeCanvasItem,
 } from './types';
 
 function unsupported(operation: string): never {
@@ -169,7 +165,7 @@ const provider: EncryptionProvider = {
   },
 
   async provisionEntity(_input: ProvisionEntityInput): Promise<void> {
-    if (!config.enc.workspaceProvisionEnabled) return;
+    if (!_input.canvasId && !config.enc.workspaceProvisionEnabled) return;
     return unsupported('provisionEntity');
   },
 
@@ -236,21 +232,8 @@ const provider: EncryptionProvider = {
     return unsupported('grantCanvasKeyToIngress');
   },
 
-  async buildCanvasReply(_input: BuildCanvasReplyInput): Promise<Omit<SealedCanvasReply, 'rawSummary'>> {
-    return unsupported('buildCanvasReply');
-  },
-
-  async applyCanvasMarkdown(_input: ApplyCanvasMarkdownInput): Promise<{ update: string }> {
-    return unsupported('applyCanvasMarkdown');
-  },
-
-  async composeCanvas(_input: ComposeCanvasInput): Promise<{ content: CanvasBlobEnvelope }> {
+  async composeCanvas<T extends ComposeCanvasItem>(_input: ComposeCanvasInput<T>): Promise<ComposeCanvasAnswer<T>> {
     return unsupported('composeCanvas');
-  },
-
-  async encryptCanvasUpdate(_input: EncryptCanvasUpdateInput): Promise<EncryptCanvasUpdateResult> {
-    if (!config.ysweet.contentEncryption) return { encrypted: false };
-    return unsupported('encryptCanvasUpdate');
   },
 
   async getTransitClientManifest(

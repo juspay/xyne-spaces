@@ -29,10 +29,12 @@ import type { z } from 'zod';
 type ComposeBuilders = { [N in ComposeTemplateName]: (inputs: z.input<(typeof COMPOSE_TEMPLATES)[N]['inputs']>) => string };
 
 export const COMPOSE_BUILDERS: ComposeBuilders = {
-  canvasMarkdown: inputs => JSON.stringify({ markdown: inputs.markdown }),
   // The editor schema lives in the backend: these pass the inputs through and its compose-batch builds them.
-  canvasRender: inputs => JSON.stringify(inputs),
-  callSummary: inputs => JSON.stringify(buildCallSummary(inputs)),
+  canvasSealedYsweetDoc: inputs => JSON.stringify(inputs),
+  canvasPlainBlockNote: inputs => JSON.stringify(inputs),
+  canvasSealedMarkdown: inputs => JSON.stringify(inputs),
+  canvasPlainYsweetDoc: inputs => JSON.stringify(inputs),
+  canvasSealedCallSummary: inputs => JSON.stringify(buildCallSummary(inputs)),
   // ─── compose ─────────────────────────────────────────────────────────────────────────────────
   forwardedMessage: inputs =>
     buildForwardedMessageContent({

@@ -2,7 +2,6 @@ import { runComposeTemplate, runExtractors } from '@xyne/transform';
 import { isComposeTemplateName } from '@xyne/spec';
 import { api, EXTRACTORS, type ExtractorName } from '@xyne/spec';
 import type { ZodError } from 'zod';
-import * as Y from 'yjs';
 import { ChatController } from '@/apps/controllers/chatController';
 import { unifiedDMService } from '@/bots/unified/services/unified-dm-service';
 import { handleClawCallback } from '@/automations/routes/claw-callback.handler';
@@ -15,10 +14,10 @@ import { ContractError, controller } from '@/framework/api';
 import { addReactionAsUser } from '@/services/reactionService';
 import { coerceTwinReplyDraft, createTwinReplyDraft, destinationNameLookup } from '@/services/twinReplyDraftService';
 import type { BlockNoteBlock } from '@/types/blockNoteTypes';
-import { replaceBlocksDiff } from '@/utils/canvasContentWriter';
+import { docOf, rebuildDocDiff, replaceBodyDiff } from '@/utils/canvasContentWriter';
 import { logger } from '@/utils/logger';
 import { handleWorkflowClawCallback } from '@/workflowsV2/agents/callback';
-import { getServerEditor, YSWEET_XML_FRAGMENT, YSweetHttpError } from '@/utils/ysweetUtils';
+import { getServerEditor, YSWEET_XML_FRAGMENT } from '@/utils/ysweetUtils';
 import { convertBlockNoteToMarkdown } from '@/services/canvasService';
 import { s2sKey } from './sdlc.controller';
 import { clawService } from './clawService';
@@ -146,49 +145,55 @@ export const internalContentComposeBatch = controller(api.internal.contentCompos
         : `template ${template} cannot be built from these inputs`;
       throw new ContractError(400, { error: 'Bad request', message: `items[${index}]: ${message}`, index });
     }
-    if (template === 'canvasRender') {
+    const canvas = CANVAS_BUILDS[template];
+    if (canvas) {
       try {
-        built = await buildCanvasRender(built);
+        built = JSON.stringify(await canvas(JSON.parse(built)));
       } catch {
         throw new ContractError(400, { error: 'Bad request', message: `items[${index}]: template ${template} cannot be built from these inputs`, index });
       }
     }
-    results.push(template === 'callSummary' || template === 'canvasMarkdown' ? await withLiveDocUpdate(built, inputs) : built);
+    results.push(template === 'canvasSealedCallSummary' ? await withSummaryUpdate(built, inputs) : built);
   }
   return { results };
 });
 
-/** canvasRender: @xyne/transform passes the inputs through, the editor schema is here. */
-async function buildCanvasRender(built: string): Promise<string> {
-  const { state, blocks: given } = JSON.parse(built) as { state?: string; blocks?: BlockNoteBlock[] };
-  let blocks = given;
-  if (state !== undefined) {
-    const doc = new Y.Doc();
-    Y.applyUpdate(doc, Buffer.from(state, 'base64'));
-    blocks = getServerEditor().yDocToBlocks(doc, YSWEET_XML_FRAGMENT) as BlockNoteBlock[];
-  }
-  if (!blocks) throw new Error('canvasRender needs state or blocks');
-  return JSON.stringify({ blocks, markdown: await convertBlockNoteToMarkdown(blocks) });
-}
+type CanvasInputs = { doc?: string; blocks?: BlockNoteBlock[]; markdown?: string };
+const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64');
+const stateOf = (doc: string) => new Uint8Array(Buffer.from(doc, 'base64'));
+const blocksOf = (state: Uint8Array) => getServerEditor().yDocToBlocks(docOf(state), YSWEET_XML_FRAGMENT) as BlockNoteBlock[];
+const withMarkdown = async (blocks: BlockNoteBlock[]) => ({ blocks, markdown: await convertBlockNoteToMarkdown(blocks) });
 
 /**
- * callSummary's or canvasMarkdown's output plus `update`: the live doc's change to its markdown's blocks (Yjs v1,
- * base64), for the encryption service to encrypt. Without it the summary reaches the doc through
- * an editor's browser.
+ * The canvas templates: @xyne/transform passes the inputs through, the editor schema is here. A change is built on
+ * the `doc` given (Yjs v1, base64), never read from y-sweet.
  */
-async function withLiveDocUpdate(built: string, inputs: unknown): Promise<string> {
-  const { canvasId, blocks: given } = inputs as { canvasId?: unknown; blocks?: unknown };
-  if (typeof canvasId !== 'string') return built;
+const CANVAS_BUILDS: Partial<Record<string, (c: CanvasInputs) => Promise<object>>> = {
+  canvasSealedYsweetDoc: ({ doc }) => withMarkdown(blocksOf(stateOf(doc!))),
+  canvasPlainBlockNote: async ({ blocks, doc }) => ({
+    ...(await withMarkdown(blocks!)),
+    ...(doc === undefined ? {} : { update: b64(replaceBodyDiff(stateOf(doc), blocks!)) }),
+  }),
+  canvasSealedMarkdown: async ({ markdown, blocks, doc }) => {
+    const body = blocks ?? ((await getServerEditor().tryParseMarkdownToBlocks(markdown!)) as BlockNoteBlock[]);
+    return { update: b64(replaceBodyDiff(stateOf(doc!), body)) };
+  },
+  canvasPlainYsweetDoc: async ({ doc, blocks }) => {
+    const state = stateOf(doc!);
+    return { ...(await withMarkdown(blocks ?? blocksOf(state))), update: b64(rebuildDocDiff(state, blocks)) };
+  },
+};
+
+/** canvasSealedCallSummary with `doc`: also the update that puts its markdown in the doc's body. A failure loses only the update. */
+async function withSummaryUpdate(built: string, inputs: unknown): Promise<string> {
+  const { doc } = inputs as { doc?: unknown };
+  if (typeof doc !== 'string') return built;
   try {
     const summary = JSON.parse(built) as { markdown: string };
-    const blocks = Array.isArray(given) ? given : await getServerEditor().tryParseMarkdownToBlocks(summary.markdown);
-    const { diff } = await replaceBlocksDiff(canvasId, blocks as BlockNoteBlock[]);
-    return JSON.stringify({ ...summary, update: Buffer.from(diff).toString('base64') });
+    const blocks = (await getServerEditor().tryParseMarkdownToBlocks(summary.markdown)) as BlockNoteBlock[];
+    return JSON.stringify({ ...summary, update: b64(replaceBodyDiff(stateOf(doc), blocks)) });
   } catch (error) {
-    logger.warn('[compose-batch] canvas markdown without a live doc update', {
-      canvasId,
-      error: error instanceof YSweetHttpError ? error.message : (error as Error | null)?.name,
-    });
+    logger.warn('[compose-batch] call summary without a live doc update', { error: (error as Error | null)?.name });
     return built;
   }
 }

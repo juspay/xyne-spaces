@@ -32,7 +32,7 @@ const getYjsEditor = (): ServerEditor => (yjsEditor ??= createEditor({ schema: c
 export const yDocToBlocks = (doc: Y.Doc): LooseBlock[] =>
   getYjsEditor().yDocToBlocks(doc, YSWEET_XML_FRAGMENT) as LooseBlock[];
 
-/** Replaces the whole fragment in one transaction, as the backend's replaceBlocksDiff. */
+/** Replaces the whole fragment in one transaction, as the backend's replaceBodyDiff. */
 export function replaceDocBlocks(doc: Y.Doc, blocks: LooseBlock[]): void {
   const fragment = doc.getXmlFragment(YSWEET_XML_FRAGMENT);
   doc.transact(() => {
