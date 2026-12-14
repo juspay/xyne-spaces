@@ -3,7 +3,12 @@ import { currentPasskeyAccount } from "./identity";
 import { checkCitations, checkedAnswers, LiveDeltaChunks, TransitAnswer, TransitReader, transitHeaders } from "./transit";
 import {
   connectionSignatureHeaders,
+  credentialSignature,
   deviceClient,
+  HttpError,
+  sealTypedKey,
+  shareSignature,
+  type CredentialIntake,
   runSignatureHeaders,
   spacesVouch,
   toolSignature,
@@ -1064,11 +1069,7 @@ export async function shareAgentProviderCredential(
   provider: string,
   payload: { name?: string; agentIds: string[] },
 ): Promise<{ sharedCredentialId: string; results: Array<{ agentId: string; slug?: string; ok: boolean; error?: string }> }> {
-  const data = await request<{ success: boolean; data: { sharedCredentialId: string; results: Array<{ agentId: string; slug?: string; ok: boolean; error?: string }> } }>(
-    `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}/provider-credentials/${encodeURIComponent(provider)}/share`,
-    { method: "POST", body: JSON.stringify(payload) },
-  );
-  return data.data;
+  return signedShare(`${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}/provider-credentials/${encodeURIComponent(provider)}/share`, {}, payload);
 }
 
 export async function listAgentProviderCredentials(
@@ -1093,10 +1094,12 @@ export async function setAgentProviderCredential(
     reasoningEffort?: "low" | "medium" | "high" | null;
   },
 ): Promise<void> {
-  await request<{ success: boolean }>(
-    `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}/provider-credentials`,
-    { method: "POST", body: JSON.stringify(payload) },
-  );
+  const { apiKey, ...rest } = payload;
+  const base = `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}/provider-credentials`;
+  const key = apiKey
+    ? await typedKeyBox(`${base}/${encodeURIComponent(payload.provider)}/intake${payload.authType ? `?authType=${payload.authType}` : ""}`, {}, apiKey, payload.baseUrl)
+    : undefined;
+  await request<{ success: boolean }>(base, { method: "POST", body: JSON.stringify({ ...rest, ...(key ? { key } : {}) }) });
 }
 
 export async function deleteAgentProviderCredential(
@@ -1116,10 +1119,11 @@ export async function deleteAgentProviderCredential(
 export async function startAgentCodexOauth(
   slug: string,
 ): Promise<{ url: string; state: string; expiresIn: number }> {
-  const data = await request<{ success: boolean; data: { url: string; state: string; expiresIn: number } }>(
+  const data = await request<{ success: boolean; data: { url: string; state: string; expiresIn: number; flow?: string; sign?: ConnectSigning } }>(
     `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}/provider-credentials/codex/oauth/start`,
     { method: "POST", body: JSON.stringify({}) },
   );
+  rememberConnect(data.data.state, data.data);
   return data.data;
 }
 
@@ -1129,8 +1133,9 @@ export async function exchangeAgentCodexOauth(
 ): Promise<void> {
   await request<{ success: boolean }>(
     `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}/provider-credentials/codex/oauth/exchange`,
-    { method: "POST", body: JSON.stringify(payload) },
+    { method: "POST", body: JSON.stringify({ code: payload.code, ...(await connectProof(payload.state)) }) },
   );
+  pendingConnects.delete(payload.state);
 }
 
 // Agent-scoped Anthropic (Claude) OAuth — captures the {access_token,
@@ -1138,10 +1143,11 @@ export async function exchangeAgentCodexOauth(
 export async function startAgentClaudeOauth(
   slug: string,
 ): Promise<{ url: string; state: string; expiresIn: number }> {
-  const data = await request<{ success: boolean; data: { url: string; state: string; expiresIn: number } }>(
+  const data = await request<{ success: boolean; data: { url: string; state: string; expiresIn: number; flow?: string; sign?: ConnectSigning } }>(
     `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}/provider-credentials/claude/oauth/start`,
     { method: "POST", body: JSON.stringify({}) },
   );
+  rememberConnect(data.data.state, data.data);
   return data.data;
 }
 
@@ -1151,8 +1157,9 @@ export async function exchangeAgentClaudeOauth(
 ): Promise<void> {
   await request<{ success: boolean }>(
     `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}/provider-credentials/claude/oauth/exchange`,
-    { method: "POST", body: JSON.stringify(payload) },
+    { method: "POST", body: JSON.stringify({ code: payload.code, ...(await connectProof(payload.state)) }) },
   );
+  pendingConnects.delete(payload.state);
 }
 
 export async function listAgentCodexModels(
@@ -1168,13 +1175,10 @@ export async function listAgentCodexModels(
 // credential form can list models for a JUST-TYPED key + base URL before the
 // credential is saved. With no apiKey, the backend lists against the saved
 // `litellm` cred. Returns the models the key can access on the proxy.
-export async function listAgentLitellmModels(
-  slug: string,
-  payload?: { apiKey?: string; baseUrl?: string },
-): Promise<Array<{ id: string; name: string }>> {
+export async function listAgentLitellmModels(slug: string): Promise<Array<{ id: string; name: string }>> {
   const data = await request<{ success: boolean; data: Array<{ id: string; name: string }> }>(
     `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}/provider-credentials/litellm/models`,
-    { method: "POST", body: JSON.stringify(payload ?? {}) },
+    { method: "POST", body: JSON.stringify({}) },
   );
   return data.data;
 }
@@ -1596,17 +1600,19 @@ export interface GitHubDeviceCode {
 }
 
 export async function initiateGitHubLogin(slug: string, userId: string): Promise<GitHubDeviceCode> {
-  const data = await request<{ success: boolean; data: GitHubDeviceCode }>(
+  const data = await request<{ success: boolean; data: GitHubDeviceCode & { flow?: string; sign?: ConnectSigning } }>(
     `${AUTH_API_URL}/api/v1/agents/${slug}/user-config/${userId}/github-login`,
     { method: "POST" },
   );
+  rememberConnect(`copilot:${slug}:${userId}`, data.data);
   return data.data;
 }
 
+/** Each poll is signed by this device (silently once it is approved). */
 export async function pollGitHubLogin(slug: string, userId: string): Promise<{ status: string }> {
   const data = await request<{ success: boolean; data?: { status: string }; error?: string }>(
     `${AUTH_API_URL}/api/v1/agents/${slug}/user-config/${userId}/github-poll`,
-    { method: "POST" },
+    { method: "POST", body: JSON.stringify(await connectProof(`copilot:${slug}:${userId}`, userId)) },
   );
   if (!data.success) {
     throw new Error(data.error ?? "Authorization failed");
@@ -1614,14 +1620,11 @@ export async function pollGitHubLogin(slug: string, userId: string): Promise<{ s
   return data.data!;
 }
 
-export async function listClaudeModels(
-  slug: string,
-  userId: string,
-  payload?: { apiKey?: string; baseUrl?: string; authType?: string },
-): Promise<ClaudeModelInfo[]> {
+/** Models the saved Claude key serves (a typed key is never sent; save it first). */
+export async function listClaudeModels(slug: string, userId: string): Promise<ClaudeModelInfo[]> {
   const data = await request<{ success: boolean; data: ClaudeModelInfo[] }>(
     `${AUTH_API_URL}/api/v1/agents/${slug}/user-config/${userId}/claude-models`,
-    { method: "POST", body: JSON.stringify(payload ?? {}) },
+    { method: "POST", body: JSON.stringify({}) },
   );
   return data.data;
 }
@@ -3557,6 +3560,59 @@ export async function listChatLitellmModels(
 
 const devices = deviceClient(`${AUTH_API_URL}/api/v1/devices`, spacesVouch(BACKEND_URL));
 
+/**
+ * Sign with this browser's device; when it isn't approved, approve it with the passkey first (call
+ * from the click that asked for the action: the prompt needs it), then sign again.
+ */
+async function signApproved(sign: () => Promise<string>, userId = ""): Promise<string> {
+  try {
+    return await sign();
+  } catch (err) {
+    if (!(err instanceof HttpError && err.reason === "device-not-approved")) throw err;
+  }
+  await devices.ensure(currentPasskeyAccount(userId), { recheck: true });
+  return sign();
+}
+
+/**
+ * A model key the user typed, for claw-auth to relay: encrypted here to the data plane's intake key
+ * (`intakeUrl` names it and the row) and the box signed by this device. The key never leaves the
+ * browser in plain text.
+ */
+async function typedKeyBox(intakeUrl: string, headers: Record<string, string>, value: string, baseUrl: string | undefined, userId = "") {
+  const intake = await request<{ success: boolean; data: CredentialIntake }>(intakeUrl, { headers });
+  const box = await sealTypedKey(intake.data, { value, ...(baseUrl ? { baseUrl } : {}) });
+  const deviceSignature = await signApproved(() => credentialSignature({ path: intake.data.path, kind: intake.data.kind, agent: intake.data.agent, box: box.sealed }), userId);
+  return { ...box, deviceSignature };
+}
+
+/** What to sign to finish connecting an account, kept between start and finish (by flow, or per device flow). */
+type ConnectSigning = { path: string; kind: string; agent?: string };
+const pendingConnects = new Map<string, { flow: string; sign: ConnectSigning }>();
+
+function rememberConnect(key: string, reply: { flow?: string; sign?: ConnectSigning }): void {
+  if (reply.flow && reply.sign) pendingConnects.set(key, { flow: reply.flow, sign: reply.sign });
+}
+
+async function connectProof(key: string, userId = ""): Promise<{ flow: string; deviceSignature: string }> {
+  const pending = pendingConnects.get(key);
+  if (!pending) throw new Error("Sign-in expired — start again");
+  const deviceSignature = await signApproved(() => credentialSignature({ ...pending.sign, flow: pending.flow }), userId);
+  return { flow: pending.flow, deviceSignature };
+}
+
+type ShareReply<T> = T | { needsSignature: true; sharedId: string; sign: { op: "share"; from: string; fromAgent?: string; to: string } };
+
+/** A two-step share: the first call makes the shared row and says what to sign; the second copies the key on that signature. */
+async function signedShare<T>(url: string, headers: Record<string, string>, payload: object, userId = ""): Promise<T> {
+  const first = await request<{ success: boolean; data: ShareReply<T> }>(url, { method: "POST", headers, body: JSON.stringify(payload) });
+  const step = first.data as ShareReply<T>;
+  if (!(typeof step === "object" && step !== null && "needsSignature" in step)) return step as T;
+  const deviceSignature = await signApproved(() => shareSignature(step.sign), userId);
+  const second = await request<{ success: boolean; data: T }>(url, { method: "POST", headers, body: JSON.stringify({ ...payload, sharedId: step.sharedId, deviceSignature }) });
+  return second.data;
+}
+
 /** A chat stream's `text` / `reasoning` event: its delta (`ENC:s1` on a transit run). */
 const StreamDelta = z.object({ delta: z.string(), partId: z.string().optional() });
 /** A chat stream's `done` reply, its answer; a run without transit has no citation tokens. */
@@ -4439,9 +4495,14 @@ export async function upsertProviderCredential(
   provider: string,
   payload: { apiKey?: string; model?: string; baseUrl?: string; authType?: "api_key" | "oauth_token"; reasoningEffort?: "low" | "medium" | "high" | null },
 ): Promise<ProviderCredential> {
+  const { apiKey, ...rest } = payload;
+  const base = `${AUTH_API_URL}/api/v1/settings/provider-credentials/${encodeURIComponent(provider)}`;
+  const key = apiKey
+    ? await typedKeyBox(`${base}/intake${payload.authType ? `?authType=${payload.authType}` : ""}`, { "x-user-id": userId }, apiKey, payload.baseUrl, userId)
+    : undefined;
   const data = await request<{ success: boolean; data: ProviderCredential }>(
-    `${AUTH_API_URL}/api/v1/settings/provider-credentials/${encodeURIComponent(provider)}`,
-    { method: "PUT", headers: { "x-user-id": userId }, body: JSON.stringify(payload) },
+    base,
+    { method: "PUT", headers: { "x-user-id": userId }, body: JSON.stringify({ ...rest, ...(key ? { key } : {}) }) },
   );
   return data.data;
 }
@@ -4454,20 +4515,13 @@ export async function shareMyProviderCredential(
   provider: string,
   payload: { name?: string; agentIds: string[] },
 ): Promise<{ sharedCredentialId: string; results: Array<{ agentId: string; ok: boolean; error?: string }> }> {
-  const data = await request<{ success: boolean; data: { sharedCredentialId: string; results: Array<{ agentId: string; ok: boolean; error?: string }> } }>(
-    `${AUTH_API_URL}/api/v1/settings/provider-credentials/${encodeURIComponent(provider)}/share`,
-    { method: "POST", headers: { "x-user-id": userId }, body: JSON.stringify(payload) },
-  );
-  return data.data;
+  return signedShare(`${AUTH_API_URL}/api/v1/settings/provider-credentials/${encodeURIComponent(provider)}/share`, { "x-user-id": userId }, payload, userId);
 }
 
-export async function listLitellmModelsForUser(
-  userId: string,
-  payload?: { apiKey?: string; baseUrl?: string },
-): Promise<Array<{ id: string; name: string }>> {
+export async function listLitellmModelsForUser(userId: string): Promise<Array<{ id: string; name: string }>> {
   const data = await request<{ success: boolean; data: Array<{ id: string; name: string }> }>(
     `${AUTH_API_URL}/api/v1/settings/provider-credentials/litellm/models`,
-    { method: "POST", headers: { "x-user-id": userId }, body: JSON.stringify(payload ?? {}) },
+    { method: "POST", headers: { "x-user-id": userId }, body: JSON.stringify({}) },
   );
   return data.data;
 }
@@ -4480,17 +4534,19 @@ export async function deleteProviderCredential(userId: string, provider: string)
 }
 
 export async function initiateCopilotGitHubLogin(userId: string): Promise<GitHubDeviceCode> {
-  const data = await request<{ success: boolean; data: GitHubDeviceCode }>(
+  const data = await request<{ success: boolean; data: GitHubDeviceCode & { flow?: string; sign?: ConnectSigning } }>(
     `${AUTH_API_URL}/api/v1/settings/copilot/github-login`,
     { method: "POST", headers: { "x-user-id": userId } },
   );
+  rememberConnect(`copilot:${userId}`, data.data);
   return data.data;
 }
 
+/** Each poll is signed by this device (silently once it is approved). */
 export async function pollCopilotGitHubLogin(userId: string): Promise<{ status: string }> {
   const data = await request<{ success: boolean; data?: { status: string }; error?: string }>(
     `${AUTH_API_URL}/api/v1/settings/copilot/github-poll`,
-    { method: "POST", headers: { "x-user-id": userId } },
+    { method: "POST", headers: { "x-user-id": userId }, body: JSON.stringify(await connectProof(`copilot:${userId}`, userId)) },
   );
   if (!data.success) throw new Error(data.error ?? "Authorization failed");
   return data.data!;
@@ -4513,18 +4569,20 @@ export async function listClaudeModelsForUser(userId: string): Promise<ClaudeMod
 }
 
 export async function startCodexOauth(userId: string): Promise<{ url: string; state: string; expiresIn: number }> {
-  const data = await request<{ success: boolean; data: { url: string; state: string; expiresIn: number } }>(
+  const data = await request<{ success: boolean; data: { url: string; state: string; expiresIn: number; flow?: string; sign?: ConnectSigning } }>(
     `${AUTH_API_URL}/api/v1/settings/codex/oauth/start`,
     { method: "POST", headers: { "x-user-id": userId } },
   );
+  rememberConnect(data.data.state, data.data);
   return data.data;
 }
 
 export async function exchangeCodexOauth(userId: string, payload: { code: string; state: string }): Promise<void> {
   await request<{ success: boolean }>(
     `${AUTH_API_URL}/api/v1/settings/codex/oauth/exchange`,
-    { method: "POST", headers: { "x-user-id": userId }, body: JSON.stringify(payload) },
+    { method: "POST", headers: { "x-user-id": userId }, body: JSON.stringify({ code: payload.code, ...(await connectProof(payload.state, userId)) }) },
   );
+  pendingConnects.delete(payload.state);
 }
 
 export async function listCodexModelsForUser(userId: string): Promise<Array<{ id: string; name: string }>> {

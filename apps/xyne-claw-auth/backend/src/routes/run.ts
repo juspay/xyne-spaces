@@ -32,7 +32,7 @@ import {
   type RunRecordingRef,
 } from "../lib/start-run.js";
 import { requireRuntime, requireService } from "../lib/service-assertion.js";
-import { revealAnswerBody } from "../lib/reveal-answer.js";
+import { openSealedBody, revealAnswerBody } from "../lib/reveal-answer.js";
 import { cancelRun } from "../lib/run-control.js";
 import { getRequesterAliases } from "../middleware/pin-user-id-param.js";
 const log = createLogger("run");
@@ -261,7 +261,7 @@ const DelegatedRunFinishBody = z.looseObject({
   toolsUsed: z.array(Id).max(1000).optional(),
 });
 
-internalRouter.post("/delegated-run/finish", requireAgentRun, async (req: Request, res: Response) => {
+internalRouter.post("/delegated-run/finish", requireAgentRun, openSealedBody, async (req: Request, res: Response) => {
   try {
     const parsed = DelegatedRunFinishBody.safeParse(req.body ?? {});
     if (!parsed.success) {

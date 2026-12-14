@@ -314,16 +314,15 @@ describe("copyRefs", () => {
 });
 
 describe("codex OAuth", () => {
-  it("passes the ChatGPT account id from the token, never the token", async () => {
+  it("passes the ChatGPT account id the data plane read from the token, never a token", async () => {
     fakePlane();
-    const token = ["e30", Buffer.from(JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "acct-1" } })).toString("base64url"), "sig"].join(".");
     const codex = cred("creds/user/codex");
-    const run = await prepareDataPlaneRun({ sessionId: "s", scopeToken: "t", task: "x", context: undefined, providerConfigs: { codex: { apiKey: token, model: "gpt-5.5", authType: "oauth_token", credential: codex } }, tokenScope: scope([codex]) });
+    const run = await prepareDataPlaneRun({ sessionId: "s", scopeToken: "t", task: "x", context: undefined, providerConfigs: { codex: { apiKey: "", facts: { account: "acct-1" }, model: "gpt-5.5", authType: "oauth_token", credential: codex } }, tokenScope: scope([codex]) });
     const standIn = run.providerConfigs!["codex"]!.apiKey;
     const claims = JSON.parse(Buffer.from(standIn.split(".")[1]!, "base64url").toString());
     expect(claims).toEqual({ "https://api.openai.com/auth": { chatgpt_account_id: "acct-1" }, xyne_cref: credentialHandle(codex) });
-    expect(JSON.stringify(run)).not.toContain(token);
   });
+
 });
 
 describe("reply streaming", () => {

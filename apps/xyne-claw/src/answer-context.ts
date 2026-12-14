@@ -21,7 +21,7 @@
 
 import type { Citation } from "xyne-claw-shared";
 import { pushInvocation, type ProgressDest } from "./agent.js";
-import { recordCitations, takeCitations } from "./citations.js";
+import { recordCitations, takeCitations, type HeldCitation } from "./citations.js";
 import { createLogger } from "./logger.js";
 
 const log = createLogger("answer-context");
@@ -96,7 +96,7 @@ interface Retrieved {
     startedAt: string;
     durationMs: number;
     status: "completed";
-    citations?: Citation[];
+    citations?: HeldCitation[];
   };
 }
 

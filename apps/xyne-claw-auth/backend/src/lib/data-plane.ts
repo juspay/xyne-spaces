@@ -808,3 +808,76 @@ export async function revokeConnectionDelegation(
     ...(grant.deviceSignature ? { deviceSignature: grant.deviceSignature } : {}),
   });
 }
+
+// ── Stored model credentials (the data plane's plane/credentials.rs) ────────────────────────
+// claw-auth never opens a model key: it relays what the browser encrypted and signed, names
+// stored keys by scope, and keeps the ciphertext and non-secret facts the data plane returns.
+
+/** Non-secret facts the data plane read from a key (its kind's table): an account id, an expiry. */
+export const CredentialFacts = z.record(z.string(), z.union([z.string(), z.number(), z.boolean()]));
+export type CredentialFacts = z.infer<typeof CredentialFacts>;
+const Sealed = z.object({ ciphertext: z.string(), facts: CredentialFacts.catch({}), baseUrl: z.string().optional() });
+export type SealedCredential = z.infer<typeof Sealed>;
+
+/** A scope token for these model credentials, owned by the acting person. */
+function credentialScopeToken(actor: ConnectionActor, creds: CredentialScope[], ops: Array<"encrypt" | "decrypt">): string {
+  if (!CONFIG.clawEncryptionUrl) throw new DataPlaneError(503, "CLAW_ENCRYPTION_URL not configured");
+  return mintEncryptionScopeToken({ sessionId: `cred-${randomUUID()}`, orgId: actor.orgId, userId: actor.userId, ops, creds, ttlSeconds: MCP_SCOPE_TOKEN_TTL_SECONDS });
+}
+
+const scoped = (actor: ConnectionActor, creds: CredentialScope[], ops: Array<"encrypt" | "decrypt">) => ({ [ENCRYPTION_SCOPE_TOKEN_HEADER]: credentialScopeToken(actor, creds, ops) });
+
+/** One request with a stored key, for a purpose its kind's table lists (a key check, a model list). */
+export async function callCredential(actor: ConnectionActor, credential: CredentialScope, kind: string, purpose: string): Promise<{ ok: boolean; status: number; body?: unknown }> {
+  const Reply = z.object({ ok: z.boolean(), status: z.number(), body: z.unknown().optional() });
+  return call("/v1/credentials/call", { credential: credentialClaim(credential), kind, purpose }, Reply, scoped(actor, [credential], ["decrypt"]));
+}
+
+/** The non-secret facts its kind's table lists. */
+export async function credentialFacts(actor: ConnectionActor, credential: CredentialScope, kind: string): Promise<CredentialFacts> {
+  return (await call("/v1/credentials/facts", { credential: credentialClaim(credential), kind }, z.object({ facts: CredentialFacts.catch({}) }), scoped(actor, [credential], ["decrypt"]))).facts;
+}
+
+/** An older key (sealed before kinds) given its kind, re-sealed by the data plane. */
+export async function labelCredential(actor: ConnectionActor, credential: CredentialScope, kind: string): Promise<SealedCredential> {
+  return call("/v1/credentials/label", { credential: credentialClaim(credential), kind }, Sealed, scoped(actor, [credential], ["encrypt", "decrypt"]));
+}
+
+/** The key browsers encrypt typed keys to. */
+export async function credentialIntakeKey(): Promise<{ keyId: string; publicKey: string }> {
+  return call("/v1/credentials/intake-key", {}, z.object({ keyId: z.string(), publicKey: z.string() }));
+}
+
+/** What the browser sends to save a typed key: the box it encrypted to the intake key, and its signature. */
+export const TypedKeyBox = z.object({ keyId: z.string().min(1).max(64), epk: z.string().min(1).max(256), sealed: z.string().min(1).max(64 * 1024), deviceSignature: z.string().min(1).max(4096) }).strict();
+export type TypedKeyBox = z.infer<typeof TypedKeyBox>;
+
+/**
+ * A typed key saved: opened and sealed by the data plane; claw-auth gets ciphertext and facts.
+ * `baseUrl` is the endpoint claw-auth checked against the org's approved ones (null: the
+ * provider's own); the data plane refuses a box that names another (base-url-mismatch).
+ */
+export async function obtainCredential(actor: ConnectionActor, credential: CredentialScope, kind: string, box: TypedKeyBox, baseUrl: string | null): Promise<SealedCredential> {
+  return call("/v1/credentials/obtain", { credential: credentialClaim(credential), kind, ...box, ...(baseUrl ? { baseUrl } : {}) }, Sealed, scoped(actor, [credential], ["encrypt"]));
+}
+
+/** Connecting an account (OAuth) in the data plane: the authorize URL or the device code to show. */
+export async function startCredentialGrant(actor: ConnectionActor, credential: CredentialScope, kind: string): Promise<Record<string, unknown>> {
+  return call("/v1/credentials/grant/start", { credential: credentialClaim(credential), kind }, AnyObject, scoped(actor, [credential], ["encrypt"]));
+}
+
+/** The pasted code (or a device-flow poll), with the person's signature: sealed tokens, or pending. */
+export async function finishCredentialGrant(
+  actor: ConnectionActor,
+  credential: CredentialScope,
+  kind: string,
+  input: { flow: string; code?: string | undefined; deviceSignature: string },
+): Promise<SealedCredential | { pending: true; slowDown: boolean }> {
+  const Reply = z.union([z.object({ pending: z.literal(true), slowDown: z.boolean().catch(false) }), Sealed]);
+  return call("/v1/credentials/grant/finish", { credential: credentialClaim(credential), kind, flow: input.flow, ...(input.code ? { code: input.code } : {}), deviceSignature: input.deviceSignature }, Reply, scoped(actor, [credential], ["encrypt"]));
+}
+
+/** A key copied to a shared row the acting person owns, on their signature (op "share"). */
+export async function copyCredential(actor: ConnectionActor, from: CredentialScope, to: CredentialScope, deviceSignature: string): Promise<SealedCredential> {
+  return call("/v1/credentials/copy", { from: credentialClaim(from), to: credentialClaim(to), deviceSignature }, Sealed, scoped(actor, [from, to], ["encrypt", "decrypt"]));
+}

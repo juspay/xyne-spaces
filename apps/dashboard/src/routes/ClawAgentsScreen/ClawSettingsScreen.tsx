@@ -674,15 +674,26 @@ const GenericProviderConfigForm = ({
       setError(isOauth && isClaude ? 'OAuth token is required' : 'API key is required');
       return;
     }
+    // The endpoint and key type are sealed with the key: without a new key they
+    // can't change, so ask for the key instead of letting the save fail.
+    const savedBaseUrl = existing?.baseUrl ?? DEFAULT_BASE_URL_BY_PROVIDER[provider] ?? '';
+    const sentBaseUrl = endpointsOffNote ? '' : baseUrl;
+    const baseUrlChanged =
+      sentBaseUrl.trim() !== savedBaseUrl && !(endpointsOffNote && !existing?.baseUrl);
+    const authTypeChanged = !isLitellm && authType !== (existing?.authType ?? 'api_key');
+    if (!apiKey && (baseUrlChanged || authTypeChanged)) {
+      setError(`Type the key again to change the ${baseUrlChanged ? 'base URL' : 'key type'}.`);
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
       await upsertProviderCredential(userId, provider, {
         model,
-        // With custom endpoints off the field is disabled: clear it, so the provider's own endpoint is used.
-        baseUrl: endpointsOffNote ? '' : baseUrl,
-        ...(isLitellm ? {} : { authType, reasoningEffort }),
-        ...(apiKey ? { apiKey } : {}),
+        ...(isLitellm ? {} : { reasoningEffort }),
+        // Endpoint and key type travel only with a new key (they are sealed with it). With
+        // custom endpoints off the field is disabled: clear it, so the provider's own endpoint is used.
+        ...(apiKey ? { apiKey, baseUrl: sentBaseUrl, ...(isLitellm ? {} : { authType }) } : {}),
       });
       await onMutate();
       toast.success(`${providerDisplayName(provider)} settings saved`);

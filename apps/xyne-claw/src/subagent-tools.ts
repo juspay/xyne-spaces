@@ -54,6 +54,7 @@ import { createReadSkillTool, READ_SKILL } from "./read-skill-tool.js";
 import { createSavedResultTools, SAVED_RESULT_TOOL_NAMES } from "./saved-result-tools.js";
 import type { ClawStreamMeta, DecideQuestion } from "xyne-claw-shared";
 import { takeCitations, recordCitations, takeDebug, recordDebug } from "./citations.js";
+import { isSealedJson } from "xyne-claw-shared";
 import { writeSessionSkills, deleteSessionSkills } from "./session-skills.js";
 import { installLlmCallMetrics } from "./llm-call-metrics.js";
 import { type LlmCallStat } from "./llm-turn-stats.js";
@@ -1227,7 +1228,9 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
             if (childCitations) {
               recordCitations(_toolCallId, childCitations);
             }
-            const childDebug = takeDebug(event.toolCallId);
+            // The child's own debug (sift counts, review samples); an MCP tool's is sealed.
+            const held = takeDebug(event.toolCallId);
+            const childDebug = held && !isSealedJson(held) ? held : undefined;
             const xs = childDebug?.["xor"] as Record<string, unknown> | undefined;
             if (xs) {
               xorAgg.calls += 1;

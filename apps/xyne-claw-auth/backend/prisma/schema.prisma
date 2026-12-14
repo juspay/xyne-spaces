@@ -863,6 +863,9 @@ model UserProviderCredentials {
   baseUrl            String?
   authType           String? /// "api_key" (default) | "oauth_token" — how to send the credential at runtime
   reasoningEffort    String? /// "low" | "medium" | "high" — only meaningful for reasoning-capable models (codex gpt-5.x, etc.). Null = service default ("medium").
+  /// Non-secret facts the data plane read from the sealed key (its kind's table: an account id,
+  /// an expiry); claw-auth never opens the key itself.
+  facts              Json?
   /// When set, this row is a BINDING to a SharedProviderCredential (same
   /// semantics as AgentProviderCredentials.sharedCredentialId): key material
   /// comes from the shared row; model/reasoningEffort here are overrides.
@@ -1025,6 +1028,9 @@ model AgentProviderCredentials {
   baseUrl            String?
   authType           String? /// "api_key" (default) | "oauth_token"
   reasoningEffort    String? /// "low" | "medium" | "high" — only meaningful for reasoning-capable models. Null = service default ("medium").
+  /// Non-secret facts the data plane read from the sealed key (its kind's table: an account id,
+  /// an expiry); claw-auth never opens the key itself.
+  facts              Json?
   createdByUserId    String?
   /// When set, this row is a BINDING: key material comes from the referenced
   /// SharedProviderCredential (this row's encryptedKey/iv/authTag stay null),
@@ -1089,6 +1095,9 @@ model SharedProviderCredential {
   authType        String? /// "api_key" (default) | "oauth_token"
   reasoningEffort String?
   ownerUserId     String /// who connected it; re-auth gated to owner/admin
+  /// Non-secret facts the data plane read from the sealed key (its kind's table: an account id,
+  /// an expiry); claw-auth never opens the key itself.
+  facts           Json?
   createdAt       DateTime                   @default(now())
   updatedAt       DateTime                   @updatedAt
   agentBindings   AgentProviderCredentials[]

@@ -7,8 +7,6 @@ import {
   resolveSubagentProviderMode,
   KNOWN_PROVIDERS,
   buildProviderConfig,
-  agentCredRefreshTarget,
-  userCredRefreshTarget,
   agentDefaultSpeed,
   providerConfigForSpeed,
   applyFastModeModels,
@@ -16,8 +14,6 @@ import {
   type ProviderConfig,
   type SubagentProviderMode,
 } from "./agent-provider-config.js";
-import { getValidClaudeBearer } from "./claude-oauth-refresh.js";
-import { getValidCodexBearer } from "./codex-oauth-refresh.js";
 import { errMsg } from "./errors.js";
 import { isLocalHarnessProvider } from "xyne-claw-shared";
 import { createLogger } from "../logger.js";
@@ -99,29 +95,7 @@ export async function resolveProvidersForDispatch(
   await addConfigs(agentCredsByProvider, "agent");
   applyFastModeModels(providerConfigs, agentRow?.config, mentionSpeed);
 
-  const refreshBearer = async (provider: "claude" | "codex"): Promise<void> => {
-    const cfg = providerConfigs[provider];
-    if (!cfg || cfg.authType !== "oauth_token") return;
-    const scope = providerScope[provider];
-    const credRow = scope === "agent" ? agentCredsByProvider.get(provider) : credsByProvider.get(provider);
-    const ownerId = scope === "agent" ? agentRow?.id : targetUserId;
-    if (!credRow || !ownerId) return;
-    const target = scope === "agent" && agentRow?.id
-      ? agentCredRefreshTarget(agentRow.id, provider, credRow as SharedCredRow)
-      : userCredRefreshTarget(targetUserId, provider, credRow as SharedCredRow);
-    try {
-      cfg.apiKey = provider === "claude"
-        ? await getValidClaudeBearer(target.credKey, credRow as Parameters<typeof getValidClaudeBearer>[1], target.persist, target.reload)
-        : await getValidCodexBearer(target.credKey, credRow as Parameters<typeof getValidCodexBearer>[1], target.persist, target.reload);
-    } catch (err) {
-      log.warn(`${provider === "claude" ? "Claude" : "Codex"} OAuth refresh failed — credential likely needs reconnect`, {
-        scope,
-        error: errMsg(err),
-      });
-    }
-  };
-  await refreshBearer("claude");
-  await refreshBearer("codex");
+  // OAuth tokens are refreshed by the data plane when it opens them (plane/credentials.rs).
 
   const hasCreds = (p: string | undefined): p is string => !!p && !!providerConfigs[p];
 

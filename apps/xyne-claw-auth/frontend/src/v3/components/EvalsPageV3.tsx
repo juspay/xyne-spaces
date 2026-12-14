@@ -496,8 +496,9 @@ export function EvalsPageV3({ userId }: { userId: string }) {
     setJudgeBackends(r.judgeBackends);
     setOptSwitches(r.optimizations);
   }, []);
-  // The user's connected Copilot provider (if any) — surfaces their configured
-  // model as "gpt-4o (copilot)" in the extraction/judge model dropdowns.
+  // The user's connected Copilot provider (if any). Not offered as a judge or
+  // extraction model: its token stays in the data plane, which claw-auth's eval
+  // workers can't call through. Only labels passes scored with it earlier.
   const copilotProv = genModels?.providers.find((pr) => pr.provider === "copilot") ?? null;
   const copilotOptionLabel = copilotProv ? `${copilotProv.model ?? "gpt-4o"} (copilot)` : null;
   const [judgeDialog, setJudgeDialog] = useState<
@@ -2353,7 +2354,6 @@ export function EvalsPageV3({ userId }: { userId: string }) {
                   }}
                   options={[
                     { value: DEFAULT_OPT, label: `Default model${defaultModelName ? ` (${defaultModelName})` : ""}` },
-                    ...(copilotOptionLabel ? [{ value: "prov:copilot", label: copilotOptionLabel }] : []),
                     ...judgeBackends.map((b) => ({ value: b.id, label: b.label })),
                     ...models.map((m) => ({ value: m, label: m })),
                   ]}
@@ -2509,7 +2509,6 @@ export function EvalsPageV3({ userId }: { userId: string }) {
             onValueChange={(v) => setImportModel(fromSel(v))}
             options={[
               { value: DEFAULT_OPT, label: `Default${defaultModelName ? ` (${defaultModelName})` : ""}` },
-              ...(copilotOptionLabel ? [{ value: "prov:copilot", label: copilotOptionLabel }] : []),
               ...models.map((m) => ({ value: m, label: m })),
             ]}
           />

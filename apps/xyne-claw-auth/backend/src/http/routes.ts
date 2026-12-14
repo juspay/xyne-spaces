@@ -19,6 +19,7 @@ import { attachmentsInternalRouter } from "../routes/attachments.js";
 import { workflowSandboxInternalRouter } from "../routes/workflow-sandbox-internal.js";
 import { appConnectorsInternalRouter } from "../routes/app-connectors-internal.js";
 import { mcpCredentialsInternalRouter } from "../routes/mcp-credentials-internal.js";
+import { modelCredentialsInternalRouter } from "../routes/model-credentials-internal.js";
 import { agentsInternalRouter } from "../routes/agents-internal.js";
 import { agentsRouter } from "../routes/agents.js";
 import { spacesRouter } from "../routes/spaces.js";
@@ -219,6 +220,7 @@ function mountCoreApi(app: Express): void {
   app.use(`${BASE}/internal/workflow-sandbox`, requireSpacesService, workflowSandboxInternalRouter); // Spaces → run workflow code in a fresh Kata sandbox via claw (Spaces service assertion)
   app.use(`${BASE}/internal/agents`, requireSpacesService, agentsInternalRouter); // Spaces → is this app a Claw agent? decides AGENT vs APP at install (Spaces service assertion)
   app.use(`${BASE}/internal/app-connectors`, requireSpacesService, appConnectorsInternalRouter); // Spaces → sdk.connectors: run the viewer's own MCP connection for an artifact app (Spaces service assertion)
+  app.use(`${BASE}/internal/model-credentials`, modelCredentialsInternalRouter); // data plane → store a model credential it re-sealed after an OAuth refresh (data plane service assertion, in the router)
   app.use(`${BASE}/internal/mcp-credentials`, mcpCredentialsInternalRouter); // data plane → store a connection it re-sealed after an OAuth refresh (data plane service assertion, in the router)
   app.use(`${BASE}/internal/surface`, requireRuntime, surfaceInternalRouter);       // app-control calls from xyne-claw → the user's desktop window
   app.use(`${BASE}/internal/sessions`, requireRuntime, sessionsArchiveRouter);     // archive/restore session JSONLs to GCS — runtime only (transcripts)

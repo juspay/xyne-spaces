@@ -1,4 +1,5 @@
 import { loopFromPayload, loopModeLog, resolveLoop, withLoopKind, type LoopKey } from "xyne-claw-shared";
+import type { SealedJson } from "xyne-claw-shared";
 import { recordChatCompletion, withUsageScope } from "../llm-usage.js";
 import { platformProviderConfig, holdDataPlaneRun, requireRun, withDataPlaneRun } from "../data-plane.js";
 import { SAVED_RESULT_GREP, SAVED_RESULT_READ } from "../saved-result-tools.js";
@@ -1153,7 +1154,7 @@ function makeSseProgressEmitter(initialRes: Response, sessionId: string): SsePro
       endResponse();
     },
     invocation: (sid, invocation) => write({ event: "invocation", seq: next(), sessionId: sid, toolInvocation: invocation }),
-    attachment: (sid, attachment: ClawAttachmentPayload) => write({ event: "attachment", seq: next(), sessionId: sid, attachment }),
+    attachment: (sid, attachment: ClawAttachmentPayload | SealedJson) => write({ event: "attachment", seq: next(), sessionId: sid, attachment }),
     sandboxPreview: (sid, payload: ClawSandboxPreviewPayload) => write({ event: "sandbox-preview", seq: next(), sessionId: sid, payload }),
     plan: (sid, todos: Todo[]) => write({ event: "plan", seq: next(), sessionId: sid, todos }),
     pr: (sid, pr: Record<string, unknown>) => write({ event: "pr", seq: next(), sessionId: sid, pr }),
@@ -1616,7 +1617,7 @@ async function processBoundTask(
   // (signed pendingActions, plans, cards, briefs would otherwise drop silently).
   let customToolsResult: ReturnType<typeof loadCustomTools> | undefined;
   let mcpGetPendingActions: (() => Array<Record<string, unknown>>) | undefined;
-  let mcpGetAttachments: (() => Attachment[]) | undefined;
+  let mcpGetAttachments: (() => Array<Attachment | SealedJson>) | undefined;
   let pendingGoalSuggestion: PendingGoalSuggestion | null = null;
   const proposePlanRef: ProposePlanRef = {};
   const proposeAgentRef: ProposeAgentRef = {};
@@ -4542,7 +4543,7 @@ async function processBoundTask(
     // "rendered" caption. If rendering failed, retain the text error/fallback.
     const explainerVideoAttached =
       taskCommand?.command === "/explainer" &&
-      resultAttachments.some((attachment) => attachment.mimeType === "video/mp4");
+      resultAttachments.some((attachment) => "mimeType" in attachment && attachment.mimeType === "video/mp4");
     const callbackResultText = explainerVideoAttached ? "" : defaultCallbackResultText;
 
     // Honor an explicit user stop even when generation FINISHED before the abort

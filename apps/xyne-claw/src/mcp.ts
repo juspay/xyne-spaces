@@ -1,6 +1,7 @@
 import { Type } from "@sinclair/typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { Attachment } from "./agent.js";
+import type { SealedJson } from "xyne-claw-shared";
 import { SERVER } from "./config.js";
 import { dataPlaneResultText, TOOL_RESULT_INLINE_CAP_BYTES, TOOL_RESULT_PREVIEW_BYTES } from "./tool-output.js";
 import { callTool, requireRun, sealArgsFor, ToolCallRefused, type ToolCallResult } from "./data-plane.js";
@@ -315,7 +316,7 @@ export async function loadMcpToolsForUser(
   toolOutputDir: string = workspaceDir,
   // Streaming sink for files forwarded from MCP tools (FILE_FORWARDING_TOOLS in
   // claw-auth). Same callback custom-tools uses → pushes to the user mid-run.
-  onAttachment?: (a: Attachment) => void,
+  onAttachment?: (a: Attachment | SealedJson) => void,
   // Server-owned values injected after model argument generation. This keeps
   // execution identity stable across context compaction and prevents a model
   // from omitting or replacing trusted run bindings.
@@ -329,7 +330,7 @@ export async function loadMcpToolsForUser(
   unresolvedConfigured: UnresolvedConfiguredServer[];
   cleanup: () => Promise<void>;
   getPendingActions: () => Array<Record<string, unknown>>;
-  getAttachments: () => Attachment[];
+  getAttachments: () => Array<Attachment | SealedJson>;
 }> {
   const permissions = toolPermissions ?? {};
   const envelope = await authFetchEnvelope<McpServerTools[], { unresolvedConfigured: UnresolvedConfiguredServer[] }>(
@@ -345,7 +346,7 @@ export async function loadMcpToolsForUser(
   }
 
   const pendingActions: Array<Record<string, unknown>> = [];
-  const mcpAttachments: Attachment[] = [];
+  const mcpAttachments: Array<Attachment | SealedJson> = [];
   const groups: McpToolGroup[] = [];
 
   for (const server of servers) {
@@ -453,16 +454,15 @@ export async function loadMcpToolsForUser(
           }
 
           // File forwarding: claw-auth lifted binary output (e.g. a generated
-          // PDF report) into `attachments` for allowlisted tools. Collect them
-          // so run.ts includes them in the run's final attachments, and stream
-          // each to the user immediately via onAttachment. The base64 is NOT in
-          // result.content (claw-auth replaced it with a short summary), so the
-          // model never sees the blob.
+          // PDF report) into `attachments` for allowlisted tools. Each comes
+          // sealed (the runtime never holds its bytes): collect them so run.ts
+          // includes them in the run's final attachments, and stream each to
+          // the user immediately via onAttachment; claw-auth opens them.
           if (result.attachments && result.attachments.length > 0) {
             for (const att of result.attachments) {
               mcpAttachments.push(att);
               try { onAttachment?.(att); } catch (err) {
-                log.warn(`[mcp] onAttachment threw for ${att.fileName}:`, err instanceof Error ? err.message : err);
+                log.warn(`[mcp] onAttachment threw for ${mcpTool.name}:`, err instanceof Error ? err.message : err);
               }
             }
           }
@@ -471,17 +471,17 @@ export async function loadMcpToolsForUser(
           // attach them to the recorded ToolInvocation in tool_execution_end.
           if (result.citations && result.citations.length > 0) {
             const { recordCitations } = await import("./citations.js");
-            recordCitations(_toolCallId, result.citations as import("xyne-claw-shared").Citation[]);
+            recordCitations(_toolCallId, result.citations);
           }
           // Inline citation tokens the data plane added (autoToolCitations): one generic
           // citation per chunk, as auto-citations.ts records them.
           if (result.citeChunks) recordAutoCitations(_toolCallId, mcpTool.name, result.citeChunks);
 
           // Stash MCP debug metadata (currently the Vespa YQL from kb-search /
-          // spaces-search). Same lifecycle as citations — recorded here on
+          // spaces-search), sealed. Same lifecycle as citations — recorded here on
           // tool return, lifted by takeDebug() in tool_execution_end so it
           // lands on the persisted ToolInvocation. Never enters tool content.
-          if (result.debug && typeof result.debug === "object" && Object.keys(result.debug).length > 0) {
+          if (result.debug) {
             const { recordDebug } = await import("./citations.js");
             recordDebug(_toolCallId, result.debug);
           }

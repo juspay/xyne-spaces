@@ -1,5 +1,5 @@
 import { conversationAgents, shredConversation } from "../lib/vault-shred.js";
-import { openProviderSecret } from "../lib/provider-credential-vault.js";
+import { listStoredModels } from "../lib/provider-credential-verify.js";
 import { callerService, serviceAuthHeaders } from "../lib/service-assertion.js";
 import { cancelRun, consumeRunStream, runFor } from "../lib/run-control.js";
 import type { DraftAgentSpec } from "../lib/agent-card.js";
@@ -57,13 +57,12 @@ import {
   resolveProjectScope,
   type PreparedProjectMove,
 } from "./chat-projects.js";
-import { getValidClaudeBearer } from "../lib/claude-oauth-refresh.js";
 import { prisma } from "../db.js";
 import { resolveProjectInstructions } from "../lib/project-context.js";
 import { cancelRunRecovery } from "../queue/run-recovery-worker.js";
 import { decrypt } from "../crypto.js";
 import { CONFIG } from "../config.js";
-import { KNOWN_PROVIDERS, buildProviderConfig, type ProviderConfig, agentCredRefreshTarget, userCredRefreshTarget, agentDefaultSpeed, providerConfigForSpeed, applyFastModeModels } from "../lib/agent-provider-config.js";
+import { KNOWN_PROVIDERS, buildProviderConfig, type ProviderConfig, agentDefaultSpeed, providerConfigForSpeed, applyFastModeModels } from "../lib/agent-provider-config.js";
 import { awaitTurnHandoff, isTurnControlCommand } from "../lib/run-turn-handoff.js";
 import { dispatchLocalHarnessRun, isLocalHarnessProvider, localHarnessProviderLabel, pinnedModelForProvider, resolveLocalHarnessTarget, resolveLocalHarnessTargetForProvider, resolveLocalSandbox } from "../lib/local-harness.js";
 
@@ -1198,23 +1197,8 @@ router.get("/:slug/litellm-models", async (req: Request<{ slug: string }>, res: 
       });
       return;
     }
-    const apiKey = await openProviderSecret(cred.vaultScope, cred.encryptedKey);
-    const root = (cred.baseUrl || CONFIG.litellmBaseUrl).replace(/\/+$/, "");
-    const upstream = await safeFetch(
-      `${root}/v1/models`,
-      { headers: { Authorization: `Bearer ${apiKey}`, "User-Agent": "xyne-claw-auth" } },
-      { timeoutMs: 20_000 },
-    );
-    if (!upstream.ok) {
-      const text = await upstream.text().catch(() => "");
-      res.status(502).json({ success: false, error: `Models endpoint ${upstream.status}: ${text.slice(0, 200)}` });
-      return;
-    }
-    const payload = (await upstream.json()) as { data?: Array<{ id?: string }> };
-    const models = (payload.data ?? [])
-      .filter((m): m is { id: string } => Boolean(m.id))
-      .map((m) => ({ id: m.id, name: m.id }))
-      .sort((a, b) => a.name.localeCompare(b.name));
+    // Listed by the data plane with the agent's saved LiteLLM key; never opened here.
+    const models = (await listStoredModels({ orgId: agent.orgId, userId }, "litellm", cred)).sort((a, b) => a.name.localeCompare(b.name));
     res.json({
       success: true,
       data: [...harnessEntries, ...models].map(labelModel),
@@ -1853,28 +1837,7 @@ router.post("/:slug/chat", async (req: Request<{ slug: string }>, res: Response)
     }
     applyFastModeModels(providerConfigs, agent.config, effectiveSpeed);
 
-    // Refresh Claude OAuth before use (short-lived token; see webhook.ts for the
-    // rationale). Mutates the resolved config's apiKey and persists the rotated
-    // token to the owning cred row. Pass-through for api_key / bare-token creds.
-    const claudeCfg = providerConfigs["claude"];
-    if (claudeCfg && claudeCfg.authType === "oauth_token") {
-      const scope = providerScope["claude"];
-      const credRow = scope === "agent"
-        ? agentCreds.find((c) => c.provider === "claude")
-        : allCreds.find((c) => c.provider === "claude");
-      if (credRow) {
-        // Rows in either scope may be bindings to a shared org credential —
-        // the refresh then targets the shared row (see agentCredRefreshTarget).
-        const target = scope === "agent"
-          ? agentCredRefreshTarget(agent.id, "claude", credRow as { sharedCredentialId?: string | null })
-          : userCredRefreshTarget(userId, "claude", credRow as { sharedCredentialId?: string | null });
-        try {
-          claudeCfg.apiKey = await getValidClaudeBearer(target.credKey, credRow, target.persist, target.reload);
-        } catch (err) {
-          log.warn("[agent-chat] Claude OAuth refresh failed — credential likely needs reconnect:", err instanceof Error ? err.message : err);
-        }
-      }
-    }
+    // OAuth tokens are refreshed by the data plane when it opens them (plane/credentials.rs).
 
     // Resolution: personal user provider always wins. Otherwise providerOrder
     // (canonical) takes over, with legacy config.provider as fallback for

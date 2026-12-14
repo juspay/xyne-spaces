@@ -43,6 +43,10 @@ import { SpacesDefaultRowV3 } from "./SpacesDefaultRowV3";
 
 type ProviderKey = "codex" | "claude" | "copilot" | "openrouter" | "litellm" | "spaces";
 
+/** Shown under Model while a key is typed but not saved: models come from the saved key only. */
+const SAVE_KEY_FOR_MODELS = "Save the key to see its models.";
+
+
 const PROVIDER_DISPLAY: Record<string, string> = {
   spaces: "Spaces",
   copilot: "GitHub Copilot",
@@ -463,26 +467,18 @@ export function ProviderTabV3({ agent, userId }: Props) {
       setClaudeModelsErr(null);
       return;
     }
-    const typedKey = form.apiKey.trim();
-    // Need *something* to authenticate the /v1/models call: either the key
-    // being typed now, or an already-saved Claude cred (resolved server-side).
-    if (!typedKey && !hasClaudeCred) {
+    // Models come from the saved key only: a typed key is encrypted in the
+    // browser on save and never sent anywhere else.
+    if (!hasClaudeCred) {
       setClaudeModels(null);
-      setClaudeModelsErr(null);
+      setClaudeModelsErr(form.apiKey.trim() ? SAVE_KEY_FOR_MODELS : null);
       return;
     }
     let cancelled = false;
     const t = setTimeout(() => {
       void (async () => {
         try {
-          // Pass authType so the backend uses Bearer (OAuth) vs x-api-key
-          // correctly when listing models with the just-typed key. Without it,
-          // an OAuth token is sent as x-api-key → 401 "invalid x-api-key".
-          const rows = await listClaudeModels(
-            agent.slug,
-            userId,
-            typedKey ? { apiKey: typedKey, authType: form.authType } : undefined,
-          );
+          const rows = await listClaudeModels(agent.slug, userId);
           if (!cancelled) {
             setClaudeModels(rows.map((r) => ({ id: r.id, name: r.displayName ?? r.id })));
             setClaudeModelsErr(null);
@@ -511,13 +507,10 @@ export function ProviderTabV3({ agent, userId }: Props) {
       setLitellmModelsErr(null);
       return;
     }
-    const typedKey = form.apiKey.trim();
-    const typedBase = form.baseUrl.trim();
-    // Need a key to list against: either the one being typed, or an already-
-    // saved LiteLLM cred (resolved + decrypted server-side).
-    if (!typedKey && !hasLitellmCred) {
+    // Models come from the saved key only (see the Claude list above).
+    if (!hasLitellmCred) {
       setLitellmModels(null);
-      setLitellmModelsErr(null);
+      setLitellmModelsErr(form.apiKey.trim() ? SAVE_KEY_FOR_MODELS : null);
       return;
     }
     let cancelled = false;
@@ -525,12 +518,7 @@ export function ProviderTabV3({ agent, userId }: Props) {
       void (async () => {
         try {
           const { listAgentLitellmModels } = await import("../../../../lib/api");
-          // Just-typed key → send it (+ base URL if typed). Otherwise fall back
-          // to the saved cred server-side, optionally overriding its base URL.
-          const payload = typedKey
-            ? { apiKey: typedKey, ...(typedBase ? { baseUrl: typedBase } : {}) }
-            : (typedBase ? { baseUrl: typedBase } : undefined);
-          const rows = await listAgentLitellmModels(agent.slug, payload);
+          const rows = await listAgentLitellmModels(agent.slug);
           if (!cancelled) {
             setLitellmModels(rows);
             setLitellmModelsErr(null);
@@ -544,7 +532,7 @@ export function ProviderTabV3({ agent, userId }: Props) {
       })();
     }, 400);
     return () => { cancelled = true; clearTimeout(t); };
-  }, [form.provider, form.apiKey, form.baseUrl, hasLitellmCred, agent.slug]);
+  }, [form.provider, form.apiKey, hasLitellmCred, agent.slug]);
 
   const reload = async () => {
     setLoading(true);
@@ -649,8 +637,17 @@ export function ProviderTabV3({ agent, userId }: Props) {
     // for the chosen provider (e.g. just-completed Codex OAuth), this same
     // Save updates only model/baseUrl/authType without re-encrypting.
     const existingForProvider = creds.find((c) => c.provider === form.provider && c.configured);
-    if (!form.apiKey.trim() && !existingForProvider) {
+    const typedKey = form.apiKey.trim();
+    if (!typedKey && !existingForProvider) {
       setError("apiKey is required");
+      return;
+    }
+    // The endpoint and key type are sealed with the key: without a new key they
+    // can't change, so ask for the key instead of letting the save fail.
+    const baseUrlChanged = !!form.baseUrl.trim() && form.baseUrl.trim() !== (existingForProvider?.baseUrl ?? "");
+    const authTypeChanged = !!existingForProvider && form.authType !== (existingForProvider.authType ?? "api_key");
+    if (!typedKey && (baseUrlChanged || authTypeChanged)) {
+      setError(`Type the key again to change the ${baseUrlChanged ? "base URL" : "key type"}.`);
       return;
     }
     setError(null);
@@ -659,10 +656,11 @@ export function ProviderTabV3({ agent, userId }: Props) {
       const { setAgentProviderCredential } = await import("../../../../lib/api");
       await setAgentProviderCredential(agent.slug, {
         provider: form.provider,
-        ...(form.apiKey.trim() ? { apiKey: form.apiKey.trim() } : {}),
         ...(form.model.trim() ? { model: form.model.trim() } : {}),
-        ...(form.baseUrl.trim() ? { baseUrl: form.baseUrl.trim() } : {}),
-        ...(form.authType ? { authType: form.authType } : {}),
+        // Endpoint and key type travel only with a new key (they are sealed with it).
+        ...(typedKey
+          ? { apiKey: typedKey, ...(form.baseUrl.trim() ? { baseUrl: form.baseUrl.trim() } : {}), ...(form.authType ? { authType: form.authType } : {}) }
+          : {}),
         // "" → null clears the override back to the provider default.
         reasoningEffort: form.reasoningEffort || null,
       });
@@ -1533,7 +1531,9 @@ export function ProviderTabV3({ agent, userId }: Props) {
                     className="w-full rounded-lg border border-xyne-border bg-xyne-surface px-3 py-2.5 text-[13px] text-xyne-fg-primary placeholder-xyne-fg-muted focus:border-xyne-border-focus focus:outline-none focus:shadow-[var(--comp-focus-ring)]"
                   />
                 )}
-                {modelOptionsErr && (
+                {modelOptionsErr === SAVE_KEY_FOR_MODELS ? (
+                  <p className="text-[12px] text-xyne-fg-tertiary">{SAVE_KEY_FOR_MODELS}</p>
+                ) : modelOptionsErr && (
                   <p className="text-[12px] text-xyne-warning-fg">
                     Couldn't load {providerLabel} models — free-text is fine.
                     <span className="block text-[11px] text-xyne-fg-muted mt-0.5 break-words">{modelOptionsErr}</span>
