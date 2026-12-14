@@ -1,7 +1,8 @@
 import type { Readable } from 'node:stream';
 import { api } from '@xyne/spec';
 import { CollectionRepository } from '../database/repositories/collectionRepository';
-import { ContractError, controller, file as fileAnswer } from '@/framework/api';
+import { ContractError, controller, file as fileAnswer, type Reply } from '@/framework/api';
+import type { AuthenticatedUser } from '@/types/express';
 import { internal } from '@/api/settings.helpers';
 import { collectionUpload, versionUpload } from '@/middleware/upload';
 import { logger } from '@/utils/logger';
@@ -466,14 +467,22 @@ uploadFiles = controller(api.collections.upload, { upload: collectionUpload.arra
      * each root into its full sub-folder + file tree so the claw KB picker can
      * render a per-file selector.
      */
-    listAccessibleCollections = controller(api.collections.accessible, async (input) => {
+    listAccessibleCollections = controller(api.collections.accessible, async ({ user, query }) => this.accessibleFor(user, query));
+
+    /**
+     * The tree behind GET /api/collections/accessible and Claw's copy, GET
+     * /api/collections/claw/accessible (there `user` is the agent's bot): what `user` can access.
+     */
+    async accessibleFor(
+        user: AuthenticatedUser | undefined,
+        query: { includeItems?: unknown; scopeType?: unknown; scopeId?: unknown },
+    ) {
         try {
-            const user = input.user;
             if (!user) throw new ContractError(401, { error: 'Unauthorized' });
 
-            const includeItems = input.query.includeItems === '1' || input.query.includeItems === 'true';
-            const scopeType = typeof input.query.scopeType === 'string' ? input.query.scopeType : undefined;
-            const scopeId = typeof input.query.scopeId === 'string' ? input.query.scopeId : undefined;
+            const includeItems = query.includeItems === '1' || query.includeItems === 'true';
+            const scopeType = typeof query.scopeType === 'string' ? query.scopeType : undefined;
+            const scopeId = typeof query.scopeId === 'string' ? query.scopeId : undefined;
 
             const roots = await listAccessibleRootCollections(user.id, user.workspaceId, { scopeType, scopeId });
             const collections = includeItems ? await expandCollectionTrees(roots) : roots;
@@ -482,7 +491,7 @@ uploadFiles = controller(api.collections.upload, { upload: collectionUpload.arra
         } catch (error) {
             throw internal(error, 'Error listing accessible collections:');
         }
-    });
+    }
 
     /**
      * Ensure all folders in a path exist under the given base folder, creating them if needed.
@@ -747,11 +756,15 @@ uploadFiles = controller(api.collections.upload, { upload: collectionUpload.arra
         }
     });
 
-    downloadFile = controller(api.collections.items.download, async (input, reply) => {
-        try {
-            const { itemId } = input.params;
-            const user = input.user;
+    downloadFile = controller(api.collections.items.download, async ({ user, params }, reply) => this.latestItemFile(user, params.itemId, reply));
 
+    /**
+     * A file's latest version, as an attachment, when `user` can access its root collection:
+     * GET /api/collections/items/:itemId/download and Claw's copy, GET
+     * /api/collections/claw/items/:itemId/download (there `user` is the agent's bot).
+     */
+    async latestItemFile(user: AuthenticatedUser | undefined, itemId: string, reply: Reply) {
+        try {
             if (!user) throw new ContractError(401, { error: 'Unauthorized' });
             if (!itemId || typeof itemId !== 'string' || itemId.trim() === '') {
                 throw new ContractError(400, { error: 'Item ID is required' });
@@ -789,7 +802,7 @@ uploadFiles = controller(api.collections.upload, { upload: collectionUpload.arra
         } catch (error) {
             throw internal(error, 'Error downloading file:');
         }
-    });
+    }
 
     /**
      * Returns a plain-text snippet + page number for one chunk of a file, used
