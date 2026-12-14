@@ -3,6 +3,7 @@ import { listStoredModels } from "../lib/provider-credential-verify.js";
 import { callerService, serviceAuthHeaders } from "../lib/service-assertion.js";
 import { cancelRun, consumeRunStream, runFor } from "../lib/run-control.js";
 import type { DraftAgentSpec } from "../lib/agent-card.js";
+import { draftSpecFromPendingActions } from "../lib/agent-draft-card.js";
 import { isAgentOwnedRun } from "../lib/agent-owned-runs.js";
 import { applyAiScreenCommand } from "../lib/ai-screen-commands.js";
 import { labelModel, modelDisplayName } from "../lib/model-catalog.js";
@@ -2755,7 +2756,13 @@ internalRouter.post("/:slug/chat/:convId/callback", revealAnswerBody, async (req
   // the "this callback wrote the row, not a retry" signal, so reuse it rather
   // than add a second guard key.
   const draftCard = callbackBody.pendingAgentCard;
-  if (persistedFlag && finalStatus === "completed" && draftCard?.variant === "draft" && draftCard.agent) {
+  const draftFromCard = draftCard?.variant === "draft" ? draftCard.agent : undefined;
+  // create-agent is a queued WRITE ACTION, never a pendingAgentCard. A continuation has no
+  // open stream, so the row is the only delivery: read the draft out of the action here or
+  // the turn lands as text alone. Same card threads render (webhook.ts).
+  const draftFromQueue = draftFromCard ? null : draftSpecFromPendingActions(pendingActions);
+  const draftAgent = draftFromCard ?? draftFromQueue;
+  if (persistedFlag && finalStatus === "completed" && draftAgent) {
     try {
       const { resolveXyneAiCardTarget, postFlowCard } = await import("../lib/flow-card-delivery.js");
       const target = await resolveXyneAiCardTarget({
@@ -2765,7 +2772,7 @@ internalRouter.post("/:slug/chat/:convId/callback", revealAnswerBody, async (req
       });
       if (target) {
         const { prepareAgentDraftCard } = await import("../lib/agent-card-render.js");
-        const prepared = await prepareAgentDraftCard(draftCard.agent, {
+        const prepared = await prepareAgentDraftCard(draftAgent, {
           agentSlug: target.agentSlug,
           orgId: target.orgId,
           userId: target.userId,

@@ -184,6 +184,54 @@ export function draftSpecFromCreateAgentParams(params: Record<string, unknown>):
   };
 }
 
+/**
+ * The draft a turn queued with `create-agent`, from the pending actions claw sends back.
+ *
+ * `create-agent` is a queued WRITE tool, so it never rides in `pendingAgentCard` the way a
+ * propose-agent draft does — the surfaces that show its card read it out of the queued action
+ * themselves (webhook.ts for threads, and the /ai continuation callback in agent-chat.ts).
+ */
+export function draftSpecFromPendingActions(
+  actions: ReadonlyArray<unknown> | undefined,
+): DraftAgentSpec | null {
+  for (const action of actions ?? []) {
+    if (!action || typeof action !== "object") continue;
+    const row = action as Record<string, unknown>;
+    if (row["tool"] !== "create-agent") continue;
+    const params = row["params"];
+    if (!params || typeof params !== "object") continue;
+    const spec = draftSpecFromCreateAgentParams(params as Record<string, unknown>);
+    if (spec) return spec;
+  }
+  return null;
+}
+
+/**
+ * The draft a finished turn should show, and whether its card stands in for the turn's text.
+ *
+ * Two producers reach the same card. `propose-agent` ABORTS its run to raise the draft, so it
+ * arrives as `pendingAgentCard` on a turn with no text of its own, and the card's lead-in
+ * becomes that text. `create-agent` is a queued WRITE ACTION and the agent writes a line
+ * beside it — testing for an empty turn there left /ai showing the generic approve card,
+ * whose 200-char truncation hides the system prompt a reviewer has to read.
+ */
+export function draftCardForTurn(args: {
+  pendingAgentCard: { variant?: string; agent?: DraftAgentSpec } | undefined;
+  pendingActions: ReadonlyArray<unknown> | undefined;
+  status: string;
+  /** Whether the model wrote anything for this turn. */
+  hasText: boolean;
+}): { spec: DraftAgentSpec; replacesText: boolean } | null {
+  if (args.status !== "completed") return null;
+  const proposed =
+    args.pendingAgentCard?.variant === "draft" && args.pendingAgentCard.agent && !args.hasText
+      ? args.pendingAgentCard.agent
+      : null;
+  if (proposed) return { spec: proposed, replacesText: true };
+  const queued = draftSpecFromPendingActions(args.pendingActions);
+  return queued ? { spec: queued, replacesText: false } : null;
+}
+
 export async function createAgentQueueError(
   params: Record<string, unknown>,
   orgId: string,
