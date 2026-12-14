@@ -231,6 +231,22 @@ export function unreadableResponsePaths(contract: { response: unknown }): Respon
   return paths;
 }
 
+const schemaPaths = new WeakMap<object, ResponseFieldPath[]>();
+
+/**
+ * The `unreadableString()` fields of `schema`, at any depth, as `unreadableResponsePaths` lists a
+ * route's: for a schema that is not a route's response (an event's payload, core/event.ts).
+ */
+export function unreadableSchemaPaths(schema: object): ResponseFieldPath[] {
+  let paths = schemaPaths.get(schema);
+  if (!paths) {
+    paths = [];
+    collectUnreadable(schema, [], paths);
+    schemaPaths.set(schema, paths);
+  }
+  return paths;
+}
+
 /** Problems with a route spec; empty when it is fine. Shared by `defineRoute` and the tests. */
 export function routeSpecProblems(spec: { method: string; path: string; body?: unknown; sourceToDerived?: unknown; cookies?: readonly string[] }): string[] {
   const problems: string[] = [];

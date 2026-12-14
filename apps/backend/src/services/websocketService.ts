@@ -1,6 +1,6 @@
 import { Server as SocketIOServer, Socket } from 'socket.io';
 import { NotificationDeliveryMethod, NotificationType, UserPresenceStatus } from '@xyne/shared';
-import { openForClient, type UnreadableString } from '@xyne/spec';
+import { notificationReceivedSocketEvent, openForClient, type UnreadableString } from '@xyne/spec';
 import { Server as HttpServer } from 'http';
 
 import { redisService, ChatMessage, PresenceEvent, OrgMemberEvent, TicketCountsEvent, LabelUnreadCountsEvent, SdlcResourceChangedEvent } from './redisService';
@@ -16,6 +16,7 @@ import { presenceCleanupQueue } from '@/queues/presenceCleanupQueue';
 import { activityTrackingService, ActivityEventPayload } from './activityTrackingService';
 import { repositories } from '@/database/repositories';
 import { authSessionService } from './authSessionService';
+import { eventForWire } from '@/framework/unreadableEvent';
 import { config } from '@/config/env';
 import { readAgentProgress, type AgentProgressEntry } from './agentProgressService';
 import {
@@ -1362,11 +1363,7 @@ class WebSocketService {
     try {
       if (event.type !== 'notification_received') return;
 
-      const sourceUserId: string | undefined = event.data?.sourceUserId ?? event.data?.userId;
-      if (!sourceUserId) {
-        logger.warn(`[ORGMEMBER-EVENT] Missing sourceUserId on event for orgMember ${orgMemberId}; dropping`);
-        return;
-      }
+      const sourceUserId = event.data.sourceUserId;
 
       const socketIds = await redisService.getOrgMemberConnections(orgMemberId);
       if (socketIds.length === 0) return;
@@ -1411,8 +1408,8 @@ class WebSocketService {
    * recipient's own workspace user (its row carries the workspace). Null when neither is known.
    */
   private async notificationWorkspaceId(event: OrgMemberEvent, sourceUserId: string): Promise<string | null> {
-    const published = event.data?.workspaceId;
-    if (typeof published === 'string' && published) return published;
+    const published = event.data.workspaceId;
+    if (published) return published;
     const user = await repositories.users.findByIdWithWorkspace(sourceUserId);
     return user?.workspaceId ?? null;
   }
@@ -1459,7 +1456,7 @@ class WebSocketService {
     userId: string,
     orgMemberId: string,
     socketId: string,
-    event: any,
+    event: OrgMemberEvent,
     workspaceId: string,
   ): Promise<boolean> {
     try {
@@ -1472,14 +1469,15 @@ class WebSocketService {
 
       // For Web/Electron, create a specific notification entry at the edge
       
+      // The socket gets the notification without its preview.
+      const notification = { ...event.data, preview: undefined };
       const notificationData: NotificationData = {
-        title: event.data?.title,
-        message: event.data?.message,
-        type: event.data?.type as NotificationType, // Cast to enum value
-        actionUrl: event.data?.actionUrl,
-        relatedEntityType: event.data?.data?.relatedEntityType,
-        relatedEntityId: event.data?.data?.relatedEntityId,
-        metadata: event.data?.metadata,
+        title: notification.title,
+        message: notification.message,
+        type: notification.type as NotificationType, // Cast to enum value
+        actionUrl: notification.actionUrl,
+        relatedEntityType: notification.data?.relatedEntityType as string | undefined,
+        relatedEntityId: notification.data?.relatedEntityId as string | undefined,
         workspaceId,
       };
 
@@ -1491,13 +1489,13 @@ class WebSocketService {
       );
       
       // Emit with the new specific ID
-      this.io?.to(socketId).emit(event.type, {
-        notification: {
-          ...event.data,
-          id: notificationEntry.id,
-        },
-        timestamp: event.timestamp
-      });
+      this.io?.to(socketId).emit(
+        notificationReceivedSocketEvent.name,
+        eventForWire(notificationReceivedSocketEvent, {
+          notification: { ...notification, id: notificationEntry.id },
+          timestamp: event.timestamp,
+        }),
+      );
       
       return true; // Successfully emitted
     } catch (err) {
