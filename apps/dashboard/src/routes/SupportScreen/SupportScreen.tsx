@@ -103,6 +103,8 @@ import {
   File02Plus,
   File02Text,
   Dock02 as DockIcon,
+  ListSortAlphabetically,
+  SwapArrowVertical,
 } from '@xyne/icons';
 import ChannelIcon from '../../components/Chat/ChannelIcon/ChannelIcon';
 import { logger, Event } from '../../utils/logger';
@@ -170,6 +172,7 @@ import {
   DropdownMenuTrigger,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
 } from '../../components/ui/dropdown-menu';
 import { useMachine } from '@xstate/react';
@@ -302,6 +305,7 @@ import {
 } from './DeskFilterTrigger';
 import { useDeskToolbarOverflow } from './useDeskToolbarOverflow';
 import { TICKET_DOCK_LIMIT, useTicketDock, type DockedTicket } from './useTicketDock';
+import { sortDesksByType, useDeskSidebarSort } from './useDeskSidebarSort';
 import { TicketDockWindow } from './TicketDockWindow';
 import StreamRouterScope from '../../components/Streams/components/StreamRouterScope/StreamRouterScope';
 import { useStableNavigate } from '../../hooks/useStableRouter';
@@ -2189,11 +2193,16 @@ const SupportScreen = (): ReactElement => {
     for (const status of userChannelStatuses) map.set(status.channelId, status);
     return map;
   }, [userChannelStatuses]);
+  // The sidebar's own sort (header menu): by name, as the hook returns them, or grouped by
+  // desk type. Only the sidebar's sections follow it.
+  const [deskSidebarSort, setDeskSidebarSort] = useDeskSidebarSort();
   const { starredEmailChannels, joinedEmailChannels, notJoinedEmailChannels } = useMemo(() => {
     const starred: typeof sortedEmailChannels = [];
     const joined: typeof sortedEmailChannels = [];
     const notJoined: typeof sortedEmailChannels = [];
-    for (const c of sortedEmailChannels) {
+    const ordered =
+      deskSidebarSort === 'type' ? sortDesksByType(sortedEmailChannels) : sortedEmailChannels;
+    for (const c of ordered) {
       if (starredChannelIds.has(c.id)) starred.push(c);
       else if (joinedChannelIds.has(c.id)) joined.push(c);
       else notJoined.push(c);
@@ -2203,7 +2212,7 @@ const SupportScreen = (): ReactElement => {
       joinedEmailChannels: joined,
       notJoinedEmailChannels: notJoined,
     };
-  }, [sortedEmailChannels, starredChannelIds, joinedChannelIds]);
+  }, [sortedEmailChannels, starredChannelIds, joinedChannelIds, deskSidebarSort]);
   // Used to gate member-only affordances (My Tickets toggle, fetch, settings)
   // and to flip the body to a Join-channel CTA when the user is on a public
   // channel they haven't joined yet.
@@ -3453,6 +3462,59 @@ const SupportScreen = (): ReactElement => {
     );
   };
 
+  // The desk sort menu sits on the first section heading shown (Starred, else Joined, else
+  // Not joined), so it stays at the top of the list.
+  const deskSortSection =
+    starredEmailChannels.length > 0
+      ? 'starred'
+      : joinedEmailChannels.length > 0
+        ? 'joined'
+        : 'notJoined';
+  const deskSortMenu = (
+    <DropdownMenu>
+      <Tooltip content='Sort desks'>
+        <DropdownMenuTrigger asChild>
+          <button
+            type='button'
+            aria-label='Sort desks'
+            className='-mr-1 p-1 rounded-md text-sidebar-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground'
+            data-track-category='Support'
+            data-track-name='OpenDeskSortMenu'
+          >
+            <SwapArrowVertical size={14} />
+          </button>
+        </DropdownMenuTrigger>
+      </Tooltip>
+      <DropdownMenuContent
+        align='end'
+        className='min-w-[160px]'
+        onCloseAutoFocus={e => e.preventDefault()}
+      >
+        <DropdownMenuLabel>Sort desks by</DropdownMenuLabel>
+        <DropdownMenuItem
+          onClick={() => setDeskSidebarSort('name')}
+          className='gap-2'
+          data-track-category='Support'
+          data-track-name='SortDesksByName'
+        >
+          <ListSortAlphabetically size={14} className='shrink-0' />
+          <span className='flex-1'>Name</span>
+          {deskSidebarSort === 'name' && <Check size={14} className='shrink-0' />}
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          onClick={() => setDeskSidebarSort('type')}
+          className='gap-2'
+          data-track-category='Support'
+          data-track-name='SortDesksByType'
+        >
+          <TagIcon size={14} className='shrink-0' />
+          <span className='flex-1'>Desk type</span>
+          {deskSidebarSort === 'type' && <Check size={14} className='shrink-0' />}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+
   const visibleComposeInstances =
     isSelectedChannelJoined && !COMPOSE_DISABLED_CHANNEL_TYPES.has(selectedChannelFull?.type)
       ? composeInstances.filter(inst => inst.channelId === selectedChannelId)
@@ -3568,24 +3630,27 @@ const SupportScreen = (): ReactElement => {
                       <div className='space-y-4'>
                         {starredEmailChannels.length > 0 && (
                           <div>
-                            <div className='flex items-center h-7 px-3 text-sidebar-foreground text-xs font-medium'>
+                            <div className='flex items-center justify-between h-7 px-3 text-sidebar-foreground text-xs font-medium'>
                               Starred
+                              {deskSortSection === 'starred' && deskSortMenu}
                             </div>
                             {starredEmailChannels.map(c => renderChannelRow(c))}
                           </div>
                         )}
                         {joinedEmailChannels.length > 0 && (
                           <div>
-                            <div className='flex items-center h-7 px-3 text-sidebar-foreground text-xs font-medium'>
+                            <div className='flex items-center justify-between h-7 px-3 text-sidebar-foreground text-xs font-medium'>
                               Joined
+                              {deskSortSection === 'joined' && deskSortMenu}
                             </div>
                             {joinedEmailChannels.map(c => renderChannelRow(c))}
                           </div>
                         )}
                         {notJoinedEmailChannels.length > 0 && (
                           <div>
-                            <div className='flex items-center h-7 px-3 text-sidebar-foreground text-xs font-medium'>
+                            <div className='flex items-center justify-between h-7 px-3 text-sidebar-foreground text-xs font-medium'>
                               Not joined
+                              {deskSortSection === 'notJoined' && deskSortMenu}
                             </div>
                             {notJoinedEmailChannels.map(c => renderChannelRow(c))}
                           </div>
