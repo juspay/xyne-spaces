@@ -48,11 +48,24 @@ jest.mock('@/services/liveKitService', () => ({
     resolveAgentNameForUser: jest.fn(async () => 'agent-a'),
   },
 }));
+jest.mock('@/bypassAcl/callServices', () => ({ pinCallEncryptionKeyVersion: jest.fn() }));
+jest.mock('@/services/callEncryptionService', () => ({
+  callEncryptionService: {
+    stateForMeetBotCall: jest.fn(() => ({ enabled: true, keyVersion: 0 })),
+    isUsableAgentPublicKey: jest.fn((value: string) => value === mockBotPublicKey),
+    credentialsForMeetBot: jest.fn(async () => ({ encryptedKey: 'ENC:v1|tk-1|c2VhbGVk' })),
+    sealKeyForAgent: jest.fn(() => ({ ephemeralPublicKey: 'e', nonce: 'n', ciphertext: 'c' })),
+  },
+}));
 jest.mock('@/utils/distributedLock', () => ({
   acquireLock: jest.fn(async (key: string) => ({ key, token: 't' })),
   releaseLock: jest.fn(),
 }));
 
+const mockBotPublicKey = Buffer.alloc(32, 7).toString('base64');
+const keyRequest = { publicKey: mockBotPublicKey, transitKeyVersion: 1 };
+
+import { callEncryptionService } from '@/services/callEncryptionService';
 import {
   createMeetBotCarrier,
   createMeetLinkCall,
@@ -246,6 +259,8 @@ describe('sending the bot', () => {
     // Who was invited, as the sender's own calendar event lists them.
     expect(created.metadata.meetBot.invited).toEqual(['u1@x.com', 'b@x.com']);
     expect(JSON.stringify(created)).not.toContain(sent.callbackToken);
+    // The bot's call is end-to-end encrypted from the start.
+    expect(created.metadata.e2ee).toEqual({ enabled: true, keyVersion: 0 });
   });
 
   it("refuses someone else's calendar call", async () => {
@@ -484,8 +499,9 @@ describe("the bot's callbacks", () => {
 
   it('makes the room and sends the agent on the first LiveKit request only', async () => {
     (findMeetBotCarrierByExternalId as jest.Mock).mockResolvedValueOnce(carrier('PENDING'));
-    const credentials = await meetBotService.livekitCredentials(carrier('PENDING', { status: 'joining' }), { key: 'p1', name: 'Ana' });
-    expect(credentials).toEqual({ livekitUrl: 'wss://livekit', token: 'jwt' });
+    const credentials = await meetBotService.livekitCredentials(carrier('PENDING', { status: 'joining' }), { key: 'p1', name: 'Ana' }, keyRequest);
+    expect(credentials).toEqual({ livekitUrl: 'wss://livekit', token: 'jwt', encrypted: true, encryptedKey: 'ENC:v1|tk-1|c2VhbGVk' });
+    expect(callEncryptionService.credentialsForMeetBot).toHaveBeenCalledWith(expect.objectContaining({ externalId: 'room-1' }), expect.any(Function), 1);
     expect(livekitService.createRoom).toHaveBeenCalledWith(expect.objectContaining({ name: 'room-1' }));
     expect(livekitService.dispatchTranscriptionAgentForCall).toHaveBeenCalledWith('room-1', 'agent-a');
     expect(livekitService.generateAccessToken).toHaveBeenCalledWith(
@@ -493,11 +509,41 @@ describe("the bot's callbacks", () => {
     );
 
     jest.clearAllMocks();
-    await meetBotService.livekitCredentials(carrier('ACTIVE', { status: 'in_call', roomCreated: true }));
+    await meetBotService.livekitCredentials(carrier('ACTIVE', { status: 'in_call', roomCreated: true }), undefined, keyRequest);
     expect(livekitService.createRoom).not.toHaveBeenCalled();
-    await expect(meetBotService.livekitCredentials(carrier('ENDED', { status: 'ended', roomCreated: true }))).rejects.toMatchObject({
-      status: 409,
+    await expect(
+      meetBotService.livekitCredentials(carrier('ENDED', { status: 'ended', roomCreated: true }), undefined, keyRequest),
+    ).rejects.toMatchObject({ status: 409 });
+  });
+
+  it('seals a derived call key to the one-time key the bot sent', async () => {
+    (callEncryptionService.credentialsForMeetBot as jest.Mock).mockResolvedValueOnce({ key: 'derived' });
+    const credentials = await meetBotService.livekitCredentials(
+      carrier('ACTIVE', { status: 'in_call', roomCreated: true }),
+      undefined,
+      { publicKey: mockBotPublicKey },
+    );
+    expect(callEncryptionService.sealKeyForAgent).toHaveBeenCalledWith('room-1', 'derived', mockBotPublicKey);
+    expect(credentials).toMatchObject({ encrypted: true, sealedKey: { ephemeralPublicKey: 'e', nonce: 'n', ciphertext: 'c' } });
+    expect(credentials).not.toHaveProperty('encryptedKey');
+  });
+
+  it('answers nothing, and makes no room, without the call key', async () => {
+    const pending = carrier('PENDING', { status: 'joining' });
+    (callEncryptionService.credentialsForMeetBot as jest.Mock).mockRejectedValueOnce(new Error('version not pinned'));
+    await expect(meetBotService.livekitCredentials(pending, undefined, keyRequest)).rejects.toMatchObject({
+      status: 503,
+      code: 'call_key_unavailable',
     });
+    // A carrier that isn't encrypted is never published into in clear.
+    (callEncryptionService.credentialsForMeetBot as jest.Mock).mockResolvedValueOnce(undefined);
+    await expect(meetBotService.livekitCredentials(pending, undefined, keyRequest)).rejects.toMatchObject({
+      status: 409,
+      code: 'call_not_encrypted',
+    });
+    await expect(meetBotService.livekitCredentials(pending, undefined, { publicKey: 'nope' })).rejects.toMatchObject({ status: 400 });
+    expect(livekitService.createRoom).not.toHaveBeenCalled();
+    expect(livekitService.generateAccessToken).not.toHaveBeenCalled();
   });
 
   it('closes the room when the bot is done, so the pipeline ends the call and transcribes', async () => {

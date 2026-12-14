@@ -40,7 +40,10 @@ export const meetBotStatus = controller(internalApi.meetBot.status, options, asy
 /** POST /internal/meet-bot/sessions/:sessionId/livekit: LiveKit credentials for the bot (or one speaker). */
 export const meetBotLivekit = controller(internalApi.meetBot.livekit, options, async ({ body, access }) => {
   try {
-    const credentials = await meetBotService.livekitCredentials(access.meetBotSession, body.speaker);
+    const credentials = await meetBotService.livekitCredentials(access.meetBotSession, body.speaker, {
+      publicKey: body.publicKey,
+      ...(body.transitKeyVersion !== undefined && { transitKeyVersion: body.transitKeyVersion }),
+    });
     return { success: true as const, ...credentials };
   } catch (error) {
     if (error instanceof MeetBotError) throw new ContractError(error.status, { error: error.code });

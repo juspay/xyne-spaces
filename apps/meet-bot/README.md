@@ -11,8 +11,9 @@ the transcript lands on each opted-in attendee's calendar call (backend:
 backend worker / "Send Xyne Automatic"  →  POST /sessions {sessionId, meetingUrl, callbackToken}
 bot: fresh Chrome → SSO sign-in → Meet → join or lobby
   → POST {BACKEND_URL}/internal/meet-bot/sessions/<id>/status   joining | waiting_room | in_call | ended | failed
-  → POST …/livekit {speaker?}   once in: the backend makes the room, sends the agent, returns a token
-  → one LiveKit participant per speaker, named after them
+  → POST …/livekit {speaker?, publicKey, transitKeyVersion?}
+        once in: the backend makes the room, sends the agent, returns a token and the call key
+  → one LiveKit participant per speaker, named after them, publishing end-to-end encrypted
 meeting over / alone / removed → leave → backend closes the room → transcript delivered
 ```
 
@@ -52,12 +53,28 @@ needs an audio device to decode the meeting), non-root. Each meeting is one Chro
 
 `make push-meet-bot` builds it for amd64 and pushes `xyne-meet-bot:<commit>` (Jenkins).
 
+## End-to-end encryption
+
+The bot's call is always end-to-end encrypted, like every other call: the bot publishes the
+meeting's audio encrypted with the call's key, so LiveKit forwards only ciphertext, and only
+the bot and the transcription agent can hear it. Every `/livekit` answer carries the key for
+the bot alone (`src/callKey.ts`):
+
+- a key the encryption service issued comes encrypted to the bot's own transit key (role
+  `meet-bot`, `MEET_BOT_TRANSIT_CLIENT_KEY`; the service pins its public half in
+  `PROXY_MEET_BOT_CLIENT_KEYS`). The backend only relays it and can't open it.
+- a key the backend derives (local runs) comes sealed to a one-time X25519 key the bot makes
+  for that request.
+
+No key, no audio: the backend refuses the request rather than answer without a key, and the
+bot never connects to LiveKit without one. The key stays in memory and is never logged.
+
 ## In the cluster
 
 As the other services (xyne-spaces-deployment, MANUAL-STEPS 4ap):
 
-- **Secrets** are never in env: `MEET_BOT_API_KEY`, `SSO_PRIVATE_KEY` and `SSO_CERTIFICATE`
-  arrive as Cloud KMS ciphertext, one file each in `/etc/secrets/kms`, and are decrypted at
+- **Secrets** are never in env: `MEET_BOT_API_KEY`, `SSO_PRIVATE_KEY`, `SSO_CERTIFICATE` and
+  `MEET_BOT_TRANSIT_CLIENT_KEY` arrive as Cloud KMS ciphertext, one file each in `/etc/secrets/kms`, and are decrypted at
   startup with the key `SECRETS_KMS_KEY_NAME` names, through Workload Identity
   (`src/kmsSecrets.ts`). Without `SECRETS_KMS_KEY_NAME` they come from env or `.env`.
 - **Out:** Chrome reaches Google only through Squid (`BROWSER_PROXY`, with `NO_PROXY`'s hosts

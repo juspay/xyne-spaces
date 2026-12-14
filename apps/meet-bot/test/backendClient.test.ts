@@ -1,20 +1,47 @@
 import { describe, expect, it, vi } from "vitest";
 import { BackendError, backendClient, sessionCallbackUrl } from "../src/backendClient.js";
+import { transitKey } from "../src/callKey.js";
+import { sealLikeBackend, transitFixture } from "./callKeyFixtures.js";
 
-const config = { backendUrl: "https://backend.example/", apiKey: "key" };
+const config = { backendUrl: "https://backend.example/", apiKey: "key", transit: null };
 const session = { sessionId: "call-1", callbackToken: "tok" };
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 describe("backendClient", () => {
-  it("posts to the session's callback URL with both credentials", async () => {
-    const fetchImpl = vi.fn(async () => json(200, { livekitUrl: "wss://lk", token: "jwt" }));
+  it("posts to the session's callback URL with both credentials, and opens the call key it gets", async () => {
+    // The backend seals a derived key to the one-time key the request carries.
+    const fetchImpl = vi.fn(async (_url: string, init: RequestInit) => {
+      const { publicKey } = JSON.parse(init.body as string) as { publicKey: string };
+      return json(200, { livekitUrl: "wss://lk", token: "jwt", encrypted: true, sealedKey: sealLikeBackend("call-1", "k1", publicKey) });
+    });
     const client = backendClient(config, session, fetchImpl as unknown as typeof fetch);
-    expect(await client.livekitCredentials({ key: "p1", name: "Ana" })).toEqual({ livekitUrl: "wss://lk", token: "jwt" });
+    expect(await client.livekitCredentials({ key: "p1", name: "Ana" })).toEqual({ livekitUrl: "wss://lk", token: "jwt", callKey: "k1" });
     const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe("https://backend.example/internal/meet-bot/sessions/call-1/livekit");
     expect(init.headers).toMatchObject({ "x-meet-bot-key": "key", authorization: "Bearer tok" });
-    expect(JSON.parse(init.body as string)).toEqual({ speaker: { key: "p1", name: "Ana" } });
+    const sent = JSON.parse(init.body as string);
+    expect(sent).toEqual({ speaker: { key: "p1", name: "Ana" }, publicKey: expect.stringMatching(/^[A-Za-z0-9+/]{43}=$/) });
+    // A fresh one-time key on every request.
+    await client.livekitCredentials();
+    const second = JSON.parse((fetchImpl.mock.calls[1] as unknown as [string, RequestInit])[1].body as string);
+    expect(second.publicKey).not.toBe(sent.publicKey);
+  });
+
+  it("names its transit key version and opens a service-issued key with it", async () => {
+    const fixture = transitFixture(1, 5);
+    const transit = transitKey(fixture.clientKey, fixture.serverKeys);
+    const fetchImpl = vi.fn(async () =>
+      json(200, { livekitUrl: "wss://lk", token: "jwt", encrypted: true, encryptedKey: fixture.encrypt(JSON.stringify({ callId: "call-1", key: "svc" })) }),
+    );
+    const client = backendClient({ ...config, transit }, session, fetchImpl as unknown as typeof fetch);
+    expect((await client.livekitCredentials()).callKey).toBe("svc");
+    expect(JSON.parse((fetchImpl.mock.calls[0] as unknown as [string, RequestInit])[1].body as string)).toMatchObject({ transitKeyVersion: 5 });
+  });
+
+  it("refuses credentials that come without the call key", async () => {
+    const client = backendClient(config, session, (async () => json(200, { livekitUrl: "wss://lk", token: "jwt" })) as unknown as typeof fetch);
+    await expect(client.livekitCredentials()).rejects.toThrow(/not end-to-end encrypted/);
   });
 
   it("does not retry a 4xx", async () => {

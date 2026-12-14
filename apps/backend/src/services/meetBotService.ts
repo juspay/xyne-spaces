@@ -29,6 +29,8 @@ import { resolveCallSttRouting } from '@/services/callSttRouting';
 import { LIVEKIT_ROOM_MAX_PARTICIPANTS, livekitService } from '@/services/liveKitService';
 import type { SealedTranscript, TranscriptEntry } from '@/services/transcriptService';
 import { setMeetBotTranscriptSource } from '@/bypassAcl/meetBotTranscriptSource';
+import { pinCallEncryptionKeyVersion } from '@/bypassAcl/callServices';
+import { callEncryptionService, type SealedCallKey } from '@/services/callEncryptionService';
 import { acquireLock, releaseLock } from '@/utils/distributedLock';
 import { logger } from '@/utils/logger';
 
@@ -633,6 +635,8 @@ class MeetBotService {
       metadata: {
         intent: { createdBy: botUserId, workspaceId: occurrence.workspaceId, callType: CallType.HEADLESS },
         meetBot,
+        // End-to-end encrypted: the bot publishes the meeting's audio with the call key (livekitCredentials).
+        e2ee: callEncryptionService.stateForMeetBotCall(),
       } as unknown as Prisma.InputJsonValue,
     });
     logger.info('[MEET-BOT] session_requested', {
@@ -708,12 +712,26 @@ class MeetBotService {
   /**
    * LiveKit credentials for the bot in the meeting. The first request makes the room and
    * sends the transcription agent; each speaker is their own participant.
+   *
+   * With the call's key, for the bot alone: the call is end-to-end encrypted, so the bot publishes
+   * only ciphertext and LiveKit can't hear the meeting. A key from the encryption service comes
+   * encrypted to the bot's pinned key (role `meet-bot`); a derived one is sealed to the one-time
+   * `publicKey` the bot sent. The backend only relays the first and never logs either. Without a
+   * key nothing is answered, so the bot never publishes in clear.
    */
-  async livekitCredentials(carrier: DbCall, speaker?: { key: string; name: string }): Promise<{ livekitUrl: string; token: string }> {
+  async livekitCredentials(
+    carrier: DbCall,
+    speaker: { key: string; name: string } | undefined,
+    keyRequest: { publicKey: string; transitKeyVersion?: number },
+  ): Promise<{ livekitUrl: string; token: string; encrypted: true; encryptedKey?: string; sealedKey?: SealedCallKey }> {
     const meetBot = meetBotOf(carrier)!;
     if (!LIVE_CARRIER.includes(carrier.status as CallStatus) || isTerminal(meetBot.status)) {
       throw new MeetBotError(409, 'session_over', 'This session is over');
     }
+    if (!callEncryptionService.isUsableAgentPublicKey(keyRequest.publicKey)) {
+      throw new MeetBotError(400, 'bad_public_key', 'publicKey must be a 32-byte X25519 key');
+    }
+    const key = await this.callKey(carrier, keyRequest);
     if (!meetBot.roomCreated) await this.createRoom(carrier);
     const token = await livekitService.generateAccessToken({
       userIdentity: botIdentity(speaker?.key ?? null),
@@ -721,7 +739,34 @@ class MeetBotService {
       userName: speakerName(speaker?.name),
       ttl: BOT_TOKEN_TTL,
     });
-    return { livekitUrl: livekitService.getServerUrl(), token };
+    return { livekitUrl: livekitService.getServerUrl(), token, encrypted: true, ...key };
+  }
+
+  /** The call key for the bot, as `livekitCredentials` describes; refuses rather than answer without one. */
+  private async callKey(
+    carrier: DbCall,
+    keyRequest: { publicKey: string; transitKeyVersion?: number },
+  ): Promise<{ encryptedKey: string } | { sealedKey: SealedCallKey }> {
+    let credentials;
+    try {
+      credentials = await callEncryptionService.credentialsForMeetBot(carrier, pinCallEncryptionKeyVersion, keyRequest.transitKeyVersion);
+    } catch (error) {
+      // The service refused the bot's key version, or no version was sent for a service-issued key.
+      logger.error('[MEET-BOT] call_key_unavailable', { callId: carrier.externalId, transitKeyVersion: keyRequest.transitKeyVersion ?? null, error });
+      throw new MeetBotError(503, 'call_key_unavailable', 'The call key is unavailable');
+    }
+    if (!credentials) {
+      // A carrier made before its calls were encrypted: never publish into it in clear.
+      logger.error('[MEET-BOT] call_not_encrypted', { callId: carrier.externalId });
+      throw new MeetBotError(409, 'call_not_encrypted', 'This call is not end-to-end encrypted');
+    }
+    if (credentials.encryptedKey) {
+      logger.info('[MEET-BOT] call_key_issued', { callId: carrier.externalId, source: 'service' });
+      return { encryptedKey: credentials.encryptedKey };
+    }
+    const sealedKey = callEncryptionService.sealKeyForAgent(carrier.externalId, credentials.key, keyRequest.publicKey);
+    logger.info('[MEET-BOT] call_key_issued', { callId: carrier.externalId, source: 'derived' });
+    return { sealedKey };
   }
 
   private async createRoom(carrier: DbCall): Promise<void> {

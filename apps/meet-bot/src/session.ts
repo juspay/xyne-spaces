@@ -35,6 +35,8 @@ export interface StatusEvent {
 export interface LivekitCredentials {
   livekitUrl: string;
   token: string;
+  /** The call's end-to-end key (callKey.ts), opened in memory: never log it. */
+  callKey: string;
 }
 
 /** What a session needs from the backend (backendClient.ts; a fake in tests). */
@@ -42,7 +44,8 @@ export interface SessionBackend {
   reportStatus(event: StatusEvent): Promise<void>;
   /**
    * LiveKit credentials once the bot is in the meeting: for the default participant
-   * without `speaker`, or for one named after a speaker.
+   * without `speaker`, or for one named after a speaker. With the call's key; without
+   * one it throws, so nothing is ever published in clear.
    */
   livekitCredentials(speaker?: Speaker): Promise<LivekitCredentials>;
 }

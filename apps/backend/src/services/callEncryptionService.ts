@@ -50,14 +50,15 @@ type KeyedCall = Pick<DbCall, 'id' | 'externalId' | 'metadata' | 'status' | 'wor
 
 /**
  * Whom a service-issued call key is encrypted to: a signed-in user's session key, or the key
- * pinned in the encryption service for the transcription agent or the voice agent (Xyne
- * Colleague). An agent names the version it holds; the service only accepts versions ops pinned,
+ * pinned in the encryption service for the transcription agent, the voice agent (Xyne
+ * Colleague) or the Meet bot (Xyne Automatic). An agent or the bot names the version it holds; the service only accepts versions ops pinned,
  * so agents can roll keys one pod at a time. Guests have neither, so they are refused one for now.
  */
 type KeyRecipient =
   | { authToken: string | undefined }
   | { agentKeyVersion: number | undefined }
-  | { voiceAgentKeyVersion: number | undefined };
+  | { voiceAgentKeyVersion: number | undefined }
+  | { meetBotKeyVersion: number | undefined };
 
 const transitCallerOf = (recipient: KeyRecipient): TransitCaller => {
   if ('agentKeyVersion' in recipient) {
@@ -67,6 +68,10 @@ const transitCallerOf = (recipient: KeyRecipient): TransitCaller => {
   if ('voiceAgentKeyVersion' in recipient) {
     if (recipient.voiceAgentKeyVersion === undefined) throw new Error('The voice agent has no transit key for a service-issued call key');
     return { proxyClient: { role: 'voice-agent', version: recipient.voiceAgentKeyVersion } };
+  }
+  if ('meetBotKeyVersion' in recipient) {
+    if (recipient.meetBotKeyVersion === undefined) throw new Error('The Meet bot has no transit key for a service-issued call key');
+    return { proxyClient: { role: 'meet-bot', version: recipient.meetBotKeyVersion } };
   }
   if (!recipient.authToken) throw new Error('A service-issued call key needs a signed-in recipient');
   return { authToken: recipient.authToken };
@@ -135,6 +140,18 @@ class CallEncryptionService {
    * pinned `recording` client, deployed with CALL_RECORDING_SEGMENT_ENCRYPTION): the backend
    * never hands one out. So calls must be keyed by the service and the template configured.
    */
+  /**
+   * The Meet bot's call (its carrier) is always end-to-end encrypted: the bot publishes the
+   * meeting's audio with the call key, so LiveKit forwards ciphertext it can't read. Only the bot
+   * (role `meet-bot`) and the transcription agent get the key; a bot that can't get it doesn't join.
+   * The key version is pinned now, not at the first join: the bot's code writes the carrier's
+   * metadata back whole, so a version pinned later could be lost to a concurrent write, and
+   * the bot and the agent would then key the call differently.
+   */
+  stateForMeetBotCall(): CallEncryptionState {
+    return { enabled: true, keyVersion: this.currentKeyVersion() };
+  }
+
   canRecordEncryptedCalls(): boolean {
     return (
       this.hasEncryptedRecorder() &&
@@ -233,6 +250,20 @@ class CallEncryptionService {
   ): Promise<CallEncryptionCredentials | undefined> {
     const keyVersion = await this.keyVersionForJoin(call, pinKeyVersion);
     return keyVersion === undefined ? undefined : this.credentials(call, keyVersion, { voiceAgentKeyVersion });
+  }
+
+  /**
+   * Same, for the Meet bot: a service-issued key comes back encrypted to the bot's own pinned
+   * key (role `meet-bot`, never an agent's), a derived one in clear for the caller to seal to the
+   * bot's one-time key.
+   */
+  async credentialsForMeetBot(
+    call: KeyedCall,
+    pinKeyVersion: (callId: string, keyVersion: number) => Promise<number | null>,
+    meetBotKeyVersion: number | undefined,
+  ): Promise<CallEncryptionCredentials | undefined> {
+    const keyVersion = await this.keyVersionForJoin(call, pinKeyVersion);
+    return keyVersion === undefined ? undefined : this.credentials(call, keyVersion, { meetBotKeyVersion });
   }
 
   private async keyVersionForJoin(
@@ -348,7 +379,7 @@ class CallEncryptionService {
       return { encryptedKey: body.encryptedKey };
     } catch (error) {
       // An encrypted call with no usable key would leave every client in silence; fail loudly.
-      logger.error(`[${roomName}] e2ee_key_unavailable | key_version=${keyVersion}, recipient=${'agentKeyVersion' in recipient ? 'agent' : 'voiceAgentKeyVersion' in recipient ? 'voice-agent' : recipient.authToken ? 'user' : 'none'}`, error);
+      logger.error(`[${roomName}] e2ee_key_unavailable | key_version=${keyVersion}, recipient=${'agentKeyVersion' in recipient ? 'agent' : 'voiceAgentKeyVersion' in recipient ? 'voice-agent' : 'meetBotKeyVersion' in recipient ? 'meet-bot' : recipient.authToken ? 'user' : 'none'}`, error);
       throw error;
     }
   }

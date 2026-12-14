@@ -2,6 +2,7 @@ import { X509Certificate, createPrivateKey } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { type TransitKey, transitKey } from "./callKey.js";
 import { kmsSecret } from "./kmsSecrets.js";
 import type { SsoConfig } from "./sso.js";
 
@@ -89,12 +90,28 @@ function loadSso(): SsoConfig | null {
   };
 }
 
+/**
+ * The bot's pinned transit key, which opens the call keys the encryption service issues to
+ * it (role `meet-bot`): MEET_BOT_TRANSIT_CLIENT_KEY (from KMS in the cluster) and the service's
+ * public keys, MEET_BOT_TRANSIT_SERVER_KEYS. Null when neither is set: then only a key the
+ * backend derives (local runs) can be opened, and a service-issued one is refused.
+ */
+function loadTransitKey(): TransitKey | null {
+  const client = (kmsSecret("MEET_BOT_TRANSIT_CLIENT_KEY") ?? process.env.MEET_BOT_TRANSIT_CLIENT_KEY)?.trim();
+  const servers = process.env.MEET_BOT_TRANSIT_SERVER_KEYS?.trim();
+  if (!client && !servers) return null;
+  if (!client || !servers) throw new Error("Set both MEET_BOT_TRANSIT_CLIENT_KEY and MEET_BOT_TRANSIT_SERVER_KEYS, or neither");
+  return transitKey(client, servers);
+}
+
 export interface Config {
   port: number;
   /** Shared with the backend (its MEET_BOT_API_KEY): on requests to the bot and on callbacks. */
   apiKey: string;
   /** Where the backend is; callbacks go only here, never to a URL a request names. */
   backendUrl: string;
+  /** Opens the call keys the encryption service issues to the bot; null without one (loadTransitKey). */
+  transit: TransitKey | null;
   /** How the bot signs its Google account in (src/sso.ts); null when SSO_EMAIL isn't set. */
   sso: SsoConfig | null;
   /**
@@ -136,6 +153,7 @@ export function loadConfig(): Config {
     port: int("PORT", 3010),
     apiKey: (kmsSecret("MEET_BOT_API_KEY") ?? process.env.MEET_BOT_API_KEY)?.trim() ?? "",
     backendUrl: (process.env.BACKEND_URL?.trim() ?? "").replace(/\/+$/, ""),
+    transit: loadTransitKey(),
     sso: loadSso(),
     botDisplayName: (process.env.BOT_DISPLAY_NAME ?? process.env.BOT_NAME ?? "Xyne Automatic").trim(),
     chromePath,

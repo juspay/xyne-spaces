@@ -1,6 +1,8 @@
 import {
   AudioFrame,
   AudioSource,
+  type E2EEOptions,
+  EncryptionType,
   LocalAudioTrack,
   Room,
   RoomEvent,
@@ -13,6 +15,24 @@ import { log } from "./log.js";
 export const CAPTURE_SAMPLE_RATE = 48_000;
 // LiveKit takes audio in 10 ms frames.
 const FRAME_SAMPLES = CAPTURE_SAMPLE_RATE / 100;
+
+/**
+ * End-to-end encryption with the call's key, as every other participant of the call uses it
+ * (the dashboard's key provider, the transcription agent's shared_key): the key string's
+ * UTF-8 bytes, no ratcheting. LiveKit only ever forwards ciphertext.
+ */
+export function e2eeOptions(callKey: string): E2EEOptions {
+  if (!callKey) throw new Error("No call key: the bot never publishes in clear");
+  return {
+    keyProviderOptions: {
+      sharedKey: new TextEncoder().encode(callKey),
+      ratchetSalt: new TextEncoder().encode("LKFrameEncryptionKey"),
+      ratchetWindowSize: 0,
+      failureTolerance: -1,
+    },
+    encryptionType: EncryptionType.GCM,
+  };
+}
 
 /**
  * One LiveKit participant publishing audio from Node, with LiveKit's native SDK.
@@ -38,10 +58,10 @@ export class LivekitPublisher {
   }
 
   /** Connects and publishes the audio track; `credentials` is awaited inside the queue. */
-  connect(credentials: () => Promise<{ livekitUrl: string; token: string }>): Promise<void> {
+  connect(credentials: () => Promise<{ livekitUrl: string; token: string; callKey: string }>): Promise<void> {
     const connected = this.queue.then(async () => {
-      const { livekitUrl, token } = await credentials();
-      await this.room.connect(livekitUrl, token, { autoSubscribe: false, dynacast: false });
+      const { livekitUrl, token, callKey } = await credentials();
+      await this.room.connect(livekitUrl, token, { autoSubscribe: false, dynacast: false, encryption: e2eeOptions(callKey) });
       const track = LocalAudioTrack.createAudioTrack("google-meet", this.source);
       await this.room.localParticipant!.publishTrack(
         track,

@@ -1,3 +1,4 @@
+import { type CallKeyAnswer, type TransitKey, oneTimeKey, openCallKey } from "./callKey.js";
 import type { Speaker } from "./meetPage.js";
 import type { LivekitCredentials, SessionBackend, StatusEvent } from "./session.js";
 
@@ -26,7 +27,7 @@ export function sessionCallbackUrl(backendUrl: string, sessionId: string): strin
  * neither secret can be sent anywhere else.
  */
 export function backendClient(
-  config: { backendUrl: string; apiKey: string },
+  config: { backendUrl: string; apiKey: string; transit: TransitKey | null },
   session: { sessionId: string; callbackToken: string },
   fetchImpl: typeof fetch = fetch,
 ): SessionBackend {
@@ -67,9 +68,17 @@ export function backendClient(
       await post("/status", event);
     },
     async livekitCredentials(speaker?: Speaker): Promise<LivekitCredentials> {
-      const body = await post<Partial<LivekitCredentials>>("/livekit", speaker ? { speaker } : {});
+      // A fresh one-time key per request: a derived call key comes back sealed to it.
+      const oneTime = oneTimeKey();
+      const body = await post<Partial<Omit<LivekitCredentials, "callKey">> & CallKeyAnswer>("/livekit", {
+        ...(speaker && { speaker }),
+        publicKey: oneTime.publicKey,
+        ...(config.transit && { transitKeyVersion: config.transit.version }),
+      });
       if (!body.livekitUrl || !body.token) throw new BackendError(502, "/livekit returned no credentials");
-      return { livekitUrl: body.livekitUrl, token: body.token };
+      // The room is named after the session; a key for any other room is refused.
+      const callKey = openCallKey(body, session.sessionId, oneTime.privateKey, config.transit);
+      return { livekitUrl: body.livekitUrl, token: body.token, callKey };
     },
   };
 }
