@@ -201,8 +201,11 @@ forward `routes/attachments.ts` uses.
   (`connectors/adapters/xyne-spaces.ts` and `xyne-spaces-app-tools.ts`). Everything else asks.
 - New tools show up in the agent-config picker after claw-auth lists them: `listToolsForUser`
   records each Spaces listing in the tool catalog.
-- The Vespa tools (`spaces-vespa-search`, `spaces-corpus-scan`, `spaces-evidence-pack`) are listed
-  only with `DIRECT_VESPA_SEARCH` on. They are read tools.
+- The Vespa tools (`spaces-vespa-search`, `spaces-corpus-scan`, `spaces-evidence-pack`) are always
+  listed and are read tools. They call the backend's `/api/vespaSearch/claw/areas/*` routes, and
+  `spaces-user-activity-context` calls `/api/vespaSearch/claw/activity-profile`. The backend builds the
+  queries with the caller's access and workspace, queries through the encryption gateway, and answers
+  its encrypted values re-encrypted for Claw; the tool only formats them.
 
 ## Configuration and deploy
 
@@ -212,7 +215,7 @@ forward `routes/attachments.ts` uses.
 | MCP service | `PUBLIC_SPACES_URL` | newly needed | the public Spaces URL for links in tool output; without it links fall back to the internal `SPACES_BACKEND_URL` |
 | MCP service | `SPACES_BACKEND_URL` | now required | the only Spaces origin the tools call; a dispatch can't choose another |
 | MCP service | `CLAW_DATA_PLANE_PUBLIC_KEYS`, `CLAW_SERVICE_PUBLIC_KEYS` | unchanged | verify the data plane (calls) and claw-auth (listing) |
-| MCP service | `DIRECT_VESPA_SEARCH`, `VESPA_QUERY_ENDPOINT`, `VESPA_CONFIG_*` | optional | the Vespa tools; set `DIRECT_VESPA_SEARCH` the same as on claw-auth. Keep it off in encrypted deployments |
+| MCP service | `VESPA_QUERY_ENDPOINT` | optional | only the benchmark lane's `onyx-bench-search`; the Vespa tools need no Vespa settings |
 | MCP service | `CLAW_SPACES_TRANSIT_VERSION` | no longer read | the lane now comes in the call record |
 | claw-auth | `CLAW_MCP_URL`, `CLAW_DATA_PLANE_URL`, `CLAW_ENCRYPTION_URL` | unchanged, now required for Spaces | listing goes to the MCP service; approved writes go to `/v1/mcp/execute` |
 | claw-auth | `CLAW_SPACES_TRANSIT_VERSION` | no longer read | keep it set until the cleanup, for a rolled-back claw-auth |
@@ -223,7 +226,7 @@ own limit for attachment ingest. No database migration, new key or new secret is
 token reuses claw-auth's action-signing key.
 
 **Network.** The MCP service must reach claw-auth (`/claw/api/v1/internal/spaces-tools/*`) and the
-Spaces backend, plus Vespa if the Vespa tools are on. Where the mesh limits callers, allow those
+Spaces backend; only the benchmark lane's `onyx-bench-search` reaches Vespa itself. Where the mesh limits callers, allow those
 paths, and consider limiting the relay paths to the MCP service's service account.
 
 **Order.** (1) The data plane: additive, and it keeps serving an older claw-auth. (2) The MCP service

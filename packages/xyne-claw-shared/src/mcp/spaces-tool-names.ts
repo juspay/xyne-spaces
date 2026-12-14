@@ -2,9 +2,8 @@
  * Tool names of the Spaces MCP server (xyne-spaces-server), in its order.
  * xyne-spaces-tools-names.test.ts in the MCP service compares them with the tools.
  */
-import { SERVER_ENV } from "./env.js";
 
-/** Listed when DIRECT_VESPA_SEARCH is on, right after the first tool. */
+/** The Vespa tools, listed right after the first tool. */
 export const SPACES_DIRECT_VESPA_TOOL_NAMES: readonly string[] = [
   "spaces-vespa-search",
   "spaces-corpus-scan",
@@ -77,8 +76,8 @@ export const SPACES_BASE_TOOL_NAMES: readonly string[] = [
   "spaces-automation-agents",
 ];
 
-/** The tool names the Spaces MCP server lists under this process's env. */
-export function spacesMcpToolNames(directVespaSearch: boolean = SERVER_ENV.directVespaSearch): string[] {
+/** The tool names the Spaces MCP server lists. */
+export function spacesMcpToolNames(): string[] {
   const [first, ...rest] = SPACES_BASE_TOOL_NAMES;
-  return [...(first ? [first] : []), ...(directVespaSearch ? SPACES_DIRECT_VESPA_TOOL_NAMES : []), ...rest];
+  return [...(first ? [first] : []), ...SPACES_DIRECT_VESPA_TOOL_NAMES, ...rest];
 }

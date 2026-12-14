@@ -19,9 +19,6 @@ export const SERVER_ENV = {
       ""
     );
   },
-  get directVespaSearch(): boolean {
-    return ["1", "true", "on", "yes"].includes((callEnv("DIRECT_VESPA_SEARCH") ?? "").trim().toLowerCase());
-  },
   get vespaQueryEndpoint(): string {
     return vespaQuery();
   },
