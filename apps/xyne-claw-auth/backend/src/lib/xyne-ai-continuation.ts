@@ -7,6 +7,7 @@ import { agentRunRepository, chatMessageRepository } from "../repositories/index
 import { errMsg } from "./errors.js";
 import { resolveFastMode } from "./fast-mode.js";
 import { runFor } from "./run-control.js";
+import type { BrowserRun } from "./transit.js";
 
 const log = createLogger("xyne-ai-continuation");
 
@@ -25,8 +26,11 @@ export async function dispatchXyneAiContinuationRun(input: {
   conversationId: string;
   userId: string;
   orgId: string;
+  /** The run's task; with `browser` (a card click) only claw-auth's label for its records. */
   prompt: string;
   context?: string | undefined;
+  /** The click's signature (a card click): the data plane words the run from the click. */
+  browser?: BrowserRun | undefined;
   idempotencyKey: string;
   failureMessage: string;
   /** Assistant row the card sits on — this turn's tree parent. */
@@ -129,7 +133,7 @@ export async function dispatchXyneAiContinuationRun(input: {
         ? { providerOrder: providers.providerOrder }
         : {}),
       fastMode: fastModeEnabled,
-    }, { userId: input.userId });
+    }, { userId: input.userId, ...(input.browser ? { browser: input.browser } : {}) });
 
     if (!started.ok) {
       await chatMessageRepository

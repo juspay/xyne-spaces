@@ -55,11 +55,6 @@ export interface RepositoryInspection {
   evidence: Record<string, unknown>;
 }
 
-export interface GitAuthentication {
-  username: string;
-  password: string;
-}
-
 export interface PullRequestInput {
   owner: string;
   repository: string;
@@ -109,7 +104,6 @@ export interface VcsProviderAdapter {
     baseBranch?: string;
     token?: string;
   }): Promise<RepositoryInspection>;
-  buildGitAuthentication(credential: { token: string; identityLogin: string | null }): GitAuthentication;
   createPullRequest(token: string, input: PullRequestInput): Promise<PullRequestResult>;
   inspectPullRequest(
     token: string,

@@ -59,7 +59,7 @@
 * Opening channel thread on stored user "admin-1" message "message-thread-root" in channel "channel-1" for user "user-1"
 * Verifying stored message "message-reply" in channel "channel-1" for user "admin-1" is visible in open thread
 * clicking hover action "[data-testid^='inline-quick-reaction-']" on stored user "admin-1" channel "channel-1" message "message-reply" in "[data-testid='thread-panel']"
-* waiting for zero sync to settle fast
+* waiting for sync engine to settle fast
 * verifying "[data-testid='message-reaction-chip']" is visible on stored user "admin-1" channel "channel-1" message "message-reply" in "[data-testid='thread-panel']"
 * switching to main browser
 * verifying "[data-testid='message-reaction-chip']" is visible on stored user "admin-1" channel "channel-1" message "message-reply" in "[data-testid='thread-panel']"
@@ -73,11 +73,11 @@
 * Sending stored reply "message-reply" in channel "channel-1" for user "admin-1" in open thread
 * Opening more actions for stored message "message-reply" in channel "channel-1" for user "admin-1" in open thread
 * clicking on "[data-testid='hover-action-add-bookmark']"
-* waiting for zero sync to settle fast
+* waiting for sync engine to settle fast
 * Opening more actions for stored message "message-reply" in channel "channel-1" for user "admin-1" in open thread
 * waiting for "[data-testid='hover-action-remove-bookmark']" to appear
 * clicking on "[data-testid='hover-action-remove-bookmark']"
-* waiting for zero sync to settle fast
+* waiting for sync engine to settle fast
 * Opening more actions for stored message "message-reply" in channel "channel-1" for user "admin-1" in open thread
 * waiting for "[data-testid='hover-action-add-bookmark']" to appear
 

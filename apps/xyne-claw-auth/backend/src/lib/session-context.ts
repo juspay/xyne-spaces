@@ -26,6 +26,8 @@ export interface SessionContext {
    * minutes. After that a retry needs the user again.
    */
   runApproval?: string;
+  /** The Spaces message `runApproval` names (a thread or DM run is bound to it), sent with it again. */
+  runMessage?: string;
   /**
    * The RUN OWNER — the userId the AgentRun + `user` ChatMessage are persisted
    * under (run.ts uses the dispatch `userId`). For a twin USER_MENTIONED run

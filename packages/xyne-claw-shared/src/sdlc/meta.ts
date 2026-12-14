@@ -4,7 +4,7 @@ export const SDLC_META_KEYS = {
   repositoryId: "sdlcRepositoryId",
   repositoryName: "sdlcRepositoryName",
   repositoryUrl: "sdlcRepositoryUrl",
-  // The Actor, from backend context only: sdlc-repository-access sends these for the access check.
+  // The Actor, from backend context only.
   workspaceId: "sdlcWorkspaceId",
   actorUserId: "sdlcActorUserId",
 } as const;

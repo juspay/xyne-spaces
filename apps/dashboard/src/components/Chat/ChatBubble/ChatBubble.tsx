@@ -1038,14 +1038,15 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
         conversationId={messageConversationId}
       />
     ) : null;
-  // A Claw agent's "passkey required" reply to this user's mention: set up the passkey and start
-  // it. Only from an agent (Spaces makes AGENT users only for Claw principals): another app's
-  // message can't put a Claw passkey prompt in front of the user.
+  // A Claw agent's "approval required" reply to this user's message: approve this browser (setting
+  // up a passkey first if they have none) and start it. Only from an agent (Spaces makes AGENT
+  // users only for Claw principals): another app's message can't put a Claw prompt in front of
+  // the user.
   const clawApproval =
     sender?.userType === UserType.AGENT ? clawApprovalFor(metadata, user?.id) : undefined;
   const clawApprovalButton = clawApproval ? (
     <ClawDeviceApproval
-      label='Set up passkey and run'
+      label={clawApproval.passkey ? 'Approve and run' : 'Set up passkey and run'}
       doneText='Approved. The agent is picking up your message.'
       onApproved={() => startAfterApproval(clawApproval)}
     />

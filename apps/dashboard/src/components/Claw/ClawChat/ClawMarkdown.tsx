@@ -6,6 +6,7 @@ import remarkBreaks from 'remark-breaks';
 import type { Components } from 'react-markdown';
 import type { Element } from 'hast';
 import { cn } from '../../../utils/classNames';
+import { AnswerImage } from '../../Markdown/AnswerImage';
 import {
   buildClawCitationToolNumbers,
   linkifyAndGroupClawCitations,
@@ -49,6 +50,8 @@ function ClawMarkdownLink({
 }
 
 const components: Components = {
+  // Only our own images load; a remote one becomes a link (AnswerImage).
+  img: AnswerImage,
   p: ({ children }: { children?: ReactNode } & ExtraProps): ReactElement => (
     <p className='mb-2 whitespace-pre-wrap wrap-break-word last:mb-0'>{children}</p>
   ),

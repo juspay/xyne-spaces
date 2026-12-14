@@ -25,7 +25,7 @@ vi.mock("../lib/spaces-bot.js", () => ({ getAgentBotAuth: vi.fn(), spacesBotUrl:
 vi.mock("../lib/run-control.js", () => ({ runFor: mocks.runFor }));
 vi.mock("../lib/service-assertion.js", () => ({ serviceAuthHeaders: () => ({}) }));
 
-import { retryNowByToken } from "./provider-retry-worker.js";
+import { rerun, retryNowByToken } from "./provider-retry-worker.js";
 
 const redispatch = { userId: "claw-user-1", task: "hi", agentSlug: "a", orgId: "o", conversationId: "c-1", channelId: "ch" };
 function stored(extra: Record<string, unknown> = {}): void {
@@ -43,11 +43,11 @@ describe("Retry now", () => {
 
   it("starts the run again with the user's device signature from the original run", async () => {
     mocks.runFor.mockResolvedValue({ ok: true, sessionId: "s" });
-    stored({ runApproval: "dev.payload.sig" });
+    stored({ runApproval: "dev.payload.sig", message: "msg-1" });
     expect(await retryNowByToken("tok")).toBe(true);
     expect(mocks.runFor).toHaveBeenCalledWith(
       expect.objectContaining({ conversationId: "c-1", userId: "claw-user-1" }),
-      { userId: "claw-user-1", browser: { deviceSignature: "dev.payload.sig" } },
+      { userId: "claw-user-1", browser: { deviceSignature: "dev.payload.sig", signed: { message: "msg-1" } } },
     );
   });
 
@@ -56,5 +56,18 @@ describe("Retry now", () => {
     stored();
     expect(await retryNowByToken("tok")).toBe(false);
     expect(mocks.runFor.mock.calls[0]?.[1]).toEqual({ userId: "claw-user-1" });
+  });
+});
+
+describe("rerun", () => {
+  beforeEach(() => mocks.runFor.mockReset());
+
+  it("starts the card's run with the signature the browser just made, for the message it names", async () => {
+    mocks.runFor.mockResolvedValue({ ok: true, sessionId: "s" });
+    await rerun({ ...redispatch, message: "msg-1", runApproval: "old.sig.x" }, "dev.payload.sig");
+    expect(mocks.runFor.mock.calls[0]?.[1]).toEqual({
+      userId: "claw-user-1",
+      browser: { deviceSignature: "dev.payload.sig", signed: { message: "msg-1" } },
+    });
   });
 });

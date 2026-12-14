@@ -22,7 +22,7 @@ describe("mergeSdlcToolProfile", () => {
     const merged = mergeSdlcToolProfile(agent, profile, { interactive: true });
     const tools = merged["tools"] as Record<string, string[]>;
     expect(tools["direct"]).toEqual(expect.arrayContaining(["jira-search", SDLC_TOOL_NAMES.writeArtifact]));
-    expect(tools["custom"]).toEqual(expect.arrayContaining(["genius-analytics", "sdlc-repository-access"]));
+    expect(tools["custom"]).toEqual(expect.arrayContaining(["genius-analytics"]));
     expect(tools["subagents"]).toEqual(expect.arrayContaining(["spaces", "github"]));
     expect(new Set(tools["direct"]).size).toBe(tools["direct"]!.length);
   });

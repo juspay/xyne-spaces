@@ -3,7 +3,7 @@
  *
  * The sender approved their browser from the agent's "passkey required" reply (lib/approval-retry.ts):
  * start the mention the data plane refused, with the signature their browser just made for its
- * conversation. Browser sessions only, and only the mention's sender.
+ * conversation and message. Browser sessions only, and only the mention's sender.
  */
 import { Router, type Request, type Response } from "express";
 import { z } from "zod";
@@ -43,7 +43,8 @@ router.post("/", async (req: Request, res: Response) => {
     return;
   }
   const { retry, context } = kept;
-  const started = await rerun({ ...retry, runApproval: body.data.deviceSignature });
+  // The signature names the mention's conversation and message (`retry.message`).
+  const started = await rerun(retry, body.data.deviceSignature);
   if (!started.ok) {
     log.warn(`[approval-retry] refused conv=${retry.conversationId}: ${started.error}`);
     await returnApprovalRetry(body.data.token, kept).catch(() => {});
@@ -52,7 +53,11 @@ router.post("/", async (req: Request, res: Response) => {
   }
   // Where the run's answer goes (the result and progress callbacks look it up by session).
   if (context) {
-    await setSession(started.sessionId, { ...context, runApproval: body.data.deviceSignature }).catch((err) =>
+    await setSession(started.sessionId, {
+      ...context,
+      runApproval: body.data.deviceSignature,
+      ...(retry.message ? { runMessage: retry.message } : {}),
+    }).catch((err) =>
       log.warn(`[approval-retry] session context not saved session=${started.sessionId}: ${errMsg(err)}`),
     );
   }

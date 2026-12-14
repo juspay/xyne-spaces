@@ -72,7 +72,7 @@
 * Opening more actions for stored message "message-delete" in dm "dm-1" for user "user-1"
 * clicking on "[data-testid='hover-action-delete-message']"
 * clicking on "[data-testid='confirm-delete-message']"
-* waiting for zero sync to settle fast
+* waiting for sync engine to settle fast
 * verifying stored user "user-1" dm "dm-1" message "message-delete" is not visible in "[data-testid='chat-message-list']"
 * switching to temp browser "user2-browser-1"
 * verifying stored user "user-1" dm "dm-1" message "message-delete" is not visible in "[data-testid='chat-message-list']"
@@ -88,7 +88,7 @@
 * opening baseline DM for user "user-2"
 * waiting for stored user "user-1" dm "dm-1" message "message-react" to appear in virtuoso list
 * clicking hover action "[data-testid^='inline-quick-reaction-']" on stored user "user-1" dm "dm-1" message "message-react" in "[data-testid='chat-message-list']"
-* waiting for zero sync to settle fast
+* waiting for sync engine to settle fast
 * verifying "[data-testid='message-reaction-chip']" is visible on stored user "user-1" dm "dm-1" message "message-react" in "[data-testid='chat-message-list']"
 * switching to main browser
 * verifying "[data-testid='message-reaction-chip']" is visible on stored user "user-1" dm "dm-1" message "message-react" in "[data-testid='chat-message-list']"
@@ -115,7 +115,7 @@
 * Sending stored message "message-pin" in dm "dm-1" for user "user-1"
 * Opening more actions for stored message "message-pin" in dm "dm-1" for user "user-1"
 * clicking on "[data-testid='hover-action-pin-message']"
-* waiting for zero sync to settle fast
+* waiting for sync engine to settle fast
 * switching to temp browser "user2-browser-1"
 * opening baseline DM for user "user-2"
 * waiting for stored user "user-1" dm "dm-1" message "message-pin" to appear in virtuoso list
@@ -132,7 +132,7 @@
 * Sending stored message "message-bookmark" in dm "dm-1" for user "user-1"
 * Opening more actions for stored message "message-bookmark" in dm "dm-1" for user "user-1"
 * clicking on "[data-testid='hover-action-add-bookmark']"
-* waiting for zero sync to settle fast
+* waiting for sync engine to settle fast
 * Opening more actions for stored message "message-bookmark" in dm "dm-1" for user "user-1"
 * waiting for "[data-testid='hover-action-remove-bookmark']" to appear
 * pressing "Escape"

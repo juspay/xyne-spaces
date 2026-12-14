@@ -6,7 +6,8 @@
  * conversation and sends the token back (routes/approval-retry.ts); the run starts then, as
  * theirs, with that signature.
  *
- * Only what a capacity retry keeps (RetryRedispatch): the message's attachments don't carry over.
+ * Only what a capacity retry keeps (RetryRedispatch), with the message the sender's browser signs
+ * at the card (`message`, its Spaces id): the message's attachments don't carry over.
  * With it, the session context the mention would have run with (where to post its answer), saved
  * for the new run's session when it starts.
  */
@@ -20,6 +21,23 @@ const PREFIX = "approval-retry:";
 const TTL_SECONDS = 24 * 60 * 60;
 
 export type ApprovalRetry = Omit<RetryRedispatch, "runApproval">;
+
+/**
+ * The agent's reply to a mention the data plane refused for want of the sender's approval.
+ * `passkey`: they have one, so their browser only has to approve this run (the dashboard's button
+ * says "Approve and run"); otherwise they set one up first. `retry`: the reply carries the
+ * button (a kept ApprovalRetry); without it they send the message again.
+ */
+export function runApprovalNotice(a: { passkey: boolean; retry: boolean; settingsUrl: string }): string {
+  if (a.passkey) {
+    return a.retry
+      ? "Approve this run from your browser and I'll pick up your message."
+      : "Approve this run from your browser: send your message again from Spaces in a browser you use with Claw.";
+  }
+  return a.retry
+    ? "A passkey is required before I can run for you. Set it up below and I'll pick up your message."
+    : `A passkey is required before I can run for you. Set it up in [Claw settings](${a.settingsUrl}), then mention me again.`;
+}
 
 interface Kept {
   retry: ApprovalRetry;
