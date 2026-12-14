@@ -29,7 +29,7 @@
 * waiting for network to be idle fast
 * waiting for "[data-testid='chat-list-loading']" to disappear fast
 * waiting for "[data-testid='virtuoso-item-list']" to appear fast
-* waiting for zero sync to settle fast
+* waiting for sync engine to settle fast
 * verifying stored user <userAlias> dm <dmAlias> message <messageAlias> is visible in "[data-testid='virtuoso-item-list']"
 
 # Sending stored message <messageAlias> in channel <channelAlias> for user <userAlias>
@@ -53,7 +53,7 @@
 * waiting for network to be idle fast
 * waiting for "[data-testid='chat-list-loading']" to disappear fast
 * waiting for "[data-testid='virtuoso-item-list']" to appear fast
-* waiting for zero sync to settle fast
+* waiting for sync engine to settle fast
 * verifying stored user <userAlias> channel <channelAlias> message <messageAlias> is visible in "[data-testid='virtuoso-item-list']"
 
 

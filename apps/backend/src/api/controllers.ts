@@ -113,7 +113,6 @@ export { callController } from '@/controllers/callController';
 export { channelController } from '@/controllers/channelController';
 export { channelsDeskController } from '@/controllers/channelsDeskController';
 export { collectionController } from '@/controllers/collectionController';
-export { clawCollectionItems } from '@/api/collections/claw/claw.controller';
 export { csatController } from '@/controllers/csatController';
 export { customEmojiController } from '@/controllers/customEmojiController';
 export { deleteCustomInstruction, getCustomInstruction, saveCustomInstruction } from '@/controllers/customInstructionController';
@@ -157,6 +156,7 @@ export { clawChannelInfo, clawListChannels } from '@/api/channels/claw/claw.cont
 export { clawAttachmentsFromConversation, clawBoardFields, clawBulkTags, clawCanvasFromThread, clawFlowGroupBacklog, clawFlowGroupSkip, clawFlowRunExportPdf, clawKanbanCounts, clawKanbanTrackCounts, clawLatestEmailTags, clawMerge, clawMyBoardIds, clawReleaseReportPublish, clawUnmerge, clawUpdateTicket, clawWorkflowMetrics, clawCreateTicket, clawListTickets, clawTicketRefs, clawGetTicket } from '@/api/tickets/claw/claw.controller';
 export { ticketCreate, ticketUpdate } from '@/api/tickets/tickets.controller';
 export { clawQueryIntent, clawSearch, clawVespaSchema } from '@/api/vespa-search/claw/claw.controller';
+export { clawAccessibleCollections, clawCollectionItems, clawDownloadCollectionItem } from '@/api/collections/claw/claw.controller';
 export {
   clawAgentCancel,
   clawAgentProgress,

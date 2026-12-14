@@ -36,7 +36,7 @@
 * Sending stored message "message-pin" in channel "channel-1" for user "admin-1"
 * opening more actions for stored user "admin-1" channel "channel-1" message "message-pin"
 * clicking on "[data-testid='hover-action-pin-message']"
-* waiting for zero sync to settle fast
+* waiting for sync engine to settle fast
 * verifying message menu action "[data-testid='hover-action-unpin-message']" is visible for stored user "admin-1" channel "channel-1" message "message-pin"
 * clicking on "[data-testid='hover-action-unpin-message']"
 
@@ -49,10 +49,10 @@
 * Sending stored message "message-bookmark" in channel "channel-1" for user "admin-1"
 * opening more actions for stored user "admin-1" channel "channel-1" message "message-bookmark"
 * clicking on "[data-testid='hover-action-add-bookmark']"
-* waiting for zero sync to settle fast
+* waiting for sync engine to settle fast
 * verifying message menu action "[data-testid='hover-action-remove-bookmark']" is visible for stored user "admin-1" channel "channel-1" message "message-bookmark"
 * clicking on "[data-testid='hover-action-remove-bookmark']"
-* waiting for zero sync to settle fast
+* waiting for sync engine to settle fast
 * verifying message menu action "[data-testid='hover-action-add-bookmark']" is visible for stored user "admin-1" channel "channel-1" message "message-bookmark"
 
 ## Admin marks a channel message unread
@@ -102,5 +102,5 @@
 * opening more actions for stored user "admin-1" channel "channel-1" message "message-delete"
 * clicking on "[data-testid='hover-action-delete-message']"
 * clicking on "[data-testid='confirm-delete-message']"
-* waiting for zero sync to settle fast
+* waiting for sync engine to settle fast
 * verifying stored user "admin-1" channel "channel-1" message "message-delete" is deleted

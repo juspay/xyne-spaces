@@ -24,7 +24,7 @@ services:
       redis:
         condition: service_healthy
         required: true
-      zero-cache:
+      sync-engine:
         condition: service_healthy
         required: true
     env_file:
@@ -32,8 +32,10 @@ services:
         required: true
     # CI proxies must bypass in-stack hosts; clients read either variable casing.
     environment:
-      NO_PROXY: localhost,127.0.0.1,backend,dashboard,zero-cache,livekit,fake-gcs,ysweet,superposition,host.docker.internal
-      no_proxy: localhost,127.0.0.1,backend,dashboard,zero-cache,livekit,fake-gcs,ysweet,superposition,host.docker.internal
+      NO_PROXY: localhost,127.0.0.1,backend,dashboard,sync-engine,livekit,fake-gcs,ysweet,superposition,host.docker.internal
+      no_proxy: localhost,127.0.0.1,backend,dashboard,sync-engine,livekit,fake-gcs,ysweet,superposition,host.docker.internal
+      # The server_token of ysweet's test-only `y-sweet gen-auth` pair below.
+      Y_SWEET_SERVER_TOKEN: AAAghMOh3hLgYRq6pZVKPW0HkdaDRpHUoRz3G3ECgkFxW7o
     healthcheck:
       interval: 5s
       retries: 60
@@ -59,10 +61,15 @@ services:
       dockerfile: apps/backend/Dockerfile.test
     command: sh -c "pnpm run db:push && pnpm exec prisma db push --schema prisma-common/schema.prisma
       --accept-data-loss --skip-generate && pnpm exec prisma db execute --file prisma/migrations/20251127175400_add_ticket_xyne_id_sequence/migration.sql
-      --schema prisma/schema.prisma"
+      --schema prisma/schema.prisma && pnpm exec tsx scripts/seed-acl.ts"
     container_name: ${COMPOSE_PROJECT_NAME:-xyne}-backend-migrate
+    # seed-acl creates the ACL resources (TICKETS, CANVASES, ...) that logins grant permissions on,
+    # as the Helm migration Job and the dev setup do; it initialises the Redis-backed vespa queue.
     depends_on:
       postgres:
+        condition: service_healthy
+        required: true
+      redis:
         condition: service_healthy
         required: true
     env_file:
@@ -84,8 +91,8 @@ services:
       - path: ./apps/dashboard/.env.test
         required: true
     environment:
-      NO_PROXY: localhost,127.0.0.1,backend,dashboard,zero-cache,livekit,fake-gcs,ysweet,superposition,host.docker.internal
-      no_proxy: localhost,127.0.0.1,backend,dashboard,zero-cache,livekit,fake-gcs,ysweet,superposition,host.docker.internal
+      NO_PROXY: localhost,127.0.0.1,backend,dashboard,sync-engine,livekit,fake-gcs,ysweet,superposition,host.docker.internal
+      no_proxy: localhost,127.0.0.1,backend,dashboard,sync-engine,livekit,fake-gcs,ysweet,superposition,host.docker.internal
     healthcheck:
       interval: 5s
       retries: 24
@@ -207,8 +214,8 @@ services:
     environment:
       - LIVEKIT_API_KEY=localdevkey
       - LIVEKIT_API_SECRET=localdevsecret
-      - NO_PROXY=localhost,127.0.0.1,backend,dashboard,zero-cache,livekit,fake-gcs,ysweet,superposition,host.docker.internal
-      - no_proxy=localhost,127.0.0.1,backend,dashboard,zero-cache,livekit,fake-gcs,ysweet,superposition,host.docker.internal
+      - NO_PROXY=localhost,127.0.0.1,backend,dashboard,sync-engine,livekit,fake-gcs,ysweet,superposition,host.docker.internal
+      - no_proxy=localhost,127.0.0.1,backend,dashboard,sync-engine,livekit,fake-gcs,ysweet,superposition,host.docker.internal
     healthcheck:
       interval: 5s
       retries: 5
@@ -396,6 +403,38 @@ services:
     ports:
       - ${SUPERPOSITION_BIND_PORT:-9999}:8080
     restart: unless-stopped
+  # One-shot: creates what the sync engine needs in the fresh database (mutation
+  # tables, publication, schema-change triggers). See docker/streamgres-init.sh.
+  sync-init:
+    command:
+      - sh
+      - /streamgres-init.sh
+    container_name: ${COMPOSE_PROJECT_NAME:-xyne}-sync-init
+    depends_on:
+      backend-migrate:
+        condition: service_completed_successfully
+        required: true
+      postgres:
+        condition: service_healthy
+        required: true
+    environment:
+      PGDATABASE: xyne_dev_db
+      PGHOST: postgres
+      PGPASSWORD: xyne123
+      PGUSER: xyne
+    image: mirror.gcr.io/library/postgres:16-alpine
+    networks:
+      default: null
+    restart: 'no'
+    volumes:
+      - read_only: true
+        source: ./docker/streamgres-init.sh
+        target: /streamgres-init.sh
+        type: bind
+      - read_only: true
+        source: ./streamgres/scripts/sql
+        target: /streamgres-sql
+        type: bind
   transcription-agent:
     build:
       context: ./apps/backend/python-agent
@@ -505,13 +544,13 @@ services:
       CI: true
       COREPACK_ENABLE_DOWNLOAD_PROMPT: 0
       DASHBOARD_URL: http://dashboard:5173
-      NO_PROXY: localhost,127.0.0.1,backend,dashboard,zero-cache,livekit,fake-gcs,ysweet,superposition,host.docker.internal
+      NO_PROXY: localhost,127.0.0.1,backend,dashboard,sync-engine,livekit,fake-gcs,ysweet,superposition,host.docker.internal
       NODE_NO_WARNINGS: 1
       NPM_CONFIG_CONFIRM_MODULES_PURGE: false
       NPM_CONFIG_LOGLEVEL: error
       NPM_CONFIG_VERIFY_DEPS_BEFORE_RUN: false
       TEST_ENV: test
-      no_proxy: localhost,127.0.0.1,backend,dashboard,zero-cache,livekit,fake-gcs,ysweet,superposition,host.docker.internal
+      no_proxy: localhost,127.0.0.1,backend,dashboard,sync-engine,livekit,fake-gcs,ysweet,superposition,host.docker.internal
     networks:
       default: null
     profiles:
@@ -554,20 +593,18 @@ services:
     entrypoint:
       - y-sweet
     environment:
+      # A test-only `y-sweet gen-auth` pair, as production's ysweet_auth / ysweet_server_token
+      # (deployment/docs/reference/secrets.md); y-sweet checks canvas access with the backend.
+      - Y_SWEET_AUTH=bYYp3eq0ayQHN_t41KX9uOxSkLqfeo78bbfC6N3U
+      - Y_SWEET_SERVER_TOKEN=AAAghMOh3hLgYRq6pZVKPW0HkdaDRpHUoRz3G3ECgkFxW7o
+      - Y_SWEET_BACKEND_URL=http://backend:3001
       - Y_SWEET_OTEL_ENDPOINT=${Y_SWEET_OTEL_ENDPOINT:-http://otel-collector:4318/v1/metrics}
       - Y_SWEET_OTEL_SERVICE_NAME=${Y_SWEET_OTEL_SERVICE_NAME:-y-sweet}
       - Y_SWEET_OTEL_PUSH_INTERVAL=${Y_SWEET_OTEL_PUSH_INTERVAL:-30}
+    # The image has no shell or HTTP client to probe with; Helm checks GET /ready instead.
     healthcheck:
-      interval: 30s
-      retries: 3
-      start_period: 10s
-      test:
-        - CMD
-        - bash
-        - -c
-        - timeout 5 bash -c '</dev/tcp/localhost/8080'
-      timeout: 10s
-    image: ghcr.io/juspay/y-sweet:sha-221d5af
+      disable: true
+    image: ghcr.io/juspay/y-sweet:sha-3e04f40
     networks:
       default: null
     ports:
@@ -578,63 +615,56 @@ services:
         target: /data
         type: volume
         volume: {}
-  zero-cache:
-    container_name: ${COMPOSE_PROJECT_NAME:-xyne}-zero-cache
+  # The sync engine is Streamgres (./streamgres), which speaks the Zero client's
+  # protocol. Settings mirror helm-charts/charts/xyne-sync/values.yaml.
+  sync-engine:
+    build:
+      args:
+        BASE_REGISTRY: mirror.gcr.io/library
+      context: ./streamgres
+      dockerfile: docker/server/Dockerfile
+    container_name: ${COMPOSE_PROJECT_NAME:-xyne}-sync-engine
     depends_on:
-      backend-migrate:
-        condition: service_completed_successfully
-        required: true
       postgres:
         condition: service_healthy
         required: true
-    env_file:
-      - path: ./apps/backend/.env.local
-        required: false
+      sync-init:
+        condition: service_completed_successfully
+        required: true
     environment:
-      - ZERO_UPSTREAM_DB=postgresql://xyne:xyne123@postgres:5432/xyne_dev_db
-      - ZERO_CVR_DB=postgresql://xyne:xyne123@postgres:5432/xyne_dev_db
-      - ZERO_CHANGE_DB=postgresql://xyne:xyne123@postgres:5432/xyne_dev_db
-      - ZERO_REPLICA_FILE=/var/zero/replica.db
-      - ZERO_LOG_LEVEL=info
-      - ZERO_ADMIN_PASSWORD=dev-admin-password
-      - ZERO_MUTATE_URL=http://backend:3001/api/zero/push
-      - ZERO_QUERY_URL=http://backend:3001/api/zero/query
-      - ZERO_QUERY_FORWARD_COOKIES=true
-      - ZERO_MUTATE_FORWARD_COOKIES=true
-      - ZERO_CVR_MAX_CONNS=30
-      - ZERO_UPSTREAM_MAX_CONNS=30
-      - ZERO_NUM_SYNC_WORKERS=10
-      - NODE_ENV=development
-      - ZERO_PORT=4848
+      - STREAMGRES_PG_DSN=postgresql://xyne:xyne123@postgres:5432/xyne_dev_db
+      - STREAMGRES_QUERY_URL=http://backend:3001/api/zero/query
+      - STREAMGRES_MUTATE_URL=http://backend:3001/api/zero/push
+      - STREAMGRES_FORWARD_COOKIES=true
+      # The dashboard connects through its same-origin /zero proxy, which keeps the path.
+      - STREAMGRES_BASE_PATH=/zero
+      - STREAMGRES_APP_ID=zero
+      - STREAMGRES_SHARD=0
+      - STREAMGRES_SCHEMAS=public,zero_0
+      - STREAMGRES_PUBLICATION=xyne_sync_pub
+      - STREAMGRES_GROUP_TTL_MS=60000
+      - STREAMGRES_LOG=info
       - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
-      - OTEL_RESOURCE_ATTRIBUTES=service.name=zero-cache,service.version=1.9.0
-      - OTEL_NODE_RESOURCE_DETECTORS=env,host,os
-    extra_hosts:
-      - host.containers.internal:host-gateway
+      - OTEL_EXPORTER_OTLP_PROTOCOL=http/json
+      - OTEL_SERVICE_NAME=xyne-sync
+      - OTEL_RESOURCE_ATTRIBUTES=service.name=xyne-sync
     healthcheck:
       interval: 5s
-      retries: 10
+      retries: 12
       start_period: 60s
       test:
         - CMD
-        - wget
-        - -Y
-        - 'off'
-        - --spider
-        - -q
-        - http://localhost:4848/
+        - curl
+        - -fsS
+        - --noproxy
+        - '*'
+        - http://localhost:4848/health
       timeout: 3s
-    image: mirror.gcr.io/rocicorp/zero:1.9.0
     networks:
       default: null
     ports:
-      - ${ZERO_BIND_PORT_1:-4848}:4848
-      - ${ZERO_BIND_PORT_2:-4849}:4849
-    volumes:
-      - source: zero_cache_data
-        target: /var/zero
-        type: volume
-        volume: {}
+      - ${SYNC_ENGINE_BIND_PORT:-4848}:4848
+    stop_grace_period: 30s
 volumes:
   fake_gcs_data:
     driver: local
@@ -657,6 +687,4 @@ volumes:
   victoriametrics_data:
     driver: local
   ysweet_data:
-    driver: local
-  zero_cache_data:
     driver: local

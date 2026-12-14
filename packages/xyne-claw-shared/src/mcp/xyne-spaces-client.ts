@@ -191,11 +191,11 @@ const APP_ROUTE_MOUNTS = [
   "/api/activity/claw",
   "/api/projects/claw",
   "/api/boards/claw",
-  "/api/collections/claw",
   // Not all of /api/automations/claw: its /agents route reads only a user's session.
   "/api/automations/claw/workflows",
   "/api/automations/claw/workflow-stats",
   "/api/vespaSearch/claw",
+  "/api/collections/claw",
   "/api/dashboard/claw",
   "/api/desk-metrics/claw",
   "/api/memory/claw",
