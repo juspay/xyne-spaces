@@ -35,6 +35,7 @@ import { cn } from '../../../utils/classNames';
 import { copyTextToClipboard } from '../../../utils/clipboardUtils';
 import { formatRelativeTime, formatTimeAmPm, formatTimeUntil } from '../../../utils/dateUtils';
 import { GoogleCalendarIcon, MicrosoftIcon } from '../../../routes/CallHistoryScreen/CalendarIcons';
+import { MeetBotControl } from './MeetBotControl';
 import {
   type Call,
   type CallParticipant,
@@ -690,6 +691,9 @@ const CallDetailSidebarView = ({
             Join call
           </a>
         )}
+
+        {/* Xyne Automatic, the Meet bot: send it in to take notes, or ask it to leave. */}
+        {isGoogleCalendar && meetLink && <MeetBotControl callId={call.id} isEnded={isEnded} />}
 
         {/* A calendar meeting's own page: shows its Google Meet transcript once Xyne has fetched it. */}
         {isExternalCalendar && (

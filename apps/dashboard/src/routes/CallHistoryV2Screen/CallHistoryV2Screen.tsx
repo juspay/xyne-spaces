@@ -6,6 +6,7 @@ import {
   PlusDefault as Plus,
   FilterFunnel,
   SearchDefault as SearchIcon,
+  VideoCallPlus,
 } from '@xyne/icons';
 import { format } from 'date-fns';
 import {
@@ -29,6 +30,10 @@ import { CallConfirmationModal } from '../../components/Call/CallConfirmationMod
 import { DeleteCallModal } from '../../components/Call/DeleteCallModal';
 import { InstantCallModal } from '../../components/Call/InstantCallModal/InstantCallModal';
 import { ScheduleCallModal } from '../../components/Call/ScheduleCallModal/ScheduleCallModal';
+import {
+  MeetNotetakerDialog,
+  useMeetNotetakerEnabled,
+} from '../CallHistoryScreen/MeetNotetakerDialog';
 import { useActiveUserSearch, useUsers } from '../../hooks/useUsers';
 import { useAllChannels } from '../../hooks/useChannels';
 import { useMarkMissedCallsReadOnVisit } from '../../hooks/useMissedCallCount';
@@ -94,6 +99,8 @@ const CallHistoryV2Screen = (): ReactElement => {
   }, []);
 
   const [isScheduleModalOpen, setIsScheduleModalOpen] = useState(false);
+  const [isMeetNotetakerOpen, setIsMeetNotetakerOpen] = useState(false);
+  const meetNotetakerEnabled = useMeetNotetakerEnabled();
   const [isInstantCallModalOpen, setIsInstantCallModalOpen] = useState(false);
   const [externalChatCallId, setExternalChatCallId] = useState<string | null>(null);
   const [showAskAIContextModal, setShowAskAIContextModal] = useState(false);
@@ -804,6 +811,7 @@ const CallHistoryV2Screen = (): ReactElement => {
       <StartCallPill
         onInstantCall={() => setIsInstantCallModalOpen(true)}
         onScheduleCall={() => setIsScheduleModalOpen(true)}
+        {...(meetNotetakerEnabled && { onAddMeetNotetaker: () => setIsMeetNotetakerOpen(true) })}
       />
 
       <ParticipantsModal
@@ -821,6 +829,7 @@ const CallHistoryV2Screen = (): ReactElement => {
         subtitle={confirmModalConfig.subtitle}
       />
 
+      <MeetNotetakerDialog open={isMeetNotetakerOpen} onOpenChange={setIsMeetNotetakerOpen} />
       <ScheduleCallModal
         isOpen={isScheduleModalOpen}
         onClose={() => setIsScheduleModalOpen(false)}
@@ -921,9 +930,15 @@ const NoFilteredCalls = ({
 interface StartCallPillProps {
   onInstantCall: () => void;
   onScheduleCall: () => void;
+  /** Present only when the Meet notetaker is enabled. */
+  onAddMeetNotetaker?: () => void;
 }
 
-const StartCallPill = ({ onInstantCall, onScheduleCall }: StartCallPillProps): ReactElement => {
+const StartCallPill = ({
+  onInstantCall,
+  onScheduleCall,
+  onAddMeetNotetaker,
+}: StartCallPillProps): ReactElement => {
   const [isOpen, setIsOpen] = useState(false);
 
   return (
@@ -1000,6 +1015,33 @@ const StartCallPill = ({ onInstantCall, onScheduleCall }: StartCallPillProps): R
               </span>
             </span>
           </Button>
+          {onAddMeetNotetaker && (
+            <Button
+              variant='ghost'
+              size='inline'
+              aria-haspopup='dialog'
+              data-testid='add-meet-notetaker-option'
+              data-track-category='CALLS'
+              data-track-name='add-meet-notetaker'
+              onClick={() => {
+                setIsOpen(false);
+                onAddMeetNotetaker();
+              }}
+              className='w-full items-start gap-3 rounded-xl p-2.5 text-left'
+            >
+              <span className='flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground'>
+                <VideoCallPlus className='size-4' />
+              </span>
+              <span className='min-w-0'>
+                <span className='block text-sm font-semibold tracking-tight text-foreground'>
+                  Add notetaker to a meeting
+                </span>
+                <span className='mt-0.5 block whitespace-normal text-xs font-normal text-muted-foreground'>
+                  Xyne Automatic joins a Google Meet and takes notes.
+                </span>
+              </span>
+            </Button>
+          )}
         </div>
       </Popover>
     </div>

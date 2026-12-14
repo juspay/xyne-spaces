@@ -1,6 +1,7 @@
 import { internalApi } from '@xyne/spec';
 import { implement } from '@/framework/api';
 import { emailLogin } from './internal-api/auth/auth.controller';
+import { meetBotLivekit, meetBotStatus } from './internal-api/meet-bot/meetBot.controller';
 import { orgMemberCheck } from './internal-api/org-members/org-members.controller';
 import { myTickets, searchUsers, session, transcriptReady } from './internal-api/transcription-agent/transcription-agent.controller';
 import { ysweetValidate } from './internal-api/ysweet/ysweet.controller';
@@ -21,5 +22,9 @@ export const internalRoutes = implement(internalApi, {
   },
   ysweet: {
     validate: ysweetValidate,
+  },
+  meetBot: {
+    status: meetBotStatus,
+    livekit: meetBotLivekit,
   },
 });
