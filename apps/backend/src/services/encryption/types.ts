@@ -152,11 +152,9 @@ export type SealEventTarget =
       /** Under the credential's base URL, with its query. */
       path: string;
       method?: OutboundMethod;
-      headers?: Record<string, string>;
-      timeoutSecs?: number;
     };
 
-export type OutboundMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+export type OutboundMethod = 'GET' | 'POST';
 
 /**
  * A canvas whose text the egress proxy puts in place of `{{canvasRef:<nonce>:N}}` in `body`. `content` is

@@ -221,11 +221,8 @@ export interface CredentialRequest {
   method?: OutboundMethod;
   /** Under the credential's base URL, starting with `/`, with its query. */
   path: string;
-  /** Extra headers (never Authorization: the credential sets it). */
-  headers?: Record<string, string>;
   /** The JSON body, boxes included; ignored for GET. */
   body?: unknown;
-  timeoutMs?: number;
   /** For logs and metrics only. */
   operation: string;
 }
@@ -262,12 +259,10 @@ export async function sendWithCredential(request: CredentialRequest): Promise<Ex
     requestId,
     path: request.path,
     method,
-    ...(request.headers ? { headers: request.headers } : {}),
-    ...(request.timeoutMs ? { timeoutSecs: Math.min(900, Math.max(1, Math.ceil(request.timeoutMs / 1000))) } : {}),
   };
   let ok = false;
   try {
-    const signal = AbortSignal.timeout(request.timeoutMs ?? config.internal.transitProxyEgressTimeoutMs);
+    const signal = AbortSignal.timeout(config.internal.transitProxyEgressTimeoutMs);
     const response = await deliverViaGateway({ operation: request.operation, target, body, workspaceId: request.workspaceId, signal });
     ok = response.status < 400;
     return response;
