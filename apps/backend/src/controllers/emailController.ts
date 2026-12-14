@@ -325,7 +325,7 @@ export class EmailController {
       let result: { threadId: string; messageId?: string };
 
       // Mock Desk short-circuit (test/dev only). When the resolved source carries
-      // mock credentials AND the DESK_MOCK_ENABLED flag is on, capture the outbound
+      // mock credentials AND the test API is on (test / dev auth), capture the outbound
       // reply into the in-memory mock mailbox instead of dispatching to a real
       // provider — whose credentials are fabricated and would fail auth. Everything
       // after this branch (DB persistence, activity, dedup) runs unchanged.
