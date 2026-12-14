@@ -37,11 +37,13 @@ const transitRegisterLimiter = rateLimit({
 
 const badPublicKey = () => new ContractError(400, { error: 'Bad request', message: 'publicKey must be a base64 P-256 point' });
 
-/** GET /transit/config: the client encryption config and the storage file chunk size. */
+/** GET /transit/config: the client encryption flags and the storage file chunk size. */
 export const transitConfig = controller(api.transit.config, async () => {
   try {
+    const { clientEncryptionEnabled, apiClientEncryptionEnabled } = await getEncryptionProvider().getClientConfig();
     return {
-      ...(await getEncryptionProvider().getClientConfig()),
+      clientEncryptionEnabled,
+      apiClientEncryptionEnabled,
       fileChunkSize: config.enc.enableStorageEncryption ? config.enc.storageFileChunkSize : 0,
     };
   } catch {

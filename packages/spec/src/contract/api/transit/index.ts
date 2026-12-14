@@ -21,7 +21,6 @@ export const transit = route('/transit', {
     path: '/config',
     response: z
       .object({
-        encryptedFields: z.record(z.string(), z.unknown()),
         clientEncryptionEnabled: z.boolean(),
         apiClientEncryptionEnabled: z.boolean(),
         fileChunkSize: z.number(),
