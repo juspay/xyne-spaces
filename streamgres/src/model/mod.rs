@@ -36,8 +36,8 @@ pub use ids::{IdMap, IdSet};
 pub use position::{Lsn, Snapshot};
 pub use query::{
     ComparisonOperator, Condition, DeleteQuery, Disjunct, Driver, InsertQuery, Join,
-    MultiTableReadQuery, Order, OrderBy, PageRead, SingleTableReadQuery, SubId, UpdateQuery, Where,
-    WriteQuery,
+    MultiTableReadQuery, Order, OrderBy, PageRead, QueryShape, SingleTableReadQuery, SubId,
+    UpdateQuery, Where, WriteQuery,
 };
 pub use numeric::Numeric;
 pub use row::{RowData, RowSchema};

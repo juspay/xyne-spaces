@@ -123,6 +123,7 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use super::{FetchKind, SingleTableIVM, SingleTableUpdate};
 use crate::model::{
@@ -454,6 +455,16 @@ impl Window {
     /// Whether `key` is held.
     fn holds(&self, key: &DataFrameKey) -> bool {
         self.held.contains_key(key)
+    }
+
+    /// The first `n` keys in best → worst order: the rows a
+    /// smaller-limit registration of the same shape needs, and no more.
+    pub(super) fn best_keys(&self, n: usize) -> Vec<DataFrameKey> {
+        self.entries
+            .iter()
+            .take(n)
+            .map(|(_, key)| key.clone())
+            .collect()
     }
 
     /// Take one key out of the entries, leaving its page state as it is
@@ -844,7 +855,7 @@ impl Window {
     /// held row whose value worsened in place past the frontier keeps its
     /// slot but is not among them: storage may hold better rows that were
     /// never fetched.
-    fn covers(&self, wanted: usize) -> bool {
+    pub(super) fn covers(&self, wanted: usize) -> bool {
         let Some(frontier) = &self.frontier else {
             return self.settled() >= wanted;
         };
@@ -1281,6 +1292,18 @@ impl SingleTableIVM {
         self.windows.get(&sub).is_some_and(Window::capped)
     }
 
+    /// The coverage frontier of `sub`'s window — the worst order value
+    /// still counted as covered, beyond which storage may hold rows this
+    /// window has not fetched — or `None` when storage is exhausted or
+    /// `sub` has no window.  The inspection view of a donor's readiness:
+    /// `Some` means the donor is covering only up to its frontier, `None`
+    /// means it holds every matching row.  Not a public API — used by
+    /// integration tests and internal audits only.
+    #[doc(hidden)]
+    pub fn frontier_of(&self, sub: SubId) -> Option<Vec<Value>> {
+        self.windows.get(&sub)?.frontier()
+    }
+
     /// The state of `sub`'s page, and the window's in words (held rows,
     /// frontier, whether a read is out): what an audit of the join layer
     /// compares its gates with. `None` for a subscription that is not a
@@ -1458,11 +1481,11 @@ impl SingleTableIVM {
         if limit == 0 {
             return;
         }
-        let mut parts = vec![query.filter.clone()];
+        let mut parts = vec![(*query.filter).clone()];
         parts.extend(threshold);
         let refill_query = SingleTableReadQuery {
             table: query.table.clone(),
-            filter: Where::AND(parts),
+            filter: Arc::new(Where::AND(parts)),
             order_by: query.order_by.clone(),
             limit,
         };

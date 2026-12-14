@@ -741,14 +741,14 @@ fn a_count_stops_at_the_cap_on_the_snapshot() {
         assert_eq!(storage.count(&alone, 2).await.expect("count"), 2);
         assert_eq!(storage.count(&alone, 10).await.expect("count"), 3);
         let none = MultiTableReadQuery::single(SingleTableReadQuery {
-            filter: Where::condition("status", ComparisonOperator::EQ, "GONE"),
+            filter: Arc::new(Where::condition("status", ComparisonOperator::EQ, "GONE")),
             ..open.clone()
         });
         assert_eq!(storage.count(&none, 10).await.expect("count"), 0);
         let under = |filter: Where, name: &str| {
             MultiTableReadQuery::new(
                 SingleTableReadQuery {
-                    filter,
+                    filter: Arc::new(filter),
                     ..open.clone()
                 },
                 vec![Join::inner(
@@ -845,7 +845,7 @@ fn an_estimate_sizes_a_tree_without_counting_it() {
         catch_up(&mut runtime, &mut stream, &[&storage]).await;
 
         let tickets = |filter: Where| SingleTableReadQuery {
-            filter,
+            filter: Arc::new(filter),
             ..names.spec().main_table
         };
         let under = |filter: Where| {
@@ -931,7 +931,7 @@ fn an_estimate_is_remembered_until_its_table_moves() {
                     .with_sizes_every(Duration::ZERO),
             );
         let open = MultiTableReadQuery::single(SingleTableReadQuery {
-            filter: Where::condition("status", ComparisonOperator::EQ, "OPEN"),
+            filter: Arc::new(Where::condition("status", ComparisonOperator::EQ, "OPEN")),
             ..names.spec().main_table
         });
         let first = storage.estimate(&open, 100_000).await.expect("estimate");

@@ -498,6 +498,7 @@ fn plan_rows(rows: &[tokio_postgres::SimpleQueryRow]) -> Result<f64, String> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
     use super::*;
     use crate::model::{
         DbColumn, DbTable, Join, Order, OrderBy, SingleTableReadQuery, ValueType,
@@ -606,7 +607,7 @@ mod tests {
     #[test]
     fn an_unnamed_edge_is_required() {
         let mut query = participants_by_channel();
-        query.main_table.filter = eq("userId", "me");
+        query.main_table.filter = Arc::new(eq("userId", "me"));
         let estimation = Estimation::new(&query, &probe_catalog()).expect("estimation");
         assert_eq!(estimation.root.terms, vec![Term::False, Term::Rows(1)]);
     }
@@ -616,7 +617,7 @@ mod tests {
     fn an_exists_naming_no_edge_is_false() {
         let mut query = participants_by_channel();
         query.main_table.filter =
-            Where::OR(vec![eq("userId", "me"), Where::exists("channelId", 3)]);
+            Arc::new(Where::OR(vec![eq("userId", "me"), Where::exists("channelId", 3)]));
         let estimation = Estimation::new(&query, &probe_catalog()).expect("estimation");
         // edge 0 unnamed (required); `EXISTS 3` false whatever edge 0 is.
         assert_eq!(estimation.root.terms, vec![Term::False, Term::Rows(1)]);

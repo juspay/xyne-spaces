@@ -941,7 +941,7 @@ mod tests {
         let channels = &root.joins[0];
         assert!(channels.is_inner);
         assert_eq!(channels.sub.main_table.table.as_str(), "channels");
-        let Where::AND(both) = &channels.sub.main_table.filter else {
+        let Where::AND(both) = &*channels.sub.main_table.filter else {
             panic!(
                 "the AND of both tests: {:?}",
                 channels.sub.main_table.filter
@@ -1096,7 +1096,7 @@ mod tests {
         let ast: Ast = serde_json::from_str(r#"{"table": "messages", "orderBy": [["createdAt", "desc"]], "start": {"row": {"createdAt": 1000}, "exclusive": true}, "limit": 5}"#).unwrap();
         let translated = translate(&ast, &catalog()).unwrap();
         assert_eq!(
-            translated.query.main_table.filter,
+            *translated.query.main_table.filter,
             Where::condition("createdAt", LT, at)
         );
         let empty: Ast = serde_json::from_str(r#"{"table": "messages", "orderBy": [["createdAt", "desc"]], "start": {"row": {"other": 1}, "exclusive": true}}"#).unwrap();
@@ -1140,7 +1140,7 @@ mod tests {
         .unwrap();
         let translated = translate(&ast, &catalog()).unwrap();
         assert_eq!(
-            translated.query.main_table.filter,
+            *translated.query.main_table.filter,
             Where::condition("createdAt", EQ, at),
             "the 1500ms the client saw is the same instant again"
         );
@@ -1182,7 +1182,7 @@ mod tests {
             }))
             .unwrap();
             assert_eq!(
-                translate(&ast, &catalog()).unwrap().query.main_table.filter,
+                *translate(&ast, &catalog()).unwrap().query.main_table.filter,
                 expected,
                 "`labels {op} NULL` is still supported"
             );
@@ -1277,7 +1277,7 @@ mod tests {
         assert_eq!(query.joins[1].main_table_column, parent_key);
         assert_eq!(query.joins[1].sub_table_column, child_key);
         assert!(query.joins[1].is_inner);
-        assert_eq!(query.main_table.filter, Where::exists(parent_key, 0));
+        assert_eq!(*query.main_table.filter, Where::exists(parent_key, 0));
     }
 
     /// A compound correlation must name the same number of columns on
