@@ -1,7 +1,7 @@
 import type { ChatDb, Exec } from '../db/open';
 import { applyPlanIn, copyOf } from '../mutations/patchStored';
 import { notifyScope } from '../scope';
-import { planOf, type OpEntry } from './kinds';
+import { planOf, rowOf, type OpEntry } from './kinds';
 import { isCommitted, opsForChannel, pendingOps, restampApplied } from './store';
 
 /**
@@ -30,7 +30,7 @@ export async function reapplyPending(exec: Exec, db: ChatDb, scope: string): Pro
  */
 export async function rollbackRejected(db: ChatDb, op: OpEntry): Promise<void> {
   const later = pendingOps(db).filter(
-    o => o.id !== op.id && o.args.messageId === op.args.messageId && isCommitted(o.id),
+    o => o.id !== op.id && rowOf(o.args) === rowOf(op.args) && isCommitted(o.id),
   );
   const restored = new Set<string>();
   await db.write(async exec => {

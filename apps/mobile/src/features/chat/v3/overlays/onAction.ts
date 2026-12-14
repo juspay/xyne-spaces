@@ -9,7 +9,7 @@ import { currentChatDb } from '../local/chatDb';
 import type { ChatDb } from '../local/db/open';
 import { mutateLocalFirst } from '../local/mutations/localFirst';
 import { pinPlan } from '../local/mutations/plans';
-import { enqueueOp } from '../local/ops/enqueue';
+import { enqueueOp, journalOp } from '../local/ops/enqueue';
 import type { MessageRowModel } from '../model/chatRow.types';
 import { channelHtmlToPlainText } from '../model/messageCopy';
 import type { MessageActionId } from './actionVisibility';
@@ -21,6 +21,8 @@ export type ActionTarget = {
   html: string;
   isForwarded: boolean;
   isBookmarked: boolean;
+  /** Before the action; a pin records the state it asks for. */
+  isPinned?: boolean;
   threadId?: string;
 };
 
@@ -35,6 +37,7 @@ export const actionTargetForModel = (
   html,
   isForwarded: model.messageType === 'FORWARDED' || isForwardedMessageXml(html),
   isBookmarked: model.isBookmarked,
+  isPinned: model.isPinned,
   ...(threadId ? { threadId } : {}),
 });
 
@@ -140,8 +143,19 @@ export const onAction = (
     return;
   }
   if (id === 'pin') {
+    const db = dbOf(deps);
+    // Queued like an edit: Zero's own copy may not hold the conversation (offline since launch).
+    if (db && target.isPinned !== undefined) {
+      const { channelId, conversationId } = target;
+      enqueueOp(
+        db,
+        { kind: 'pin', channelId, conversationId, pinned: !target.isPinned },
+        { onFail: (): void => undefined },
+      );
+      return;
+    }
     mutateLocalFirst(
-      dbOf(deps),
+      db,
       pinPlan(target.channelId, target.conversationId),
       () =>
         deps.zero.mutate(
@@ -152,22 +166,32 @@ export const onAction = (
     return;
   }
   if (id === 'bookmark' && messageId) {
+    const timestamp = deps.now();
     if (target.isBookmarked) {
-      void deps.zero.mutate(
-        mutators.bookmark.remove({
-          entityId: messageId,
-          entityType: BookmarkEntityType.MESSAGE,
-          timestamp: deps.now(),
-        }),
+      void journalOp(
+        dbOf(deps),
+        { kind: 'bookmark', messageId, mode: 'remove', timestamp },
+        deps.zero.mutate(
+          mutators.bookmark.remove({
+            entityId: messageId,
+            entityType: BookmarkEntityType.MESSAGE,
+            timestamp,
+          }),
+        ),
       );
     } else {
-      void deps.zero.mutate(
-        mutators.bookmark.add({
-          entityId: messageId,
-          entityType: BookmarkEntityType.MESSAGE,
-          bookmarkId: deps.createId(),
-          timestamp: deps.now(),
-        }),
+      const bookmarkId = deps.createId();
+      void journalOp(
+        dbOf(deps),
+        { kind: 'bookmark', messageId, mode: 'add', bookmarkId, timestamp },
+        deps.zero.mutate(
+          mutators.bookmark.add({
+            entityId: messageId,
+            entityType: BookmarkEntityType.MESSAGE,
+            bookmarkId,
+            timestamp,
+          }),
+        ),
       );
     }
     return;
@@ -182,17 +206,19 @@ export const onAction = (
   }
   if (id === 'mark-as-unread' && messageId) {
     deps.onBeforeMarkUnread?.();
+    const unread = {
+      channelId: target.channelId,
+      messageId,
+      conversationId: isThread ? (target.threadId ?? target.conversationId) : target.conversationId,
+      timestamp: deps.now(),
+    };
     runMutate(
       () =>
-        deps.zero.mutate(
-          mutators.channel.markChannelUnreadFrom({
-            channelId: target.channelId,
-            messageId,
-            conversationId: isThread
-              ? (target.threadId ?? target.conversationId)
-              : target.conversationId,
-            timestamp: deps.now(),
-          }),
+        journalOp(
+          dbOf(deps),
+          { kind: 'unread', ...unread },
+          deps.zero.mutate(mutators.channel.markChannelUnreadFrom(unread)),
+          false,
         ),
       () => {
         deps.onMarkUnreadFailure?.();

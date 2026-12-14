@@ -1,11 +1,11 @@
 import type { PromiseWithServerResult, Zero } from '@rocicorp/zero';
-import { parseReactionsMd } from '@xyne/shared';
+import { BookmarkEntityType, parseReactionsMd } from '@xyne/shared';
 
 import { mutators } from '@/src/zero/mutators';
 import { queries } from '@/src/zero/queries';
 
 import type { Applied, Plan } from '../mutations/patchStored';
-import { deletePlan, editPlan, reactionPlan } from '../mutations/plans';
+import { deletePlan, editPlan, pinPlan, reactionPlan } from '../mutations/plans';
 
 /** What a row mutation does, in the terms of its mutator; enough to redo it after a restart. */
 export type OpArgs =
@@ -23,7 +23,27 @@ export type OpArgs =
       /** Fixed at enqueue so a resend names the same rows the first send did. */
       reactionId?: string;
       countId?: string;
-    };
+    }
+  // Pin: the end state wanted; its mutator is a toggle, so the server is read before each send.
+  | { kind: 'pin'; channelId: string; conversationId: string; pinned: boolean }
+  // Below: bookmark, mark-unread and read position go to Zero at once and are recorded until the
+  // server answers (`journalOp`).
+  | {
+      kind: 'bookmark';
+      messageId: string;
+      mode: 'add' | 'remove' | 'update';
+      timestamp: number;
+      bookmarkId?: string;
+      metadata?: unknown;
+    }
+  | {
+      kind: 'unread';
+      channelId: string;
+      messageId: string;
+      conversationId: string;
+      timestamp: number;
+    }
+  | { kind: 'read'; channelId: string; conversationId?: string; timestamp: number };
 
 /**
  * queued: stored, not handed to Zero (offline, rebuilt client, or waiting its turn on the row).
@@ -63,10 +83,37 @@ export const planOf = (args: OpArgs): Plan | null => {
         userId: args.userId,
         action: args.action,
       });
+    case 'pin':
+      return pinPlan(args.channelId, args.conversationId, args.pinned);
+    default:
+      return null;
   }
 };
 
-export const channelOf = (args: OpArgs): string | null => args.channelId ?? null;
+export const channelOf = (args: OpArgs): string | null =>
+  'channelId' in args ? (args.channelId ?? null) : null;
+
+/** The server row an op changes: ops on one row are sent one at a time, oldest first. */
+export const rowOf = (args: OpArgs): string => {
+  switch (args.kind) {
+    case 'pin':
+      return `pin:${args.conversationId}`;
+    case 'bookmark':
+      return `bookmark:${args.messageId}`;
+    case 'read':
+    case 'unread':
+      return `read:${args.channelId}`;
+    default:
+      return args.messageId;
+  }
+};
+
+/** A new record of this kind leaves nothing for the older ops on its row to do (an update does). */
+export const supersedes = (args: OpArgs): boolean =>
+  args.kind !== 'bookmark' || args.mode !== 'update';
+
+/** Read the server before the first send too: a pin's mutator flips whatever the server holds. */
+export const checksServerFirst = (args: OpArgs): boolean => args.kind === 'pin';
 
 export function mutateOp(zero: Zero, args: OpArgs): PromiseWithServerResult {
   switch (args.kind) {
@@ -87,12 +134,82 @@ export function mutateOp(zero: Zero, args: OpArgs): PromiseWithServerResult {
           countId: args.countId,
         }),
       );
+    case 'pin':
+      // A toggle: sent only once the server is known not to hold `pinned` (see `serverHas`).
+      return zero.mutate(mutators.conversations.togglePin({ conversationId: args.conversationId }));
+    case 'bookmark': {
+      const entity = { entityId: args.messageId, entityType: BookmarkEntityType.MESSAGE };
+      if (args.mode === 'remove') {
+        return zero.mutate(mutators.bookmark.remove({ ...entity, timestamp: args.timestamp }));
+      }
+      if (args.mode === 'update') {
+        return zero.mutate(
+          mutators.bookmark.updateMetadata({
+            ...entity,
+            metadata: args.metadata,
+            timestamp: args.timestamp,
+          }),
+        );
+      }
+      return zero.mutate(
+        mutators.bookmark.add({
+          ...entity,
+          bookmarkId: args.bookmarkId ?? '',
+          timestamp: args.timestamp,
+          ...(args.metadata !== undefined ? { metadata: args.metadata } : {}),
+        }),
+      );
+    }
+    case 'unread':
+      return zero.mutate(
+        mutators.channel.markChannelUnreadFrom({
+          channelId: args.channelId,
+          messageId: args.messageId,
+          conversationId: args.conversationId,
+          timestamp: args.timestamp,
+        }),
+      );
+    case 'read':
+      // No draft: the one of the moment it was made may be older than the composer's now.
+      return zero.mutate(
+        mutators.channel.markChannelAsViewed({
+          channelId: args.channelId,
+          timestamp: args.timestamp,
+          ...(args.conversationId ? { conversationId: args.conversationId } : {}),
+        }),
+      );
   }
 }
 
 /** The part of a server message row the end-state check reads. */
 // eslint-disable-next-line @typescript-eslint/naming-convention -- the column's name
 export type ServerMessage = { reactions_md?: string | null };
+
+/** The part of a server conversation or channel status row the end-state check reads. */
+export type ServerRow = {
+  pinned?: boolean | null;
+  lastViewedAt?: number | null;
+  updatedAt?: number | null;
+};
+
+/**
+ * Whether the server row holds the end state of a pin or a read-position op. A missing row has
+ * nothing left to change. A read position the server holds from this time on (this op, or a later
+ * read elsewhere) must not be moved back: a mark-unread older than it is over too. Nor is one the
+ * status changed after (a later unread elsewhere moves the position back but not `updatedAt`).
+ */
+export function serverRowHas(row: ServerRow | undefined, args: OpArgs): boolean {
+  if (!row) return true;
+  switch (args.kind) {
+    case 'pin':
+      return (row.pinned === true) === args.pinned;
+    case 'read':
+    case 'unread':
+      return (row.lastViewedAt ?? 0) >= args.timestamp || (row.updatedAt ?? 0) > args.timestamp;
+    default:
+      return false;
+  }
+}
 
 /** Rejects when `work` takes longer than `ms`; the late result is dropped. */
 export function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
@@ -115,16 +232,36 @@ export function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
 export const HYDRATE_MS = 8_000;
 
 /**
- * Zero's store is in memory, and the shared edit and delete mutators read the message from it,
- * throwing when it is not loaded (a throwing client mutator is never pushed). So the message is
- * loaded first. A reaction's mutator does not need the message there.
+ * Zero's store is in memory, and the shared mutators read rows from it, throwing when one is not
+ * loaded (a throwing client mutator is never pushed). So the rows each one reads are loaded
+ * first. A reaction's mutator does not need the message there.
  */
 export async function hydrateFor(zero: Zero, args: OpArgs): Promise<void> {
-  if (args.kind === 'react') return;
-  await withTimeout(
-    zero.run(queries.messagesByIds({ messageIds: [args.messageId] }), { type: 'complete' }),
-    HYDRATE_MS,
-  );
+  const complete = { type: 'complete' } as const;
+  const work = ((): Promise<unknown>[] => {
+    switch (args.kind) {
+      case 'react':
+        return [];
+      case 'pin':
+        return [
+          zero.run(queries.getConversationById({ conversationId: args.conversationId }), complete),
+        ];
+      case 'bookmark':
+        return [zero.run(queries.userBookmarks(), complete)];
+      case 'read':
+        return [zero.run(queries.getChannelUserStatus({ channelId: args.channelId }), complete)];
+      case 'unread':
+        return [
+          zero.run(queries.getChannelUserStatus({ channelId: args.channelId }), complete),
+          zero.run(queries.messagesByIds({ messageIds: [args.messageId] }), complete),
+          zero.run(queries.getConversationById({ conversationId: args.conversationId }), complete),
+          zero.run(queries.getChannelById({ channelId: args.channelId }), complete),
+        ];
+      default:
+        return [zero.run(queries.messagesByIds({ messageIds: [args.messageId] }), complete)];
+    }
+  })();
+  if (work.length > 0) await withTimeout(Promise.all(work), HYDRATE_MS);
 }
 
 /**

@@ -37,11 +37,12 @@ export const reactionPlan = (input: {
 export const editPlan = (channelId: string, messageId: string, content: string): Plan =>
   edits(messageId, channelId, messageEdit(content));
 
+/** With `pinned`, the end state (safe to put back on a server row); without, a toggle. */
 export const pinPlan =
-  (channelId: string, conversationId: string): Plan =>
+  (channelId: string, conversationId: string, pinned?: boolean): Plan =>
   async exec => {
     const copy = await copyOf(exec, `c:${channelId}`, conversationId);
-    return copy ? [{ copy, next: pinToggle(copy) }] : [];
+    return copy ? [{ copy, next: pinToggle(pinned)(copy) }] : [];
   };
 
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);

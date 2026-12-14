@@ -1,7 +1,7 @@
 import type { ChatDb, Exec } from '../db/open';
 import { OPS_COLUMNS } from '../db/schema';
 import type { Applied } from '../mutations/patchStored';
-import { channelOf, type OpEntry } from './kinds';
+import { channelOf, rowOf, type OpEntry } from './kinds';
 
 // Memory mirrors one database's ops so render and sync reads are synchronous.
 let mirrored: ChatDb | null = null;
@@ -71,6 +71,8 @@ export const opsForChannel = (db: ChatDb, channelId: string): OpEntry[] => {
   });
 };
 
+export const opOf = (db: ChatDb, id: string): OpEntry | undefined => mirror(db).get(id);
+
 /** Committed to SQLite: safe to send. */
 export const isCommitted = (id: string): boolean => !saving.has(id);
 
@@ -79,7 +81,7 @@ export async function insertOpIn(exec: Exec, entry: OpEntry): Promise<void> {
   await exec(`INSERT INTO ops (${OPS_COLUMNS}) VALUES (?,?,?,?,?,?,?)`, [
     entry.id,
     scopeColumn(entry),
-    entry.args.messageId,
+    rowOf(entry.args),
     entry.args.kind,
     entry.state,
     entry.createdAt,

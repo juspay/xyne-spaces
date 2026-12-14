@@ -11,17 +11,24 @@ import { cancelOpsWake, dropInflight, requeueInterrupted, runOps, type OpsEnv } 
 import { serverHas } from './serverHas';
 import { opsVersion, pendingOps, subscribeOps } from './store';
 
-const TITLES: Record<OpEntry['args']['kind'], string> = {
+// No alert for a read position: there is nothing the user could do about one.
+const TITLES: Record<OpEntry['args']['kind'], string | null> = {
   edit: 'Failed to update message',
   delete: 'Failed to delete message',
   react: 'Failed to react to message',
+  pin: 'Failed to update pin',
+  bookmark: 'Failed to update bookmark',
+  unread: 'Could not mark as unread',
+  read: null,
 };
 
 const ENV: OpsEnv = { serverHas };
 
 // The screen that made the op is gone (the app restarted since), so the alert is all there is.
-const reportLost = (op: OpEntry): void =>
-  Alert.alert(TITLES[op.args.kind], 'The change could not be saved and was undone.');
+const reportLost = (op: OpEntry): void => {
+  const title = TITLES[op.args.kind];
+  if (title) Alert.alert(title, 'The change could not be saved and was undone.');
+};
 
 /**
  * Mount once: sends the edits, reactions and deletes the server still owes, while connected. With

@@ -14,6 +14,7 @@ import { mutators } from '@/src/zero/mutators';
 import { queries } from '@/src/zero/queries';
 
 import { currentChatDb } from '../local/chatDb';
+import { journalOp } from '../local/ops/enqueue';
 import { mirrorViewed } from '../local/directory/mirror';
 import { useLocalChannelUserStatus } from '../local/directory/useDirectory';
 import {
@@ -27,6 +28,27 @@ import {
 const deferredByChannel = new Map<string, { timestamp: number; conversationId: string }>();
 
 const VIEWING_DEBOUNCE_MS = 1_000;
+
+/**
+ * Marks the channel read through Zero, with its draft as today. The read position is also recorded
+ * until the server has it, so one set offline still reaches it after the app closes.
+ */
+const sendViewed = (
+  zero: ReturnType<typeof useZero>,
+  channelId: string,
+  timestamp: number,
+  conversationId: string,
+  draftMessage: string,
+): void => {
+  const at = { channelId, timestamp, ...(conversationId ? { conversationId } : {}) };
+  journalOp(
+    currentChatDb(),
+    { kind: 'read', ...at },
+    zero.mutate(
+      mutators.channel.markChannelAsViewed({ ...at, draftMessageId: uuidv4(), draftMessage }),
+    ),
+  );
+};
 
 // The list and the next open read the channel as read now, not when Zero's write comes back.
 const showChannelRead = (channelId: string, lastViewedAt: number, conversationId: string): void => {
@@ -97,14 +119,12 @@ export const useReadCursor = (
         return;
       }
       deferredByChannel.delete(channelId);
-      zero.mutate(
-        mutators.channel.markChannelAsViewed({
-          channelId,
-          timestamp: decision.timestamp,
-          ...(decision.conversationId ? { conversationId: decision.conversationId } : {}),
-          draftMessageId: uuidv4(),
-          draftMessage: getZeroDraftFlushContent(channelId, draftRef.current),
-        }),
+      sendViewed(
+        zero,
+        channelId,
+        decision.timestamp,
+        decision.conversationId,
+        getZeroDraftFlushContent(channelId, draftRef.current),
       );
       if (reason === 'leave') {
         showChannelRead(channelId, decision.timestamp, decision.conversationId);
@@ -148,14 +168,12 @@ export const useReadCursor = (
     if (skipRef.current) {
       return;
     }
-    zero.mutate(
-      mutators.channel.markChannelAsViewed({
-        channelId,
-        timestamp: Math.max(deferred.timestamp, Date.now()),
-        ...(deferred.conversationId ? { conversationId: deferred.conversationId } : {}),
-        draftMessageId: uuidv4(),
-        draftMessage: getZeroDraftFlushContent(channelId, draftRef.current),
-      }),
+    sendViewed(
+      zero,
+      channelId,
+      Math.max(deferred.timestamp, Date.now()),
+      deferred.conversationId,
+      getZeroDraftFlushContent(channelId, draftRef.current),
     );
   }, [channelId, status, zero]);
 

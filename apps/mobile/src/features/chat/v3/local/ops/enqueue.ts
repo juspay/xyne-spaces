@@ -1,11 +1,20 @@
+import type { PromiseWithServerResult } from '@rocicorp/zero';
 import { v4 as uuidv4 } from 'uuid';
 
 import type { ChatDb } from '../db/open';
 import { applyPlanIn } from '../mutations/patchStored';
 import { notifyScope } from '../scope';
-import { planOf, type OpArgs, type OpEntry } from './kinds';
-import { unwatchOp, watchOp, type OpCallbacks } from './sender';
-import { abortOp, beginOp, commitOp, insertOpIn } from './store';
+import { planOf, rowOf, supersedes, type OpArgs, type OpEntry } from './kinds';
+import {
+  dropOp,
+  handOver,
+  isRejection,
+  markJournaled,
+  unwatchOp,
+  watchOp,
+  type OpCallbacks,
+} from './sender';
+import { abortOp, beginOp, commitOp, insertOpIn, opOf, pendingOps, removeOp } from './store';
 
 /**
  * Makes a row mutation durable: the local patch and the op are one SQLite transaction, so the
@@ -43,4 +52,73 @@ export function enqueueOp(db: ChatDb, args: OpArgs, on: OpCallbacks): void {
       on.onFail();
     },
   );
+}
+
+const isThenable = (v: unknown): v is Promise<unknown> =>
+  !!v && typeof (v as { then?: unknown }).then === 'function';
+
+/**
+ * For an action Zero sends at once (bookmark, reminder, read position): keeps a record of it until the
+ * server answers. Zero holds unsent mutations in memory only, so one made offline would be lost
+ * when the app closes; the record is what a later run sends instead (this run never does: its
+ * Zero has it). Returns `mutation` unchanged; nothing is recorded without a database.
+ */
+export function journalOp<T>(
+  db: ChatDb | null,
+  args: OpArgs,
+  mutation: T,
+  /** Off where the caller reports a client failure to the user (mark-unread): then it is over. */
+  queueIfTurnedAway = true,
+): T {
+  const sent = mutation as Partial<PromiseWithServerResult> | null | undefined;
+  if (!db || !isThenable(sent?.client) || !isThenable(sent?.server)) return mutation;
+  const entry: OpEntry = {
+    id: uuidv4(),
+    createdAt: Date.now(),
+    state: 'sending',
+    // Handed to Zero: a later run checks the server before sending it again.
+    tried: 1,
+    applied: [],
+    args,
+  };
+  if (supersedes(args)) {
+    const row = rowOf(args);
+    for (const op of pendingOps(db)) if (rowOf(op.args) === row) dropOp(db, op.id);
+  }
+  markJournaled(entry.id);
+  beginOp(db, entry);
+  db.write(exec => insertOpIn(exec, entry)).then(
+    () => {
+      // Answered or handed over meanwhile: memory holds what it is now.
+      const now = opOf(db, entry.id);
+      if (now) commitOp(db, now);
+      else abortOp(db, entry.id);
+    },
+    (error: unknown) => {
+      console.warn('[chat-ops] could not record op:', error);
+      abortOp(db, entry.id);
+    },
+  );
+  // Answered: nothing is owed. A `zero` error is Zero's to retry, so the record stays for a later
+  // run. Turned away on the client (often a row Zero has not loaded, as when offline since the app
+  // opened): never pushed, so the sender sends it once connected, after loading those rows.
+  const answered = (): void => removeOp(db, entry.id);
+  // A client error also fails the server half with it, though nothing was pushed.
+  const clientFailed = sent.client.then(
+    r => r.type === 'error',
+    () => true,
+  );
+  void clientFailed.then(failed => {
+    if (!failed || !opOf(db, entry.id)) return;
+    if (queueIfTurnedAway) handOver(db, entry.id);
+    else dropOp(db, entry.id);
+  });
+  const onServer = async (settled: boolean): Promise<void> => {
+    if (settled && !(await clientFailed)) answered();
+  };
+  sent.server.then(
+    r => onServer(r.type !== 'error' || isRejection(r.error)),
+    (error: unknown) => onServer(isRejection(error)),
+  );
+  return mutation;
 }

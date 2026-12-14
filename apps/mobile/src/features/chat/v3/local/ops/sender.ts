@@ -1,7 +1,7 @@
 import type { Zero } from '@rocicorp/zero';
 
 import type { ChatDb } from '../db/open';
-import { hydrateFor, mutateOp, type OpArgs, type OpEntry } from './kinds';
+import { checksServerFirst, hydrateFor, mutateOp, rowOf, type OpArgs, type OpEntry } from './kinds';
 import { rollbackRejected } from './reapply';
 import { isCommitted, patchOp, pendingOps, removeOp, requeueSending } from './store';
 
@@ -18,6 +18,27 @@ export const unwatchOp = (id: string): void => {
 
 // Ops this run handed to Zero and has no answer for yet, each with the send that owns it.
 const inflight = new Map<string, object>();
+
+// Records of actions this run's Zero sends itself (`journalOp`): only a later run sends them.
+const journaled = new Set<string>();
+export const markJournaled = (id: string): void => {
+  journaled.add(id);
+};
+const followed = (id: string): boolean => inflight.has(id) || journaled.has(id);
+
+/** Zero turned the record's action away before sending it: it is the sender's to send now. */
+export function handOver(db: ChatDb, id: string): void {
+  journaled.delete(id);
+  patchOp(db, id, { state: 'queued' });
+}
+
+/** A newer action replaced this op: removed, and a send of it in progress stops where it is. */
+export function dropOp(db: ChatDb, id: string): void {
+  inflight.delete(id);
+  journaled.delete(id);
+  unwatchOp(id);
+  removeOp(db, id);
+}
 
 /** What the sender needs from outside Zero; tests replace it. */
 export type OpsEnv = {
@@ -47,7 +68,7 @@ export function cancelOpsWake(): void {
 export function dropInflight(db: ChatDb): void {
   cancelOpsWake();
   inflight.clear();
-  requeueSending(db, id => inflight.has(id));
+  requeueSending(db, followed);
   for (const op of pendingOps(db)) {
     if (op.nextAttemptAt !== undefined || op.retries) {
       patchOp(db, op.id, { nextAttemptAt: undefined, retries: 0 });
@@ -56,10 +77,10 @@ export function dropInflight(db: ChatDb): void {
 }
 
 /** Startup: `sending` ops from an earlier run were maybe never received; they are resent. */
-export const requeueInterrupted = (db: ChatDb): void => requeueSending(db, id => inflight.has(id));
+export const requeueInterrupted = (db: ChatDb): void => requeueSending(db, followed);
 
 // Zero retries a `zero` (transient) error itself, so only other errors are rejections.
-const isRejection = (error: unknown): boolean =>
+export const isRejection = (error: unknown): boolean =>
   !(error && typeof error === 'object' && (error as { type?: unknown }).type === 'zero');
 
 const messageOf = (error: unknown): string =>
@@ -68,8 +89,10 @@ const messageOf = (error: unknown): string =>
     : String(error);
 
 // Deleting what is already gone is what the user asked for (said by the server, not by Zero's copy).
+// So is removing a bookmark that is gone, and changing one that is gone leaves nothing to change.
 const isGone = (args: OpArgs, error: unknown): boolean =>
-  args.kind === 'delete' && /not found/i.test(messageOf(error));
+  (args.kind === 'delete' || (args.kind === 'bookmark' && args.mode !== 'add')) &&
+  /not found/i.test(messageOf(error));
 
 const connectionOf = (zero: Zero): string => zero.connection.state.current.name;
 
@@ -85,8 +108,11 @@ export function runOps(zero: Zero, db: ChatDb, onLost: (op: OpEntry) => void, en
   let wakeAt = Infinity;
   const seen = new Set<string>();
   for (const op of pendingOps(db)) {
-    if (seen.has(op.args.messageId)) continue;
-    seen.add(op.args.messageId);
+    // This run's Zero sends its own records; one it never answers must not hold up the row.
+    if (journaled.has(op.id)) continue;
+    const row = rowOf(op.args);
+    if (seen.has(row)) continue;
+    seen.add(row);
     if (op.state !== 'queued' || !isCommitted(op.id) || inflight.has(op.id)) continue;
     const at = op.nextAttemptAt ?? 0;
     if (at > now) wakeAt = Math.min(wakeAt, at);
@@ -150,6 +176,8 @@ function fire(
   // again; an app error that keeps coming means the op is not valid.
   const failClient = (error: unknown): void => {
     if (!isRejection(error)) return requeue();
+    // Loaded just before: a bookmark that is not there is gone, which is what the op wanted.
+    if (op.args.kind === 'bookmark' && isGone(op.args, error)) return done();
     const fails = (op.clientFails ?? 0) + 1;
     console.warn('[chat-ops] mutator failed on the client:', messageOf(error));
     if (fails >= MAX_CLIENT_TRIES) return reject();
@@ -163,7 +191,7 @@ function fire(
 
   void (async (): Promise<void> => {
     // A resend may find the first send already landed, which a reaction cannot repeat.
-    if (op.tried > 0) {
+    if (op.tried > 0 || checksServerFirst(op.args)) {
       try {
         if (await env.serverHas(op.args)) return done();
       } catch {

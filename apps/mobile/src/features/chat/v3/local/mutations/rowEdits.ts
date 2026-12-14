@@ -108,4 +108,8 @@ export const tombstone = ({ scope, data }: Copy): Raw =>
     ...TOMBSTONE,
   }));
 
-export const pinToggle = ({ data }: Copy): Raw => setField(data, 'pinned', data['pinned'] !== true);
+/** Sets `pinned`, or flips it when no state is given. */
+export const pinToggle =
+  (pinned?: boolean) =>
+  ({ data }: Copy): Raw =>
+    setField(data, 'pinned', pinned ?? data['pinned'] !== true);
