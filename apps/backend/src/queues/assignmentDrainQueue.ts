@@ -17,11 +17,13 @@ const SAFETY_NET_RETRY_MS = 10_000;
 const BUCKET_MS = 300;
 const ENQUEUE_TIMEOUT_MS = 5_000;
 const DRAIN_CONCURRENCY = 4;
+const REBUILD_CHECK_EVERY_MS = 60_000;
 
 class AssignmentDrainQueue {
   private queue: Bull.Queue<AssignmentDrainJobData> | null = null;
   private isProcessing = false;
   private safetyNetRetryTimer: NodeJS.Timeout | undefined;
+  private rebuildTimer: NodeJS.Timeout | undefined;
 
   private ensureQueue(): Bull.Queue<AssignmentDrainJobData> {
     if (this.queue) return this.queue;
@@ -99,9 +101,21 @@ class AssignmentDrainQueue {
       });
 
       await this.registerSafetyNet(queue);
+      void this.rebuildIfLost(queue);
+      this.rebuildTimer = setInterval(() => void this.rebuildIfLost(queue), REBUILD_CHECK_EVERY_MS);
+      this.rebuildTimer.unref();
     } catch (error) {
       logger.error(`${TAG} Failed to initialize queue:`, error);
       this.isProcessing = false;
+    }
+  }
+
+  private async rebuildIfLost(queue: Bull.Queue<AssignmentDrainJobData>): Promise<void> {
+    try {
+      const { rebuildAutoAssignQueues } = await import('@/services/assignmentDrainService');
+      if (await rebuildAutoAssignQueues()) await this.registerSafetyNet(queue);
+    } catch (error) {
+      logger.error(`${TAG} Rebuilding the auto-assign queues failed:`, error);
     }
   }
 
@@ -131,6 +145,8 @@ class AssignmentDrainQueue {
       await this.queue.close();
       clearTimeout(this.safetyNetRetryTimer);
       this.safetyNetRetryTimer = undefined;
+      clearInterval(this.rebuildTimer);
+      this.rebuildTimer = undefined;
       this.queue = null;
       this.isProcessing = false;
       logger.info(`🛑 ${TAG} Queue closed`);

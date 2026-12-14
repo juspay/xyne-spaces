@@ -15,6 +15,8 @@ import { requestGroupDrain } from '@/queues/assignmentDrainQueue';
 import { currentWorkspaceId } from '@/database/tenant/context';
 import { processSideEffectJobsInWorkspace } from '@/bypassAcl/workspace/zero';
 import { claimQueuedTicket, drainGroupInWorkspace } from '@/bypassAcl/assignmentDrainServices';
+import { forEachWorkspace, listWorkspaceIds } from '@/bypassAcl/tenantUtils';
+import { acquireLeadership, releaseLock } from '@/utils/distributedLock';
 
 const prisma = DatabaseClient.getInstance();
 const TAG = '[ASSIGNMENT-DRAIN]';
@@ -25,6 +27,10 @@ const DEFAULT_BUDGET_MS = 20_000;
 const ENQUEUE_RETRY_EVERY_MS = 60_000;
 const INLINE_DRAIN_BUDGET_MS = 3_000;
 const GROUPS_KEY = 'autoassign:group-workspaces';
+const REBUILT_KEY = 'autoassign:rebuilt';
+const REBUILD_LOCK_KEY = 'lock:autoassign:rebuild';
+const REBUILD_LOCK_TTL_SECONDS = 300;
+const REBUILD_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 const DROP_CONTEXT_SCRIPT = "if redis.call('ZSCORE', KEYS[1], ARGV[1]) then return 0 end return redis.call('HDEL', KEYS[2], ARGV[1])";
 
 export type AutoAssignSource =
@@ -150,6 +156,47 @@ async function removeQueueEntry(userGroupId: string, ticketId: string): Promise<
   const client = redisService.getClient();
   await client.zrem(queueKey(userGroupId), ticketId);
   await client.hdel(contextKey(userGroupId), ticketId);
+}
+
+export async function rebuildAutoAssignQueues(): Promise<boolean> {
+  const client = redisService.getClient();
+  if (await client.exists(REBUILT_KEY)) return false;
+  const lock = await acquireLeadership(REBUILD_LOCK_KEY, REBUILD_LOCK_TTL_SECONDS);
+  if (!lock) return false;
+  try {
+    if (await client.exists(REBUILT_KEY)) return false;
+    const since = new Date(Date.now() - REBUILD_WINDOW_MS);
+    const context = JSON.stringify({ source: 'Auto-assign retry', sourceChannelId: null, enqueuedAt: null });
+    const workspaceIds = await listWorkspaceIds();
+    const counts = await forEachWorkspace(
+      ['Ticket', 'Board'],
+      'auto-assign rebuild: the queue keys are gone from Redis, so waiting tickets are put back from the database',
+      'assignment-drain',
+      async (workspaceId) => {
+        const tickets = await prisma.ticket.findMany({
+          where: { ...WAITING_TICKET, statusV2: { in: QUEUED_STATUSES }, userGroupId: { not: null }, createdAt: { gte: since } },
+          select: { id: true, userGroupId: true, priority: true, createdAt: true, board: { select: { metadata: true } } },
+        });
+        const groupIds = new Set<string>();
+        let queued = 0;
+        for (const ticket of tickets) {
+          if (boardUsesRoleSlots(ticket.board.metadata)) continue;
+          await writeQueueEntry(ticket.userGroupId!, workspaceId, ticket.id, queueScore(ticket), context);
+          groupIds.add(ticket.userGroupId!);
+          queued++;
+        }
+        for (const groupId of groupIds) requestGroupDrain(groupId, workspaceId, 'queue rebuilt');
+        return queued;
+      },
+    );
+    if (counts.length === workspaceIds.length) await client.set(REBUILT_KEY, String(Date.now()));
+    logger.warn(
+      `${TAG} Auto-assign queue keys were missing; rebuilt them from the database (${counts.reduce((sum, n) => sum + n, 0)} waiting tickets from the last 7 days, ${workspaceIds.length - counts.length} workspaces failed)`,
+    );
+    return true;
+  } finally {
+    await releaseLock(lock);
+  }
 }
 
 export async function retryFailedAutoAssignEnqueues(): Promise<void> {
