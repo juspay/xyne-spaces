@@ -1,4 +1,10 @@
 import { clawRequest } from './clawRequest';
+import {
+  clawConnectSignature,
+  clawTypedKeyBox,
+  type ClawConnectSigning,
+  type CredentialIntake,
+} from './clawDevice';
 import type {
   ClaudeModelInfo,
   CodexOauthStart,
@@ -22,20 +28,57 @@ export async function listProviderCredentials(userId: string): Promise<ProviderC
   return data.data;
 }
 
+/**
+ * Save the user's provider settings. A typed key never leaves the browser in plain text: it is
+ * encrypted to the data plane (claw-auth's intake endpoint names its key and the row) and signed by
+ * this device, approving it with the passkey first when it has to (call from the save click).
+ */
 export async function upsertProviderCredential(
   userId: string,
   provider: string,
   payload: ProviderCredentialPayload,
 ): Promise<ProviderCredential> {
+  const { apiKey, ...rest } = payload;
+  let key: Awaited<ReturnType<typeof clawTypedKeyBox>> | undefined;
+  if (apiKey) {
+    const query = payload.authType ? `?authType=${encodeURIComponent(payload.authType)}` : '';
+    const intake = await clawRequest<{ success: boolean; data: CredentialIntake }>(
+      `/api/v1/settings/provider-credentials/${encodeURIComponent(provider)}/intake${query}`,
+      withUser(userId),
+    );
+    key = await clawTypedKeyBox(intake.data, {
+      value: apiKey,
+      ...(payload.baseUrl ? { baseUrl: payload.baseUrl } : {}),
+    });
+  }
   const data = await clawRequest<{ success: boolean; data: ProviderCredential }>(
     `/api/v1/settings/provider-credentials/${encodeURIComponent(provider)}`,
     {
       method: 'PUT',
       headers: { [USER_ID_HEADER]: userId },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ ...rest, ...(key ? { key } : {}) }),
     },
   );
   return data.data;
+}
+
+/**
+ * Account connections run in the data plane: the start reply names the flow and what to sign to
+ * finish it. Kept here between start and finish (by flow; the Copilot device flow by user).
+ */
+const pendingConnects = new Map<string, { flow: string; sign: ClawConnectSigning }>();
+
+function rememberConnect(key: string, reply: { flow?: string; sign?: ClawConnectSigning }): void {
+  if (reply.flow && reply.sign) pendingConnects.set(key, { flow: reply.flow, sign: reply.sign });
+}
+
+async function connectProof(key: string): Promise<{ flow: string; deviceSignature: string }> {
+  const pending = pendingConnects.get(key);
+  if (!pending) throw new Error('Sign-in expired — start again');
+  return {
+    flow: pending.flow,
+    deviceSignature: await clawConnectSignature(pending.sign, pending.flow),
+  };
 }
 
 export async function deleteProviderCredential(userId: string, provider: string): Promise<void> {
@@ -49,25 +92,29 @@ export async function deleteProviderCredential(userId: string, provider: string)
 }
 
 export async function initiateCopilotGitHubLogin(userId: string): Promise<GitHubDeviceCode> {
-  const data = await clawRequest<{ success: boolean; data: GitHubDeviceCode }>(
-    '/api/v1/settings/copilot/github-login',
-    {
-      method: 'POST',
-      headers: { [USER_ID_HEADER]: userId },
-    },
-  );
+  const data = await clawRequest<{
+    success: boolean;
+    data: GitHubDeviceCode & { flow?: string; sign?: ClawConnectSigning };
+  }>('/api/v1/settings/copilot/github-login', {
+    method: 'POST',
+    headers: { [USER_ID_HEADER]: userId },
+  });
+  rememberConnect(`copilot:${userId}`, data.data);
   return data.data;
 }
 
+/** Each poll is signed by this device (silently once it is approved). */
 export async function pollCopilotGitHubLogin(userId: string): Promise<{ status: string }> {
   const data = await clawRequest<{ success: boolean; data?: { status: string }; error?: string }>(
     '/api/v1/settings/copilot/github-poll',
     {
       method: 'POST',
       headers: { [USER_ID_HEADER]: userId },
+      body: JSON.stringify(await connectProof(`copilot:${userId}`)),
     },
   );
   if (!data.success || !data.data) throw new Error(data.error ?? 'Authorization failed');
+  if (data.data.status === 'approved') pendingConnects.delete(`copilot:${userId}`);
   return data.data;
 }
 
@@ -108,13 +155,14 @@ export async function listClaudeModelsForUser(userId: string): Promise<ClaudeMod
 }
 
 export async function startCodexOauth(userId: string): Promise<CodexOauthStart> {
-  const data = await clawRequest<{ success: boolean; data: CodexOauthStart }>(
-    '/api/v1/settings/codex/oauth/start',
-    {
-      method: 'POST',
-      headers: { [USER_ID_HEADER]: userId },
-    },
-  );
+  const data = await clawRequest<{
+    success: boolean;
+    data: CodexOauthStart & { flow?: string; sign?: ClawConnectSigning };
+  }>('/api/v1/settings/codex/oauth/start', {
+    method: 'POST',
+    headers: { [USER_ID_HEADER]: userId },
+  });
+  rememberConnect(data.data.state, data.data);
   return data.data;
 }
 
@@ -125,8 +173,9 @@ export async function exchangeCodexOauth(
   await clawRequest<{ success: boolean }>('/api/v1/settings/codex/oauth/exchange', {
     method: 'POST',
     headers: { [USER_ID_HEADER]: userId },
-    body: JSON.stringify(payload),
+    body: JSON.stringify({ code: payload.code, ...(await connectProof(payload.state)) }),
   });
+  pendingConnects.delete(payload.state);
 }
 
 export async function listCodexModelsForUser(userId: string): Promise<ProviderModelOption[]> {
@@ -145,14 +194,15 @@ export interface ClaudeOauthFlow {
 
 /** Begin the Claude browser sign-in; returns the consent URL to open. */
 export async function startClaudeOauth(userId: string): Promise<ClaudeOauthFlow> {
-  const data = await clawRequest<{ success: boolean; data: ClaudeOauthFlow }>(
-    '/api/v1/settings/provider-credentials/claude/oauth/start',
-    {
-      method: 'POST',
-      headers: { [USER_ID_HEADER]: userId },
-      body: JSON.stringify({}),
-    },
-  );
+  const data = await clawRequest<{
+    success: boolean;
+    data: ClaudeOauthFlow & { flow?: string; sign?: ClawConnectSigning };
+  }>('/api/v1/settings/provider-credentials/claude/oauth/start', {
+    method: 'POST',
+    headers: { [USER_ID_HEADER]: userId },
+    body: JSON.stringify({}),
+  });
+  rememberConnect(data.data.state, data.data);
   return data.data;
 }
 
@@ -169,7 +219,8 @@ export async function exchangeClaudeOauth(
     {
       method: 'POST',
       headers: { [USER_ID_HEADER]: userId },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ code: payload.code, ...(await connectProof(payload.state)) }),
     },
   );
+  pendingConnects.delete(payload.state);
 }

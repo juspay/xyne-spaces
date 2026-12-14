@@ -162,6 +162,8 @@ export async function consumeAlreadyOpenStream(
         lastEventName = event.event;
         // A tool card arrives with markers; fill it before any handler stores or forwards it.
         if (event.event === "invocation") event.toolInvocation = await revealProgress(event.sessionId, event.toolInvocation);
+        // An MCP tool's file arrives sealed; open it before any handler forwards it.
+        if (event.event === "attachment") event.attachment = await revealProgress(event.sessionId, event.attachment);
         try { handlers.onAny?.(event); } catch (err) { logHandlerError("onAny", err); }
         await dispatch(event, handlers);
         if (artifactContext) scheduleIngest(event, artifactContext, ingestGate);

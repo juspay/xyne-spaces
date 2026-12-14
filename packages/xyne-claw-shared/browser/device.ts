@@ -26,6 +26,7 @@
 import { z } from "zod";
 import { canonicalJson } from "../src/mcp/canonical-json";
 import { b64url, CryptoKeySchema, enc, fetchData, HttpError, keySlot, randomB64url, unb64url } from "./util";
+import { aesSeal, sealingKey } from "./sealed-box";
 
 export { HttpError, canonicalJson };
 
@@ -476,4 +477,49 @@ export async function connectionDelegationSignature(grant: { server: string; fea
     feature: grant.feature,
     ...(grant.until !== undefined ? { until: grant.until } : {}),
   });
+}
+
+// ── Model keys: never sent to claw-auth in plain text ─────────────────────────
+// A key the person types is encrypted here to the data plane's intake key and the box signed by
+// this device (op "credential"); claw-auth relays the box, the data plane opens and seals it
+// (plane/credentials.rs obtain). Connecting an account signs its flow id the same way, and copying
+// a key to a shared row signs both rows (op "share").
+
+/** Where a typed key goes, as claw-auth's intake endpoint names it. */
+export type CredentialIntake = { keyId: string; publicKey: string; org: string; user: string; agent?: string | undefined; path: string; kind: string };
+
+/** The box the data plane opens: an ephemeral P-256 key and the key sealed for its owner, path and kind. */
+export async function sealTypedKey(intake: CredentialIntake, typed: { value: string; baseUrl?: string | undefined }): Promise<{ keyId: string; epk: string; sealed: string }> {
+  const { epk, key } = await sealingKey(unb64url(intake.publicKey), INTAKE_INFO);
+  const body = { value: typed.value, ...(typed.baseUrl ? { baseUrl: typed.baseUrl } : {}) };
+  const sealed = await aesSeal(key, intakeAad(intake), enc.encode(JSON.stringify(body)));
+  return { keyId: intake.keyId, epk: b64url(epk), sealed: b64url(sealed) };
+}
+
+/** HKDF info, and the start of the AAD, for a typed key (src/plane/credentials.rs INTAKE_INFO). */
+const INTAKE_INFO = "claw-credential/v1";
+
+/** What a typed-key box is bound to: which intake key, owner, path and kind (credentials.rs intake_aad). */
+export function intakeAad(intake: CredentialIntake): string {
+  return `${INTAKE_INFO}|${intake.keyId}|${intake.org}|${intake.user}|${intake.agent ?? ""}|${intake.path}|${intake.kind}`;
+}
+
+/** SHA-256 hex of bytes. */
+async function sha256HexBytes(bytes: Uint8Array): Promise<string> {
+  const h = new Uint8Array(await crypto.subtle.digest("SHA-256", new Uint8Array(bytes)));
+  return Array.from(h, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * This device's signature saving one model key (op "credential"): the credential's path, kind and
+ * agent, and `sealed` = SHA-256 hex of the box (a typed key) or the flow id (an account connection).
+ */
+export async function credentialSignature(c: { path: string; kind: string; agent?: string | undefined; box?: string; flow?: string }): Promise<string> {
+  const sealed = c.box !== undefined ? await sha256HexBytes(unb64url(c.box)) : (c.flow ?? "");
+  return deviceSignature({ op: "credential", path: c.path, kind: c.kind, ...(c.agent ? { agent: c.agent } : {}), sealed });
+}
+
+/** This device's signature copying one model key to a shared row (op "share"). */
+export async function shareSignature(s: { op: "share"; from: string; fromAgent?: string | undefined; to: string }): Promise<string> {
+  return deviceSignature({ op: "share", from: s.from, ...(s.fromAgent ? { fromAgent: s.fromAgent } : {}), to: s.to });
 }

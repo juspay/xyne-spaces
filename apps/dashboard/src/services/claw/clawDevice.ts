@@ -7,6 +7,10 @@ import axios from 'axios';
 import {
   cardRunSignature,
   connectionSignatureHeaders,
+  credentialSignature,
+  sealTypedKey,
+  shareSignature,
+  type CredentialIntake,
   currentDevice,
   deviceClient,
   forgetDevice,
@@ -205,6 +209,52 @@ export async function clawConnectionHeaders(
   );
   // eslint-disable-next-line @typescript-eslint/naming-convention -- an HTTP header name
   return { 'x-claw-device-signature': header };
+}
+
+/**
+ * A model key the user typed, for claw-auth to relay: encrypted here to the data plane's intake key
+ * (`intake`, from claw-auth's intake endpoint) and the box signed by this device. Approves this
+ * browser first from the same click when it has to. The key itself never leaves the browser.
+ */
+export async function clawTypedKeyBox(
+  intake: CredentialIntake,
+  typed: { value: string; baseUrl?: string | undefined },
+  user: ClawPasskeyUser = signedInPasskeyUser(),
+): Promise<{ keyId: string; epk: string; sealed: string; deviceSignature: string }> {
+  const box = await sealTypedKey(intake, typed);
+  const deviceSignature = await signWithClawDevice(
+    () =>
+      credentialSignature({
+        path: intake.path,
+        kind: intake.kind,
+        agent: intake.agent,
+        box: box.sealed,
+      }),
+    user,
+  );
+  return { ...box, deviceSignature };
+}
+
+export type { CredentialIntake };
+
+/** What to sign to finish connecting an account, as claw-auth's start reply names it. */
+export type ClawConnectSigning = { path: string; kind: string; agent?: string };
+
+/** The device signature that finishes connecting an account: the flow id, for that credential. */
+export function clawConnectSignature(
+  sign: ClawConnectSigning,
+  flow: string,
+  user: ClawPasskeyUser = signedInPasskeyUser(),
+): Promise<string> {
+  return signWithClawDevice(() => credentialSignature({ ...sign, flow }), user);
+}
+
+/** The device signature that copies a model key to a shared row, as claw-auth's reply names both. */
+export function clawShareSignature(
+  sign: { op: 'share'; from: string; fromAgent?: string; to: string },
+  user: ClawPasskeyUser = signedInPasskeyUser(),
+): Promise<string> {
+  return signWithClawDevice(() => shareSignature(sign), user);
 }
 
 /** Whether `err` is this browser not being approved for Claw (approve it from a click). */

@@ -130,12 +130,12 @@ export interface ToolInvocation {
   toolCallId?: string;
   /** Structured citations produced by the tool (Tier 1 propagation). For
    *  subagent wrapper invocations, this is the union of all child citations. */
-  citations?: import("xyne-claw-shared").Citation[];
+  citations?: import("./citations.js").HeldCitation[];
   /** Out-of-band debug metadata. Currently populated only by kb-search and
    *  spaces-search with `{ payloads: [{ stage, yql, vespaParams }] }` — the
    *  actual Vespa query spaces emitted. Persists alongside args/result so
    *  turn debugging can see the YQL without re-running the search. */
-  debug?: Record<string, unknown>;
+  debug?: import("./citations.js").HeldDebug;
   /** Background (run_in_background) subagent lifecycle. `background` marks a
    *  wrapper invocation whose subagent runs DETACHED; `backgroundState` tracks
    *  running → completed/error independently of `status` (the spawning tool call
@@ -1067,7 +1067,7 @@ const PROGRESS_KEEPALIVE_MS = Number(process.env["PROGRESS_KEEPALIVE_MS"] ?? 60_
 
 export interface ProgressEmitter {
   invocation(sessionId: string, invocation: unknown): void;
-  attachment(sessionId: string, attachment: ClawAttachmentPayload): void;
+  attachment(sessionId: string, attachment: ClawAttachmentPayload | import("xyne-claw-shared").SealedJson): void;
   sandboxPreview(sessionId: string, payload: ClawSandboxPreviewPayload, meta?: ClawStreamMeta): void;
   /** @deprecated Kept for rolling compatibility; new producers use uiWidget. */
   plan(sessionId: string, todos: Todo[]): void;
@@ -1437,7 +1437,8 @@ export function pushInterimMessage(progressUrl: ProgressDest, sessionId: string,
 export function pushAttachment(
   progressUrl: ProgressDest,
   sessionId: string,
-  attachment: { fileName: string; mimeType: string; data: string; metadata?: Record<string, unknown> },
+  /** An MCP tool's file comes sealed; claw-auth opens it where it receives the post. */
+  attachment: { fileName: string; mimeType: string; data: string; metadata?: Record<string, unknown> } | import("xyne-claw-shared").SealedJson,
 ): void {
   if (!progressUrl) return;
   if (isEmitter(progressUrl)) {

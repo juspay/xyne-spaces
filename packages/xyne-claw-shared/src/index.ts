@@ -149,11 +149,13 @@ export {
   ClawSseParser,
   KEEPALIVE_FRAME,
   frameSseEvent,
+  isSealedJson,
 } from "./stream/events.js";
 export type {
   ClawStreamEvent,
   ClawStreamEventName,
   ClawAttachmentPayload,
+  SealedJson,
   ClawSandboxPreviewPayload,
   ClawProgressLabelPayload,
   ClawStreamMeta,

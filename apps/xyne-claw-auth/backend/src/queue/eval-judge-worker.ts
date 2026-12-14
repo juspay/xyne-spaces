@@ -64,7 +64,7 @@ async function processJob(job: Job<EvalJudgeJobData>): Promise<EvalJudgeProgress
   const needsCopilot = judges.some((j) => j.passModel === COPILOT_MODEL_SENTINEL);
   const copilotCfg = needsCopilot && data.userId ? await getUserCopilotConfig(data.userId) : null;
   if (needsCopilot && !copilotCfg) {
-    throw new Error("Copilot is selected for judging but no Copilot connection was found for this user");
+    throw new Error("Copilot can't be used for judging: Claw never holds a Copilot token outside the data plane. Pick another judge model.");
   }
 
   const scope = data.conversationIds?.length ? new Set(data.conversationIds) : null;
