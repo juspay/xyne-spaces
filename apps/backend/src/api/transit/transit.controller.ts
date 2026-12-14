@@ -2,7 +2,7 @@ import { api } from '@xyne/spec';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { config } from '@/config/env';
 import { ContractError, controller, rateLimitRefusal } from '@/framework/api';
-import { type DevicePlatform, resolveDevicePlatform } from '@/services/authSessionService';
+import { resolveDevicePlatform } from '@/services/authSessionService';
 import { getEncryptionProvider, type TransitCaller, type TransitKeyDevice } from '@/services/encryption';
 import { deliverSealedEmail } from '@/services/transitKeyEmailDelivery';
 import type { AuthenticatedUser } from '@/types/express';
@@ -67,21 +67,7 @@ type TransitInput = CookieRequest & {
   ip: string | undefined;
   /** The access token the login verified (`req.authToken`), or the proxy; set by the framework. */
   transitCaller: TransitCaller;
-  route: { method: string; path: string };
 };
-
-/**
- * The device platform sent to the encryption service, which asks for an emailed code only on
- * `web` and `electron`. A request on the SDK API (`/api/sdk/...`) is `sdk`: SDK clients cannot
- * show the code screen. Anything else is `resolveDevicePlatform`'s guess from the request headers.
- *
- * This only scopes the rollout; it is not a security boundary. A client can send headers that
- * claim mobile, and the SDK route takes the same session token as the dashboard's, so a stolen
- * access token can skip the code through either.
- */
-function devicePlatform(input: TransitInput): DevicePlatform {
-  return input.route.path.startsWith('/api/sdk/') ? 'sdk' : resolveDevicePlatform(input);
-}
 
 /**
  * The caller's access token: the one the login verified (the framework's `transitCaller`), never
@@ -93,7 +79,7 @@ function transitCaller(input: TransitInput): { authToken: string; device: Transi
   const authToken = input.transitCaller.authToken;
   if (!input.user?.sid || !authToken) throw new ContractError(401, { error: 'Unauthorized' });
   const userAgent = input.headers['user-agent'];
-  return { authToken, device: { platform: devicePlatform(input), userAgent, ip: input.ip } };
+  return { authToken, device: { platform: resolveDevicePlatform(input), userAgent, ip: input.ip } };
 }
 
 /** An encryption service failure: its 401 (a token it does not accept) as is, else 502. */
@@ -144,7 +130,7 @@ export const transitServerKeys = controller(api.transit.serverKeys, async (input
 /**
  * POST /transit/register: the client's P-256 public key with its proof of possession, for the
  * workspace login (the JWT `wsa`). The encryption service binds it to that login when the proof is
- * valid and it is already the login's key, or when the device is not web or desktop; otherwise it
+ * valid and it is already the login's key; otherwise, on every platform, it
  * emails a code (TRANSIT_KEY_OTP_MODE=enforce), sealed to the egress proxy so it is never readable
  * here, and the client answers with /register/verify. Each workspace's key is verified on its own.
  */

@@ -38,8 +38,8 @@ export const transit = route('/transit', {
   },
   /**
    * The client's P-256 public key (base64 uncompressed point) with its proof of possession. Bound
-   * to the login's session when the proof holds and it is already the session's key (or the device
-   * is mobile): answers the server keys. Otherwise 403 with a challenge: a code is emailed and the
+   * to the login's session when the proof holds and it is already the session's key: answers the
+   * server keys. Otherwise 403 with a challenge: a code is emailed and the
    * client continues with /register/verify. Rate limited per session (30 a minute).
    */
   register: {
