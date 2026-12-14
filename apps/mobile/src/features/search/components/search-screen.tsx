@@ -1,5 +1,6 @@
 import { useDeferredValue, useState, type ReactElement } from 'react';
 import { StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useCSSVariable } from 'uniwind';
 
 import { cssVar } from '@/src/design-system';
@@ -19,6 +20,7 @@ import { MessageResults } from './message-results';
 import { SearchChrome, useSearchChromeHeight } from './search-chrome';
 import { SearchHeader } from './search-header';
 import { SearchTabs, type SearchTab } from './search-tabs';
+import { EmptyRoom } from './server-results';
 
 /** The tabs the server searches, and so the ones filters narrow. */
 function serverTab(tab: SearchTab): FilterTab | null {
@@ -34,6 +36,7 @@ function serverTab(tab: SearchTab): FilterTab | null {
  */
 export function SearchScreen(): ReactElement {
   const background = useCSSVariable(cssVar('background')) as string;
+  const { bottom } = useSafeAreaInsets();
   const [tab, setTab] = useState<SearchTab>('messages');
   // Another server tab keeps the filters it can use and drops the rest, as the
   // dashboard does; People and Channels search the device and leave them be.
@@ -71,12 +74,15 @@ export function SearchScreen(): ReactElement {
         ) : tab === 'files' ? (
           <FileResults results={files} query={deferredQuery} contentTop={chromeHeight} />
         ) : tab === 'tickets' ? (
-          <View style={[styles.fill, { paddingTop: chromeHeight }]}>
-            <ListEmpty
-              icon={SearchGlyph}
-              title='Coming soon'
-              body='Searching tickets arrives in a later update.'
-            />
+          // Padded like the result lists, so the state sits where theirs does.
+          <View style={[styles.fill, { paddingTop: chromeHeight, paddingBottom: bottom + 24 }]}>
+            <EmptyRoom>
+              <ListEmpty
+                icon={SearchGlyph}
+                title='Coming soon'
+                body='Searching tickets arrives in a later update.'
+              />
+            </EmptyRoom>
           </View>
         ) : (
           <DeviceResultsList

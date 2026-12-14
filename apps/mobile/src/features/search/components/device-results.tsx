@@ -17,6 +17,8 @@ import { HashGlyph, LockGlyph, SearchGlyph } from '@/src/ui/icons';
 
 import type { DeviceChannel, DeviceResults } from '../hooks/use-device-search';
 
+import { EmptyRoom } from './server-results';
+
 const FACE_SIZE = 40;
 const TILE_ICON_SIZE = 20;
 
@@ -74,11 +76,13 @@ export function DeviceResultsList({
 
   const empty =
     query.trim() === '' ? null : (
-      <ListEmpty
-        icon={SearchGlyph}
-        title={mode === 'people' ? 'No people' : 'No channels'}
-        body={`Nothing on this device matches "${query.trim()}".`}
-      />
+      <EmptyRoom>
+        <ListEmpty
+          icon={SearchGlyph}
+          title={mode === 'people' ? 'No people' : 'No channels'}
+          body={`Nothing on this device matches "${query.trim()}".`}
+        />
+      </EmptyRoom>
     );
 
   return (
@@ -95,7 +99,10 @@ export function DeviceResultsList({
       showsVerticalScrollIndicator={false}
       ListEmptyComponent={empty}
       style={styles.fill}
-      contentContainerStyle={{ paddingTop: contentTop, paddingBottom: bottom + 24 }}
+      contentContainerStyle={[
+        { paddingTop: contentTop, paddingBottom: bottom + 24 },
+        rows.length === 0 && styles.grow,
+      ]}
     />
   );
 }
@@ -166,6 +173,7 @@ function UnreadBadge({ count }: { count: number }): ReactElement {
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
+  grow: { flexGrow: 1 },
   tile: {
     width: FACE_SIZE,
     height: FACE_SIZE,
