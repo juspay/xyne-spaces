@@ -89,7 +89,7 @@ export interface ToolExecutionContext {
    * run dispatcher to AbortController.abort().
    */
   abortRun?: () => void;
-  /** The runtime's Jev for web egress checks, through the data plane under one; absent means patterns only. */
+  /** The runtime's Jev for web egress checks (xor-decide.ts judgeWebEgress); absent means patterns only. */
   judgeWebEgress?: WebEgressJudge;
 }
 

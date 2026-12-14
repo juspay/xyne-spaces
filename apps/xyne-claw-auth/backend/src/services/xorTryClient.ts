@@ -1,4 +1,4 @@
-import { siteOf, WEB_EGRESS_JEV_QUESTIONS, webEgressJevContext, webEgressJevFinding, webEgressJevItem, type DecideQuestion, type WebEgressJudge } from "xyne-claw-shared";
+import type { DecideQuestion, WebEgressFinding, WebEgressJudge } from "xyne-claw-shared";
 import { CONFIG } from "../config.js";
 import { errMsg } from "../lib/errors.js";
 import { runtimeAuthHeaders, serviceCallsConfigured } from "../lib/internal-call.js";
@@ -23,7 +23,7 @@ export async function tryChecksViaClaw(req: {
   questions: DecideQuestion[];
   item: { text?: string; image?: string };
   context?: string;
-}, opts: { timeoutMs?: number } = {}): Promise<XorTryResult> {
+}): Promise<XorTryResult> {
   if (!serviceCallsConfigured()) return { ok: false, status: 503, error: "claw is not reachable from this deployment" };
   const url = `${CONFIG.xyneClawUrl.replace(/\/$/, "")}/xor-decide/try`;
   try {
@@ -31,7 +31,7 @@ export async function tryChecksViaClaw(req: {
       method: "POST",
       headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", url) },
       body: JSON.stringify(req),
-      signal: AbortSignal.timeout(opts.timeoutMs ?? TIMEOUT_MS),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     const data = (await res.json().catch(() => ({}))) as {
       success?: boolean;
@@ -51,34 +51,24 @@ export async function tryChecksViaClaw(req: {
   }
 }
 
-/** Jev for web egress checks: one try call per text, in parallel. Any failure means "could not answer". */
+/** Jev for webfetch: the runtime judges it with web-search's judge and key. Any failure means "could not answer". */
 export const judgeWebEgressViaClaw: WebEgressJudge = async (texts, kind, timeoutMs) => {
-  const results = await Promise.all(
-    texts.map((t) =>
-      tryChecksViaClaw(
-        { questions: WEB_EGRESS_JEV_QUESTIONS, item: { text: webEgressJevItem(t, kind) }, context: webEgressJevContext(kind) },
-        { timeoutMs },
-      ),
-    ),
-  );
-  if (results.some((r) => !r.ok || r.unavailable)) return null;
-  return results.map((result, i) => {
-    if (!result.ok) return null;
-    const finding = webEgressJevFinding(result.answers);
-    const site = kind === "url" ? ` site=${urlSite(texts[i]!)}` : "";
-    const scores = WEB_EGRESS_JEV_QUESTIONS.map(({ id }) => `${id}=${result.answers[id]?.value ?? "none"}(${result.answers[id]?.confidence ?? "-"})`).join(" ");
-    logger.info(`[web-egress] jev kind=${kind}${site} hit=${finding?.rule ?? "none"} ${scores} ms=${result.ms}`);
-    return finding;
-  });
-};
-
-function urlSite(url: string): string {
+  if (!serviceCallsConfigured()) return null;
+  const url = `${CONFIG.xyneClawUrl.replace(/\/$/, "")}/web-egress/judge`;
   try {
-    return siteOf(new URL(url).hostname);
-  } catch {
-    return "-";
+    const res = await internalFetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", url) },
+      body: JSON.stringify({ texts, kind, timeoutMs }),
+      signal: AbortSignal.timeout(timeoutMs + 1_000),
+    });
+    const data = (await res.json().catch(() => ({}))) as { findings?: Array<WebEgressFinding | null> };
+    return res.ok && data.findings?.length === texts.length ? data.findings : null;
+  } catch (err) {
+    logger.warn("[xor-try-client] web egress judge failed", { err: errMsg(err) });
+    return null;
   }
-}
+};
 
 export interface EvalModelSummary {
   model: string;

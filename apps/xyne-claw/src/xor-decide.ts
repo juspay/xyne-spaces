@@ -1,5 +1,5 @@
 import { validateDecideQuestions, WEB_EGRESS_JEV_QUESTIONS, webEgressJevContext, webEgressJevFinding, webEgressJevItem, type DecideQuestion, type DecideType, type WebEgressJudge } from "xyne-claw-shared";
-import { isCachedAnswer, xor, xorEnabled, type XorAnswer, type XorAsk, type XorQuestion } from "./xor.js";
+import { isCachedAnswer, xor, xorEnabled, type XorAnswer, type XorAsk, type XorQuestion, type XorRequest } from "./xor.js";
 
 export type { DecideQuestion, DecideType };
 
@@ -171,15 +171,21 @@ export async function decideBatch(input: {
   return { items, summary: summarize(input.questions, items), unavailable, cached };
 }
 
-/** Jev for web-search and deep-research egress checks; null (fail open) when xor is off or did not answer. */
+/**
+ * Jev for every web egress check: web-search and deep-research here, webfetch through claw-auth
+ * (/web-egress/judge). With XYNE_COLLEAGUE_CALL_XOR_API_KEY xor is called directly with that key,
+ * else on the usual path. Null (fail open) when xor is off or did not answer.
+ */
 export const judgeWebEgress: WebEgressJudge = async (texts, kind, timeoutMs) => {
-  if (!xorEnabled()) return null;
+  const apiKey = process.env["XYNE_COLLEAGUE_CALL_XOR_API_KEY"]?.trim();
+  if (!apiKey && !xorEnabled()) return null;
   const result = await decideBatch({
     items: texts.map((t, i) => ({ id: `t${i}`, text: webEgressJevItem(t, kind) })),
     questions: WEB_EGRESS_JEV_QUESTIONS,
     context: webEgressJevContext(kind),
     purpose: "web-egress",
     signal: AbortSignal.timeout(timeoutMs),
+    ...(apiKey ? { ask: (req: XorRequest) => xor({ ...req, apiKey }) } : {}),
   });
   if (result.unavailable > 0) return null;
   return result.items.map((it) => webEgressJevFinding(it.answers));
