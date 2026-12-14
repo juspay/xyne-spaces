@@ -1,9 +1,9 @@
 /**
  * Every compose template's declaration: its name (what the backend sends to the encryption service)
- * and its inputs (`unreadableString()` marks what the backend holds only encrypted). The build of each
+ * and its inputs (`unreadable.text()` marks what the backend holds only encrypted). The build of each
  * one is in @xyne/transform (src/compose.ts, COMPOSE_BUILDERS), keyed by the same name.
  */
-import { unreadableString } from '../core/unreadable-string.js';
+import { unreadable } from '../core/unreadable.js';
 import { z } from 'zod';
 import { declareComposeTemplate } from '../core/compose.js';
 
@@ -35,7 +35,7 @@ export const customEmojiSchema = z.object({ name: z.string(), id: z.string() });
 export const joinTextPartSchema = z.union([
   z.string(),
   z.object({
-    sealed: unreadableString().nullable(),
+    sealed: unreadable.text().nullable(),
     /**
      * Applied in order to the sealed value's text: trim, escapeHtml (for HTML output), stripHtml
      * (HTML to readable plain text), stripTags (only the tags removed, as `cleanContent` always was).
@@ -54,7 +54,7 @@ export const textStepsSchema = z.array(z.enum(['trim', 'stripHtml'])).optional()
 /** One part of a joined text value: plain text, or a sealed value with its steps. */
 export const joinPartSchema = z.union([
   z.string(),
-  z.object({ sealed: unreadableString().nullable(), steps: textStepsSchema, maxLength: z.number().int().positive().optional() }),
+  z.object({ sealed: unreadable.text().nullable(), steps: textStepsSchema, maxLength: z.number().int().positive().optional() }),
 ]);
 
 /** Where a summary point's citation (a 1-based message number) points: the ids the backend holds. */
@@ -73,7 +73,7 @@ export const citationTargetSchema = z.object({
 export const mailTextPartSchema = z.union([
   z.string(),
   z.object({
-    sealed: unreadableString().nullable(),
+    sealed: unreadable.text().nullable(),
     /**
      * Applied in order: trim; escapeHtml (for HTML output); filenameStem (a file name's stem: the
      * characters files cannot hold become '-', spaces collapse, trailing dots go).
@@ -103,8 +103,8 @@ export const forwardedMessageTemplate = declareComposeTemplate({
     originalConversationId: z.string(),
     originalChannelId: z.string().nullable(),
     originalMsgType: z.string().nullable(),
-    originalContent: unreadableString(),
-    optionalText: unreadableString().nullable(),
+    originalContent: unreadable.text(),
+    optionalText: unreadable.text().nullable(),
   }),
 });
 
@@ -117,8 +117,8 @@ export const forwardedMessageTemplate = declareComposeTemplate({
 export const forwardedMessageEditTemplate = declareComposeTemplate({
   name: 'forwardedMessageEdit',
   inputs: z.object({
-    storedContent: unreadableString(),
-    optionalText: unreadableString().nullable(),
+    storedContent: unreadable.text(),
+    optionalText: unreadable.text().nullable(),
   }),
 });
 
@@ -130,7 +130,7 @@ export const initialMessageMdTemplate = declareComposeTemplate({
     conversationId: z.string(),
     workspaceId: z.string().nullable().optional(),
     senderId: z.string(),
-    content: unreadableString(),
+    content: unreadable.text(),
     msgType: z.string(),
     createdAt: z.number(),
     hasAttachment: z.boolean().optional(),
@@ -142,7 +142,7 @@ export const initialMessageMdTemplate = declareComposeTemplate({
     nudgeCount: z.number().nullable().optional(),
     isSent: z.boolean().optional(),
     reactions_md: z.string().nullable().optional(),
-    link_preview_md: unreadableString().nullable().optional(),
+    link_preview_md: unreadable.text().nullable().optional(),
     childConversationId: z.string().nullable().optional(),
   }),
 });
@@ -155,7 +155,7 @@ export const parentMessageMdTemplate = declareComposeTemplate({
     conversationId: z.string().nullable().optional(),
     channelId: z.string().nullable().optional(),
     senderId: z.string(),
-    content: unreadableString(),
+    content: unreadable.text(),
     msgType: z.string(),
     createdAt: z.number(),
     anchorType: z.string().nullable().optional(),
@@ -166,7 +166,7 @@ export const parentMessageMdTemplate = declareComposeTemplate({
 export const repliesMdAddReplierTemplate = declareComposeTemplate({
   name: 'repliesMdAddReplier',
   inputs: z.object({
-    repliesMd: unreadableString().nullable(),
+    repliesMd: unreadable.text().nullable(),
     replierId: z.string().min(1),
   }),
 });
@@ -188,7 +188,7 @@ export const botMessageContentTemplate = declareComposeTemplate({
   name: 'botMessageContent',
   inputs: z.object({
     style: z.enum(['apps', 'slack']),
-    text: unreadableString().nullable(),
+    text: unreadable.text().nullable(),
     attachments: z.array(z.any()).nullable(),
     blocks: z.array(z.any()).nullable(),
     mrkdwn: z.boolean().nullable(),
@@ -215,7 +215,7 @@ export const botMessageContentTemplate = declareComposeTemplate({
  */
 export const markdownContentTemplate = declareComposeTemplate({
   name: 'markdownContent',
-  inputs: z.object({ markdown: unreadableString(), emojis: z.array(customEmojiSchema) }),
+  inputs: z.object({ markdown: unreadable.text(), emojis: z.array(customEmojiSchema) }),
 });
 
 /**
@@ -238,7 +238,7 @@ export const ticketMdTemplate = declareComposeTemplate({
   inputs: z.object({
     id: z.string().min(1),
     title: z.string().nullable().optional(),
-    description: unreadableString().nullable().optional(),
+    description: unreadable.text().nullable().optional(),
     statusV2: z.string().nullable().optional(),
     priority: z.string().nullable().optional(),
     assignedTo: z.string().nullable().optional(),
@@ -261,8 +261,8 @@ export const ticketMdTemplate = declareComposeTemplate({
 export const descriptionActivityTemplate = declareComposeTemplate({
   name: 'descriptionActivity',
   inputs: z.object({
-    oldValue: unreadableString().nullable(),
-    newValue: unreadableString().nullable(),
+    oldValue: unreadable.text().nullable(),
+    newValue: unreadable.text().nullable(),
   }),
 });
 
@@ -273,13 +273,13 @@ export const descriptionActivityTemplate = declareComposeTemplate({
  */
 export const slashArtifactEndedCallTemplate = declareComposeTemplate({
   name: 'slashArtifactEndedCall',
-  inputs: z.object({ content: unreadableString(), endedCall: z.record(z.string(), z.unknown()) }),
+  inputs: z.object({ content: unreadable.text(), endedCall: z.record(z.string(), z.unknown()) }),
 });
 
 /** `message_artifacts.messagePreview`: the artifact card's body text (getSlashCommandArtifactProjection); '' when none. */
 export const slashArtifactPreviewTemplate = declareComposeTemplate({
   name: 'slashArtifactPreview',
-  inputs: z.object({ content: unreadableString() }),
+  inputs: z.object({ content: unreadable.text() }),
 });
 
 /**
@@ -292,11 +292,11 @@ export const messagePreviewMdTemplate = declareComposeTemplate({
   name: 'messagePreviewMd',
   inputs: z.object({
     preview: z.record(z.string(), z.unknown()),
-    content: unreadableString(),
+    content: unreadable.text(),
     contentMaxLength: z.number().int().positive().optional(),
-    attachmentNames: z.array(unreadableString()).optional(),
-    ticketDescription: unreadableString().nullable().optional(),
-    nestedLinkPreviewMd: unreadableString().nullable().optional(),
+    attachmentNames: z.array(unreadable.text()).optional(),
+    ticketDescription: unreadable.text().nullable().optional(),
+    nestedLinkPreviewMd: unreadable.text().nullable().optional(),
   }),
 });
 
@@ -307,7 +307,7 @@ export const sealedJsonTemplate = declareComposeTemplate({
     sealed: z.array(
       z.object({
         path: z.array(z.union([z.string(), z.number().int().nonnegative()])).min(1),
-        value: unreadableString().nullable().optional(),
+        value: unreadable.text().nullable().optional(),
         parts: z.array(joinPartSchema).optional(),
         steps: textStepsSchema,
         maxLength: z.number().int().positive().optional(),
@@ -332,7 +332,7 @@ export const summaryPromptTemplate = declareComposeTemplate({
         authorName: z.string(),
         createdAtMs: z.number(),
         hasAttachment: z.boolean().optional(),
-        content: unreadableString().nullable().optional(),
+        content: unreadable.text().nullable().optional(),
         plainContent: z.string().optional(),
       }),
     ),
@@ -346,7 +346,7 @@ export const summaryPromptTemplate = declareComposeTemplate({
 export const priorityPromptTemplate = declareComposeTemplate({
   name: 'priorityPrompt',
   inputs: z.object({
-    customPrompt: unreadableString().nullable(),
+    customPrompt: unreadable.text().nullable(),
     defaultPrompt: z.string(),
     subject: z.string(),
     body: z.string(),
@@ -361,7 +361,7 @@ export const priorityPromptTemplate = declareComposeTemplate({
 export const proactivityTextTemplate = declareComposeTemplate({
   name: 'proactivityText',
   inputs: z.object({
-    content: unreadableString(),
+    content: unreadable.text(),
     form: z.enum(['clip', 'clean']),
     max: z.number().int().positive(),
   }),
@@ -375,7 +375,7 @@ export const proactivityTextTemplate = declareComposeTemplate({
  */
 export const radarThreadPreviewTemplate = declareComposeTemplate({
   name: 'radarThreadPreview',
-  inputs: z.object({ md: unreadableString() }),
+  inputs: z.object({ md: unreadable.text() }),
 });
 
 /**
@@ -392,12 +392,12 @@ export const quotedCandidateQuestionTemplate = declareComposeTemplate({
     header: z.string(),
     question: z.string(),
     maxChars: z.number().int().positive().optional(),
-    messages: z.array(unreadableString()).optional(),
+    messages: z.array(unreadable.text()).optional(),
     lines: z.array(
       z.array(
         z.union([
           z.string(),
-          z.object({ sealed: unreadableString(), maxLength: z.number().int().positive().optional() }),
+          z.object({ sealed: unreadable.text(), maxLength: z.number().int().positive().optional() }),
         ]),
       ),
     ),
@@ -411,7 +411,7 @@ export const quotedCandidateQuestionTemplate = declareComposeTemplate({
 export const promptTextTemplate = declareComposeTemplate({
   name: 'promptText',
   inputs: z.object({
-    text: unreadableString(),
+    text: unreadable.text(),
     trim: z.boolean().optional(),
     stripControl: z.boolean().optional(),
     maxLength: z.number().int().positive().optional(),
@@ -422,7 +422,7 @@ export const promptTextTemplate = declareComposeTemplate({
 export const recapSummaryTemplate = declareComposeTemplate({
   name: 'recapSummary',
   inputs: z.object({
-    reply: unreadableString(),
+    reply: unreadable.text(),
     targets: z.record(z.string(), citationTargetSchema),
     messageCount: z.number().int().nonnegative(),
   }),
@@ -436,7 +436,7 @@ export const recapSummaryTemplate = declareComposeTemplate({
 export const summaryOutputTemplate = declareComposeTemplate({
   name: 'summaryOutput',
   inputs: z.object({
-    reply: unreadableString(),
+    reply: unreadable.text(),
     /** Message number → message id. */
     messageIds: z.record(z.string(), z.string()),
     /** Message number → the entity it stands for (messages, canvases, calls, tickets). */
@@ -452,20 +452,20 @@ export const summaryOutputTemplate = declareComposeTemplate({
  */
 export const appShortcutFlowJsonTemplate = declareComposeTemplate({
   name: 'appShortcutFlowJson',
-  inputs: z.object({ content: unreadableString() }),
+  inputs: z.object({ content: unreadable.text() }),
 });
 
 /** A message shortcut's `values.text` for the app: the message text with mentions as `<userid:…>` / `<groupid:…>`. */
 export const appShortcutTextTemplate = declareComposeTemplate({
   name: 'appShortcutText',
-  inputs: z.object({ content: unreadableString() }),
+  inputs: z.object({ content: unreadable.text() }),
 });
 
 /** A bot message's content with a ticket suggestion moved to `created` in its frontmatter. */
 export const ticketSuggestionCreatedTemplate = declareComposeTemplate({
   name: 'ticketSuggestionCreated',
   inputs: z.object({
-    content: unreadableString(),
+    content: unreadable.text(),
     suggestionId: z.string(),
     ticket: z.object({
       ticketId: z.string(),
@@ -481,14 +481,14 @@ export const ticketSuggestionCreatedTemplate = declareComposeTemplate({
 /** A Pulse actionables message's content with item `itemId` moved to `pulseSent`. */
 export const pulseItemSentTemplate = declareComposeTemplate({
   name: 'pulseItemSent',
-  inputs: z.object({ content: unreadableString(), itemId: z.string(), sentAt: z.string() }),
+  inputs: z.object({ content: unreadable.text(), itemId: z.string(), sentAt: z.string() }),
 });
 
 /** A Pulse actionables message's content with merchant `localMerchantId` updated. */
 export const pulseMerchantTemplate = declareComposeTemplate({
   name: 'pulseMerchant',
   inputs: z.object({
-    content: unreadableString(),
+    content: unreadable.text(),
     localMerchantId: z.string(),
     update: z.object({
       name: z.string(),
@@ -502,7 +502,7 @@ export const pulseMerchantTemplate = declareComposeTemplate({
 /** A bot message's content with its app actions moved to `actioned` after action `actionId` was clicked. */
 export const appActionActionedTemplate = declareComposeTemplate({
   name: 'appActionActioned',
-  inputs: z.object({ content: unreadableString(), actionId: z.string(), actionedAt: z.string() }),
+  inputs: z.object({ content: unreadable.text(), actionId: z.string(), actionedAt: z.string() }),
 });
 
 /**
@@ -511,7 +511,7 @@ export const appActionActionedTemplate = declareComposeTemplate({
  */
 export const botMentionQuestionHtmlTemplate = declareComposeTemplate({
   name: 'botMentionQuestionHtml',
-  inputs: z.object({ content: unreadableString(), botUserId: z.string() }),
+  inputs: z.object({ content: unreadable.text(), botUserId: z.string() }),
 });
 
 /**
@@ -521,7 +521,7 @@ export const botMentionQuestionHtmlTemplate = declareComposeTemplate({
  */
 export const storedMessageContentTemplate = declareComposeTemplate({
   name: 'storedMessageContent',
-  inputs: z.object({ content: unreadableString(), emojis: z.array(z.object({ name: z.string(), id: z.string() })) }),
+  inputs: z.object({ content: unreadable.text(), emojis: z.array(z.object({ name: z.string(), id: z.string() })) }),
 });
 
 /**
@@ -531,7 +531,7 @@ export const storedMessageContentTemplate = declareComposeTemplate({
  */
 export const botStreamTextTemplate = declareComposeTemplate({
   name: 'botStreamText',
-  inputs: z.object({ reply: unreadableString() }),
+  inputs: z.object({ reply: unreadable.text() }),
 });
 
 /**
@@ -620,7 +620,7 @@ export const mailMimeTemplate = declareComposeTemplate({
 export const unknownGroupMentionsTemplate = declareComposeTemplate({
   name: 'unknownGroupMentions',
   inputs: z.object({
-    html: unreadableString(),
+    html: unreadable.text(),
     groups: z.array(
       z.object({
         id: z.string(),
@@ -641,7 +641,7 @@ export const unknownGroupMentionsTemplate = declareComposeTemplate({
  */
 export const unknownGroupProbeTemplate = declareComposeTemplate({
   name: 'unknownGroupProbe',
-  inputs: z.object({ html: unreadableString() }),
+  inputs: z.object({ html: unreadable.text() }),
 });
 
 /**

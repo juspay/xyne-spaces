@@ -203,7 +203,7 @@ export type ResourceWithAccess = Prisma.ResourceGetPayload<{
 export type ResourceAccess = Prisma.ResourceAccessGetPayload<{}>;
 export type CreateResourceAccessInput = Prisma.ResourceAccessCreateInput;
 export type UpdateResourceAccessInput = Prisma.ResourceAccessUpdateInput;
-// The user is read through `db`, so its sealed columns (statusContent) are UnreadableString.
+// The user is read through `db`, so its sealed columns (statusContent) are Unreadable.
 export type ResourceAccessWithDetails = Omit<
   Prisma.ResourceAccessGetPayload<{
     include: {

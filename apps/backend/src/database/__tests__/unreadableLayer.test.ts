@@ -1,5 +1,5 @@
 import { Prisma, PrismaClient } from '@prisma/client';
-import { UnreadableString, UnreadableStringMisuse, redactUnreadable } from '@xyne/spec';
+import { AnyUnreadable, Unreadable, UnreadableMisuse, redactUnreadable } from '@xyne/spec';
 
 jest.mock('@/config/env', () => ({ config: { enc: { enableDbEncryption: false, enableDbDecryption: false } } }));
 jest.mock('@/utils/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() } }));
@@ -31,20 +31,20 @@ function client(rows: unknown = null) {
   return { db, seen };
 }
 
-const box = (value: string) => UnreadableString.make(value);
+const box = (value: string) => Unreadable.text(value);
 const lastArgs = (seen: { args: unknown }[]) => seen[seen.length - 1].args as Record<string, any>;
 
 describe('unreadableLayer: reads', () => {
-  it('returns the sealed columns as UnreadableString, null as null, and every other column as it is', async () => {
+  it('returns the sealed columns as Unreadable, null as null, and every other column as it is', async () => {
     const { db } = client({ messageId: 'm1', conversationId: 'v1', content: 'hello', link_preview_md: null });
     const message = await db.message.findUnique({ where: { messageId: 'm1' } });
 
     // The read types change with the extension: content is the box, not a string.
-    const content: UnreadableString = message!.content;
-    const preview: UnreadableString | null = message!.link_preview_md;
-    expect(content).toBeInstanceOf(UnreadableString);
+    const content: Unreadable<string> = message!.content;
+    const preview: Unreadable<string> | null = message!.link_preview_md;
+    expect(content).toBeInstanceOf(Unreadable<string>);
     // Turned into text, it throws; logged, it is redacted.
-    expect(() => JSON.stringify(message)).toThrow(UnreadableStringMisuse);
+    expect(() => JSON.stringify(message)).toThrow(UnreadableMisuse);
     expect(JSON.stringify(redactUnreadable(message))).toContain('"content":"<redacted>"');
     expect(preview).toBeNull();
     expect(message!.conversationId).toBe('v1');
@@ -53,7 +53,7 @@ describe('unreadableLayer: reads', () => {
   it('seals every row of a list', async () => {
     const { db } = client([{ content: 'a' }, { content: 'b' }]);
     const messages = await db.message.findMany();
-    expect(messages.map((m) => m.content instanceof UnreadableString)).toEqual([true, true]);
+    expect(messages.map((m) => m.content instanceof AnyUnreadable)).toEqual([true, true]);
   });
 
   it('seals rows reached through include and nested select', async () => {
@@ -66,23 +66,23 @@ describe('unreadableLayer: reads', () => {
       include: { messages: { include: { sender: { select: { id: true, statusContent: true } } } } },
     });
 
-    expect(conversation!.initial_message_md).toBeInstanceOf(UnreadableString);
-    expect(conversation!.messages[0].content).toBeInstanceOf(UnreadableString);
-    expect(conversation!.messages[0].sender.statusContent).toBeInstanceOf(UnreadableString);
+    expect(conversation!.initial_message_md).toBeInstanceOf(Unreadable<string>);
+    expect(conversation!.messages[0].content).toBeInstanceOf(Unreadable<string>);
+    expect(conversation!.messages[0].sender.statusContent).toBeInstanceOf(Unreadable<string>);
     expect(conversation!.messages[0].sender.id).toBe('u1');
   });
 
   it('seals a model in the non_zero schema too', async () => {
     const { db } = client({ id: 's1', title: 'standup', messageContent: 'notes' });
     const scheduled = await db.scheduledMessage.findFirst();
-    expect(scheduled!.title).toBeInstanceOf(UnreadableString);
-    expect(scheduled!.messageContent).toBeInstanceOf(UnreadableString);
+    expect(scheduled!.title).toBeInstanceOf(Unreadable<string>);
+    expect(scheduled!.messageContent).toBeInstanceOf(Unreadable<string>);
   });
 
   it('seals the row a create returns', async () => {
     const { db } = client({ id: 'm1', content: 'hello' });
     const created = await db.message.create({ data: { content: 'hello' } as never });
-    expect(created.content).toBeInstanceOf(UnreadableString);
+    expect(created.content).toBeInstanceOf(Unreadable<string>);
   });
 });
 
@@ -131,7 +131,7 @@ describe('unreadableLayer: writes', () => {
       'Message.senderId is not an unreadable column',
     );
     await expect(db.message.create({ data: { metadata: { note: box('x') } } as never })).rejects.toThrow(
-      'Message.metadata.note is an UnreadableString inside a value',
+      'Message.metadata.note is an Unreadable inside a value',
     );
   });
 
@@ -172,14 +172,14 @@ describe('SEALED_COLUMNS', () => {
   });
 });
 
-describe('UnreadableString as text', () => {
-  const secret = UnreadableString.make('secret');
+describe('Unreadable as text', () => {
+  const secret = Unreadable.text('secret');
 
   it('throws on every way of turning it into text', () => {
-    expect(() => `${secret as unknown as string}`).toThrow(UnreadableStringMisuse);
-    expect(() => 'x' + (secret as unknown as string)).toThrow(UnreadableStringMisuse);
-    expect(() => String(secret)).toThrow(UnreadableStringMisuse);
-    expect(() => JSON.stringify({ nested: [{ secret }] })).toThrow(UnreadableStringMisuse);
+    expect(() => `${secret as unknown as string}`).toThrow(UnreadableMisuse);
+    expect(() => 'x' + (secret as unknown as string)).toThrow(UnreadableMisuse);
+    expect(() => String(secret)).toThrow(UnreadableMisuse);
+    expect(() => JSON.stringify({ nested: [{ secret }] })).toThrow(UnreadableMisuse);
   });
 
   it('redacts it for a log entry, deep, keeping symbol keys and leaving the original as it was', () => {

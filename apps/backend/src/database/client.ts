@@ -41,7 +41,7 @@ export class DatabaseClient {
         },
       });
 
-      // Sealed columns: written as the text a box holds, read as UnreadableString (unreadableLayer.ts).
+      // Sealed columns: written as the text a box holds, read as Unreadable (unreadableLayer.ts).
       installUnreadableWrites(DatabaseClient.readReplicaInstance);
       installPrismaRetryMiddleware(DatabaseClient.readReplicaInstance, 'prisma.replica');
       const replicaWithReads = DatabaseClient.readReplicaInstance.$extends(unreadableReads) as unknown as PrismaClient;
@@ -100,7 +100,7 @@ export class DatabaseClient {
         logger.warn('Database warning:', e.message);
       });
 
-      // Sealed columns read as UnreadableString. Before the encryption extension, so every client
+      // Sealed columns read as Unreadable. Before the encryption extension, so every client
       // made from here (the ACL layer's transaction clients too) has it; Prisma applies it after
       // the encryption extension has decrypted.
       DatabaseClient.instance = DatabaseClient.instance.$extends(unreadableReads) as unknown as PrismaClient;

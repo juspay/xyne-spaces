@@ -7,7 +7,7 @@
 
 import { MessageRepository } from '@/database/repositories/messageRepository';
 import { MessageType } from '@xyne/shared';
-import { type UnreadableString } from '@xyne/spec';
+import { type Unreadable } from '@xyne/spec';
 import { ConversationRepository } from '@/database/repositories/conversationRepository';
 import { ChannelRepository } from '@/database/repositories/channelRepository';
 import { websocketService } from '@/services/websocketService';
@@ -52,7 +52,7 @@ export interface ExecutionRequest {
    * sealed on its way out: an external bot's request carries it as a whole value (egress
    * gateway), an internal bot gets it in process, and a queued job carries ids only.
    */
-  message: string | UnreadableString;
+  message: string | Unreadable<string>;
   /** Channel where execution occurs */
   channelId: string;
   /** Conversation ID */
@@ -223,7 +223,7 @@ class ExecutionOrchestrator {
     /**
      * Ensure bot message exists - creates lazily on first content
      */
-    const ensureMessageExists = async (initialContent: string | UnreadableString): Promise<string> => {
+    const ensureMessageExists = async (initialContent: string | Unreadable<string>): Promise<string> => {
       if (messageId) return messageId;
 
       // Use the bot's DB user ID as sender

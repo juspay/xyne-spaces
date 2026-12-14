@@ -1,4 +1,4 @@
-import { unreadableString } from '../../../core/unreadable-string.js';
+import { unreadable } from '../../../core/unreadable.js';
 import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
 
@@ -16,7 +16,7 @@ const dashboardRow = z.object({
   workspaceId: z.string(),
   name: z.string(),
   // Sealed (Claw's set-meta stores it under the workspace key): opened for the caller.
-  description: unreadableString().optional(),
+  description: unreadable.text().optional(),
   createdBy: z.string(),
   visibility: z.string(),
   config: z.string(),

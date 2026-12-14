@@ -1,4 +1,4 @@
-import type { UnreadableString } from '@xyne/spec';
+import type { Unreadable } from '@xyne/spec';
 import { logger } from '@/utils/logger';
 import { deliverDelayedServerMessage } from '@/services/messageDeliveryService';
 import { db } from '@/database/client';
@@ -9,7 +9,7 @@ export interface DeliverDelayedMessageInput {
   conversationId: string | null | undefined;
   senderId: string;
   /** DelayedMessage.content is sealed: delivered as it is stored. */
-  content: string | UnreadableString;
+  content: string | Unreadable<string>;
   hasAttachment: boolean;
 }
 

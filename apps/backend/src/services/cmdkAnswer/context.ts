@@ -1,5 +1,5 @@
 import { joinTextTemplate } from '@xyne/spec';
-import { UnreadableString } from '@xyne/spec';
+import { AnyUnreadable, Unreadable } from '@xyne/spec';
 import { db } from '@/database/client';
 import { composeSafe } from '@/services/encryption/sealedBuilder';
 import type { ACLContext } from '@/database/acl/base-acl';
@@ -28,7 +28,7 @@ export interface CmdkAnswerCitation {
   conversationId?: string;
   messageId?: string;
   /** Plain, or the hit's sealed title as a whole value (opened by the egress gateway). */
-  label?: string | UnreadableString;
+  label?: string | Unreadable<string>;
   channelName?: string;
   channelType?: string;
   channelKind?: string;
@@ -45,7 +45,7 @@ export interface CmdkAnswerSection {
    * Rendered rows; each cited row carries a `[clf-__TOOL_CALL_ID__#N]` token claw fills in.
    * Sealed (one compose) when a row shows a sealed hit field (message content, a description).
    */
-  text: string | UnreadableString;
+  text: string | Unreadable<string>;
   citations: CmdkAnswerCitation[];
 }
 
@@ -87,25 +87,25 @@ const snippet = (value: string): string =>
     .trim();
 
 /** One part of a row: plain text, or a sealed hit field made text in the compose. */
-type RowPart = string | { sealed: UnreadableString; steps: ['stripHtml'] };
+type RowPart = string | { sealed: Unreadable<string>; steps: ['stripHtml'] };
 
 /**
  * A hit field as row text: plain text as `snippet`; a sealed field HTML-stripped inside the
  * compose (its `<hi>` marks drop out instead of becoming `**`).
  */
 const snippetPart = (value: HitText): RowPart =>
-  value instanceof UnreadableString ? { sealed: value, steps: ['stripHtml'] } : snippet(value);
+  value instanceof AnyUnreadable ? { sealed: value, steps: ['stripHtml'] } : snippet(value);
 
 /** A title as plain text, as claw-auth's `plainLabel` gives citation chips (no `<hi>` marks). */
-const plainTitle = (value: HitText): string | UnreadableString =>
-  value instanceof UnreadableString ? value : value.replace(/<\/?hi>/gi, '').trim();
+const plainTitle = (value: HitText): string | Unreadable<string> =>
+  value instanceof AnyUnreadable ? value : value.replace(/<\/?hi>/gi, '').trim();
 
 /** One row, in the layout of claw-auth's `formatSearchResult` (the fields a message or ticket has). */
 function formatRow(r: TransformedSearchResult, chunkIndex: number | null): RowPart[] {
   const title: RowPart[] = [
     `[${r.type}] `,
     snippetPart(r.title),
-    ...(r.subtitle ? [' — ', r.subtitle instanceof UnreadableString ? { sealed: r.subtitle, steps: ['stripHtml'] as ['stripHtml'] } : r.subtitle] : []),
+    ...(r.subtitle ? [' — ', r.subtitle instanceof AnyUnreadable ? { sealed: r.subtitle, steps: ['stripHtml'] as ['stripHtml'] } : r.subtitle] : []),
   ];
   const lines: RowPart[][] = [
     chunkIndex == null ? title : [`[clf-${TOOL_CALL_ID_PLACEHOLDER}#${chunkIndex}] `, ...title],
@@ -154,7 +154,7 @@ function formatRow(r: TransformedSearchResult, chunkIndex: number | null): RowPa
  * The rows as one text: plain when no row shows a sealed field, else one sealed value built by
  * the joinText compose (the gateway opens it as a whole JSON value of the claw run).
  */
-async function sectionText(parts: RowPart[], workspaceId: string): Promise<string | UnreadableString> {
+async function sectionText(parts: RowPart[], workspaceId: string): Promise<string | Unreadable<string>> {
   if (parts.every((part): part is string => typeof part === 'string')) return parts.join('');
   const result = await composeSafe({ template: joinTextTemplate, inputs: { parts } }, { workspaceId });
   if (result.unchanged) throw new Error('cmd+K answer context: compose returned unchanged without a current value');

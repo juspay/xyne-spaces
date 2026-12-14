@@ -1,4 +1,4 @@
-import { UnreadableString } from '@xyne/spec';
+import { AnyUnreadable } from '@xyne/spec';
 import { config as envConfig } from '@/config/env';
 import { sealedText, type SealedText } from '@/services/encryption/egress';
 import { chatCompletionFacts } from '@/services/llm/llmTransport';
@@ -91,7 +91,7 @@ export async function requestLlmAnswers(
   const { baseUrl, apiKey } = envConfig.litellm;
   if (!baseUrl || !apiKey) throw new Error('LLM decision is not configured: set LITELLM_BASE_URL and LITELLM_API_KEY');
   const stateText =
-    typeof state === 'string' || state instanceof UnreadableString
+    typeof state === 'string' || state instanceof AnyUnreadable
       ? state
       : workspaceId
         ? await sealedJson(state, { workspaceId, indent: 2 })

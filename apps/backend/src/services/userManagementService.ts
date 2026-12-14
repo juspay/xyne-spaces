@@ -4,7 +4,7 @@ import { getStorageService } from './storage';
 import { Prisma } from '@prisma/client';
 import { GuestEntity, AccessType, WorkspaceRole } from '@xyne/shared';
 import { joinTextTemplate } from '@xyne/spec';
-import { UnreadableString } from '@xyne/spec';
+import { AnyUnreadable, Unreadable } from '@xyne/spec';
 import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { logger } from '../utils/logger';
 import { DatabaseClient } from '@/database/client';
@@ -318,7 +318,7 @@ export class UserManagementService {
       id: string;
       accessibleEntityId: string;
       accessibleEntityType: string;
-      entityName: UnreadableString;
+      entityName: Unreadable<string>;
       createdAt: Date;
       invitedBy: string;
       invitedByName: string | null;
@@ -383,7 +383,7 @@ export class UserManagementService {
       id: string;
       accessibleEntityId: string;
       accessibleEntityType: string;
-      entityName: UnreadableString;
+      entityName: Unreadable<string>;
       createdAt: Date;
       invitedBy: string;
       invitedByName: string | null;
@@ -400,7 +400,7 @@ export class UserManagementService {
             ? channelNameById.get(mapping.accessibleEntityId)
             : canvasTitleById.get(mapping.accessibleEntityId);
         const result = await composeSafe(
-          { template: joinTextTemplate, inputs: { parts: [name instanceof UnreadableString ? { sealed: name, fallback } : name || fallback] } },
+          { template: joinTextTemplate, inputs: { parts: [name instanceof AnyUnreadable ? { sealed: name, fallback } : name || fallback] } },
           { workspaceId },
         );
         // No `current` is passed, so the result is always a new value.

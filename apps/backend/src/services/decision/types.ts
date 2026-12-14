@@ -1,4 +1,4 @@
-import type { UnreadableString } from '@xyne/spec';
+import type { Unreadable } from '@xyne/spec';
 import type { EmailMetadata } from '@/types/classification';
 
 /**
@@ -6,10 +6,10 @@ import type { EmailMetadata } from '@/types/classification';
  * whose string values may be sealed values (each a whole value: the egress gateway opens only
  * those). Sealed state leaves the backend only through sendExternal / chatCompletion.
  */
-export type DecisionState = string | UnreadableString | Record<string, unknown>;
+export type DecisionState = string | Unreadable<string> | Record<string, unknown>;
 
 /** A question's instructions: plain, or a sealed prompt someone wrote (a desk's classification prompt). */
-export type DecisionInstructions = string | UnreadableString;
+export type DecisionInstructions = string | Unreadable<string>;
 
 /** A yes/no question. */
 export interface YesNoQuestion {
@@ -137,7 +137,7 @@ export interface ComparedAnswer {
 
 /** What XOR and Jev are asked: the same content the LLM gets, as typed questions. */
 export interface TaskQuestion {
-  state: string | UnreadableString;
+  state: string | Unreadable<string>;
   questions: Record<string, DecisionQuestion>;
   /** The workspace whose keys the sealed state or instructions are under (required when they hold one). */
   workspaceId?: string;

@@ -3,11 +3,11 @@ import { config } from '@/config/env';
 import { DatabaseClient } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { AttachmentEntityType } from '@xyne/shared';
-import { type UnreadableString, derive } from '@xyne/spec';
+import { type Unreadable, derive } from '@xyne/spec';
 import { joined, shaped } from '@/services/llm/sealedPrompt';
 
 /** An attachment as the parser reads it, "[image: <name>]", kept in parts: the name is sealed. */
-type AttachmentLabel = readonly (string | UnreadableString)[];
+type AttachmentLabel = readonly (string | Unreadable<string>)[];
 import { readFacts } from '@/database/readFacts';
 import {
   radarParser,
@@ -819,7 +819,7 @@ class RadarExecutionService {
     window: Array<{
       messageId: string;
       senderId: string | null;
-      content: UnreadableString;
+      content: Unreadable<string>;
       createdAt: Date;
       conversationId: string;
       conversation: { initialMessageId: string } | null;

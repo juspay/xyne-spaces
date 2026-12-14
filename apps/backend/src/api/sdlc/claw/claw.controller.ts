@@ -1,6 +1,6 @@
 import type { IncomingHttpHeaders } from 'http';
 import { UserType, renameSdlcArtifactTypeSchema, sdlcRepoIds } from '@xyne/shared';
-import { UnreadableString, api } from '@xyne/spec';
+import { Unreadable, api } from '@xyne/spec';
 import { ZodError, type z } from 'zod';
 import { DatabaseClient } from '@/database/client';
 import { ContractError, controller } from '@/framework/api';
@@ -99,7 +99,7 @@ export const sdlcClawListEntityLinks = controller(api.sdlc.claw.listEntityLinks,
       // One marked field carries every kind of name, so the plain ones are boxed too.
       links: links.map((link) => ({
         ...link,
-        otherName: typeof link.otherName === 'string' ? UnreadableString.make(link.otherName) : link.otherName,
+        otherName: typeof link.otherName === 'string' ? Unreadable.text(link.otherName) : link.otherName,
       })),
     };
   }),

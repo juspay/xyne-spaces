@@ -1,6 +1,6 @@
 import { logger } from '@/utils/logger';
 import { UserType } from '@xyne/shared';
-import { type UnreadableString } from '@xyne/spec';
+import { type Unreadable } from '@xyne/spec';
 import { executionOrchestrator } from '@/bots/unified/orchestrator/execution-orchestrator';
 import { typingService } from '@/services/typingService';
 import { botCatalog } from '@/bots/unified/catalog/bot-catalog';
@@ -44,10 +44,10 @@ export async function extractBotMentions(mentions: string[]): Promise<BotMention
 
 export interface BotMentionExecutionParams {
   bot: { botUserId: string; botId: string; botDefinition: BotDefinition };
-  message: { messageId: string; senderId: string; content: UnreadableString; conversationId: string };
+  message: { messageId: string; senderId: string; content: Unreadable<string>; conversationId: string };
   conversation: { channelId: string; initialMessageId: string | null };
   /** The question the bot is asked: composed from the sealed message, or a plain fallback. */
-  question: UnreadableString | string;
+  question: Unreadable<string> | string;
   sender: { name: string; userType?: string } | null;
   channelParticipants: Array<{ userId: string; user: { email: string; name: string } }>;
 }

@@ -13,7 +13,9 @@ reads a value, no I/O. The code that runs on the plaintext is in `@xyne/transfor
 | | `composeTemplates.ts` | Every compose template's declaration (name and inputs). The builds are in `@xyne/transform` `src/compose.ts`. |
 | | `gateway-answers.ts` | Replies from outside services (calendar, Slack, mail, LLMs) that come back through the egress gateway: what is unreadable and which facts the backend gets. |
 | | `enums.ts`, `types.ts` | Only the enums, schemas, types and constants the definitions above use (`types.ts` has one section per area). |
-| `src/core/` | `unreadable-string.ts` | `UnreadableString`, `unreadableString()`, and the five doors that open one (`reveal()` stays private). |
+| `src/core/` | `unreadable.ts` | `Unreadable<T>`, `unreadable.text()` / `unreadable.json()`, and the five doors that open one (`reveal()` stays private). |
+| | `unreadable-kind.ts` | The kinds of value an unreadable field holds (`string`, `json`) and how each is encoded as the plaintext that is encrypted. |
+| | `ciphertext.ts` | `isCiphertextValue`: whether a value is ciphertext as encryption writes it. |
 | | `define.ts` | `defineRequestContract()`: a zod schema plus the facts wanted from each unreadable field. |
 | | `api-route.ts` | The route builders (`route()`, `defineAuth()`, ...). |
 | | `extractors.ts` | Fact names, output types, `derive.<fact>`. The extractor code is in `@xyne/transform` `src/extract.ts`. |
@@ -42,7 +44,7 @@ reads a value, no I/O. The code that runs on the plaintext is in `@xyne/transfor
 - Imports nothing from the workspace, only `zod`. Every build runs `scripts/check-boundaries.mjs` first.
 - `core/` imports nothing from `contract/`.
 - Something goes into `contract/enums.ts` or `contract/types.ts` only if a definition uses it.
-- `reveal()` is private to `core/unreadable-string.ts`. A value is opened only through one of the
+- `reveal()` is private to `core/unreadable.ts`. A value is opened only through one of the
   five doors exported there: `openForZeroWrite`, `openForPrismaWrite` (database writes),
   `openForClient` (the answer to the client), `openForEncryptionService` (compose, facts),
   `openForEgress` (requests to other services). `scripts/validate-unreadable-boundaries.sh` fixes

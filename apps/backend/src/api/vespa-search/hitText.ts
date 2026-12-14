@@ -1,4 +1,4 @@
-import { UnreadableString } from '@xyne/spec';
+import { AnyUnreadable, Unreadable } from '@xyne/spec';
 
 /**
  * The search's answer with every hit text field the contract marks (searchHitSchema: `title`,
@@ -28,10 +28,10 @@ export function boxHitText(body: unknown): unknown {
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
-  !!value && typeof value === 'object' && !Array.isArray(value) && !(value instanceof UnreadableString);
+  !!value && typeof value === 'object' && !Array.isArray(value) && !(value instanceof AnyUnreadable);
 
 /** A plain string as a box; a box, null or anything else as it is. */
-const boxed = (value: unknown): unknown => (typeof value === 'string' ? UnreadableString.make(value) : value);
+const boxed = (value: unknown): unknown => (typeof value === 'string' ? Unreadable.text(value) : value);
 
 function boxFields(target: Record<string, unknown>, fields: readonly string[]): Record<string, unknown> {
   const out = { ...target };

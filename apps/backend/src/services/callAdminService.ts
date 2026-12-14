@@ -10,7 +10,7 @@ import {
   UserStatus,
   UserType,
 } from '@xyne/shared';
-import { type UnreadableString } from '@xyne/spec';
+import { type Unreadable } from '@xyne/spec';
 import { db } from '@/database/client';
 import { ACLFactory } from '@/database/acl';
 import { repositories } from '@/database/repositories';
@@ -66,7 +66,7 @@ interface UserSummary {
 export interface CallAdminCallRow {
   id: string;
   externalId: string;
-  title: UnreadableString | null;
+  title: Unreadable<string> | null;
   type: string;
   status: string;
   owner: UserSummary;

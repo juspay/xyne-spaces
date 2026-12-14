@@ -1,13 +1,13 @@
 import { storageService } from '@/services/storage/index';
 import { logger } from '@/utils/logger';
-import type { UnreadableString } from '@xyne/spec';
+import type { Unreadable } from '@xyne/spec';
 import type { OutgoingAttachment } from '@/integrations/core/baseMailReplySender';
 
 interface PriorAttachmentRow {
   id: string;
   url: string;
   /** Sealed (MessageAttachment.originalFilename): it goes into the mail as it is. */
-  originalFilename: UnreadableString | string;
+  originalFilename: Unreadable<string> | string;
   mimetype: string;
   metadata: unknown;
 }

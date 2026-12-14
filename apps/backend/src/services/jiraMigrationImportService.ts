@@ -29,7 +29,7 @@ import {
 } from '@xyne/shared';
 import { sha256Hex } from '@xyne/transform';
 import { initialMessageMdTemplate } from '@xyne/spec';
-import { derive, type UnreadableString } from '@xyne/spec';
+import { derive, type Unreadable } from '@xyne/spec';
 import { adfToHtmlAsync, adfToText } from '@/services/jira/adfHtml';
 import { JiraMigrationClient } from '@/services/jira/client';
 import { JiraUserResolver, type UnresolvedJiraUser } from '@/services/jira/userResolver';
@@ -125,7 +125,7 @@ type CachedTicketRecord = {
   conversationId: string | null;
   xyneId: string | null;
   title: string;
-  description: UnreadableString | null;
+  description: Unreadable<string> | null;
   createdBy: string;
   assignedTo: string | null;
   workspaceId: string;

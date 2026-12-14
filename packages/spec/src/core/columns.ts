@@ -1,5 +1,5 @@
 /**
- * Which columns are unreadable: their value is carried as an `UnreadableString`, never read as
+ * Which columns are unreadable: their value is carried as an `Unreadable`, never read as
  * text. One list per table, used by both maps below, so the Zero side and the Prisma side cannot
  * disagree on a table both of them list.
  *
@@ -51,7 +51,7 @@ const formEntityValue = ['textValue'] as const;
 
 /**
  * Per Zero table, the columns a mutator defined with defineContractMutator reads as
- * `UnreadableString`: it can carry them, it cannot read them. Every other column passes through.
+ * `Unreadable`: it can carry them, it cannot read them. Every other column passes through.
  */
 export const UNREADABLE_COLUMNS = {
   canvas_comment_threads: canvasCommentThread,
@@ -87,8 +87,8 @@ export const UNREADABLE_COLUMNS = {
 
 /**
  * Per Prisma model, the columns whose value the backend carries but does not read: the unreadable
- * layer (backend database/unreadableLayer.ts) returns them from `db` as `UnreadableString` and
- * stores the value an `UnreadableString` holds when one is written. Every column not listed is
+ * layer (backend database/unreadableLayer.ts) returns them from `db` as `Unreadable` and
+ * stores the value an `Unreadable` holds when one is written. Every column not listed is
  * plain text.
  *
  * Any model can be listed, whatever its Postgres schema (public, workflow, non_zero). Two lists
@@ -136,7 +136,7 @@ export const SEALED_COLUMNS = {
 /**
  * TicketActivity.value is plain JSON (status, stage, assignee changes, ...) except on DESCRIPTION
  * rows, where it is the whole `{ field, oldValue, newValue }` built by compose and encrypted once
- * (the description is sealed). Read: that row's `value` comes back as an UnreadableString; write: a
+ * (the description is sealed). Read: that row's `value` comes back as an Unreadable; write: a
  * box is stored as the value it holds.
  */
 const ticketActivityDescription = { column: 'value', when: { activityType: 'DESCRIPTION' } } as const;

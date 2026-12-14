@@ -1,4 +1,4 @@
-import { UnreadableString } from '@xyne/spec';
+import { AnyUnreadable, Unreadable } from '@xyne/spec';
 import { Request, Response } from 'express';
 import type { AuthenticatedUser } from '@/types/express';
 import { isEncryptedField } from '@xyne/shared';
@@ -91,7 +91,7 @@ interface UserInfo {
 /** What `reply` needs: the checked request, without req/res. */
 type ReplyInput = {
   conversationId: string;
-  content: string | UnreadableString | undefined;
+  content: string | Unreadable<string> | undefined;
   msgType: MessageType | undefined;
   visibleTo: string | null | undefined;
   showInChannel: boolean;
@@ -865,7 +865,7 @@ export class ConversationController {
 
     // A sealed content (Claw's reply) has no text to look at here: it is stored as it is, and
     // whether it is a bot command is known only from its facts.
-    const sealedContent = content instanceof UnreadableString ? content : undefined;
+    const sealedContent = content instanceof AnyUnreadable ? content : undefined;
     const text = typeof content === 'string' ? content : undefined;
 
     // Validate required fields - either content or files must be present

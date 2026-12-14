@@ -4,7 +4,7 @@ import { currentWorkspaceScope, type WorkspaceScope } from '@/database/tenant/co
 import type { QueryContext } from '@/zero/acl/core/types';
 import type { SideEffectJobsAccumulator } from '@/zero/side-effects/types';
 import { NotificationDeliveryMethod } from '@xyne/shared';
-import type { UnreadableString } from '@xyne/spec';
+import type { Unreadable } from '@xyne/spec';
 
 /** Relocated from zero/side-effects/tables/messages-handler.ts (thread-broadcast mention gate). */
 export function findSenderThreadBroadcastPreference(senderId: string) {
@@ -24,7 +24,7 @@ export function findSenderThreadBroadcastPreference(senderId: string) {
  * Relocated from zero/side-effects/tables/messages-handler.ts (Bitbucket, call, external and
  * internal link previews): writes the resolved preview onto the message row.
  */
-export function writeMessageLinkPreview(messageId: string, md: string | UnreadableString) {
+export function writeMessageLinkPreview(messageId: string, md: string | Unreadable<string>) {
   return inWorkspace(
     ['Message'],
     'the message may have been posted by a bot rather than the ambient user, so the preview write runs above the caller\'s own scope',

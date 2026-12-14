@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { z } from 'zod';
 import { fetchLiteLLM } from '@xyne/litellm-client';
 import { OrgLLMServiceAccountPurpose } from '@xyne/shared';
-import { UnreadableString } from '@xyne/spec';
+import { AnyUnreadable, Unreadable } from '@xyne/spec';
 import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
 import { logger } from '@/utils/logger';
 
@@ -226,7 +226,7 @@ export type MessageContentPart =
 export type Message = {
   readonly role: 'user' | 'assistant' | 'tool';
   /** A sealed content is one whole value: LLMClient cannot send it (it goes through chatCompletion). */
-  readonly content: string | UnreadableString | readonly MessageContentPart[];
+  readonly content: string | Unreadable<string> | readonly MessageContentPart[];
   readonly attachments?: readonly Attachment[];
   readonly tool_call_id?: string;
 };
@@ -244,7 +244,7 @@ export type Tool<A, Ctx> = {
     readonly parameters: z.ZodType<A>;
   };
   /** The tool's result for the model; sealed when it holds sealed text (built by a compose). */
-  readonly execute: (args: A, context: Readonly<Ctx>) => Promise<string | UnreadableString>;
+  readonly execute: (args: A, context: Readonly<Ctx>) => Promise<string | Unreadable<string>>;
 };
 
 export type Agent<Ctx, Out> = {
@@ -322,7 +322,7 @@ function attachmentPart(attachment: Attachment): Record<string, unknown> {
 }
 
 function toLLMMessage(message: Message): LLMMessage {
-  if (message.content instanceof UnreadableString) {
+  if (message.content instanceof AnyUnreadable) {
     throw new Error('A sealed message cannot be sent by LLMClient: it goes through chatCompletion');
   }
   const role = message.role === 'tool' ? 'user' : message.role;

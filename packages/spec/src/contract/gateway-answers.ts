@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { defineRequestContract } from '../core/define.js';
 import { derive } from '../core/extractors.js';
-import { unreadableString } from '../core/unreadable-string.js';
+import { unreadable } from '../core/unreadable.js';
 
 /**
  * What the backend may learn from an egress gateway answer. The gateway encrypts every string of
@@ -17,7 +17,7 @@ import { unreadableString } from '../core/unreadable-string.js';
 function aiAnswer<D extends Record<string, unknown>>(path: string, facts: D) {
   return {
     path,
-    contract: defineRequestContract({ schema: z.object({ content: unreadableString() }), sourceToDerived: { content: facts } }),
+    contract: defineRequestContract({ schema: z.object({ content: unreadable.text() }), sourceToDerived: { content: facts } }),
   };
 }
 
@@ -26,7 +26,7 @@ export const GATEWAY_ANSWERS = {
   googleCalendarEvent: {
     path: '/internal/gateway-answers/google-calendar-event',
     contract: defineRequestContract({
-      schema: z.object({ id: unreadableString().optional(), htmlLink: unreadableString().optional() }),
+      schema: z.object({ id: unreadable.text().optional(), htmlLink: unreadable.text().optional() }),
       sourceToDerived: { id: { externalId: derive.externalId }, htmlLink: { httpsUrl: derive.httpsUrl } },
     }),
   },
@@ -34,7 +34,7 @@ export const GATEWAY_ANSWERS = {
   appWebhookAck: {
     path: '/internal/gateway-answers/app-webhook-ack',
     contract: defineRequestContract({
-      schema: z.object({ externalId: unreadableString().optional() }),
+      schema: z.object({ externalId: unreadable.text().optional() }),
       sourceToDerived: { externalId: { externalId: derive.externalId } },
     }),
   },
@@ -42,7 +42,7 @@ export const GATEWAY_ANSWERS = {
   slackApiResult: {
     path: '/internal/gateway-answers/slack-api-result',
     contract: defineRequestContract({
-      schema: z.object({ error: unreadableString().optional() }),
+      schema: z.object({ error: unreadable.text().optional() }),
       sourceToDerived: { error: { externalId: derive.externalId } },
     }),
   },
@@ -50,7 +50,7 @@ export const GATEWAY_ANSWERS = {
   gmailSendResult: {
     path: '/internal/gateway-answers/gmail-send-result',
     contract: defineRequestContract({
-      schema: z.object({ id: unreadableString().optional(), threadId: unreadableString().optional() }),
+      schema: z.object({ id: unreadable.text().optional(), threadId: unreadable.text().optional() }),
       sourceToDerived: { id: { externalId: derive.externalId }, threadId: { externalId: derive.externalId } },
     }),
   },
@@ -59,9 +59,9 @@ export const GATEWAY_ANSWERS = {
     path: '/internal/gateway-answers/outlook-draft',
     contract: defineRequestContract({
       schema: z.object({
-        id: unreadableString().optional(),
-        internetMessageId: unreadableString().optional(),
-        conversationId: unreadableString().optional(),
+        id: unreadable.text().optional(),
+        internetMessageId: unreadable.text().optional(),
+        conversationId: unreadable.text().optional(),
       }),
       sourceToDerived: {
         id: { messageRef: derive.messageRef },
@@ -74,24 +74,24 @@ export const GATEWAY_ANSWERS = {
   outlookUploadSession: {
     path: '/internal/gateway-answers/outlook-upload-session',
     contract: defineRequestContract({
-      schema: z.object({ uploadUrl: unreadableString().optional() }),
+      schema: z.object({ uploadUrl: unreadable.text().optional() }),
       sourceToDerived: { uploadUrl: { httpsUrl: derive.httpsUrl } },
     }),
   },
   /** An external bot's streamed (SSE) reply, as one text: stored sealed, its message built by compose (botStreamText). */
   botStreamReply: {
     path: '/internal/gateway-answers/bot-stream-reply',
-    contract: defineRequestContract({ schema: z.object({ content: unreadableString() }), sourceToDerived: { content: {} } }),
+    contract: defineRequestContract({ schema: z.object({ content: unreadable.text() }), sourceToDerived: { content: {} } }),
   },
   /** An external bot's JSON reply: its text field (the first of content, message, response, text) is stored sealed. */
   botJsonReply: {
     path: '/internal/gateway-answers/bot-json-reply',
     contract: defineRequestContract({
       schema: z.object({
-        content: unreadableString().optional(),
-        message: unreadableString().optional(),
-        response: unreadableString().optional(),
-        text: unreadableString().optional(),
+        content: unreadable.text().optional(),
+        message: unreadable.text().optional(),
+        response: unreadable.text().optional(),
+        text: unreadable.text().optional(),
       }),
       sourceToDerived: { content: {}, message: {}, response: {}, text: {} },
     }),

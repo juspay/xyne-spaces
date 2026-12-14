@@ -1,6 +1,6 @@
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
-import { UnreadableString } from '@xyne/spec';
+import { AnyUnreadable, Unreadable } from '@xyne/spec';
 import { askDecision } from '@/services/decision/ask';
 import type { DecisionAnswer, DecisionQuestion, DecisionState } from '@/services/decision/types';
 import { sealedTextValue } from '@/services/llm/sealedPrompt';
@@ -10,7 +10,7 @@ import type { PolicyQuestion, PolicyState, PolicyText, XorClient } from './polic
 const SEALED_IN_TRACE = '[sealed message text]';
 
 /** Policy text as one value: plain text, or one box when it quotes sealed text (joinText compose). */
-const valueOf = (text: PolicyText, workspaceId: string): Promise<string | UnreadableString> =>
+const valueOf = (text: PolicyText, workspaceId: string): Promise<string | Unreadable<string>> =>
   typeof text === 'string' ? Promise.resolve(text) : sealedTextValue(text, { workspaceId });
 
 /**
@@ -100,11 +100,11 @@ export class XorRecorder {
 
 /** Text for the trace tables, which are not sealed: a sealed value is never copied there. */
 const traceText = (value: unknown): string =>
-  typeof value === 'string' ? value : value instanceof UnreadableString ? SEALED_IN_TRACE : JSON.stringify(value);
+  typeof value === 'string' ? value : value instanceof AnyUnreadable ? SEALED_IN_TRACE : JSON.stringify(value);
 
 /** What XOR read, as text: the conversation, or each part of it by name. */
 const inputText = (state: XorCall['state']): string =>
-  typeof state === 'string' || state instanceof UnreadableString
+  typeof state === 'string' || state instanceof AnyUnreadable
     ? traceText(state)
     : Object.entries(state)
         .map(([name, value]) => `${name}:\n${traceText(value)}`)

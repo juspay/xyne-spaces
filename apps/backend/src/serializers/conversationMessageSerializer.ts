@@ -2,7 +2,7 @@ import type { SurfaceNudgeCount } from '@prisma/client';
 
 import { type SerializedAttachment, type SerializedNudgeCount } from './conversationV3Serializer';
 import type { DbMessage, DbMessageAttachment } from '@/database/db';
-import type { UnreadableString } from '@xyne/spec';
+import type { Unreadable } from '@xyne/spec';
 
 function toEpochMs(d: Date): number {
   return d.getTime();
@@ -14,7 +14,7 @@ export type SerializedConversationMessageRow = {
   childConversationId: string | null;
   senderId: string;
   /** Sealed (Message.content, link_preview_md): opened only where the row is sent. */
-  content: UnreadableString;
+  content: Unreadable<string>;
   msgType: string;
   hasAttachment: boolean;
   edited: boolean;
@@ -26,7 +26,7 @@ export type SerializedConversationMessageRow = {
   nudgeCount: number | null;
   isSent: boolean;
   reactions_md: string | null;
-  link_preview_md: UnreadableString | null;
+  link_preview_md: Unreadable<string> | null;
   attachments: SerializedAttachment[];
   nudgeCounts: SerializedNudgeCount[];
 };

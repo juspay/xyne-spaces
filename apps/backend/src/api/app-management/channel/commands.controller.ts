@@ -1,6 +1,6 @@
 import { v4 as uuidv4 } from 'uuid';
 import { ContractError, controller } from '@/framework/api';
-import { api, appShortcutFlowJsonTemplate, appShortcutTextTemplate, derive, type UnreadableString } from '@xyne/spec';
+import { api, appShortcutFlowJsonTemplate, appShortcutTextTemplate, derive, type Unreadable } from '@xyne/spec';
 import { ConversationParticipation, MessageType } from '@xyne/shared';
 import { CommandAccessibility, CommandType } from '@/database/repositories/appCommandRepository';
 import { db } from '@/database/client';
@@ -130,7 +130,7 @@ async function sendErrorNotice(opts: {
  * A message shortcut's FlowJSON, as a sealed JSON text (appShortcutFlowJson); null when the
  * message is not a flow message. Whether the composed text is empty is a fact of it.
  */
-async function shortcutFlowJson(content: UnreadableString, workspaceId: string): Promise<UnreadableString | null> {
+async function shortcutFlowJson(content: Unreadable<string>, workspaceId: string): Promise<Unreadable<string> | null> {
   const composed = await composeSafe({ template: appShortcutFlowJsonTemplate, inputs: { content } }, { workspaceId });
   if (composed.unchanged) return null;
   const facts = await readRowFacts('Message', { content: composed.value }, { content: { textIsEmpty: derive.textIsEmpty } }, workspaceId);

@@ -1,5 +1,5 @@
 import { BoardType } from '@xyne/shared';
-import { type UnreadableString } from '@xyne/spec';
+import { type Unreadable } from '@xyne/spec';
 import { v4 as uuidv4, v5 as uuidv5 } from 'uuid';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
@@ -10,7 +10,7 @@ export interface CreateSubTicketInput {
   parentTicketId: string;
   title: string;
   /** SubTicket.description is sealed: a box read from another row is stored as it is. */
-  description?: string | UnreadableString | null;
+  description?: string | Unreadable<string> | null;
   createdBy: string;
   assignedTo?: string | null;
   subTicketId?: string;

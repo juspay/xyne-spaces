@@ -1,5 +1,5 @@
 import { AccessType } from '@xyne/shared';
-import { UnreadableString, api } from '@xyne/spec';
+import { Unreadable, api } from '@xyne/spec';
 import type { z } from 'zod';
 import { AgentsConfig } from '@/agents/config';
 import { TicketController } from '@/controllers/ticketController';
@@ -90,10 +90,10 @@ export const ticketLatestEmailTags = controller(api.tickets.actions.latestEmailT
 // ─── Duplicates ──────────────────────────────────────────────────────────────
 
 /** A plain hit text as a box, so the one marked field carries plain and sealed text alike. */
-function boxed(value: string | UnreadableString): UnreadableString;
-function boxed(value: string | UnreadableString | undefined): UnreadableString | undefined;
-function boxed(value: string | UnreadableString | undefined): UnreadableString | undefined {
-  return typeof value === 'string' ? UnreadableString.make(value) : value;
+function boxed(value: string | Unreadable<string>): Unreadable<string>;
+function boxed(value: string | Unreadable<string> | undefined): Unreadable<string> | undefined;
+function boxed(value: string | Unreadable<string> | undefined): Unreadable<string> | undefined {
+  return typeof value === 'string' ? Unreadable.text(value) : value;
 }
 
 /** POST /tickets/duplicates: the project's tickets that look like the new one (Jev scoring only). */

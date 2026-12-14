@@ -6,7 +6,7 @@
 
 import { google, gmail_v1 } from 'googleapis';
 import { DeskType } from '@xyne/shared';
-import { UnreadableString } from '@xyne/spec';
+import { Unreadable } from '@xyne/spec';
 import { OAuth2Client } from 'google-auth-library';
 import { PubSub, type ClientConfig } from '@google-cloud/pubsub';
 import { decrypt, encrypt } from './encryptionService';
@@ -1136,7 +1136,7 @@ export class GoogleService {
     const gmail = google.gmail({ version: 'v1', auth: oauth2Client as any });
 
     /** Sends a built `raw`: a plain one through the Gmail client, a sealed one as one whole value through the gateway. */
-    const sendRaw = async (raw: string | UnreadableString, threadId?: string): Promise<{ id: string; threadId: string }> => {
+    const sendRaw = async (raw: string | Unreadable<string>, threadId?: string): Promise<{ id: string; threadId: string }> => {
       if (typeof raw === 'string') {
         const response = await gmail.users.messages.send({
           userId: 'me',

@@ -18,7 +18,7 @@ import {
   UserType,
 } from '@xyne/shared';
 import { promptTextTemplate, joinTextTemplate, type ComposeInputs } from '@xyne/spec';
-import { UnreadableString, derive } from '@xyne/spec';
+import { AnyUnreadable, Unreadable, derive } from '@xyne/spec';
 import { readRowFacts } from '@/database/readFacts';
 import type { SealedText } from '@/services/encryption/egress';
 import { composeSafe } from '@/services/encryption/sealedBuilder';
@@ -119,12 +119,12 @@ import { createCanvasContentKey, keyNewCanvas, withCanvasWriteLock, writeCanvasC
 import { updateCallMessageMetadataTx } from '@/bypassAcl/transactions/callDocumentService';
 
 /** A call title: the stored one is sealed; one generated this run is plain text. */
-type CallTitle = UnreadableString | string | null;
+type CallTitle = Unreadable<string> | string | null;
 
 type JoinParts = ComposeInputs<typeof joinTextTemplate>['parts'];
 
 /** New text composed from plain parts and sealed values (never `unchanged`: no current value). */
-async function composeNew(parts: JoinParts, workspaceId: string): Promise<UnreadableString> {
+async function composeNew(parts: JoinParts, workspaceId: string): Promise<Unreadable<string>> {
   const result = await composeSafe({ template: joinTextTemplate, inputs: { parts } }, { workspaceId });
   if (result.unchanged) throw new Error('compose returned unchanged without a current value');
   return result.value;
@@ -132,10 +132,10 @@ async function composeNew(parts: JoinParts, workspaceId: string): Promise<Unread
 
 /** A sealed value made ready for a prompt (promptText): trimmed, cleaned, cut. */
 async function promptText(
-  text: UnreadableString,
+  text: Unreadable<string>,
   workspaceId: string,
   options: { trim?: boolean; stripControl?: boolean; maxLength?: number; ellipsis?: boolean },
-): Promise<UnreadableString> {
+): Promise<Unreadable<string>> {
   const result = await composeSafe({ template: promptTextTemplate, inputs: { text, ...options } }, { workspaceId });
   if (result.unchanged) throw new Error('compose returned unchanged without a current value');
   return result.value;
@@ -146,9 +146,9 @@ async function promptText(
  * prompt cuts a title, or null when it has no text (a fact), as an empty title was before.
  */
 async function meetingTitleForPrompt(
-  title: UnreadableString | null,
+  title: Unreadable<string> | null,
   workspaceId: string,
-): Promise<UnreadableString | null> {
+): Promise<Unreadable<string> | null> {
   if (!title) return null;
   const facts = await readRowFacts('Call', { title }, { title: { textIsEmpty: derive.textIsEmpty } }, workspaceId);
   if (facts.title?.textIsEmpty !== false) return null;
@@ -158,9 +158,9 @@ async function meetingTitleForPrompt(
 /** `template` with each {key} replaced; a sealed value stays apart (the prompt is SealedText). */
 function renderSealedPromptTemplate(
   template: string,
-  values: Record<string, string | UnreadableString>,
+  values: Record<string, string | Unreadable<string>>,
 ): SealedText {
-  const parts: (string | UnreadableString)[] = [];
+  const parts: (string | Unreadable<string>)[] = [];
   let last = 0;
   for (const match of template.matchAll(/\{([a-zA-Z0-9_]+)\}/g)) {
     if (!(match[1] in values)) continue;
@@ -702,16 +702,16 @@ export class CallDocumentService {
     citationCtx?: CitationContext,
     workspaceId?: string,
   ): Promise<{
-    title: string | UnreadableString;
+    title: string | Unreadable<string>;
     content: any;
     mentionedUserIds: string[];
   }> {
     // A generated/existing call title is authoritative. In particular, the
     // first partial Markdown heading must not replace a title that completed
     // before the first streamed content delta arrived.
-    let title: string | UnreadableString;
+    let title: string | Unreadable<string>;
     const normalizedCallTitle = typeof callTitle === 'string' ? callTitle.trim() : '';
-    if (callTitle instanceof UnreadableString && workspaceId) {
+    if (callTitle instanceof AnyUnreadable && workspaceId) {
       // The stored title is sealed: the canvas title is composed (empty -> the timestamp one).
       title = await composeNew(
         ['Detailed Summary - ', { sealed: callTitle, steps: ['trim'], fallback: callStartedAt ? formatToISTLocaleString(callStartedAt) : '(Updated)' }],
@@ -727,7 +727,7 @@ export class CallDocumentService {
 
     // Content-derived titles remain a fallback for flows that do not have a
     // call title. They are intentionally lower priority than normalizedCallTitle.
-    if (!normalizedCallTitle && !(callTitle instanceof UnreadableString)) {
+    if (!normalizedCallTitle && !(callTitle instanceof AnyUnreadable)) {
       const firstHeadingMatch = markdownSummary.match(/^#\s+(.+)$/m);
       if (firstHeadingMatch) {
         title = firstHeadingMatch[1].trim();
@@ -817,7 +817,7 @@ export class CallDocumentService {
   async generatePRDFromTranscript(
     transcript: string,
     /** The call's AI summary: sealed when it is the stored one (then `workspaceId` is required). */
-    summary: string | UnreadableString | null,
+    summary: string | Unreadable<string> | null,
     customPrompt?: string,
     callId?: string,
     workspaceId?: string,
@@ -826,8 +826,8 @@ export class CallDocumentService {
 
     // The stored summary is sealed: cleaned and cut like sanitizeInput next to the plaintext,
     // and whether it has text is a fact.
-    let sanitizedSummary: string | UnreadableString;
-    if (summary instanceof UnreadableString) {
+    let sanitizedSummary: string | Unreadable<string>;
+    if (summary instanceof AnyUnreadable) {
       if (!workspaceId) throw new Error('generatePRDFromTranscript: a sealed summary needs its workspace');
       const facts = await readRowFacts('Call', { aiSummary: summary }, { aiSummary: { textIsEmpty: derive.textIsEmpty } }, workspaceId);
       sanitizedSummary =
@@ -843,7 +843,7 @@ export class CallDocumentService {
       const sanitizedCustomPrompt = customPrompt ? sanitizeInput(customPrompt) : '';
 
       // Each placeholder once, as String.replace did.
-      const prompt: (string | UnreadableString)[] = [
+      const prompt: (string | Unreadable<string>)[] = [
         ...renderSealedPromptTemplate(PRD_GENERATION_PROMPT.replace('{transcript}', '{__transcript}').replace('{summary}', '{__summary}'), {
           __transcript: sanitizedTranscript,
           __summary: sanitizedSummary || 'No summary available',
@@ -1031,7 +1031,7 @@ export class CallDocumentService {
     callId: string,
     credentialUserId?: string,
     /** A sealed one comes from meetingTitleForPrompt, with its workspace. */
-    meetingTitle?: string | UnreadableString | null,
+    meetingTitle?: string | Unreadable<string> | null,
     workspaceId?: string,
     sealed?: SealedSummaryInput,
   ): Promise<RecordingSummaryTemplateSelection<T>> {
@@ -1260,7 +1260,7 @@ export class CallDocumentService {
     template: SummaryTemplate | null,
     customPrompt: string | undefined,
     /** The channel's own summary fields (sealed), already checked to have text. */
-    channelSummaryFields: UnreadableString | undefined,
+    channelSummaryFields: Unreadable<string> | undefined,
     onDelta?: (accumulatedContent: string) => void | Promise<void>,
     replyCanvas?: SummaryReplyCanvas,
     sealed?: SealedSummaryInput,
@@ -1530,7 +1530,7 @@ export class CallDocumentService {
     callId: string,
     customPrompt?: string,
     /** A template's fields, or the channel's own (sealed, checked to have text). */
-    summaryFields?: string | UnreadableString,
+    summaryFields?: string | Unreadable<string>,
     systemPrompt?: string,
     promptTemplate = DETAILED_SUMMARY_PROMPT,
     defaultSummaryFields = DEFAULT_SUMMARY_FIELDS,
@@ -1582,8 +1582,8 @@ export class CallDocumentService {
     const sanitizedTranscript = sanitizeInput(transcript);
     const sanitizedCustomPrompt = customPrompt ? sanitizeInput(customPrompt) : '';
     // The channel's fields are sealed: cleaned and cut like sanitizeInput, next to the plaintext.
-    const sanitizedFields: string | UnreadableString =
-      summaryFields instanceof UnreadableString
+    const sanitizedFields: string | Unreadable<string> =
+      summaryFields instanceof AnyUnreadable
         ? call?.workspaceId
           ? await promptText(summaryFields, call.workspaceId, { stripControl: true, maxLength: SUMMARY_MAX_INPUT_CHARS })
           : ''
@@ -1601,7 +1601,7 @@ MANDATORY OUTPUT CONTRACT:
       : '';
 
     const buildPrompt = (withNotes: boolean): SealedText => {
-      const prompt: (string | UnreadableString)[] = [
+      const prompt: (string | Unreadable<string>)[] = [
         ...renderSealedPromptTemplate(promptTemplate, {
           fields: sanitizedFields || defaultSummaryFields,
           participants: participantList || '- No participants found',
@@ -2225,7 +2225,7 @@ Notes taken during this ${subject}:
     conversationId: string,
     callId: string,
     canvasUrl: string,
-    summaryTitle: string | UnreadableString,
+    summaryTitle: string | Unreadable<string>,
     workspaceId: string,
     version: number = 1
   ): Promise<void> {
@@ -2248,7 +2248,7 @@ A comprehensive detailed summary has been generated from this call.
 [📄 View Detailed Summary](${canvasUrl})${updatedIndicator}`;
       // A sealed title makes the message text a composed (sealed) value.
       const messageContent =
-        summaryTitle instanceof UnreadableString
+        summaryTitle instanceof AnyUnreadable
           ? await composeNew(['## 📊 ', { sealed: summaryTitle }, messageBody], workspaceId)
           : `## 📊 ${summaryTitle}${messageBody}`;
 
@@ -2287,7 +2287,7 @@ A comprehensive detailed summary has been generated from this call.
             createdAt: new Date().toISOString(),
           },
         };
-        if (messageContent instanceof UnreadableString) {
+        if (messageContent instanceof AnyUnreadable) {
           // Composed (sealed) text: written as it is; the repository's checks read plain text.
           await prisma.message.create({ data: { ...newMessage, workspaceId, content: messageContent } });
         } else {
@@ -2436,7 +2436,7 @@ A comprehensive detailed summary has been generated from this call.
   async generateAndPostPRD(
     callId: string,
     transcript: string,
-    summary: string | UnreadableString | null,
+    summary: string | Unreadable<string> | null,
     createdByUserId: string,
     conversationId: string,
     customPrompt?: string
@@ -2645,7 +2645,7 @@ A comprehensive detailed summary has been generated from this call.
         const fallback = formatToISTLocaleString(opts.callStartedAt);
         // The call title is sealed: the canvas title is composed (empty -> the timestamp).
         const title =
-          opts.callTitle instanceof UnreadableString && row
+          opts.callTitle instanceof AnyUnreadable && row
             ? await composeNew(['Detailed Summary - ', { sealed: opts.callTitle, steps: ['trim'], fallback }], row.workspaceId)
             : `Detailed Summary - ${(typeof opts.callTitle === 'string' && opts.callTitle.trim()) || fallback}`;
         try {
@@ -2802,10 +2802,10 @@ A comprehensive detailed summary has been generated from this call.
           });
           return resolvedCallTitle;
         });
-      const buildCanvasTitle = async (callTitle: CallTitle): Promise<string | UnreadableString> => {
+      const buildCanvasTitle = async (callTitle: CallTitle): Promise<string | Unreadable<string>> => {
         const fallback = formatToISTLocaleString(new Date(call.startedAt));
         // The stored title is sealed: the message title is composed (empty -> the timestamp).
-        if (callTitle instanceof UnreadableString) {
+        if (callTitle instanceof AnyUnreadable) {
           return composeNew(['Detailed Summary - ', { sealed: callTitle, fallback }], channel.workspaceId);
         }
         return `Detailed Summary - ${callTitle || fallback}`;

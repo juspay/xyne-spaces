@@ -1,8 +1,8 @@
 /**
- * ESLint rule (type-aware): an UnreadableString is never turned into text.
+ * ESLint rule (type-aware): an Unreadable is never turned into text.
  *
- * At run time each of these throws (UnreadableStringMisuse); this rule reports them at compile
- * time instead, wherever the type shows an UnreadableString:
+ * At run time each of these throws (UnreadableMisuse); this rule reports them at compile
+ * time instead, wherever the type shows an Unreadable:
  * - a template literal expression, tagged ones too (`${box}`, Prisma.sql`${box}`);
  * - `+` / `+=` with a box on either side;
  * - `String(box)`;
@@ -16,11 +16,11 @@
  * - sinks: callee patterns: an exact callee ("JSON.stringify"), "*.name" (any object), or
  *   "obj.*" (any method of obj). Replaces the default list.
  * - allowedFiles: path suffixes of files allowed to pass a box to a sink (where the value has
- *   been opened at run time but its type still says UnreadableString).
+ *   been opened at run time but its type still says Unreadable).
  */
 
 const DEFAULT_SINKS = ['JSON.stringify', '*.json', '*.send', 'axios.*'];
-const TYPE_NAME = 'UnreadableString';
+const TYPE_NAMES = new Set(['Unreadable', 'AnyUnreadable']);
 const MAX_DEPTH = 4;
 const MAX_PROPERTIES = 300;
 
@@ -48,7 +48,7 @@ module.exports = {
   meta: {
     type: 'problem',
     docs: {
-      description: 'An UnreadableString is never turned into text (template, +, String(), JSON / response / HTTP bodies)',
+      description: 'An Unreadable is never turned into text (template, +, String(), JSON / response / HTTP bodies)',
     },
     schema: [
       {
@@ -62,12 +62,12 @@ module.exports = {
     ],
     messages: {
       template:
-        'An UnreadableString in a template literal throws at run time. Decide on facts, or build the text with compose.',
-      plus: 'An UnreadableString in `+` throws at run time. Decide on facts, or build the text with compose.',
-      string: 'String(UnreadableString) throws at run time. Decide on facts, or build the text with compose.',
+        'An Unreadable in a template literal throws at run time. Decide on facts, or build the text with compose.',
+      plus: 'An Unreadable in `+` throws at run time. Decide on facts, or build the text with compose.',
+      string: 'String(Unreadable) throws at run time. Decide on facts, or build the text with compose.',
       sink:
-        '{{callee}}(...) would serialize an UnreadableString{{path}}, which throws at run time. ' +
-        'Send facts, or a contract field marked unreadableString(); to log it, use the logger (it redacts).',
+        '{{callee}}(...) would serialize an Unreadable{{path}}, which throws at run time. ' +
+        'Send facts, or a contract field marked unreadable.text() or unreadable.json(); to log it, use the logger (it redacts).',
     },
   },
 
@@ -85,17 +85,17 @@ module.exports = {
 
     const isBox = (type) => {
       const symbol = type.aliasSymbol ?? type.getSymbol();
-      return !!symbol && symbol.getName() === TYPE_NAME;
+      return !!symbol && TYPE_NAMES.has(symbol.getName());
     };
 
-    /** The type itself, or one member of its union / intersection, is an UnreadableString. */
+    /** The type itself, or one member of its union / intersection, is an Unreadable. */
     const isOrHasBox = (type) => {
       if (type.flags & ts.TypeFlags.Any) return false;
       if (type.isUnionOrIntersection()) return type.types.some(isOrHasBox);
       return isBox(type);
     };
 
-    /** Where inside `type` an UnreadableString sits (" at .a.b"), or null. */
+    /** Where inside `type` an Unreadable sits (" at .a.b"), or null. */
     const boxPath = (type, node, depth, seen) => {
       if (type.flags & ts.TypeFlags.Any) return null;
       if (type.isUnionOrIntersection()) {

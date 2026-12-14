@@ -1,6 +1,6 @@
 import { route } from '../../../../core/api-route.js';
 import { z } from 'zod';
-import { unreadableString } from '../../../../core/unreadable-string.js';
+import { unreadable } from '../../../../core/unreadable.js';
 import { canvasBlobSchema } from '../../../mutators.js';
 
 // ─── Internal canvas read/update (/internal/canvas/...): claw-auth's service assertion, acting ──
@@ -49,7 +49,7 @@ export const canvas = route('/canvas', {
     path: '/view/:canvasId',
     params: canvasId,
     // `title` is sealed (Canvas.title): opened as the answer goes out.
-    response: z.object({ id: z.string(), title: unreadableString(), markdown: z.string(), url: z.string() }),
+    response: z.object({ id: z.string(), title: unreadable.text(), markdown: z.string(), url: z.string() }),
   },
   /** Replaces the canvas's content with `markdown`, when the acting user can edit it. */
   update: {
@@ -57,7 +57,7 @@ export const canvas = route('/canvas', {
     path: '/view/:canvasId',
     params: canvasId,
     body: z.unknown(),
-    response: z.object({ id: z.string(), title: unreadableString(), url: z.string() }),
+    response: z.object({ id: z.string(), title: unreadable.text(), url: z.string() }),
   },
   /**
    * The DB JSON: `content` ciphertext (keyed) or `null` with `markdown` (legacy); `versionId` reads a
@@ -73,7 +73,7 @@ export const canvas = route('/canvas', {
       id: z.string(),
       workspaceId: z.string(),
       // `title` is sealed (Canvas.title): opened as the answer goes out.
-      title: unreadableString(),
+      title: unreadable.text(),
       url: z.string(),
       content: canvasBlob.nullable(),
       markdown: z.string().optional(),
@@ -92,7 +92,7 @@ export const canvas = route('/canvas', {
     body: writeBody,
     response: z.object({
       id: z.string(),
-      title: unreadableString(),
+      title: unreadable.text(),
       url: z.string(),
       artifact: z.object({ canvasId: z.string(), viewAccessId: z.string().optional(), url: z.string() }).optional(),
       /** false: the live doc has the edit, the DB copy does not yet. */

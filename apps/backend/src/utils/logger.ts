@@ -166,7 +166,7 @@ function decycle(value: unknown, ancestors: unknown[]): unknown {
 
 const sanitizeForFluent = winston.format((info) => decycle(info, []) as winston.Logform.TransformableInfo);
 
-// An UnreadableString throws when serialized; in a log entry it is written as "<redacted>".
+// An Unreadable throws when serialized; in a log entry it is written as "<redacted>".
 // First, so no later step (error serializing, JSON, msgpack) ever meets one.
 const redactUnreadableValues = winston.format((info) => {
   const record = info as Record<string | symbol, unknown>;
@@ -282,7 +282,7 @@ export const logger = winston.createLogger({
 const originalError = logger.error.bind(logger) as (...args: unknown[]) => winston.Logger;
 
 const captureErrorLog = (...rawArgs: unknown[]): winston.Logger => {
-  // String(args[0]) below would throw on an UnreadableString.
+  // String(args[0]) below would throw on an Unreadable.
   const args = rawArgs.map((arg) => redactUnreadable(arg));
   if (!args.some((arg) => findError(arg))) {
     const message = typeof args[0] === 'string' ? args[0] : String(args[0]);

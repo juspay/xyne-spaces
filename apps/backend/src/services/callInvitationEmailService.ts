@@ -1,7 +1,7 @@
 import { renderCallInvitationHtml } from '@xyne/shared';
 import { buildCallInvitationIcs } from '@xyne/transform';
 import { callInvitationHtmlTemplate, callInvitationIcsTemplate } from '@xyne/spec';
-import { type UnreadableString } from '@xyne/spec';
+import { type Unreadable } from '@xyne/spec';
 import { composeSafe } from '@/services/encryption/sealedBuilder';
 import {
   concatMailText,
@@ -20,7 +20,7 @@ import type { DbTx } from '@/database/db';
 export interface CallInvitationParams {
   externalId: string;
   /** Call.title is sealed; it goes into the mail (subject, HTML, ICS) as it is. */
-  callTitle: string | UnreadableString;
+  callTitle: string | Unreadable<string>;
   startsAt: Date;
   endsAt: Date;
   organizerUserId: string;
@@ -39,7 +39,7 @@ export interface CallInvitationParams {
 const GENERIC_INVITE_TITLE = 'Scheduled call';
 
 /** A box from a compose (it never answers `unchanged`: no current value is passed). */
-async function composed(result: Promise<{ unchanged: true } | { unchanged: false; value: UnreadableString }>): Promise<UnreadableString> {
+async function composed(result: Promise<{ unchanged: true } | { unchanged: false; value: Unreadable<string> }>): Promise<Unreadable<string>> {
   const r = await result;
   if (r.unchanged) throw new Error('compose returned no value');
   return r.value;
@@ -257,7 +257,7 @@ export interface CallChangeEmailParams {
   /** Any instance of the call; supplies the join link. */
   externalId: string;
   /** Call.title is sealed; it goes into the mail as it is. */
-  callTitle: string | UnreadableString;
+  callTitle: string | Unreadable<string>;
   startsAt: Date;
   endsAt: Date;
   timezone?: string | null | undefined;

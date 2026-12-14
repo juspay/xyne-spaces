@@ -1,5 +1,7 @@
 import type { TransitKeyring } from './keyring.js';
-import { decryptField, encryptField, isEncryptedField } from './field-decrypt.js';
+import { isEncryptedField } from './field-decrypt.js';
+import { decryptFieldValue, encryptFieldValue } from './field-codec.js';
+import { isMutatorName, mutatorContracts, type JsonValue } from '@xyne/spec';
 import { parseTransitKeyId } from './keyring.js';
 import { getCryptoLogger } from './crypto-logger.js';
 import { getClientManifest } from './client-manifest.js';
@@ -76,13 +78,13 @@ const isTransitCiphertext = (value: unknown): value is string =>
 
 // A key lookup that failed (e.g. the refetch after a rotation) is retried once. A failed AES-GCM
 // check (OperationError) is final: retrying can't change it.
-const decryptValue = async (ciphertext: string, keyring: TransitKeyring): Promise<string> => {
+const decryptValue = async (ciphertext: string, keyring: TransitKeyring): Promise<JsonValue> => {
   try {
-    return await decryptField(ciphertext, keyring);
+    return await decryptFieldValue(ciphertext, keyring);
   } catch (error) {
     if (error instanceof Error && error.name === 'OperationError') throw error;
     await new Promise(resolve => setTimeout(resolve, RETRY_DELAY_MS));
-    return decryptField(ciphertext, keyring);
+    return decryptFieldValue(ciphertext, keyring);
   }
 };
 
@@ -315,7 +317,7 @@ interface PushMutation {
   [key: string]: unknown;
 }
 
-/** Encrypts the fields of the mutation's args that the rule has the client encrypt; the rest stays as it is. */
+/** Encrypts the fields of the mutation's args that the rule has the client encrypt, each by the kind its contract declares; the rest stays as it is. */
 async function encryptMutation(
   mutation: PushMutation,
   rule: ClientManifestRule | undefined,
@@ -324,8 +326,10 @@ async function encryptMutation(
   if (!rule || !Array.isArray(mutation.args)) return mutation;
   const [first, ...rest] = mutation.args as unknown[];
   if (Array.isArray(first) || (first !== null && first !== undefined && typeof first !== 'object')) return mutation;
-  const { body } = await encryptBodyWithRule((first ?? {}) as Record<string, unknown>, rule, value =>
-    encryptField(value, keyring),
+  const name = mutation.name;
+  const kinds = typeof name === 'string' && isMutatorName(name) ? mutatorContracts[name].fieldKinds : undefined;
+  const { body } = await encryptBodyWithRule((first ?? {}) as Record<string, unknown>, rule, kinds, (field, fieldName) =>
+    encryptFieldValue(field, keyring, fieldName),
   );
   return { ...mutation, args: [body, ...rest] };
 }

@@ -3,7 +3,7 @@ import { typingService } from '@/services/typingService';
 import { redisService } from '@/services/redisService';
 import { MessageType, UserType } from '@xyne/shared';
 import { proactivityTextTemplate } from '@xyne/spec';
-import { derive, type UnreadableString } from '@xyne/spec';
+import { derive, type Unreadable } from '@xyne/spec';
 import { readFacts } from '@/database/readFacts';
 import { composeSafe } from '@/services/encryption/sealedBuilder';
 import type { ProactivityConfig } from './config';
@@ -26,7 +26,7 @@ type Row = {
   messageId: string;
   conversationId: string;
   senderId: string;
-  content: UnreadableString;
+  content: Unreadable<string>;
   msgType: string;
   createdAt: Date;
 };
@@ -48,7 +48,7 @@ const VISIBLE = {
 };
 
 /** One form of a message's text, built next to the plaintext (proactivityText). */
-async function shapeText(content: UnreadableString, form: 'clip' | 'clean', workspaceId: string): Promise<UnreadableString> {
+async function shapeText(content: Unreadable<string>, form: 'clip' | 'clean', workspaceId: string): Promise<Unreadable<string>> {
   const result = await composeSafe(
     { template: proactivityTextTemplate, inputs: { content, form, max: MAX_TEXT } },
     { workspaceId }

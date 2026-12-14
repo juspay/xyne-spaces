@@ -5,11 +5,11 @@
  * transaction clients, the read replica) has them:
  *
  * - read, `unreadableReads` (a result extension): every row read, nested `include` / `select`
- *   rows too, has its sealed columns as `UnreadableString` (null stays null), and the client's
+ *   rows too, has its sealed columns as `Unreadable` (null stays null), and the client's
  *   read types say so. Prisma applies result extensions after every query extension has
  *   returned, so the box holds what the encryption extension returned.
  * - write, `installUnreadableWrites` (a `$use` middleware): every create / update / upsert, nested
- *   relation writes too, has each `UnreadableString` replaced by the value it holds (unwrapColumns,
+ *   relation writes too, has each `Unreadable` replaced by the value it holds (unwrapColumns,
  *   the one place that unwraps). A box in a column that is not sealed, or inside a JSON value, is
  *   refused. Not a query extension: Prisma copies the args into plain objects before each query
  *   extension, and the copy of a box is `{}`. Middleware gets the args as the caller passed them,
@@ -18,7 +18,7 @@
  * Raw SQL queries are not models and pass through untouched.
  */
 import { Prisma, type PrismaClient } from '@prisma/client';
-import { UnreadableString } from '@xyne/spec';
+import { AnyUnreadable, Unreadable } from '@xyne/spec';
 import { unwrapColumns } from '@/zero/unreadableTransaction';
 import { openForPrismaWrite } from '@xyne/spec';
 import { recordApiReadWrapped } from '@/services/otel/apiMetrics';
@@ -27,7 +27,7 @@ import { SEALED_COLUMNS, SEALED_ON_ROW, type SealedColumn, type SealedModel, box
 type Scalars<M extends Prisma.ModelName> = Prisma.TypeMap['model'][M]['payload']['scalars'];
 
 /** A sealed column's read type: the box, keeping the column's null. */
-type Sealed<V> = UnreadableString | Extract<V, null>;
+type Sealed<V> = Unreadable<string> | Extract<V, null>;
 
 /** The result extension, typed per model so the client's read types change with it. */
 type OnRowHooks = {
@@ -35,7 +35,7 @@ type OnRowHooks = {
     [C in (typeof SEALED_ON_ROW)[M]['column']]: {
       needs: { [K in C | keyof (typeof SEALED_ON_ROW)[M]['when']]: true };
       compute: (row: { [K in C | keyof (typeof SEALED_ON_ROW)[M]['when']]: Scalars<M>[K & keyof Scalars<M>] }) =>
-        Scalars<M>[C & keyof Scalars<M>] | UnreadableString;
+        Scalars<M>[C & keyof Scalars<M>] | Unreadable<string>;
     };
   };
 };
@@ -55,11 +55,11 @@ type ReadHooks = OnRowHooks & {
  * transaction clients) can run it again on the row it already computed. A box inside a box
  * would not open (reveal gives the inner box), so compose and the response would fail on it.
  */
-function seal(value: string | UnreadableString | null, model: string, column: string): UnreadableString | null {
+function seal(value: string | Unreadable<string> | null, model: string, column: string): Unreadable<string> | null {
   if (value === null || value === undefined) return value;
-  if (value instanceof UnreadableString) return value;
+  if (value instanceof AnyUnreadable) return value;
   recordApiReadWrapped(model, column);
-  return UnreadableString.make(value);
+  return Unreadable.text(value);
 }
 
 function readHooks(): ReadHooks {
@@ -106,7 +106,7 @@ function withoutSet(columns: ReadonlySet<string>, data: Data): Data {
   let out = data;
   for (const column of columns) {
     const value = data[column];
-    if (isData(value) && Object.keys(value).length === 1 && value.set instanceof UnreadableString) {
+    if (isData(value) && Object.keys(value).length === 1 && value.set instanceof AnyUnreadable) {
       if (out === data) out = { ...data };
       out[column] = value.set;
     }
@@ -150,7 +150,7 @@ function unwrapRelationWrite(modelName: string, ops: unknown): unknown {
   return out;
 }
 
-/** A write's args with every UnreadableString replaced by the value it holds; other args as they are. */
+/** A write's args with every Unreadable replaced by the value it holds; other args as they are. */
 export function unwrapWriteArgs(modelName: string, operation: string, args: unknown): unknown {
   if (!WRITE_OPERATIONS.has(operation) || !isData(args)) return args;
   const records = (data: unknown) => each(data, (item) => unwrapRecord(modelName, item));

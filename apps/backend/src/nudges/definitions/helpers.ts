@@ -7,7 +7,7 @@ import {
   SurfaceAreaType,
   ChannelScopeType,
 } from '@xyne/shared';
-import { UnreadableString, derive } from '@xyne/spec';
+import { AnyUnreadable, Unreadable, derive } from '@xyne/spec';
 import { readFacts, readRowFacts } from '@/database/readFacts';
 import { parseAgentOutput } from '@/services/agents/utils';
 import { extractPlainTextFromHtml } from '@/utils/contentUtils';
@@ -37,8 +37,8 @@ export function normalizeText(content: string, hasAttachment: boolean): string {
  * A message's text for a nudge prompt: its sealed content with the HTML stripped (inside the
  * compose, never here), or the plain text it already is.
  */
-export function nudgeText(content: string | UnreadableString): string | ShapedSealed {
-  return content instanceof UnreadableString ? shaped(content, { steps: ['stripHtml'] }) : content;
+export function nudgeText(content: string | Unreadable<string>): string | ShapedSealed {
+  return content instanceof AnyUnreadable ? shaped(content, { steps: ['stripHtml'] }) : content;
 }
 
 /**

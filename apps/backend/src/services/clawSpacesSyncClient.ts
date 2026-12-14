@@ -1,4 +1,4 @@
-import type { UnreadableString } from '@xyne/spec';
+import type { Unreadable } from '@xyne/spec';
 import { config } from '@/config/env';
 import { sendExternal } from '@/services/encryption/egress';
 import { logger } from '@/utils/logger';
@@ -18,7 +18,7 @@ export interface ClawSyncWorkspacePayload {
   name?: string | null;
   orgName?: string | null;
   /** The workspace description (sealed): opened only by the egress gateway. */
-  description?: UnreadableString | null;
+  description?: Unreadable<string> | null;
   createdBySpacesUserId?: string | null;
   status?: string;
 }

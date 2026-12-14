@@ -1,5 +1,5 @@
 import { route } from '../../../../core/api-route.js';
-import { unreadableString } from '../../../../core/unreadable-string.js';
+import { unreadable } from '../../../../core/unreadable.js';
 import { z } from 'zod';
 import { claw } from '../claw/index.js';
 
@@ -88,7 +88,7 @@ export const ticketFieldSuggestionsBody = z.strictObject({
 });
 
 /** A search hit's text: plain (a ticket title) or a sealed column as the search read it. */
-const hitText = unreadableString();
+const hitText = unreadable.text();
 
 const duplicateAnalysis = z.object({
   isDuplicate: z.boolean(),

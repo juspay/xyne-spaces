@@ -1,7 +1,7 @@
 import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
 import { claw } from './claw/index.js';
-import { unreadableString } from '../../../core/unreadable-string.js';
+import { unreadable } from '../../../core/unreadable.js';
 
 // ─── Canvases (/canvas/...): dashboard login. ────────────────────────────────────────────
 // Opening a canvas (its socket ticket and key), a canvas's labels, @mention notifications, a canvas made from markdown, and a file uploaded
@@ -35,7 +35,7 @@ export const canvas = route('/canvas', {
     // `title` is encrypted: canvases.title is encrypted at rest.
     body: z.object({
       docId: z.string().min(1),
-      title: unreadableString().optional(),
+      title: unreadable.text().optional(),
       createCanvas: z.boolean().optional(),
       migrate: z.boolean().optional(),
       channelId: z.string().optional(),
@@ -112,7 +112,7 @@ export const canvas = route('/canvas', {
     // a keyed canvas, to a session with a transit key: its content blob and its key sealed to that key.
     response: z.object({
       id: z.string(),
-      title: unreadableString(),
+      title: unreadable.text(),
       url: z.string(),
       markdown: z.string().optional(),
       content: z.record(z.string(), z.unknown()).optional(),
@@ -125,7 +125,7 @@ export const canvas = route('/canvas', {
     path: '/:canvasId/markdown',
     params: canvasId,
     body: z.unknown(),
-    response: z.object({ id: z.string(), title: unreadableString(), url: z.string() }),
+    response: z.object({ id: z.string(), title: unreadable.text(), url: z.string() }),
   },
   /** A new canvas from `title` and `markdown`, owned by the caller (201). */
   create: {

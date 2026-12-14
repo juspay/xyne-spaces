@@ -1,7 +1,7 @@
 import { route } from '../../../../core/api-route.js';
 import { z } from 'zod';
 import { mutatorContracts } from '../../../mutators.js';
-import { hasText, unreadableString } from '../../../../core/unreadable-string.js';
+import { hasText, unreadable } from '../../../../core/unreadable.js';
 import { MESSAGE_DELIVERY } from '../../../types.js';
 import { derive } from '../../../../core/extractors.js';
 
@@ -50,9 +50,9 @@ const appsChatMessageFields = {
    * Plain text or Slack BlockKit. Encrypted (the ingress transit proxy, MASTER_DEK): the
    * encryption service builds the message HTML from it (compose), the backend reads its facts.
    */
-  text: unreadableString().optional(),
+  text: unreadable.text().optional(),
   /** Raw markdown (optional frontmatter), stored as-is. Encrypted by the ingress transit proxy (MASTER_DEK). */
-  markdownText: unreadableString().optional(),
+  markdownText: unreadable.text().optional(),
   attachments: z.array(z.any()).optional(),
   /** Message metadata (e.g. hasAppActions, appId). */
   metadata: z.record(z.string(), z.unknown()).optional(),
@@ -191,13 +191,13 @@ export const appsChatAgentProgressResponseSchema = z.object({
 });
 
 // ─── Reads of stored messages: their content and file names are sealed, opened as the answer
-// goes out (the contract marks them unreadableString()).
+// goes out (the contract marks them unreadable.text()).
 
 const appsChatLimit = z.string().optional().transform((val) => (val ? parseInt(val, 10) : 1000));
 
 const appsStoredAttachment = z.object({
   attachmentId: z.string(),
-  fileName: unreadableString(),
+  fileName: unreadable.text(),
   fileSize: z.number(),
   mimeType: z.string(),
   fileUrl: z.string(),
@@ -274,9 +274,9 @@ export const chat = route('/chat', {
         z.object({
           initialMessageId: z.string(),
           conversationId: z.string(),
-          content: unreadableString(),
+          content: unreadable.text(),
           /** The content, or "Sent an attachment" when it is blank. */
-          cleanContent: unreadableString(),
+          cleanContent: unreadable.text(),
           userId: z.string(),
           createdAt: dateish,
           ticketId: z.string().optional(),
@@ -299,8 +299,8 @@ export const chat = route('/chat', {
           messageId: z.string(),
           conversationId: z.string(),
           parentMessageId: z.string().nullable(),
-          content: unreadableString(),
-          cleanContent: unreadableString(),
+          content: unreadable.text(),
+          cleanContent: unreadable.text(),
           userId: z.string(),
           createdAt: dateish,
           ticketId: z.string().optional(),
@@ -319,7 +319,7 @@ export const chat = route('/chat', {
     query: z.object({ conversationId: z.string().min(1, 'Conversation ID is required').trim() }),
     response: z.object({
       conversationId: z.string(),
-      attachments: z.array(z.looseObject({ id: z.string(), originalFilename: unreadableString() })),
+      attachments: z.array(z.looseObject({ id: z.string(), originalFilename: unreadable.text() })),
     }),
   },
 });

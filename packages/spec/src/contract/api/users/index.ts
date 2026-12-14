@@ -1,5 +1,5 @@
 import { route } from '../../../core/api-route.js';
-import { unreadableString } from '../../../core/unreadable-string.js';
+import { unreadable } from '../../../core/unreadable.js';
 import { z } from 'zod';
 import { CalendarVisibility } from '../../enums.js';
 
@@ -32,8 +32,8 @@ const historyPreviewEntry = z.object({
   /** Epoch milliseconds. */
   createdAt: z.number(),
   // Message.content and MessageAttachment.originalFilename are sealed.
-  initialMessage: z.object({ senderId: z.string(), content: unreadableString(), senderName: z.string() }).nullable(),
-  attachments: z.array(z.object({ id: z.string(), originalFilename: unreadableString() })),
+  initialMessage: z.object({ senderId: z.string(), content: unreadable.text(), senderName: z.string() }).nullable(),
+  attachments: z.array(z.object({ id: z.string(), originalFilename: unreadable.text() })),
 });
 
 export const users = route('/users', {
@@ -72,8 +72,8 @@ export const users = route('/users', {
       .object({
         initialConversation: z
           .object({
-            initialMessage: z.object({ content: unreadableString() }).catchall(z.unknown()).optional(),
-            forwardedMessage: z.object({ content: unreadableString() }).catchall(z.unknown()).optional(),
+            initialMessage: z.object({ content: unreadable.text() }).catchall(z.unknown()).optional(),
+            forwardedMessage: z.object({ content: unreadable.text() }).catchall(z.unknown()).optional(),
           })
           .catchall(z.unknown())
           .nullable()
@@ -101,7 +101,7 @@ export const users = route('/users', {
           orgMemberId: z.string(),
           leftAt: dateish.nullable(),
           statusEmoji: z.string().nullable(),
-          statusContent: unreadableString().nullable(),
+          statusContent: unreadable.text().nullable(),
           statusExpiryAt: dateish.nullable(),
           lastActiveAt: dateish.nullable(),
           notificationsPausedUntil: dateish.nullable(),
@@ -134,7 +134,7 @@ export const users = route('/users', {
               accessibleEntityId: z.string(),
               accessibleEntityType: z.string(),
               // A canvas title is sealed, so every entity name goes out as one (composed on the server).
-              entityName: unreadableString(),
+              entityName: unreadable.text(),
               createdAt: dateish,
               invitedBy: z.string(),
               invitedByName: z.string().nullable(),

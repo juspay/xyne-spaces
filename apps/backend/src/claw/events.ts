@@ -78,7 +78,7 @@ export async function dispatchAgentEvent(
   // The sender's approval for the run this event starts (claw/runApproval.ts), signed with the body.
   const approval = senderUserId && typeof payload?.messageId === 'string' ? await runApprovalFor(payload.messageId, senderUserId) : undefined;
   // Sealed fields (message content, file names) go as the values they hold, as app webhooks send
-  // them (apps/core/eventSubscriptionUtils.ts): JSON.stringify throws on an UnreadableString.
+  // them (apps/core/eventSubscriptionUtils.ts): JSON.stringify throws on an Unreadable.
   const body = externalBody(approval ? { ...event, payload: { ...payload, clawRunApproval: approval } } : event);
   if (typeof payload?.workspaceId === 'string' && payload.workspaceId !== agent.workspaceId) {
     throw new Error('event workspace does not match the agent');

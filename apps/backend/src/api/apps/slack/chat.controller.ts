@@ -1,5 +1,5 @@
 import { MessageType } from '@xyne/shared';
-import { api, type FieldFacts, type RouteBody, UnreadableString } from '@xyne/spec';
+import { api, type FieldFacts, type RouteBody, Unreadable } from '@xyne/spec';
 import { findOrCreateConversation, updateConversation } from '@/apps/core/conversationUtils';
 import { deliverEphemeralMessage } from '@/apps/core/ephemeralDelivery';
 import { repositories } from '@/database/repositories';
@@ -14,7 +14,7 @@ import { transformPostEphemeralResponse, transformPostMessageResponse, transform
 /**
  * The Slack-compatible write methods (/apps/slack/chat.postMessage, chat.postEphemeral,
  * chat.update), for the controllers in slack.controller.ts. Same answers as the old controller
- * handlers. `text` is an UnreadableString: the handlers never read it. The content is built by
+ * handlers. `text` is an Unreadable: the handlers never read it. The content is built by
  * compose (buildBotMessage, slack style) from the ids looked up for the facts of `text` and from
  * `blocks` / `attachments`, which stay plaintext, and opened only at its exit: the write boundary
  * (written sealed through db) or, for an ephemeral message, the socket exit (openForSocket).
@@ -23,7 +23,7 @@ import { transformPostEphemeralResponse, transformPostMessageResponse, transform
 const XYNE_MESSAGE_CONTENT_MAX_LENGTH = 10000;
 
 /** The echoed `text` when the bot sent none: an empty string, as before. */
-const NO_TEXT = UnreadableString.make("");
+const NO_TEXT = Unreadable.text("");
 
 type SlackWriteInput<B> = {
 	body: B;
@@ -98,7 +98,7 @@ export async function postSlackMessage(input: SlackWriteInput<RouteBody<typeof a
 		body.metadata,
 		{ version: 2, fields: { content: contentFacts } },
 	);
-	// `text` goes back as the bot sent it: an UnreadableString, opened by the framework only as the
+	// `text` goes back as the bot sent it: an Unreadable, opened by the framework only as the
 	// answer goes out (the contract marks message.text), then re-encrypted for the caller.
 	return transformPostMessageResponse(result, channelId, body.text ?? NO_TEXT, appId, body.username);
 }

@@ -1,4 +1,4 @@
-import type { UnreadableString } from '@xyne/spec';
+import type { Unreadable } from '@xyne/spec';
 import { sealedText, type SealedText } from '@/services/encryption/egress';
 import {
   buildSdlcTicketLifecycleInstruction,
@@ -8,7 +8,7 @@ import {
 export interface SdlcAskAiSelectedArtifact {
   canvasId: string;
   /** The canvas title (sealed). */
-  title: UnreadableString;
+  title: Unreadable<string>;
   artifactKind: 'ARTIFACT' | 'WIKI';
 }
 
@@ -21,7 +21,7 @@ export function resolveSdlcAskAiArtifactKind(
 }
 
 export function resolveSdlcAskAiSelectedArtifact(
-  canvas: { id: string; title: UnreadableString; artifactType: string | null | undefined } | null | undefined
+  canvas: { id: string; title: Unreadable<string>; artifactType: string | null | undefined } | null | undefined
 ): SdlcAskAiSelectedArtifact | undefined {
   const artifactKind = resolveSdlcAskAiArtifactKind(canvas?.artifactType);
   return canvas && artifactKind

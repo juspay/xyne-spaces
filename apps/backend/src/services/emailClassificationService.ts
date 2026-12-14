@@ -33,7 +33,7 @@ import {
   OrgLLMServiceAccountPurpose,
 } from '@xyne/shared';
 import { priorityPromptTemplate } from '@xyne/spec';
-import { UnreadableString, derive } from '@xyne/spec';
+import { Unreadable, derive } from '@xyne/spec';
 import {
   findFormEntityValues,
   upsertFormEntityValue,
@@ -210,7 +210,7 @@ export class EmailClassificationService {
     channelId: string,
     emailSubject: string,
     emailBody: string,
-    customPrompt: UnreadableString | null | undefined,
+    customPrompt: Unreadable<string> | null | undefined,
     modelName: string,
     ownerUserId?: string | null,
     /** The desk's workspace: the custom prompt is sealed under its keys. */
@@ -255,11 +255,11 @@ export class EmailClassificationService {
    * the default prompt when it has no text) and comes back sealed, one whole value.
    */
   private async buildPriorityPrompt(
-    customPrompt: UnreadableString | null | undefined,
+    customPrompt: Unreadable<string> | null | undefined,
     emailSubject: string,
     emailBody: string,
     workspaceId: string | undefined,
-  ): Promise<string | UnreadableString> {
+  ): Promise<string | Unreadable<string>> {
     if (!customPrompt) {
       return DEFAULT_PRIORITY_PROMPT.replace('{subject}', emailSubject).replace('{body}', emailBody);
     }
@@ -673,7 +673,7 @@ export class EmailClassificationService {
    * thinking, retried with backoff.
    */
   private async runClassificationAgent(
-    systemPrompt: string | UnreadableString,
+    systemPrompt: string | Unreadable<string>,
     userMessage: string,
     modelName: string,
     ownerUserId: string | null | undefined,
@@ -694,7 +694,7 @@ export class EmailClassificationService {
   /** One chat completion on the desk owner's LiteLLM credential, retried as the agents' client did. */
   private async callLlm(request: {
     agentName: string;
-    systemPrompt: string | UnreadableString;
+    systemPrompt: string | Unreadable<string>;
     userMessage: string;
     modelName: string;
     ownerUserId: string | null | undefined;
@@ -780,7 +780,7 @@ export class EmailClassificationService {
    * and PRIORITY_USER_MESSAGE as user: temperature 0.1, 4096 tokens, no thinking.
    */
   private async runPriorityClassificationAgent(
-    systemPrompt: string | UnreadableString,
+    systemPrompt: string | Unreadable<string>,
     modelName: string,
     ownerUserId?: string | null,
     workspaceId?: string,

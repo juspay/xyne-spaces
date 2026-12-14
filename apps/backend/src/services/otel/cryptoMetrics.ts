@@ -163,7 +163,7 @@ export const getFactsErrors = lazyCounter(
 );
 export const getUnreadableWrapped = lazyCounter(
   'zero_unreadable_wrapped',
-  'Values turned into UnreadableString, by mutator, side (args / db_read), table and column',
+  'Values turned into Unreadable, by mutator, side (args / db_read), table and column',
 );
 export const getStorageWrites = lazyCounter(
   'zero_storage_writes',
@@ -195,7 +195,7 @@ export const getApiFactsErrors = lazyCounter(
 );
 export const getApiUnreadableWrapped = lazyCounter(
   'api_unreadable_wrapped',
-  'Values turned into UnreadableString outside mutators, by route, side (body / db_read), table and column',
+  'Values turned into Unreadable outside mutators, by route, side (body / db_read), table and column',
 );
 export const getApiStorageWrites = lazyCounter(
   'api_storage_writes',

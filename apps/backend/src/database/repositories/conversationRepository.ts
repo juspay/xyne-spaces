@@ -4,7 +4,7 @@ import { vespaQueue } from '@/queues/vespaQueue';
 import { messageSchema } from '@/vespa/src/types';
 import { logger } from '@/utils/logger';
 import type { DbConversation } from '@/database/db';
-import type { UnreadableString } from '@xyne/spec';
+import type { Unreadable } from '@xyne/spec';
 
 export interface CreateConversationInput {
   conversationId?: string; // Optional - for custom IDs (e.g., showInChannel child conversations)
@@ -16,7 +16,7 @@ export interface CreateConversationInput {
    * read path renders from this and has no join to fall back on, so a
    * conversation created without it shows an empty message. Sealed when composed from a stored message.
    */
-  initial_message_md?: string | UnreadableString | null;
+  initial_message_md?: string | Unreadable<string> | null;
   parentMessageId?: string;
   pinned?: boolean;
   doNotPostToChannel?: boolean;
@@ -229,7 +229,7 @@ export class ConversationRepository extends BaseRepository<DbConversation, Creat
    * previous read-then-write, which also removes a lost-update race between
    * concurrent replies.
    */
-  async findRepliesMd(conversationId: string): Promise<UnreadableString | null> {
+  async findRepliesMd(conversationId: string): Promise<Unreadable<string> | null> {
     const row = await this.db.conversation.findUnique({
       where: { conversationId },
       select: { replies_md: true },
@@ -239,7 +239,7 @@ export class ConversationRepository extends BaseRepository<DbConversation, Creat
 
   async applyThreadReply(params: {
     conversationId: string;
-    repliesMd: string | UnreadableString | null;
+    repliesMd: string | Unreadable<string> | null;
     lastActivityAt: Date;
     replyCreatedAt?: Date | null;
     markParticipantsRead?: boolean;
@@ -382,8 +382,8 @@ export class ConversationRepository extends BaseRepository<DbConversation, Creat
     Array<{
       conversationId: string;
       createdAt: Date;
-      initialMessage: { senderId: string; content: UnreadableString } | null;
-      attachments: Array<{ id: string; originalFilename: UnreadableString }>;
+      initialMessage: { senderId: string; content: Unreadable<string> } | null;
+      attachments: Array<{ id: string; originalFilename: Unreadable<string> }>;
     }>
   > {
     const conversations = await this.db.conversation.findMany({
@@ -416,7 +416,7 @@ export class ConversationRepository extends BaseRepository<DbConversation, Creat
       },
       select: { id: true, entityId: true, originalFilename: true }
     });
-    const attachmentsByMessage = new Map<string, Array<{ id: string; originalFilename: UnreadableString }>>();
+    const attachmentsByMessage = new Map<string, Array<{ id: string; originalFilename: Unreadable<string> }>>();
     for (const attachment of attachments) {
       const bucket = attachmentsByMessage.get(attachment.entityId) ?? [];
       bucket.push({ id: attachment.id, originalFilename: attachment.originalFilename });

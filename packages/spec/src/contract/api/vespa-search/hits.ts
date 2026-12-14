@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { unreadableString } from '../../../core/unreadable-string.js';
+import { unreadable } from '../../../core/unreadable.js';
 
 /**
  * A search hit as the search core answers it (TransformedSearchResult), open past the fields that
@@ -8,7 +8,7 @@ import { unreadableString } from '../../../core/unreadable-string.js';
  * `searchContext.title`), a call's or RCA's summary (`subtitle`, `context`). Plain text in those
  * fields (a channel name, a user's name) is sent the same way.
  */
-const hitText = unreadableString();
+const hitText = unreadable.text();
 
 export const searchHitSchema = z.looseObject({
   title: hitText.optional(),

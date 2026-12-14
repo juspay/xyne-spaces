@@ -1,4 +1,4 @@
-import type { UnreadableString } from '@xyne/spec';
+import type { Unreadable } from '@xyne/spec';
 
 // Message API Response Types
 // These types define the structure of API responses from the message endpoints
@@ -13,7 +13,7 @@ export interface ApiMessageUser {
 // Message attachment structure
 export interface ApiMessageAttachment {
   attachmentId: string;
-  fileName: UnreadableString;
+  fileName: Unreadable<string>;
   fileSize: number;
   mimeType: string;
   fileUrl: string;
@@ -30,7 +30,7 @@ export interface ApiMessage {
   messageId: string;
   conversationId: string;
   senderId: string;
-  content: UnreadableString;
+  content: Unreadable<string>;
   msgType: string;
   hasAttachment?: boolean;
   edited?: boolean;
@@ -55,7 +55,7 @@ export interface ApiPagination {
 export type SendMessageResponse = {
   messageId: string;
   conversationId: string;
-  content: UnreadableString;
+  content: Unreadable<string>;
   msgType: string;
   hasAttachment?: boolean;
   edited?: boolean;

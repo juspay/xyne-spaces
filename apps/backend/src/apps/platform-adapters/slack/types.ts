@@ -1,4 +1,4 @@
-import type { UnreadableString } from "@xyne/spec";
+import type { Unreadable } from "@xyne/spec";
 import type {
 	SlackAttachment,
 	SlackBlock,
@@ -143,7 +143,7 @@ export interface SlackFileShareObject {
 
 /**
  * `message.text` (and chat.update's `text`) echo the bot's own text back, as Slack does: held as an
- * UnreadableString, opened only as the answer goes out (the contract marks these fields).
+ * Unreadable, opened only as the answer goes out (the contract marks these fields).
  */
 export interface SlackChatPostMessageResponse {
 	ok: true;
@@ -154,7 +154,7 @@ export interface SlackChatPostMessageResponse {
 		subtype: "bot_message";
 		ts: string;
 		bot_id: string;
-		text: UnreadableString;
+		text: Unreadable<string>;
 		username?: string;
 	};
 }
@@ -174,9 +174,9 @@ export interface SlackChatUpdateResponse {
 	ok: true;
 	channel: string;
 	ts: string;
-	text: UnreadableString;
+	text: Unreadable<string>;
 	message: {
-		text: UnreadableString;
+		text: Unreadable<string>;
 		user: string;
 	};
 }
@@ -189,13 +189,13 @@ export interface SlackChatDeleteResponse {
 
 /** A file of a stored message, as conversations.history / .replies answer it: its name is sealed. */
 export type SlackStoredFileObject = Omit<SlackFileObject, "name" | "title"> & {
-	name: UnreadableString;
-	title: UnreadableString;
+	name: Unreadable<string>;
+	title: Unreadable<string>;
 };
 
 /** A stored message, as conversations.history / .replies answer it: its text is sealed. */
 export type SlackStoredMessageObject = Omit<SlackMessageObject, "text" | "files" | "thread_ts"> & {
-	text: UnreadableString;
+	text: Unreadable<string>;
 	thread_ts?: string | null;
 	files?: SlackStoredFileObject[];
 };

@@ -5,10 +5,10 @@ import { db } from '@/database/client';
 import { ensureDmConversationAuthorParticipant } from '@/utils/dmConversationParticipants';
 import { Prisma } from '@prisma/client';
 import { MessageType, ChannelScopeType, AttachmentEntityType } from '@xyne/shared';
-import { type UnreadableString } from '@xyne/spec';
+import { type Unreadable } from '@xyne/spec';
 import type { DbMessageAttachment } from '@/database/db';
 
-export function sendForwardedMessageTx(channelId: string, senderId: string, channelWorkspaceId: string, isCall: boolean, meta: any, xmlContent: UnreadableString, originalAttachments: DbMessageAttachment[], targetChannel: any, originalMessage: any, self: ChannelController) {
+export function sendForwardedMessageTx(channelId: string, senderId: string, channelWorkspaceId: string, isCall: boolean, meta: any, xmlContent: Unreadable<string>, originalAttachments: DbMessageAttachment[], targetChannel: any, originalMessage: any, self: ChannelController) {
   return transaction(['Channel', 'ChannelStats', 'ChannelUserStatus', 'Conversation', 'ConversationParticipant', 'Message', 'MessageAttachment'], 'sendForwardedMessage: forwarded conversation, message, attachment clones and channel stats must commit atomically; tx is not ACL-wrapped', db, async (tx) => {
     // Create conversation
   const conversation = await tx.conversation.create({

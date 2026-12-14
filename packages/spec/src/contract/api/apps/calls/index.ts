@@ -1,6 +1,6 @@
 import { route } from '../../../../core/api-route.js';
 import { z } from 'zod';
-import { unreadableString } from '../../../../core/unreadable-string.js';
+import { unreadable } from '../../../../core/unreadable.js';
 import { call as nativeCall } from '../../calls/call/index.js';
 import { schedule as nativeSchedule } from '../../calls/schedule/index.js';
 
@@ -127,7 +127,7 @@ export const calls = route('/calls', {
       success: z.literal(true),
       call: z.object({
         callId: z.string(),
-        title: unreadableString().nullable(),
+        title: unreadable.text().nullable(),
         description: z.string().nullable(),
         status: z.string(),
         callType: z.string(),

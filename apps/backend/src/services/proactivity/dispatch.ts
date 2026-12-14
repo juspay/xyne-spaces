@@ -1,5 +1,5 @@
 import { joinTextTemplate } from '@xyne/spec';
-import { type UnreadableString } from '@xyne/spec';
+import { type Unreadable } from '@xyne/spec';
 import { config } from '@/config/env';
 import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { sendExternal } from '@/services/encryption/egress';
@@ -57,7 +57,7 @@ export function decodeDraftContext(value: unknown): DraftContext | null {
  * The task, as a tagged run gets it: the question as the asker wrote it. claw-auth adds
  * the thread as context, and the run's skill says how to answer unprompted.
  */
-const buildTask = async ({ snapshot, answer, onlyAdd, shorter, workspaceId }: DraftRequest): Promise<string | UnreadableString> => {
+const buildTask = async ({ snapshot, answer, onlyAdd, shorter, workspaceId }: DraftRequest): Promise<string | Unreadable<string>> => {
   // A rewrite: the thread already has an answer, so say only what it leaves out. Or the
   // first answer was too long to post as a chat reply.
   const note = onlyAdd

@@ -1,5 +1,5 @@
 import { route } from '../../../../core/api-route.js';
-import { unreadableString } from '../../../../core/unreadable-string.js';
+import { unreadable } from '../../../../core/unreadable.js';
 import { z } from 'zod';
 import { TicketPriority } from '../../../enums.js';
 import { flowStepVisibilitySchemaShape } from '../../../types.js';
@@ -125,10 +125,10 @@ const oneOrMany = z
 
 /**
  * The created ticket, passed through whole. Its `description` is the request's own, echoed back:
- * sealed (UnreadableString), so the response marks it; the framework opens it and the answer step
+ * sealed (Unreadable), so the response marks it; the framework opens it and the answer step
  * re-encrypts it for the caller.
  */
-export const ticketCreateAnswer = z.object({ description: unreadableString() }).catchall(z.unknown());
+export const ticketCreateAnswer = z.object({ description: unreadable.text() }).catchall(z.unknown());
 
 /**
  * A ticket create's body, JSON or multipart (`files`; there `fileMetadata`, `dynamicFields` and
@@ -140,7 +140,7 @@ export const ticketCreateAnswer = z.object({ description: unreadableString() }).
 export const ticketCreateBody = z.object({
   id: z.unknown().optional(),
   title: z.unknown().optional(),
-  description: unreadableString().optional(),
+  description: unreadable.text().optional(),
   assignedTo: z.unknown().optional(),
   projectId: z.unknown().optional(),
   userGroupId: z.unknown().optional(),
@@ -178,7 +178,7 @@ export const ticketUpdateBody = z.object({
   stage: z.string().optional(),
   groupId: z.string().optional(),
   title: z.string().optional(),
-  description: unreadableString().optional(),
+  description: unreadable.text().optional(),
   priority: z.string().optional(),
   status: z.string().optional(),
   eta: z.string().optional(),

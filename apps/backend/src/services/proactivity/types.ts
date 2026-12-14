@@ -3,7 +3,7 @@
  * pipeline from the database and Redis, so the policy itself never reads either.
  */
 
-import type { UnreadableString } from '@xyne/spec';
+import type { Unreadable } from '@xyne/spec';
 
 /**
  * A message's sealed text, in the forms the policy reads, each built by compose next to the
@@ -13,11 +13,11 @@ export interface SealedMessageText {
   /** No visible text (a fact). */
   empty: boolean;
   /** The stored content, for the draft task. */
-  content: UnreadableString;
+  content: Unreadable<string>;
   /** As plain text, cut to the policy's limit with an ellipsis (policy `clip`). */
-  clip: UnreadableString;
+  clip: Unreadable<string>;
   /** `clip`, with quote runs collapsed and backticks as quotes (policy `clean`). */
-  clean: UnreadableString;
+  clean: Unreadable<string>;
 }
 
 /** A message's text: plain (tests, replay), or sealed. */

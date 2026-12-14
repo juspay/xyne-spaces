@@ -8,7 +8,7 @@ import { logLLMCallStart, logLLMError } from '../agentLogger.js';
 import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
 import { OrgLLMServiceAccountPurpose } from '@xyne/shared';
 import { quotedCandidateQuestionTemplate } from '@xyne/spec';
-import { UnreadableString } from '@xyne/spec';
+import { AnyUnreadable, Unreadable } from '@xyne/spec';
 import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { sealedText, type SealedText } from '@/services/encryption/egress';
 import { chatCompletionFacts } from '@/services/llm/llmTransport';
@@ -44,8 +44,8 @@ export interface TicketDuplicateContext {
 export interface TicketDuplicateCandidateInput {
   readonly id: string;
   /** Search hit text: plain, or sealed as the search read it. */
-  readonly title: string | UnreadableString;
-  readonly description: string | UnreadableString;
+  readonly title: string | Unreadable<string>;
+  readonly description: string | Unreadable<string>;
   readonly status?: string;
 }
 
@@ -63,7 +63,7 @@ export interface TicketDuplicateMatch {
 export interface TicketDuplicateInput {
   readonly title: string;
   /** Plain when typed into a form; a saved ticket's description is sealed. */
-  readonly description: string | UnreadableString;
+  readonly description: string | Unreadable<string>;
   readonly candidates: readonly TicketDuplicateCandidateInput[];
 }
 
@@ -117,11 +117,11 @@ const normalizePromptText = (value: string, maxLength: number): string =>
 
 /** Text as the prompt shows it: HTML to text and cut; a sealed value is shaped in a compose. */
 const promptText = async (
-  value: string | UnreadableString,
+  value: string | Unreadable<string>,
   maxLength: number,
   workspaceId: string | undefined,
-): Promise<string | UnreadableString> => {
-  if (!(value instanceof UnreadableString)) return normalizePromptText(value, maxLength);
+): Promise<string | Unreadable<string>> => {
+  if (!(value instanceof AnyUnreadable)) return normalizePromptText(value, maxLength);
   if (!workspaceId) throw new Error('Duplicate analysis: the workspace is required for sealed ticket text');
   // Cut inside the compose; the "..." mark of a cut plain text is not added.
   return shapedText(value, { workspaceId, steps: ['stripHtml'], maxLength });
@@ -216,8 +216,8 @@ const RELATIONS = new Set<string>(Object.keys(RELATION_CRITERIA));
 const SAME_ISSUE_RELATIONS = new Set<TicketDuplicateRelation>(['duplicate', 'regression']);
 
 /** A line part for the quoted-candidate compose: plain text cleaned here, sealed cleaned there. */
-const quotedPart = (value: string | UnreadableString, maxLength: number) =>
-  value instanceof UnreadableString ? { sealed: value, maxLength } : normalizePromptText(value, maxLength);
+const quotedPart = (value: string | Unreadable<string>, maxLength: number) =>
+  value instanceof AnyUnreadable ? { sealed: value, maxLength } : normalizePromptText(value, maxLength);
 
 /**
  * A question about one existing ticket, quoting it first: its title, status and description as
@@ -228,7 +228,7 @@ const candidateQuestion = async (
   candidate: TicketDuplicateCandidateInput,
   question: string,
   workspaceId: string | undefined,
-): Promise<string | UnreadableString> => {
+): Promise<string | Unreadable<string>> => {
   const lines = [
     ['Title: ', quotedPart(candidate.title, MAX_TITLE_LENGTH)],
     candidate.status ? [`Status: ${candidate.status}`] : [],

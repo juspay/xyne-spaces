@@ -1,5 +1,7 @@
 // Barrel export - allows clean imports from @xyne/shared
 export * from './zero/schema';
+export { zeroColumnKind } from './zero/column-kind';
+export type { ColumnKind, ColumnValue } from './zero/column-kind';
 export * from './zero/audit';
 export { defineQuery, connectReach, connectColumnForTable, CONNECT_SCOPED_TABLES } from './zero/acl';
 export { setConnectQueryEnabledCanvas, getConnectQueryEnabledCanvas } from './zero/connect-flags';

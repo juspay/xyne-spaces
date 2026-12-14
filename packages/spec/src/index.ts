@@ -24,22 +24,26 @@ export { TagMethodSchema, CreateTagBodySchema, UpdateTagBodySchema, DeleteTagBod
 export * from './contract/enums.js';
 export * from './contract/types.js';
 
-// core/: the building blocks the definitions are written with: UnreadableString, the contract and
-// route builders, fact names, the sealed column maps, the compose template type. Imports nothing
-// from contract/. Rarely changed.
-export { EXTRACTORS, derive, derivedFactsSchema, fieldFactsSchema } from './core/extractors.js';
-export type { Derivable, ExtractorGroups, ExtractorName, ExtractorOutput, FieldFacts, DerivedFacts } from './core/extractors.js';
+// core/: the building blocks the definitions are written with: Unreadable and the kinds of value it
+// holds, the contract and route builders, fact names, the sealed column maps, the compose template
+// type. Imports nothing from contract/. Rarely changed.
+export { EXTRACTORS, EXTRACTOR_KINDS, derive, derivedFactsSchema, fieldFactsSchema } from './core/extractors.js';
+export type { Derivable, ExtractorGroups, ExtractorKind, ExtractorName, ExtractorOfKind, ExtractorOutput, FieldFacts, DerivedFacts } from './core/extractors.js';
 export { defineRequestContract, makeUnreadable, sourceFieldNames, derivedNames } from './core/define.js';
-export { UnreadableString, UnreadableStringMisuse, hasText, redactUnreadable, unreadableString } from './core/unreadable-string.js';
-// The five doors, the only ways to read an UnreadableString (reveal() itself is not exported).
-export { openForClient, openForEgress, openForEncryptionService, openForPrismaWrite, openForZeroWrite } from './core/unreadable-string.js';
-export type { Door } from './core/unreadable-string.js';
-// Whether a schema has an unreadableString() anywhere inside. core/compose.ts uses it to find a
+export { AnyUnreadable, Unreadable, UnreadableMisuse, hasText, redactUnreadable, unreadable, unreadableKindOf } from './core/unreadable.js';
+export type { HeldValue, KindOfUnreadable, ValueOfUnreadable } from './core/unreadable.js';
+// The five doors, the only ways to read an Unreadable (reveal() itself is not exported).
+export { openForClient, openForEgress, openForEncryptionService, openForPrismaWrite, openForZeroWrite } from './core/unreadable.js';
+export type { Door } from './core/unreadable.js';
+// Whether a schema has an unreadable field anywhere inside. core/compose.ts uses it to find a
 // template's unreadable inputs; nothing outside this package imports it today.
-export { holdsUnreadableSchema } from './core/unreadable-string.js';
-export type { DerivedSpec, Encrypted, FieldDerived, RequestContract, RequestBody, RequestDerived, RequestOf, SourceToDerived, UnreadableBody } from './core/define.js';
+export { holdsUnreadableSchema } from './core/unreadable.js';
+export { UNREADABLE_KINDS, decodePlaintext, encodePlaintext, holdsKind } from './core/unreadable-kind.js';
+export type { JsonArray, JsonObject, JsonPrimitive, JsonValue, KindOf, KindValue, Plaintext, UnreadableKind, UnreadableValue } from './core/unreadable-kind.js';
+export { isCiphertextValue } from './core/ciphertext.js';
+export type { DerivedSpec, DerivedSpecFor, Encrypted, FieldDerived, RequestContract, RequestBody, RequestDerived, RequestOf, SourceToDerived, UnreadableBody } from './core/define.js';
 export { SEALED_COLUMNS, SEALED_ON_ROW, UNREADABLE_COLUMNS, UNREADABLE_ON_ROW } from './core/columns.js';
 export { ROUTE_METHODS, defineAuth, defineRoute, defineRouter, requestContractOf, route, routeAllowsCookie, routeContracts, routeSpecProblems, unreadableResponsePaths, REPEAT_SEGMENT_PREFIX } from './core/api-route.js';
 export type { AnyRouteContract, AuthMap, ResponseFieldPath, FactsFor, Prefixed, RouteBody, RouteBodyInput, RouteContract, RouteDerived, RouteGroup, RouteMethod, RouteParams, RouteQuery, RouteAuth, RouteAuths, RouteEntries, RouteResponse, RouteTable, UnreadableKeys } from './core/api-route.js';
 export { declareComposeTemplate } from './core/compose.js';
-export type { ComposeInputs, ComposeResult, ComposeTemplate } from './core/compose.js';
+export type { ComposeInputs, ComposeOutput, ComposeResult, ComposeTemplate } from './core/compose.js';

@@ -1,5 +1,5 @@
 import { route } from '../../../../core/api-route.js';
-import { unreadableString } from '../../../../core/unreadable-string.js';
+import { unreadable } from '../../../../core/unreadable.js';
 import { z } from 'zod';
 
 // ── Canvases for Claw (/canvas/claw): create from markdown, uploads, labels, mentions ──
@@ -23,7 +23,7 @@ export const claw = route('/claw', {
     method: 'POST',
     path: '/create',
     body: z.object({
-      title: unreadableString().optional(),
+      title: unreadable.text().optional(),
       markdown: z.string().optional(),
       visibility: z.string().optional(),
       channelId: z.string().nullish(),
@@ -32,7 +32,7 @@ export const claw = route('/claw', {
     sourceToDerived: { title: {} },
     response: z.object({
       id: z.string(),
-      title: unreadableString(),
+      title: unreadable.text(),
       url: z.string(),
       visibility: z.enum(['PUBLIC', 'PRIVATE']),
       channelId: z.string().nullable(),

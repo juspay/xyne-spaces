@@ -4,7 +4,7 @@ import { logger } from '../utils/logger';
 import { canvasAuthService } from '../services/canvasAuthService.js';
 import { DatabaseClient } from '@/database/client';
 import { ContractError, controller } from '@/framework/api';
-import { api, type UnreadableString } from '@xyne/spec';
+import { api, type Unreadable } from '@xyne/spec';
 // import { createCanvasFromMarkdown, uploadCanvasFile } from '@/api/canvas/canvas.controller';
 import { readCanvasContent, withCanvasWriteLock, writeCanvasContent } from '@/utils/canvasContentWriter';
 import { canvasContentRev, checkCanvasContentWrite, isCanvasContentKeyed, isCanvasMigrating } from '@xyne/shared/zero/mutators';
@@ -84,7 +84,7 @@ export const canvasMarkdownUpdate = controller(api.canvas.updateMarkdown, async 
 export type CanvasAnswer<T> = { status: 200; body: T } | { status: 400 | 403 | 404 | 409 | 500 | 503; body: { error: string; code?: string } };
 
 /** A keyed canvas for a transit session: the SDK opens `canvasContentKey` and the blob itself. */
-type SealedCanvas = { id: string; title: UnreadableString; url: string; content: CanvasBlob; canvasContentKey: string };
+type SealedCanvas = { id: string; title: Unreadable<string>; url: string; content: CanvasBlob; canvasContentKey: string };
 
 /** Who acts on the canvas: the session user, or the internal route's `x-user-id`. */
 type CanvasActor = { id?: string; workspaceId?: string } | undefined;
@@ -93,7 +93,7 @@ type CanvasActor = { id?: string; workspaceId?: string } | undefined;
  * A canvas's content as Markdown, when `user` can view it: the answer the SDK's
  * GET /canvases/:canvasId/markdown and the internal GET /api/internal/canvas/view/:canvasId give.
  */
-type PlainCanvas = { id: string; title: UnreadableString; markdown: string; url: string };
+type PlainCanvas = { id: string; title: Unreadable<string>; markdown: string; url: string };
 // with no transit token (the internal route) the answer is never a SealedCanvas.
 export async function readCanvasAs(user: CanvasActor, canvasId: string | undefined): Promise<CanvasAnswer<PlainCanvas>>;
 export async function readCanvasAs(user: CanvasActor, canvasId: string | undefined, authToken: string | undefined): Promise<CanvasAnswer<PlainCanvas | SealedCanvas>>;
@@ -162,7 +162,7 @@ export async function readCanvasAs(
  * Replaces a canvas's content with `body.markdown`, when `user` can edit it: the answer the SDK's
  * PATCH /canvases/:canvasId/markdown and the internal PATCH /api/internal/canvas/view/:canvasId give.
  */
-export async function updateCanvasAs(user: CanvasActor, canvasId: string | undefined, body: unknown): Promise<CanvasAnswer<{ id: string; title: UnreadableString; url: string }>> {
+export async function updateCanvasAs(user: CanvasActor, canvasId: string | undefined, body: unknown): Promise<CanvasAnswer<{ id: string; title: Unreadable<string>; url: string }>> {
   try {
     const userId = user?.id;
     if (!userId) {

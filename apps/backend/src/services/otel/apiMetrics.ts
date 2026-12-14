@@ -23,7 +23,7 @@ import { activeMutatorName } from '@/zero/zeroMetrics';
  * - `api_contract_applied`: a typed route ran its handler with a request contract;
  * - `api_facts_derived`: a value facts were derived from (`side` body or db_read, `source`
  *   local or enc-rust); `api_facts_errors` when that failed;
- * - `api_unreadable_wrapped`: a value turned into an UnreadableString (body, or a Prisma read);
+ * - `api_unreadable_wrapped`: a value turned into an Unreadable (body, or a Prisma read);
  * - `api_storage_writes`: an encrypted column written through Prisma, encrypted at rest
  *   (`dek_at_rest`) or written already encrypted (`dek_passthrough`);
  * - `api_composed` / `api_compose_errors`: values built by a compose template;
@@ -89,7 +89,7 @@ export function recordApiFactsError(input: { side: ApiSide; source: ApiSource })
   getApiFactsErrors().add(1, { route: currentRouteLabel(), side: input.side, source: input.source });
 }
 
-/** Body fields wrapped in UnreadableString for the handler. */
+/** Body fields wrapped in Unreadable for the handler. */
 export function recordApiBodyWrapped(columns: readonly string[]): void {
   addPerColumn(getApiUnreadableWrapped(), { route: currentRouteLabel(), side: 'body', table: BODY_TABLE }, columns);
 }

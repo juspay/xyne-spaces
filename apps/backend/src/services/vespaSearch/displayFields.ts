@@ -19,7 +19,7 @@ import { SubApp } from '@/vespa/src/types';
  * Schemas with no Postgres source (memory, sam_transcript, chat_attachment, mail_attachment, sdlc_*) have no loader.
  *
  * Sealed columns (message content, ticket description, attachment names, canvas and call titles, call AI summaries, RCA
- * summaries) come back as the UnreadableString `db` reads: they are passed on as they are (never highlighted or
+ * summaries) come back as the Unreadable `db` reads: they are passed on as they are (never highlighted or
  * reshaped here), and the search answer's contract opens them for the caller (packages/spec/src/contract/api/vespa-search).
  * Facts stand in where the mapper read the text (a message's links, an empty call title).
  */

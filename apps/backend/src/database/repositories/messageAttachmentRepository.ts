@@ -1,7 +1,7 @@
 import { DatabaseClient } from '../client';
 import { type Prisma } from '@prisma/client';
 import { AttachmentEntityType } from '@xyne/shared';
-import { type UnreadableString } from '@xyne/spec';
+import { type Unreadable } from '@xyne/spec';
 import type { DbMessageAttachment } from '@/database/db';
 
 export interface CreateMessageAttachmentInput {
@@ -9,7 +9,7 @@ export interface CreateMessageAttachmentInput {
   entityId: string; // Message ID or Ticket ID
   entityType: AttachmentEntityType; // CHAT or TICKET
   /** Plain from an upload, or a sealed value (a composed name) written as it is. */
-  originalFilename: string | UnreadableString;
+  originalFilename: string | Unreadable<string>;
   size: number;
   mimetype: string;
   url: string;

@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { MessageType, ActivityType } from '@xyne/shared';
-import { type UnreadableString } from '@xyne/spec';
+import { type Unreadable } from '@xyne/spec';
 import { db } from '@/database/client';
 import type { DbTx } from '@/database/db';
 
@@ -42,7 +42,7 @@ export interface RecordTicketSystemMessageInput {
   conversationId: string;
   senderId: string;
   /** A box when built from sealed text (compose); stored as it is. */
-  content: string | UnreadableString;
+  content: string | Unreadable<string>;
   /**
    * `metadata.activityType`. Typed as string because some values (e.g. 'EMAIL_REPLY')
    * are not members of the ActivityType enum.

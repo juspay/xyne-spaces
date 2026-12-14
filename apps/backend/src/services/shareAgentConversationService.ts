@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto';
 import { Prisma } from '@prisma/client';
 import { ChannelRole, ChannelAddUserPolicy, ChannelScopeType } from '@xyne/shared';
-import { type UnreadableString } from '@xyne/spec';
+import { type Unreadable } from '@xyne/spec';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import {
@@ -619,7 +619,7 @@ async function deliverSharedConversation(args: {
   message: {
     messageId: string;
     senderId: string;
-    content: UnreadableString;
+    content: Unreadable<string>;
     msgType: string;
     hasAttachment: boolean;
     createdAt: Date;

@@ -1,5 +1,5 @@
 import { CallStatus } from '@xyne/shared';
-import { type UnreadableString } from '@xyne/spec';
+import { type Unreadable } from '@xyne/spec';
 import type { DbTx } from '@/database/db';
 
   /**
@@ -65,7 +65,7 @@ export async function findNextScheduledInstance(params: {
     seriesId: string;
     afterDate: Date;
     tx: DbTx;
-  }): Promise<{ id: string; externalId: string; title: UnreadableString | null; startsAt: Date | null; endsAt: Date | null } | null> {
+  }): Promise<{ id: string; externalId: string; title: Unreadable<string> | null; startsAt: Date | null; endsAt: Date | null } | null> {
     const { seriesId, afterDate, tx } = params;
     return tx.call.findFirst({
       where: {

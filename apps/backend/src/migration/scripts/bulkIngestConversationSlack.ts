@@ -28,7 +28,7 @@ export {};
 // import { ExternalEntityType, MessageDirection, MessageType } from '@xyne/shared';
 // import { buildInitialMessageMd, serializeRepliesMd, serializeParentMessageMd, type InitialMessageSummary } from '@xyne/shared';
 // import { parentMessageMdTemplate } from '@xyne/spec';
-// import { type UnreadableString } from '@xyne/spec';
+// import { type Unreadable } from '@xyne/spec';
 // import { composeSafe } from '@/services/encryption/sealedBuilder';
 // import { createId } from '@paralleldrive/cuid2';
 // import { replaceCustomEmojiShortcodesWithImg } from '@/utils/customEmojiUtils';
@@ -58,10 +58,10 @@ export {};
 //  * the imported text and is serialized here.
 //  */
 // async function parentMessageMd(
-//   parent: { messageId: string; senderId: string; content: string | UnreadableString; createdAt: Date },
+//   parent: { messageId: string; senderId: string; content: string | Unreadable; createdAt: Date },
 //   conversationId: string,
 //   workspaceId: string,
-// ): Promise<string | UnreadableString | null> {
+// ): Promise<string | Unreadable | null> {
 //   const summary = {
 //     messageId: parent.messageId, conversationId, senderId: parent.senderId,
 //     msgType: MessageType.USER, createdAt: parent.createdAt.getTime(),
@@ -178,7 +178,7 @@ export {};
 //   // Bounded accumulators — flushed at BATCH so memory never grows with conversation size.
 //   // Typed with the Prisma CreateMany inputs so the compiler validates every field name against the schema.
 //   // parent_message_md may be composed from a stored (sealed) parent on resume: the row takes a box there.
-//   type ConversationRow = Omit<Prisma.ConversationCreateManyInput, 'parent_message_md'> & { parent_message_md?: string | UnreadableString | null };
+//   type ConversationRow = Omit<Prisma.ConversationCreateManyInput, 'parent_message_md'> & { parent_message_md?: string | Unreadable | null };
 //   let convRows: ConversationRow[] = [], msgRows: Prisma.MessageCreateManyInput[] = [];
 //   let attRows: Prisma.MessageAttachmentCreateManyInput[] = [], extRows: Prisma.ExternalMessageCreateManyInput[] = [];
 //   let partMap = new Map<string, Prisma.ConversationParticipantCreateManyInput>();
@@ -292,7 +292,7 @@ export {};
 //       // parentRef carries the thread-root message so a replyBroadcast reply can point its child conversation back at it.
 //       let convId: string;
 //       // content is the imported text for a fresh thread, the stored (sealed) content on resume.
-//       let parentRef: { messageId: string; senderId: string; content: string | UnreadableString; createdAt: Date };
+//       let parentRef: { messageId: string; senderId: string; content: string | Unreadable; createdAt: Date };
 //       if (parentDone) {
 //         const threadRow = await externalMessageRepo.findByThreadId(externalSourceId, m.externalId, ExternalEntityType.MESSAGE);
 //         const parentMsg = threadRow?.entityId ? await new MessageRepository().findById(threadRow.entityId) : null;

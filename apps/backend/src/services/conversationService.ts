@@ -21,7 +21,7 @@ import { ConversationParticipantRepository } from '@/database/repositories/conve
 import { UserRepository } from '@/database/repositories/users';
 import { ConversationParticipation, MessageType, AttachmentEntityType, ChannelScopeType, ChannelRole, VespaInsertionStatus, VespaOperationType, WorkspaceRole, buildInitialMessageMd } from '@xyne/shared';
 import { initialMessageMdTemplate, storedMessageContentTemplate, type ComposeInputs } from '@xyne/spec';
-import { derive, UnreadableString } from '@xyne/spec';
+import { AnyUnreadable, derive, Unreadable } from '@xyne/spec';
 import { uploadFiles, UploadedFileResult } from '@/services/fileUploadService';
 import { openForSocket, websocketService } from './websocketService';
 import { redisService } from './redisService';
@@ -48,14 +48,14 @@ import { readRowFacts } from '@/database/readFacts';
 import { CustomEmojiRepository } from '@/database/repositories/customEmojiRepository';
 
 /** `initial_message_md` composed from its fields (the content sealed). */
-async function composeInitialMessageMd(inputs: ComposeInputs<typeof initialMessageMdTemplate>): Promise<UnreadableString> {
+async function composeInitialMessageMd(inputs: ComposeInputs<typeof initialMessageMdTemplate>): Promise<Unreadable<string>> {
   const result = await composeSafe({ template: initialMessageMdTemplate, inputs }, { workspaceId: inputs.workspaceId ?? '' });
   if (result.unchanged) throw new Error('initial_message_md: compose returned unchanged without a current value');
   return result.value;
 }
 
 /** `initial_message_md` for a conversation that starts at the stored `message`, composed: its content is sealed. */
-async function composeInitialMessageMdFor(message: DbMessage): Promise<UnreadableString> {
+async function composeInitialMessageMdFor(message: DbMessage): Promise<Unreadable<string>> {
   const result = await composeSafe(
     {
       template: initialMessageMdTemplate,
@@ -124,7 +124,7 @@ export interface CreateConversationWithMessageParams {
   channelId: string;
   userId: string;
   /** Plain text, or a sealed value (a delayed / draft / scheduled message's stored content). */
-  content?: string | UnreadableString;
+  content?: string | Unreadable<string>;
   msgType?: MessageType;
   files?: Express.Multer.File[];
   uploadedFiles?: UploadedFileResult[]; // For pre-uploaded files (external sources)
@@ -147,7 +147,7 @@ export interface AddMessageToConversationParams {
   conversationId: string;
   userId: string;
   /** Plain text, or a sealed value (a delayed / draft message's stored content). */
-  content?: string | UnreadableString;
+  content?: string | Unreadable<string>;
   msgType?: MessageType;
   files?: Express.Multer.File[];
   uploadedFiles?: UploadedFileResult[]; // For pre-uploaded files (external sources)
@@ -170,7 +170,7 @@ export interface AddMessageToConversationParams {
 
 export interface UpdateMessageParams {
   messageId: string;
-  content?: string | UnreadableString;
+  content?: string | Unreadable<string>;
   files?: Express.Multer.File[];
   uploadedFiles?: UploadedFileResult[]; // For pre-uploaded files (external sources)
   metadata?: Record<string, unknown>;
@@ -410,11 +410,11 @@ export class ConversationService {
    * from text the server cannot read, so the send is refused instead (as the Zero mutators do).
    */
   private async prepareSealedContent(
-    content: UnreadableString,
+    content: Unreadable<string>,
     senderRole: string | undefined,
     channelId: string,
     workspaceId: string,
-  ): Promise<{ content: UnreadableString; mentionedUserIds: string[]; meetLinks: string[] }> {
+  ): Promise<{ content: Unreadable<string>; mentionedUserIds: string[]; meetLinks: string[] }> {
     const facts =
       (
         await readRowFacts(
@@ -520,10 +520,10 @@ export class ConversationService {
     // Read once: the guest check and the author's participation below both need it.
     const sender = await this.userRepository.findById(userId);
     const sealed =
-      content instanceof UnreadableString
+      content instanceof AnyUnreadable
         ? await this.prepareSealedContent(content, sender?.role, channelId, channel.workspaceId)
         : null;
-    const messageContent: string | UnreadableString =
+    const messageContent: string | Unreadable<string> =
       sealed?.content ??
       (await this.guestSafeContent(
         sender?.role,
@@ -827,10 +827,10 @@ export class ConversationService {
     const sender = await this.userRepository.findById(userId);
     const sealedWorkspaceId = channel?.workspaceId ?? conversation.workspaceId;
     const sealed =
-      content instanceof UnreadableString
+      content instanceof AnyUnreadable
         ? await this.prepareSealedContent(content, sender?.role, conversation.channelId, sealedWorkspaceId)
         : null;
-    const messageContent: string | UnreadableString =
+    const messageContent: string | Unreadable<string> =
       sealed?.content ??
       (await this.guestSafeContent(
         sender?.role,
@@ -1111,7 +1111,7 @@ export class ConversationService {
 
     // 4. Build update data object
     interface UpdateData {
-      content?: string | UnreadableString;
+      content?: string | Unreadable<string>;
       metadata?: Record<string, unknown>;
       hasAttachment?: boolean;
     }
@@ -1120,7 +1120,7 @@ export class ConversationService {
 
     if (content !== undefined) {
       // A sealed content had its emojis inlined by compose when it was built; it is stored as it is.
-      updateData.content = content instanceof UnreadableString ? content : await replaceEmojisInContent(content.trim());
+      updateData.content = content instanceof AnyUnreadable ? content : await replaceEmojisInContent(content.trim());
     }
 
     if (metadata !== undefined) {

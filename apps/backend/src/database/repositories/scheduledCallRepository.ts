@@ -1,7 +1,7 @@
 import { DatabaseClient } from '../client';
 import { type Prisma } from '@prisma/client';
 import { CallStatus, RecurringCallSeriesStatus } from '@xyne/shared';
-import { type UnreadableString } from '@xyne/spec';
+import { type Unreadable } from '@xyne/spec';
 import { logger } from '@/utils/logger';
 import { queueScheduledCallPillSync } from '@/services/scheduledCallPillSync';
 import { CallVespaFeedSource, queueCallVespaFeed } from '@/services/callVespaQueue';
@@ -32,7 +32,7 @@ export class ScheduledCallRepository {
   }): Promise<{
     externalId: string;
     /** Sealed (Call.title). */
-    title: UnreadableString | null;
+    title: Unreadable<string> | null;
     startsAt: Date | null;
     endsAt: Date | null;
   } | null> {

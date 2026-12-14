@@ -85,11 +85,11 @@
 
 # ---------------------------------------------------------------------------
 # Unreadable values: what comes into the backend, what of it is unreadable, and
-# where an UnreadableString may be opened.
+# where an Unreadable may be opened.
 #
 # @xyne/spec declares every API route, mutator, sealed column and compose template;
 # @xyne/transform runs on the plaintext. The five doors in @xyne/spec are the only way to
-# open an UnreadableString (reveal() is private), and the guard script holds which files may
+# open an Unreadable (reveal() is private), and the guard script holds which files may
 # use each door: adding a door, a caller or an allow-list entry needs this team's approval.
 #
 # NOTE: the @juspay/xyne-spec-guardians team needs write access to this

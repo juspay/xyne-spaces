@@ -1,7 +1,8 @@
 import { Event } from '../logger/events.js';
 import { getCryptoLogger } from './crypto-logger.js';
 import { decryptionCache } from './decryption-cache.js';
-import { decryptField, isCiphertextValue } from './field-decrypt.js';
+import { decryptFieldValue } from './field-codec.js';
+import { isCiphertextValue } from './field-decrypt.js';
 import type { TransitKeyring } from './keyring.js';
 
 /**
@@ -14,7 +15,7 @@ export async function decryptTransitFields(value: unknown, keyring: TransitKeyri
     const cached = decryptionCache.get(value);
     if (cached !== undefined) return cached;
     try {
-      const decrypted = await decryptField(value, keyring);
+      const decrypted = await decryptFieldValue(value, keyring);
       decryptionCache.set(value, decrypted);
       return decrypted;
     } catch (error) {

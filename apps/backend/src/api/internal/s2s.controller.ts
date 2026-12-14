@@ -1,6 +1,6 @@
-import { runComposeTemplate, runExtractors } from '@xyne/transform';
+import { ExtractorKindError, runComposeTemplate, runExtractorsOn } from '@xyne/transform';
 import { isComposeTemplateName } from '@xyne/spec';
-import { api, EXTRACTORS, type ExtractorName } from '@xyne/spec';
+import { api, decodePlaintext, EXTRACTORS, type ExtractorName, type FieldFacts } from '@xyne/spec';
 import type { ZodError } from 'zod';
 import { ChatController } from '@/apps/controllers/chatController';
 import { unifiedDMService } from '@/bots/unified/services/unified-dm-service';
@@ -78,6 +78,17 @@ const isExtractItem = (item: unknown): item is { text: string; extractors: Extra
   );
 };
 
+// `text` is the decrypted plaintext, of the kind it was encoded as (decodePlaintext); every
+// extractor asked for must read that kind. The message names the kind, never the text.
+const factsOf = ({ text, extractors }: { text: string; extractors: ExtractorName[] }): FieldFacts | { error: string } => {
+  try {
+    return runExtractorsOn(decodePlaintext(text), extractors);
+  } catch (error) {
+    if (error instanceof ExtractorKindError) return { error: error.message };
+    return { error: 'text is not a decodable plaintext' };
+  }
+};
+
 /**
  * POST /internal/content/extract: a single value, what the encryption service called before
  * extract-batch; kept until every encryption deployment calls extract-batch, then delete.
@@ -86,7 +97,9 @@ export const internalContentExtract = controller(api.internal.contentExtract, op
   if (!isExtractItem(body)) {
     throw new ContractError(400, { error: 'Bad request', message: 'text must be a string and extractors known extractor names' });
   }
-  return runExtractors(body.text, body.extractors);
+  const facts = factsOf(body);
+  if ('error' in facts) throw new ContractError(400, { error: 'Bad request', message: facts.error });
+  return facts;
 });
 
 /**
@@ -108,7 +121,15 @@ export const internalContentExtractBatch = controller(api.internal.contentExtrac
     });
   }
   const valid = items as { text: string; extractors: ExtractorName[] }[];
-  return { results: valid.map(({ text, extractors }) => runExtractors(text, extractors)) };
+  const results: FieldFacts[] = [];
+  for (const [itemIndex, item] of valid.entries()) {
+    const facts = factsOf(item);
+    if ('error' in facts) {
+      throw new ContractError(400, { error: 'Bad request', message: `items[${itemIndex}]: ${facts.error}`, index: itemIndex });
+    }
+    results.push(facts);
+  }
+  return { results };
 });
 
 /**

@@ -2,7 +2,7 @@ import { RecordingSharingService, RecordingSharingActor, asMetadata, RecordingSh
 import { shareEntityTypeFor } from '@/utils/callTypeUtils';
 import { EntityUserAccess, MessageType, ConversationParticipation, CallVisibility, CanvasRole, CanvasVisibility, type GrantableEntityUserAccess } from '@xyne/shared';
 import { initialMessageMdTemplate, joinTextTemplate, repliesMdAddReplierTemplate } from '@xyne/spec';
-import { type UnreadableString } from '@xyne/spec';
+import { type Unreadable } from '@xyne/spec';
 import { randomUUID } from 'node:crypto';
 import { Prisma, EntityAccess } from '@prisma/client';
 import type { RecordingAccessActivity } from '@/services/recordingSharingNotificationService';
@@ -19,7 +19,7 @@ import type { DbTx } from '@/database/db';
 import { composeSafe } from '@/services/encryption/sealedBuilder';
 
 /** A recording's sealed title, trimmed, as a message content (`fallback` when it is empty). */
-async function composeTitle(title: UnreadableString | null, fallback: string, workspaceId: string): Promise<UnreadableString> {
+async function composeTitle(title: Unreadable<string> | null, fallback: string, workspaceId: string): Promise<Unreadable<string>> {
   const result = await composeSafe(
     { template: joinTextTemplate, inputs: { parts: [{ sealed: title, steps: ['trim'], fallback }] } },
     { workspaceId },

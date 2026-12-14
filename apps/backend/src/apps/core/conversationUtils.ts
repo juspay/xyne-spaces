@@ -1,7 +1,7 @@
 import { conversationService } from '@/services/conversationService';
 import { AttachmentEntityType, MessageType } from '@xyne/shared';
 import { joinTextTemplate } from '@xyne/spec';
-import { derive, type DerivedFacts, type UnreadableString } from '@xyne/spec';
+import { derive, type DerivedFacts, type Unreadable } from '@xyne/spec';
 import { composeBatch, composeSafe } from '@/services/encryption/sealedBuilder';
 import { logger } from '@/utils/logger';
 import { ChatEventType, ChatActionResponse, ChannelHistoryResponse, ChannelHistoryCursor, ChannelHistoryItem, ConversationRepliesResponse, ConversationRepliesCursor, ConversationRepliesItem } from '../types';
@@ -39,14 +39,14 @@ import { deleteConversationMessageTx } from '@/bypassAcl/transactions/conversati
  * sealed, in one compose call for the whole list. The text is never read here.
  */
 async function cleanContents(
-  messages: readonly { messageId: string; content: UnreadableString }[],
+  messages: readonly { messageId: string; content: Unreadable<string> }[],
   workspaceId: string,
-): Promise<Map<string, UnreadableString>> {
+): Promise<Map<string, Unreadable<string>>> {
   const results = await composeBatch(
-    messages.map((m) => ({ template: joinTextTemplate, inputs: { parts: [{ sealed: m.content, steps: ['stripTags'] }] } })),
+    messages.map((m) => ({ template: joinTextTemplate, inputs: { parts: [{ sealed: m.content, steps: ['stripTags' as const] }] } })),
     { workspaceId },
   );
-  const byId = new Map<string, UnreadableString>();
+  const byId = new Map<string, Unreadable<string>>();
   results.forEach((result, i) => {
     if (!result.unchanged) byId.set(messages[i].messageId, result.value);
   });
@@ -56,7 +56,7 @@ async function cleanContents(
 export async function findOrCreateConversation(
     channelId: string,
     userId: string,
-    content: string | UnreadableString,
+    content: string | Unreadable<string>,
     isMarkdown?: boolean,
     conversationId?: string,
     uploadedFiles?: UploadedFileResult[],
@@ -146,7 +146,7 @@ export async function findOrCreateConversation(
  */
 export async function updateConversation(
   messageId: string,
-  text?: string | UnreadableString
+  text?: string | Unreadable<string>
 ): Promise<ChatActionResponse> {
   try {
     logger.info(`[UPDATE-CONVERSATION] Updating message ${messageId}`);
@@ -258,7 +258,7 @@ export async function deleteConversationMessage(
  * "Sent an attachment" as a sealed value, for a blank message's `cleanContent`: the field is
  * sealed (a message's content otherwise), and an answer's sealed field holds no readable text.
  */
-async function attachmentOnlyText(workspaceId: string): Promise<UnreadableString> {
+async function attachmentOnlyText(workspaceId: string): Promise<Unreadable<string>> {
   const composed = await composeSafe({ template: joinTextTemplate, inputs: { parts: ['Sent an attachment'] } }, { workspaceId });
   if (composed.unchanged) throw new Error('joinText: compose returned unchanged without a current value');
   return composed.value;
@@ -336,7 +336,7 @@ export async function getChannelHistory(
       : [];
     const textIsEmptyById = new Map(initialMessages.map((m, i) => [m.messageId, contentFacts[i]?.content?.textIsEmpty ?? true]));
     const sentAnAttachment = workspaceId && initialMessages.some((m) => m.hasAttachment) ? await attachmentOnlyText(workspaceId) : null;
-    const cleanById = workspaceId ? await cleanContents(initialMessages, workspaceId) : new Map<string, UnreadableString>();
+    const cleanById = workspaceId ? await cleanContents(initialMessages, workspaceId) : new Map<string, Unreadable<string>>();
 
     const validItems: ChannelHistoryItem[] = [];
     for (const conversation of conversations) {

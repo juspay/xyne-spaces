@@ -1,4 +1,4 @@
-import { type UnreadableString, derive } from '@xyne/spec';
+import { type Unreadable, derive } from '@xyne/spec';
 import { readFacts } from '@/database/readFacts';
 import { shaped } from '@/services/llm/sealedPrompt';
 import { config } from '@/config/env';
@@ -68,7 +68,7 @@ interface LinkMessage {
   messageId: string;
   conversationId: string;
   senderId: string;
-  content: UnreadableString;
+  content: Unreadable<string>;
   createdAt: Date;
 }
 

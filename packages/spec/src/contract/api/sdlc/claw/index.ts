@@ -1,6 +1,6 @@
 import { route } from '../../../../core/api-route.js';
 import { z } from 'zod';
-import { unreadableString } from '../../../../core/unreadable-string.js';
+import { unreadable } from '../../../../core/unreadable.js';
 import {
   archiveSdlcClawArtifactSchema,
   createSdlcArtifactTypeSchema,
@@ -24,9 +24,9 @@ const row = z.unknown();
 
 /**
  * A track as the hub service answers it; its other fields pass through. Its description is stored
- * sealed, so it is `unreadableString()` and the framework opens it.
+ * sealed, so it is `unreadable.text()` and the framework opens it.
  */
-const track = z.looseObject({ description: unreadableString().nullable().optional() });
+const track = z.looseObject({ description: unreadable.text().nullable().optional() });
 
 /**
  * `/sdlc/claw`. Key order is the mount order: literal paths before `:param` ones.
@@ -47,7 +47,7 @@ export const claw = route('/claw', {
     body: listSdlcEntityLinksSchema,
     response: z.object({
       success: z.literal(true),
-      links: z.array(z.looseObject({ otherName: unreadableString().nullable() })),
+      links: z.array(z.looseObject({ otherName: unreadable.text().nullable() })),
     }),
   },
   listRepositories: {

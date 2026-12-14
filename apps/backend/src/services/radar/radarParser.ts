@@ -1,4 +1,4 @@
-import { UnreadableString } from '@xyne/spec';
+import { AnyUnreadable, Unreadable } from '@xyne/spec';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 import type { SealedChatMessage } from '@/services/encryption/egress';
@@ -28,7 +28,7 @@ export interface ParserWindowMessage {
    * Plain (a merge notice), a sealed message body, or a body joined with its attachment names
    * (`joined`): sealed text is cut and placed by the prompt's compose, never read here.
    */
-  text: string | UnreadableString | ShapedSealed | JoinedSealed;
+  text: string | Unreadable<string> | ShapedSealed | JoinedSealed;
   /** Users explicitly @mentioned in this message — the only legal pending_on sources. */
   mentions: Array<{ id: string; name: string }>;
   timestamp_iso: string;
@@ -294,7 +294,7 @@ async function callLiteLLM(
 /** A message's text cut to the per-message cap; sealed text is cut inside the prompt's compose. */
 function capText(text: ParserWindowMessage['text']): ParserWindowMessage['text'] {
   if (typeof text === 'string') return text.slice(0, MAX_MESSAGE_TEXT_CHARS);
-  if (text instanceof UnreadableString) return shaped(text, { maxLength: MAX_MESSAGE_TEXT_CHARS });
+  if (text instanceof AnyUnreadable) return shaped(text, { maxLength: MAX_MESSAGE_TEXT_CHARS });
   if (!(text instanceof JoinedSealed)) {
     return shaped(text.value, { ...(text.steps ? { steps: text.steps } : {}), maxLength: Math.min(text.maxLength ?? MAX_MESSAGE_TEXT_CHARS, MAX_MESSAGE_TEXT_CHARS) });
   }

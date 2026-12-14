@@ -4,7 +4,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { BaseTicketType, EmailType, MessageType } from '@xyne/shared';
-import { type UnreadableString } from '@xyne/spec';
+import { type Unreadable } from '@xyne/spec';
 import { syncConversationTicketMdFromPrismaTicket } from '@/utils/ticketMd';
 import { db } from '@/database/client';
 import { EmailRepository } from '@/database/repositories/emailRepository';
@@ -65,7 +65,7 @@ export async function insertChannelsDeskTicket(args: {
   stageName: string;
   title: string;
   /** Sealed (the merchant's message); stored on the ticket only. */
-  description: UnreadableString;
+  description: Unreadable<string>;
   createdBy: string;
   senderEmail: string;
   createdAt: Date;

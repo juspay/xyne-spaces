@@ -1,5 +1,5 @@
 import type { TicketCustomFormData } from '@/database/repositories/formsRepository';
-import type { UnreadableString } from '@xyne/spec';
+import type { Unreadable } from '@xyne/spec';
 
 /**
  * Enum for chat event types
@@ -47,7 +47,7 @@ export enum ContentFormat {
 export interface AppEventAttachment {
     attachmentId: string;
     /** Sealed when read from MessageAttachment.originalFilename. */
-    fileName: string | UnreadableString;
+    fileName: string | Unreadable<string>;
     /** The file name's lowercase extension (a fact of the sealed name); null when it has none. */
     fileExtension?: string | null;
     fileSize: number;
@@ -56,7 +56,7 @@ export interface AppEventAttachment {
 }
 
 /** An attachment read from the database: its name is the sealed column's value. */
-export type StoredAppEventAttachment = AppEventAttachment & { fileName: UnreadableString };
+export type StoredAppEventAttachment = AppEventAttachment & { fileName: Unreadable<string> };
 
 /**
  * Payload type for APP_MENTION events
@@ -69,7 +69,7 @@ export interface AppMentionEventPayload {
     conversationId: string;
     messageId: string;
     /** Sealed when read from Message.content: it leaves only through the app-webhook egress. */
-    content: string | UnreadableString;
+    content: string | Unreadable<string>;
     cleanContent: string;
     createdAt: Date | number;
     userId: string;
@@ -95,7 +95,7 @@ export interface DMEventPayload {
     conversationId: string;
     messageId: string;
     /** Sealed when read from Message.content: it leaves only through the app-webhook egress. */
-    content: string | UnreadableString;
+    content: string | Unreadable<string>;
     cleanContent: string;
     createdAt: Date | number;
     userId: string;
@@ -117,7 +117,7 @@ export interface UserMentionedEventPayload {
     conversationId: string;
     messageId: string;
     /** Sealed when read from Message.content: it leaves only through the app-webhook egress. */
-    content: string | UnreadableString;
+    content: string | Unreadable<string>;
     cleanContent: string;
     createdAt: Date | number;
     userId: string;
@@ -212,7 +212,7 @@ export interface CallSummaryReadyEventPayload {
     userId: string; // the user the app is installed for (the call's creator)
     workspaceId: string | null;
     /** Call.title is sealed. */
-    title: UnreadableString | null;
+    title: Unreadable<string> | null;
     startedAt: string | null;
     endedAt: string | null;
     durationSeconds: number | null;
@@ -289,9 +289,9 @@ export interface PaginationRequest {
 export interface ChannelHistoryItem {
     initialMessageId: string;
     conversationId: string;
-    content: UnreadableString;
+    content: Unreadable<string>;
     /** The content, or "Sent an attachment" when it is blank: sealed either way (Slack's `text`). */
-    cleanContent: UnreadableString;
+    cleanContent: Unreadable<string>;
     userId: string;
     createdAt: Date;
     ticketId?: string;
@@ -327,9 +327,9 @@ export interface ConversationRepliesItem {
     messageId: string;
     conversationId: string;
     parentMessageId: string;
-    content: UnreadableString;
+    content: Unreadable<string>;
     /** The content, or "Sent an attachment" when it is blank: sealed either way (Slack's `text`). */
-    cleanContent: UnreadableString;
+    cleanContent: Unreadable<string>;
     userId: string;
     createdAt: Date;
     ticketId?: string;
@@ -481,7 +481,7 @@ export interface UserResponse {
     status: string;
     joined: Date;
     statusEmoji: string | null;
-    statusContent: UnreadableString | null;
+    statusContent: Unreadable<string> | null;
     statusExpiryAt: Date | null;
     activityStatus: string | null;
 }

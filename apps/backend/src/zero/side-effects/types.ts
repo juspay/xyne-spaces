@@ -1,5 +1,5 @@
 import type { TableName } from '../acl/core/types';
-import type { DerivedFacts, UnreadableString } from '@xyne/spec';
+import type { DerivedFacts, Unreadable } from '@xyne/spec';
 export type SideEffectOperation = 'insert' | 'update' | 'delete' | 'upsert';
 
 export interface ConversationPreviousValue {
@@ -44,7 +44,7 @@ export interface MessagePreviousValue {
    * through `db`). A queued job (the Zero collector) carries `contentFacts` instead: its payload is
    * serialized, and must not hold the text.
    */
-  content?: UnreadableString;
+  content?: Unreadable<string>;
   /** The facts the handlers decide on, worked out from the content when the job was collected. */
   contentFacts?: { slashArtifactCommand: string | null; textDigest: string | null };
   isDeleted?: boolean;

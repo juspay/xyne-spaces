@@ -2,7 +2,8 @@
  * Every compose template's build, by template name. The declarations (name, inputs) are in
  * @xyne/spec (contract/composeTemplates.ts); `COMPOSE_BUILDERS` must have exactly one build per
  * declared template (a missing or unknown name is a compile error). Builds get the inputs with the
- * unreadable fields as plain strings and must be pure: same inputs, same output.
+ * unreadable fields as their plain values, return a value of the template's output type, and must
+ * be pure: same inputs, same output.
  */
 import { addReplyToData, buildInitialMessageMd, parseInitialMessageMd, parseRepliesMd, serializeParentMessageMd, serializeRepliesMd, serializeTicketMd, type ConversationAnchorType, type TicketCardSummary } from './utils/activityMetadataParser.js';
 import { renderCallInvitationHtml } from './utils/callInvitation.js';
@@ -22,10 +23,10 @@ import { buildMailMime, textToBase64, toBase64Url } from './utils/mailMime.js';
 import { UNKNOWN_GROUP_MARKER, replaceUnknownGroupMentions } from './utils/unknownGroupMentions.js';
 import { buildCallSummary } from './utils/callSummary.js';
 import { type MessageType } from '@xyne/spec';
-import { COMPOSE_TEMPLATES, UnreadableString, isComposeTemplateName, type ComposeTemplate, type ComposeTemplateName } from '@xyne/spec';
+import { AnyUnreadable, COMPOSE_TEMPLATES, decodePlaintext, encodePlaintext, isComposeTemplateName, unreadableKindOf, type ComposeOutput, type ComposeTemplate, type ComposeTemplateName, type KindValue } from '@xyne/spec';
 import type { z } from 'zod';
 
-type ComposeBuilders = { [N in ComposeTemplateName]: (inputs: z.input<(typeof COMPOSE_TEMPLATES)[N]['inputs']>) => string };
+type ComposeBuilders = { [N in ComposeTemplateName]: (inputs: z.input<(typeof COMPOSE_TEMPLATES)[N]['inputs']>) => ComposeOutput<(typeof COMPOSE_TEMPLATES)[N]> };
 
 export const COMPOSE_BUILDERS: ComposeBuilders = {
   canvasMarkdown: inputs => JSON.stringify({ markdown: inputs.markdown }),
@@ -374,36 +375,91 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
 };
 
 /**
- * Runs template `name` on `inputs` as they arrive over the wire (unreadable fields as plain
- * strings): validated against the template's declared inputs, then built. The transformer's one
+ * Runs template `name` on `inputs` as they arrive over the wire (each unreadable value as its
+ * plaintext, `encodePlaintext` of its kind, at any depth): each is decoded and must be of the kind
+ * its schema declares, the inputs are validated against the template's declared inputs, then
+ * built. Returns the result as plaintext of the template's output kind. The transformer's one
  * entry point; the backend runs it too, on the values it holds, when database encryption is off.
- * Throws on an unknown template or inputs that do not match.
+ * Throws on an unknown template, inputs that do not match, or a value of another kind.
  */
 export function runComposeTemplate(name: string, inputs: unknown): string {
   if (!isComposeTemplateName(name)) throw new Error(`unknown compose template "${name}"`);
   const template: ComposeTemplate = COMPOSE_TEMPLATES[name];
-  const parsed = template.inputs.parse(inputs) as Record<string, unknown>;
-  const raw = inputs as Record<string, unknown>;
+  if (!inputs || typeof inputs !== 'object' || Array.isArray(inputs)) throw new Error(`compose ${name}: inputs must be an object`);
+  const decoded: Record<string, unknown> = { ...(inputs as Record<string, unknown>) };
+  for (const field of template.unreadableFields) decoded[field] = decodeArrived(`compose ${name}: ${field}`, template.inputs.shape[field], decoded[field]);
+  const parsed = template.inputs.parse(decoded) as Record<string, unknown>;
   const plain: Record<string, unknown> = { ...parsed };
-  for (const field of template.unreadableFields) plain[field] = asArrived(parsed[field], raw[field]);
-  return (COMPOSE_BUILDERS[name] as (inputs: unknown) => string)(plain);
+  for (const field of template.unreadableFields) plain[field] = asArrived(parsed[field], decoded[field]);
+  const built = (COMPOSE_BUILDERS[name] as (inputs: unknown) => unknown)(plain);
+  return encodePlaintext(template.output, built as KindValue[typeof template.output]);
+}
+
+type SchemaDef = { type?: string; innerType?: unknown; element?: unknown; shape?: Record<string, unknown>; options?: unknown[] };
+
+const defOf = (schema: unknown): SchemaDef | undefined => (schema as { def?: SchemaDef } | undefined)?.def;
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype;
+
+/**
+ * `value` with every unreadable value in it decoded from its plaintext (`decodePlaintext`), found by
+ * walking `schema` alongside it: a marked schema's value must decode to the kind it is marked with.
+ * A union is walked through the option the value's shape fits: a marked option for a string, the
+ * first object option whose fields cover the value's for an object.
+ */
+function decodeArrived(where: string, schema: unknown, value: unknown): unknown {
+  const kind = unreadableKindOf(schema);
+  if (kind) {
+    if (typeof value !== 'string') return value;
+    const plaintext = decodePlaintext(value);
+    if (plaintext.kind !== kind) throw new Error(`${where} is ${plaintext.kind}, the template takes ${kind}`);
+    return plaintext.value;
+  }
+  const def = defOf(schema);
+  switch (def?.type) {
+    case 'optional':
+    case 'nullable':
+    case 'default':
+    case 'readonly':
+      return decodeArrived(where, def.innerType, value);
+    case 'array':
+      return Array.isArray(value) ? value.map((item) => decodeArrived(where, def.element, item)) : value;
+    case 'object': {
+      if (!isPlainObject(value)) return value;
+      const shape = def.shape ?? {};
+      return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, key in shape ? decodeArrived(where, shape[key], item) : item]));
+    }
+    case 'union': {
+      const options = def.options ?? [];
+      const option =
+        typeof value === 'string'
+          ? options.find((candidate) => unreadableKindOf(candidate))
+          : isPlainObject(value)
+            ? options.find((candidate) => {
+                const shape = defOf(candidate)?.type === 'object' ? defOf(candidate)?.shape : undefined;
+                return shape !== undefined && Object.keys(value).every((key) => key in shape);
+              })
+            : undefined;
+      return option === undefined ? value : decodeArrived(where, option, value);
+    }
+    default:
+      return value;
+  }
 }
 
 /**
- * A parsed input with every UnreadableString in it (at any depth) replaced by the plain string
- * that arrived at the same place: parsing wraps the unreadable fields, and the builds need the
- * text. Transform never opens a value: the backend opens them at its doors (@xyne/spec
+ * A parsed input with every Unreadable in it (at any depth) replaced by the decoded value that
+ * arrived at the same place: parsing wraps the unreadable fields, and the builds need the plain
+ * values. Transform never opens a value: the backend opens them at its doors (@xyne/spec
  * openForEncryptionService) before they reach this runner.
  */
 function asArrived(parsed: unknown, arrived: unknown): unknown {
-  if (parsed instanceof UnreadableString) {
-    if (typeof arrived !== 'string') throw new Error('compose: an unreadable input did not arrive as a string');
-    return arrived;
-  }
+  if (parsed instanceof AnyUnreadable) return arrived;
   if (Array.isArray(parsed)) {
     return parsed.map((item, index) => asArrived(item, Array.isArray(arrived) ? arrived[index] : undefined));
   }
-  if (parsed && typeof parsed === 'object' && Object.getPrototypeOf(parsed) === Object.prototype) {
+  if (isPlainObject(parsed)) {
     const from = arrived && typeof arrived === 'object' ? (arrived as Record<string, unknown>) : {};
     return Object.fromEntries(Object.entries(parsed).map(([key, item]) => [key, asArrived(item, from[key])]));
   }

@@ -4,7 +4,7 @@ import { BaseSideEffectHandler } from '../base-handler';
 import type { SideEffectJobConfig, MessagePreviousValue } from '../types';
 import { getSlashCommandArtifactDefinition } from '@xyne/shared';
 import { botMentionQuestionHtmlTemplate, joinTextTemplate, messagePreviewMdTemplate } from '@xyne/spec';
-import { derive, type UnreadableString } from '@xyne/spec';
+import { derive, type Unreadable } from '@xyne/spec';
 import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { readRowFacts, type RowFacts } from '@/database/readFacts';
 
@@ -1463,7 +1463,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
     senderName: string,
     senderPicture: string,
     cleanContent: string,
-    htmlContent: UnreadableString,
+    htmlContent: Unreadable<string>,
     initialMessageId: string | null,
     channelParticipants: Array<{ userId: string; user: { email: string; name: string } }>,
     mentionType: '@channel' | '@here' | undefined,
@@ -2396,7 +2396,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
    * Handle bot mentions - trigger bot execution when @mentioned in channels/threads
    */
   private async handleBotMentions(
-    message: { messageId: string; senderId: string; content: UnreadableString; conversationId: string },
+    message: { messageId: string; senderId: string; content: Unreadable<string>; conversationId: string },
     mentionedUserIds: string[],
     conversation: { channelId: string; initialMessageId: string | null },
     channel: { id?: string; name: string | null; scopeType: string | null } | null,
@@ -2538,10 +2538,10 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
    * mention span when `botUserId` is given; `fallback` when that leaves nothing.
    */
   private async composeBotQuestion(
-    content: UnreadableString,
+    content: Unreadable<string>,
     botUserId: string | null,
     fallback: string,
-  ): Promise<UnreadableString | string> {
+  ): Promise<Unreadable<string> | string> {
     const workspaceId = this.ctx.workspaceId;
     let html = content;
     if (botUserId) {

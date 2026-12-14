@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { EmailType, ActivityType, AttachmentEntityType } from '@xyne/shared';
-import { type UnreadableString } from '@xyne/spec';
+import { type Unreadable } from '@xyne/spec';
 import { randomUUID } from 'crypto';
 import { sendExternal } from '@/services/encryption/egress';
 import { gatewayAnswerFacts } from '@/services/callAi/gatewayLlm';
@@ -290,7 +290,7 @@ export class SlackDeskService {
     slackChannelId: string,
     threadTs: string,
     /** A staged attachment's name is sealed (MessageAttachment.originalFilename). */
-    attachments: Array<{ name: string | UnreadableString; contentType: string; content: Buffer | string }>,
+    attachments: Array<{ name: string | Unreadable<string>; contentType: string; content: Buffer | string }>,
     workspaceId: string,
   ): Promise<void> {
     for (const att of attachments) {

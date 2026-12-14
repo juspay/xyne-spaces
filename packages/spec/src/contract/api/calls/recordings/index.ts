@@ -1,5 +1,5 @@
 import { route } from '../../../../core/api-route.js';
-import { unreadableString } from '../../../../core/unreadable-string.js';
+import { unreadable } from '../../../../core/unreadable.js';
 import { z } from 'zod';
 import { CallVisibility, EntityUserAccess } from '../../../enums.js';
 
@@ -7,7 +7,7 @@ import { CallVisibility, EntityUserAccess } from '../../../enums.js';
 
 const callParams = z.object({ callId: z.string().min(1) });
 /** A recording row: its sealed title is opened at the response boundary; the other fields are as they were (unchecked). */
-const recordingRow = z.object({ title: unreadableString().nullable().optional() }).catchall(z.unknown());
+const recordingRow = z.object({ title: unreadable.text().nullable().optional() }).catchall(z.unknown());
 const rows = z.array(recordingRow);
 
 /** A recording's editable fields; at least one is required. */
@@ -136,7 +136,7 @@ export const recordings = route('/recordings', {
     query: z.object({ scope: z.string().optional() }),
     response: z.object({
       success: z.literal(true),
-      recording: recordingRow.extend({ aiSummary: unreadableString().nullable().optional() }),
+      recording: recordingRow.extend({ aiSummary: unreadable.text().nullable().optional() }),
     }),
   },
   /** Edit a recording's title, labels, marked items or summary template (edit access). */

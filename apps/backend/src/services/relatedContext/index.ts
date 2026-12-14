@@ -3,7 +3,7 @@ export {};
 // import type { JsonValue } from '@openfeature/server-sdk';
 // import { isRelatedDraftWorthLookingUp, normalizeRelatedDraft } from '@xyne/shared';
 // import { quotedCandidateQuestionTemplate } from '@xyne/spec';
-// import { type UnreadableString } from '@xyne/spec';
+// import { type Unreadable } from '@xyne/spec';
 // import { composeSafe } from '@/services/encryption/sealedBuilder';
 // import { logger } from '@/utils/logger';
 // import { superpositionClient } from '@/services/superpositionClient';
@@ -167,7 +167,7 @@ export {};
 //   candidate: Candidate,
 //   question: string,
 //   workspaceId: string
-// ): Promise<string | UnreadableString> => {
+// ): Promise<string | Unreadable> => {
 //   if (typeof candidate.text === 'string') return `${quoteText(candidate.kind, candidate.text)}\n${question}`;
 //   const result = await composeSafe(
 //     {

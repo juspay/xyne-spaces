@@ -1,5 +1,5 @@
 import { TicketStatusV2, TicketPriority, type EntityLinkOwner } from '@xyne/shared';
-import { type UnreadableString } from '@xyne/spec';
+import { type Unreadable } from '@xyne/spec';
 
 export interface CreateTicketRequest {
   /** Internal idempotency hook (used by FLOW materialization). */
@@ -68,11 +68,11 @@ export interface TicketDuplicateCandidate {
   id: string;
   xyneId?: string;
   /** Search hit text: plain, or a sealed column as the search read it (see resultTransform HitText). */
-  title: string | UnreadableString;
-  description: string | UnreadableString;
+  title: string | Unreadable<string>;
+  description: string | Unreadable<string>;
   boardId?: string;
   status?: string;
-  stage?: string | UnreadableString;
+  stage?: string | Unreadable<string>;
   relevanceScore?: number;
   channelId?: string;
   conversationId?: string;

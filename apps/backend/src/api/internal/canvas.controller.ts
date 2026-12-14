@@ -1,4 +1,4 @@
-import { api, UnreadableString } from '@xyne/spec';
+import { api, Unreadable } from '@xyne/spec';
 import type { z } from 'zod';
 import { isEncryptedBlob, type CanvasBlob, type CanvasStoredContent } from '@xyne/shared/crypto/canvasBlob';
 import { canvasContentRev, checkCanvasContentWrite, isCanvasMigrating } from '@xyne/shared/zero/mutators';
@@ -119,7 +119,7 @@ export const internalCanvasContent = controller(api.internal.canvas.content, cla
     const reply: {
       id: string;
       workspaceId: string;
-      title: UnreadableString;
+      title: Unreadable<string>;
       url: string;
       content: CanvasBlob | null;
       markdown?: string;
@@ -195,7 +195,7 @@ export const internalCanvasWrite = controller(api.internal.canvas.write, clawOpt
       .addJob({ schema: fileSchema, jobType: 'feed', docId: canvas.id, userId: actor.userId, workspaceId: canvas.workspaceId, app: SubApp.CANVAS })
       .catch((error) => logger.warn('[InternalCanvas] feed enqueue failed', { canvasId: canvas.id, error }));
 
-    return { id: canvas.id, title: title ? UnreadableString.make(title) : canvas.title, url: getCanvasUrl(canvas.id, canvas.workspaceId), ...(artifact ? { artifact } : {}) };
+    return { id: canvas.id, title: title ? Unreadable.text(title) : canvas.title, url: getCanvasUrl(canvas.id, canvas.workspaceId), ...(artifact ? { artifact } : {}) };
     });
   } catch (error) {
     throw contentError(error, 'write');
