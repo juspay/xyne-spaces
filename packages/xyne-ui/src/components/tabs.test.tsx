@@ -74,6 +74,14 @@ describe("Tabs (shadcn base-nova)", () => {
     expect(render("default", "vertical")).toContain('data-orientation="vertical"')
   })
 
+  // Base UI reads orientation from the root to pick the arrow keys (Up / Down for vertical);
+  // a data attribute alone left vertical lists answering Left / Right.
+  it("hands the orientation to Base UI, so a vertical list says so and moves with Up / Down", () => {
+    const list = render("default", "vertical").match(/<div[^>]*role="tablist"[^>]*>/)?.[0] ?? ""
+    expect(list).toContain('data-orientation="vertical"')
+    expect(list).toContain('aria-orientation="vertical"')
+  })
+
   it.each([
     ["default", "bg-transparent"],
     ["enclosed", "bg-muted"],

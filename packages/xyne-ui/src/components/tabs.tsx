@@ -29,7 +29,7 @@ function Tabs({
     <TabsAnimatedContext.Provider value={animated}>
       <TabsPrimitive.Root
         data-slot="tabs"
-        data-orientation={orientation}
+        orientation={orientation}
         data-animated={animated ? "" : undefined}
         data-animate-panels={animated && animatePanels ? "" : undefined}
         className={cn(
