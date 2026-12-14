@@ -1,4 +1,6 @@
-import type { ChatDb, Exec } from '../db/open';
+import type { ChatDb, Exec, Row as DbRow } from '../db/open';
+import { serverRowHas, type OpArgs, type ServerRow } from '../ops/kinds';
+import { pendingOps } from '../ops/store';
 import { commit, isHandled, jsonOfRow, knownRows, markHandled, type Staged } from './known';
 import {
   directoryChanged,
@@ -180,6 +182,45 @@ export async function mirrorChannelStatus(
   if (written > 0 || first) directoryChanged(db, 'channel_user_status');
 }
 
+export type ViewedAt = {
+  lastViewedAt: number;
+  unreadCount: number;
+  lastViewedConversationId?: string;
+};
+
+// Writes my read position into the stored status; `viewedAt` works it out inside the same write.
+async function writeViewed(
+  db: ChatDb,
+  channelId: string,
+  viewedAt: (exec: Exec, status: StatusWithChannel) => Promise<ViewedAt | null>,
+): Promise<ViewedAt | null> {
+  const staged: Staged = [];
+  let viewed: ViewedAt | null = null;
+  const written = await db.write(
+    async exec => {
+      const stored = await exec('SELECT json FROM channel_user_status WHERE channelId=? LIMIT 1', [
+        channelId,
+      ]);
+      if (!stored[0]) return 0;
+      const status = JSON.parse(String(stored[0]['json'])) as StatusWithChannel;
+      viewed = await viewedAt(exec, status);
+      if (!viewed) return 0;
+      return upsert(
+        exec,
+        db,
+        'channel_user_status',
+        [{ ...status, ...viewed }],
+        staged,
+        () => channelId,
+      );
+    },
+    { sync: true },
+  );
+  commit(db, staged);
+  if (written > 0) directoryChanged(db, 'channel_user_status');
+  return viewed;
+}
+
 /**
  * My read position after leaving a chat, before the server's row says so: the stored status
  * shows the channel read, so the next open and the list agree. The server's row replaces it.
@@ -189,23 +230,109 @@ export async function mirrorViewed(
   channelId: string,
   viewed: { lastViewedAt: number; lastViewedConversationId?: string },
 ): Promise<void> {
-  const staged: Staged = [];
-  const written = await db.write(
-    async exec => {
-      const stored = await exec('SELECT json FROM channel_user_status WHERE channelId=?', [
-        channelId,
-      ]);
-      const rows = stored.map(r => ({
-        ...(JSON.parse(String(r['json'])) as StatusWithChannel),
-        ...viewed,
-        unreadCount: 0,
-      }));
-      return upsert(exec, db, 'channel_user_status', rows, staged, () => channelId);
-    },
-    { sync: true },
+  await writeViewed(db, channelId, async () => ({ ...viewed, unreadCount: 0 }));
+}
+
+const BY_OTHERS = "json_extract(json, '$.createdBy') <> ?";
+const createdAtOf = (row: DbRow | undefined): number | null =>
+  row ? Number(row['createdAt']) : null;
+const userIdOf = (status: StatusWithChannel): string =>
+  typeof status['userId'] === 'string' ? status['userId'] : '';
+
+/**
+ * My read position after marking a message unread, worked out from the stored conversations as
+ * the server's mutator does: just before the message's conversation or, for my own message,
+ * before the nearest one by someone else (earlier, else later). The count is of the stored
+ * conversations by others from there; the server counts a channel's by its activities, so its
+ * row, which replaces this one, may differ. Null when the conversation is not stored or nobody
+ * else wrote.
+ */
+function unreadPosition(
+  db: ChatDb,
+  unread: { channelId: string; conversationId: string },
+  me: string,
+): ViewedAt | null {
+  const scope = `c:${unread.channelId}`;
+  const own = db.read(
+    "SELECT createdAt, json_extract(json, '$.createdBy') AS createdBy FROM items WHERE scope=? AND id=?",
+    [scope, unread.conversationId],
+  )[0];
+  if (!own || !me) return null;
+  const at = Number(own['createdAt']);
+  const from =
+    own['createdBy'] !== me
+      ? at
+      : (createdAtOf(
+          db.read(
+            `SELECT createdAt FROM items WHERE scope=? AND createdAt<? AND ${BY_OTHERS} ORDER BY createdAt DESC LIMIT 1`,
+            [scope, at, me],
+          )[0],
+        ) ??
+        createdAtOf(
+          db.read(
+            `SELECT createdAt FROM items WHERE scope=? AND createdAt>? AND ${BY_OTHERS} ORDER BY createdAt LIMIT 1`,
+            [scope, at, me],
+          )[0],
+        ));
+  if (from === null) return null;
+  const lastViewedAt = from - 1;
+  const counted = db.read(
+    `SELECT COUNT(*) AS n FROM items WHERE scope=? AND createdAt>? AND ${BY_OTHERS}`,
+    [scope, lastViewedAt, me],
   );
-  commit(db, staged);
-  if (written > 0) directoryChanged(db, 'channel_user_status');
+  return {
+    lastViewedAt,
+    unreadCount: Number(counted[0]?.['n'] ?? 0),
+    lastViewedConversationId: unread.conversationId,
+  };
+}
+
+/**
+ * My read position after marking a message unread, before the server's row says so (see
+ * `unreadPosition`). Nothing is written, and null returned, when it cannot be worked out.
+ */
+export function mirrorUnread(
+  db: ChatDb,
+  unread: { channelId: string; conversationId: string },
+): Promise<ViewedAt | null> {
+  return writeViewed(db, unread.channelId, async (_exec, status) =>
+    unreadPosition(db, unread, userIdOf(status)),
+  );
+}
+
+type ReadOp = Extract<OpArgs, { kind: 'read' | 'unread' }>;
+
+// The read position a pending read or mark-unread sets, unless the server's row already holds it.
+function pendingPosition(db: ChatDb, status: StatusWithChannel, op: ReadOp): ViewedAt | null {
+  if (serverRowHas(status as ServerRow, op)) return null;
+  if (op.kind === 'unread') return unreadPosition(db, op, userIdOf(status));
+  return {
+    lastViewedAt: op.timestamp,
+    unreadCount: 0,
+    ...(op.conversationId ? { lastViewedConversationId: op.conversationId } : {}),
+  };
+}
+
+/**
+ * My statuses with the read positions set on this phone that the server has not taken yet, so a
+ * refresh of Zero's copy (offline, or before the op lands) does not undo them in the list.
+ */
+export function withPendingReads<T extends StatusWithChannel>(db: ChatDb, statuses: T[]): T[] {
+  // Ops on a channel's read position are sent in order, so the last one is where it ends.
+  const last = new Map<string, ReadOp>();
+  pendingOps(db).forEach(({ args }) => {
+    if (args.kind === 'read' || args.kind === 'unread') last.set(args.channelId, args);
+  });
+  if (last.size === 0) return statuses;
+  let changed = false;
+  const shown = statuses.map(status => {
+    const op = last.get(status.channelId);
+    const viewed = op ? pendingPosition(db, status, op) : null;
+    if (!viewed) return status;
+    changed = true;
+    return { ...status, ...viewed };
+  });
+  return changed ? shown : statuses;
 }
 
 /** A channel's members: the server's answer is the whole set. */

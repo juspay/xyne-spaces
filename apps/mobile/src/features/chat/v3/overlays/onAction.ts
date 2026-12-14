@@ -1,5 +1,6 @@
 import type { Zero } from '@rocicorp/zero';
 import { BookmarkEntityType, isForwardedMessageXml, parseForwardedMessageXml } from '@xyne/shared';
+import { stateMachineActor } from '@xyne/shared/machines';
 
 import type { ChatInputEditingMessage } from '@/src/components/input-composer/input-composer.types';
 import { composerHtmlToPlainText } from '@/src/components/input-composer/utils/conversation-input.utils';
@@ -7,6 +8,7 @@ import { isMarkdownMessageBody, markdownToMessageCopy } from '@/src/utils/markdo
 import { mutators } from '@/src/zero/mutators';
 import { currentChatDb } from '../local/chatDb';
 import type { ChatDb } from '../local/db/open';
+import { mirrorUnread } from '../local/directory/mirror';
 import { mutateLocalFirst } from '../local/mutations/localFirst';
 import { pinPlan } from '../local/mutations/plans';
 import { enqueueOp, journalOp } from '../local/ops/enqueue';
@@ -212,19 +214,30 @@ export const onAction = (
       conversationId: isThread ? (target.threadId ?? target.conversationId) : target.conversationId,
       timestamp: deps.now(),
     };
-    runMutate(
-      () =>
-        journalOp(
-          dbOf(deps),
-          { kind: 'unread', ...unread },
-          deps.zero.mutate(mutators.channel.markChannelUnreadFrom(unread)),
-          false,
-        ),
-      () => {
-        deps.onMarkUnreadFailure?.();
-        deps.fail('Error', 'Could not mark as unread');
-      },
-    );
+    const onFail = (): void => {
+      deps.onMarkUnreadFailure?.();
+      deps.fail('Error', 'Could not mark as unread');
+    };
+    const db = dbOf(deps);
+    if (db) {
+      // Queued like a pin: sent once connected, with the rows its mutator reads loaded first, so
+      // one made offline, or before Zero has loaded the chat, still lands after a restart.
+      enqueueOp(db, { kind: 'unread', ...unread }, { onFail });
+      // The chat list and the next open show it now, offline too; the server's row replaces it.
+      void mirrorUnread(db, unread)
+        .then(at => {
+          if (at) {
+            stateMachineActor.send({
+              type: 'UPDATE_USER_CHANNEL_STATUS',
+              channelId: unread.channelId,
+              updates: { lastViewedAt: at.lastViewedAt, unreadCount: at.unreadCount },
+            });
+          }
+        })
+        .catch((error: unknown) => console.warn('[chat-local] mark-unread not shown:', error));
+      return;
+    }
+    runMutate(() => deps.zero.mutate(mutators.channel.markChannelUnreadFrom(unread)), onFail);
     return;
   }
   if (id === 'delete' && messageId) {

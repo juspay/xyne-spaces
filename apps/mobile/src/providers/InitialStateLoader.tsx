@@ -14,7 +14,10 @@ import { AppState, InteractionManager } from 'react-native';
 import { useQuery as useTanStackQuery } from '@tanstack/react-query';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { useChatV3Enabled } from '@/src/features/chat/v3/flag';
-import { useMirrorDirectory } from '@/src/features/chat/v3/local/directory/useDirectory';
+import {
+  useMirrorDirectory,
+  useWithPendingReads,
+} from '@/src/features/chat/v3/local/directory/useDirectory';
 import { useOpsSender } from '@/src/features/chat/v3/local/ops/useOpsSender';
 import { useOutboxSender } from '@/src/features/chat/v3/local/outbox/useOutboxSender';
 import { useZero } from '@/src/hooks/useZero';
@@ -468,13 +471,15 @@ function InitialStateDataLoader({ children }: InitialStateLoaderProps): ReactEle
   const [visibleChannels, visibleChannelsDetails] = useCachedQuery(visibleChannelsQuery, {
     enabled: visibleChannelsLiveQueryEnabled,
   });
-  const visibleChannelsForActiveWorkspace = useMemo(
+  const latestVisibleChannels = useMemo(
     () =>
       takeLatestVisibleChannelStatusRows(
         filterVisibleChannelRowsForWorkspace(visibleChannels, activeWorkspaceId),
       ),
     [activeWorkspaceId, visibleChannels],
   );
+  // Chat V3: read positions set on this phone stay shown until the server has them.
+  const visibleChannelsForActiveWorkspace = useWithPendingReads(chatV3, latestVisibleChannels);
 
   const didMarkVisibleChannelsStartRef = useRef(false);
   useEffect(() => {

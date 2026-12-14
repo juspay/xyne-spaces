@@ -26,8 +26,8 @@ export type OpArgs =
     }
   // Pin: the end state wanted; its mutator is a toggle, so the server is read before each send.
   | { kind: 'pin'; channelId: string; conversationId: string; pinned: boolean }
-  // Below: bookmark, mark-unread and read position go to Zero at once and are recorded until the
-  // server answers (`journalOp`).
+  // Below: bookmark and read position go to Zero at once and are recorded until the server
+  // answers (`journalOp`); mark-unread is queued like a pin, as its mutator reads several rows.
   | {
       kind: 'bookmark';
       messageId: string;
@@ -197,6 +197,7 @@ export type ServerRow = {
  * nothing left to change. A read position the server holds from this time on (this op, or a later
  * read elsewhere) must not be moved back: a mark-unread older than it is over too. Nor is one the
  * status changed after (a later unread elsewhere moves the position back but not `updatedAt`).
+ * A mark-unread sets `updatedAt` to its own time, which is the only trace of it having landed.
  */
 export function serverRowHas(row: ServerRow | undefined, args: OpArgs): boolean {
   if (!row) return true;
@@ -204,8 +205,9 @@ export function serverRowHas(row: ServerRow | undefined, args: OpArgs): boolean 
     case 'pin':
       return (row.pinned === true) === args.pinned;
     case 'read':
-    case 'unread':
       return (row.lastViewedAt ?? 0) >= args.timestamp || (row.updatedAt ?? 0) > args.timestamp;
+    case 'unread':
+      return (row.lastViewedAt ?? 0) >= args.timestamp || (row.updatedAt ?? 0) >= args.timestamp;
     default:
       return false;
   }

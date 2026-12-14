@@ -16,11 +16,13 @@ import { queries } from '@/src/zero/queries';
 
 import { chatDbFor, useChatDb } from '../chatDb';
 import type { ChatDb } from '../db/open';
+import { opsVersion, subscribeOps } from '../ops/store';
 import {
   mirrorChannelStatus,
   mirrorParticipants,
   mirrorUsers,
   mirrorVisibleChannels,
+  withPendingReads,
   type StatusWithChannel,
 } from './mirror';
 import {
@@ -196,6 +198,23 @@ export function useMirrorDirectory(input: {
       ?.then(db => mirrorVisibleChannels(db, statuses, statusesLive))
       .catch(warn('channels write'));
   }, [enabled, userId, workspaceId, statuses, statusesLive]);
+}
+
+/**
+ * `statuses` with the read positions set on this phone that the server has not taken yet, worked
+ * out again whenever pending ops change; the list then keeps them through Zero's refreshes.
+ */
+export function useWithPendingReads<T extends StatusWithChannel>(
+  enabled: boolean,
+  statuses: T[],
+): T[] {
+  const db = useDb();
+  const ops = useSyncExternalStore(subscribeOps, opsVersion);
+  return useMemo(
+    () => (enabled && db ? withPendingReads(db, statuses) : statuses),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the version signals an op change
+    [enabled, db, statuses, ops],
+  );
 }
 
 /**

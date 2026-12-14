@@ -63,13 +63,7 @@ const isThenable = (v: unknown): v is Promise<unknown> =>
  * when the app closes; the record is what a later run sends instead (this run never does: its
  * Zero has it). Returns `mutation` unchanged; nothing is recorded without a database.
  */
-export function journalOp<T>(
-  db: ChatDb | null,
-  args: OpArgs,
-  mutation: T,
-  /** Off where the caller reports a client failure to the user (mark-unread): then it is over. */
-  queueIfTurnedAway = true,
-): T {
+export function journalOp<T>(db: ChatDb | null, args: OpArgs, mutation: T): T {
   const sent = mutation as Partial<PromiseWithServerResult> | null | undefined;
   if (!db || !isThenable(sent?.client) || !isThenable(sent?.server)) return mutation;
   const entry: OpEntry = {
@@ -109,9 +103,7 @@ export function journalOp<T>(
     () => true,
   );
   void clientFailed.then(failed => {
-    if (!failed || !opOf(db, entry.id)) return;
-    if (queueIfTurnedAway) handOver(db, entry.id);
-    else dropOp(db, entry.id);
+    if (failed && opOf(db, entry.id)) handOver(db, entry.id);
   });
   const onServer = async (settled: boolean): Promise<void> => {
     if (settled && !(await clientFailed)) answered();
