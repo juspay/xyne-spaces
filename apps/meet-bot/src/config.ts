@@ -113,6 +113,11 @@ export interface Config {
    */
   browserProxy: { server: string; bypass?: string } | undefined;
   /**
+   * Chrome's own sandbox (CHROME_SANDBOX, default on). Chrome loads Meet, a third-party page,
+   * in the process that holds the bot's secrets; off only where the sandbox can't start.
+   */
+  chromeSandbox: boolean;
+  /**
    * Local docker only: the LiveKit URL the backend hands out can say "localhost",
    * which inside the container is the container itself (e.g. ws://livekit:7880).
    */
@@ -138,6 +143,7 @@ export function loadConfig(): Config {
     browserChannel: chromePath ? undefined : process.env.BROWSER_CHANNEL?.trim() || "chrome",
     muteAudio: bool("MUTE_AUDIO", true),
     browserProxy: proxyFromEnv(),
+    chromeSandbox: bool("CHROME_SANDBOX", true),
     livekitUrlOverride: process.env.LIVEKIT_URL_OVERRIDE?.trim() || undefined,
     maxConcurrentSessions: int("MAX_CONCURRENT_SESSIONS", 4),
     waitingRoomTimeoutMs: int("WAITING_ROOM_TIMEOUT_SECONDS", 600) * 1000,

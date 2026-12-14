@@ -1567,7 +1567,11 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
     // The browser's transit key and device signature for this run (lib/transit.ts). A streamed
     // reply always goes back to the browser that asked (this route's own callback); `channelId`
     // is only context here (Ask AI opened in a channel), so the key is used whenever it is sent.
-    const browser = browserRunFromRequest(req);
+    // The signature names the SHA-256 of the text the browser sent (`task`, through Spaces
+    // unchanged): the run starts with exactly that text, and effectiveTask's additions (a
+    // `/design` command, a /compact prompt) go with it as the command and context.
+    const requestBrowser = browserRunFromRequest(req);
+    const browser: BrowserRun = requestBrowser.deviceSignature ? { ...requestBrowser, signed: { task } } : requestBrowser;
     const runRequestBody: Record<string, unknown> = {
       // Pre-minted and already persisted as an AgentRun row above. prepareRun
       // honours a caller-supplied sessionId on internal runs, so the row, the

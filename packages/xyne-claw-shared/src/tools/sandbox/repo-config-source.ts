@@ -20,9 +20,13 @@ let nextFetchAt = 0;
 let inflight: Promise<RepoConfigMap> | null = null;
 
 /**
- * Built-ins overlaid by stored rows. A row overriding a built-in key stays global. Any other row
- * needs a workspace: an unowned row shows nowhere, and with `workspaceId` given only that workspace's
- * rows are kept (undefined keeps every workspace's, stamped with `workspaceId`, for the runtime cache).
+ * Built-ins overlaid by stored rows. A row with NO workspace owner that carries a built-in's key
+ * overrides that built-in for everyone (an admin's override). A row that HAS an owner never does:
+ * a workspace's own profile saved under a key that later became a built-in is ignored, the built-in
+ * stays, and that row can neither change nor switch off a profile every workspace shares. Any other
+ * row needs a workspace: an unowned row shows nowhere, and with `workspaceId` given only that
+ * workspace's rows are kept (undefined keeps every workspace's, stamped with `workspaceId`, for the
+ * runtime cache).
  */
 export function buildEffectiveRepoConfigs(
   overrides: readonly RepoConfigOverride[],
@@ -33,6 +37,7 @@ export function buildEffectiveRepoConfigs(
   for (const override of overrides) {
     const builtIn = Object.hasOwn(base, override.key);
     const owner = override.workspaceId ?? null;
+    if (builtIn && owner) continue;
     if (!builtIn && (!owner || (workspaceId !== undefined && owner !== workspaceId))) continue;
     if (!override.enabled) delete merged[override.key];
     else merged[override.key] = builtIn ? override.config : { ...override.config, workspaceId: owner! };

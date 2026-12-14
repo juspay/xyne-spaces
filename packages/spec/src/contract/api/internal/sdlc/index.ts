@@ -74,20 +74,8 @@ const artifactVersions = route('/artifact-versions', {
   },
 });
 
-/** `/internal/sdlc/vcs`: repository credentials and pull requests for a run. */
+/** `/internal/sdlc/vcs`: pull requests for a run. A sandbox gets no repository login from here: its git goes through git-gateway. */
 const vcs = route('/vcs', {
-  /** The sandbox's credential envelope for a repository (or anonymous access). */
-  runtimeCredentialsBootstrap: {
-    method: 'POST',
-    path: '/runtime-credentials/bootstrap',
-    body,
-    response: z.object({
-      success: z.literal(true),
-      envelope: z.unknown().optional(),
-      anonymous: z.literal(true).optional(),
-      repository: z.unknown(),
-    }),
-  },
   /** Opens a pull request (201). */
   pullRequests: {
     method: 'POST',

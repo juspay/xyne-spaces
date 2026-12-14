@@ -7,9 +7,9 @@ import type { Config } from "./config.js";
  * Closing the context closes the browser.
  */
 export async function openBrowser(
-  config: Pick<Config, "chromePath" | "browserChannel" | "muteAudio" | "browserProxy">,
+  config: Pick<Config, "chromePath" | "browserChannel" | "muteAudio" | "browserProxy" | "chromeSandbox">,
 ): Promise<BrowserContext> {
-  const { chromePath, browserChannel, muteAudio, browserProxy } = config;
+  const { chromePath, browserChannel, muteAudio, browserProxy, chromeSandbox } = config;
   const browser = await chromium.launch({
     headless: false,
     args: [
@@ -19,13 +19,14 @@ export async function openBrowser(
       ...(muteAudio ? ["--mute-audio"] : []),
     ],
     ignoreDefaultArgs: ["--enable-automation"],
+    // Playwright passes --no-sandbox unless told otherwise.
+    chromiumSandbox: chromeSandbox,
     ...(chromePath && { executablePath: chromePath }),
     ...(browserChannel && { channel: browserChannel }),
     // Chrome ignores HTTPS_PROXY (BROWSER_PROXY, config.ts); in the cluster its only way out is Squid.
     ...(browserProxy && { proxy: browserProxy }),
   });
   const context = await browser.newContext({
-    bypassCSP: true,
     locale: "en-US",
     viewport: { width: 1280, height: 720 },
   });

@@ -209,9 +209,9 @@ async function ownCalendarMeeting(
   // paste makes a new one.
   origins: CallOrigin[] = [CallOrigin.GOOGLE_CALENDAR, CallOrigin.MEET_LINK],
 ) {
-  if (!user) throw new ContractError(401, { success: false, error: 'Unauthorized' });
+  if (!user?.workspaceId) throw new ContractError(401, { success: false, error: 'Unauthorized' });
   const call = await db.call.findFirst({
-    where: { id: callId, createdByUserId: user.id, callOrigin: { in: origins } },
+    where: { id: callId, createdByUserId: user.id, workspaceId: user.workspaceId, callOrigin: { in: origins } },
     select: {
       id: true,
       externalId: true,

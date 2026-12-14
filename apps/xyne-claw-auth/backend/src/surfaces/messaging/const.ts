@@ -99,6 +99,11 @@ export const RATE_LIMIT_NOTICE_TTL_S = 60;
 export const RATE_LIMITED_TEXT =
   "That's a lot at once — I've paused on the last few. Give me a minute and send it again.";
 
+/** An answer to an agent's question card starts a run, which only the person's browser can
+ *  approve (it signs the click); a messenger button or reply can't, so the answer isn't run. */
+export const APPROVE_IN_BROWSER_TEXT =
+  "I can only continue from an answer with your browser's approval, which this chat can't give. Ask me again in Xyne Spaces, from a browser you use with Claw.";
+
 export const NOT_LINKED_TEXT =
   "Your number isn't linked to a Xyne Claw user yet. Sign in to Xyne Claw and add this number, and I'll know who you are next time.";
 

@@ -1,10 +1,279 @@
 import { describe, expect, it } from "vitest";
-import { sameRepoConfig } from "./sandbox-repo-configs.js";
+import type { RepoConfigMap } from "xyne-claw-shared";
+import {
+  parseRepoSetupConfig,
+  parseRepoSetupConfigForSave,
+  parseStoredRepoSetupConfig,
+  repoConfigOverridesFromRows,
+  sameRepoConfig,
+  templateDiskRecordFromRows,
+  type StoredRepoConfigRow,
+} from "./sandbox-repo-configs.js";
+
+/** No template holds anything: the profiles in these tests sit on the plain template unless a test says otherwise. */
+const NOTHING_ON_RECORD: RepoConfigMap = {};
 
 describe("sameRepoConfig", () => {
   it("ignores key order and undefined fields, catches real edits", () => {
     const code = { name: "x", steps: [{ type: "run", cmd: "a" }], ports: { web: 3000 } };
     expect(sameRepoConfig(code, { ports: { web: 3000 }, steps: [{ cmd: "a", type: "run" }], name: "x", cwd: undefined })).toBe(true);
     expect(sameRepoConfig(code, { ...code, name: "y" })).toBe(false);
+  });
+});
+
+describe("parseRepoSetupConfigForSave", () => {
+  const base = {
+    slug: "p",
+    name: "P",
+    description: "",
+    repoUrl: "https://github.com/acme/app.git",
+    defaultBranch: "main",
+    workDir: "/workspace/app",
+    template: "kata-workspace-template",
+    steps: [],
+    auxRepos: [{ name: "lib", url: "ssh://git@ssh.bitbucket.example.net/lp/lib.git", defaultBranch: "main", workDir: "/workspace/lib" }],
+  };
+
+  it("accepts a profile whose addresses are clean, and a profile with no repo", () => {
+    expect(parseRepoSetupConfigForSave(base, "p", NOTHING_ON_RECORD)).toMatchObject({ ok: true });
+    const { repoUrl: _repoUrl, auxRepos: _auxRepos, ...noRepo } = base;
+    expect(parseRepoSetupConfigForSave(noRepo, "p", NOTHING_ON_RECORD)).toMatchObject({ ok: true });
+  });
+
+  it("refuses a login in the main or an extra address, naming the field and not the address", () => {
+    const main = parseRepoSetupConfigForSave({ ...base, repoUrl: "https://x-access-token:ghs_SECRET@github.com/acme/app.git" }, "p", NOTHING_ON_RECORD);
+    expect(main).toMatchObject({ ok: false });
+    expect(JSON.stringify(main)).toContain("repoUrl carries a login");
+    expect(JSON.stringify(main)).not.toContain("ghs_SECRET");
+
+    const extra = parseRepoSetupConfigForSave({ ...base, auxRepos: [{ ...base.auxRepos[0], url: "https://ghp_SECRET@github.com/acme/lib.git" }] }, "p", NOTHING_ON_RECORD);
+    expect(extra).toMatchObject({ ok: false });
+    expect(JSON.stringify(extra)).toContain("auxRepos[0].url carries a login");
+    // the entry is named by its place only, never by the name its author gave it
+    expect(JSON.stringify(extra)).not.toContain('(\\"lib\\")');
+    expect(JSON.stringify(extra)).not.toContain("ghp_SECRET");
+  });
+
+  it("refuses an address that cannot be put on a list at all", () => {
+    expect(parseRepoSetupConfigForSave({ ...base, repoUrl: "not-a-repository" }, "p", NOTHING_ON_RECORD)).toMatchObject({ ok: false });
+    expect(parseRepoSetupConfigForSave({ ...base, repoUrl: "https://github.com/acme/app.git?token=x" }, "p", NOTHING_ON_RECORD)).toMatchObject({ ok: false });
+  });
+
+  it("still applies the shape rules first", () => {
+    expect(parseRepoSetupConfigForSave({ ...base, template: "" }, "p", NOTHING_ON_RECORD)).toMatchObject({ ok: false });
+  });
+
+  it("reading a stored row is unchanged: a row saved earlier with a login still loads", () => {
+    expect(parseRepoSetupConfig({ ...base, repoUrl: "https://x-access-token:old@github.com/acme/app.git" })).toMatchObject({ ok: true });
+  });
+
+  it("template rule: refuses a profile whose template holds repos it does not list, naming them; allows it once it does", () => {
+    const builtIns = {
+      lotus: { ...base, slug: "lotus", repoUrl: "ssh://git@ssh.bitbucket.example.net/lp/torana.git", template: "lotus-workspace-template", auxRepos: undefined },
+    } as never;
+    const refused = parseRepoSetupConfigForSave({ ...base, template: "lotus-workspace-template" }, "mine", builtIns);
+    expect(refused).toMatchObject({ ok: false });
+    expect(JSON.stringify(refused)).toContain('sandbox profile \\"mine\\"');
+    expect(JSON.stringify(refused)).toContain("bitbucket.example.net/lp/torana");
+
+    const allowed = parseRepoSetupConfigForSave(
+      { ...base, template: "lotus-workspace-template", auxRepos: [{ name: "torana", url: "ssh://git@ssh.bitbucket.example.net/lp/torana.git", defaultBranch: "master", workDir: "/workspace/torana" }] },
+      "mine",
+      builtIns,
+    );
+    expect(allowed).toMatchObject({ ok: true });
+    // a template with nothing baked in stays open
+    expect(parseRepoSetupConfigForSave({ ...base, template: "kata-workspace-template" }, "mine", builtIns)).toMatchObject({ ok: true });
+  });
+});
+
+describe("the save check: what the security reviews found", () => {
+  const base = {
+    slug: "p",
+    name: "P",
+    description: "",
+    repoUrl: "https://github.com/acme/app.git",
+    defaultBranch: "main",
+    workDir: "/workspace/app",
+    template: "kata-workspace-template",
+    steps: [],
+  };
+  const save = (repoUrl: string) => parseRepoSetupConfigForSave({ ...base, repoUrl }, "p", NOTHING_ON_RECORD);
+
+  it("refuses a login with no scheme in front, and any ssh account other than git", () => {
+    for (const address of [
+      "bot:TOKEN@git.example.net/org/repo.git",
+      "TOKEN@git.example.net/org/repo.git",
+      "ssh://ghp_TOKEN@git.example.net/org/repo.git",
+      "ssh://git%3ATOKEN@git.example.net/org/repo.git",
+      "ghp_TOKEN@git.example.net:org/repo.git",
+      "ssh://$(touch${IFS}MARK)@git.example.net/org/repo.git",
+    ]) {
+      const result = save(address);
+      expect(result, address).toMatchObject({ ok: false });
+      expect(JSON.stringify(result), address).not.toContain("TOKEN");
+    }
+    expect(save("ssh://git@git.example.net/org/repo.git")).toMatchObject({ ok: true });
+    expect(save("git@git.example.net:org/repo.git")).toMatchObject({ ok: true });
+  });
+
+  it("refuses a web page link and a path that one reader would resolve and another would not", () => {
+    for (const address of [
+      "https://git.example.net/other-org/secret/tree/../../../my-org/my-repo",
+      "https://git.example.net/other-org/secret/pull/7",
+      "https://git.example.net/projects/OTHER/repos/secret/browse",
+      "https://git.example.net/other-org/secret/pull/%2e%2e/%2e%2e/my-org/my-repo",
+      "https://git.example.net/my-org/../other-org/secret",
+    ]) {
+      const result = save(address);
+      expect(result, address).toMatchObject({ ok: false });
+      expect(JSON.stringify(result), address).toContain("repoUrl ");
+      expect(JSON.stringify(result), address).not.toContain("secret");
+    }
+  });
+});
+
+describe("parseStoredRepoSetupConfig: every reader of a stored row gets clean addresses", () => {
+  const stored = {
+    slug: "old",
+    name: "Old",
+    description: "",
+    repoUrl: "https://deploy-bot:OLD-TOKEN@git.example.net/ws-a/app.git",
+    defaultBranch: "main",
+    workDir: "/workspace/app",
+    template: "kata-workspace-template",
+    steps: [],
+    auxRepos: [
+      { name: "lib", url: "https://x:OLD-TOKEN@git.example.net/ws-a/lib.git?t=OLD-TOKEN", defaultBranch: "main", workDir: "/workspace/lib" },
+      { name: "docs", url: "https://bitbucket.example.net/projects/WS/repos/docs/browse", defaultBranch: "main", workDir: "/workspace/docs" },
+    ],
+  };
+
+  it("drops a login saved before the save check existed, and cuts a browse link down to its clone address", () => {
+    const parsed = parseStoredRepoSetupConfig(stored);
+    if (!parsed.ok) throw new Error(parsed.error);
+    expect(parsed.config.repoUrl).toBe("https://git.example.net/ws-a/app.git");
+    expect(parsed.config.auxRepos?.map((aux) => aux.url)).toEqual(["https://git.example.net/ws-a/lib.git", "https://bitbucket.example.net/scm/WS/docs.git"]);
+    expect(JSON.stringify(parsed.config)).not.toContain("OLD-TOKEN");
+  });
+
+  it("so the row an owner gets back, sent again unchanged, passes the save check (an old profile can be edited again)", () => {
+    // what the owner's editor did before: send the stored address back as it was read
+    expect(parseRepoSetupConfigForSave(stored, "old", NOTHING_ON_RECORD)).toMatchObject({ ok: false });
+    const parsed = parseStoredRepoSetupConfig(stored);
+    if (!parsed.ok) throw new Error(parsed.error);
+    expect(parseRepoSetupConfigForSave({ ...parsed.config, description: "edited" }, "old", NOTHING_ON_RECORD)).toMatchObject({ ok: true });
+  });
+
+  it("is what the loader hands to every reader, and a workspace's own switched-off row keeps its owner", () => {
+    const rows: StoredRepoConfigRow[] = [
+      { key: "old", config: stored, enabled: true, workspaceId: "ws-a" },
+      { key: "off", config: stored, enabled: false, workspaceId: "ws-a" },
+    ];
+    const [live, off] = repoConfigOverridesFromRows(rows);
+    expect(live?.config.repoUrl).toBe("https://git.example.net/ws-a/app.git");
+    expect(off).toMatchObject({ key: "off", enabled: false, workspaceId: "ws-a" });
+  });
+});
+
+describe("the template rule at save, and where its record comes from", () => {
+  const profile = (template: string, repos: string[]) => ({
+    slug: "x",
+    name: "X",
+    description: "",
+    ...(repos[0] ? { repoUrl: repos[0] } : {}),
+    defaultBranch: "main",
+    workDir: "/workspace/x",
+    template,
+    steps: [],
+    ...(repos.length > 1 ? { auxRepos: repos.slice(1).map((url, i) => ({ name: `aux${i}`, url, defaultBranch: "main", workDir: `/workspace/a${i}` })) } : {}),
+  });
+  const TORANA = "ssh://git@ssh.bitbucket.example.net/lp/torana.git";
+  const PLUTO = "ssh://git@ssh.bitbucket.example.net/lp/pluto.git";
+  const MINE = "https://github.com/acme/mine.git";
+  const lotus = profile("lotus-workspace-template", [TORANA, PLUTO]);
+  const row = (key: string, config: unknown, workspaceId: string | null = null, enabled = true): StoredRepoConfigRow => ({ key, config, enabled, workspaceId });
+  const save = (config: unknown, record: RepoConfigMap) => parseRepoSetupConfigForSave(config, "mine", record);
+
+  // the same world twice: the profiles in code, and the code list empty with the same profiles as rows that have no owner
+  const worlds: Array<[string, RepoConfigMap]> = [
+    ["profiles in code", templateDiskRecordFromRows([], { lotus, browser: profile("agent-workspace-browser-template", []) } as never)],
+    ["no profiles in code, the same ones as rows with no workspace owner", templateDiskRecordFromRows([row("lotus", lotus), row("browser", profile("agent-workspace-browser-template", []))], {})],
+  ];
+
+  describe.each(worlds)("%s", (_name, record) => {
+    it("refuses a template whose contents are not on record", () => {
+      const result = save(profile("birbal-workspace-template", [MINE]), record);
+      expect(result).toMatchObject({ ok: false });
+      expect(JSON.stringify(result)).toContain("are not on record");
+    });
+
+    it("takes any repos on the plain template, and on a template whose only profiles list no repo", () => {
+      expect(save(profile("kata-workspace-template", [MINE, TORANA]), record)).toMatchObject({ ok: true });
+      expect(save(profile("agent-workspace-browser-template", [MINE]), record)).toMatchObject({ ok: true });
+    });
+
+    it("the disk may hold fewer repos than the profile lists, never more", () => {
+      expect(save(profile("lotus-workspace-template", [TORANA, PLUTO]), record)).toMatchObject({ ok: true });
+      expect(save(profile("lotus-workspace-template", [MINE, TORANA, PLUTO]), record)).toMatchObject({ ok: true });
+      const fewer = save(profile("lotus-workspace-template", [MINE, TORANA]), record);
+      expect(fewer).toMatchObject({ ok: false });
+      expect(JSON.stringify(fewer)).toContain("bitbucket.example.net/lp/pluto");
+      // a copy of the template is the same template
+      expect(save(profile("lotus-workspace-template-b", [MINE]), record)).toMatchObject({ ok: false });
+    });
+  });
+
+  it("a switched-off row with no owner still counts: switching a profile off does not empty a disk", () => {
+    const record = templateDiskRecordFromRows([row("lotus", lotus, null, false)], {});
+    expect(save(profile("lotus-workspace-template", [MINE]), record)).toMatchObject({ ok: false });
+  });
+
+  it("a workspace's own row never adds to the record: a workspace cannot put a template on record", () => {
+    const record = templateDiskRecordFromRows([row("theirs", profile("birbal-workspace-template", [MINE]), "ws-a")], {});
+    expect(record).toEqual({});
+    expect(save(profile("birbal-workspace-template", [MINE]), record)).toMatchObject({ ok: false });
+  });
+
+  it("a row with no owner under the key of a profile in code is kept next to it, so a row cannot make the record smaller", () => {
+    const shorter = profile("lotus-workspace-template", [TORANA]);
+    const record = templateDiskRecordFromRows([row("lotus", shorter)], { lotus } as never);
+    expect(Object.keys(record).sort()).toEqual(["lotus", "lotus (stored)"]);
+    // the profile in code still says pluto is on that disk
+    expect(save(profile("lotus-workspace-template", [MINE, TORANA]), record)).toMatchObject({ ok: false });
+    // and a row that moves the key to another template puts that template on record as well
+    const moved = templateDiskRecordFromRows([row("lotus", profile("other-workspace-template", [MINE]))], { lotus } as never);
+    expect(save(profile("other-workspace-template", [TORANA]), moved)).toMatchObject({ ok: false });
+    expect(save(profile("other-workspace-template", [MINE, TORANA]), moved)).toMatchObject({ ok: true });
+  });
+
+  it("a profile with no workspace owner is itself part of the record, and the row it replaces is not held against it", () => {
+    const rows = [row("lotus", lotus)];
+    const onlyTorana = profile("lotus-workspace-template", [TORANA]);
+    // the stored row, still counted, says pluto is on that disk
+    expect(parseRepoSetupConfigForSave(onlyTorana, "lotus", templateDiskRecordFromRows(rows, {}), true)).toMatchObject({ ok: false });
+    // left out, the save itself is what puts the template on record: with no profiles in code, an admin can still change one
+    expect(parseRepoSetupConfigForSave(onlyTorana, "lotus", templateDiskRecordFromRows(rows, {}, "lotus"), true)).toMatchObject({ ok: true });
+    // a workspace's own profile never does that: for it the template is simply not on record
+    expect(parseRepoSetupConfigForSave(onlyTorana, "mine", templateDiskRecordFromRows(rows, {}, "lotus"), false)).toMatchObject({ ok: false });
+    // a profile in code under the same key still counts: the row cannot drop a repo the code lists
+    expect(parseRepoSetupConfigForSave(onlyTorana, "lotus", templateDiskRecordFromRows(rows, { lotus } as never, "lotus"), true)).toMatchObject({ ok: false });
+    // and it may list more than the code does, then less again
+    const more = profile("lotus-workspace-template", [TORANA, PLUTO, MINE]);
+    expect(parseRepoSetupConfigForSave(more, "lotus", templateDiskRecordFromRows(rows, { lotus } as never, "lotus"), true)).toMatchObject({ ok: true });
+    expect(parseRepoSetupConfigForSave(lotus, "lotus", templateDiskRecordFromRows([row("lotus", more)], { lotus } as never, "lotus"), true)).toMatchObject({ ok: true });
+  });
+
+  it("two profiles with no owner on one template each have to list everything the other lists", () => {
+    const ardra = profile("ardra-workspace-template", ["ssh://git@ssh.bitbucket.example.net/jbiz/ardra.git"]);
+    const dashboard = profile("ardra-workspace-template", ["ssh://git@ssh.bitbucket.example.net/jbiz/ardra-dashboard.git"]);
+    const record = templateDiskRecordFromRows([row("ardra", ardra), row("ardra-dashboard", dashboard)], {});
+    for (const one of [ardra, dashboard]) expect(save(one, record)).toMatchObject({ ok: false });
+    const both = profile("ardra-workspace-template", ["ssh://git@ssh.bitbucket.example.net/jbiz/ardra.git", "ssh://git@ssh.bitbucket.example.net/jbiz/ardra-dashboard.git"]);
+    expect(save(both, record)).toMatchObject({ ok: true });
+  });
+
+  it("an invalid stored row adds nothing and breaks nothing", () => {
+    expect(templateDiskRecordFromRows([row("junk", { not: "a profile" })], {})).toEqual({});
   });
 });

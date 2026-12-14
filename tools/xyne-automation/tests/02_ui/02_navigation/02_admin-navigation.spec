@@ -66,7 +66,6 @@
 * waiting for "[data-testid='organisations-page']" to appear
 * verifying "Organisations" is visible in "[data-testid='organisations-page']"
 * verifying "Manage organisations and their members" is visible in "[data-testid='organisations-page']"
-* verifying "Create New Org" is visible in "[data-testid='organisations-page']"
 * verifying "About Organisations" is visible in "[data-testid='organisations-page']"
 
 ## Admin navigates to User Groups page

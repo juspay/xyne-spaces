@@ -14,6 +14,9 @@ import {
   findMeetLinkCalls,
   findClosedCarriersWithLiveBot,
   findOpenMeetBotCarriers,
+  findOwnCalendarMeetsBetween,
+  countLiveMeetLinkCalls,
+  findUserEmails,
   findXyneAutomaticUserId,
   mirrorMeetBotOnLinkCalls,
   updateMeetBotCarrier,
@@ -24,7 +27,8 @@ import { processMeetTranscriptAsOwner, storeMeetTranscriptAsOwner } from '@/bypa
 import { findMeetTranscriptCall, findMeetTranscriptUserIds } from '@/services/meetTranscriptQueries';
 import { resolveCallSttRouting } from '@/services/callSttRouting';
 import { LIVEKIT_ROOM_MAX_PARTICIPANTS, livekitService } from '@/services/liveKitService';
-import type { TranscriptEntry } from '@/services/transcriptService';
+import type { SealedTranscript, TranscriptEntry } from '@/services/transcriptService';
+import { setMeetBotTranscriptSource } from '@/bypassAcl/meetBotTranscriptSource';
 import { acquireLock, releaseLock } from '@/utils/distributedLock';
 import { logger } from '@/utils/logger';
 
@@ -64,8 +68,22 @@ export interface MeetBotMetadata {
   tokenHash: string;
   /** The LiveKit room exists (made on the bot's first /livekit request). */
   roomCreated: boolean;
-  /** People who sent the bot by hand: they get the transcript even without the setting on. */
+  /** People who sent the bot by hand (their calendar meeting or a link): they get the transcript. */
   requestedBy: string[];
+  /**
+   * Who was invited (lowercase emails), from the calendar event of whoever started the session:
+   * their own calendar, so it is what they were sent. Only these people's calendar copies get
+   * the transcript, and only they may join the session later; a matching Meet code proves
+   * nothing, since anyone can put the link in an event of their own. Missing on sessions from
+   * before it existed: then only the senders get it.
+   */
+  invited?: string[];
+  /** Who started the session: the sender, or for auto-join the owner of the event it came from. */
+  startedBy?: string;
+  /** People who asked it to leave but may not remove it for everyone: they get no transcript. */
+  optedOut?: string[];
+  /** The attendees' Calls a sealed transcript was delivered to (bypassAcl/meetBotTranscriptSource.ts). */
+  deliveredTo?: string[];
 }
 
 /** What people see of the bot in a meeting. */
@@ -99,6 +117,10 @@ const MAX_MEETING_MS = 12 * 60 * 60_000;
 const RETRYABLE_REASONS = new Set(['bot_busy', 'bot_unreachable']);
 /** The bot reports within seconds of a session starting; past this a silent one is lost. */
 const LOST_AFTER_MS = 3 * 60_000;
+/** Meetings one person can have the bot in by link at once (the bot runs only a few Chromes). */
+const MAX_LIVE_LINK_SENDS_PER_USER = 2;
+/** For a link send, the sender's calendar event of that meeting is looked for this far either side of now. */
+const LINK_EVENT_WINDOW_MS = 12 * 60 * 60_000;
 /** How far back the sweep looks for carriers closed while their bot still looked live. */
 const CLOSED_SWEEP_MS = 24 * 60 * 60_000;
 /** Bot participants' LiveKit identities. Never `agent-…`: the note-taker pipeline skips those. */
@@ -134,6 +156,51 @@ export function occurrenceOf(call: Pick<MeetBotCalendarCall, 'workspaceId' | 'ro
   const meetCode = call.roomLink ? meetCodeFromLink(call.roomLink) : null;
   if (!meetCode || !call.startsAt || !call.workspaceId) return null;
   return { workspaceId: call.workspaceId, meetCode, startsAt: call.startsAt };
+}
+
+/** The invitees of a synced calendar event as its owner's calendar lists them, with the owner. */
+export function invitedEmailsOf(call: Pick<MeetBotCalendarCall, 'metadata'>): string[] {
+  const metadata = metadataObject(call);
+  const emails: unknown[] = [metadata.calendarOwnerEmail];
+  const organizer = metadata.organizer as { email?: unknown } | null | undefined;
+  if (organizer && typeof organizer === 'object') emails.push(organizer.email);
+  if (Array.isArray(metadata.attendees)) {
+    for (const attendee of metadata.attendees) {
+      if (attendee && typeof attendee === 'object') emails.push((attendee as { email?: unknown }).email);
+    }
+  }
+  return [...new Set(emails.filter((email): email is string => typeof email === 'string' && email.includes('@')).map(normalEmail))];
+}
+
+/** The email of the Google account the event was synced from (its calendar's owner). */
+export function calendarOwnerEmailOf(call: Pick<MeetBotCalendarCall, 'metadata'>): string | null {
+  const email = metadataObject(call).calendarOwnerEmail;
+  return typeof email === 'string' && email.includes('@') ? normalEmail(email) : null;
+}
+
+function normalEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
+/** The calendar copy of the meeting's organizer (their own event, not an invitation). */
+export function isOrganizerCopy(call: Pick<MeetBotCalendarCall, 'metadata'>): boolean {
+  const organizer = metadataObject(call).organizer as { self?: unknown } | null | undefined;
+  return !!organizer && typeof organizer === 'object' && organizer.self === true;
+}
+
+/** Whether `userId` may take the bot out of the meeting for everyone (else they only opt out). */
+export function mayRemoveBot(
+  meetBot: Pick<MeetBotMetadata, 'startedBy' | 'requestedBy'>,
+  userId: string,
+  ownCall: Pick<MeetBotCalendarCall, 'metadata'>,
+): boolean {
+  return meetBot.startedBy === userId || meetBot.requestedBy.includes(userId) || isOrganizerCopy(ownCall);
+}
+
+/** Whether a person (their emails) is on a session's invite list. */
+export function isInvited(meetBot: Pick<MeetBotMetadata, 'invited'>, emails: string[]): boolean {
+  const invited = new Set(meetBot.invited ?? []);
+  return emails.some((email) => invited.has(normalEmail(email)));
 }
 
 /**
@@ -279,7 +346,15 @@ class MeetBotService {
     }
     const refusal = manualSendRefusal(calendarCall, now);
     if (refusal) throw refusal;
-    const carrier = await this.dispatch(occurrenceOf(calendarCall)!, calendarCall, { requestedBy: userId });
+    const invited = invitedEmailsOf(calendarCall);
+    const accountEmail = (await findUserEmails(calendarCall.workspaceId, [userId])).get(userId);
+    const ownerEmail = calendarOwnerEmailOf(calendarCall);
+    const emails = [ownerEmail, accountEmail].filter((email): email is string => !!email);
+    const carrier = await this.dispatch(occurrenceOf(calendarCall)!, calendarCall, {
+      requestedBy: userId,
+      senderEmails: emails,
+      invited: accountEmail ? [...invited, accountEmail] : invited,
+    });
     return publicState(meetBotOf(carrier)!);
   }
 
@@ -313,6 +388,33 @@ class MeetBotService {
     now: Date,
   ): Promise<{ callId: string; externalId: string; joined: boolean; bot: MeetBotState }> {
     const live = await findLiveMeetBotCarrierForMeeting(user.workspaceId, meetCode);
+    // Who the meeting's invitees are, from the sender's own calendar event of it, if they have one.
+    const ownEvents = await findOwnCalendarMeetsBetween(
+      user.id,
+      user.workspaceId,
+      meetCode,
+      new Date(now.getTime() - LINK_EVENT_WINDOW_MS),
+      new Date(now.getTime() + LINK_EVENT_WINDOW_MS),
+    );
+    const ownEvent = ownEvents
+      .filter((event) => occurrenceOf(event)?.meetCode === meetCode)
+      .sort((a, b) => Math.abs(a.startsAt!.getTime() - now.getTime()) - Math.abs(b.startsAt!.getTime() - now.getTime()))[0];
+    const accountEmail = (await findUserEmails(user.workspaceId, [user.id])).get(user.id);
+    const senderEmails = [
+      ...(accountEmail ? [accountEmail] : []),
+      ...(ownEvent && calendarOwnerEmailOf(ownEvent) ? [calendarOwnerEmailOf(ownEvent)!] : []),
+    ];
+    const invited = [...new Set([...senderEmails, ...(ownEvent ? invitedEmailsOf(ownEvent) : [])])];
+    // Someone else's session: only an invitee may join it (before their own Call is made).
+    if (live) this.assertMayJoin(live, user.id, senderEmails);
+    // A new session takes one of the bot's few Chromes: a few at a time per person.
+    else if ((await countLiveMeetLinkCalls(user.workspaceId, user.id)) >= MAX_LIVE_LINK_SENDS_PER_USER) {
+      throw new MeetBotError(
+        429,
+        'too_many_meetings',
+        `Xyne Automatic is already in ${MAX_LIVE_LINK_SENDS_PER_USER} meetings for you. Try again when one ends.`,
+      );
+    }
     // Whole seconds: the occurrence is matched on startsAt exactly.
     const startsAt = live?.startsAt ?? new Date(Math.floor(now.getTime() / 1000) * 1000);
     const occurrence: MeetOccurrence = { workspaceId: user.workspaceId, meetCode, startsAt };
@@ -328,7 +430,7 @@ class MeetBotService {
         meetBot: { meetCode, status: liveBot?.status ?? 'requested', reason: null, updatedAt: now.toISOString() },
       }));
     logger.info('[MEET-BOT] link_send_requested', { callId: call.externalId, meetCode, joinsLive: !!live, userId: user.id });
-    const carrier = await this.dispatch(occurrence, call, { requestedBy: user.id });
+    const carrier = await this.dispatch(occurrence, call, { requestedBy: user.id, senderEmails, invited });
     return { callId: call.id, externalId: call.externalId, joined: !!live, bot: publicState(meetBotOf(carrier)!) };
   }
 
@@ -341,6 +443,17 @@ class MeetBotService {
     const meetBot = carrier && meetBotOf(carrier);
     if (!carrier || !meetBot) throw new MeetBotError(404, 'not_sent', 'Xyne Automatic is not in this meeting');
     if (isTerminal(meetBot.status)) return publicState(meetBot);
+    // Removing it ends the notes for everyone: only whoever started or sent it, or the organizer.
+    if (!mayRemoveBot(meetBot, userId, calendarCall)) {
+      const optedOut = [...new Set([...(meetBot.optedOut ?? []), userId])];
+      await updateMeetBotCarrier(carrier.id, { metadata: withMeetBot(carrier, { optedOut }) });
+      logger.info('[MEET-BOT] opted_out', { callId: carrier.externalId, userId });
+      throw new MeetBotError(
+        403,
+        'not_your_bot',
+        "Xyne Automatic stays for the others in this meeting. You won't get its notes.",
+      );
+    }
 
     logger.info('[MEET-BOT] stop_requested', { callId: carrier.externalId, userId });
     const response = await this.botRequest('DELETE', `/sessions/${encodeURIComponent(carrier.externalId)}`).catch(() => null);
@@ -370,14 +483,16 @@ class MeetBotService {
 
     // One bot per occurrence, however many attendees opted in.
     const byOccurrence = new Map<string, MeetBotCalendarCall>();
-    for (const call of candidates) {
+    // The organizer's own event first: its invite list is the meeting's, not an invitee's view of it.
+    const ordered = [...candidates].sort((a, b) => Number(isOrganizerCopy(b)) - Number(isOrganizerCopy(a)));
+    for (const call of ordered) {
       if (!optedIn.has(call.createdByUserId)) continue;
       const occurrence = occurrenceOf(call)!;
       const key = `${occurrence.workspaceId}:${occurrence.meetCode}:${occurrence.startsAt.toISOString()}`;
       if (!byOccurrence.has(key)) byOccurrence.set(key, call);
     }
     for (const call of byOccurrence.values()) {
-      await this.dispatch(occurrenceOf(call)!, call, {}).catch((error) => {
+      await this.dispatch(occurrenceOf(call)!, call, { invited: invitedEmailsOf(call) }).catch((error) => {
         // Logged in dispatch when the bot refused; anything else is unexpected.
         if (!(error instanceof MeetBotError)) logger.error('[MEET-BOT] auto_join_failed', { callId: call.externalId, error });
       });
@@ -436,7 +551,7 @@ class MeetBotService {
   private async dispatch(
     occurrence: MeetOccurrence,
     source: MeetBotCalendarCall,
-    options: { requestedBy?: string },
+    options: { requestedBy?: string; senderEmails?: string[]; invited: string[] },
   ): Promise<DbCall> {
     const manual = !!options.requestedBy;
     const lockKey = `lock:meet-bot:dispatch:${occurrence.workspaceId}:${occurrence.meetCode}:${occurrence.startsAt.toISOString()}`;
@@ -449,19 +564,44 @@ class MeetBotService {
       if (decision === 'join') {
         const meetBot = meetBotOf(existing!)!;
         if (!options.requestedBy || meetBot.requestedBy.includes(options.requestedBy)) return existing!;
+        this.assertMayJoin(existing!, options.requestedBy, options.senderEmails ?? []);
         return (
           (await updateMeetBotCarrier(existing!.id, {
-            metadata: withMeetBot(existing!, { requestedBy: [...meetBot.requestedBy, options.requestedBy] }),
+            metadata: withMeetBot(existing!, {
+              requestedBy: [...meetBot.requestedBy, options.requestedBy],
+              // Sending it again undoes an earlier "leave" that only opted them out.
+              optedOut: (meetBot.optedOut ?? []).filter((id) => id !== options.requestedBy),
+            }),
           })) ?? existing!
         );
       }
-      return await this.startSession(occurrence, source, options.requestedBy);
+      return await this.startSession(occurrence, source, options.requestedBy, options.invited);
     } finally {
       await releaseLock(lock);
     }
   }
 
-  private async startSession(occurrence: MeetOccurrence, source: MeetBotCalendarCall, requestedBy?: string): Promise<DbCall> {
+  /**
+   * A session someone else started: joining it gets its whole transcript, so only those on its
+   * invite list may (a Meet link or a calendar event of one's own proves nothing).
+   */
+  private assertMayJoin(carrier: DbCall, userId: string, emails: string[]): void {
+    const meetBot = meetBotOf(carrier);
+    if (!meetBot || meetBot.requestedBy.includes(userId) || isInvited(meetBot, emails)) return;
+    logger.warn('[MEET-BOT] join_refused', { callId: carrier.externalId, userId, reason: 'not_invited' });
+    throw new MeetBotError(
+      403,
+      'not_invited',
+      "Xyne Automatic is already in this meeting for someone else, and you're not on the meeting's invite",
+    );
+  }
+
+  private async startSession(
+    occurrence: MeetOccurrence,
+    source: MeetBotCalendarCall,
+    requestedBy: string | undefined,
+    invited: string[],
+  ): Promise<DbCall> {
     const botUserId = await findXyneAutomaticUserId(occurrence.workspaceId);
     if (!botUserId) throw new Error(`Xyne Automatic bot user missing in workspace ${occurrence.workspaceId}`);
     const callbackToken = randomBytes(32).toString('base64url');
@@ -476,6 +616,8 @@ class MeetBotService {
       tokenHash: hashToken(callbackToken),
       roomCreated: false,
       requestedBy: requestedBy ? [requestedBy] : [],
+      invited: [...new Set(invited.map(normalEmail))],
+      startedBy: requestedBy ?? source.createdByUserId,
     };
     const carrier = await createMeetBotCarrier({
       id: randomUUID(),
@@ -623,7 +765,10 @@ class MeetBotService {
    */
   private async finish(carrier: DbCall, status: 'ended' | 'failed', reason: string | null, message: string | null = null): Promise<void> {
     const latest = (await findMeetBotCarrierByExternalId(carrier.externalId)) ?? carrier;
-    const updated = await updateMeetBotCarrier(latest.id, { metadata: withMeetBot(latest, { status, reason, message }) });
+    // The callback token dies with the session: its hash goes too, so no later check can match it.
+    const updated = await updateMeetBotCarrier(latest.id, {
+      metadata: withMeetBot(latest, { status, reason, message, tokenHash: '' }),
+    });
     await this.mirrorOnLinkCalls(latest, { status, reason });
     if (meetBotOf(latest)?.roomCreated) {
       try {
@@ -648,30 +793,59 @@ class MeetBotService {
    * Delivers a carrier's transcript to the calendar Call of everyone who opted in or sent
    * the bot, as each of them, through the same pipeline the Meet REST API flow uses.
    */
-  async deliverTranscript(carrier: DbCall, entries: TranscriptEntry[]): Promise<void> {
+  async deliverTranscript(
+    carrier: DbCall,
+    transcript: { entries: TranscriptEntry[] } | { sealed: SealedTranscript },
+  ): Promise<void> {
+    const entryCount = 'entries' in transcript ? transcript.entries.length : transcript.sealed.stats.entryCount;
     const meetBot = meetBotOf(carrier);
     const occurrence = carrierOccurrence(carrier);
     if (!meetBot || !occurrence) {
       logger.error('[MEET-BOT] deliver_skipped', { callId: carrier.externalId, reason: 'not_a_carrier' });
       return;
     }
-    const copies = await findCalendarCopiesOfMeeting(occurrence);
-    const optedIn = await findMeetTranscriptUserIds(copies.map((copy) => copy.createdByUserId));
-    // A calendar copy gets it only while its owner has "Google Meet transcripts" on.
+    // The exact meeting (the query matches the link loosely).
+    const copies = (await findCalendarCopiesOfMeeting(occurrence)).filter(
+      (copy) => occurrenceOf(copy)?.meetCode === occurrence.meetCode,
+    );
+    const owners = [...new Set(copies.map((copy) => copy.createdByUserId))];
+    const optedIn = await findMeetTranscriptUserIds(owners);
+    const accountEmails = await findUserEmails(occurrence.workspaceId, owners);
+    const senders = new Set(meetBot.requestedBy);
+    // A calendar copy gets it only while its owner has "Google Meet transcripts" on, and only
+    // when they sent the bot or are on the session's invite list: a copy of one's own making
+    // with the same link doesn't count.
+    const optedOut = new Set(meetBot.optedOut ?? []);
+    const invitedCopies = copies.filter((copy) => {
+      if (!optedIn.has(copy.createdByUserId) || optedOut.has(copy.createdByUserId)) return false;
+      if (senders.has(copy.createdByUserId)) return true;
+      const emails = [calendarOwnerEmailOf(copy), accountEmails.get(copy.createdByUserId)];
+      return isInvited(meetBot, emails.filter((email): email is string => !!email));
+    });
     const recipients = [
-      ...copies.filter((copy) => optedIn.has(copy.createdByUserId)),
+      ...invitedCopies,
       // Everyone who sent the bot by link has a Call of their own for the meeting.
-      ...(await findMeetLinkCalls(occurrence)),
+      ...(await findMeetLinkCalls(occurrence)).filter((call) => senders.has(call.createdByUserId)),
     ];
     logger.info('[MEET-BOT] transcript_delivering', {
       callId: carrier.externalId,
-      entries: entries.length,
+      entries: entryCount,
+      sealed: 'sealed' in transcript,
       recipients: recipients.length,
       calendarCopies: copies.length,
+      notInvited: copies.filter((copy) => optedIn.has(copy.createdByUserId)).length - invitedCopies.length,
     });
+    if ('sealed' in transcript) {
+      // Listed on the carrier first: an attendee's pointer counts only once the carrier names them.
+      const latest = (await findMeetBotCarrierByExternalId(carrier.externalId)) ?? carrier;
+      const delivered = new Set([...(meetBotOf(latest)?.deliveredTo ?? []), ...recipients.map((copy) => copy.externalId)]);
+      await updateMeetBotCarrier(latest.id, { metadata: withMeetBot(latest, { deliveredTo: [...delivered] }) });
+    }
     for (const copy of recipients) {
       try {
-        await storeMeetTranscriptAsOwner(copy, entries);
+        // A sealed transcript stays on the carrier, under its key: the attendee's call points at it.
+        if ('sealed' in transcript) await setMeetBotTranscriptSource(copy, carrier.externalId);
+        else await storeMeetTranscriptAsOwner(copy, transcript.entries);
         const full = await findMeetTranscriptCall(copy.id);
         if (full) await processMeetTranscriptAsOwner(full);
         logger.info('[MEET-BOT] transcript_delivered', { callId: carrier.externalId, calendarCallId: copy.externalId });
@@ -682,7 +856,7 @@ class MeetBotService {
     // processTranscript skips a carrier whose transcript has no new entries since this.
     const latest = (await findMeetBotCarrierByExternalId(carrier.externalId)) ?? carrier;
     await updateMeetBotCarrier(latest.id, {
-      metadata: { ...metadataObject(latest), transcriptEntryCount: entries.length } as Prisma.InputJsonValue,
+      metadata: { ...metadataObject(latest), transcriptEntryCount: entryCount } as Prisma.InputJsonValue,
     });
     // The pipeline runs once the bot has left the room, so the notes are done even if the
     // bot never reported it (it crashed or restarted): the senders' Calls stop showing live.

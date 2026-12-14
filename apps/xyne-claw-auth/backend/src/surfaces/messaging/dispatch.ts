@@ -4,6 +4,7 @@
  * and the result callback can never drift apart per entry point (the Slack
  * surface's phase-4 parity lesson, see surfaces/slack/dispatch.ts).
  */
+import type { GoalTurn } from "../../lib/data-plane.js";
 import { isAgentInvocableBy } from "xyne-claw-shared";
 import { CONFIG } from "../../config.js";
 import { resolveAgentProviderConfigs, resolveSubagentProviderMode } from "../../lib/agent-provider-config.js";
@@ -210,6 +211,8 @@ export interface ChannelRunInput {
 export interface ChannelRun {
   body: Record<string, unknown>;
   sessionContext: SessionContext;
+  /** A /goal loop turn after the first (StartRunInput.goalTurn): the data plane writes its text. */
+  goalTurn?: GoalTurn;
 }
 
 export async function buildChannelRun(input: ChannelRunInput): Promise<ChannelRun> {
@@ -271,7 +274,10 @@ export async function buildChannelRun(input: ChannelRunInput): Promise<ChannelRu
 }
 
 export async function postChannelRun(run: ChannelRun): Promise<string> {
-  const started = await runFor(run.body, { userId: run.body.userId ? String(run.body.userId) : undefined });
+  const started = await runFor(run.body, {
+    userId: run.body.userId ? String(run.body.userId) : undefined,
+    ...(run.goalTurn ? { goalTurn: run.goalTurn } : {}),
+  });
   if (!started.ok) {
     const channel = run.sessionContext.channelDelivery?.channel ?? "channel";
     throw new Error(`${channel} run dispatch failed: ${started.error}`);

@@ -249,7 +249,6 @@ register(sandbox.sandboxDeliverFiles);
 register(sandbox.sandboxDestroy);
 register(sandbox.sandboxRepoSetup);
 register(sandbox.sandboxListProfiles);
-register(sandbox.sdlcRepositoryAccess);
 register(sandbox.gitRead);
 register(videoExplainer.createVideoExplainer);
 register(recordSkill.analyzeSkillRecording);

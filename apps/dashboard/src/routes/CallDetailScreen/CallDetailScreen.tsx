@@ -30,7 +30,7 @@ import { useAskAiTicketContext } from '../../hooks/useAskAiTicketContext';
 import { useCachedQuery } from '../../hooks/useCachedQuery';
 import { queries } from '../../zero/queries';
 import { cn } from '../../utils/classNames';
-import { meetNotetakerFallbackTitle } from '../../utils/meetNotetaker';
+import { hasSealedTranscript, meetNotetakerFallbackTitle } from '../../utils/meetNotetaker';
 import Tooltip from '../../components/ui/Tooltip/Tooltip';
 import { hasCallEnded, type Call } from '../CallHistoryScreen/callHistoryItem.utils';
 import { xyneAIActor } from '../../machines/xyneAIMachine';
@@ -274,7 +274,9 @@ export default function CallDetailScreen(): ReactElement {
   ] = useState(ORIGINAL_TRANSCRIPT_LANGUAGE);
   const [citationNonce, setCitationNonce] = useState(0);
   const [citationRef, setCitationRef] = useState<TranscriptPanelTarget | null>(null);
-  const hasTranscript = Boolean(call?.transcript);
+  // A sealed transcript leaves `transcript` empty (the backend never stores its text or a path to
+  // it on the call); the panel opens it in this browser all the same.
+  const hasTranscript = Boolean(call?.transcript) || hasSealedTranscript(call?.metadata);
   const transcript = useTranscriptTranslation({
     externalId: call?.externalId,
     language: selectedTranscriptLanguage,

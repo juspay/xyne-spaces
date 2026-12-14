@@ -9,6 +9,7 @@ import { MermaidBlock } from '../components/Markdown/MermaidBlock';
 import { FilesystemBlock } from '../components/Markdown/FilesystemBlock';
 import { D2Block } from '../components/Markdown/D2Block';
 import { lazyComponent } from './lazyComponent';
+import { AnswerImage } from '../components/Markdown/AnswerImage';
 import { ClawCitationGroup } from '../components/Chat/XyneAISidebar/components/ClawCitationGroup';
 import { ThreadCitationChip } from '../components/ui/MessageBubble/ThreadCitationChip';
 import { parseCiteGroupHref } from '../components/ui/TipTapExtensions/CitationMark';
@@ -233,6 +234,9 @@ export const createMarkdownComponents = (
 ): Components => ({
   // Override <code> — handles both inline and block (via className presence)
   code: (props: CodeProps): React.ReactElement => <CodeBlock {...props} messageId={messageId} />,
+
+  // Override <img>: only our own images load; a remote one becomes a link (AnswerImage).
+  img: AnswerImage,
 
   // Override <pre> to render a plain fragment — CodeBlock renders its own <pre>
   // internally, so we don't want a double-wrapped <pre><pre>.

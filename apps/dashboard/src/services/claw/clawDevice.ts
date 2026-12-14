@@ -5,12 +5,14 @@
  */
 import axios from 'axios';
 import {
+  cardRunSignature,
   connectionSignatureHeaders,
   currentDevice,
   deviceClient,
   forgetDevice,
   HttpError,
   toolSignature,
+  type CardClick,
   type ConnectionDelegation,
   type ConnectionFeature,
   type ConnectionOwner,
@@ -171,6 +173,20 @@ export function clawToolSignature(
   user: ClawPasskeyUser = signedInPasskeyUser(),
 ): Promise<string> {
   return signWithClawDevice(() => toolSignature(call), user);
+}
+
+/**
+ * The device signature that approves the run one card click starts (`runSignature` in the flow
+ * action): `click` on the card in `messageId`, in `conversationId`. Like a write, approves this
+ * browser first from the same click when it has to.
+ */
+export function clawCardRunSignature(
+  conversationId: string,
+  messageId: string,
+  click: CardClick,
+  user: ClawPasskeyUser = signedInPasskeyUser(),
+): Promise<string> {
+  return signWithClawDevice(() => cardRunSignature(conversationId, messageId, click), user);
 }
 
 /**
