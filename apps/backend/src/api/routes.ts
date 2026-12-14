@@ -391,8 +391,6 @@ import {
   markRead,
   me,
   meetBot,
-  meetBotLivekit,
-  meetBotStatus,
   meetCallback,
   meetTranscripts,
   memberCounts,
@@ -1906,10 +1904,6 @@ export const routes = implement(api, {
   },
   meet: {
     callback: meetCallback,
-  },
-  meetBot: {
-    status: meetBotStatus,
-    livekit: meetBotLivekit,
   },
   conversations: {
     claw: {

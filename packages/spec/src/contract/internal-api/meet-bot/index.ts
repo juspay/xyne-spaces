@@ -1,10 +1,11 @@
 import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
 
-// ── The Xyne Automatic Meet bot's callbacks (/meet-bot) ──
-// apps/meet-bot reports on a session the backend started (services/meetBotService.ts). Public:
-// the controller checks the bot's key (x-meet-bot-key) and the session's own callback token
-// (Authorization: Bearer), so a bot can only act on a session it was given.
+// ── The Xyne Automatic Meet bot's callbacks (/internal/meet-bot) ──
+// apps/meet-bot reports on a session the backend started (services/meetBotService.ts). Cluster-only
+// (/internal, not under /api); its login is the controller's: the bot's key (x-meet-bot-key) and
+// the session's own callback token (Authorization: Bearer), so a bot can only act on a session it
+// was given.
 
 const sessionParams = z.object({ sessionId: z.string().min(1).max(128) });
 

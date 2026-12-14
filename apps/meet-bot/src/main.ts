@@ -4,9 +4,17 @@
  */
 import { backendClient } from "./backendClient.js";
 import { loadConfig } from "./config.js";
+import { loadKmsSecrets } from "./kmsSecrets.js";
 import { log } from "./log.js";
 import { createBotServer } from "./server.js";
 import { MeetSession } from "./session.js";
+
+// In the cluster the API key and the SSO key pair arrive KMS-encrypted (kmsSecrets.ts).
+const fromKms = await loadKmsSecrets().catch((error: unknown) => {
+  log.error("kms_secrets_failed", { error: error instanceof Error ? error.message : String(error) });
+  process.exit(1);
+});
+if (fromKms.length > 0) log.info("kms_secrets_loaded", { names: fromKms });
 
 const config = loadConfig();
 const missing = [
