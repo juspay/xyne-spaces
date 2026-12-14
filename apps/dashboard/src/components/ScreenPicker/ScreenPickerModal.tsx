@@ -4,9 +4,9 @@ import { Monitor, AppWindow, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '../../utils/classNames';
 
-import { useTheme } from '../../hooks/useTheme';
 import { MACOS_PRIVACY_URLS } from '../../constants/permissions';
 import type { ScreenSource } from '../../types/electron';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 
 type Tab = 'screen' | 'window';
 
@@ -20,8 +20,6 @@ export function ScreenPickerModal(): React.ReactElement | null {
   const [activeTab, setActiveTab] = useState<Tab>('screen');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [shareAudio, setShareAudio] = useState(false);
-  const { theme } = useTheme();
-  const isDark = theme === 'midnight';
 
   const screenPicker = window.electronAPI?.screenPicker;
 
@@ -112,66 +110,42 @@ export function ScreenPickerModal(): React.ReactElement | null {
           </button>
         </div>
 
-        {/* Tabs — Slack-style underline */}
-        <div className='flex border-b border-border px-5 mt-3'>
-          <button
-            onClick={() => {
-              setActiveTab('screen');
+        {/* Tabs; the rule is an inset shadow so the active tab's bar sits on it */}
+        <div className='mt-3 px-5 shadow-[inset_0_-1px_0_0_--theme(--color-border)]'>
+          <Tabs
+            value={activeTab}
+            onValueChange={value => {
+              setActiveTab(value as Tab);
               setSelectedId(null);
             }}
-            data-track-category='screen-picker'
-            data-track-name='tab-screen'
-            className={cn(
-              'flex items-center gap-1.5 px-1 pb-2.5 mr-6 text-sm font-medium border-b-2 -mb-px transition-colors',
-              activeTab === 'screen'
-                ? 'border-blue-500 text-blue-600'
-                : 'border-transparent text-muted-foreground hover:text-foreground',
-            )}
           >
-            <Monitor className='w-3.5 h-3.5' />
-            Entire Screen
-            <span
-              className={cn(
-                'text-xs rounded-full px-1.5 py-0.5 tabular-nums',
-                activeTab === 'screen'
-                  ? isDark
-                    ? 'bg-blue-600/25 text-blue-400'
-                    : 'bg-blue-100 text-blue-600'
-                  : 'bg-muted text-muted-foreground',
-              )}
-            >
-              {screens.length}
-            </span>
-          </button>
-          <button
-            onClick={() => {
-              setActiveTab('window');
-              setSelectedId(null);
-            }}
-            data-track-category='screen-picker'
-            data-track-name='tab-window'
-            className={cn(
-              'flex items-center gap-1.5 px-1 pb-2.5 text-sm font-medium border-b-2 -mb-px transition-colors',
-              activeTab === 'window'
-                ? 'border-blue-500 text-blue-600'
-                : 'border-transparent text-muted-foreground hover:text-foreground',
-            )}
-          >
-            <AppWindow className='w-3.5 h-3.5' />
-            Window
-            <span
-              className={cn(
-                'text-xs rounded-full px-1.5 py-0.5 tabular-nums',
-                activeTab === 'window'
-                  ? isDark
-                    ? 'bg-blue-600/25 text-blue-400'
-                    : 'bg-blue-100 text-blue-600'
-                  : 'bg-muted text-muted-foreground',
-              )}
-            >
-              {windows.length}
-            </span>
-          </button>
+            <TabsList variant='line' size='lg' aria-label='Source type'>
+              <TabsTrigger
+                value='screen'
+                className='flex-none'
+                data-track-category='screen-picker'
+                data-track-name='tab-screen'
+              >
+                <Monitor data-icon='inline-start' />
+                Entire Screen
+                <span className='rounded-full bg-muted px-1.5 py-0.5 text-xs text-muted-foreground tabular-nums'>
+                  {screens.length}
+                </span>
+              </TabsTrigger>
+              <TabsTrigger
+                value='window'
+                className='flex-none'
+                data-track-category='screen-picker'
+                data-track-name='tab-window'
+              >
+                <AppWindow data-icon='inline-start' />
+                Window
+                <span className='rounded-full bg-muted px-1.5 py-0.5 text-xs text-muted-foreground tabular-nums'>
+                  {windows.length}
+                </span>
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
         </div>
 
         {/* Source grid */}

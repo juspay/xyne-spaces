@@ -52,6 +52,7 @@ import {
   repoHostPath,
   repoWebUrl,
 } from '../../components/Release/repoVisual';
+import { Tabs as UiTabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 
 // Type for board data passed from BoardEditScreen to BoardStageConfigScreen
 interface BoardData {
@@ -477,9 +478,10 @@ const ProjectDetailScreen = (): ReactElement => {
           </div>
 
           {/* Tabs Navigation */}
-          <div className='border-b border-border bg-background rounded-t-lg'>
-            <Tabs.Root value={activeTab} onValueChange={value => setActiveTab(value as TabValue)}>
-              <Tabs.List className='flex gap-0 px-6'>
+          {/* The rule is an inset shadow so the active tab's bar sits on it */}
+          <div className='rounded-t-lg bg-background px-6 shadow-[inset_0_-1px_0_0_--theme(--color-border)]'>
+            <UiTabs value={activeTab} onValueChange={value => setActiveTab(value as TabValue)}>
+              <TabsList variant='line' size='lg' aria-label='Project sections'>
                 <TabTrigger value='boards' icon={LayoutGrid} label='Boards' />
                 {fromReleaseManager ? (
                   <>
@@ -492,8 +494,8 @@ const ProjectDetailScreen = (): ReactElement => {
                     <TabTrigger value='release' icon={Rocket} label='Release' />
                   </>
                 )}
-              </Tabs.List>
-            </Tabs.Root>
+              </TabsList>
+            </UiTabs>
           </div>
 
           {/* Tab Content */}
@@ -1145,18 +1147,10 @@ const TabTrigger = ({
 }): ReactElement => {
   const Icon = icon;
   return (
-    <Tabs.Trigger
-      value={value}
-      className={cn(
-        'flex items-center gap-2 px-4 py-3 text-sm font-medium transition-colors border-b-2 -mb-px',
-        'text-muted-foreground border-transparent hover:text-foreground hover:border-muted',
-        'data-[state=active]:text-primary data-[state=active]:border-primary',
-        'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
-      )}
-    >
-      <Icon size={16} />
+    <TabsTrigger value={value} className='flex-none'>
+      <Icon data-icon='inline-start' />
       {label}
-    </Tabs.Trigger>
+    </TabsTrigger>
   );
 };
 

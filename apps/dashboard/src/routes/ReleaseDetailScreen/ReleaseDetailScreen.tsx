@@ -11,7 +11,7 @@ import {
   SquareArrowOutUpRight,
   Ticket as TicketIcon,
 } from 'lucide-react';
-import * as Tabs from '@radix-ui/react-tabs';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import {
   FormContextType,
@@ -40,7 +40,6 @@ import {
   filterGroupsByKind,
   buildChangeCountsByKey,
 } from '../../components/Release/releaseChanges.utils';
-import { cn } from '../../utils/classNames';
 import { formatDateNumeric } from '../../utils/dateUtils';
 import { Dialog } from '../../components/ui/Dialog';
 import Textarea from '../../components/ui/Textarea';
@@ -86,22 +85,14 @@ const ART_FILTER_LOAD_ALL = 1000;
 // ─── Tab trigger helper ───────────────────────────────────────────────────────
 const TabTrigger = ({
   value,
-  activeTab,
   children,
 }: {
   value: TabValue;
-  activeTab: TabValue;
   children: React.ReactNode;
 }): ReactElement => (
-  <Tabs.Trigger
-    value={value}
-    className={cn(
-      'px-4 py-2 text-sm font-medium',
-      activeTab === value ? 'border-b-2 border-primary text-foreground' : 'text-muted-foreground',
-    )}
-  >
+  <TabsTrigger value={value} className='flex-none'>
     {children}
-  </Tabs.Trigger>
+  </TabsTrigger>
 );
 
 const isTabValue = (value: unknown): value is TabValue =>
@@ -625,37 +616,35 @@ const ReleaseDetailScreen = (): ReactElement => {
             )}
 
             {/* Tabs */}
-            <Tabs.Root value={activeTab} onValueChange={v => setActiveTab(v as TabValue)}>
-              <Tabs.List className='inline-flex border-b border-border'>
-                <TabTrigger value='testing' activeTab={activeTab}>
-                  Dev Tickets
-                </TabTrigger>
-                <TabTrigger value='envs' activeTab={activeTab}>
+            <Tabs value={activeTab} onValueChange={v => setActiveTab(v as TabValue)}>
+              {/* The rule runs under the tabs only, as before; the active tab's bar sits on it */}
+              <TabsList
+                variant='line'
+                size='lg'
+                aria-label='Release sections'
+                className='shadow-[inset_0_-1px_0_0_--theme(--color-border)]'
+              >
+                <TabTrigger value='testing'>Dev Tickets</TabTrigger>
+                <TabTrigger value='envs'>
                   Envs
                   {envChangeCount > 0 && (
-                    <span className='ml-2 text-xs px-1.5 py-0.5 rounded bg-muted'>
-                      {envChangeCount}
-                    </span>
+                    <span className='text-xs px-1.5 py-0.5 rounded bg-muted'>{envChangeCount}</span>
                   )}
                 </TabTrigger>
-                <TabTrigger value='migrations' activeTab={activeTab}>
+                <TabTrigger value='migrations'>
                   Migrations
                   {migrationChangeCount > 0 && (
-                    <span className='ml-2 text-xs px-1.5 py-0.5 rounded bg-muted'>
+                    <span className='text-xs px-1.5 py-0.5 rounded bg-muted'>
                       {migrationChangeCount}
                     </span>
                   )}
                 </TabTrigger>
-                <TabTrigger value='timeline' activeTab={activeTab}>
-                  Timeline
-                </TabTrigger>
-                <TabTrigger value='releasenotes' activeTab={activeTab}>
-                  Release notes
-                </TabTrigger>
-              </Tabs.List>
+                <TabTrigger value='timeline'>Timeline</TabTrigger>
+                <TabTrigger value='releasenotes'>Release notes</TabTrigger>
+              </TabsList>
 
               {/* Dev Tickets tab */}
-              <Tabs.Content value='testing' className='mt-6 outline-hidden'>
+              <TabsContent value='testing' className='mt-6 outline-hidden'>
                 <div className='mb-3 flex flex-wrap justify-end gap-2'>
                   {canManageRelease && availableColumns.length > 0 && (
                     <DropdownMenu.Root>
@@ -820,34 +809,34 @@ const ReleaseDetailScreen = (): ReactElement => {
                     )}
                   </>
                 )}
-              </Tabs.Content>
+              </TabsContent>
 
-              <Tabs.Content value='envs' className='mt-6 outline-hidden space-y-6'>
+              <TabsContent value='envs' className='mt-6 outline-hidden space-y-6'>
                 <ChangeSections
                   groups={envsByApp}
                   kind='ENV'
                   emptyMessage='No env changes recorded for this release yet.'
                   valuesByChangeId={valuesByChangeId}
                 />
-              </Tabs.Content>
+              </TabsContent>
 
-              <Tabs.Content value='migrations' className='mt-6 outline-hidden space-y-6'>
+              <TabsContent value='migrations' className='mt-6 outline-hidden space-y-6'>
                 <ChangeSections
                   groups={migrationsByApp}
                   kind='MIGRATION'
                   emptyMessage='No migration changes recorded for this release yet.'
                   valuesByChangeId={valuesByChangeId}
                 />
-              </Tabs.Content>
+              </TabsContent>
 
               {/* Timeline tab — audit log of everything that happened on this
                   release (commit analyses, SubTicket creation, env/migration
                   captures, system events, canvas publishes). */}
-              <Tabs.Content value='timeline' className='mt-6 outline-hidden'>
+              <TabsContent value='timeline' className='mt-6 outline-hidden'>
                 <ReleaseTimeline events={timelineEvents} />
-              </Tabs.Content>
+              </TabsContent>
 
-              <Tabs.Content value='releasenotes' className='mt-6 outline-hidden'>
+              <TabsContent value='releasenotes' className='mt-6 outline-hidden'>
                 <div className='mb-4 flex items-start justify-between gap-3'>
                   <div>
                     <h3 className='text-sm font-semibold text-foreground'>Release Insights</h3>
@@ -893,8 +882,8 @@ const ReleaseDetailScreen = (): ReactElement => {
                     </p>
                   </div>
                 )}
-              </Tabs.Content>
-            </Tabs.Root>
+              </TabsContent>
+            </Tabs>
           </div>
         </div>
       </div>

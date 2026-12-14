@@ -28,6 +28,7 @@ import Input from '../../components/ui/Input/Input';
 import { AccessType } from '@xyne/shared';
 import { ResizableGroup, Panel, Separator } from '../../components/ui/Resizable/Resizable';
 import CanvasScreen from '../../components/Canvas/CanvasScreen';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 
 const ITEMS_PER_PAGE = 15;
 
@@ -438,30 +439,30 @@ const AppsScreen = (): ReactElement => {
               </Dialog>
 
               {/* View tabs */}
-              <div className='flex items-center gap-1 px-6 pt-3 border-b border-border bg-background'>
-                {VIEW_TABS.map(tab => (
-                  <button
-                    key={tab.value}
-                    type='button'
-                    onClick={() => handleSelectView(tab.value)}
-                    className={`px-3 py-2 text-sm font-medium border-b-2 -mb-px transition-colors ${
-                      view === tab.value
-                        ? 'border-primary text-foreground'
-                        : 'border-transparent text-muted-foreground hover:text-foreground'
-                    }`}
-                    data-track-category='Apps'
-                    data-track-name={`AppsView_${tab.value}`}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
+              {/* The rule is an inset shadow so the active tab's bar sits on it */}
+              <div className='flex items-end gap-1 px-6 pt-3 bg-background shadow-[inset_0_-1px_0_0_--theme(--color-border)]'>
+                <Tabs value={view} onValueChange={value => handleSelectView(value as AppsView)}>
+                  <TabsList variant='line' size='lg' aria-label='Apps views'>
+                    {VIEW_TABS.map(tab => (
+                      <TabsTrigger
+                        key={tab.value}
+                        value={tab.value}
+                        className='flex-none'
+                        data-track-category='Apps'
+                        data-track-name={`AppsView_${tab.value}`}
+                      >
+                        {tab.label}
+                      </TabsTrigger>
+                    ))}
+                  </TabsList>
+                </Tabs>
                 <button
                   type='button'
                   onClick={handleToggleGuide}
                   aria-label='About Xyne Apps'
                   aria-pressed={isGuideOpen}
                   title='About Xyne Apps'
-                  className={`ml-auto -mb-px flex items-center justify-center rounded-md px-1.5 py-2 transition-colors ${
+                  className={`ml-auto mb-1 flex items-center justify-center rounded-md px-1.5 py-1.5 transition-colors ${
                     isGuideOpen
                       ? 'bg-muted text-foreground'
                       : 'text-muted-foreground hover:bg-muted hover:text-foreground'

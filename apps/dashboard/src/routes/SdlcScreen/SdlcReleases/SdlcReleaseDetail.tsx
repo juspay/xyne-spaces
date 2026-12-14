@@ -61,6 +61,7 @@ import {
 } from './useSdlcReleases';
 import { InfoCard, RepoPill } from './SdlcReleasePrimitives';
 import { SdlcReleaseChanges } from './SdlcReleaseChanges';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 
 type DetailTab = 'tickets' | 'changes' | 'timeline';
 
@@ -532,22 +533,20 @@ function DetailTabs({
   onSelect: (tab: DetailTab) => void;
 }): ReactElement {
   return (
-    <div role='tablist' className='mt-6 flex shrink-0 flex-wrap gap-6 border-b border-border'>
-      {tabs.map(item => {
-        const selected = item.id === active;
-        return (
-          <button
+    // The rule is an inset shadow on the row so the active tab's bar sits on it. Too narrow a
+    // column now scrolls the row sideways instead of wrapping it; contain-inline-size keeps the
+    // row's natural width from widening the column.
+    <Tabs
+      value={active}
+      onValueChange={value => onSelect(value as DetailTab)}
+      className='mt-6 shrink-0 [contain:inline-size] shadow-[inset_0_-1px_0_0_--theme(--color-border)]'
+    >
+      <TabsList variant='line' size='lg' aria-label='Release sections'>
+        {tabs.map(item => (
+          <TabsTrigger
             key={item.id}
-            type='button'
-            role='tab'
-            aria-selected={selected}
-            onClick={() => onSelect(item.id)}
-            className={cn(
-              '-mb-px flex items-center gap-2 border-b-2 pb-2.5 text-[14.5px] transition-colors',
-              selected
-                ? 'border-primary font-semibold text-foreground'
-                : 'border-transparent font-medium text-muted-foreground hover:text-foreground',
-            )}
+            value={item.id}
+            className='flex-none'
             data-track-category={TRACK_CATEGORY}
             data-track-name='ReleaseDetailTabOpened'
             data-track-label={item.id}
@@ -558,10 +557,10 @@ function DetailTabs({
                 {item.count}
               </span>
             )}
-          </button>
-        );
-      })}
-    </div>
+          </TabsTrigger>
+        ))}
+      </TabsList>
+    </Tabs>
   );
 }
 

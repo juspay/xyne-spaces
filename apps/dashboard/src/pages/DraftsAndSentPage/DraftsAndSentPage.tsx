@@ -7,7 +7,7 @@ import SentPanel from '../../components/Chat/SentPanel/SentPanel';
 import DelayedMessagesPanel from '../../components/Chat/DelayedMessagesPanel/DelayedMessagesPanel';
 import { stateMachineActor } from '../../machines/stateMachine';
 import { usePendingDelayedMessagesCount } from '../../hooks/useUserDelayedMessages';
-import { cn } from '../../utils/classNames';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 
 type TabValue = 'drafts' | 'twin' | 'scheduled' | 'sent';
 
@@ -43,31 +43,25 @@ const DraftsAndSentPage = (): ReactElement => {
       </div>
 
       {/* Tab navigation */}
-      <div className='px-6 bg-background border-b border-border'>
-        <nav className='flex gap-6'>
-          {tabOptions.map(tab => (
-            <button
-              key={tab.value}
-              type='button'
-              onClick={() => handleTabChange(tab.value)}
-              data-testid={`drafts-sent-tab-${tab.value}`}
-              data-track-category='DRAFTS_AND_SENT_PAGE'
-              data-track-name={`switch-tab-${tab.value}`}
-              className={cn(
-                'relative py-3 text-sm font-medium transition-colors',
-                activeTab === tab.value
-                  ? 'text-foreground'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              {tab.label}
-              {tab.count !== undefined && <span className='ml-1'>{tab.count}</span>}
-              {activeTab === tab.value && (
-                <span className='absolute bottom-0 left-0 right-0 h-0.5 bg-gray-300 rounded-t-full' />
-              )}
-            </button>
-          ))}
-        </nav>
+      {/* The rule is an inset shadow so the active tab's bar sits on it */}
+      <div className='px-6 bg-background shadow-[inset_0_-1px_0_0_--theme(--color-border)]'>
+        <Tabs value={activeTab} onValueChange={value => handleTabChange(value as TabValue)}>
+          <TabsList variant='line' size='lg' aria-label='Drafts and scheduled'>
+            {tabOptions.map(tab => (
+              <TabsTrigger
+                key={tab.value}
+                value={tab.value}
+                className='flex-none'
+                data-testid={`drafts-sent-tab-${tab.value}`}
+                data-track-category='DRAFTS_AND_SENT_PAGE'
+                data-track-name={`switch-tab-${tab.value}`}
+              >
+                {tab.label}
+                {tab.count !== undefined && <span>{tab.count}</span>}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
       </div>
 
       <div data-testid='drafts-sent-content' className='flex-1 min-h-0 overflow-hidden'>

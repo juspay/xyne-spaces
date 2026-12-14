@@ -27,6 +27,7 @@ import {
 } from './bookmarksSidebarWidth';
 import { usePlatform } from '../../../hooks/usePlatform';
 import AppNavigator from '../../AppNavigator/AppNavigator';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 
 type BookmarksTab = 'all' | 'reminder' | 'complete';
 
@@ -283,36 +284,32 @@ const BookmarksPanel = (): ReactElement => {
             </h2>
           </div>
 
-          <div className='overflow-x-auto border-b border-border no-scrollbar -mx-4 px-4'>
-            <div className='flex items-center sm:justify-start min-w-max'>
-              {TAB_CONFIG.map(tab => {
-                const isCompleteFlashing =
-                  tab.id === 'complete' && isCompleteTabFlashing && activeTab !== 'complete';
+          {/* The rule is an inset shadow so the active tab's bar sits on it */}
+          <div className='-mx-4 px-4 shadow-[inset_0_-1px_0_0_--theme(--color-border)]'>
+            <Tabs value={activeTab} onValueChange={value => setActiveTab(value as BookmarksTab)}>
+              <TabsList variant='line' size='lg' aria-label='Bookmarks'>
+                {TAB_CONFIG.map(tab => {
+                  const isCompleteFlashing =
+                    tab.id === 'complete' && isCompleteTabFlashing && activeTab !== 'complete';
 
-                return (
-                  <button
-                    key={tab.id}
-                    type='button'
-                    onClick={(): void => setActiveTab(tab.id)}
-                    className={cn(
-                      'relative overflow-hidden px-1 py-2 flex items-center transition-colors cursor-pointer sm:px-4 justify-start border-b-2 text-muted-foreground',
-                      isCompleteFlashing
-                        ? 'border-transparent bg-blue-200/70 dark:bg-blue-500/25 rounded-md'
-                        : activeTab === tab.id
-                          ? 'text-primary border-primary'
-                          : 'text-muted-foreground border-transparent hover:text-foreground',
-                    )}
-                    data-testid={tab.testId}
-                    data-track-category='CHAT_BOOKMARK'
-                    data-track-name={tab.trackName}
-                  >
-                    <span className='relative z-10 text-xs sm:text-sm font-medium truncate'>
+                  return (
+                    <TabsTrigger
+                      key={tab.id}
+                      value={tab.id}
+                      className={cn(
+                        'flex-none',
+                        isCompleteFlashing && 'bg-blue-200/70 dark:bg-blue-500/25',
+                      )}
+                      data-testid={tab.testId}
+                      data-track-category='CHAT_BOOKMARK'
+                      data-track-name={tab.trackName}
+                    >
                       {tab.label}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
+                    </TabsTrigger>
+                  );
+                })}
+              </TabsList>
+            </Tabs>
           </div>
         </div>
 

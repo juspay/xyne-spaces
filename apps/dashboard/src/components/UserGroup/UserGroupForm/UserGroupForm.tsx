@@ -9,6 +9,7 @@ import type { UserGroup, User } from '@xyne/shared';
 import { queries } from '../../../zero/queries';
 import { useCachedQuery } from '../../../hooks/useCachedQuery';
 import { usePlatform } from '../../../hooks/usePlatform';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 
 interface UserGroupFormData {
   name: string;
@@ -192,38 +193,29 @@ export const UserGroupForm = ({
       )}
 
       {/* Tabs Header */}
-      <div className='border-b border-border px-6'>
-        <div className='flex gap-6'>
-          <Button
-            type='button'
-            variant='ghost'
-            onClick={() => setActiveTab('about')}
-            className={`py-3 px-1 border-b-2 font-medium text-sm transition-colors rounded-none ${
-              activeTab === 'about'
-                ? 'border-primary text-primary'
-                : 'border-transparent text-muted-foreground hover:text-foreground hover:border-input'
-            }`}
-            data-track-category='UserGroups'
-            data-track-name='SwitchToAboutTab'
-          >
-            About
-          </Button>
-          <Button
-            type='button'
-            variant='ghost'
-            onClick={() => setActiveTab('members')}
-            className={`py-3 px-1 border-b-2 font-medium text-sm transition-colors rounded-none ${
-              activeTab === 'members'
-                ? 'border-primary text-primary'
-                : 'border-transparent text-muted-foreground hover:text-foreground hover:border-input'
-            }`}
-            data-track-category='UserGroups'
-            data-track-name='SwitchToMembersTab'
-            data-testid='members-tab-btn'
-          >
-            Members
-          </Button>
-        </div>
+      {/* The rule is an inset shadow so the active tab's bar sits on it */}
+      <div className='px-6 shadow-[inset_0_-1px_0_0_--theme(--color-border)]'>
+        <Tabs value={activeTab} onValueChange={value => setActiveTab(value as 'about' | 'members')}>
+          <TabsList variant='line' size='lg' aria-label='User group sections'>
+            <TabsTrigger
+              value='about'
+              className='flex-none'
+              data-track-category='UserGroups'
+              data-track-name='SwitchToAboutTab'
+            >
+              About
+            </TabsTrigger>
+            <TabsTrigger
+              value='members'
+              className='flex-none'
+              data-track-category='UserGroups'
+              data-track-name='SwitchToMembersTab'
+              data-testid='members-tab-btn'
+            >
+              Members
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
       </div>
 
       {/* Tab Content */}

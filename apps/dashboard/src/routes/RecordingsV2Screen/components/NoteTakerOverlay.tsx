@@ -29,6 +29,7 @@ import {
 import { canvasService } from '../../../services/Canvas/canvasService';
 import type { RecordingVideoControls } from '../../../hooks/useRecordingStore';
 import { canShareScreen } from '../../../utils/recordingMedia';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -887,45 +888,29 @@ export function NoteTakerOverlay({
           <div className='flex min-h-0 flex-1 flex-col'>
             <AnimatePresence initial={false}>{isOffline && <OfflineStatusBar />}</AnimatePresence>
 
-            <div
-              className='flex h-9 shrink-0 items-stretch gap-1.5 border-b border-border px-4'
-              role='tablist'
-              aria-label='Recording content'
-            >
-              <Button
-                type='button'
-                variant='ghost'
-                role='tab'
-                aria-selected={activeTab === 'notes'}
-                onClick={() => handleTabSelect('notes')}
-                className={cn(
-                  'h-full rounded-none border-b-2 px-3 text-xs font-semibold shadow-none',
-                  activeTab === 'notes'
-                    ? 'border-foreground text-foreground hover:bg-transparent hover:text-foreground'
-                    : 'border-transparent text-muted-foreground hover:bg-transparent hover:text-foreground',
-                )}
-                data-track-category={TRACK_CATEGORY}
-                data-track-name='open_notes'
-              >
-                Notes
-              </Button>
-              <Button
-                type='button'
-                variant='ghost'
-                role='tab'
-                aria-selected={activeTab === 'transcript'}
-                onClick={() => handleTabSelect('transcript')}
-                className={cn(
-                  'h-full rounded-none border-b-2 px-3 text-xs font-semibold shadow-none',
-                  activeTab === 'transcript'
-                    ? 'border-foreground text-foreground hover:bg-transparent hover:text-foreground'
-                    : 'border-transparent text-muted-foreground hover:bg-transparent hover:text-foreground',
-                )}
-                data-track-category={TRACK_CATEGORY}
-                data-track-name='open_transcript'
-              >
-                Transcript
-              </Button>
+            {/* A compact overlay, so size sm; the tabs sit at the bottom of the 36px row so the
+                active bar lands on the rule (an inset shadow) */}
+            <div className='flex h-9 shrink-0 items-end px-4 shadow-[inset_0_-1px_0_0_--theme(--color-border)]'>
+              <Tabs value={activeTab} onValueChange={value => handleTabSelect(value as TabId)}>
+                <TabsList variant='line' size='sm' aria-label='Recording content'>
+                  <TabsTrigger
+                    value='notes'
+                    className='flex-none'
+                    data-track-category={TRACK_CATEGORY}
+                    data-track-name='open_notes'
+                  >
+                    Notes
+                  </TabsTrigger>
+                  <TabsTrigger
+                    value='transcript'
+                    className='flex-none'
+                    data-track-category={TRACK_CATEGORY}
+                    data-track-name='open_transcript'
+                  >
+                    Transcript
+                  </TabsTrigger>
+                </TabsList>
+              </Tabs>
             </div>
 
             <div

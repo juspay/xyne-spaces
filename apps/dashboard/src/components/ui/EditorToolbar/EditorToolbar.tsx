@@ -18,6 +18,7 @@ import {
 import { Highlighter } from 'lucide-react';
 import type { EditorToolbarProps } from './EditorToolbar.types';
 import { LinkDialog, useLinkDialog } from './LinkDialog';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 
 export const EditorToolbar: React.FC<EditorToolbarProps> = ({
   editor,
@@ -390,26 +391,33 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
               {imageOpen && (
                 <div className='absolute top-full left-0 mt-1 z-50 bg-popover border border-border rounded-xl shadow-lg w-64 overflow-hidden'>
                   {/* Tabs */}
-                  <div className='flex border-b border-border'>
-                    <button
-                      type='button'
-                      onClick={() => setImageTab('upload')}
-                      data-track-category='EDITOR_TOOLBAR'
-                      data-track-name='IMAGE_TAB_UPLOAD'
-                      className={`flex-1 py-2 text-xs font-medium transition-colors ${imageTab === 'upload' ? 'text-primary border-b-2 border-primary' : 'text-muted-foreground hover:text-foreground'}`}
+                  {/* Each tab fills half the popover; the rule is an inset shadow under them */}
+                  <Tabs
+                    value={imageTab}
+                    onValueChange={value => setImageTab(value as 'url' | 'upload')}
+                  >
+                    <TabsList
+                      variant='line'
+                      size='sm'
+                      aria-label='Image source'
+                      className='w-full shadow-[inset_0_-1px_0_0_--theme(--color-border)]'
                     >
-                      Upload
-                    </button>
-                    <button
-                      type='button'
-                      onClick={() => setImageTab('url')}
-                      data-track-category='EDITOR_TOOLBAR'
-                      data-track-name='IMAGE_TAB_URL'
-                      className={`flex-1 py-2 text-xs font-medium transition-colors ${imageTab === 'url' ? 'text-primary border-b-2 border-primary' : 'text-muted-foreground hover:text-foreground'}`}
-                    >
-                      URL
-                    </button>
-                  </div>
+                      <TabsTrigger
+                        value='upload'
+                        data-track-category='EDITOR_TOOLBAR'
+                        data-track-name='IMAGE_TAB_UPLOAD'
+                      >
+                        Upload
+                      </TabsTrigger>
+                      <TabsTrigger
+                        value='url'
+                        data-track-category='EDITOR_TOOLBAR'
+                        data-track-name='IMAGE_TAB_URL'
+                      >
+                        URL
+                      </TabsTrigger>
+                    </TabsList>
+                  </Tabs>
 
                   <div className='p-3'>
                     {imageTab === 'upload' ? (
