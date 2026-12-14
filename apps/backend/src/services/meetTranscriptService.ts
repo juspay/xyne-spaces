@@ -1,5 +1,5 @@
 import { AuthProvider } from '@xyne/shared';
-import { processMeetTranscriptAsOwner, storeMeetTranscriptAsOwner, storeSealedMeetTranscriptAsOwner } from '@/bypassAcl/meetTranscriptServices';
+import { processMeetTranscriptAsOwner, storeMeetTranscriptAsOwner } from '@/bypassAcl/meetTranscriptServices';
 import { forEachWorkspace } from '@/bypassAcl/tenantUtils';
 import { getUserIdentityData, identityRequest } from '@/bypassAcl/userServices';
 import { runInRequestContext } from '@/database/tenant/context';
@@ -377,7 +377,9 @@ class MeetTranscriptService {
       if (!full || full.transcript) return false;
       let lines: number;
       if (result.state === 'sealed') {
-        const stats = await storeSealedMeetTranscriptAsOwner(full, result.pages, result.names);
+        const stats = await this.asOrganiser(full, () =>
+          transcriptService.storeSealedMeetTranscript(full.externalId, full.workspaceId, result.pages, result.names),
+        );
         if (!stats) {
           logger.info(`${TAG} not_ready`, { ...log, reason: 'no_transcript', transcript: 'sealed' });
           return false;
