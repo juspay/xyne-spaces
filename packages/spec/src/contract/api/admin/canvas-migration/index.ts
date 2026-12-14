@@ -45,17 +45,23 @@ export const canvasMigration = route('/canvas-migration', {
       stopped: z.boolean(),
     }),
   },
-  /** Body `{ canvasIds, dryRun?: true }`: writes the M1 backup back. A canvas edited since is left in `conflicts`; 409 only when all are. */
+  /**
+   * Body `{ canvasIds | userIds, dryRun?: true, cursor?, limit?: 50 }`: writes the M1 backup back. A canvas edited since is left in
+   * `conflicts`; 409 only when all given canvasIds are. userIds: one page of their canvases, pass `nextCursor` back.
+   */
   restore: {
     method: 'POST',
     path: '/restore',
-    body: z.object({ canvasIds: z.array(z.string()).min(1).max(100), dryRun: z.unknown().optional() }),
+    body: z.object({ canvasIds: z.unknown().optional(), userIds, cursor: z.unknown().optional(), limit: z.unknown().optional(), dryRun: z.unknown().optional() }),
     response: z.object({
       success: z.literal(true),
       dryRun: z.boolean(),
       restored: z.array(z.string()),
       conflicts: z.array(z.string()),
+      noBackup: z.array(z.string()),
       failures: z.array(z.object({ canvasId: z.string(), error: z.string() })),
+      nextCursor: z.string().nullable(),
+      done: z.boolean(),
     }),
   },
   /** Sets `canvas-migration:stop`: every run stops before its next item. */
@@ -130,13 +136,13 @@ export const canvasMigration = route('/canvas-migration', {
     }),
   },
   /**
-   * Body `{ dryRun?: true, cursor?, limit?: 200 }`: one page of canvases. Fixes store keys recorded wrong on 2026-12-01
+   * Body `{ dryRun?: true, cursor?, limit?: 200, canvasIds? }`: one page of canvases. Fixes store keys recorded wrong on 2026-12-01
    * (the doc's object names another key). The dry run only counts docs whose object names a key.
    */
   docKeyRepair: {
     method: 'POST',
     path: '/doc-key-repair',
-    body: z.object({ dryRun: z.unknown().optional(), cursor: z.unknown().optional(), limit: z.unknown().optional() }),
+    body: z.object({ dryRun: z.unknown().optional(), cursor: z.unknown().optional(), limit: z.unknown().optional(), canvasIds: z.unknown().optional() }),
     response: z.object({
       success: z.literal(true),
       dryRun: z.boolean(),

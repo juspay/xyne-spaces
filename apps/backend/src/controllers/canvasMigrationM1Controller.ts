@@ -43,11 +43,17 @@ export const canvasMigrationStatus = controller(api.admin.canvasMigration.status
 
 /** POST /admin/canvas-migration/restore */
 export const canvasMigrationRestore = controller(api.admin.canvasMigration.restore, { checks: backfillAdmin }, async (input) => {
-  const opts = parseInput(z.object({ canvasIds: z.array(z.string()).min(1).max(100), dryRun: z.boolean().default(true) }), input.body);
+  const opts = parseInput(z.object({
+    canvasIds: z.array(z.string().min(1)).min(1).max(100).optional(),
+    userIds,
+    cursor: z.string().nullable().default(null),
+    limit: z.number().int().min(1).max(100).default(50),
+    dryRun: z.boolean().default(true),
+  }).refine(o => !o.canvasIds !== !o.userIds, { message: 'Give canvasIds or userIds, not both' }), input.body ?? {});
   logger.info('[canvas-migration] m1 restore called', { actorId: input.user?.id, ...opts });
   const result = await restoreM1(opts);
   logger.info('[canvas-migration] m1 restore', result);
-  if (result.conflicts.length === opts.canvasIds.length) throw new AppError(`Edited after the migration, not restored: ${result.conflicts.join(', ')}`, 409, 'CANVAS_REV_CONFLICT');
+  if (opts.canvasIds && result.conflicts.length === opts.canvasIds.length) throw new AppError(`Edited after the migration, not restored: ${result.conflicts.join(', ')}`, 409, 'CANVAS_REV_CONFLICT');
   return { success: true as const, ...result };
 });
 

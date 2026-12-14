@@ -230,6 +230,7 @@ export const CollaborativeCanvasEditor = forwardRef<
       collaborators,
       connectionStatus,
       isReadOnly,
+      canEdit,
       connectionFailed,
       isReconnecting,
       reconnect,
@@ -583,6 +584,7 @@ export const CollaborativeCanvasEditor = forwardRef<
       migrationEnabled,
       awareness,
       canWrite: !isReadOnly,
+      canEdit,
       ready: canReplace,
       replaceBlocks: replaceDbBlocks,
     });

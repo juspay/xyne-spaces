@@ -148,7 +148,8 @@ export async function replaceBlocksDiff(canvasId: string, blocks: BlockNoteBlock
   const fragment = doc.getXmlFragment(YSWEET_XML_FRAGMENT);
   doc.transact(() => {
     fragment.delete(0, fragment.length);
-    getServerEditor().blocksToYXmlFragment(blocks as never, fragment);
+    // [] would leave an empty <blockgroup>: a new canvas's doc stays empty, so the copy fill can write it.
+    if (blocks.length > 0) getServerEditor().blocksToYXmlFragment(blocks as never, fragment);
   });
   // a diff, so Enc remaps only this write's client ids.
   return { state, diff: Y.encodeStateAsUpdate(doc, sv), empty: isEmptyDoc(state) };

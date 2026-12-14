@@ -121,9 +121,9 @@ export async function createYSweetDocKey(docId: string, knownWorkspaceId?: strin
  * never encrypted with, and the by-id lookup returns it. Asking by the object's keySha256 makes Enc replace that row
  * (the old one kept as `<docId>_REDACTED`); a correct row is left as it is. TODO: remove with the fallback above.
  */
-export async function repairYSweetDocKeys(opts: { dryRun: boolean; cursor: string | null; limit: number }) {
+export async function repairYSweetDocKeys(opts: { dryRun: boolean; cursor: string | null; limit: number; canvasIds?: string[] }) {
   if (!config.enc.enableStorageEncryption) throw new Error('ENABLE_STORAGE_ENCRYPTION is off: y-sweet docs have no store keys');
-  const canvases = await readCanvasDocIdPage(opts.cursor, opts.limit);
+  const canvases = await readCanvasDocIdPage(opts.cursor, opts.limit, { canvasIds: opts.canvasIds });
   const result = { docs: 0, withKeySha256: 0, alreadyCorrect: 0, repaired: [] as string[], failed: [] as { docId: string; error: string }[] };
   const one = async (workspaceId: string, docId: string) => {
     result.docs++;

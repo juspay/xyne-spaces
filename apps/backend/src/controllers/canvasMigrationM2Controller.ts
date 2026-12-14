@@ -51,7 +51,12 @@ export const canvasMigrationSweep = controller(api.admin.canvasMigration.sweep, 
 
 export const canvasMigrationDocKeyRepair = controller(api.admin.canvasMigration.docKeyRepair, { checks: backfillAdmin }, async (input) => {
   const opts = parseInput(
-    z.object({ dryRun: z.boolean().default(true), cursor: z.string().nullable().default(null), limit: z.number().int().min(1).max(500).default(200) }),
+    z.object({
+      dryRun: z.boolean().default(true),
+      cursor: z.string().nullable().default(null),
+      limit: z.number().int().min(1).max(500).default(200),
+      canvasIds: z.array(z.string().min(1)).min(1).max(100).optional(),
+    }),
     input.body ?? {},
   );
   logger.info('[canvas-migration] doc key repair called', { actorId: input.user?.id, ...opts });

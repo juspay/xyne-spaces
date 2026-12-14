@@ -1,6 +1,6 @@
 import { isEncryptedBlob, stateHash } from '@xyne/shared/crypto/canvasBlob';
 import { canvasContentRev, isCanvasMigrating } from '@xyne/shared/zero/mutators';
-import { canvasRevConflict, getCanvasMigrationBackup, restoreCanvasMigrationVersion, restoreCanvasRow } from '@/bypassAcl/canvasMigrationServices';
+import { canvasRevConflict, getCanvasMigrationBackup, hasCanvasMigrationBackup, readCanvasDocIdPage, restoreCanvasMigrationVersion, restoreCanvasRow } from '@/bypassAcl/canvasMigrationServices';
 import { AppError } from '@/middleware/errorHandler';
 import type { BlockNoteBlock } from '@/types/blockNoteTypes';
 import { replaceBlocksDiff, withCanvasWriteLock } from '@/utils/canvasContentWriter';
@@ -15,15 +15,22 @@ const withoutRev = (c: unknown) => JSON.stringify(c && typeof c === 'object' && 
 /**
  * The row content, isCollaborative and versions as backed up, only while the row and the y-sweet doc are as M1 left them
  * (done.json), else listed in `conflicts`. No done.json (M1 stopped half way, or a rerun over an older backup): conflict.
+ * With userIds: one page of the canvases they created, M1 never backed up in `noBackup`.
  */
-export async function restoreM1(opts: { canvasIds: string[]; dryRun: boolean }) {
+export async function restoreM1(opts: { canvasIds?: string[]; userIds?: string[]; cursor: string | null; limit: number; dryRun: boolean }) {
+  const page = opts.userIds ? await readCanvasDocIdPage(opts.cursor, opts.limit, { userIds: opts.userIds }) : null;
   const restored: string[] = [];
   const conflicts: string[] = [];
+  const noBackup: string[] = [];
   const failures: Array<{ canvasId: string; error: string }> = [];
-  for (const canvasId of opts.canvasIds) {
+  for (const canvasId of page ? page.map(c => c.id) : (opts.canvasIds ?? [])) {
     try {
       const row = await readCanvasRow(canvasId);
       if (!row) throw new Error('no canvas row');
+      if (!(await hasCanvasMigrationBackup(row.workspaceId, backupPath(canvasId, 'canvas-row.json')))) {
+        noBackup.push(canvasId);
+        continue;
+      }
       const read = (file: Parameters<typeof backupPath>[1]) => getCanvasMigrationBackup(row.workspaceId, backupPath(canvasId, file));
       const backup = JSON.parse((await read('canvas-row.json')).toString('utf8')) as Backup;
       const state = new Uint8Array(await read('state.bin'));
@@ -66,5 +73,6 @@ export async function restoreM1(opts: { canvasIds: string[]; dryRun: boolean }) 
       else failures.push({ canvasId, error: error instanceof AppError && error.code ? `${error.code}: ${error.message}` : error instanceof Error ? error.message : String(error) });
     }
   }
-  return { dryRun: opts.dryRun, restored, conflicts, failures };
+  const nextCursor = page ? (page.at(-1)?.id ?? opts.cursor) : null;
+  return { dryRun: opts.dryRun, restored, conflicts, noBackup, failures, nextCursor, done: !page || page.length < opts.limit };
 }

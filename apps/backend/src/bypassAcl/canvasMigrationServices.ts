@@ -64,10 +64,15 @@ export function putCanvasMigrationBackup(workspaceId: string, path: string, body
       await backupStore().uploadFileV2(body, { path, contentType, ifNotExists: true });
       return true;
     } catch (error) {
-      if (!isPreconditionFailed(error)) throw error;
+      // objectCreator can't replace, so GCS may answer 403 instead of 412 when the backup is there.
+      if (!isPreconditionFailed(error) && !(await backupStore().fileExists(path))) throw error;
       return false;
     }
   });
+}
+
+export function hasCanvasMigrationBackup(workspaceId: string, path: string): Promise<boolean> {
+  return inWorkspace(['Canvas'], M1_REASON, inCanvasWorkspace(workspaceId), () => backupStore().fileExists(path));
 }
 
 export function getCanvasMigrationBackup(workspaceId: string, path: string): Promise<Buffer> {
@@ -123,10 +128,10 @@ export function readCanvasMigrationRow(canvasId: string) {
 }
 
 /** A page of canvases by id with every doc id they may have (legacy view/edit access ids), for the store key repair. */
-export function readCanvasDocIdPage(cursor: string | null, take: number) {
-  return asSystem(['Canvas'], 'y-sweet store key repair walks every canvas', async () =>
+export function readCanvasDocIdPage(cursor: string | null, take: number, only: { canvasIds?: string[]; userIds?: string[] } = {}) {
+  return asSystem(['Canvas'], 'canvas store key repair and migration restore walk canvases', async () =>
     await db.canvas.findMany({
-      where: cursor ? { id: { gt: cursor } } : {},
+      where: { AND: [cursor ? { id: { gt: cursor } } : {}, only.canvasIds ? { id: { in: only.canvasIds } } : {}, byCreator(only.userIds)] },
       orderBy: { id: 'asc' },
       take,
       select: { id: true, workspaceId: true, viewAccessId: true, editAccessId: true },
