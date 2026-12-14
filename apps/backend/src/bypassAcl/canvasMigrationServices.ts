@@ -5,6 +5,7 @@ import { config } from '@/config/env';
 import { DatabaseClient, db } from '@/database/client';
 import { SYSTEM_USER_ID } from '@/database/tenant/context';
 import { AppError } from '@/middleware/errorHandler';
+import { getEncryptionProvider } from '@/services/encryption';
 import { getStorageService } from '@/services/storage';
 import { asSystem, inWorkspace, transaction } from './base';
 
@@ -49,22 +50,53 @@ export function restoreCanvasRow(workspaceId: string, canvasId: string, content:
 
 export const canvasRevConflict = () => new AppError('The canvas content changed; read it again and retry', 409, 'CANVAS_REV_CONFLICT');
 
-// one canvas of M1 or its restore, in the canvas's workspace: its versions, and the backup's migration backup key
+// one canvas of M1 or its restore, in the canvas's workspace: its versions and its backup
 const M1_REASON = 'canvas migration M1: one canvas, admin checked by the route';
 const inCanvasWorkspace = (workspaceId: string) => ({ userId: SYSTEM_USER_ID, workspaceId, auditUserId: null });
 
+const BACKUP_KEY = 'WORKSPACE_CANVAS_BACKUP';
+// Enc refuses a body over 30 MB, and a part grows about 1.8x (base64, then encrypted and base64 again).
+const BACKUP_PART_BYTES = 8 * 1024 * 1024;
+const backupKeyReady = new Set<string>();
+
 function backupStore() {
   if (!config.gcs.canvasBackupBucketName) throw new Error('GCS_CANVAS_BACKUP_BUCKET_NAME is not set');
-  // the backup of a legacy canvas is plaintext: Enc seals it under the workspace's migration backup key
-  if (!config.enc.enableStorageEncryption) throw new Error('The canvas migration backup needs ENABLE_STORAGE_ENCRYPTION');
+  // the backup of a legacy canvas is plaintext; with these off, encryptBatch and decryptBatch pass it through
+  if (!config.enc.enableDbEncryption || !config.enc.enableDbDecryption) {
+    throw new Error('The canvas migration backup needs ENABLE_DB_ENCRYPTION and ENABLE_DB_DECRYPTION');
+  }
   return getStorageService(config.gcs.canvasBackupBucketName);
+}
+
+/** `{ parts }`: the file in BACKUP_PART_BYTES slices, each base64 and encrypted under the workspace backup key, one call per part. */
+async function encryptBackup(workspaceId: string, body: Buffer): Promise<Buffer> {
+  const enc = getEncryptionProvider();
+  if (!backupKeyReady.has(workspaceId)) {
+    const { orgId } = await db.workspace.findUniqueOrThrow({ where: { id: workspaceId }, select: { orgId: true } });
+    await enc.provisionEntity({ entityId: workspaceId, orgId, entityType: BACKUP_KEY });
+    backupKeyReady.add(workspaceId);
+  }
+  const parts: string[] = [];
+  for (let at = 0; at === 0 || at < body.length; at += BACKUP_PART_BYTES) {
+    const value = body.subarray(at, at + BACKUP_PART_BYTES).toString('base64');
+    parts.push((await enc.encryptBatch([{ value, entityId: workspaceId, entityType: BACKUP_KEY }]))[0]!);
+  }
+  return Buffer.from(JSON.stringify({ parts }));
+}
+
+async function decryptBackup(stored: Buffer): Promise<Buffer> {
+  const { parts } = JSON.parse(stored.toString('utf8')) as { parts: string[] };
+  const out: Buffer[] = [];
+  for (const part of parts) out.push(Buffer.from((await getEncryptionProvider().decryptBatch([part]))[0]!, 'base64'));
+  return Buffer.concat(out);
 }
 
 /** G1: the first backup file is never overwritten, so a rerun keeps the original. False when it was already there. */
 export function putCanvasMigrationBackup(workspaceId: string, path: string, body: Buffer, contentType: string): Promise<boolean> {
-  return inWorkspace(['Canvas'], M1_REASON, inCanvasWorkspace(workspaceId), async () => {
+  return inWorkspace(['Canvas', 'Workspace'], M1_REASON, inCanvasWorkspace(workspaceId), async () => {
     try {
-      await backupStore().uploadFileV2(body, { path, contentType, ifNotExists: true });
+      const store = backupStore();
+      await store.uploadFileV2(await encryptBackup(workspaceId, body), { path, contentType, ifNotExists: true });
       return true;
     } catch (error) {
       // objectCreator can't replace, so GCS may answer 403 instead of 412 when the backup is there.
@@ -79,7 +111,7 @@ export function hasCanvasMigrationBackup(workspaceId: string, path: string): Pro
 }
 
 export function getCanvasMigrationBackup(workspaceId: string, path: string): Promise<Buffer> {
-  return inWorkspace(['Canvas'], M1_REASON, inCanvasWorkspace(workspaceId), () => backupStore().getFileBuffer(path));
+  return inWorkspace(['Canvas'], M1_REASON, inCanvasWorkspace(workspaceId), async () => decryptBackup(await backupStore().getFileBuffer(path)));
 }
 
 /** Every column restore needs to create a version M1 deleted. */

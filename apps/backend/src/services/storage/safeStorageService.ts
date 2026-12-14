@@ -25,7 +25,6 @@ import {
   collect,
   MAX_HEADER_LENGTH,
   decryptFile,
-  readWholeContainer,
   reencryptFileForClient,
   reencryptFileRangeForClient,
   sealFile,
@@ -50,15 +49,7 @@ type SafeStorageOptions = {
   decryptReads: boolean;
   /** Plaintext bytes per chunk of a newly encrypted file. */
   chunkSize: number;
-  /** A bucket whose whole objects the server reads through its own encryption-service route. */
-  serverReads?: ServerReadBucket;
 };
-
-/**
- * `canvasVersion`: `{canvasId}/{versionId}.json`, opened only while it holds that canvas's sealed blob.
- * `migrationBackup`: written under the workspace's migration backup key, which only the canvas migration restore opens.
- */
-export type ServerReadBucket = 'migrationBackup';
 
 /** Where an encrypted object's plaintext lies, for range reads. */
 export type EncryptedLayout = {
@@ -159,7 +150,7 @@ export class SafeStorageService implements StorageService {
   async getObject(path: string): Promise<ObjectRead | null> {
     const stored = await this.storedAs(path);
     if (stored.kind !== 'container') return this.inner.getObject(path, csekKey(stored));
-    const reader = containerReader(path, this.options.serverReads);
+    const reader = containerReader(path);
     const read = await this.inner.getObject(path);
     if (!read) return null;
     // The size GCS reports is the stored container's, not the file's.
@@ -224,7 +215,6 @@ export class SafeStorageService implements StorageService {
       workspaceId: requireWorkspaceId(),
       caller: clientFileCaller(),
       chunkSize: this.options.chunkSize,
-      ...(this.options.serverReads === 'migrationBackup' ? { purpose: 'migrationBackup' as const } : {}),
     });
   }
 
@@ -235,7 +225,7 @@ export class SafeStorageService implements StorageService {
   }
 
   private async openContainer(path: string): Promise<Readable> {
-    const reader = containerReader(path, this.options.serverReads);
+    const reader = containerReader(path);
     return openForReader((await this.inner.createReadStream(path)) as AsyncIterable<Buffer>, reader);
   }
 
@@ -310,20 +300,16 @@ function readerCaller(path: string): TransitCaller {
 }
 
 /** How a request reads a whole container. */
-type ContainerReader =
-  | { as: 'transitContainer'; caller: TransitCaller }
-  | { as: 'plaintext' }
-  | { as: ServerReadBucket };
+type ContainerReader = { as: 'transitContainer'; caller: TransitCaller } | { as: 'plaintext' };
 
 /**
- * A clientFileEncryption request reads a container under its transit key. A server read of a
- * `serverReads` bucket goes through that bucket's route. Any other reader gets plaintext while API
- * client encryption is off (clients then send and get files as plaintext), and is refused while it is on.
+ * A clientFileEncryption request reads a container under its transit key. Any other reader gets
+ * plaintext while API client encryption is off (clients then send and get files as plaintext),
+ * and is refused while it is on.
  */
-function containerReader(path: string, serverReads?: ServerReadBucket): ContainerReader {
+function containerReader(path: string): ContainerReader {
   const caller = clientFileCaller();
   if (caller) return { as: 'transitContainer', caller };
-  if (serverReads) return { as: serverReads };
   if (!config.enc.apiClientEncryptionEnabled) return { as: 'plaintext' };
   throw new Error(`Encrypted file can only be read by a client that decrypts it: ${path}`);
 }
@@ -331,14 +317,7 @@ function containerReader(path: string, serverReads?: ServerReadBucket): Containe
 function openForReader(source: AsyncIterable<Buffer>, reader: ContainerReader): Readable {
   const workspaceId = requireWorkspaceId();
   if (reader.as === 'transitContainer') return reencryptFileForClient(source, { workspaceId, caller: reader.caller });
-  if (reader.as === 'plaintext') return decryptFile(source, { workspaceId });
-  return Readable.from(serverRead(source, workspaceId));
-}
-
-async function* serverRead(source: AsyncIterable<Buffer>, workspaceId: string): AsyncGenerator<Buffer> {
-  const container = await readWholeContainer(source);
-  const provider = getEncryptionProvider();
-  yield await provider.openMigrationBackupObject({ workspaceId, ...container });
+  return decryptFile(source, { workspaceId });
 }
 
 /** New files go under their workspace's storage key, so a write without a workspace fails. */

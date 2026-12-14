@@ -265,9 +265,6 @@ export type ApplyCanvasMarkdownInput = { workspaceId: string; canvasId: string; 
 /** A canvas's live doc as y-sweet returns it (`state`: encrypted Yjs v1 update, base64), or plain legacy `blocks`. */
 export type ComposeCanvasInput = { workspaceId: string; canvasId: string } & ({ state: string } | { blocks: unknown[] });
 
-/** A whole stored object of the canvas migration backup bucket. */
-export type OpenMigrationBackupObjectInput = { workspaceId: string; header: string; chunks: FileChunk[] };
-
 export type BuildCanvasReplyInput = {
   workspaceId: string;
   canvasId: string;
@@ -401,8 +398,6 @@ export type SealFileChunksInput = TransitCaller & {
   sourceHeader?: string;
   /** Plaintext bytes per chunk, for the first call of a plaintext file. */
   chunkSize?: number;
-  /** `migrationBackup`: under the workspace's canvas migration backup key, which only the restore opens. Plaintext chunks only. */
-  purpose?: 'migrationBackup';
   chunks: FileChunk[];
 };
 
@@ -662,6 +657,4 @@ export interface EncryptionProvider {
   applyCanvasMarkdown(input: ApplyCanvasMarkdownInput): Promise<{ update: string }>;
   /** Enc's compose-batch in canvas mode: `{ v: 1, blocks, markdown }` sealed, with the blocks' `contentHash`. A head or a version. */
   composeCanvas(input: ComposeCanvasInput): Promise<{ content: CanvasBlobEnvelope }>;
-  /** A migration backup object's bytes, for the restore job. */
-  openMigrationBackupObject(input: OpenMigrationBackupObjectInput): Promise<Buffer>;
 }

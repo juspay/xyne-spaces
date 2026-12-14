@@ -2,7 +2,7 @@ import { createStorageService, setStorageLogger, type StorageConfig, type Storag
 import { config } from '../../config/env';
 import { logger } from '../../utils/logger';
 import { withRetry } from '../../utils/retry';
-import { SafeStorageService, type ServerReadBucket } from './safeStorageService';
+import { SafeStorageService } from './safeStorageService';
 
 setStorageLogger(logger);
 
@@ -47,15 +47,10 @@ function buildStorageConfig(): StorageConfig {
  * is wrapped in SafeStorageService, so a file written through getStorageService() is encrypted
  * under its workspace storage key unless its bucket is listed here.
  */
-const UNENCRYPTED_BUCKETS: ReadonlyMap<string, string> = new Map<string, string>(
-  config.gcs.canvasVersionsBucketName ? [[config.gcs.canvasVersionsBucketName, 'each canvas version is already a CanvasContentKey blob']] : [],
-);
-
-function serverReads(bucketName: string): ServerReadBucket | undefined {
-  if (!bucketName) return undefined;
-  if (bucketName === config.gcs.canvasBackupBucketName) return 'migrationBackup';
-  return undefined;
-}
+const UNENCRYPTED_BUCKETS: ReadonlyMap<string, string> = new Map<string, string>([
+  [config.gcs.canvasVersionsBucketName, 'each canvas version is already a CanvasContentKey blob'],
+  [config.gcs.canvasBackupBucketName, 'each canvas migration backup is encrypted under its workspace backup key before upload'],
+].filter((entry): entry is [string, string] => !!entry[0]));
 
 function withEncryption(service: StorageService, bucketName: string): StorageService {
   const { enableStorageEncryption, enableStorageDecryption, storageFileChunkSize } = config.enc;
@@ -66,7 +61,6 @@ function withEncryption(service: StorageService, bucketName: string): StorageSer
     // Objects this process encrypts must stay readable by it.
     decryptReads: enableStorageEncryption || enableStorageDecryption,
     chunkSize: storageFileChunkSize,
-    serverReads: serverReads(bucketName),
   });
 }
 
