@@ -16,6 +16,7 @@ import { db } from '@/database/client';
 import { WebClient } from '@slack/web-api';
 import { logger } from '@/utils/logger';
 import { slackDeskService } from '@/services/slackDeskService';
+import { emitEmailSent } from '@/automations/triggers/email-sent.trigger';
 import { authorizeAppDeskManager } from '@/api/integrations/app-desk.controller';
 import { assertChannelMembershipOf } from '@/utils/channelMembership';
 import {
@@ -149,6 +150,7 @@ export const replyFromSlackDesk = controller(api.integrations.slackDesk.reply, a
         userId,
         attachmentIds: ids,
       });
+      void emitEmailSent(result.emailId);
 
       return result;
     } catch (error) {
