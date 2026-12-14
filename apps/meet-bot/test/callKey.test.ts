@@ -41,6 +41,8 @@ describe("the call key", () => {
     const options = e2eeOptions("abc");
     expect(Buffer.from(options.keyProviderOptions.sharedKey!).toString("utf8")).toBe("abc");
     expect(options.keyProviderOptions.ratchetWindowSize).toBe(0);
+    // Fields the FFI requires though rtc-node's types leave them out: connect fails without them.
+    expect(options.keyProviderOptions).toMatchObject({ keyRingSize: 16, keyDerivationFunction: 0, failureTolerance: -1 });
   });
 
   it("checks the transit key settings and never echoes the key in errors", () => {

@@ -16,6 +16,11 @@ export const CAPTURE_SAMPLE_RATE = 48_000;
 // LiveKit takes audio in 10 ms frames.
 const FRAME_SAMPLES = CAPTURE_SAMPLE_RATE / 100;
 
+/** livekit.proto.KeyProviderOptions.key_ring_size, as the Python SDK's DEFAULT_KEY_RING_SIZE. */
+const KEY_RING_SIZE = 16;
+/** livekit.proto.KeyDerivationFunction.PBKDF2, as every other participant (the key string through PBKDF2). */
+const PBKDF2 = 0;
+
 /**
  * End-to-end encryption with the call's key, as every other participant of the call uses it
  * (the dashboard's key provider, the transcription agent's shared_key): the key string's
@@ -23,15 +28,17 @@ const FRAME_SAMPLES = CAPTURE_SAMPLE_RATE / 100;
  */
 export function e2eeOptions(callKey: string): E2EEOptions {
   if (!callKey) throw new Error("No call key: the bot never publishes in clear");
-  return {
-    keyProviderOptions: {
-      sharedKey: new TextEncoder().encode(callKey),
-      ratchetSalt: new TextEncoder().encode("LKFrameEncryptionKey"),
-      ratchetWindowSize: 0,
-      failureTolerance: -1,
-    },
-    encryptionType: EncryptionType.GCM,
+  const keyProviderOptions = {
+    sharedKey: new TextEncoder().encode(callKey),
+    ratchetSalt: new TextEncoder().encode("LKFrameEncryptionKey"),
+    ratchetWindowSize: 0,
+    failureTolerance: -1,
+    // Required by the FFI protocol but missing from rtc-node 0.13's types and defaults: without
+    // them connect fails ("key_ring_size ... required field not set"). The agent's SDK defaults.
+    keyRingSize: KEY_RING_SIZE,
+    keyDerivationFunction: PBKDF2,
   };
+  return { keyProviderOptions, encryptionType: EncryptionType.GCM };
 }
 
 /**
