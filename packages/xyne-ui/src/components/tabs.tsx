@@ -83,7 +83,7 @@ const tabsIndicatorVariants = cva(
   {
     variants: {
       variant: {
-        default: "rounded-(--tabs-radius) bg-muted",
+        default: "rounded-(--tabs-radius) bg-accent",
         enclosed:
           "rounded-md bg-background shadow-sm dark:border dark:border-input dark:bg-input/30",
         line: "bg-primary group-data-horizontal/tabs:top-auto group-data-horizontal/tabs:bottom-0 group-data-horizontal/tabs:h-0.5 group-data-horizontal/tabs:translate-y-0 group-data-vertical/tabs:left-auto group-data-vertical/tabs:right-0 group-data-vertical/tabs:w-0.5 group-data-vertical/tabs:translate-x-0",
@@ -133,7 +133,7 @@ function TabsTrigger({ className, ...props }: TabsPrimitive.Tab.Props) {
       data-slot="tabs-trigger"
       className={cn(
         "relative inline-flex h-(--tabs-h) flex-1 items-center justify-center gap-(--tabs-gap) rounded-(--tabs-radius) border border-transparent px-(--tabs-px) text-(length:--tabs-text) font-medium tracking-(--tabs-tracking) whitespace-nowrap text-muted-foreground transition-all group-data-vertical/tabs:w-full group-data-vertical/tabs:flex-none group-data-vertical/tabs:justify-start hover:text-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50 has-data-[icon=inline-end]:pr-(--tabs-px-icon) has-data-[icon=inline-start]:pl-(--tabs-px-icon) aria-disabled:pointer-events-none aria-disabled:opacity-50 dark:text-muted-foreground dark:hover:text-foreground group-data-[variant=enclosed]/tabs-list:data-active:shadow-sm group-data-[variant=line]/tabs-list:data-active:shadow-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-(--tabs-icon)",
-        "group-data-[variant=default]/tabs-list:hover:bg-muted/60 group-data-[variant=default]/tabs-list:data-active:bg-muted dark:group-data-[variant=default]/tabs-list:data-active:border-transparent dark:group-data-[variant=default]/tabs-list:data-active:bg-muted",
+        "group-data-[variant=default]/tabs-list:hover:bg-muted/60 group-data-[variant=default]/tabs-list:data-active:bg-accent group-data-[variant=default]/tabs-list:data-active:text-accent-foreground dark:group-data-[variant=default]/tabs-list:data-active:border-transparent dark:group-data-[variant=default]/tabs-list:data-active:bg-accent dark:group-data-[variant=default]/tabs-list:data-active:text-accent-foreground",
         "group-data-[variant=enclosed]/tabs-list:h-(--tabs-inner-h) group-data-[variant=enclosed]/tabs-list:rounded-md",
         "group-data-[variant=line]/tabs-list:bg-transparent group-data-[variant=line]/tabs-list:data-active:bg-transparent dark:group-data-[variant=line]/tabs-list:data-active:border-transparent dark:group-data-[variant=line]/tabs-list:data-active:bg-transparent",
         // animated: the indicator draws the active look, so the active tab paints none of its own

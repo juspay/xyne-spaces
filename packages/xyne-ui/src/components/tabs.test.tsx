@@ -90,12 +90,13 @@ describe("Tabs (shadcn base-nova)", () => {
     expect(tabsListVariants({ variant })).toContain(cls)
   })
 
-  it("defaults to the soft pill: no track, muted fill on the active tab, no shadow", () => {
+  it("defaults to the soft pill: no track, accent fill and text on the active tab, no shadow", () => {
     expect(tabsListVariants({})).toContain("bg-transparent")
     expect(tabsListVariants({})).not.toContain("bg-muted")
     expect(render()).toContain('data-variant="default"')
     const classes = allClasses()
-    expect(classes).toContain("group-data-[variant=default]/tabs-list:data-active:bg-muted")
+    expect(classes).toContain("group-data-[variant=default]/tabs-list:data-active:bg-accent")
+    expect(classes).toContain("group-data-[variant=default]/tabs-list:data-active:text-accent-foreground")
     // the raised shadow belongs to enclosed only
     expect(classes).toContain("group-data-[variant=enclosed]/tabs-list:data-active:shadow-sm")
     expect(classes).not.toContain("group-data-[variant=default]/tabs-list:data-active:shadow-sm")
@@ -163,7 +164,7 @@ describe("Tabs (shadcn base-nova)", () => {
     const classes = classesIn(html)
     expect(classes).toContain("translate-x-(--active-tab-left)")
     expect(classes).toContain("w-(--active-tab-width)")
-    expect(tabsIndicatorVariants({ variant: "default" })).toContain("bg-muted")
+    expect(tabsIndicatorVariants({ variant: "default" })).toContain("bg-accent")
     expect(tabsIndicatorVariants({ variant: "enclosed" })).toContain("bg-background")
     expect(tabsIndicatorVariants({ variant: "line" })).toContain("bg-primary")
     // the active tab paints nothing itself while the indicator is there
@@ -229,7 +230,7 @@ describe("Tabs (shadcn base-nova)", () => {
     )
     expect(html).not.toContain('data-animated=""')
     expect(html).not.toContain("tabs-indicator")
-    expect(html).toContain("group-data-[variant=default]/tabs-list:data-active:bg-muted")
+    expect(html).toContain("group-data-[variant=default]/tabs-list:data-active:bg-accent")
   })
 
   it("scrolls when the tabs don't fit, and centers only when they do", () => {
