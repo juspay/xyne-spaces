@@ -24,6 +24,7 @@ import { buildCallSummary } from './utils/callSummary.js';
 import { blocksToMarkdown, docOf, getServerEditor, rebuildDocDiff, replaceBodyDiff, YSWEET_XML_FRAGMENT } from './utils/canvas.js';
 import { canonicalBlocks } from './utils/canonicalBlocks.js';
 import { buildKeywordMatches, buildNotificationPreview } from './utils/notificationPreview.js';
+import { buildMeetTranscript } from './utils/meetTranscript.js';
 import { type MessageType } from '@xyne/spec';
 import { COMPOSE_TEMPLATES, UnreadableString, isComposeTemplateName, type ComposeTemplate, type ComposeTemplateName } from '@xyne/spec';
 import type { z } from 'zod';
@@ -58,6 +59,7 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
       return JSON.stringify(summary);
     }
   },
+  meetTranscript: inputs => JSON.stringify(buildMeetTranscript(inputs.pages, inputs.names)),
   // ─── compose ─────────────────────────────────────────────────────────────────────────────────
   forwardedMessage: inputs =>
     buildForwardedMessageContent({
