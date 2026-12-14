@@ -1,4 +1,3 @@
-import { BookmarkEntityType } from '@xyne/shared';
 import { useMemo, useRef } from 'react';
 
 import { injectParentTicket } from '../data/injectParentTicket';
@@ -25,7 +24,7 @@ import type { ChatRow } from '../model/chatRow.types';
  *
  * Deps are the stable references the pipeline actually reads:
  *   - `conversations` — the source window (rows read from SQLite).
- *   - `isEntityBookmarked` — a `useCallback` whose identity changes exactly
+ *   - `isBookmarked` — a `useCallback` whose identity changes exactly
  *     when bookmark data changes, so bookmark toggles still repaint.
  *   - channel kind, current user, thread id, and the frozen unread divider
  *     from the list-tap hint (an unread open may land on it; see `useUnreadPlacement`).
@@ -37,7 +36,7 @@ export const useChatRows = (
   parentTicketMd: string | null = null,
   parentTicketId: string | null = null,
 ): ChatRow[] => {
-  const { channel, self, bookmarks } = useChatSubscriptions(intent.surface.channelId);
+  const { channel, self, isBookmarked } = useChatSubscriptions(intent.surface.channelId);
   const previous = useRef<readonly ChatRow[]>([]);
   const currentUserId = self?.id ?? '';
   const channelId = intent.surface.channelId;
@@ -45,7 +44,6 @@ export const useChatRows = (
   const scopeType = channel?.scopeType;
   const unreadBoundaryAt = intent.hint.unreadBoundaryAt;
   const unreadBoundaryConversationId = intent.hint.unreadBoundaryConversationId;
-  const { isEntityBookmarked } = bookmarks;
   const conversations = useMemo(
     () => injectParentTicket(window.conversations, parentTicketMd, parentTicketId),
     [window.conversations, parentTicketMd, parentTicketId],
@@ -59,11 +57,10 @@ export const useChatRows = (
       {
         channelId,
         currentUserId,
-        isBookmarked: (messageId: string): boolean =>
-          Boolean(isEntityBookmarked(messageId, BookmarkEntityType.MESSAGE)),
+        isBookmarked,
         ...(threadId ? { threadId } : {}),
       },
-      isEntityBookmarked,
+      isBookmarked,
     );
     const rows = applyThreadReplyChrome(
       buildRows(built, {
@@ -86,6 +83,6 @@ export const useChatRows = (
     scopeType,
     unreadBoundaryAt,
     unreadBoundaryConversationId,
-    isEntityBookmarked,
+    isBookmarked,
   ]);
 };
