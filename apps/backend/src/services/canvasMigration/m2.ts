@@ -51,7 +51,7 @@ export async function backfillM2(opts: Page & { dryRun: boolean; concurrency: nu
   return { dryRun: opts.dryRun, scanned, copied, present, plain, orphanRows, failures, stopped, nextCursor, done: !stopped && scanned < opts.batchSize };
 }
 
-/** Compares the row JSON with the object after layer 2 is removed. Read-only. */
+/** Compares the row JSON with its object. Read-only. */
 export async function verifyM2(opts: Page) {
   const { rows, scanned, orphanRows, lastId } = await readPage(opts);
   let matched = 0;

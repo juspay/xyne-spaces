@@ -58,7 +58,7 @@ type SafeStorageOptions = {
  * `canvasVersion`: `{canvasId}/{versionId}.json`, opened only while it holds that canvas's sealed blob.
  * `migrationBackup`: written under the workspace's migration backup key, which only the canvas migration restore opens.
  */
-export type ServerReadBucket = 'canvasVersion' | 'migrationBackup';
+export type ServerReadBucket = 'migrationBackup';
 
 /** Where an encrypted object's plaintext lies, for range reads. */
 export type EncryptedLayout = {
@@ -313,7 +313,7 @@ function readerCaller(path: string): TransitCaller {
 type ContainerReader =
   | { as: 'transitContainer'; caller: TransitCaller }
   | { as: 'plaintext' }
-  | { as: ServerReadBucket; path: string };
+  | { as: ServerReadBucket };
 
 /**
  * A clientFileEncryption request reads a container under its transit key. A server read of a
@@ -323,7 +323,7 @@ type ContainerReader =
 function containerReader(path: string, serverReads?: ServerReadBucket): ContainerReader {
   const caller = clientFileCaller();
   if (caller) return { as: 'transitContainer', caller };
-  if (serverReads) return { as: serverReads, path };
+  if (serverReads) return { as: serverReads };
   if (!config.enc.apiClientEncryptionEnabled) return { as: 'plaintext' };
   throw new Error(`Encrypted file can only be read by a client that decrypts it: ${path}`);
 }
@@ -332,20 +332,13 @@ function openForReader(source: AsyncIterable<Buffer>, reader: ContainerReader): 
   const workspaceId = requireWorkspaceId();
   if (reader.as === 'transitContainer') return reencryptFileForClient(source, { workspaceId, caller: reader.caller });
   if (reader.as === 'plaintext') return decryptFile(source, { workspaceId });
-  return Readable.from(serverRead(source, workspaceId, reader.as, reader.path));
+  return Readable.from(serverRead(source, workspaceId));
 }
 
-async function* serverRead(source: AsyncIterable<Buffer>, workspaceId: string, bucket: ServerReadBucket, path: string): AsyncGenerator<Buffer> {
+async function* serverRead(source: AsyncIterable<Buffer>, workspaceId: string): AsyncGenerator<Buffer> {
   const container = await readWholeContainer(source);
   const provider = getEncryptionProvider();
-  if (bucket === 'migrationBackup') {
-    yield await provider.openMigrationBackupObject({ workspaceId, ...container });
-    return;
-  }
-  const canvasId = path.split('/')[0];
-  if (!canvasId) throw new Error(`Canvas version path has no canvas id: ${path}`);
-  const { content } = await provider.openCanvasVersionObject({ workspaceId, canvasId, ...container });
-  yield Buffer.from(JSON.stringify(content));
+  yield await provider.openMigrationBackupObject({ workspaceId, ...container });
 }
 
 /** New files go under their workspace's storage key, so a write without a workspace fails. */

@@ -4,15 +4,13 @@ import { config } from '@/config/env';
 import { getStorageService } from '@/services/storage/storageServiceFactory';
 
 /**
- * One immutable object per canvas version: `{canvasId}/{versionId}.json`, the layer-1 blob (CanvasContentKey)
- * sealed again under the workspace storage key by SafeStorageService. Callers run in the canvas's workspace context.
+ * One immutable object per canvas version: `{canvasId}/{versionId}.json`, the blob as it is (CanvasContentKey). The
+ * bucket is in UNENCRYPTED_BUCKETS: a second layer would add an Enc call per read and protect nothing.
  */
 export const versionObjectKey = (canvasId: string, versionId: string): string => `${canvasId}/${versionId}.json`;
 
 function store() {
   if (!config.gcs.canvasVersionsBucketName) throw new Error('GCS_CANVAS_VERSIONS_BUCKET_NAME is not set');
-  // layer 2 would be skipped silently with storage encryption off
-  if (!config.enc.enableStorageEncryption) throw new Error('Canvas versions need ENABLE_STORAGE_ENCRYPTION');
   return getStorageService(config.gcs.canvasVersionsBucketName);
 }
 

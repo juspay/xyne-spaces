@@ -47,11 +47,12 @@ function buildStorageConfig(): StorageConfig {
  * is wrapped in SafeStorageService, so a file written through getStorageService() is encrypted
  * under its workspace storage key unless its bucket is listed here.
  */
-const UNENCRYPTED_BUCKETS: ReadonlyMap<string, string> = new Map<string, string>([]);
+const UNENCRYPTED_BUCKETS: ReadonlyMap<string, string> = new Map<string, string>(
+  config.gcs.canvasVersionsBucketName ? [[config.gcs.canvasVersionsBucketName, 'each canvas version is already a CanvasContentKey blob']] : [],
+);
 
 function serverReads(bucketName: string): ServerReadBucket | undefined {
   if (!bucketName) return undefined;
-  if (bucketName === config.gcs.canvasVersionsBucketName) return 'canvasVersion';
   if (bucketName === config.gcs.canvasBackupBucketName) return 'migrationBackup';
   return undefined;
 }

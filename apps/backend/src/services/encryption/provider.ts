@@ -45,7 +45,6 @@ import type {
   CanvasProxyGrant,
   ApplyCanvasMarkdownInput,
   ComposeCanvasInput,
-  OpenCanvasVersionObjectInput,
   OpenMigrationBackupObjectInput,
   CanvasBlobEnvelope,
   BuildCanvasReplyInput,
@@ -248,10 +247,6 @@ const provider: EncryptionProvider = {
 
   async composeCanvas(_input: ComposeCanvasInput): Promise<{ content: CanvasBlobEnvelope }> {
     return unsupported('composeCanvas');
-  },
-
-  async openCanvasVersionObject(_input: OpenCanvasVersionObjectInput): Promise<{ content: CanvasBlobEnvelope }> {
-    return unsupported('openCanvasVersionObject');
   },
 
   async openMigrationBackupObject(_input: OpenMigrationBackupObjectInput): Promise<Buffer> {

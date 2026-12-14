@@ -265,9 +265,6 @@ export type ApplyCanvasMarkdownInput = { workspaceId: string; canvasId: string; 
 /** A canvas's live doc as y-sweet returns it (`state`: encrypted Yjs v1 update, base64), or plain legacy `blocks`. */
 export type ComposeCanvasInput = { workspaceId: string; canvasId: string } & ({ state: string } | { blocks: unknown[] });
 
-/** A whole stored object of the canvas versions bucket: its storage container's header (base64) and every chunk. */
-export type OpenCanvasVersionObjectInput = { workspaceId: string; canvasId: string; header: string; chunks: FileChunk[] };
-
 /** A whole stored object of the canvas migration backup bucket. */
 export type OpenMigrationBackupObjectInput = { workspaceId: string; header: string; chunks: FileChunk[] };
 
@@ -665,11 +662,6 @@ export interface EncryptionProvider {
   applyCanvasMarkdown(input: ApplyCanvasMarkdownInput): Promise<{ update: string }>;
   /** Enc's compose-batch in canvas mode: `{ v: 1, blocks, markdown }` sealed, with the blocks' `contentHash`. A head or a version. */
   composeCanvas(input: ComposeCanvasInput): Promise<{ content: CanvasBlobEnvelope }>;
-  /**
-   * A versions-bucket object without its storage layer: the canvas blob inside, still sealed with the
-   * canvas key. The encryption service answers 422 `NOT_A_SEALED_CANVAS_BLOB` for anything else.
-   */
-  openCanvasVersionObject(input: OpenCanvasVersionObjectInput): Promise<{ content: CanvasBlobEnvelope }>;
   /** A migration backup object's bytes, for the restore job. */
   openMigrationBackupObject(input: OpenMigrationBackupObjectInput): Promise<Buffer>;
 }

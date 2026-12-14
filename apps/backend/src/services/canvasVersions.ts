@@ -50,7 +50,7 @@ export async function saveCanvasVersion(
   return row.id;
 }
 
-/** A version's content (layer-1 blob, or plain blocks), or null when the version is not on this canvas. */
+/** A version's content (sealed blob, or plain blocks), or null when the version is not on this canvas. */
 export async function readCanvasVersionContent(workspaceId: string, canvasId: string, versionId: string): Promise<unknown> {
   const row = await DatabaseClient.getInstance().canvasVersion.findFirst({
     where: { id: versionId, canvasId },

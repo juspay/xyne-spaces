@@ -86,7 +86,7 @@ export const canvasMigration = route('/canvas-migration', {
       done: z.boolean(),
     }),
   },
-  /** Read-only: sha256 of the row JSON against the object without layer 2. */
+  /** Read-only: sha256 of the row JSON against its object. */
   m2Verify: {
     method: 'POST',
     path: '/m2/verify',
