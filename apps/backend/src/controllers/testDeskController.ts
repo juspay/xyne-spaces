@@ -843,6 +843,12 @@ export const slackEvent = controller(api.test.desk.slackEvent, async ({ body: in
   if (!channelId || !from || !subject) {
     throw refuse(400, 'channelId, from, and subject are required');
   }
+  // `to` is one address or a list; each must be a valid email (default: the mock Slack channel).
+  const requestedTo = (typeof input.to === 'string' ? [input.to] : asStringArray(input.to))
+    .map((email) => email.trim())
+    .filter(Boolean);
+  const to = requestedTo.length > 0 ? requestedTo : ['slack-channel@slack.example.test'];
+  assertValidEmails(to, 'to recipient');
   await requireChannelMember(channelId, userId);
 
   const created = await emailService.createConversationWithEmail({
@@ -850,7 +856,7 @@ export const slackEvent = controller(api.test.desk.slackEvent, async ({ body: in
     userId,
     emailSubject: subject,
     emailBody: body,
-    emailTo: [String(input.to ?? 'slack-channel@slack.example.test')],
+    emailTo: to,
     emailFrom: from,
     externalThreadId: String(input.threadId ?? `mock-slack-thread-${crypto.randomUUID()}`),
     externalMessageId: String(input.messageId ?? `mock-slack-message-${crypto.randomUUID()}`),
@@ -884,12 +890,22 @@ export const bulkGmail = controller(api.test.desk.bulkGmail, async ({ body, user
   if (!source || source.workspaceId !== workspaceId) {
     throw refuse(404, 'No Google Desk source found for channel');
   }
+  // Only ever ingest against a mock source: the resolver can return a real Google source
+  // (directly, or through the DL workspace fallback), and this fixture's history ids are fake.
+  if (!hasMockDeskCredentials(source.credentials)) {
+    throw refuse(
+      409,
+      'Channel resolves to a non-mock Desk source. Mock Desk test routes will not ingest against real provider credentials.'
+    );
+  }
   if (!messages.every(isBulkGmailMessage)) {
     throw refuse(400, 'Each message requires messageId, threadId, from, and subject');
   }
   if (failAtMessageId && !messages.some((message) => message.messageId === failAtMessageId)) {
     throw refuse(400, 'failAtMessageId must match a message in the batch');
   }
+  // Same per-channel limit as /desk/incoming-email, counted per published batch.
+  recordIncomingEmailOrReject(channelId);
   const deterministicAdapter = {
     ...googleAdapter,
     transform: (...[payload, src]: Parameters<typeof googleAdapter.transform>) => {
