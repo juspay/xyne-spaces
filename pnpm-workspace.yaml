@@ -12,6 +12,7 @@ packages:
   - apps/dashboard-external
   - apps/electron
   - apps/site
+  - apps/second-brain
   - apps/xyne-claw
   - apps/xyne-claw-auth/backend
   - apps/xyne-claw-auth/frontend

@@ -1,0 +1,600 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Second Brain</title>
+<style>
+  :root {
+    --bg: #f6f4ef; --panel: #fffdf8; --ink: #1d1b16; --muted: #6b665a; --line: #e4dfd3;
+    --accent: #2f5d50; --accent-ink: #fff; --accent-soft: #e3ede8;
+    --warn: #9a5b00; --warn-soft: #fbf0dc; --bad: #a33a2b; --bad-soft: #f8e3df; --ok: #2f6b3a; --ok-soft: #e2f0e3;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
+    --serif: "Iowan Old Style", "Charter", "Georgia", serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161513; --panel: #1e1d1a; --ink: #ece8de; --muted: #a29d90; --line: #33312c;
+      --accent: #7fb8a4; --accent-ink: #10201b; --accent-soft: #23332d;
+      --warn: #e0a54a; --warn-soft: #3a2e1a; --bad: #e98a7b; --bad-soft: #3b231f; --ok: #8fcf98; --ok-soft: #1f3322;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font: 14px/1.5 var(--sans); }
+  button, input { font: inherit; color: inherit; }
+  a { color: var(--accent); }
+  .app { display: grid; grid-template-columns: 340px 1fr; height: 100vh; }
+  aside { border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; background: var(--panel); }
+  .brand { padding: 18px 18px 12px; border-bottom: 1px solid var(--line); }
+  .brand h1 { font: 600 19px/1.2 var(--serif); margin: 0 0 8px; letter-spacing: .01em; }
+  .user { display: flex; gap: 6px; align-items: center; color: var(--muted); font-size: 12px; }
+  .user input { flex: 1; min-width: 0; border: 1px solid var(--line); background: var(--bg); border-radius: 6px; padding: 4px 8px; font-family: var(--mono); font-size: 12px; }
+  .drop { margin: 14px 18px 8px; border: 1.5px dashed var(--line); border-radius: 10px; padding: 18px 14px; text-align: center; color: var(--muted); transition: background .15s, border-color .15s; }
+  .drop.over { border-color: var(--accent); background: var(--accent-soft); color: var(--ink); }
+  .drop strong { color: var(--ink); display: block; margin-bottom: 4px; font-weight: 600; }
+  .drop .pick { display: flex; gap: 8px; justify-content: center; margin-top: 10px; }
+  .btn { border: 1px solid var(--line); background: var(--panel); border-radius: 7px; padding: 6px 12px; cursor: pointer; }
+  .btn:hover { border-color: var(--muted); }
+  .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .import { margin: 4px 18px 8px; display: flex; gap: 6px; }
+  .import input { flex: 1; min-width: 0; border: 1px solid var(--line); background: var(--bg); border-radius: 7px; padding: 5px 8px; font: 12px var(--mono); }
+  .import input.n { flex: 0 0 52px; }
+  .md sup a.fn { font: 600 11px var(--sans); text-decoration: none; cursor: pointer; padding: 0 1px; }
+  .md .gen { border-top: 1px dashed var(--line); margin-top: 18px; }
+  .md .gen h2 { border-top: 0; }
+  .fnlist { margin-top: 22px; font: 13px var(--sans); color: var(--muted); }
+  .fnlist ol { padding-left: 22px; margin: 6px 0 0; }
+  .fnlist a { cursor: pointer; }
+  .uploads { margin: 0 18px; font-size: 12px; color: var(--muted); max-height: 90px; overflow: auto; }
+  .row-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 18px 6px; }
+  .row-head h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0; font-weight: 600; }
+  .sources { overflow: auto; flex: 1; padding: 0 10px 12px; }
+  .src { padding: 8px 8px; border-radius: 8px; cursor: pointer; display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; }
+  .src:hover { background: var(--bg); }
+  .src .t { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .src .o { grid-column: 1 / -1; font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chip { font-size: 11px; padding: 1px 7px; border-radius: 99px; background: var(--bg); color: var(--muted); border: 1px solid var(--line); white-space: nowrap; height: fit-content; }
+  .chip.compiled, .chip.done, .chip.validated { background: var(--ok-soft); color: var(--ok); border-color: transparent; }
+  .chip.compiling, .chip.running, .chip.queued { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
+  .chip.failed { background: var(--bad-soft); color: var(--bad); border-color: transparent; }
+  .chip.draft { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
+  main { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+  nav { display: flex; gap: 4px; padding: 10px 20px; border-bottom: 1px solid var(--line); align-items: center; }
+  nav button { border: 0; background: none; padding: 6px 12px; border-radius: 7px; cursor: pointer; color: var(--muted); }
+  nav button.on { background: var(--panel); color: var(--ink); box-shadow: 0 0 0 1px var(--line); }
+  nav .grow { flex: 1; }
+  nav .search { display: flex; gap: 6px; }
+  nav select { border: 1px solid var(--line); background: var(--panel); border-radius: 7px; padding: 6px 8px; max-width: 200px; }
+  nav .search input { width: 280px; border: 1px solid var(--line); background: var(--panel); border-radius: 7px; padding: 6px 10px; }
+  .view { flex: 1; min-height: 0; display: none; }
+  .view.on { display: flex; }
+  .pages { width: 320px; border-right: 1px solid var(--line); overflow: auto; padding: 10px 10px 20px; }
+  .pages input { width: 100%; border: 1px solid var(--line); background: var(--panel); border-radius: 7px; padding: 6px 10px; margin-bottom: 8px; }
+  .group { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 12px 8px 4px; font-weight: 600; }
+  .pg { padding: 6px 8px; border-radius: 7px; cursor: pointer; }
+  .pg:hover, .pg.sel { background: var(--panel); box-shadow: 0 0 0 1px var(--line); }
+  .pg .t { font-weight: 500; display: flex; gap: 6px; align-items: center; }
+  .pg .t .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--bad); flex: none; }
+  .pg .l { font-size: 12px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .reader { flex: 1; overflow: auto; padding: 28px 40px 60px; }
+  .doc { max-width: 720px; margin: 0 auto; }
+  .doc .meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 6px; }
+  .doc .one { color: var(--muted); font-style: italic; margin: 4px 0 18px; font-family: var(--serif); font-size: 16px; }
+  .md { font: 16.5px/1.65 var(--serif); }
+  .md h1 { font: 600 30px/1.2 var(--serif); margin: 0 0 6px; }
+  .md h2 { font: 600 20px/1.3 var(--serif); margin: 28px 0 8px; padding-top: 6px; border-top: 1px solid var(--line); }
+  .md h3 { font: 600 17px/1.3 var(--serif); margin: 20px 0 6px; }
+  .md p { margin: 0 0 12px; }
+  .md ul, .md ol { padding-left: 22px; margin: 0 0 12px; }
+  .md code { font: 13px var(--mono); background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+  .md pre { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; overflow: auto; }
+  .md pre code { border: 0; padding: 0; }
+  .md blockquote { margin: 0 0 12px; padding: 2px 14px; border-left: 3px solid var(--line); color: var(--muted); }
+  .md table { border-collapse: collapse; margin: 0 0 14px; font: 14px var(--sans); }
+  .md th, .md td { border: 1px solid var(--line); padding: 5px 9px; text-align: left; }
+  .md a.ref { text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); }
+  .md a.ref.broken { color: var(--bad); border-bottom-style: dashed; }
+  .side { margin-top: 26px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); display: grid; gap: 10px; }
+  .side b { color: var(--ink); font-weight: 600; margin-right: 6px; }
+  .side a { cursor: pointer; margin-right: 10px; }
+  .errors { background: var(--bad-soft); color: var(--bad); border-radius: 8px; padding: 10px 14px; margin-bottom: 16px; font-size: 13px; }
+  .errors ul { margin: 4px 0 0; padding-left: 18px; }
+  .empty { color: var(--muted); margin: 80px auto; text-align: center; max-width: 380px; }
+  .empty h3 { font: 600 20px var(--serif); color: var(--ink); margin: 0 0 6px; }
+  .activity { flex: 1; display: grid; grid-template-columns: 340px 1fr; min-height: 0; }
+  .jobs { border-right: 1px solid var(--line); overflow: auto; padding: 10px; }
+  #progress { padding: 10px 10px 12px; margin-bottom: 8px; border-bottom: 1px solid var(--line); font-size: 13px; }
+  #progress .bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin: 6px 0; }
+  #progress .bar i { display: block; height: 100%; background: var(--accent); }
+  #progress .n { color: var(--muted); }
+  .job { padding: 8px 10px; border-radius: 8px; cursor: pointer; display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; }
+  .job:hover, .job.sel { background: var(--panel); box-shadow: 0 0 0 1px var(--line); }
+  .job .s { grid-column: 1 / -1; font-size: 12px; color: var(--muted); }
+  .log { overflow: auto; padding: 16px 22px; font: 12.5px/1.55 var(--mono); white-space: pre-wrap; }
+  .log .tool { color: var(--muted); }
+  .log .status { color: var(--accent); font-weight: 600; margin-top: 6px; }
+  .log .text { color: var(--ink); margin: 6px 0; font-family: var(--sans); font-size: 13.5px; }
+  .log .err { color: var(--bad); }
+  .results { flex: 1; overflow: auto; padding: 24px 40px; }
+  .results .doc h3 { font: 600 13px var(--sans); text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+  .hit { padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); margin-bottom: 8px; cursor: pointer; }
+  .hit .t { font-weight: 600; }
+  .hit .l { color: var(--muted); font-size: 13px; }
+  .passage { font: 13px/1.5 var(--serif); white-space: pre-wrap; margin-top: 6px; color: var(--ink); max-height: 140px; overflow: hidden; }
+  .raw { white-space: pre-wrap; font: 13px/1.55 var(--mono); }
+  .raw .ln { color: var(--muted); user-select: none; display: inline-block; width: 44px; text-align: right; margin-right: 12px; }
+  .raw .hl { background: var(--warn-soft); }
+  .prop { padding: 12px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); margin-bottom: 10px; }
+  .prop .t { font-weight: 600; margin-bottom: 4px; }
+  .prop .r { color: var(--muted); font-size: 13px; margin-bottom: 8px; }
+  .prop .a { display: flex; gap: 8px; align-items: center; }
+  .toast { position: fixed; bottom: 18px; right: 18px; background: var(--ink); color: var(--bg); padding: 10px 14px; border-radius: 8px; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 420px; }
+  .toast.on { opacity: .95; }
+  @media (max-width: 900px) {
+    .app { grid-template-columns: 1fr; height: auto; }
+    aside { border-right: 0; border-bottom: 1px solid var(--line); }
+    .view.on { flex-direction: column; }
+    .pages { width: auto; border-right: 0; max-height: 40vh; }
+    .reader, .results { padding: 20px 16px; }
+    .activity { grid-template-columns: 1fr; }
+    nav .search input { width: 140px; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside>
+    <div class="brand">
+      <h1>Second brain</h1>
+      <label class="user">Owner <input id="user" spellcheck="false" title="xyne-spaces user id that owns this brain"></label>
+    </div>
+    <div class="drop" id="drop">
+      <strong>Drop files or a folder</strong>
+      Markdown, text, HTML, code, CSV/JSON
+      <div class="pick">
+        <button class="btn" id="pickFiles">Files…</button>
+        <button class="btn" id="pickFolder">Folder…</button>
+      </div>
+      <input type="file" id="files" multiple hidden>
+      <input type="file" id="folder" webkitdirectory multiple hidden>
+    </div>
+    <form class="import" id="importForm" title="Import the most recent threads of a Xyne Spaces channel (thread + its ticket + its call = one source)">
+      <input id="channelId" placeholder="Spaces channel id" spellcheck="false">
+      <input id="threadLimit" class="n" type="number" min="0" value="20" title="How many recent threads (0 = all)">
+      <button class="btn">Import</button>
+    </form>
+    <div class="uploads" id="uploads"></div>
+    <div class="row-head">
+      <h2>Sources <span id="srcCount"></span></h2>
+      <button class="btn primary" id="build">Build wiki</button>
+    </div>
+    <div class="sources" id="sources"></div>
+  </aside>
+  <main>
+    <nav>
+      <button data-view="pages" class="on">Pages</button>
+      <button data-view="activity">Activity</button>
+      <button data-view="proposals" id="proposalsTab">Proposals</button>
+      <button data-view="results" id="resultsTab" hidden>Search</button>
+      <span class="grow"></span>
+      <select id="folderSel" title="Limit pages and search to one folder (and its subfolders)"><option value="">All folders</option></select>
+      <form class="search" id="searchForm"><input id="q" placeholder="Search pages and sources…"><button class="btn">Search</button></form>
+      <button class="btn" id="reindex" title="Rebuild the Vespa copy from the files on disk">Reindex</button>
+    </nav>
+    <section class="view on" id="view-pages">
+      <div class="pages"><input id="filter" placeholder="Filter pages…"><div id="pageList"></div></div>
+      <div class="reader" id="reader"></div>
+    </section>
+    <section class="view" id="view-activity">
+      <div class="activity"><div class="jobs"><div id="progress"></div><div id="jobs"></div></div><div class="log" id="log"></div></div>
+    </section>
+    <section class="view" id="view-results"><div class="results" id="results"></div></section>
+    <section class="view" id="view-proposals"><div class="results" id="proposals"></div></section>
+  </main>
+</div>
+<div class="toast" id="toast"></div>
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const SUPPORTED = /\.(md|markdown|txt|text|rst|org|csv|tsv|json|jsonl|ya?ml|xml|log|tsx?|jsx?|py|go|rs|java|kt|rb|sh|sql|c|h|cpp|hpp|cs|swift|toml|ini|html?)$/i;
+const SKIP_DIRS = /(^|\/)(\.git|node_modules|\.obsidian|\.DS_Store|dist|build)(\/|$)/;
+
+let user = "";
+let folder = "";
+let pages = [];
+let selectedPage = null;
+let selectedJob = null;
+const jobEvents = new Map();
+let es = null;
+
+function storageGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
+function storageSet(k, v) { try { localStorage.setItem(k, v); } catch {} }
+
+function toast(msg) {
+  const t = $("#toast"); t.textContent = msg; t.classList.add("on");
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => t.classList.remove("on"), 3500);
+}
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, { ...opts, headers: { "x-brain-user": user, ...(opts.headers || {}) } });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+  return body;
+}
+
+// ---------- markdown (headings, lists, code, tables, quotes, reference links) ----------
+function inline(text, refs, titles) {
+  let s = esc(text);
+  s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
+  s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>").replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>").replace(/(^|\W)_([^_\n]+)_(?=\W|$)/g, "$1<em>$2</em>");
+  s = s.replace(/\[\^(\d+)\]/g, (m, n) => {
+    const f = (inline.notes || {})[n];
+    return f ? `<sup><a class="fn" data-src="${f.src}" data-span="${f.span}" title="${f.src} ${f.span} · ${f.date}">${n}</a></sup>` : `<sup>[${n}]</sup>`;
+  });
+  s = s.replace(/\[\[([a-z0-9-]+)\|([^\]]+)\]\]/g, (m, doc, title) =>
+    `<a class="ref${titles[doc] !== undefined ? "" : " broken"}" data-doc="${doc}">${title}</a>`);
+  s = s.replace(/\[([^\]\[^]+)\]\[(\d+)\]/g, (m, anchor, n) => {
+    const target = refs[n];
+    if (!target) return `<a class="ref broken" title="link [${n}] has no definition">${anchor}</a>`;
+    const exists = titles[target] !== undefined;
+    return `<a class="ref${exists ? "" : " broken"}" data-doc="${esc(target)}" title="${esc(titles[target] || target + " (missing page)")}">${anchor}</a>`;
+  });
+  s = s.replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  return s;
+}
+
+function renderMarkdown(body, titles) {
+  const refs = {};
+  const notes = {};
+  const lines = [];
+  for (const line of body.split("\n")) {
+    const d = /^\[(\d+)\]:\s*\[\[([^\]|]+)(?:\|([^\]]*))?\]\]\s*$/.exec(line.trim());
+    const f = /^\[\^(\d+)\]:\s*(s_[0-9a-f]{12})\s+(L[\d-]+)\s*[·\-–]\s*(\S+)/.exec(line.trim());
+    if (d) refs[d[1]] = d[2].trim();
+    else if (f) notes[f[1]] = { src: f[2], span: f[3], date: f[4] };
+    else lines.push(line);
+  }
+  inline.notes = notes;
+  const out = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (/^```/.test(line)) {
+      const buf = []; i++;
+      while (i < lines.length && !/^```/.test(lines[i])) buf.push(lines[i++]);
+      i++; out.push(`<pre><code>${esc(buf.join("\n"))}</code></pre>`); continue;
+    }
+    const h = /^(#{1,6})\s+(.*)$/.exec(line);
+    if (h) { out.push(`<h${h[1].length}>${inline(h[2], refs, titles)}</h${h[1].length}>`); i++; continue; }
+    if (/^\s*[-*]\s+/.test(line) || /^\s*\d+[.)]\s+/.test(line)) {
+      const ordered = /^\s*\d/.test(line); const items = [];
+      while (i < lines.length && (/^\s*[-*]\s+/.test(lines[i]) || /^\s*\d+[.)]\s+/.test(lines[i]) || (/^\s{2,}\S/.test(lines[i]) && items.length))) {
+        const l = lines[i++];
+        if (/^\s{2,}\S/.test(l) && !/^\s*([-*]|\d+[.)])\s+/.test(l)) items[items.length - 1] += " " + l.trim();
+        else items.push(l.replace(/^\s*([-*]|\d+[.)])\s+/, ""));
+      }
+      out.push(`<${ordered ? "ol" : "ul"}>${items.map((it) => `<li>${inline(it, refs, titles)}</li>`).join("")}</${ordered ? "ol" : "ul"}>`); continue;
+    }
+    if (/^\|.*\|\s*$/.test(line)) {
+      const rows = [];
+      while (i < lines.length && /^\|.*\|\s*$/.test(lines[i])) rows.push(lines[i++]);
+      const cells = (r) => r.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+      const body = rows.filter((r) => !/^\|[\s:|-]+\|\s*$/.test(r));
+      const [head, ...rest] = body;
+      out.push(`<table><thead><tr>${cells(head).map((c) => `<th>${inline(c, refs, titles)}</th>`).join("")}</tr></thead><tbody>${rest.map((r) => `<tr>${cells(r).map((c) => `<td>${inline(c, refs, titles)}</td>`).join("")}</tr>`).join("")}</tbody></table>`);
+      continue;
+    }
+    if (/^>\s?/.test(line)) {
+      const buf = [];
+      while (i < lines.length && /^>\s?/.test(lines[i])) buf.push(lines[i++].replace(/^>\s?/, ""));
+      out.push(`<blockquote>${inline(buf.join(" "), refs, titles)}</blockquote>`); continue;
+    }
+    if (/^<!-- generated/.test(line.trim())) { out.push('<div class="gen">'); i++; continue; }
+    if (/^<!-- \/generated/.test(line.trim())) { out.push("</div>"); i++; continue; }
+    if (!line.trim()) { i++; continue; }
+    const buf = [];
+    while (i < lines.length && lines[i].trim() && !/^(#{1,6}\s|```|\s*[-*]\s|\s*\d+[.)]\s|\||>)/.test(lines[i])) buf.push(lines[i++]);
+    out.push(`<p>${inline(buf.join(" "), refs, titles)}</p>`);
+  }
+  const fnKeys = Object.keys(notes).sort((a, b) => a - b);
+  if (fnKeys.length) {
+    out.push(`<div class="fnlist">Sources<ol>${fnKeys.map((n) => `<li value="${n}"><a data-src="${notes[n].src}" data-span="${notes[n].span}">${notes[n].src} ${notes[n].span}</a> · ${notes[n].date}</li>`).join("")}</ol></div>`);
+  }
+  return out.join("\n");
+}
+
+// ---------- sources ----------
+async function loadSources() {
+  const { sources } = await api("/api/sources");
+  renderProgress(sources);
+  $("#srcCount").textContent = sources.length ? `· ${sources.length}` : "";
+  const pendingCount = sources.filter((s) => s.state.status !== "compiled" && !s.queued).length;
+  $("#build").textContent = pendingCount ? `Build wiki (${pendingCount})` : "Build wiki";
+  $("#build").disabled = pendingCount === 0;
+  $("#sources").innerHTML = sources.length ? sources.map((s) => {
+    const status = s.queued && s.state.status !== "compiling" ? "queued" : s.state.status;
+    const pagesTouched = (s.state.pagesCreated || []).length + (s.state.pagesUpdated || []).length;
+    const sub = s.state.status === "failed" ? esc(s.state.error || "failed") : s.state.status === "compiled" ? `${pagesTouched} page(s) · ${esc(s.origin)}` : esc(s.origin);
+    return `<div class="src" data-src="${s.sourceId}" title="${esc(s.sourceId)}"><span class="t">${esc(s.title)}</span><span class="chip ${status}">${status}</span><span class="o">${sub}</span></div>`;
+  }).join("") : `<div class="empty" style="margin:30px 10px">No sources yet.</div>`;
+}
+
+/** Build progress from source states: what is waiting, compiling, done, failed. */
+function renderProgress(sources) {
+  const waiting = sources.filter((s) => s.queued && s.state.status !== "compiling").length;
+  const compiling = sources.filter((s) => s.state.status === "compiling").length;
+  const compiled = sources.filter((s) => s.state.status === "compiled").length;
+  const failed = sources.filter((s) => s.state.status === "failed").length;
+  const left = waiting + compiling;
+  const pct = sources.length ? (compiled / sources.length) * 100 : 0;
+  $("#progress").innerHTML = `${left ? `<b>Building: ${left} left</b>${compiling ? " · 1 compiling now" : ""} · ~${Math.ceil(left * 1.5 / 60)} h to go` : "<b>No build running</b>"}${failed ? ` · <span style="color:var(--bad)">${failed} failed</span>` : ""}
+    <div class="bar"><i style="width:${Math.max(pct, compiled ? 0.5 : 0)}%"></i></div>
+    <span class="n">${compiled} of ${sources.length} sources compiled (${pct.toFixed(1)}%)</span>`;
+}
+
+async function showSource(sourceId, span) {
+  const { meta, text } = await api(`/api/sources/${sourceId}`);
+  const m = /^L(\d+)(?:-(\d+))?$/.exec(span || "");
+  const from = m ? +m[1] : 0, to = m ? +(m[2] || m[1]) : 0;
+  const body = text.split("\n").map((l, i) => {
+    const n = i + 1; const hl = n >= from && n <= to;
+    return `<span class="${hl ? "hl" : ""}" ${n === from ? 'id="spanStart"' : ""}><span class="ln">${n}</span>${esc(l)}</span>`;
+  }).join("\n");
+  selectedPage = null; renderPageList();
+  switchView("pages");
+  $("#reader").innerHTML = `<div class="doc"><div class="meta"><span class="chip">raw source</span><span class="chip">${esc(meta.sourceId)}</span>${span ? `<span class="chip">${esc(span)}</span>` : ""}</div>
+    <div class="md"><h1>${esc(meta.title)}</h1></div><div class="one">${esc(meta.origin)} · ingested ${esc(meta.ingestedAt.slice(0, 10))}</div>
+    <div class="raw">${body}</div></div>`;
+  const start = document.getElementById("spanStart");
+  if (start) start.scrollIntoView({ block: "center" }); else $("#reader").scrollTop = 0;
+}
+
+// ---------- uploads ----------
+async function uploadFiles(list) {
+  const files = list.filter((f) => !SKIP_DIRS.test(f.path) && !/(^|\/)\./.test(f.path.split("/").pop()));
+  const ok = files.filter((f) => SUPPORTED.test(f.path));
+  const skipped = files.length - ok.length;
+  const log = $("#uploads");
+  let added = 0, dup = 0, failed = 0;
+  for (const [n, f] of ok.entries()) {
+    log.textContent = `Uploading ${n + 1}/${ok.length}: ${f.path}`;
+    try {
+      const r = await api(`/api/sources?path=${encodeURIComponent(f.path)}`, { method: "PUT", body: f.file });
+      r.duplicate ? dup++ : added++;
+    } catch (e) { failed++; console.warn(f.path, e); }
+    if (n % 5 === 4) loadSources();
+  }
+  log.textContent = `${added} added${dup ? `, ${dup} already there` : ""}${failed ? `, ${failed} failed` : ""}${skipped ? `, ${skipped} unsupported skipped` : ""}.`;
+  await loadSources(); await loadFolders();
+  if (added) toast(`${added} source(s) added. Press "Build wiki" to compile them.`);
+}
+
+async function filesFromDrop(items) {
+  const out = [];
+  const walk = (entry, prefix) => new Promise((resolve) => {
+    if (entry.isFile) entry.file((file) => { out.push({ file, path: prefix + file.name }); resolve(); }, () => resolve());
+    else if (entry.isDirectory) {
+      const reader = entry.createReader(); const all = [];
+      const read = () => reader.readEntries(async (batch) => {
+        if (!batch.length) { for (const e of all) await walk(e, `${prefix}${entry.name}/`); resolve(); }
+        else { all.push(...batch); read(); }
+      }, () => resolve());
+      read();
+    } else resolve();
+  });
+  for (const item of items) { const e = item.webkitGetAsEntry && item.webkitGetAsEntry(); if (e) await walk(e, ""); }
+  return out;
+}
+
+// ---------- folders ----------
+async function loadFolders() {
+  const { folders } = await api("/api/folders");
+  if (folder && !folders.some((f) => f.docId === folder)) folder = "";
+  $("#folderSel").innerHTML = `<option value="">All folders</option>` + folders.map((f) =>
+    `<option value="${esc(f.docId)}" ${f.docId === folder ? "selected" : ""}>${"\u2003".repeat(f.ancestorIds.length)}${esc(f.name)}</option>`).join("");
+}
+
+// ---------- pages ----------
+async function loadPages() {
+  const data = await api(`/api/pages${folder ? `?folder=${encodeURIComponent(folder)}` : ""}`);
+  pages = data.pages;
+  renderPageList();
+  if (!selectedPage && !$("#reader").innerHTML.trim()) renderEmptyReader(data.invalidFiles);
+}
+
+function renderEmptyReader(invalid = []) {
+  $("#reader").innerHTML = pages.length
+    ? `<div class="empty"><h3>${pages.length} pages</h3>Pick a page on the left, or search above.${invalid.length ? `<p style="color:var(--bad)">${invalid.length} file(s) could not be read.</p>` : ""}</div>`
+    : `<div class="empty"><h3>Nothing compiled yet</h3>Drop files on the left, then press <b>Build wiki</b>. Claude reads each source and writes linked pages here.</div>`;
+}
+
+function renderPageList() {
+  const f = $("#filter").value.trim().toLowerCase();
+  const shown = pages.filter((p) => !f || [p.title, p.oneLiner, p.docId, p.kind, ...p.aliases].join(" ").toLowerCase().includes(f));
+  const groups = [...new Set(shown.map((p) => `${p.type}/${p.kind}`))].sort((a, b) =>
+    (a.startsWith("thing") === b.startsWith("thing") ? a.localeCompare(b) : a.startsWith("thing") ? -1 : 1));
+  $("#pageList").innerHTML = groups.map((g) => {
+    const [type, kind] = g.split("/");
+    const list = shown.filter((p) => p.type === type && p.kind === kind)
+      .sort((a, b) => type === "event" ? b.date.localeCompare(a.date) : a.title.localeCompare(b.title));
+    if (!list.length) return "";
+    return `<div class="group">${type === "event" ? "event" : "thing"} · ${esc(kind)} · ${list.length}</div>` + list.map((p) =>
+      `<div class="pg ${selectedPage === p.docId ? "sel" : ""}" data-doc="${p.docId}"><div class="t">${p.errors.length ? '<span class="dot" title="has problems"></span>' : ""}${esc(p.title)}</div><div class="l">${p.type === "event" ? `${esc(p.date)}${p.state ? ` · ${esc(p.state)}` : ""} — ` : ""}${esc(p.oneLiner)}</div></div>`).join("");
+  }).join("") || `<div class="empty" style="margin:30px 10px">${pages.length ? "No match." : "No pages yet."}</div>`;
+}
+
+async function openPage(docId) {
+  try {
+    const d = await api(`/api/pages/${docId}`);
+    selectedPage = docId; renderPageList(); switchView("pages");
+    const p = d.page;
+    const body = p ? p.body : d.text;
+    $("#reader").innerHTML = `<div class="doc">
+      ${d.errors.length ? `<div class="errors"><b>Validation problems — not indexed in Vespa until fixed</b><ul>${d.errors.map((e) => `<li>${esc(e)}</li>`).join("")}</ul></div>` : ""}
+      ${p ? `<div class="meta"><span class="chip">${esc(p.type)} · ${esc(p.kind)}</span>${p.date ? `<span class="chip">${esc(p.date)}</span>` : ""}${p.state ? `<span class="chip ${p.state === "blocked" ? "failed" : p.state === "done" ? "done" : "running"}">${esc(p.state)}</span>` : ""}<span class="chip ${esc(p.status)}">${esc(p.status)}</span>${p.type === "thing" && p.updatedAt && (Date.now() - Date.parse(p.updatedAt)) / 86400000 > 180 ? `<span class="chip failed" title="Not updated since ${esc(p.updatedAt)}">may be outdated</span>` : ""}${p.aliases.map((a) => `<span class="chip">${esc(a)}</span>`).join("")}${p.url ? `<a class="chip" href="${esc(p.url)}" target="_blank" rel="noopener">open ↗</a>` : ""}</div>` : ""}
+      <div class="md">${renderMarkdown(body.replace(/^#\s+.*\n?/, `# ${p ? p.title : docId}\n`), d.titles)}</div>
+      ${p ? `<div class="side">
+        <div><b>One-liner</b>${esc(p.oneLiner)}</div>
+        ${p.affects && p.affects.length ? `<div><b>Affects</b>${p.affects.map((id) => `<a data-doc="${esc(id)}">${esc(d.titles[id] || id)}</a>`).join("")}</div>` : ""}
+        ${p.partOf ? `<div><b>Part of</b><a data-doc="${esc(p.partOf)}">${esc(d.titles[p.partOf] || p.partOf)}</a></div>` : ""}
+        <div><b>Linked from</b>${d.linkedFrom.length ? d.linkedFrom.map((l) => `<a data-doc="${esc(l.docId)}">${esc(l.title)}</a>`).join("") : "nothing yet"}</div>
+        <div><b>File</b><code>${esc(d.path)}</code>${p.updatedAt ? ` · updated ${esc(p.updatedAt)}` : ""}</div>
+      </div>` : ""}
+    </div>`;
+    $("#reader").scrollTop = 0;
+  } catch (e) { toast(e.message); }
+}
+
+// ---------- jobs & live log ----------
+function renderJobs(jobs) {
+  $("#jobs").innerHTML = jobs.length ? jobs.map((j) =>
+    `<div class="job ${selectedJob === j.id ? "sel" : ""}" data-job="${j.id}"><span>${esc(j.title)}</span><span class="chip ${j.status}">${j.status}</span><span class="s">${esc(j.summary || j.error || (j.kind === "reindex" ? "reindex" : "compile"))}</span></div>`).join("")
+    : `<div class="empty" style="margin:30px 10px">No builds yet.</div>`;
+}
+
+function renderLog() {
+  const evs = jobEvents.get(selectedJob) || [];
+  $("#log").innerHTML = evs.map(({ event: e }) => {
+    if (e.kind === "tool") return `<div class="tool">· ${esc(e.summary)}</div>`;
+    if (e.kind === "status") return `<div class="status">» ${esc(e.text)}</div>`;
+    if (e.kind === "text") return `<div class="text">${esc(e.text)}</div>`;
+    if (e.kind === "result") return `<div class="${e.isError ? "err" : "status"}">${e.isError ? "✗ agent error" : "✓ agent finished"}${e.costUsd ? ` · $${e.costUsd.toFixed(2)}` : ""}</div>`;
+    if (e.kind === "stderr") return `<div class="err">${esc(e.text)}</div>`;
+    return "";
+  }).join("") || `<div class="tool">${selectedJob ? "Waiting for output…" : "Select a build to see what the agent did. Live output appears while a build runs."}</div>`;
+  $("#log").scrollTop = $("#log").scrollHeight;
+}
+
+async function loadJobs() { const { jobs } = await api("/api/jobs"); renderJobs(jobs); return jobs; }
+
+let reloadTimer;
+function connectEvents() {
+  if (es) es.close();
+  es = new EventSource(`/api/events?user=${encodeURIComponent(user)}`);
+  es.onmessage = async (m) => {
+    const msg = JSON.parse(m.data);
+    if (msg.type === "event") {
+      const list = jobEvents.get(msg.jobId) || []; list.push(msg); jobEvents.set(msg.jobId, list);
+      if (!selectedJob) selectedJob = msg.jobId;
+      if (selectedJob === msg.jobId) renderLog();
+    } else if (msg.type === "job") {
+      if (msg.job.status === "running") selectedJob = msg.job.id;
+      await loadJobs();
+      if (msg.job.status === "done" || msg.job.status === "failed") {
+        // A batch finishes several jobs at once: reload the lists once for all of them.
+        clearTimeout(reloadTimer);
+        reloadTimer = setTimeout(async () => { await loadSources(); await loadPages(); await loadFolders(); if (selectedPage) openPage(selectedPage); }, 1500);
+        toast(`${msg.job.title}: ${msg.job.status === "done" ? msg.job.summary : "failed — " + (msg.job.error || "")}`);
+      }
+    }
+  };
+}
+
+// ---------- search ----------
+async function search(q) {
+  $("#resultsTab").hidden = false; switchView("results");
+  $("#results").innerHTML = `<div class="doc"><p class="tool">Searching…</p></div>`;
+  try {
+    const r = await api(`/api/search?q=${encodeURIComponent(q)}${folder ? `&folder=${encodeURIComponent(folder)}` : ""}`);
+    $("#results").innerHTML = `<div class="doc">
+      <h3>Pages</h3>${r.pages.length ? r.pages.map((p) => `<div class="hit" data-doc="${esc(p.docId)}"><div class="t">${esc(p.title)} <span class="chip">${esc(p.pageType)} · ${esc(p.kind)}</span></div><div class="l">${esc(p.oneLiner)}</div></div>`).join("") : "<p>No pages matched.</p>"}
+      <h3>Source passages</h3>${r.sources.length ? r.sources.map((s) => s.chunks.map((c) => `<div class="hit" data-src="${esc(s.sourceId)}" data-span="${esc(c.span)}"><div class="t">${esc(s.title)} <span class="chip">${esc(c.span)}</span></div><div class="passage">${esc(c.text.split("\n").slice(2).join("\n"))}</div></div>`).join("")).join("") : "<p>No passages matched.</p>"}
+    </div>`;
+  } catch (e) { $("#results").innerHTML = `<div class="doc"><div class="errors">${esc(e.message)}</div></div>`; }
+}
+
+// ---------- reconcile proposals ----------
+async function loadProposals(refresh = false) {
+  const { proposals } = await api(`/api/proposals${refresh ? "?refresh=1" : ""}`);
+  const pending = proposals.filter((p) => p.status === "pending").length;
+  $("#proposalsTab").textContent = pending ? `Proposals (${pending})` : "Proposals";
+  $("#proposals").innerHTML = `<div class="doc">
+    <p class="tool" style="color:var(--muted)">The reconcile job proposes splitting a track that has grown into its own product, merging two pages about the same thing, or moving a parentless page under the product it belongs to. Nothing changes until you approve.</p>
+    <button class="btn" id="refreshProposals">Look for new proposals</button>
+    <div style="margin-top:14px">${proposals.length ? proposals.map((p) => `<div class="prop">
+      <div class="t">${p.kind === "split" ? "Split" : p.kind === "adopt" ? "Move under" : "Merge"}: ${p.titles.map(esc).join(p.kind === "split" ? " ⟵ out of " : p.kind === "adopt" ? " → " : " ⟵ ")}</div>
+      <div class="r">${esc(p.reason)}</div>
+      <div class="a"><span class="chip ${p.status === "applied" ? "done" : p.status === "failed" ? "failed" : p.status === "approved" ? "running" : ""}">${p.status}</span>
+      ${p.status === "pending" || p.status === "failed" ? `<button class="btn primary" data-approve="${p.id}">Approve</button><button class="btn" data-reject="${p.id}">Reject</button>` : ""}
+      ${p.targets.map((t) => `<a data-doc="${esc(t)}">${esc(t)}</a>`).join(" · ")}${p.error ? ` <span style="color:var(--bad)">${esc(p.error)}</span>` : ""}</div>
+    </div>`).join("") : "<p>No proposals yet.</p>"}</div></div>`;
+}
+
+document.addEventListener("click", async (e) => {
+  const a = e.target.closest("[data-approve],[data-reject],#refreshProposals");
+  if (!a) return;
+  if (a.id === "refreshProposals") return loadProposals(true);
+  const id = a.dataset.approve || a.dataset.reject;
+  try {
+    await api(`/api/proposals/${id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: a.dataset.approve ? "approve" : "reject" }) });
+    toast(a.dataset.approve ? "Approved — applying (see Activity)" : "Rejected");
+    loadProposals();
+  } catch (err) { toast(err.message); }
+});
+
+// ---------- wiring ----------
+function switchView(name) {
+  document.querySelectorAll("nav button[data-view]").forEach((b) => b.classList.toggle("on", b.dataset.view === name));
+  document.querySelectorAll(".view").forEach((v) => v.classList.toggle("on", v.id === `view-${name}`));
+  if (name === "activity") renderLog();
+  if (name === "proposals") loadProposals();
+}
+
+document.addEventListener("click", (e) => {
+  const t = e.target.closest("[data-doc],[data-src],[data-job],nav button[data-view]");
+  if (!t) return;
+  if (t.dataset.view) return switchView(t.dataset.view);
+  if (t.dataset.job) { selectedJob = t.dataset.job; loadJobs(); renderLog(); return; }
+  if (t.dataset.src) return showSource(t.dataset.src, t.dataset.span);
+  if (t.dataset.doc) return openPage(t.dataset.doc);
+});
+$("#filter").addEventListener("input", renderPageList);
+$("#pickFiles").onclick = () => $("#files").click();
+$("#pickFolder").onclick = () => $("#folder").click();
+$("#files").onchange = (e) => uploadFiles([...e.target.files].map((f) => ({ file: f, path: f.name })));
+$("#folder").onchange = (e) => uploadFiles([...e.target.files].map((f) => ({ file: f, path: f.webkitRelativePath || f.name })));
+const drop = $("#drop");
+drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+drop.addEventListener("drop", async (e) => { e.preventDefault(); drop.classList.remove("over"); uploadFiles(await filesFromDrop([...e.dataTransfer.items])); });
+$("#build").onclick = async () => {
+  try { const r = await api("/api/build", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }); toast(`${r.queued} source(s) queued`); switchView("activity"); loadSources(); }
+  catch (e) { toast(e.message); }
+};
+$("#importForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const channelId = $("#channelId").value.trim();
+  if (!channelId) return toast("Paste a Spaces channel id");
+  try {
+    await api("/api/import/spaces", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ channelId, limit: $("#threadLimit").value === "0" ? 0 : Number($("#threadLimit").value) || 20 }) });
+    toast("Import started — see Activity"); switchView("activity");
+  } catch (err) { toast(err.message); }
+};
+$("#reindex").onclick = async () => { try { await api("/api/reindex", { method: "POST" }); switchView("activity"); } catch (e) { toast(e.message); } };
+$("#searchForm").onsubmit = (e) => { e.preventDefault(); const q = $("#q").value.trim(); if (q) search(q); };
+$("#folderSel").onchange = async () => {
+  folder = $("#folderSel").value; selectedPage = null; $("#reader").innerHTML = "";
+  await loadPages();
+  const q = $("#q").value.trim();
+  if (q && $("#view-results").classList.contains("on")) search(q);
+};
+$("#user").onchange = () => { const v = $("#user").value.trim(); if (v) { storageSet("brainUser", v); start(v); } };
+
+async function start(u) {
+  user = u; folder = ""; $("#user").value = u; selectedPage = null; selectedJob = null; jobEvents.clear(); $("#reader").innerHTML = "";
+  try {
+    await loadFolders();
+    await Promise.all([loadSources(), loadPages(), loadJobs(), loadProposals()]);
+    connectEvents();
+  } catch (e) { toast(e.message); }
+}
+
+(async () => {
+  const cfg = await fetch("/api/config").then((r) => r.json()).catch(() => ({}));
+  start(storageGet("brainUser") || cfg.defaultUserId || "local-user");
+})();
+</script>
+</body>
+</html>
