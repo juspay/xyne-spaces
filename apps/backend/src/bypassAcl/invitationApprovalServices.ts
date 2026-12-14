@@ -80,7 +80,8 @@ export function countActiveUsersByEmail(email: string) {
   return asSystem(
     ['User'],
     'invitation approval: temp-password decision must see users across every workspace',
-    () => DatabaseClient.getInstance().user.count({ where: { email, leftAt: null } }),
+    // Awaited inside the scope: a Prisma query runs when awaited, and outside it would count only the caller's workspace.
+    async () => await DatabaseClient.getInstance().user.count({ where: { email, leftAt: null } }),
   );
 }
 
