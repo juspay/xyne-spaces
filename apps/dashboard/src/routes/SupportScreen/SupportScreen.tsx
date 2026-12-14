@@ -11,9 +11,18 @@ import {
   WorkspaceRole,
   SavedConfigVisibility,
 } from '@xyne/shared';
-import React, { ReactElement, useMemo, useState, useEffect, useCallback, useRef } from 'react';
+import React, {
+  ReactElement,
+  memo,
+  useMemo,
+  useState,
+  useEffect,
+  useCallback,
+  useRef,
+} from 'react';
 import { toast } from 'sonner';
 import {
+  parsePath,
   useLocation,
   useNavigate,
   useNavigationType,
@@ -93,6 +102,7 @@ import {
   InformationCircle as InfoIcon,
   File02Plus,
   File02Text,
+  Dock02 as DockIcon,
 } from '@xyne/icons';
 import ChannelIcon from '../../components/Chat/ChannelIcon/ChannelIcon';
 import { logger, Event } from '../../utils/logger';
@@ -291,6 +301,10 @@ import {
   type CollapsibleFilterId,
 } from './DeskFilterTrigger';
 import { useDeskToolbarOverflow } from './useDeskToolbarOverflow';
+import { TICKET_DOCK_LIMIT, useTicketDock, type DockedTicket } from './useTicketDock';
+import { TicketDockWindow } from './TicketDockWindow';
+import StreamRouterScope from '../../components/Streams/components/StreamRouterScope/StreamRouterScope';
+import { useStableNavigate } from '../../hooks/useStableRouter';
 import { clearDeskContactsCache } from '../../hooks/useDeskContacts';
 import { afterReturn, markWhenLeft, usePageCoverage } from '../../hooks/usePageCoverage';
 import { XyneAIStar } from '../../components/icons/xyne-ai';
@@ -1667,6 +1681,69 @@ const SupportScreen = (): ReactElement => {
       openNewCompose(selectedChannelId, [email], 'mailto');
     },
     [openNewCompose, selectedChannelId],
+  );
+
+  // ---------------------------------------------------------------------------
+  // Ticket dock — with the toolbar's dock toggle on, a ticket clicked in the list
+  // opens in a window along the bottom instead of replacing the list.
+  // ---------------------------------------------------------------------------
+  const ticketDock = useTicketDock();
+  const {
+    dockMode: ticketDockMode,
+    openTicket: openDockedTicket,
+    closeTicket: closeDockedTicket,
+  } = ticketDock;
+  // Stable, so a docked ticket's window does not re-render on every page navigation.
+  const stableNavigate = useStableNavigate();
+  /** Where a docked ticket's navigation goes when it leaves the ticket: the page. */
+  const navigateOutOfDock = useCallback(
+    (path: string): void => {
+      void stableNavigate(path);
+    },
+    [stableNavigate],
+  );
+
+  /** A docked ticket's "open full page": the same navigation a list click makes. */
+  const openDockedTicketFullPage = useCallback(
+    (ticket: DockedTicket): void => {
+      closeDockedTicket(ticket.id);
+      void navigate(`${supportBase}/${ticket.channelId}/${ticket.xyneId}`, {
+        state: {
+          conversationId: ticket.conversationId,
+          ticketId: ticket.id,
+          shouldNavigateBack: true,
+          trackSource: 'dock',
+        },
+      });
+    },
+    [closeDockedTicket, navigate, supportBase],
+  );
+
+  /**
+   * Every view's ticket click (kanban, list, table, calendar) asks this first: with the
+   * dock toggle on it docks the ticket and returns true, and the list stays put.
+   */
+  const dockTicketFromList = useCallback(
+    (ticket: {
+      id: string;
+      xyneId?: string | null;
+      channelId?: string | null;
+      conversationId: string;
+      title?: string | null;
+    }): boolean => {
+      if (!ticketDockMode || isMobile || !ticket.xyneId || !ticket.channelId) {
+        return false;
+      }
+      openDockedTicket({
+        id: ticket.id,
+        xyneId: ticket.xyneId,
+        channelId: ticket.channelId,
+        conversationId: ticket.conversationId,
+        title: ticket.title || ticket.xyneId,
+      });
+      return true;
+    },
+    [ticketDockMode, isMobile, openDockedTicket],
   );
 
   /**
@@ -3072,6 +3149,10 @@ const SupportScreen = (): ReactElement => {
         return;
       }
 
+      if (dockTicketFromList(ticketData)) {
+        return;
+      }
+
       // Pass ticket details via router state for an instant first paint;
       // SupportTicketDetail also falls back to a fetch by xyneId when state
       // is absent (direct URL load / refresh).
@@ -3084,7 +3165,7 @@ const SupportScreen = (): ReactElement => {
         },
       });
     },
-    [navigate, isMobile, supportBase],
+    [navigate, isMobile, supportBase, dockTicketFromList],
   );
 
   // Saved compose drafts for the current channel that aren't currently open as a
@@ -3372,8 +3453,22 @@ const SupportScreen = (): ReactElement => {
     );
   };
 
+  const visibleComposeInstances =
+    isSelectedChannelJoined && !COMPOSE_DISABLED_CHANNEL_TYPES.has(selectedChannelFull?.type)
+      ? composeInstances.filter(inst => inst.channelId === selectedChannelId)
+      : [];
+
   return (
-    <div data-testid='support-page' className='h-full flex flex-col relative overflow-hidden'>
+    <div
+      data-testid='support-page'
+      className='h-full flex flex-col relative overflow-hidden'
+      // A click or focus anywhere on the page hands the keyboard back from the dock.
+      // A docked window's own capture handler runs after this one and takes it.
+      {...(ticketDock.tickets.length > 0 && {
+        onPointerDownCapture: ticketDock.deactivate,
+        onFocusCapture: ticketDock.deactivate,
+      })}
+    >
       <ResizableGroup
         orientation='horizontal'
         className='flex-1 overflow-hidden'
@@ -4554,6 +4649,39 @@ const SupportScreen = (): ReactElement => {
                             <CalendarRange size={16} />
                           </button>
                         </div>
+                        {/* Ticket dock: when on, a ticket clicked in the list opens in a window
+                            along the bottom instead of replacing the list. */}
+                        {!isMobile && (
+                          <Tooltip
+                            content={
+                              ticketDockMode
+                                ? `Docking on: tickets open in windows (up to ${TICKET_DOCK_LIMIT})`
+                                : 'Open tickets in docked windows'
+                            }
+                            side='bottom'
+                          >
+                            <button
+                              type='button'
+                              onClick={() => ticketDock.setDockMode(!ticketDockMode)}
+                              className={cn(
+                                'p-1.5 rounded-lg border border-border transition-colors',
+                                ticketDockMode
+                                  ? 'bg-muted text-foreground'
+                                  : 'text-muted-foreground hover:text-foreground hover:bg-muted',
+                              )}
+                              aria-pressed={ticketDockMode}
+                              aria-label='Open tickets in dock'
+                              data-track-category='Support'
+                              data-track-name='ToggleTicketDock'
+                              data-track-metadata={JSON.stringify({
+                                ...deskClickMetadata,
+                                to: !ticketDockMode,
+                              })}
+                            >
+                              <DockIcon size={16} />
+                            </button>
+                          </Tooltip>
+                        )}
                         {/* Keep desk-specific actions and expose the shared Ozonetel toolbar. */}
                         {isSelectedChannelJoined &&
                           selectedChannelFull &&
@@ -4852,6 +4980,9 @@ const SupportScreen = (): ReactElement => {
                           isMember={isSelectedChannelJoined}
                           ticketFilter={ticketFilter}
                           onTicketClick={ticket => {
+                            if (dockTicketFromList(ticket)) {
+                              return;
+                            }
                             void navigate(`${supportBase}/${ticket.channelId}/${ticket.xyneId}`, {
                               state: {
                                 conversationId: ticket.conversationId,
@@ -4875,6 +5006,9 @@ const SupportScreen = (): ReactElement => {
                           selectedIds={selectedTicketIds}
                           onSelectionChange={handleTableSelectionChange}
                           onTicketClick={ticket => {
+                            if (dockTicketFromList(ticket)) {
+                              return;
+                            }
                             void navigate(`${supportBase}/${ticket.channelId}/${ticket.xyneId}`, {
                               state: {
                                 conversationId: ticket.conversationId,
@@ -4917,6 +5051,9 @@ const SupportScreen = (): ReactElement => {
                           initialFetchLimit={cachedListPagination?.fetchLimit}
                           onPaginationChange={handleListPaginationChange}
                           onTicketClick={ticket => {
+                            if (dockTicketFromList(ticket)) {
+                              return;
+                            }
                             void navigate(`${supportBase}/${ticket.channelId}/${ticket.xyneId}`, {
                               state: {
                                 conversationId: ticket.conversationId,
@@ -4968,6 +5105,8 @@ const SupportScreen = (): ReactElement => {
                 navTickets={kanbanTickets}
                 channelPreference={channelPreference}
                 channelPreferenceLoaded={channelPreferenceDetails?.type === 'complete'}
+                // The page gives up its shortcuts while a docked ticket is being worked in.
+                shortcutsEnabled={ticketDock.activeId === null}
               />
             </div>
           </Panel>
@@ -5141,38 +5280,56 @@ const SupportScreen = (): ReactElement => {
           window always sits at the right edge. When there are more windows than
           fit on screen, the strip becomes horizontally scrollable; the user
           scrolls left to reveal older windows. pointer-events-none on the strip
-          itself prevents it from blocking clicks on the ticket list beneath. */}
-      {isSelectedChannelJoined &&
-        !COMPOSE_DISABLED_CHANNEL_TYPES.has(selectedChannelFull?.type) &&
-        composeInstances.filter(inst => inst.channelId === selectedChannelId).length > 0 && (
-          <div
-            className='fixed bottom-0 left-0 right-0 z-50 flex flex-row-reverse items-end gap-3 overflow-x-auto pointer-events-none pr-6'
-            style={{ scrollbarWidth: 'none' }}
-          >
-            {composeInstances
-              .filter(inst => inst.channelId === selectedChannelId)
-              .map(inst => (
-                <ComposeEmailModal
-                  key={inst.id}
-                  open
-                  channelId={inst.channelId}
-                  channelName={selectedChannelName}
-                  channelPreference={channelPreference}
-                  channelPreferenceLoaded={channelPreferenceDetails?.type === 'complete'}
-                  composeDrafts={composeDraftRows}
-                  composeDraftsLoaded={composeDraftRowsLoaded}
-                  draftId={inst.id}
-                  resetKey={inst.key}
-                  minimized={inst.minimized}
-                  initialTo={inst.initialTo}
-                  trackSource={inst.trackSource ?? 'header'}
-                  onMinimizedChange={next => setComposeMinimized(inst.id, next)}
-                  onClose={() => closeCompose(inst.id)}
-                  onDiscard={() => discardCompose(inst.id)}
-                />
-              ))}
-          </div>
-        )}
+          itself prevents it from blocking clicks on the ticket list beneath.
+          The ticket dock's windows share it, left of the compose windows. */}
+      {(visibleComposeInstances.length > 0 || ticketDock.tickets.length > 0) && (
+        <div
+          className='fixed bottom-0 left-0 right-0 z-50 flex flex-row-reverse items-end gap-3 overflow-x-auto pointer-events-none pr-6'
+          style={{ scrollbarWidth: 'none' }}
+        >
+          {visibleComposeInstances.map(inst => (
+            <ComposeEmailModal
+              key={inst.id}
+              open
+              channelId={inst.channelId}
+              channelName={selectedChannelName}
+              channelPreference={channelPreference}
+              channelPreferenceLoaded={channelPreferenceDetails?.type === 'complete'}
+              composeDrafts={composeDraftRows}
+              composeDraftsLoaded={composeDraftRowsLoaded}
+              draftId={inst.id}
+              resetKey={inst.key}
+              minimized={inst.minimized}
+              initialTo={inst.initialTo}
+              trackSource={inst.trackSource ?? 'header'}
+              onMinimizedChange={next => setComposeMinimized(inst.id, next)}
+              onClose={() => closeCompose(inst.id)}
+              onDiscard={() => discardCompose(inst.id)}
+            />
+          ))}
+          {/* Newest first, so with the row reversed it lands nearest the right edge. */}
+          {[...ticketDock.tickets].reverse().map(ticket => (
+            <TicketDockWindow
+              key={ticket.id}
+              ticket={ticket}
+              active={ticketDock.activeId === ticket.id}
+              onActivate={ticketDock.activate}
+              onMinimizedChange={ticketDock.setMinimized}
+              onClose={closeDockedTicket}
+              onOpenFullPage={openDockedTicketFullPage}
+            >
+              <DockedSupportTicket
+                ticket={ticket}
+                workspaceId={workspaceId}
+                shortcutsEnabled={ticketDock.activeId === ticket.id && !ticket.minimized}
+                onClose={closeDockedTicket}
+                onCompose={openNewCompose}
+                onNavigateOut={navigateOutOfDock}
+              />
+            </TicketDockWindow>
+          ))}
+        </div>
+      )}
     </div>
   );
 };
@@ -5280,8 +5437,16 @@ type SupportTicketDetailProps = {
    * and the event reads `location.state.trackSource` / `?src=` instead.
    */
   trackSource?: string;
-  /** Which surface hosts the detail — `support` (default), `activity`, `search_panel`. */
-  host?: 'support' | 'activity' | 'search_panel';
+  /** Which surface hosts the detail — `support` (default), `activity`, `search_panel`, `dock`. */
+  host?: 'support' | 'activity' | 'search_panel' | 'dock';
+  /**
+   * Whether this copy's keyboard shortcuts (j/k, e, r, a) are live. Defaults to on. The
+   * ticket dock turns them off in every copy but the one being worked in, since several
+   * tickets on screen would otherwise all answer the same key.
+   */
+  shortcutsEnabled?: boolean;
+  /** Whether the thread panel starts open. Defaults to open; a docked window is too narrow. */
+  defaultRightPanelOpen?: boolean;
 };
 
 type TicketReplyKind = 'app' | 'slack' | 'channel';
@@ -5313,6 +5478,8 @@ export const SupportTicketDetail = ({
   showAdjacentNav = true,
   trackSource: trackSourceProp,
   host = 'support',
+  shortcutsEnabled = true,
+  defaultRightPanelOpen = true,
 }: SupportTicketDetailProps): ReactElement => {
   const {
     workspaceId: routeWorkspaceId,
@@ -5326,7 +5493,7 @@ export const SupportTicketDetail = ({
   const supportBase = routeWorkspaceId ? `/${routeWorkspaceId}/support` : '/support';
   const shareableOrigin = useShareableOrigin();
   const { workspaceId } = useAuthContextValues();
-  const [isRightPanelOpen, setIsRightPanelOpen] = useState<boolean>(true);
+  const [isRightPanelOpen, setIsRightPanelOpen] = useState<boolean>(defaultRightPanelOpen);
   const isAIPanelOpen = useSelector(
     xyneAIActor,
     snapshot => snapshot.context.xyneAIState === 'open',
@@ -5844,7 +6011,7 @@ export const SupportTicketDetail = ({
       scope: 'global',
       description: 'Next ticket',
       category: 'Support',
-      enabled: showAdjacentNav,
+      enabled: shortcutsEnabled && showAdjacentNav,
     },
   );
   useShortcut(
@@ -5857,7 +6024,7 @@ export const SupportTicketDetail = ({
       scope: 'global',
       description: 'Previous ticket',
       category: 'Support',
-      enabled: showAdjacentNav,
+      enabled: shortcutsEnabled && showAdjacentNav,
     },
   );
   useShortcut(
@@ -5872,7 +6039,7 @@ export const SupportTicketDetail = ({
       scope: 'global',
       description: 'Collapse / expand all emails',
       category: 'Support',
-      enabled: emailCollapseState.canToggleAll,
+      enabled: shortcutsEnabled && emailCollapseState.canToggleAll,
     },
   );
   useShortcut(
@@ -5888,7 +6055,7 @@ export const SupportTicketDetail = ({
       scope: 'global',
       description: 'Reply',
       category: 'Support',
-      enabled: !composerOpen,
+      enabled: shortcutsEnabled && !composerOpen,
     },
   );
   useShortcut(
@@ -5904,7 +6071,7 @@ export const SupportTicketDetail = ({
       scope: 'global',
       description: 'Reply all',
       category: 'Support',
-      enabled: !composerOpen,
+      enabled: shortcutsEnabled && !composerOpen,
     },
   );
 
@@ -6108,7 +6275,8 @@ export const SupportTicketDetail = ({
       <ResizableGroup
         orientation='horizontal'
         className='flex-1 overflow-hidden'
-        autoSaveId='support-ticket-detail'
+        // A docked window saves its own split, so resizing one leaves the full page alone.
+        autoSaveId={host === 'dock' ? 'support-ticket-detail-dock' : 'support-ticket-detail'}
         panelIds={isRightPanelOpen ? ['ticket-main', 'ticket-side-panel'] : ['ticket-main']}
       >
         <Panel
@@ -7223,6 +7391,108 @@ const useEmailCollapseState = (emails: Email[]): EmailCollapseState => {
     sortedEmails,
   };
 };
+
+/** The dock has no list to page through, so its tickets carry no list filter. */
+const DOCKED_TICKET_FILTER: SupportTicketDetailProps['ticketFilter'] = {
+  assignedTo: undefined,
+  createdBy: undefined,
+  priority: undefined,
+  stageName: undefined,
+  aiCategory: undefined,
+  conversationIdWhitelist: undefined,
+  hasAiDraft: undefined,
+  hasSubTickets: undefined,
+  userGroups: undefined,
+  lastEmailAtStart: undefined,
+  lastEmailAtEnd: undefined,
+  createdAtStart: undefined,
+  createdAtEnd: undefined,
+};
+
+interface DockedSupportTicketProps {
+  ticket: DockedTicket;
+  workspaceId: string | undefined;
+  /** Live only in the window being worked in; see `TicketDock.activeId`. */
+  shortcutsEnabled: boolean;
+  onClose: (id: string) => void;
+  onCompose: (channelId: string, initialTo?: string[], trackSource?: string) => void;
+  /** Takes a navigation that leaves this ticket out to the page itself. */
+  onNavigateOut: (path: string) => void;
+}
+
+/**
+ * A ticket in the dock: the desk's own ticket view, under a private router.
+ *
+ * SupportTicketDetail is URL-driven. It reads its ticket from the route params,
+ * and its thread panel keeps `?selectedTab` in the search params, so several
+ * copies sharing the page's URL would load the wrong ticket and overwrite each
+ * other's tabs. Each window gets a private URL instead, the way a Streams column
+ * does. Changes that stay on this ticket stay in the window; anything that leaves
+ * it (a merged or linked ticket, a canvas) opens in the page.
+ *
+ * Memoised: SupportScreen re-renders often and the ticket view is expensive, so a
+ * window re-renders only when its own ticket or shortcut state changes.
+ */
+const DockedSupportTicket = memo(function DockedSupportTicket({
+  ticket,
+  workspaceId,
+  shortcutsEnabled,
+  onClose,
+  onCompose,
+  onNavigateOut,
+}: DockedSupportTicketProps): ReactElement {
+  const { id, channelId, xyneId } = ticket;
+  const ticketPath = `${workspaceId ? `/${workspaceId}` : ''}/support/${channelId}/${xyneId}`;
+  const params = useMemo(
+    () => ({ ...(workspaceId ? { workspaceId } : {}), channelId, ticketId: xyneId }),
+    [workspaceId, channelId, xyneId],
+  );
+  const onEscape = useCallback(
+    (path: string): boolean => {
+      const { pathname } = parsePath(path);
+      if (!pathname || pathname === ticketPath) {
+        return false;
+      }
+      onNavigateOut(path);
+      return true;
+    },
+    [ticketPath, onNavigateOut],
+  );
+
+  const userChannelStatuses = useUserChannelStatuses();
+  const isMember = useMemo(
+    () => userChannelStatuses.some(status => status.channelId === channelId),
+    [userChannelStatuses, channelId],
+  );
+  const [channelPreferenceRows, channelPreferenceDetails] = useCachedQuery(
+    queries.getEmailChannelPreference({ channelId }),
+    { enabled: !!channelId },
+  );
+  const handleBack = useCallback((): void => onClose(id), [onClose, id]);
+  const handleMailto = useCallback(
+    (email: string): void => onCompose(channelId, [email], 'mailto'),
+    [onCompose, channelId],
+  );
+
+  return (
+    <StreamRouterScope initialPath={ticketPath} params={params} onEscape={onEscape}>
+      <SupportTicketDetail
+        ticketFilter={DOCKED_TICKET_FILTER}
+        isMember={isMember}
+        onMailtoClick={handleMailto}
+        channelPreference={channelPreferenceRows?.[0]}
+        channelPreferenceLoaded={channelPreferenceDetails.type === 'complete'}
+        // Archive and mark-unread "go back to the list"; in the dock that closes the window.
+        onBack={handleBack}
+        showAdjacentNav={false}
+        shortcutsEnabled={shortcutsEnabled}
+        defaultRightPanelOpen={false}
+        host='dock'
+        trackSource='dock'
+      />
+    </StreamRouterScope>
+  );
+});
 
 const EmailThread = ({
   collapseState,
