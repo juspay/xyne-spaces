@@ -3,13 +3,18 @@ import { useQuery } from '@tanstack/react-query';
 import { AlertCircle, Loader2, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { Dialog } from '../../ui/Dialog';
 
-import { SegmentedToggle } from '../../ui/SegmentedToggle/SegmentedToggle';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 import { listDataSources } from '../../../services/DynamicDashboard/dataSourcesService';
 import { dataSourceKeys, useDataSourceMutations } from '../../../hooks/useDataSources';
 import { fetchDataSourceSchema } from '../../../services/DynamicDashboard/dataSourceSchemaService';
 import { SchemaErdCanvas } from './SchemaErdCanvas';
 import { SchemaBrowser } from './SchemaBrowser';
 import { DataSourcePicker } from './DataSourcePicker';
+
+const SCHEMA_VIEWS: { value: 'browse' | 'diagram'; label: string }[] = [
+  { value: 'browse', label: 'Browse' },
+  { value: 'diagram', label: 'Diagram' },
+];
 
 interface DatabaseVisualizerDialogProps {
   open: boolean;
@@ -145,14 +150,26 @@ export function DatabaseVisualizerDialog({
               </>
             )}
             <div className='w-px h-6 bg-border mx-1.5' />
-            <SegmentedToggle
-              options={[
-                { value: 'browse', label: 'Browse' },
-                { value: 'diagram', label: 'Diagram' },
-              ]}
+            <Tabs
               value={view}
-              onChange={setView}
-            />
+              onValueChange={value => setView(value as 'browse' | 'diagram')}
+              className='shrink-0'
+            >
+              <TabsList variant='enclosed' size='sm' aria-label='Schema view'>
+                {SCHEMA_VIEWS.map(option => (
+                  <TabsTrigger
+                    key={option.value}
+                    value={option.value}
+                    className='flex-none'
+                    data-track-category='SEGMENTED_TOGGLE'
+                    data-track-name='CHANGE_SEGMENT'
+                    data-track-metadata={JSON.stringify({ value: option.value })}
+                  >
+                    {option.label}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </Tabs>
             <div className='ml-auto relative'>
               <Search
                 size={14}

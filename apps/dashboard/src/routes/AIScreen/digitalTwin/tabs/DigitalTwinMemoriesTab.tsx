@@ -7,7 +7,7 @@ import { TabMessage } from '@/routes/AIScreen/library/admin/components/TabMessag
 import { Skeleton } from '@/components/ui/Skeleton';
 import { Button } from '@/components/ui/Button/index';
 import { Dialog } from '@/components/ui/Dialog';
-import { SegmentedToggle } from '@/components/ui/SegmentedToggle';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 import { ConfirmDialog } from '@/components/ClawAgents/ConfirmDialog';
 import { useClawDigitalTwinMemories, useDeleteDigitalTwinMemory } from '@/hooks/useClawDigitalTwin';
 import { MemoryCard } from '../components/MemoryCard';
@@ -160,13 +160,22 @@ const DigitalTwinMemoriesTab = (): ReactElement => {
   return (
     <div className='flex flex-col gap-3'>
       <div className='flex items-center justify-between gap-2'>
-        <SegmentedToggle
-          options={VIEW_OPTIONS}
-          value={view}
-          onChange={setView}
-          trackCategory='Claw Digital Twin'
-          trackPrefix='Digital Twin memories view'
-        />
+        <Tabs value={view} onValueChange={value => setView(value as MemoriesView)}>
+          <TabsList variant='enclosed' size='sm' aria-label='Memories view'>
+            {VIEW_OPTIONS.map(option => (
+              <TabsTrigger
+                key={option.value}
+                value={option.value}
+                className='flex-none'
+                data-track-category='Claw Digital Twin'
+                data-track-name={`Digital Twin memories view: ${option.label}`}
+                data-track-metadata={JSON.stringify({ value: option.value })}
+              >
+                {option.label}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
         <Button
           type='button'
           variant='outline'

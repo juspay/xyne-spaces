@@ -1,4 +1,5 @@
 import { ChevronLeft, ChevronRight, CalendarDefault as Calendar } from '@xyne/icons';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 import { format } from 'date-fns';
 import type { CalendarViewMode } from '../CalendarView/types';
 import type { CalendarToolbarProps } from './types';
@@ -68,26 +69,27 @@ export function CalendarToolbar({
         </div>
       </div>
 
-      {/* Right side - View mode toggle */}
-      <div className='flex items-center bg-muted rounded-xl p-1 border border-border'>
-        {viewModes.map(mode => (
-          <button
-            type='button'
-            key={mode.value}
-            onClick={() => onViewModeChange(mode.value)}
-            className={`relative px-4 py-2 text-sm font-medium rounded-lg transition-all duration-200 ${
-              viewMode === mode.value
-                ? 'bg-background text-foreground shadow-xs'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-            data-track-category='CALENDAR'
-            data-track-name='ChangeViewMode'
-            data-track-metadata={JSON.stringify({ viewMode: mode.value })}
-          >
-            {mode.label}
-          </button>
-        ))}
-      </div>
+      {/* Right side - View mode tabs */}
+      <Tabs
+        value={viewMode}
+        onValueChange={value => onViewModeChange(value as CalendarViewMode)}
+        className='shrink-0'
+      >
+        <TabsList variant='enclosed' size='xl' aria-label='Calendar range'>
+          {viewModes.map(mode => (
+            <TabsTrigger
+              key={mode.value}
+              value={mode.value}
+              className='flex-none'
+              data-track-category='CALENDAR'
+              data-track-name='ChangeViewMode'
+              data-track-metadata={JSON.stringify({ viewMode: mode.value })}
+            >
+              {mode.label}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </Tabs>
     </div>
   );
 }

@@ -5,7 +5,7 @@ import { cn } from '@/utils/classNames';
 import { Button } from '@/components/ui/Button/index';
 import AppsV2 from '@/routes/AIScreen/library/apps/AppsV2';
 import { LibraryToolbarSlotProvider } from '@/routes/AIScreen/library/shared/components/LibraryToolbarSlot';
-import { SegmentedToggle } from '@/components/ui/SegmentedToggle';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 import { CreateAppDialog } from './CreateAppDialog';
 import AppsAnalytics from './AppsAnalytics';
 
@@ -103,14 +103,22 @@ const AppsMarketplaceScreen = (): ReactElement => {
           </div>
 
           <div className='pt-4'>
-            <SegmentedToggle
-              options={VIEW_OPTIONS}
-              value={view}
-              onChange={setView}
-              className='self-start'
-              trackCategory='Apps'
-              trackPrefix='AppsMarketplaceView'
-            />
+            <Tabs value={view} onValueChange={value => setView(value as MarketplaceView)}>
+              <TabsList variant='enclosed' size='sm' aria-label='Marketplace views'>
+                {VIEW_OPTIONS.map(option => (
+                  <TabsTrigger
+                    key={option.value}
+                    value={option.value}
+                    className='flex-none'
+                    data-track-category='Apps'
+                    data-track-name={`AppsMarketplaceView: ${option.label}`}
+                    data-track-metadata={JSON.stringify({ value: option.value })}
+                  >
+                    {option.label}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </Tabs>
           </div>
 
           {view === 'apps' && searchOpen && (

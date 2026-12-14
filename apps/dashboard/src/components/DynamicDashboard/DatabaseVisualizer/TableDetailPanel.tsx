@@ -5,7 +5,7 @@ import type {
   DataSourceRelationship,
   DataSourceTable,
 } from '../../../services/DynamicDashboard/dataSourceSchemaService';
-import { SegmentedToggle } from '../../ui/SegmentedToggle/SegmentedToggle';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 import TableRenderer from '../ComponentGrid/renderers/TableRenderer';
 import { useRawTablePreview } from '../../../hooks/useComponentPreview';
 import { TYPE_META } from './typeMeta';
@@ -98,15 +98,29 @@ export function TableDetailPanel({
           </div>
         </div>
         <div className='mt-3.5'>
-          <SegmentedToggle
-            options={[
-              { value: 'structure', label: 'Structure' },
-              { value: 'data', label: 'Data' },
-              { value: 'relations', label: relCount > 0 ? `Relations · ${relCount}` : 'Relations' },
-            ]}
-            value={tab}
-            onChange={setTab}
-          />
+          <Tabs value={tab} onValueChange={value => setTab(value as DetailTab)}>
+            <TabsList variant='enclosed' size='sm' aria-label='Table details'>
+              {[
+                { value: 'structure', label: 'Structure' },
+                { value: 'data', label: 'Data' },
+                {
+                  value: 'relations',
+                  label: relCount > 0 ? `Relations · ${relCount}` : 'Relations',
+                },
+              ].map(option => (
+                <TabsTrigger
+                  key={option.value}
+                  value={option.value}
+                  className='flex-none'
+                  data-track-category='SEGMENTED_TOGGLE'
+                  data-track-name='CHANGE_SEGMENT'
+                  data-track-metadata={JSON.stringify({ value: option.value })}
+                >
+                  {option.label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
         </div>
       </div>
 

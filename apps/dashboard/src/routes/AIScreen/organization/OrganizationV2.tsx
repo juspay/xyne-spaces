@@ -6,7 +6,7 @@ import { DeleteDustbin01, PlusDefault, BuildingApartmentTwo } from '@xyne/icons'
 import Avatar from '@/components/ui/Avatar/Avatar';
 import { Button } from '@/components/ui/Button/index';
 import { Skeleton } from '@/components/ui/Skeleton';
-import { SegmentedToggle } from '@/components/ui/SegmentedToggle';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 import Tooltip from '@/components/ui/Tooltip';
 import { ConfirmDialog } from '@/components/ClawAgents/ConfirmDialog';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
@@ -241,14 +241,26 @@ const OrganizationV2 = (): ReactElement => {
         </div>
 
         <div className='mt-3 flex flex-col gap-3 pb-3 pt-2'>
-          <SegmentedToggle
-            options={ORGANIZATION_TABS.map(tab => ({ value: tab.id, label: tab.label }))}
+          <Tabs
             value={activeTab}
-            onChange={setActiveTab}
+            onValueChange={value => setActiveTab(value as typeof activeTab)}
             className='self-start'
-            trackCategory='Claw Organization'
-            trackPrefix='Organization tab'
-          />
+          >
+            <TabsList variant='enclosed' size='sm' aria-label='Organization sections'>
+              {ORGANIZATION_TABS.map(tab => (
+                <TabsTrigger
+                  key={tab.id}
+                  value={tab.id}
+                  className='flex-none'
+                  data-track-category='Claw Organization'
+                  data-track-name={`Organization tab: ${tab.label}`}
+                  data-track-metadata={JSON.stringify({ value: tab.id })}
+                >
+                  {tab.label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
           {activeTab === 'members' && (
             <AdminSearchField
               value={query}

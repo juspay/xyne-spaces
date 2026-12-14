@@ -1,5 +1,5 @@
 import type { ReactElement, ReactNode } from 'react';
-import { SegmentedToggle } from '@/components/ui/SegmentedToggle';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 import type { View } from '../AppsAnalytics.types';
 
 /** A titled card; `action` sits at the top right (the Chart/Table toggle). */
@@ -40,13 +40,22 @@ export const ViewToggle = ({
   onChange: (view: View) => void;
   trackName: string;
 }): ReactElement => (
-  <SegmentedToggle
-    options={VIEW_OPTIONS}
-    value={view}
-    onChange={onChange}
-    trackCategory='Apps'
-    trackPrefix={trackName}
-  />
+  <Tabs value={view} onValueChange={value => onChange(value as View)} className='shrink-0'>
+    <TabsList variant='enclosed' size='sm' aria-label='Chart or table'>
+      {VIEW_OPTIONS.map(option => (
+        <TabsTrigger
+          key={option.value}
+          value={option.value}
+          className='flex-none'
+          data-track-category='Apps'
+          data-track-name={`${trackName}: ${option.label}`}
+          data-track-metadata={JSON.stringify({ value: option.value })}
+        >
+          {option.label}
+        </TabsTrigger>
+      ))}
+    </TabsList>
+  </Tabs>
 );
 
 /** Legend for two or more series: a swatch shaped like the mark (a rect, for bars) and its name. */

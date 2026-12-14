@@ -2,7 +2,7 @@ import { ReactElement, useMemo, useState } from 'react';
 import { AlertCircle, Code2, Database, Inbox, KeyRound, Loader2, Table2, X } from 'lucide-react';
 import type { TableData } from '@xyne/shared';
 import { Dialog } from '../../../ui/Dialog';
-import { SegmentedToggle } from '../../../ui/SegmentedToggle';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 import type { DataSourceColumn } from '../../../../services/DynamicDashboard/dataSourceSchemaService';
 import type { ComponentDataError } from '../../../../services/DynamicDashboard/componentDataService';
 import { TYPE_META } from '../../DatabaseVisualizer/typeMeta';
@@ -31,6 +31,12 @@ export interface ComponentPreviewDialogProps {
 }
 
 type Tab = 'source' | 'result' | 'query';
+
+const PREVIEW_TABS: { value: Tab; label: string }[] = [
+  { value: 'source', label: 'Source Tables' },
+  { value: 'result', label: 'Component Result' },
+  { value: 'query', label: 'Query' },
+];
 
 const ROLE_LABEL: Record<ColumnRole, string> = {
   dimension: 'group',
@@ -129,43 +135,47 @@ const ComponentPreviewDialog = ({
         </div>
 
         <div className='px-6 pt-4'>
-          <SegmentedToggle<Tab>
-            value={tab}
-            onChange={setTab}
-            options={[
-              { value: 'source', label: 'Source Tables' },
-              { value: 'result', label: 'Component Result' },
-              { value: 'query', label: 'Query' },
-            ]}
-          />
+          <Tabs value={tab} onValueChange={value => setTab(value as Tab)}>
+            <TabsList variant='enclosed' size='sm' aria-label='Component preview'>
+              {PREVIEW_TABS.map(option => (
+                <TabsTrigger
+                  key={option.value}
+                  value={option.value}
+                  className='flex-none'
+                  data-track-category='SEGMENTED_TOGGLE'
+                  data-track-name='CHANGE_SEGMENT'
+                  data-track-metadata={JSON.stringify({ value: option.value })}
+                >
+                  {option.label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
         </div>
 
         <div className='flex-1 min-h-0 flex flex-col gap-4 px-6 py-4'>
           {tab === 'source' && tables.length > 0 && (
             <div className='flex flex-col gap-3'>
               {tables.length > 1 && (
-                <div className='flex flex-wrap items-center gap-1.5'>
-                  {tables.map(t => {
-                    const active = t.model === selectedTable?.model;
-                    return (
-                      <button
+                <Tabs
+                  value={selectedTable?.model ?? ''}
+                  onValueChange={value => setSelectedModel(value as string)}
+                >
+                  <TabsList size='sm' aria-label='Source tables'>
+                    {tables.map(t => (
+                      <TabsTrigger
                         key={t.model}
-                        type='button'
-                        onClick={() => setSelectedModel(t.model)}
-                        className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg border text-[12px] font-medium transition-colors ${
-                          active
-                            ? 'border-xyne-green-300 bg-xyne-green-50 text-xyne-green-700'
-                            : 'border-xyne-gray-200 bg-white text-xyne-gray-500 hover:bg-xyne-gray-50'
-                        }`}
+                        value={t.model}
+                        className='flex-none'
                         data-track-category='DYNAMIC_DASHBOARD'
                         data-track-name='Preview_Select_Table'
                       >
-                        <Database size={12} />
+                        <Database data-icon='inline-start' />
                         {t.model}
-                      </button>
-                    );
-                  })}
-                </div>
+                      </TabsTrigger>
+                    ))}
+                  </TabsList>
+                </Tabs>
               )}
 
               <SchemaPanel

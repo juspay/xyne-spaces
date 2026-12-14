@@ -1,6 +1,6 @@
 import { ReactElement, useState, useMemo } from 'react';
 import { Search, ShieldCheck, Check } from 'lucide-react';
-import { SegmentedToggle } from '../../ui/SegmentedToggle/SegmentedToggle';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 import Avatar from '../../ui/Avatar/Avatar';
 import { useActiveUserSearch, useUsers } from '../../../hooks/useUsers';
 import { getUserDisplayName } from '../../../utils/userDisplayName';
@@ -10,6 +10,11 @@ import type { ApproverEntry, ApproverSelectorProps } from './ApproverSelector.ty
 import { ApproverType } from '@xyne/shared';
 
 type Tab = 'USERS' | 'ROLES';
+
+const APPROVER_TABS: { value: Tab; label: string }[] = [
+  { value: 'USERS', label: 'Users' },
+  { value: 'ROLES', label: 'Roles' },
+];
 
 export const ApproverSelector = ({
   selectedApprovers,
@@ -95,15 +100,26 @@ export const ApproverSelector = ({
 
   return (
     <div className='flex flex-col gap-3 max-h-[400px]'>
-      <SegmentedToggle<Tab>
-        options={[
-          { value: 'USERS', label: 'Users' },
-          { value: 'ROLES', label: 'Roles' },
-        ]}
+      <Tabs
         value={tab}
-        onChange={handleTabChange}
+        onValueChange={value => handleTabChange(value as Tab)}
         className='self-start'
-      />
+      >
+        <TabsList variant='enclosed' size='sm' aria-label='Approver type'>
+          {APPROVER_TABS.map(option => (
+            <TabsTrigger
+              key={option.value}
+              value={option.value}
+              className='flex-none'
+              data-track-category='SEGMENTED_TOGGLE'
+              data-track-name='CHANGE_SEGMENT'
+              data-track-metadata={JSON.stringify({ value: option.value })}
+            >
+              {option.label}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </Tabs>
 
       <div className='relative shrink-0'>
         <Search className='absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground' />
