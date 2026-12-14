@@ -41,6 +41,8 @@ RUN pnpm --filter xyne-spaces-backend exec prisma generate
 COPY packages/xyne-claw-shared/browser packages/xyne-claw-shared/browser
 COPY packages/xyne-claw-shared/src/citation-sanitizer.ts packages/xyne-claw-shared/src/citation-sanitizer.ts
 COPY packages/xyne-claw-shared/src/mcp/canonical-json.ts packages/xyne-claw-shared/src/mcp/canonical-json.ts
+# Card-click run rule, imported by relative path from flowActionService.
+COPY packages/xyne-claw-shared/src/flow/card-runs.ts packages/xyne-claw-shared/src/flow/card-runs.ts
 
 # Copy source code LAST to maximize caching
 COPY apps/dashboard apps/dashboard

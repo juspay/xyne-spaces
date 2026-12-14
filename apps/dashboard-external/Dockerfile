@@ -48,6 +48,8 @@ COPY apps/dashboard/postcss.config.js apps/dashboard/postcss.config.js
 COPY packages/xyne-claw-shared/browser packages/xyne-claw-shared/browser
 COPY packages/xyne-claw-shared/src/citation-sanitizer.ts packages/xyne-claw-shared/src/citation-sanitizer.ts
 COPY packages/xyne-claw-shared/src/mcp/canonical-json.ts packages/xyne-claw-shared/src/mcp/canonical-json.ts
+# Card-click run rule, imported by relative path from flowActionService.
+COPY packages/xyne-claw-shared/src/flow/card-runs.ts packages/xyne-claw-shared/src/flow/card-runs.ts
 
 # Copy remaining source LAST to maximise layer caching
 COPY apps/dashboard-external apps/dashboard-external
