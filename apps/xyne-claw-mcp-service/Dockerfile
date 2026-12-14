@@ -16,9 +16,6 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 COPY patches ./patches
 COPY packages/kata-sdk/package.json             packages/kata-sdk/
 COPY packages/icons/package.json                packages/icons/
-COPY packages/spec/package.json                 packages/spec/
-COPY packages/transform/package.json            packages/transform/
-COPY packages/shared/package.json               packages/shared/
 COPY packages/xyne-claw-shared/package.json     packages/xyne-claw-shared/
 COPY packages/xyne-claw-mcp-common/package.json packages/xyne-claw-mcp-common/
 COPY apps/xyne-claw-mcp-service/package.json    apps/xyne-claw-mcp-service/
@@ -27,16 +24,13 @@ RUN pnpm install --frozen-lockfile --prod=false --ignore-scripts --filter xyne-c
 
 COPY packages/kata-sdk             packages/kata-sdk
 COPY packages/icons                packages/icons
-COPY packages/spec                 packages/spec
-COPY packages/transform            packages/transform
-COPY packages/shared               packages/shared
 COPY packages/xyne-claw-shared     packages/xyne-claw-shared
 COPY packages/xyne-claw-mcp-common packages/xyne-claw-mcp-common
 COPY apps/xyne-claw-mcp-service    apps/xyne-claw-mcp-service
 
-# --ignore-scripts skipped their prepare builds; the bundle and the typecheck
-# read @xyne/shared (crypto/canvasBlob) and @xyne/icons from dist/.
-RUN pnpm --filter @xyne/icons --filter @xyne/spec --filter @xyne/transform --filter @xyne/shared run build
+# --ignore-scripts skipped its prepare build; the bundle and the typecheck read @xyne/icons
+# from dist/ (xyne-claw-shared no longer depends on @xyne/shared, spec or transform).
+RUN pnpm --filter @xyne/icons run build
 WORKDIR /repo/apps/xyne-claw-mcp-service
 RUN npx tsc --noEmit
 
