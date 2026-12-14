@@ -15,7 +15,6 @@ import { isCanvasActivity } from '../isCanvasActivity';
 import { isAllVisibleActivity } from '../../../utils/activityVisibility';
 import { NofocusRefProvider } from '../ActivityItemCard';
 import { GroupedTicketActivity } from '../GroupedTicketActivity';
-import * as Tabs from '@radix-ui/react-tabs';
 import * as Switch from '@radix-ui/react-switch';
 import { cn } from '../../../utils/classNames';
 import type { ActivityWithRelated } from '../../../types/activity';
@@ -71,6 +70,7 @@ import {
   ChevronRight,
 } from '@xyne/icons';
 import { Tooltip } from '../../ui/Tooltip/Tooltip';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 
 type ActivityTab =
   | 'all'
@@ -1257,90 +1257,88 @@ const ActivityListView = (): ReactElement => {
             minHeight: 0,
           }}
         >
-          <Tabs.Root
+          <Tabs
+            animated={false}
             value={activeTab}
-            onValueChange={handleTabChange}
+            onValueChange={value => handleTabChange(value as string)}
             style={{ display: 'flex', flexDirection: 'column', height: '100%', flex: 1 }}
           >
-            <div className='overflow-x-auto no-scrollbar'>
-              <Tabs.List
-                className='flex items-center sm:justify-start min-w-max gap-0.5 px-3'
-                data-testid='activity-tabs-list'
-              >
-                {visibleTabs.map(tab => {
-                  const count = activityCounts[tab.value];
-                  const IconComponent = tab.Icon;
-                  const showLabelByDefault =
-                    tab.value === 'all' ||
-                    isMobile ||
-                    showActionableTabs ||
-                    activeTab === tab.value;
+            <TabsList
+              size='lg'
+              className='justify-start px-3'
+              aria-label='Activity'
+              data-testid='activity-tabs-list'
+            >
+              {visibleTabs.map(tab => {
+                const count = activityCounts[tab.value];
+                const IconComponent = tab.Icon;
+                const showLabelByDefault =
+                  tab.value === 'all' || isMobile || showActionableTabs || activeTab === tab.value;
 
-                  const trigger = (
-                    <Tabs.Trigger value={tab.value} asChild>
-                      <button
-                        aria-label={tab.label}
-                        data-track-category='ACTIVITY'
-                        data-track-name={`TAB_CHANGE`}
-                        data-track-metadata={JSON.stringify({ tab: tab.value })}
+                const trigger = (
+                  <TabsTrigger
+                    value={tab.value}
+                    // The label and count keep their own margins, so a collapsed label adds no
+                    // gap. The old 8px / 12px padding (less the tab's 1px border) keeps all eight
+                    // tabs in the panel, and the old foreground tint reads on the glass panel
+                    // where muted does not.
+                    className='group flex-none gap-0 px-[7px] hover:bg-foreground/6! focus-visible:bg-foreground/6! data-active:bg-foreground/6! sm:px-[11px]'
+                    aria-label={tab.label}
+                    data-track-category='ACTIVITY'
+                    data-track-name={`TAB_CHANGE`}
+                    data-track-metadata={JSON.stringify({ tab: tab.value })}
+                  >
+                    {IconComponent && (
+                      <span
                         className={cn(
-                          'group px-2 py-2 flex items-center transition-all duration-300 ease-in-out cursor-pointer select-none sm:px-3 justify-start rounded-lg hover:bg-foreground/6 focus-visible:bg-foreground/6 focus-visible:outline-hidden',
-                          activeTab === tab.value && 'bg-foreground/6',
+                          'size-4 flex items-center justify-center shrink-0',
+                          activeTab === tab.value
+                            ? 'text-sidebar-accent-foreground'
+                            : 'text-muted-foreground',
                         )}
                       >
-                        {IconComponent && (
-                          <span
-                            className={cn(
-                              'size-4 flex items-center justify-center shrink-0',
-                              activeTab === tab.value
-                                ? 'text-sidebar-accent-foreground'
-                                : 'text-muted-foreground',
-                            )}
-                          >
-                            <IconComponent className='w-4 h-4' />
-                          </span>
+                        <IconComponent className='w-4 h-4' />
+                      </span>
+                    )}
+                    <span
+                      className={cn(
+                        'grid overflow-hidden text-xs sm:text-sm font-medium transition-[grid-template-columns,opacity,margin] duration-300 ease-in-out',
+                        activeTab === tab.value
+                          ? 'text-sidebar-accent-foreground'
+                          : 'text-muted-foreground',
+                        IconComponent ? 'ml-2' : null,
+                        showLabelByDefault
+                          ? 'grid-cols-[1fr] opacity-100'
+                          : 'grid-cols-[0fr] opacity-0 ml-0',
+                      )}
+                    >
+                      <span className='min-w-0 overflow-hidden whitespace-nowrap text-sm font-medium'>
+                        {tab.label}
+                      </span>
+                    </span>
+                    {count > 0 && (
+                      <span
+                        className={cn(
+                          'ml-1.5 shrink-0 text-[0.625rem] px-1 rounded-md font-bold tabular-nums transition-colors',
+                          activeTab === tab.value
+                            ? 'bg-sidebar-primary text-sidebar-primary-foreground'
+                            : 'bg-foreground/6 text-muted-foreground',
                         )}
-                        <span
-                          className={cn(
-                            'grid overflow-hidden text-xs sm:text-sm font-medium transition-[grid-template-columns,opacity,margin] duration-300 ease-in-out',
-                            activeTab === tab.value
-                              ? 'text-sidebar-accent-foreground'
-                              : 'text-muted-foreground',
-                            IconComponent ? 'ml-2' : null,
-                            showLabelByDefault
-                              ? 'grid-cols-[1fr] opacity-100'
-                              : 'grid-cols-[0fr] opacity-0 ml-0',
-                          )}
-                        >
-                          <span className='min-w-0 overflow-hidden whitespace-nowrap text-sm font-medium'>
-                            {tab.label}
-                          </span>
-                        </span>
-                        {count > 0 && (
-                          <span
-                            className={cn(
-                              'ml-1.5 shrink-0 text-[0.625rem] px-1 rounded-md font-bold tabular-nums transition-colors',
-                              activeTab === tab.value
-                                ? 'bg-sidebar-primary text-sidebar-primary-foreground'
-                                : 'bg-foreground/6 text-muted-foreground',
-                            )}
-                          >
-                            {count > 99 ? '99+' : count}
-                          </span>
-                        )}
-                      </button>
-                    </Tabs.Trigger>
-                  );
-                  return (
-                    <Tooltip key={tab.value} content={tab.label} side='top' delayDuration={500}>
-                      {trigger}
-                    </Tooltip>
-                  );
-                })}
-              </Tabs.List>
-            </div>
+                      >
+                        {count > 99 ? '99+' : count}
+                      </span>
+                    )}
+                  </TabsTrigger>
+                );
+                return (
+                  <Tooltip key={tab.value} content={tab.label} side='top' delayDuration={500}>
+                    {trigger}
+                  </Tooltip>
+                );
+              })}
+            </TabsList>
 
-            <Tabs.Content
+            <TabsContent
               value={activeTab}
               style={{
                 flex: 1,
@@ -1353,8 +1351,8 @@ const ActivityListView = (): ReactElement => {
               className='focus-visible:outline-hidden'
             >
               {renderActivityList(groupedActivities)}
-            </Tabs.Content>
-          </Tabs.Root>
+            </TabsContent>
+          </Tabs>
         </div>
       </div>
     </div>

@@ -68,6 +68,7 @@ import {
   isExcludedRecordingGeneratedCanvas,
   withStarredCanvasState,
 } from '../canvasFilters';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 import { cn } from '../../../utils/classNames';
 import { getUserDisplayName } from '../../../utils/userDisplayName';
 import { getAvatarColorClassNames } from '../../ui/Avatar/Avatar';
@@ -2481,155 +2482,149 @@ export const CanvasList: React.FC<CanvasListProps> = ({
           </div>
 
           <div className='flex min-w-0 items-center gap-1.5'>
-            <div className='inline-flex h-7 min-w-0 items-center rounded-lg border border-sidebar-border-muted bg-sidebar p-0.5'>
-              <button
-                onClick={() => setActiveFilter('all')}
-                className={`h-6 rounded-md px-2.5 text-[12px] font-medium leading-none transition-colors ${
-                  activeFilter === 'all'
-                    ? 'bg-background text-sidebar-accent-foreground shadow-xs'
-                    : 'hover:text-sidebar-accent-foreground'
-                }`}
-                data-testid='canvas-filter-all'
-                data-track-category='CANVAS'
-                data-track-name='FILTER_ALL'
-                data-track-metadata={JSON.stringify({
-                  filter: 'all',
-                  canvasCount: rawItems.length,
-                })}
-              >
-                All
-              </button>
-              <button
-                onClick={() => setActiveFilter('created_by_me')}
-                className={`h-6 rounded-md px-2.5 text-[12px] font-medium leading-none transition-colors ${
-                  activeFilter === 'created_by_me'
-                    ? 'bg-background text-sidebar-accent-foreground shadow-xs'
-                    : 'hover:text-sidebar-accent-foreground'
-                }`}
-                data-testid='canvas-filter-created-by-me'
-                data-track-category='CANVAS'
-                data-track-name='FILTER_CREATED_BY_ME'
-                data-track-metadata={JSON.stringify({ filter: 'created_by_me' })}
-              >
-                Mine
-              </button>
-              <DropdownMenu
-                modal={false}
-                open={isSharedByDropdownOpen}
-                onOpenChange={open => {
-                  setIsSharedByDropdownOpen(open);
-                  if (open) {
-                    setActiveFilter('shared');
-                  } else {
-                    setSharedBySearchQuery('');
-                  }
-                }}
-              >
-                <DropdownMenuTrigger asChild>
-                  <button
-                    type='button'
-                    className={`inline-flex h-6 items-center gap-1 rounded-md px-2.5 text-[12px] font-medium leading-none transition-colors ${
-                      activeFilter === 'shared'
-                        ? 'bg-background text-sidebar-accent-foreground shadow-xs'
-                        : 'hover:text-sidebar-accent-foreground'
-                    }`}
-                    data-testid='canvas-filter-shared'
-                    data-track-category='CANVAS'
-                    data-track-name='FILTER_SHARED'
-                    data-track-metadata={JSON.stringify({
-                      filter: 'shared',
-                      sharedBy: selectedSharedByUserId ?? 'anyone',
-                    })}
-                  >
-                    Shared by
-                    <ChevronDown
-                      className={cn(
-                        'size-3 shrink-0 transition-transform',
-                        isSharedByDropdownOpen && 'rotate-180',
-                      )}
-                      strokeWidth={2.4}
-                    />
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent
-                  align='start'
-                  className='w-[214px] rounded-xl border-sidebar-border bg-popover p-2 shadow-xl'
-                  onCloseAutoFocus={event => event.preventDefault()}
+            <Tabs
+              value={activeFilter}
+              onValueChange={value => setActiveFilter(value as FilterTab)}
+              className='min-w-0'
+            >
+              <TabsList variant='enclosed' size='sm' aria-label='Filter canvases'>
+                <TabsTrigger
+                  value='all'
+                  className='flex-none'
+                  data-testid='canvas-filter-all'
+                  data-track-category='CANVAS'
+                  data-track-name='FILTER_ALL'
+                  data-track-metadata={JSON.stringify({
+                    filter: 'all',
+                    canvasCount: rawItems.length,
+                  })}
                 >
-                  <div className='relative mb-1'>
-                    <Search className='absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground' />
-                    <Input
-                      autoFocus={!isMobile}
-                      value={sharedBySearchQuery}
-                      onChange={(event: React.ChangeEvent<HTMLInputElement>) =>
-                        setSharedBySearchQuery(event.target.value)
-                      }
-                      onClick={event => event.stopPropagation()}
-                      onKeyDown={event => event.stopPropagation()}
-                      placeholder='Search...'
-                      className='h-8 rounded-lg border-sidebar-border-muted bg-background pl-8 text-[13px]'
-                      data-testid='canvas-shared-by-search'
-                    />
-                  </div>
-
-                  <div className='max-h-[240px] overflow-y-auto pr-1'>
-                    <DropdownMenuItem
-                      onSelect={() => {
-                        setActiveFilter('shared');
-                        setSelectedSharedByUserId(null);
-                        setSharedBySearchQuery('');
-                      }}
-                      className={cn(
-                        'h-8 cursor-pointer gap-2 rounded-md px-2 text-[13px] focus:bg-sidebar-accent',
-                        !selectedSharedByUserId && 'bg-sidebar-accent',
-                      )}
-                      data-testid='canvas-shared-by-anyone'
+                  All
+                </TabsTrigger>
+                <TabsTrigger
+                  value='created_by_me'
+                  className='flex-none'
+                  data-testid='canvas-filter-created-by-me'
+                  data-track-category='CANVAS'
+                  data-track-name='FILTER_CREATED_BY_ME'
+                  data-track-metadata={JSON.stringify({ filter: 'created_by_me' })}
+                >
+                  Mine
+                </TabsTrigger>
+                <DropdownMenu
+                  modal={false}
+                  open={isSharedByDropdownOpen}
+                  onOpenChange={open => {
+                    setIsSharedByDropdownOpen(open);
+                    if (open) {
+                      setActiveFilter('shared');
+                    } else {
+                      setSharedBySearchQuery('');
+                    }
+                  }}
+                >
+                  <DropdownMenuTrigger asChild>
+                    <TabsTrigger
+                      value='shared'
+                      className='flex-none gap-1'
+                      data-testid='canvas-filter-shared'
+                      data-track-category='CANVAS'
+                      data-track-name='FILTER_SHARED'
+                      data-track-metadata={JSON.stringify({
+                        filter: 'shared',
+                        sharedBy: selectedSharedByUserId ?? 'anyone',
+                      })}
                     >
-                      <span className='w-6 shrink-0 text-[9px] font-semibold uppercase text-muted-foreground'>
-                        All
-                      </span>
-                      <span className='min-w-0 flex-1 truncate'>Anyone</span>
-                    </DropdownMenuItem>
+                      Shared by
+                      <ChevronDown
+                        className={cn(
+                          'size-3 shrink-0 transition-transform',
+                          isSharedByDropdownOpen && 'rotate-180',
+                        )}
+                        strokeWidth={2.4}
+                      />
+                    </TabsTrigger>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent
+                    align='start'
+                    className='w-[214px] rounded-xl border-sidebar-border bg-popover p-2 shadow-xl'
+                    onCloseAutoFocus={event => event.preventDefault()}
+                  >
+                    <div className='relative mb-1'>
+                      <Search className='absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground' />
+                      <Input
+                        autoFocus={!isMobile}
+                        value={sharedBySearchQuery}
+                        onChange={(event: React.ChangeEvent<HTMLInputElement>) =>
+                          setSharedBySearchQuery(event.target.value)
+                        }
+                        onClick={event => event.stopPropagation()}
+                        onKeyDown={event => event.stopPropagation()}
+                        placeholder='Search...'
+                        className='h-8 rounded-lg border-sidebar-border-muted bg-background pl-8 text-[13px]'
+                        data-testid='canvas-shared-by-search'
+                      />
+                    </div>
 
-                    {sharedByUsers.map((user: User) => {
-                      const displayName = getUserDisplayName(user);
-                      const isSelected = selectedSharedByUserId === user.id;
-                      return (
-                        <DropdownMenuItem
-                          key={user.id}
-                          onSelect={() => {
-                            setActiveFilter('shared');
-                            setSelectedSharedByUserId(user.id);
-                            setSharedBySearchQuery('');
-                          }}
-                          className={cn(
-                            'h-8 cursor-pointer gap-2 rounded-md px-2 text-[13px] focus:bg-sidebar-accent',
-                            isSelected && 'bg-sidebar-accent',
-                          )}
-                          data-testid={`canvas-shared-by-user-${user.id}`}
-                        >
-                          <span
+                    <div className='max-h-[240px] overflow-y-auto pr-1'>
+                      <DropdownMenuItem
+                        onSelect={() => {
+                          setActiveFilter('shared');
+                          setSelectedSharedByUserId(null);
+                          setSharedBySearchQuery('');
+                        }}
+                        className={cn(
+                          'h-8 cursor-pointer gap-2 rounded-md px-2 text-[13px] focus:bg-sidebar-accent',
+                          !selectedSharedByUserId && 'bg-sidebar-accent',
+                        )}
+                        data-testid='canvas-shared-by-anyone'
+                      >
+                        <span className='w-6 shrink-0 text-[9px] font-semibold uppercase text-muted-foreground'>
+                          All
+                        </span>
+                        <span className='min-w-0 flex-1 truncate'>Anyone</span>
+                      </DropdownMenuItem>
+
+                      {sharedByUsers.map((user: User) => {
+                        const displayName = getUserDisplayName(user);
+                        const isSelected = selectedSharedByUserId === user.id;
+                        return (
+                          <DropdownMenuItem
+                            key={user.id}
+                            onSelect={() => {
+                              setActiveFilter('shared');
+                              setSelectedSharedByUserId(user.id);
+                              setSharedBySearchQuery('');
+                            }}
                             className={cn(
-                              'flex size-5 shrink-0 items-center justify-center rounded-full text-[9px] font-semibold leading-none',
-                              getUserBadgeClassName(user.id),
+                              'h-8 cursor-pointer gap-2 rounded-md px-2 text-[13px] focus:bg-sidebar-accent',
+                              isSelected && 'bg-sidebar-accent',
                             )}
+                            data-testid={`canvas-shared-by-user-${user.id}`}
                           >
-                            {getInitials(displayName)}
-                          </span>
-                          <span className='min-w-0 flex-1 truncate'>{displayName}</span>
-                        </DropdownMenuItem>
-                      );
-                    })}
+                            <span
+                              className={cn(
+                                'flex size-5 shrink-0 items-center justify-center rounded-full text-[9px] font-semibold leading-none',
+                                getUserBadgeClassName(user.id),
+                              )}
+                            >
+                              {getInitials(displayName)}
+                            </span>
+                            <span className='min-w-0 flex-1 truncate'>{displayName}</span>
+                          </DropdownMenuItem>
+                        );
+                      })}
 
-                    {sharedByUsers.length === 0 && (
-                      <div className='px-2 py-4 text-center text-[13px] text-muted-foreground'>
-                        No users found
-                      </div>
-                    )}
-                  </div>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
+                      {sharedByUsers.length === 0 && (
+                        <div className='px-2 py-4 text-center text-[13px] text-muted-foreground'>
+                          No users found
+                        </div>
+                      )}
+                    </div>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </TabsList>
+            </Tabs>
 
             <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>

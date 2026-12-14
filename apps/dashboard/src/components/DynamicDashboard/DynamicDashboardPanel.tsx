@@ -1,6 +1,7 @@
 import { ReactElement, useCallback, useEffect, useState } from 'react';
 import { Virtuoso } from 'react-virtuoso';
 import { Outlet, useNavigate, useParams } from 'react-router-dom';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 import {
   LayoutDashboard,
   Plus,
@@ -194,33 +195,23 @@ const DynamicDashboardPanel = (): ReactElement => {
           <div className='mx-4 my-1 h-px bg-xyne-gray-200' />
 
           <div className='px-2 pt-1'>
-            <div
-              role='tablist'
-              className='flex items-center gap-0.5 rounded-lg bg-xyne-gray-100 p-0.5'
-            >
-              {(['mine', 'shared', 'all'] as const).map(tab => {
-                const isActive = activeTab === tab;
-                const label = tab === 'mine' ? 'Mine' : tab === 'shared' ? 'Shared' : 'All';
-                return (
-                  <button
-                    key={tab}
-                    type='button'
-                    role='tab'
-                    aria-selected={isActive}
-                    onClick={() => setActiveTab(tab)}
-                    className={`flex-1 h-7 rounded-md text-xs font-medium transition-colors ${
-                      isActive
-                        ? 'bg-white text-xyne-gray-900 shadow-[0px_1px_2px_0px_rgba(0,0,0,0.04)]'
-                        : 'text-xyne-gray-600 hover:text-xyne-gray-900'
-                    }`}
-                    data-track-category='DYNAMIC_DASHBOARD'
-                    data-track-name={`Tab_${label}`}
-                  >
-                    {label}
-                  </button>
-                );
-              })}
-            </div>
+            <Tabs value={activeTab} onValueChange={value => setActiveTab(value as DashboardTab)}>
+              <TabsList variant='enclosed' className='w-full' aria-label='Dashboards'>
+                {(['mine', 'shared', 'all'] as const).map(tab => {
+                  const label = tab === 'mine' ? 'Mine' : tab === 'shared' ? 'Shared' : 'All';
+                  return (
+                    <TabsTrigger
+                      key={tab}
+                      value={tab}
+                      data-track-category='DYNAMIC_DASHBOARD'
+                      data-track-name={`Tab_${label}`}
+                    >
+                      {label}
+                    </TabsTrigger>
+                  );
+                })}
+              </TabsList>
+            </Tabs>
           </div>
 
           <div className='flex-1 min-h-0 px-2 pb-2 pt-1'>

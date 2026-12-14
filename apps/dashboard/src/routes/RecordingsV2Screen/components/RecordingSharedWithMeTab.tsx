@@ -5,9 +5,8 @@ import type { User } from '@xyne/shared/machines';
 import { SearchableMultiSelect } from '../../../components/ui/SearchableMultiSelect/SearchableMultiSelect';
 import type { SearchableMultiSelectOption } from '../../../components/ui/SearchableMultiSelect/SearchableMultiSelect.types';
 import Avatar from '../../../components/ui/Avatar/Avatar';
-import { cn } from '../../../utils/classNames';
 import { getUserDisplayName } from '../../../utils/userDisplayName';
-import { LIST_TAB_CLASS_NAME } from '../utils/RecordingsV2.utils';
+import { TabsTrigger } from '@xyne/ui/components/tabs';
 
 interface RecordingSharedWithMeTabProps {
   isActive: boolean;
@@ -78,16 +77,9 @@ export function RecordingSharedWithMeTab({
       trackCategory='RecordingsV2'
       trackName='toggle_shared_by_filter'
       trigger={
-        <button
-          type='button'
-          aria-pressed={isActive}
-          className={cn(
-            LIST_TAB_CLASS_NAME,
-            'gap-1.5',
-            isActive
-              ? 'bg-background text-foreground font-medium'
-              : 'text-muted-foreground/80 hover:text-foreground',
-          )}
+        <TabsTrigger
+          value='shared'
+          className='sm:flex-none'
           aria-label={
             isActive && selectedSharerIds.length > 0
               ? `Shared with me, ${selectedSharerIds.length} people selected`
@@ -125,7 +117,7 @@ export function RecordingSharedWithMeTab({
               </motion.span>
             )}
           </AnimatePresence>
-        </button>
+        </TabsTrigger>
       }
     />
   );

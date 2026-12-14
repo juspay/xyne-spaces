@@ -36,7 +36,6 @@ import { getRecordingDefaultLayout } from '../../hooks/useRecordingDefaultLayout
 import { sendRecordingEvent, useRecordingStore } from '../../hooks/useRecordingStore';
 import { useSelf, useUsers } from '../../hooks/useUsers';
 import { xyneAIActor } from '../../machines/xyneAIMachine';
-import { cn } from '../../utils/classNames';
 // Disabled (LLM)
 // import { getUserDisplayName } from '../../utils/userDisplayName';
 import { RecordingsEmptyStateIllustration } from './components/RecordingsEmptyStateIllustration';
@@ -57,13 +56,13 @@ import {
   useRecordingSearch,
 } from '../../hooks/useRecordingSearch';
 import { RecordingSearchInput } from './components/RecordingSearchInput';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 import {
   filterRecordingsByLabels,
   filterRecordingsByOwnership,
   formatRecordingParticipants,
   getRecordingDatePresetLabel,
   isRecordingInDatePreset,
-  LIST_TAB_CLASS_NAME,
   type RecordingDatePreset,
   type RecordingOwnershipTab,
 } from './utils/RecordingsV2.utils';
@@ -514,49 +513,42 @@ const RecordingsV2Screen = (): ReactElement => {
               </div>
 
               <div className='col-span-2 row-start-3 flex min-w-0 flex-wrap items-center gap-2 sm:col-span-1 sm:col-start-1 sm:gap-3'>
-                <div
-                  className='flex w-full items-center gap-1 rounded-xl bg-muted p-1 sm:w-auto'
-                  role='group'
-                  aria-label='Filter recordings by ownership'
+                <Tabs
+                  value={activeListTab}
+                  onValueChange={value => handleTabChange(value as RecordingOwnershipTab)}
+                  className='w-full sm:w-auto'
                 >
-                  <button
-                    type='button'
-                    aria-pressed={activeListTab === 'all'}
-                    onClick={() => handleTabChange('all')}
-                    className={cn(
-                      LIST_TAB_CLASS_NAME,
-                      activeListTab === 'all'
-                        ? 'bg-background text-foreground font-medium'
-                        : 'text-muted-foreground/80 hover:text-foreground',
-                    )}
-                    data-track-category='RecordingsV2'
-                    data-track-name='show_all_recordings'
+                  <TabsList
+                    variant='enclosed'
+                    size='xl'
+                    className='w-full sm:w-auto'
+                    aria-label='Filter recordings by ownership'
                   >
-                    All
-                  </button>
-                  <button
-                    type='button'
-                    aria-pressed={activeListTab === 'created'}
-                    onClick={() => handleTabChange('created')}
-                    className={cn(
-                      LIST_TAB_CLASS_NAME,
-                      activeListTab === 'created'
-                        ? 'bg-background text-foreground font-medium'
-                        : 'text-muted-foreground/80 hover:text-foreground',
-                    )}
-                    data-track-category='RecordingsV2'
-                    data-track-name='show_created_by_me'
-                  >
-                    Created by me
-                  </button>
-                  <RecordingSharedWithMeTab
-                    isActive={activeListTab === 'shared'}
-                    onActivate={() => handleTabChange('shared')}
-                    sharers={activeListTab === 'shared' ? availableCreators : []}
-                    selectedSharerIds={selectedSharerIds}
-                    onSelectedSharerIdsChange={setSelectedSharerIds}
-                  />
-                </div>
+                    <TabsTrigger
+                      value='all'
+                      className='sm:flex-none'
+                      data-track-category='RecordingsV2'
+                      data-track-name='show_all_recordings'
+                    >
+                      All
+                    </TabsTrigger>
+                    <TabsTrigger
+                      value='created'
+                      className='sm:flex-none'
+                      data-track-category='RecordingsV2'
+                      data-track-name='show_created_by_me'
+                    >
+                      Created by me
+                    </TabsTrigger>
+                    <RecordingSharedWithMeTab
+                      isActive={activeListTab === 'shared'}
+                      onActivate={() => handleTabChange('shared')}
+                      sharers={activeListTab === 'shared' ? availableCreators : []}
+                      selectedSharerIds={selectedSharerIds}
+                      onSelectedSharerIdsChange={setSelectedSharerIds}
+                    />
+                  </TabsList>
+                </Tabs>
 
                 <RecordingDateFilter value={selectedDatePreset} onChange={setSelectedDatePreset} />
 

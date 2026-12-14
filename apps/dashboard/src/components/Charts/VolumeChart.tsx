@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import ReactECharts from 'echarts-for-react';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 import type { MetricConfig } from '../../types/toolOutput';
 import {
   formatMetricValue,
@@ -186,32 +187,26 @@ const VolumeChart: React.FC<VolumeChartProps> = ({
         </select>
 
         {showToggle && (
-          <div className='flex items-center border border-border rounded overflow-hidden text-xs'>
-            <button
-              onClick={() => setChartType('bar')}
-              data-track-category='Charts'
-              data-track-name='VOLUME_CHART_TOGGLE_BAR'
-              className={`px-3 py-1 transition-colors ${
-                chartType === 'bar'
-                  ? 'bg-muted text-foreground font-semibold'
-                  : 'text-muted-foreground hover:bg-muted/50'
-              }`}
-            >
-              Bar
-            </button>
-            <button
-              onClick={() => setChartType('pie')}
-              data-track-category='Charts'
-              data-track-name='VOLUME_CHART_TOGGLE_PIE'
-              className={`px-3 py-1 transition-colors ${
-                chartType === 'pie'
-                  ? 'bg-muted text-foreground font-semibold'
-                  : 'text-muted-foreground hover:bg-muted/50'
-              }`}
-            >
-              Pie
-            </button>
-          </div>
+          <Tabs value={chartType} onValueChange={value => setChartType(value as ChartType)}>
+            <TabsList variant='enclosed' size='sm' aria-label='Chart type'>
+              <TabsTrigger
+                value='bar'
+                className='flex-none'
+                data-track-category='Charts'
+                data-track-name='VOLUME_CHART_TOGGLE_BAR'
+              >
+                Bar
+              </TabsTrigger>
+              <TabsTrigger
+                value='pie'
+                className='flex-none'
+                data-track-category='Charts'
+                data-track-name='VOLUME_CHART_TOGGLE_PIE'
+              >
+                Pie
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
         )}
       </div>
 

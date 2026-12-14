@@ -11,6 +11,7 @@ import {
   Tag,
   Trash2,
 } from 'lucide-react';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 import { cn } from '../../../utils/classNames';
 import type { Canvas, CanvasFolder } from '../Canvas.types';
 import Input from '../../ui/Input';
@@ -39,6 +40,27 @@ import {
 } from './ChannelCanvasMoveDnd';
 
 type FilterTab = 'all' | 'created_by_me' | 'shared';
+
+const CANVAS_FILTERS: { value: FilterTab; label: string; testId: string; trackName: string }[] = [
+  {
+    value: 'all',
+    label: 'All',
+    testId: 'canvas-filter-all',
+    trackName: 'Filter_Channel_Canvases_All',
+  },
+  {
+    value: 'created_by_me',
+    label: 'Created by me',
+    testId: 'canvas-filter-created-by-me',
+    trackName: 'Filter_Channel_Canvases_Created_By_Me',
+  },
+  {
+    value: 'shared',
+    label: 'Shared',
+    testId: 'canvas-filter-shared',
+    trackName: 'Filter_Channel_Canvases_Shared',
+  },
+];
 
 const channelCanvasRowTrackNames = {
   canvasOpen: 'Open_Canvas_Channel_Grouped',
@@ -237,47 +259,28 @@ export const ChannelCanvasList: React.FC<ChannelCanvasListProps> = ({
           data-component='channel-canvas-list'
         >
           <div className='px-4 md:px-6 py-4 border-b border-border'>
-            <div className='flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 sm:gap-0'>
+            <div className='flex flex-wrap items-center justify-between gap-3'>
               <div className='flex items-center gap-2'>
-                <button
-                  onClick={() => onFilterChange('all')}
-                  className={`px-3 md:px-4 py-1.5 md:py-2 text-sm font-medium rounded-full transition-all ${
-                    activeFilter === 'all'
-                      ? 'bg-muted text-foreground'
-                      : 'text-muted-foreground hover:bg-accent'
-                  }`}
-                  data-testid='canvas-filter-all'
-                  data-track-category='CANVAS'
-                  data-track-name='Filter_Channel_Canvases_All'
+                <Tabs
+                  value={activeFilter}
+                  onValueChange={value => onFilterChange(value as FilterTab)}
+                  className='shrink-0'
                 >
-                  All
-                </button>
-                <button
-                  onClick={() => onFilterChange('created_by_me')}
-                  className={`px-3 md:px-4 py-1.5 md:py-2 text-sm font-medium rounded-full transition-all ${
-                    activeFilter === 'created_by_me'
-                      ? 'bg-muted text-foreground'
-                      : 'text-muted-foreground hover:bg-accent'
-                  }`}
-                  data-testid='canvas-filter-created-by-me'
-                  data-track-category='CANVAS'
-                  data-track-name='Filter_Channel_Canvases_Created_By_Me'
-                >
-                  Created by me
-                </button>
-                <button
-                  onClick={() => onFilterChange('shared')}
-                  className={`px-3 md:px-4 py-1.5 md:py-2 text-sm font-medium rounded-full transition-all ${
-                    activeFilter === 'shared'
-                      ? 'bg-muted text-foreground'
-                      : 'text-muted-foreground hover:bg-accent'
-                  }`}
-                  data-testid='canvas-filter-shared'
-                  data-track-category='CANVAS'
-                  data-track-name='Filter_Channel_Canvases_Shared'
-                >
-                  Shared
-                </button>
+                  <TabsList size='lg' aria-label='Filter canvases'>
+                    {CANVAS_FILTERS.map(filter => (
+                      <TabsTrigger
+                        key={filter.value}
+                        value={filter.value}
+                        className='flex-none'
+                        data-testid={filter.testId}
+                        data-track-category='CANVAS'
+                        data-track-name={filter.trackName}
+                      >
+                        {filter.label}
+                      </TabsTrigger>
+                    ))}
+                  </TabsList>
+                </Tabs>
                 {(availableLabels.length > 0 || hasLabelFilter) && (
                   <DropdownMenu modal={false}>
                     <DropdownMenuTrigger asChild>
