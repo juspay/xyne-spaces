@@ -1,6 +1,6 @@
 import { Router, type Request, type Response } from "express";
 import { requireClawAuthService } from "../middleware/auth.js";
-import { decideBatch, validateQuestions, type DecideItem } from "../xor-decide.js";
+import { decideBatch, judgeWebEgress, validateQuestions, type DecideItem } from "../xor-decide.js";
 import { isImageDataUrl, xorEnabled } from "../xor.js";
 import { CURRENT_MODEL, findRegressions, formatEvalReport, MAX_EVAL_MODELS, MAX_EVAL_SAMPLES, runChecksEval, type EvalSample, type Expected } from "../xor-eval.js";
 
@@ -8,6 +8,22 @@ const MAX_TEXT = 12_000;
 const MAX_IMAGE_CHARS = 11_000_000;
 
 const router = Router();
+
+/** claw-auth's webfetch check: the same judge, and the same key, as web-search's. */
+router.post("/web-egress/judge", requireClawAuthService, async (req: Request, res: Response): Promise<void> => {
+  const { texts, kind, timeoutMs } = (req.body ?? {}) as { texts?: unknown; kind?: unknown; timeoutMs?: unknown };
+  const valid = Array.isArray(texts) && texts.length > 0 && texts.length <= 20 && texts.every((t) => typeof t === "string" && t.trim() && t.length <= MAX_TEXT);
+  if (!valid || (kind !== "url" && kind !== "search")) {
+    res.status(400).json({ success: false, error: "texts (1-20 strings) and kind (url or search) are required" });
+    return;
+  }
+  const findings = await judgeWebEgress(texts as string[], kind, Math.min(Math.max(Number(timeoutMs) || 2_000, 200), 10_000));
+  if (!findings) {
+    res.status(503).json({ success: false, error: "jev unavailable" });
+    return;
+  }
+  res.json({ success: true, findings });
+});
 
 router.post("/xor-decide/try", requireClawAuthService, async (req: Request, res: Response): Promise<void> => {
   const body = (req.body ?? {}) as { questions?: unknown; item?: { text?: unknown; image?: unknown }; context?: unknown };

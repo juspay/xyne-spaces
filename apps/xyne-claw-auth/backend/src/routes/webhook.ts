@@ -7,6 +7,7 @@
 
 import { AGENT_RUN_USER, agentRunConversationId } from "../lib/agent-owned-run.js";
 import { findAgentInstall } from "../lib/spaces-agent-client.js";
+import { handleAgentConversationCancel, handleAgentConversationProgress, handleAgentConversationTurn } from "../lib/agent-conversation.js";
 import { ingestSandboxPreviewSignals } from "../lib/conversation-artifact-signals.js";
 import { Router, type Request, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
@@ -6068,6 +6069,11 @@ router.post("/automation", requireSpacesService, async (req: Request, res: Respo
   req.body = { ...rest, agentSlug: agent.slug, workspaceId, runAs: "agent" };
   await handleAutomationWebhook(req, res, agent.slug, agent.orgId);
 });
+
+// The Xyne Colleague's conversation with its agent in a call (lib/agent-conversation.ts).
+router.post("/agent-conversation", requireSpacesService, handleAgentConversationTurn);
+router.post("/agent-conversation/cancel", requireSpacesService, handleAgentConversationCancel);
+router.post("/agent-conversation/:sessionId/progress", requireRuntime, handleAgentConversationProgress);
 
 router.post("/pr-event", requireSpacesService, async (req: Request, res: Response) => {
   // Ack immediately — never block the caller (the backend webhook handler).
