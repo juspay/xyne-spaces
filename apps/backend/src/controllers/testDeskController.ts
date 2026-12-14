@@ -76,13 +76,17 @@ function requireMockDeskEnabled(): void {
   }
 }
 
+/** An Error that carries the HTTP `status` to answer with (the mock mail service's validation errors). */
+function hasHttpStatus(error: unknown): error is Error & { status: number } {
+  return error instanceof Error && 'status' in error && typeof error.status === 'number';
+}
+
 /** The mock mail service throws validation errors carrying an HTTP `status`: answer with it. */
 function withMockMailStatus<T>(run: () => T): T {
   try {
     return run();
   } catch (error) {
-    const status = (error as { status?: unknown }).status;
-    if (error instanceof Error && typeof status === 'number') throw refuse(status, error.message);
+    if (hasHttpStatus(error)) throw refuse(error.status, error.message);
     throw error;
   }
 }
@@ -399,6 +403,13 @@ async function createMockEmailAttachments(params: {
 
 type CreatedConversation = Awaited<ReturnType<typeof emailService.createConversationWithEmail>>;
 
+/** The ids of the ticket createConversationWithEmail made (its transaction result is untyped). */
+function isTicketIds(value: unknown): value is { id: string; xyneId: string } {
+  if (!value || typeof value !== 'object') return false;
+  const record = value as Record<string, unknown>;
+  return typeof record.id === 'string' && typeof record.xyneId === 'string';
+}
+
 /** What the fixtures answer about a conversation they created: its ids, never its rows. */
 function summarizeCreatedConversation(created: CreatedConversation): {
   isDuplicate?: boolean;
@@ -410,11 +421,11 @@ function summarizeCreatedConversation(created: CreatedConversation): {
   if ('isDuplicate' in created) return { isDuplicate: created.isDuplicate };
   const conversationId: string | undefined = created.conversation?.conversationId;
   const emailId: string | undefined = created.email?.id;
-  const ticket = created.ticket as { id?: string; xyneId?: string } | undefined;
+  const ticket: unknown = created.ticket;
   return {
     ...(conversationId && { conversationId, conversation: { conversationId } }),
     ...(emailId && { email: { id: emailId } }),
-    ...(ticket?.id && ticket.xyneId && { ticket: { id: ticket.id, xyneId: ticket.xyneId } }),
+    ...(isTicketIds(ticket) && { ticket: { id: ticket.id, xyneId: ticket.xyneId } }),
   };
 }
 
