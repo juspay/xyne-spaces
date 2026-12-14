@@ -76,7 +76,11 @@ const fieldInfo = z.object({
   fieldId: z.string().optional(),
 });
 
-const anyBody = z.record(z.string(), z.unknown());
+/**
+ * An XOR request tried again: the state XOR reads and its yes/no questions keyed by question id
+ * (each `{ type: 'noul', instructions, criteria? }`, checked by the handler: 1 to 100 of them).
+ */
+const xorTryBody = z.object({ state: z.string(), questions: z.record(z.string(), z.unknown()) });
 
 // ─── Channels desks (`/channels-desks`): a desk fed by an app's channels ───────
 
@@ -164,5 +168,5 @@ export const proactivity = route('/proactivity', {
         .nullable(),
     }) },
   /** Tries the decision engine on a hand-written state and questions (workspace admin). */
-  xorTry: { method: 'POST', path: '/xor/try', body: anyBody, response: z.object({ success: z.boolean(), probabilities: z.record(z.string(), z.number().nullable()) }) },
+  xorTry: { method: 'POST', path: '/xor/try', body: xorTryBody, response: z.object({ success: z.boolean(), probabilities: z.record(z.string(), z.number().nullable()) }) },
 });

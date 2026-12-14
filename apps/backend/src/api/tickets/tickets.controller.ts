@@ -1,4 +1,3 @@
-import type { Request } from 'express';
 import { api, type RouteBody, type RouteResponse } from '@xyne/spec';
 import type { z } from 'zod';
 import { TicketController } from '@/controllers/ticketController';
@@ -18,9 +17,6 @@ const tickets = new TicketController();
 /** A bad body: the first issue's message, as the handler's own 400s answer. */
 const invalidRequest = (issues: z.core.$ZodIssue[]) =>
   new ContractError(400, { error: issues[0]?.message ?? 'Invalid request body' });
-
-/** The description is stored under the caller's workspace DEK. */
-const encryption = { resolveWorkspaceId: async (req: Request) => req.user!.workspaceId };
 
 /** A new ticket (TicketController.createTicketOutcome): the dashboard's POST /tickets and Claw's POST /tickets/claw. */
 export async function createTicketAnswer(
@@ -68,7 +64,7 @@ const acl = { acl: routeAcl() };
 /** POST /tickets: a new ticket, JSON or multipart (`files`). */
 export const ticketCreate = controller(
   api.tickets.create,
-  { upload: uploadMultiple, encryption, invalidRequest, checks: acl },
+  { upload: uploadMultiple, invalidRequest, checks: acl },
   async ({ body, user, files, headers }, reply) =>
     createTicketAnswer({ user, body, files, supportTicket: headers['x-support-ticket'] === 'true' }, reply),
 );
@@ -76,6 +72,6 @@ export const ticketCreate = controller(
 /** POST /tickets/:ticketId */
 export const ticketUpdate = controller(
   api.tickets.update,
-  { encryption, invalidRequest, checks: acl },
+  { invalidRequest, checks: acl },
   async ({ params, body, user }) => updateTicketAnswer(user, params.ticketId, body),
 );

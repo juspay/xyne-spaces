@@ -88,7 +88,7 @@ export const clawAgents = route('/claw-agents', {
   passkeyVouch: {
     method: 'POST',
     path: '/passkey-vouch',
-    body: z.unknown(),
+    body: z.object({ challenge: z.unknown().optional() }),
     response: z.object({ success: z.literal(true), spacesVouch: z.string() }),
   },
   /**
@@ -98,7 +98,7 @@ export const clawAgents = route('/claw-agents', {
   clawUserBinding: {
     method: 'POST',
     path: '/claw-user-binding',
-    body: z.unknown(),
+    body: z.object({ clawUserId: z.unknown().optional() }),
     response: z.object({ success: z.literal(true) }),
   },
 });

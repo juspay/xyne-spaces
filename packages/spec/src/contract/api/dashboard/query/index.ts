@@ -4,11 +4,18 @@ import { z } from 'zod';
 // `/query` (dashboardQueryRouter), moved out of dashboards/: its contracts and its own copies of the schemas.
 
 // Dynamic dashboards (dashboard login): data sources and query execution (/dashboard), and the
-// dashboards themselves with their participants and tiles (/dashboards). The bodies are checked by
-// the controller with its own schemas (its 400 is `ValidationError` with the field errors), so they
-// are declared loosely here. The AI chat (POST /dashboard/ai/create) streams and stays untyped.
+// dashboards themselves with their participants and tiles (/dashboards). The AI chat
+// (POST /dashboard/ai/create) streams and stays untyped.
 
-const body = z.record(z.string(), z.unknown());
+/**
+ * A preview: the query plan (any JSON; the query engine checks it, with its own 400) and how to
+ * show it. The controller checks `visualType` against the visualization types itself (its 400).
+ */
+const previewBody = z.object({
+  plan: z.unknown().optional(),
+  visualType: z.string().optional(),
+  bypassCache: z.boolean().optional(),
+});
 const dateish = z.union([z.date(), z.string()]);
 
 // Dashboard rows send epoch-ms timestamps.
@@ -53,7 +60,7 @@ const dataSourceRow = z.object({
 
 /** `/dashboard/query`. */
 export const dashboardQuery = route('/query', {
-  preview: { method: 'POST', path: '/preview', body, response: z.object({
+  preview: { method: 'POST', path: '/preview', body: previewBody, response: z.object({
       visualType: z.string().optional(),
       data: z.unknown(),
       rows: z.array(z.record(z.string(), z.unknown())),

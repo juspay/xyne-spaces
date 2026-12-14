@@ -80,4 +80,4 @@ export { webCryptoTransitCrypto } from './transit-crypto.js';
 export type { TransitCrypto, TransitAesKey } from './transit-crypto.js';
 export { setTransitPlatform, getTransitPlatform } from './transit-platform.js';
 export type { TransitPlatform, TransitHttp, TransitResponse } from './transit-platform.js';
-export { matchesRoute, normalizeRequestPath } from './route-match.js';
+export { isMoreSpecificRoute, matchesRoute, normalizeRequestPath } from './route-match.js';

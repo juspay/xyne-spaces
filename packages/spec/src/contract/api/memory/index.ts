@@ -1,15 +1,15 @@
 import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
-import { claw, memorySearchBodySchema } from './claw/index.js';
+import { claw, memoryIndexBodySchema, memorySearchBodySchema } from './claw/index.js';
 
 // ─── Memory (/memory/...): dashboard login. ──────────────────────────────────────────────
 // The Vespa memory schema (facts and SOPs an agent saved): search, index, update, delete,
 // replace a session's docs, a session's history, and the admin cleanups. Memory lives only in
 // Vespa; nothing here is encrypted. Claw's routes are `claw` (/memory/claw/...).
 //
-// The bodies below are checked by the controllers, not the contract (the contracts take any
-// body), so a bad body keeps its old answer: 400 `{ success: false, error: 'Validation error:
-// <path>: <message>, ...', timestamp }`, naming every issue.
+// The bodies below are the contracts' bodies; the controllers' `invalidRequest` keeps a bad
+// body's old answer: 400 `{ success: false, error: 'Validation error: <path>: <message>, ...',
+// timestamp }`, naming every issue.
 
 const reviewStatus = z.enum(['pending', 'verified', 'rejected']);
 
@@ -75,20 +75,20 @@ export const memory = route('/memory', {
   search: {
     method: 'POST',
     path: '/search',
-    body: z.unknown(),
+    body: memorySearchBodySchema,
     response: z.object({ success: z.literal(true), data: z.unknown() }),
   },
-  /** Indexes a VespaMemoryDocument (any fields; the controller requires `docId`). */
+  /** Indexes a VespaMemoryDocument (memoryIndexBodySchema: the Vespa memory document's fields; the controller requires `docId`). */
   index: {
     method: 'POST',
     path: '/index',
-    body: z.record(z.string(), z.unknown()),
+    body: memoryIndexBodySchema,
     response: z.object({ success: z.literal(true), docId: z.unknown(), message: z.string() }),
   },
   replaceSession: {
     method: 'POST',
     path: '/replaceSession',
-    body: z.unknown(),
+    body: memoryReplaceSessionBodySchema,
     response: z.object({ success: z.literal(true), sessionId: z.string(), count: z.number(), message: z.string() }),
   },
   /** A session recording's normalized history; 400 without a `sessionId`. */
@@ -102,7 +102,7 @@ export const memory = route('/memory', {
   deleteSessions: {
     method: 'DELETE',
     path: '/sessions',
-    body: z.unknown(),
+    body: memoryDeleteSessionsBodySchema,
     response: z.null(),
   },
   /** Deletes ALL docs of the Vespa memory schema (MEMORY admin): 204. Irreversible. */
@@ -116,7 +116,7 @@ export const memory = route('/memory', {
     method: 'PATCH',
     path: '/:docId',
     params: docId,
-    body: z.unknown(),
+    body: memoryUpdateBodySchema,
     response: z.object({ success: z.literal(true), data: z.unknown() }),
   },
   /** The owner deletes a doc: 204. */

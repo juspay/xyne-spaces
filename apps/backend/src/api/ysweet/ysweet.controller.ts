@@ -420,8 +420,6 @@ export async function validateYSweetAccess(body: unknown): Promise<{ allowed: bo
 /** POST /api/canvas/open, session login: the canvas's Y-Sweet ticket and its CanvasContentKey. */
 export const canvasOpen = controller(
   api.canvas.open,
-  // The title is stored under the caller's workspace DEK.
-  { encryption: { resolveWorkspaceId: async (req) => req.user!.workspaceId } },
   async ({ body, user, headers, cookies, protocol }) => {
     const { title, ...rest } = body;
     const stored = title === undefined ? undefined : (unwrapForWrite('canvases', { title }) as { title: string }).title;

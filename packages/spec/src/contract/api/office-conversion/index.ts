@@ -9,6 +9,8 @@ export const officeConversion = route('/office-conversion', {
   pdf: {
     method: 'POST',
     path: '/pdf',
+    /** No text fields: the multipart form carries only the `file`. */
+    body: z.object({}),
     response: z.never(),
     file: true,
   },

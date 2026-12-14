@@ -122,8 +122,35 @@ const desk = z.object({ channelId: z.string() });
 const deskSource = z.object({ channelId: z.string(), sourceId: z.string() });
 /** `platform: 'web' | 'electron'` for a provider re-authorization (checked by the handler, 400 otherwise). */
 const platformBody = z.object({ platform: z.unknown().optional() });
-/** App Store / Google Play bodies, checked by the handlers' own schemas (with their own 400 answers). */
-const storeBody = z.record(z.string(), z.unknown());
+/*
+ * App Store / Google Play bodies. The handlers re-check them with their own schemas (patterns,
+ * lengths, uniqueness, with their own 400 answers); these list the fields and their types only.
+ */
+const visibility = z.enum(['PUBLIC', 'PRIVATE', 'public', 'private']);
+/** An App Store Connect API key: its id and the .p8 private key text. */
+const appStoreCredentialsBody = z.object({ keyId: z.string(), privateKey: z.string() });
+const appStoreApplications = z.array(z.object({ bundleId: z.string() }));
+const appStoreConnectBody = appStoreCredentialsBody.extend({
+  channelName: z.string(),
+  applications: appStoreApplications,
+  projectId: z.string(),
+  boardId: z.string(),
+  assigneeUserGroupId: z.string().optional(),
+  /** PUBLIC when left out. */
+  visibility: visibility.optional(),
+});
+/** A Google Play service account key (the JSON key file's text). */
+const googlePlayCredentialsBody = z.object({ serviceAccountKey: z.string() });
+const googlePlayApplications = z.array(z.object({ packageName: z.string(), displayName: z.string() }));
+const googlePlayConnectBody = googlePlayCredentialsBody.extend({
+  channelName: z.string(),
+  applications: googlePlayApplications,
+  projectId: z.string(),
+  boardId: z.string(),
+  assigneeUserGroupId: z.string().optional(),
+  /** PUBLIC when left out. */
+  visibility: visibility.optional(),
+});
 
 // ─── Meta's data deletion (public: Meta calls them; the signed_request signature is checked by the handler) ──
 
@@ -201,8 +228,8 @@ export const integrationsSocialMedia = route('/social-media', {
     redirect: true,
     response: z.never(),
   },
-  appStoreConnect: { method: 'POST', path: '/app-store/connect', body: storeBody, response: createdDesk },
-  googlePlayConnect: { method: 'POST', path: '/google-play/connect', body: storeBody, response: createdDesk },
+  appStoreConnect: { method: 'POST', path: '/app-store/connect', body: appStoreConnectBody, response: createdDesk },
+  googlePlayConnect: { method: 'POST', path: '/google-play/connect', body: googlePlayConnectBody, response: createdDesk },
   /** Meta asks to delete a user's data (a form post with `signed_request`). */
   facebookDataDeletion: { method: 'POST', path: '/facebook/data-deletion', body: z.object({ signed_request: z.unknown().optional() }), response: dataDeletionAnswer },
   instagramDataDeletion: { method: 'POST', path: '/instagram/data-deletion', body: z.object({ signed_request: z.unknown().optional() }), response: dataDeletionAnswer },
@@ -252,12 +279,12 @@ export const integrationsSocialMedia = route('/social-media', {
     response: authorizationUrl,
   },
   facebookPageDisconnect: { method: 'POST', path: '/:channelId/facebook/:sourceId/disconnect', params: deskSource, response: messageAnswer },
-  appStoreAddApps: { method: 'POST', path: '/:channelId/app-store/apps', params: desk, body: storeBody, response: z.object({ created: z.number(), reactivated: z.number(), added: z.number() }) },
+  appStoreAddApps: { method: 'POST', path: '/:channelId/app-store/apps', params: desk, body: z.object({ applications: appStoreApplications }), response: z.object({ created: z.number(), reactivated: z.number(), added: z.number() }) },
   appStoreAppDisconnect: { method: 'POST', path: '/:channelId/app-store/apps/:sourceId/disconnect', params: deskSource, response: isActiveAnswer },
   appStoreAppReconnect: { method: 'POST', path: '/:channelId/app-store/apps/:sourceId/reconnect', params: deskSource, response: isActiveAnswer },
-  appStoreCredentials: { method: 'POST', path: '/:channelId/app-store/credentials', params: desk, body: storeBody, response: updatedCount },
-  googlePlayAddApps: { method: 'POST', path: '/:channelId/google-play/apps', params: desk, body: storeBody, response: z.object({ added: z.number() }) },
-  googlePlayCredentials: { method: 'POST', path: '/:channelId/google-play/credentials', params: desk, body: storeBody, response: updatedCount },
+  appStoreCredentials: { method: 'POST', path: '/:channelId/app-store/credentials', params: desk, body: appStoreCredentialsBody, response: updatedCount },
+  googlePlayAddApps: { method: 'POST', path: '/:channelId/google-play/apps', params: desk, body: z.object({ applications: googlePlayApplications }), response: z.object({ added: z.number() }) },
+  googlePlayCredentials: { method: 'POST', path: '/:channelId/google-play/credentials', params: desk, body: googlePlayCredentialsBody, response: updatedCount },
   googlePlayAppDisconnect: { method: 'POST', path: '/:channelId/google-play/apps/:sourceId/disconnect', params: deskSource, response: messageAnswer },
   googlePlayAppReconnect: { method: 'POST', path: '/:channelId/google-play/apps/:sourceId/reconnect', params: deskSource, response: messageAnswer },
   /** Another brand account on an X desk, with the desk's app keys. */

@@ -9,6 +9,7 @@ import { isEncryptedBlob } from '@xyne/shared/crypto/canvasBlob';
 import type { ReplyCanvas, SealedCanvasReply } from '@/services/encryption';
 import type { CanvasRefs } from '@/utils/canvasRef';
 import { logger } from '@/utils/logger';
+import { measureEncTransform } from '@/services/otel/transformRequestMetrics';
 
 /**
  * Call AI through the egress transit proxy (TRANSIT_PROXY_ENABLED), so the reply is never plaintext here: the
@@ -91,6 +92,7 @@ export async function runLlmOnGateway(task: GatewayLlmTask): Promise<string> {
     proxyClient: proxyClient(),
     method: 'POST',
     path: '/internal/call-ai/result',
+    operation: 'callAi.result',
     body: { content },
     environment: config.env === 'production' ? 'production' : 'development',
     entityId: task.workspaceId,
@@ -99,7 +101,7 @@ export async function runLlmOnGateway(task: GatewayLlmTask): Promise<string> {
   const stepStarted = Date.now();
   let stored: unknown;
   try {
-    const { body } = await getEncryptionProvider().transformRequest(input);
+    const { body } = await measureEncTransform({ kind: 'gateway_answer', name: input.operation }, () => getEncryptionProvider().transformRequest(input));
     stored = (body as { content?: unknown }).content;
   } catch (error) {
     throw run.fail('reply_to_dek', errorMessage(error));
@@ -375,14 +377,15 @@ export async function gatewayAnswerSealed(
     proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion } as const,
     method: 'POST',
     path,
+    operation: `gatewayAnswers.${name}`,
     body,
-    contractFields: fields,
-    contractEncrypted: sourceFieldNames(contract),
     contractDerived: derived,
     environment: config.env === 'production' ? 'production' : 'development',
     entityId: workspaceId,
     entityType: 'WORKSPACE',
   };
-  const { body: transformed, derived: facts } = await getEncryptionProvider().transformRequest(input);
+  const { body: transformed, derived: facts } = await measureEncTransform({ kind: 'gateway_answer', name: input.operation }, () =>
+    getEncryptionProvider().transformRequest(input),
+  );
   return { facts: facts?.fields ?? {}, sealed: boxed((transformed ?? {}) as Record<string, unknown>) };
 }

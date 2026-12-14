@@ -230,7 +230,7 @@ export const uploadFiles = controller(
  * headers (type, length, `attachment` disposition, nosniff, sandboxing CSP); the disposition and
  * nosniff are set again here, as the Express mount did, so they hold whatever the package sends.
  */
-export const downloadAttachment = controller(contracts.downloadAttachment, common, async ({ query, headers, user }, reply): Promise<FileAnswer> => {
+export const downloadAttachment = controller(contracts.downloadAttachment, { ...common }, async ({ query, headers, user }, reply): Promise<FileAnswer> => {
   const response = await run('downloadAttachment', { query, body: undefined, headers, user });
   if (!isSuccess(response)) {
     // A signed-URL redirect needs a storage adapter with `signUrl`, which ours has not.
@@ -249,57 +249,57 @@ export const downloadAttachment = controller(contracts.downloadAttachment, commo
 });
 
 /** GET /workflows-v2/executions/pending-approvals/count: `{ count }`. */
-export const pendingApprovalsCount = controller(contracts.pendingApprovalsCount, common, async ({ query, headers, user }, reply) =>
+export const pendingApprovalsCount = controller(contracts.pendingApprovalsCount, { ...common }, async ({ query, headers, user }, reply) =>
   json<Out<'pendingApprovalsCount'>>('pendingApprovalsCount', await run('pendingApprovalsCount', { query, body: undefined, headers, user }), reply),
 );
 
 /** GET /workflows-v2/executions/pending-approvals/facets: the inbox's filters. */
-export const pendingApprovalsFacets = controller(contracts.pendingApprovalsFacets, common, async ({ headers, user }, reply) =>
+export const pendingApprovalsFacets = controller(contracts.pendingApprovalsFacets, { ...common }, async ({ headers, user }, reply) =>
   json<Out<'pendingApprovalsFacets'>>('pendingApprovalsFacets', await run('pendingApprovalsFacets', { body: undefined, headers, user }), reply),
 );
 
 /** GET /workflows-v2/executions/pending-approvals: a page of the approvals inbox. */
-export const pendingApprovals = controller(contracts.pendingApprovals, common, async ({ query, headers, user }, reply) =>
+export const pendingApprovals = controller(contracts.pendingApprovals, { ...common }, async ({ query, headers, user }, reply) =>
   json<Out<'pendingApprovals'>>('pendingApprovals', await run('pendingApprovals', { query, body: undefined, headers, user }), reply),
 );
 
 /** GET /workflows-v2/executions: a page of runs. */
-export const listExecutions = controller(contracts.listExecutions, common, async ({ query, headers, user }, reply) =>
+export const listExecutions = controller(contracts.listExecutions, { ...common }, async ({ query, headers, user }, reply) =>
   json<Out<'listExecutions'>>('listExecutions', await run('listExecutions', { query, body: undefined, headers, user }), reply),
 );
 
 /** GET /workflows-v2/executions/:execId: a run with its steps. */
-export const getExecution = controller(contracts.getExecution, common, async ({ params, headers, user }, reply) =>
+export const getExecution = controller(contracts.getExecution, { ...common }, async ({ params, headers, user }, reply) =>
   json<Out<'getExecution'>>('getExecution', await run('getExecution', { params, body: undefined, headers, user }), reply),
 );
 
 /** POST /workflows-v2/executions/:execId/resume: `{ resumed: true }`. */
-export const resumeExecution = controller(contracts.resumeExecution, common, async ({ params, body, headers, user }, reply) =>
+export const resumeExecution = controller(contracts.resumeExecution, { ...common }, async ({ params, body, headers, user }, reply) =>
   json<Out<'resumeExecution'>>('resumeExecution', await run('resumeExecution', { params, body, headers, user }), reply),
 );
 
 /** POST /workflows-v2/executions/:execId/rerun: `{ executionId }` of the new run. */
-export const rerunExecution = controller(contracts.rerunExecution, common, async ({ params, body, headers, user }, reply) =>
+export const rerunExecution = controller(contracts.rerunExecution, { ...common }, async ({ params, body, headers, user }, reply) =>
   json<Out<'rerunExecution'>>('rerunExecution', await run('rerunExecution', { params, body, headers, user }), reply),
 );
 
 /** POST /workflows-v2/executions/:execId/cancel: `{ cancelled: true }`. */
-export const cancelExecution = controller(contracts.cancelExecution, common, async ({ params, body, headers, user }, reply) =>
+export const cancelExecution = controller(contracts.cancelExecution, { ...common }, async ({ params, body, headers, user }, reply) =>
   json<Out<'cancelExecution'>>('cancelExecution', await run('cancelExecution', { params, body, headers, user }), reply),
 );
 
 /** GET /workflows-v2/executions/:execId/steps/:stepName/events: a step's activity. */
-export const executionStepEvents = controller(contracts.executionStepEvents, common, async ({ params, query, headers, user }, reply) =>
+export const executionStepEvents = controller(contracts.executionStepEvents, { ...common }, async ({ params, query, headers, user }, reply) =>
   json<Out<'executionStepEvents'>>('executionStepEvents', await run('executionStepEvents', { params, query, body: undefined, headers, user }), reply),
 );
 
 /** GET /workflows-v2/executions/:execId/stream: a run's live events (server-sent events). */
-export const executionStream = controller(contracts.executionStream, common, async ({ params, headers, user }, reply) =>
+export const executionStream = controller(contracts.executionStream, { ...common }, async ({ params, headers, user }, reply) =>
   events('executionStream', await run('executionStream', { params, body: undefined, headers, user }), reply),
 );
 
 /** GET /workflows-v2/events: the change feed (server-sent events). */
-export const workflowEvents = controller(contracts.workflowEvents, common, async ({ query, headers, user }, reply) =>
+export const workflowEvents = controller(contracts.workflowEvents, { ...common }, async ({ query, headers, user }, reply) =>
   events('workflowEvents', await run('workflowEvents', { query, body: undefined, headers, user }), reply),
 );
 
@@ -307,16 +307,16 @@ export const workflowEvents = controller(contracts.workflowEvents, common, async
  * POST /workflows-v2/conversations: start a conversation, answer its turn, or ask for it; the
  * turn (201 started, 200), or server-sent events with `stream: true`.
  */
-export const converse = controller(contracts.converse, common, async ({ body, headers, user }, reply) =>
+export const converse = controller(contracts.converse, { ...common }, async ({ body, headers, user }, reply) =>
   conversationAnswer('converse', await run('converse', { body, headers, user }), reply),
 );
 
 /** GET /workflows-v2/conversations/:id: the current turn, or server-sent events to its end with `?stream`. */
-export const getConversation = controller(contracts.getConversation, common, async ({ params, query, headers, user }, reply) =>
+export const getConversation = controller(contracts.getConversation, { ...common }, async ({ params, query, headers, user }, reply) =>
   conversationAnswer('getConversation', await run('getConversation', { params, query, body: undefined, headers, user }), reply),
 );
 
 /** POST /workflows-v2/conversations/:id/end: end a conversation; its final turn. */
-export const endConversation = controller(contracts.endConversation, common, async ({ params, body, headers, user }, reply) =>
+export const endConversation = controller(contracts.endConversation, { ...common }, async ({ params, body, headers, user }, reply) =>
   json<Turn>('endConversation', await run('endConversation', { params, body, headers, user }), reply),
 );

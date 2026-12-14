@@ -42,18 +42,18 @@ function actorOf(user: AuthenticatedUser | undefined): SdlcActor {
   return { userId, workspaceId };
 }
 
-export const sdlcCreateRepository = controller(api.sdlc.createRepository, options, async ({ body, user }, reply) => {
+export const sdlcCreateRepository = controller(api.sdlc.createRepository, { ...options }, async ({ body, user }, reply) => {
   const repository = await sdlcHub.createRepository(actorOf(user), body);
   reply.status(201);
   return { success: true as const, repository };
 });
 
-export const sdlcResolveRepositoryLink = controller(api.sdlc.resolveRepositoryLink, options, async ({ body, user }) => {
+export const sdlcResolveRepositoryLink = controller(api.sdlc.resolveRepositoryLink, { ...options }, async ({ body, user }) => {
   const link = await sdlcHub.resolveRepositoryLink(actorOf(user), body);
   return { success: true as const, link };
 });
 
-export const sdlcCreateChannel = controller(api.sdlc.createChannel, options, async ({ body, user }, reply) => {
+export const sdlcCreateChannel = controller(api.sdlc.createChannel, { ...options }, async ({ body, user }, reply) => {
   const channel = await sdlcHub.createChannel(actorOf(user), body);
   reply.status(201);
   return { success: true as const, channel };
@@ -66,45 +66,45 @@ export const sdlcCleanupLegacy = controller(
   async ({ body }) => ({ success: true as const, ...(await cleanupLegacySdlc(body)) })
 );
 
-export const sdlcGetChannel = controller(api.sdlc.getChannel, options, async ({ params, user }) => {
+export const sdlcGetChannel = controller(api.sdlc.getChannel, { ...options }, async ({ params, user }) => {
   const channel = await sdlcHub.getChannel(actorOf(user), params.channelId);
   return { success: true as const, channel };
 });
 
-export const sdlcAddChannelRepositories = controller(api.sdlc.addChannelRepositories, options, async ({ params, body, user }) => {
+export const sdlcAddChannelRepositories = controller(api.sdlc.addChannelRepositories, { ...options }, async ({ params, body, user }) => {
   const result = await sdlcHub.addChannelRepositories(actorOf(user), params.channelId, body.repoIds);
   return { success: true as const, ...result };
 });
 
-export const sdlcListAgents = controller(api.sdlc.listAgents, options, async ({ params, user }) => {
+export const sdlcListAgents = controller(api.sdlc.listAgents, { ...options }, async ({ params, user }) => {
   const agents = await listHubAgents(prisma, actorOf(user), params.channelId);
   return { success: true as const, ...agents };
 });
 
-export const sdlcMarkAgentPending = controller(api.sdlc.markAgentPending, options, async ({ params, body, user }, reply) => {
+export const sdlcMarkAgentPending = controller(api.sdlc.markAgentPending, { ...options }, async ({ params, body, user }, reply) => {
   await markHubAgentPending(prisma, actorOf(user), params.channelId, body.agentId);
   reply.status(204);
   return null;
 });
 
-export const sdlcListKnowledge = controller(api.sdlc.listKnowledge, options, async ({ params, user }) => {
+export const sdlcListKnowledge = controller(api.sdlc.listKnowledge, { ...options }, async ({ params, user }) => {
   const links = await listHubKnowledgeLinks(actorOf(user), params.channelId);
   return { success: true as const, ...links };
 });
 
-export const sdlcLinkKnowledgeSkill = controller(api.sdlc.linkKnowledgeSkill, options, async ({ params, body, user }, reply) => {
+export const sdlcLinkKnowledgeSkill = controller(api.sdlc.linkKnowledgeSkill, { ...options }, async ({ params, body, user }, reply) => {
   await linkHubSkill(actorOf(user), params.channelId, body.skillId);
   reply.status(204);
   return null;
 });
 
-export const sdlcUnlinkKnowledgeSkill = controller(api.sdlc.unlinkKnowledgeSkill, options, async ({ params, user }, reply) => {
+export const sdlcUnlinkKnowledgeSkill = controller(api.sdlc.unlinkKnowledgeSkill, { ...options }, async ({ params, user }, reply) => {
   await unlinkHubSkill(actorOf(user), params.channelId, params.skillId);
   reply.status(204);
   return null;
 });
 
-export const sdlcSetKnowledgePin = controller(api.sdlc.setKnowledgePin, options, async ({ params, body, user }, reply) => {
+export const sdlcSetKnowledgePin = controller(api.sdlc.setKnowledgePin, { ...options }, async ({ params, body, user }, reply) => {
   await setHubPin(actorOf(user), params.channelId, body);
   reply.status(204);
   return null;
@@ -119,84 +119,84 @@ export const sdlcListEnvironments = controller(
   }
 );
 
-export const sdlcListSandboxProfiles = controller(api.sdlc.listSandboxProfiles, options, async ({ user }) => ({
+export const sdlcListSandboxProfiles = controller(api.sdlc.listSandboxProfiles, { ...options }, async ({ user }) => ({
   success: true as const,
   ...(await listSandboxProfiles(prisma, actorOf(user))),
 }));
 
-export const sdlcListSandboxTemplates = controller(api.sdlc.listSandboxTemplates, options, async () => ({
+export const sdlcListSandboxTemplates = controller(api.sdlc.listSandboxTemplates, { ...options }, async () => ({
   success: true as const,
   templates: await listClawSandboxTemplates(),
 }));
 
-export const sdlcCreateSandboxProfile = controller(api.sdlc.createSandboxProfile, options, async ({ body, user }, reply) => {
+export const sdlcCreateSandboxProfile = controller(api.sdlc.createSandboxProfile, { ...options }, async ({ body, user }, reply) => {
   await createSandboxProfile(prisma, actorOf(user), body);
   reply.status(201);
   return { success: true as const };
 });
 
-export const sdlcUpdateSandboxProfile = controller(api.sdlc.updateSandboxProfile, options, async ({ params, body, user }) => {
+export const sdlcUpdateSandboxProfile = controller(api.sdlc.updateSandboxProfile, { ...options }, async ({ params, body, user }) => {
   await updateSandboxProfile(prisma, actorOf(user), params.key, body.config);
   return { success: true as const };
 });
 
-export const sdlcResetSandboxProfile = controller(api.sdlc.resetSandboxProfile, options, async ({ params, user }, reply) => {
+export const sdlcResetSandboxProfile = controller(api.sdlc.resetSandboxProfile, { ...options }, async ({ params, user }, reply) => {
   await resetSandboxProfile(prisma, actorOf(user), params.key);
   reply.status(204);
   return null;
 });
 
-export const sdlcSetSandboxProfileEnabled = controller(api.sdlc.setSandboxProfileEnabled, options, async ({ params, body, user }, reply) => {
+export const sdlcSetSandboxProfileEnabled = controller(api.sdlc.setSandboxProfileEnabled, { ...options }, async ({ params, body, user }, reply) => {
   await setSandboxProfileEnabled(prisma, actorOf(user), params.key, body.enabled);
   reply.status(204);
   return null;
 });
 
-export const sdlcRemoveChannelRepository = controller(api.sdlc.removeChannelRepository, options, async ({ params, user }, reply) => {
+export const sdlcRemoveChannelRepository = controller(api.sdlc.removeChannelRepository, { ...options }, async ({ params, user }, reply) => {
   await sdlcHub.removeChannelRepository(actorOf(user), params.channelId, params.repoId);
   reply.status(204);
   return null;
 });
 
-export const sdlcSetArtifactArchived = controller(api.sdlc.setArtifactArchived, options, async ({ params, body, user }, reply) => {
+export const sdlcSetArtifactArchived = controller(api.sdlc.setArtifactArchived, { ...options }, async ({ params, body, user }, reply) => {
   await sdlcHub.setArtifactArchived(actorOf(user), params.channelId, params.canvasId, body.archived);
   reply.status(204);
   return null;
 });
 
-export const sdlcListVcsCredentials = controller(api.sdlc.listVcsCredentials, options, async ({ user }) => {
+export const sdlcListVcsCredentials = controller(api.sdlc.listVcsCredentials, { ...options }, async ({ user }) => {
   const credentials = await sdlcVcs.listCredentials(actorOf(user));
   return { success: true as const, credentials };
 });
 
-export const sdlcListVcsProviders = controller(api.sdlc.listVcsProviders, options, async ({ user }) => {
+export const sdlcListVcsProviders = controller(api.sdlc.listVcsProviders, { ...options }, async ({ user }) => {
   const providers = await sdlcVcs.providerHosts(actorOf(user).workspaceId);
   return { success: true as const, providers };
 });
 
-export const sdlcCreateVcsCredential = controller(api.sdlc.createVcsCredential, options, async ({ body, user }, reply) => {
+export const sdlcCreateVcsCredential = controller(api.sdlc.createVcsCredential, { ...options }, async ({ body, user }, reply) => {
   const credential = await sdlcVcs.createCredential(actorOf(user), body);
   reply.status(201);
   return { success: true as const, credential };
 });
 
-export const sdlcUpdateVcsCredential = controller(api.sdlc.updateVcsCredential, options, async ({ params, body, user }) => {
+export const sdlcUpdateVcsCredential = controller(api.sdlc.updateVcsCredential, { ...options }, async ({ params, body, user }) => {
   const credential = await sdlcVcs.updateCredential(actorOf(user), params.credentialId, body);
   return { success: true as const, credential };
 });
 
-export const sdlcValidateVcsCredential = controller(api.sdlc.validateVcsCredential, options, async ({ params, user }) => {
+export const sdlcValidateVcsCredential = controller(api.sdlc.validateVcsCredential, { ...options }, async ({ params, user }) => {
   const credential = await sdlcVcs.revalidateCredential(actorOf(user), params.credentialId);
   return { success: true as const, credential };
 });
 
-export const sdlcDeleteVcsCredential = controller(api.sdlc.deleteVcsCredential, options, async ({ params, user }, reply) => {
+export const sdlcDeleteVcsCredential = controller(api.sdlc.deleteVcsCredential, { ...options }, async ({ params, user }, reply) => {
   await sdlcVcs.deleteCredential(actorOf(user), params.credentialId);
   reply.status(204);
   return null;
 });
 
-export const sdlcListProjectRepositories = controller(api.sdlc.listProjectRepositories, options, async ({ params, user }) => {
+export const sdlcListProjectRepositories = controller(api.sdlc.listProjectRepositories, { ...options }, async ({ params, user }) => {
   const actor = actorOf(user);
   const project = await prisma.project.findFirst({
     where: { id: params.projectId, workspaceId: actor.workspaceId },
@@ -243,7 +243,7 @@ export const sdlcListProjectRepositories = controller(api.sdlc.listProjectReposi
   };
 });
 
-export const sdlcSearchProjectRepositories = controller(api.sdlc.searchProjectRepositories, options, async ({ params, query, user }) => {
+export const sdlcSearchProjectRepositories = controller(api.sdlc.searchProjectRepositories, { ...options }, async ({ params, query, user }) => {
   const q = typeof query.q === 'string' ? query.q.slice(0, 120) : '';
   const repositories = await sdlcHub.searchProjectRepositories(
     actorOf(user),
@@ -254,12 +254,12 @@ export const sdlcSearchProjectRepositories = controller(api.sdlc.searchProjectRe
   return { success: true as const, repositories };
 });
 
-export const sdlcCheckRepositoryAccess = controller(api.sdlc.checkRepositoryAccess, options, async ({ params, body, user }) => {
+export const sdlcCheckRepositoryAccess = controller(api.sdlc.checkRepositoryAccess, { ...options }, async ({ params, body, user }) => {
   const result = await sdlcVcs.checkRepositoryAccess(actorOf(user), params.repoId, body);
   return { success: true as const, ...result };
 });
 
-export const sdlcListRepositoryContexts = controller(api.sdlc.listRepositoryContexts, options, async ({ query, user }) => {
+export const sdlcListRepositoryContexts = controller(api.sdlc.listRepositoryContexts, { ...options }, async ({ query, user }) => {
   const q = typeof query.q === 'string' ? query.q : '';
   const requestedLimit = Number(query.limit);
   const limit = Number.isFinite(requestedLimit) ? requestedLimit : 20;
@@ -267,7 +267,7 @@ export const sdlcListRepositoryContexts = controller(api.sdlc.listRepositoryCont
   return { success: true as const, contexts };
 });
 
-export const sdlcChannelContext = controller(api.sdlc.channelContext, options, async ({ params, query, user }) => {
+export const sdlcChannelContext = controller(api.sdlc.channelContext, { ...options }, async ({ params, query, user }) => {
   const conversationId = typeof query.conversationId === 'string' ? query.conversationId.trim() : '';
   if (!conversationId) throw new AppError('conversationId is required', 400);
   const threadConversationId =
@@ -286,19 +286,19 @@ export const sdlcChannelContext = controller(api.sdlc.channelContext, options, a
   }
 });
 
-export const sdlcChannelNavTarget = controller(api.sdlc.channelNavTarget, options, async ({ params, query, user }) => {
+export const sdlcChannelNavTarget = controller(api.sdlc.channelNavTarget, { ...options }, async ({ params, query, user }) => {
   const target = await sdlcHub.navTarget(actorOf(user), params.channelId, query);
   return { success: true as const, target };
 });
 
-export const sdlcRepositoryContext = controller(api.sdlc.repositoryContext, options, async ({ params, query, user }) => {
+export const sdlcRepositoryContext = controller(api.sdlc.repositoryContext, { ...options }, async ({ params, query, user }) => {
   const conversationId = typeof query.conversationId === 'string' ? query.conversationId.trim() : '';
   if (!conversationId) throw new AppError('conversationId is required', 400);
   const context = await sdlcHub.getRepositoryRunContext(actorOf(user), params.repoId, conversationId);
   return { success: true as const, context };
 });
 
-export const sdlcCreateLink = controller(api.sdlc.createLink, options, async ({ params, body, user }, reply) => {
+export const sdlcCreateLink = controller(api.sdlc.createLink, { ...options }, async ({ params, body, user }, reply) => {
   const { channelId: rawChannelId, ...input } = body;
   const channelId = typeof rawChannelId === 'string' ? rawChannelId : undefined;
   const link = await sdlcHub.linkContext(actorOf(user), params.repoId, input, channelId);
@@ -306,7 +306,7 @@ export const sdlcCreateLink = controller(api.sdlc.createLink, options, async ({ 
   return { success: true as const, link };
 });
 
-export const sdlcDeleteLink = controller(api.sdlc.deleteLink, options, async ({ params, user }, reply) => {
+export const sdlcDeleteLink = controller(api.sdlc.deleteLink, { ...options }, async ({ params, user }, reply) => {
   await sdlcHub.unlinkContext(actorOf(user), params.repoId, params.linkId);
   reply.status(204);
   return null;

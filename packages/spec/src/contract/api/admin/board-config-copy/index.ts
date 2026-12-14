@@ -4,10 +4,17 @@ import { z } from 'zod';
 // ── Board config copy (/admin/board-config-copy). TICKET-MIGRATION admins. ──
 
 /**
- * The controller checks the body itself with its strict schema (400 `{ success: false, error:
- * 'Invalid request body', data, timestamp }`, unknown keys refused), so every key is kept here.
+ * The controller re-checks each body with its own strict schema (400 `{ success: false, error:
+ * 'Invalid request body', data, timestamp }`); these list the fields and their types.
  */
-const openBody = z.record(z.string(), z.unknown());
+const prepareBody = z.object({
+  sourceBoardId: z.string(),
+  targetBoardId: z.string(),
+  categories: z.object({ customFields: z.boolean(), roles: z.boolean(), stages: z.boolean() }),
+  stageRemapOverrides: z.array(z.object({ oldStageId: z.string(), newStageId: z.string() })).optional(),
+  /** false when left out. */
+  dryRun: z.boolean().optional(),
+});
 
 const userOrRoleApprover = z.object({ approverId: z.string(), approverType: z.enum(['USER', 'ROLE']) });
 
@@ -95,7 +102,7 @@ export const boardConfigCopy = route('/board-config-copy', {
   prepare: {
     method: 'POST',
     path: '/prepare',
-    body: openBody,
+    body: prepareBody,
     response: z.object({
       success: z.literal(true),
       message: z.string(),
@@ -130,7 +137,8 @@ export const boardConfigCopy = route('/board-config-copy', {
   startTicketMigration: {
     method: 'POST',
     path: '/start-ticket-migration',
-    body: openBody,
+    /** `prepared.ticketMigration` from /prepare, sent back verbatim. */
+    body: ticketMigrationPlan,
     response: z.object({
       success: z.literal(true),
       message: z.string(),
