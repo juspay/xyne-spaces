@@ -1,4 +1,4 @@
-import type { Application } from 'express';
+import express, { type Application } from 'express';
 import { createServer, Server as HttpServer } from 'http';
 
 import { config } from '@/config/env';
@@ -67,9 +67,15 @@ import { initStorage } from '@/services/storage';
 import { GenericFieldRegistry } from '@/services/queryService/genericFieldRegistry';
 import { createApp } from '@/framework/createApp';
 import { checkNoExpressRoutes } from '@/framework/legacyRoutes';
-import { mountApi, mountInternalApi } from '@/framework/api';
+import { mountApi, mountInternalApi, mountSdkApi } from '@/framework/api';
 import { routes } from '@/api/routes';
 import { internalRoutes } from '@/api/internal-routes';
+import { sdkRoutes } from '@/api/sdk/sdk-routes';
+import { encryptResponseBodyMiddleware } from './middleware/decryptionMiddleware';
+import { createSdkPublicRouter, createSdkRouter } from '@/api/sdk';
+import { leaveSdkBodiesForRoutes } from '@/api/sdk/direct';
+import { errorHandler as sdkErrorHandler } from '@/api/sdk/handler';
+import { authenticateSdk } from '@/middleware/sdkAuth';
 // Disabled (Claw)
 // import { proactiveEpisodeQueue } from '@/queues/proactiveEpisodeQueue';
 // import { publicChannels, roomAllows, type RoomRef } from '@/services/proactivity/roomScope';
@@ -98,7 +104,31 @@ export class App {
   private initializeRoutes(): void {
     // Every route is a typed route (src/api/routes.ts and src/api/internal-routes.ts, mounted by
     // createApp and the constructor): the contract gate answers 404 to any /api address with no
-    // contract, so no Express route is mounted here.
+    // contract, so no Express route is mounted here. The SDK API below is the SDK dispatcher, whose
+    // every route runs a typed route (api/sdk/direct.ts); the retired SDK versions' endpoints are
+    // typed routes (api.sdkRetired), mounted whether or not the SDK API is enabled.
+
+    // Public SDK API. authenticateSdk: the dashboard's session login, which here also takes the
+    // session as a Bearer header (browser clients). When disabled, nothing is mounted here.
+    // The SSO device flow (/api/sdk/auth/sso), /api/sdk/health and /api/sdk/version are typed
+    // routes (api.sdk); the trailing `sdkErrorHandler` gives auth failures the SDK's own envelope.
+    if (config.sdk.enabled) {
+      // The SDK API's own typed routes (sdkApi): registered for the SDK dispatcher, mounted on no
+      // router of the app, so they answer only at /api/sdk/v3/..., behind authenticateSdk.
+      mountSdkApi(sdkRoutes);
+      // Typed routes parse their own bodies and encrypt their own answers; the SDK API does both
+      // for its requests here, as app.ts once did for every route.
+      this.app.use(
+        '/api/sdk',
+        express.json({ limit: '10mb' }),
+        express.urlencoded({ extended: true, limit: '10mb' }),
+        encryptResponseBodyMiddleware,
+        createSdkPublicRouter(),
+      );
+      // A route with encrypted fields keeps them past the login for its own encryption steps.
+      this.app.use('/api/sdk', leaveSdkBodiesForRoutes, authenticateSdk, createSdkRouter(), sdkErrorHandler);
+      logger.info('Public SDK API mounted at /api/sdk');
+    }
   }
 
   private initializeErrorHandling(): void {

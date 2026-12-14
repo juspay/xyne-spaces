@@ -1,6 +1,3 @@
-// DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
-export {};
-/*
 import { transaction } from '../base';
 import { RuleAuth, prisma, toRule } from '@/services/radar/radarRuleStore';
 
@@ -21,4 +18,3 @@ export function createWithinLimitTx(auth: RuleAuth, max: number, conditions: { s
     { isolationLevel: 'Serializable' },
   );
 }
-*/

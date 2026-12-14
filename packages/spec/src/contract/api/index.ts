@@ -51,6 +51,8 @@ import { drive } from './drive/index.js';
 import { userContacts } from './user-contacts/index.js';
 import { integrations } from './integrations/index.js';
 import { test } from './test/index.js';
+import { sdk } from './sdk/index.js';
+import { sdkRetired } from './sdk/retired/index.js';
 import { auth as authArea } from './auth/index.js';
 import { authV2 } from './auth-v2/index.js';
 import { channelsDesks } from './channels-desks/index.js';
@@ -154,6 +156,8 @@ export const api = route('', {
   userContacts,
   integrations,
   test,
+  sdk,
+  sdkRetired,
   auth: authArea,
   authV2,
   channelsDesks,
@@ -410,6 +414,25 @@ export const auth = defineAuth(api, {
     channelParticipants: 'public',
     login: 'public',
     logout: 'public',
+  },
+  sdk: {
+    authSso: {
+      approve: 'session',
+      consent: 'public',
+      status: 'session',
+      init: 'public',
+      poll: 'public',
+      refresh: 'public',
+      logout: 'public',
+    },
+    health: 'public',
+    version: 'public',
+  },
+  sdkRetired: {
+    v1Query: 'public',
+    v1Mutate: 'public',
+    v2Query: 'public',
+    v2Mutate: 'public',
   },
   auth: {
     createOrg: 'public',
