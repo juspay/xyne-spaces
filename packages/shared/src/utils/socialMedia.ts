@@ -13,4 +13,5 @@ export const SOCIAL_MEDIA_SOURCE_TYPE = {
   INSTAGRAM: 'instagram',
   FACEBOOK: 'facebook',
   X: 'x',
+  LINKEDIN: 'linkedin',
 } as const;

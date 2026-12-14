@@ -224,6 +224,49 @@ export async function addFacebookPage(
   return response.data.authorizationUrl;
 }
 
+/** Initiates LinkedIn OAuth for a Company Page desk — returns authorization URL for redirect. */
+export async function startLinkedInOAuth(input: {
+  channelName: string;
+  projectId: string;
+  boardId?: string;
+  assigneeUserGroupId?: string;
+  visibility: 'PUBLIC' | 'PRIVATE';
+  platform: 'web' | 'electron';
+}): Promise<string> {
+  const response = await apiInstance.post<{ authorizationUrl: string }>(
+    '/integrations/social-media/linkedin/oauth/start',
+    { name: input.channelName, ...input },
+  );
+  return response.data.authorizationUrl;
+}
+
+export async function disconnectLinkedInPage(channelId: string, sourceId: string): Promise<void> {
+  await apiInstance.post(`/integrations/social-media/${channelId}/linkedin/${sourceId}/disconnect`);
+}
+
+export async function reconnectLinkedInPage(
+  channelId: string,
+  sourceId: string,
+  platform: 'web' | 'electron',
+): Promise<string> {
+  const response = await apiInstance.post<{ authorizationUrl: string }>(
+    `/integrations/social-media/${channelId}/linkedin/${sourceId}/reconnect`,
+    { platform },
+  );
+  return response.data.authorizationUrl;
+}
+
+export async function addLinkedInPage(
+  channelId: string,
+  platform: 'web' | 'electron',
+): Promise<string> {
+  const response = await apiInstance.post<{ authorizationUrl: string }>(
+    `/integrations/social-media/${channelId}/linkedin/add-page`,
+    { platform },
+  );
+  return response.data.authorizationUrl;
+}
+
 /** Apple keys are rotated by pasting a new .p8, not by re-running a consent redirect. */
 export async function rotateAppStoreCredentials(
   channelId: string,

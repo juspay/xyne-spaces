@@ -14,6 +14,7 @@ export const SOCIAL_MEDIA_PLATFORMS: readonly ExternalSourcePlatform[] = [
   ExternalSourcePlatform.INSTAGRAM,
   ExternalSourcePlatform.FACEBOOK,
   ExternalSourcePlatform.X,
+  ExternalSourcePlatform.LINKEDIN,
 ] as const;
 
 /** Meta messaging providers: webhook-driven, 24h reply window, several accounts per desk. */

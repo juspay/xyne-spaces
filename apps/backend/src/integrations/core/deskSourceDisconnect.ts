@@ -26,6 +26,7 @@ const PLATFORM_LABELS: Record<string, string> = {
   [ExternalSourcePlatform.APP_STORE]: 'App Store',
   [ExternalSourcePlatform.SLACK_DESK]: 'Slack',
   [ExternalSourcePlatform.X]: 'X',
+  [ExternalSourcePlatform.LINKEDIN]: 'LinkedIn',
 };
 
 // One-off DL member backfill sources are temporary and never shown as a connected account.

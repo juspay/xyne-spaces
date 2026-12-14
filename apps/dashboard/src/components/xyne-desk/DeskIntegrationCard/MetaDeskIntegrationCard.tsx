@@ -6,6 +6,9 @@ import {
   disconnectFacebookPage,
   reconnectFacebookPage,
   addFacebookPage,
+  disconnectLinkedInPage,
+  reconnectLinkedInPage,
+  addLinkedInPage,
 } from '../../../services/clients/socialMediaDeskApi';
 import {
   useChannelIntegrationInfo,
@@ -15,7 +18,7 @@ import { useConfirmDialog } from '../../../hooks/useConfirmDialog';
 import { oauthPlatform, openOAuthUrl } from '../../../utils/oauthRedirect';
 import { MultiAccountDeskCard } from './MultiAccountDeskCard';
 
-type MetaProvider = 'instagram' | 'facebook';
+type MetaProvider = 'instagram' | 'facebook' | 'linkedin';
 
 const PROVIDERS = {
   instagram: {
@@ -46,6 +49,20 @@ const PROVIDERS = {
     disconnect: disconnectFacebookPage,
     reconnect: reconnectFacebookPage,
     add: addFacebookPage,
+  },
+  linkedin: {
+    name: 'LinkedIn',
+    account: 'LinkedIn Page',
+    accounts: 'LinkedIn Pages',
+    accountSlug: 'linkedin-page',
+    handlePrefix: '',
+    history: 'comment history',
+    stopBullet: 'New LinkedIn comments and mentions will stop creating tickets immediately.',
+    reconnectHint: (label: string) =>
+      `Make sure you are logged into the LinkedIn account that administers ${label} before continuing.`,
+    disconnect: disconnectLinkedInPage,
+    reconnect: reconnectLinkedInPage,
+    add: addLinkedInPage,
   },
 } as const;
 

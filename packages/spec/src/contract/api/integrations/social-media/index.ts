@@ -184,6 +184,21 @@ export const integrationsSocialMedia = route('/social-media', {
     redirect: true,
     response: z.never(),
   },
+  /** Starts the LinkedIn authorization for a new LinkedIn desk. */
+  linkedinOAuthStart: {
+    method: 'POST',
+    path: '/linkedin/oauth/start',
+    body: deskStartBody,
+    response: authorizationUrl,
+  },
+  /** LinkedIn's redirect back: connects the Pages the member administers, then back to the desk. */
+  linkedinOAuthCallback: {
+    method: 'GET',
+    path: '/linkedin/oauth/callback',
+    query: oauthCallbackQuery,
+    redirect: true,
+    response: z.never(),
+  },
   /** The callback URL the tenant adds to their own X app before connecting. */
   xOAuthCallbackUrl: { method: 'GET', path: '/x/oauth/callback-url', response: xCallbackUrl },
   /** Validates the tenant's X app keys and starts the authorization for a new X desk. */
@@ -252,6 +267,15 @@ export const integrationsSocialMedia = route('/social-media', {
     response: authorizationUrl,
   },
   facebookPageDisconnect: { method: 'POST', path: '/:channelId/facebook/:sourceId/disconnect', params: deskSource, response: messageAnswer },
+  linkedinAddPage: { method: 'POST', path: '/:channelId/linkedin/add-page', params: desk, body: platformBody, response: authorizationUrl },
+  linkedinPageReconnect: {
+    method: 'POST',
+    path: '/:channelId/linkedin/:sourceId/reconnect',
+    params: deskSource,
+    body: platformBody,
+    response: authorizationUrl,
+  },
+  linkedinPageDisconnect: { method: 'POST', path: '/:channelId/linkedin/:sourceId/disconnect', params: deskSource, response: messageAnswer },
   appStoreAddApps: { method: 'POST', path: '/:channelId/app-store/apps', params: desk, body: storeBody, response: z.object({ created: z.number(), reactivated: z.number(), added: z.number() }) },
   appStoreAppDisconnect: { method: 'POST', path: '/:channelId/app-store/apps/:sourceId/disconnect', params: deskSource, response: isActiveAnswer },
   appStoreAppReconnect: { method: 'POST', path: '/:channelId/app-store/apps/:sourceId/reconnect', params: deskSource, response: isActiveAnswer },

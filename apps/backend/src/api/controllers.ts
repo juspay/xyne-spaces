@@ -66,6 +66,7 @@ export { addAppStoreApps, connectAppStoreDesk, disconnectAppStoreApp, reconnectA
 export { disconnectSocialMediaDesk, replyFromSocialMedia, syncSocialMediaDesk } from '@/api/integrations/social-media/desk.controller';
 export { addFacebookPage, disconnectFacebookPage, handleFacebookDataDeletion, oauthCallback as facebookOAuthCallback, oauthStart as facebookOAuthStart, reconnectFacebookPage } from '@/api/integrations/social-media/facebook.controller';
 export { addGooglePlayApps, connectGooglePlayDesk, disconnectGooglePlayApp, reconnectGooglePlayApp, replaceGooglePlayCredentials } from '@/api/integrations/social-media/google-play.controller';
+export { addLinkedInPage, disconnectLinkedInPage, linkedinOAuthCallback, linkedinOAuthStart, reconnectLinkedInPage } from '@/api/integrations/social-media/linkedin.controller';
 export { addInstagramAccount, customerHistory, dataDeletionStatus, disconnectInstagramAccount, disconnectInstagramDesk, handleInstagramDataDeletion, instagramDataDeletionStatus, oauthCallback as instagramOAuthCallback, oauthStart as instagramOAuthStart, reconnectInstagramAccount, reconnectInstagramDesk } from '@/api/integrations/social-media/instagram.controller';
 export { xAccountDisconnect, xAccountReconnect, xAccounts, xAddAccount, xAppKeys, xchatDisable, xchatEnable, xOAuthCallback, xOAuthCallbackUrl, xOAuthStart } from '@/api/integrations/social-media/x.controller';
 export { channelEmailStatus, disconnectWorkspaceDesk, getWorkspaceDeskStatus } from '@/api/integrations/workspace-desk.controller';

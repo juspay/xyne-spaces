@@ -318,6 +318,9 @@ export const InboxTab: React.FC<InboxTabProps> = ({ channelId, form, signatures 
         <MetaDeskIntegrationCard provider='facebook' channelId={channelId} canManage={canManage} />
       )}
       {showSection('socialConnections') && (
+        <MetaDeskIntegrationCard provider='linkedin' channelId={channelId} canManage={canManage} />
+      )}
+      {showSection('socialConnections') && (
         <XDeskIntegrationCard channelId={channelId} canManage={canManage} />
       )}
       {showSection('channelsDeskApp') && (
