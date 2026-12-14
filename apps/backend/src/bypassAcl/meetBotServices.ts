@@ -1,15 +1,15 @@
-import { randomUUID } from 'crypto';
 import type { Prisma } from '@prisma/client';
-import { CallOrigin, CallStatus, CallType, InvitationResponse } from '@xyne/shared';
+import { CallOrigin, CallStatus } from '@xyne/shared';
 import { db } from '@/database/client';
 import type { DbCall } from '@/database/db';
 import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service';
 import { asSystem } from './base';
 
 /**
- * Database access for the Xyne Automatic Meet bot (services/meetBotService.ts). Its worker
- * and the bot's callbacks run with no user session; user-facing reads go through the
- * caller's own ACL in the controller instead.
+ * Database access for the Xyne Automatic Meet bot (services/meetBotService.ts) that the table
+ * ACLs can't serve: its worker and the bot's callbacks run with no user session, and a send
+ * touches the bot user's carrier Call and other people's Calls. The sender's own rows in a
+ * send go through their ACL instead (services/meetBotSenderQueries.ts).
  *
  * Each meeting the bot attends has one carrier Call (callOrigin MEET_BOT, callType
  * HEADLESS) owned by the workspace's Xyne Automatic bot user: its LiveKit room carries the
@@ -23,7 +23,7 @@ export type MeetBotCalendarCall = Pick<
   'id' | 'externalId' | 'workspaceId' | 'createdByUserId' | 'title' | 'roomLink' | 'startsAt' | 'endsAt' | 'status' | 'metadata'
 >;
 
-const CALENDAR_CALL_FIELDS = {
+export const CALENDAR_CALL_FIELDS = {
   id: true,
   externalId: true,
   workspaceId: true,
@@ -76,52 +76,6 @@ export function findCalendarCopiesOfMeeting(occurrence: MeetOccurrence): Promise
           status: { not: CallStatus.CANCELLED },
         },
         select: CALENDAR_CALL_FIELDS,
-      }),
-  );
-}
-
-/**
- * The user's own synced calendar Calls with a Meet link in a time window: for a link send,
- * the event that says who the meeting's invitees are (the caller matches the exact code).
- */
-export function findOwnCalendarMeetsBetween(
-  userId: string,
-  workspaceId: string,
-  meetCode: string,
-  from: Date,
-  to: Date,
-): Promise<MeetBotCalendarCall[]> {
-  return asSystem(
-    ['Call'],
-    "meet bot has no user context; finds the sender's own calendar event of a meeting sent by link",
-    async () =>
-      await db.call.findMany({
-        where: {
-          workspaceId,
-          createdByUserId: userId,
-          callOrigin: CallOrigin.GOOGLE_CALENDAR,
-          roomLink: { contains: `meet.google.com/${meetCode}` },
-          startsAt: { gte: from, lte: to },
-          status: { not: CallStatus.CANCELLED },
-        },
-        select: CALENDAR_CALL_FIELDS,
-      }),
-  );
-}
-
-/** How many meetings a user has the bot in by link right now (their live MEET_LINK Calls). */
-export function countLiveMeetLinkCalls(workspaceId: string, userId: string): Promise<number> {
-  return asSystem(
-    ['Call'],
-    "meet bot has no user context; counts the sender's live link sends to cap them",
-    async () =>
-      await db.call.count({
-        where: {
-          workspaceId,
-          createdByUserId: userId,
-          callOrigin: CallOrigin.MEET_LINK,
-          status: { in: [CallStatus.PENDING, CallStatus.ACTIVE] },
-        },
       }),
   );
 }
@@ -185,63 +139,6 @@ export function findMeetLinkCalls(occurrence: MeetOccurrence): Promise<MeetBotCa
           callOrigin: CallOrigin.MEET_LINK,
           roomLink: `https://meet.google.com/${occurrence.meetCode}`,
           startsAt: occurrence.startsAt,
-        },
-        select: CALENDAR_CALL_FIELDS,
-      }),
-  );
-}
-
-/**
- * The user's own Call for a Google Meet they sent the bot to by link, with them as its
- * participant (the Calls lists show calls the viewer is in). ACTIVE from the start, so it
- * is at the top of Calls straight away with the bot's progress; it ends with the bot's
- * session. It has no LiveKit room of its own: the bot's carrier Call carries the audio.
- */
-export async function createMeetLinkCall(data: {
-  userId: string;
-  workspaceId: string;
-  meetCode: string;
-  startsAt: Date;
-  meetBot: Record<string, unknown>;
-}): Promise<MeetBotCalendarCall> {
-  const id = randomUUID();
-  const now = new Date();
-  return asSystem(
-    ['Call', 'CallParticipant'],
-    'the user sent the bot to a Meet by link; creates their own call for it, with them as its participant',
-    async () =>
-      await db.call.create({
-        data: {
-          id,
-          externalId: randomUUID(),
-          workspaceId: data.workspaceId,
-          createdByUserId: data.userId,
-          channelId: null,
-          callType: CallType.VIDEO,
-          callOrigin: CallOrigin.MEET_LINK,
-          status: CallStatus.ACTIVE,
-          // No title: the summary step gives it one from the transcript (it only titles
-          // untitled calls); until then the dashboard shows "Google Meet (<code>)".
-          title: null,
-          roomLink: `https://meet.google.com/${data.meetCode}`,
-          startsAt: data.startsAt,
-          startedAt: now,
-          timezone: 'UTC',
-          isRecurring: false,
-          recordingEnabled: false,
-          lastActivityAt: now,
-          metadata: { meetBot: data.meetBot } as Prisma.InputJsonValue,
-          participants: {
-            create: {
-              id: randomUUID(),
-              workspaceId: data.workspaceId,
-              userId: data.userId,
-              invitedBy: data.userId,
-              invitedAt: now,
-              response: InvitationResponse.ACCEPTED,
-              respondedAt: now,
-            },
-          },
         },
         select: CALENDAR_CALL_FIELDS,
       }),

@@ -11,7 +11,6 @@ jest.mock('@/config/env', () => ({
 }));
 jest.mock('@/bypassAcl/meetBotServices', () => ({
   createMeetBotCarrier: jest.fn(),
-  createMeetLinkCall: jest.fn(),
   findCalendarCopiesOfMeeting: jest.fn(),
   findCalendarMeetsStarting: jest.fn(),
   findLiveMeetBotCarrierForMeeting: jest.fn(),
@@ -20,12 +19,16 @@ jest.mock('@/bypassAcl/meetBotServices', () => ({
   findMeetLinkCalls: jest.fn(),
   findClosedCarriersWithLiveBot: jest.fn(),
   findOpenMeetBotCarriers: jest.fn(),
-  findOwnCalendarMeetsBetween: jest.fn(),
-  countLiveMeetLinkCalls: jest.fn(),
   findUserEmails: jest.fn(),
   findXyneAutomaticUserId: jest.fn(),
   mirrorMeetBotOnLinkCalls: jest.fn(),
   updateMeetBotCarrier: jest.fn(),
+}));
+jest.mock('@/services/meetBotSenderQueries', () => ({
+  countLiveMeetLinkCalls: jest.fn(),
+  createMeetLinkCall: jest.fn(),
+  findOwnCalendarMeetsBetween: jest.fn(),
+  findOwnEmail: jest.fn(),
 }));
 jest.mock('@/bypassAcl/meetBotTranscriptSource', () => ({ setMeetBotTranscriptSource: jest.fn() }));
 jest.mock('@/bypassAcl/meetTranscriptServices', () => ({
@@ -68,7 +71,6 @@ const keyRequest = { publicKey: mockBotPublicKey, transitKeyVersion: 1 };
 import { callEncryptionService } from '@/services/callEncryptionService';
 import {
   createMeetBotCarrier,
-  createMeetLinkCall,
   findCalendarCopiesOfMeeting,
   findCalendarMeetsStarting,
   findLiveMeetBotCarrierForMeeting,
@@ -77,14 +79,13 @@ import {
   findMeetLinkCalls,
   findClosedCarriersWithLiveBot,
   findOpenMeetBotCarriers,
-  findOwnCalendarMeetsBetween,
-  countLiveMeetLinkCalls,
   findUserEmails,
   findXyneAutomaticUserId,
   mirrorMeetBotOnLinkCalls,
   updateMeetBotCarrier,
   type MeetBotCalendarCall,
 } from '@/bypassAcl/meetBotServices';
+import { countLiveMeetLinkCalls, createMeetLinkCall, findOwnCalendarMeetsBetween, findOwnEmail } from '@/services/meetBotSenderQueries';
 import { processMeetTranscriptAsOwner, storeMeetTranscriptAsOwner } from '@/bypassAcl/meetTranscriptServices';
 import { setMeetBotTranscriptSource } from '@/bypassAcl/meetBotTranscriptSource';
 import { findMeetTranscriptCall, findMeetTranscriptUserIds } from '@/services/meetTranscriptQueries';
@@ -165,6 +166,7 @@ beforeEach(() => {
   (findUserEmails as jest.Mock).mockImplementation(
     async (_ws: string, ids: string[]) => new Map(ids.map((id) => [id, `${id}@x.com`])),
   );
+  (findOwnEmail as jest.Mock).mockImplementation(async (id: string) => `${id}@x.com`);
   (updateMeetBotCarrier as jest.Mock).mockImplementation(async (id: string, data: { metadata?: unknown }) => ({
     ...carrier('PENDING'),
     id,

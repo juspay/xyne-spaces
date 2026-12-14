@@ -6,7 +6,6 @@ import type { DbCall } from '@/database/db';
 import {
   createMeetBotCarrier,
   findCalendarCopiesOfMeeting,
-  createMeetLinkCall,
   findCalendarMeetsStarting,
   findLiveMeetBotCarrierForMeeting,
   findMeetBotCarrier,
@@ -14,8 +13,6 @@ import {
   findMeetLinkCalls,
   findClosedCarriersWithLiveBot,
   findOpenMeetBotCarriers,
-  findOwnCalendarMeetsBetween,
-  countLiveMeetLinkCalls,
   findUserEmails,
   findXyneAutomaticUserId,
   mirrorMeetBotOnLinkCalls,
@@ -25,6 +22,7 @@ import {
 } from '@/bypassAcl/meetBotServices';
 import { processMeetTranscriptAsOwner, storeMeetTranscriptAsOwner } from '@/bypassAcl/meetTranscriptServices';
 import { findMeetTranscriptCall, findMeetTranscriptUserIds } from '@/services/meetTranscriptQueries';
+import { countLiveMeetLinkCalls, createMeetLinkCall, findOwnCalendarMeetsBetween, findOwnEmail } from '@/services/meetBotSenderQueries';
 import { resolveCallSttRouting } from '@/services/callSttRouting';
 import { LIVEKIT_ROOM_MAX_PARTICIPANTS, livekitService } from '@/services/liveKitService';
 import type { SealedTranscript, TranscriptEntry } from '@/services/transcriptService';
@@ -349,7 +347,7 @@ class MeetBotService {
     const refusal = manualSendRefusal(calendarCall, now);
     if (refusal) throw refusal;
     const invited = invitedEmailsOf(calendarCall);
-    const accountEmail = (await findUserEmails(calendarCall.workspaceId, [userId])).get(userId);
+    const accountEmail = await findOwnEmail(userId);
     const ownerEmail = calendarOwnerEmailOf(calendarCall);
     const emails = [ownerEmail, accountEmail].filter((email): email is string => !!email);
     const carrier = await this.dispatch(occurrenceOf(calendarCall)!, calendarCall, {
@@ -401,7 +399,7 @@ class MeetBotService {
     const ownEvent = ownEvents
       .filter((event) => occurrenceOf(event)?.meetCode === meetCode)
       .sort((a, b) => Math.abs(a.startsAt!.getTime() - now.getTime()) - Math.abs(b.startsAt!.getTime() - now.getTime()))[0];
-    const accountEmail = (await findUserEmails(user.workspaceId, [user.id])).get(user.id);
+    const accountEmail = await findOwnEmail(user.id);
     const senderEmails = [
       ...(accountEmail ? [accountEmail] : []),
       ...(ownEvent && calendarOwnerEmailOf(ownEvent) ? [calendarOwnerEmailOf(ownEvent)!] : []),
