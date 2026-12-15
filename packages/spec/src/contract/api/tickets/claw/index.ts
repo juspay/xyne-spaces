@@ -7,7 +7,7 @@ import { clawPage, dateish, queryFlag } from '../../claw-query.js';
 
 // ── Tickets for the Claw MCP (/tickets/claw): the dashboard's ticket routes, app login ──
 // Ticket titles, tag names, board names and custom-field values are plaintext by policy; only the
-// create's and the update's description, and a STRING custom field's text, are encrypted.
+// create's and the update's description is encrypted.
 
 const ticketId = z.object({ ticketId: z.string().min(1) });
 const flowGroup = z.object({ ticketId: z.string().min(1), groupId: z.string().min(1) });
@@ -79,16 +79,12 @@ const kanbanCountsBodyObject = z.object({
   showOverdueOnly: z.boolean().optional(),
 });
 
-/**
- * Ticket counts per column, one entry per group. A STRING form field's group is named by its text
- * (encrypted) in `displayText`, with `displayName` empty and `groupKey` the text's hash.
- */
+/** Ticket counts per column, one entry per group. */
 const kanbanCountsAnswer = z.object({
   groups: z.array(
     z.object({
       groupKey: z.string(),
       displayName: z.string(),
-      displayText: unreadableString().optional(),
       totalCount: z.number(),
       stages: z.record(z.string(), z.number()),
       statuses: z.record(z.string(), z.number()),
@@ -255,9 +251,7 @@ const clawTicket = z.object({
       fieldId: z.string(),
       fieldName: z.string().nullable(),
       fieldType: z.string().nullable(),
-      /** The value as text; a STRING field's text is in `text` instead (encrypted). */
-      value: z.string().optional(),
-      text: unreadableString().optional(),
+      value: z.string(),
     }),
   ),
   description: unreadableString().optional(),

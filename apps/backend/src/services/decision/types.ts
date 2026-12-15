@@ -146,9 +146,8 @@ export interface TaskQuestion {
 /** What the evaluation worker rebuilds a task from. It goes through Redis, so plain data only. */
 export interface TaskInput {
   channelId: string;
-  /** Sealed when read from the Email row (an ingested email); plain from a preview's sample. */
-  emailSubject: string | UnreadableString;
-  emailBody: string | UnreadableString;
+  emailSubject: string;
+  emailBody: string;
   emailMetadata?: EmailMetadata;
   modelName: string;
 }

@@ -1,10 +1,10 @@
 import { AttachmentEntityType, ChannelScopeType } from '@xyne/shared';
-import { UnreadableString, derive, joinTextTemplate } from '@xyne/spec';
-import { composeBatch } from '@/services/encryption/sealedBuilder';
+import { derive } from '@xyne/spec';
 import { db } from '@/database/client';
 import { readFacts } from '@/database/readFacts';
 import { findFormEntityValues } from '@/database/repositories/formEntityValueRepository';
 import { resolveFieldDefinitionsByIds } from '@/utils/fieldDefinition';
+import { chunkPlainText, extractPlainTextFromHtml } from '@/utils/contentUtils';
 import { buildFormFields, type TicketDynamicFieldValue } from '@/zero/vespa-injection/core/form-fields';
 import { SubApp } from '@/vespa/src/types';
 
@@ -25,9 +25,6 @@ import { SubApp } from '@/vespa/src/types';
  */
 
 export type DisplayFields = Record<string, unknown>;
-
-/** A mail hit's chunk length (chunkPlainText's, as mapEmail indexed the body). */
-const MAIL_CHUNK_CHARS = 1500;
 type HitFields = Record<string, unknown>;
 type Loader = (hits: HitFields[]) => Promise<Map<string, DisplayFields>>;
 
@@ -86,9 +83,6 @@ async function ticketFormFields(ticketIds: string[]): Promise<Map<string, Return
   const fieldTypeByFieldId = new Map([...definitions].map(([fieldId, d]) => [fieldId, d.fieldType]));
   const byTicket = new Map<string, TicketDynamicFieldValue[]>();
   for (const value of values) {
-    // A STRING field's text is sealed and can't be shown or highlighted here: left out (only the
-    // mapper opens it, for the index).
-    if (value.value instanceof UnreadableString) continue;
     const entry: TicketDynamicFieldValue = { fieldId: value.fieldId, value: value.value };
     byTicket.set(value.entityId, [...(byTicket.get(value.entityId) ?? []), entry]);
   }
@@ -246,7 +240,7 @@ const loaders: Record<string, Loader> = {
   mail: async (hits) => {
     const emails = await db.email.findMany({
       where: { id: { in: ids(hits.map((h) => h.docId)) } },
-      select: { id: true, subject: true, from: true, to: true, body: true, conversationId: true, workspaceId: true },
+      select: { id: true, subject: true, from: true, to: true, body: true, conversationId: true },
     });
     const tickets = await db.ticket.findMany({
       where: { conversationId: { in: ids(emails.map((e) => e.conversationId)) } },
@@ -255,32 +249,15 @@ const loaders: Record<string, Loader> = {
     const ticketOf = new Map<string, (typeof tickets)[number]>();
     for (const t of tickets) if (t.conversationId && !ticketOf.has(t.conversationId)) ticketOf.set(t.conversationId, t);
     const formFields = await ticketFormFields([...ticketOf.values()].map((t) => t.id));
-    // Subject and body are sealed: the subject is passed on as it is; the body can't be chunked here, so
-    // the hit gets one sealed chunk, its plain text cut to a chunk's length (joinText: stripHtml, 1500),
-    // in place of the chunk Vespa matched (not highlighted). One encryption-service call for all hits.
-    const firstChunk = new Map<string, UnreadableString>();
-    for (const workspaceId of new Set(emails.map((e) => e.workspaceId))) {
-      const inWorkspace = emails.filter((e) => e.workspaceId === workspaceId);
-      const built = await composeBatch(
-        inWorkspace.map((e) => ({
-          template: joinTextTemplate,
-          inputs: { parts: [{ sealed: e.body, steps: ['stripHtml' as const], maxLength: MAIL_CHUNK_CHARS }] },
-        })),
-        { workspaceId },
-      );
-      built.forEach((result, index) => {
-        if (!result.unchanged) firstChunk.set(inWorkspace[index].id, result.value);
-      });
-    }
     return new Map(emails.map((e) => {
       const ticket = e.conversationId ? ticketOf.get(e.conversationId) : undefined;
       const fields = (ticket && formFields.get(ticket.id)) || [];
-      const chunk = firstChunk.get(e.id);
       return [e.id, {
         subject: e.subject,
         from: e.from,
         to: e.to,
-        chunks: chunk ? [chunk] : [],
+        // the body's chunks exactly as mapEmail indexed them, so the n-th chunk lines up with the n-th hashed one
+        chunks: chunkPlainText(extractPlainTextFromHtml(e.body || '') || e.subject),
         ...(ticket?.xyneId != null ? { xyneId: ticket.xyneId } : {}),
         ticketFormFields: fields,
         ticketFormFieldValues: Array.from(new Set(fields.map((f) => f.fieldValue))),

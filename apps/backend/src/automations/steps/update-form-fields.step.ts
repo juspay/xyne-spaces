@@ -1,7 +1,5 @@
 import { z } from 'zod';
-import type { Prisma } from '@prisma/client';
-import { ActivityType, FormFieldType } from '@xyne/shared';
-import { customFieldActivityRow } from '@/services/ticketCustomFieldActivityService';
+import { ActivityType } from '@xyne/shared';
 import { BaseActionStep } from './base-step';
 import { StepCategory } from '../types/categories';
 import type { AutomationContext } from '../types/context';
@@ -63,7 +61,7 @@ export class UpdateFormFieldsStep extends BaseActionStep<
       return { ticketId, updatedFields: [], skippedFields: fieldPairs.map(f => f.fieldName) };
     }
 
-    const { updatedFields, skippedFields, fieldTypes } = await repositories.forms.upsertTicketFormFields(
+    const { updatedFields, skippedFields } = await repositories.forms.upsertTicketFormFields(
       ticketId,
       ticket.boardId,
       fieldPairs,
@@ -71,33 +69,19 @@ export class UpdateFormFieldsStep extends BaseActionStep<
 
     if (updatedFields.length > 0) {
       const fieldValueMap = new Map(fieldPairs.map(f => [f.fieldName, f.value]));
-      // A STRING field's change is sealed (CUSTOM_FIELD_TEXT, customFieldActivityRow); every other
-      // field keeps the plain row this step always wrote.
-      const rows = await Promise.all(
-        updatedFields.map(fieldName =>
-          fieldTypes?.[fieldName] === FormFieldType.STRING
-            ? customFieldActivityRow(
-                {
-                  fieldName,
-                  fieldType: FormFieldType.STRING,
-                  oldValue: null,
-                  newValue: fieldValueMap.get(fieldName) ?? null,
-                  isAutomation: true,
-                },
-                context.automation.workspaceId,
-              )
-            : {
-                activityType: ActivityType.METADATA,
-                value: { field: 'customField', fieldName, newValue: fieldValueMap.get(fieldName) ?? null, isAutomation: true } as Prisma.InputJsonValue,
-              },
-        ),
-      );
       await prisma.ticketActivity.createMany({
-        data: rows.flatMap(row =>
-          row
-            ? [{ ticketId, updatedBy: context.automation.createdById, workspaceId: context.automation.workspaceId, ...row }]
-            : [],
-        ),
+        data: updatedFields.map(fieldName => ({
+          ticketId,
+          updatedBy: context.automation.createdById,
+          workspaceId: context.automation.workspaceId,
+          activityType: ActivityType.METADATA,
+          value: {
+            field: 'customField',
+            fieldName,
+            newValue: fieldValueMap.get(fieldName) ?? null,
+            isAutomation: true,
+          },
+        })),
       });
     }
 

@@ -18,7 +18,7 @@
  * Raw SQL queries are not models and pass through untouched.
  */
 import { Prisma, type PrismaClient } from '@prisma/client';
-import { UnreadableString, onRowMatches } from '@xyne/spec';
+import { UnreadableString } from '@xyne/spec';
 import { unwrapColumns } from '@/zero/unreadableTransaction';
 import { openForPrismaWrite } from '@xyne/spec';
 import { recordApiReadWrapped } from '@/services/otel/apiMetrics';
@@ -72,15 +72,14 @@ function readHooks(): ReadHooks {
       ]),
     );
   }
-  for (const [model, rule] of Object.entries(SEALED_ON_ROW)) {
-    const { column, when } = rule;
+  for (const [model, { column, when }] of Object.entries(SEALED_ON_ROW)) {
     const key = model.charAt(0).toLowerCase() + model.slice(1);
     hooks[key] = {
       ...hooks[key],
       [column]: {
         needs: { [column]: true, ...Object.fromEntries(Object.keys(when).map((field) => [field, true])) },
         compute: (row: Record<string, unknown>) => {
-          const sealedRow = onRowMatches(rule, row);
+          const sealedRow = Object.entries(when).every(([field, value]) => row[field] === value);
           const stored = row[column];
           return sealedRow && typeof stored === 'string' ? seal(stored, model, column) : stored;
         },

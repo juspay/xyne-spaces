@@ -56,8 +56,6 @@ export const EXTRACTORS = [
   'threadTypeCitations',
   'duplicateVerdict',
   'messageRef',
-  'imgCids',
-  'callPayload',
 ] as const;
 export type ExtractorName = (typeof EXTRACTORS)[number];
 
@@ -198,14 +196,6 @@ export interface ExtractorOutput {
   duplicateVerdict: { isDuplicate: boolean; duplicateTicketId: string | null; confidence: number } | null;
   /** A mail service's message or conversation reference (Microsoft Graph ids, `<…@…>` message ids); null when it is not one. */
   messageRef: string | null;
-  /** The `cid:` values the HTML's `<img>` tags point at (a mail's inline images), deduplicated. */
-  imgCids: string[];
-  /**
-   * A call email's body: the backend-written JSON of the call (provider payload: numbers, times,
-   * recording link, transcription state) as an object; null when the text is not a JSON object
-   * with a string `provider`. The telephony service's own state, read back to update it.
-   */
-  callPayload: Record<string, unknown> | null;
 }
 
 /**
@@ -295,8 +285,6 @@ export const fieldFactsSchema: z.ZodType<FieldFacts> = z.object({
   threadTypeCitations: z.array(z.object({ name: z.string(), sourceMessageIds: z.array(z.string()) })).nullable().optional(),
   duplicateVerdict: z.object({ isDuplicate: z.boolean(), duplicateTicketId: z.string().nullable(), confidence: z.number() }).nullable().optional(),
   messageRef: z.string().nullable().optional(),
-  imgCids: z.array(z.string()).optional(),
-  callPayload: z.record(z.string(), z.unknown()).nullable().optional(),
 });
 
 export const derivedFactsSchema: z.ZodType<DerivedFacts> = z.object({

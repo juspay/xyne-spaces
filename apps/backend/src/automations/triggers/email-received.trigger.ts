@@ -108,9 +108,8 @@ export const EmailReceivedOutputSchema = TicketContextSchema.partial().extend({
   email: z.object({
     id: z.string(),
     url: z.string().url().nullable(),
-    // Sealed (Email.subject / Email.body): absent from the payload (ids only).
-    subject: z.string().optional(),
-    body: z.string().optional(),
+    subject: z.string(),
+    body: z.string(),
     from: z.string(),
     to: z.array(z.string()),
     cc: z.array(z.string()),
@@ -245,12 +244,12 @@ function matchEmailReceived(cfg: EmailReceivedConfig, payload: EmailReceivedPayl
 
   const subjectContains = asStringArray(cfg.subjectContains);
   if (subjectContains.length > 0) {
-    const subject = norm(e.subject ?? '');
+    const subject = norm(e.subject);
     if (!subjectContains.some(needle => subject.includes(norm(needle)))) return false;
   }
   const bodyContains = asStringArray(cfg.bodyContains);
   if (bodyContains.length > 0) {
-    const body = norm(e.body ?? '');
+    const body = norm(e.body);
     if (!bodyContains.some(needle => body.includes(norm(needle)))) return false;
   }
 
@@ -273,12 +272,12 @@ function matchEmailReceived(cfg: EmailReceivedConfig, payload: EmailReceivedPayl
   }
   const excludedSubjectContains = asStringArray(cfg.excludedSubjectContains);
   if (excludedSubjectContains.length > 0) {
-    const subject = norm(e.subject ?? '');
+    const subject = norm(e.subject);
     if (excludedSubjectContains.some(needle => subject.includes(norm(needle)))) return false;
   }
   const excludedBodyContains = asStringArray(cfg.excludedBodyContains);
   if (excludedBodyContains.length > 0) {
-    const body = norm(e.body ?? '');
+    const body = norm(e.body);
     if (excludedBodyContains.some(needle => body.includes(norm(needle)))) return false;
   }
 

@@ -33,9 +33,6 @@ import { EmailRepository } from '@/database/repositories';
 import { findDuplicateEmailConversation } from '../../utils/vespaDuplicateDetector';
 import { collectDlCandidates, dlAddressesFor } from '@/services/dlResolver';
 import { db } from '@/database/client';
-import { readRowFacts } from '@/database/readFacts';
-import { derive } from '@xyne/spec';
-import { extractTextDigest } from '@xyne/transform';
 import { ChannelEmailAliasService } from '@/services/channelEmailAliasService';
 import { isCallProviderSourceType } from '@/services/telephony/callProviderIds';
 import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service.js';
@@ -322,8 +319,7 @@ export class ExternalSourceCore {
         if (normalizedData.emailData?.updateExisting) {
           await emailService.updateExternalInteraction({
             emailId: existingEmail.id,
-            // None from the provider: the stored subject (sealed) is kept.
-            subject: normalizedData.emailData.subject,
+            subject: normalizedData.emailData.subject ?? existingEmail.subject,
             body: normalizedData.content,
             from: normalizedData.emailData.from ?? existingEmail.from,
             externalThreadId: normalizedData.externalThreadId,
@@ -747,23 +743,15 @@ export class ExternalSourceCore {
           refMatch.externalThreadId,
           source.channelId!,
         );
-        // The parent's subject is sealed: compared on digests (`textDigest` of the stored value).
-        const newSubject = normalizedData.emailData.subject;
-        const parentSubjectDigest = parentThreadEmail
-          ? (await readRowFacts('Email', parentThreadEmail, { subject: { textDigest: derive.textDigest } }, parentThreadEmail.workspaceId))
-              .subject?.textDigest
-          : undefined;
-        const sameSubject = parentThreadEmail
-          ? newSubject !== undefined && parentSubjectDigest === extractTextDigest(newSubject)
-          : newSubject === undefined;
-        if (!sameSubject) {
+        if (parentThreadEmail?.subject !== normalizedData.emailData.subject) {
           logger.info('[RFC_REFS_SUBJECT_MISMATCH] Skipping RFC merge, parent thread subject does not match', {
             externalThreadId: refMatch.externalThreadId,
-            newSubject,
+            parentSubject: parentThreadEmail?.subject,
+            newSubject: normalizedData.emailData.subject,
             channelId: source.channelId,
           });
         }
-        const conversation = sameSubject
+        const conversation = parentThreadEmail?.subject === normalizedData.emailData.subject
           ? await this.conversationRepo.findById(refMatch.conversationId)
           : null;
         if (conversation) {

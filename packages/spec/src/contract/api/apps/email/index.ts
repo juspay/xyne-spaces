@@ -4,8 +4,8 @@ import { unreadableString } from '../../../../core/unreadable-string.js';
 import { email as deskEmail } from '../../email/index.js';
 
 // ─── Xyne Apps email (/apps/email/...), bot token ─────────────────────────────
-// A desk conversation's emails, and the reply. An email's subject and body are sealed (addresses
-// are plain); so is a stored attachment's file name. Query rules are the controller's own
+// A desk conversation's emails, and the reply. Email rows are not sealed (plain subject, body and
+// addresses); a stored attachment's file name is. Query rules are the controller's own
 // (apps EmailController), moved here; the reply is the dashboard's (api.email.reply).
 
 const timestamp = z.union([z.date(), z.string()]);
@@ -33,9 +33,8 @@ export const email = route('/email', {
           /** The thread's root email (itself for a root). */
           parentId: z.string(),
           type: z.string(),
-          subject: unreadableString(),
-          /** The email's body. */
-          content: unreadableString(),
+          subject: z.string(),
+          content: z.string(),
           to: z.array(z.string()),
           from: z.string(),
           cc: z.array(z.string()),

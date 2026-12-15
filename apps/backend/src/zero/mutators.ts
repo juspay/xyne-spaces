@@ -13119,19 +13119,17 @@ export function createMutators(
           if (items.length === 0) return;
 
           const ticketIds = items.map(i => i.ticketId);
-          const tickets = await tx.run(zql.tickets.where(h => h.cmp('id', 'IN', ticketIds)));
+          const tickets = await tx.run(
+            zql.tickets
+              .where(h => h.cmp('id', 'IN', ticketIds))
+              .related('emails', q => q.orderBy('createdAt', 'desc').limit(1)),
+          );
           const lastEmailAtByTicket = new Map(tickets.map(t => [t.id, t.lastEmailAt]));
-          // emails has unreadable columns (subject, body), so it is read on its own (no .related),
-          // the latest email of each ticket's conversation; only its id is used.
           const latestEmailIdByTicket = new Map(
-            await Promise.all(
-              tickets.map(async t => {
-                const [latest] = t.conversationId
-                  ? await tx.run(zql.emails.where('conversationId', t.conversationId).orderBy('createdAt', 'desc').limit(1))
-                  : [];
-                return [t.id, latest?.id ?? null] as const;
-              }),
-            ),
+            tickets.map(t => {
+              const emails = t.emails as ReadonlyArray<{ id: string }> | undefined;
+              return [t.id, emails?.[0]?.id ?? null];
+            }),
           );
           const existing = await tx.run(
             zql.email_reads

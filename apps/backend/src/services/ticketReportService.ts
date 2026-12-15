@@ -9,7 +9,6 @@ import {
   WorkspaceRole,
 } from '@xyne/shared';
 import { findFormEntityValues } from '@/database/repositories/formEntityValueRepository';
-import { UnreadableString } from '@xyne/spec';
 import { Prisma } from '@prisma/client';
 import { DatabaseClient } from '@/database/client';
 import { repositories } from '@/database/repositories';
@@ -797,13 +796,6 @@ export class TicketReportService {
       const name = field?.name ?? 'Unknown custom field';
       if (!name) continue;
       const existing = valuesByTicket.get(fv.entityId) ?? {};
-      // A STRING field's text is sealed and the file is built here: left empty (open item: the
-      // export has no way to carry sealed text yet).
-      if (fv.value instanceof UnreadableString) {
-        existing[name] = null;
-        valuesByTicket.set(fv.entityId, existing);
-        continue;
-      }
       const raw: unknown = fv.value;
       const values = this.flattenDisplayValues(raw).map(value =>
         redactOpaqueExportIdentifier(

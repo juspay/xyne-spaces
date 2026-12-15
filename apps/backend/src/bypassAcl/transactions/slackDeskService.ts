@@ -1,10 +1,11 @@
 import { transaction } from '../base';
-import type { DbEmail } from '@/database/db';
+import type { Email } from '@prisma/client';
 import { SlackDeskService } from '@/services/slackDeskService';
+import { Prisma } from '@prisma/client';
 import { EmailType, MessageDirection, ExternalEntityType } from '@xyne/shared';
 
 
-export function sendSlackReplyTx(self: SlackDeskService, initialEmail: DbEmail, hasText: boolean, body: string, senderName: string, conversationId: string, conversation: any, threadTs: any, messageTs: string, userId: string, externalSource: any) {
+export function sendSlackReplyTx(self: SlackDeskService, initialEmail: Email, hasText: boolean, body: string, senderName: string, conversationId: string, conversation: any, threadTs: any, messageTs: string, userId: string, externalSource: any) {
   return transaction(['Email', 'ExternalMessage'], 'sendSlackReply: the outbound reply email row and its ExternalMessage link must commit together; tx is not ACL-wrapped', self.prisma, async (tx) => {
     const created = await tx.email.create({
       data: {
@@ -21,7 +22,7 @@ export function sendSlackReplyTx(self: SlackDeskService, initialEmail: DbEmail, 
         externalThreadId: threadTs,
         externalMessageId: messageTs,
         sentByUserId: userId,
-      },
+      } as Prisma.EmailUncheckedCreateInput,
     });
 
     await tx.externalMessage.create({

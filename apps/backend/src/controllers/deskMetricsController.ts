@@ -43,7 +43,7 @@ import {
   TicketPriority,
   WorkspaceRole,
 } from '@xyne/shared';
-import { type api, type RouteBody, type UnreadableString } from '@xyne/spec';
+import { type api, type RouteBody } from '@xyne/spec';
 import type {
   DeskMetricKey,
   DeskMetricsAggregateResponse,
@@ -222,7 +222,7 @@ export class DeskMetricsController {
       aiCategories: string[];
       customFieldFilter?: CustomFieldFilterArg;
     },
-  ): Promise<DeskMetricsResponse<UnreadableString>> {
+  ): Promise<DeskMetricsResponse> {
     return getDeskMetrics({
       channelId,
       timeRange: query.timeRange,
@@ -245,7 +245,7 @@ export class DeskMetricsController {
   }
 
   /** GET /channels/:channelId/metrics (typed route; the SDK dispatcher calls it too). */
-  async metrics(input: { params: { channelId: string }; query: MetricsQuery; user: MetricsCaller }): Promise<DeskMetricsResponse<UnreadableString>> {
+  async metrics(input: { params: { channelId: string }; query: MetricsQuery; user: MetricsCaller }): Promise<DeskMetricsResponse> {
     const { channelId } = input.params;
     try {
       const access = await assertChannelMembershipOf(input.user, channelId);
@@ -337,7 +337,7 @@ export class DeskMetricsController {
    * POST /desk-metrics/claw/query (typed: api/desk-metrics/claw), with the checked body.
    * Refusals are thrown ContractErrors.
    */
-  async query(user: AuthenticatedUser | undefined, body: DeskMetricsQueryBody): Promise<DeskMetricsQueryResponse<UnreadableString>> {
+  async query(user: AuthenticatedUser | undefined, body: DeskMetricsQueryBody): Promise<DeskMetricsQueryResponse> {
     try {
       if (body.timeRange && body.lastDays !== undefined) {
         throw new ContractError(400, { error: 'Provide either timeRange or lastDays, not both.' });
@@ -399,7 +399,7 @@ export class DeskMetricsController {
         !meetsDeskInsightsAccess(supportAccessTypes, minAccessByChannel.get(channelId));
 
       const contributions: DeskMetricsContribution[] = [];
-      const partials: DeskMetricsPartial<UnreadableString>[] = [];
+      const partials: DeskMetricsPartial[] = [];
       const desks: DeskMetricsDeskSummary[] = [];
       const skipped: DeskMetricsSkippedDesk[] = [];
       let anyDeskTruncated = false;
@@ -481,7 +481,7 @@ export class DeskMetricsController {
       // Aggregate even for a single desk so the merge path is exercised
       // identically; the zero-filled slices are stripped right after.
       const merged = aggregateDeskMetrics(contributions);
-      const result: DeskMetricsPartial<UnreadableString> = { range: merged.range };
+      const result: DeskMetricsPartial = { range: merged.range };
       if (wanted.has('frt')) result.frt = merged.frt;
       if (wanted.has('rt')) result.rt = merged.rt;
       if (wanted.has('csat')) result.csat = merged.csat;
@@ -500,7 +500,7 @@ export class DeskMetricsController {
         result.ticketsTruncated = anyDeskTruncated || merged.tickets.length > includeTickets;
       }
 
-      const response: DeskMetricsQueryResponse<UnreadableString> = {
+      const response: DeskMetricsQueryResponse = {
         ...result,
         desks,
         skipped,
@@ -538,7 +538,7 @@ export class DeskMetricsController {
     deskCount: number,
     ticketsTruncated: boolean,
     desksWithoutFrtStages: number,
-    customFieldBreakdown: DeskMetricsCustomFieldBreakdown<UnreadableString>[],
+    customFieldBreakdown: DeskMetricsCustomFieldBreakdown[],
     ticketsReturned: boolean,
     metricsDefaulted: boolean,
   ): string[] {
@@ -652,7 +652,7 @@ export class DeskMetricsController {
   }
 
   /** GET /desk-metrics/aggregate?channelIds=a,b (typed route; the SDK dispatcher calls it too). */
-  async aggregate(input: { query: MetricsQuery; user: MetricsCaller }): Promise<DeskMetricsAggregateResponse<UnreadableString>> {
+  async aggregate(input: { query: MetricsQuery; user: MetricsCaller }): Promise<DeskMetricsAggregateResponse> {
     const rawIds = getStringQueryParam(input.query, 'channelIds') ?? '';
     const channelIds = [
       ...new Set(
@@ -738,7 +738,7 @@ export class DeskMetricsController {
       }
 
       const aggregate = aggregateDeskMetrics(contributions);
-      return { ...aggregate, skipped, guestVisibility } satisfies DeskMetricsAggregateResponse<UnreadableString>;
+      return { ...aggregate, skipped, guestVisibility } satisfies DeskMetricsAggregateResponse;
     } catch (error) {
       if (error instanceof ContractError) throw error;
       logger.error('[DeskMetrics] Failed to compute aggregate metrics', { channelIds, error });

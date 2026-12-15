@@ -115,9 +115,8 @@ export class ResolveConversationStep extends BaseActionStep<
       conversationId,
       ticketId: ticket?.id ?? null,
       ...links,
-      // A STRING field's text is sealed: left out (the payload carries no text).
       customFieldValues: customForm
-        ? Object.fromEntries(customForm.fields.filter(f => !f.valueText).map(f => [f.fieldName, f.value]))
+        ? Object.fromEntries(customForm.fields.map(f => [f.fieldName, f.value]))
         : null,
       ...Object.fromEntries(RESOLVE_AS_OPTIONS.map(type => [type, null])),
       ...Object.fromEntries(resolved),

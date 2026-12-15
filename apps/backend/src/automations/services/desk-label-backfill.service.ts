@@ -71,6 +71,8 @@ interface ScannedEmail {
   channelId: string;
   from: string;
   to: string[];
+  subject: string;
+  body: string;
   externalThreadId: string;
 }
 
@@ -286,6 +288,8 @@ export async function runDeskLabelBackfill(
         channelId: true,
         from: true,
         to: true,
+        subject: true,
+        body: true,
         externalThreadId: true,
       },
       orderBy: { id: 'asc' },
@@ -312,7 +316,8 @@ export async function runDeskLabelBackfill(
           channelId: email.channelId,
           from: email.from,
           to: email.to,
-          // subject / body are sealed and not in the payload (ids only): text filters never match.
+          subject: email.subject,
+          body: email.body,
           hasAttachments: withAttachments ? withAttachments.has(email.id) : false,
         },
         fromDomain: extractDomain(email.from),

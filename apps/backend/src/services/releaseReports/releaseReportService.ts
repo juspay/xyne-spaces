@@ -17,7 +17,6 @@ import { buildWorkspaceCanvasUrl } from '@/services/canvasService';
 import { unifiedBotUserService } from '@/bots/unified';
 import { userActivityTrackingService } from '@/services/userActivityTrackingService';
 import { logger } from '@/utils/logger';
-import { UnreadableString } from '@xyne/spec';
 import { ReleaseReportCanvasService } from './releaseReportCanvas';
 import { publishTx } from '@/bypassAcl/transactions/releaseReportService';
 import type { DbUser } from '@/database/db';
@@ -47,12 +46,8 @@ function extractEnvironmentVariableNames(...values: string[]): Set<string> {
   return names;
 }
 
-/**
- * A value as the report shows it. A STRING field's text is sealed and the report is built here:
- * it shows as the fallback (open item: the report has no way to carry sealed text yet).
- */
 function displayValue(value: unknown, fallback = ''): string {
-  if (value === null || value === undefined || value instanceof UnreadableString) return fallback;
+  if (value === null || value === undefined) return fallback;
   if (typeof value === 'string') return value;
   if (typeof value === 'number' || typeof value === 'boolean') return String(value);
   return JSON.stringify(value);

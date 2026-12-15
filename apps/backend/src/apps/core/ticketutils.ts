@@ -179,7 +179,6 @@ export async function createTicketWithConversation(
             customFieldValues.fieldValues.map(fv => ({
               fieldId: fv.fieldId,
               fieldName: 'fieldName' in fv && typeof fv.fieldName === 'string' ? fv.fieldName : fv.fieldId,
-              fieldType: 'fieldType' in fv && typeof fv.fieldType === 'string' ? fv.fieldType : undefined,
               value: fv.value,
             })),
           )

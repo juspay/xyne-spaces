@@ -1,6 +1,5 @@
 import { route } from '../../../../core/api-route.js';
 import { z } from 'zod';
-import { unreadableString } from '../../../../core/unreadable-string.js';
 import { TicketPriority } from '../../../enums.js';
 import { DESK_METRIC_KEYS, DESK_METRICS_MAX_AGGREGATE_DESKS } from '../../../types.js';
 
@@ -74,8 +73,6 @@ const ticketRow = z.object({
   csatScore: z.number().nullable(),
   csatRating: z.string().nullable(),
   customFields: z.record(z.string(), z.string()).nullable(),
-  /** STRING fields' texts (encrypted), by field name; customFields holds the other fields. */
-  customFieldTexts: z.array(z.object({ field: z.string(), text: unreadableString() })).nullable().optional(),
   tags: z.array(z.object({ tagCategory: z.string(), tag: z.string() })).nullable(),
   hasMergedTickets: z.boolean(),
 });
@@ -132,8 +129,7 @@ const queryAnswer = z.object({
       z.object({
         field: z.string(),
         multiValue: z.boolean(),
-        /** `value`, or `text` for a STRING field's text (encrypted). */
-        values: z.array(z.object({ value: z.string().optional(), text: unreadableString().optional(), tickets: z.number() })),
+        values: z.array(z.object({ value: z.string(), tickets: z.number() })),
         truncated: z.boolean().optional(),
       }),
     )

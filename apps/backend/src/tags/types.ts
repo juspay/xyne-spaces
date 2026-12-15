@@ -1,4 +1,3 @@
-import type { UnreadableString } from '@xyne/spec';
 import type { z } from 'zod';
 import type {
   CategoryConfigSchema,
@@ -10,8 +9,7 @@ import type {
   TagsConfigShapeSchema,
 } from './schema';
 
-/** A source's context for the tag generators: sealed when built from sealed text (desk emails). */
-export type ContextBuilderFn = (sourceId: string, sourceType: string) => Promise<string | UnreadableString>;
+export type ContextBuilderFn = (sourceId: string, sourceType: string) => Promise<string>;
 
 export type CategoryConfig = z.infer<typeof CategoryConfigSchema>;
 
@@ -20,7 +18,7 @@ export type TagsConfigShape = z.infer<typeof TagsConfigShapeSchema>;
 export type GeneratedTag = z.infer<typeof GeneratedTagSchema>;
 
 export type GeneratorFn = (
-  context: string | UnreadableString,
+  context: string,
   categories: Record<string, CategoryConfig>,
   workspaceId: string,
 ) => Promise<GeneratedTag[]>;

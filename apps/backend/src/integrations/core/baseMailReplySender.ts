@@ -21,8 +21,7 @@ export interface MailReplyContext {
   sourceId: string;
   /** HTML body; may hold sealed parts (a call invite's title). */
   body: MailText;
-  /** May hold sealed parts (a reply's "Re: " + the thread's first subject). */
-  subject: MailText;
+  subject: string;
   to: string[];
   cc: string[];
   bcc: string[];
@@ -44,7 +43,7 @@ export interface MailReplyResult {
 export interface NewMailContext {
   encryptedCredentials: string;
   sourceId: string;
-  subject: MailText;
+  subject: string;
   body: MailText;
   to: string[];
   cc: string[];

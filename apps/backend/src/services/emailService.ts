@@ -26,7 +26,7 @@ import { DatabaseClient } from '@/database/client';
 import { Prisma } from '@prisma/client';
 import { adapterRegistry } from '@/integrations/core/adapterRegistry';
 import type { OutgoingAttachment } from '@/integrations/core/baseMailReplySender';
-import { concatMailText, storedMailText, type MailText } from '@/services/email/sealedMail';
+import { plainMailText, type MailText } from '@/services/email/sealedMail';
 import { ChannelExternalSourceResolver } from '@/services/channelExternalSourceResolver';
 import { openForSocket, websocketService } from './websocketService';
 import { readRowFacts } from '@/database/readFacts';
@@ -59,8 +59,7 @@ import {
   AutoDraftStatus,
   AutoDraftMode,
 } from '@xyne/shared';
-import { derive, type UnreadableString } from '@xyne/spec';
-import { extractTextDigest } from '@xyne/transform';
+import { derive } from '@xyne/spec';
 import { UploadedFileResult } from './fileUploadService';
 import { config } from '@/config/env';
 import { vespaQueue } from '@/queues/vespaQueue';
@@ -201,8 +200,7 @@ export interface AddEmailToConversationParams {
 
 export interface UpdateExternalInteractionParams {
   emailId: string;
-  /** The provider's subject; absent when it sent none (the stored one, sealed, is kept). */
-  subject?: string;
+  subject: string;
   body: string;
   from: string;
   externalThreadId: string;
@@ -219,10 +217,8 @@ export interface UpdateExternalInteractionParams {
 export interface CreateConversationFromEmailParams {
   channelId: string;
   userId: string;
-  /** The new ticket's title (plain: Ticket.title is not sealed). */
   emailSubject: string;
-  /** The new ticket's description: a demerged email's body is sealed and copied as it is. */
-  emailBody: string | UnreadableString;
+  emailBody: string;
   emailTo: string[];
   emailFrom: string;
   emailCc?: string[];
@@ -497,22 +493,9 @@ export class EmailService {
         })
       : null;
 
-    // Email.subject / Email.body are sealed: whether they changed is decided on digests.
-    const currentEmailFacts = await readRowFacts(
-      'Email',
-      currentEmail,
-      { subject: { textDigest: derive.textDigest }, body: { textDigest: derive.textDigest } },
-      currentEmail.workspaceId,
-    );
-    const emailChanged = hasExternalInteractionEmailChanged(
-      {
-        ...currentEmail,
-        subjectDigest: currentEmailFacts.subject?.textDigest,
-        bodyDigest: currentEmailFacts.body?.textDigest,
-      },
-      {
-      subjectDigest: params.subject === undefined ? currentEmailFacts.subject?.textDigest : extractTextDigest(params.subject),
-      bodyDigest: extractTextDigest(params.body),
+    const emailChanged = hasExternalInteractionEmailChanged(currentEmail, {
+      subject: params.subject,
+      body: params.body,
       from: params.from,
       externalThreadId: params.externalThreadId,
       externalMessageId: params.externalMessageId,
@@ -529,8 +512,7 @@ export class EmailService {
       : undefined;
     const descriptionChanged =
       !!currentTicket && currentDescriptionDigest !== createHash('sha256').update(params.body, 'utf8').digest('hex');
-    const titleChanged = !!currentTicket && params.subject !== undefined && currentTicket.title !== params.subject;
-    const ticketChanged = !!currentTicket && (titleChanged || descriptionChanged);
+    const ticketChanged = !!currentTicket && (currentTicket.title !== params.subject || descriptionChanged);
 
     if (!emailChanged && !ticketChanged) return currentEmail;
 
@@ -994,18 +976,16 @@ export class EmailService {
     const email = await this.prisma.email.findFirst({
       where: { conversationId: ticket.conversationId },
       orderBy: { createdAt: 'desc' },
-      select: { id: true },
+      select: { subject: true, body: true },
     });
     if (!email) return false;
 
-    // The stored email's subject / body are sealed and the agent task is plain text: the task
-    // carries no email text, and the agent reads the thread with its tools (conversationId).
     await this.triggerAutoDraft({
       ticketId: ticket.id,
       conversationId: ticket.conversationId,
       channelId: ticket.channelId,
-      emailSubject: '',
-      emailBody: '',
+      emailSubject: email.subject ?? '',
+      emailBody: email.body ?? '',
     });
     return true;
   }
@@ -1802,17 +1782,14 @@ export class EmailService {
       });
     }
 
-    // Fire-and-forget enrichment — same pattern as createConversationWithEmail. A sealed body (a
-    // demerged email) is not sent to the model: the description keeps the email's body.
-    if (typeof emailBody === 'string') {
-      void this.enrichTicketDescription({
-        ticketId: ticket.id,
-        emailBody,
-        emailSubject,
-        userId,
-        channelId,
-      });
-    }
+    // Fire-and-forget enrichment — same pattern as createConversationWithEmail.
+    void this.enrichTicketDescription({
+      ticketId: ticket.id,
+      emailBody,
+      emailSubject,
+      userId,
+      channelId,
+    });
 
     // Auto-assign ticket if userGroupId is provided
     if (userGroupId && boardId) {
@@ -1985,8 +1962,8 @@ export class EmailService {
       /** HTML sent; may hold sealed parts (a call invite's title). */
       body: MailText;
       /**
-       * What the Email row keeps instead of `body` (a call invite keeps its copy with a generic
-       * title); by default `body` itself, its sealed parts built into one sealed value.
+       * What the Email row keeps when `body` holds sealed parts: Email.body is not sealed, so it
+       * gets a text without them (empty when not given).
        */
       storedBody?: string;
       type: 'REPLY' | 'REPLY_ALL';
@@ -2070,9 +2047,8 @@ export class EmailService {
     const email = await client.email.create({
       data: {
         type: params.type === 'REPLY' ? EmailType.REPLY : EmailType.REPLY_ALL,
-        // Email.subject / Email.body are sealed: built where the mail is (nothing opened here).
-        subject: await storedMailText(concatMailText('Re: ', initialEmail.subject), conversation.workspaceId),
-        body: params.storedBody ?? (await storedMailText(params.body, conversation.workspaceId)),
+        subject: `Re: ${initialEmail.subject}`,
+        body: plainMailText(params.body) ?? params.storedBody ?? '',
         to,
         from: fromEmailAddress,
         cc,

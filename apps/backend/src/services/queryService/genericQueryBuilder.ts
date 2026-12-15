@@ -13,7 +13,6 @@ import {
 import { PrismaFieldType, getFieldMetadata, getModelFields, hasField } from './genericFieldRegistry';
 import { resolveFieldDefinitionsByIds } from '@/utils/fieldDefinition';
 import { FormFieldType, toTypedFormEntityValue } from '@xyne/shared';
-import { UnreadableString } from '@xyne/spec';
 import {
   findFormEntityValueKeys,
   findFormEntityValues,
@@ -871,9 +870,6 @@ export class GenericQueryBuilder {
 
       // Pre-process custom field values: Map<fieldId, Map<entityId, value>>
       const customFieldValuesByField = new Map<string, Map<string, any>>();
-      // A STRING field's text is sealed: grouped by its hash (one group per text, case and spaces
-      // folded), and the group's value in the answer is null.
-      const sealedTextKeys = new Set<string>();
       
       if (allCustomFieldIds.length > 0) {
         const customFieldValues = await findFormEntityValues(this.prisma, {
@@ -890,8 +886,7 @@ export class GenericQueryBuilder {
           if (!customFieldValuesByField.has(fieldKey)) {
             customFieldValuesByField.set(fieldKey, new Map());
           }
-          if (cf.value instanceof UnreadableString) sealedTextKeys.add(fieldKey);
-          customFieldValuesByField.get(fieldKey)!.set(cf.entityId, cf.value instanceof UnreadableString ? cf.textHash : cf.value);
+          customFieldValuesByField.get(fieldKey)!.set(cf.entityId, cf.value);
         });
       }
 
@@ -938,10 +933,6 @@ export class GenericQueryBuilder {
         // Add group by values from first entity
         const firstEntity = entities[0];
         groupByFields.forEach(field => {
-          if (sealedTextKeys.has(field)) {
-            row[field] = null;
-            return;
-          }
           const value = firstEntity[field];
           const isDateFieldCheck = this.isDateField(field, query.entityType);
           const isISOString = typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value);
@@ -1525,8 +1516,7 @@ export class GenericQueryBuilder {
       if (!customFieldsByEntity.has(cfv.entityId)) {
         customFieldsByEntity.set(cfv.entityId, {});
       }
-      // A STRING field's text is sealed: null in these rows.
-      const fieldValue = cfv.value instanceof UnreadableString ? null : cfv.value;
+      const fieldValue = cfv.value;
       const fieldInfo = fieldIdToInfo.get(cfv.fieldId);
       const displayName = fieldInfo?.fieldName || cfv.fieldId;
       customFieldsByEntity.get(cfv.entityId)![`custom.${cfv.fieldId}`] = {

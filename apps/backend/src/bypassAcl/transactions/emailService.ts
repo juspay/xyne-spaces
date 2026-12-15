@@ -1,7 +1,6 @@
 import { EmailType, BaseTicketType, ExternalEntityType, MessageDirection, TicketPriority } from '@xyne/shared';
 import { UploadedFileResult } from '@/services/fileUploadService';
 import { Prisma } from '@prisma/client';
-import type { UnreadableString } from '@xyne/spec';
 import { syncConversationTicketMdFromPrismaTicket } from '@/utils/ticketMd';
 import { logger } from '@/utils/logger';
 import { normalizeRfcMessageId } from '@/utils/emailRfcMessageId';
@@ -20,7 +19,7 @@ export function updateExternalInteractionTx(self: EmailService, emailChanged: bo
       ? await tx.email.update({
           where: { id: params.emailId },
           data: {
-            ...(params.subject !== undefined && { subject: params.subject }),
+            subject: params.subject,
             body: params.body,
             from: params.from,
             externalThreadId: params.externalThreadId,
@@ -39,7 +38,7 @@ export function updateExternalInteractionTx(self: EmailService, emailChanged: bo
     const ticket = await tx.ticket.update({
       where: { id: currentTicket.id },
       data: {
-        ...(params.subject !== undefined && { title: params.subject }),
+        title: params.subject,
         description: params.body,
         ...(params.updatedBy && { updatedBy: params.updatedBy }),
       },
@@ -145,7 +144,7 @@ export function addEmailToConversationTx(self: EmailService, emailData: { create
     return created;
   }, { maxWait: 5_000, timeout: 15_000 });
 }
-export function createConversationFromEmailTx(self: EmailService, projectId: string, emailSubject: string, emailBody: string | UnreadableString, userId: string, conversation: DbConversation, channelId: string, channel: any, boardId: string, stageName: string, ticketPriority: TicketPriority, slaResolutionDue: Date | null, userGroupId: string | undefined, ticketMetadata: Record<string, unknown> | undefined) {
+export function createConversationFromEmailTx(self: EmailService, projectId: string, emailSubject: string, emailBody: string, userId: string, conversation: DbConversation, channelId: string, channel: any, boardId: string, stageName: string, ticketPriority: TicketPriority, slaResolutionDue: Date | null, userGroupId: string | undefined, ticketMetadata: Record<string, unknown> | undefined) {
   return transaction(['Project', 'Ticket'], 'createConversationFromEmail: ticket id sequence plus ticket insert must commit atomically; tx is not ACL-wrapped', self.prisma, async (tx) => {
     // Generate xyneId using project-scoped format
     const xyneId = await generateTicketId(tx, projectId);

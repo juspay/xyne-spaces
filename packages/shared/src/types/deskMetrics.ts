@@ -40,11 +40,7 @@ export interface DeskMetricsStageMove {
 }
 
 /** Per-ticket drill-down row (newest cohort tickets). */
-/**
- * `Text` (here and in the types holding it) is how a STRING custom field's text is held: sealed
- * (an UnreadableString) on the server, the read text on the client.
- */
-export interface DeskMetricsTicketRow<Text = string> {
+export interface DeskMetricsTicketRow {
   ticketId: string;
   xyneId: string | null;
   channelId: string;
@@ -64,8 +60,6 @@ export interface DeskMetricsTicketRow<Text = string> {
   csatScore: number | null; // 1..5
   csatRating: string | null; // GOOD | BAD
   customFields: Record<string, string> | null; // form field name → value; only fields with non-empty values included
-  /** STRING fields' texts (encrypted), by form field name; customFields holds the other fields. */
-  customFieldTexts?: Array<{ field: string; text: Text }> | null;
   tags: Array<{ tagCategory: string; tag: string }> | null; // desk-email tags from the ticket's conversation
   /** Other tickets were merged into this one. Merged tickets are archived, so they are never rows. */
   hasMergedTickets: boolean;
@@ -91,7 +85,7 @@ export interface DeskMetricsAgentRow {
   emailReplies: number;
 }
 
-export interface DeskMetricsResponse<Text = string> {
+export interface DeskMetricsResponse {
   range: { from: string; to: string }; // ISO strings, resolved from timeRange
   frt: {
     avgSeconds: number | null;
@@ -119,7 +113,7 @@ export interface DeskMetricsResponse<Text = string> {
   tagCategories: Array<{ tagCategory: string; count: number }>;
   /** Per-tag breakdown across all categories — Level-2/3 "By Tags" chart data. */
   tagBreakdown: Array<{ tag: string; tagCategory: string; count: number }>;
-  tickets: DeskMetricsTicketRow<Text>[];
+  tickets: DeskMetricsTicketRow[];
   agents: DeskMetricsAgentRow[];
   /**
    * Only sent to guests: what the desk owner lets them see, stored as JSON in
@@ -151,7 +145,7 @@ export interface DeskMetricsSkippedDesk {
   reason: DeskMetricsSkipReason;
 }
 
-export interface DeskMetricsAggregateResponse<Text = string> extends DeskMetricsResponse<Text> {
+export interface DeskMetricsAggregateResponse extends DeskMetricsResponse {
   perDesk: DeskMetricsPerDeskRow[];
   skipped: DeskMetricsSkippedDesk[];
 }
@@ -161,7 +155,7 @@ export type DeskMetricKey = (typeof DESK_METRIC_KEYS)[number];
 export const DEFAULT_DESK_METRIC_KEYS: DeskMetricKey[] = ['frt', 'rt', 'csat', 'counts'];
 
 /** A metrics run with only the requested slices populated. */
-export interface DeskMetricsPartial<Text = string> {
+export interface DeskMetricsPartial {
   range: { from: string; to: string };
   frt?: DeskMetricsResponse['frt'];
   rt?: DeskMetricsResponse['rt'];
@@ -173,10 +167,10 @@ export interface DeskMetricsPartial<Text = string> {
   tagCategories?: DeskMetricsResponse['tagCategories'];
   tagBreakdown?: DeskMetricsResponse['tagBreakdown'];
   customFields?: DeskMetricsCustomFieldSummary[];
-  customFieldBreakdown?: DeskMetricsCustomFieldBreakdown<Text>[];
+  customFieldBreakdown?: DeskMetricsCustomFieldBreakdown[];
   aiCategoryCounts?: DeskMetricsAiCategoryCount[];
   aiSubCategoryCounts?: DeskMetricsAiSubCategoryCount[];
-  tickets?: DeskMetricsTicketRow<Text>[];
+  tickets?: DeskMetricsTicketRow[];
   ticketsTruncated?: boolean;
 }
 
@@ -201,14 +195,11 @@ export interface DeskMetricsCustomFieldSummary {
 }
 
 /** Value distribution for one custom field across the cohort. */
-export interface DeskMetricsCustomFieldBreakdown<Text = string> {
+export interface DeskMetricsCustomFieldBreakdown {
   field: string;
   multiValue: boolean;
-  /**
-   * `value`, or `text` for a STRING field's text (encrypted). `key` is what equal values share (the
-   * hash for text); used to merge desks, not in the response.
-   */
-  values: Array<{ value?: string; text?: Text; tickets: number; key?: string }>;
+  /** `key` is what equal values share (the hash for text); used to merge desks, not in the response. */
+  values: Array<{ value: string; tickets: number; key?: string }>;
   truncated?: boolean;
 }
 
@@ -242,7 +233,7 @@ export interface DeskMetricsQueryPerDeskRow {
   emailRepliesInRange?: number;
 }
 
-export interface DeskMetricsQueryResponse<Text = string> extends DeskMetricsPartial<Text> {
+export interface DeskMetricsQueryResponse extends DeskMetricsPartial {
   desks: DeskMetricsDeskSummary[];
   skipped: DeskMetricsSkippedDesk[];
   perDesk?: DeskMetricsQueryPerDeskRow[];

@@ -164,19 +164,13 @@ export async function collectSideEffectJobs(
   }
 
   if ((operation === 'update' || operation === 'delete') && table === 'form_entity_values') {
-    const plain = await tx.run(zql.form_entity_values.where('id', entityId).one());
-    // A STRING field's text is sealed: read through unreadableTransaction, it is carried as an
-    // UnreadableString (the job stays in memory), with its hash.
-    const entity = plain
-      ? await unreadableTransaction(tx, plain.workspaceId).run(zql.form_entity_values.where('id', entityId).related('items').one())
-      : undefined;
+    const entity = await tx.run(zql.form_entity_values.where('id', entityId).related('items').one());
     if (entity) {
       previousValue = {
         entityId: entity.entityId,
         fieldId: entity.fieldId,
         entityType: entity.entityType,
         value: readFormEntityValue(entity),
-        textHash: entity.textHash ?? null,
       };
     }
   }

@@ -1,7 +1,6 @@
 import { storageService } from '@/services/storage/index';
 import { logger } from '@/utils/logger';
 import type { UnreadableString } from '@xyne/spec';
-import { imgCidRefs } from '@xyne/transform';
 import type { OutgoingAttachment } from '@/integrations/core/baseMailReplySender';
 
 interface PriorAttachmentRow {
@@ -13,17 +12,26 @@ interface PriorAttachmentRow {
   metadata: unknown;
 }
 
+/** Pull every `cid:<value>` referenced inside `<img>` tags in the body. */
+const collectCidsFromImgTags = (body: string): Set<string> => {
+  const cids = new Set<string>();
+  const imgRe = /<img\b[^>]*>/gi;
+  let match: RegExpExecArray | null;
+  while ((match = imgRe.exec(body)) !== null) {
+    const srcMatch = /src=["']cid:([^"'\s>]+)["']/i.exec(match[0]);
+    if (srcMatch?.[1]) cids.add(srcMatch[1].trim());
+  }
+  return cids;
+};
+
 export const reattachTrailImages = async (params: {
-  /** The plain part of the outgoing body (the user's reply). */
   body: string;
-  /** The `cid:` images of the sealed quoted trail (the `imgCids` fact of the quoted email's body). */
-  quotedCids?: readonly string[];
   excludeCids: Iterable<string>;
   priorAttachments: PriorAttachmentRow[];
 }): Promise<OutgoingAttachment[]> => {
-  const { body, quotedCids = [], excludeCids, priorAttachments } = params;
+  const { body, excludeCids, priorAttachments } = params;
 
-  const wantedCids = new Set([...imgCidRefs(body), ...quotedCids]);
+  const wantedCids = collectCidsFromImgTags(body);
   const skip = new Set(excludeCids);
   for (const cid of skip) wantedCids.delete(cid);
   if (wantedCids.size === 0) return [];

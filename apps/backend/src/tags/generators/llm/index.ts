@@ -1,7 +1,5 @@
 import { z } from 'zod';
-import type { UnreadableString } from '@xyne/spec';
-import { chatCompletion } from '@/services/llm/llmTransport';
-import { sealedText, type SealedText } from '@/services/encryption/egress';
+import { LLMClient, createUserMessage, type LLMResponse } from '@/agents/llmClient';
 
 import { AgentsConfig } from '../../../agents/config.js';
 import { logLLMCallStart, logLLMError } from '../../../agents/agentLogger.js';
@@ -68,17 +66,14 @@ Reason MUST be a concise plain-language explanation grounded in the context.
 Only use category names listed above. Every category must have a tag in the output.`;
 }
 
-/** The context may be sealed (a desk email thread): its parts are joined only where it leaves. */
-function buildUserPrompt(context: string | UnreadableString): SealedText {
-  return sealedText`--- CONTEXT ---
+function buildUserPrompt(context: string): string {
+  return `--- CONTEXT ---
 ${context}
 --- END OF CONTEXT ---`;
 }
 
-const LLM_RETRY = { maxAttempts: 5, baseDelay: 2000, maxDelay: 16000 };
-
 export async function generateLlmTags(
-  context: string | UnreadableString,
+  context: string,
   categories: Record<string, CategoryConfig>,
   workspaceId: string,
 ): Promise<GeneratedTag[]> {
@@ -93,41 +88,49 @@ export async function generateLlmTags(
     throw new Error(`No active DEFAULT LiteLLM service account credential for workspace ${workspaceId}`);
   }
 
+  const llmClient = new LLMClient({
+    provider: {
+      type: 'litellm',
+      config: {
+        apiKey: credential.apiKey,
+        baseUrl: credential.baseUrl,
+        timeout: appConfig.tagGenerationLlmTimeoutMs,
+      },
+    },
+    defaultModel: modelName,
+    retry: { maxAttempts: 5, baseDelay: 2000, maxDelay: 16000, exponentialBackoff: true },
+  });
+
   logLLMCallStart(AGENT_NAME, modelName, 'ORG_LITELLM_SERVICE_ACCOUNT');
 
-  // Through chatCompletion (egress), as the sealed context needs; the request the LLM client made:
-  // system prompt, the context as user, temperature 0.1, 8192 tokens, no thinking, retried with backoff.
-  let content: string;
-  for (let attempt = 1; ; attempt++) {
-    try {
-      ({ content } = await chatCompletion({
-        credential: { baseUrl: credential.baseUrl, apiKey: credential.apiKey },
-        model: modelName,
-        messages: [
-          { role: 'system', content: buildSystemPrompt(categories) },
-          { role: 'user', content: buildUserPrompt(context) },
-        ],
-        workspaceId,
-        options: { temperature: 0.1, max_tokens: 8192, chat_template_kwargs: { enable_thinking: false } },
-        timeoutMs: appConfig.tagGenerationLlmTimeoutMs,
-        operation: AGENT_NAME,
-      }));
-      break;
-    } catch (err) {
-      if (attempt >= LLM_RETRY.maxAttempts) {
-        logLLMError(AGENT_NAME, err);
-        throw new Error(`LLM tag generation failed: ${err instanceof Error ? err.message : String(err)}`);
-      }
-      await new Promise((resolve) => setTimeout(resolve, Math.min(LLM_RETRY.maxDelay, LLM_RETRY.baseDelay * 2 ** (attempt - 1))));
-    }
+  let response: LLMResponse;
+  try {
+    response = await llmClient.generate({
+      messages: [createUserMessage(buildUserPrompt(context))],
+      systemPrompt: buildSystemPrompt(categories),
+      parameters: { temperature: 0.1, maxTokens: 8192 },
+      extraBody: {
+        chat_template_kwargs: {
+          enable_thinking: false,
+        },
+      },
+    });
+  } catch (err) {
+    logLLMError(AGENT_NAME, err);
+    throw new Error(`LLM tag generation failed: ${err instanceof Error ? err.message : String(err)}`);
   }
 
   let parsed: z.infer<typeof LlmRawOutputSchema>;
   try {
-    parsed = parseAgentOutput(content, LlmRawOutputSchema);
+    parsed = parseAgentOutput(response.content, LlmRawOutputSchema);
   } catch (err) {
     // In the message, not metadata: this is the only record of what the model actually returned.
-    logger.warn(`[${AGENT_NAME}] Unparseable reply: reply=${JSON.stringify(content.slice(0, MAX_REPLY_LOG_LENGTH))}`);
+    logger.warn(
+      `[${AGENT_NAME}] Unparseable reply: requestId=${response.metadata.requestId} ` +
+        `raw=${JSON.stringify(response.metadata.rawResponse)} promptTokens=${response.usage.promptTokens} ` +
+        `completionTokens=${response.usage.completionTokens} thinkingChars=${response.thinking?.length ?? 0} ` +
+        `reply=${JSON.stringify(response.content.slice(0, MAX_REPLY_LOG_LENGTH))}`,
+    );
     throw new Error(`LLM tag output parse failed: ${err instanceof Error ? err.message : String(err)}`);
   }
 

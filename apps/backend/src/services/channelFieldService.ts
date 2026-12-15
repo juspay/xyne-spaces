@@ -8,17 +8,15 @@ import {
   FormContextType,
   FormEntityType,
   FormFieldType,
+  type FormEntityValueRead,
   assertFormFieldType,
 } from '@xyne/shared';
-import { UnreadableString } from '@xyne/spec';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { normalizeCustomFieldValue } from '@/apps/controllers/ticketController.helpers';
 import {
-  type FormEntityValue,
   createFormEntityValues,
   findFormEntityValues,
-  sealedTextOf,
   upsertFormEntityValue,
 } from '@/database/repositories/formEntityValueRepository';
 import { resolveFormFieldDefinitionsForForm, type ResolvedFormFieldDefinition } from '@/utils/fieldDefinition';
@@ -118,7 +116,7 @@ export async function writeChannelFields(
 // An option value must be one of its field's own options, which another field may not have; so these only copy onto the same definition.
 const OPTION_TYPES = new Set<string>([FormFieldType.SINGLE_SELECT, FormFieldType.MULTI_SELECT]);
 
-function isEmptyValue(value: FormEntityValue): boolean {
+function isEmptyValue(value: FormEntityValueRead): boolean {
   return value === null || value === '' || (Array.isArray(value) && value.length === 0);
 }
 
@@ -172,8 +170,6 @@ export async function copyChannelFieldsToTicket(
       {
         fieldType: target.fieldType,
         value: current,
-        // A STRING text is sealed: copied as it is, with its hash.
-        ...(current instanceof UnreadableString && { value: null, text: sealedTextOf(value) }),
         workspaceId: args.workspaceId,
         entityType: FormEntityType.TICKET,
         entityId: args.ticketId,

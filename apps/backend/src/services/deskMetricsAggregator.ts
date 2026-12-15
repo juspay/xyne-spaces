@@ -11,12 +11,11 @@ import type {
   DeskMetricsResponse,
   DeskMetricsTicketRow,
 } from '@xyne/shared';
-import type { UnreadableString } from '@xyne/spec';
 
 export interface DeskMetricsContribution {
   channelId: string;
   channelName: string | null;
-  metrics: DeskMetricsResponse<UnreadableString>;
+  metrics: DeskMetricsResponse;
 }
 
 const weightedMean = (entries: Array<{ value: number | null; weight: number }>): number | null => {
@@ -62,7 +61,7 @@ const normalizeStageKey = (stageName: string): string => stageName.trim().toLowe
 
 const mergeTrend = (
   contributions: DeskMetricsContribution[],
-): DeskMetricsResponse<UnreadableString>['trend'] => {
+): DeskMetricsResponse['trend'] => {
   const byDate = new Map<string, { opened: number; closed: number }>();
   for (const { metrics } of contributions) {
     for (const point of metrics.trend) {
@@ -160,7 +159,7 @@ const mergeAgents = (contributions: DeskMetricsContribution[]): DeskMetricsAgent
     .sort((a, b) => b.assigned - a.assigned || b.emailReplies - a.emailReplies);
 };
 
-const mergeTagCategories = (contributions: DeskMetricsContribution[]): DeskMetricsResponse<UnreadableString>['tagCategories'] => {
+const mergeTagCategories = (contributions: DeskMetricsContribution[]): DeskMetricsResponse['tagCategories'] => {
   const totals = new Map<string, number>();
   for (const { metrics } of contributions) {
     for (const row of metrics.tagCategories) {
@@ -170,7 +169,7 @@ const mergeTagCategories = (contributions: DeskMetricsContribution[]): DeskMetri
   return [...totals.entries()].map(([tagCategory, count]) => ({ tagCategory, count })).sort((a, b) => b.count - a.count);
 };
 
-const mergeTagBreakdown = (contributions: DeskMetricsContribution[]): DeskMetricsResponse<UnreadableString>['tagBreakdown'] => {
+const mergeTagBreakdown = (contributions: DeskMetricsContribution[]): DeskMetricsResponse['tagBreakdown'] => {
   const totals = new Map<string, { tag: string; tagCategory: string; count: number }>();
   for (const { metrics } of contributions) {
     for (const row of metrics.tagBreakdown) {
@@ -182,12 +181,12 @@ const mergeTagBreakdown = (contributions: DeskMetricsContribution[]): DeskMetric
   return [...totals.values()].sort((a, b) => b.count - a.count);
 };
 
-const mergeTickets = (contributions: DeskMetricsContribution[]): DeskMetricsTicketRow<UnreadableString>[] =>
+const mergeTickets = (contributions: DeskMetricsContribution[]): DeskMetricsTicketRow[] =>
   contributions
     .flatMap(({ metrics }) => metrics.tickets)
     .sort((a, b) => b.createdAt - a.createdAt);
 
-export const fillDeskMetrics = (partial: DeskMetricsPartial<UnreadableString>): DeskMetricsResponse<UnreadableString> => ({
+export const fillDeskMetrics = (partial: DeskMetricsPartial): DeskMetricsResponse => ({
   range: partial.range,
   frt: partial.frt ?? { avgSeconds: null, respondedTickets: 0 },
   rt: partial.rt ?? { avgSeconds: null, resolvedTickets: 0 },
@@ -203,10 +202,10 @@ export const fillDeskMetrics = (partial: DeskMetricsPartial<UnreadableString>): 
 
 
 export const mergeCustomFieldSlices = (
-  partials: DeskMetricsPartial<UnreadableString>[],
+  partials: DeskMetricsPartial[],
 ): {
   customFields?: DeskMetricsCustomFieldSummary[];
-  customFieldBreakdown?: DeskMetricsCustomFieldBreakdown<UnreadableString>[];
+  customFieldBreakdown?: DeskMetricsCustomFieldBreakdown[];
 } => {
   const summaries = new Map<string, DeskMetricsCustomFieldSummary>();
   let sawSummary = false;
@@ -227,7 +226,7 @@ export const mergeCustomFieldSlices = (
 
   const breakdowns = new Map<
     string,
-    { multiValue: boolean; values: Map<string, { value?: string; text?: UnreadableString; tickets: number }> }
+    { multiValue: boolean; values: Map<string, { value: string; tickets: number }> }
   >();
   let sawBreakdown = false;
   for (const p of partials) {
@@ -238,10 +237,10 @@ export const mergeCustomFieldSlices = (
       entry.multiValue = entry.multiValue || b.multiValue;
       for (const v of b.values) {
         // Text may be ciphertext, which differs per row, so equal values are matched by key.
-        const key = v.key ?? v.value ?? '';
+        const key = v.key ?? v.value;
         const merged = entry.values.get(key);
         entry.values.set(key, {
-          ...(merged ? { value: merged.value, text: merged.text } : { value: v.value, text: v.text }),
+          value: merged?.value ?? v.value,
           tickets: (merged?.tickets ?? 0) + v.tickets,
         });
       }
@@ -275,7 +274,7 @@ export const mergeCustomFieldSlices = (
  * Merge the AI-classification slices across desks.
  */
 export const mergeAiCategorySlices = (
-  partials: DeskMetricsPartial<UnreadableString>[],
+  partials: DeskMetricsPartial[],
 ): {
   aiCategoryCounts?: DeskMetricsAiCategoryCount[];
   aiSubCategoryCounts?: DeskMetricsAiSubCategoryCount[];
@@ -357,7 +356,7 @@ export const prunePerDesk = (
 
 export const aggregateDeskMetrics = (
   contributions: DeskMetricsContribution[],
-): Omit<DeskMetricsResponse<UnreadableString>, never> & {
+): Omit<DeskMetricsResponse, never> & {
   perDesk: Array<{
     channelId: string;
     channelName: string | null;
@@ -377,7 +376,7 @@ export const aggregateDeskMetrics = (
     throw new Error('aggregateDeskMetrics requires at least one contribution');
   }
 
-  const sum = (pick: (m: DeskMetricsResponse<UnreadableString>) => number): number =>
+  const sum = (pick: (m: DeskMetricsResponse) => number): number =>
     contributions.reduce((total, { metrics }) => total + pick(metrics), 0);
 
   return {

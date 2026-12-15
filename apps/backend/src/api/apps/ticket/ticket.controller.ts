@@ -10,7 +10,6 @@ import type { TicketCustomFormData } from '@/database/repositories/formsReposito
 import { ContractError, controller } from '@/framework/api';
 import { extractEmailAddress } from '@/utils/email';
 import { logger } from '@/utils/logger';
-import { formEntityValueTextHash } from '@/utils/formEntityValueHash';
 import { getTicketUserInfoMap, prismaClient, userInfoOrNull } from '../../../apps/controllers/ticketController';
 import { fetchTicketInfoByIdentifier, normalizeHistoryLimit } from '../../../apps/controllers/ticketController.helpers';
 import { buildTicketFilterWhere, type TicketFilters } from '../../../apps/controllers/ticketFilters';
@@ -197,15 +196,7 @@ function normalizeFilterValue(value: unknown): string {
   return String(value).trim().toLowerCase();
 }
 
-function matchesCustomFieldFilter(
-  { value: actualValue, textHash }: { value: unknown; textHash: string | null },
-  expectedValue: unknown,
-): boolean {
-  // A STRING field's text is sealed: matched on its hash, which folds case and spaces the way
-  // normalizeFilterValue does.
-  if (actualValue instanceof UnreadableString) {
-    return !Array.isArray(expectedValue) && textHash !== null && textHash === formEntityValueTextHash(normalizeFilterValue(expectedValue));
-  }
+function matchesCustomFieldFilter(actualValue: unknown, expectedValue: unknown): boolean {
   if (Array.isArray(expectedValue)) {
     if (!Array.isArray(actualValue)) return false;
     const actualSet = new Set(actualValue.map(value => normalizeFilterValue(value)));
@@ -256,7 +247,7 @@ async function findTicketIdsByCustomFields(ticketIds: string[], customFields: Re
   for (const { fieldId, expectedValue } of requestedFilters) {
     const values = valuesByFieldId.get(fieldId) ?? [];
     const fieldMatches = new Set(
-      values.filter(value => matchesCustomFieldFilter(value, expectedValue)).map(value => value.entityId),
+      values.filter(value => matchesCustomFieldFilter(value.value, expectedValue)).map(value => value.entityId),
     );
 
     if (candidateIds === null) {

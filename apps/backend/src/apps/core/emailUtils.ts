@@ -125,7 +125,8 @@ export async function dispatchEmailEventForEmailId(emailId: string): Promise<voi
 
     const payload: EmailEventPayload = {
       conversationId: email.conversationId,
-      // subject / body are sealed: not carried in the event (ids only); apps read the email by id.
+      subject: email.subject,
+      content: email.body,
       to: email.to,
       from: email.from,
       recipients: [...email.cc, ...email.bcc],

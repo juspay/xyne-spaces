@@ -8,7 +8,6 @@ import { buildFlowFromBlockKit } from './slack/flow.js';
 import { applySlackHandleMentions, applySlackMentions, type SlackMentionTargets } from './slack/mentions.js';
 import { applyCustomEmojis, type CustomEmojiRef } from './customEmoji.js';
 import { stripHtmlText } from './llmPromptText.js';
-import { stripReplyPrefix } from './mailThread.js';
 import { mailTextSchema } from '@xyne/spec';
 import { z } from 'zod';
 
@@ -205,13 +204,7 @@ export function joinMailText(parts: z.input<typeof mailTextSchema>): string {
     .map((part) => {
       if (typeof part === 'string') return part;
       let value = (part.sealed as unknown as string | null) ?? '';
-      for (const step of part.steps ?? []) {
-        value =
-          step === 'trim' ? value.trim()
-          : step === 'escapeHtml' ? escapeHtml(value)
-          : step === 'stripReplyPrefix' ? stripReplyPrefix(value)
-          : filenameStem(value);
-      }
+      for (const step of part.steps ?? []) value = step === 'trim' ? value.trim() : step === 'escapeHtml' ? escapeHtml(value) : filenameStem(value);
       return value === '' && part.fallback !== undefined ? part.fallback : value;
     })
     .join('');

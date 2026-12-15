@@ -3,7 +3,6 @@ import { assertFormFieldType, FormContextType, FormEntityType, FormFieldType, re
 import { BaseRepository } from './base';
 import { Form, FormFields, Prisma } from '@prisma/client';
 import { logger } from '@/utils/logger';
-import { UnreadableString } from '@xyne/spec';
 import {
   
   FormFieldInput,
@@ -27,25 +26,20 @@ import type { Db, DbTx } from '@/database/db';
 export interface UpsertTicketFormFieldsResult {
   updatedFields: string[];
   skippedFields: string[];
-  /** The type of each updated field, by name. */
-  fieldTypes?: Record<string, string>;
 }
 
-// Types, not interfaces: answers (z.looseObject) take them.
-export type TicketCustomFormFieldValue = {
+export interface TicketCustomFormFieldValue {
   fieldId: string;
   fieldName: string;
   fieldType: FormFieldType;
   value: Prisma.JsonValue | string | null;
-  /** A STRING field's text, sealed; `value` is null then. */
-  valueText?: UnreadableString;
-};
+}
 
-export type TicketCustomFormData = {
+export interface TicketCustomFormData {
   formId: string;
   formName: string;
   fields: TicketCustomFormFieldValue[];
-};
+}
 
 export interface CreateFormInput {
   formName: string;
@@ -392,7 +386,6 @@ export class FormsRepository extends BaseRepository<Form, CreateFormInput, Prism
 
     const updatedFields: string[] = [];
     const skippedFields: string[] = [];
-    const fieldTypes: Record<string, string> = {};
     const now = new Date();
 
     // Resolve current visit version so revisits don't overwrite prior-visit form values.
@@ -437,10 +430,9 @@ export class FormsRepository extends BaseRepository<Form, CreateFormInput, Prism
         updatedAt: now,
       });
       updatedFields.push(fieldName);
-      fieldTypes[fieldName] = field.fieldType;
     }
 
-    return { updatedFields, skippedFields, fieldTypes };
+    return { updatedFields, skippedFields };
   }
 
   async getFormEntityValuesByEntityId(
@@ -565,7 +557,7 @@ export class FormsRepository extends BaseRepository<Form, CreateFormInput, Prism
         fieldId: field.id,
         fieldName: field.fieldName,
         fieldType: field.fieldType as FormFieldType,
-        ...(value instanceof UnreadableString ? { value: null, valueText: value } : { value }),
+        value,
       };
     });
 

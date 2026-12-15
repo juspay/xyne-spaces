@@ -11,7 +11,6 @@ import {
   flowGateOf,
   serializeFlowPlan,
   type FlowDecisionOutcome,
-  type FlowPlanDecision,
   type FlowReadinessOptions,
   type FlowPlanNode,
   type FlowRunNodeSnapshot,
@@ -22,8 +21,6 @@ import { createFlowSubTicketMappings } from '@/services/subTicketService';
 import { TicketRepository } from '@/database/repositories/ticketRepository';
 import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service';
 import { logger } from '@/utils/logger';
-import { UnreadableString } from '@xyne/spec';
-import { formEntityValueTextHash } from '@/utils/formEntityValueHash';
 import { syncConversationTicketMdFromPrismaTicket } from '@/utils/ticketMd';
 import { messageMetadataService } from '@/services/messageMetadataService';
 import { AppError } from '@/middleware/errorHandler';
@@ -117,18 +114,6 @@ export async function assertFlowStepSkippable(params: {
       throw new Error('Flow run is paused');
     }
   }
-}
-
-/**
- * flowDecisionOutcomeKey for a STRING field, whose text is sealed: the same whole-value, case- and
- * space-insensitive comparison, made on its hash (textHash is HMAC of lower(trim(text))).
- */
-function textDecisionOutcomeKey(decision: FlowPlanDecision, textHash: string | null): string | null {
-  if (decision.fieldType === 'BOOLEAN' || decision.fieldType === 'SINGLE_SELECT') return flowDecisionOutcomeKey(decision, '');
-  const expected = (decision.comparisonValue ?? '').trim();
-  const equals = expected === '' ? textHash === null : textHash === formEntityValueTextHash(expected);
-  const matches = decision.operator === 'notEquals' ? !equals : equals;
-  return matches ? 'match' : 'otherwise';
 }
 
 function objectValue(value: unknown): Record<string, unknown> {
@@ -819,10 +804,7 @@ async function evaluateReadyDecisions(
       orderBy: [{ version: 'desc' }, { updatedAt: 'desc' }],
     });
     const rawValue = formValue?.value ?? null;
-    const outcomeKey =
-      rawValue instanceof UnreadableString
-        ? textDecisionOutcomeKey(decision, formValue?.textHash ?? null)
-        : flowDecisionOutcomeKey(decision, rawValue);
+    const outcomeKey = flowDecisionOutcomeKey(decision, rawValue);
     const selectedRoute = outcomeKey ? model.routeForOutcome(decision.id, outcomeKey) : undefined;
     if (!outcomeKey || !selectedRoute) {
       logger.error('[flowCascade] decision could not evaluate', {

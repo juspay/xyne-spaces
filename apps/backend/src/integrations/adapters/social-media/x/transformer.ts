@@ -4,9 +4,6 @@ import { BaseTransformer } from '@/integrations/core/baseTransformer';
 import type { NormalizedData, ParseResult } from '@/integrations/core/types';
 import { SOCIAL_MEDIA_INTERACTION_TYPES } from '@/integrations/social-media/constants';
 import { db } from '@/database/client';
-import { readRowFacts } from '@/database/readFacts';
-import { derive } from '@xyne/spec';
-import { extractTextDigest } from '@xyne/transform';
 import { logger } from '@/utils/logger';
 import { xApiClient } from './client';
 import {
@@ -51,15 +48,9 @@ async function storedState(sourceId: string, externalId: string): Promise<'none'
   });
   if (!stored) return 'none';
   if (!stored.entityId) return 'stored';
-  const email = await db.email.findUnique({ where: { id: stored.entityId }, select: { body: true, workspaceId: true } });
-  if (!email) return 'stored';
-  // The body is sealed: a stored placeholder is recognised by its digest (a placeholder is stored
-  // as the item's text, one of the two placeholder texts).
-  const facts = await readRowFacts('Email', email, { body: { textDigest: derive.textDigest } }, email.workspaceId);
-  return facts.body?.textDigest !== undefined && PLACEHOLDER_DIGESTS.has(facts.body.textDigest) ? 'placeholder' : 'stored';
+  const email = await db.email.findUnique({ where: { id: stored.entityId }, select: { body: true } });
+  return email && isPlaceholderText(email.body) ? 'placeholder' : 'stored';
 }
-
-const PLACEHOLDER_DIGESTS = new Set([XCHAT_LOCKED_TEXT, XCHAT_UNREADABLE_TEXT].map((text) => extractTextDigest(text)));
 
 /**
  * Dedup key: the resource id (Post id / DM event id), scoped to the source. `event_uuid` is not

@@ -3,7 +3,6 @@ import {
   BaseInteractionReplySender,
   InteractionReplyContext,
   InteractionReplyValidationError,
-  REPLY_SUBJECT_PREFIX,
 } from '@/integrations/core/baseInteractionReplySender';
 import type { NormalizedData } from '@/integrations/core/types';
 import { SOCIAL_MEDIA_INTERACTION_TYPES } from '@/integrations/social-media/constants';
@@ -27,7 +26,7 @@ const onTokenRejected = (sourceId: string) =>
 
 export class FacebookReplySender extends BaseInteractionReplySender {
   async sendReply(context: InteractionReplyContext): Promise<NormalizedData> {
-    const { source, externalThreadId, body, userId, authorName } = context;
+    const { source, externalThreadId, subject, body, userId, authorName } = context;
 
     if (body.length > FACEBOOK_MAX_REPLY_LENGTH) {
       throw new InteractionReplyValidationError(
@@ -58,7 +57,7 @@ export class FacebookReplySender extends BaseInteractionReplySender {
       author: { name: fromName },
       content: body,
       emailData: {
-        subject: REPLY_SUBJECT_PREFIX,
+        subject: `Re: ${subject}`,
         from: fromName,
         to: [],
         type: EmailType.REPLY,

@@ -182,9 +182,8 @@ export const toFormEntityValueArgs = (
 /** A custom-field value as callers work with it: text, number, boolean, ISO date, or a list. */
 export type FormEntityValueRead = string | string[] | number | boolean | null;
 
-/** `Text` is the STRING column's type: the backend reads it sealed (an UnreadableString). */
-export type TypedFormEntityValueRow<Text = string> = {
-  textValue?: Text | null;
+export type TypedFormEntityValueRow = {
+  textValue?: string | null;
   numberValue?: number | null;
   dateValue?: number | Date | null;
   boolValue?: boolean | null;
@@ -198,9 +197,7 @@ export type TypedFormEntityValueRow<Text = string> = {
  * boolean, an ISO string for DATE, or a list for MULTI_SELECT and USER. The row must carry
  * the `items` relation, or multi-value fields would read as empty.
  */
-export const readFormEntityValue = <Text = string>(
-  row: TypedFormEntityValueRow<Text> | null | undefined,
-): FormEntityValueRead | Text => {
+export const readFormEntityValue = (row: TypedFormEntityValueRow | null | undefined): FormEntityValueRead => {
   if (!row) return null;
   if (row.textValue !== null && row.textValue !== undefined) return row.textValue;
   if (row.plainValue !== null && row.plainValue !== undefined) return row.plainValue;

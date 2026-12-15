@@ -22,9 +22,8 @@ interface DynamicFieldSubmenuProps {
   className?: string;
 }
 
-// The most common stored values, filtered here: a STRING field's texts are encrypted, so the
-// server can't search them (the route's cap).
-const PAGE_SIZE = 200;
+const PAGE_SIZE = 50;
+const SEARCH_DEBOUNCE_MS = 300;
 
 // Stable identity: a fresh [] each render would invalidate the memos below.
 const NO_VALUES: string[] = [];
@@ -40,6 +39,7 @@ export const DynamicFieldSubmenu = ({
   className = '',
 }: DynamicFieldSubmenuProps): ReactElement => {
   const [searchQuery, setSearchQuery] = useState('');
+  const [searchTerm, setSearchTerm] = useState('');
   const [dateRange, setDateRange] = useState<DateRange>({});
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -54,12 +54,21 @@ export const DynamicFieldSubmenu = ({
     ((fieldType === FormFieldType.SINGLE_SELECT || fieldType === FormFieldType.MULTI_SELECT) &&
       enumOptions.length === 0);
 
-  // Read once per open and searched here (filteredOptions). Refetched per open (the popover
-  // unmounts on close) so newly saved values show up.
+  useEffect(() => {
+    const timer = setTimeout(() => setSearchTerm(searchQuery), SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  // Searched server-side (`q` + `limit`) rather than downloaded whole. Refetched per open
+  // (the popover unmounts on close) so newly saved values show up.
   const { data: storedValues, isFetching } = useQuery({
-    queryKey: ['form-field-values', fieldId],
+    queryKey: ['form-field-values', fieldId, searchTerm],
     queryFn: (): Promise<FormFieldValuesResponse> =>
-      getFormFieldValues({ fieldId, limit: PAGE_SIZE }),
+      getFormFieldValues({
+        fieldId,
+        ...(searchTerm ? { q: searchTerm } : {}),
+        limit: PAGE_SIZE,
+      }),
     enabled: usesStoredValues,
     staleTime: 0,
     refetchOnMount: 'always',
@@ -256,7 +265,7 @@ export const DynamicFieldSubmenu = ({
               })}
               {usesStoredValues && storedValues?.hasMore && (
                 <div className='px-3 py-2 text-xs text-muted-foreground'>
-                  Showing the {PAGE_SIZE} most common values.
+                  Showing first {PAGE_SIZE} — type to narrow the search.
                 </div>
               )}
             </div>

@@ -38,10 +38,9 @@ export const joinTextPartSchema = z.union([
     sealed: unreadableString().nullable(),
     /**
      * Applied in order to the sealed value's text: trim, escapeHtml (for HTML output), stripHtml
-     * (HTML to readable plain text), stripTags (only the tags removed, as `cleanContent` always was),
-     * emailOwnText (an email body's own text: no quoted earlier emails or disclaimers).
+     * (HTML to readable plain text), stripTags (only the tags removed, as `cleanContent` always was).
      */
-    steps: z.array(z.enum(['trim', 'escapeHtml', 'stripHtml', 'stripTags', 'emailOwnText'])).optional(),
+    steps: z.array(z.enum(['trim', 'escapeHtml', 'stripHtml', 'stripTags'])).optional(),
     /** Cut to this many characters after the steps. */
     maxLength: z.number().int().positive().optional(),
     /** Used when the sealed value is null or empty after the steps. */
@@ -77,10 +76,9 @@ export const mailTextPartSchema = z.union([
     sealed: unreadableString().nullable(),
     /**
      * Applied in order: trim; escapeHtml (for HTML output); filenameStem (a file name's stem: the
-     * characters files cannot hold become '-', spaces collapse, trailing dots go); stripReplyPrefix
-     * (leading "Re:" prefixes removed, any case: a reply's subject from the thread's first one).
+     * characters files cannot hold become '-', spaces collapse, trailing dots go).
      */
-    steps: z.array(z.enum(['trim', 'escapeHtml', 'filenameStem', 'stripReplyPrefix'])).optional(),
+    steps: z.array(z.enum(['trim', 'escapeHtml', 'filenameStem'])).optional(),
     /** Used when the sealed value is null or empty after the steps. */
     fallback: z.string().optional(),
   }),
@@ -269,23 +267,6 @@ export const descriptionActivityTemplate = declareComposeTemplate({
 });
 
 /**
- * TicketActivity.value of a CUSTOM_FIELD_TEXT row: a STRING custom field's change
- * `{ field: 'customField', fieldName, oldValue, newValue, ... }` as JSON text, built from the sealed
- * texts (trimmed, '' as null) and encrypted once as a whole, like descriptionActivity.
- */
-export const customFieldActivityTemplate = declareComposeTemplate({
-  name: 'customFieldActivity',
-  inputs: z.object({
-    fieldName: z.string(),
-    oldValue: unreadableString().nullable(),
-    newValue: unreadableString().nullable(),
-    contextName: z.string().optional(),
-    isAutomation: z.boolean().optional(),
-    isAiClassification: z.boolean().optional(),
-  }),
-});
-
-/**
  * A slash-command artifact message's content with the summary of its finished call baked into
  * its FlowJSON (withSlashCommandArtifactEndedCall); the content unchanged when it is not an
  * artifact card.
@@ -367,9 +348,8 @@ export const priorityPromptTemplate = declareComposeTemplate({
   inputs: z.object({
     customPrompt: unreadableString().nullable(),
     defaultPrompt: z.string(),
-    /** The email's subject and body (sealed: Email.subject / Email.body). */
-    subject: unreadableString(),
-    body: unreadableString(),
+    subject: z.string(),
+    body: z.string(),
   }),
 });
 
@@ -703,7 +683,6 @@ export const COMPOSE_TEMPLATES = {
   joinText: joinTextTemplate,
   ticketMd: ticketMdTemplate,
   descriptionActivity: descriptionActivityTemplate,
-  customFieldActivity: customFieldActivityTemplate,
   slashArtifactEndedCall: slashArtifactEndedCallTemplate,
   slashArtifactPreview: slashArtifactPreviewTemplate,
   messagePreviewMd: messagePreviewMdTemplate,

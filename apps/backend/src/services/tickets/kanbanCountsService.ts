@@ -1,10 +1,8 @@
 import { Prisma } from '@prisma/client';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
-import { FormFieldType } from '@xyne/shared';
-import { UnreadableString } from '@xyne/spec';
-import { type FormEntityValue, findFormEntityValues } from '@/database/repositories/formEntityValueRepository';
-import { formEntityValueTextHash } from '@/utils/formEntityValueHash';
+import { FormFieldType, type FormEntityValueRead } from '@xyne/shared';
+import { findFormEntityValues } from '@/database/repositories/formEntityValueRepository';
 import {
   buildKanbanTicketWhere,
   type KanbanFormFieldGroup,
@@ -42,12 +40,10 @@ type KanbanCountGroupedRow = {
   };
 };
 
-/** A STRING field's text is sealed: it is matched and grouped by its hash (lower(trim(text))). */
 export type FormEntityValueRow = {
   entityId: string;
   fieldId: string;
-  value: FormEntityValue;
-  textHash: string | null;
+  value: FormEntityValueRead;
 };
 
 export type KanbanStageCounts = Record<string, number>;
@@ -55,8 +51,6 @@ export type KanbanStageCounts = Record<string, number>;
 export type KanbanCountGroup = {
   groupKey: string;
   displayName: string;
-  /** A STRING field's group: its text (sealed) names it, `displayName` is empty, `groupKey` is the text's hash. */
-  displayText?: UnreadableString;
   totalCount: number;
   stages: KanbanStageCounts;
   statuses: KanbanStageCounts;
@@ -114,13 +108,9 @@ export const getFormEntityValuesByTicketId = (
 };
 
 const matchesDynamicFilter = (
-  { value, textHash }: Pick<FormEntityValueRow, 'value' | 'textHash'>,
+  value: Prisma.JsonValue | null,
   filterValue: string[] | { start?: number; end?: number },
 ): boolean => {
-  // A text is matched whole, case-insensitively, through its hash: the same rule as below.
-  if (value instanceof UnreadableString) {
-    return Array.isArray(filterValue) && textHash !== null && filterValue.some(needle => formEntityValueTextHash(needle) === textHash);
-  }
   if (Array.isArray(filterValue)) {
     const normalizedValues = getJsonValueStrings(value);
     if (normalizedValues.length === 0) return false;
@@ -156,7 +146,7 @@ export const filterTicketsByDynamicFields = <T extends { id: string }>(
 
     for (const [fieldId, filterValue] of Object.entries(dynamicFields)) {
       const fieldEntry = ticketFormValues.find(value => value.fieldId === fieldId);
-      if (!fieldEntry || !matchesDynamicFilter(fieldEntry, filterValue)) {
+      if (!fieldEntry || !matchesDynamicFilter(fieldEntry.value, filterValue)) {
         return false;
       }
     }
@@ -169,19 +159,11 @@ export const getFormFieldGroupKeys = (
   ticketId: string,
   groupBy: KanbanFormFieldGroup,
   formValuesByTicketId: Map<string, FormEntityValueRow[]>,
-): Array<{ groupKey: string; displayName: string; displayText?: UnreadableString }> => {
+): Array<{ groupKey: string; displayName: string }> => {
   const fieldEntry = formValuesByTicketId
     .get(ticketId)
     ?.find(value => value.fieldId === groupBy.fieldId);
   const actualValue = fieldEntry?.value ?? null;
-
-  // A STRING field's text: one group per hash (which folds case and spaces, as the key below
-  // does), named by one of its texts, sealed. The client keys it by that text once it reads it.
-  if (actualValue instanceof UnreadableString) {
-    return fieldEntry?.textHash
-      ? [{ groupKey: fieldEntry.textHash, displayName: '', displayText: actualValue }]
-      : [{ groupKey: NO_VALUE_GROUP, displayName: NO_VALUE_GROUP }];
-  }
 
   if (groupBy.fieldType === FormFieldType.MULTI_SELECT) {
     const values = getJsonValueStrings(actualValue);
@@ -260,12 +242,10 @@ const addTicketToGroup = (
   displayName: string,
   columnType: KanbanCountColumnType,
   columnValue: string,
-  displayText?: UnreadableString,
 ): void => {
   const group = groupsByKey.get(groupKey) ?? {
     groupKey,
     displayName,
-    ...(displayText && { displayText }),
     totalCount: 0,
     stages: {},
     statuses: {},
@@ -436,7 +416,7 @@ export const getKanbanCounts = async (
       : [];
 
   const formValuesByTicketId = getFormEntityValuesByTicketId(
-    formEntityValues.map(row => ({ entityId: row.entityId, fieldId: row.fieldId, value: row.value, textHash: row.textHash })),
+    formEntityValues.map(row => ({ entityId: row.entityId, fieldId: row.fieldId, value: row.value })),
   );
   const filteredTickets = filterTicketsByDynamicFields(
     tickets,
@@ -445,7 +425,7 @@ export const getKanbanCounts = async (
   );
 
   for (const ticket of filteredTickets) {
-    const groupKeys: Array<{ groupKey: string; displayName: string; displayText?: UnreadableString }> = isFormFieldGroup(groupBy)
+    const groupKeys = isFormFieldGroup(groupBy)
       ? getFormFieldGroupKeys(ticket.id, groupBy, formValuesByTicketId)
       : [getBuiltInGroupKey(ticket, groupBy)];
 
@@ -456,7 +436,6 @@ export const getKanbanCounts = async (
         group.displayName,
         countColumnType,
         ticket[countField] ?? '',
-        group.displayText,
       );
     }
   }

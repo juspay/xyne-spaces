@@ -45,8 +45,7 @@ export class AppStoreReviewsReplySender extends BaseInteractionReplySender {
         },
       ],
       emailData: {
-        // The thread's subject is sealed: socialMediaService.reply appends it to this prefix.
-        subject: 'Developer response to ',
+        subject: `Developer response to ${context.subject}`,
         from: context.authorName,
         to: [],
         type: EmailType.REPLY,

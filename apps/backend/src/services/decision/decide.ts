@@ -2,7 +2,6 @@ import type { AgentsConfig } from '@/agents/config';
 import { recordRun } from '@/services/otel/decisionMetrics';
 import { runEngine } from './engines';
 import { evaluateInBackground } from './evaluation';
-import { holdsBox } from './sealedState';
 import { primaryEngine } from './routes';
 import type { DecisionTask, EngineRun } from './types';
 
@@ -28,9 +27,7 @@ export async function decide<T>(task: DecisionTask<T>, { agentsConfig, evaluate 
     if (run.outcome !== 'unavailable') recordRun(task.feature, run, 'live');
   }
 
-  // Evaluation runs from a queue (JSON): a task whose input is sealed (an email's subject / body) is
-  // not queued, as ask.ts does not queue a sealed comparison.
-  if (evaluate && !holdsBox(task.input)) evaluateInBackground(task, runs);
+  if (evaluate) evaluateInBackground(task, runs);
 
   const live = runs[runs.length - 1];
   if (live.outcome === 'failed' && live.engine === 'llm') throw live.error;

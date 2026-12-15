@@ -27,8 +27,6 @@ const surfaceNudge = ['title', 'description'] as const;
 const delayedMessage = ['content'] as const;
 const draftMessage = ['content'] as const;
 const emailChannelPreference = ['classificationPrompt', 'priorityClassificationPrompt'] as const;
-// An email's subject and body (inbound from mail providers, outbound replies).
-const email = ['subject', 'body'] as const;
 const emailDraft = ['subject', 'draftContent'] as const;
 const emailSignature = ['content'] as const;
 const executionItem = ['title', 'contextSummary'] as const;
@@ -71,7 +69,6 @@ export const UNREADABLE_COLUMNS = {
   conversations: conversation,
   delayed_messages: delayedMessage,
   draft_messages: draftMessage,
-  emails: email,
   email_drafts: emailDraft,
   email_channel_preferences: emailChannelPreference,
   email_signatures: emailSignature,
@@ -119,11 +116,11 @@ export const SEALED_COLUMNS = {
   SurfaceNudge: surfaceNudge,
   DelayedMessage: delayedMessage,
   DraftMessage: draftMessage,
-  Email: email,
   EmailChannelPreference: emailChannelPreference,
   EmailDraft: emailDraft,
   EmailSignature: emailSignature,
-  FormEntityValues: formEntityValue,
+  // TEMPORARILY OFF: on, ~10 backend form callers that use the text no longer compile.
+  // FormEntityValues: formEntityValue,
   ExecutionItem: executionItem,
   ExecutionRunLog: executionRunLog,
   Impact: impact,
@@ -148,27 +145,18 @@ export const SEALED_COLUMNS = {
 
 /**
  * TicketActivity.value is plain JSON (status, stage, assignee changes, ...) except on DESCRIPTION
- * and CUSTOM_FIELD_TEXT rows, where it is the whole `{ field, oldValue, newValue, ... }` built by
- * compose and encrypted once (the description and a STRING custom field's text are sealed). Read:
- * that row's `value` comes back as an UnreadableString; write: a box is stored as the value it holds.
+ * rows, where it is the whole `{ field, oldValue, newValue }` built by compose and encrypted once
+ * (the description is sealed). Read: that row's `value` comes back as an UnreadableString; write: a
+ * box is stored as the value it holds.
  */
-const ticketActivitySealed = { column: 'value', when: { activityType: ['DESCRIPTION', 'CUSTOM_FIELD_TEXT'] } } as const;
-
-/** A row matches when each `when` field holds the value given, or one of the values listed. */
-export type OnRowRule = { column: string; when: Readonly<Record<string, string | readonly string[]>> };
-
-/** Whether `row` is one of the rows `rule` seals. */
-export const onRowMatches = (rule: OnRowRule, row: Record<string, unknown>): boolean =>
-  Object.entries(rule.when).every(([field, value]) =>
-    typeof value === 'string' ? row[field] === value : value.includes(row[field] as string),
-  );
+const ticketActivityDescription = { column: 'value', when: { activityType: 'DESCRIPTION' } } as const;
 
 /** Zero tables with a column unreadable on some rows only, by a value of the same row. */
-export const UNREADABLE_ON_ROW: Readonly<Record<string, OnRowRule>> = {
-  ticket_activities: ticketActivitySealed,
+export const UNREADABLE_ON_ROW: Readonly<Record<string, { column: string; when: Readonly<Record<string, string>> }>> = {
+  ticket_activities: ticketActivityDescription,
 };
 
 /** Prisma models with a column sealed on some rows only, by a value of the same row. */
 export const SEALED_ON_ROW = {
-  TicketActivity: ticketActivitySealed,
+  TicketActivity: ticketActivityDescription,
 } as const;

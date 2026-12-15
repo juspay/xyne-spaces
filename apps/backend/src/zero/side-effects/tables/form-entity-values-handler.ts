@@ -15,8 +15,6 @@ import { emitTicketUpdated } from '@/automations/triggers/ticket-updated.trigger
 import { FormFieldType, ActivityType, sameFormEntityValue } from '@xyne/shared';
 import { stringFromFormValue } from '@xyne/shared/zero';
 import { resolveFieldDefinitionById } from '@/utils/fieldDefinition';
-import { formTextDigests } from '@/utils/formEntityText';
-import { UnreadableString } from '@xyne/spec';
 import {
   findFormEntityValue,
   findFormEntityValueKeys,
@@ -147,8 +145,7 @@ export class FormEntityValuesSideEffectHandler extends BaseSideEffectHandler {
   ): KanbanCountsSnapshot {
     const previousFormFieldValues = { ...currentSnapshot.formFieldValues };
 
-    // A sealed text is left out, as buildKanbanCountsSnapshot leaves it out of the current one.
-    if (operation === 'insert' || previousFieldValue instanceof UnreadableString) {
+    if (operation === 'insert') {
       delete previousFormFieldValues[fieldId];
     } else {
       previousFormFieldValues[fieldId] = previousFieldValue;
@@ -238,12 +235,6 @@ export class FormEntityValuesSideEffectHandler extends BaseSideEffectHandler {
         channelId = conversation?.channelId || '';
       }
 
-      const prevFormValue = operation === 'update' && previousValue
-        ? getPreviousFormEntityValue(previousValue)
-        : null;
-      // A STRING field's text is sealed: the events say which field changed, without its text.
-      const isText = fieldValue instanceof UnreadableString || prevFormValue instanceof UnreadableString;
-
       // Build and emit the event
       const payload: AdditionalFormFieldUpdatedPayload = {
         ticketId,
@@ -252,12 +243,10 @@ export class FormEntityValuesSideEffectHandler extends BaseSideEffectHandler {
         boardId: ticket.boardId,
         boardName: board?.name || '',
         fieldName,
-        ...(!isText && {
-          fieldValue: normalizeVespaFieldValue(fieldValue as any) || '',
-          previousValue: operation === 'update' && previousValue
-            ? normalizeVespaFieldValue(prevFormValue as any) || ''
-            : undefined,
-        }),
+        fieldValue: normalizeVespaFieldValue(fieldValue as any) || '',
+        previousValue: operation === 'update' && previousValue
+          ? normalizeVespaFieldValue(getPreviousFormEntityValue(previousValue) as any) || ''
+          : undefined,
         updatedBy: this.ctx.userID,
         workspaceId: ticket.workspaceId,
       };
@@ -274,27 +263,21 @@ export class FormEntityValuesSideEffectHandler extends BaseSideEffectHandler {
       void emitEventToChannelApps(channelId, event);
 
       // Also emit TICKET_UPDATED so automation engine can match formFieldIds conditions
+      const prevFormValue = operation === 'update' && previousValue
+        ? getPreviousFormEntityValue(previousValue)
+        : null;
 
-      // Skip emit if value didn't actually change (no-op re-save); texts compare on their digests.
-      if (operation === 'update') {
-        if (isText) {
-          const [before, after] = await formTextDigests(
-            [prevFormValue instanceof UnreadableString ? prevFormValue : null, fieldValue instanceof UnreadableString ? fieldValue : null],
-            ticket.workspaceId,
-          );
-          if (before === after) return;
-        } else if (sameFormEntityValue(prevFormValue, fieldValue)) {
-          return;
-        }
-      }
+      // Skip emit if value didn't actually change (no-op re-save)
+      if (operation === 'update' && sameFormEntityValue(prevFormValue, fieldValue)) return;
       const toTicketChangeValue = (v: unknown): string | number | null => {
         if (typeof v === 'string' || typeof v === 'number') return v;
         if (v === null || v === undefined) return null;
         return String(v);
       };
-      const changeEntry = isText
-        ? {}
-        : { previousValue: toTicketChangeValue(prevFormValue), newValue: toTicketChangeValue(fieldValue) };
+      const changeEntry = {
+        previousValue: toTicketChangeValue(prevFormValue),
+        newValue: toTicketChangeValue(fieldValue),
+      };
       void emitTicketUpdated({
         ticket,
         changes: {},
@@ -365,7 +348,6 @@ export class FormEntityValuesSideEffectHandler extends BaseSideEffectHandler {
       await createTicketCustomFieldActivity({
         ticketId: formEntityValue.entityId,
         fieldName: fieldDefinition.fieldName,
-        fieldType: fieldDefinition.fieldType,
         oldValue: previousRawValue,
         newValue: currentValue,
         updatedBy: this.ctx.userID,

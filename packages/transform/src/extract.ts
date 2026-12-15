@@ -8,7 +8,6 @@ import { parseForwardedMessageXml } from './utils/forwardedMessage.js';
 import { extractAllMentions, stripCodeRegions } from './utils/mentionParser.js';
 import { keptExtensionOf } from './utils/sdlc.js';
 import { extractPrNumbers, extractPrUrls } from './utils/prRefs.js';
-import { imgCidRefs } from './utils/mailThread.js';
 import { parseSlashCommandArtifactMessage } from './utils/slashCommandArtifact.js';
 import { getMessageContentLength } from './utils/messageContent.js';
 import { parseParentMessageMd, resolveConversationAnchorType } from './utils/activityMetadataParser.js';
@@ -96,21 +95,7 @@ const EXTRACTOR_FNS: { [K in ExtractorName]: (g: Groups) => ExtractorOutput[K] }
   threadTypeCitations: g => extractThreadTypeCitations(g.raw),
   duplicateVerdict: g => extractDuplicateVerdict(g.raw),
   messageRef: g => extractMessageRef(g.raw),
-  imgCids: g => imgCidRefs(g.raw),
-  callPayload: g => extractCallPayload(g.raw),
 };
-
-/** A call email's body as the object it is (JSON with a string `provider`); null otherwise. */
-export function extractCallPayload(text: string): Record<string, unknown> | null {
-  try {
-    const value: unknown = JSON.parse(text);
-    return value && typeof value === 'object' && !Array.isArray(value) && typeof (value as { provider?: unknown }).provider === 'string'
-      ? (value as Record<string, unknown>)
-      : null;
-  } catch {
-    return null;
-  }
-}
 
 /** A forwarded message's optional text ('' when none, or when the text is not a forward). */
 function forwardedOptionalTextOf(text: string): string {

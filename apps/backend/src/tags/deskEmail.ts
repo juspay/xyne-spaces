@@ -1,6 +1,4 @@
-import { joinTextTemplate, type ComposeInputs, type UnreadableString } from '@xyne/spec';
 import { EmailRepository } from '@/database/repositories/emailRepository';
-import { composeSafe } from '@/services/encryption/sealedBuilder';
 import type { TagGenerationPipeline } from './pipeline';
 import type { TagsConfigShape } from './types';
 
@@ -33,6 +31,41 @@ export function deskEmailConfigKey(channelId: string): string {
 
 const emailRepository = new EmailRepository();
 
+function stripHtml(html: string): string {
+  // Remove Gmail attribution lines ("On Tue, Jun 23... wrote:") before blockquotes
+  let text = html.replace(/<div[^>]*class="[^"]*gmail_attr[^"]*"[^>]*>[\s\S]*?<\/div>/gi, '');
+  // Remove blockquote blocks (quoted previous emails in replies)
+  text = text.replace(/<blockquote[\s\S]*?<\/blockquote>/gi, '');
+  // Convert block-level closing tags to newlines before stripping
+  text = text.replace(/<\/?(br|p|div|tr)[^>]*>/gi, '\n');
+  // Strip all remaining HTML tags
+  text = text.replace(/<[^>]+>/g, '');
+  // Fallback: remove "On <date> <person> wrote:" lines from non-Gmail clients (Outlook, Apple Mail, etc.)
+  text = text.replace(/On .+ wrote:\s*$/gm, '');
+  // Decode common HTML entities
+  text = text
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&')
+    .replace(/&apos;/g, "'")
+    .replace(/&quot;/g, '"');
+  // Remove corporate email disclaimers (legal footers from various email clients/companies)
+  const disclaimerPatterns = [
+    /The information contained in this electronic mail[\s\S]*?$/i,
+    /This e-?mail (and any attachments?)?[\s\S]*?confidential[\s\S]*?$/i,
+    /This message (and any attachments?)?[\s\S]*?intended for[\s\S]*?$/i,
+    /DISCLAIMER:[\s\S]*?$/i,
+    /CONFIDENTIALITY NOTICE:[\s\S]*?$/i,
+    /WARNING:[\s\S]*?virus[\s\S]*?$/i,
+  ];
+  for (const pattern of disclaimerPatterns) {
+    text = text.replace(pattern, '');
+  }
+  // Collapse excessive blank lines
+  return text.replace(/\n{3,}/g, '\n\n').trim();
+}
+
 /**
  * Context builder for sourceType `desk-email`.
  *
@@ -41,7 +74,7 @@ const emailRepository = new EmailRepository();
  * HTML is stripped and quoted blockquote content removed so each email
  * only contributes its own new text — no duplicate thread content.
  */
-export async function buildDeskEmailContext(sourceId: string): Promise<UnreadableString> {
+export async function buildDeskEmailContext(sourceId: string): Promise<string> {
   const email = await emailRepository.findById(sourceId);
   if (!email) {
     throw new Error(`[TAG-FRAMEWORK] desk-email context builder: email "${sourceId}" not found`);
@@ -51,18 +84,12 @@ export async function buildDeskEmailContext(sourceId: string): Promise<Unreadabl
   const emailIndex = emails.findIndex((e) => e.id === sourceId);
   const thread = emailIndex === -1 ? emails : emails.slice(0, emailIndex + 1);
 
-  // Subject and bodies are sealed: the context is built by the encryption service (joinText; each
-  // body's own text by the emailOwnText step) and stays sealed up to the model.
-  const parts: ComposeInputs<typeof joinTextTemplate>['parts'] = ['Subject: ', { sealed: email.subject }, '\n\n'];
-  thread.forEach((e, i) => {
+  const sections = thread.map((e, i) => {
     const label = i === thread.length - 1 ? '[Latest email]' : '[Previous conversation]';
-    if (i > 0) parts.push('\n\n---\n\n');
-    parts.push(`${label}\nFrom: ${e.from}\nDate: ${e.createdAt.toISOString()}\n\n`, { sealed: e.body, steps: ['emailOwnText'] });
+    return `${label}\nFrom: ${e.from}\nDate: ${e.createdAt.toISOString()}\n\n${stripHtml(e.body)}`;
   });
 
-  const result = await composeSafe({ template: joinTextTemplate, inputs: { parts } }, { workspaceId: email.workspaceId });
-  if (result.unchanged) throw new Error('[TAG-FRAMEWORK] desk-email context: compose returned no value');
-  return result.value;
+  return `Subject: ${email.subject}\n\n${sections.join('\n\n---\n\n')}`;
 }
 
 export function registerDeskEmailTags(framework: TagGenerationPipeline): void {

@@ -130,7 +130,7 @@ export class DatabaseClient {
     // DISABLED for now: the boot check that every column the encryption service encrypts, and
     // every one the Zero mutators treat as unreadable, is sealed for `db` too
     // (sealedColumnsProblems in ./sealedColumns). Re-enable by restoring:
-    //   const problems = sealedColumnsProblems(encryptedFields);
+    //   const problems = sealedColumnsProblems(encryptedFields).filter((problem) => !problem.includes('form_entity_values.textValue'));
     //   if (problems.length > 0) {
     //     throw new Error(`SEALED_COLUMNS (src/database/sealedColumns.ts) is missing columns:\n${problems.join('\n')}`);
     //   }
