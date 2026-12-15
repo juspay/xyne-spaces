@@ -20,4 +20,23 @@ export {
 } from './tokens/shape';
 export { FONTS, ICON_SIZE, TEXT_STEPS, TEXT_STYLE, type TextStep } from './tokens/typography';
 export { useIsDark, useResolvedMode, useTheme, useThemeId, useThemeMode } from './react';
-export { indigo, tileGlyph, tileGradient, type TileGradient } from './tokens/primitives';
+/**
+ * The raw ramps, for colours that don't change with the theme: white text on
+ * a photo, a black scrim over a video. Anything that should follow light and
+ * dark is a role instead.
+ */
+export {
+  black,
+  blue,
+  coral,
+  green,
+  indigo,
+  neutral,
+  orange,
+  purple,
+  red,
+  tileGlyph,
+  tileGradient,
+  white,
+  type TileGradient,
+} from './tokens/primitives';
