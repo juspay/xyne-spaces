@@ -31,7 +31,8 @@
     "tickets": ["tests/03_e2e/06_tickets"],
     "canvas": ["tests/03_e2e/07_canvas"],
     "calls": ["tests/03_e2e/08_calls"],
-    "userGroups": ["tests/03_e2e/09_user-groups"]
+    "userGroups": ["tests/03_e2e/09_user-groups"],
+    "desk": ["tests/03_e2e/11_xyne-desk"]
   },
 
   "alwaysRun": ["smoke"],
@@ -541,6 +542,22 @@
       ],
       "keywords": ["usergroup"],
       "groups": ["userGroups", "navigation"]
+    },
+    {
+      "name": "Xyne Desk (mail, Slack and Pub/Sub desks, tickets, reply and compose)",
+      "paths": [
+        "apps/dashboard/src/routes/SupportScreen/**",
+        "apps/dashboard/src/components/xyne-desk/**",
+        "apps/backend/src/channelsDesk/**",
+        "apps/backend/src/api/email/**",
+        "apps/backend/src/integrations/core/**",
+        "apps/backend/src/integrations/adapters/google/**",
+        "apps/backend/src/integrations/adapters/microsoft/**",
+        "apps/backend/src/integrations/adapters/slack-desk/**",
+        "apps/backend/src/utils/mockDeskCredentials.ts"
+      ],
+      "keywords": ["desk", "email", "gmail", "mailbox", "externalsource"],
+      "groups": ["desk"]
     }
   ],
 
@@ -548,9 +565,6 @@
     "$comment": "Areas no spec exercises yet. A change here runs only the smoke set and is reported as uncovered, so the gap is visible. Checked after rules, so a file a rule also matches runs that rule's specs.",
     "keywords": [
       "claw",
-      "desk",
-      "email",
-      "gmail",
       "classification",
       "automation",
       "xyneai",
@@ -632,7 +646,6 @@
       "apps/dashboard/src/components/UserGuide/**",
       "apps/dashboard/src/components/knowledgeBase/**",
       "apps/dashboard/src/components/knowledgeBaseV2/**",
-      "apps/dashboard/src/components/xyne-desk/**",
       "apps/backend/src/activity-classification/**",
       "apps/backend/src/agents/**",
       "apps/backend/src/automations/**",
@@ -652,7 +665,6 @@
       "apps/backend/src/api/claw-agents/**",
       "apps/backend/src/api/daily-brief/**",
       "apps/backend/src/api/drive/**",
-      "apps/backend/src/api/email/**",
       "apps/backend/src/api/knowledge/**",
       "apps/backend/src/api/notion-migration/**",
       "apps/backend/src/api/query/**",
