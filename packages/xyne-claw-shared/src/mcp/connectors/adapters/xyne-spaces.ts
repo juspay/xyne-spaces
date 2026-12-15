@@ -10,6 +10,10 @@ export const xyneSpacesAdapter: StdioMcpAdapter = {
     "spaces-vespa-search",
     "spaces-corpus-scan",
     "spaces-evidence-pack",
+    "spaces-brain-search",
+    "spaces-brain-read-page",
+    "spaces-brain-read-source",
+    "spaces-brain-folders",
     "spaces-my-items",
     "spaces-saved-views",
     "spaces-workflow-stats",
@@ -105,7 +109,6 @@ export const xyneSpacesAdapter: StdioMcpAdapter = {
         // cluster from THIS child, never through prod's spaces backend.
         ...(credentials["directVespa"] === "true"
           ? {
-              DIRECT_VESPA_SEARCH: "true",
               ONYX_BENCH_VESPA: "true",
               ...(typeof credentials["vespaEndpoint"] === "string" && (credentials["vespaEndpoint"] as string).trim()
                 ? { VESPA_QUERY_ENDPOINT: String(credentials["vespaEndpoint"]).trim() }

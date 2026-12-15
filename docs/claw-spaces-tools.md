@@ -201,8 +201,39 @@ forward `routes/attachments.ts` uses.
   (`connectors/adapters/xyne-spaces.ts` and `xyne-spaces-app-tools.ts`). Everything else asks.
 - New tools show up in the agent-config picker after claw-auth lists them: `listToolsForUser`
   records each Spaces listing in the tool catalog.
-- The Vespa tools (`spaces-vespa-search`, `spaces-corpus-scan`, `spaces-evidence-pack`) are listed
-  only with `DIRECT_VESPA_SEARCH` on. They are read tools.
+- The Vespa tools (`spaces-vespa-search`, `spaces-corpus-scan`, `spaces-evidence-pack`) are always
+  listed and are read tools. They call the backend's `/api/vespaSearch/claw/areas/*` routes, and
+  `spaces-user-activity-context` calls `/api/vespaSearch/claw/activity-profile`. The backend builds the
+  queries with the caller's access and workspace, queries through the encryption gateway, and answers
+  its encrypted values re-encrypted for Claw; the tool only formats them.
+- The second brain's tools (`spaces-brain-search`, `spaces-brain-read-page`, `spaces-brain-read-source`,
+  `spaces-brain-folders`) are listed only with `BRAIN_SEARCH` on, and are read tools for a user (`userOnly`: a bot has
+  no brain). They call `/api/vespaSearch/claw/brain/*`, which answers 404 unless the backend has `ENABLE_BRAIN_SEARCH`.
+  The backend adds the caller's workspace, org and access to every `brain_*` query (`clawBrain.ts`), and answers the
+  gateway's `_enc` twins re-encrypted for Claw. The access clause depends on the brains being read:
+  - **Calls:** the caller's own brain, built from the calls they were in: `ownerId contains <userId>`.
+  - **Channel wiki:** pages readable by the channel's members,
+    `permissions contains <userId>`, imported from the channel's `chat_container` through `channelRef`.
+  - **Both:** the two clauses joined with `or`.
+
+  A page read lists everything the page refers to, with titles:
+  - its links;
+  - `partOf`;
+  - an event's `affects`, `causedBy`, `supersedes` and `participants`;
+  - "Linked from".
+
+  Those references are encrypted in the answer, so the tool reads them first, then names them with one
+  `POST /api/vespaSearch/claw/brain/titles` call. A read-source shows the source's synopsis.
+  **Encrypted answers per request.** The Claw routes read Vespa hits as they are, with no Postgres refill, so they need
+  the encrypted twins, while cmd+K reads the same schemas hashed and refills from Postgres.
+  - `runVespa` in `claw.controller.ts` sends `X-Vespa-Summaries: encrypted` through `vespaClient.search(…,
+    { encryptedSummaries: true })`. The gateway serves that one search from the twins.
+  - Every other search keeps hashed values.
+  - `scripts/validate-unreadable-boundaries.sh` pins where `encryptedSummaries` may be set (the client, and the Claw
+    controller).
+  Each tool takes `scope`: `calls`, `channels` or `all` (the default), for a toggle in the UI. Like the area routes'
+  `file` access, the caller is bound once and named by both clauses. Search sends the `meaning` sentence as `query`, which the gateway embeds with the brain's model, and the
+  `keywords` as a bound `@keywords`, hashed term by term. No tool can name a `brain_*` schema any other way.
 
 ## Configuration and deploy
 
@@ -212,7 +243,9 @@ forward `routes/attachments.ts` uses.
 | MCP service | `PUBLIC_SPACES_URL` | newly needed | the public Spaces URL for links in tool output; without it links fall back to the internal `SPACES_BACKEND_URL` |
 | MCP service | `SPACES_BACKEND_URL` | now required | the only Spaces origin the tools call; a dispatch can't choose another |
 | MCP service | `CLAW_DATA_PLANE_PUBLIC_KEYS`, `CLAW_SERVICE_PUBLIC_KEYS` | unchanged | verify the data plane (calls) and claw-auth (listing) |
-| MCP service | `DIRECT_VESPA_SEARCH`, `VESPA_QUERY_ENDPOINT`, `VESPA_CONFIG_*` | optional | the Vespa tools; set `DIRECT_VESPA_SEARCH` the same as on claw-auth. Keep it off in encrypted deployments |
+| MCP service | `VESPA_QUERY_ENDPOINT` | optional | only the benchmark lane's `onyx-bench-search`; the Vespa tools need no Vespa settings |
+| MCP service | `BRAIN_SEARCH` | new, optional | lists the `spaces-brain-*` tools; set it the same on claw-auth (the tool catalog) |
+| backend | `ENABLE_BRAIN_SEARCH` | new, optional | serves `/api/vespaSearch/claw/brain/*` (404 when off); needs the gateway's brain embed route (EMBED_ROUTES) and a gateway that honours `X-Vespa-Summaries` |
 | MCP service | `CLAW_SPACES_TRANSIT_VERSION` | no longer read | the lane now comes in the call record |
 | claw-auth | `CLAW_MCP_URL`, `CLAW_DATA_PLANE_URL`, `CLAW_ENCRYPTION_URL` | unchanged, now required for Spaces | listing goes to the MCP service; approved writes go to `/v1/mcp/execute` |
 | claw-auth | `CLAW_SPACES_TRANSIT_VERSION` | no longer read | keep it set until the cleanup, for a rolled-back claw-auth |
@@ -223,7 +256,7 @@ own limit for attachment ingest. No database migration, new key or new secret is
 token reuses claw-auth's action-signing key.
 
 **Network.** The MCP service must reach claw-auth (`/claw/api/v1/internal/spaces-tools/*`) and the
-Spaces backend, plus Vespa if the Vespa tools are on. Where the mesh limits callers, allow those
+Spaces backend; only the benchmark lane's `onyx-bench-search` reaches Vespa itself. Where the mesh limits callers, allow those
 paths, and consider limiting the relay paths to the MCP service's service account.
 
 **Order.** (1) The data plane: additive, and it keeps serving an older claw-auth. (2) The MCP service

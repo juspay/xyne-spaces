@@ -596,6 +596,8 @@ const envSchema = Joi.object({
   // 8083, not 8080: y-sweet owns 8080, so docker-compose.dev.yml publishes Vespa's feed port on 8083.
   VESPA_FEED_URL: Joi.string().uri().default('http://127.0.0.1:8083'),
   VESPA_QUERY_URL: Joi.string().uri().default('http://127.0.0.1:8081'),
+  // The second brain's Claw routes (/vespaSearch/claw/brain/*): off answers 404.
+  ENABLE_BRAIN_SEARCH: Joi.boolean().default(false),
   // Bearer tokens of the encryption gateways behind VESPA_QUERY_URL / VESPA_FEED_URL (the gateway's auth_token secret).
   // Empty: no Authorization header, for a Vespa reached directly.
   VESPA_QUERY_TOKEN: Joi.string().min(32).allow('').default(''),
@@ -1808,6 +1810,7 @@ export const config = {
     backfillAgeDays: envVars.VESPA_BACKFILL_AGE_DAYS as number,
     feedUrl: envVars.VESPA_FEED_URL as string,
     queryUrl: envVars.VESPA_QUERY_URL as string,
+    brainSearchEnabled: envVars.ENABLE_BRAIN_SEARCH as boolean,
     queryToken: envVars.VESPA_QUERY_TOKEN as string,
     feedToken: envVars.VESPA_FEED_TOKEN as string,
     configServerUrl: envVars.VESPA_CONFIG_SERVER_URL as string,

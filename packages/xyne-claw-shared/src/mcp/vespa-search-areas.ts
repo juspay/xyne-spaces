@@ -1,5 +1,7 @@
 /**
  * Structured "search area" → YQL builder for the `spaces-vespa-search` MCP tool.
+ * The tools' own registry is apps/backend/src/services/vespaSearch/clawVespa.ts; this one
+ * (still used by claw-auth and the evals) and the tool description must stay in step with it.
  *
  * The agent never writes YQL: it declares WHAT it wants (a search area + a
  * typed operator-bag filter set) and CODE — never the LLM — assembles the YQL
@@ -289,7 +291,7 @@ export const SEARCH_AREAS: Record<string, SearchArea> = {
     timestampField: "createdAtTimestamp",
     fields: chatFields("createdAtTimestamp"),
     // createdAt = day-string ("12/05/2026") → per-day grouping (not the ms timestamp).
-    allowedGroupByFields: ["channelId", "senderId", "senderEmail", "messageType", "conversationId", "createdAt"],
+    allowedGroupByFields: ["channelId", "senderId", "messageType", "conversationId", "createdAt"],
     allowedRankProfiles: MESSAGE_RANK_PROFILES,
   },
 
@@ -315,7 +317,7 @@ export const SEARCH_AREAS: Record<string, SearchArea> = {
       dateField("createdDate", "Ticket creation date (dd/mm/yy, IST).", "createdAtTimestamp"),
     ],
     // createdAt = day-string ("12/05/2026") → per-day grouping (not the ms timestamp).
-    allowedGroupByFields: ["status", "priority", "stage", "assignedTo", "createdBy", "projectId", "channelId", "boardId", "createdAt"],
+    allowedGroupByFields: ["status", "priority", "stage", "createdBy", "projectId", "channelId", "boardId", "createdAt"],
     allowedRankProfiles: TICKET_RANK_PROFILES,
   },
 
@@ -400,7 +402,7 @@ export const SEARCH_AREAS: Record<string, SearchArea> = {
       strField("gmailThreadId", "Underlying Gmail thread id — groups the actual email thread (a mail + all its replies).", ["in"], "parentThreadId"),
       dateField("createdDate", "Mail date (dd/mm/yy, IST).", "timestamp"),
     ],
-    allowedGroupByFields: ["from", "threadId", "channelId"],
+    allowedGroupByFields: ["threadId", "channelId"],
   },
 
   user: {

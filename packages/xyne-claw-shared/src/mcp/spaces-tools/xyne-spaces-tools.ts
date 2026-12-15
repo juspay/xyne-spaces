@@ -75,10 +75,9 @@ import {
 } from "../spaces-api/canvases-calls.js";
 import { isEncryptedBlob, type CanvasStoredContent } from "../canvas-blob.js";
 import { MAX_BULK_TICKETS } from "../bulk-tickets.js";
-import { esc, queryDirect, type DirectSearchResponse } from "../vespa-direct.js";
-import { buildYqlFromParams, AREA_NAMES, AREA_ALIASES, describeAreasForPrompt } from "../vespa-search-areas.js";
-import { validateCorpusScan, buildCorpusScanYql, parseBucketKey, termToQuery, MAX_SCAN_TERMS, type CorpusScanScope } from "./vespa-corpus-scan.js";
-import { validateEvidencePack, bucketRange, buildPackFetchYql, formatIstDate, toSnippet, MAX_PACK_PER_BUCKET, DEFAULT_PACK_PER_BUCKET, MAX_BUCKET_FETCHES } from "./vespa-evidence-pack.js";
+import { esc, queryDirect, transformHit, type DirectSearchResponse } from "../vespa-direct.js";
+import { AREA_NAMES, AREA_ALIASES, describeAreasForPrompt } from "../vespa-search-areas.js";
+import { brainTools } from "./brain-tools.js";
 import { serversHost, type SpacesAttachmentIngestResult, type SpacesAttachmentSource } from "./host.js";
 import { SPACES_FACT_MAX_CHARS, type SpacesFacts } from "../protocol.js";
 import { configuredFetch, safeFetch } from "../safe-fetch.js";
@@ -96,17 +95,6 @@ const RAW_ATTACHMENT_INLINE_LIMIT_BYTES = Number(
 );
 const isOnyxBenchLane = (): boolean => (callEnv("ONYX_BENCH_VESPA") ?? "").trim() === "true";
 
-// `spaces-search` used to cover the DIRECT_VESPA_SEARCH=off case. It is gone
-// (2026-09-26), so that flag now decides whether this deployment ships a
-// general search tool AT ALL. Silence there would look like "the agent chose
-// not to search" rather than "the agent had nothing to search with".
-if (!CONFIG.directVespaSearch) {
-  log.error(
-    "[xyne-spaces-tools] DIRECT_VESPA_SEARCH is off — NO general search tool is registered " +
-    "(spaces-vespa-search/-corpus-scan/-evidence-pack are all gated on it, and spaces-search was removed). " +
-    "Set DIRECT_VESPA_SEARCH=true plus VESPA_QUERY_ENDPOINT / VESPA_NAMESPACE / VESPA_CLUSTER.",
-  );
-}
 // Ceiling for the /download fallback (below). The signed-url path streams
 // straight from GCS to claw and handles arbitrarily large files; the fallback
 // instead pulls the whole blob into THIS process and base64-inflates it over
@@ -2165,10 +2153,7 @@ function formatSignalTime(timestamp: number | undefined): string {
   return `last signal: ${date.toISOString()} (${age})`;
 }
 
-async function renderUserActivityContext(
-  args: Record<string, unknown>,
-  ctx: HandlerContext,
-): Promise<ToolResult> {
+async function renderUserActivityContext(args: Record<string, unknown>): Promise<ToolResult> {
   const userId = String(args["userId"] ?? "").trim();
   if (!userId) return err("userId is required. Resolve it with spaces-users or spaces-whoami.");
 
@@ -2178,34 +2163,21 @@ async function renderUserActivityContext(
     requestedOrder === "recent" || requestedOrder === "stale" ? requestedOrder : "weight";
 
   try {
-    const yql = `select * from sources user where docId contains "${esc(userId)}" limit 1`;
-    const response = await queryDirect(
-      yql,
-      "",
-      ctx.userId,
-      1,
-      0,
-      CONFIG.vespaQueryEndpoint,
-      "unranked",
-      undefined,
-      undefined,
-      true,
+    const { profile: found } = await clawVespa<{ profile: ClawProfile | null }>(
+      `/api/vespaSearch/claw/activity-profile?userId=${encodeURIComponent(userId)}`,
     );
-    const fields = response.data.results?.[0]?.rawFields;
-    if (!fields) return err(`No Vespa activity profile found for userId ${userId}.`);
+    if (!found) return err(`No Vespa activity profile found for userId ${userId}.`);
+    const { name, email } = openedFields({ name: found.name, email: found.email });
 
     const data: UserAffinityResponse = {
       userId,
-      ...(fields["name"] ? { name: String(fields["name"]) } : {}),
-      ...(fields["email"] ? { email: String(fields["email"]) } : {}),
-      channelWeights: affinityTensorToRecord(fields["channelWeights"] as VespaTensor | undefined, "channel:"),
-      userWeights: affinityTensorToRecord(fields["userWeights"] as VespaTensor | undefined, "user:"),
-      channelTimestamps: affinityTensorToRecord(
-        fields["channelTimestamps"] as VespaTensor | undefined,
-        "channel:",
-      ),
-      userTimestamps: affinityTensorToRecord(fields["userTimestamps"] as VespaTensor | undefined, "user:"),
-      personalizationLastUpdated: Number(fields["personalizationLastUpdated"] ?? 0),
+      ...(name ? { name: String(name) } : {}),
+      ...(email ? { email: String(email) } : {}),
+      channelWeights: affinityTensorToRecord({ cells: found.channelWeights }, "channel:"),
+      userWeights: affinityTensorToRecord({ cells: found.userWeights }, "user:"),
+      channelTimestamps: affinityTensorToRecord({ cells: found.channelTimestamps }, "channel:"),
+      userTimestamps: affinityTensorToRecord({ cells: found.userTimestamps }, "user:"),
+      personalizationLastUpdated: Number(found.personalizationLastUpdated ?? 0),
     };
     const channels = buildAffinityEntries(data.channelWeights, data.channelTimestamps, orderBy, limit);
     const collaborators = buildAffinityEntries(data.userWeights, data.userTimestamps, orderBy, limit);
@@ -2291,8 +2263,8 @@ const spacesUserActivityContext: ToolDef = {
     },
     required: ["userId"],
   },
-  async handler(args, ctx) {
-    return renderUserActivityContext(args, ctx);
+  async handler(args) {
+    return renderUserActivityContext(args);
   },
 };
 
@@ -6566,41 +6538,96 @@ const onyxBenchSearch: ToolDef = {
   }),
 };
 
-/**
- * Caller identity for the DIRECT-VESPA tools, with a LOCAL-ONLY override.
- *
- * These tools do not go through the MCP credentials path: they read
- * `ctx.userId` (the Spaces user id on the claw session) and take the tenant
- * from XYNE_SPACES_WORKSPACE_ID. Locally
- * that pins every query to whichever seeded user your Spaces instance
- * authenticates as, so a query cannot be aimed at another tenant — which is
- * exactly what you need when the Vespa endpoint is port-forwarded to a
- * different environment and the local ids match nothing in that index.
- *
- * Scope is deliberately narrow: ONLY the ACL + workspace guards of the direct
- * Vespa tools. The tools that read Spaces' database keep the real session identity, so
- * they continue to work against local data instead of failing on an identity
- * that has no local Spaces session.
- *
- * HARD-GATED on `!CONFIG.isProduction` — an override here would otherwise run
- * one user's queries under another user's ACL.
- */
-async function directVespaIdentity(
-  ctxUserId: string,
-): Promise<{ userId: string; workspaceId: string | null }> {
-  const devUser = CONFIG.isProduction ? "" : (callEnv("XYNE_SPACES_DEV_USER_ID") ?? "").trim();
-  const devWorkspace = CONFIG.isProduction ? "" : (callEnv("XYNE_SPACES_DEV_WORKSPACE_ID") ?? "").trim();
-  const userId = devUser || ctxUserId;
-  // The call's environment carries XYNE_SPACES_WORKSPACE_ID when the adapter
-  // is bound — bench + session modes.
-  const envWorkspace = (callEnv("XYNE_SPACES_WORKSPACE_ID") ?? "").trim();
-  const workspaceId = devWorkspace || envWorkspace || null;
-  if (devUser || devWorkspace) {
-    log.warn(
-      `[xyne-spaces-tools] DEV vespa identity override: user ${ctxUserId} -> ${userId}, workspace -> ${workspaceId}`,
-    );
+// ── Claw's Vespa tools ───────────────────────────────────────────────────────
+// The backend (/api/vespaSearch/claw/...) builds the YQL with the caller's access and workspace and answers
+// Vespa's values; these tools only format. The area registry there is apps/backend/src/services/vespaSearch/clawVespa.ts.
+
+const MAX_SCAN_TERMS = 5;
+const MAX_PACK_PER_BUCKET = 10;
+const DEFAULT_PACK_PER_BUCKET = 6;
+/** Hard bound on term×bucket fetches per evidence-pack call; the backend applies it, the description names it. */
+const MAX_BUCKET_FETCHES = 24;
+const MAX_SNIPPET_CHARS = 400;
+
+/** dd/mm/yyyy in IST from an epoch-ms timestamp, so packs never carry raw epochs. */
+function formatIstDate(epochMs: number): string {
+  if (!Number.isFinite(epochMs) || epochMs <= 0) return "unknown";
+  const d = new Date(epochMs + 5.5 * 3600 * 1000);
+  const dd = String(d.getUTCDate()).padStart(2, "0");
+  const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
+  return `${dd}/${mm}/${d.getUTCFullYear()}`;
+}
+
+/** Snippet hygiene: strip Vespa <hi> markup, collapse whitespace, cap length. */
+function toSnippet(context: string | undefined): string {
+  const clean = String(context ?? "")
+    .replace(/<\/?hi>/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return clean.length > MAX_SNIPPET_CHARS ? `${clean.slice(0, MAX_SNIPPET_CHARS)}…` : clean;
+}
+
+type ClawHit = { relevance: number; fields: Record<string, unknown> };
+type ClawProfile = {
+  name?: string;
+  email?: string;
+  channelWeights: Record<string, number>;
+  userWeights: Record<string, number>;
+  channelTimestamps: Record<string, number>;
+  userTimestamps: Record<string, number>;
+  personalizationLastUpdated?: number;
+};
+type ClawCountTerm = { index: number; buckets: Array<{ key: number; count: number }> };
+
+/** The terms to send, trimmed and each once (case-insensitive): answers name a term by its index here. */
+function scanTerms(raw: unknown): string[] {
+  const seen = new Set<string>();
+  return (Array.isArray(raw) ? raw : [])
+    .map((t) => String(t).trim())
+    .filter((t) => {
+      if (!t || seen.has(t.toLowerCase())) return false;
+      seen.add(t.toLowerCase());
+      return true;
+    });
+}
+
+/** The route's answer; a refusal keeps the backend's own message, which is what the agent read before the backend built the YQL. */
+async function clawVespa<T>(path: string, body?: unknown): Promise<T> {
+  try {
+    const init = body === undefined ? undefined : { method: "POST", body: JSON.stringify(body) };
+    return (await spacesFetch(path, init, undefined, { sessionFallback: false })) as T;
+  } catch (e) {
+    const json = /^Spaces API \d+: (\{.*\})$/s.exec(e instanceof Error ? e.message : "")?.[1];
+    let message: unknown;
+    try {
+      message = json ? (JSON.parse(json) as { error?: unknown }).error : undefined;
+    } catch {
+      /* a cut-off body keeps the original message */
+    }
+    throw typeof message === "string" && message ? new Error(message) : e;
   }
-  return { userId, workspaceId };
+}
+
+/** Fields without a value Claw could not open: an `ENC:`/`CC:` string that is still sealed must never be shown. */
+function openedFields(fields: Record<string, unknown>): Record<string, unknown> {
+  const sealed = (v: unknown): boolean => typeof v === "string" && (v.startsWith("ENC:") || v.startsWith("CC:"));
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(fields)) {
+    if (Array.isArray(v)) {
+      const kept = v.filter((x) => !sealed(x));
+      if (kept.length > 0) out[k] = kept;
+    } else if (!sealed(v)) out[k] = v;
+  }
+  return out;
+}
+
+const clawHitResult = (h: ClawHit) => transformHit({ relevance: h.relevance, fields: openedFields(h.fields) });
+
+/** A whole number from a tool argument; undefined when absent or not a number. */
+function intArg(v: unknown): number | undefined {
+  if (v == null) return undefined;
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.trunc(n) : undefined;
 }
 
 // ── spaces-vespa-search ──────────────────────────────────────────────────────
@@ -6627,7 +6654,7 @@ const spacesVespaSearch: ToolDef = {
     '  `{ "searchArea": "canvas", "filters": { "channelId": { "contains": "<channelId>" }, "createdDate": { "gte": "01/06/26" } } }`\n' +
     "- Messages about a topic in a channel:\n" +
     '  `{ "searchArea": "message", "query": "launch checklist", "filters": { "channelId": { "contains": "<channelId>" } } }`\n\n' +
-    "Only available when DIRECT_VESPA_SEARCH is enabled. Results come back citation-ready.",
+    "Results come back citation-ready.",
   inputSchema: {
     type: "object",
     properties: {
@@ -6722,10 +6749,7 @@ const spacesVespaSearch: ToolDef = {
     },
     required: ["searchArea"],
   },
-  async handler(args, ctx) {
-    if (!CONFIG.directVespaSearch) {
-      return err("spaces-vespa-search requires DIRECT_VESPA_SEARCH=true.");
-    }
+  async handler(args) {
     try {
       const searchArea = String(args["searchArea"] ?? "").trim();
       if (!searchArea) return err("searchArea is required.");
@@ -6742,8 +6766,13 @@ const spacesVespaSearch: ToolDef = {
           : args["groupOrder"] === "desc"
             ? ("desc" as const)
             : undefined;
-      const maxGroups = args["maxGroups"] != null ? Number(args["maxGroups"]) : undefined;
-      const hitsPerGroup = args["hitsPerGroup"] != null ? Number(args["hitsPerGroup"]) : undefined;
+      // The common slip ({ status: "OPEN" }) gets the example, not the contract's type error.
+      const flat = Object.entries(filters ?? {}).find(([, bag]) => !bag || typeof bag !== "object" || Array.isArray(bag));
+      if (flat) {
+        throw new Error(`Filter "${flat[0]}" must be an operator object, e.g. { in: [...] } or { contains: "..." }.`);
+      }
+      const maxGroups = intArg(args["maxGroups"]);
+      const hitsPerGroup = intArg(args["hitsPerGroup"]);
       const rawSort = args["sort"];
       const sort =
         rawSort &&
@@ -6756,68 +6785,51 @@ const spacesVespaSearch: ToolDef = {
                 (rawSort as Record<string, unknown>)["dir"] === "asc" ? ("asc" as const) : ("desc" as const),
             }
           : undefined;
-      const hits = Math.min(Math.max(Number(args["hits"] ?? 20), 0), 100);
-      const offset = Math.max(Number(args["offset"] ?? 0), 0);
+      const hits = Math.min(Math.max(intArg(args["hits"]) ?? 20, 0), 100);
+      const offset = Math.min(Math.max(intArg(args["offset"]) ?? 0, 0), 10_000);
       const rankProfile = args["rankProfile"] != null ? String(args["rankProfile"]) : undefined;
-      // `fields` — INTERNAL, deliberately absent from inputSchema.
-      //
-      // Column projection (`select <cols>` instead of `select *`), used by
-      // xyne-claw's prefetch to sample many hits for their channelId without
-      // dragging message bodies across the wire (60 hits: ~460KB -> ~20KB).
-      // It is NOT advertised to the model on purpose: it is a performance knob
-      // with no bearing on WHICH rows match, so exposing it would only add a
-      // dimension for the model to reason about and get wrong. The schema sets
-      // no top-level additionalProperties:false, so a caller that knows about
-      // it can pass it; everyone else gets full rows exactly as before.
-      // Entries are validated in buildYqlFromParams against the area's own
-      // columns — nothing raw reaches the YQL.
-      const fields = Array.isArray(args["fields"])
-        ? (args["fields"] as unknown[]).map(String).filter(Boolean)
-        : undefined;
 
-      // Tenant scope — every direct-Vespa query is confined to the caller's
-      // workspace, resolved from the user record (public.users). Refuse to run
-      // unscoped rather than risk crossing tenants.
-      const { userId: aclUserId, workspaceId } = await directVespaIdentity(ctx.userId);
-      if (!workspaceId)
-        return err("Could not resolve your workspaceId — cannot run a workspace-scoped search.");
-
-      // Build the YQL from structured params in CODE — throws on any validation
-      // failure (unknown area/field/op, bad date, invalid rankProfile), surfaced
-      // as a tool error. rankInputs are auto-supplied by queryDirect.
-      const built = buildYqlFromParams(
-        {
-          searchArea,
-          query,
-          ...(fields && fields.length > 0 ? { fields } : {}),
-          ...(filters ? { filters } : {}),
-          ...(docType ? { docType } : {}),
-          ...(groupBy ? { groupBy } : {}),
-          ...(groupOrder ? { groupOrder } : {}),
-          ...(maxGroups != null ? { maxGroups } : {}),
-          ...(hitsPerGroup != null ? { hitsPerGroup } : {}),
-          ...(sort ? { sort } : {}),
-          ...(rankProfile ? { rankProfile } : {}),
-          hits,
-        },
-        aclUserId,
-        workspaceId,
-      );
-
-      const data = await queryDirect(
-        built.yql,
-        built.query,
-        aclUserId,
+      const answer = await clawVespa<{
+        hits: ClawHit[];
+        groups?: Array<{ value: string; count: number; hits: ClawHit[] }>;
+        totalCount?: number;
+        truncated?: boolean;
+        yql: string;
+      }>("/api/vespaSearch/claw/areas/search", {
+        searchArea,
+        ...(query ? { query } : {}),
+        ...(filters ? { filters } : {}),
+        ...(docType ? { docType } : {}),
+        ...(groupBy ? { groupBy } : {}),
+        ...(groupOrder ? { groupOrder } : {}),
+        ...(maxGroups != null ? { maxGroups } : {}),
+        ...(hitsPerGroup != null ? { hitsPerGroup } : {}),
+        ...(sort ? { sort } : {}),
+        ...(rankProfile ? { rankProfile } : {}),
         hits,
         offset,
-        CONFIG.vespaQueryEndpoint,
-        built.rankProfile,
-        undefined,
-        workspaceId,
-        undefined,
-        built.summary,
-      );
-      return renderDirectResult(data, hits, offset, workspaceId);
+      });
+      const debug = { payloads: [{ stage: "direct", yql: answer.yql, vespaParams: {} }] };
+      const data: DirectSearchResponse = {
+        success: true,
+        data: answer.groups
+          ? {
+              grouped: true,
+              groups: answer.groups
+                .filter((g) => "value" in openedFields({ value: g.value }))
+                .map((g) => ({ groupValue: g.value, count: g.count, results: g.hits.map(clawHitResult) })),
+              debug,
+            }
+          : {
+              grouped: false,
+              results: answer.hits.map(clawHitResult),
+              ...(answer.totalCount !== undefined ? { totalCount: answer.totalCount } : {}),
+              debug,
+            },
+      };
+      const result = await renderDirectResult(data, hits, offset, callEnv("XYNE_SPACES_WORKSPACE_ID") ?? undefined);
+      if (answer.truncated) appendText(result, "\n\nSome hits were left out by the answer size limit; narrow the search or page with offset.");
+      return result;
     } catch (e) {
       return directError("vespa-search error", e);
     }
@@ -7184,9 +7196,8 @@ const spacesSavedViews: ToolDef = {
 // ── spaces-corpus-scan ───────────────────────────────────────────────────────
 // The probe tool (plan.md Step 2): real counts per time bucket, paired with the
 // same-scope corpus totals so trend/share questions never get answered from a
-// ranked sample. YQL construction + validation live in vespa-corpus-scan.ts
-// (pure, unit-tested); this handler fans the queries out through queryDirect,
-// which injects the ACL + workspace guards.
+// ranked sample. The backend builds and runs the queries (ACL + workspace
+// guards included); this handler computes the shares from its counts.
 const spacesCorpusScan: ToolDef = {
   name: "spaces-corpus-scan",
   description:
@@ -7214,8 +7225,7 @@ const spacesCorpusScan: ToolDef = {
     "last 24 months — pass scope.after explicitly for a longer window.\n" +
     "- Each term is a full corpus scan (one Vespa query per term + one for the denominator, run in parallel) — " +
     "prefer few, strong terms over many variants.\n" +
-    "- The executed YQL is echoed in the result and mirrored to the debug panel (_meta.debug), same as spaces-vespa-search.\n" +
-    "- Only available when DIRECT_VESPA_SEARCH is enabled.",
+    "- The executed YQL is echoed in the result and mirrored to the debug panel (_meta.debug), same as spaces-vespa-search.",
   inputSchema: {
     type: "object",
     properties: {
@@ -7253,76 +7263,28 @@ const spacesCorpusScan: ToolDef = {
     },
     required: ["searchArea", "terms", "bucket"],
   },
-  async handler(args, ctx) {
-    if (!CONFIG.directVespaSearch) {
-      return err("spaces-corpus-scan requires DIRECT_VESPA_SEARCH=true.");
-    }
+  async handler(args) {
     try {
-      const rawScope = (args["scope"] ?? {}) as CorpusScanScope;
-      const bucket = args["bucket"] as "year" | "month";
-
-      // Month buckets over ALL history are rarely wanted and multiply both the
-      // scan work and the output. Auto-bound an unbounded month scan to the
-      // last 24 months (dd/mm/yyyy — the format convertDateLiteralsToMs
-      // rewrites); a caller who really wants more passes scope.after.
-      let autoBounded = false;
-      if (bucket === "month" && !rawScope.after) {
-        const d = new Date(spacesNow() - 730 * 24 * 3600 * 1000);
-        rawScope.after = `01/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}`;
-        autoBounded = true;
-      }
-
-      const scan = validateCorpusScan({
+      const sent = scanTerms(args["terms"]);
+      const rawScope = args["scope"] && typeof args["scope"] === "object" ? (args["scope"] as { channels?: unknown }) : undefined;
+      const a = await clawVespa<{
+        area: string;
+        bucket: string;
+        scope: { after?: string; before?: string };
+        autoBounded: boolean;
+        terms: ClawCountTerm[];
+        totals: Array<{ key: number; count: number }>;
+        yql: { term: string; totals: string };
+      }>("/api/vespaSearch/claw/areas/corpus-scan", {
         searchArea: String(args["searchArea"] ?? ""),
-        terms: Array.isArray(args["terms"]) ? (args["terms"] as unknown[]).map(String) : [],
-        scope: rawScope,
-        bucket,
+        terms: sent,
+        ...(rawScope ? { scope: rawScope } : {}),
+        bucket: args["bucket"],
       });
 
-      const { userId: aclUserId, workspaceId } = await directVespaIdentity(ctx.userId);
-      if (!workspaceId)
-        return err("Could not resolve your workspaceId — cannot run a workspace-scoped scan.");
-
-      // One YQL per role: the per-term census (same YQL for every term, only the
-      // @query binding differs) and the term-free denominator.
-      const termYql = buildCorpusScanYql(scan, { withTerm: true });
-      const totalsYql = buildCorpusScanYql(scan, { withTerm: false });
-
-      // Debug parity with spaces-vespa-search: every executed query rides back
-      // on _meta.debug (stage/yql/vespaParams) for the dashboard's debug panel.
-      const debugPayloads: Array<{ stage: string; yql: string; vespaParams: Record<string, unknown> }> = [];
-
-      const runCount = async (stage: string, yql: string, query: string): Promise<Record<number, number>> => {
-        const res = await queryDirect(
-          yql,
-          query,
-          aclUserId,
-          0,
-          0,
-          CONFIG.vespaQueryEndpoint,
-          "unranked",
-          undefined,
-          workspaceId,
-        );
-        const executed = res.data.debug?.payloads?.[0];
-        debugPayloads.push({
-          stage,
-          yql: executed?.yql ?? yql,
-          vespaParams: executed?.vespaParams ?? { query },
-        });
-        const buckets: Record<number, number> = {};
-        for (const g of res.data.groups ?? []) {
-          const key = parseBucketKey(g.groupValue);
-          if (key !== null) buckets[key] = g.count;
-        }
-        return buckets;
-      };
-
-      const [corpusTotals, ...termBuckets] = await Promise.all([
-        runCount("corpus-scan: totals (denominator)", totalsYql, ""),
-        ...scan.terms.map((term) => runCount(`corpus-scan: term "${term}"`, termYql, termToQuery(term))),
-      ]);
-
+      const bucketCounts = (buckets: Array<{ key: number; count: number }>): Record<number, number> =>
+        Object.fromEntries(buckets.map((b) => [b.key, b.count]));
+      const corpusTotals = bucketCounts(a.totals);
       const counts: Record<string, Record<number, number>> = {};
       const shares: Record<string, Record<number, string>> = {};
       // Whole-window totals computed HERE so the model never sums buckets by
@@ -7330,33 +7292,46 @@ const spacesCorpusScan: ToolDef = {
       // the true total was 2,152. Any "how many total" number must come from
       // termTotals / windowTotal, not model arithmetic over the bucket rows.
       const termTotals: Record<string, number> = {};
-      scan.terms.forEach((term, i) => {
-        counts[term] = termBuckets[i] ?? {};
-        termTotals[term] = Object.values(counts[term]).reduce((a, b) => a + b, 0);
+      for (const { index, buckets } of a.terms) {
+        const term = sent[index] ?? String(index);
+        counts[term] = bucketCounts(buckets);
+        termTotals[term] = Object.values(counts[term]).reduce((x, y) => x + y, 0);
         const s: Record<number, string> = {};
         for (const [bucketKey, n] of Object.entries(counts[term])) {
-          const total = corpusTotals?.[Number(bucketKey)];
+          const total = corpusTotals[Number(bucketKey)];
           if (total && total > 0) s[Number(bucketKey)] = `${((n / total) * 100).toFixed(2)}%`;
         }
         shares[term] = s;
-      });
-      const windowTotal = Object.values(corpusTotals ?? {}).reduce((a, b) => a + b, 0);
+      }
+      const windowTotal = Object.values(corpusTotals).reduce((x, y) => x + y, 0);
 
-      const scopeNote = autoBounded
-        ? `\nNote: month scans are auto-bounded to the last 24 months (after=${scan.scope.after}); pass scope.after to override.`
+      const scopeNote = a.autoBounded
+        ? `\nNote: month scans are auto-bounded to the last 24 months (after=${a.scope.after}); pass scope.after to override.`
         : "";
-      const hasScope = Object.keys(scan.scope).length > 0;
+      const channels = Array.isArray(rawScope?.channels) && rawScope.channels.length > 0 ? { channels: rawScope.channels } : {};
+      const scope = { ...channels, ...a.scope };
+      const hasScope = Object.keys(scope).length > 0;
       const result = ok(
-        `Corpus scan over area "${scan.areaName}" (bucket: ${scan.bucket}; lexical match; ACL-scoped to you).\n` +
+        `Corpus scan over area "${a.area}" (bucket: ${a.bucket}; lexical match; ACL-scoped to you).\n` +
         `Counts are totals over ALL matching documents — not a sample. Compare shares, not raw counts.${scopeNote}\n` +
-        `Queries executed (${scan.terms.length} term + 1 denominator, identical scope):\n` +
-        `  term YQL:   ${termYql}\n` +
-        `  totals YQL: ${totalsYql}\n\n` +
-        JSON.stringify({ counts, termTotals, corpusTotals, windowTotal, shares, ...(hasScope ? { scope: scan.scope } : {}) }, null, 1),
+        `Queries executed (${a.terms.length} term + 1 denominator, identical scope):\n` +
+        `  term YQL:   ${a.yql.term}\n` +
+        `  totals YQL: ${a.yql.totals}\n\n` +
+        JSON.stringify({ counts, termTotals, corpusTotals, windowTotal, shares, ...(hasScope ? { scope } : {}) }, null, 1),
       );
       // Same channel spaces-vespa-search uses — the dashboard debug panel
       // reads _meta.debug; it never reaches the model's context.
-      return { ...result, _meta: { debug: { payloads: debugPayloads } } };
+      return {
+        ...result,
+        _meta: {
+          debug: {
+            payloads: [
+              { stage: "corpus-scan: term", yql: a.yql.term, vespaParams: {} },
+              { stage: "corpus-scan: totals (denominator)", yql: a.yql.totals, vespaParams: {} },
+            ],
+          },
+        },
+      };
     } catch (e) {
       return directError("corpus-scan error", e);
     }
@@ -7368,9 +7343,8 @@ const spacesCorpusScan: ToolDef = {
 // bounded, dated pack — the writer's only input and the verifier's closed set.
 // Dumb by design: caps per time-bucket (which forces spread across time),
 // deterministic oldest-first order within a bucket, dates on every row.
-// Query construction/validation live in vespa-evidence-pack.ts (pure,
-// unit-testable); this handler fans out through queryDirect (ACL + workspace
-// guards injected there).
+// The backend builds and runs the census and fetch queries (ACL + workspace
+// guards included); this handler assembles the pack rows.
 const spacesEvidencePack: ToolDef = {
   name: "spaces-evidence-pack",
   description:
@@ -7392,8 +7366,7 @@ const spacesEvidencePack: ToolDef = {
     "when history is longer, the NEWEST buckets win and the skip is reported in coverage.\n" +
     "- Terms follow corpus-scan semantics: lexical, exact phrase for multi-word terms, up to " +
     `${MAX_SCAN_TERMS} per call.\n` +
-    "- One call = one topic = one pack. Fan out calls per topic for a multi-topic spec.\n" +
-    "- Only available when DIRECT_VESPA_SEARCH is enabled.",
+    "- One call = one topic = one pack. Fan out calls per topic for a multi-topic spec.",
   inputSchema: {
     type: "object",
     properties: {
@@ -7425,79 +7398,59 @@ const spacesEvidencePack: ToolDef = {
     },
     required: ["searchArea", "topic", "terms", "bucket"],
   },
-  async handler(args, ctx) {
-    if (!CONFIG.directVespaSearch) {
-      return err("spaces-evidence-pack requires DIRECT_VESPA_SEARCH=true.");
-    }
+  async handler(args) {
     try {
-      const validated = validateEvidencePack({
+      const topic = String(args["topic"] ?? "").trim();
+      if (!topic) throw new Error("evidence-pack: spec.topic is required — packs are per-topic artifacts.");
+      const scope = args["scope"] && typeof args["scope"] === "object" ? (args["scope"] as Record<string, unknown>) : undefined;
+      const bucket = args["bucket"];
+      const sent = scanTerms(args["terms"]);
+      const termAt = (index: number) => sent[index] ?? String(index);
+
+      const a = await clawVespa<{
+        area: string;
+        timestampField: string;
+        perBucket: number;
+        terms: ClawCountTerm[];
+        fetches: Array<{ index: number; bucket: number; hits: ClawHit[] }>;
+        skipped: Array<{ index: number; bucket: number }>;
+        truncated?: boolean;
+        yql: { census: string; fetch: string };
+      }>("/api/vespaSearch/claw/areas/evidence-pack", {
         searchArea: String(args["searchArea"] ?? ""),
-        topic: String(args["topic"] ?? ""),
-        terms: Array.isArray(args["terms"]) ? (args["terms"] as unknown[]).map(String) : [],
-        ...(args["scope"] !== undefined ? { scope: args["scope"] as CorpusScanScope } : {}),
-        bucket: args["bucket"] as "year" | "month",
+        terms: sent,
+        ...(scope ? { scope } : {}),
+        bucket,
         ...(args["perBucket"] !== undefined ? { perBucket: Number(args["perBucket"]) } : {}),
       });
-      const { scan, topic, perBucket } = validated;
-
-      const { userId: aclUserId, workspaceId } = await directVespaIdentity(ctx.userId);
-      if (!workspaceId) return err("Could not resolve your workspaceId — cannot run a workspace-scoped extraction.");
-
-      const debugPayloads: Array<{ stage: string; yql: string; vespaParams: Record<string, unknown> }> = [];
-
-      // Phase 1 — discover which buckets have matches, per term (the same
-      // grouping census corpus-scan runs). This is what makes the fetch list
-      // finite and the coverage note honest.
-      const censusYql = buildCorpusScanYql(scan, { withTerm: true });
-      const termBucketCounts = await Promise.all(scan.terms.map(async term => {
-        const res = await queryDirect(censusYql, termToQuery(term), aclUserId, 0, 0, CONFIG.vespaQueryEndpoint, "unranked", undefined, workspaceId);
-        const executed = res.data.debug?.payloads?.[0];
-        debugPayloads.push({ stage: `evidence-pack census: "${term}"`, yql: executed?.yql ?? censusYql, vespaParams: executed?.vespaParams ?? {} });
-        const buckets: Record<number, number> = {};
-        for (const g of res.data.groups ?? []) {
-          const key = parseBucketKey(g.groupValue);
-          if (key !== null && g.count > 0) buckets[key] = g.count;
-        }
-        return buckets;
-      }));
+      const { perBucket, skipped } = a;
 
       const counts: Record<string, Record<number, number>> = {};
       const termTotals: Record<string, number> = {};
-      scan.terms.forEach((term, i) => {
-        counts[term] = termBucketCounts[i] ?? {};
-        termTotals[term] = Object.values(counts[term]).reduce((a, b) => a + b, 0);
-      });
+      for (const { index, buckets } of a.terms) {
+        const term = termAt(index);
+        counts[term] = Object.fromEntries(buckets.filter((b) => b.count > 0).map((b) => [b.key, b.count]));
+        termTotals[term] = Object.values(counts[term]).reduce((x, y) => x + y, 0);
+      }
 
-      // Phase 2 — build the fetch list (term × non-empty bucket), newest
-      // buckets first, hard-capped so one call can't become a query storm.
-      const fetchList: Array<{ term: string; bucketKey: number }> = [];
-      scan.terms.forEach(term => {
-        for (const key of Object.keys(counts[term] ?? {})) fetchList.push({ term, bucketKey: Number(key) });
-      });
-      fetchList.sort((a, b) => b.bucketKey - a.bucketKey);
-      const skipped = fetchList.splice(MAX_BUCKET_FETCHES);
-
-      const rowsNested = await Promise.all(fetchList.map(async ({ term, bucketKey }) => {
-        const yql = buildPackFetchYql(scan, bucketRange(bucketKey, scan.bucket));
-        const res = await queryDirect(yql, termToQuery(term), aclUserId, perBucket, 0, CONFIG.vespaQueryEndpoint, "unranked", undefined, workspaceId, true);
-        const executed = res.data.debug?.payloads?.[0];
-        debugPayloads.push({ stage: `evidence-pack fetch: "${term}" @ ${bucketKey}`, yql: executed?.yql ?? yql, vespaParams: executed?.vespaParams ?? {} });
-        const results = (!res.data.grouped ? res.data.results : []) ?? [];
-        return results.map(r => {
-          const raw = (r.rawFields ?? {}) as Record<string, unknown>;
-          const ts = Number(raw[scan.area.timestampField] ?? NaN);
+      const rowsNested = a.fetches.map(({ index, bucket: bucketKey, hits }) =>
+        hits.map((h) => {
+          const term = termAt(index);
+          const r = clawHitResult(h);
+          const ts = Number(h.fields[a.timestampField] ?? NaN);
+          const channelId = h.fields["channelId"];
           return {
             docId: r.id,
             date: formatIstDate(ts),
             _ts: Number.isFinite(ts) ? ts : 0,
-            area: scan.areaName,
-            channel: typeof raw["channelId"] === "string" && raw["channelId"] ? String(raw["channelId"]) : (r.title || undefined),
+            area: a.area,
+            channel: typeof channelId === "string" && channelId ? channelId : (r.title || undefined),
             term,
             bucket: bucketKey,
             snippet: toSnippet(r.context),
           };
-        });
-      }));
+        }),
+      );
 
       // Dedupe by docId (a doc matching two terms appears once, first term
       // wins), then order the pack oldest-first — the shape trend/timeline
@@ -7509,33 +7462,44 @@ const spacesEvidencePack: ToolDef = {
           seen.add(row.docId);
           return true;
         })
-        .sort((a, b) => a._ts - b._ts)
+        .sort((x, y) => x._ts - y._ts)
         .map(({ _ts, ...row }) => row);
 
       const coverage = {
-        bucketsFetched: fetchList.length,
+        bucketsFetched: a.fetches.length,
         bucketsSkipped: skipped.length,
         note: skipped.length > 0
-          ? `Fetch cap hit: the ${skipped.length} OLDEST term×bucket cells were not extracted (oldest skipped bucket: ${Math.min(...skipped.map(s => s.bucketKey))}). Narrow the scope or split the spec to cover them.`
+          ? `Fetch cap hit: the ${skipped.length} OLDEST term×bucket cells were not extracted (oldest skipped bucket: ${Math.min(...skipped.map(s => s.bucket))}). Narrow the scope or split the spec to cover them.`
           : "All non-empty buckets extracted.",
-        capNote: `Pack rows are capped at ${perBucket}/term/bucket (earliest-first) — the pack is a bounded SAMPLE of each bucket; counts/termTotals are the real totals.`,
+        capNote: `Pack rows are capped at ${perBucket}/term/bucket (earliest-first) — the pack is a bounded SAMPLE of each bucket; counts/termTotals are the real totals.` +
+          (a.truncated ? " Some rows were also left out by the answer size limit." : ""),
       };
 
-      const hasScope = Object.keys(scan.scope).length > 0;
+      const hasScope = !!scope && Object.keys(scope).length > 0;
       const result = ok(
-        `Evidence pack "${topic}" over area "${scan.areaName}" (bucket: ${scan.bucket}; cap ${perBucket}/term/bucket; deterministic oldest-first; lexical; ACL-scoped to you).\n` +
+        `Evidence pack "${topic}" over area "${a.area}" (bucket: ${String(bucket)}; cap ${perBucket}/term/bucket; deterministic oldest-first; lexical; ACL-scoped to you).\n` +
         `CONTRACT: write this JSON verbatim to a sandbox data file as the pack artifact. Writers cite only pack rows; ` +
         `numbers come from counts/termTotals (or sandbox code over them), never from tallying the capped pack.\n\n` +
         JSON.stringify({
           topic,
-          spec: { area: scan.areaName, terms: scan.terms, bucket: scan.bucket, perBucket, ...(hasScope ? { scope: scan.scope } : {}) },
+          spec: { area: a.area, terms: a.terms.map((t) => termAt(t.index)), bucket, perBucket, ...(hasScope ? { scope } : {}) },
           counts,
           termTotals,
           coverage,
           pack,
         }, null, 1),
       );
-      return { ...result, _meta: { debug: { payloads: debugPayloads } } };
+      return {
+        ...result,
+        _meta: {
+          debug: {
+            payloads: [
+              { stage: "evidence-pack census", yql: a.yql.census, vespaParams: {} },
+              { stage: "evidence-pack fetch", yql: a.yql.fetch, vespaParams: {} },
+            ],
+          },
+        },
+      };
     } catch (e) {
       return directError("evidence-pack error", e);
     }
@@ -9173,11 +9137,11 @@ export const tools: ToolDef[] = [
   // `spaces-search` and its `spaces-search-v2` fork are no longer listed: three
   // overlapping search tools made the model pick badly, and v2 was a partial
   // fork of v1 that no prompt or skill pointed at.
-  //
-  // NOTE: DIRECT_VESPA_SEARCH is now LOAD-BEARING. With it off there is no
-  // general search tool at all, where previously `spaces-search` covered that
-  // case — see the startup guard in this module.
-  ...(CONFIG.directVespaSearch ? [spacesVespaSearch, spacesCorpusScan, spacesEvidencePack] : []),
+  spacesVespaSearch,
+  spacesCorpusScan,
+  spacesEvidencePack,
+  // The run's user's own second brain (BRAIN_SEARCH; the backend's ENABLE_BRAIN_SEARCH too).
+  ...(CONFIG.brainSearch ? brainTools : []),
   // Benchmark-only (EnterpriseRAG-Bench). Catalogued ONLY on the bench lane —
   // its handler already refused elsewhere, but listing it put a fictional-corpus
   // search tool in every real agent's palette.
