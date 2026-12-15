@@ -264,6 +264,7 @@ const styles = StyleSheet.create({
     marginLeft: 'auto',
     paddingLeft: 12,
     ...TEXT_STYLE['body-sm'],
+    fontFamily: FONTS.normal,
   },
   chevron: {
     marginLeft: 6,

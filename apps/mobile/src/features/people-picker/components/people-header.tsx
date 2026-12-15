@@ -22,7 +22,7 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useCSSVariable } from 'uniwind';
 
-import { cssVar, TEXT_STYLE } from '@/src/design-system';
+import { cssVar, FONTS, TEXT_STYLE } from '@/src/design-system';
 import { SCREEN_HEADER_BAR_HEIGHT } from '@/src/features/screen-header';
 import { ChromeBlur } from '@/src/ui/chrome-blur';
 import { RollingCount } from '@/src/ui/rolling-count';
@@ -317,6 +317,7 @@ const styles = StyleSheet.create({
   },
   subtitle: {
     ...TEXT_STYLE['body-xs'],
+    fontFamily: FONTS.normal,
   },
   selectedLine: {
     flexDirection: 'row',
@@ -352,6 +353,7 @@ const styles = StyleSheet.create({
   searchInput: {
     flex: 1,
     ...TEXT_STYLE.body,
+    fontFamily: FONTS.normal,
     paddingVertical: 0,
   },
 });

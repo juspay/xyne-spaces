@@ -69,7 +69,9 @@ const VIEW_OPTIONS: readonly SegmentedControlOption<ActivityViewMode>[] = [
 ];
 
 function SectionLabel({ children }: { children: string }): ReactElement {
-  return <Text className='px-3 pb-2 pt-1 text-body-sm text-spaces-muted'>{children}</Text>;
+  return (
+    <Text className='px-3 pb-2 pt-1 text-body-sm font-normal text-spaces-muted'>{children}</Text>
+  );
 }
 
 /**

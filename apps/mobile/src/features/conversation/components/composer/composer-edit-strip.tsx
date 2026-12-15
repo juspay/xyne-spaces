@@ -68,7 +68,7 @@ function ComposerEditStripComponent(): ReactElement | null {
         className='justify-center active:opacity-pressed'
         style={CANCEL_STYLE}
       >
-        <Text className='text-body text-spaces-link'>Cancel</Text>
+        <Text className='text-body font-normal text-spaces-link'>Cancel</Text>
       </Pressable>
     </Animated.View>
   );

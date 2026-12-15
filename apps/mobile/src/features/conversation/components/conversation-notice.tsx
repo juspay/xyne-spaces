@@ -41,7 +41,9 @@ export const ConversationNotice = memo(function ConversationNotice({
       >
         {title}
       </Text>
-      {detail ? <Text className='text-center text-body-sm text-spaces-muted'>{detail}</Text> : null}
+      {detail ? (
+        <Text className='text-center text-body-sm font-normal text-spaces-muted'>{detail}</Text>
+      ) : null}
       {onRetry ? (
         <Pressable
           accessibilityRole='button'

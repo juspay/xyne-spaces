@@ -208,7 +208,7 @@ export function ChannelInfoIdentity({
             entering={SUBTITLE_IN}
             exiting={SUBTITLE_OUT}
             numberOfLines={1}
-            className='text-body-sm text-spaces-muted'
+            className='text-body-sm font-normal text-spaces-muted'
             style={styles.subtitle}
           >
             {subtitle}
@@ -232,7 +232,7 @@ export function ChannelInfoIdentity({
         >
           <Text
             numberOfLines={CHANNEL_INFO_DESCRIPTION_MAX_LINES}
-            className='text-center text-body-sm text-spaces-foreground'
+            className='text-center text-body-sm font-normal text-spaces-foreground'
           >
             {description}
           </Text>

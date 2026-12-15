@@ -286,11 +286,11 @@ const ReactorRow = memo(function ReactorRow({
     >
       <PersonFace userId={row.userId} size={REACTIONS_AVATAR_SIZE} />
       <View className='min-w-0 flex-1' style={styles.names}>
-        <Text className='text-body text-spaces-foreground' numberOfLines={1}>
+        <Text className='text-body font-normal text-spaces-foreground' numberOfLines={1}>
           {row.name}
         </Text>
         {isRemovable ? (
-          <Text className='text-body-xs text-spaces-subtle' numberOfLines={1}>
+          <Text className='text-body-xs font-normal text-spaces-subtle' numberOfLines={1}>
             Tap to remove
           </Text>
         ) : null}

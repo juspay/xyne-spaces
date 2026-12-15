@@ -13,7 +13,7 @@ import Animated, {
 import { scheduleOnRN } from 'react-native-worklets';
 import { useCSSVariable } from 'uniwind';
 
-import { TEXT_STYLE, cssVar } from '@/src/design-system';
+import { FONTS, TEXT_STYLE, cssVar } from '@/src/design-system';
 import { haptics } from '@/src/utils/haptics';
 
 import {
@@ -297,6 +297,7 @@ const styles = StyleSheet.create({
   },
   label: {
     ...TEXT_STYLE.h3,
+    fontFamily: FONTS.normal,
   },
   line: {
     position: 'absolute',

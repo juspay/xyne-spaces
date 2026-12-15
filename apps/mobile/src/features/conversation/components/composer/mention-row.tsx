@@ -82,7 +82,7 @@ export const MentionRow = memo(function MentionRow({
           {title.after}
         </Text>
         {subtitle === null ? null : (
-          <Text numberOfLines={1} className='text-body-sm text-spaces-muted'>
+          <Text numberOfLines={1} className='text-body-sm font-normal text-spaces-muted'>
             {subtitle}
           </Text>
         )}

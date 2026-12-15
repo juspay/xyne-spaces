@@ -33,11 +33,11 @@ export function DeleteSectionView(): ReactElement {
         <Text className='pb-3 text-h2 font-semibold text-spaces-foreground'>
           Delete this section?
         </Text>
-        <Text className='pb-3 text-body text-spaces-foreground'>
+        <Text className='pb-3 text-body font-normal text-spaces-foreground'>
           Any channels you added to <Text className='font-semibold'>{section?.name ?? ''}</Text>{' '}
           will move back to the Channels list.
         </Text>
-        <Text className='text-body text-spaces-muted'>
+        <Text className='text-body font-normal text-spaces-muted'>
           Don&apos;t worry — deleting this section won&apos;t remove you from any channels.
         </Text>
       </View>

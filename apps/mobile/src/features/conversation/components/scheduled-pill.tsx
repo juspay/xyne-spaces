@@ -49,7 +49,7 @@ export const ScheduledPill = memo(function ScheduledPill({
       style={styles.pill}
     >
       <Clock size={SCHEDULED_PILL_ICON_SIZE} color={colorOf(mutedToken)} />
-      <Text numberOfLines={1} className='shrink text-body-xs text-spaces-muted'>
+      <Text numberOfLines={1} className='shrink text-body-xs font-normal text-spaces-muted'>
         {scheduledPillLabel(upcomingCount, next, now)}
       </Text>
       <ChevronRight size={SCHEDULED_PILL_ICON_SIZE} color={colorOf(subtleToken)} />

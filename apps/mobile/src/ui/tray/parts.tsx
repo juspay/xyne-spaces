@@ -61,7 +61,7 @@ export function OptionRow({
           {label}
         </Text>
         {description !== undefined ? (
-          <Text numberOfLines={1} className='text-body-xs text-spaces-muted'>
+          <Text numberOfLines={1} className='text-body-xs font-normal text-spaces-muted'>
             {description}
           </Text>
         ) : null}
@@ -74,7 +74,7 @@ export function OptionRow({
 /** The small muted line that opens a view: "Move #x to", "Native App". */
 export function TrayTitle({ children }: { children: string }): ReactElement {
   return (
-    <Text numberOfLines={1} className='px-3 pb-2 text-body-sm text-spaces-muted'>
+    <Text numberOfLines={1} className='px-3 pb-2 text-body-sm font-normal text-spaces-muted'>
       {children}
     </Text>
   );
@@ -100,7 +100,7 @@ export function BackHeader({ title, onBack }: { title: string; onBack: () => voi
       >
         <ChevronLeft size={ICON_SIZE.md} color={foreground} strokeWidth={2} />
       </Pressable>
-      <Text numberOfLines={1} className='flex-1 pl-3 text-body-sm text-spaces-muted'>
+      <Text numberOfLines={1} className='flex-1 pl-3 text-body-sm font-normal text-spaces-muted'>
         {title}
       </Text>
     </View>

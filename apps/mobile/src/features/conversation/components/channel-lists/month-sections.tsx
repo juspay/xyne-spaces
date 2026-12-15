@@ -63,7 +63,7 @@ export function MonthSections<T>({
     <View>
       {sections.map(section => (
         <View key={section.key}>
-          <Text className='text-body-sm text-spaces-subtle' style={styles.header}>
+          <Text className='text-body-sm font-normal text-spaces-subtle' style={styles.header}>
             {section.label}
           </Text>
           <ChannelInfoGroup dividerInset={dividerInset} style={styles.card}>

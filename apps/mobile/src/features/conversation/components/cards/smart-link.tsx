@@ -192,7 +192,7 @@ function Chip({
       </Text>
       {detail ? (
         <Text
-          className='shrink text-body-sm text-spaces-muted'
+          className='shrink text-body-sm font-normal text-spaces-muted'
           style={SMART_LINK_DETAIL_TEXT_STYLE}
           numberOfLines={1}
         >

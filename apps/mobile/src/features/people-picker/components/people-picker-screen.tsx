@@ -133,7 +133,7 @@ function NoPeople({ searching }: { searching: boolean }): ReactElement {
       <Text className='mb-1 text-h4 font-medium text-spaces-foreground'>
         {searching ? 'No one found' : 'No one to add yet'}
       </Text>
-      <Text className='text-center text-body-sm text-spaces-muted'>
+      <Text className='text-center text-body-sm font-normal text-spaces-muted'>
         {searching ? 'Try another name or email.' : 'People in your workspace will show up here.'}
       </Text>
     </View>

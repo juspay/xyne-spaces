@@ -148,7 +148,7 @@ export const BubbleAnswerToast = memo(function BubbleAnswerToast({
             <Text className='text-body-sm font-medium text-spaces-foreground' numberOfLines={1}>
               {who}
             </Text>
-            <Text className='text-body-xs text-spaces-muted' numberOfLines={1}>
+            <Text className='text-body-xs font-normal text-spaces-muted' numberOfLines={1}>
               {title}
             </Text>
           </View>

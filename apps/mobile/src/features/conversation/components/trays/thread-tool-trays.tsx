@@ -199,7 +199,7 @@ export function ThreadContextTray({
               <Text
                 maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
                 className={cn(
-                  'text-body-sm',
+                  'text-body-sm font-normal',
                   isOn ? 'font-medium text-spaces-accent-foreground' : 'text-spaces-foreground',
                 )}
               >
@@ -220,7 +220,7 @@ export function ThreadContextTray({
             className='active:opacity-pressed'
             style={styles.note}
           >
-            <Text className='text-body-sm text-spaces-link'>Clear</Text>
+            <Text className='text-body-sm font-normal text-spaces-link'>Clear</Text>
           </Pressable>
         ) : null}
       </View>
@@ -245,7 +245,7 @@ export function ThreadContextTray({
               <Text
                 numberOfLines={1}
                 maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
-                className='shrink text-body-sm text-spaces-foreground'
+                className='shrink text-body-sm font-normal text-spaces-foreground'
               >
                 {item.title}
               </Text>

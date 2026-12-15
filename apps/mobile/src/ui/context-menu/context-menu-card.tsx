@@ -10,7 +10,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { TEXT_STYLE } from '@/src/design-system';
+import { FONTS, TEXT_STYLE } from '@/src/design-system';
 import { OVERLAY_BORDER_WIDTH, useOverlayBorderColor } from '@/src/ui/overlay-border';
 import { Portal } from '@/src/components/primitives/portal';
 import { TAB_OVERLAY_PORTAL_HOST } from '@/src/components/tab-pager/tab-overlay-portal';
@@ -184,6 +184,7 @@ const styles = StyleSheet.create({
   },
   label: {
     ...TEXT_STYLE['body-sm'],
+    fontFamily: FONTS.normal,
     height: MENU_LABEL_HEIGHT,
     lineHeight: MENU_LABEL_HEIGHT,
     paddingHorizontal: 18,

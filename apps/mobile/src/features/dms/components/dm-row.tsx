@@ -118,7 +118,7 @@ function Preview(): ReactElement {
     <Text
       numberOfLines={DM_PREVIEW_LINES}
       ellipsizeMode='tail'
-      className='text-body-sm text-spaces-muted'
+      className='text-body-sm font-normal text-spaces-muted'
     >
       {text ?? ''}
     </Text>
@@ -147,7 +147,7 @@ function Timestamp(): ReactElement {
   return (
     <Text
       className={cn(
-        'text-body-xs',
+        'text-body-xs font-normal',
         isUnread ? 'font-semibold text-spaces-accent' : 'text-spaces-muted',
       )}
     >

@@ -121,7 +121,7 @@ export function PersonRowFrame({
           {person.name}
         </Text>
         {person.email ? (
-          <Text numberOfLines={1} className='mt-0.5 text-body-xs text-spaces-muted'>
+          <Text numberOfLines={1} className='mt-0.5 text-body-xs font-normal text-spaces-muted'>
             {person.email}
           </Text>
         ) : null}

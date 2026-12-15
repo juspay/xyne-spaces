@@ -58,7 +58,7 @@ function ComposerAlsoSendRowComponent(): ReactElement | null {
     >
       <View className='shrink flex-row items-center' style={ROW_STYLE}>
         <Checkbox checked={checked} />
-        <Text className='shrink text-body-sm text-spaces-muted' numberOfLines={1}>
+        <Text className='shrink text-body-sm font-normal text-spaces-muted' numberOfLines={1}>
           {label}
         </Text>
       </View>
