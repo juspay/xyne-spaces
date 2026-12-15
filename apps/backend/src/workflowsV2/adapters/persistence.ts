@@ -14,6 +14,7 @@
  *   step_records     -> workflow.workflow_steps       (node-paths in `stepName`)
  *   folders          -> workflow.workflow_folders
  *   credentials      -> workflow.workflow_credentials
+ *   trigger_drafts   -> workflow.workflow_trigger_drafts (owner-scoped by XyneFilter.userId)
  *
  * Tenant scoping is belt-and-braces. `db` already ANDs `{ workspaceId }` onto every
  * read and stamps it on insert (see `database/tenant/`), and this adapter ALSO pushes
@@ -25,6 +26,7 @@
  * @see docs/guidelines/workflows/PERSISTENCE.md
  */
 import type {
+  AuditEntry,
   AuthSpecificValues,
   CreateCredentialInput,
   CredentialAuthType,
@@ -45,12 +47,16 @@ import type {
   PersistenceAdapter,
   ResolvedCredential,
   ResourceAttributes,
+  ScreenAnsweredData,
   StepRecord,
+  TriggerDraftRecord,
+  TriggerDraftWithWorkflow,
   WorkflowContext,
   WorkflowRecord,
 } from '@xyne/workflow-sdk';
 import { GateCategory } from '@xyne/workflow-sdk';
 import { validateCredentialAuth, validateCredentialValues, WorkflowStatus } from '@xyne/workflow-sdk';
+import type { ApprovalAnalyticsResult } from '@xyne/workflow-sdk/client';
 import type { ResumePayload } from '@xyne/workflow-sdk/common';
 import type { ConversationFact } from '@xyne/workflow-sdk/conversational-flow';
 import type { Prisma } from '@prisma/client';
@@ -62,6 +68,7 @@ import {
   listAllFoldersQuery,
   countWorkflowsInFolderQuery,
   getExecutionQuery,
+  workspaceForExecution,
 } from '@/bypassAcl/workflowServices';
 import { triggerTypeToEventType } from '@/automations/types/workflow-adapter';
 import {
@@ -89,12 +96,24 @@ import {
   toCredentialSummary,
   toExecutionRecord,
   toFolderRecord,
+  toAuditEntry,
   toStepRecord,
+  toTriggerDraftRecord,
   toWorkflowRecord,
 } from '../utils';
 import { createExecutionTx } from '@/bypassAcl/transactions/adaptersPersistence';
 
 // ─── Adapter ─────────────────────────────────────────────────────────────────
+
+/** A deleted workflow is ARCHIVED, and hiding it from every list is this adapter's job (the SDK's contract). */
+const NOT_ARCHIVED = { status: { not: WorkflowStatus.ARCHIVED } } as const;
+
+/** The caller's own drafts, of workflows not deleted: a deleted workflow's drafts can be neither seen nor run. */
+const ownLiveDrafts = (filter: XyneFilter): Prisma.WorkflowTriggerDraftWhereInput => ({
+  workspaceId: filter.workspaceId,
+  userId: filter.userId,
+  workflow: { workspaceId: filter.workspaceId, ...WORKFLOWS_SCOPE, ...NOT_ARCHIVED },
+});
 
 /** An execution parked on something external — the state an approval waits in. */
 const EXECUTION_EXTERNAL_WAIT = 'EXTERNAL_WAIT';
@@ -173,6 +192,7 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
       where: {
         workspaceId: filter.workspaceId,
         ...WORKFLOWS_SCOPE,
+        ...NOT_ARCHIVED,
         ...(page.folderId !== undefined ? { folderId: page.folderId } : {}),
         ...(seek ? seekTimeDesc(seek) : {}),
       },
@@ -490,7 +510,7 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
   ): Promise<{ total: number; byFolder: Record<string, { total: number; active: number }> }> {
     const grouped = await db.workflow.groupBy({
       by: ['folderId', 'status'],
-      where: { workspaceId: filter.workspaceId, ...WORKFLOWS_SCOPE },
+      where: { workspaceId: filter.workspaceId, ...WORKFLOWS_SCOPE, ...NOT_ARCHIVED },
       _count: { _all: true },
     });
 
@@ -729,6 +749,7 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
       limit?: number;
       cursor?: string;
       folderId?: string;
+      sourceExecutionId?: string;
     },
   ): Promise<{ items: ExecutionRecord[]; nextCursor?: string }> {
     const { limit } = params;
@@ -742,6 +763,10 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
         },
         ...(params.workflowId !== undefined ? { workflowId: params.workflowId } : {}),
         ...(params.status !== undefined ? { status: params.status } : {}),
+        // A rerun is stored as a child of the run it reran (createExecutionTx).
+        ...(params.sourceExecutionId !== undefined
+          ? { parentWorkflowExecutionId: params.sourceExecutionId, tag: 'rerun' }
+          : {}),
         ...(params.cursor !== undefined ? { createdAt: { lt: decodeCursor(params.cursor) } } : {}),
       },
       include: {
@@ -1101,6 +1126,155 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
   /** DEFERRED — see {@link getStaticData}. */
   async deleteStaticData(_workflowId: string, _key: string): Promise<void> {
     return notBacked('deleteStaticData', 'the DEDUP step is not supported in this deployment');
+  }
+
+  // ── Audit trail ──────────────────────────────────────────────────────────────
+
+  /**
+   * Stored under the run's own workspace, resolved from the run (a cron or event start has no
+   * session to take it from). A failure throws: the runtime then refuses the action it records.
+   */
+  async appendAuditEntry(entry: AuditEntry): Promise<void> {
+    const workspaceId = await workspaceForExecution(entry.executionId);
+    if (!workspaceId) throw new Error(`Execution ${entry.executionId} not found`);
+    // An id already stored is left as it is: a retried action writes the same id (the SDK's contract).
+    await db.workflowAuditEntry.createMany({
+      data: [
+        {
+          id: entry.id,
+          workspaceId,
+          executionId: entry.executionId,
+          workflowId: entry.workflowId,
+          kind: entry.kind,
+          at: entry.at,
+          actor: entry.actor === null ? null : JSON.stringify(entry.actor),
+          data: JSON.stringify(entry.data),
+        },
+      ],
+      skipDuplicates: true,
+    });
+  }
+
+  /** Oldest first. The runtime has already checked the caller may read the run. */
+  async listAuditEntries(executionId: string): Promise<AuditEntry[]> {
+    const rows = await db.workflowAuditEntry.findMany({ where: { executionId }, orderBy: [{ at: 'asc' }, { id: 'asc' }] });
+    return rows.map(toAuditEntry);
+  }
+
+  /**
+   * Home's approval figures, from the audit trail: one screen_answered entry per answer a person
+   * gave (webhook and schedule answers have no actor). A v1 entry has no deadline, so it counts
+   * towards time to decide only.
+   */
+  async getApprovalAnalytics(filter: XyneFilter, params: { since: Date }): Promise<ApprovalAnalyticsResult> {
+    const rows = await db.workflowAuditEntry.findMany({
+      where: { workspaceId: filter.workspaceId, kind: 'screen_answered', at: { gte: params.since }, actor: { not: null } },
+      select: { at: true, data: true },
+    });
+    let onTime = 0;
+    let late = 0;
+    let decisions = 0;
+    let waitedMs = 0;
+    for (const row of rows) {
+      const data = JSON.parse(row.data) as ScreenAnsweredData;
+      if (data.waitedMs !== null) {
+        decisions += 1;
+        waitedMs += data.waitedMs;
+      }
+      if (data.v !== 2) continue;
+      if (data.dueAt !== null && row.at > new Date(data.dueAt)) late += 1;
+      else onTime += 1;
+    }
+    return { onTime, late, avgDecisionMs: decisions === 0 ? null : Math.round(waitedMs / decisions), decisions };
+  }
+
+  // ── Trigger drafts ───────────────────────────────────────────────────────────
+  // A draft is its owner's alone: every read is scoped to the filter's workspace AND user.
+
+  async listTriggerDrafts(filter: XyneFilter, workflowId: string): Promise<TriggerDraftRecord[]> {
+    const rows = await db.workflowTriggerDraft.findMany({
+      where: { ...ownLiveDrafts(filter), workflowId },
+      orderBy: { modifiedAt: 'desc' },
+    });
+    return rows.map(toTriggerDraftRecord);
+  }
+
+  async listMyTriggerDrafts(filter: XyneFilter): Promise<TriggerDraftWithWorkflow[]> {
+    const rows = await db.workflowTriggerDraft.findMany({
+      where: ownLiveDrafts(filter),
+      include: { workflow: true },
+      orderBy: { modifiedAt: 'desc' },
+    });
+    return rows.map(({ workflow, ...draft }) => ({
+      draft: toTriggerDraftRecord(draft),
+      workflow: { ...toWorkflowRecord(workflow), config: null },
+      workflowName: readNameFromMetadata(workflow.metadata) ?? workflow.id,
+    }));
+  }
+
+  async getTriggerDraft(filter: XyneFilter, draftId: string): Promise<TriggerDraftRecord | null> {
+    const row = await db.workflowTriggerDraft.findFirst({ where: { ...ownLiveDrafts(filter), id: draftId } });
+    return row ? toTriggerDraftRecord(row) : null;
+  }
+
+  async createTriggerDraft(
+    filter: XyneFilter,
+    data: { workflowId: string; name: string | null; data: Record<string, unknown>; attributes: ResourceAttributes<'workflow'> },
+  ): Promise<string> {
+    const now = new Date();
+    const row = await db.workflowTriggerDraft.create({
+      data: {
+        workspaceId: filter.workspaceId,
+        userId: filter.userId,
+        workflowId: data.workflowId,
+        name: data.name,
+        data: JSON.stringify(data.data),
+        createdAt: now,
+        modifiedAt: now,
+      },
+      select: { id: true },
+    });
+    return row.id;
+  }
+
+  async updateTriggerDraft(draftId: string, patch: { name: string | null; data: Record<string, unknown> }): Promise<void> {
+    await db.workflowTriggerDraft.updateMany({
+      where: { id: draftId },
+      data: { name: patch.name, data: JSON.stringify(patch.data), modifiedAt: new Date() },
+    });
+  }
+
+  async removeTriggerDraft(draftId: string): Promise<void> {
+    await db.workflowTriggerDraft.deleteMany({ where: { id: draftId } });
+  }
+
+  /** Of two concurrent takes only one deletes the row (count 1), so one draft starts at most one run. */
+  async takeTriggerDraft(filter: XyneFilter, draftId: string): Promise<TriggerDraftRecord | null> {
+    const row = await db.workflowTriggerDraft.findFirst({ where: { ...ownLiveDrafts(filter), id: draftId } });
+    if (!row) return null;
+    const { count } = await db.workflowTriggerDraft.deleteMany({
+      where: { id: draftId, workspaceId: filter.workspaceId, userId: filter.userId },
+    });
+    return count === 1 ? toTriggerDraftRecord(row) : null;
+  }
+
+  async restoreTriggerDraft(
+    filter: XyneFilter,
+    draft: TriggerDraftRecord,
+    _attributes: ResourceAttributes<'workflow'>,
+  ): Promise<void> {
+    await db.workflowTriggerDraft.create({
+      data: {
+        id: draft.id,
+        workspaceId: filter.workspaceId,
+        userId: filter.userId,
+        workflowId: draft.workflowId,
+        name: draft.name ?? null,
+        data: JSON.stringify(draft.data),
+        createdAt: draft.createdAt,
+        modifiedAt: draft.modifiedAt,
+      },
+    });
   }
 
   /**

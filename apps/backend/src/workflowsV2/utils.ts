@@ -1,4 +1,5 @@
 import type {
+  AuditEntry,
   CredentialAuthType,
   CredentialStatus,
   CredentialSummary,
@@ -6,10 +7,11 @@ import type {
   ExecutionRecord,
   FolderRecord,
   StepRecord,
+  TriggerDraftRecord,
   WorkflowRecord,
 } from '@xyne/workflow-sdk';
-import { GateCategory } from '@xyne/workflow-sdk';
-import type { Workflow, WorkflowFolder } from '@prisma/client';
+import { GateCategory, parseAuditKindData } from '@xyne/workflow-sdk';
+import type { Workflow, WorkflowAuditEntry, WorkflowFolder, WorkflowTriggerDraft } from '@prisma/client';
 import { DEFAULT_FOLDER_ID } from './constants';
 import type { XyneResourceAttrs } from './types';
 
@@ -137,6 +139,27 @@ export const toFolderRecord = (row: WorkflowFolder): FolderRecord => ({
   metadata: row.metadata,
   parentId: row.parentId,
   attributes: { workspaceId: row.workspaceId } satisfies XyneResourceAttrs,
+});
+
+/** A stored entry, its kind and data checked against the SDK's schema as they are read back. */
+export const toAuditEntry = (row: WorkflowAuditEntry): AuditEntry =>
+  ({
+    id: row.id,
+    executionId: row.executionId,
+    workflowId: row.workflowId,
+    at: row.at,
+    actor: row.actor === null ? null : (JSON.parse(row.actor) as { userId: string }),
+    ...parseAuditKindData(row.id, { kind: row.kind, data: JSON.parse(row.data) as unknown }),
+  }) as AuditEntry;
+
+/** `name` absent means unnamed, as the SDK's record has it. */
+export const toTriggerDraftRecord = (row: WorkflowTriggerDraft): TriggerDraftRecord => ({
+  id: row.id,
+  workflowId: row.workflowId,
+  ...(row.name !== null ? { name: row.name } : {}),
+  data: JSON.parse(row.data) as Record<string, unknown>,
+  createdAt: row.createdAt,
+  modifiedAt: row.modifiedAt,
 });
 
 export const toExecutionRecord = (
