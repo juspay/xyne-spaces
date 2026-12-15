@@ -7,15 +7,14 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import Svg, { Circle, Line } from 'react-native-svg';
-import { useCSSVariable, useUniwind } from 'uniwind';
+import { useCSSVariable } from 'uniwind';
 
-import { white } from '@/src/design-system';
+import { cssVar, white } from '@/src/design-system';
 
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 const AnimatedLine = Animated.createAnimatedComponent(Line);
 
 const DEFAULT_SIZE = 20;
-const RESTING_COLOR = { light: '#B3B3B3', dark: '#606060' } as const;
 
 const CHECK_TIMING = { duration: 200, easing: Easing.bezier(0, 0, 0.58, 1) };
 
@@ -46,7 +45,7 @@ export type CheckboxProps = {
   checked: boolean;
   /** The box's side. Default 20. */
   size?: number;
-  /** The resting ring. */
+  /** The resting ring. Default: the theme's subtle colour. */
   color?: string;
   /** The fill once checked. Default: the theme accent. */
   checkedColor?: string;
@@ -83,8 +82,8 @@ export function Checkbox({
   cutoutColor,
   style,
 }: CheckboxProps): ReactElement {
-  const { theme } = useUniwind();
   const accent = useCSSVariable('--color-spaces-accent') as string;
+  const subtle = useCSSVariable(cssVar('subtle')) as string;
   const onAccent =
     (useCSSVariable('--color-spaces-accent-foreground') as string | undefined) ?? white[100];
 
@@ -167,7 +166,7 @@ export function Checkbox({
             cy={centre}
             r={size / 2 - RING_INSET}
             fill='none'
-            stroke={color ?? RESTING_COLOR[theme === 'dark' ? 'dark' : 'light']}
+            stroke={color ?? subtle}
             strokeWidth={RING_WIDTH}
           />
         )}

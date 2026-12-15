@@ -1,1 +1,1 @@
-export { default as StarIcon, STAR_COLOR } from './star-icon';
+export { default as StarIcon } from './star-icon';

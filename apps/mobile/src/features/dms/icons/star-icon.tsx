@@ -1,18 +1,19 @@
 import * as React from 'react';
 import Svg, { Path, type SvgProps } from 'react-native-svg';
+import { useCSSVariable } from 'uniwind';
 
-import { ICON_SIZE } from '@/src/design-system';
+import { cssVar, ICON_SIZE } from '@/src/design-system';
 
-export const STAR_COLOR = '#F5B301';
-
+/** A star, in the theme's warning colour unless given another. */
 function StarIcon({
   width = ICON_SIZE.sm,
   height = ICON_SIZE.sm,
-  color = STAR_COLOR,
+  color,
   strokeWidth = 1.26667,
   ...props
 }: SvgProps): React.ReactElement {
-  const paint = props.fill ?? color;
+  const warning = useCSSVariable(cssVar('warning')) as string;
+  const paint = props.fill ?? color ?? warning;
 
   return (
     <Svg width={width} height={height} viewBox='0 0 16 16' fill='none' {...props}>

@@ -8,12 +8,13 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import Svg, { Circle } from 'react-native-svg';
-import { useCSSVariable, useUniwind } from 'uniwind';
+import { useCSSVariable } from 'uniwind';
+
+import { cssVar } from '@/src/design-system';
 
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
 const DEFAULT_SIZE = 20;
-const RESTING_COLOR = { light: '#B3B3B3', dark: '#606060' } as const;
 
 const SELECT_TIMING = { duration: 200, easing: Easing.inOut(Easing.sin) };
 
@@ -25,7 +26,7 @@ export type RadioProps = {
   checked: boolean;
   /** The ring's outer diameter. Default 20. */
   size?: number;
-  /** The ring, and the fill while unchecked. */
+  /** The ring, and the fill while unchecked. Default: the theme's subtle colour. */
   color?: string;
   /** The ring and the dot once checked. Default: the theme accent. */
   checkedColor?: string;
@@ -52,9 +53,9 @@ export function Radio({
   checkedColor,
   style,
 }: RadioProps): ReactElement {
-  const { theme } = useUniwind();
   const accent = useCSSVariable('--color-spaces-accent') as string;
-  const resting = color ?? RESTING_COLOR[theme === 'dark' ? 'dark' : 'light'];
+  const subtle = useCSSVariable(cssVar('subtle')) as string;
+  const resting = color ?? subtle;
   const chosen = checkedColor ?? accent;
 
   const progress = useSharedValue(checked ? 1 : 0);

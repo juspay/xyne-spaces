@@ -38,7 +38,7 @@ export function useGlassColors(): GlassColors {
     shadow: String(shadow),
     // White light on the edge: faint on dark glass, the top twice the bottom;
     // full on light glass, where the shadow does the outlining.
-    rimTop: isDark ? 'rgba(255, 255, 255, 0.157)' : white[100],
+    rimTop: isDark ? white[16] : white[100],
     rimBottom: isDark ? white[8] : white[100],
   };
 }
