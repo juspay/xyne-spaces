@@ -34,8 +34,11 @@ export function EncryptionBootstrapProvider({
       isReady: state.isReady,
       error: state.error,
       fromSavedSetup: state.fromSavedSetup,
+      verification: state.verification,
       reset: state.reset,
       revalidate: state.revalidate,
+      submitVerificationCode: state.submitVerificationCode,
+      resendVerificationCode: state.resendVerificationCode,
     }),
     [state],
   );

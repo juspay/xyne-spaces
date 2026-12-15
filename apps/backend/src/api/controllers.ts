@@ -126,7 +126,7 @@ export { xyneAIControllerV2 } from '@/controllers/xyneAIControllerV2';
 export { zohoUploadController } from '@/controllers/zohoUploadController';
 export { backfillProvisionWorkspaces, encryptionManifest } from '@/api/sealing/sealing.controller';
 export { listMerchants } from '@/api/merchants/merchants.controller';
-export { transitConfig, transitRegister, transitServerKeys } from '@/api/transit/transit.controller';
+export { transitConfig, transitRegister, transitRegisterResend, transitRegisterVerify, transitServerKeys } from '@/api/transit/transit.controller';
 export { draftAttachmentController } from '@/controllers/draftAttachmentController';
 export { AuditLogController } from '@/controllers/auditLogController';
 export { BoardConfigCopyController } from '@/controllers/boardConfigCopyController';
@@ -155,7 +155,7 @@ export { listClawDesks, queryDeskMetrics } from '@/api/desk-metrics/claw/claw.co
 export { clawChannelInfo, clawListChannels } from '@/api/channels/claw/claw.controller';
 export { clawAttachmentsFromConversation, clawBoardFields, clawBulkTags, clawCanvasFromThread, clawFlowGroupBacklog, clawFlowGroupSkip, clawFlowRunExportPdf, clawKanbanCounts, clawKanbanTrackCounts, clawLatestEmailTags, clawMerge, clawMyBoardIds, clawReleaseReportPublish, clawUnmerge, clawUpdateTicket, clawWorkflowMetrics, clawCreateTicket, clawListTickets, clawTicketRefs, clawGetTicket } from '@/api/tickets/claw/claw.controller';
 export { ticketCreate, ticketUpdate } from '@/api/tickets/tickets.controller';
-export { clawQueryIntent, clawSearch, clawVespaSchema } from '@/api/vespa-search/claw/claw.controller';
+export { clawActivityProfile, clawAreaSearch, clawBrainFolders, clawBrainPage, clawBrainSearch, clawBrainSource, clawBrainTitles, clawCorpusScan, clawEvidencePack, clawQueryIntent, clawSearch, clawVespaSchema } from '@/api/vespa-search/claw/claw.controller';
 export { clawAccessibleCollections, clawCollectionItems, clawDownloadCollectionItem } from '@/api/collections/claw/claw.controller';
 export {
   clawAgentCancel,

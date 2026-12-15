@@ -120,6 +120,8 @@ const ToolCallResultSchema = z.strictObject({
   attachmentFile: AttachmentSchema.nullish(),
   chars: z.number().nullish(),
   citeChunks: z.number().nullish(),
+  /** How many citation tokens the result holds: the data plane sends it with every result (plane/tool.rs). */
+  citationTokens: z.number().nullish(),
   /** The result's citation tokens (`[clf-<call>#n]`): kept in the result's details, see sealToolResult. */
   clfTokens: z.array(z.string()).nullish(),
   /** Sealed metadata: citation records, a write waiting for approval, generated files, debug. */

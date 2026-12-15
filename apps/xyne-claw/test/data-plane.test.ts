@@ -376,7 +376,8 @@ describe("MCP results held at the data plane", () => {
         ? json(403, { success: false, error: "Connector blocked" })
         : (b["call"] as { tool: string }).tool === "plain"
           ? json(200, { inline: ref("r_0000000000000000000000c1", 12), citations: [{ kind: "ticket", ticketId: "PROJ-1" }] })
-          : json(200, { inline: ref("r_0000000000000000000000c1", 12), citations: [{ sealedJson: "⟦ref:r_0000000000000000000000c2⟧" }], pendingAction: { sealedJson: "⟦ref:r_0000000000000000000000c3⟧", tool: "send", signature: "s1" } });
+          : // The counts the data plane sends with every result (plane/tool.rs), not just the references.
+            json(200, { inline: ref("r_0000000000000000000000c1", 12), chars: 12, citationTokens: 0, clfTokens: [], citations: [{ sealedJson: "⟦ref:r_0000000000000000000000c2⟧" }], pendingAction: { sealedJson: "⟦ref:r_0000000000000000000000c3⟧", tool: "send", signature: "s1" } });
     await dp.withDataPlaneRun("sess-11", "tok", async () => {
       const run = dp.currentDataPlaneRun()!;
       const req = { sessionToken: "session-token", toolCallId: "call_1", cap: 100, previewBytes: 10, cite: false, sift: false };

@@ -29,8 +29,7 @@ import {
 } from './workers/personalizationSchedule';
 import { initializeOpenTelemetry, shutdownOpenTelemetry } from '@/services/otel';
 import { callTimeoutWorker } from '@/workers/callTimeoutWorker';
-// Disabled (not yet brought up)
-// import { callValidationWorker } from '@/workers/callValidationWorker';
+import { callValidationWorker } from '@/workers/callValidationWorker';
 import { initializeBotRegistry } from '@/bots/registry';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { dataSourceIngestionWorker } from '@/workers/dataSourceIngestionWorker';
@@ -117,8 +116,7 @@ class WorkerService {
       const workerSchedulerEnabled = appConfig.workerSchedulerEnabled
       // Disabled (LLM)
       // const proactiveNudgeWorkerEnabled = appConfig.proactiveNudgeWorkerEnabled
-      // Disabled (not yet brought up)
-      // const callValidationEnabled = appConfig.callValidationWorkerEnabled
+      const callValidationEnabled = appConfig.callValidationWorkerEnabled
       const socialMediaSyncEnabled = appConfig.enableSocialMediaSyncWorker
       const workflowsEnabled = appConfig.workflows.workerEnabled
       // Disabled (LLM)
@@ -183,11 +181,10 @@ class WorkerService {
       //   await proactiveNudgeWorker.start()
       // }
 
-      // Disabled (not yet brought up)
-      // if (callValidationEnabled) {
-      //   logger.info('Starting call validation worker service...');
-      //   await callValidationWorker.start();
-      // }
+      if (callValidationEnabled) {
+        logger.info('Starting call validation worker service...');
+        await callValidationWorker.start();
+      }
 
       if (socialMediaSyncEnabled) {
         logger.info('Initializing email classification queue (producer)...');
@@ -485,8 +482,7 @@ class WorkerService {
       const notificationWorkerEnabled = appConfig.notificationWorkerEnabled
       // Disabled (LLM)
       // const proactiveNudgeWorkerEnabled = appConfig.proactiveNudgeWorkerEnabled
-      // Disabled (not yet brought up)
-      // const callValidationEnabled = appConfig.callValidationWorkerEnabled
+      const callValidationEnabled = appConfig.callValidationWorkerEnabled
       const socialMediaSyncEnabled = appConfig.enableSocialMediaSyncWorker
       const workflowsEnabled = appConfig.workflows.workerEnabled
       // Disabled (LLM)
@@ -520,10 +516,9 @@ class WorkerService {
       //   await proactiveNudgeWorker.shutdown()
       // }
 
-      // Disabled (not yet brought up)
-      // if (callValidationEnabled) {
-      //   await callValidationWorker.stop();
-      // }
+      if (callValidationEnabled) {
+        callValidationWorker.stop();
+      }
 
       if (socialMediaSyncEnabled) {
         socialMediaSyncWorker.stop();

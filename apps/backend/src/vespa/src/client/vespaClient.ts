@@ -154,8 +154,19 @@ class VespaClient {
     }
   }
 
-  /** `privateQuery`: the query is unsent text, so an error body, which can echo it, is not logged. */
-  async search<T>(payload: object, { privateQuery = false }: { privateQuery?: boolean } = {}): Promise<T> {
+  /**
+   * `privateQuery`: the query is unsent text, so an error body, which can echo it, is not logged.
+   *
+   * `encryptedSummaries`: the encryption gateway answers this search from the encrypted twins
+   * (`X-Vespa-Summaries: encrypted`): text fields come back as workspace-key ciphertext, not hashes.
+   * Only for answers read as they are, with no Postgres refill: the Claw routes, which re-encrypt
+   * them for Claw. Every other search keeps hashed values. scripts/validate-unreadable-boundaries.sh
+   * pins where it may be set.
+   */
+  async search<T>(
+    payload: object,
+    { privateQuery = false, encryptedSummaries = false }: { privateQuery?: boolean; encryptedSummaries?: boolean } = {},
+  ): Promise<T> {
     const url = `${this.queryEndpoint}/search/`;
 
     try {
@@ -163,6 +174,7 @@ class VespaClient {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          ...(encryptedSummaries ? { 'X-Vespa-Summaries': 'encrypted' } : {}),
           // Disable response compression: undici's custom Agent dispatcher we
           // configure above doesn't auto-decompress gzip, and Vespa otherwise
           // gzips any response above its threshold (hit by within-doc searches

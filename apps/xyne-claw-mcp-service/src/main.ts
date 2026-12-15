@@ -14,8 +14,6 @@
  *                               (default http://localhost:3003)
  *   SPACES_BACKEND_URL          the only Spaces origin the Spaces tools call
  *   PUBLIC_SPACES_URL           public Spaces URL for links in Spaces tool output
- *   DIRECT_VESPA_SEARCH / VESPA_QUERY_ENDPOINT
- *                               optional: the Spaces Vespa search tools (same value as claw-auth)
  */
 import { createLogger } from "xyne-claw-shared";
 import { callEnv } from "xyne-claw-shared/mcp/call-env";

@@ -42,3 +42,29 @@ export function recordAclNotAttached(labels: {
     // A metric must not fail the query it counts.
   }
 }
+
+let _dbQuery: { provider: MeterProvider; counter: Counter } | null = null;
+
+/** db_query_total{site, category}: every query, by where it is written and the ACL scoping applied. */
+export function getDbQueryCounter(): Counter {
+  const provider = metrics.getMeterProvider();
+  if (_dbQuery?.provider !== provider) {
+    _dbQuery = {
+      provider,
+      counter: provider.getMeter(config.otel.serviceName).createCounter('db_query_total', {
+        description: 'Database queries, by call site and the ACL scoping applied',
+        unit: '1',
+      }),
+    };
+  }
+  return _dbQuery.counter;
+}
+
+/** Never throws. */
+export function recordDbQuery(labels: { site: string; category: string }): void {
+  try {
+    getDbQueryCounter().add(1, labels);
+  } catch {
+    // A metric must not fail the query it counts.
+  }
+}

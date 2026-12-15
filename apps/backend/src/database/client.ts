@@ -10,6 +10,7 @@ import { getEncryptionProvider } from '@/services/encryption/provider';
 import { setupMessageMetadataSync } from './middleware/messageMetadataSync';
 import { withAclExtension } from './tenant/acl-extension';
 import { withWorkspaceStamp } from './tenant/stamp';
+import { withQueryMetrics } from './tenant/queryMetrics';
 import { setupTicketActivityChannelSync } from './middleware/ticketActivityChannelSync';
 import { setupTicketCreatedActivity } from './middleware/ticketCreatedActivity';
 import { setupUserVespaSync } from './middleware/userVespaSync';
@@ -47,7 +48,7 @@ export class DatabaseClient {
 
       // ACL-scope reads and authorize writes per the current tenant context.
       // Stamp workspaceId onto INSERT + nested creates from tenant context.
-      DatabaseClient.wrappedReplicaInstance = withWorkspaceStamp(withAclExtension(replicaWithReads));
+      DatabaseClient.wrappedReplicaInstance = withWorkspaceStamp(withAclExtension(withQueryMetrics(replicaWithReads)));
     }
     return DatabaseClient.wrappedReplicaInstance as unknown as Db;
   }
@@ -106,7 +107,7 @@ export class DatabaseClient {
       // Apply zero field encryption extension (public build: pass-through)
       DatabaseClient.instance = DatabaseClient.instance.$extends(encryptionExtension) as unknown as PrismaClient;
       DatabaseClient.instance = DatabaseClient.instance.$extends(auditExtension) as unknown as PrismaClient;
-      DatabaseClient.wrappedInstance = withWorkspaceStamp(withAclExtension(DatabaseClient.instance));
+      DatabaseClient.wrappedInstance = withWorkspaceStamp(withAclExtension(withQueryMetrics(DatabaseClient.instance)));
     }
 
     return (DatabaseClient.wrappedInstance ?? DatabaseClient.instance) as unknown as Db;
