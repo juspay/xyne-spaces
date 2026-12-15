@@ -11,7 +11,6 @@ One folder per component. `index.tsx` holds the component, as shadcn generates i
 ```
 src/
 ├── components/   button/index.tsx, … one folder per component
-├── lib/utils.ts  cn()
 ├── hooks/        added when a component needs one
 ├── tokens/       contract.ts         token names components rely on
 └── styles/       tokens.css          default token chunk for hosts
@@ -19,7 +18,6 @@ src/
 
 ```ts
 import { Button } from "@xyne/ui/components/button";
-import { cn } from "@xyne/ui/lib/utils";
 ```
 
 ## Using it in a host app
@@ -52,11 +50,13 @@ mv packages/xyne-ui/src/components/<component>.tsx packages/xyne-ui/src/componen
 
 The CLI writes a flat `components/<component>.tsx`; move it into its folder as `index.tsx`. Imports don't change: `@xyne/ui/components/<component>` resolves to the folder's `index.tsx`. The CLI doesn't see folders, so when a component pulls in a dependency that already exists (`toggle-group` pulls `toggle`), it writes a second flat copy: delete it, or answer "n" to the overwrite prompt.
 
+Components import `cn` (class-name merging) from shadcn's own [`cn`](https://github.com/shadcn-ui/cn) package, as shadcn 4.24's CLI writes them; the package has no `lib/utils.ts`. If the CLI creates one, delete it.
+
 Keep the generated file as shadcn writes it, with one edit: any class that reads a token through `var(--…)` reads it through `--theme(--…)` instead (see below). The only other edits are Xyne variant and size decisions, listed under "Xyne variant edits" and "Xyne size edits" below. To take a shadcn update, re-run `add` (it writes a fresh flat file), move it over the folder's `index.tsx`, and re-apply these edits; each component's tests fail if one is lost.
 
 ### What belongs in the package, and what doesn't
 
-- **In the package:** shadcn's components as generated (plus the `--theme()` edit and the variant edits below), `cn`, and the default token set (`tokens.css`, `contract.ts`, `check-tokens`). Components read colors only through token names (`bg-primary`), so each host's own values apply.
+- **In the package:** shadcn's components as generated (plus the `--theme()` edit and the variant edits below) and the default token set (`tokens.css`, `contract.ts`, `check-tokens`). Components read colors only through token names (`bg-primary`), so each host's own values apply.
 - **In each host app:** anything specific to that app, built from the package's variants: a solid destructive look, an inverted or overlay look, sizing that differs from shadcn's (corners, padding, gaps), loading spinners, shapes like pill, analytics. A host does this in its own wrapper that adds classes on top of the package Button.
 
 ### Edit to generated files: `--theme()` instead of `var()`
