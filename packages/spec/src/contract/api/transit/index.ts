@@ -5,6 +5,10 @@ import { z } from 'zod';
 // ─── public keys, answered as the service gives them (nothing encrypted: they are what the ─────
 // ─── client needs to decrypt), and the client's key registration (rate limited). ───────────
 
+/** A proof of possession or a sealed code: `ENC:v1|tk-<n>|<base64>` of a small JSON object. */
+const MAX_PROOF_LENGTH = 4096;
+const MAX_CHALLENGE_ID_LENGTH = 64;
+
 /** The encryption service's key pairs' public halves; new ciphertext goes under `current`. */
 const serverKeys = z
   .object({
@@ -45,21 +49,21 @@ export const transit = route('/transit', {
   register: {
     method: 'POST',
     path: '/register',
-    body: z.object({ publicKey: z.unknown().optional(), pop: z.unknown().optional() }),
+    body: z.object({ publicKey: z.string(), pop: z.string().min(1).max(MAX_PROOF_LENGTH).optional() }),
     response: serverKeys,
   },
   /** The emailed code, sealed by the client with the key being verified; binds it and answers the server keys. */
   registerVerify: {
     method: 'POST',
     path: '/register/verify',
-    body: z.object({ challengeId: z.unknown().optional(), sealedCode: z.unknown().optional() }),
+    body: z.object({ challengeId: z.string().min(1).max(MAX_CHALLENGE_ID_LENGTH), sealedCode: z.string().min(1).max(MAX_PROOF_LENGTH) }),
     response: serverKeys,
   },
   /** A new code for a pending challenge, which it replaces: the client continues with the returned id. */
   registerResend: {
     method: 'POST',
     path: '/register/resend',
-    body: z.object({ challengeId: z.unknown().optional() }),
+    body: z.object({ challengeId: z.string().min(1).max(MAX_CHALLENGE_ID_LENGTH) }),
     response: z.object({ challengeId: z.string(), expiresAt: z.number() }),
   },
 });

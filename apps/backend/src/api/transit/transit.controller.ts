@@ -19,9 +19,6 @@ const unavailable = () => new ContractError(502, { error: 'Encryption service un
 // Base64 of a 65-byte uncompressed P-256 point (leading 0x04 encodes as 'B').
 const P256_POINT_BASE64 = /^B[A-Za-z0-9+/]{86}=$/;
 
-/** A PoP or sealed code: `ENC:v1|tk-<n>|<base64>` of a small JSON object. */
-const MAX_PROOF_LENGTH = 4096;
-
 /**
  * Per workspace login (the key is bound per `wsa`). The SDK API serves /register too
  * (api/sdk/direct.ts, through `typedRateLimit`), with the same limiter and so the same count;
@@ -50,6 +47,7 @@ const transitRegisterLimiter = workspaceLoginLimiter(30);
 const verificationLimiter = workspaceLoginLimiter(20);
 
 const badPublicKey = () => new ContractError(400, { error: 'Bad request', message: 'publicKey must be a base64 P-256 point' });
+const badPop = () => new ContractError(400, { error: 'Bad request', message: 'pop must be a string' });
 const badChallenge = () => new ContractError(400, { error: 'Bad request', message: 'challengeId and sealedCode are required' });
 const badChallengeId = () => new ContractError(400, { error: 'Bad request', message: 'challengeId is required' });
 
@@ -58,9 +56,6 @@ const dailyLimit = { error: 'Too many verification codes, try again later', code
 const emailFailed = { error: 'Could not send the verification code', code: 'TRANSIT_KEY_CODE_EMAIL_FAILED' };
 const codeCooldown = { error: 'Wait a few seconds before requesting another code', code: 'TRANSIT_KEY_CODE_COOLDOWN' };
 
-const optionalString = (value: unknown, max: number): string | undefined | null =>
-  value === undefined || value === null ? undefined : typeof value === 'string' && value.length > 0 && value.length <= max ? value : null;
-const challengeIdOf = (value: unknown): string | null => (typeof value === 'string' && value && value.length <= 64 ? value : null);
 
 type TransitInput = CookieRequest & {
   user: AuthenticatedUser | undefined;
@@ -136,14 +131,12 @@ export const transitServerKeys = controller(api.transit.serverKeys, async (input
  */
 export const transitRegister = controller(
   api.transit.register,
-  // A body that is not an object has no publicKey: the same answer as a bad one.
-  { rateLimit: transitRegisterLimiter, invalidRequest: badPublicKey },
+  // The schema checks the types; a bad `pop` has its own answer, anything else is a bad public key.
+  { rateLimit: transitRegisterLimiter, invalidRequest: (issues) => (issues.some((i) => i.path[0] === 'pop') ? badPop() : badPublicKey()) },
   async (input) => {
     const ctx = transitCaller(input);
-    const { publicKey, pop: rawPop } = input.body;
-    if (typeof publicKey !== 'string' || !P256_POINT_BASE64.test(publicKey)) throw badPublicKey();
-    const pop = optionalString(rawPop, MAX_PROOF_LENGTH);
-    if (pop === null) throw new ContractError(400, { error: 'Bad request', message: 'pop must be a string' });
+    const { publicKey, pop } = input.body;
+    if (!P256_POINT_BASE64.test(publicKey)) throw badPublicKey();
 
     let result;
     try {
@@ -184,9 +177,7 @@ export const transitRegisterVerify = controller(
   { rateLimit: verificationLimiter, invalidRequest: badChallenge },
   async (input) => {
     const { authToken } = transitCaller(input);
-    const challengeId = challengeIdOf(input.body.challengeId);
-    const { sealedCode } = input.body;
-    if (!challengeId || typeof sealedCode !== 'string' || !sealedCode || sealedCode.length > MAX_PROOF_LENGTH) throw badChallenge();
+    const { challengeId, sealedCode } = input.body;
 
     let result;
     try {
@@ -216,8 +207,7 @@ export const transitRegisterResend = controller(
   { rateLimit: verificationLimiter, invalidRequest: badChallengeId },
   async (input) => {
     const ctx = transitCaller(input);
-    const challengeId = challengeIdOf(input.body.challengeId);
-    if (!challengeId) throw badChallengeId();
+    const { challengeId } = input.body;
 
     let result;
     try {
