@@ -12,8 +12,6 @@ export const GLASS_HEADER_EDGE_INSET = 6;
 /** Space kept between the centred title and the buttons on either side. */
 export const GLASS_HEADER_TITLE_INSET = 60;
 
-export const GLASS_HEADER_TITLE_SIZE = 17;
-
 /** How much of the screen's background lies over the blur behind the header. */
 export const GLASS_HEADER_TINT_ALPHA = 160 / 255;
 

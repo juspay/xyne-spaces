@@ -1,3 +1,5 @@
+import { ICON_SIZE, RADIUS } from '@/src/design-system';
+
 /**
  * Metrics from Telegram for Android's context menu.
  *
@@ -10,8 +12,7 @@
 export const MENU_ITEM_HEIGHT = 48;
 /** `setPadding(dp(18), 0, dp(18), 0)`. */
 export const MENU_ITEM_PADDING_X = 18;
-export const MENU_ITEM_TEXT_SIZE = 16;
-export const MENU_ICON_SIZE = 24;
+export const MENU_ICON_SIZE = ICON_SIZE.lg;
 /** The disclosure chevron after an item's value. */
 export const MENU_CHEVRON_SIZE = 18;
 /** Text sits 43 past the padding, so the icon column is 24 wide plus this. */
@@ -20,11 +21,10 @@ export const MENU_ICON_GAP = 19;
 /** Telegram's popups do not go narrower than this. */
 export const MENU_MIN_WIDTH = 196;
 export const MENU_MAX_WIDTH = 320;
-export const MENU_CORNER_RADIUS = 20;
+export const MENU_CORNER_RADIUS = RADIUS['3xl'];
 
 /** The label row above the items, as in the design. */
 export const MENU_LABEL_HEIGHT = 36;
-export const MENU_LABEL_TEXT_SIZE = 14;
 
 /** Clear space between the anchor and the card. */
 export const MENU_ANCHOR_GAP = 8;

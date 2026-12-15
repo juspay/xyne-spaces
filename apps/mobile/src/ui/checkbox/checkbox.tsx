@@ -9,6 +9,8 @@ import Animated, {
 import Svg, { Circle, Line } from 'react-native-svg';
 import { useCSSVariable, useUniwind } from 'uniwind';
 
+import { white } from '@/src/design-system';
+
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 const AnimatedLine = Animated.createAnimatedComponent(Line);
 
@@ -84,7 +86,7 @@ export function Checkbox({
   const { theme } = useUniwind();
   const accent = useCSSVariable('--color-spaces-accent') as string;
   const onAccent =
-    (useCSSVariable('--color-spaces-accent-foreground') as string | undefined) ?? '#FFFFFF';
+    (useCSSVariable('--color-spaces-accent-foreground') as string | undefined) ?? white[100];
 
   const progress = useSharedValue(checked ? 1 : 0);
 

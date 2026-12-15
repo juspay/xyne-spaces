@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 import { useCSSVariable } from 'uniwind';
 
-import { cssVar } from '@/src/design-system';
+import { OPACITY, TEXT_STYLE, cssVar } from '@/src/design-system';
 import { useGlassColors } from '@/src/ui/glass-button';
 
 import {
@@ -11,7 +11,6 @@ import {
   MENU_ITEM_ICON_GAP,
   MENU_ITEM_ICON_SIZE,
   MENU_ITEM_PADDING_X,
-  MENU_ITEM_TEXT_SIZE,
   MENU_SEPARATOR_HEIGHT,
 } from './constants';
 import { useDropdownMenu } from './context';
@@ -138,13 +137,13 @@ const styles = StyleSheet.create({
   },
   label: {
     flexShrink: 1,
-    fontSize: MENU_ITEM_TEXT_SIZE,
+    ...TEXT_STYLE.body,
   },
   separator: {
     height: MENU_SEPARATOR_HEIGHT,
   },
   disabled: {
-    opacity: 0.4,
+    opacity: OPACITY.disabled,
   },
 });
 

@@ -1,5 +1,7 @@
+import { ICON_SIZE, RADIUS } from '@/src/design-system';
+
 /** Corner radius of the open menu. It starts as the trigger's own, a circle. */
-export const MENU_RADIUS = 22;
+export const MENU_RADIUS = RADIUS['3xl'];
 
 export const MENU_MIN_WIDTH = 196;
 export const MENU_PADDING_Y = 5;
@@ -11,10 +13,9 @@ export const MENU_BOTTOM_MARGIN = 16;
 
 export const MENU_ITEM_HEIGHT = 48;
 export const MENU_ITEM_PADDING_X = 18;
-export const MENU_ITEM_ICON_SIZE = 24;
+export const MENU_ITEM_ICON_SIZE = ICON_SIZE.lg;
 /** Icon to label: the label starts 43dp into the row's content. */
 export const MENU_ITEM_ICON_GAP = 19;
-export const MENU_ITEM_TEXT_SIZE = 16;
 export const MENU_SEPARATOR_HEIGHT = 8;
 
 /** The dim over the screen behind an open menu, at its strongest. */
