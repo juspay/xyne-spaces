@@ -5,8 +5,7 @@
  * signGitScope   -> claw-auth uses it: turns a list into a signed token (text)
  * verifyGitScope -> git-gateway uses it: checks a token and returns the list, or the one reason it is refused
  * checkPayload   -> the list's rules (fields, types, repos), shared by sign and verify
- * decodeSegment  -> base64url text to bytes, refusing any odd spelling
- * lookupKey      -> finds the public key for the token's key id
+ * (the strict reading of base64url, JSON and keys is in jws.ts, shared with build-note.ts)
  *
  * Why this is required : the runtime carries the list on the sandbox's claim, and anyone who can
  * write a claim could change it. A signature from claw-auth's private key means git-gateway can
@@ -16,8 +15,22 @@
  * service-to-service proofs (apps/xyne-claw-auth/backend/src/lib/service-assertion.ts).
  * A token is three base64url parts: header.payload.signature
  */
-import { createPrivateKey, createPublicKey, sign, verify, type KeyObject } from "node:crypto";
-import { TextDecoder } from "node:util";
+import { createPrivateKey, sign, verify, type KeyObject } from "node:crypto";
+import {
+  MAX_KID_LENGTH,
+  MAX_NAME_LENGTH,
+  SIGNATURE_BYTES,
+  b64url,
+  decodeSegment,
+  hasExactlyKeys,
+  isKid,
+  isName,
+  isP256,
+  isRecord,
+  isTimestamp,
+  lookupKey,
+  parseJsonObject,
+} from "./jws.js";
 import { GitScopeError, isCanonicalGitScopeRepo } from "./repos.js";
 
 export const GIT_SCOPE_TYP = "xyne-git-scope+jwt";
@@ -33,10 +46,6 @@ export const GIT_SCOPE_CLOCK_SKEW_SECONDS = 60;
  * the signer can issue one that outlives every sandbox.
  */
 export const GIT_SCOPE_MAX_LIFETIME_SECONDS = 25 * 60 * 60;
-
-const MAX_NAME_LENGTH = 253;
-const MAX_KID_LENGTH = 256;
-const SIGNATURE_BYTES = 64;
 
 export type GitScopeAccess = "rw" | "r";
 
@@ -111,55 +120,6 @@ const PAYLOAD_KEYS = ["v", "claim", "ns", "tpl", "profile", "iat", "exp", "repos
 const NAME_KEYS = ["claim", "ns", "tpl", "profile"] as const;
 const HEADER_KEYS = ["alg", "typ", "kid"] as const;
 const REPO_KEYS = ["repo", "access"] as const;
-
-const B64URL_RE = /^[A-Za-z0-9_-]+$/;
-const CONTROL_RE = /[\u0000-\u001f\u007f]/;
-const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-
-const b64url = (text: string): string => Buffer.from(text, "utf8").toString("base64url");
-
-function isP256(key: KeyObject): boolean {
-  return key.asymmetricKeyType === "ec" && key.asymmetricKeyDetails?.namedCurve === "prime256v1";
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-function hasExactlyKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
-  return Object.keys(value).length === keys.length && keys.every((key) => Object.prototype.hasOwnProperty.call(value, key));
-}
-
-function isName(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0 && value.length <= MAX_NAME_LENGTH && !CONTROL_RE.test(value);
-}
-
-function isKid(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0 && value.length <= MAX_KID_LENGTH;
-}
-
-function isTimestamp(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-}
-
-/** Strict base64url: the alphabet only, no padding, and no other spelling of the same bytes. */
-function decodeSegment(segment: string | undefined): Buffer | null {
-  // only the base64url alphabet, no padding
-  if (segment === undefined || !B64URL_RE.test(segment)) return null;
-  const bytes = Buffer.from(segment, "base64url");
-  // re-encode and compare: refuses a second spelling of the same bytes
-  return bytes.toString("base64url") === segment ? bytes : null;
-}
-
-function parseJsonObject(bytes: Buffer): Record<string, unknown> | null {
-  try {
-    // strict UTF-8 (refuses broken bytes), then JSON; only an object counts
-    const value: unknown = JSON.parse(utf8.decode(bytes));
-    return isRecord(value) ? value : null;
-  } catch {
-    return null;
-  }
-}
 
 type PayloadCheck = { ok: true; payload: GitScopePayload } | { ok: false; problem: string };
 
@@ -290,38 +250,6 @@ export function readUnverifiedGitScope(token: unknown): UnverifiedGitScope {
   const checked = checkPayload(payloadBytes ? parseJsonObject(payloadBytes) : null);
   if (!checked.ok) return bad(`token payload is malformed: ${checked.problem}`);
   return { ok: true, kid, payload: checked.payload };
-}
-
-const publicKeyCache = new Map<string, KeyObject | null>();
-
-/** Only a P-256 public key in a "PUBLIC KEY" PEM. A private key PEM is refused: a verifier must not hold one. */
-function p256PublicKey(pem: string): KeyObject | null {
-  const cached = publicKeyCache.get(pem);
-  if (cached !== undefined) return cached;
-  let key: KeyObject | null = null;
-  // only a public key: a verifier must never hold a private key
-  if (/^\s*-----BEGIN PUBLIC KEY-----/.test(pem)) {
-    try {
-      const parsed = createPublicKey(pem);
-      if (parsed.type === "public" && isP256(parsed)) key = parsed;
-    } catch {
-      key = null;
-    }
-  }
-  if (publicKeyCache.size >= 64) publicKeyCache.clear();
-  publicKeyCache.set(pem, key);
-  return key;
-}
-
-function lookupKey(keys: GitScopeKeys, kid: string): KeyObject | null {
-  let pem: unknown;
-  // the key set may be a Map or a plain object of key id -> public key PEM
-  if (keys instanceof Map) {
-    pem = (keys as ReadonlyMap<string, unknown>).get(kid);
-  } else if (isRecord(keys) && Object.prototype.hasOwnProperty.call(keys, kid)) {
-    pem = keys[kid];
-  }
-  return typeof pem === "string" ? p256PublicKey(pem) : null;
 }
 
 function freezeScope(payload: GitScopePayload): VerifiedGitScope {
