@@ -3031,6 +3031,9 @@ model SandboxRepoConfig {
   // from, and the fingerprint of the deploy files generated with it. Null for every hand-made row.
   approvedRequestId String? @unique
   filesFingerprint  String?
+  /// The profile as approved. Written once, by the approval; the template rule reads what a generated
+  /// environment's disk holds from here, so no later save of the row can make that record smaller.
+  approvedConfig    Json?
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 

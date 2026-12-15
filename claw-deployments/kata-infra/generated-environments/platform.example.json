@@ -1,0 +1,116 @@
+{
+  "_about": "An EXAMPLE of a filled-in platform.json. Every name and address here is made up (documentation ranges). The real values go in platform.json of the private deploy repo, which overlays the public one. The `lists` part is copied from platform.json.",
+  "lists": {
+    "images": {
+      "golden": {
+        "label": "Workspace (Nix, Node)"
+      }
+    },
+    "diskSizes": [
+      "60Gi"
+    ],
+    "resourceSizes": {
+      "standard": {
+        "label": "Standard (sandbox up to 6 CPU, 16 GB)",
+        "sandbox": {
+          "requests": {
+            "cpu": "1",
+            "memory": "2Gi"
+          },
+          "limits": {
+            "cpu": "6",
+            "memory": "16Gi"
+          }
+        },
+        "builder": {
+          "requests": {
+            "cpu": "4",
+            "memory": "10Gi"
+          },
+          "limits": {
+            "cpu": "8",
+            "memory": "20Gi"
+          }
+        }
+      }
+    },
+    "warmCount": {
+      "min": 0,
+      "max": 2
+    },
+    "packageManagerDomains": [
+      "cache.nixos.org",
+      "crates.io",
+      "files.pythonhosted.org",
+      "index.crates.io",
+      "index.rubygems.org",
+      "proxy.golang.org",
+      "pypi.org",
+      "rubygems.org",
+      "static.crates.io",
+      "sum.golang.org"
+    ],
+    "refusedInternetHosts": [
+      "github.com",
+      "gitlab.com",
+      "bitbucket.org"
+    ]
+  },
+  "cluster": {
+    "namespace": "sandboxes",
+    "storageClass": "fast-disk",
+    "snapshotClass": "disk-snapshots",
+    "nodePool": "sandbox-pool",
+    "runtimeClass": "sandboxed",
+    "reservedNames": [
+      "legacy-app"
+    ],
+    "deployFolder": "claw-deployments/kata-infra",
+    "images": {
+      "golden": "registry.example.net/golden@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "buildTimeoutSeconds": 7200,
+    "gitHosts": {
+      "github.com": {
+        "sshHost": "github.com",
+        "address": "198.51.100.8",
+        "sshUser": "git",
+        "secretName": "example-git-key",
+        "privateKeyItem": "id_rsa",
+        "knownHosts": [
+          "github.com ssh-ed25519 AAAAexamplekeyonly"
+        ]
+      }
+    },
+    "gitGatewayConfigMap": "sandbox-git-gateway",
+    "services": {
+      "gitGateway": {
+        "hostnames": [
+          "git-gateway.gateway.svc.cluster.local"
+        ],
+        "address": "192.0.2.10",
+        "port": 80
+      },
+      "npmMirror": {
+        "hostnames": [
+          "npm-mirror.sandboxes.svc.cluster.local"
+        ],
+        "address": "192.0.2.11",
+        "port": 4873
+      },
+      "proxy": {
+        "hostnames": [
+          "egress-proxy.sandboxes.svc.cluster.local"
+        ],
+        "address": "192.0.2.12",
+        "podLabels": {
+          "app": "egress-proxy"
+        }
+      }
+    },
+    "proxyPorts": {
+      "from": 3200,
+      "to": 3299
+    }
+  }
+}

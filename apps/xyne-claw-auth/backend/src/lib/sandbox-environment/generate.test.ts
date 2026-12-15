@@ -7,6 +7,7 @@ import {
   GenerationRefused,
   generateEnvironmentFiles,
   generatedObjects,
+  literalEnvValue,
 } from "./generate.js";
 import { parseSandboxEnvironmentPlatform } from "./platform.js";
 import { environmentNames, parseEnvironmentSettings, profileFromSettings } from "./settings.js";
@@ -294,10 +295,37 @@ describe("generated files", () => {
       "PersistentVolumeClaim", "Job", "VolumeSnapshot", "ConfigMap", "SandboxTemplate", "SandboxWarmPool", "NetworkPolicy", "ConfigMap",
     ]);
     const build = objectOf(set, "Job").spec.template.spec.containers[0];
-    expect(build.env.find((entry: Json) => entry.name === "EXTRA_BUILD_COMMANDS").value).toBe(hostile);
+    expect(build.env.find((entry: Json) => entry.name === "EXTRA_BUILD_COMMANDS").value).toBe(literalEnvValue(hostile));
     expect(build.command[2]).toBe(objectOf(generate(), "Job").spec.template.spec.containers[0].command[2]);
     const env: Json[] = objectOf(set, "SandboxTemplate").spec.podTemplate.spec.containers[0].env;
     expect(env.filter((entry) => entry.name === "HTTPS_PROXY")).toHaveLength(1);
+  });
+
+  it("keeps words kubectl would read as true, false or a number as text", () => {
+    const words = ["no", "yes", "on", "off", "y", "n", "1_000", "0x1f", "1:30", "null", "~", "010", "1e3", "2026-01-01"];
+    const set = generate({
+      name: "on",
+      env: [...words.map((value, index) => ({ name: `WORD_${index}`, value })), { name: "N", value: "y" }],
+      repos: [{ url: "https://github.com/acme-org/shared-lib.git", branch: "main", folder: "no" }],
+    });
+    for (const file of set.files.filter((entry) => entry.path.endsWith(".yaml"))) {
+      expect(parseAllDocuments(file.content, { version: "1.1" }).map((doc) => doc.toJS())).toEqual(parseAllDocuments(file.content).map((doc) => doc.toJS()));
+    }
+    const file = set.files.find((entry) => entry.path.endsWith("05-sandbox-template-on.yaml"))!;
+    const template = parseAllDocuments(file.content, { version: "1.1" })[0]!.toJS() as Json;
+    expect(template.metadata.labels[ENVIRONMENT_LABEL]).toBe("on");
+    const env: Json[] = template.spec.podTemplate.spec.containers[0].env;
+    expect(words.map((_, index) => env.find((entry) => entry.name === `WORD_${index}`)!.value)).toEqual(words);
+    expect(env.find((entry) => entry.name === "N")!.value).toBe("y");
+  });
+
+  it("writes a value so that Kubernetes hands it over as typed", () => {
+    // what Kubernetes does: "$$" is one "$", "$(NAME)" is filled in when NAME is set, anything else stays
+    const kubernetes = (text: string, vars: Record<string, string>): string =>
+      text.replace(/\$\$|\$\(([^)]*)\)/g, (all, name?: string) => (all === "$$" ? "$" : name !== undefined && name in vars ? vars[name]! : all));
+    for (const typed of ["echo $$(id) $(APP_MODE)", "$$", "a$", "$$$", "$HOME $$HOME", "$(A)$$(B)", "${X}", "cost: 5$"]) {
+      expect(kubernetes(literalEnvValue(typed), { APP_MODE: "development", A: "1", B: "2" })).toBe(typed);
+    }
   });
 
   it("opens one proxy port to this environment's pods, and lists site names only", () => {

@@ -1,11 +1,21 @@
 import { Prisma, type SandboxRepoConfigRequest } from "@prisma/client";
-import { DEFAULT_REPO_CONFIGS, GitScopeError } from "xyne-claw-shared";
+import {
+  DEFAULT_REPO_CONFIGS,
+  GitScopeError,
+  isNoCodeTemplate,
+  isSharedSandboxProfileKey,
+  isTemplateOrCopy,
+  rotatedTemplateNames,
+  templateRuleProblem,
+  type RepoConfigMap,
+} from "xyne-claw-shared";
 import { badRequest, conflict, notFound } from "../http.js";
 import { sandboxRepoConfigRepository, sandboxRepoConfigRequestRepository } from "../../repositories/index.js";
-import { parseRepoSetupConfig } from "../sandbox-repo-configs.js";
+import { parseRepoSetupConfig, templateDiskRecord } from "../sandbox-repo-configs.js";
+import { checklistProblems } from "./checklist.js";
 import { GenerationRefused, generateEnvironmentFiles, type GeneratedFile, type GeneratedSet } from "./generate.js";
 import type { SandboxEnvironmentPlatform } from "./platform.js";
-import { allowedDomains, parseEnvironmentSettings, profileFromSettings, type EnvironmentSettings } from "./settings.js";
+import { allowedDomains, environmentNames, parseEnvironmentSettings, profileFromSettings, type EnvironmentSettings } from "./settings.js";
 
 /**
  * A sandbox environment request, from the form to the live profile:
@@ -16,6 +26,10 @@ import { allowedDomains, parseEnvironmentSettings, profileFromSettings, type Env
  *              them again, generates the deploy files, and in one transaction
  *              marks the request approved, keeps the files on it and inserts
  *              the live profile row
+ *
+ * A set of files is shown (preview) or saved (approval) only if it passes the
+ * security checklist (checklist.ts). After approval, verifyFiles tells whether
+ * the files someone is about to apply are still the saved ones.
  *
  * Create only: a request for a name that is taken is refused. A change to an
  * environment is a new environment under a new name.
@@ -33,13 +47,20 @@ export interface RequestStore {
   reject(id: string, reviewerId: string, note: string | null): Promise<boolean>;
   approve(input: Parameters<typeof sandboxRepoConfigRequestRepository.approve>[0]): Promise<boolean>;
   people(ids: string[]): Promise<Array<{ id: string; name: string; email: string }>>;
-  /** The live table's keys. */
-  profileKeys(): Promise<string[]>;
+  /** Every row of the live table, any owner: its key and the template it names. */
+  profiles(): Promise<Array<{ key: string; template: string | null }>>;
+  /** What each template's disk holds (templateDiskRecord). */
+  diskRecord(): Promise<RepoConfigMap>;
 }
 
 export const requestStore: RequestStore = {
   ...sandboxRepoConfigRequestRepository,
-  profileKeys: async () => (await sandboxRepoConfigRepository.list()).map((row) => row.key),
+  profiles: async () =>
+    (await sandboxRepoConfigRepository.list()).map((row) => {
+      const template = row.config && typeof row.config === "object" && !Array.isArray(row.config) ? row.config["template"] : null;
+      return { key: row.key, template: typeof template === "string" ? template : null };
+    }),
+  diskRecord: () => templateDiskRecord(),
 };
 
 export interface Person {
@@ -94,12 +115,46 @@ async function views(store: RequestStore, rows: RequestRow[]): Promise<RequestVi
   }));
 }
 
-/** Why a name cannot be used for a new environment, or null. `exceptRequestId`: the request being approved holds its own name. */
-export async function nameProblem(store: RequestStore, name: string, exceptRequestId?: string): Promise<string | null> {
+/**
+ * Names that already stand for something in the deploy folder: an environment set up by hand, its warm pool, or
+ * another folder. claw-auth cannot see that folder, and lotus and lamf are left out of the built-in list when
+ * their git host is not set, so they are named here. The operator adds the private ones in reservedNames.
+ */
+const NAMES_IN_USE = new Set(["lotus", "lamf", "agent-workspace", "video-studio", "workflows-sandbox", "generated-environments", "sandbox-router-ws"]);
+
+/**
+ * Why a name cannot be used for a new environment, or null. A name is taken
+ * once, for good, across every workspace: every object of an environment is
+ * named from it, and a row under a built-in's name would stand in for that
+ * built-in everywhere. So a name is refused when it is
+ *  - a built-in's, or kept for the shared read-only sandbox;
+ *  - on the platform's list of environments that already have a deploy folder;
+ *  - an existing profile's, in any workspace;
+ *  - one whose template (derived from it) is a template that holds no code, or
+ *    is the template of any existing profile, or a copy of one: the new files
+ *    would replace that environment's objects, and its record would become
+ *    this one's;
+ *  - held by a request that is waiting or was approved.
+ * `exceptRequestId`: the request being approved holds its own name.
+ */
+export async function nameProblem(
+  store: RequestStore,
+  name: string,
+  options: { exceptRequestId?: string; reservedNames?: readonly string[] } = {},
+): Promise<string | null> {
+  const template = environmentNames(name).template;
   if (Object.hasOwn(DEFAULT_REPO_CONFIGS, name)) return `"${name}" is the name of a built-in environment`;
-  if ((await store.profileKeys()).includes(name)) return `an environment named "${name}" already exists`;
+  if (isSharedSandboxProfileKey(name)) return `"${name}" is kept for the shared read-only sandbox`;
+  if (NAMES_IN_USE.has(name) || options.reservedNames?.includes(name)) return `"${name}" is the name of an environment that already has a folder in the deploy repo`;
+  if (isNoCodeTemplate(template)) return `"${name}" would give its template the name of one that holds no code ("${template}")`;
+  const profiles = await store.profiles();
+  if (profiles.some((profile) => profile.key === name)) return `an environment named "${name}" already exists`;
+  // a template with rotation copies: the runtime would hand out the existing copies' disks under the new name
+  const known = [...Object.values(DEFAULT_REPO_CONFIGS).map((config) => config.template), ...rotatedTemplateNames(), ...profiles.flatMap((profile) => (profile.template ? [profile.template] : []))];
+  const clash = known.find((existing) => isTemplateOrCopy(existing, template) || isTemplateOrCopy(template, existing));
+  if (clash) return `"${name}" would name its template "${template}", which is the template of an existing environment ("${clash}") or a copy of it`;
   const active = await store.activeForKey(name);
-  if (active && active.id !== exceptRequestId) {
+  if (active && active.id !== options.exceptRequestId) {
     return active.status === "approved" ? `an environment named "${name}" was already approved` : `a request for "${name}" is already waiting for review`;
   }
   return null;
@@ -150,12 +205,16 @@ async function generate(
     proxyPort = row.proxyPort ?? nextProxyPort(cluster.proxyPorts, await store.usedProxyPorts());
     if (proxyPort === null) throw new GenerationRefused(["internet: every proxy port of the platform's range is in use"]);
   }
-  return { ...generateEnvironmentFiles({ settings, lists, cluster, requestId: row.id, proxyPort }), proxyPort };
+  const set = generateEnvironmentFiles({ settings, lists, cluster, requestId: row.id, proxyPort });
+  // every set, for a preview or an approval: one that fails a rule is not shown as approvable and is never saved
+  const failed = checklistProblems({ files: set.files, fingerprint: set.fingerprint, settings, lists, cluster, proxyPort });
+  if (failed.length > 0) throw new GenerationRefused(["The generated files do not pass the security checklist, so they are not offered:", ...failed]);
+  return { ...set, proxyPort };
 }
 
 export async function submitRequest(store: RequestStore, platform: SandboxEnvironmentPlatform, userId: string, input: unknown): Promise<RequestView> {
   const settings = settingsOrRefuse(input, platform);
-  const taken = await nameProblem(store, settings.name);
+  const taken = await nameProblem(store, settings.name, platform.cluster ? { reservedNames: platform.cluster.reservedNames } : {});
   if (taken) throw conflict(taken);
   const row = await store.create({
     key: settings.name,
@@ -202,11 +261,11 @@ export async function approveRequest(store: RequestStore, platform: SandboxEnvir
   if (row.status !== "pending") throw badRequest(`Request is ${row.status}, not pending`);
   const settings = settingsOrRefuse(row.fields, platform);
   if (settings.name !== row.key || settings.workspaceId !== row.workspaceId) throw badRequest("The saved request does not match its own settings");
-  const taken = await nameProblem(store, settings.name, row.id);
-  if (taken) throw conflict(taken);
   if (!platform.cluster) {
     throw badRequest(`The deploy files cannot be generated until the platform's cluster values are filled in:\n${platform.clusterProblems.join("\n")}`);
   }
+  const taken = await nameProblem(store, settings.name, { exceptRequestId: row.id, reservedNames: platform.cluster.reservedNames });
+  if (taken) throw conflict(taken);
 
   let set: GeneratedSet & { proxyPort: number | null };
   try {
@@ -218,6 +277,16 @@ export async function approveRequest(store: RequestStore, platform: SandboxEnvir
   }
   const profile = parseRepoSetupConfig(profileFromSettings(settings));
   if (!profile.ok) throw badRequest(`The profile of this request is not valid — ${profile.error}`);
+  // The template rule, with this environment's own record added as the approval will add it: the
+  // profile lists every repository its disk will hold, and nothing else is on record for its template.
+  try {
+    const record = { ...(await store.diskRecord()), [`${settings.name} (approved request)`]: profile.config };
+    const ruleProblem = templateRuleProblem(record, profile.config, settings.name);
+    if (ruleProblem) throw badRequest(ruleProblem);
+  } catch (err) {
+    if (err instanceof GitScopeError) throw badRequest(err.message);
+    throw err;
+  }
 
   try {
     const written = await store.approve({
@@ -249,4 +318,48 @@ export async function approvedFiles(store: RequestStore, id: string): Promise<{ 
   const files = row.status === "approved" ? storedFiles(row) : null;
   if (!files) throw notFound("This request has no files: only an approved request does");
   return { row, files };
+}
+
+export interface FileVerdict {
+  /** The file's name inside the environment's folder. */
+  file: string;
+  /** same: as saved · changed: other content · missing: not sent · unknown: sent, but not a file of the saved set */
+  status: "same" | "changed" | "missing" | "unknown";
+}
+
+/**
+ * Are these the files that were approved? Takes the name and SHA-256 of each
+ * file someone is about to add to the deploy repo (or already has there) and
+ * compares them with the copy saved with the approved request. Every saved
+ * file must be there unchanged, and no other file: a file added to the folder
+ * is applied with it. This is the check on what reaches git; nothing here
+ * looks at the cluster.
+ */
+export async function verifyFiles(store: RequestStore, id: string, submitted: unknown): Promise<{ ok: boolean; fingerprint: string | null; files: FileVerdict[] }> {
+  const { row, files } = await approvedFiles(store, id);
+  const entries = Array.isArray(submitted) ? submitted : null;
+  const valid = (entry: unknown): entry is { path: string; sha256: string } =>
+    Boolean(entry) &&
+    typeof entry === "object" &&
+    typeof (entry as { path?: unknown }).path === "string" &&
+    (entry as { path: string }).path.length <= 300 &&
+    /^[a-fA-F0-9]{64}$/.test(String((entry as { sha256?: unknown }).sha256));
+  if (!entries || entries.length === 0 || entries.length > 100 || !entries.every(valid)) {
+    throw badRequest("files must be a list of { path, sha256 } with the SHA-256 of each file in the environment's folder");
+  }
+  const base = (path: string): string => path.slice(path.lastIndexOf("/") + 1);
+  const sent = new Map<string, string>();
+  for (const entry of entries) {
+    if (sent.has(base(entry.path))) throw badRequest(`"${base(entry.path)}" was sent twice`);
+    sent.set(base(entry.path), entry.sha256.toLowerCase());
+  }
+  const saved = new Set(files.map((file) => base(file.path)));
+  const verdicts: FileVerdict[] = [
+    ...files.map((file): FileVerdict => {
+      const checksum = sent.get(base(file.path));
+      return { file: base(file.path), status: checksum === undefined ? "missing" : checksum === file.sha256 ? "same" : "changed" };
+    }),
+    ...[...sent.keys()].filter((file) => !saved.has(file)).map((file): FileVerdict => ({ file, status: "unknown" })),
+  ];
+  return { ok: verdicts.every((verdict) => verdict.status === "same"), fingerprint: row.filesFingerprint, files: verdicts };
 }

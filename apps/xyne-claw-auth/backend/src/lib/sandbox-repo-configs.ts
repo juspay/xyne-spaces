@@ -100,6 +100,15 @@ export interface StoredRepoConfigRow {
   config: unknown;
   enabled: boolean;
   workspaceId: string | null;
+  /** Set only by the approval of a sandbox environment request, together with approvedConfig. */
+  approvedRequestId?: string | null;
+  /** The profile as it was approved: what that environment's builder puts on its disk. No save ever writes it. */
+  approvedConfig?: unknown;
+}
+
+/** The template of a generated sandbox environment. Derived from its name, never typed: the one tie between the two. */
+export function generatedEnvironmentTemplate(key: string): string {
+  return `${key}-workspace-template`;
 }
 
 /**
@@ -117,6 +126,16 @@ export interface StoredRepoConfigRow {
  * A workspace's own row is never part of the record: a workspace cannot say
  * what a disk holds. With no profiles in code the record is the unowned rows.
  *
+ * One more source: a row written by the APPROVAL of a sandbox environment
+ * request. Its builder was generated from the approved settings, so what its
+ * disk holds is known: the profile as approved (approvedConfig, which no save
+ * can write). Such a row puts exactly one template on record, its own, the
+ * one derived from its name, and never through its live config. So:
+ *  - an approved environment can be signed for, though it has a workspace owner;
+ *  - a later save that drops a repository from it is refused, because the
+ *    record still lists that repository and the disk still holds it;
+ *  - it can never put another environment's template on record.
+ *
  * `exceptKey` leaves out the stored row with that key: the row a save is about
  * to replace must not be held against its own new content.
  */
@@ -127,6 +146,16 @@ export function templateDiskRecordFromRows(
 ): RepoConfigMap {
   const record: RepoConfigMap = { ...codeProfiles };
   for (const row of rows) {
+    if (row.approvedRequestId) {
+      // not left out for `exceptKey`: a save of this row is held against what was approved
+      const approved = parseStoredRepoSetupConfig(row.approvedConfig);
+      if (approved.ok && approved.config.template === generatedEnvironmentTemplate(row.key)) {
+        record[`${row.key} (approved request)`] = approved.config;
+      } else {
+        log.warn(`[sandbox-repo-configs] approved environment "${row.key}" has no usable approved record; its template is not on record`);
+      }
+      continue;
+    }
     if (row.workspaceId || row.key === exceptKey) continue;
     const parsed = parseStoredRepoSetupConfig(row.config);
     if (!parsed.ok) {
@@ -269,4 +298,22 @@ function canonical(value: unknown): unknown {
 /** Same config regardless of key order: tells a stored copy of a built-in from a real edit. */
 export function sameRepoConfig(a: unknown, b: unknown): boolean {
   return JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+}
+
+/**
+ * Why a save must not change this stored row's settings, or null. A row
+ * written by the approval of a sandbox environment request describes a disk
+ * and deploy files that were built from exactly those settings, and that two
+ * people looked at. It can be switched off or deleted; other settings are a
+ * new environment under a new name. Both save routes call this.
+ */
+export function generatedRowChangeProblem(row: Pick<StoredRepoConfigRow, "key" | "config" | "approvedRequestId"> | null | undefined, next: unknown): string | null {
+  if (!row?.approvedRequestId) return null;
+  // compared as the save would store it, so a config sent back untouched is never taken for a change
+  const parsed = parseRepoSetupConfig(next);
+  if (sameRepoConfig(row.config, parsed.ok ? parsed.config : next)) return null;
+  return (
+    `"${row.key}" was generated from an approved request, so its settings cannot be changed here: its disk and its deploy files were built from them. ` +
+    "It can be switched off or deleted. For other settings, request a new environment under a new name."
+  );
 }

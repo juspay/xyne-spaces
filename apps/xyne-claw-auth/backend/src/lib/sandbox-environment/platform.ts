@@ -66,6 +66,8 @@ const gitHost = z
   .strictObject({
     /** Host and user the builder's clone connects to over SSH. */
     sshHost: dnsName,
+    /** That host's address. A builder has no DNS: it gets this one line in its hosts file, and the fixed builder rule opens this one address. */
+    address: ipv4,
     sshUser: z.string().regex(/^[a-z_][a-z0-9_-]{0,31}$/),
     /** The Secret that holds this host's read key (its NAME; the value never leaves the cluster). */
     secretName: k8sName,
@@ -83,6 +85,14 @@ const clusterSchema = z.strictObject({
   storageClass: k8sName,
   snapshotClass: k8sName,
   nodePool: k8sName,
+  /** The runtime class every generated pod names. A pod with none runs with the node's plain runtime. */
+  runtimeClass: k8sName,
+  /**
+   * Names no request may take: the environments that already have a folder in the deploy repo but
+   * no profile here. (An environment with a profile is refused through its profile's template.)
+   * An empty list is a statement that there are none.
+   */
+  reservedNames: z.array(k8sName),
   /** Folder of the deploy repo the files are added to; only used in the notes file. */
   deployFolder: z.string().regex(/^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/),
   /** id (as in lists.images) → the image, by digest. */
@@ -100,7 +110,9 @@ const clusterSchema = z.strictObject({
       hostnames: z.array(dnsName).min(1),
       address: ipv4,
       /** Labels of the proxy's pods: the per-environment network add-on opens one port to them. */
-      podLabels: z.record(z.string().regex(/^[A-Za-z0-9._/-]{1,253}$/), z.string().regex(/^[A-Za-z0-9._-]{1,63}$/)),
+      podLabels: z
+        .record(z.string().regex(/^[A-Za-z0-9._/-]{1,253}$/), z.string().regex(/^[A-Za-z0-9._-]{1,63}$/))
+        .refine((labels) => Object.keys(labels).length > 0, "needs at least one label: with none, the add-on would open its port to every pod in the namespace"),
     }),
   }),
   /** The ports the proxy may be given, one per environment. */

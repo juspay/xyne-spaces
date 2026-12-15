@@ -69,6 +69,8 @@ export const sandboxRepoConfigRequestRepository = {
           createdByUserId: input.requestedByUserId,
           updatedByUserId: input.reviewerId,
           approvedRequestId: input.id,
+          // what the template rule holds this environment's disk to; no later save writes it
+          approvedConfig: input.config,
           filesFingerprint: input.filesFingerprint,
         },
       });

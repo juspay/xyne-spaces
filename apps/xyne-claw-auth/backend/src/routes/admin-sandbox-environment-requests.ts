@@ -21,6 +21,7 @@ import {
   requestDetail,
   requestStore,
   submitRequest,
+  verifyFiles,
 } from "../lib/sandbox-environment/requests.js";
 import { tarArchive } from "../lib/sandbox-environment/tar.js";
 
@@ -131,6 +132,16 @@ adminSandboxEnvironmentRequestsRouter.get(
   asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
     const { row, files } = await approvedFiles(requestStore, req.params.id);
     ok(res, { fingerprint: row.filesFingerprint, files });
+  }),
+);
+
+// ── POST /:id/verify — are these the files that were approved? { files: [{ path, sha256 }] } ──
+// For whoever adds the files to the deploy repo, or reviews that change: a file edited after
+// approval, or an extra file put in the folder, shows here. Nothing is written.
+adminSandboxEnvironmentRequestsRouter.post(
+  "/:id/verify",
+  asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+    ok(res, await verifyFiles(requestStore, req.params.id, (req.body as { files?: unknown } | undefined)?.files));
   }),
 );
 

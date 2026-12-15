@@ -107,23 +107,18 @@ printf '%s\\n' "\${KNOWN_HOSTS:-}" > "$HOME/.ssh/known_hosts"
 for extra in ${GIT_KEYS_DIR}/*/known_hosts; do
   if [ -r "$extra" ]; then cat "$extra" >> "$HOME/.ssh/known_hosts"; fi
 done
-cd "$WORKSPACE"
+# Git never runs inside a folder an earlier build wrote to: that folder's own hooks and settings would run
+# while the key is readable. Every listed folder is removed and cloned again, from a folder the disk cannot reach.
+cd "$HOME"
 while IFS='|' read -r folder branch url keydir; do
   if [ -z "$folder" ]; then continue; fi
+  case "$folder" in .|..|*/*) echo "FATAL: $folder is not a folder name"; exit 1 ;; esac
   install -m 0600 "${GIT_KEYS_DIR}/$keydir/private_key" "$HOME/.ssh/key-$keydir"
   export GIT_SSH_COMMAND="ssh -F /dev/null -i $HOME/.ssh/key-$keydir -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts"
-  if [ -d "$folder/.git" ]; then
-    echo "== $folder: already on the disk, fetching $branch =="
-    git -C "$folder" remote set-url origin "$url"
-    git -C "$folder" fetch --depth=1 origin "+refs/heads/$branch:refs/remotes/origin/$branch"
-    git -C "$folder" checkout -B "$branch" "refs/remotes/origin/$branch"
-    git -C "$folder" reset --hard "refs/remotes/origin/$branch"
-  else
-    if [ -e "$folder" ]; then echo "FATAL: $folder is on this disk and is not a clone"; exit 1; fi
-    echo "== $folder: cloning $branch =="
-    git clone --depth=1 -b "$branch" -- "$url" "$folder"
-  fi
-  echo "   $folder is at $(git -C "$folder" rev-parse --short HEAD)"
+  rm -rf -- "$WORKSPACE/$folder"
+  echo "== $folder: cloning $branch =="
+  git clone --depth=1 --template= -b "$branch" -- "$url" "$WORKSPACE/$folder"
+  echo "   $folder is at $(git --git-dir="$WORKSPACE/$folder/.git" rev-parse --short HEAD)"
 done <<REPOS
 $BUILD_REPOS
 REPOS
@@ -137,6 +132,7 @@ echo "== clone finished =="
  * the disk holds the profile's folders and nothing else.
  */
 const BUILD_SCRIPT = `set -euo pipefail
+set +f
 export USER=nixuser
 export HOME=/home/nixuser
 WORKSPACE=${WORKSPACE_DIR}
@@ -145,7 +141,7 @@ cd "$WORKSPACE"
 
 only_listed_folders() {
   for entry in "$WORKSPACE"/*; do
-    if [ ! -e "$entry" ]; then continue; fi
+    if [ ! -e "$entry" ] && [ ! -L "$entry" ]; then continue; fi
     name="\${entry##*/}"
     if [ "$name" = "lost+found" ]; then continue; fi
     case " $BUILD_FOLDERS " in
@@ -155,6 +151,10 @@ only_listed_folders() {
   done
   for name in $BUILD_FOLDERS; do
     if [ ! -d "$WORKSPACE/$name/.git" ]; then echo "FATAL: $name was not cloned"; exit 1; fi
+  done
+  for entry in "$WORKSPACE"/.[!.]* "$WORKSPACE"/..?*; do
+    if [ ! -e "$entry" ] && [ ! -L "$entry" ]; then continue; fi
+    if [ "\${entry##*/}" = ".git" ] || [ -e "$entry/.git" ]; then echo "FATAL: \${entry##*/} is a hidden repository on this disk"; exit 1; fi
   done
   if [ -e "$WORKSPACE/.ssh" ]; then echo "FATAL: an .ssh folder is on this disk"; exit 1; fi
   if find "$WORKSPACE" -maxdepth 2 \\( -name id_rsa -o -name id_dsa -o -name id_ecdsa -o -name id_ed25519 -o -name private_key \\) -print -quit | grep -q .; then
@@ -253,12 +253,21 @@ function header(input: GenerateInput, fingerprint: string): string {
   ].join("\n");
 }
 
+/**
+ * Kubernetes rewrites a variable's value before the container sees it: "$$" becomes "$" and "$(NAME)" is filled in.
+ * This writes a value so that the container gets it exactly as it was typed and reviewed.
+ */
+export const literalEnvValue = (value: string): string => value.replace(/\$(?=[$(])/g, "$$$$");
+
 /** Writes one object as one YAML document, then reads it back: the text must hold that object and nothing else. */
 function yamlFile(head: string, doc: Record<string, unknown>): string {
-  const body = stringify(doc, { lineWidth: 0 });
-  const back = parseAllDocuments(body);
-  if (back.length !== 1 || back[0]!.errors.length > 0 || !isDeepStrictEqual(back[0]!.toJS(), doc)) {
-    throw new GenerationRefused([`a generated ${String(doc["kind"])} did not read back as written`]);
+  // kubectl reads YAML the 1.1 way, where a bare no, on, y or 1_000 is not text. Writing by the 1.1 rules puts such words in quotes.
+  const body = stringify(doc, { lineWidth: 0, version: "1.1" });
+  for (const version of ["1.1", "1.2"] as const) {
+    const back = parseAllDocuments(body, { version });
+    if (back.length !== 1 || back[0]!.errors.length > 0 || !isDeepStrictEqual(back[0]!.toJS(), doc)) {
+      throw new GenerationRefused([`a generated ${String(doc["kind"])} did not read back as written`]);
+    }
   }
   return head + body;
 }
@@ -319,6 +328,7 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
   };
 
   const scheduling = {
+    runtimeClassName: cluster.runtimeClass,
     tolerations: TOLERATIONS,
     affinity: {
       nodeAffinity: {
@@ -362,7 +372,7 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
         ]
       : []),
   ];
-  const userEnv: EnvVar[] = settings.env.map((variable) => ({ name: variable.name, value: variable.value }));
+  const userEnv: EnvVar[] = settings.env.map((variable) => ({ name: variable.name, value: literalEnvValue(variable.value) }));
 
   const podAnnotations = { "sidecar.istio.io/inject": "false" };
 
@@ -405,6 +415,8 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
           enableServiceLinks: false,
           securityContext: { fsGroup: 1000 },
           ...noDns,
+          // the builder alone is told where the git hosts are; a sandbox reaches git through the gateway only
+          hostAliases: [...noDns.hostAliases, ...hosts.map((host) => ({ ip: cluster.gitHosts[host]!.address, hostnames: [cluster.gitHosts[host]!.sshHost] }))],
           ...scheduling,
           volumes: [
             { name: "workspace", persistentVolumeClaim: { claimName: names.disk } },
@@ -431,7 +443,7 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
               imagePullPolicy: "IfNotPresent",
               command: ["bash", "-c", CLONE_SCRIPT],
               env: [
-                { name: "BUILD_REPOS", value: buildRepos },
+                { name: "BUILD_REPOS", value: literalEnvValue(buildRepos) },
                 { name: "KNOWN_HOSTS", value: knownHosts.join("\n") },
               ],
               resources: { requests: { cpu: "500m", memory: "512Mi" }, limits: { cpu: "2", memory: "2Gi" } },
@@ -454,7 +466,7 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
                 ...platformEnv,
                 { name: "BUILD_FOLDERS", value: repos.map((repo) => repo.folder).join(" ") },
                 { name: "BUILD_MAIN_FOLDER", value: repos[0]!.folder },
-                ...(settings.extraBuildCommands?.trim() ? [{ name: "EXTRA_BUILD_COMMANDS", value: settings.extraBuildCommands }] : []),
+                ...(settings.extraBuildCommands?.trim() ? [{ name: "EXTRA_BUILD_COMMANDS", value: literalEnvValue(settings.extraBuildCommands) }] : []),
               ],
               resources: size.builder,
               securityContext: CONTAINER_SECURITY,
@@ -611,6 +623,9 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
     `These files go in \`${folder}/\` of the deploy repo. Nothing applies them for you.`,
     "",
     "## Apply by hand, in this order",
+    "",
+    "Once per cluster, before the first generated environment: `generated-environments/00-fixed-networkpolicy.yaml`.",
+    "It is the rule every generated sandbox and builder runs under; a builder that no rule covers can connect anywhere.",
     "",
     ...order.map((file, index) => `${index + 1}. ${file}`),
     "",

@@ -1,11 +1,12 @@
 import { Prisma } from "@prisma/client";
 import { Router } from "express";
 import { DEFAULT_REPO_CONFIGS, isSharedSandboxProfileKey } from "xyne-claw-shared";
-import { asyncHandler, badRequest, notFound, ok } from "../lib/http.js";
+import { asyncHandler, badRequest, conflict, notFound, ok } from "../lib/http.js";
 import { getRequesterId } from "../middleware/agent-acl.js";
 import { sandboxRepoConfigRepository } from "../repositories/index.js";
 import {
   SANDBOX_REPO_KEY_PATTERN,
+  generatedRowChangeProblem,
   loadEffectiveRepoConfigs,
   parseRepoSetupConfigForSave,
   templateDiskRecord,
@@ -68,6 +69,9 @@ adminSandboxReposRouter.put(
     const workspaceId = typeof body.workspaceId === "string" ? body.workspaceId.trim() : "";
     const builtIn = Object.hasOwn(DEFAULT_REPO_CONFIGS, key);
     const previous = await sandboxRepoConfigRepository.find(key);
+    // an environment written by an approved request: this save may switch it on or off, nothing else
+    const generatedProblem = generatedRowChangeProblem(previous, body.config);
+    if (generatedProblem) throw conflict(generatedProblem, "generated_environment");
     // the row will have no workspace owner: an override of a profile that ships in code, or a stored row that has none
     const ownerless = builtIn || (previous ? !previous.workspaceId : !workspaceId);
     const parsed = parseRepoSetupConfigForSave(body.config, key, await templateDiskRecord(key), ownerless);

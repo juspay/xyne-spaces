@@ -22,12 +22,14 @@ export const TEST_PLATFORM_FILE = {
     storageClass: "fast-disk",
     snapshotClass: "disk-snapshots",
     nodePool: "sandbox-pool",
+    runtimeClass: "sandboxed",
+    reservedNames: ["legacy-app"],
     deployFolder: "claw-deployments/kata-infra",
     images: { golden: `registry.example.net/workspace@sha256:${"a".repeat(64)}` },
     buildTimeoutSeconds: 7200,
     gitHosts: {
-      "git.example.net": { sshHost: "ssh.git.example.net", sshUser: "git", secretName: "example-git-key", privateKeyItem: "privateKey", knownHostsItem: "known_hosts" },
-      "github.com": { sshHost: "github.com", sshUser: "git", secretName: "github-key", privateKeyItem: "id_rsa", knownHosts: ["github.com ssh-ed25519 AAAAexamplekeyonly"] },
+      "git.example.net": { sshHost: "ssh.git.example.net", address: "198.51.100.7", sshUser: "git", secretName: "example-git-key", privateKeyItem: "privateKey", knownHostsItem: "known_hosts" },
+      "github.com": { sshHost: "github.com", address: "198.51.100.8", sshUser: "git", secretName: "github-key", privateKeyItem: "id_rsa", knownHosts: ["github.com ssh-ed25519 AAAAexamplekeyonly"] },
     },
     gitGatewayConfigMap: "sandbox-git-gateway",
     services: {

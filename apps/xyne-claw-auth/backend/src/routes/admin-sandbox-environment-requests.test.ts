@@ -2,7 +2,7 @@ import type { AddressInfo } from "node:net";
 import express from "express";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-const calls = vi.hoisted(() => ({ approve: [] as unknown[][], reject: [] as unknown[][], submit: [] as unknown[][] }));
+const calls = vi.hoisted(() => ({ approve: [] as unknown[][], reject: [] as unknown[][], submit: [] as unknown[][], verify: [] as unknown[][] }));
 const view = { id: "req-1", name: "acme-web", workspaceId: "ws_1", requestedBy: { id: "asker" }, filesFingerprint: "f".repeat(64), files: [] };
 
 vi.mock("../lib/sandbox-environment/requests.js", () => ({
@@ -11,6 +11,7 @@ vi.mock("../lib/sandbox-environment/requests.js", () => ({
   rejectRequest: vi.fn(async (...args: unknown[]) => (calls.reject.push(args), view)),
   submitRequest: vi.fn(async (...args: unknown[]) => (calls.submit.push(args), view)),
   listRequests: vi.fn(async () => [view]),
+  verifyFiles: vi.fn(async (...args: unknown[]) => (calls.verify.push(args), { ok: true, fingerprint: "f", files: [] })),
   requestDetail: vi.fn(async () => ({ ...view, preview: null })),
   approvedFiles: vi.fn(async () => ({
     row: { key: "acme-web", filesFingerprint: "f".repeat(64), reviewedAt: new Date("2026-12-14T00:00:00Z"), updatedAt: new Date("2026-12-14T00:00:00Z") },
@@ -66,6 +67,13 @@ describe("sandbox environment request routes", () => {
   it("submits the fields under the caller's own id", async () => {
     await post("/", { fields: { name: "acme-web" }, requestedByUserId: "someone-else" }, "asker");
     expect(calls.submit).toEqual([[{}, "PLATFORM", "asker", { name: "acme-web" }]]);
+  });
+
+  it("checks files by the request's id and the list that was sent", async () => {
+    const files = [{ path: "01-acme-web-golden-pvc.yaml", sha256: "0".repeat(64) }];
+    const res = await post("/req-1/verify", { files, fingerprint: "ignored" });
+    expect(await res.json()).toMatchObject({ data: { ok: true } });
+    expect(calls.verify).toEqual([[{}, "req-1", files]]);
   });
 
   it("refuses a call with no signed-in user", async () => {

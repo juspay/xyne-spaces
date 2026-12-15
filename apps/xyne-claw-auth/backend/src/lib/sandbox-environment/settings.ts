@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { GitScopeError, gitScopeReposForProfile, repoAddressProblem, type RepoSetupConfig } from "xyne-claw-shared";
-import { setupStepSchema } from "../sandbox-repo-configs.js";
+import { generatedEnvironmentTemplate } from "../sandbox-repo-configs.js";
 import type { SandboxEnvironmentLists } from "./platform.js";
 
 /**
@@ -22,10 +22,10 @@ const BRANCH_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
 const FOLDER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const PORT_NAME_PATTERN = /^[A-Za-z][A-Za-z0-9]{0,31}$/;
 const ENV_NAME_PATTERN = /^[A-Z][A-Z0-9_]{0,63}$/;
-const DOMAIN_PATTERN = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+export const DOMAIN_PATTERN = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
 /** Names that only ever point inside: a site list is for the outside world. */
-const INSIDE_SUFFIXES = [".local", ".localhost", ".internal", ".svc", ".lan", ".home.arpa"];
+export const INSIDE_SUFFIXES = [".local", ".localhost", ".internal", ".svc", ".lan", ".home.arpa"];
 
 /**
  * Variables the platform sets itself, or that would re-point a sandbox's git,
@@ -37,12 +37,17 @@ const RESERVED_ENV_NAMES = new Set([
   "PATH", "HOME", "USER", "SHELL", "TERM", "LANG", "LC_ALL", "HOSTNAME", "PWD", "IFS",
   "BASH_ENV", "ENV", "PROMPT_COMMAND", "NODE_OPTIONS", "PYTHONSTARTUP", "RUBYOPT", "PERL5OPT", "JAVA_TOOL_OPTIONS",
   "WORKSPACE_TEMPLATE", "CARGO_HOME",
+  // these change how the shell runs the platform's own scripts (file-name matching, tracing, lookups)
+  "SHELLOPTS", "BASHOPTS", "GLOBIGNORE", "PS4", "CDPATH",
+  // these point a package tool at another registry or proxy than the platform's
+  "YARN_REGISTRY", "YARN_NPM_REGISTRY_SERVER", "COREPACK_NPM_REGISTRY", "PIP_INDEX_URL", "PIP_EXTRA_INDEX_URL", "PIP_TRUSTED_HOST",
+  "CARGO_HTTP_PROXY", "GOPROXY", "GONOPROXY", "GOSUMDB", "GONOSUMDB", "GONOSUMCHECK", "GOPRIVATE", "GOINSECURE", "GOFLAGS",
 ]);
 const RESERVED_ENV_PREFIXES = ["GIT_", "NPM_CONFIG_", "NIX_", "LD_", "DYLD_", "BUNDLE_", "KUBERNETES_", "SSH_", "BUILD_", "EXTRA_BUILD_"];
 
 /** A plain variable is visible to everything in the sandbox, so it must not hold a secret. */
-const SECRET_NAME_PATTERN = /(SECRET|TOKEN|PASSWORD|PASSWD|PASSPHRASE|CREDENTIAL|PRIVATE_KEY|API_?KEY|ACCESS_KEY|AUTH)/;
-const SECRET_VALUE_PATTERNS = [
+export const SECRET_NAME_PATTERN = /(SECRET|TOKEN|PASSWORD|PASSWD|PASSPHRASE|CREDENTIAL|PRIVATE_KEY|API_?KEY|ACCESS_KEY|AUTH)/;
+export const SECRET_VALUE_PATTERNS = [
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
   /\bgh[pousr]_[A-Za-z0-9]{20,}/,
   /\bgithub_pat_[A-Za-z0-9_]{20,}/,
@@ -55,7 +60,32 @@ const SECRET_VALUE_PATTERNS = [
   /:\/\/[^/\s:@]+:[^/\s:@]+@/,
 ];
 
+/** True for a variable name a person's variable may never carry. */
+export function isReservedEnvName(name: string): boolean {
+  return RESERVED_ENV_NAMES.has(name) || RESERVED_ENV_PREFIXES.some((prefix) => name.startsWith(prefix));
+}
+
 const positiveMs = z.number().int().positive();
+
+/**
+ * A boot step of a request: exactly the fields the form has, nothing more. The stored profile's own step shape
+ * takes extra fields (a health check with its own command, for one); in a request those would be commands that
+ * run at every start and that the reviewer is never shown.
+ */
+const requestStepSchema = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("install"), packages: z.array(z.string()), cmd: z.string().optional() }),
+  z.strictObject({ type: z.literal("services"), cmd: z.string().min(1) }),
+  z.strictObject({ type: z.literal("devserver"), name: z.string().min(1), cmd: z.string().min(1), cwd: z.string().min(1) }),
+  z.strictObject({ type: z.literal("run"), label: z.string().min(1), cmd: z.string().min(1), cwd: z.string().optional() }),
+]);
+
+/** Text the database cannot keep: a NUL character, or half of a character pair. Found anywhere in a request, by path. */
+function unstorableText(value: unknown, path: string, out: string[]): void {
+  if (typeof value === "string") {
+    if (/[\0\p{Surrogate}]/u.test(value)) out.push(`${path || "request"}: holds a character that cannot be stored`);
+  } else if (Array.isArray(value)) value.forEach((item, index) => unstorableText(item, path ? `${path}.${index}` : String(index), out));
+  else if (value && typeof value === "object") for (const [key, inner] of Object.entries(value)) unstorableText(inner, path ? `${path}.${key}` : key, out);
+}
 
 const settingsShape = z.strictObject({
   name: z.string().regex(ENVIRONMENT_NAME_PATTERN, "must be lowercase letters, digits and dashes, start with a letter, and be at most 40 characters"),
@@ -75,7 +105,7 @@ const settingsShape = z.strictObject({
     )
     .min(1)
     .max(20),
-  steps: z.array(setupStepSchema).max(30),
+  steps: z.array(requestStepSchema).max(30),
   ports: z.record(z.string().regex(PORT_NAME_PATTERN, "port names are letters and digits"), z.number().int().min(1024).max(65535)),
   sessionTimeoutMs: positiveMs.optional(),
   idleTimeoutMs: positiveMs.optional(),
@@ -115,7 +145,7 @@ export function environmentNames(name: string) {
     builder: `${name}-golden-builder`,
     snapshotPrefix: `${name}-golden-snap`,
     bootSteps: `prebake-${name}`,
-    template: `${name}-workspace-template`,
+    template: generatedEnvironmentTemplate(name),
     warmPool: `${name}-warmpool`,
     networkAddOn: `${name}-egress-proxy`,
     proxyList: `egress-proxy-allow-${name}`,
@@ -133,9 +163,27 @@ export function resolveRepos(settings: Pick<EnvironmentSettings, "repos">): Reso
   });
 }
 
+/** Namespaces every cluster has. "<service>.<namespace>" is a name the cluster's own DNS answers. */
+const CLUSTER_NAMESPACES = ["default", "kube-system", "kube-public", "kube-node-lease"];
+/** Public names that answer with whatever address is written in them, or with the machine itself. */
+const ADDRESS_IN_NAME_SITES = ["nip.io", "sslip.io", "xip.io", "localtest.me", "lvh.me"];
+
+/**
+ * A name that can lead to something inside. This stops the plain cases; a name cannot prove where it leads, so
+ * the proxy itself must also refuse inside addresses (S16, in the proxy's own files).
+ */
+export function isInsideName(domain: string, namespaces: readonly string[] = []): boolean {
+  return (
+    INSIDE_SUFFIXES.some((suffix) => domain.endsWith(suffix)) ||
+    [...CLUSTER_NAMESPACES, ...namespaces].some((namespace) => domain.endsWith(`.${namespace}`)) ||
+    ADDRESS_IN_NAME_SITES.some((site) => domain === site || domain.endsWith(`.${site}`)) ||
+    /(?:^|[.-])(?:\d{1,3}[.-]){3}\d{1,3}(?:[.-]|$)/.test(domain)
+  );
+}
+
 function domainProblem(domain: string, refused: readonly string[]): string | null {
   if (!DOMAIN_PATTERN.test(domain)) return "must be one exact site name (lowercase, no wildcard, no address, no port, no path)";
-  if (INSIDE_SUFFIXES.some((suffix) => domain.endsWith(suffix))) return "is an inside name; a site list is for outside sites";
+  if (isInsideName(domain)) return "is an inside name; a site list is for outside sites";
   if (refused.some((host) => domain === host || domain.endsWith(`.${host}`))) return "is a git host; git goes through the gateway only";
   return null;
 }
@@ -146,6 +194,9 @@ function domainProblem(domain: string, refused: readonly string[]): string | nul
  * problem never repeats a variable's value or a repository address.
  */
 export function parseEnvironmentSettings(input: unknown, lists: SandboxEnvironmentLists): SettingsParseResult {
+  const unstorable: string[] = [];
+  unstorableText(input, "", unstorable);
+  if (unstorable.length > 0) return { ok: false, problems: unstorable };
   const parsed = settingsShape.safeParse(input);
   if (!parsed.success) {
     return { ok: false, problems: parsed.error.issues.map((issue) => `${issue.path.join(".") || "settings"}: ${issue.message}`) };
@@ -198,7 +249,7 @@ export function parseEnvironmentSettings(input: unknown, lists: SandboxEnvironme
   for (const variable of settings.env) {
     if (envNames.has(variable.name)) problems.push(`env.${variable.name}: named twice`);
     envNames.add(variable.name);
-    if (RESERVED_ENV_NAMES.has(variable.name) || RESERVED_ENV_PREFIXES.some((prefix) => variable.name.startsWith(prefix))) {
+    if (isReservedEnvName(variable.name)) {
       problems.push(`env.${variable.name}: this name is kept for the platform`);
     } else if (/[\0\r\n]/.test(variable.value)) {
       problems.push(`env.${variable.name}: the value must be one line`);
@@ -206,6 +257,15 @@ export function parseEnvironmentSettings(input: unknown, lists: SandboxEnvironme
       problems.push(`env.${variable.name}: looks like a secret; a plain variable is visible to everything in the sandbox`);
     }
   }
+
+  // Both are kept as plain text: the build commands in a deploy file, the boot steps in the profile.
+  const holdsSecret = (text: string): boolean => SECRET_VALUE_PATTERNS.some((pattern) => pattern.test(text));
+  if (settings.extraBuildCommands && holdsSecret(settings.extraBuildCommands)) {
+    problems.push("extraBuildCommands: looks like it holds a secret; this text is written into a deploy file");
+  }
+  settings.steps.forEach((step, index) => {
+    if ("cmd" in step && typeof step.cmd === "string" && holdsSecret(step.cmd)) problems.push(`steps.${index}: looks like it holds a secret; a boot step is kept as plain text in the profile`);
+  });
 
   const domains = new Set<string>();
   settings.internet.domains.forEach((domain, index) => {

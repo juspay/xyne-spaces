@@ -6,6 +6,7 @@ import { isClawAdmin } from "../middleware/agent-acl.js";
 import { sandboxRepoConfigRepository } from "../repositories/index.js";
 import {
   SANDBOX_REPO_KEY_PATTERN,
+  generatedRowChangeProblem,
   loadEffectiveRepoConfigs,
   parseRepoSetupConfigForSave,
   parseStoredRepoSetupConfig,
@@ -124,6 +125,9 @@ sandboxProfilesInternalRouter.put(
     const workspaceId = str(body["workspaceId"]);
     const actorUserId = str(body["actorUserId"]);
     if (!workspaceId || !actorUserId) throw badRequest("workspaceId and actorUserId are required");
+    // an environment written by an approved request keeps the settings that were approved
+    const generatedProblem = generatedRowChangeProblem(await sandboxRepoConfigRepository.find(key), body["config"]);
+    if (generatedProblem) throw conflict(generatedProblem, "generated_environment");
     // an edit of a profile that ships in code is stored as a row with no workspace owner; a new profile is the workspace's own
     const ownerless = body["create"] !== true && isBuiltIn(key);
     const parsed = parseRepoSetupConfigForSave(body["config"], key, await templateDiskRecord(key), ownerless);

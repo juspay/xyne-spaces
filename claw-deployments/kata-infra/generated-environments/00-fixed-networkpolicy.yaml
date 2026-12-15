@@ -1,0 +1,98 @@
+# The fixed network rules for GENERATED sandbox environments.
+#
+# Apply once per cluster, before the first generated environment. Nothing in
+# this file comes from a request: it is the same for every environment, and it
+# selects pods by a label that every generated pod carries, so a generated pod
+# is never without it. What differs between environments is which outside
+# sites they may reach, and that is the proxy's list (file 08 of a set) plus
+# one port (file 07), never a rule in here.
+#
+# Before applying, replace:
+#   SANDBOX_NAMESPACE           the namespace sandboxes run in (cluster.namespace of platform.json)
+#   GIT_GATEWAY_OWN_NAMESPACE   the namespace git-gateway runs in
+#   GIT_HOST_ADDRESS            a git host's SSH address (cluster.gitHosts.<host>.address); one
+#                               ipBlock entry per git host. An address left as it is fails to
+#                               apply, on purpose: a builder then has no way to a git host.
+#
+# NOTE for whoever applies this: Kubernetes ADDS rules together. Today's shared
+# rule `sandbox-egress-allowlist` selects every sandbox made from a template,
+# generated ones included, and opens DNS, direct address ranges and the shared
+# proxy port. Until that rule stops selecting generated pods, a generated
+# SANDBOX has those openings too. A generated BUILDER is selected only by the
+# builder rule below and, when its environment has internet, by that
+# environment's own add-on (file 07: one port, to the proxy).
+---
+# A generated sandbox: in from the router and the runtime; out to the git
+# gateway and the npm mirror. No DNS, no address range, no other pod.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: generated-environment-sandbox
+  namespace: SANDBOX_NAMESPACE
+spec:
+  podSelector:
+    matchExpressions:
+      - key: xyne.ai/generated-environment
+        operator: Exists
+      - key: xyne.ai/generated-builder
+        operator: DoesNotExist
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: sandbox-router
+        - podSelector:
+            matchLabels:
+              app: xyne-claw
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: GIT_GATEWAY_OWN_NAMESPACE
+          podSelector:
+            matchLabels:
+              app: git-gateway
+      ports:
+        - port: 8080
+          protocol: TCP
+    - to:
+        - podSelector:
+            matchLabels:
+              app: verdaccio
+      ports:
+        - port: 4873
+          protocol: TCP
+---
+# A generated builder: nothing may connect to it. Out to the npm mirror, and to
+# the git hosts' SSH port for the clone. It holds a git key while it clones, so
+# it gets no DNS, no other address and no other pod.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: generated-environment-builder
+  namespace: SANDBOX_NAMESPACE
+spec:
+  podSelector:
+    matchLabels:
+      xyne.ai/generated-builder: "true"
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress: []
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: verdaccio
+      ports:
+        - port: 4873
+          protocol: TCP
+    - to:
+        - ipBlock:
+            cidr: GIT_HOST_ADDRESS/32
+      ports:
+        - port: 22
+          protocol: TCP
