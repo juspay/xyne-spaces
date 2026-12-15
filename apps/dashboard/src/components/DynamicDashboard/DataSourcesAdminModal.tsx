@@ -231,7 +231,7 @@ export const DataSourcesAdminModal = ({ onClose }: DataSourcesAdminModalProps): 
               value={form.sourceType}
               onValueChange={value => handleSelectSourceType(value as typeof form.sourceType)}
             >
-              <TabsList variant='enclosed' size='xl' aria-label='Source type' className='w-full'>
+              <TabsList variant='default' size='lg' aria-label='Source type' className='w-full'>
                 {SOURCE_TYPES.map(st => (
                   <TabsTrigger
                     key={st.id}
