@@ -44,9 +44,12 @@
   --radius-xl: 12px;
   --radius-2xl: 16px;
   --radius-3xl: 24px;
+  --radius-4xl: 32px;
   --radius-field: 12px;
   --opacity-pressed: 0.6;
   --opacity-disabled: 0.5;
+  --opacity-scrim: 0.2;
+  --opacity-scrim-strong: 0.5;
   --shadow-spaces-surface: var(--spaces-shadow-surface);
   --shadow-spaces-overlay: var(--spaces-shadow-overlay);
   --shadow-spaces-field: var(--spaces-shadow-field);

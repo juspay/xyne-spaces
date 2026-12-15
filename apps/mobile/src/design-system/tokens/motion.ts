@@ -11,10 +11,17 @@ export const ANIMATION_CONFIG = {
   fast: { duration: 150 },
 } as const;
 
-/** A held row or plain button fades to `opacity-pressed`; anything unusable is `opacity-disabled`. */
+/**
+ * A held row or plain button fades to `opacity-pressed`; anything unusable is
+ * `opacity-disabled`. A scrim is the `backdrop` colour at `scrim` behind a
+ * tray or over a photo, and at `scrim-strong` where the page must recede
+ * further (the quick-actions menu in dark).
+ */
 export const OPACITY = {
   pressed: 0.6,
   disabled: 0.5,
+  scrim: 0.2,
+  'scrim-strong': 0.5,
 } as const;
 
 /** A filled button shrinks a little while held, instead of fading. */
