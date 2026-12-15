@@ -3,7 +3,6 @@ import { StyleSheet, Text, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
 import { cssVar } from '@/src/design-system';
-import { ListLine } from '@/src/features/conversation/components/channel-lists/list-line';
 import { PersonFace } from '@/src/features/conversation/components/person-face';
 import type { SearchResults } from '@/src/features/global-search/hooks/use-search-results';
 import { formatSearchResultTimestamp } from '@/src/features/global-search/utils/format-search-timestamp';
@@ -11,11 +10,10 @@ import type { DisplaySearchResult } from '@/src/types/search';
 import { HashGlyph } from '@/src/ui/icons';
 
 import { useMessageLabels, type MessageLabels } from '../hooks/use-message-labels';
+import { LINE_DATE, LINE_TEXT, SEARCH_LINE, SearchLine } from './search-line';
 import { Highlighted, ServerResults, type ResultsWording } from './server-results';
 
-const FACE_SIZE = 40;
-/** 5 under the usual 12: the text sits closer to the face. */
-const FACE_GAP = 7;
+const FACE_SIZE = SEARCH_LINE.picture;
 
 const WORDING: ResultsWording = {
   idleTitle: 'Search messages',
@@ -50,7 +48,7 @@ export function MessageResults({
       query={query}
       contentTop={contentTop}
       wording={WORDING}
-      estimatedItemSize={88}
+      estimatedItemSize={SEARCH_LINE.minHeight}
       renderRow={renderRow}
     />
   );
@@ -83,32 +81,28 @@ const MessageRow = memo(function MessageRow({
   });
 
   return (
-    <ListLine
-      alignTop
-      leadingGap={FACE_GAP}
-      leading={
+    <SearchLine
+      picture={
         context?.senderId ? (
           <PersonFace userId={context.senderId} size={FACE_SIZE} radius={FACE_SIZE / 2} />
         ) : (
           <View style={[styles.tile, { backgroundColor: surface }]}>
-            <HashGlyph size={20} color={foreground} />
+            <HashGlyph size={24} color={foreground} />
           </View>
         )
       }
       title={sender}
       titleDetail={location}
-      {...(when
-        ? { titleAside: <Text className='text-[12px] text-spaces-subtle'>{when}</Text> }
-        : {})}
+      {...(when ? { titleAside: <Text className={LINE_DATE}>{when}</Text> } : {})}
       onPress={() => onOpen(result)}
     >
       <Highlighted
         text={result.context || result.subtitle}
         query={query}
         lines={2}
-        className='mt-0.5 text-[14px] leading-5 text-spaces-muted'
+        className={LINE_TEXT}
       />
-    </ListLine>
+    </SearchLine>
   );
 });
 

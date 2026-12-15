@@ -6,10 +6,6 @@ import { useCSSVariable } from 'uniwind';
 
 import { cssVar } from '@/src/design-system';
 import { ListEmpty } from '@/src/features/conversation/components/channel-lists/list-empty';
-import {
-  ListLine,
-  ListLineDetail,
-} from '@/src/features/conversation/components/channel-lists/list-line';
 import { PersonFace } from '@/src/features/conversation/components/person-face';
 import type { SearchNavigation } from '@/src/features/global-search/hooks/use-search-navigation';
 import type { SearchPersonItem } from '@/src/features/global-search/types';
@@ -17,10 +13,11 @@ import { HashGlyph, LockGlyph, SearchGlyph } from '@/src/ui/icons';
 
 import type { DeviceChannel, DeviceResults } from '../hooks/use-device-search';
 
+import { LineDetail, SEARCH_LINE, SearchLine } from './search-line';
 import { EmptyRoom } from './server-results';
 
-const FACE_SIZE = 40;
-const TILE_ICON_SIZE = 20;
+const FACE_SIZE = SEARCH_LINE.picture;
+const TILE_ICON_SIZE = 24;
 
 type Row =
   | { kind: 'person'; key: string; person: SearchPersonItem }
@@ -84,7 +81,7 @@ export function DeviceResultsList({
       renderItem={renderItem}
       keyExtractor={rowKey}
       getItemType={rowType}
-      estimatedItemSize={64}
+      estimatedItemSize={SEARCH_LINE.minHeight}
       recycleItems
       keyboardDismissMode='on-drag'
       keyboardShouldPersistTaps='handled'
@@ -115,13 +112,13 @@ const PersonRow = memo(function PersonRow({
   onOpen: (person: SearchPersonItem) => void;
 }): ReactElement {
   return (
-    <ListLine
-      leading={<PersonFace userId={person.id} size={FACE_SIZE} radius={FACE_SIZE / 2} />}
+    <SearchLine
+      picture={<PersonFace userId={person.id} size={FACE_SIZE} radius={FACE_SIZE / 2} />}
       title={person.title}
       onPress={() => onOpen(person)}
     >
-      {person.subtitle ? <ListLineDetail>{person.subtitle}</ListLineDetail> : null}
-    </ListLine>
+      {person.subtitle ? <LineDetail>{person.subtitle}</LineDetail> : null}
+    </SearchLine>
   );
 });
 
@@ -136,8 +133,8 @@ const ChannelRow = memo(function ChannelRow({
   const foreground = useCSSVariable(cssVar('foreground')) as string;
   const Glyph = channel.isPrivate ? LockGlyph : HashGlyph;
   return (
-    <ListLine
-      leading={
+    <SearchLine
+      picture={
         <View style={[styles.tile, { backgroundColor: surface }]}>
           <Glyph size={TILE_ICON_SIZE} color={foreground} />
         </View>
@@ -148,8 +145,8 @@ const ChannelRow = memo(function ChannelRow({
         ? { trailing: <UnreadBadge count={channel.unreadCount} /> }
         : {})}
     >
-      <ListLineDetail>{channel.isPrivate ? 'Private channel' : 'Channel'}</ListLineDetail>
-    </ListLine>
+      <LineDetail>{channel.isPrivate ? 'Private channel' : 'Channel'}</LineDetail>
+    </SearchLine>
   );
 });
 

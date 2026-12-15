@@ -7,10 +7,6 @@ import { resolveAttachmentMimeType } from '@/src/components/attachments-viewer/u
 import { openAttachmentsViewer } from '@/src/components/attachments-viewer/utils/openAttachmentsViewer';
 import { formatFileSize } from '@/src/components/chat/message/message-attachments.utils';
 import { cssVar } from '@/src/design-system';
-import {
-  ListLine,
-  ListLineDetail,
-} from '@/src/features/conversation/components/channel-lists/list-line';
 import type { SearchResults } from '@/src/features/global-search/hooks/use-search-results';
 import { formatSearchResultTimestamp } from '@/src/features/global-search/utils/format-search-timestamp';
 import type { AttachmentsViewerItem } from '@/src/machines/attachmentsMachine';
@@ -18,9 +14,10 @@ import type { DisplaySearchResult } from '@/src/types/search';
 import { FileGlyph } from '@/src/ui/icons';
 
 import { useMessageLabels, type MessageLabels } from '../hooks/use-message-labels';
+import { LINE_DATE, LINE_TEXT, LineDetail, SEARCH_LINE, SearchLine } from './search-line';
 import { Highlighted, ServerResults, type ResultsWording } from './server-results';
 
-const TILE_SIZE = 40;
+const TILE_SIZE = SEARCH_LINE.picture;
 
 const WORDING: ResultsWording = {
   idleTitle: 'Search files',
@@ -89,7 +86,7 @@ export function FileResults({ results, query, contentTop }: FileResultsProps): R
       query={query}
       contentTop={contentTop}
       wording={WORDING}
-      estimatedItemSize={80}
+      estimatedItemSize={SEARCH_LINE.minHeight}
       renderRow={renderRow}
     />
   );
@@ -124,31 +121,24 @@ const FileRow = memo(function FileRow({
   const excerpt = body && body !== name && body !== plain(result.subtitle) ? body : '';
 
   return (
-    <ListLine
-      alignTop={excerpt !== ''}
-      leading={
+    <SearchLine
+      picture={
         <View style={[styles.tile, { backgroundColor: surface }]}>
-          <FileGlyph size={20} color={foreground} />
+          <FileGlyph size={24} color={foreground} />
         </View>
       }
       title={name}
-      {...(when
-        ? { titleAside: <Text className='text-[13px] text-spaces-subtle'>{when}</Text> }
-        : {})}
+      titleLines={2}
+      {...(when ? { titleAside: <Text className={LINE_DATE}>{when}</Text> } : {})}
       onPress={() => onOpen(result)}
     >
       {sender || size ? (
-        <ListLineDetail>{[sender, size].filter(Boolean).join(' · ')}</ListLineDetail>
+        <LineDetail>{[sender, size].filter(Boolean).join(' · ')}</LineDetail>
       ) : null}
       {excerpt ? (
-        <Highlighted
-          text={excerpt}
-          query={query}
-          lines={2}
-          className='mt-0.5 text-[14px] leading-5 text-spaces-muted'
-        />
+        <Highlighted text={excerpt} query={query} lines={2} className={LINE_TEXT} />
       ) : null}
-    </ListLine>
+    </SearchLine>
   );
 });
 
@@ -156,7 +146,7 @@ const styles = StyleSheet.create({
   tile: {
     width: TILE_SIZE,
     height: TILE_SIZE,
-    borderRadius: 10,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
   },

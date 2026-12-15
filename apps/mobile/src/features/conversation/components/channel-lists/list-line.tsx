@@ -14,16 +14,12 @@ export const LIST_LINE_TEXT_INSET = PADDING_X + LIST_LINE_LEADING + GAP;
 type ListLineProps = {
   leading: ReactNode;
   title: string;
-  /** After the title, smaller and lighter: where the row belongs. It is cut short before the title is. */
-  titleDetail?: string | null;
   /** Beside the title, at the line's end: a time. It keeps its width; the title gives way. */
   titleAside?: ReactNode;
   /** Under the title: a line of detail, or several (a link's description and address). */
   children?: ReactNode;
   /** At the row's end: a menu's trigger. */
   trailing?: ReactNode;
-  /** Space between the picture and the text, when not the usual 12. Rows with a divider keep 12. */
-  leadingGap?: number;
   /** Top-aligned for rows of several lines, centred for one line of detail. */
   alignTop?: boolean;
   /** A heavier title, for rows whose detail runs to several lines. */
@@ -36,11 +32,9 @@ type ListLineProps = {
 export function ListLine({
   leading,
   title,
-  titleDetail,
   titleAside,
   children,
   trailing,
-  leadingGap,
   alignTop = false,
   strong = false,
   accessibilityRole = 'button',
@@ -50,17 +44,13 @@ export function ListLine({
     <View className='flex-row items-center'>
       <Pressable
         accessibilityRole={accessibilityRole}
-        accessibilityLabel={titleDetail ? `${title}, ${titleDetail}` : title}
+        accessibilityLabel={title}
         onPress={() => {
           void haptics.buttonTap();
           onPress();
         }}
         className='min-w-0 flex-1 flex-row active:opacity-pressed'
-        style={[
-          styles.line,
-          alignTop ? styles.top : styles.centre,
-          leadingGap !== undefined && { columnGap: leadingGap },
-        ]}
+        style={[styles.line, alignTop ? styles.top : styles.centre]}
       >
         <View style={styles.leading}>{leading}</View>
         <View className='min-w-0 flex-1'>
@@ -73,9 +63,6 @@ export function ListLine({
               )}
             >
               {title}
-              {titleDetail ? (
-                <Text className='text-body-sm font-spaces-normal text-spaces-subtle'>{` · ${titleDetail}`}</Text>
-              ) : null}
             </Text>
             {titleAside ? <View className='ml-auto shrink-0'>{titleAside}</View> : null}
           </View>
