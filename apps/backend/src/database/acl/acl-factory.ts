@@ -554,6 +554,10 @@ export class ACLFactory {
       return new BaseQueryACL(ctx, prisma)
     case 'workflowFolder':
       return new BaseQueryACL(ctx, prisma)
+    case 'workflowTriggerDraft':
+      return new BaseQueryACL(ctx, prisma)
+    case 'workflowAuditEntry':
+      return new BaseQueryACL(ctx, prisma)
     case 'workflowExecutionLock':
       return new BaseQueryACL(ctx, prisma)
     case 'workflowExecutionState':
