@@ -1,6 +1,8 @@
 /** Message rows and the widgets inside them: cards, photos, code, calls, system events, plans, swipe. */
 import type { PressableStateCallbackType } from 'react-native';
 
+import { FONTS, ICON_SIZE, RADIUS, TEXT_STEPS, TEXT_STYLE } from '@/src/design-system/tokens';
+
 import { PRESSED_OPACITY } from './interaction';
 
 /** Message row: px 16, py 12, 12 between the avatar and the body. */
@@ -11,8 +13,8 @@ export const MESSAGE_AVATAR_SIZE = 32;
 /** How far past its edges a message face (and a code block's Show more) takes a tap. */
 export const FACE_HIT_SLOP = 6;
 export const MESSAGE_HEADER_GAP = 6;
-/** Figma Type/Body: 16 on 22. */
-export const MESSAGE_BODY_LINE_HEIGHT = 22;
+/** The message body is the `body` step: 16 on 22. */
+export const MESSAGE_BODY_LINE_HEIGHT = TEXT_STEPS.body.lineHeight;
 /** The chat's 7.3 average glyph width is for 15px text; this is it scaled to the 16px body. */
 export const MESSAGE_BODY_CHAR_WIDTH = 7.8;
 /** Space between the words and each extra under them (reactions, files, thread). */
@@ -50,45 +52,44 @@ export const CONTINUATION_TOP_OFFSET = CONTINUATION_GAP - MESSAGE_PADDING_Y;
 
 /**
  * Long messages fold to 11 lines, the last two fading into the row, with a
- * coral "Read more" (16 on 22) under them.
+ * coral "Read more" (the `body` step, semibold) under them.
  */
 export const COLLAPSED_LINES = 11;
 export const COLLAPSE_FADE_HEIGHT = MESSAGE_BODY_LINE_HEIGHT * 2;
-const READ_MORE_LINE_HEIGHT = 22;
+const READ_MORE_LINE_HEIGHT = TEXT_STEPS.body.lineHeight;
 /** The shared "Read more" link keeps its own 4 above and below. */
 export const READ_MORE_BLOCK_HEIGHT = READ_MORE_LINE_HEIGHT + 4 * 2;
 /** The link's type; its colour is the palette's `readMore`. */
 export const READ_MORE_TEXT_STYLE = {
-  fontSize: 16,
-  lineHeight: READ_MORE_LINE_HEIGHT,
-  fontWeight: '600',
+  ...TEXT_STYLE.body,
+  fontFamily: FONTS.semibold,
 } as const;
 
-/** Agent tag beside the name: 4 / 2 padding, radius 4, a 12/16 label. */
-export const AGENT_TAG_RADIUS = 4;
+/** Agent tag beside the name: 4 / 2 padding, radius 4, a tiny label. */
+export const AGENT_TAG_RADIUS = RADIUS.sm;
 export const AGENT_TAG_PADDING_X = 4;
 export const AGENT_TAG_PADDING_Y = 2;
 
 /** File card: 60 tall, a bare 20 icon, 12 padding and gaps. */
-export const FILE_CARD_RADIUS = 12;
+export const FILE_CARD_RADIUS = RADIUS.xl;
 export const FILE_CARD_PADDING = 12;
 export const FILE_CARD_MIN_HEIGHT = 60;
-export const FILE_CARD_ICON_SIZE = 20;
-export const FILE_CARD_CHEVRON_SIZE = 16;
-/** Between the file's name and the line under it. */
-export const FILE_CARD_TEXT_GAP = 2;
+export const FILE_CARD_ICON_SIZE = ICON_SIZE.md;
+export const FILE_CARD_CHEVRON_SIZE = ICON_SIZE.sm;
+/** Between the file's name and the line under it: none, so a `body-sm` name over a `body-xs` line fills the 60. */
+export const FILE_CARD_TEXT_GAP = 0;
 /** Figma: 0 / 2 blur 3 at 4% and 0 / 1 blur 1 at 6%, #12141C. */
 export const FILE_CARD_SHADOW =
   '0px 2px 3px 0px rgba(18, 20, 28, 0.04), 0px 1px 1px 0px rgba(18, 20, 28, 0.06)';
 
 /**
  * Photos in a message (Figma "Photos in a message", 14 Oct): a flat grid at
- * most 300 wide, radius 14 outside, 3 between photos, each photo edged in 1 of
+ * most 300 wide, radius 16 outside, 3 between photos, each photo edged in 1 of
  * 5% black. A lone photo keeps its shape between 4:5 and 2:1.
  */
 export const PHOTO_GRID_MAX_WIDTH = 300;
 export const PHOTO_GRID_GAP = 3;
-export const PHOTO_GRID_RADIUS = 14;
+export const PHOTO_GRID_RADIUS = RADIUS['2xl'];
 export const PHOTO_GRID_MAX_CELLS = 4;
 export const PHOTO_MIN_ASPECT = 4 / 5;
 export const PHOTO_MAX_ASPECT = 2;
@@ -96,18 +97,16 @@ export const PHOTO_MAX_ASPECT = 2;
 export const PHOTO_UNKNOWN_ASPECT = 4 / 3;
 /** The hairline around each photo: the foreground at 5%, so it holds in light and dark. */
 export const PHOTO_CELL_EDGE_OPACITY = 0.05;
-/** The "+N" on the fourth photo: 22 medium white over the 20% scrim. */
-export const PHOTO_OVERFLOW_FONT_SIZE = 22;
 /** A video's play button: a 44 circle of 20% black with a 20 white triangle. */
 export const PHOTO_PLAY_SIZE = 44;
-export const PHOTO_PLAY_ICON_SIZE = 20;
-/** A video's length: 13 medium white on 20% black, radius 6, 6 / 2 padding, 8 in from the bottom left. */
+export const PHOTO_PLAY_ICON_SIZE = ICON_SIZE.md;
+/** A video's length: 12 medium white on 20% black, radius 6, 6 / 2 padding, 8 in from the bottom left. */
 export const PHOTO_LENGTH_INSET = 8;
-export const PHOTO_LENGTH_RADIUS = 6;
+export const PHOTO_LENGTH_RADIUS = RADIUS.md;
 export const PHOTO_LENGTH_PADDING_X = 6;
 export const PHOTO_LENGTH_PADDING_Y = 2;
 /** A placeholder's icon while the photo has no picture yet. */
-export const PHOTO_PLACEHOLDER_ICON_SIZE = 24;
+export const PHOTO_PLACEHOLDER_ICON_SIZE = ICON_SIZE.lg;
 
 /**
  * Cards in a message (Figma "Tickets & code", 14 Oct; Widgets): a grey
@@ -119,11 +118,11 @@ export const MESSAGE_CARD_FRAME_PADDING = 4;
  * Ticket card (Figma Widgets "Ticket · number first"): radius 16 outside, the
  * white stub radius 12 with 14 / 11 padding and 6 between its two 20 lines,
  * notched with a 6 radius at the middle of each side. Top line: the status
- * mark 8 from the 14 mono number, and on the right the priority bars 10 from
- * a 20 face. Under it the title, one 16 on 20 line, cut with an ellipsis.
+ * mark 8 from the mono number, and on the right the priority bars 10 from
+ * a 20 face. Under it the title, one `h4` line, cut with an ellipsis.
  */
-export const TICKET_CARD_RADIUS = 16;
-export const TICKET_STUB_RADIUS = 12;
+export const TICKET_CARD_RADIUS = RADIUS['2xl'];
+export const TICKET_STUB_RADIUS = RADIUS.xl;
 export const TICKET_STUB_PADDING_X = 14;
 export const TICKET_STUB_PADDING_Y = 11;
 export const TICKET_STUB_GAP = 6;
@@ -137,7 +136,7 @@ export const TICKET_ASSIGNEE_SIZE = 20;
 export const TICKET_ASSIGNEE_RADIUS = 7;
 /** Figma "Avatar / Unassigned": a dashed 1 outline round a 12 user icon. */
 export const TICKET_UNASSIGNED_ICON_SIZE = 12;
-export const TICKET_TITLE_LINE_HEIGHT = 20;
+export const TICKET_TITLE_LINE_HEIGHT = TEXT_STEPS.h4.lineHeight;
 export const TICKET_STATUS_SIZE = 14;
 /** The status ring is 1.6 thick; its fill is 8 across (a half for in progress). */
 export const TICKET_STATUS_RING = 1.6;
@@ -148,34 +147,34 @@ export const TICKET_PRIORITY_BAR_GAP = 2;
 export const TICKET_PRIORITY_BAR_HEIGHTS = [5, 8, 12] as const;
 export const TICKET_PRIORITY_BAR_RADIUS = 1;
 
-/** Pull request card: radius 16 outside, a 12 white card with 12 padding, the title (16 on 20, up to two lines) 4 above a 12 on 16 line. */
-export const PULL_REQUEST_CARD_RADIUS = 16;
-export const PULL_REQUEST_INNER_RADIUS = 12;
+/** Pull request card: radius 16 outside, a 12 white card with 12 padding, the title (`h4`, up to two lines) 4 above a `body-xs` line. */
+export const PULL_REQUEST_CARD_RADIUS = RADIUS['2xl'];
+export const PULL_REQUEST_INNER_RADIUS = RADIUS.xl;
 export const PULL_REQUEST_INNER_PADDING = 12;
 export const PULL_REQUEST_INNER_GAP = 4;
-export const PULL_REQUEST_TITLE_LINE_HEIGHT = 20;
+export const PULL_REQUEST_TITLE_LINE_HEIGHT = TEXT_STEPS.h4.lineHeight;
 export const PULL_REQUEST_TITLE_MAX_LINES = 2;
-export const PULL_REQUEST_META_LINE_HEIGHT = 16;
-/** A code block in the words (Figma "Code / Block", its code part): radius 12, a hairline, 12.5 on 20 mono. */
-export const CODE_BLOCK_RADIUS = 12;
+export const PULL_REQUEST_META_LINE_HEIGHT = TEXT_STEPS['body-xs'].lineHeight;
+/** A code block in the words (Figma "Code / Block", its code part): radius 12, a hairline, the `code` step. */
+export const CODE_BLOCK_RADIUS = RADIUS.xl;
 export const CODE_BLOCK_PADDING = 12;
-export const CODE_BLOCK_FONT_SIZE = 12.5;
-export const CODE_BLOCK_LINE_HEIGHT = 20;
+export const CODE_BLOCK_FONT_SIZE = TEXT_STEPS.code.size;
+export const CODE_BLOCK_LINE_HEIGHT = TEXT_STEPS.code.lineHeight;
 /**
  * The flat row's code block (Figma Widgets "Code / Block"): the white code
- * panel sits 4 inside a grey frame of radius 16, in 14 on 20 mono (Type/Code).
+ * panel sits 4 inside a grey frame of radius 16, in the `code` step.
  * Where the shared renderer still draws one (a Flow card's code, a block
  * inside a list or quote), the frame is its 4 wide border.
  */
-export const CODE_FRAME_RADIUS = 16;
-export const CODE_FRAME_FONT_SIZE = 14;
+export const CODE_FRAME_RADIUS = RADIUS['2xl'];
+export const CODE_FRAME_FONT_SIZE = TEXT_STEPS.code.size;
 /**
  * A fenced block in the words, drawn by the conversation (Figma "Long code: download,
  * upload, Show more over the cut"). 4 under the words, a grey
  * frame (radius 16, 4 at the sides and bottom) holds a 40 tall header and the
- * white panel. The header: 8 in, the name (14 / 18 medium) taking the room,
+ * white panel. The header: 8 in, the name (`body-sm` medium) taking the room,
  * then Download and Copy as 36 round buttons with 16 icons. The panel: radius
- * 12, 10 above and below, 12 right, rows of 14 / 20 mono, each led by its
+ * 12, 10 above and below, 12 right, rows in the `code` step, each led by its
  * number (Text/Lowest) right-aligned in a 34 column with 14 after it.
  */
 export const CODE_FRAME_GAP_ABOVE = 4;
@@ -194,33 +193,34 @@ export const CODE_HEADER_STYLE = {
   paddingLeft: 8,
   columnGap: 8,
 } as const;
-export const CODE_NAME_TEXT_STYLE = { fontSize: 14, lineHeight: 18 } as const;
 export const CODE_HEADER_BUTTON_SIZE = 36;
-export const CODE_HEADER_ICON_SIZE = 16;
-export const CODE_PANEL_RADIUS = 12;
+export const CODE_HEADER_ICON_SIZE = ICON_SIZE.sm;
+export const CODE_PANEL_RADIUS = RADIUS.xl;
 export const CODE_PANEL_PADDING_Y = 10;
 export const CODE_PANEL_PADDING_RIGHT = 12;
-export const CODE_LINE_HEIGHT = 20;
+export const CODE_LINE_HEIGHT = TEXT_STEPS.code.lineHeight;
 export const CODE_NUMBER_COLUMN_WIDTH = 34;
 export const CODE_NUMBER_GAP = 14;
 /**
- * The mono glyph's advance at 14: Menlo's 0.602 em on iOS; Android's
- * monospace is 0.6 em, a hair narrower, so its rows never overrun. Known gap:
- * wide characters (CJK, emoji) take two columns but count as one.
+ * The mono glyph's advance: 0.602 em, a hair wider than Geist Mono's 0.6, so
+ * rows never overrun. Known gap: wide characters (CJK, emoji) take two
+ * columns but count as one.
  */
-export const CODE_CHAR_WIDTH = 8.43;
+export const CODE_CHAR_WIDTH = CODE_FRAME_FONT_SIZE * 0.602;
 /** A wrapped line's later rows sit this many characters past the line's own indent. */
 export const CODE_WRAP_INDENT = 2;
 /** A tab's columns, so a row can count characters (Figma has no tabs). */
 export const CODE_TAB_WIDTH = 2;
 /**
- * Over 12 rows the panel folds to 256 and clips. A 56 fade covers its foot
+ * Over 12 rows the panel folds to its top padding, 12 rows and a 6 sliver of
+ * the 13th, and clips. A 56 fade covers its foot
  * (clear, then the panel's colour from 0.55), and "Show more" sits 14 under
  * the fade's top: 32 tall, radius 16, 11 left and 13 right, a 12 chevron 6
- * before 12 / 16 medium words, white with the row shadow.
+ * before `body-xs` medium words, white with the row shadow.
  */
 export const CODE_FOLD_ROWS = 12;
-export const CODE_FOLDED_PANEL_HEIGHT = 256;
+export const CODE_FOLDED_PANEL_HEIGHT =
+  CODE_PANEL_PADDING_Y + CODE_FOLD_ROWS * CODE_LINE_HEIGHT + 6;
 export const CODE_FADE_LOCATIONS = [0, 0.55, 1] as const;
 export const CODE_FOLD_STYLE = {
   position: 'absolute',
@@ -239,7 +239,6 @@ export const CODE_SHOW_MORE_STYLE = {
   columnGap: 6,
 } as const;
 export const CODE_SHOW_MORE_ICON_SIZE = 12;
-export const CODE_SHOW_MORE_TEXT_STYLE = { fontSize: 12, lineHeight: 16 } as const;
 /**
  * A card right under the header (a ticket row has no words): Figma's body
  * puts 4 between the header and a card, 2 more than above words.
@@ -251,30 +250,30 @@ export const CARD_UNDER_HEADER_OFFSET = 2;
  * it (the header's 2, then `CARD_UNDER_HEADER_OFFSET`).
  *
  * Live and you're in: one grey row of radius 16, 12 / 10 / 10 padding, 10
- * gaps: a white 32 icon tile (radius 11, a 16 phone, a 10 green dot), a 14 /
- * 18 title over a 12 / 16 line, 20 faces 14 apart (radius 7), and, live, a
+ * gaps: a white 32 icon tile (radius 12, a 16 phone, a 10 green dot), a
+ * `body-sm` title over a `body-xs` line, 20 faces 14 apart (radius 7), and, live, a
  * 32 tall green Join button with 16 at its sides.
  *
  * Ended and missed: a grey frame (radius 16, 4 at the sides and bottom) round
  * a 36 head (8 at the sides, 6 gaps: a 15 phone-cancel, "Call ended", the
- * title) over a white panel (radius 12, 12 padding, 12 gaps): the length (16
- * / 20) over a 12 / 16 line beside 24 faces 17 apart (radius 8), then 40 tall
+ * title) over a white panel (radius 12, 12 padding, 12 gaps): the length
+ * (`h4`) over a `body-xs` line beside 24 faces 17 apart (radius 8), then 40 tall
  * buttons 8 apart with 20 at their sides and a 1.5 outline.
  */
-export const CALL_HEADER_HEIGHT = 20 + 2 + CARD_UNDER_HEADER_OFFSET;
-export const CALL_CARD_RADIUS = 16;
+export const CALL_HEADER_HEIGHT = TEXT_STEPS.h4.lineHeight + 2 + CARD_UNDER_HEADER_OFFSET;
+export const CALL_CARD_RADIUS = RADIUS['2xl'];
 export const CALL_LIVE_PADDING_LEFT = 12;
 export const CALL_LIVE_PADDING_RIGHT = 10;
 export const CALL_LIVE_PADDING_Y = 10;
 export const CALL_LIVE_GAP = 10;
 export const CALL_ICON_TILE_SIZE = 32;
-export const CALL_ICON_TILE_RADIUS = 11;
-export const CALL_ICON_SIZE = 16;
+export const CALL_ICON_TILE_RADIUS = RADIUS.xl;
+export const CALL_ICON_SIZE = ICON_SIZE.sm;
 export const CALL_LIVE_DOT_SIZE = 10;
 /** The dot hangs 3 over the tile's top right corner, cut clear of the tile by the avatar's gap. */
 export const CALL_LIVE_DOT_OFFSET = -3;
-export const CALL_TITLE_LINE_HEIGHT = 18;
-export const CALL_DETAIL_LINE_HEIGHT = 16;
+export const CALL_TITLE_LINE_HEIGHT = TEXT_STEPS['body-sm'].lineHeight;
+export const CALL_DETAIL_LINE_HEIGHT = TEXT_STEPS['body-xs'].lineHeight;
 export const CALL_LIVE_FACE_SIZE = 20;
 export const CALL_LIVE_FACE_OVERLAP = 6;
 export const CALL_LIVE_FACE_RADIUS = 7;
@@ -288,11 +287,11 @@ export const CALL_ENDED_HEAD_HEIGHT = 36;
 export const CALL_ENDED_HEAD_PADDING_X = 8;
 export const CALL_ENDED_HEAD_GAP = 6;
 export const CALL_ENDED_ICON_SIZE = 15;
-export const CALL_ENDED_PANEL_RADIUS = 12;
+export const CALL_ENDED_PANEL_RADIUS = RADIUS.xl;
 export const CALL_ENDED_PANEL_PADDING = 12;
 export const CALL_ENDED_PANEL_GAP = 12;
 export const CALL_ENDED_SUMMARY_GAP = 12;
-export const CALL_LENGTH_LINE_HEIGHT = 20;
+export const CALL_LENGTH_LINE_HEIGHT = TEXT_STEPS.h4.lineHeight;
 export const CALL_ENDED_FACE_SIZE = 24;
 export const CALL_ENDED_FACE_OVERLAP = 7;
 export const CALL_ENDED_FACE_RADIUS = 8;
@@ -303,13 +302,13 @@ export const CALL_BUTTON_BORDER = 1.5;
 /** 2 above and below grows a 40 button's touch to 44. */
 export const CALL_BUTTON_HIT_SLOP = 2;
 /**
- * A system event (Figma Widgets "System messages"): one centred 12 on 16
+ * A system event (Figma Widgets "System messages"): one centred `body-xs`
  * line, 8 above and below, 16 at the sides; names in Text/Low medium, the
  * rest and the time in Text/Lowest.
  */
 export const SYSTEM_EVENT_PADDING_X = 16;
 export const SYSTEM_EVENT_PADDING_Y = 8;
-export const SYSTEM_EVENT_LINE_HEIGHT = 16;
+export const SYSTEM_EVENT_LINE_HEIGHT = TEXT_STEPS['body-xs'].lineHeight;
 /** A grouped event line: the words, a 12 chevron in Text/Lowest, 2, then " · time". */
 export const SYSTEM_GROUP_CHEVRON_SIZE = 12;
 export const SYSTEM_GROUP_GAP = 2;
@@ -318,29 +317,20 @@ export const SYSTEM_GROUP_GAP = 2;
  * line's words and chips wrap 6 apart, centred on each other, and the line
  * sits 6 from the words around it. The chip: 26 tall, radius 8, 6 in on the
  * left and 8 on the right, 6 gaps: a 16 icon (a ticket's 14 status), the
- * name (14 / 18 medium) in Text/Default, then what it is (14 / 20) in
+ * name (`body-sm` medium) in Text/Default, then what it is (`body-sm`) in
  * Text/Low, cut at about 118.
  */
 export const SMART_LINK_GAP = 6;
 export const SMART_LINK_HEIGHT = 26;
 export const SMART_LINK_STYLE = {
   height: SMART_LINK_HEIGHT,
-  borderRadius: 8,
+  borderRadius: RADIUS.lg,
   paddingLeft: 6,
   paddingRight: 8,
   columnGap: SMART_LINK_GAP,
 } as const;
-export const SMART_LINK_ICON_SIZE = 16;
-export const SMART_LINK_NAME_TEXT_STYLE = {
-  fontSize: 14,
-  lineHeight: 18,
-  letterSpacing: -0.14,
-} as const;
-export const SMART_LINK_DETAIL_TEXT_STYLE = {
-  fontSize: 14,
-  lineHeight: 20,
-  maxWidth: 118,
-} as const;
+export const SMART_LINK_ICON_SIZE = ICON_SIZE.sm;
+export const SMART_LINK_DETAIL_TEXT_STYLE = { maxWidth: 118 } as const;
 /** A chip's widest for the row estimate (Figma's ticket), before its words load. */
 export const SMART_LINK_ESTIMATED_WIDTH = 230;
 /** The name's glyphs at 14 medium (Figma: "#5621" 42, "Checkout v2" 84). */
@@ -393,7 +383,7 @@ export const SWIPE_ASK_AI_HEIGHT = 36;
 export const SWIPE_ASK_AI_PADDING_LEFT = 10;
 export const SWIPE_ASK_AI_PADDING_RIGHT = 12;
 export const SWIPE_ASK_AI_GAP = 6;
-export const SWIPE_ASK_AI_ICON_SIZE = 16;
+export const SWIPE_ASK_AI_ICON_SIZE = ICON_SIZE.sm;
 /** Figma's accent-container-low (#fef1f0) is the accent at 10% over the row. */
 export const SWIPE_ASK_AI_TINT_OPACITY = 0.1;
 
@@ -409,8 +399,8 @@ export const REPLY_RULE_MARGIN_Y = 12;
  * 5 above and below a 16 mark (2 down, 12 tick) 9 from its Body/Small words.
  * The note under the panel pads 9 / 11 / 6. The tag pads 8 / 2, radius 6.
  */
-export const PLAN_CARD_RADIUS = 16;
-export const PLAN_PANEL_RADIUS = 12;
+export const PLAN_CARD_RADIUS = RADIUS['2xl'];
+export const PLAN_PANEL_RADIUS = RADIUS.xl;
 export const PLAN_PADDING_X = 12;
 export const PLAN_TOP_PADDING_TOP = 11;
 export const PLAN_TOP_PADDING_BOTTOM = 2;
@@ -428,14 +418,14 @@ export const PLAN_MARK_ICON_SIZE = 12;
 /** An open step's ring, and the dot inside the running one. */
 export const PLAN_MARK_RING = 1.5;
 export const PLAN_MARK_DOT_SIZE = 6;
-export const PLAN_TAG_RADIUS = 6;
+export const PLAN_TAG_RADIUS = RADIUS.md;
 export const PLAN_TAG_PADDING_X = 8;
 export const PLAN_TAG_PADDING_Y = 2;
 export const PLAN_NOTE_PADDING_TOP = 9;
 export const PLAN_NOTE_PADDING_BOTTOM = 6;
 export const PLAN_NOTE_PADDING_X = 11;
 /** The fold chevron that ends the note. */
-export const PLAN_FOLD_ICON_SIZE = 16;
+export const PLAN_FOLD_ICON_SIZE = ICON_SIZE.sm;
 
 /** Your own face is your initials on the identity colour, 12 on the 32 face and scaled with it elsewhere. */
 export const SELF_FACE_INITIALS_SHARE = 12 / MESSAGE_AVATAR_SIZE;
@@ -466,14 +456,12 @@ export const CARD_UNDER_HEADER_STYLE = { marginTop: CARD_UNDER_HEADER_OFFSET } a
 export const MESSAGE_HEADER_STYLE = { columnGap: MESSAGE_HEADER_GAP } as const;
 export const MESSAGE_HEADER_CLASS = 'mb-0.5 flex-row items-center';
 
-/** The sender's name, Figma Type/Title, shrinking before anything after it does. */
-export const MESSAGE_NAME_TEXT_CLASS =
-  'min-w-0 shrink text-[16px] font-medium leading-5 tracking-[-0.24px] text-spaces-foreground';
+/** The sender's name, the `h4` step, shrinking before anything after it does. */
+export const MESSAGE_NAME_TEXT_CLASS = 'min-w-0 shrink text-h4 font-medium text-spaces-foreground';
 
 /** Your own name, "You", in accent/mention (Figma "Room / Message"). */
 export const MESSAGE_SELF_NAME_TEXT_CLASS =
-  'min-w-0 shrink text-[16px] font-medium leading-5 tracking-[-0.24px] text-spaces-info-soft-foreground';
+  'min-w-0 shrink text-h4 font-medium text-spaces-info-soft-foreground';
 
 /** The header's quiet text: the time, and "(edited)" after it. */
-export const MESSAGE_META_TEXT_CLASS =
-  'text-[14px] leading-5 tracking-[-0.14px] text-spaces-subtle';
+export const MESSAGE_META_TEXT_CLASS = 'text-body-sm text-spaces-subtle';

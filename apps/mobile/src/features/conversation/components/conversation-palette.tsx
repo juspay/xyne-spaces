@@ -2,8 +2,8 @@ import { createContext, useContext, useMemo, type ReactElement, type ReactNode }
 import type { MarkdownStyle } from 'react-native-enriched-markdown';
 import { useCSSVariable } from 'uniwind';
 
+import { FONTS } from '@/src/design-system';
 import { useChatRenderTokens } from '@/src/features/chat/v2/components/chat/message-row';
-import { MONO_FONT } from '@/src/features/chat/v2/components/conversation-composer/utils/markdownStyle';
 import type { ChatRenderTokens } from '@/src/theme/chatRenderTokens';
 
 import {
@@ -146,7 +146,7 @@ export function ConversationPaletteProvider({
       background,
       rowBackground,
       codeBlock: {
-        fontFamily: MONO_FONT,
+        fontFamily: FONTS.mono,
         fontSize: CODE_BLOCK_FONT_SIZE,
         lineHeight: CODE_BLOCK_LINE_HEIGHT,
         color: foreground,

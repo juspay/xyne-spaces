@@ -1,5 +1,7 @@
 /** Parked thread bubbles: bubble, list, edge tab, close target, answer toast. */
 
+import { ICON_SIZE, RADIUS, blue, orange, purple } from '@/src/design-system/tokens';
+
 /**
  * Parked threads (Figma "Bubbles · park a thread"): a 58 bubble, radius 20,
  * landing 14 from the right edge and 120 from the top; letting go snaps it 14
@@ -82,7 +84,7 @@ export const BUBBLE_LIST_ROW_PADDING_RIGHT = 10;
 export const BUBBLE_LIST_ROW_GAP = 12;
 export const BUBBLE_LIST_TILE_SIZE = 34;
 export const BUBBLE_LIST_REMOVE_SIZE = 26;
-export const BUBBLE_LIST_ICON_SIZE = 16;
+export const BUBBLE_LIST_ICON_SIZE = ICON_SIZE.sm;
 export const BUBBLE_LIST_GAP = 8;
 export const BUBBLE_CLEAR_ALL_HEIGHT = 40;
 export const BUBBLE_CLEAR_ALL_PADDING_X = 16;
@@ -99,8 +101,8 @@ export const BUBBLE_POP_SCALE = 0.6;
 /** The edge tab (Figma "Bubble / Edge tab"): 22 x 64 glass, outer corners 12, a 16 chevron. */
 export const BUBBLE_TAB_WIDTH = 22;
 export const BUBBLE_TAB_HEIGHT = 64;
-export const BUBBLE_TAB_RADIUS = 12;
-export const BUBBLE_TAB_ICON_SIZE = 16;
+export const BUBBLE_TAB_RADIUS = RADIUS.xl;
+export const BUBBLE_TAB_ICON_SIZE = ICON_SIZE.sm;
 export const BUBBLE_TAB_GLASS_OPACITY = 0.36;
 /** Pulled this far off its edge, the tab lets the bubble back out. */
 export const BUBBLE_TAB_PULL_DISTANCE = 24;
@@ -112,7 +114,7 @@ export const BUBBLE_TAB_PULL_DISTANCE = 24;
 export const BUBBLE_CLOSE_HEIGHT = 40;
 export const BUBBLE_CLOSE_PADDING_X = 18;
 export const BUBBLE_CLOSE_GAP = 6;
-export const BUBBLE_CLOSE_ICON_SIZE = 16;
+export const BUBBLE_CLOSE_ICON_SIZE = ICON_SIZE.sm;
 export const BUBBLE_CLOSE_BOTTOM = 34;
 export const BUBBLE_CLOSE_SLOP = 24;
 /**
@@ -138,13 +140,13 @@ export const BUBBLE_TOAST_TOP_GAP = 4;
 export const BUBBLE_TOAST_FACE_SIZE = 28;
 export const BUBBLE_TOAST_FACE_OVERLAP = 9;
 export const BUBBLE_TOAST_OPEN_SIZE = 36;
-export const BUBBLE_TOAST_ICON_SIZE = 16;
+export const BUBBLE_TOAST_ICON_SIZE = ICON_SIZE.sm;
 export const BUBBLE_TOAST_LINGER_MS = 6000;
 export const BUBBLE_TOAST_ENTER_MS = 220;
 export const BUBBLE_TOAST_EXIT_MS = 160;
 export const BUBBLE_TOAST_ENTER_OFFSET = -16;
 /** The glow behind the toast, agents only: three blurred ellipses at 35% (Figma "Glow · agents only"). */
-export const BUBBLE_TOAST_GLOW_COLORS = ['#673D9E', '#1A73E8', '#C2610C'] as const;
+export const BUBBLE_TOAST_GLOW_COLORS = [purple[700], blue[550], orange[700]] as const;
 export const BUBBLE_TOAST_GLOW_OPACITY = 0.35;
 /** The glow spreads this far past the toast's sides and below it. */
 export const BUBBLE_TOAST_GLOW_SPREAD = 14;

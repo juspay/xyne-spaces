@@ -4,6 +4,7 @@ import {
   SPECIAL_SYSTEM_ROW_ESTIMATED_HEIGHT,
 } from '@/src/features/chat/v2/paint/chatPaintSizing';
 import type { ChatPaintRow, MediaPlaceholder } from '@/src/features/chat/v2/paint/chatPaint.types';
+import { TEXT_STEPS } from '@/src/design-system/tokens';
 
 import {
   CARD_UNDER_HEADER_OFFSET,
@@ -35,7 +36,7 @@ import { TICKET_CARD_HEIGHT } from './ticket-card';
 import { lowerMeridiem } from './message-time';
 
 export const MIN_ROW_HEIGHT = 56;
-export const NAME_LINE_HEIGHT = 20;
+export const NAME_LINE_HEIGHT = TEXT_STEPS.h4.lineHeight;
 const TEXT_LINE_HEIGHT = MESSAGE_BODY_LINE_HEIGHT;
 export const LINK_PREVIEW_HEIGHT = 86;
 
@@ -103,8 +104,9 @@ export function estimateFlatMessageHeight(
   return continuation ? Math.max(TEXT_LINE_HEIGHT, height) : Math.max(MIN_ROW_HEIGHT, height);
 }
 
-/** The event line's 12px glyphs, scaled from the 16px body's. */
-const EVENT_CHAR_WIDTH = (MESSAGE_BODY_CHAR_WIDTH * 12) / 16;
+/** The event line's `body-xs` glyphs, scaled from the body's. */
+const EVENT_CHAR_WIDTH =
+  (MESSAGE_BODY_CHAR_WIDTH * TEXT_STEPS['body-xs'].size) / TEXT_STEPS.body.size;
 
 /**
  * A system row as the flat layout draws it (see `systemRowKind`): a call's

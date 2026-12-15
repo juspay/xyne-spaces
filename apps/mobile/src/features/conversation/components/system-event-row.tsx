@@ -4,7 +4,6 @@ import { Pressable, Text, View } from 'react-native';
 import type { ChatPaintRow } from '@/src/features/chat/v2/paint/chatPaint.types';
 
 import {
-  SYSTEM_EVENT_LINE_HEIGHT,
   SYSTEM_EVENT_PADDING_X,
   SYSTEM_EVENT_PADDING_Y,
   SYSTEM_GROUP_GAP,
@@ -23,9 +22,8 @@ const ROW_STYLE = {
   paddingHorizontal: SYSTEM_EVENT_PADDING_X,
   paddingVertical: SYSTEM_EVENT_PADDING_Y,
 } as const;
-const LINE_STYLE = { lineHeight: SYSTEM_EVENT_LINE_HEIGHT } as const;
 const GROUP_ROW_STYLE = { ...ROW_STYLE, gap: SYSTEM_GROUP_GAP } as const;
-const WORDS_STYLE = { ...LINE_STYLE, flexShrink: 1 } as const;
+const WORDS_STYLE = { flexShrink: 1 } as const;
 const CHEVRON_UP_STYLE = { transform: [{ rotate: '180deg' }] } as const;
 
 type SystemEventRowProps = {
@@ -51,7 +49,7 @@ const SystemEventRow = memo(function SystemEventRow({
 
   return (
     <View style={ROW_STYLE}>
-      <Text className='text-center text-[12px] text-spaces-subtle' style={LINE_STYLE}>
+      <Text className='text-center text-body-xs text-spaces-subtle'>
         {renderSegments(segments)}
       </Text>
     </View>
@@ -112,17 +110,13 @@ export const SystemEventGroup = memo(function SystemEventGroup({
         accessibilityLabel={`${words.map(segment => segment.text).join('')}${timeText}`}
         accessibilityState={{ expanded: isExpanded }}
       >
-        <Text className='text-[12px] text-spaces-subtle' style={WORDS_STYLE} numberOfLines={1}>
+        <Text className='text-body-xs text-spaces-subtle' style={WORDS_STYLE} numberOfLines={1}>
           {renderSegments(words)}
         </Text>
         <View style={isExpanded ? CHEVRON_UP_STYLE : undefined}>
           <ChevronDownIcon color={subtle} />
         </View>
-        {timeText ? (
-          <Text className='text-[12px] text-spaces-subtle' style={LINE_STYLE}>
-            {timeText}
-          </Text>
-        ) : null}
+        {timeText ? <Text className='text-body-xs text-spaces-subtle'>{timeText}</Text> : null}
       </Pressable>
       {isExpanded ? lines : null}
     </View>

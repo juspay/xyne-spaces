@@ -6,7 +6,7 @@ import { Stack } from 'expo-router';
 import { ArrowLeft, EllipsisVertical, Phone, type LucideIcon } from 'lucide-react-native';
 import { useCSSVariable } from 'uniwind';
 
-import { useIsDark } from '@/src/design-system';
+import { OPACITY, useIsDark } from '@/src/design-system';
 import { DropdownMenu } from '@/src/ui/dropdown-menu';
 import { CLOSE_DURATION } from '@/src/ui/dropdown-menu/motion';
 import { TAB_BAR_FADE_ALPHAS } from '@/src/features/bottom-navigation/constants';
@@ -245,7 +245,7 @@ function ConversationHeaderTitle({
                   {avatar ?? leading}
                   <View className='min-w-0 shrink'>
                     <Text
-                      className='text-[17.5px] font-medium leading-[22px] text-spaces-foreground'
+                      className='text-h3 font-medium text-spaces-foreground'
                       numberOfLines={1}
                       maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
                     >
@@ -253,7 +253,7 @@ function ConversationHeaderTitle({
                     </Text>
                     {subtitle ? (
                       <Text
-                        className='text-[13.5px] leading-[18px] text-spaces-subtle'
+                        className='text-body-sm text-spaces-subtle'
                         numberOfLines={1}
                         maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
                       >
@@ -361,5 +361,5 @@ const styles = StyleSheet.create({
   middle: { flex: 1, minWidth: 0, marginLeft: CONVERSATION_HEADER_GAP },
   end: { marginLeft: CONVERSATION_HEADER_GAP },
   titleRow: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center' },
-  pressed: { opacity: 0.6 },
+  pressed: { opacity: OPACITY.pressed },
 });

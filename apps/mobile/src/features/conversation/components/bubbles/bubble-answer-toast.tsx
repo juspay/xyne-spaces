@@ -135,7 +135,7 @@ export const BubbleAnswerToast = memo(function BubbleAnswerToast({
           accessibilityRole='button'
           accessibilityLabel={`${who}. ${title}. Open thread`}
           onPress={() => onOpen(threadId)}
-          className='min-w-0 flex-1 flex-row items-center active:opacity-60'
+          className='min-w-0 flex-1 flex-row items-center active:opacity-pressed'
           style={styles.body}
         >
           <OverlappingAvatars
@@ -145,13 +145,10 @@ export const BubbleAnswerToast = memo(function BubbleAnswerToast({
             self={self}
           />
           <View className='min-w-0 flex-1'>
-            <Text
-              className='text-[14px] font-medium leading-[18px] tracking-[-0.14px] text-spaces-foreground'
-              numberOfLines={1}
-            >
+            <Text className='text-body-sm font-medium text-spaces-foreground' numberOfLines={1}>
               {who}
             </Text>
-            <Text className='text-[12px] leading-4 text-spaces-muted' numberOfLines={1}>
+            <Text className='text-body-xs text-spaces-muted' numberOfLines={1}>
               {title}
             </Text>
           </View>

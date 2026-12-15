@@ -18,7 +18,6 @@ import { queries } from '@/src/zero/queries';
 import {
   SMART_LINK_DETAIL_TEXT_STYLE,
   SMART_LINK_GAP,
-  SMART_LINK_NAME_TEXT_STYLE,
   SMART_LINK_STYLE,
 } from '../../constants/message-rows';
 import { LONG_PRESS_DELAY_MS } from '../../constants/interaction';
@@ -184,20 +183,16 @@ function Chip({
       onPress={onPress}
       onLongPress={onLongPress}
       delayLongPress={LONG_PRESS_DELAY_MS}
-      className='max-w-full flex-row items-center bg-spaces-surface active:opacity-60'
+      className='max-w-full flex-row items-center bg-spaces-surface active:opacity-pressed'
       style={SMART_LINK_STYLE}
     >
       {icon}
-      <Text
-        className='shrink font-medium text-spaces-foreground'
-        style={SMART_LINK_NAME_TEXT_STYLE}
-        numberOfLines={1}
-      >
+      <Text className='shrink text-body-sm font-medium text-spaces-foreground' numberOfLines={1}>
         {name}
       </Text>
       {detail ? (
         <Text
-          className='shrink text-spaces-muted'
+          className='shrink text-body-sm text-spaces-muted'
           style={SMART_LINK_DETAIL_TEXT_STYLE}
           numberOfLines={1}
         >

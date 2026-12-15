@@ -68,8 +68,7 @@ const REACTIONS_LOOK: TrayCardLook = {
   },
 };
 /** Figma Type/Subtitle, 14/18 medium; the count recolours it. */
-const TAB_TEXT_CLASS =
-  'text-[14px] font-medium leading-[18px] tracking-[-0.14px] text-spaces-foreground';
+const TAB_TEXT_CLASS = 'text-body-sm font-medium text-spaces-foreground';
 
 type ReactionsSheetProps = {
   reactions: readonly RawReaction[];
@@ -282,19 +281,16 @@ const ReactorRow = memo(function ReactorRow({
       onPress={isRemovable ? handlePress : undefined}
       accessibilityRole={isRemovable ? 'button' : undefined}
       accessibilityHint={isRemovable ? 'Removes your reaction' : undefined}
-      className='flex-row items-center active:opacity-60'
+      className='flex-row items-center active:opacity-pressed'
       style={styles.row}
     >
       <PersonFace userId={row.userId} size={REACTIONS_AVATAR_SIZE} />
       <View className='min-w-0 flex-1' style={styles.names}>
-        <Text
-          className='text-[16px] leading-[22px] tracking-[-0.176px] text-spaces-foreground'
-          numberOfLines={1}
-        >
+        <Text className='text-body text-spaces-foreground' numberOfLines={1}>
           {row.name}
         </Text>
         {isRemovable ? (
-          <Text className='text-[12px] leading-4 text-spaces-subtle' numberOfLines={1}>
+          <Text className='text-body-xs text-spaces-subtle' numberOfLines={1}>
             Tap to remove
           </Text>
         ) : null}

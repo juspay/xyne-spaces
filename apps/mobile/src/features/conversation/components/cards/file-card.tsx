@@ -60,17 +60,17 @@ export const FileCard = memo(function FileCard({
       <File size={FILE_CARD_ICON_SIZE} color={muted} />
       <View className='min-w-0 flex-1' style={TEXT_STYLE}>
         <Text
-          className='text-[14px] font-medium leading-[18px] tracking-[-0.14px] text-spaces-foreground'
+          className='text-body-sm font-medium text-spaces-foreground'
           numberOfLines={1}
           ellipsizeMode='middle'
         >
           {fileName}
         </Text>
-        <Text className='text-[12px] leading-4 text-spaces-subtle' numberOfLines={1}>
+        <Text className='text-body-xs text-spaces-subtle' numberOfLines={1}>
           {fileCardSubtitle(typeLabel, sizeBytes, senderName)}
         </Text>
       </View>
-      <Text className='text-[12px] leading-4 text-spaces-subtle'>{timeLabel}</Text>
+      <Text className='text-body-xs text-spaces-subtle'>{timeLabel}</Text>
       <ChevronRight size={FILE_CARD_CHEVRON_SIZE} color={subtle} />
     </Pressable>
   );
