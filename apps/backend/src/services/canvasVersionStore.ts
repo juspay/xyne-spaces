@@ -3,6 +3,7 @@ import { isEncryptedBlob } from '@xyne/shared/crypto/canvasBlob';
 import { config } from '@/config/env';
 import { getStorageService } from '@/services/storage/storageServiceFactory';
 import { getEncryptionProvider } from '@/services/encryption';
+import { prepareYSweetDocKey } from '@/services/ysweetDocKeys';
 
 /**
  * One immutable object per canvas version: `{canvasId}/{versionId}.json`, the blob (CanvasContentKey) encrypted again
@@ -12,21 +13,27 @@ import { getEncryptionProvider } from '@/services/encryption';
 export const versionObjectKey = (canvasId: string, versionId: string): string => `${canvasId}/${versionId}.json`;
 
 /**
- * Version objects only while Enc encrypts and decrypts: with ENABLE_DB_ENCRYPTION off its encrypt passes the value through,
- * and a write-once object would never get the store key. Off: versions stay in the row, M2 writes the objects later.
+ * Version objects only while Enc encrypts and decrypts and canvases have store keys: with ENABLE_DB_ENCRYPTION off its
+ * encrypt passes the value through, and a write-once object would never get the store key. Off: versions stay in the
+ * row, M2 writes the objects later.
  */
 export const versionObjectsOn = (): boolean =>
-  !!config.gcs.canvasVersionsBucketName && config.enc.enableDbEncryption && config.enc.enableDbDecryption;
+  !!config.gcs.canvasVersionsBucketName &&
+  config.enc.enableDbEncryption &&
+  config.enc.enableDbDecryption &&
+  config.enc.enableStorageEncryption;
 
 function store() {
   if (!config.gcs.canvasVersionsBucketName) throw new Error('GCS_CANVAS_VERSIONS_BUCKET_NAME is not set');
-  if (!versionObjectsOn()) throw new Error('Canvas version objects need ENABLE_DB_ENCRYPTION and ENABLE_DB_DECRYPTION');
+  if (!versionObjectsOn()) throw new Error('Canvas version objects need ENABLE_DB_ENCRYPTION, ENABLE_DB_DECRYPTION and ENABLE_STORAGE_ENCRYPTION');
   return getStorageService(config.gcs.canvasVersionsBucketName);
 }
 
 /** Writes once: a second write of the same version is refused by GCS (ifGenerationMatch 0). */
 export async function putCanvasVersion(canvasId: string, versionId: string, blob: CanvasBlob): Promise<void> {
   if (!isEncryptedBlob(blob)) throw new Error('Canvas version must be a sealed blob');
+  // a canvas not opened since storage encryption has no store key yet: make it as a y-sweet open would
+  await prepareYSweetDocKey(canvasId);
   const [sealed] = await getEncryptionProvider().encryptBatch([{ value: JSON.stringify(blob), entityId: canvasId, entityType: 'CANVAS_STORE' }]);
   await store().uploadFileV2(Buffer.from(sealed!), {
     path: versionObjectKey(canvasId, versionId),
