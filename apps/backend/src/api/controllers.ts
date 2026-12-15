@@ -135,8 +135,10 @@ export { emailDemergeController } from '@/controllers/emailDemergeController';
 export { GmailWatchRenewalController } from '@/controllers/gmailWatchRenewalController';
 export { invitationController } from '@/controllers/invitationController';
 export { linkPreviewController } from '@/controllers/linkPreviewController';
-export { canvasMigrationM1Run, canvasMigrationStatus, canvasMigrationRestore, canvasMigrationStop, canvasMigrationResume } from '@/controllers/canvasMigrationM1Controller';
-export { canvasMigrationM2Backfill, canvasMigrationM2Verify, canvasMigrationM2Status, canvasMigrationSweep, canvasMigrationDocKeyRepair } from '@/controllers/canvasMigrationM2Controller';
+export {
+  canvasMigrationM1Run, canvasMigrationStatus, canvasMigrationRestore, canvasMigrationStop, canvasMigrationResume,
+  canvasMigrationM2Backfill, canvasMigrationM2Verify, canvasMigrationM2Status, canvasMigrationSweep, canvasMigrationDocKeyRepair,
+} from '@/api/admin/canvas-migration.controller';
 export { searchMetricsController } from '@/controllers/searchMetricsController';
 export { TicketMigrationController } from '@/controllers/ticketMigrationController';
 export { ingestWebhook, ingestWebhookCheck, listChannelSources, refetchChannelSources } from '@/api/external-source-sync/external-source-sync.controller';

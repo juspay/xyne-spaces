@@ -4,9 +4,13 @@ import { z } from 'zod';
 // ── Canvas content migration (/admin/canvas-migration). TICKET-MIGRATION admins. ──
 
 const failures = z.array(z.object({ versionId: z.string(), error: z.string() }));
-/** Only the canvases these users created (`Canvas.createdBy`), 1..100 ids. Without it: every canvas. */
-const userIds = z.unknown().optional();
-const page = { batchSize: z.unknown().optional(), cursor: z.unknown().optional(), userIds };
+/** Only the canvases these users created (`Canvas.createdBy`), 1..100 ids. Without it: every canvas. A query gives `a,b` or a repeated key. */
+const userIds = z.preprocess(v => (typeof v === 'string' ? v.split(',') : v), z.array(z.string().min(1)).min(1).max(100)).optional();
+const canvasIds = z.array(z.string().min(1)).min(1).max(100).optional();
+const dryRun = z.boolean().default(true);
+const cursor = z.string().nullable().default(null);
+const int = (min: number, max: number, fallback: number) => z.number().int().min(min).max(max).default(fallback);
+const m2Page = { batchSize: int(1, 1000, 100), cursor, userIds };
 
 /** `/admin/canvas-migration`: M2 copies version blobs to GCS; the sweep deletes orphan objects. Key order is the mount order. */
 export const canvasMigration = route('/canvas-migration', {
@@ -14,7 +18,7 @@ export const canvasMigration = route('/canvas-migration', {
   m1Run: {
     method: 'POST',
     path: '/m1/run',
-    body: z.object({ ...page, dryRun: z.unknown().optional(), concurrency: z.unknown().optional() }),
+    body: z.object({ dryRun, batchSize: int(1, 500, 50), cursor, concurrency: int(1, 10, 1), userIds }),
     response: z.object({
       success: z.literal(true),
       dryRun: z.boolean(),
@@ -52,7 +56,8 @@ export const canvasMigration = route('/canvas-migration', {
   restore: {
     method: 'POST',
     path: '/restore',
-    body: z.object({ canvasIds: z.unknown().optional(), userIds, cursor: z.unknown().optional(), limit: z.unknown().optional(), dryRun: z.unknown().optional() }),
+    body: z.object({ canvasIds, userIds, cursor, limit: int(1, 100, 50), dryRun })
+      .refine(o => !o.canvasIds !== !o.userIds, { message: 'Give either canvasIds or userIds' }),
     response: z.object({
       success: z.literal(true),
       dryRun: z.boolean(),
@@ -71,7 +76,7 @@ export const canvasMigration = route('/canvas-migration', {
   m2Backfill: {
     method: 'POST',
     path: '/m2/backfill',
-    body: z.object({ ...page, dryRun: z.unknown().optional(), concurrency: z.unknown().optional() }),
+    body: z.object({ ...m2Page, dryRun, concurrency: int(1, 20, 1) }),
     response: z.object({
       success: z.literal(true),
       dryRun: z.boolean(),
@@ -90,7 +95,8 @@ export const canvasMigration = route('/canvas-migration', {
   m2Verify: {
     method: 'POST',
     path: '/m2/verify',
-    body: z.object({ ...page, dryRun: z.unknown().optional() }),
+    /** Read-only: `dryRun` is accepted and ignored. */
+    body: z.object({ ...m2Page, dryRun: z.boolean().optional() }),
     response: z.object({
       success: z.literal(true),
       scanned: z.number(),
@@ -125,7 +131,7 @@ export const canvasMigration = route('/canvas-migration', {
   sweep: {
     method: 'POST',
     path: '/sweep',
-    body: z.object({ dryRun: z.unknown().optional() }),
+    body: z.object({ dryRun }),
     response: z.object({
       success: z.literal(true),
       dryRun: z.boolean(),
@@ -142,7 +148,7 @@ export const canvasMigration = route('/canvas-migration', {
   docKeyRepair: {
     method: 'POST',
     path: '/doc-key-repair',
-    body: z.object({ dryRun: z.unknown().optional(), cursor: z.unknown().optional(), limit: z.unknown().optional(), canvasIds: z.unknown().optional() }),
+    body: z.object({ dryRun, cursor, limit: int(1, 500, 200), canvasIds }),
     response: z.object({
       success: z.literal(true),
       dryRun: z.boolean(),
