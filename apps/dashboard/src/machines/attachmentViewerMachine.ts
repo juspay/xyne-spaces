@@ -1,4 +1,11 @@
-import { createMachine, createActor, fromPromise, assign } from 'xstate';
+import {
+  createMachine,
+  createActor,
+  fromPromise,
+  assign,
+  type ActorRefFrom,
+  type SnapshotFrom,
+} from 'xstate';
 import { fetchFile } from '../services/clients/fileFetchService';
 import {
   heicWebpDownloadUrl,
@@ -89,25 +96,30 @@ export const attachmentViewerMachine = createMachine(
     types: {
       context: {} as AttachmentViewerContext,
       events: {} as AttachmentViewerEvent,
+      guards: {} as { type: 'isOpenRoutedElsewhere' },
+      actions: {} as { type: 'routeOpenElsewhere' },
     },
     context: initialContext,
     states: {
       closed: {
         on: {
-          OPEN: {
-            target: 'opening',
-            actions: [
-              assign({
-                attachments: ({ event }) => event.attachments,
-                currentIndex: ({ event }) => event.startIndex ?? 0,
-                fileData: null,
-                status: () => 'loading',
-                error: null,
-                retryCount: 0,
-                currentVideoTime: () => undefined,
-              }),
-            ],
-          },
+          OPEN: [
+            { guard: 'isOpenRoutedElsewhere', actions: 'routeOpenElsewhere' },
+            {
+              target: 'opening',
+              actions: [
+                assign({
+                  attachments: ({ event }) => event.attachments,
+                  currentIndex: ({ event }) => event.startIndex ?? 0,
+                  fileData: null,
+                  status: () => 'loading',
+                  error: null,
+                  retryCount: 0,
+                  currentVideoTime: () => undefined,
+                }),
+              ],
+            },
+          ],
         },
       },
       opening: {
@@ -291,6 +303,12 @@ export const attachmentViewerMachine = createMachine(
     },
   },
   {
+    guards: {
+      isOpenRoutedElsewhere: () => false,
+    },
+    actions: {
+      routeOpenElsewhere: () => undefined,
+    },
     actors: {
       loadAttachment: fromPromise<File | null, { attachment: AttachmentRef | undefined }>(
         async ({ input }) => {
@@ -326,6 +344,34 @@ export const attachmentViewerMachine = createMachine(
   },
 );
 
-export const attachmentViewerActor = createActor(attachmentViewerMachine).start();
+export interface AttachmentOpenRouter {
+  accepts: () => boolean;
+  open: (attachments: AttachmentRef[], startIndex: number) => void;
+}
 
-export type AttachmentViewerState = ReturnType<typeof attachmentViewerActor.getSnapshot>;
+let attachmentOpenRouter: AttachmentOpenRouter | null = null;
+
+export const setAttachmentOpenRouter = (router: AttachmentOpenRouter | null): void => {
+  attachmentOpenRouter = router;
+};
+
+export const attachmentViewerActor = createActor(
+  attachmentViewerMachine.provide({
+    guards: {
+      isOpenRoutedElsewhere: () => attachmentOpenRouter?.accepts() ?? false,
+    },
+    actions: {
+      routeOpenElsewhere: ({ event }) => {
+        if (event.type !== 'OPEN') return;
+        attachmentOpenRouter?.open(event.attachments, event.startIndex ?? 0);
+      },
+    },
+  }),
+).start();
+
+export const createAttachmentViewer = (): AttachmentViewerRef =>
+  createActor(attachmentViewerMachine).start();
+
+export type AttachmentViewerRef = ActorRefFrom<typeof attachmentViewerMachine>;
+
+export type AttachmentViewerState = SnapshotFrom<typeof attachmentViewerMachine>;
