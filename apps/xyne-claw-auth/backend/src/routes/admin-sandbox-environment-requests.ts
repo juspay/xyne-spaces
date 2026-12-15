@@ -12,12 +12,14 @@ import { asyncHandler, ok } from "../lib/http.js";
 import { requireRequester } from "../middleware/agent-acl.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { createLogger } from "../logger.js";
+import { gitScopeSigningKey } from "../lib/git-scope-signing.js";
 import { loadSandboxEnvironmentPlatform } from "../lib/sandbox-environment/platform.js";
 import {
   approveRequest,
   approvedFiles,
   listRequests,
   rejectRequest,
+  renewBuildNote,
   requestDetail,
   requestStore,
   submitRequest,
@@ -86,7 +88,8 @@ adminSandboxEnvironmentRequestsRouter.post(
   "/:id/approve",
   asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
     const reviewerId = requireRequester(req);
-    const request = await approveRequest(requestStore, await loadSandboxEnvironmentPlatform(), reviewerId, req.params.id);
+    // the builder's build note is signed here, with claw-auth's git-scope key
+    const request = await approveRequest(requestStore, await loadSandboxEnvironmentPlatform(), reviewerId, req.params.id, gitScopeSigningKey());
     log.info(`[approve] admin=${reviewerId} environment=${request.name} id=${request.id} fingerprint=${request.filesFingerprint}`);
     void writeAuditLog({
       actorUserId: reviewerId,
@@ -100,6 +103,32 @@ adminSandboxEnvironmentRequestsRouter.post(
         workspaceId: request.workspaceId,
         requestedByUserId: request.requestedBy.id,
         filesFingerprint: request.filesFingerprint,
+        files: request.files,
+      },
+    });
+    ok(res, request);
+  }),
+);
+
+// ── POST /:id/renew-build-note — by id only: a new build note for an approved environment's builder ──
+// Changes the note in the saved builder file and nothing else; whoever applies the files replaces that one file.
+adminSandboxEnvironmentRequestsRouter.post(
+  "/:id/renew-build-note",
+  asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+    const adminId = requireRequester(req);
+    const request = await renewBuildNote(requestStore, await loadSandboxEnvironmentPlatform(), req.params.id, gitScopeSigningKey());
+    log.info(`[renew-build-note] admin=${adminId} environment=${request.name} id=${request.id} until=${request.buildNoteExpiresAt}`);
+    void writeAuditLog({
+      actorUserId: adminId,
+      eventType: "SANDBOX_ENVIRONMENT_BUILD_NOTE_RENEWED",
+      targetId: `sandbox-environment-request:${request.id}`,
+      description: `Build note of sandbox environment "${request.name}" renewed`,
+      metadata: {
+        kind: "sandboxEnvironmentRequest",
+        requestId: request.id,
+        name: request.name,
+        buildNoteExpiresAt: request.buildNoteExpiresAt,
+        previousBuildNoteExpiresAt: request.previousBuildNoteExpiresAt,
         files: request.files,
       },
     });

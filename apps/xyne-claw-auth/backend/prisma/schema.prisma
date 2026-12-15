@@ -1907,6 +1907,9 @@ enum AgentAuditEvent {
   SANDBOX_ENVIRONMENT_REQUESTED
   SANDBOX_ENVIRONMENT_APPROVED
   SANDBOX_ENVIRONMENT_REJECTED
+  // A new build note signed for an approved environment's builder Job.
+  // Added by migration 20261215120000_sandbox_environment_build_note_audit_event.
+  SANDBOX_ENVIRONMENT_BUILD_NOTE_RENEWED
 }
 
 model AgentAuditLog {
@@ -3057,7 +3060,8 @@ model SandboxRepoConfigRequest {
   reviewedByUserId  String?   @map("reviewed_by_user_id")
   reviewedAt        DateTime? @map("reviewed_at")
   reviewNote        String?   @map("review_note")
-  // Set at approval. proxyPort: this environment's own port on the egress proxy (null: no internet).
+  // Set at approval. proxyPort: the first of this environment's two ports on the egress proxy, its sandboxes'; the next
+  // one is its builder's (null: no internet).
   proxyPort         Int?      @unique @map("proxy_port")
   files             Json?
   filesFingerprint  String?   @map("files_fingerprint")

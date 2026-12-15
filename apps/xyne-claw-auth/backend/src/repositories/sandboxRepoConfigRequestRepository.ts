@@ -77,6 +77,19 @@ export const sandboxRepoConfigRequestRepository = {
       return true;
     }),
 
+  /**
+   * The saved files of an approved request, replaced (a renewed build note). Only when the row is
+   * still approved and has not changed since `updatedAt`; false otherwise, and nothing is written.
+   */
+  replaceFiles: async (input: { id: string; files: Prisma.InputJsonValue; updatedAt: Date }): Promise<boolean> => {
+    const updated = await prisma.sandboxRepoConfigRequest.updateMany({
+      where: { id: input.id, status: "approved", updatedAt: input.updatedAt },
+      // a new stamp, so a second write that read the row before this one is refused by the same check
+      data: { files: input.files, updatedAt: new Date() },
+    });
+    return updated.count === 1;
+  },
+
   /** Name and email of the people on a list of requests. */
   people: (ids: string[]) =>
     ids.length === 0 ? Promise.resolve([]) : prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, email: true } }),

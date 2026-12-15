@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseAllDocuments } from "yaml";
+import { readUnverifiedGitBuildNote, verifyGitBuildNote } from "xyne-claw-shared";
+import { BUILD_NOTE_ANNOTATION } from "./build-note.js";
 import {
   BUILDER_LABEL,
   ENVIRONMENT_LABEL,
@@ -12,12 +14,14 @@ import {
 import { parseSandboxEnvironmentPlatform } from "./platform.js";
 import { environmentNames, parseEnvironmentSettings, profileFromSettings } from "./settings.js";
 import { tarArchive } from "./tar.js";
-import { TEST_CLUSTER, TEST_LISTS, TEST_PLATFORM_FILE, testSettings } from "./test-fixtures.js";
+import { TEST_CLUSTER, TEST_LISTS, TEST_NOTE_NOW, TEST_NOTE_PUBLIC_KEYS, TEST_PLATFORM_FILE, testBuildNote, testSettings } from "./test-fixtures.js";
 
 type Json = Record<string, any>;
 
-const generate = (overrides = {}, proxyPort: number | null = 3200) =>
-  generateEnvironmentFiles({ settings: testSettings(overrides), lists: TEST_LISTS, cluster: TEST_CLUSTER, requestId: "req-1", proxyPort });
+const generate = (overrides = {}, proxyPort: number | null = 3200, buildNote?: string) => {
+  const settings = testSettings(overrides);
+  return generateEnvironmentFiles({ settings, lists: TEST_LISTS, cluster: TEST_CLUSTER, requestId: "req-1", proxyPort, buildNote: buildNote ?? testBuildNote(settings) });
+};
 
 const objectOf = (set: ReturnType<typeof generate>, kind: string): Json => {
   const found = generatedObjects(set).filter((entry) => entry.object["kind"] === kind);
@@ -42,14 +46,16 @@ describe("the platform file", () => {
     expect(platform.clusterProblems.length).toBeGreaterThan(0);
   });
 
-  it("refuses an image named by a tag and a git host with no host key", () => {
+  it("refuses an image named by a tag, a host the gateway does not name as a DNS name, and a note that would outlive the limit", () => {
     const cluster = structuredClone(TEST_PLATFORM_FILE.cluster) as Json;
     cluster.images.golden = "registry.example.net/workspace:latest";
-    delete cluster.gitHosts["git.example.net"].knownHostsItem;
+    cluster.gatewayGitHosts = ["GitHub.com"];
+    cluster.buildNoteDays = 400;
     const problems = parseSandboxEnvironmentPlatform({ lists: TEST_PLATFORM_FILE.lists, cluster }).clusterProblems.join("\n");
     expect(problems).toContain("cluster.images.golden");
     expect(problems).toContain("by digest");
-    expect(problems).toContain("never accepts a host key it was not given");
+    expect(problems).toContain("cluster.gatewayGitHosts.0");
+    expect(problems).toContain("cluster.buildNoteDays");
   });
 
   it("refuses a form image that has no digest in the cluster part", () => {
@@ -194,6 +200,13 @@ describe("generated files", () => {
     expect(generate({}, 3201).fingerprint).not.toBe(generate().fingerprint);
   });
 
+  it("another build note changes the builder file only, and not the fingerprint", () => {
+    const other = generate({}, 3200, testBuildNote(testSettings(), { days: 30 }));
+    expect(other.fingerprint).toBe(generate().fingerprint);
+    const changed = other.files.filter((file, index) => file.content !== generate().files[index]!.content).map((file) => file.path);
+    expect(changed).toEqual(["acme-web/02-acme-web-golden-builder-job.yaml"]);
+  });
+
   it("writes one object per file, each in the fixed namespace with the fingerprint and the environment label", () => {
     const set = generate();
     for (const file of set.files.filter((entry) => entry.path.endsWith(".yaml"))) {
@@ -254,15 +267,19 @@ describe("generated files", () => {
     expect(objectOf(set, "SandboxWarmPool").spec).toEqual({ replicas: 1, sandboxTemplateRef: { name: "acme-web-workspace-template" } });
   });
 
-  it("mounts the git key in the clone step only, and no other Secret anywhere", () => {
-    const job = objectOf(generate(), "Job");
+  it("gives the builder no git key and no Secret: its clone step has only a memory folder and the disk", () => {
+    const set = generate();
+    const job = objectOf(set, "Job");
     const pod = job.spec.template.spec;
-    expect(secretRefs(job).sort()).toEqual([".spec.template.spec.volumes[2].secret", ".spec.template.spec.volumes[3].secret"]);
-    expect(pod.volumes.slice(2).map((volume: Json) => volume.secret.secretName)).toEqual(["example-git-key", "github-key"]);
+    for (const { object } of generatedObjects(set)) expect(secretRefs(object)).toEqual([]);
+    expect(pod.volumes).toEqual([
+      { name: "workspace", persistentVolumeClaim: { claimName: "acme-web-golden-pvc" } },
+      { name: "clone-home", emptyDir: { medium: "Memory", sizeLimit: "16Mi" } },
+    ]);
     const clone = pod.initContainers[0];
     const build = pod.containers[0];
-    expect(clone.volumeMounts.map((mount: Json) => mount.name)).toEqual(["workspace", "clone-home", "git-key-k0", "git-key-k1"]);
-    expect(clone.volumeMounts.filter((mount: Json) => mount.name.startsWith("git-key")).every((mount: Json) => mount.readOnly === true)).toBe(true);
+    expect(clone.volumeMounts.map((mount: Json) => mount.name)).toEqual(["workspace", "clone-home"]);
+    expect(clone.env.map((entry: Json) => entry.name)).toEqual(["BUILD_REPOS"]);
     expect(build.volumeMounts).toEqual([{ name: "workspace", mountPath: "/home/nixuser/workspace" }]);
     expect(pod.automountServiceAccountToken).toBe(false);
     expect(pod.enableServiceLinks).toBe(false);
@@ -270,21 +287,44 @@ describe("generated files", () => {
     expect(job.spec.template.metadata.labels).toEqual({ [ENVIRONMENT_LABEL]: "acme-web", [BUILDER_LABEL]: "true" });
     expect(build.securityContext.runAsNonRoot).toBe(true);
     expect(clone.securityContext.runAsNonRoot).toBe(true);
+    // no pod is told where a git host is: the builder's hosts file is the sandbox's
+    expect(pod.hostAliases).toEqual(objectOf(set, "SandboxTemplate").spec.podTemplate.spec.hostAliases);
+    expect(JSON.stringify(set.files)).not.toContain("198.51.100.");
   });
 
-  it("clones only the profile's repositories, from addresses it builds itself", () => {
+  it("puts the signed build note on the Job only, and the gateway accepts it for that Job", () => {
+    const set = generate();
+    const job = objectOf(set, "Job");
+    const note = job.metadata.annotations[BUILD_NOTE_ANNOTATION];
+    expect(note).toBe(testBuildNote(testSettings()));
+    // not on the pod (a pod's own annotations are readable from inside it) and on no other object
+    expect(job.spec.template.metadata.annotations[BUILD_NOTE_ANNOTATION]).toBeUndefined();
+    for (const { object } of generatedObjects(set)) {
+      if (object["kind"] !== "Job") expect(JSON.stringify(object)).not.toContain(BUILD_NOTE_ANNOTATION);
+    }
+    // what git-gateway does with it: the Job's own name and namespace, the profile's two repos, fetch only
+    const checked = verifyGitBuildNote(note, { keys: TEST_NOTE_PUBLIC_KEYS, expected: { job: job.metadata.name, namespace: job.metadata.namespace }, now: TEST_NOTE_NOW + 60 });
+    expect(checked.ok && checked.note.repos).toEqual(["git.example.net/acme/web", "github.com/acme-org/shared-lib"]);
+    expect(readUnverifiedGitBuildNote(note)).toMatchObject({ ok: true, payload: { env: "acme-web", exp: TEST_NOTE_NOW + 90 * 86_400 } });
+  });
+
+  it("clones only the profile's repositories, through the gateway, with a fixed script", () => {
     const pod = objectOf(generate(), "Job").spec.template.spec;
     const cloneEnv = Object.fromEntries(pod.initContainers[0].env.map((entry: Json) => [entry.name, entry.value]));
     expect(cloneEnv["BUILD_REPOS"]).toBe(
-      ["web|main|ssh://git@ssh.git.example.net/acme/web.git|k0", "shared|release/1.x|ssh://git@github.com/acme-org/shared-lib.git|k1"].join("\n"),
+      [
+        "web|main|http://git-gateway.gateway.svc.cluster.local:8080/git.example.net/acme/web.git",
+        "shared|release/1.x|http://git-gateway.gateway.svc.cluster.local:8080/github.com/acme-org/shared-lib.git",
+      ].join("\n"),
     );
-    expect(cloneEnv["KNOWN_HOSTS"]).toBe("github.com ssh-ed25519 AAAAexamplekeyonly");
     const buildEnv = Object.fromEntries(pod.containers[0].env.map((entry: Json) => [entry.name, entry.value]));
     expect(buildEnv["BUILD_FOLDERS"]).toBe("web shared");
     expect(buildEnv["BUILD_MAIN_FOLDER"]).toBe("web");
     const script: string = pod.initContainers[0].command[2];
-    expect(script).toContain("StrictHostKeyChecking=yes");
-    expect(script).not.toContain("ssh-keyscan");
+    for (const setting of ["credential.helper=", "http.followRedirects=false", "protocol.allow=never", "protocol.http.allow=always", "core.hooksPath=/dev/null", "core.fsmonitor=false"]) {
+      expect(script).toContain(`-c ${setting}`);
+    }
+    expect(script).not.toMatch(/\bssh\b|GIT_SSH|known_hosts|private_key/);
     expect(script).not.toContain("acme");
   });
 
@@ -349,12 +389,15 @@ describe("generated files", () => {
       "acme-web|claw-deployments/kata-infra/acme-web/02-acme-web-golden-builder-job.yaml|acme-web-golden-builder|acme-web-golden-pvc|snap:acme-web-workspace-template:acme-web-golden-snap",
     );
     expect(notes).toContain("3200 egress-proxy-allow-acme-web");
+    expect(notes).toContain("## The build note");
+    expect(notes).toContain("works for 90 days");
+    expect(notes).toContain("/claw/api/v1/admin/sandbox-environment-requests/req-1/renew-build-note");
     const smoke = set.files.at(-1)!.content;
     expect(smoke).toContain("for r in 'web' 'shared'; do");
     expect(smoke).not.toMatch(/\b(git|nix|npm|bash|sh) /);
   });
 
-  it("refuses a repository on a git host with no key on record, a missing proxy port and a port outside the range", () => {
+  it("refuses a repository on a git host the gateway does not serve, a missing proxy port and a port outside the range", () => {
     expect(() => generate({ repos: [{ url: "https://gitlab.example.org/acme/web.git", branch: "main" }] })).toThrow(GenerationRefused);
     expect(() => generate({}, null)).toThrow("no proxy port");
     expect(() => generate({}, 9999)).toThrow("outside the platform's range");

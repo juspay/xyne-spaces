@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { parseAllDocuments, stringify } from "yaml";
+import { BUILD_NOTE_ANNOTATION } from "./build-note.js";
 import type { SandboxEnvironmentCluster, SandboxEnvironmentLists } from "./platform.js";
 import { WORKSPACE_SERVER_PORT, allowedDomains, environmentNames, resolveRepos, type EnvironmentSettings } from "./settings.js";
 
@@ -15,11 +16,17 @@ import { WORKSPACE_SERVER_PORT, allowedDomains, environmentNames, resolveRepos, 
  *    object (every file is read back and compared before it is returned).
  *  - The scripts are fixed text. What a person typed reaches them only as the
  *    value of a variable, never as part of the script.
- *  - Same settings, same bytes. The set carries one fingerprint of everything
- *    it was made from, written into every file.
+ *  - Same settings and the same build note, same bytes. The set carries one
+ *    fingerprint of everything it was made from, written into every file. The
+ *    build note (signed outside, see requests.ts) is not part of it: a note can
+ *    be renewed without changing what the environment is.
+ *  - No Secret in any file. The builder fetches its repositories through the
+ *    git gateway, which knows it by its pod's Job and the signed build note on
+ *    that Job; nothing in the builder holds a git key.
  */
 
-export const GENERATOR_VERSION = 1;
+/** 2: the builder fetches through the git gateway with a build note, and mounts no git key. */
+export const GENERATOR_VERSION = 2;
 /** On every generated object and pod: the per-environment network add-on selects on it. */
 export const ENVIRONMENT_LABEL = "xyne.ai/generated-environment";
 /** On a generated builder's pod: the fixed builder network rule selects on it. */
@@ -30,7 +37,6 @@ export const REQUEST_ANNOTATION = "xyne.ai/environment-request";
 export const SNAPSHOT_NUMBER = 1;
 
 const WORKSPACE_DIR = "/home/nixuser/workspace";
-const GIT_KEYS_DIR = "/tmp/git-keys";
 
 export interface GeneratedFile {
   /** Path inside the deploy folder, e.g. "acme-web/05-sandbox-template-acme-web.yaml". */
@@ -52,6 +58,11 @@ export interface GenerateInput {
   requestId: string;
   /** This environment's own port on the proxy; null when it has no internet. */
   proxyPort: number | null;
+  /**
+   * The signed build note for this environment's builder Job (requests.ts signs it: at approval with
+   * claw-auth's key, for a preview with a key no gateway holds). Written onto the Job as it is.
+   */
+  buildNote: string;
 }
 
 /** Thrown when a set cannot be generated; each problem is a line a person can act on. */
@@ -80,7 +91,7 @@ function canonical(value: unknown): unknown {
 }
 
 /** One value for everything a set is made from: the settings, the platform values and the generator's own version. */
-export function settingsFingerprint(input: Omit<GenerateInput, "requestId">): string {
+export function settingsFingerprint(input: Omit<GenerateInput, "requestId" | "buildNote">): string {
   return sha256(
     JSON.stringify(
       canonical({ v: GENERATOR_VERSION, settings: input.settings, proxyPort: input.proxyPort, lists: input.lists, cluster: input.cluster }),
@@ -93,36 +104,39 @@ export function settingsFingerprint(input: Omit<GenerateInput, "requestId">): st
 // folder names and the extra build commands arrive as variables.
 
 /**
- * Runs first, alone, and is the only place the git key is mounted. Its home is
- * a memory folder that is gone when it ends, so no key and no ssh setting is
- * ever written to the disk. Host keys come from the platform; a host whose key
- * it was not given is refused, never accepted on first sight.
+ * Runs first, alone. It holds no git key: every repository comes through the git
+ * gateway, which serves this pod only while this step runs and only the
+ * repositories on the build note of the pod's Job, and only to fetch.
+ *
+ * git here takes no setting from anywhere else: no system or user file, no
+ * login of any kind, no redirect, no transport but plain http (to the gateway),
+ * no hook and no file-watch program. It never runs inside a folder a previous
+ * build left on the disk: each listed folder is removed and cloned again. The
+ * addresses arrive in BUILD_REPOS, one "folder|branch|address" line each, and
+ * are all the gateway's.
  */
 const CLONE_SCRIPT = `set -euo pipefail
 export HOME=/tmp/clone-home
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0
 WORKSPACE=${WORKSPACE_DIR}
-mkdir -p "$HOME/.ssh"
-chmod 700 "$HOME/.ssh"
-printf '%s\\n' "\${KNOWN_HOSTS:-}" > "$HOME/.ssh/known_hosts"
-for extra in ${GIT_KEYS_DIR}/*/known_hosts; do
-  if [ -r "$extra" ]; then cat "$extra" >> "$HOME/.ssh/known_hosts"; fi
-done
-# Git never runs inside a folder an earlier build wrote to: that folder's own hooks and settings would run
-# while the key is readable. Every listed folder is removed and cloned again, from a folder the disk cannot reach.
+git_gw() {
+  git -c credential.helper= -c http.followRedirects=false -c protocol.allow=never -c protocol.http.allow=always \\
+    -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"
+}
+# Git never runs inside a folder an earlier build wrote to: that folder's own settings (a filter, a redirect) would
+# run here. Every listed folder is removed and cloned again, from a folder the disk cannot reach.
+mkdir -p "$HOME"
 cd "$HOME"
-while IFS='|' read -r folder branch url keydir; do
+while IFS='|' read -r folder branch url; do
   if [ -z "$folder" ]; then continue; fi
   case "$folder" in .|..|*/*) echo "FATAL: $folder is not a folder name"; exit 1 ;; esac
-  install -m 0600 "${GIT_KEYS_DIR}/$keydir/private_key" "$HOME/.ssh/key-$keydir"
-  export GIT_SSH_COMMAND="ssh -F /dev/null -i $HOME/.ssh/key-$keydir -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts"
   rm -rf -- "$WORKSPACE/$folder"
   echo "== $folder: cloning $branch =="
-  git clone --depth=1 --template= -b "$branch" -- "$url" "$WORKSPACE/$folder"
-  echo "   $folder is at $(git --git-dir="$WORKSPACE/$folder/.git" rev-parse --short HEAD)"
+  git_gw clone --depth=1 --template= -b "$branch" -- "$url" "$WORKSPACE/$folder"
+  echo "   $folder is at $(git_gw --git-dir="$WORKSPACE/$folder/.git" rev-parse --short HEAD)"
 done <<REPOS
 $BUILD_REPOS
 REPOS
-rm -rf "$HOME/.ssh"
 echo "== clone finished =="
 `;
 
@@ -272,6 +286,11 @@ function yamlFile(head: string, doc: Record<string, unknown>): string {
   return head + body;
 }
 
+/** Where the builder file of an environment sits in its set (the one file that holds the build note). */
+export function builderFilePath(env: string): string {
+  return `${env}/02-${env}-golden-builder-job.yaml`;
+}
+
 /** The whole set for one environment. Throws GenerationRefused when the platform cannot serve these settings. */
 export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
   const { settings, lists, cluster, requestId, proxyPort } = input;
@@ -288,7 +307,7 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
   if (!image) problems.push("image: not on the list of base images");
   if (!lists.diskSizes.includes(settings.diskSize)) problems.push("diskSize: not on the list of disk sizes");
   for (const repo of repos) {
-    if (!Object.hasOwn(cluster.gitHosts, repo.host)) problems.push(`repos: no git key is on record for ${repo.host}, so a builder cannot clone from it`);
+    if (!cluster.gatewayGitHosts.includes(repo.host)) problems.push(`repos: the git gateway does not serve ${repo.host}, so a builder cannot fetch from it`);
   }
   if (internet && proxyPort === null) problems.push("internet: this environment has a site list but no proxy port");
   if (proxyPort !== null && (proxyPort < cluster.proxyPorts.from || proxyPort > cluster.proxyPorts.to)) {
@@ -388,21 +407,16 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
     },
   };
 
-  // 2 · the builder: clone (with the git key), then install and build (without it)
-  const hosts = [...new Set(repos.map((repo) => repo.host))].sort();
-  const keyDir = (host: string) => `k${hosts.indexOf(host)}`;
-  const knownHosts = hosts.flatMap((host) => cluster.gitHosts[host]!.knownHosts ?? []);
-  const buildRepos = repos
-    .map((repo) => {
-      const git = cluster.gitHosts[repo.host]!;
-      return [repo.folder, repo.branch, `ssh://${git.sshUser}@${git.sshHost}/${repo.path}.git`, keyDir(repo.host)].join("|");
-    })
-    .join("\n");
+  // 2 · the builder: fetch through the git gateway (no key), then install and build (no git at all)
+  const gatewayBase = `http://${gitGateway.hostnames[0]}:${gitGateway.port}`;
+  const buildRepos = repos.map((repo) => [repo.folder, repo.branch, `${gatewayBase}/${repo.scopeRepo}.git`].join("|")).join("\n");
+  const builderMeta = meta(names.builder, "golden-builder");
   const workspaceMount = { name: "workspace", mountPath: WORKSPACE_DIR };
   const builder = {
     apiVersion: "batch/v1",
     kind: "Job",
-    metadata: meta(names.builder, "golden-builder"),
+    // the gateway reads the note from here, on the Job; the pod never sees it
+    metadata: { ...builderMeta, annotations: { ...builderMeta.annotations, [BUILD_NOTE_ANNOTATION]: input.buildNote } },
     spec: {
       ttlSecondsAfterFinished: 3600,
       backoffLimit: 2,
@@ -415,26 +429,10 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
           enableServiceLinks: false,
           securityContext: { fsGroup: 1000 },
           ...noDns,
-          // the builder alone is told where the git hosts are; a sandbox reaches git through the gateway only
-          hostAliases: [...noDns.hostAliases, ...hosts.map((host) => ({ ip: cluster.gitHosts[host]!.address, hostnames: [cluster.gitHosts[host]!.sshHost] }))],
           ...scheduling,
           volumes: [
             { name: "workspace", persistentVolumeClaim: { claimName: names.disk } },
             { name: "clone-home", emptyDir: { medium: "Memory", sizeLimit: "16Mi" } },
-            ...hosts.map((host) => {
-              const git = cluster.gitHosts[host]!;
-              return {
-                name: `git-key-${keyDir(host)}`,
-                secret: {
-                  secretName: git.secretName,
-                  defaultMode: 0o400,
-                  items: [
-                    { key: git.privateKeyItem, path: "private_key" },
-                    ...(git.knownHostsItem ? [{ key: git.knownHostsItem, path: "known_hosts" }] : []),
-                  ],
-                },
-              };
-            }),
           ],
           initContainers: [
             {
@@ -442,17 +440,10 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
               image,
               imagePullPolicy: "IfNotPresent",
               command: ["bash", "-c", CLONE_SCRIPT],
-              env: [
-                { name: "BUILD_REPOS", value: literalEnvValue(buildRepos) },
-                { name: "KNOWN_HOSTS", value: knownHosts.join("\n") },
-              ],
+              env: [{ name: "BUILD_REPOS", value: literalEnvValue(buildRepos) }],
               resources: { requests: { cpu: "500m", memory: "512Mi" }, limits: { cpu: "2", memory: "2Gi" } },
               securityContext: CONTAINER_SECURITY,
-              volumeMounts: [
-                workspaceMount,
-                { name: "clone-home", mountPath: "/tmp/clone-home" },
-                ...hosts.map((host) => ({ name: `git-key-${keyDir(host)}`, mountPath: `${GIT_KEYS_DIR}/${keyDir(host)}`, readOnly: true })),
-              ],
+              volumeMounts: [workspaceMount, { name: "clone-home", mountPath: "/tmp/clone-home" }],
             },
           ],
           containers: [
@@ -586,7 +577,7 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
     : null;
 
   const folder = `${cluster.deployFolder}/${env}`;
-  const builderFile = `02-${env}-golden-builder-job.yaml`;
+  const builderFile = builderFilePath(env).slice(env.length + 1);
   const folders = repos.map((repo) => `'${repo.folder}'`);
   const smoke = [
     "# File checks only: nothing on the disk is run. The test pod needs no Secret and can mount the disk read-only.",
@@ -626,12 +617,19 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
     "",
     "Once per cluster, before the first generated environment: `generated-environments/00-fixed-networkpolicy.yaml`.",
     "It is the rule every generated sandbox and builder runs under; a builder that no rule covers can connect anywhere.",
+    "The git gateway must let generated builders in too (its own network rule and its right to read a Job by name; both are in its deploy files).",
     "",
     ...order.map((file, index) => `${index + 1}. ${file}`),
     "",
     internet
       ? "Until the network add-on is applied the environment has no internet; git and npm still work."
       : "This environment has no internet: it has no network add-on and no site list. git and npm still work.",
+    "",
+    "## The build note",
+    "",
+    `The builder file carries a signed build note (annotation \`${BUILD_NOTE_ANNOTATION}\` on the Job). It lets this Job, and only a Job named \`${names.builder}\` in \`${cluster.namespace}\`, fetch this environment's repositories through the git gateway, read-only, while its clone step runs. It is not a secret, and the builder holds no git key.`,
+    "",
+    `The note works for ${cluster.buildNoteDays} days from when it was signed. Its end date is shown with the approved request. Before then, renew it (POST \`/claw/api/v1/admin/sandbox-environment-requests/${requestId}/renew-build-note\`), download the files again and replace the builder file in the deploy repo; no other file changes. After its end date, builds of this environment are refused by the gateway ("note-expired") until the renewed file is applied.`,
     "",
     "## Lines to add by hand",
     "",

@@ -10,9 +10,9 @@
 # Before applying, replace:
 #   SANDBOX_NAMESPACE           the namespace sandboxes run in (cluster.namespace of platform.json)
 #   GIT_GATEWAY_OWN_NAMESPACE   the namespace git-gateway runs in
-#   GIT_HOST_ADDRESS            a git host's SSH address (cluster.gitHosts.<host>.address); one
-#                               ipBlock entry per git host. An address left as it is fails to
-#                               apply, on purpose: a builder then has no way to a git host.
+#
+# The gateway's own rule (claw-deployments/git-gateway/04-networkpolicy.yaml, private repo) must
+# let generated builder pods in as well; it selects them by the same builder label.
 #
 # NOTE for whoever applies this: Kubernetes ADDS rules together. Today's shared
 # rule `sandbox-egress-allowlist` selects every sandbox made from a template,
@@ -67,8 +67,9 @@ spec:
           protocol: TCP
 ---
 # A generated builder: nothing may connect to it. Out to the npm mirror, and to
-# the git hosts' SSH port for the clone. It holds a git key while it clones, so
-# it gets no DNS, no other address and no other pod.
+# the git gateway for the clone. It holds no git key: the gateway knows it by
+# its pod's Job and fetches only the repositories on the signed build note of
+# that Job. No DNS, no git host, no other address and no other pod.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -91,8 +92,12 @@ spec:
         - port: 4873
           protocol: TCP
     - to:
-        - ipBlock:
-            cidr: GIT_HOST_ADDRESS/32
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: GIT_GATEWAY_OWN_NAMESPACE
+          podSelector:
+            matchLabels:
+              app: git-gateway
       ports:
-        - port: 22
+        - port: 8080
           protocol: TCP

@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { parseAllDocuments, stringify } from "yaml";
+import { BUILD_NOTE_ANNOTATION } from "./build-note.js";
 import { checklistProblems } from "./checklist.js";
 import { BUILDER_LABEL, ENVIRONMENT_LABEL, FINGERPRINT_ANNOTATION, generateEnvironmentFiles, type GeneratedFile } from "./generate.js";
 import type { EnvironmentSettings } from "./settings.js";
-import { TEST_CLUSTER, TEST_LISTS, testSettings } from "./test-fixtures.js";
+import { TEST_CLUSTER, TEST_LISTS, testBuildNote, testSettings } from "./test-fixtures.js";
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- the tests reach into generated YAML to break one thing at a time */
 
@@ -12,7 +13,7 @@ const PORT = 3200;
 const sha = (text: string): string => createHash("sha256").update(text, "utf8").digest("hex");
 
 function generated(settings: EnvironmentSettings = testSettings(), proxyPort: number | null = PORT) {
-  const set = generateEnvironmentFiles({ settings, lists: TEST_LISTS, cluster: TEST_CLUSTER, requestId: "req-1", proxyPort });
+  const set = generateEnvironmentFiles({ settings, lists: TEST_LISTS, cluster: TEST_CLUSTER, requestId: "req-1", proxyPort, buildNote: testBuildNote(settings) });
   const problems = (files: readonly GeneratedFile[] = set.files): string[] =>
     checklistProblems({ files, fingerprint: set.fingerprint, settings, lists: TEST_LISTS, cluster: TEST_CLUSTER, proxyPort });
   /** The set with one YAML file changed, and its checksum made right again: only the rule under test may speak. */
@@ -20,7 +21,10 @@ function generated(settings: EnvironmentSettings = testSettings(), proxyPort: nu
     set.files.map((entry) => {
       if (!entry.path.endsWith(file)) return entry;
       const object = parseAllDocuments(entry.content)[0]!.toJS();
+      const before = JSON.stringify(object);
       change(object);
+      // an edit that no longer finds its text would test nothing
+      if (JSON.stringify(object) === before) throw new Error(`the test's edit of ${file} changed nothing`);
       const content = stringify(object, { lineWidth: 0 });
       return { path: entry.path, content, sha256: sha(content) };
     });
@@ -42,6 +46,14 @@ const builder = (object: any): any => object.spec.template.spec;
 const setEnv = (container: any, name: string, value: string): void => {
   container.env.find((variable: any) => variable.name === name).value = value;
 };
+const GATEWAY = "http://git-gateway.gateway.svc.cluster.local:8080";
+const reposOf = (o: any): any => builder(o).initContainers[0].env.find((variable: any) => variable.name === "BUILD_REPOS");
+const cloneScript = (o: any, change: (script: string) => string): void => {
+  builder(o).initContainers[0].command[2] = change(builder(o).initContainers[0].command[2]);
+};
+/** The builder Job with another note on it. */
+const withNote = (g: { withObject: (file: string, change: (object: any) => void) => GeneratedFile[] }, note: string): GeneratedFile[] =>
+  g.withObject(BUILDER, (o) => (o.metadata.annotations[BUILD_NOTE_ANNOTATION] = note));
 // built here so that no line of this file looks like a real token
 const TOKEN_LIKE = ["gh", "p_"].join("") + "a".repeat(30);
 
@@ -54,11 +66,12 @@ describe("security checklist for a generated set", () => {
     ).toEqual([]);
   });
 
-  it("passes when two git hosts sit behind one address, and still refuses a name that is not a fixed one there", () => {
-    const address = "198.51.100.7";
-    const cluster = { ...TEST_CLUSTER, gitHosts: Object.fromEntries(Object.entries(TEST_CLUSTER.gitHosts).map(([host, git]) => [host, { ...git, address }])) };
+  it("passes when two platform services sit behind one address, and still refuses a name that is not a fixed one there", () => {
+    const { services } = TEST_CLUSTER;
+    const { address } = services.gitGateway;
+    const cluster = { ...TEST_CLUSTER, services: { ...services, npmMirror: { ...services.npmMirror, address } } };
     const settings = testSettings();
-    const set = generateEnvironmentFiles({ settings, lists: TEST_LISTS, cluster, requestId: "req-1", proxyPort: PORT });
+    const set = generateEnvironmentFiles({ settings, lists: TEST_LISTS, cluster, requestId: "req-1", proxyPort: PORT, buildNote: testBuildNote(settings) });
     const check = (files: GeneratedFile[]): string[] => checklistProblems({ files, fingerprint: set.fingerprint, settings, lists: TEST_LISTS, cluster, proxyPort: PORT });
     expect(check(set.files)).toEqual([]);
     // an extra name on that same address is still refused
@@ -76,9 +89,14 @@ describe("security checklist for a generated set", () => {
   const broken: Array<[rule: string, what: string, files: (g: ReturnType<typeof generated>) => GeneratedFile[]]> = [
     ["C1", "a sandbox variable read from a Secret", (g) => g.withObject(TEMPLATE, (o) => sandbox(o).containers[0].env.push({ name: "X", valueFrom: { secretKeyRef: { name: "s", key: "k" } } }))],
     ["C1", "a Secret mounted in a sandbox", (g) => g.withObject(TEMPLATE, (o) => sandbox(o).volumes.push({ name: "s", secret: { secretName: "any" } }))],
-    ["C1", "a Secret that is not a git key in the builder", (g) => g.withObject(BUILDER, (o) => (builder(o).volumes[2].secret.secretName = "llm-key"))],
-    ["C1", "another item of the git key's Secret", (g) => g.withObject(BUILDER, (o) => builder(o).volumes[2].secret.items.push({ key: "token", path: "token" }))],
-    ["C1", "the git key mounted in the build step", (g) => g.withObject(BUILDER, (o) => builder(o).containers[0].volumeMounts.push({ name: "git-key-k0", mountPath: "/k" }))],
+    ["C1", "a git key mounted in the builder", (g) => g.withObject(BUILDER, (o) => {
+      builder(o).volumes.push({ name: "git-key", secret: { secretName: "github-key" } });
+      builder(o).initContainers[0].volumeMounts.push({ name: "git-key", mountPath: "/keys", readOnly: true });
+    })],
+    ["C1", "a token from a Secret in the clone step", (g) => g.withObject(BUILDER, (o) => builder(o).initContainers[0].env.push({ name: "GIT_TOKEN", valueFrom: { secretKeyRef: { name: "git", key: "token" } } }))],
+    ["C1", "a cluster token mounted in the builder", (g) => g.withObject(BUILDER, (o) => builder(o).volumes.push({ name: "t", projected: { sources: [{ serviceAccountToken: { path: "token" } }] } }))],
+    ["C1", "the clone step reading variables from another object", (g) => g.withObject(BUILDER, (o) => (builder(o).initContainers[0].envFrom = [{ configMapRef: { name: "git-settings" } }]))],
+    ["C1", "the build step reading variables from another object", (g) => g.withObject(BUILDER, (o) => (builder(o).containers[0].envFrom = [{ configMapRef: { name: "git-settings" } }]))],
     ["C1", "a pull secret", (g) => g.withObject(TEMPLATE, (o) => (sandbox(o).imagePullSecrets = [{ name: "regcred" }]))],
     ["C1", "a Secret object in the set", (g) => g.withObject("04-prebake-acme-web-cm.yaml", (o) => (o.kind = "Secret"))],
     ["C2", "the cluster token left on in a sandbox", (g) => g.withObject(TEMPLATE, (o) => (sandbox(o).automountServiceAccountToken = true))],
@@ -97,18 +115,23 @@ describe("security checklist for a generated set", () => {
     ["C4", "a real name server", (g) => g.withObject(BUILDER, (o) => (builder(o).dnsConfig.nameservers = ["192.0.2.53"]))],
     ["C4", "one more address in the hosts file", (g) => g.withObject(TEMPLATE, (o) => sandbox(o).hostAliases.push({ ip: "192.0.2.99", hostnames: ["kubernetes.default.svc"] }))],
     ["C4", "a git host's address in a sandbox", (g) => g.withObject(TEMPLATE, (o) => sandbox(o).hostAliases.push({ ip: "198.51.100.8", hostnames: ["github.com"] }))],
+    ["C4", "a git host's address in the builder", (g) => g.withObject(BUILDER, (o) => builder(o).hostAliases.push({ ip: "198.51.100.8", hostnames: ["github.com"] }))],
     ["C4", "a direct address range", (g) => g.withObject(POLICY, (o) => (o.spec.egress[0].to = [{ ipBlock: { cidr: "0.0.0.0/0" } }]))],
-    ["C5", "one more repository on the builder's clone list", (g) => g.withObject(BUILDER, (o) => {
-      const repos = builder(o).initContainers[0].env.find((variable: any) => variable.name === "BUILD_REPOS");
-      repos.value += "\nother|main|ssh://git@github.com/another-org/secret-repo.git|k1";
-    })],
-    ["C5", "another branch than the profile's", (g) => g.withObject(BUILDER, (o) => {
-      const repos = builder(o).initContainers[0].env.find((variable: any) => variable.name === "BUILD_REPOS");
-      repos.value = repos.value.replace("|main|", "|other|");
-    })],
-    ["C5", "a clone script that accepts any host key", (g) => g.withObject(BUILDER, (o) => {
-      builder(o).initContainers[0].command[2] = builder(o).initContainers[0].command[2].replace("StrictHostKeyChecking=yes", "StrictHostKeyChecking=no");
-    })],
+    ["C5", "one more repository on the builder's clone list", (g) => g.withObject(BUILDER, (o) => (reposOf(o).value += `\nother|main|${GATEWAY}/github.com/another-org/secret-repo.git`))],
+    ["C5", "another branch than the profile's", (g) => g.withObject(BUILDER, (o) => (reposOf(o).value = reposOf(o).value.replace("|main|", "|other|")))],
+    ["C5", "a clone address that skips the gateway", (g) => g.withObject(BUILDER, (o) => (reposOf(o).value = reposOf(o).value.replace(`${GATEWAY}/github.com/`, "https://github.com/")))],
+    ["C5", "a clone address on another gateway", (g) => g.withObject(BUILDER, (o) => (reposOf(o).value = reposOf(o).value.replaceAll(GATEWAY, "http://git-gateway.example.org:8080")))],
+    ["C5", "a clone address over ssh", (g) => g.withObject(BUILDER, (o) => (reposOf(o).value = reposOf(o).value.replace(`${GATEWAY}/github.com/`, "ssh://git@github.com/")))],
+    ["C5", "one more variable on the clone step", (g) => g.withObject(BUILDER, (o) => builder(o).initContainers[0].env.push({ name: "GIT_ASKPASS", value: "/bin/echo" }))],
+    ["C5", "a clone script with a saved-login helper", (g) => g.withObject(BUILDER, (o) => cloneScript(o, (script) => script.replace("-c credential.helper= ", "-c credential.helper=store ")))],
+    ["C5", "a clone script that follows redirects", (g) => g.withObject(BUILDER, (o) => cloneScript(o, (script) => script.replace("http.followRedirects=false", "http.followRedirects=true")))],
+    ["C5", "a clone script that allows every transport", (g) => g.withObject(BUILDER, (o) => cloneScript(o, (script) => script.replace("protocol.allow=never", "protocol.allow=always")))],
+    ["C5", "a clone script that runs the repository's hooks", (g) => g.withObject(BUILDER, (o) => cloneScript(o, (script) => script.replace(" -c core.hooksPath=/dev/null", "")))],
+    ["C5", "a clone script that turns a setting back on afterwards", (g) => g.withObject(BUILDER, (o) => cloneScript(o, (script) => script.replace('git_gw clone --depth=1', 'git_gw -c protocol.allow=always clone --depth=1')))],
+    ["C5", "a clone script that calls git directly", (g) => g.withObject(BUILDER, (o) => cloneScript(o, (script) => script.replace('git_gw clone --depth=1', 'git clone --depth=1')))],
+    ["C5", "a clone script that reads a user git config", (g) => g.withObject(BUILDER, (o) => cloneScript(o, (script) => script.replace(" GIT_CONFIG_GLOBAL=/dev/null", "")))],
+    ["C5", "a clone script that sets a git variable", (g) => g.withObject(BUILDER, (o) => cloneScript(o, (script) => script.replace("cd \"$HOME\"\n", 'export GIT_CONFIG_PARAMETERS="\'protocol.allow=always\'"\ncd "$HOME"\n')))],
+    ["C5", "a clone script that uses ssh", (g) => g.withObject(BUILDER, (o) => cloneScript(o, (script) => script.replace("cd \"$HOME\"\n", 'export GIT_SSH_COMMAND="ssh -i /k"\ncd "$HOME"\n')))],
     ["C5", "a build script that fetches code", (g) => g.withObject(BUILDER, (o) => (builder(o).containers[0].command[2] += "\ngit clone https://example.com/x.git\n"))],
     ["C5", "a boot script that fetches code", (g) => g.withObject("04-prebake-acme-web-cm.yaml", (o) => (o.data["prebake.sh"] += "\ngit fetch origin\n"))],
     ["C5", "a second step before the build", (g) => g.withObject(BUILDER, (o) => builder(o).initContainers.push({ ...builder(o).initContainers[0], name: "more" }))],
@@ -169,6 +192,16 @@ describe("security checklist for a generated set", () => {
       builder(o).containers[0].command[2] = script.slice(0, script.lastIndexOf("only_listed_folders\n")) + script.slice(script.lastIndexOf("only_listed_folders\n") + "only_listed_folders\n".length);
     })],
     ["C24", "a builder that writes to another disk", (g) => g.withObject(BUILDER, (o) => (builder(o).volumes[0].persistentVolumeClaim.claimName = "other-golden-pvc"))],
+    ["C25", "no build note on the builder Job", (g) => g.withObject(BUILDER, (o) => delete o.metadata.annotations[BUILD_NOTE_ANNOTATION])],
+    ["C25", "a build note that is not one", (g) => withNote(g, "a.b.c")],
+    ["C25", "a note for another Job", (g) => withNote(g, testBuildNote(testSettings(), { job: "other-golden-builder" }))],
+    ["C25", "a note for another namespace", (g) => withNote(g, testBuildNote(testSettings(), { namespace: "default" }))],
+    ["C25", "a note for another environment", (g) => withNote(g, testBuildNote(testSettings(), { environment: "other-env" }))],
+    ["C25", "a note with one more repository", (g) => withNote(g, testBuildNote(testSettings(), { repos: ["git.example.net/acme/web", "github.com/acme-org/shared-lib", "github.com/another-org/secret-repo"] }))],
+    ["C25", "a note with one repository less", (g) => withNote(g, testBuildNote(testSettings(), { repos: ["git.example.net/acme/web"] }))],
+    ["C25", "a note that works for longer than the platform allows", (g) => withNote(g, testBuildNote(testSettings(), { days: TEST_CLUSTER.buildNoteDays + 1 }))],
+    ["C25", "a note on the builder pod as well", (g) => g.withObject(BUILDER, (o) => (o.spec.template.metadata.annotations = { [BUILD_NOTE_ANNOTATION]: o.metadata.annotations[BUILD_NOTE_ANNOTATION] }))],
+    ["C25", "a note on the sandbox template", (g) => g.withObject(TEMPLATE, (o) => (o.metadata.annotations[BUILD_NOTE_ANNOTATION] = testBuildNote(testSettings())))],
   ];
 
   it.each(broken)("%s refuses %s", (rule, _what, files) => {
@@ -187,8 +220,8 @@ describe("security checklist for a generated set", () => {
       builder(o).containers[0].volumeMounts.push({ name: "x", mountPath: "/x" });
     }],
     ["the clone step's home in the build step", BUILDER, (o) => builder(o).containers[0].volumeMounts.push({ name: "clone-home", mountPath: "/x" })],
-    ["a clone step that keeps the key", BUILDER, (o) => (builder(o).initContainers[0].command[2] += "cp /tmp/git-keys/k0/private_key /home/nixuser/workspace/web/k\n")],
-    ["a clone step that checks no host key", BUILDER, (o) => (builder(o).initContainers[0].command[2] = builder(o).initContainers[0].command[2].replace("UserKnownHostsFile=$HOME/.ssh/known_hosts", "UserKnownHostsFile=/dev/null"))],
+    ["a clone step that runs git in a folder left on the disk", BUILDER, (o) => cloneScript(o, (script) => script.replace('  rm -rf -- "$WORKSPACE/$folder"\n', ""))],
+    ["a clone step that mounts another folder", BUILDER, (o) => builder(o).initContainers[0].volumeMounts.push({ name: "workspace", mountPath: "/x" })],
     ["a build that looks for fewer key files", BUILDER, (o) => (builder(o).containers[0].command[2] = builder(o).containers[0].command[2].replace("-name id_rsa -o ", ""))],
     ["variables from another object in the clone step", BUILDER, (o) => (builder(o).initContainers[0].envFrom = [{ configMapRef: { name: "x" } }])],
     ["a host port on the clone step", BUILDER, (o) => (builder(o).initContainers[0].ports = [{ containerPort: 1, hostPort: 1 }])],
@@ -218,14 +251,6 @@ describe("security checklist for a generated set", () => {
     expect(generated(testSettings({ ports: {}, env: [], steps: [], warmCount: 0 })).problems()).toEqual([]);
   });
 
-  it("finds the git keys of two hosts that are kept as two items of one Secret", () => {
-    const gitHosts = Object.fromEntries(Object.entries(TEST_CLUSTER.gitHosts).map(([host, git], index) => [host, { ...git, secretName: "git-keys", privateKeyItem: `key-${index}` }]));
-    const cluster = { ...TEST_CLUSTER, gitHosts };
-    const settings = testSettings();
-    const set = generateEnvironmentFiles({ settings, lists: TEST_LISTS, cluster, requestId: "req-1", proxyPort: PORT });
-    expect(checklistProblems({ files: set.files, fingerprint: set.fingerprint, settings, lists: TEST_LISTS, cluster, proxyPort: PORT })).toEqual([]);
-  });
-
   it("refuses a site that is a service in one of the platform's own namespaces", () => {
     const problems = generated(testSettings({ internet: { packageManagers: false, domains: ["claw.sandboxes"] } })).problems();
     expect(problems.some((problem) => problem.startsWith("C16: "))).toBe(true);
@@ -233,7 +258,7 @@ describe("security checklist for a generated set", () => {
 
   it("covers every rule of the list that can be read from a file", () => {
     const covered = new Set(broken.map(([rule]) => rule));
-    const all = Array.from({ length: 24 }, (_, index) => `C${index + 1}`);
+    const all = Array.from({ length: 25 }, (_, index) => `C${index + 1}`);
     expect(all.filter((rule) => !covered.has(rule))).toEqual([]);
   });
 
@@ -244,13 +269,11 @@ describe("security checklist for a generated set", () => {
     expect(problems).not.toContain("acme-org");
   });
 
-  it("the builder alone is told where the git hosts are, and every pod names the runtime class", () => {
+  it("no pod is told where a git host is, and every pod names the runtime class", () => {
     const { set } = generated();
     const read = (file: string): any => parseAllDocuments(set.files.find((entry) => entry.path.endsWith(file))!.content)[0]!.toJS();
-    const builderAliases = builder(read(BUILDER)).hostAliases;
-    expect(builderAliases).toContainEqual({ ip: "198.51.100.7", hostnames: ["ssh.git.example.net"] });
-    expect(builderAliases).toContainEqual({ ip: "198.51.100.8", hostnames: ["github.com"] });
-    expect(JSON.stringify(sandbox(read(TEMPLATE)).hostAliases)).not.toContain("198.51.100.");
+    expect(builder(read(BUILDER)).hostAliases).toEqual(sandbox(read(TEMPLATE)).hostAliases);
+    expect(JSON.stringify(set.files)).not.toMatch(/198\.51\.100\.|ssh\.git\.example\.net/);
     expect(builder(read(BUILDER)).runtimeClassName).toBe("sandboxed");
     expect(sandbox(read(TEMPLATE)).runtimeClassName).toBe("sandboxed");
   });

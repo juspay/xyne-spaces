@@ -70,18 +70,10 @@
       "golden": "registry.example.net/golden@sha256:0000000000000000000000000000000000000000000000000000000000000000"
     },
     "buildTimeoutSeconds": 7200,
-    "gitHosts": {
-      "github.com": {
-        "sshHost": "github.com",
-        "address": "198.51.100.8",
-        "sshUser": "git",
-        "secretName": "example-git-key",
-        "privateKeyItem": "id_rsa",
-        "knownHosts": [
-          "github.com ssh-ed25519 AAAAexamplekeyonly"
-        ]
-      }
-    },
+    "gatewayGitHosts": [
+      "github.com"
+    ],
+    "buildNoteDays": 90,
     "gitGatewayConfigMap": "sandbox-git-gateway",
     "services": {
       "gitGateway": {

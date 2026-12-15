@@ -1,4 +1,7 @@
+import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { Prisma, type SandboxRepoConfigRequest } from "@prisma/client";
+import { parse } from "yaml";
 import {
   DEFAULT_REPO_CONFIGS,
   GitScopeError,
@@ -11,11 +14,13 @@ import {
 } from "xyne-claw-shared";
 import { badRequest, conflict, notFound } from "../http.js";
 import { sandboxRepoConfigRepository, sandboxRepoConfigRequestRepository } from "../../repositories/index.js";
+import type { GitScopeSigningKey } from "../git-scope-signing.js";
 import { parseRepoSetupConfig, templateDiskRecord } from "../sandbox-repo-configs.js";
+import { BUILD_NOTE_ANNOTATION, buildNoteOf, previewBuildNoteKey, signEnvironmentBuildNote } from "./build-note.js";
 import { checklistProblems } from "./checklist.js";
-import { GenerationRefused, generateEnvironmentFiles, type GeneratedFile, type GeneratedSet } from "./generate.js";
+import { GenerationRefused, builderFilePath, generateEnvironmentFiles, type GeneratedFile, type GeneratedSet } from "./generate.js";
 import type { SandboxEnvironmentPlatform } from "./platform.js";
-import { allowedDomains, environmentNames, parseEnvironmentSettings, profileFromSettings, type EnvironmentSettings } from "./settings.js";
+import { allowedDomains, environmentNames, parseEnvironmentSettings, profileFromSettings, resolveRepos, type EnvironmentSettings } from "./settings.js";
 
 /**
  * A sandbox environment request, from the form to the live profile:
@@ -30,6 +35,12 @@ import { allowedDomains, environmentNames, parseEnvironmentSettings, profileFrom
  * A set of files is shown (preview) or saved (approval) only if it passes the
  * security checklist (checklist.ts). After approval, verifyFiles tells whether
  * the files someone is about to apply are still the saved ones.
+ *
+ * The builder file carries a signed build note (build-note.ts): claw-auth's
+ * git-scope key signs it at approval, for the approved repositories only. A
+ * preview's note is signed with a key no gateway holds, so a preview opens
+ * nothing. renewBuildNote gives an approved environment a new note before the
+ * old one ends; it changes the note in the saved builder file and nothing else.
  *
  * Create only: a request for a name that is taken is refused. A change to an
  * environment is a new environment under a new name.
@@ -51,6 +62,8 @@ export interface RequestStore {
   profiles(): Promise<Array<{ key: string; template: string | null }>>;
   /** What each template's disk holds (templateDiskRecord). */
   diskRecord(): Promise<RepoConfigMap>;
+  /** Replaces the saved files of an approved request, only if the row is unchanged since `updatedAt`. False otherwise. */
+  replaceFiles(input: { id: string; files: Prisma.InputJsonValue; updatedAt: Date }): Promise<boolean>;
 }
 
 export const requestStore: RequestStore = {
@@ -84,6 +97,8 @@ export interface RequestView {
   filesFingerprint: string | null;
   /** The files kept with an approved request: path, checksum and size. The content comes from the files route. */
   files: Array<{ path: string; sha256: string; bytes: number }> | null;
+  /** When the build note in the saved builder file stops working (ISO time); null when there is none. */
+  buildNoteExpiresAt: string | null;
 }
 
 export type Preview = { ok: true; fingerprint: string; files: GeneratedFile[] } | { ok: false; problems: string[] };
@@ -92,6 +107,13 @@ function storedFiles(row: RequestRow): GeneratedFile[] | null {
   if (!Array.isArray(row.files)) return null;
   const files = row.files as unknown as GeneratedFile[];
   return files.every((file) => typeof file?.path === "string" && typeof file.content === "string" && typeof file.sha256 === "string") ? files : null;
+}
+
+/** The end of the build note in an approved request's saved builder file, or null. */
+function buildNoteExpiry(row: RequestRow): string | null {
+  const builder = row.status === "approved" ? storedFiles(row)?.find((file) => file.path === builderFilePath(row.key)) : undefined;
+  const note = builder ? buildNoteOf(builder.content) : null;
+  return note?.ok ? new Date(note.payload.exp * 1000).toISOString() : null;
 }
 
 async function views(store: RequestStore, rows: RequestRow[]): Promise<RequestView[]> {
@@ -112,6 +134,7 @@ async function views(store: RequestStore, rows: RequestRow[]): Promise<RequestVi
     proxyPort: row.proxyPort,
     filesFingerprint: row.filesFingerprint,
     files: storedFiles(row)?.map((file) => ({ path: file.path, sha256: file.sha256, bytes: Buffer.byteLength(file.content, "utf8") })) ?? null,
+    buildNoteExpiresAt: buildNoteExpiry(row),
   }));
 }
 
@@ -183,7 +206,8 @@ export async function previewOf(store: RequestStore, platform: SandboxEnvironmen
     return { ok: false, problems: ["The deploy files cannot be generated until the platform's cluster values are filled in:", ...platform.clusterProblems] };
   }
   try {
-    const set = await generate(store, platform, row, parsed.settings);
+    // a preview's note is signed with a key no gateway holds: what is not approved opens nothing
+    const set = await generate(store, platform, row, parsed.settings, previewBuildNoteKey());
     return { ok: true, fingerprint: set.fingerprint, files: set.files };
   } catch (err) {
     if (err instanceof GenerationRefused) return { ok: false, problems: err.problems };
@@ -197,6 +221,8 @@ async function generate(
   platform: SandboxEnvironmentPlatform,
   row: RequestRow,
   settings: EnvironmentSettings,
+  noteKey: GitScopeSigningKey,
+  now: number = Math.floor(Date.now() / 1000),
 ): Promise<GeneratedSet & { proxyPort: number | null }> {
   const { lists, cluster } = platform;
   if (!lists || !cluster) throw new GenerationRefused(["the platform's values are not filled in"]);
@@ -205,7 +231,17 @@ async function generate(
     proxyPort = row.proxyPort ?? nextProxyPort(cluster.proxyPorts, await store.usedProxyPorts());
     if (proxyPort === null) throw new GenerationRefused(["internet: every proxy port of the platform's range is in use"]);
   }
-  const set = generateEnvironmentFiles({ settings, lists, cluster, requestId: row.id, proxyPort });
+  // the builder Job's note: exactly this environment's repositories, read-only, for the platform's number of days
+  const buildNote = signEnvironmentBuildNote({
+    environment: settings.name,
+    job: environmentNames(settings.name).builder,
+    namespace: cluster.namespace,
+    repos: resolveRepos(settings).map((repo) => repo.scopeRepo),
+    now,
+    days: cluster.buildNoteDays,
+    key: noteKey,
+  });
+  const set = generateEnvironmentFiles({ settings, lists, cluster, requestId: row.id, proxyPort, buildNote });
   // every set, for a preview or an approval: one that fails a rule is not shown as approvable and is never saved
   const failed = checklistProblems({ files: set.files, fingerprint: set.fingerprint, settings, lists, cluster, proxyPort });
   if (failed.length > 0) throw new GenerationRefused(["The generated files do not pass the security checklist, so they are not offered:", ...failed]);
@@ -255,10 +291,24 @@ export async function rejectRequest(store: RequestStore, reviewerId: string, id:
  * checked again: the settings, the name, the files. A request that no longer
  * passes is not approved and nothing is written.
  */
-export async function approveRequest(store: RequestStore, platform: SandboxEnvironmentPlatform, reviewerId: string, id: string): Promise<RequestView> {
+const NO_SIGNING_KEY =
+  "claw-auth has no git-scope signing key (CLAW_GIT_SCOPE_PRIVATE_KEY, CLAW_GIT_SCOPE_KEY_ID), so the builder's build note cannot be signed. Nothing was written.";
+
+/**
+ * `noteKey`: claw-auth's git-scope signing key (gitScopeSigningKey()), which signs the builder's
+ * build note; null refuses the approval.
+ */
+export async function approveRequest(
+  store: RequestStore,
+  platform: SandboxEnvironmentPlatform,
+  reviewerId: string,
+  id: string,
+  noteKey: GitScopeSigningKey | null,
+): Promise<RequestView> {
   const row = await store.find(id);
   if (!row) throw notFound("Request not found");
   if (row.status !== "pending") throw badRequest(`Request is ${row.status}, not pending`);
+  if (!noteKey) throw badRequest(NO_SIGNING_KEY);
   const settings = settingsOrRefuse(row.fields, platform);
   if (settings.name !== row.key || settings.workspaceId !== row.workspaceId) throw badRequest("The saved request does not match its own settings");
   if (!platform.cluster) {
@@ -269,7 +319,7 @@ export async function approveRequest(store: RequestStore, platform: SandboxEnvir
 
   let set: GeneratedSet & { proxyPort: number | null };
   try {
-    set = await generate(store, platform, row, settings);
+    set = await generate(store, platform, row, settings, noteKey);
   } catch (err) {
     if (err instanceof GenerationRefused) throw badRequest(err.problems.join("\n"));
     if (err instanceof GitScopeError) throw badRequest(err.message);
@@ -309,6 +359,79 @@ export async function approveRequest(store: RequestStore, platform: SandboxEnvir
     throw err;
   }
   return (await views(store, [(await store.find(id))!]))[0]!;
+}
+
+/**
+ * A new build note for an approved environment, before its note ends. The job, the namespace and
+ * the repositories are the ones in the saved note, which must match the saved request; the caller
+ * gives only the request's id. Only the note in the saved builder file changes (the fingerprint
+ * and every other file stay as approved), so the person who applies it replaces that one file.
+ * The old note keeps working until its own end: both name the same Job and the same repositories.
+ */
+export async function renewBuildNote(
+  store: RequestStore,
+  platform: SandboxEnvironmentPlatform,
+  id: string,
+  noteKey: GitScopeSigningKey | null,
+  now: number = Math.floor(Date.now() / 1000),
+): Promise<RequestView & { previousBuildNoteExpiresAt: string }> {
+  const { row, files } = await approvedFiles(store, id);
+  if (!noteKey) throw badRequest(NO_SIGNING_KEY);
+  if (!platform.cluster) {
+    throw badRequest(`The build note cannot be renewed until the platform's cluster values are filled in:\n${platform.clusterProblems.join("\n")}`);
+  }
+  const path = builderFilePath(row.key);
+  const builder = files.find((file) => file.path === path);
+  const saved = builder ? buildNoteOf(builder.content) : null;
+  if (!builder || !saved?.ok) {
+    throw badRequest("The saved builder file has no build note to renew: it was approved before builders fetched through the git gateway. Approve a new environment instead.");
+  }
+
+  // the note may only ever name what was approved: the saved note must be for this environment's
+  // builder and name exactly the saved request's repositories
+  const savedRepos = (() => {
+    const fields = row.fields as { repos?: unknown } | null;
+    if (!fields || !Array.isArray(fields.repos)) return null;
+    try {
+      return resolveRepos(fields as Pick<EnvironmentSettings, "repos">).map((repo) => repo.scopeRepo);
+    } catch (err) {
+      if (err instanceof GitScopeError) return null;
+      throw err;
+    }
+  })();
+  const { payload } = saved;
+  if (
+    payload.job !== environmentNames(row.key).builder ||
+    payload.env !== row.key ||
+    !savedRepos ||
+    !isDeepStrictEqual([...payload.repos].sort(), [...new Set(savedRepos)].sort())
+  ) {
+    throw badRequest("The saved build note does not match the saved request, so it is not renewed.");
+  }
+
+  let token: string;
+  try {
+    token = signEnvironmentBuildNote({ environment: row.key, job: payload.job, namespace: payload.ns, repos: payload.repos, now, days: platform.cluster.buildNoteDays, key: noteKey });
+  } catch (err) {
+    if (err instanceof GitScopeError) throw badRequest(err.message);
+    throw err;
+  }
+  // swap the note's text, and check that nothing else in the file changed
+  const pieces = builder.content.split(saved.token);
+  if (pieces.length !== 2) throw badRequest("The saved builder file holds its build note more than once; it is not renewed.");
+  const content = pieces.join(token);
+  const before = parse(builder.content) as { metadata: { annotations: Record<string, unknown> } };
+  before.metadata.annotations[BUILD_NOTE_ANNOTATION] = token;
+  if (!isDeepStrictEqual(parse(content), before)) throw badRequest("Renewing the note would change more than the note; it is not renewed.");
+
+  const renewed = files.map((file) =>
+    file.path === path ? { path, content, sha256: createHash("sha256").update(content, "utf8").digest("hex") } : file,
+  );
+  if (!(await store.replaceFiles({ id: row.id, files: renewed as unknown as Prisma.InputJsonValue, updatedAt: row.updatedAt }))) {
+    throw conflict("The request changed a moment ago; nothing was written. Renew again.");
+  }
+  const [view] = await views(store, [(await store.find(id))!]);
+  return { ...view!, previousBuildNoteExpiresAt: new Date(payload.exp * 1000).toISOString() };
 }
 
 /** The files kept with an approved request. */

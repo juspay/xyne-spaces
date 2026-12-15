@@ -4,9 +4,11 @@
  *
  * This folder is the "git scope": the list of repos ONE sandbox may use through git-gateway.
  *
- * repos.ts   -> profile to repo list (each address written one standard way)
- * token.ts   -> sign a list (claw-auth) and check a signed list (git-gateway)
- * request.ts -> read a git request that reaches git-gateway, and allow or refuse it
+ * repos.ts      -> profile to repo list (each address written one standard way)
+ * token.ts      -> sign a list (claw-auth) and check a signed list (git-gateway)
+ * request.ts    -> read a git request that reaches git-gateway, and allow or refuse it
+ * build-note.ts -> the same idea for a builder Job, which has no claim: a signed note that
+ *                  lets that one Job fetch its environment's repos, and nothing else
  *
  * Why this is required : claw-auth signs the list and git-gateway checks it. Both must agree
  * byte for byte on the format, so both use this one shared code.
@@ -97,8 +99,27 @@
  *
  * Not rejected: the second valid form of an ECDSA signature (s replaced by
  * n - s). A token is a list, not an identifier; do not key anything on its bytes.
+ *
+ * BUILD NOTE FORMAT (build-note.ts). The same compact JWS, signed by the same key, with:
+ *   header     { "alg": "ES256", "typ": "xyne-git-build+jwt", "kid": "<key id>" }
+ *   payload    exactly these seven members, in any order:
+ *                v      1
+ *                job    string   the builder Job's metadata.name
+ *                ns     string   the builder Job's namespace
+ *                env    string   the environment the disk is built for
+ *                iat    integer  unix seconds, when the note was signed
+ *                exp    integer  unix seconds, when it stops working; exp > iat,
+ *                                and at most 366 days after iat
+ *                repos  array of 1 to 64 repository strings (the `repo` form above),
+ *                       no repo twice. Plain strings: a note has no access level,
+ *                       it always means fetch only.
+ * A list is refused where a note is asked for and a note where a list is asked
+ * for ("wrong-type"). Verification returns the payload or one reason, in the
+ * same order as above, with "not-for-this-job" in place of the claim and
+ * template checks.
  */
 export * from "./repos.js";
 export * from "./template-rule.js";
 export * from "./token.js";
 export * from "./request.js";
+export * from "./build-note.js";

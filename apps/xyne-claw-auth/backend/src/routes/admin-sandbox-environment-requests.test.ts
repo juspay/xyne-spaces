@@ -2,7 +2,9 @@ import type { AddressInfo } from "node:net";
 import express from "express";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-const calls = vi.hoisted(() => ({ approve: [] as unknown[][], reject: [] as unknown[][], submit: [] as unknown[][], verify: [] as unknown[][] }));
+const calls = vi.hoisted(() => ({ approve: [] as unknown[][], reject: [] as unknown[][], submit: [] as unknown[][], verify: [] as unknown[][], renew: [] as unknown[][] }));
+// stands in for claw-auth's git-scope key: the routes must pass on whatever gitScopeSigningKey() gives, never a key from the body
+const KEY = vi.hoisted(() => ({ privateKeyPem: "TEST-ONLY-not-a-key", kid: "test-kid" }));
 const view = { id: "req-1", name: "acme-web", workspaceId: "ws_1", requestedBy: { id: "asker" }, filesFingerprint: "f".repeat(64), files: [] };
 
 vi.mock("../lib/sandbox-environment/requests.js", () => ({
@@ -13,12 +15,14 @@ vi.mock("../lib/sandbox-environment/requests.js", () => ({
   listRequests: vi.fn(async () => [view]),
   verifyFiles: vi.fn(async (...args: unknown[]) => (calls.verify.push(args), { ok: true, fingerprint: "f", files: [] })),
   requestDetail: vi.fn(async () => ({ ...view, preview: null })),
+  renewBuildNote: vi.fn(async (...args: unknown[]) => (calls.renew.push(args), { ...view, buildNoteExpiresAt: "2027-03-15T00:00:00.000Z", previousBuildNoteExpiresAt: "2027-01-01T00:00:00.000Z" })),
   approvedFiles: vi.fn(async () => ({
     row: { key: "acme-web", filesFingerprint: "f".repeat(64), reviewedAt: new Date("2026-12-14T00:00:00Z"), updatedAt: new Date("2026-12-14T00:00:00Z") },
     files: [{ path: "acme-web/01-acme-web-golden-pvc.yaml", content: "kind: PersistentVolumeClaim\n", sha256: "0".repeat(64) }],
   })),
 }));
 vi.mock("../lib/sandbox-environment/platform.js", () => ({ loadSandboxEnvironmentPlatform: vi.fn(async () => "PLATFORM") }));
+vi.mock("../lib/git-scope-signing.js", () => ({ gitScopeSigningKey: vi.fn(() => KEY) }));
 vi.mock("../lib/audit.js", () => ({ writeAuditLog: vi.fn(async () => undefined) }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn() }) }));
 
@@ -44,6 +48,7 @@ describe("sandbox environment request routes", () => {
     calls.approve.length = 0;
     calls.reject.length = 0;
     calls.submit.length = 0;
+    calls.renew.length = 0;
   });
 
   const post = (path: string, body: unknown, userId: string | null = "admin") =>
@@ -56,7 +61,16 @@ describe("sandbox environment request routes", () => {
   it("approves by id: nothing the caller sends in the body reaches the approval", async () => {
     const res = await post("/req-1/approve", { fields: { name: "evil" }, workspaceId: "other", files: ["x"], config: { template: "any" } });
     expect(res.status).toBe(200);
-    expect(calls.approve).toEqual([[{}, "PLATFORM", "admin", "req-1"]]);
+    expect(calls.approve).toEqual([[{}, "PLATFORM", "admin", "req-1", KEY]]);
+  });
+
+  it("renews a build note by id: the key is claw-auth's own and nothing in the body is read", async () => {
+    const res = await post("/req-1/renew-build-note", { repos: ["github.com/another-org/secret"], job: "other", days: 9999, key: "x" });
+    expect(res.status).toBe(200);
+    expect(calls.renew).toEqual([[{}, "PLATFORM", "req-1", KEY]]);
+    expect(await res.json()).toMatchObject({ data: { buildNoteExpiresAt: "2027-03-15T00:00:00.000Z" } });
+    expect((await post("/req-1/renew-build-note", {}, null)).status).toBe(401);
+    expect(calls.renew).toHaveLength(1);
   });
 
   it("rejects by id with only the note", async () => {

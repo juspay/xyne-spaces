@@ -24,14 +24,24 @@ describe("the platform file that ships in this repo", () => {
     expect(platform.cluster).not.toBeNull();
   });
 
-  it("refuses a cluster part with no runtime class, no list of reserved names or no address for a git host", () => {
+  it("refuses a cluster part with no runtime class, no list of reserved names, no git host or no build-note lifetime", () => {
     const { runtimeClass: _class, ...noClass } = TEST_PLATFORM_FILE.cluster;
     expect(parseSandboxEnvironmentPlatform({ ...TEST_PLATFORM_FILE, cluster: noClass }).clusterProblems.join()).toContain("cluster.runtimeClass");
     const { reservedNames: _names, ...noNames } = TEST_PLATFORM_FILE.cluster;
     expect(parseSandboxEnvironmentPlatform({ ...TEST_PLATFORM_FILE, cluster: noNames }).clusterProblems.join()).toContain("cluster.reservedNames");
-    const { address: _address, ...noAddress } = TEST_PLATFORM_FILE.cluster.gitHosts["github.com"];
-    const cluster = { ...TEST_PLATFORM_FILE.cluster, gitHosts: { "github.com": noAddress } };
-    expect(parseSandboxEnvironmentPlatform({ ...TEST_PLATFORM_FILE, cluster }).clusterProblems.join()).toContain("cluster.gitHosts.github.com.address");
+    const problemsWith = (cluster: Record<string, unknown>): string => parseSandboxEnvironmentPlatform({ ...TEST_PLATFORM_FILE, cluster }).clusterProblems.join();
+    expect(problemsWith({ ...TEST_PLATFORM_FILE.cluster, gatewayGitHosts: [] })).toContain("cluster.gatewayGitHosts");
+    const { buildNoteDays: _days, ...noDays } = TEST_PLATFORM_FILE.cluster;
+    expect(problemsWith(noDays)).toContain("cluster.buildNoteDays");
+    // no note may work longer than the library allows (366 days), and none for less than a day
+    expect(problemsWith({ ...TEST_PLATFORM_FILE.cluster, buildNoteDays: 367 })).toContain("cluster.buildNoteDays");
+    expect(problemsWith({ ...TEST_PLATFORM_FILE.cluster, buildNoteDays: 0 })).toContain("cluster.buildNoteDays");
+    expect(problemsWith({ ...TEST_PLATFORM_FILE.cluster, buildNoteDays: 366 })).toBe("");
+    // the old git-key settings are refused by name, so a file that still has them says so
+    const { gatewayGitHosts: _hosts, ...noHosts } = TEST_PLATFORM_FILE.cluster;
+    const old = problemsWith({ ...noHosts, gitHosts: { "github.com": { sshHost: "github.com", secretName: "github-key" } } });
+    expect(old).toContain("gitHosts");
+    expect(old).toContain("cluster.gatewayGitHosts");
   });
 
   it("refuses a proxy with no pod labels: an empty selector would open its port to every pod", () => {
@@ -56,6 +66,14 @@ describe("the fixed network rules for generated environments", () => {
     expect(builder.spec.podSelector).toEqual({ matchLabels: { [BUILDER_LABEL]: "true" } });
     for (const rule of rules) expect(rule.spec.policyTypes).toEqual(["Ingress", "Egress"]);
     expect(builder.spec.ingress).toEqual([]);
+    // a builder holds no git key and fetches through the git gateway: its one other way out is the gateway's port
+    expect(builder.spec.egress).toContainEqual({
+      to: [{ namespaceSelector: { matchLabels: { "kubernetes.io/metadata.name": "GIT_GATEWAY_OWN_NAMESPACE" } }, podSelector: { matchLabels: { app: "git-gateway" } } }],
+      ports: [{ port: 8080, protocol: "TCP" }],
+    });
+    expect(builder.spec.egress).toHaveLength(2);
+    expect(JSON.stringify(builder)).not.toContain("ipBlock");
+    expect(JSON.stringify(builder)).not.toContain('"port":22');
     // no DNS and no open address range in either rule
     const text = JSON.stringify(rules);
     expect(text).not.toContain("kube-dns");

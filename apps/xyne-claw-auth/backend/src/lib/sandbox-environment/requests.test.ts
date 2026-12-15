@@ -1,5 +1,9 @@
+import { createHash } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
-import { templateRuleProblem } from "xyne-claw-shared";
+import { parse } from "yaml";
+import { readUnverifiedGitBuildNote, templateRuleProblem, verifyGitBuildNote } from "xyne-claw-shared";
+import { BUILD_NOTE_ANNOTATION, PREVIEW_BUILD_NOTE_KID, buildNoteOf, signEnvironmentBuildNote } from "./build-note.js";
+import { builderFilePath } from "./generate.js";
 import { parseSandboxEnvironmentPlatform } from "./platform.js";
 import {
   approveRequest,
@@ -7,6 +11,7 @@ import {
   listRequests,
   nextProxyPort,
   rejectRequest,
+  renewBuildNote,
   requestDetail,
   submitRequest,
   verifyFiles,
@@ -14,7 +19,7 @@ import {
   type RequestStore,
 } from "./requests.js";
 import { generatedRowChangeProblem, parseRepoSetupConfigForSave, templateDiskRecordFromRows } from "../sandbox-repo-configs.js";
-import { TEST_PLATFORM_FILE, testSettings } from "./test-fixtures.js";
+import { TEST_NOTE_KEY, TEST_NOTE_PUBLIC_KEYS, TEST_PLATFORM_FILE, testSettings } from "./test-fixtures.js";
 
 const PLATFORM = parseSandboxEnvironmentPlatform(TEST_PLATFORM_FILE);
 const NO_CLUSTER = parseSandboxEnvironmentPlatform({ lists: TEST_PLATFORM_FILE.lists, cluster: null });
@@ -92,6 +97,12 @@ function memoryStore() {
       });
       return true;
     },
+    replaceFiles: async (input) => {
+      const row = requests.find((entry) => entry.id === input.id && entry.status === "approved" && entry.updatedAt.getTime() === input.updatedAt.getTime());
+      if (!row) return false;
+      Object.assign(row, { files: JSON.parse(JSON.stringify(input.files)), updatedAt: new Date(row.updatedAt.getTime() + 1000) });
+      return true;
+    },
     people: async (ids) => ids.filter((id) => id !== "ghost").map((id) => ({ id, name: `Name of ${id}`, email: `${id}@example.com` })),
     profiles: async () => live.map((row) => ({ key: row.key, template: (row.config as { template?: string }).template ?? null })),
     // the real record: the code's profiles plus the rows, read the way the signer reads them
@@ -120,7 +131,7 @@ describe("sandbox environment requests", () => {
     const request = await submitRequest(db.store, NO_CLUSTER, "asker", testSettings());
     const detail = await requestDetail(db.store, NO_CLUSTER, request.id);
     expect(detail.preview).toMatchObject({ ok: false });
-    await expect(approveRequest(db.store, NO_CLUSTER, "admin", request.id)).rejects.toThrow("cluster values");
+    await expect(approveRequest(db.store, NO_CLUSTER, "admin", request.id, TEST_NOTE_KEY)).rejects.toThrow("cluster values");
     expect(db.live).toEqual([]);
     expect(db.requests[0]!.status).toBe("pending");
   });
@@ -135,7 +146,7 @@ describe("sandbox environment requests", () => {
   it("refuses a name that is taken: by a waiting request, by an approved one, by a live row", async () => {
     const first = await submitRequest(db.store, PLATFORM, "asker", testSettings());
     await expect(submitRequest(db.store, PLATFORM, "other", testSettings())).rejects.toThrow('a request for "acme-web" is already waiting for review');
-    await approveRequest(db.store, PLATFORM, "admin", first.id);
+    await approveRequest(db.store, PLATFORM, "admin", first.id, TEST_NOTE_KEY);
     await expect(submitRequest(db.store, PLATFORM, "other", testSettings())).rejects.toThrow('an environment named "acme-web" already exists');
   });
 
@@ -145,7 +156,7 @@ describe("sandbox environment requests", () => {
     expect(rejected).toMatchObject({ status: "rejected", reviewNote: "use the shared environment", files: null });
     expect(rejected.reviewedBy).toEqual({ id: "admin", name: "Name of admin", email: "admin@example.com" });
     expect(db.live).toEqual([]);
-    await expect(approveRequest(db.store, PLATFORM, "admin", first.id)).rejects.toThrow("Request is rejected, not pending");
+    await expect(approveRequest(db.store, PLATFORM, "admin", first.id, TEST_NOTE_KEY)).rejects.toThrow("Request is rejected, not pending");
     await expect(rejectRequest(db.store, "admin", first.id, null)).rejects.toThrow("not pending");
     expect((await submitRequest(db.store, PLATFORM, "asker", testSettings())).status).toBe("pending");
     expect(db.live).toEqual([]);
@@ -154,14 +165,33 @@ describe("sandbox environment requests", () => {
   it("approves by id: writes the live row, keeps the files, and gives the port", async () => {
     const request = await submitRequest(db.store, PLATFORM, "asker", testSettings());
     const preview = (await requestDetail(db.store, PLATFORM, request.id)).preview;
-    const approved = await approveRequest(db.store, PLATFORM, "admin", request.id);
+    const approved = await approveRequest(db.store, PLATFORM, "admin", request.id, TEST_NOTE_KEY);
 
     expect(approved).toMatchObject({ status: "approved", proxyPort: 3200 });
     expect(approved.files!.map((file) => file.path)).toContain("acme-web/05-sandbox-template-acme-web.yaml");
-    // the saved copy is the one that was shown before approval: same request, same fingerprint, same bytes
+    // the saved copy is the one that was shown before approval: same request, same fingerprint, same bytes,
+    // except the build note, which approval alone signs with a key a gateway trusts
     expect(preview).toMatchObject({ ok: true, fingerprint: approved.filesFingerprint });
     const { files } = await approvedFiles(db.store, request.id);
-    expect(preview).toMatchObject({ files });
+    const shown = preview && preview.ok ? preview.files : [];
+    const builderPath = builderFilePath("acme-web");
+    expect(shown.filter((file) => file.path !== builderPath)).toEqual(files.filter((file) => file.path !== builderPath));
+    const noteless = (content: string) => {
+      const job = parse(content);
+      delete job.metadata.annotations[BUILD_NOTE_ANNOTATION];
+      return job;
+    };
+    const shownBuilder = shown.find((file) => file.path === builderPath)!.content;
+    const savedBuilder = files.find((file) => file.path === builderPath)!.content;
+    expect(noteless(shownBuilder)).toEqual(noteless(savedBuilder));
+    const [shownNote, savedNote] = [buildNoteOf(shownBuilder), buildNoteOf(savedBuilder)];
+    expect(shownNote).toMatchObject({ ok: true, kid: PREVIEW_BUILD_NOTE_KID });
+    expect(savedNote).toMatchObject({ ok: true, kid: TEST_NOTE_KEY.kid });
+    expect(approved.buildNoteExpiresAt).toBe(savedNote?.ok ? new Date(savedNote.payload.exp * 1000).toISOString() : "none");
+    // a gateway takes the saved note for this Job only, and never the preview's
+    const expected = { job: "acme-web-golden-builder", namespace: "sandboxes" };
+    expect(verifyGitBuildNote(savedNote!.ok ? savedNote!.token : "", { keys: TEST_NOTE_PUBLIC_KEYS, expected })).toMatchObject({ ok: true });
+    expect(verifyGitBuildNote(shownNote!.ok ? shownNote!.token : "", { keys: TEST_NOTE_PUBLIC_KEYS, expected })).toEqual({ ok: false, reason: "unknown-key" });
 
     expect(db.live).toHaveLength(1);
     expect(db.live[0]).toMatchObject({
@@ -179,8 +209,8 @@ describe("sandbox environment requests", () => {
 
   it("does not approve twice", async () => {
     const request = await submitRequest(db.store, PLATFORM, "asker", testSettings());
-    await approveRequest(db.store, PLATFORM, "admin", request.id);
-    await expect(approveRequest(db.store, PLATFORM, "admin", request.id)).rejects.toThrow("Request is approved, not pending");
+    await approveRequest(db.store, PLATFORM, "admin", request.id, TEST_NOTE_KEY);
+    await expect(approveRequest(db.store, PLATFORM, "admin", request.id, TEST_NOTE_KEY)).rejects.toThrow("Request is approved, not pending");
     expect(db.live).toHaveLength(1);
   });
 
@@ -188,10 +218,10 @@ describe("sandbox environment requests", () => {
     const request = await submitRequest(db.store, PLATFORM, "asker", testSettings());
     // the row changed after it was submitted (it should not be able to; approval does not rely on that)
     (db.requests[0]!.fields as Record<string, unknown>)["env"] = [{ name: "GIT_CONFIG_COUNT", value: "0" }];
-    await expect(approveRequest(db.store, PLATFORM, "admin", request.id)).rejects.toThrow("kept for the platform");
+    await expect(approveRequest(db.store, PLATFORM, "admin", request.id, TEST_NOTE_KEY)).rejects.toThrow("kept for the platform");
     (db.requests[0]!.fields as Record<string, unknown>)["env"] = [];
     (db.requests[0]!.fields as Record<string, unknown>)["name"] = "other-name";
-    await expect(approveRequest(db.store, PLATFORM, "admin", request.id)).rejects.toThrow("does not match its own settings");
+    await expect(approveRequest(db.store, PLATFORM, "admin", request.id, TEST_NOTE_KEY)).rejects.toThrow("does not match its own settings");
     expect(db.live).toEqual([]);
     expect(db.requests[0]!.status).toBe("pending");
   });
@@ -200,17 +230,24 @@ describe("sandbox environment requests", () => {
     const a = await submitRequest(db.store, PLATFORM, "asker", testSettings());
     const b = await submitRequest(db.store, PLATFORM, "asker", testSettings({ name: "acme-api" }));
     const c = await submitRequest(db.store, PLATFORM, "asker", testSettings({ name: "acme-docs", internet: { packageManagers: false, domains: [] } }));
-    expect((await approveRequest(db.store, PLATFORM, "admin", a.id)).proxyPort).toBe(3200);
-    expect((await approveRequest(db.store, PLATFORM, "admin", b.id)).proxyPort).toBe(3201);
-    const offline = await approveRequest(db.store, PLATFORM, "admin", c.id);
+    expect((await approveRequest(db.store, PLATFORM, "admin", a.id, TEST_NOTE_KEY)).proxyPort).toBe(3200);
+    expect((await approveRequest(db.store, PLATFORM, "admin", b.id, TEST_NOTE_KEY)).proxyPort).toBe(3201);
+    const offline = await approveRequest(db.store, PLATFORM, "admin", c.id, TEST_NOTE_KEY);
     expect(offline.proxyPort).toBeNull();
     expect(offline.files!.map((file) => file.path).some((path) => path.includes("egress-proxy"))).toBe(false);
     expect(nextProxyPort({ from: 1, to: 2 }, [1, 2])).toBeNull();
   });
 
-  it("refuses an approval when no key is on record for a repository's git host", async () => {
+  it("refuses an approval when claw-auth has no signing key, and writes nothing", async () => {
+    const request = await submitRequest(db.store, PLATFORM, "asker", testSettings());
+    await expect(approveRequest(db.store, PLATFORM, "admin", request.id, null)).rejects.toThrow("CLAW_GIT_SCOPE_PRIVATE_KEY");
+    expect(db.live).toEqual([]);
+    expect(db.requests[0]).toMatchObject({ status: "pending", files: null });
+  });
+
+  it("refuses an approval for a repository on a git host the gateway does not serve", async () => {
     const request = await submitRequest(db.store, PLATFORM, "asker", testSettings({ repos: [{ url: "https://gitlab.example.org/acme/web.git", branch: "main" }] }));
-    await expect(approveRequest(db.store, PLATFORM, "admin", request.id)).rejects.toThrow("no git key is on record for gitlab.example.org");
+    await expect(approveRequest(db.store, PLATFORM, "admin", request.id, TEST_NOTE_KEY)).rejects.toThrow("the git gateway does not serve gitlab.example.org");
     expect(db.live).toEqual([]);
   });
 
@@ -272,14 +309,14 @@ describe("the security rules of a request", () => {
   it("checks the name again at approval: a name taken while the request waited is not approved", async () => {
     const request = await submitRequest(db.store, PLATFORM, "asker", testSettings());
     db.live.push(liveRow("late", "acme-web-workspace-template"));
-    await expect(approveRequest(db.store, PLATFORM, "admin", request.id)).rejects.toThrow("the template of an existing environment");
+    await expect(approveRequest(db.store, PLATFORM, "admin", request.id, TEST_NOTE_KEY)).rejects.toThrow("the template of an existing environment");
     expect(db.requests[0]!.status).toBe("pending");
     expect(db.live).toHaveLength(1);
   });
 
   it("an approved environment is the record for its own template, so its list can be signed", async () => {
     const request = await submitRequest(db.store, PLATFORM, "asker", testSettings());
-    await approveRequest(db.store, PLATFORM, "admin", request.id);
+    await approveRequest(db.store, PLATFORM, "admin", request.id, TEST_NOTE_KEY);
     const record = templateDiskRecordFromRows(db.live, {});
     expect(Object.keys(record)).toEqual(["acme-web (approved request)"]);
     // what the signer runs for a run on this profile
@@ -288,7 +325,7 @@ describe("the security rules of a request", () => {
 
   it("another profile cannot use that template without listing everything on its disk", async () => {
     const request = await submitRequest(db.store, PLATFORM, "asker", testSettings());
-    await approveRequest(db.store, PLATFORM, "admin", request.id);
+    await approveRequest(db.store, PLATFORM, "admin", request.id, TEST_NOTE_KEY);
     const record = templateDiskRecordFromRows(db.live, {});
     const theirs = { slug: "theirs-setup", name: "Theirs", template: "acme-web-workspace-template", repoUrl: "https://github.com/other-org/other.git", steps: [] };
     const problem = templateRuleProblem(record, theirs, "theirs");
@@ -298,7 +335,7 @@ describe("the security rules of a request", () => {
 
   it("a save that drops a repository from an approved environment is refused twice over", async () => {
     const request = await submitRequest(db.store, PLATFORM, "asker", testSettings());
-    await approveRequest(db.store, PLATFORM, "admin", request.id);
+    await approveRequest(db.store, PLATFORM, "admin", request.id, TEST_NOTE_KEY);
     const row = db.live[0]!;
     const { auxRepos: _dropped, ...smaller } = row.config as Record<string, unknown>;
     // the save check, with the row being saved left out as both save routes leave it out
@@ -314,7 +351,7 @@ describe("the security rules of a request", () => {
 
   it("an approved row puts only its own derived template on record, and only what was approved", async () => {
     const request = await submitRequest(db.store, PLATFORM, "asker", testSettings());
-    await approveRequest(db.store, PLATFORM, "admin", request.id);
+    await approveRequest(db.store, PLATFORM, "admin", request.id, TEST_NOTE_KEY);
     const row = db.live[0]!;
     // the live settings do not count: a row edited by some other way does not change what its disk is held to
     const edited = { ...row, config: { ...(row.config as object), repoUrl: "https://github.com/other-org/other.git", auxRepos: [] } };
@@ -333,17 +370,14 @@ describe("the security rules of a request", () => {
       lists: TEST_PLATFORM_FILE.lists,
       cluster: {
         ...TEST_PLATFORM_FILE.cluster,
-        gitHosts: {
-          ...TEST_PLATFORM_FILE.cluster.gitHosts,
-          "code.example.org": { sshHost: "code.example.org", address: "198.51.100.9", sshUser: "git", secretName: "code-key", privateKeyItem: "key", knownHosts: ["code.example.org ssh-ed25519 AAAAexamplekeyonly"] },
-        },
+        gatewayGitHosts: [...TEST_PLATFORM_FILE.cluster.gatewayGitHosts, "code.example.org"],
       },
     });
     const request = await submitRequest(db.store, platform, "asker", testSettings({ internet: { packageManagers: false, domains: ["code.example.org"] } }));
     const detail = await requestDetail(db.store, platform, request.id);
     expect(detail.preview).toMatchObject({ ok: false });
     expect(detail.preview && !detail.preview.ok ? detail.preview.problems.join("\n") : "").toContain("C6: the proxy list holds a git host");
-    await expect(approveRequest(db.store, platform, "admin", request.id)).rejects.toThrow("do not pass the security checklist");
+    await expect(approveRequest(db.store, platform, "admin", request.id, TEST_NOTE_KEY)).rejects.toThrow("do not pass the security checklist");
     expect(db.live).toEqual([]);
     expect(db.requests[0]).toMatchObject({ status: "pending", files: null });
   });
@@ -360,7 +394,7 @@ describe("the security rules of a request", () => {
   it("tells whether the files about to be applied are the approved ones", async () => {
     const request = await submitRequest(db.store, PLATFORM, "asker", testSettings());
     await expect(verifyFiles(db.store, request.id, [{ path: "x", sha256: "0".repeat(64) }])).rejects.toThrow("only an approved request");
-    await approveRequest(db.store, PLATFORM, "admin", request.id);
+    await approveRequest(db.store, PLATFORM, "admin", request.id, TEST_NOTE_KEY);
     const { files } = await approvedFiles(db.store, request.id);
     const sent = files.map((file) => ({ path: file.path.slice(file.path.lastIndexOf("/") + 1), sha256: file.sha256.toUpperCase() }));
 
@@ -384,5 +418,100 @@ describe("the security rules of a request", () => {
     await expect(verifyFiles(db.store, request.id, [])).rejects.toThrow("files must be a list");
     await expect(verifyFiles(db.store, request.id, [{ path: "a", sha256: "not-a-checksum" }])).rejects.toThrow("files must be a list");
     await expect(verifyFiles(db.store, request.id, [sent[0], sent[0]])).rejects.toThrow("sent twice");
+  });
+});
+
+describe("renewing an approved environment's build note", () => {
+  let db: ReturnType<typeof memoryStore>;
+  beforeEach(() => {
+    db = memoryStore();
+  });
+  const DAY = 86_400;
+  const builderPath = builderFilePath("acme-web");
+  const savedFiles = () => (db.requests[0]!.files as unknown as Array<{ path: string; content: string; sha256: string }>).map((file) => ({ ...file }));
+  const savedNote = () => buildNoteOf(savedFiles().find((file) => file.path === builderPath)!.content);
+  const approved = async () => {
+    const request = await submitRequest(db.store, PLATFORM, "asker", testSettings());
+    return approveRequest(db.store, PLATFORM, "admin", request.id, TEST_NOTE_KEY);
+  };
+
+  it("changes the note in the saved builder file and nothing else: same Job, same repositories, new end", async () => {
+    const before = await approved();
+    const filesBefore = savedFiles();
+    const old = savedNote();
+    const now = Math.floor(Date.now() / 1000) + 30 * DAY;
+    const renewed = await renewBuildNote(db.store, PLATFORM, before.id, TEST_NOTE_KEY, now);
+
+    expect(renewed.buildNoteExpiresAt).toBe(new Date((now + 90 * DAY) * 1000).toISOString());
+    expect(renewed.previousBuildNoteExpiresAt).toBe(before.buildNoteExpiresAt);
+    expect(renewed.filesFingerprint).toBe(before.filesFingerprint);
+    const filesAfter = savedFiles();
+    expect(filesAfter.filter((file) => file.path !== builderPath)).toEqual(filesBefore.filter((file) => file.path !== builderPath));
+    const builderBefore = filesBefore.find((file) => file.path === builderPath)!;
+    const builderAfter = filesAfter.find((file) => file.path === builderPath)!;
+    const note = savedNote();
+    expect(old.ok && note.ok).toBe(true);
+    if (!old.ok || !note.ok) return;
+    expect(builderAfter.content).toBe(builderBefore.content.replace(old.token, note.token));
+    expect(builderAfter.sha256).toBe(createHash("sha256").update(builderAfter.content, "utf8").digest("hex"));
+    expect(note.payload).toEqual({ ...old.payload, iat: now, exp: now + 90 * DAY });
+    expect(verifyGitBuildNote(note.token, { keys: TEST_NOTE_PUBLIC_KEYS, expected: { job: "acme-web-golden-builder", namespace: "sandboxes" }, now: now + 60 })).toMatchObject({ ok: true });
+    // whoever applies the files sees that the builder file is the one to replace
+    const check = await verifyFiles(db.store, before.id, filesBefore.map((file) => ({ path: file.path, sha256: file.sha256 })));
+    expect(check.files.filter((verdict) => verdict.status !== "same")).toEqual([{ file: "02-acme-web-golden-builder-job.yaml", status: "changed" }]);
+    expect((await verifyFiles(db.store, before.id, filesAfter.map((file) => ({ path: file.path, sha256: file.sha256 })))).ok).toBe(true);
+  });
+
+  it("renews nothing for a request that is not approved, without a signing key, or before the cluster values are in", async () => {
+    const pending = await submitRequest(db.store, PLATFORM, "asker", testSettings());
+    await expect(renewBuildNote(db.store, PLATFORM, pending.id, TEST_NOTE_KEY)).rejects.toThrow("only an approved request");
+    await approveRequest(db.store, PLATFORM, "admin", pending.id, TEST_NOTE_KEY);
+    const files = savedFiles();
+    await expect(renewBuildNote(db.store, PLATFORM, pending.id, null)).rejects.toThrow("CLAW_GIT_SCOPE_PRIVATE_KEY");
+    await expect(renewBuildNote(db.store, NO_CLUSTER, pending.id, TEST_NOTE_KEY)).rejects.toThrow("cluster values");
+    await expect(renewBuildNote(db.store, PLATFORM, "req-404", TEST_NOTE_KEY)).rejects.toThrow("Request not found");
+    expect(savedFiles()).toEqual(files);
+  });
+
+  it("never signs more than was approved: a saved note or request that do not match is not renewed", async () => {
+    const request = await approved();
+    const files = savedFiles();
+    const original = savedNote();
+    if (!original.ok) throw new Error("no note");
+    // the saved set as approved, with another note in the builder file
+    const replaceNote = (token: string) => {
+      db.requests[0]!.files = files.map((file) => (file.path === builderPath ? { ...file, content: file.content.replace(original.token, token) } : file)) as never;
+      expect(savedNote()).toMatchObject({ ok: true, token });
+    };
+    // a note that names one more repository, signed with the real key: still refused
+    replaceNote(signEnvironmentBuildNote({ environment: "acme-web", job: "acme-web-golden-builder", namespace: "sandboxes", repos: ["git.example.net/acme/web", "github.com/acme-org/shared-lib", "github.com/another-org/secret-repo"], now: 1_790_000_000, days: 90, key: TEST_NOTE_KEY }));
+    await expect(renewBuildNote(db.store, PLATFORM, request.id, TEST_NOTE_KEY)).rejects.toThrow("does not match the saved request");
+    // a note for another Job
+    replaceNote(signEnvironmentBuildNote({ environment: "acme-web", job: "other-golden-builder", namespace: "sandboxes", repos: ["git.example.net/acme/web", "github.com/acme-org/shared-lib"], now: 1_790_000_000, days: 90, key: TEST_NOTE_KEY }));
+    await expect(renewBuildNote(db.store, PLATFORM, request.id, TEST_NOTE_KEY)).rejects.toThrow("does not match the saved request");
+    // the right note, but a request whose saved repositories were changed
+    db.requests[0]!.files = files as never;
+    const fields = db.requests[0]!.fields as { repos: Array<{ url: string; branch: string }> };
+    db.requests[0]!.fields = { ...fields, repos: [...fields.repos, { url: "https://github.com/another-org/secret-repo.git", branch: "main" }] } as never;
+    await expect(renewBuildNote(db.store, PLATFORM, request.id, TEST_NOTE_KEY)).rejects.toThrow("does not match the saved request");
+    db.requests[0]!.fields = fields as never;
+    // a builder file that holds the note twice, and one with no note
+    db.requests[0]!.files = files.map((file) => (file.path === builderPath ? { ...file, content: `${file.content}# ${original.token}\n` } : file)) as never;
+    await expect(renewBuildNote(db.store, PLATFORM, request.id, TEST_NOTE_KEY)).rejects.toThrow("more than once");
+    db.requests[0]!.files = files.map((file) => (file.path === builderPath ? { ...file, content: "kind: Job\nmetadata: {name: x}\n" } : file)) as never;
+    await expect(renewBuildNote(db.store, PLATFORM, request.id, TEST_NOTE_KEY)).rejects.toThrow("no build note to renew");
+    // after all of that, nothing was ever signed into the saved set
+    db.requests[0]!.files = files as never;
+    expect(savedNote()).toEqual(original);
+  });
+
+  it("writes nothing when the request changed after it was read", async () => {
+    const request = await approved();
+    const stale = structuredClone(db.requests[0]!);
+    await renewBuildNote(db.store, PLATFORM, request.id, TEST_NOTE_KEY);
+    const afterFirst = savedFiles();
+    const staleStore: RequestStore = { ...db.store, find: async () => stale };
+    await expect(renewBuildNote(staleStore, PLATFORM, request.id, TEST_NOTE_KEY)).rejects.toThrow("changed a moment ago");
+    expect(savedFiles()).toEqual(afterFirst);
   });
 });

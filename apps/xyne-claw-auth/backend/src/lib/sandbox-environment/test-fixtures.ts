@@ -1,5 +1,8 @@
+import { createPublicKey, generateKeyPairSync } from "node:crypto";
+import type { GitScopeSigningKey } from "../git-scope-signing.js";
+import { signEnvironmentBuildNote } from "./build-note.js";
 import { parseSandboxEnvironmentPlatform, type SandboxEnvironmentCluster, type SandboxEnvironmentLists } from "./platform.js";
-import type { EnvironmentSettings } from "./settings.js";
+import { environmentNames, resolveRepos, type EnvironmentSettings } from "./settings.js";
 
 /** A complete platform file for tests. Every address is from a documentation range and every name is made up. */
 export const TEST_PLATFORM_FILE = {
@@ -27,10 +30,8 @@ export const TEST_PLATFORM_FILE = {
     deployFolder: "claw-deployments/kata-infra",
     images: { golden: `registry.example.net/workspace@sha256:${"a".repeat(64)}` },
     buildTimeoutSeconds: 7200,
-    gitHosts: {
-      "git.example.net": { sshHost: "ssh.git.example.net", address: "198.51.100.7", sshUser: "git", secretName: "example-git-key", privateKeyItem: "privateKey", knownHostsItem: "known_hosts" },
-      "github.com": { sshHost: "github.com", address: "198.51.100.8", sshUser: "git", secretName: "github-key", privateKeyItem: "id_rsa", knownHosts: ["github.com ssh-ed25519 AAAAexamplekeyonly"] },
-    },
+    gatewayGitHosts: ["git.example.net", "github.com"],
+    buildNoteDays: 90,
     gitGatewayConfigMap: "sandbox-git-gateway",
     services: {
       gitGateway: { hostnames: ["git-gateway.gateway.svc.cluster.local"], address: "192.0.2.10", port: 8080 },
@@ -66,4 +67,37 @@ export function testSettings(overrides: Partial<EnvironmentSettings> = {}): Envi
     internet: { packageManagers: true, domains: ["packages.example.com"] },
     ...overrides,
   };
+}
+
+/** TEST ONLY: a signing key made when the tests run, never stored. Stands in for claw-auth's git-scope key. */
+export const TEST_NOTE_KEY: GitScopeSigningKey = (() => {
+  const { privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  return { privateKeyPem: privateKey.export({ type: "pkcs8", format: "pem" }).toString(), kid: "test-only-note-key" };
+})();
+/** The public half, as a gateway would hold it. */
+export const TEST_NOTE_PUBLIC_KEYS: Record<string, string> = {
+  [TEST_NOTE_KEY.kid]: createPublicKey(TEST_NOTE_KEY.privateKeyPem).export({ type: "spki", format: "pem" }).toString(),
+};
+export const TEST_NOTE_NOW = 1_790_000_000;
+
+const notes = new Map<string, string>();
+/**
+ * The build note for these settings, as approval signs it (fixed time, test key). The same settings
+ * give the same note, so a set can be generated twice with the same bytes. `change` signs another one.
+ */
+export function testBuildNote(
+  settings: EnvironmentSettings,
+  change: Partial<{ job: string; namespace: string; environment: string; repos: string[]; days: number }> = {},
+): string {
+  const input = {
+    environment: settings.name,
+    job: environmentNames(settings.name).builder,
+    namespace: TEST_CLUSTER.namespace,
+    repos: resolveRepos(settings).map((repo) => repo.scopeRepo),
+    days: TEST_CLUSTER.buildNoteDays,
+    ...change,
+  };
+  const key = JSON.stringify(input);
+  if (!notes.has(key)) notes.set(key, signEnvironmentBuildNote({ ...input, now: TEST_NOTE_NOW, key: TEST_NOTE_KEY }));
+  return notes.get(key)!;
 }

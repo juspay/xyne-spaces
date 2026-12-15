@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { GIT_BUILD_NOTE_MAX_LIFETIME_SECONDS } from "xyne-claw-shared";
 import { z } from "zod";
 
 /**
@@ -15,8 +16,9 @@ import { z } from "zod";
  *    memory sizes, the warm count range, the package-manager domains). Enough
  *    to fill in and submit a request.
  *  - `cluster`: what only the cluster's operator knows (namespace, storage
- *    classes, node pool, each image by digest, the git key Secret per git
- *    host, the three service addresses). Needed to GENERATE files. When a
+ *    classes, node pool, each image by digest, the git hosts the git gateway
+ *    serves, how long a builder's build note works, the three service
+ *    addresses). Needed to GENERATE files. When a
  *    value is missing nothing is generated and the caller is told which one:
  *    there is no default address or image a file could silently carry.
  */
@@ -62,23 +64,8 @@ const service = z.strictObject({
   port,
 });
 
-const gitHost = z
-  .strictObject({
-    /** Host and user the builder's clone connects to over SSH. */
-    sshHost: dnsName,
-    /** That host's address. A builder has no DNS: it gets this one line in its hosts file, and the fixed builder rule opens this one address. */
-    address: ipv4,
-    sshUser: z.string().regex(/^[a-z_][a-z0-9_-]{0,31}$/),
-    /** The Secret that holds this host's read key (its NAME; the value never leaves the cluster). */
-    secretName: k8sName,
-    privateKeyItem: z.string().regex(/^[A-Za-z0-9._-]{1,253}$/),
-    /** The host's public keys: an item of the same Secret, or the lines themselves (they are public). */
-    knownHostsItem: z.string().regex(/^[A-Za-z0-9._-]{1,253}$/).optional(),
-    knownHosts: z.array(z.string().regex(/^[\x20-\x7e]{1,2000}$/)).optional(),
-  })
-  .refine((host) => Boolean(host.knownHostsItem) || (host.knownHosts?.length ?? 0) > 0, {
-    message: "needs knownHostsItem or knownHosts: a builder never accepts a host key it was not given",
-  });
+/** The longest a build note may work, in days: the library refuses a longer one (GIT_BUILD_NOTE_MAX_LIFETIME_SECONDS). */
+const MAX_BUILD_NOTE_DAYS = Math.floor(GIT_BUILD_NOTE_MAX_LIFETIME_SECONDS / 86_400);
 
 const clusterSchema = z.strictObject({
   namespace: k8sName,
@@ -99,8 +86,19 @@ const clusterSchema = z.strictObject({
   images: z.record(k8sName, imageByDigest),
   /** Seconds a build may run before the cluster stops it. */
   buildTimeoutSeconds: z.number().int().min(60).max(86_400),
-  /** Git host as it stands on a repo list (e.g. "github.com") → how a builder clones from it. */
-  gitHosts: z.record(dnsName, gitHost),
+  /**
+   * The git hosts the git gateway serves, as they stand on a repo list (e.g. "github.com"). A
+   * builder fetches its repositories through the gateway, with the signed build note on its Job;
+   * it holds no git key. A repository on any other host cannot be built.
+   */
+  gatewayGitHosts: z.array(dnsName).min(1),
+  /**
+   * How many days a builder's signed build note works after it is signed (at approval, or when it
+   * is renewed). The nightly rebuild runs the same builder file again, so the note must outlive
+   * many builds; when it ends, the builds of that environment are refused until a renewed builder
+   * file is applied. Required, with no default: it is the operator's choice.
+   */
+  buildNoteDays: z.number().int().min(1).max(MAX_BUILD_NOTE_DAYS),
   /** The ConfigMap a sandbox reads its git settings from (they send every git command to the gateway). */
   gitGatewayConfigMap: k8sName,
   services: z.strictObject({
