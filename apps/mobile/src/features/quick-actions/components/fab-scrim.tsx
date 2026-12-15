@@ -8,9 +8,11 @@ import Animated, {
   withTiming,
   type SharedValue,
 } from 'react-native-reanimated';
+import { useCSSVariable } from 'uniwind';
 
-import { useIsDark } from '@/src/design-system';
+import { OPACITY, cssVar, useIsDark } from '@/src/design-system';
 import { useVisualEffects } from '@/src/ui/chrome-blur';
+import { withAlpha } from '@/src/utils/color';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 const AnimatedBlurView = Animated.createAnimatedComponent(BlurView);
@@ -28,7 +30,9 @@ type ScrimProps = { isOpen: SharedValue<boolean> };
  */
 export function FabBackdrop({ isOpen }: ScrimProps): ReactElement {
   const isDark = useIsDark();
-  // Where there is no blur (Android, or blur off in Settings) the dim is a plain fade.
+  const backdrop = useCSSVariable(cssVar('backdrop')) as string | undefined;
+  // Where there is no blur (Android, or blur off in Settings) the dim is a plain fade,
+  // heavier over the dark theme so it still reads.
   const { blur } = useVisualEffects();
   const isPlain = Platform.OS === 'android' || !blur;
 
@@ -54,8 +58,13 @@ export function FabBackdrop({ isOpen }: ScrimProps): ReactElement {
     return (
       <AnimatedPressable
         onPress={close}
-        className={isDark ? 'bg-spaces-backdrop/55' : 'bg-spaces-backdrop/28'}
-        style={[StyleSheet.absoluteFill, containerStyle]}
+        style={[
+          StyleSheet.absoluteFill,
+          {
+            backgroundColor: withAlpha(backdrop, isDark ? OPACITY['scrim-strong'] : OPACITY.scrim),
+          },
+          containerStyle,
+        ]}
       />
     );
   }

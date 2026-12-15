@@ -70,6 +70,3 @@ export const TRAY_TEXT_FIELD_MAX_HEIGHT = 112;
  * navigation bar takes taps, so there it ends at least this far above it.
  */
 export const FLOATING_CARD_NAV_BAR_GAP = 8;
-
-/** The 20% black behind the "+" tray and other trays. */
-export const SCRIM_COLOR = 'rgba(0, 0, 0, 0.2)';

@@ -51,12 +51,9 @@ export const REACTIONS_EMOJI_SIZE = 22;
 export const REACTIONS_EMOJI_LINE_HEIGHT = 28;
 /**
  * The message you arrived at from Activity or a notification ("lit: the
- * message you came for"): a steady container-orange-low fill. No
- * token carries it, so it is a light / dark pair; the dark one keeps the same
- * warm cast a step above the dark background.
+ * message you came for") takes a steady `warning-soft` fill, which eases in
+ * rather than snapping on as the row lands.
  */
-export const TARGET_HIGHLIGHT_FILL = { light: '#fbf4ee', dark: '#2a2119' } as const;
-/** The fill eases in rather than snapping on as the row lands. */
 export const TARGET_HIGHLIGHT_FADE_MS = 200;
 
 /**

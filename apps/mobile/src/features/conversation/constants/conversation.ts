@@ -42,7 +42,7 @@ export const CONVERSATION_HEADER_GLASS_FILL = 0.6;
 export const CONVERSATION_HEADER_RIM = {
   width: 0.55,
   light: { top: white[100], bottom: white[100] },
-  dark: { top: 'rgba(255, 255, 255, 0.125)', bottom: white[8] },
+  dark: { top: white[12], bottom: white[8] },
 } as const;
 /**
  * Telegram's chat top fade (`ChatActivityFadeView`): its zone ends 1 past the

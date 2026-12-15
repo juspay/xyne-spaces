@@ -7,7 +7,8 @@ import { useCSSVariable } from 'uniwind';
 
 import { getFileTypeConfig } from '@/src/components/chat/file-attachment-card';
 import type { ComposerAttachment } from '@/src/components/input-composer/input-composer.types';
-import { ICON_SIZE, RADIUS } from '@/src/design-system';
+import { ICON_SIZE, OPACITY, RADIUS, cssVar } from '@/src/design-system';
+import { withAlpha } from '@/src/utils/color';
 import { useMtlsImage } from '@/src/hooks/useMtlsImage';
 import { useMtlsThumbnail } from '@/src/hooks/useMtlsThumbnail';
 import { haptics } from '@/src/utils/haptics';
@@ -122,6 +123,7 @@ type PreviewProps = {
 function MediaPreview({ attachment, kind, phase }: PreviewProps): ReactElement {
   const playColor = colorOf(useCSSVariable('--color-spaces-accent-foreground'));
   const subtle = colorOf(useCSSVariable('--color-spaces-subtle'));
+  const backdrop = colorOf(useCSSVariable(cssVar('backdrop')));
   const localUri = localPreviewUri(attachment);
   const fetchRemote = phase === 'ready' && localUri === null;
   const image = useMtlsImage(attachment.attachmentId, {
@@ -143,7 +145,10 @@ function MediaPreview({ attachment, kind, phase }: PreviewProps): ReactElement {
         </View>
       ) : null}
       {kind === 'video' ? (
-        <View className='absolute items-center justify-center bg-black/50' style={PLAY_STYLE}>
+        <View
+          className='absolute items-center justify-center'
+          style={[PLAY_STYLE, { backgroundColor: withAlpha(backdrop, OPACITY['scrim-strong']) }]}
+        >
           <Play size={TYPING_BAR_ATTACHMENT_PLAY_ICON_SIZE} color={playColor} fill={playColor} />
         </View>
       ) : null}
