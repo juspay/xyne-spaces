@@ -46,7 +46,18 @@ export const CLOSE_WOBBLE = { amplitude: 0.07, decay: 0.11, period: 0.17, settle
 /** The trigger's icon fades and shrinks this much of the way in; out more slowly, so it returns last. */
 export const ICON_FADE_OPEN = 0.3;
 export const ICON_FADE_CLOSE = 0.7;
+/** It shrinks by this much over the first `ICON_FADE_OPEN` of the morph, either way. */
 export const ICON_SHRINK = 0.15;
+/** Over a trigger with no glass of its own, the menu's glass fades in over this much of the morph. */
+export const GLASS_FADE_IN = 0.25;
+/**
+ * A new blur draws flat for its first frame or two. The real trigger stays
+ * under the menu this long (seconds) on an open from rest, until the menu's
+ * glass has drawn, so the hand-over never shows a flat frame.
+ */
+export const GLASS_HANDOFF = 0.034;
+/** The settle's squash stretches the width by this share of what it takes off the height. */
+export const WOBBLE_WIDTH_SHARE = 0.5;
 
 /** The rows fade in over this part of the morph, and out over the second. */
 export const CONTENT_FADE_OPEN = [0.25, 0.75] as const;

@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { MENU_BOTTOM_MARGIN, MENU_SCREEN_MARGIN } from '@/src/ui/dropdown-menu/constants';
+import {
+  GLASS_HANDOFF,
+  MENU_BOTTOM_MARGIN,
+  MENU_SCREEN_MARGIN,
+} from '@/src/ui/dropdown-menu/constants';
 import {
   CLOSE_DURATION,
+  glassHandedOver,
   menuHeightAt,
   menuWidthAt,
   OPEN_DURATION,
@@ -83,6 +88,14 @@ describe('dropdown menu placement', () => {
 });
 
 describe('dropdown menu motion', () => {
+  it('keeps the real trigger until the menu glass has drawn, only when opening from rest', () => {
+    assert.equal(glassHandedOver(0, true, 0), false);
+    assert.equal(glassHandedOver(GLASS_HANDOFF, true, 0), true);
+    // Reopening mid-close, and closing, take over at once: the menu is already drawn.
+    assert.equal(glassHandedOver(0, true, 0.4), true);
+    assert.equal(glassHandedOver(0, false, 1), true);
+  });
+
   it('opens from the trigger and settles on the menu', () => {
     assert.equal(menuWidthAt(0, true, 0), 0);
     assert.equal(menuHeightAt(0, true, 0), 0);

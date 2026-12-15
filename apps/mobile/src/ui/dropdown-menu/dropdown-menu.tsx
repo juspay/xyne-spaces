@@ -35,7 +35,14 @@ import {
   type MenuPhase,
   type MenuSession,
 } from './context';
-import { CLOSE_DURATION, menuHeightAt, menuWidthAt, OPEN_DURATION, settleWobbleAt } from './motion';
+import {
+  CLOSE_DURATION,
+  glassHandedOver,
+  menuHeightAt,
+  menuWidthAt,
+  OPEN_DURATION,
+  settleWobbleAt,
+} from './motion';
 import type { MenuPlacement, Rect } from './placement';
 
 const ZERO_RECT: Rect = { x: 0, y: 0, width: 0, height: 0 };
@@ -294,7 +301,7 @@ function DropdownMenuTrigger({
   width = GLASS_BUTTON_SIZE,
 }: DropdownMenuTriggerProps): ReactElement {
   const { phase, motion, open, close, select } = useDropdownMenu('DropdownMenu.Trigger');
-  const { active, highlighted, itemSpans, endRect } = motion;
+  const { active, clock, opening, from, highlighted, itemSpans, endRect } = motion;
   const pressed = useSharedValue(0);
 
   const openAt = useCallback(
@@ -336,8 +343,10 @@ function DropdownMenuTrigger({
     [endRect, highlighted, itemSpans, openAt, select, width],
   );
 
+  // Hidden once the menu has taken over drawing it (see `glassHandedOver`).
   const triggerAnimatedStyle = useAnimatedStyle(() => ({
-    opacity: glass ? 1 - active.get() : 1,
+    opacity:
+      glass && glassHandedOver(clock.get(), opening.get(), from.get()) ? 1 - active.get() : 1,
     transform: [{ scale: 1 - (1 - PRESSED_SCALE) * pressed.get() }],
   }));
 

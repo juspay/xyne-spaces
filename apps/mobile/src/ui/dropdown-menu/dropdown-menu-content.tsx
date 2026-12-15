@@ -1,5 +1,6 @@
 import { useId, type ReactElement, type ReactNode } from 'react';
 import {
+  PixelRatio,
   Pressable,
   StyleSheet,
   useWindowDimensions,
@@ -22,6 +23,7 @@ import {
   CONTENT_FADE_CLOSE,
   CONTENT_FADE_OPEN,
   CONTENT_MIN_SCALE,
+  GLASS_FADE_IN,
   ICON_FADE_CLOSE,
   ICON_FADE_OPEN,
   ICON_SHRINK,
@@ -30,9 +32,10 @@ import {
   MENU_PADDING_Y,
   MENU_RADIUS,
   MENU_SCREEN_MARGIN,
+  WOBBLE_WIDTH_SHARE,
 } from './constants';
 import { DropdownMenuProvider, useDropdownMenu, type MenuSession } from './context';
-import { smoothstep } from './motion';
+import { glassHandedOver, smoothstep } from './motion';
 import { placeMenu, type MenuAlign, type MenuPlacement, type Rect } from './placement';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
@@ -47,11 +50,30 @@ function shapeAt(start: Rect, end: Rect, width: number, height: number): Rect {
   return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
-/** How far the morph is, 0–1, by its smaller side: what the fades and the dim follow. */
+/**
+ * The shape on whole pixels: at the start and the end it is exactly the
+ * trigger's or the menu's, and never shifts by a fraction as one hands over to
+ * the other.
+ */
+function onPixels(rect: Rect, scale: number): Rect {
+  'worklet';
+  const left = Math.round(rect.x * scale) / scale;
+  const top = Math.round(rect.y * scale) / scale;
+  const right = Math.round((rect.x + rect.width) * scale) / scale;
+  const bottom = Math.round((rect.y + rect.height) * scale) / scale;
+  return { x: left, y: top, width: right - left, height: bottom - top };
+}
+
+/**
+ * How far the morph is, 0–1, by its faster side: what the fades, the dim and
+ * the glass's tint follow, so they keep up with the shape as it leads.
+ */
 function progressOf(width: number, height: number): number {
   'worklet';
-  return Math.min(Math.max(Math.min(width, height), 0), 1);
+  return Math.min(Math.max(Math.max(width, height), 0), 1);
 }
+
+const PIXEL_SCALE = PixelRatio.get();
 
 type DropdownMenuContentProps = {
   children: ReactNode;
@@ -110,7 +132,7 @@ function MenuOverlay({ session, align, tint, children }: MenuOverlayProps): Reac
   const { trigger } = session;
   // Each style takes only what it reads: a style re-runs whenever any shared
   // value it captures changes.
-  const { width, height, wobble, opening, active, startRect, endRect } = motion;
+  const { clock, from, width, height, wobble, opening, active, startRect, endRect } = motion;
   // Until the menu has measured itself it is invisible; it hangs from the
   // aligned top corner meanwhile, which is where it most often opens.
   const horizontal = placement?.horizontal ?? (align === 'end' ? 'right' : 'left');
@@ -136,8 +158,10 @@ function MenuOverlay({ session, align, tint, children }: MenuOverlayProps): Reac
 
   // ---- The morph, on the UI thread ----
 
+  const progress = useDerivedValue(() => progressOf(width.get(), height.get()));
+
   const dimAnimatedStyle = useAnimatedStyle(() => ({
-    opacity: MENU_DIM_OPACITY * progressOf(width.get(), height.get()),
+    opacity: MENU_DIM_OPACITY * progress.get(),
   }));
 
   /**
@@ -156,40 +180,42 @@ function MenuOverlay({ session, align, tint, children }: MenuOverlayProps): Reac
     );
   });
 
-  // With no trigger drawn in it (a bare one stays in view), the menu fades in
-  // as it grows out of the trigger and out as it pours back, so it never ends
-  // as a second glass over the trigger.
+  // A glass trigger becomes the menu's glass. A bare one (no glass of its
+  // own) stays in view, so the menu's glass fades in as it grows out of it and
+  // out as it pours back, never ending as a second glass over the trigger.
   const fadesWithMorph = session.icon == null;
   const shapeAnimatedStyle = useAnimatedStyle(() => {
-    const shape = shapeAt(startRect.get(), endRect.get(), width.get(), height.get());
+    const shape = onPixels(
+      shapeAt(startRect.get(), endRect.get(), width.get(), height.get()),
+      PIXEL_SCALE,
+    );
     const squash = wobble.get();
-    const fadeSpan = opening.get() ? ICON_FADE_OPEN : ICON_FADE_CLOSE;
-    const shown = fadesWithMorph
-      ? smoothstep(0, fadeSpan, progressOf(width.get(), height.get()))
-      : 1;
+    const shown = fadesWithMorph ? Math.min(progress.get() / GLASS_FADE_IN, 1) : 1;
+    const handedOver = glassHandedOver(clock.get(), opening.get(), from.get());
     return {
       left: shape.x,
       top: shape.y,
       width: shape.width,
       height: shape.height,
       borderRadius: shapeRadius.get(),
-      opacity: active.get() * shown,
-      transform: [{ scaleX: 1 + squash }, { scaleY: 1 - squash }],
+      opacity: handedOver ? active.get() * shown : 0,
+      transform: [{ scaleX: 1 + squash * WOBBLE_WIDTH_SHARE }, { scaleY: 1 - squash }],
     };
   });
 
-  /** The trigger, drawn where it is: its glass and icon fade out as the menu takes over. */
+  /** The trigger's icon, drawn where it is: it fades and shrinks away as the menu takes over. */
   const triggerAnimatedStyle = useAnimatedStyle(() => {
     const start = startRect.get();
-    const shape = shapeAt(start, endRect.get(), width.get(), height.get());
+    const shape = onPixels(shapeAt(start, endRect.get(), width.get(), height.get()), PIXEL_SCALE);
     const fadeSpan = opening.get() ? ICON_FADE_OPEN : ICON_FADE_CLOSE;
-    const gone = Math.min(progressOf(width.get(), height.get()) / fadeSpan, 1);
+    const gone = Math.min(progress.get() / fadeSpan, 1);
+    const shrunk = Math.min(progress.get() / ICON_FADE_OPEN, 1);
     return {
       opacity: 1 - gone,
       transform: [
         { translateX: start.x - shape.x },
         { translateY: start.y - shape.y },
-        { scale: 1 - ICON_SHRINK * gone },
+        { scale: 1 - ICON_SHRINK * shrunk },
       ],
     };
   });
@@ -198,10 +224,9 @@ function MenuOverlay({ session, align, tint, children }: MenuOverlayProps): Reac
   const menuAnimatedStyle = useAnimatedStyle(() => {
     const end = endRect.get();
     const shape = shapeAt(startRect.get(), end, width.get(), height.get());
-    const progress = progressOf(width.get(), height.get());
     const [fadeFrom, fadeTo] = opening.get() ? CONTENT_FADE_OPEN : CONTENT_FADE_CLOSE;
     return {
-      opacity: smoothstep(fadeFrom, fadeTo, progress),
+      opacity: smoothstep(fadeFrom, fadeTo, progress.get()),
       transform: [
         { scale: end.width > 0 ? Math.max(CONTENT_MIN_SCALE, shape.width / end.width) : 1 },
       ],
@@ -232,20 +257,24 @@ function MenuOverlay({ session, align, tint, children }: MenuOverlayProps): Reac
             />
           </>
         ) : (
-          <ChromeBlur variant='menu' color={colors.surface} cornerRadius={shapeRadius} />
+          <ChromeBlur
+            variant='menu'
+            color={colors.surface}
+            cornerRadius={shapeRadius}
+            blendFrom={{ variant: 'bar', progress }}
+          />
         )}
+        {/* One glass from button to menu: its rim follows the shape the whole way. */}
+        <GlassRim radius={shapeRadius} />
         {session.icon ? (
           <Animated.View
             pointerEvents='none'
             style={[
               styles.trigger,
-              { width: trigger.width, height: trigger.height, borderRadius: trigger.height / 2 },
+              { width: trigger.width, height: trigger.height },
               triggerAnimatedStyle,
             ]}
           >
-            <ChromeBlur variant='bar' color={colors.surface} cornerRadius={trigger.height / 2} />
-            {/* The trigger's own rim: its stand-in here looks just like it, rim and all. */}
-            <GlassRim radius={trigger.height / 2} />
             {session.icon}
           </Animated.View>
         ) : null}
