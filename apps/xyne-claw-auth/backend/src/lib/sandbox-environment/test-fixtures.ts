@@ -1,0 +1,67 @@
+import { parseSandboxEnvironmentPlatform, type SandboxEnvironmentCluster, type SandboxEnvironmentLists } from "./platform.js";
+import type { EnvironmentSettings } from "./settings.js";
+
+/** A complete platform file for tests. Every address is from a documentation range and every name is made up. */
+export const TEST_PLATFORM_FILE = {
+  lists: {
+    images: { golden: { label: "Workspace" } },
+    diskSizes: ["60Gi"],
+    resourceSizes: {
+      standard: {
+        label: "Standard",
+        sandbox: { requests: { cpu: "1", memory: "2Gi" }, limits: { cpu: "6", memory: "16Gi" } },
+        builder: { requests: { cpu: "4", memory: "10Gi" }, limits: { cpu: "8", memory: "20Gi" } },
+      },
+    },
+    warmCount: { min: 0, max: 2 },
+    packageManagerDomains: ["pypi.org", "rubygems.org"],
+    refusedInternetHosts: ["github.com", "git.example.net"],
+  },
+  cluster: {
+    namespace: "sandboxes",
+    storageClass: "fast-disk",
+    snapshotClass: "disk-snapshots",
+    nodePool: "sandbox-pool",
+    deployFolder: "claw-deployments/kata-infra",
+    images: { golden: `registry.example.net/workspace@sha256:${"a".repeat(64)}` },
+    buildTimeoutSeconds: 7200,
+    gitHosts: {
+      "git.example.net": { sshHost: "ssh.git.example.net", sshUser: "git", secretName: "example-git-key", privateKeyItem: "privateKey", knownHostsItem: "known_hosts" },
+      "github.com": { sshHost: "github.com", sshUser: "git", secretName: "github-key", privateKeyItem: "id_rsa", knownHosts: ["github.com ssh-ed25519 AAAAexamplekeyonly"] },
+    },
+    gitGatewayConfigMap: "sandbox-git-gateway",
+    services: {
+      gitGateway: { hostnames: ["git-gateway.gateway.svc.cluster.local"], address: "192.0.2.10", port: 8080 },
+      npmMirror: { hostnames: ["npm-mirror.sandboxes.svc.cluster.local"], address: "192.0.2.11", port: 4873 },
+      proxy: { hostnames: ["egress-proxy.sandboxes.svc.cluster.local"], address: "192.0.2.12", podLabels: { app: "egress-proxy" } },
+    },
+    proxyPorts: { from: 3200, to: 3209 },
+  },
+};
+
+const parsed = parseSandboxEnvironmentPlatform(TEST_PLATFORM_FILE);
+if (!parsed.lists || !parsed.cluster) throw new Error(`test platform is invalid: ${[...parsed.listProblems, ...parsed.clusterProblems].join("; ")}`);
+export const TEST_LISTS: SandboxEnvironmentLists = parsed.lists;
+export const TEST_CLUSTER: SandboxEnvironmentCluster = parsed.cluster;
+
+export function testSettings(overrides: Partial<EnvironmentSettings> = {}): EnvironmentSettings {
+  return {
+    name: "acme-web",
+    displayName: "Acme web",
+    description: "The Acme web app and its shared library.",
+    workspaceId: "ws_1",
+    repos: [
+      { url: "ssh://git@ssh.git.example.net/acme/web.git", branch: "main" },
+      { url: "https://github.com/acme-org/shared-lib.git", branch: "release/1.x", folder: "shared" },
+    ],
+    steps: [{ type: "run", label: "migrate", cmd: "npm run migrate" }],
+    ports: { web: 3000, api: 4000 },
+    image: "golden",
+    diskSize: "60Gi",
+    resources: "standard",
+    warmCount: 1,
+    env: [{ name: "APP_MODE", value: "development" }],
+    internet: { packageManagers: true, domains: ["packages.example.com"] },
+    ...overrides,
+  };
+}

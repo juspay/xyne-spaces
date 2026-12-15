@@ -1902,6 +1902,11 @@ enum AgentAuditEvent {
   LLM_PRICE_CREATED
   LLM_PRICE_UPDATED
   LLM_PRICE_DELETED
+  // Requests for a generated sandbox environment (sandbox_repo_config_requests).
+  // Added by migration 20261214120000_sandbox_environment_audit_events (ALTER TYPE ADD VALUE).
+  SANDBOX_ENVIRONMENT_REQUESTED
+  SANDBOX_ENVIRONMENT_APPROVED
+  SANDBOX_ENVIRONMENT_REJECTED
 }
 
 model AgentAuditLog {
@@ -3022,11 +3027,44 @@ model SandboxRepoConfig {
   workspaceId     String?
   createdByUserId String?
   updatedByUserId String?
+  // Set only by the approval of a sandbox environment request: the request this row was written
+  // from, and the fingerprint of the deploy files generated with it. Null for every hand-made row.
+  approvedRequestId String? @unique
+  filesFingerprint  String?
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
   @@index([workspaceId])
   @@map("sandbox_repo_configs")
+}
+
+// A request for a generated sandbox environment. A Claw admin fills in the settings (fields); a Claw
+// admin approves or rejects it. Approval is the only thing that writes the live row in
+// sandbox_repo_configs, and it reads the settings from here by id, never from the browser. The deploy
+// files generated at approval are kept on this row (files), so what is downloaded is what was approved.
+// workspace-check:ignore — platform-wide sandbox infra config managed by CLAW_ADMIN, not tenant data
+model SandboxRepoConfigRequest {
+  id                String    @id @default(uuid())
+  // The environment's name: the key of the live row an approval writes.
+  key               String
+  workspaceId       String    @map("workspace_id")
+  fields            Json
+  status            String    @default("pending") // pending | approved | rejected
+  requestedByUserId String    @map("requested_by_user_id")
+  reviewedByUserId  String?   @map("reviewed_by_user_id")
+  reviewedAt        DateTime? @map("reviewed_at")
+  reviewNote        String?   @map("review_note")
+  // Set at approval. proxyPort: this environment's own port on the egress proxy (null: no internet).
+  proxyPort         Int?      @unique @map("proxy_port")
+  files             Json?
+  filesFingerprint  String?   @map("files_fingerprint")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  @@index([status])
+  @@index([key])
+  @@index([requestedByUserId])
+  @@map("sandbox_repo_config_requests")
 }
 
 model EntityTypeDefinition {

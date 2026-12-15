@@ -27,7 +27,7 @@ const healthCheckSchema = z.looseObject({
   timeoutMs: positiveMs,
 });
 
-const setupStepSchema = z.discriminatedUnion("type", [
+export const setupStepSchema = z.discriminatedUnion("type", [
   z.looseObject({ type: z.literal("install"), packages: z.array(z.string()), cmd: z.string().optional() }),
   z.looseObject({
     type: z.literal("services"),

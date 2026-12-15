@@ -1,0 +1,30 @@
+{
+  "lists": {
+    "images": {
+      "golden": { "label": "Workspace (Nix, Node)" }
+    },
+    "diskSizes": ["60Gi"],
+    "resourceSizes": {
+      "standard": {
+        "label": "Standard (sandbox up to 6 CPU, 16 GB)",
+        "sandbox": { "requests": { "cpu": "1", "memory": "2Gi" }, "limits": { "cpu": "6", "memory": "16Gi" } },
+        "builder": { "requests": { "cpu": "4", "memory": "10Gi" }, "limits": { "cpu": "8", "memory": "20Gi" } }
+      }
+    },
+    "warmCount": { "min": 0, "max": 2 },
+    "packageManagerDomains": [
+      "cache.nixos.org",
+      "crates.io",
+      "files.pythonhosted.org",
+      "index.crates.io",
+      "index.rubygems.org",
+      "proxy.golang.org",
+      "pypi.org",
+      "rubygems.org",
+      "static.crates.io",
+      "sum.golang.org"
+    ],
+    "refusedInternetHosts": ["github.com", "gitlab.com", "bitbucket.org"]
+  },
+  "cluster": null
+}
