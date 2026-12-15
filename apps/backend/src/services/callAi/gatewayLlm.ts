@@ -26,6 +26,8 @@ import { measureEncTransform } from '@/services/otel/transformRequestMetrics';
  * runLlmOnGatewayForPlaintext is the same call for outputs the backend has to process (the
  * detailed-summary canvas of a legacy canvas): the reply is decrypted here instead.
  * runLlmOnGatewayForCanvas: Enc builds and seals the summary canvas; only its blob comes back.
+ * runLlmOnGatewayForAgent: the proxy seals the answer under the call's key for the transcription
+ * agent (`replyValue`); the backend relays it and never opens it.
  *
  * Logs (`call_ai_gateway_*`) share one `gatewayCallId` per call. They carry sizes, key ids,
  * statuses and timings, never prompt or reply text.
@@ -60,6 +62,8 @@ export interface GatewayLlmTask {
   abortSignal?: AbortSignal;
   canvasRefs?: CanvasRefs;
   replyCanvas?: ReplyCanvas;
+  /** The answer sealed for the transcription agent (runLlmOnGatewayForAgent). */
+  replyValue?: { purpose: 'meet-chat-answer' };
 }
 
 interface GatewayRun {
@@ -175,6 +179,27 @@ export async function runLlmOnGatewayForCanvas(task: GatewayLlmTask & { replyCan
   };
 }
 
+/** An agent-sealed value (`XT1.` + base64): never plaintext, never transit or DEK ciphertext. */
+const AGENT_SEALED_VALUE = /^XT1\.[A-Za-z0-9+/]+={0,2}$/;
+
+/**
+ * The reply sealed under the call's key for the transcription agent (`replyValue`, needs
+ * `transcript`): an `XT1.` value the backend only relays. Throws like runLlmOnGateway.
+ */
+export async function runLlmOnGatewayForAgent(
+  task: GatewayLlmTask & { transcript: NonNullable<GatewayLlmTask['transcript']>; replyValue: NonNullable<GatewayLlmTask['replyValue']> },
+): Promise<string> {
+  const run = begin(task, 'agent');
+  const delivered = (await deliver(task, run)) as { answer?: unknown } | null | undefined;
+  const answer = delivered?.answer;
+  if (typeof answer !== 'string' || !AGENT_SEALED_VALUE.test(answer)) {
+    throw run.fail('gateway_response', 'Reply is not an answer sealed for the agent', { purpose: task.replyValue.purpose });
+  }
+  run.log('call_ai_gateway_reply_sealed_for_agent', { purpose: task.replyValue.purpose, answerLength: answer.length });
+  run.log('call_ai_gateway_completed', { totalMs: Date.now() - run.started });
+  return answer;
+}
+
 /** The reply as plaintext, for outputs the backend processes. Throws like runLlmOnGateway. */
 export async function runLlmOnGatewayForPlaintext(task: GatewayLlmTask): Promise<string> {
   const run = begin(task, 'plaintext');
@@ -194,7 +219,7 @@ export async function runLlmOnGatewayForPlaintext(task: GatewayLlmTask): Promise
   return plain;
 }
 
-function begin(task: GatewayLlmTask, replyAs: 'dek' | 'plaintext' | 'facts' | 'canvas'): GatewayRun {
+function begin(task: GatewayLlmTask, replyAs: 'dek' | 'plaintext' | 'facts' | 'canvas' | 'agent'): GatewayRun {
   const id = `${task.callId}:${task.operation}:${randomUUID().slice(0, 8)}`;
   const base = { gatewayCallId: id, operation: task.operation, workspaceId: task.workspaceId, replyAs };
   const started = Date.now();
@@ -283,6 +308,7 @@ async function deliver(task: GatewayLlmTask, run: GatewayRun): Promise<unknown> 
       ...(task.transcript ? { transcript: task.transcript } : {}),
       ...(task.canvasRefs ? { canvasRefs: task.canvasRefs.refs, canvasRefNonce: task.canvasRefs.nonce } : {}),
       ...(task.replyCanvas ? { replyCanvas: task.replyCanvas } : {}),
+      ...(task.replyValue ? { replyValue: task.replyValue } : {}),
     }));
   } catch (error) {
     throw run.fail('seal_request', errorMessage(error), {

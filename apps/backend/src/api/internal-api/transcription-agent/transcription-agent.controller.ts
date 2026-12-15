@@ -29,6 +29,14 @@ export const session = controller(internalApi.transcriptionAgent.session, async 
   ) as { success: true; encrypted: boolean };
 });
 
+/** POST /internal/transcription-agent/:callId/meet-chat-answer: the answer is sealed for the agent. */
+export const meetChatAnswer = controller(internalApi.transcriptionAgent.meetChatAnswer, async ({ params, body }, reply) => {
+  reply.header('Cache-Control', 'no-store');
+  return answered(
+    await transcriptionAgentController.inCallWorkspace(params.callId, { kind: 'meetChatAnswer', callId: params.callId, body }),
+  ) as { success: true; answer: string };
+});
+
 /** GET /internal/transcription-agent/:callId/my-tickets */
 export const myTickets = controller(internalApi.transcriptionAgent.myTickets, async ({ params, query }) =>
   answered(

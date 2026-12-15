@@ -186,8 +186,8 @@ export function chatMessageFromPage(id: unknown, sender: unknown, text: unknown,
 }
 
 /**
- * Opens the meeting's chat panel and hands each message to `onMessage`, once. Read only: the
- * bot never posts in the chat.
+ * Opens the meeting's chat panel and hands each message to `onMessage`, once. The bot posts in
+ * the chat only to answer an "@xyne" question (postChatMessage).
  */
 export async function startChatCapture(page: Page, onMessage: (message: ChatMessage) => void): Promise<void> {
   // Like the audio: only the meeting page itself (our capture script) may hand over chat.
@@ -197,6 +197,27 @@ export async function startChatCapture(page: Page, onMessage: (message: ChatMess
     if (message) onMessage(message);
   });
   await page.evaluate("window.__xyneMeetBot.startChat()");
+}
+
+/** Meet's box for a new chat message ("Send a message", "Send a message to everyone"). */
+const CHAT_INPUT = 'textarea[aria-label^="Send a message"]';
+
+/**
+ * Types `text` into the meeting's chat and sends it. False when Meet doesn't take it (the chat
+ * panel can't be shown, or the host turned chat off for participants).
+ */
+export async function postChatMessage(page: Page, text: string): Promise<boolean> {
+  const input = page.locator(CHAT_INPUT).first();
+  try {
+    if (!(await input.isVisible())) {
+      await page.locator('[aria-label^="Chat with everyone"]').first().click({ timeout: 3_000 });
+    }
+    await input.fill(text, { timeout: 5_000 });
+    await input.press("Enter", { timeout: 3_000 });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export async function leaveMeeting(page: Page): Promise<void> {

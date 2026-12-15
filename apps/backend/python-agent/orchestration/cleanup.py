@@ -8,6 +8,7 @@ from typing import Awaitable, Callable, List, Optional
 from livekit import rtc
 from transcription import TranscriptionStorage
 from transcription.meet_chat import MeetChatStore
+from transcription.meet_chat_answers import MeetChatAnswerer
 from infra import WebhookNotifier
 from history import ConversationStore
 from config import get_logger
@@ -29,6 +30,7 @@ class CleanupManager:
         conversation_store: Optional[ConversationStore] = None,
         additional_storages: Optional[List[TranscriptionStorage]] = None,
         meet_chat: Optional[MeetChatStore] = None,
+        meet_chat_answers: Optional[MeetChatAnswerer] = None,
     ):
         self.call_id = call_id
         self.storage = storage
@@ -38,6 +40,8 @@ class CleanupManager:
         self.additional_storages: List[TranscriptionStorage] = additional_storages or []
         # The Meet bot's chat (transcription.meet_chat): flushed and reported with the transcript.
         self.meet_chat = meet_chat
+        # Its "@xyne" answers: none after the meeting.
+        self.meet_chat_answers = meet_chat_answers
         # MultiUserTranscriber.drain: last turns still being transcribed and the final eval batch
         self.transcriber_drain: Optional[Callable[[], Awaitable[None]]] = None
 
@@ -128,6 +132,8 @@ class CleanupManager:
         except Exception:
             logger.error(f"storage_flush_failed | stage=initial", exc_info=True)
 
+        if self.meet_chat_answers is not None:
+            await self.meet_chat_answers.close()
         if self.meet_chat is not None:
             try:
                 await self.meet_chat.flush()

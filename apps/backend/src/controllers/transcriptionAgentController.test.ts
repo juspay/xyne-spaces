@@ -5,10 +5,13 @@ const credentialsForVoiceAgent = jest.fn();
 const agentDispatchRole = jest.fn();
 const sealKeyForAgent = jest.fn();
 const sealCallStorageKey = jest.fn();
-const mockConfig = { internal: { transcriptSealingEnabled: false } };
+const mockConfig = { internal: { transcriptSealingEnabled: false }, meetBot: { chatAnswersEnabled: true } };
 const updateCall = jest.fn();
 const findHeadMessageByCallId = jest.fn();
 const enqueue = jest.fn();
+const redisSet = jest.fn();
+const redisIncr = jest.fn();
+const runLlmOnGatewayForAgent = jest.fn();
 
 jest.mock('@/database/client', () => ({ DatabaseClient: { getInstance: jest.fn() } }));
 jest.mock('@/database/repositories', () => ({
@@ -20,7 +23,15 @@ jest.mock('@/utils/logger', () => ({
   logger: { info: jest.fn(), error: jest.fn(), debug: jest.fn(), warn: jest.fn() },
 }));
 jest.mock('@/utils/channelDefaultBoard', () => ({ resolveChannelDefaultBoard: jest.fn() }));
-jest.mock('@/services/redisService', () => ({ redisService: { claimAgentDispatch, agentDispatchRole } }));
+jest.mock('@/services/redisService', () => ({
+  redisService: { claimAgentDispatch, agentDispatchRole, set: redisSet, getClient: () => ({ incr: redisIncr, expire: jest.fn() }) },
+}));
+jest.mock('@/services/callAi/gatewayLlm', () => ({ isGatewayLlmEnabled: () => true, runLlmOnGatewayForAgent }));
+jest.mock('@/services/callLlmRetry', () => ({
+  newSealedTranscriptNonce: () => 'n0nce-n0nce-n0nce',
+  sealedTranscriptPlaceholder: (t: { nonce: string }) => `{{xyne:transcript:${t.nonce}}}`,
+  resolveSummaryModel: () => 'fast-model',
+}));
 jest.mock('@/queues/warmUserRegistryQueue', () => ({ computeSttHintNames: jest.fn(), STT_HINT_NAMES_REDIS_KEY: 'k' }));
 jest.mock('@/services/callEncryptionService', () => ({
   callEncryptionService: { credentialsForAgent, credentialsForVoiceAgent, sealKeyForAgent, isUsableAgentPublicKey: () => true },
@@ -215,5 +226,58 @@ describe('POST /transcription-agent/:callId/transcript-ready', () => {
 
   it('refuses a notStored reason that is not a plain code', async () => {
     expect((await ready({ hasTranscript: false, notStored: { reason: 'x\nforged' } })).status).toBe(400);
+  });
+});
+
+describe('POST /transcription-agent/:callId/meet-chat-answer', () => {
+  const ask = Buffer.concat([Buffer.from('XEF1'), Buffer.alloc(40, 7)]).toString('base64');
+  const answer = (b: Record<string, unknown>) => transcriptionAgentController.meetChatAnswer('room-1', b);
+  const meetBotCall = { id: 'c-1', externalId: 'room-1', workspaceId: 'ws-1', callOrigin: 'MEET_BOT' };
+
+  beforeEach(() => {
+    mockConfig.meetBot.chatAnswersEnabled = true;
+    findByExternalId.mockResolvedValue(meetBotCall);
+    redisSet.mockResolvedValue(true);
+    redisIncr.mockResolvedValue(1);
+    runLlmOnGatewayForAgent.mockResolvedValue('XT1.c2VhbGVk');
+  });
+
+  it("relays the sealed ask to the gateway and the agent-sealed answer back, under the call's key", async () => {
+    expect(await answer({ questionId: 'm-1', ask })).toEqual({ status: 200, body: { success: true, answer: 'XT1.c2VhbGVk' } });
+    const task = runLlmOnGatewayForAgent.mock.calls[0][0];
+    expect(task.transcript).toEqual({ callId: 'room-1', sealed: ask, nonce: 'n0nce-n0nce-n0nce' });
+    expect(task.replyValue).toEqual({ purpose: 'meet-chat-answer' });
+    expect(task.userPrompt).toBe('{{xyne:transcript:n0nce-n0nce-n0nce}}');
+    expect(task.workspaceId).toBe('ws-1');
+  });
+
+  it('is off unless MEET_CHAT_ANSWERS_ENABLED', async () => {
+    mockConfig.meetBot.chatAnswersEnabled = false;
+    expect((await answer({ questionId: 'm-1', ask })).status).toBe(403);
+    expect(runLlmOnGatewayForAgent).not.toHaveBeenCalled();
+  });
+
+  it("answers only a Meet bot's call, and only a sealed ask", async () => {
+    findByExternalId.mockResolvedValue({ ...meetBotCall, callOrigin: 'LIVE' });
+    expect((await answer({ questionId: 'm-1', ask })).status).toBe(403);
+    findByExternalId.mockResolvedValue(meetBotCall);
+    expect((await answer({ questionId: 'm-1', ask: Buffer.from('what did we decide?').toString('base64') })).status).toBe(400);
+    expect((await answer({ questionId: '', ask })).status).toBe(400);
+    expect(runLlmOnGatewayForAgent).not.toHaveBeenCalled();
+  });
+
+  it('answers each question once, one at a time, and at most 30 per meeting', async () => {
+    redisSet.mockResolvedValueOnce(false);
+    expect((await answer({ questionId: 'm-1', ask })).status).toBe(409);
+    redisSet.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    expect((await answer({ questionId: 'm-2', ask })).status).toBe(429);
+    redisIncr.mockResolvedValue(31);
+    expect((await answer({ questionId: 'm-3', ask })).status).toBe(429);
+    expect(runLlmOnGatewayForAgent).not.toHaveBeenCalled();
+  });
+
+  it('answers 502 when the gateway fails, without the reason reaching the agent', async () => {
+    runLlmOnGatewayForAgent.mockRejectedValue(new Error('gateway_response: LiteLLM answered 500'));
+    expect(await answer({ questionId: 'm-1', ask })).toEqual({ status: 502, body: { success: false, error: 'answer_failed' } });
   });
 });

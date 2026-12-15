@@ -23,6 +23,7 @@ import asyncio
 import base64
 import binascii
 import json
+import os
 from typing import Any, Callable, Dict, List, Optional
 
 from cryptography.exceptions import InvalidTag
@@ -45,6 +46,9 @@ logger = get_logger(__name__)
 # The bot's data messages; the same names are in apps/meet-bot/src/meetChat.ts.
 TOPIC = "xyne.meet-chat"
 _INFO = b"xyne-meet-chat:v1"
+# The agent's answers to "@xyne" questions, for the bot to post (same key, its own label).
+REPLY_TOPIC = "xyne.meet-chat.reply"
+_REPLY_INFO = b"xyne-meet-chat-reply:v1"
 # Only the bot's own participants send chat (the backend names them so; no person or agent can be).
 BOT_IDENTITY_PREFIX = "meet-bot-"
 
@@ -72,14 +76,24 @@ def chat_key(call_key: str) -> bytes:
     return HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=_INFO).derive(call_key.encode("utf-8"))
 
 
-def _aad(room_name: str) -> bytes:
-    return _INFO + b"|" + room_name.encode("utf-8")
+def _aad(room_name: str, info: bytes = _INFO) -> bytes:
+    return info + b"|" + room_name.encode("utf-8")
+
+
+def seal_reply(key: bytes, room_name: str, reply: Dict[str, Any]) -> bytes:
+    """An answer for the bot to post: the same envelope as a chat message, under the same key
+    with the reply label (`xyne-meet-chat-reply:v1|<room>`), over `{"inReplyTo", "to", "text"}`."""
+    nonce = os.urandom(12)
+    sealed = AESGCM(key).encrypt(nonce, json.dumps(reply).encode("utf-8"), _aad(room_name, _REPLY_INFO))
+    envelope = {"v": 1, "n": base64.b64encode(nonce).decode("ascii"), "c": base64.b64encode(sealed).decode("ascii")}
+    return json.dumps(envelope).encode("utf-8")
 
 
 def open_chat_packet(key: bytes, room_name: str, data: bytes) -> Dict[str, Any]:
     """One chat message from the bot: `{"v": 1, "n": base64 nonce (12), "c": base64 ciphertext+tag}`,
     AES-256-GCM with this room's name as associated data, over
-    `{"id", "sender", "text", "sentAt" (epoch ms)}`. Refused for another room or key."""
+    `{"id", "sender", "text", "sentAt" (epoch ms), "own"?}`. Refused for another room or key.
+    `own`: the bot posted it itself (an answer): kept, never taken for a question."""
     try:
         envelope = json.loads(data.decode("utf-8"))
         if not isinstance(envelope, dict) or envelope.get("v") != 1:
@@ -109,12 +123,15 @@ def open_chat_packet(key: bytes, room_name: str, data: bytes) -> Dict[str, Any]:
         raise ChatPacketError("bad sender or text")
     if not isinstance(sent_at, (int, float)) or isinstance(sent_at, bool) or sent_at <= 0:
         raise ChatPacketError("bad sentAt")
-    return {
+    opened = {
         "id": message_id,
         "sender": sender.strip()[:MAX_SENDER_CHARS] or "Unknown",
         "text": text[:MAX_TEXT_CHARS],
         "timestamp": round(float(sent_at) / 1000.0, 3),
     }
+    if message.get("own") is True:
+        opened["own"] = True
+    return opened
 
 
 def format_chat(messages: List[Dict[str, Any]], start: Optional[float]) -> str:
@@ -205,6 +222,10 @@ class MeetChatStore:
     @property
     def message_count(self) -> int:
         return len(self._messages)
+
+    def formatted_so_far(self) -> str:
+        """The chat so far as `[mm:ss] Sender: text` lines (for an answer about the meeting)."""
+        return format_chat(self._ordered(), self._start_time())
 
     def release(self) -> None:
         self._messages = {}

@@ -174,6 +174,13 @@ export type SealEventInput = {
    * a user typed is never taken for a placeholder.
    */
   transcript?: { callId: string; sealed: string; nonce: string };
+  /**
+   * With `transcript`: the answer is sealed for the transcription agent instead of encrypted for
+   * the backend. The encryption service puts the call's key in the seal; the egress proxy seals
+   * the reply text under it (`XT1.` value, bound to `purpose` and the call) and `/deliver`
+   * returns only `{ answer }`. The backend relays it; only the agent opens it.
+   */
+  replyValue?: { purpose: 'meet-chat-answer' };
 };
 
 /**

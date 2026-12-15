@@ -10,6 +10,7 @@ import type { MeetChatReport } from '@/queues/transcriptReadyQueue';
 export type TranscriptionAgentRequest =
   | { kind: 'transcriptReady'; callId: string; body: unknown }
   | { kind: 'session'; callId: string; body: unknown }
+  | { kind: 'meetChatAnswer'; callId: string; body: unknown }
   | { kind: 'myTickets'; callId: string; query: Record<string, unknown> }
   | { kind: 'searchUsers'; callId: string; query: Record<string, unknown> };
 
@@ -31,6 +32,8 @@ export async function answerTranscriptionAgentInCallWorkspace(
       switch (request.kind) {
         case 'transcriptReady':
           return agent.transcriptReadyAnswer(request.callId, request.body);
+        case 'meetChatAnswer':
+          return agent.meetChatAnswer(request.callId, request.body);
         case 'session':
           return agent.callSessionAnswer(request.callId, request.body);
         case 'myTickets':

@@ -45,6 +45,20 @@ export const transcriptionAgent = route('/transcription-agent', {
       transcriptKey: z.object({ wrappedKeyBase64: z.string(), grant: z.string(), keyVersion: z.number() }).optional(),
     }),
   },
+  /**
+   * An "@xyne" question asked in a Meet bot's chat (MEET_CHAT_ANSWERS_ENABLED): `questionId` (the
+   * chat message's id) and `ask`, the agent's document sealed under the call's transcript key
+   * (base64 file container: the question and the meeting so far), which the backend cannot open.
+   * The answer comes back sealed for the agent alone (`XT1.` value under the same key), through the
+   * egress proxy. Refusals: 403 off, 409 already asked, 429 too many, 503 no gateway.
+   */
+  meetChatAnswer: {
+    method: 'POST',
+    path: '/:callId/meet-chat-answer',
+    params: callId,
+    body: z.unknown(),
+    response: z.object({ success: z.literal(true), answer: z.string() }),
+  },
   /** Tickets assigned to `userId` (a participant of the call); optional `status`, `limit` (≤ 50). */
   myTickets: {
     method: 'GET',
