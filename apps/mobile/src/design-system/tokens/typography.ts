@@ -59,9 +59,16 @@ export const TEXT_STYLE = Object.fromEntries(
   ]),
 ) as Record<TextStep, { fontSize: number; lineHeight: number; letterSpacing: number }>;
 
-/** Icons are sized with the text beside them: inline with text; in rows and buttons; in tiles and the tab bar. */
+/** Icons are sized with the text beside them. */
 export const ICON_SIZE = {
+  /** On a badge or a chip: a remove cross, a play mark. */
+  xs: 12,
+  /** Inline with text, and small controls. */
   sm: 16,
+  /** In rows and buttons. */
   md: 20,
+  /** In headers, menus and tiles. */
   lg: 24,
+  /** The tab bar, and a tile's glyph. */
+  xl: 28,
 } as const;
