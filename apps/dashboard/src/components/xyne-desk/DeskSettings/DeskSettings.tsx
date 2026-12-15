@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { Dialog } from '../../ui/Dialog/Dialog';
+import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 import { cn } from '../../../utils/classNames';
 import { useCachedQuery } from '../../../hooks/useCachedQuery';
 import { queries } from '../../../zero/queries';
@@ -155,63 +156,63 @@ export const DeskSettings: React.FC<DeskSettingsProps> = ({ open, onClose, chann
             <X size={16} />
           </button>
           <div className='isolate flex h-full w-full flex-col overflow-hidden rounded-l-[16px] border border-desk-border bg-popover shadow-2xl dark:border-border'>
-            <div className='flex flex-1 min-h-0'>
+            <Tabs
+              orientation='vertical'
+              animatePanels={false}
+              value={activeTab}
+              onValueChange={value => setActiveTab(value as TabId)}
+              className='flex flex-1 min-h-0 flex-row'
+            >
               <div className='w-[240px] shrink-0 flex flex-col px-[8px] border-r border-desk-border dark:border-border'>
                 <div className='text-lg font-semibold text-foreground shrink-0 pt-[24px] px-[8px] pb-[16px]'>
                   Desk Settings
                 </div>
-                <div className='flex flex-col gap-[8px]'>
+                {/* The rail keeps its 8px rhythm and 12px item padding; size lg as in Preferences. */}
+                <TabsList size='lg' aria-label='Desk settings sections' className='w-full gap-2'>
                   {availableTabs.map(tab => {
                     const Icon = tab.icon;
-                    const isActive = activeTab === tab.id;
                     return (
                       <React.Fragment key={tab.id}>
-                        <button
-                          type='button'
-                          aria-current={isActive ? 'true' : undefined}
-                          onClick={() => setActiveTab(tab.id)}
-                          className={cn(
-                            'flex items-center gap-2 px-3 py-2 rounded-[10px] text-sm font-[550] leading-[1.2] tracking-[-0.1px] transition-colors text-left',
-                            isActive
-                              ? 'bg-accent text-foreground'
-                              : 'text-desk-muted hover:bg-accent/50',
-                          )}
+                        <TabsTrigger
+                          value={tab.id}
+                          className='px-[11px]'
                           data-track-category='DeskSettings'
                           data-track-name={`Tab_${tab.id}`}
                         >
                           <Icon size={16} />
-                          <span>{tab.label}</span>
-                        </button>
-                        {tab.id === 'Agent' && isActive && (
-                          <div className='flex flex-col gap-[2px] pl-[30px]'>
-                            {AI_FEATURES_SUB_TABS.filter(
-                              subTab => subTab.id !== 'knowledge' || form.autoAIDraft,
-                            ).map(subTab => {
-                              const isSubActive = effectiveAIFeaturesSubTab === subTab.id;
-                              return (
-                                <button
+                          {tab.label}
+                        </TabsTrigger>
+                        {tab.id === 'Agent' && activeTab === 'Agent' && (
+                          <Tabs
+                            orientation='vertical'
+                            animatePanels={false}
+                            value={effectiveAIFeaturesSubTab}
+                            onValueChange={value =>
+                              setActiveAIFeaturesSubTab(value as AIFeaturesSubTabId)
+                            }
+                            className='w-full pl-[30px]'
+                          >
+                            <TabsList size='sm' aria-label='Agent sections' className='w-full'>
+                              {AI_FEATURES_SUB_TABS.filter(
+                                subTab => subTab.id !== 'knowledge' || form.autoAIDraft,
+                              ).map(subTab => (
+                                <TabsTrigger
                                   key={subTab.id}
-                                  type='button'
-                                  onClick={() => setActiveAIFeaturesSubTab(subTab.id)}
-                                  className={cn(
-                                    'px-3 py-1.5 rounded-[8px] text-sm leading-[1.2] tracking-[-0.1px] transition-colors text-left',
-                                    isSubActive
-                                      ? 'text-foreground font-[550] bg-accent/60'
-                                      : 'text-desk-muted hover:bg-accent/40',
-                                  )}
+                                  value={subTab.id}
+                                  className='px-[11px]'
                                   data-track-category='DeskSettings'
                                   data-track-name={`AIFeaturesSubTab_${subTab.id}`}
                                 >
                                   {subTab.label}
-                                </button>
-                              );
-                            })}
-                          </div>
+                                </TabsTrigger>
+                              ))}
+                            </TabsList>
+                          </Tabs>
                         )}
                       </React.Fragment>
                     );
                   })}
-                </div>
+                </TabsList>
               </div>
 
               {activeTab === 'automation' ? (
@@ -240,7 +241,7 @@ export const DeskSettings: React.FC<DeskSettingsProps> = ({ open, onClose, chann
                   </div>
                 </div>
               )}
-            </div>
+            </Tabs>
             {isDirty && activeTab !== 'automation' && (
               <div className='shrink-0 border-t border-desk-border px-6 md:px-12 lg:px-[86px] py-[12px] dark:border-border'>
                 <div className='flex items-center justify-end gap-[8px]'>
