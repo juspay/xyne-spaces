@@ -23,7 +23,7 @@ import type { CallParticipantMetadata } from '@xyne/shared';
 import { callInviteRoutingService } from '@/services/callInviteRoutingService';
 import { config } from '@/config/env';
 import { ContractError, controller, type CookieWriter } from '@/framework/api';
-import { callParticipant, callSession } from '@/api/call-lobby/callLobby.access';
+import { callParticipant, callSession, lobbyScoped } from '@/api/call-lobby/callLobby.access';
 
 const isProduction = config.env === 'production';
 
@@ -77,7 +77,7 @@ export const callLobbyController = {
    * Opaque public routing probe. It only returns workspaceId after validating
    * the exact workspace-scoped auth cookie for the call's workspace.
    */
-  resolveInternal: controller(api.callLobby.resolveInternal, async (input, reply) => {
+  resolveInternal: controller(api.callLobby.resolveInternal, lobbyScoped(async (input, reply) => {
     reply.header('Cache-Control', 'no-store');
     try {
       // The routing service reads only the request's headers and cookies (readWorkspaceJwt),
@@ -88,14 +88,14 @@ export const callLobbyController = {
       logger.error(`[call-lobby] resolveInternal failed | error=${err}`);
       throw new ContractError(500, { result: 'external' } as unknown as ContractError['body']);
     }
-  }),
+  })),
 
   /**
    * GET /api/call-lobby/:externalId
    * Returns safe call metadata for the pre-join page.
    * If a valid session cookie exists, includes hasSession so frontend can skip the name form.
    */
-  getCallInfo: controller(api.callLobby.info, { checks: { lobby: callSession } }, async (input, reply) => {
+  getCallInfo: controller(api.callLobby.info, { checks: { lobby: callSession } }, lobbyScoped(async (input, reply) => {
     const { call, callSession, clearCookie } = input.access.lobby;
     if (clearCookie) clearExtCallCookie(reply, input.params.externalId);
     try {
@@ -124,7 +124,7 @@ export const callLobbyController = {
     } catch (err) {
       throw internalError(err, '[call-lobby] getCallInfo failed');
     }
-  }),
+  })),
 
   /**
    * POST /api/call-lobby/:externalId/request
@@ -133,7 +133,7 @@ export const callLobbyController = {
    * Cookie exists → restore ACCEPTED, optionally update displayName, return skipApproval.
    * No cookie   → validate displayName, create participant with REQUESTED, SET COOKIE.
    */
-  requestToJoin: controller(api.callLobby.request, { checks: { lobby: callSession } }, async (input, reply) => {
+  requestToJoin: controller(api.callLobby.request, { checks: { lobby: callSession } }, lobbyScoped(async (input, reply) => {
     const { externalId } = input.params;
     const { call, callSession, clearCookie } = input.access.lobby;
     if (clearCookie) clearExtCallCookie(reply, externalId);
@@ -200,14 +200,14 @@ export const callLobbyController = {
     } catch (err) {
       throw internalError(err, '[call-lobby] requestToJoin failed');
     }
-  }),
+  })),
 
   /**
    * GET /api/call-lobby/:externalId/status
    * Polls the current admission status for an external participant.
    * Participant identity comes from the session cookie.
    */
-  getLobbyStatus: controller(api.callLobby.status, { checks: { lobby: callSession } }, async (input, reply) => {
+  getLobbyStatus: controller(api.callLobby.status, { checks: { lobby: callSession } }, lobbyScoped(async (input, reply) => {
     const { call, callSession, clearCookie } = input.access.lobby;
     if (clearCookie) clearExtCallCookie(reply, input.params.externalId);
     try {
@@ -228,14 +228,14 @@ export const callLobbyController = {
     } catch (err) {
       throw internalError(err, '[call-lobby] getLobbyStatus failed');
     }
-  }),
+  })),
 
   /**
    * POST /api/call-lobby/:externalId/join
    * Joins an admitted external participant — returns a LiveKit token.
    * All identity comes from the session cookie + check-resolved call.
    */
-  externalJoin: controller(api.callLobby.join, { checks: { lobby: callSession } }, async (input, reply) => {
+  externalJoin: controller(api.callLobby.join, { checks: { lobby: callSession } }, lobbyScoped(async (input, reply) => {
     const { call, callSession, clearCookie } = input.access.lobby;
     if (clearCookie) clearExtCallCookie(reply, input.params.externalId);
     try {
@@ -302,14 +302,14 @@ export const callLobbyController = {
     } catch (err) {
       throw internalError(err, '[call-lobby] externalJoin failed');
     }
-  }),
+  })),
 
   /**
    * POST /api/call-lobby/:externalId/rejoin
    * Rejoins after disconnect. Cookie exists → restore ACCEPTED + skipApproval.
    * No cookie → 403.
    */
-  rejoinLobby: controller(api.callLobby.rejoin, { checks: { lobby: callSession } }, async (input, reply) => {
+  rejoinLobby: controller(api.callLobby.rejoin, { checks: { lobby: callSession } }, lobbyScoped(async (input, reply) => {
     const { call, callSession, clearCookie } = input.access.lobby;
     if (clearCookie) clearExtCallCookie(reply, input.params.externalId);
     try {
@@ -352,10 +352,10 @@ export const callLobbyController = {
     } catch (err) {
       throw internalError(err, '[call-lobby] rejoinLobby failed');
     }
-  }),
+  })),
 
   /** POST /api/call-lobby/:externalId/messages */
-  sendMessage: controller(api.callLobby.sendMessage, { checks: { lobby: callParticipant } }, async (input, reply) => {
+  sendMessage: controller(api.callLobby.sendMessage, { checks: { lobby: callParticipant } }, lobbyScoped(async (input, reply) => {
     try {
       const { call, callParticipantId: participantId } = input.access.lobby;
       const { message } = input.body as { message?: string };
@@ -398,10 +398,10 @@ export const callLobbyController = {
     } catch (err) {
       throw internalError(err, '[call-lobby] sendMessage failed');
     }
-  }),
+  })),
 
   /** GET /api/call-lobby/:externalId/messages */
-  getMessages: controller(api.callLobby.messages, { checks: { lobby: callParticipant } }, async (input) => {
+  getMessages: controller(api.callLobby.messages, { checks: { lobby: callParticipant } }, lobbyScoped(async (input) => {
     try {
       const { call } = input.access.lobby;
       const { limit, before } = input.query;
@@ -415,12 +415,12 @@ export const callLobbyController = {
     } catch (err) {
       throw internalError(err, '[call-lobby] getMessages failed');
     }
-  }),
+  })),
 
   /**
    * GET /api/call-lobby/:externalId/participants
    */
-  getParticipants: controller(api.callLobby.participants, { checks: { lobby: callParticipant } }, async (input) => {
+  getParticipants: controller(api.callLobby.participants, { checks: { lobby: callParticipant } }, lobbyScoped(async (input) => {
     try {
       const { call } = input.access.lobby;
 
@@ -429,13 +429,13 @@ export const callLobbyController = {
     } catch (err) {
       throw internalError(err, '[call-lobby] getParticipants failed');
     }
-  }),
+  })),
 
   /**
    * GET /api/call-lobby/:externalId/recording-state
    * Returns the active in-call recording state for an authenticated external participant.
    */
-  getRecordingState: controller(api.callLobby.recordingState, { checks: { lobby: callParticipant } }, async (input) => {
+  getRecordingState: controller(api.callLobby.recordingState, { checks: { lobby: callParticipant } }, lobbyScoped(async (input) => {
     try {
       const { call, callSession } = input.access.lobby;
 
@@ -466,5 +466,5 @@ export const callLobbyController = {
     } catch (err) {
       throw internalError(err, '[call-lobby] getRecordingState failed');
     }
-  }),
+  })),
 };

@@ -2,6 +2,9 @@ import Bull from 'bull';
 import { logger } from '@/utils/logger';
 import { callRecordingService } from '@/services/callRecordingService';
 import { config } from '@/config/env';
+import { asService } from '@/bypassAcl/base';
+import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
+import { db } from '@/database/client';
 
 export interface RecordingStitchJobData {
   recordingId: string;
@@ -62,7 +65,22 @@ class RecordingStitchQueue {
   /** Consumer side (dedicated stitch worker only): register the ffmpeg processor. */
   startConsumer(): void {
     const queue = this.ensureQueue();
-    queue.process('stitch', (job) => callRecordingService.stitchRecording(job.data.recordingId));
+    queue.process('stitch', async (job) => {
+      // Runs in the recording's own workspace. A recording that is gone is skipped.
+      const { recordingId } = job.data;
+      const workspaceId = await resolveWorkspaceIdFromModel(db, 'callRecording', { id: recordingId }).catch(() => null);
+      if (!workspaceId) {
+        logger.warn(`[RECORDING-STITCH] Recording ${recordingId} not found, skipping`);
+        return;
+      }
+      await asService(
+        ['CallRecording', 'Call', 'Message', 'MessageAttachment'],
+        'recording stitch: stitch one recording, in its workspace',
+        'recording-stitch-queue',
+        workspaceId,
+        async () => await callRecordingService.stitchRecording(recordingId),
+      );
+    });
     queue.on('failed', (job, error) => {
       logger.error(`[RECORDING-STITCH] Job for ${job.data?.recordingId} failed:`, error);
     });

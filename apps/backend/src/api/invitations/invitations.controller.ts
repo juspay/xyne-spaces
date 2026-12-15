@@ -19,6 +19,9 @@ import { invitationService } from '@/services/invitationService';
 import { isOrganizationPolicyError, organizationDomainService } from '@/services/organizationDomainService';
 import { logger } from '@/utils/logger';
 import { verifyPendingAuthToken } from '@/utils/pendingAuthToken';
+import { asService } from '@/bypassAcl/base';
+import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
+import { db } from '@/database/client';
 
 /** Invitations (InvitationController before): no req/res, same answers. Accepting one stays untyped. */
 
@@ -158,7 +161,26 @@ export const createInvitation = controller(api.invitations.create, async (input,
  * the pending-auth cookie (if any) is the invited address. Internal ids and the invited email are
  * never returned.
  */
-export const verifyInvitation = controller(api.invitations.verify, async (input) => {
+/**
+ * Runs `fn` in the workspace of the invitation named by its link id (unique). The invitee has no
+ * login yet, so the invitation is what says which workspace they are joining. One that is gone runs
+ * unscoped: its lookup then fails and the route answers as before.
+ */
+export async function inInvitationWorkspace<T>(invitationId: string | undefined, fn: () => Promise<T>): Promise<T> {
+  const workspaceId = invitationId
+    ? await resolveWorkspaceIdFromModel(db, 'invitation', { invitationId }).catch(() => null)
+    : null;
+  if (!workspaceId) return fn();
+  return asService(
+    ['Invitation', 'User', 'OrgMember', 'Channel', 'ChannelParticipant', 'Project', 'Canvas'],
+    'invitation: verify or accept one invitation, in its workspace',
+    'invitation',
+    workspaceId,
+    fn,
+  );
+}
+
+export const verifyInvitation = controller(api.invitations.verify, async (input) => await inInvitationWorkspace(input.params.id, async () => {
   try {
     // By invitationId (the public token), not the internal id.
     const invitation = await invitationService.getInvitationByInvitationId(input.params.id);
@@ -208,7 +230,7 @@ export const verifyInvitation = controller(api.invitations.verify, async (input)
     logger.error('[InvitationController] Failed to verify invitation:', error);
     throw new ContractError(500, { error: 'Failed to verify invitation' });
   }
-});
+}));
 
 /** GET /invitations/pending-approvals?orgId= : invites waiting for an org admin. */
 export const pendingApprovals = controller(api.invitations.pendingApprovals, async (input) => {

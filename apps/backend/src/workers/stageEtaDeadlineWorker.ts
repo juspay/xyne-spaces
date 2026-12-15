@@ -17,6 +17,7 @@ import {
 } from '@/services/etaManagement';
 import { markTicketsStageOverdue } from '@/bypassAcl/ticketServices';
 import { config as appConfig } from '@/config/env';
+import { forEachWorkspace } from '@/bypassAcl/tenantUtils';
 
 interface TicketForReconciliation extends TicketWithStageInfo {
   boardId: string;
@@ -91,8 +92,16 @@ class StageEtaDeadlineWorker {
       // the active visit's deadline falls on: already-breached visits drive the
       // denormalized `isStageOverdue` flag, not-yet-breached ones drive planning-risk
       // reconciliation.
-      await this.syncStageOverdueFlags(now);
-      await this.reconcileOpenTicketPlanningRisk(now);
+      // One workspace at a time, both passes inside that workspace's scope.
+      await forEachWorkspace(
+        ['Ticket', 'Board', 'TicketStageEta'],
+        'stage eta deadline check: sync overdue flags and planning risk, one workspace at a time',
+        'stage-eta-deadline-worker',
+        async () => {
+          await this.syncStageOverdueFlags(now);
+          await this.reconcileOpenTicketPlanningRisk(now);
+        },
+      );
       logger.info('[STAGE-ETA-DEADLINE-WORKER] Stage ETA deadline check completed');
     } catch (error) {
       logger.error('[STAGE-ETA-DEADLINE-WORKER] Error checking stage ETA deadlines:', error);

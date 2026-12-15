@@ -17,6 +17,9 @@ import { canvasContentRev, isCanvasMigrating } from '@xyne/shared/zero/mutators'
 import { LAST_WORKSPACE_COOKIE, workspaceTokenCookieName } from '@/services/accessTokenService';
 import { DatabaseClient, readReplicaDb } from '@/database/client';
 import { superpositionClient } from '@/services/superpositionClient';
+import { inWorkspace } from '@/bypassAcl/base';
+import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
+import { db } from '@/database/client';
 
 /**
  * Y-Sweet (controllers/ysweetController.ts and routes/ysweet.ts before): opening a canvas for the
@@ -442,6 +445,17 @@ export const canvasContentKey = controller(api.canvas.key, async ({ body, user, 
 );
 
 /** POST /api/ysweet/validate (legacy address of /internal/ysweet/validate), `ysweet-token` login. */
-export const ysweetValidateLegacy = controller(api.ysweet.validate, async ({ body }) =>
-  validateYSweetAccess(body),
+export const ysweetValidateLegacy = controller(api.ysweet.validate, async ({ body }) => {
+  // Y-Sweet asks for the user it names (its server token is the auth); run in that user's workspace.
+  const userId = (body as { userId?: unknown } | undefined)?.userId;
+  const workspaceId = typeof userId === 'string' && userId
+    ? await resolveWorkspaceIdFromModel(db, 'user', { id: userId }).catch(() => null)
+    : null;
+  return inWorkspace(
+    ['Canvas', 'User', 'Channel', 'ChannelParticipant'],
+    "ysweet validate: check the named user's access to a canvas, in their workspace",
+    typeof userId === 'string' && workspaceId ? { userId, workspaceId } : null,
+    async () => await validateYSweetAccess(body),
+  );
+}
 );

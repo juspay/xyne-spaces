@@ -20,6 +20,8 @@ import { getAutomationPauseState } from '@/database/repositories/workflowExecuti
 import { computeScheduleRunAt, MAX_SCHEDULE_OFFSET_MINUTES } from '../types/automation-config';
 import { triggerRegistry } from '../triggers/trigger-registry';
 import type { TriggerType } from '../types/trigger-types';
+import { asService } from '@/bypassAcl/base';
+import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 
 const EXECUTION_FETCH_MAX_RETRIES = 3;
 const EXECUTION_FETCH_RETRY_BASE_DELAY_MS = 200;
@@ -52,7 +54,32 @@ export class AutomationWorker {
     );
   }
 
+  /**
+   * Runs the job in the execution's own workspace. The execution row may not be committed yet when
+   * the job starts, so the lookup retries like the fetch below; one that never appears is dropped.
+   */
   private async processJob(job: Bull.Job<AutomationJobData>): Promise<void> {
+    const { executionId } = job.data;
+    const resolve = () => resolveWorkspaceIdFromModel(db, 'workflowExecution', { id: executionId }).catch(() => null);
+    let workspaceId = await resolve();
+    for (let retry = 0; !workspaceId && retry < EXECUTION_FETCH_MAX_RETRIES; retry++) {
+      await new Promise(r => setTimeout(r, EXECUTION_FETCH_RETRY_BASE_DELAY_MS * 2 ** retry));
+      workspaceId = await resolve();
+    }
+    if (!workspaceId) {
+      logger.warn(`[AUTOMATION-WORKER] execution=${executionId} missing — dropping`);
+      return;
+    }
+    await asService(
+      ['WorkflowExecution', 'Workflow'],
+      'automation worker: run one automation execution, in its workspace',
+      'automation-worker',
+      workspaceId,
+      async () => await this.processJobInScope(job),
+    );
+  }
+
+  private async processJobInScope(job: Bull.Job<AutomationJobData>): Promise<void> {
     if (!this.executor) {
       throw new Error('[AUTOMATION-WORKER] Executor not initialized');
     }

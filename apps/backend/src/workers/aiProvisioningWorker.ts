@@ -8,6 +8,7 @@ import {
 } from '@xyne/shared';
 import { config } from '@/config/env';
 import { DatabaseClient } from '@/database/client';
+import { asService } from '@/bypassAcl/base';
 import {
   AI_PROVISIONING_JOB_NAME,
   AIProvisioningJobData,
@@ -167,7 +168,14 @@ class AIProvisioningWorker {
         await this.provisionOrg(subjectId);
         return;
       case AIProvisioningSubjectType.WORKSPACE:
-        await this.provisionWorkspace(subjectId);
+        // The subject is the workspace itself: run inside it.
+        await asService(
+          ['Workspace', 'Organization', 'OrgLLMServiceAccountCredential'],
+          'AI provisioning: sync one workspace (and its org) to claw and LiteLLM',
+          'ai-provisioning-worker',
+          subjectId,
+          async () => await this.provisionWorkspace(subjectId),
+        );
         return;
       case AIProvisioningSubjectType.USER:
         await this.provisionUser(subjectId);

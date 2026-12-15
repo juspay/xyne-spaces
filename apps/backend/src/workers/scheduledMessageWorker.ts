@@ -3,6 +3,8 @@ import { MessageType, AuthProvider, UserStatus, UserType, OrgRole } from '@xyne/
 import { joinTextTemplate } from '@xyne/spec';
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
+import { asService } from '@/bypassAcl/base';
+import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { conversationService } from '@/services/conversationService';
 import { MessagesSideEffectHandler } from '@/zero/side-effects/tables/messages-handler';
@@ -22,7 +24,19 @@ class ScheduledMessageWorker {
     const queue = scheduledMessageQueue.getQueue();
 
     queue.process('send-scheduled-message', async (job: Bull.Job<ScheduledMessageJobData>) => {
-      return this.processJob(job);
+      // Runs in the scheduled message's own workspace. A row that is gone is skipped, as before.
+      const workspaceId = await resolveWorkspaceIdFromModel(db, 'scheduledMessage', { id: job.data.messageId }).catch(() => null);
+      if (!workspaceId) {
+        logger.info(`[SCHEDULED-MESSAGE-WORKER] Message ${job.data.messageId} not found — skipping`);
+        return;
+      }
+      return asService(
+        ['ScheduledMessage', 'Message', 'User', 'OrgMember', 'Channel'],
+        'scheduled message worker: send one scheduled message in its own workspace',
+        'scheduled-message-worker',
+        workspaceId,
+        async () => await this.processJob(job),
+      );
     });
 
     queue.on('failed', (job, err) => {

@@ -27,7 +27,8 @@ import type { FacebookCredentials } from '@/integrations/adapters/social-media/f
 import { authorizeSocialMediaManager } from '@/integrations/routes/social-media/access';
 import { disconnectDeskSourceBySystem } from '@/integrations/core/deskSourceDisconnect';
 import { oauthDeskStartSchema, parseOAuthPlatform, validateOAuthDeskSetup } from '@/integrations/routes/social-media/deskSetup';
-import { ContractError, controller, redirect } from '@/framework/api';
+import { ContractError, type ControllerFn, controller, redirect } from '@/framework/api';
+import { inWorkspace } from '@/bypassAcl/base';
 
 const TAG = '[FacebookRoutes]';
 
@@ -226,7 +227,7 @@ export const reconnectFacebookPage = controller(api.integrations.socialMedia.fac
   });
 
 // GET /facebook/oauth/callback
-export const oauthCallback = controller(api.integrations.socialMedia.facebookOAuthCallback, async (input) => {
+const oauthCallbackInScope: ControllerFn<typeof api.integrations.socialMedia.facebookOAuthCallback, Record<never, never>> = async (input) => {
     const stateKey = typeof input.query.state === 'string' ? input.query.state : '';
     const code = typeof input.query.code === 'string' ? input.query.code : '';
     const errorParam = typeof input.query.error === 'string' ? input.query.error : '';
@@ -380,7 +381,19 @@ export const oauthCallback = controller(api.integrations.socialMedia.facebookOAu
       logger.error(`${TAG} Facebook OAuth callback failed`, { error });
       return redirectToDesk(input, state, { error: 'facebook_connection_failed' });
     }
-  });
+};
+
+/** Runs the callback in the workspace, and as the user, that started it (both stored in the OAuth state). */
+export const oauthCallback = controller(api.integrations.socialMedia.facebookOAuthCallback, async (input, reply) => {
+  const stateKey = typeof input.query.state === 'string' ? input.query.state : '';
+  const state = stateKey ? await facebookOAuthStateService.peek(stateKey) : null;
+  return inWorkspace(
+    ['ExternalSource', 'Channel', 'ChannelParticipant'],
+    'facebook oauth callback: connect the page, in the workspace that started it',
+    state ? { userId: state.userId, workspaceId: state.workspaceId } : null,
+    async () => await oauthCallbackInScope(input, reply),
+  );
+});
 
 // POST /:channelId/facebook/:sourceId/disconnect
 export const disconnectFacebookPage = controller(api.integrations.socialMedia.facebookPageDisconnect, async (input) => {

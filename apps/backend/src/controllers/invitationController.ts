@@ -11,6 +11,7 @@ import { logger } from '@/utils/logger';
 import { EMAIL_DOMAIN_NOT_ALLOWED_MESSAGE, isEmailDomainAllowed } from '@/services/emailDomainPolicy';
 import { isOrganizationPolicyError } from '@/services/organizationDomainService';
 import { PENDING_AUTH_COOKIE } from '@/services/accessTokenService';
+import { inInvitationWorkspace } from '@/api/invitations/invitations.controller';
 
 export class InvitationController {
   /**
@@ -18,7 +19,7 @@ export class InvitationController {
    * Accept an invitation — identity is taken from the oauth_token cookie
    * (set by OAuth handlers after login), NOT from a session JWT.
    */
-  acceptInvitation = controller(api.invitations.accept, async (input) => {
+  acceptInvitation = controller(api.invitations.accept, async (input) => await inInvitationWorkspace(input.params.id, async () => {
     try {
       const { id } = input.params;
 
@@ -120,7 +121,7 @@ export class InvitationController {
 
       throw new ContractError(500, { error: 'Failed to accept invitation' });
     }
-  });
+  }));
 }
 
 export const invitationController = new InvitationController();

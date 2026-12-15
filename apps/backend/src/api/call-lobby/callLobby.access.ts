@@ -10,6 +10,8 @@ import {
   clearExtCallCookie,
 } from '@/services/externalCallTokenService';
 import type { CallLobbySession } from '@/types/express';
+import { asService } from '@/bypassAcl/base';
+import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 
 // Statuses a call may be in when external users try to enter the lobby.
 // SCHEDULED is included so externals who click the invitation link before the
@@ -102,7 +104,35 @@ export async function resolveCallSession(input: CheckInput<unknown>): Promise<Ca
 }
 
 /** The call session check (resolveCallSession) for the lobby routes. */
-export const callSession: AccessCheck<CallSessionAccess> = (input) => resolveCallSession(input);
+/**
+ * Runs `fn` in the workspace of the call named by the route's `:externalId` (unique). Lobby routes
+ * serve guests with no login, so the call is the only thing that says which workspace they are in.
+ * A call that is gone runs unscoped: its lookups then fail and the route answers as before.
+ */
+export async function inLobbyCallWorkspace<T>(externalId: string | undefined, fn: () => Promise<T>): Promise<T> {
+  const workspaceId = externalId
+    ? await resolveWorkspaceIdFromModel(db, 'call', { externalId }).catch(() => null)
+    : null;
+  if (!workspaceId) return fn();
+  return asService(
+    ['Call', 'CallParticipant', 'CallMessage', 'CallRecording', 'User'],
+    'call lobby: a guest request for one call, in the call\'s workspace',
+    'call-lobby',
+    workspaceId,
+    fn,
+  );
+}
+
+/** Wraps a lobby handler so it runs in its call's workspace (see inLobbyCallWorkspace). */
+export function lobbyScoped<I extends { params: unknown }, R, A extends unknown[]>(
+  fn: (input: I, ...rest: A) => Promise<R>,
+): (input: I, ...rest: A) => Promise<R> {
+  return (input, ...rest) =>
+    inLobbyCallWorkspace((input.params as { externalId?: string }).externalId, async () => await fn(input, ...rest));
+}
+
+export const callSession: AccessCheck<CallSessionAccess> = (input) =>
+  inLobbyCallWorkspace((input.params as { externalId?: string }).externalId, async () => await resolveCallSession(input));
 
 // ---------------------------------------------------------------------------
 // Layer 2: requireCallParticipant (was the router middleware of routes/callLobby.ts)
@@ -115,7 +145,10 @@ export const callSession: AccessCheck<CallSessionAccess> = (input) => resolveCal
 
 export type CallParticipantAccess = CallSessionAccess & { callParticipantId: string };
 
-export const callParticipant: AccessCheck<CallParticipantAccess> = async (input) => {
+export const callParticipant: AccessCheck<CallParticipantAccess> = (input) =>
+  inLobbyCallWorkspace((input.params as { externalId?: string }).externalId, async () => await resolveCallParticipant(input));
+
+async function resolveCallParticipant(input: CheckInput<unknown>): Promise<CallParticipantAccess> {
   const access = await resolveCallSession(input);
   const { externalId } = input.params as { externalId: string };
   const cookies = access.clearCookie ? clearOps(externalId) : undefined;

@@ -8,6 +8,9 @@ import {
   onMessage,
   onRecheck,
 } from '@/services/proactivity/pipeline';
+import { asService } from '@/bypassAcl/base';
+import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
+import { db } from '@/database/client';
 
 const CONCURRENCY = 5;
 
@@ -38,7 +41,28 @@ class ProactiveEpisodeWorker {
     logger.info(`[PROACTIVE-EPISODE-WORKER] Started (concurrency=${CONCURRENCY})`);
   }
 
-  private process(job: ProactiveEpisodeJob, lastTry: boolean): Promise<void> {
+  /** Runs the job in its own workspace: from the message, the channel or the episode. */
+  private async process(job: ProactiveEpisodeJob, lastTry: boolean): Promise<void> {
+    const workspaceId = await (job.type === 'message'
+      ? resolveWorkspaceIdFromModel(db, 'message', { messageId: job.messageId })
+      : job.type === 'deadline'
+        ? resolveWorkspaceIdFromModel(db, 'channel', { id: job.channelId })
+        : resolveWorkspaceIdFromModel(db, 'agentProactivityDecision', { id: job.episodeId })
+    ).catch(() => null);
+    if (!workspaceId) {
+      logger.warn(`[PROACTIVE-EPISODE-WORKER] ${job.type} job's message, channel or episode is gone, skipping`);
+      return;
+    }
+    await asService(
+      ['Message', 'Channel', 'AgentProactivityDecision'],
+      'proactive episode worker: run one episode step, in its workspace',
+      'proactive-episode-worker',
+      workspaceId,
+      async () => await this.processInScope(job, lastTry),
+    );
+  }
+
+  private processInScope(job: ProactiveEpisodeJob, lastTry: boolean): Promise<void> {
     switch (job.type) {
       case 'message':
         return onMessage(job.messageId);

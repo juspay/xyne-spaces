@@ -20,6 +20,8 @@ import { handleWorkflowClawCallback } from '@/workflowsV2/agents/callback';
 import { getServerEditor, YSweetHttpError } from '@/utils/ysweetUtils';
 import { s2sKey } from './sdlc.controller';
 import { clawService } from './clawService';
+import { asService, inWorkspace } from '@/bypassAcl/base';
+import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 
 // ─── The S2S routes app.ts wrote inline (/internal/postAsUser, /internal/content/..., the ──────
 // ─── Claw run callbacks), with the same key check (INTERNAL_S2S_KEY) and ──
@@ -29,9 +31,32 @@ const options = { checks: { s2sKey } };
 
 const clawOptions = { checks: { clawService } };
 
+/**
+ * Runs `fn` in the user's own workspace, as that user: these service routes act for the user they
+ * name. A user that is gone runs unscoped, so its lookups fail and the route answers as before.
+ */
+async function asNamedUser<T>(userId: string | undefined, reason: string, fn: () => Promise<T>): Promise<T> {
+  const workspaceId = userId
+    ? await resolveWorkspaceIdFromModel(DatabaseClient.getInstance(), 'user', { id: userId }).catch(() => null)
+    : null;
+  if (!userId || !workspaceId) return fn();
+  return inWorkspace(['User', 'Channel', 'ChannelParticipant', 'Conversation', 'Message'], reason, { userId, workspaceId }, fn);
+}
+
+/** Runs `fn` in the workspace of the row a claw callback names; a row that is gone runs unscoped. */
+async function inRowWorkspace<T>(model: string, where: Record<string, unknown>, reason: string, fn: () => Promise<T>): Promise<T> {
+  const workspaceId = await resolveWorkspaceIdFromModel(DatabaseClient.getInstance(), model, where).catch(() => null);
+  if (!workspaceId) return fn();
+  return asService(['Channel', 'Conversation', 'Canvas', 'WorkflowExecution', 'Message'], reason, 'claw-callback', workspaceId, fn);
+}
+
 /** POST /internal/postAsUser: a USER message posted for the human `userId` (never a BOT one). 201. */
 export const internalPostAsUser = controller(api.internal.postAsUser, options, async ({ body }, reply) => {
-  const result = await new ChatController().postAsUser(body);
+  const result = await asNamedUser(
+    (body as { userId?: string } | undefined)?.userId,
+    'internal postAsUser: post as the named user, in their workspace',
+    async () => await new ChatController().postAsUser(body),
+  );
   reply.status(201);
   return result;
 });
@@ -53,7 +78,8 @@ export const internalReactAsUser = controller(api.internal.reactAsUser, options,
       throw new ContractError(400, { error: 'Invalid emoji name' });
     }
 
-    const reactions = await addReactionAsUser(messageId, userId, emoji);
+    const reactions = await asNamedUser(userId, 'internal reactAsUser: react as the named user, in their workspace', async () =>
+      await addReactionAsUser(messageId, userId, emoji));
     logger.info(`[reactAsUser] ${emoji} as user ${userId} on message ${messageId}`);
     return { success: true as const, reactions };
   } catch (error) {
@@ -180,7 +206,12 @@ export const internalGetOrCreateDm = controller(api.internal.getOrCreateDm, opti
     if (!userId || !targetUserId || !workspaceId) {
       throw new ContractError(400, { error: 'userId, targetUserId and workspaceId are required' });
     }
-    const channelId = await unifiedDMService.getOrCreateDirectMessage(userId, targetUserId, workspaceId);
+    const channelId = await inWorkspace(
+      ['Channel', 'ChannelParticipant', 'User'],
+      'internal getOrCreateDm: the DM between two users of the named workspace, as the first',
+      { userId, workspaceId },
+      async () => await unifiedDMService.getOrCreateDirectMessage(userId, targetUserId, workspaceId),
+    );
     return { channelId };
   } catch (err) {
     if (err instanceof ContractError) throw err;
@@ -196,7 +227,14 @@ export const internalTwinReplyDraft = controller(api.internal.twinReplyDraft, op
     if ('error' in parsed) {
       throw new ContractError(400, { error: parsed.error });
     }
-    const lookup = destinationNameLookup(parsed.draft);
+    const { draft } = parsed;
+    // As the draft's owner, in the draft's workspace (both named in it).
+    await inWorkspace(
+      ['DraftMessage', 'Channel', 'User'],
+      "internal twin reply draft: store a draft for its owner, in the draft's workspace",
+      { userId: draft.ownerUserId, workspaceId: draft.workspaceId },
+      async () => {
+    const lookup = destinationNameLookup(draft);
     if (lookup) {
       try {
         const prisma = DatabaseClient.getInstance();
@@ -212,7 +250,9 @@ export const internalTwinReplyDraft = controller(api.internal.twinReplyDraft, op
         logger.warn('[twin-reply-draft] destination name resolution failed', err);
       }
     }
-    await createTwinReplyDraft(parsed.draft);
+    await createTwinReplyDraft(draft);
+      },
+    );
     return { ok: true as const };
   } catch (err) {
     if (err instanceof ContractError) throw err;
@@ -233,6 +273,7 @@ export const internalConversationAccess = controller(api.internal.conversationAc
     if (!conversationId || !userId) {
       throw new ContractError(400, { error: 'conversationId and userId are required' });
     }
+    return await asNamedUser(userId, "internal conversation access: check the named user's access, in their workspace", async () => {
     const prisma = DatabaseClient.getInstance();
     const conv = await prisma.conversation.findUnique({
       where: { conversationId },
@@ -257,6 +298,7 @@ export const internalConversationAccess = controller(api.internal.conversationAc
       }
     }
     return { exists: true, canAccess };
+    });
   } catch (err) {
     if (err instanceof ContractError) throw err;
     logger.error('[conversation-access] failed', err);
@@ -266,22 +308,26 @@ export const internalConversationAccess = controller(api.internal.conversationAc
 
 /** POST /internal/email/autodraft-callback/:conversationId/:channelId: Claw's auto-draft result. */
 export const internalAutodraftCallback = controller(api.internal.autodraftCallback, clawOptions, async ({ params, body }) =>
-  handleAutoDraftCallback(params, body),
+  inRowWorkspace('channel', { id: params.channelId }, "claw auto-draft callback: in the channel's workspace", async () =>
+    await handleAutoDraftCallback(params, body)),
 );
 
 /** POST /internal/desk-report/callback/:channelId/:attachmentId: Claw's desk report result. */
 export const internalDeskReportCallback = controller(api.internal.deskReportCallback, clawOptions, async ({ params, body }) =>
-  handleDeskReportCallback(params, body),
+  inRowWorkspace('channel', { id: params.channelId }, "claw desk report callback: in the channel's workspace", async () =>
+    await handleDeskReportCallback(params, body)),
 );
 
 /** POST /internal/desk-canvas/callback/:canvasId: Claw's desk thread canvas result. */
 export const internalDeskCanvasCallback = controller(api.internal.deskCanvasCallback, clawOptions, async ({ params, body }) =>
-  handleDeskThreadCanvasCallback(params, body),
+  inRowWorkspace('canvas', { id: params.canvasId }, "claw desk canvas callback: in the canvas's workspace", async () =>
+    await handleDeskThreadCanvasCallback(params, body)),
 );
 
 /** POST /internal/automations/claw-callback/:executionId/:stepName: Claw's result for an automation's parked agent step. */
 export const internalAutomationClawCallback = controller(api.internal.automationClawCallback, clawOptions, async ({ params, body }) =>
-  handleClawCallback(params, body),
+  inRowWorkspace('workflowExecution', { id: params.executionId }, "claw automation callback: in the execution's workspace", async () =>
+    await handleClawCallback(params, body)),
 );
 
 /** POST /internal/workflows-v2/claw-callback/:executionId?nodePath=&attempt=&turn=: Claw's result for a workflow's parked agent step. */
@@ -301,7 +347,8 @@ export const internalClawUserProfile = controller(api.internal.clawUserProfile, 
     if (typeof userId !== 'string' || !userId.trim()) {
       throw new ContractError(400, { error: 'userId is required' });
     }
-    const user = await DatabaseClient.getInstance().user.findUnique({
+    const user = await asNamedUser(userId.trim(), 'internal claw user profile: read the named user, in their workspace', async () =>
+      await DatabaseClient.getInstance().user.findUnique({
       where: { id: userId.trim() },
       select: {
         id: true,
@@ -311,7 +358,7 @@ export const internalClawUserProfile = controller(api.internal.clawUserProfile, 
         workspaceId: true,
         workspace: { select: { orgId: true } },
       },
-    });
+    }));
     if (!user) {
       throw new ContractError(404, { error: 'User not found' });
     }

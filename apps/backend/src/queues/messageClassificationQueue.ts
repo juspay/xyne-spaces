@@ -3,6 +3,9 @@ import { logger } from '@/utils/logger';
 import { redisService } from '@/services/redisService';
 import { config } from '@/config/env';
 import { classifyAndTagThread } from '@/services/messageClassification';
+import { asService } from '@/bypassAcl/base';
+import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
+import { db } from '@/database/client';
 
 /**
  * Wait for the thread to go QUIET this long before classifying.
@@ -82,7 +85,15 @@ class MessageClassificationQueue {
     void this.queue.process(JOB_NAME, concurrency, async job => {
       const { conversationId } = job.data;
       try {
-        const result = await classifyAndTagThread(conversationId);
+        // Runs in the thread's own workspace (throws if the thread is gone: logged below).
+        const workspaceId = await resolveWorkspaceIdFromModel(db, 'conversation', { conversationId });
+        const result = await asService(
+          ['Conversation', 'Message', 'Tag'],
+          'message classification: classify and tag one thread, in its workspace',
+          'message-classification-queue',
+          workspaceId,
+          async () => await classifyAndTagThread(conversationId),
+        );
         logger.info('[MessageClassificationQueue] Classified thread', {
           conversationId,
           ...result,

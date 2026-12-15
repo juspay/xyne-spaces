@@ -206,6 +206,12 @@ export class MicrosoftDeskService {
     );
   }
 
+  /** Reads a pending channel without using it up, e.g. to pick the workspace the callback runs in. */
+  async peekPendingChannel(state: string): Promise<PendingChannelData | null> {
+    const data = await redisService.get(`${PENDING_CHANNEL_PREFIX}${state}`);
+    return data ? (JSON.parse(data) as PendingChannelData) : null;
+  }
+
   async getPendingChannel(state: string): Promise<PendingChannelData | null> {
     const key = `${PENDING_CHANNEL_PREFIX}${state}`;
     const data = await redisService.get(key);

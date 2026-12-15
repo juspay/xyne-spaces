@@ -1,4 +1,6 @@
 import Bull from 'bull';
+import { asService } from '@/bypassAcl/base';
+import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 import { InvitationResponse, NotificationType } from '@xyne/shared';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
@@ -68,7 +70,19 @@ export class CallTimeoutWorker {
     this.logger.info('Starting Call Timeout Worker...');
     
     this.queue.process(async (job) => {
-      await this.processJob(job);
+      // Runs in the call's own workspace. A call that is gone is skipped.
+      const workspaceId = await resolveWorkspaceIdFromModel(db, 'call', { id: job.data.callId }).catch(() => null);
+      if (!workspaceId) {
+        this.logger.warn(`Call ${job.data.callId} not found, skipping timeout processing`);
+        return;
+      }
+      await asService(
+        ['CallParticipant', 'Call', 'User', 'Notification'],
+        'call timeout worker: mark one unanswered invite missed and notify, in the call\'s workspace',
+        'call-timeout-worker',
+        workspaceId,
+        async () => await this.processJob(job),
+      );
     });
 
     this.queue.on('completed', (job) => {

@@ -37,6 +37,9 @@ import {
   MAX_CALENDAR_EVENTS_PER_SYNC,
 } from '@/services/calendarSyncConfig';
 import { calendarSyncErrorMessage, isPermanentCalendarAuthError } from './calendarSyncErrorUtils';
+import { asService } from '@/bypassAcl/base';
+import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
+import { db } from '@/database/client';
 
 const TAG = '[CALENDAR_SYNC][GOOGLE][QUEUE]';
 
@@ -84,6 +87,21 @@ async function clearDeadJobForReenqueue(queue: Bull.Queue, jobId: string): Promi
       error: err instanceof Error ? err.message : String(err),
     });
   }
+}
+
+/** Runs a sync job in its source's own workspace; a source that is gone runs unscoped and fails as before. */
+async function inSourceWorkspace<T>(jobData: CalendarSyncJobData, fn: () => Promise<T>): Promise<T> {
+  const workspaceId = jobData.sourceId
+    ? await resolveWorkspaceIdFromModel(db, 'externalSource', { id: jobData.sourceId }).catch(() => null)
+    : null;
+  if (!workspaceId) return fn();
+  return asService(
+    ['ExternalSource', 'Call', 'CallParticipant', 'User'],
+    'google calendar sync: sync one calendar source, in its workspace',
+    'google-calendar-sync-queue',
+    workspaceId,
+    fn,
+  );
 }
 
 async function resolveSourceId(jobData: CalendarSyncJobData): Promise<string> {
@@ -354,7 +372,7 @@ class GoogleCalendarSyncQueue {
     const queue = await this.ensureQueue();
     if (this.processorRegistered) return;
 
-    queue.process('manual-sync', async (job) => {
+    queue.process('manual-sync', async (job) => await inSourceWorkspace(job.data as CalendarSyncJobData, async () => {
       const sourceId = await resolveSourceId(job.data as CalendarSyncJobData);
       try {
         await performManualSync(sourceId);
@@ -362,9 +380,9 @@ class GoogleCalendarSyncQueue {
         await deactivateSourceOnPermanentAuthError(sourceId, err);
         throw err;
       }
-    });
+    }));
 
-    queue.process('incremental-sync', async (job) => {
+    queue.process('incremental-sync', async (job) => await inSourceWorkspace(job.data as CalendarSyncJobData, async () => {
       const jobData = job.data as CalendarSyncJobData;
       const sourceId = await resolveSourceId(jobData);
       let continuation: GoogleIncrementalContinuation | null;
@@ -386,7 +404,7 @@ class GoogleCalendarSyncQueue {
           delay: CALENDAR_INCREMENTAL_CONTINUATION_DELAY_MS,
         });
       }
-    });
+    }));
 
     queue.on('failed', (job, err) => {
       logger.error(`${TAG} Sync job failed`, {

@@ -1,4 +1,6 @@
 import Bull from 'bull';
+import { asService } from '@/bypassAcl/base';
+import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 import { logger } from '@/utils/logger';
 import { DatabaseClient } from '@/database/client';
 import { reassignTicketAwayFrom } from '@/utils/ticketReassignment';
@@ -125,57 +127,67 @@ class TicketReassignmentQueue {
 
     this.queue.process('reassign-user-tickets', async (job) => {
       const { userId, userGroupId } = job.data;
-      logger.info(`🔄 [TICKET-REASSIGNMENT] Processing open tickets for user ${userId} in group ${userGroupId}`);
+      // Runs in the user group's own workspace.
+      const workspaceId = await resolveWorkspaceIdFromModel(prisma, 'userGroup', { id: userGroupId });
+      await asService(
+        ['Ticket', 'UserGroup', 'UserGroupMapping', 'User'],
+        'ticket reassignment: move a now-unavailable member\'s open tickets within their group\'s workspace',
+        'ticket-reassignment-queue',
+        workspaceId,
+        async () => {
+          logger.info(`🔄 [TICKET-REASSIGNMENT] Processing open tickets for user ${userId} in group ${userGroupId}`);
 
-      // Walk the ticket table forward by id in small pages so a user with a large
-      // backlog never loads their full open-ticket set into memory at once, and
-      // ticket reassignments run one at a time (not Promise.all) to keep DB load low.
-      let lastProcessedId: string | undefined;
-      let hasMoreTickets = true;
-      let scanned = 0;
-      let reassigned = 0;
+          // Walk the ticket table forward by id in small pages so a user with a large
+          // backlog never loads their full open-ticket set into memory at once, and
+          // ticket reassignments run one at a time (not Promise.all) to keep DB load low.
+          let lastProcessedId: string | undefined;
+          let hasMoreTickets = true;
+          let scanned = 0;
+          let reassigned = 0;
 
-      while (hasMoreTickets) {
-        const tickets = await prisma.ticket.findMany({
-          where: {
-            assignedTo: userId,
-            userGroupId,
-            isArchived: false,
-            statusV2: { in: OPEN_STATUSES },
-            ...(lastProcessedId ? { id: { gt: lastProcessedId } } : {}),
-          },
-          select: { id: true, boardId: true, projectId: true, channelId: true, workspaceId: true },
-          orderBy: { id: 'asc' },
-          take: BATCH_SIZE,
-        });
+          while (hasMoreTickets) {
+            const tickets = await prisma.ticket.findMany({
+              where: {
+                assignedTo: userId,
+                userGroupId,
+                isArchived: false,
+                statusV2: { in: OPEN_STATUSES },
+                ...(lastProcessedId ? { id: { gt: lastProcessedId } } : {}),
+              },
+              select: { id: true, boardId: true, projectId: true, channelId: true, workspaceId: true },
+              orderBy: { id: 'asc' },
+              take: BATCH_SIZE,
+            });
 
-        if (tickets.length === 0) {
-          break;
-        }
-
-        for (const ticket of tickets) {
-          scanned++;
-          try {
-            // No eligible replacement (e.g. no other on-call/active member) leaves the
-            // ticket assigned to the now-unavailable user rather than nulling it out.
-            const newAssigneeId = await reassignTicketAwayFrom(
-              { ...ticket, userGroupId },
-              userId,
-            );
-            if (newAssigneeId) {
-              reassigned++;
+            if (tickets.length === 0) {
+              break;
             }
-          } catch (error) {
-            logger.error(`❌ [TICKET-REASSIGNMENT] Failed to reassign ticket ${ticket.id}:`, error);
+
+            for (const ticket of tickets) {
+              scanned++;
+              try {
+                // No eligible replacement (e.g. no other on-call/active member) leaves the
+                // ticket assigned to the now-unavailable user rather than nulling it out.
+                const newAssigneeId = await reassignTicketAwayFrom(
+                  { ...ticket, userGroupId },
+                  userId,
+                );
+                if (newAssigneeId) {
+                  reassigned++;
+                }
+              } catch (error) {
+                logger.error(`❌ [TICKET-REASSIGNMENT] Failed to reassign ticket ${ticket.id}:`, error);
+              }
+            }
+
+            lastProcessedId = tickets[tickets.length - 1].id;
+            hasMoreTickets = tickets.length === BATCH_SIZE;
           }
-        }
 
-        lastProcessedId = tickets[tickets.length - 1].id;
-        hasMoreTickets = tickets.length === BATCH_SIZE;
-      }
-
-      logger.info(
-        `✅ [TICKET-REASSIGNMENT] Completed for user ${userId} in group ${userGroupId}: reassigned ${reassigned}/${scanned} open ticket(s)`
+          logger.info(
+            `✅ [TICKET-REASSIGNMENT] Completed for user ${userId} in group ${userGroupId}: reassigned ${reassigned}/${scanned} open ticket(s)`
+          );
+        },
       );
     });
   }

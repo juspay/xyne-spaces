@@ -24,6 +24,8 @@ import { db } from '@/database/client';
 import { ExternalSourcePlatform } from '@/integrations/core/types';
 import { isPlainAddress } from '@/services/dlResolver';
 import { isCallProviderSourceType } from '@/services/telephony/callProviderIds';
+import { asService } from '@/bypassAcl/base';
+import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 
 const externalSourceRepo = new ExternalSourceRepository();
 
@@ -49,19 +51,19 @@ class EmailFetchWorker {
     const queue = emailFetchQueue.getQueue();
 
     queue.process('refetch', 1, async (job) => {
-      return this.processJob(job as Bull.Job<EmailFetchJobData>);
+      return this.inJobWorkspace(job.data, async () => await this.processJob(job as Bull.Job<EmailFetchJobData>));
     });
     queue.process('social-media-refetch', 1, async (job) => {
-      return this.processSocialMediaJob(job as Bull.Job<SocialMediaFetchJobData>);
+      return this.inJobWorkspace(job.data, async () => await this.processSocialMediaJob(job as Bull.Job<SocialMediaFetchJobData>));
     });
 
     queue.process('cursor-catchup', 1, async (job: Bull.Job<EmailFetchQueueJobData>) => {
-      return this.processCursorCatchup(job as Bull.Job<CursorCatchupJobData>);
+      return this.inJobWorkspace(job.data, async () => await this.processCursorCatchup(job as Bull.Job<CursorCatchupJobData>));
     });
 
     // Call pulls sleep 31s between Ozonetel requests; a separate job name keeps them from queueing behind email refetches.
     queue.process('ozonetel-refetch', 1, async (job) => {
-      return this.processJob(job as Bull.Job<EmailFetchJobData>);
+      return this.inJobWorkspace(job.data, async () => await this.processJob(job as Bull.Job<EmailFetchJobData>));
     });
 
     queue.on('failed', (job, err) => {
@@ -273,6 +275,27 @@ class EmailFetchWorker {
       `[EMAIL-FETCH-WORKER] Review sync job ${job.id} done — new=${synced} busy=${busy.length}`,
     );
     await this.notifySocialMediaSuccess(job.data, synced, busy);
+  }
+
+  /**
+   * Runs a job in its workspace: the one it names, else its source's. A job with neither runs
+   * unscoped and fails as before.
+   */
+  private async inJobWorkspace<T>(data: EmailFetchQueueJobData, fn: () => Promise<T>): Promise<T> {
+    const named = 'workspaceId' in data && typeof data.workspaceId === 'string' ? data.workspaceId : null;
+    const workspaceId =
+      named ??
+      ('sourceId' in data
+        ? await resolveWorkspaceIdFromModel(db, 'externalSource', { id: data.sourceId }).catch(() => null)
+        : null);
+    if (!workspaceId) return fn();
+    return asService(
+      ['ExternalSource', 'Channel', 'User', 'Ticket', 'Message'],
+      'email fetch worker: refetch or catch up one source, in its workspace',
+      'email-fetch-worker',
+      workspaceId,
+      fn,
+    );
   }
 
   private isFinalAttempt(job: Bull.Job<EmailFetchJobData>): boolean {

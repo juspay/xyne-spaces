@@ -1,4 +1,5 @@
 import Bull from 'bull';
+import { asService } from '@/bypassAcl/base';
 import { IngestionStatus } from '@xyne/shared';
 import vespaClient from '@/vespa/client';
 import { logger } from '@/utils/logger';
@@ -98,7 +99,16 @@ export class VespaFileWorker {
 		// Process file jobs with configured concurrency (default: 1 for heavy operations)
 		const concurrency = config.vespa.fileWorkerConcurrency;
 		this.queue.process('*', concurrency, async (job) => {
-			return this.processJob(job);
+			// Runs in the file's own workspace when the job names it.
+			const workspaceId = job.data.workspaceId;
+			if (!workspaceId) return this.processJob(job);
+			return asService(
+				['CollectionItem'],
+				'vespa file worker: index one file and update its ingestion status in its workspace',
+				'vespa-file-worker',
+				workspaceId,
+				async () => await this.processJob(job),
+			);
 		});
 
 		// Event: Job completed

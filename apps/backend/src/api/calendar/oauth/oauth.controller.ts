@@ -20,6 +20,7 @@ import {
 import { logger } from '@/utils/logger';
 import { getBackendUrl, getFrontendUrl, type UrlRequest } from '@/utils/publicUrls';
 import { config } from '@/config/env';
+import { inWorkspace } from '@/bypassAcl/base';
 
 /** The calendar-only OAuth (routes/calendarOAuth.ts before): no req/res, same answers. */
 
@@ -116,6 +117,16 @@ function redirectWithError(
   }
 
   return redirect(buildCalendarOAuthRedirect(frontendUrl, state, { calendarOAuthError: error }));
+}
+
+/** Runs in the workspace, and as the user, that started the authorization (both stored in the state). */
+function inStateWorkspace<T>(state: CalendarOAuthState, fn: () => Promise<T>): Promise<T> {
+  return inWorkspace(
+    ['User', 'ExternalSource'],
+    'calendar oauth callback: check the bound user and store the credentials, in the workspace that started it',
+    { userId: state.ownerUserId, workspaceId: state.workspaceId },
+    fn,
+  );
 }
 
 async function validateBoundUser(state: CalendarOAuthState) {
@@ -261,7 +272,7 @@ export const googleCallback = controller(api.calendar.oauth.googleCallback, asyn
       return redirectWithError(input, peekedState, 'invalid_oauth_state');
     }
 
-    const user = await validateBoundUser(state);
+    const user = await inStateWorkspace(state, async () => await validateBoundUser(state));
     const client = createGoogleClient(input);
     const { tokens } = await client.getToken({
       code,
@@ -286,14 +297,17 @@ export const googleCallback = controller(api.calendar.oauth.googleCallback, asyn
       throw new Error('Google account does not match the signed-in user');
     }
 
-    const sourceId = await persistCalendarOAuthCredentials({
+    // Narrowed above; captured so the narrowing holds inside the scoped call.
+    const { email } = payload;
+    const { refresh_token: refreshToken, access_token: accessToken } = tokens;
+    const sourceId = await inStateWorkspace(state, async () => await persistCalendarOAuthCredentials({
       provider: AuthProvider.GOOGLE,
-      email: payload.email,
-      refreshToken: tokens.refresh_token,
-      accessToken: tokens.access_token,
+      email,
+      refreshToken,
+      accessToken,
       accessTokenExpiry: tokens.expiry_date ? new Date(tokens.expiry_date) : undefined,
       ownerUserId: user.id,
-    });
+    }));
     if (!sourceId) throw new Error('Failed to persist Google Calendar credentials');
 
     logger.info('[CALENDAR_SYNC][GOOGLE][OAUTH] Authorization completed', {
@@ -336,7 +350,7 @@ export const microsoftCallback = controller(api.calendar.oauth.microsoftCallback
       return redirectWithError(input, peekedState, 'invalid_oauth_state');
     }
 
-    const user = await validateBoundUser(state);
+    const user = await inStateWorkspace(state, async () => await validateBoundUser(state));
     const microsoftClient = createMicrosoftClient();
     const tokenResult = await microsoftClient.getToken({
       code,
@@ -362,14 +376,14 @@ export const microsoftCallback = controller(api.calendar.oauth.microsoftCallback
       throw new Error('Microsoft account does not match the signed-in user');
     }
 
-    const sourceId = await persistCalendarOAuthCredentials({
+    const sourceId = await inStateWorkspace(state, async () => await persistCalendarOAuthCredentials({
       provider: AuthProvider.MICROSOFT,
       email: providerEmail,
       refreshToken,
       accessToken,
       accessTokenExpiry: getTokenExpiry(token),
       ownerUserId: user.id,
-    });
+    }));
     if (!sourceId) throw new Error('Failed to persist Microsoft Calendar credentials');
 
     logger.info('[CALENDAR_SYNC][MICROSOFT][OAUTH] Authorization completed', {

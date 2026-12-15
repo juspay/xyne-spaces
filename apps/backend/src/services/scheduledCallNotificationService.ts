@@ -14,6 +14,9 @@ import { activityService } from '@/services/activity/activityService';
 import { formatDateTimeShort } from '@/utils/dateUtils';
 import { recurringCallService } from '@/services/recurringCallService';
 import { config } from '@/config/env';
+import { asService } from '@/bypassAcl/base';
+import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
+import { db } from '@/database/client';
 
 interface ScheduledCallReminderData {
   callId: string;
@@ -39,6 +42,22 @@ interface ScheduledCallAutoEndData {
  * 
  * Similar to Google Calendar reminders.
  */
+/** Runs a reminder or auto-end job in its call's own workspace (externalId is unique); a call that is gone is skipped. */
+async function inCallWorkspace(callExternalId: string, fn: () => Promise<void>): Promise<void> {
+  const workspaceId = await resolveWorkspaceIdFromModel(db, 'call', { externalId: callExternalId }).catch(() => null);
+  if (!workspaceId) {
+    logger.warn(`Call ${callExternalId} not found, skipping`);
+    return;
+  }
+  await asService(
+    ['Call', 'CallParticipant', 'User', 'Notification'],
+    'scheduled call jobs: remind or auto-end one call, in its workspace',
+    'scheduled-call-notification',
+    workspaceId,
+    fn,
+  );
+}
+
 class ScheduledCallNotificationService {
   private queue: Bull.Queue<ScheduledCallReminderData | ScheduledCallAutoEndData>;
   private readonly REMINDER_MINUTES_BEFORE = 10;
@@ -73,7 +92,7 @@ class ScheduledCallNotificationService {
     }
 
     // Set up the worker to process reminder jobs
-    this.queue.process('call-reminder', async (job) => {
+    this.queue.process('call-reminder', async (job) => await inCallWorkspace((job.data as ScheduledCallReminderData).callExternalId, async () => {
       const { callId, callExternalId, title, startsAt, participantIds } = job.data as ScheduledCallReminderData;
 
       logger.info(`📢 Processing call reminder for call ${callExternalId}`, {
@@ -130,10 +149,10 @@ class ScheduledCallNotificationService {
         logger.error(`Failed to send reminders for call ${callExternalId}:`, error);
         throw error; // Bull will retry based on configuration
       }
-    });
+    }));
 
     // Set up the worker to process auto-end jobs
-    this.queue.process('call-auto-end', async (job) => {
+    this.queue.process('call-auto-end', async (job) => await inCallWorkspace((job.data as ScheduledCallAutoEndData).callExternalId, async () => {
       const { callId, callExternalId, endsAt } = job.data as ScheduledCallAutoEndData;
 
       logger.info(`⏰ Processing auto-end for call ${callExternalId}`, {
@@ -199,7 +218,7 @@ class ScheduledCallNotificationService {
         logger.error(`Failed to auto-end call ${callExternalId}:`, error);
         throw error; // Bull will retry based on configuration
       }
-    });
+    }));
 
     // Event handlers
     this.queue.on('completed', (job) => {

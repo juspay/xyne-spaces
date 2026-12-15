@@ -3,6 +3,9 @@ import { logger } from '@/utils/logger';
 import { redisService } from '@/services/redisService';
 import { repositories } from '@/database/repositories';
 import { processTranscriptReadyInCallWorkspace } from '@/bypassAcl/workspace/transcriptionAgent';
+import { asService } from '@/bypassAcl/base';
+import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
+import { db } from '@/database/client';
 
 export interface TranscriptReadyJobData {
   /** The call's room name (Call.externalId). */
@@ -109,7 +112,17 @@ class TranscriptReadyQueue {
 
 /** Reads the call again, then runs its pipeline in the call's workspace. */
 export async function processTranscriptReady({ callId, hasTranscript }: TranscriptReadyJobData): Promise<void> {
-  const call = await repositories.calls.findByExternalId(callId);
+  // Read in the call's own workspace (externalId is unique); a call that is gone is skipped.
+  const workspaceId = await resolveWorkspaceIdFromModel(db, 'call', { externalId: callId }).catch(() => null);
+  const call = workspaceId
+    ? await asService(
+        ['Call'],
+        'transcript ready: read the call, in its workspace',
+        'transcript-ready-queue',
+        workspaceId,
+        async () => await repositories.calls.findByExternalId(callId),
+      )
+    : null;
   if (!call) {
     logger.warn(`${TAG} skipped | call_id=${callId}, reason=call_not_found`);
     return;

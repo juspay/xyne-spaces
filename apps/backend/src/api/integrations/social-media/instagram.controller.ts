@@ -20,8 +20,9 @@ import type { InstagramCredentials } from '@/integrations/adapters/social-media/
 import { authorizeSocialMediaManager, canAccessSocialMediaChannel } from '@/integrations/routes/social-media/access';
 import { oauthDeskStartSchema, parseOAuthPlatform, validateOAuthDeskSetup } from '@/integrations/routes/social-media/deskSetup';
 import { disconnectDeskSourceBySystem } from '@/integrations/core/deskSourceDisconnect';
-import { ContractError, controller, redirect } from '@/framework/api';
+import { ContractError, type ControllerFn, controller, redirect } from '@/framework/api';
 import { html } from '@/framework/api';
+import { inWorkspace } from '@/bypassAcl/base';
 
 const TAG = '[InstagramRoutes]';
 
@@ -222,7 +223,7 @@ export const addInstagramAccount = controller(api.integrations.socialMedia.insta
 
 // GET /instagram/oauth/callback
 // Instagram redirects here after user grants permissions
-export const oauthCallback = controller(api.integrations.socialMedia.instagramOAuthCallback, async (input) => {
+const oauthCallbackInScope: ControllerFn<typeof api.integrations.socialMedia.instagramOAuthCallback, Record<never, never>> = async (input) => {
     const stateKey = typeof input.query.state === 'string' ? input.query.state : '';
     const code = typeof input.query.code === 'string' ? input.query.code : '';
     const errorParam = typeof input.query.error === 'string' ? input.query.error : '';
@@ -485,7 +486,19 @@ export const oauthCallback = controller(api.integrations.socialMedia.instagramOA
         error: 'instagram_connection_failed',
       });
     }
-  });
+};
+
+/** Runs the callback in the workspace, and as the user, that started it (both stored in the OAuth state). */
+export const oauthCallback = controller(api.integrations.socialMedia.instagramOAuthCallback, async (input, reply) => {
+  const stateKey = typeof input.query.state === 'string' ? input.query.state : '';
+  const state = stateKey ? await instagramOAuthStateService.peek(stateKey) : null;
+  return inWorkspace(
+    ['ExternalSource', 'Channel', 'ChannelParticipant'],
+    'instagram oauth callback: connect the account, in the workspace that started it',
+    state ? { userId: state.userId, workspaceId: state.workspaceId } : null,
+    async () => await oauthCallbackInScope(input, reply),
+  );
+});
 
 // GET /instagram/data-deletion-status?code=... (also served as /facebook/data-deletion-status)
 // Public page Meta's App Review will load after POSTing to /instagram/data-deletion.

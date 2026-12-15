@@ -9,6 +9,7 @@ import {
   automationScheduleQueue,
   type AutomationScheduleJobData,
 } from './automation-schedule.queue';
+import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 
 class AutomationScheduleWorker {
   private isInitialized = false;
@@ -49,11 +50,7 @@ class AutomationScheduleWorker {
 
     // Open a tenant scope so the executor's step writes get stamped with the
     // owning workspaceId — background jobs have no HTTP request to derive it from.
-    const execution = await db.workflowExecution.findUnique({
-      where: { id: executionId },
-      select: { workspaceId: true, workflow: { select: { workspaceId: true } } },
-    });
-    const workspaceId = execution?.workflow?.workspaceId ?? execution?.workspaceId ?? undefined;
+    const workspaceId = await resolveWorkspaceIdFromModel(db, 'workflowExecution', { id: executionId }).catch(() => null);
     if (!workspaceId) {
       logger.warn(
         `[AUTOMATION-SCHEDULE-WORKER] executionId=${executionId} — could not resolve workspaceId, dropping`,
