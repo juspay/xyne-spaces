@@ -9,6 +9,15 @@ export {
   type ThemeMode,
 } from './tokens/palettes';
 export { SEMANTIC_ROLES, cssVar, type SemanticRole } from './tokens/roles';
-export { SHADOW_NAMES, shadowVar, type ShadowName } from './tokens/shape';
+export { ANIMATION_CONFIG, OPACITY, PRESSED_SCALE } from './tokens/motion';
+export {
+  RADIUS,
+  RADIUS_STEPS,
+  SHADOW_NAMES,
+  shadowVar,
+  type RadiusStep,
+  type ShadowName,
+} from './tokens/shape';
+export { FONTS, ICON_SIZE, TEXT_STEPS, TEXT_STYLE, type TextStep } from './tokens/typography';
 export { useIsDark, useResolvedMode, useTheme, useThemeId, useThemeMode } from './react';
 export { indigo, tileGlyph, tileGradient, type TileGradient } from './tokens/primitives';

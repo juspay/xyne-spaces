@@ -3,6 +3,43 @@
  * Source of truth: src/design-system/tokens/
  */
 
+@theme {
+  --font-normal: 'Inter-Regular';
+  --font-medium: 'Inter-Medium';
+  --font-semibold: 'Inter-SemiBold';
+  --font-bold: 'Inter-Bold';
+  --font-mono: 'GeistMono-Regular';
+  --font-mono-medium: 'GeistMono-Medium';
+  --text-h1: 28px;
+  --text-h1--line-height: 34px;
+  --text-h2: 22px;
+  --text-h2--line-height: 28px;
+  --text-h3: 17px;
+  --text-h3--line-height: 22px;
+  --text-h4: 16px;
+  --text-h4--line-height: 22px;
+  --text-body: 15px;
+  --text-body--line-height: 20px;
+  --text-body-sm: 14px;
+  --text-body-sm--line-height: 19px;
+  --text-body-xs: 12px;
+  --text-body-xs--line-height: 16px;
+  --text-body-2xs: 11px;
+  --text-body-2xs--line-height: 13px;
+  --text-code: 13px;
+  --text-code--line-height: 18px;
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --radius-2xl: 16px;
+  --radius-3xl: 24px;
+  --radius-field: 12px;
+  --opacity-pressed: 0.6;
+  --opacity-disabled: 0.5;
+}
+
 @layer theme {
   :root {
     @variant light {

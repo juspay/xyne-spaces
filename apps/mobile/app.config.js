@@ -147,7 +147,7 @@ module.exports = ({ config }) => {
       './plugins/withShareTargetIOS.cjs',
       'expo-router',
       // The app's faces, matching the dashboard: Inter for text (one file per
-      // weight, see src/design-system/tokens/scale.ts) and Geist Mono for code,
+      // weight, see src/design-system/tokens/typography.ts) and Geist Mono for code,
       // plus the Morning Brief title face (the dashboard's font-serif). Each
       // file is named after its PostScript name, so iOS and Android resolve the
       // same family string.

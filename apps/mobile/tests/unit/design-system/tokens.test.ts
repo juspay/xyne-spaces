@@ -12,6 +12,8 @@ import {
   resolveTheme,
 } from '../../../src/design-system/tokens/palettes';
 import { SEMANTIC_ROLES, cssVar } from '../../../src/design-system/tokens/roles';
+import { shadowVar } from '../../../src/design-system/tokens/shape';
+import { FONTS, TEXT_STEPS } from '../../../src/design-system/tokens/typography';
 
 const APP_ROOT = resolve(import.meta.dirname, '..', '..', '..');
 
@@ -100,4 +102,17 @@ test('a theme built on the default inherits everything it does not name', () => 
   assert.equal(roles.accent, '#2f7cf6');
   assert.equal(roles.background, base.background);
   assert.notEqual(roles['accent-soft'], base['accent-soft'], 'derived roles follow the new accent');
+});
+
+test('every text step, radius and font is in the generated theme', () => {
+  const css = generateCss();
+
+  for (const [name, step] of Object.entries(TEXT_STEPS)) {
+    assert.ok(css.includes(`--text-${name}: ${step.size}px;`), `text-${name} missing`);
+  }
+  for (const [weight, family] of Object.entries(FONTS)) {
+    assert.ok(css.includes(`--font-${weight}: '${family}';`), `font-${weight} missing`);
+  }
+  assert.ok(css.includes('--radius-field:'));
+  assert.ok(css.includes(shadowVar('overlay')));
 });
