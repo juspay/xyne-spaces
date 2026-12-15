@@ -6,7 +6,7 @@ import { Stack } from 'expo-router';
 import { ArrowLeft, EllipsisVertical, Phone, type LucideIcon } from 'lucide-react-native';
 import { useCSSVariable } from 'uniwind';
 
-import { OPACITY, useIsDark } from '@/src/design-system';
+import { OPACITY, cssVar, useIsDark } from '@/src/design-system';
 import { DropdownMenu } from '@/src/ui/dropdown-menu';
 import { CLOSE_DURATION } from '@/src/ui/dropdown-menu/motion';
 import { TAB_BAR_FADE_ALPHAS } from '@/src/features/bottom-navigation/constants';
@@ -19,7 +19,6 @@ import { haptics } from '@/src/utils/haptics';
 
 import { FIXED_ROW_MAX_FONT_SCALE } from '../constants/interaction';
 import {
-  CONVERSATION_CHROME_COLOR,
   CONVERSATION_HEADER_BACK_SIZE,
   CONVERSATION_HEADER_FADE_HEIGHT,
   CONVERSATION_HEADER_FADE_PAST_BAR,
@@ -89,8 +88,7 @@ export function HeaderGlass({
  * (thinning to nothing round the ends). The surface draws the shadow.
  */
 export function ChromeGlass({ radius }: { radius: number }): ReactElement {
-  const scheme = useIsDark() ? 'dark' : 'light';
-  const surface = CONVERSATION_CHROME_COLOR[scheme];
+  const surface = useCSSVariable(cssVar('glass')) as string;
   return (
     <View pointerEvents='none' style={[styles.glassFill, { borderRadius: radius }]}>
       <ChromeBlur variant='bar' color={surface} cornerRadius={radius} />
@@ -294,7 +292,7 @@ function ConversationHeaderActions({
   menuLabel,
 }: ConversationHeaderActionsProps): ReactElement {
   const foreground = useCSSVariable('--color-spaces-foreground') as string;
-  const isDark = useIsDark();
+  const glass = useCSSVariable(cssVar('glass')) as string;
   const call: ConversationHeaderMenuItem = {
     id: 'call',
     label: 'Call',
@@ -322,7 +320,7 @@ function ConversationHeaderActions({
         </DropdownMenu.Trigger>
         <DropdownMenu.Content
           tint={{
-            color: CONVERSATION_CHROME_COLOR[isDark ? 'dark' : 'light'],
+            color: glass,
             alpha: CONVERSATION_HEADER_GLASS_FILL,
           }}
         >

@@ -104,7 +104,8 @@ const DEFAULT: Palette = {
        */
       overlay: neutral[700],
       backdrop: black[100],
-      glass: neutral[900],
+      /** A step above the page, so the bar, the header and the typing bar read as raised glass. */
+      glass: neutral[800],
       fill: white[8],
       border: neutral[700],
       separator: white[8],
