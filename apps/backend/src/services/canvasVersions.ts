@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { isEncryptedBlob } from '@xyne/shared/crypto/canvasBlob';
-import { config } from '@/config/env';
+import { versionObjectsOn } from '@/services/canvasVersionStore';
 import { DatabaseClient } from '@/database/client';
 import type { DbTx } from '@/database/db';
 import { logger } from '@/utils/logger';
@@ -35,7 +35,7 @@ export async function saveCanvasVersion(
     return existing.id;
   }
   // plain versions (unkeyed canvases) stay in the row until they are sealed.
-  const toGcs = !!config.gcs.canvasVersionsBucketName && isEncryptedBlob(row.content);
+  const toGcs = versionObjectsOn() && isEncryptedBlob(row.content);
   if (toGcs) await putCanvasVersionObject(row.workspaceId, row.canvasId, row.id, row.content as Parameters<typeof putCanvasVersionObject>[3]);
   try {
     await db.canvasVersion.create({
@@ -55,7 +55,7 @@ export async function saveCanvasVersion(
  * its object (a replay finds it there), a plain one has none: plain versions stay in the row until they are sealed.
  */
 export async function syncCanvasVersionObject(workspaceId: string, canvasId: string, versionId: string, content: unknown): Promise<void> {
-  if (!config.gcs.canvasVersionsBucketName) return;
+  if (!versionObjectsOn()) return;
   const has = await hasCanvasVersionObject(workspaceId, canvasId, versionId);
   if (!isEncryptedBlob(content)) {
     if (has) await deleteCanvasVersionObject(workspaceId, canvasId, versionId);
@@ -71,7 +71,7 @@ export async function readCanvasVersionContent(workspaceId: string, canvasId: st
     select: { content: true },
   });
   if (!row) return null;
-  if (!config.gcs.canvasVersionsBucketName || !isEncryptedBlob(row.content)) return row.content;
+  if (!versionObjectsOn() || !isEncryptedBlob(row.content)) return row.content;
   try {
     const blob = await getCanvasVersionObject(workspaceId, canvasId, versionId);
     if (blob) return blob;

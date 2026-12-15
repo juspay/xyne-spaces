@@ -11,8 +11,16 @@ import { getEncryptionProvider } from '@/services/encryption';
  */
 export const versionObjectKey = (canvasId: string, versionId: string): string => `${canvasId}/${versionId}.json`;
 
+/**
+ * Version objects only while Enc encrypts and decrypts: with ENABLE_DB_ENCRYPTION off its encrypt passes the value through,
+ * and a write-once object would never get the store key. Off: versions stay in the row, M2 writes the objects later.
+ */
+export const versionObjectsOn = (): boolean =>
+  !!config.gcs.canvasVersionsBucketName && config.enc.enableDbEncryption && config.enc.enableDbDecryption;
+
 function store() {
   if (!config.gcs.canvasVersionsBucketName) throw new Error('GCS_CANVAS_VERSIONS_BUCKET_NAME is not set');
+  if (!versionObjectsOn()) throw new Error('Canvas version objects need ENABLE_DB_ENCRYPTION and ENABLE_DB_DECRYPTION');
   return getStorageService(config.gcs.canvasVersionsBucketName);
 }
 
