@@ -238,11 +238,20 @@ const envSchema = Joi.object({
   LIVEKIT_CLIENT_URL: Joi.string().default('http://localhost:7880'),
   LIVEKIT_SERVER_URL: Joi.string().default('ws://localhost:7880'),
   // 32 random bytes, base64. Master secret that per-call end-to-end encryption keys
-  // are derived from (callEncryptionService). Required wherever LiveKit is configured:
-  // every AUDIO/VIDEO call is encrypted, so without it no call can be joined.
+  // are derived from (callEncryptionService). Required where LiveKit is configured and
+  // calls are keyed `derived` (CALL_E2EE_KEY_SOURCE, the default): there every AUDIO/VIDEO
+  // call is encrypted with a key derived from it, so without it no call can be joined.
+  // With `encryption-service` nothing derives a key for a new call, so a process that only
+  // manages rooms (the call validation worker) runs without it. A process that hands out keys
+  // for calls activated `derived` before the switch still needs it: the backend keeps it.
   CALL_E2EE_MASTER_KEY: Joi.when('LIVEKIT_API_SECRET', {
     is: Joi.string().min(1),
-    then: Joi.string().base64().required(),
+    // Only an explicit `encryption-service` drops it: unset means the `derived` default.
+    then: Joi.when('CALL_E2EE_KEY_SOURCE', {
+      is: 'encryption-service',
+      then: Joi.string().allow('').base64().default(''),
+      otherwise: Joi.string().base64().required(),
+    }),
     otherwise: Joi.string().allow('').base64().default(''),
   }),
   // Version of CALL_E2EE_MASTER_KEY. Calls pin the version current when they activate.
