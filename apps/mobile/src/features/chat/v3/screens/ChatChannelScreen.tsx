@@ -45,34 +45,37 @@ export default function ChatChannelScreen(): ReactElement {
   const surfaceParam = firstParam(params['surface']);
   const openSource = firstParam(params['source']) || firstParam(params['from']);
 
-  // v2: a cold-start notification has no history, so the system back goes to the list.
+  // v2: a cold-start notification has no history, so back (header or system) goes to the list.
+  const onBack = useCallback((): void => {
+    const baseSurface = resolveBaseConversationSurface(
+      scopeType,
+      surfaceParam === 'channels' || surfaceParam === 'dms' ? surfaceParam : undefined,
+    );
+    const logBack = trackBackNavigation(
+      channelId,
+      openSource === 'activity' ? 'activity' : getBaseConversationSurfacePath(baseSurface),
+    );
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      openBaseConversationListRoute(router, baseSurface);
+    }
+    logBack();
+  }, [channelId, openSource, router, scopeType, surfaceParam]);
   useFocusEffect(
     useCallback(() => {
       const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-        const baseSurface = resolveBaseConversationSurface(
-          scopeType,
-          surfaceParam === 'channels' || surfaceParam === 'dms' ? surfaceParam : undefined,
-        );
-        const logBack = trackBackNavigation(
-          channelId,
-          openSource === 'activity' ? 'activity' : getBaseConversationSurfacePath(baseSurface),
-        );
-        if (router.canGoBack()) {
-          router.back();
-        } else {
-          openBaseConversationListRoute(router, baseSurface);
-        }
-        logBack();
+        onBack();
         return true;
       });
       return (): void => subscription.remove();
-    }, [channelId, openSource, router, scopeType, surfaceParam]),
+    }, [onBack]),
   );
 
   if (!parsed.ok) {
     return (
       <View className={ROOT}>
-        <ChatHeaderV3 channelId={channelId} />
+        <ChatHeaderV3 channelId={channelId} onBack={onBack} />
         <View pointerEvents='none' style={{ height: getChatHeaderCollapsedHeight(insets.top) }} />
         <ListError failure={parsed.error} />
       </View>
@@ -81,7 +84,7 @@ export default function ChatChannelScreen(): ReactElement {
 
   return (
     <View key={surfaceRemountKey(parsed.value)} className={ROOT}>
-      <ChatHeaderV3 channelId={parsed.value.surface.channelId} />
+      <ChatHeaderV3 channelId={parsed.value.surface.channelId} onBack={onBack} />
       <View pointerEvents='none' style={{ height: getChatHeaderCollapsedHeight(insets.top) }} />
       <ChatConversation
         intent={parsed.value}

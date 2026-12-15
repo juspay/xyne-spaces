@@ -1,4 +1,3 @@
-import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, type ReactElement } from 'react';
 import { Alert, Keyboard, View } from 'react-native';
 import { KeyboardController } from 'react-native-keyboard-controller';
@@ -29,6 +28,7 @@ import { actionsTargetFor } from '../overlays/actionTarget';
 import { ChatOverlays, useChatOverlays } from './ChatOverlays';
 import { channelThreadOpen } from './channelThreadOpen';
 import type { ChatOpenSession } from './useChatOpen';
+import { usePushOnce } from './usePushOnce';
 
 const ROOT = 'flex-1 bg-chat-screen' as const;
 
@@ -58,7 +58,6 @@ export function ChatConversationView({
   onMarkUnreadFailure?: () => void;
   onVisible?: (row: { conversationId: string; createdAt: number } | null, atEnd: boolean) => void;
 }): ReactElement {
-  const router = useRouter();
   const zero = useZero();
   const self = useLocalSelf();
   const { state, dispatch, ref } = session;
@@ -125,6 +124,7 @@ export function ChatConversationView({
 
   const firstId = rows.find(row => row.type === 'message')?.model.conversationId;
   const longPressPendingRef = useRef(false);
+  const pushOnce = usePushOnce();
   const openActions = useCallback(
     (row: ChatMessageRow): void => {
       if (shouldShowJoinChannel) {
@@ -171,7 +171,7 @@ export function ChatConversationView({
           void KeyboardController.dismiss();
           return;
         }
-        router.push(channelThreadOpen(row.model, channelId, Date.now()));
+        pushOnce(channelThreadOpen(row.model, channelId, Date.now()));
         return;
       }
       if (kind === 'longPress') {
@@ -197,7 +197,7 @@ export function ChatConversationView({
         target: { userId: row.model.sender.senderId, displayName: row.model.sender.displayName },
       });
     },
-    [channelId, dispatchOverlays, firstId, isThread, onParentTicketPress, openActions, router],
+    [channelId, dispatchOverlays, firstId, isThread, onParentTicketPress, openActions, pushOnce],
   );
 
   const onPaginate = useCallback(

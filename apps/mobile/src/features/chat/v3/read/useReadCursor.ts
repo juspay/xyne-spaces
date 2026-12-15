@@ -8,6 +8,7 @@ import {
   findZeroDraftForComposer,
 } from '@/src/components/input-composer/utils/drafts';
 import { getZeroDraftFlushContent } from '@/src/components/input-composer/utils/flushComposerDraft';
+import { composerDraftLookupId } from '@/src/features/drafts-sent/drafts-sent-utils';
 import { useQuery } from '@/src/hooks/useQuery';
 import { useZero } from '@/src/hooks/useZero';
 import { mutators } from '@/src/zero/mutators';
@@ -210,4 +211,37 @@ export const useReadCursor = (
   }, [channelId]);
 
   return { onBeforeMarkUnread, onMarkUnreadFailure, noteVisible };
+};
+
+/** v2 `chat-thread`: leaving a thread marks its activities read, with its draft. */
+export const useMarkThreadReadOnLeave = (channelId: string, threadId: string | undefined): void => {
+  const zero = useZero();
+  const [zeroDrafts] = useQuery(queries.userDrafts());
+  const draft = findZeroDraftForComposer(zeroDrafts ?? [], channelId, threadId)?.content ?? '';
+  const zeroRef = useRef(zero);
+  const draftRef = useRef(draft);
+  useEffect(() => {
+    zeroRef.current = zero;
+    draftRef.current = draft;
+  });
+
+  useEffect(() => {
+    if (!channelId || !threadId) {
+      return;
+    }
+    return (): void => {
+      void zeroRef.current.mutate(
+        mutators.activities.markThreadActivitiesAsReadV2({
+          conversationId: threadId,
+          timestamp: Date.now(),
+          draftMessageId: uuidv4(),
+          draftMessage: getZeroDraftFlushContent(
+            composerDraftLookupId(channelId, threadId),
+            draftRef.current,
+          ),
+          participantId: uuidv4(),
+        }),
+      );
+    };
+  }, [channelId, threadId]);
 };

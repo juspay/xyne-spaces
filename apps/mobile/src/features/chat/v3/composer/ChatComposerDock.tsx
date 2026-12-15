@@ -6,7 +6,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { JoinChannelCard } from '@/src/components/chat/join-channel-card';
 import { ConversationInput, type ChatInputSendHandler } from '@/src/components/input-composer';
 import type { ChatInputEditingMessage } from '@/src/components/input-composer/input-composer.types';
+import {
+  alsoSendLabel,
+  conversationKindOf,
+} from '@/src/features/conversation/model/conversation-title';
 
+import { useLocalChannel } from '../local/directory/useDirectory';
 import { getChatKeyboardGeometry } from './chatKeyboardConfig';
 
 export type ChatComposerDockProps = {
@@ -55,6 +60,9 @@ export function ChatComposerDock({
   const geometry = useMemo(() => getChatKeyboardGeometry(insets.bottom), [insets.bottom]);
   const isKeyboardVisible = useKeyboardState(state => state.isVisible);
   const blockInput = disabled && joinChannel === undefined;
+  // v2's thread composer names where the reply also goes; a DM or group reads "conversation".
+  const channel = useLocalChannel(conversationId);
+  const alsoSendTo = alsoSendLabel(channel?.name ?? '', conversationKindOf(channel?.scopeType));
 
   return (
     <KeyboardStickyView
@@ -91,6 +99,7 @@ export function ChatComposerDock({
                 ? { placeholder: 'Reply to thread' }
                 : {})}
             {...(onCancelEdit ? { onCancelEdit } : {})}
+            {...(threadId ? { alsoSendLabel: alsoSendTo } : {})}
           />
         )}
       </View>

@@ -233,57 +233,59 @@ export function ConversationList({
     trackUnread,
   });
   const tapDismiss = useListHolds(freeze, frozen, showSkeleton, surface.kind !== 'channel');
-  if (isErrorVisible(state)) {
-    return (
-      <ConversationListError
-        failure={state.failure}
-        onRetry={(): void => onListEvent({ type: 'retry' })}
-        onOpenLatest={onOpenLatest}
-      />
-    );
-  }
-
   return (
     <ChatRenderProvider value={renderTokens}>
       <View className='flex-1 bg-chat-screen'>
         <FloatingDateHeader date={floatingDate} />
         <View className={listShellClass(surface.kind)}>
-          <KeyboardGestureArea
-            interpolator={CHAT_KEYBOARD_GESTURE_INTERPOLATOR}
-            offset={CHAT_KEYBOARD_GESTURE_OFFSET}
-            style={LIST_STYLE}
-          >
-            {listReadyToMount ? (
-              <KeyboardAwareLegendList
-                ref={listRef}
-                {...listProps}
-                renderItem={renderItem}
-                keyboardShouldPersistTaps={CHAT_KEYBOARD_SHOULD_PERSIST_TAPS}
-                keyboardOffset={keyboardGeometry.listOffset}
-                freeze={freeze}
-                {...tapDismiss}
-                onStartReached={onStartReached}
-                onEndReached={(): void => onPaginate('newer')}
-                onScroll={syncViewportAndRead}
-                onScrollBeginDrag={onScrollBeginDrag}
-                onLoad={onListLoad}
-                onFirstVisibleItemChanged={onFirstVisibleItemChanged}
-                contentInsetEndAdjustment={composerReserve}
-                onItemSizeChanged={onItemSizeChanged}
-                {...(showOlderShimmer ? { ListHeaderComponent: ConversationSkeleton } : {})}
+          {/* v2 keeps the composer under an open error; only the list gives way. */}
+          {isErrorVisible(state) ? (
+            <ConversationListError
+              failure={state.failure}
+              onRetry={(): void => onListEvent({ type: 'retry' })}
+              onOpenLatest={onOpenLatest}
+              composerReserve={composerReserve}
+            />
+          ) : (
+            <>
+              <KeyboardGestureArea
+                interpolator={CHAT_KEYBOARD_GESTURE_INTERPOLATOR}
+                offset={CHAT_KEYBOARD_GESTURE_OFFSET}
                 style={LIST_STYLE}
+              >
+                {listReadyToMount ? (
+                  <KeyboardAwareLegendList
+                    ref={listRef}
+                    {...listProps}
+                    renderItem={renderItem}
+                    keyboardShouldPersistTaps={CHAT_KEYBOARD_SHOULD_PERSIST_TAPS}
+                    keyboardOffset={keyboardGeometry.listOffset}
+                    freeze={freeze}
+                    {...tapDismiss}
+                    onStartReached={onStartReached}
+                    onEndReached={(): void => onPaginate('newer')}
+                    onScroll={syncViewportAndRead}
+                    onScrollBeginDrag={onScrollBeginDrag}
+                    onLoad={onListLoad}
+                    onFirstVisibleItemChanged={onFirstVisibleItemChanged}
+                    contentInsetEndAdjustment={composerReserve}
+                    onItemSizeChanged={onItemSizeChanged}
+                    {...(showOlderShimmer ? { ListHeaderComponent: ConversationSkeleton } : {})}
+                    style={LIST_STYLE}
+                  />
+                ) : null}
+              </KeyboardGestureArea>
+              <ConversationListCover
+                showSkeleton={showSkeleton}
+                showEmpty={showEmpty}
+                skeletonCount={surface.kind === 'channel' ? 4 : 5}
+                composerReserve={composerReserve}
               />
-            ) : null}
-          </KeyboardGestureArea>
-          <ConversationListCover
-            showSkeleton={showSkeleton}
-            showEmpty={showEmpty}
-            skeletonCount={surface.kind === 'channel' ? 4 : 5}
-            composerReserve={composerReserve}
-          />
+            </>
+          )}
         </View>
         <ConversationListDock
-          showJumpToLatest={showJumpToLatest}
+          showJumpToLatest={showJumpToLatest && !isErrorVisible(state)}
           composerReserve={composerReserve}
           onJumpToLatest={onJumpToLatest}
           composer={showSkeleton ? { ...composer, disabled: true } : composer}

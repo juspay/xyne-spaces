@@ -6,6 +6,7 @@ import { localMessageCreatedAt } from '../local/lookup';
 import { ChatConversationView } from './ChatConversationView';
 import { useChatOpen, useChatOpenWindow, type ChatOpenSession } from './useChatOpen';
 import { useOpenDebug } from '../observability/openDebug';
+import { useMarkThreadReadOnLeave } from '../read/useReadCursor';
 
 import type { ResolvedLocation } from '../intent/resolvedLocation';
 import type { Result } from '../intent/openIntent.types';
@@ -57,6 +58,10 @@ export function ChatConversation({
   onVisible,
 }: ChatConversationProps): ReactElement {
   const session = useChatOpen(intent, location);
+  useMarkThreadReadOnLeave(
+    intent.surface.channelId,
+    intent.surface.kind === 'channel' ? undefined : intent.surface.threadId,
+  );
   // Where a named message sits: from its landing target, else from the stored row.
   const anchored = session.target.kind === 'anchor';
   const anchorAt = session.target.kind === 'anchor' ? session.target.createdAt : 0;

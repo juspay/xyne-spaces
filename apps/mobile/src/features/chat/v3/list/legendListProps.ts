@@ -25,8 +25,10 @@ const MAINTAIN_SCROLL_AT_END_CHANNEL = {
   on: { dataChange: true, itemLayout: true, layout: true },
 } as const;
 
+// Instant, as v2's thread: an animated follow defers a short thread's end alignment when the
+// composer grows (the "Also send" row) and holds the root message behind it.
 const MAINTAIN_SCROLL_AT_END_THREAD = {
-  animated: true,
+  animated: false,
   on: { dataChange: false, itemLayout: true, layout: true },
 } as const;
 
@@ -63,7 +65,7 @@ export type LegendListConfig = {
   getFixedItemSize: (item: ChatRow) => number | undefined;
   itemsAreEqual: (previous: ChatRow, next: ChatRow) => boolean;
   maintainScrollAtEnd: {
-    animated: true;
+    animated: boolean;
     on: { dataChange: boolean; itemLayout: true; layout: true };
   };
   maintainScrollAtEndThreshold: number;

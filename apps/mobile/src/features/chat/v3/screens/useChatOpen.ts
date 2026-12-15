@@ -9,7 +9,11 @@ import type { ResolvedLocation } from '../intent/resolvedLocation';
 import { landingKeyForLocation } from '../intent/resolvedLocation';
 import { useExpandTowardTarget } from '../list/useExpandTowardTarget';
 import { reanchorTargetFor, targetFromState } from '../list/landing';
-import { classifyOpen, resolvedLocationForOpen } from '../machine/revealPolicy';
+import {
+  classifyOpen,
+  locationFailureEndsOpen,
+  resolvedLocationForOpen,
+} from '../machine/revealPolicy';
 import type { OpenAction } from '../machine/openActions';
 import { openReducer } from '../machine/openReducer';
 import { initFromIntent, type OpenState } from '../machine/openState';
@@ -69,6 +73,7 @@ export const useChatOpen = (
     initFromIntent(initialIntent, Date.now()),
   );
   const locationKeySeen = useRef<string | null>(null);
+  const failureShown = useRef<Result<ResolvedLocation, OpenFailure> | null>(null);
   const stateRef = useRef(state);
   stateRef.current = state;
   const traceRef = useRef<OpenTrace | null>(null);
@@ -120,14 +125,14 @@ export const useChatOpen = (
       dispatch({ type: 'open', intent, now: Date.now(), intentKey: intent.intentKey });
       return;
     }
-    if (location !== null && !location.ok) {
-      // A resolving timeout only ends an open that is still resolving (Open latest moves past it).
-      // A re-anchor that finds nothing (a deleted message) keeps the chat on screen where it is.
-      const isReanchor = state.status === 'ready';
-      if (!isReanchor && (location.error.reason !== 'timeout' || state.status === 'resolving')) {
-        dispatch({ type: 'fail', failure: location.error, intentKey: intent.intentKey });
-        return;
-      }
+    if (
+      location !== null &&
+      !location.ok &&
+      locationFailureEndsOpen(state.status, location.error, failureShown.current === location)
+    ) {
+      failureShown.current = location;
+      dispatch({ type: 'fail', failure: location.error, intentKey: intent.intentKey });
+      return;
     }
     if (state.status === 'resolving') {
       const resolved = resolvedLocationForOpen(intent, location);

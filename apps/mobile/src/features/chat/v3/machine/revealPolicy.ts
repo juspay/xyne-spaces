@@ -1,7 +1,8 @@
 import type { OpenIntent } from '../intent/openIntent.types';
 import type { ResolvedLocation } from '../intent/resolvedLocation';
 import { hasUnreadBoundary, landingKeyForLocation } from '../intent/resolvedLocation';
-import type { LandingTarget, ListMetrics } from './openState';
+import type { OpenFailure } from '../types/openFailure';
+import type { LandingTarget, ListMetrics, OpenState } from './openState';
 
 export const landingTargetFrom = (location: ResolvedLocation): LandingTarget => {
   if (location.anchor) {
@@ -86,3 +87,15 @@ export const landingKeyFor = (intent: OpenIntent, location?: ResolvedLocation | 
 
 export const isLandingConfirmed = (_target: LandingTarget, metrics: ListMetrics): boolean =>
   metrics.targetPlaced;
+
+/**
+ * Whether the location's failure ends the open. A re-anchor that finds nothing keeps the chat on
+ * screen; a resolving timeout only ends an open still resolving; and a failure already shown does
+ * not end the open again once Open latest moved past it.
+ */
+export const locationFailureEndsOpen = (
+  status: OpenState['status'],
+  failure: OpenFailure,
+  alreadyShown: boolean,
+): boolean =>
+  !alreadyShown && status !== 'ready' && (failure.reason !== 'timeout' || status === 'resolving');
