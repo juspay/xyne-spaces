@@ -61,6 +61,57 @@ const scanBody = {
   bucket: z.enum(['year', 'month']),
 };
 
+// ── The second brain for Claw (/vespaSearch/claw/brain/...) ──
+
+/**
+ * A brain document's fields as Vespa holds them; the backend drops every other field. Behind the
+ * encryption gateway the text fields (title, body, chunks, ...) are workspace-key ciphertext, which
+ * the answer step re-encrypts for Claw; `links` is then one ciphertext of the page's JSON link map.
+ */
+const brainText = z.union([z.string(), z.array(z.string())]);
+/** Which brains to read: the caller's calls, the channel wiki, or both (`all`, the default). */
+const brainScope = z.enum(['all', 'calls', 'channels']);
+const brainPageFields = {
+  docId: z.string(), slug: z.string(), title: z.string(), aliases: z.array(z.string()), pageType: z.string(),
+  kind: z.string(), date: z.number(), state: z.string(), folderIds: z.array(z.string()), oneLiner: z.string(),
+  status: z.string(), path: z.string(), updatedAt: z.number(),
+};
+/** A page as a search lists it (the `lean` summary). */
+export const brainPageHit = z.object({ relevance: z.number(), ...brainPageFields }).partial();
+/**
+ * A page in full: its body, and everything it refers to. The references are docIds:
+ * `links` (number -> docId, the pages its text links to), `partOf` (a track's project),
+ * `affects` / `causedBy` / `supersedes` / `participants` (an event's things, causes, replaced
+ * events and people). `sources` are the source spans its facts cite. `channelId` is set on a
+ * channel wiki page.
+ */
+export const brainPage = z
+  .object({
+    ...brainPageFields,
+    body: z.string(),
+    links: z.union([z.string(), z.record(z.string(), z.string())]),
+    sources: z.array(z.object({ sourceId: z.string(), span: z.string() }).partial()),
+    partOf: z.string(),
+    affects: brainText,
+    causedBy: brainText,
+    supersedes: brainText,
+    participants: brainText,
+    identifiers: brainText,
+    channelId: z.string(),
+  })
+  .partial();
+/** A page that refers to another, or is referred to: enough to name it. */
+const brainPageRef = z.object({ docId: z.string(), title: z.string(), pageType: z.string(), kind: z.string(), date: z.number() }).partial();
+/** A page with the pages that link to it (at most 8, or 100 with `full`), and how many do. */
+const brainPageRead = z.object({ page: brainPage, linkedFrom: z.array(brainPageRef), linkedFromTotal: z.number() });
+/** One chunk of a source: its text (a two-line header, then lines `L<a>-<b>` of the source) and that span. */
+const brainChunk = z.object({ text: z.string(), span: z.string() });
+const brainSourceFields = {
+  sourceId: z.string(), title: z.string(), synopsis: z.string(), origin: z.string(), url: z.string(),
+  folderIds: z.array(z.string()), ingestedAt: z.number(), channelId: z.string(),
+};
+const brainDocId = z.string().trim().min(1).max(200);
+
 // ── cmd+K search for the Claw MCP (/vespaSearch/claw) ──
 
 /** `/vespaSearch/claw`. Key order is the mount order. */
@@ -195,6 +246,95 @@ export const claw = route('/claw', {
           personalizationLastUpdated: z.number().optional(),
         })
         .nullable(),
+    }),
+  },
+  /**
+   * The second brain (the spaces-brain-* tools): the caller's own brain, found with a hybrid search
+   * (`keywords` matched word for word, `meaning` matched by its embedding). The backend adds the
+   * caller's workspace, org and access to every query; nothing here can name another owner.
+   * Off (ENABLE_BRAIN_SEARCH=false) every brain route answers 404.
+   */
+  brainSearch: {
+    method: 'POST',
+    path: '/brain/search',
+    body: z.object({
+      keywords: z.string().trim().min(1).max(500),
+      /** One sentence of what is wanted, embedded for the vector half; the keywords when absent. */
+      meaning: z.string().trim().max(2000).optional(),
+      /** A folder's docId or path: only pages and sources in it or its subfolders. */
+      folder: z.string().trim().min(1).max(500).optional(),
+      limit: z.number().int().min(1).max(20).optional(),
+      offset: z.number().int().min(0).max(200).optional(),
+      /** How many of the top pages to answer in full too (default 3; overview kinds are never opened). */
+      open: z.number().int().min(0).max(5).optional(),
+      /** Page docIds the caller already has: listed, never opened again. */
+      seen: z.array(brainDocId).max(100).optional(),
+      scope: brainScope.optional(),
+    }),
+    response: z.object({
+      success: z.literal(true),
+      /** The folder searched, by docId; null for the whole brain. */
+      folderId: z.string().nullable(),
+      totalCount: z.number(),
+      pages: z.array(brainPageHit),
+      /** The best sources (first page only), each with its best chunks. */
+      sources: z.array(z.object({ relevance: z.number(), ...brainSourceFields, chunks: z.array(brainChunk) }).partial()),
+      /** The top pages, opened (see `open`). */
+      opened: z.array(brainPageRead),
+    }),
+  },
+  /** One page in full, by docId, with the pages that link to it (8, or 100 with `full`). */
+  brainPage: {
+    method: 'GET',
+    path: '/brain/page',
+    query: z.object({ docId: brainDocId, full: z.enum(['true', 'false']).optional(), scope: brainScope.optional() }),
+    response: z.object({ success: z.literal(true) }).extend(brainPageRead.shape),
+  },
+  /**
+   * The titles of pages by docId or slug (at most 100): the pages a page refers to, which only the
+   * client can read (the references are encrypted). Unknown or unreadable ids are left out.
+   */
+  brainTitles: {
+    method: 'POST',
+    path: '/brain/titles',
+    body: z.object({ docIds: z.array(brainDocId).min(1).max(100), scope: brainScope.optional() }),
+    response: z.object({ success: z.literal(true), pages: z.array(brainPageRef) }),
+  },
+  /** The chunks of one raw source that cover lines `from`..`to` (at most 400 lines; the client numbers them). */
+  brainSource: {
+    method: 'GET',
+    path: '/brain/source',
+    query: z.object({
+      sourceId: brainDocId,
+      from: z.coerce.number().int().min(1).optional(),
+      to: z.coerce.number().int().min(1).optional(),
+      scope: brainScope.optional(),
+    }),
+    response: z.object({
+      success: z.literal(true),
+      source: z.object(brainSourceFields).partial(),
+      chunks: z.array(brainChunk),
+      from: z.number(),
+      to: z.number(),
+      /** The source's last line. */
+      total: z.number(),
+    }),
+  },
+  /** The caller's brain folders (at most 400), unsorted: their paths are encrypted until Claw opens them. */
+  brainFolders: {
+    method: 'GET',
+    path: '/brain/folders',
+    query: z.object({ scope: brainScope.optional() }),
+    response: z.object({
+      success: z.literal(true),
+      folders: z.array(
+        z
+          .object({
+            folderId: z.string(), name: z.string(), path: z.string(), kind: z.string(), parentId: z.string(),
+            ancestorIds: z.array(z.string()), createdAt: z.number(),
+          })
+          .partial(),
+      ),
     }),
   },
 });

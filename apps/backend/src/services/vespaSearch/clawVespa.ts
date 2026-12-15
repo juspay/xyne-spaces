@@ -857,6 +857,13 @@ const ENC_TWINS: Record<string, ReadonlySet<string>> = {
   user: new Set(['email', 'name']),
   memory: new Set(['chatSummary', 'rawContent', 'userQuery']),
   project: new Set(['description', 'name']),
+  // The second brain (clawBrain.ts): every hashed brain field has a twin, so none is hashed-only.
+  brain_page: new Set([
+    'affects', 'aliases', 'body', 'causedBy', 'embedText', 'identifiers', 'links', 'nameKeys', 'oneLiner', 'partOf', 'participants', 'path',
+    'slug', 'supersedes', 'title',
+  ]),
+  brain_source: new Set(['chunks', 'identifiers', 'origin', 'synopsis', 'title', 'url']),
+  brain_folder: new Set(['name', 'path']),
 };
 
 /** Fields the gateway hashes with no twin (config/hash-fields.json less enc-fields.json): their values are hashes. */
@@ -890,7 +897,7 @@ export interface AnswerPolicy {
 }
 
 /** One string value under the policy, or undefined to drop it. Throws when a twin is not ciphertext. */
-function guardString(field: string, v: string, policy: AnswerPolicy): string | undefined {
+export function guardString(field: string, v: string, policy: AnswerPolicy): string | undefined {
   if (policy.encrypted && HASHED_ONLY[policy.source]?.has(field)) return undefined;
   const twin = ENC_TWINS[policy.source]?.has(field) ?? false;
   if (twin && policy.dropSealed) return undefined;

@@ -2,12 +2,21 @@
  * Tool names of the Spaces MCP server (xyne-spaces-server), in its order.
  * xyne-spaces-tools-names.test.ts in the MCP service compares them with the tools.
  */
+import { SERVER_ENV } from "./env.js";
 
 /** The Vespa tools, listed right after the first tool. */
 export const SPACES_DIRECT_VESPA_TOOL_NAMES: readonly string[] = [
   "spaces-vespa-search",
   "spaces-corpus-scan",
   "spaces-evidence-pack",
+];
+
+/** The second brain's tools, listed after the Vespa tools when BRAIN_SEARCH is on. */
+export const SPACES_BRAIN_TOOL_NAMES: readonly string[] = [
+  "spaces-brain-search",
+  "spaces-brain-read-page",
+  "spaces-brain-read-source",
+  "spaces-brain-folders",
 ];
 
 /** Tools listed in every deployment. */
@@ -76,8 +85,8 @@ export const SPACES_BASE_TOOL_NAMES: readonly string[] = [
   "spaces-automation-agents",
 ];
 
-/** The tool names the Spaces MCP server lists. */
-export function spacesMcpToolNames(): string[] {
+/** The tool names the Spaces MCP server lists under this process's env. */
+export function spacesMcpToolNames(brainSearch: boolean = SERVER_ENV.brainSearch): string[] {
   const [first, ...rest] = SPACES_BASE_TOOL_NAMES;
-  return [...(first ? [first] : []), ...SPACES_DIRECT_VESPA_TOOL_NAMES, ...rest];
+  return [...(first ? [first] : []), ...SPACES_DIRECT_VESPA_TOOL_NAMES, ...(brainSearch ? SPACES_BRAIN_TOOL_NAMES : []), ...rest];
 }

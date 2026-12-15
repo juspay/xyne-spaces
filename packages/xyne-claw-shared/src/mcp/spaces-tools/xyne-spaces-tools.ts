@@ -77,6 +77,7 @@ import { isEncryptedBlob, type CanvasStoredContent } from "../canvas-blob.js";
 import { MAX_BULK_TICKETS } from "../bulk-tickets.js";
 import { esc, queryDirect, transformHit, type DirectSearchResponse } from "../vespa-direct.js";
 import { AREA_NAMES, AREA_ALIASES, describeAreasForPrompt } from "../vespa-search-areas.js";
+import { brainTools } from "./brain-tools.js";
 import { serversHost, type SpacesAttachmentIngestResult, type SpacesAttachmentSource } from "./host.js";
 import { SPACES_FACT_MAX_CHARS, type SpacesFacts } from "../protocol.js";
 import { configuredFetch, safeFetch } from "../safe-fetch.js";
@@ -9139,6 +9140,8 @@ export const tools: ToolDef[] = [
   spacesVespaSearch,
   spacesCorpusScan,
   spacesEvidencePack,
+  // The run's user's own second brain (BRAIN_SEARCH; the backend's ENABLE_BRAIN_SEARCH too).
+  ...(CONFIG.brainSearch ? brainTools : []),
   // Benchmark-only (EnterpriseRAG-Bench). Catalogued ONLY on the bench lane —
   // its handler already refused elsewhere, but listing it put a fictional-corpus
   // search tool in every real agent's palette.
