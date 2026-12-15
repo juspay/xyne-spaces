@@ -4,13 +4,22 @@ import {
   type E2EEOptions,
   EncryptionType,
   LocalAudioTrack,
+  ParticipantKind,
   Room,
   RoomEvent,
   TrackPublishOptions,
   TrackSource,
 } from "@livekit/rtc-node";
 import { log } from "./log.js";
-import { type ChatMessage, MEET_CHAT_TOPIC, meetChatKey, sealChatMessage } from "./meetChat.js";
+import {
+  type ChatMessage,
+  type ChatReply,
+  MEET_CHAT_REPLY_TOPIC,
+  MEET_CHAT_TOPIC,
+  meetChatKey,
+  openChatReply,
+  sealChatMessage,
+} from "./meetChat.js";
 
 /** Sample rate of the PCM the meeting page sends (see inpage/meet-capture.js). */
 export const CAPTURE_SAMPLE_RATE = 48_000;
@@ -56,6 +65,7 @@ export class LivekitPublisher {
   /** The key the meeting's chat travels under (meetChat.ts), once connected. Never log it. */
   private chatKey: Buffer | null = null;
   disconnected = false;
+  private onReply: ((reply: ChatReply) => void) | null = null;
 
   constructor(
     private readonly sessionId: string,
@@ -65,6 +75,27 @@ export class LivekitPublisher {
       this.disconnected = true;
       log.warn("livekit_disconnected", { sessionId, participant: label, reason: String(reason) });
     });
+    this.room.on(RoomEvent.DataReceived, (payload, participant, _kind, topic) => {
+      if (topic !== MEET_CHAT_REPLY_TOPIC || !this.onReply) return;
+      // Only the transcription agent answers: every attendee holds the call key, but LiveKit
+      // itself says which participant is an agent (a client can't claim that from its token).
+      if (participant?.kind !== ParticipantKind.AGENT) {
+        log.warn("meet_chat_reply_ignored", { sessionId, reason: "not_from_agent" });
+        return;
+      }
+      const room = this.room.name;
+      const reply = this.chatKey && room ? openChatReply(this.chatKey, room, payload) : null;
+      if (!reply) {
+        log.warn("meet_chat_reply_ignored", { sessionId, reason: "does_not_open" });
+        return;
+      }
+      this.onReply(reply);
+    });
+  }
+
+  /** `handler` gets each "@xyne" answer the agent sends (meetChat.ts), to post in the meeting. */
+  onChatReply(handler: (reply: ChatReply) => void): void {
+    this.onReply = handler;
   }
 
   /** Connects and publishes the audio track; `credentials` is awaited inside the queue. */

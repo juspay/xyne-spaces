@@ -25,12 +25,16 @@ from infra.agent_transit import check_config as check_agent_transit_config
 from transcription.sealed import AVAILABLE as TRANSCRIPT_SEALING_AVAILABLE
 from transcription.meet_chat import (
     BOT_IDENTITY_PREFIX as MEET_BOT_IDENTITY_PREFIX,
+    REPLY_TOPIC as MEET_CHAT_REPLY_TOPIC,
     TOPIC as MEET_CHAT_TOPIC,
     ChatPacketError,
     MeetChatStore,
     chat_key,
     open_chat_packet,
+    seal_reply,
 )
+from transcription.meet_chat_answers import MeetChatAnswerer
+from transcription.sealed import format_transcript
 from history import ConversationStore
 from ai import AISessionManager
 from orchestration import CleanupManager, ParticipantTracker, RoomLifecycle
@@ -288,6 +292,33 @@ async def entrypoint(ctx: JobContext):
     )
     meet_chat_key = chat_key(call_session.call_key) if call_session.call_key else None
 
+    async def send_meet_chat_reply(question: dict, answer: str) -> None:
+        """An "@xyne" answer, to the bot participant that sent the question, for it to post."""
+        if meet_chat_key is None:
+            return
+        payload = seal_reply(meet_chat_key, call_id, {"inReplyTo": question["id"], "to": question.get("sender") or "", "text": answer})
+        destination = [question["from"]] if question.get("from") else []
+        await ctx.room.local_participant.publish_data(
+            payload, reliable=True, topic=MEET_CHAT_REPLY_TOPIC, destination_identities=destination
+        )
+
+    def meet_transcript_so_far() -> str:
+        entries = transcription_storage.entries_so_far()
+        return format_transcript(entries) if entries else ""
+
+    # "@xyne" questions in that chat, answered from the meeting through the egress proxy (sealed
+    # both ways: transcription.meet_chat_answers). The backend decides whether it is on.
+    meet_chat_answers = MeetChatAnswerer(
+        call_id=call_id,
+        backend_url=config.backend_url,
+        api_key=config.transcription_agent_api_key,
+        transcript_key=transcript_key,
+        transcript_text=meet_transcript_so_far,
+        chat_text=meet_chat.formatted_so_far,
+        send_reply=send_meet_chat_reply,
+        enabled=meet_chat_key is not None,
+    )
+
     identified_storage = None
     if config.diarization_enabled:
         # Initialize identified transcript storage (parallel to primary, written with real names)
@@ -390,6 +421,7 @@ async def entrypoint(ctx: JobContext):
             return
         if meet_chat.add(message):
             logger.info(f"meet_chat_received | messages={meet_chat.message_count}")
+            meet_chat_answers.consider({**message, "from": sender.identity})
 
     # Handle AI voice toggle and control requests from frontend
     @ctx.room.on("data_received")
@@ -625,6 +657,7 @@ async def entrypoint(ctx: JobContext):
         conversation_store=conversation_store,
         additional_storages=[identified_storage] if identified_storage is not None else [],
         meet_chat=meet_chat,
+        meet_chat_answers=meet_chat_answers,
     )
     
     # Initialize room lifecycle manager
