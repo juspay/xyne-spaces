@@ -3,7 +3,6 @@ import { Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react
 import { scheduleOnRN } from 'react-native-worklets';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 
-import { black } from '@/src/design-system';
 import { cn } from '@/src/utils/cn';
 import { haptics } from '@/src/utils/haptics';
 
@@ -126,7 +125,7 @@ export function SegmentedControl<Id extends string>({
     >
       <Animated.View
         pointerEvents='none'
-        className={cn('absolute rounded-full', classNames.indicator)}
+        className={cn('absolute rounded-full shadow-spaces-surface', classNames.indicator)}
         style={[styles.indicator, indicatorStyle]}
       />
 
@@ -168,6 +167,5 @@ const styles = StyleSheet.create({
     top: PADDING,
     left: PADDING,
     height: HEIGHT,
-    boxShadow: `0px 1px 3px ${black[12]}`,
   },
 });

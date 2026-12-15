@@ -10,14 +10,12 @@ import {
   FILE_CARD_MIN_HEIGHT,
   FILE_CARD_PADDING,
   FILE_CARD_RADIUS,
-  FILE_CARD_SHADOW,
   FILE_CARD_TEXT_GAP,
 } from '../../constants/message-rows';
 import { fileCardSubtitle } from '../../model/composer-attachments';
 import { useConversationPalette } from '../conversation-palette';
 
 const CARD_STYLE = {
-  boxShadow: FILE_CARD_SHADOW,
   minHeight: FILE_CARD_MIN_HEIGHT,
   borderRadius: FILE_CARD_RADIUS,
   padding: FILE_CARD_PADDING,
@@ -54,7 +52,7 @@ export const FileCard = memo(function FileCard({
       accessibilityRole='button'
       accessibilityLabel={`Open ${fileName}`}
       onPress={handlePress}
-      className='flex-row items-center border border-spaces-border bg-spaces-background'
+      className='flex-row items-center border border-spaces-border bg-spaces-background shadow-spaces-surface'
       style={CARD_STYLE}
     >
       <File size={FILE_CARD_ICON_SIZE} color={muted} />

@@ -1,8 +1,8 @@
 import { Dimensions, ViewStyle } from 'react-native';
 import { Easing, interpolate } from 'react-native-reanimated';
-import { useCSSVariable, useUniwind } from 'uniwind';
+import { useCSSVariable } from 'uniwind';
 
-import { black, cssVar, white } from '@/src/design-system';
+import { cssVar } from '@/src/design-system';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
@@ -132,12 +132,6 @@ export type TabBarPalette = {
   icon: string;
   iconActive: string;
   activeIndicator: string;
-  /**
-   * The shadow under the glass: a 2.667dp shadow layer, 0.85dp down.
-   * Android's layer radius is a blur sigma of 0.577 × radius + 0.5; CSS blur is
-   * twice the sigma, hence about 4.1.
-   */
-  surfaceShadow: string;
   textPrimary: string;
   textSecondary: string;
   divider: string;
@@ -157,16 +151,12 @@ export function useTabBarPalette(): TabBarPalette {
   const [glass, muted, subtle, foreground, fill, separator] = useCSSVariable([
     ...PALETTE_VARIABLES,
   ]);
-  const { theme } = useUniwind();
-  // The glass shadow's colour, on the bar's own wider, softer geometry.
-  const shadowColor = theme === 'dark' ? white[2] : black[12];
 
   return {
     background: String(glass),
     icon: String(subtle),
     iconActive: String(foreground),
     activeIndicator: String(fill),
-    surfaceShadow: `0px 0.85px 4.1px 0px ${shadowColor}`,
     textPrimary: String(foreground),
     textSecondary: String(muted),
     divider: String(separator),

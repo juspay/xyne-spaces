@@ -14,7 +14,7 @@ import {
   THREAD_STRIP_PADDING,
   THREAD_STRIP_RADIUS,
 } from '../constants/conversation';
-import { FIXED_ROW_MAX_FONT_SCALE, ROW_SHADOW } from '../constants/interaction';
+import { FIXED_ROW_MAX_FONT_SCALE } from '../constants/interaction';
 import { useNow } from '../hooks/use-now';
 import { useSelfFace } from '../hooks/use-self-face';
 import { formatShortRelative } from '../model/message-time';
@@ -23,7 +23,6 @@ import { useConversationPalette } from './conversation-palette';
 import { OverlappingAvatars } from './overlapping-avatars';
 
 const STRIP_STYLE = {
-  boxShadow: ROW_SHADOW,
   height: THREAD_STRIP_HEIGHT,
   borderRadius: THREAD_STRIP_RADIUS,
   paddingHorizontal: THREAD_STRIP_PADDING,
@@ -60,7 +59,7 @@ export const ThreadStrip = memo(function ThreadStrip({
       accessibilityRole='button'
       accessibilityLabel={`Open thread, ${replyCountLabel(count)}`}
       onPress={onPress}
-      className='flex-row items-center border border-spaces-border bg-spaces-background'
+      className='flex-row items-center border border-spaces-border bg-spaces-background shadow-spaces-surface'
       style={STRIP_STYLE}
     >
       {repliers.length > 0 ? (

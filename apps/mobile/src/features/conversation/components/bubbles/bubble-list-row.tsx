@@ -11,7 +11,6 @@ import {
   BUBBLE_LIST_ROW_PADDING_LEFT,
   BUBBLE_LIST_ROW_PADDING_RIGHT,
   BUBBLE_LIST_TILE_SIZE,
-  BUBBLE_SHADOW,
 } from '../../constants/bubbles';
 import { MIN_TOUCH_TARGET } from '../../constants/interaction';
 import { bubbleLabel, type BubbleLook, type ParkedThread } from '../../model/bubbles';
@@ -46,7 +45,10 @@ export const BubbleListRow = memo(function BubbleListRow({
   const foreground = colorOf(useCSSVariable('--color-spaces-foreground'));
 
   return (
-    <View className='flex-row items-center bg-spaces-overlay' style={[styles.row, { width }]}>
+    <View
+      className='flex-row items-center bg-spaces-overlay shadow-spaces-overlay'
+      style={[styles.row, { width }]}
+    >
       <Pressable
         accessibilityRole='button'
         accessibilityLabel={`Open thread ${bubbleLabel(look)}`}
@@ -85,7 +87,6 @@ const styles = StyleSheet.create({
     paddingLeft: BUBBLE_LIST_ROW_PADDING_LEFT,
     paddingRight: BUBBLE_LIST_ROW_PADDING_RIGHT,
     columnGap: BUBBLE_LIST_ROW_GAP,
-    boxShadow: BUBBLE_SHADOW,
   },
   body: { columnGap: BUBBLE_LIST_ROW_GAP, alignSelf: 'stretch' },
   tile: { width: BUBBLE_LIST_TILE_SIZE, height: BUBBLE_LIST_TILE_SIZE },

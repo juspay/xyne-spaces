@@ -16,9 +16,6 @@ export const BUBBLE_LAND_TOP = 200;
 export const BUBBLE_BOTTOM_CLEARANCE = 112;
 /** With the keyboard up, the bubble keeps this far above it, clear of the composer. */
 export const BUBBLE_KEYBOARD_CLEARANCE = 72;
-/** Figma "Shadow / Float": 0 / 1 blur 3 at 7% and 0 / 6 blur 18 at 10%, #12141C. */
-export const BUBBLE_SHADOW =
-  '0px 1px 3px 0px rgba(18, 20, 28, 0.07), 0px 6px 18px 0px rgba(18, 20, 28, 0.1)';
 /** Its settle and its snap to a side. */
 export const BUBBLE_SPRING = { damping: 24, stiffness: 260 } as const;
 /** A fling adds this many seconds of its speed before the nearer side is picked. */
@@ -60,9 +57,6 @@ export const BUBBLE_WORKING_PADDING_Y = 8.5;
 export const BUBBLE_WORKING_DOT = 3;
 export const BUBBLE_WORKING_DOT_GAP = 2;
 export const BUBBLE_WORKING_STEP_MS = 300;
-/** The plate's shadow: 0 / 2 blur 6 at 4% and 0 / 1 blur 2 at 6%, #12141C. */
-export const BUBBLE_WORKING_SHADOW =
-  '0px 2px 6px 0px rgba(18, 20, 28, 0.04), 0px 1px 2px 0px rgba(18, 20, 28, 0.06)';
 /** A dimmed dot's opacity between its steps. */
 export const BUBBLE_WORKING_DIM = 0.35;
 /** "Answered": a 14 dot with a 1.5 ring in the background colour, top right. */

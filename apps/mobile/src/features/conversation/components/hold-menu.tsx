@@ -33,7 +33,6 @@ import { showMessageToast } from '@/src/utils/toast';
 
 import {
   HOLD_ANDROID_Z_INDEX,
-  HOLD_CARD_SHADOW,
   HOLD_ENTER_OFFSET,
   HOLD_FOCUS_SETTLE_MS,
   HOLD_MENU_ENTER_SCALE,
@@ -53,7 +52,6 @@ import {
   HOLD_REACTION_EMOJI_SIZE,
   HOLD_REACTION_SIZE,
   HOLD_REDUCED_MOTION_MS,
-  HOLD_SHADOW,
   HOLD_SIDE_INSET,
 } from '../constants/reactions';
 import { FIXED_ROW_MAX_FONT_SCALE } from '../constants/interaction';
@@ -380,7 +378,7 @@ export function HoldMenu({
                 ]}
               >
                 {/* The shadow sits outside the clip, which would otherwise cut it off on iOS. */}
-                <View className='bg-spaces-overlay' style={styles.cardShadow}>
+                <View className='bg-spaces-overlay shadow-spaces-overlay' style={styles.cardShadow}>
                   <View style={styles.cardFill}>
                     {/* Unconstrained, so it reports the copy's own height; the card clips a tall one. */}
                     <View style={styles.copy} onLayout={handleCopyLayout}>
@@ -401,7 +399,10 @@ export function HoldMenu({
                   railStyle,
                 ]}
               >
-                <View className='flex-row items-center bg-spaces-overlay' style={styles.rail}>
+                <View
+                  className='flex-row items-center bg-spaces-overlay shadow-spaces-overlay'
+                  style={styles.rail}
+                >
                   {/* Figma "Room / Reactions bar": six equal columns, then the 36 "more" plate. */}
                   {HOLD_QUICK_REACTIONS.map((emoji, index) => (
                     <Pressable
@@ -440,7 +441,7 @@ export function HoldMenu({
                 ]}
               >
                 <View
-                  className='bg-spaces-overlay'
+                  className='bg-spaces-overlay shadow-spaces-overlay'
                   style={[styles.menuShadow, { height: layout.menuHeight }]}
                 >
                   <View className='flex-1 overflow-hidden' style={styles.menuClip}>
@@ -500,19 +501,18 @@ export function ThreadHoldMenu(props: MessageActionsViewProps): ReactElement {
 
 const styles = StyleSheet.create({
   block: { position: 'absolute' },
-  cardShadow: { flex: 1, borderRadius: HOLD_RADIUS, boxShadow: HOLD_CARD_SHADOW },
+  cardShadow: { flex: 1, borderRadius: HOLD_RADIUS },
   cardFill: { flex: 1, borderRadius: HOLD_RADIUS, overflow: 'hidden' },
   copy: { position: 'absolute', top: 0, left: 0, right: 0 },
   rail: {
     height: HOLD_RAIL_HEIGHT,
     padding: HOLD_RAIL_PADDING,
     borderRadius: HOLD_RADIUS,
-    boxShadow: HOLD_SHADOW,
   },
   reaction: { height: HOLD_REACTION_SIZE },
   more: { width: HOLD_MORE_SIZE, height: HOLD_MORE_SIZE },
   emoji: { fontSize: HOLD_REACTION_EMOJI_SIZE },
-  menuShadow: { borderRadius: HOLD_RADIUS, boxShadow: HOLD_SHADOW },
+  menuShadow: { borderRadius: HOLD_RADIUS },
   menuClip: { borderRadius: HOLD_RADIUS },
   menuContent: { padding: HOLD_MENU_PADDING },
   menuRow: {

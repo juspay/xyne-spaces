@@ -1,4 +1,4 @@
-/** Floating trays: the tray card and rows, thread tool trays, scrim, tray shadow, nav bar gap. */
+/** Floating trays: the tray card and rows, thread tool trays, scrim, nav bar gap. */
 
 import { ICON_SIZE, RADIUS } from '@/src/design-system/tokens';
 
@@ -73,14 +73,3 @@ export const FLOATING_CARD_NAV_BAR_GAP = 8;
 
 /** The 20% black behind the "+" tray and other trays. */
 export const SCRIM_COLOR = 'rgba(0, 0, 0, 0.2)';
-/**
- * Figma "Shadow / Tray": #12141C at 26%, 0 / 18, blur 50. The
- * "+" tray, the hold menu's reaction bar and its action card all float on it.
- */
-export const TRAY_SHADOW = {
-  shadowColor: '#12141C',
-  shadowOpacity: 0.26,
-  shadowOffset: { width: 0, height: 18 },
-  shadowRadius: 50,
-  elevation: 24,
-} as const;

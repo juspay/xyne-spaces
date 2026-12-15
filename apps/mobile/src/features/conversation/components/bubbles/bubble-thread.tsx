@@ -1,7 +1,7 @@
 import { memo, type ReactElement } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-import { BUBBLE_RADIUS, BUBBLE_SHADOW, BUBBLE_SIZE } from '../../constants/bubbles';
+import { BUBBLE_RADIUS, BUBBLE_SIZE } from '../../constants/bubbles';
 import type { BubbleAgentState } from '../../model/bubbles';
 import { BubbleReadyDot, BubbleWorkingBadge } from './bubble-badges';
 import { BubbleFaces } from './bubble-faces';
@@ -21,7 +21,7 @@ export const BubbleThread = memo(function BubbleThread({
   agent,
 }: BubbleThreadProps): ReactElement {
   return (
-    <View className='bg-spaces-overlay' style={styles.tile}>
+    <View className='bg-spaces-overlay shadow-spaces-overlay' style={styles.tile}>
       <BubbleFaces faceIds={faceIds} tile='bubble' />
       {agent.kind === 'working' ? <BubbleWorkingBadge /> : null}
       {agent.kind === 'answered' ? <BubbleReadyDot /> : null}
@@ -34,6 +34,5 @@ const styles = StyleSheet.create({
     width: BUBBLE_SIZE,
     height: BUBBLE_SIZE,
     borderRadius: BUBBLE_RADIUS,
-    boxShadow: BUBBLE_SHADOW,
   },
 });

@@ -82,21 +82,8 @@ export const HOLD_MENU_ROW_PADDING_X = 10;
 export const HOLD_MENU_ROW_RADIUS = RADIUS.xl;
 export const HOLD_MENU_ROW_GAP = 12;
 export const HOLD_MENU_ICON_SIZE = ICON_SIZE.md;
-/**
- * Figma "Shadow / Pop": 0 / 1 blur 3 at 5% and 0 / 6 blur 18 at 10% black.
- * The hold menu's reaction rail and action card float on it.
- */
-export const HOLD_SHADOW =
-  '0px 1px 3px 0px rgba(0, 0, 0, 0.05), 0px 6px 18px 0px rgba(0, 0, 0, 0.10)';
 /** The rail's quick reactions (Figma "Hold a message"), the conversation UI's own set. */
 export const HOLD_QUICK_REACTIONS = ['👍', '🎯', '❤️', '👀', '🙏', '🔥'] as const;
-/**
- * The lifted message (Figma "The message, lifted"): 0 / 6 blur 18 at 10% and
- * 0 / 1 blur 3 at 5% black. It is as wide as the rail and the menu, so the
- * three line up.
- */
-export const HOLD_CARD_SHADOW =
-  '0px 6px 18px 0px rgba(0, 0, 0, 0.10), 0px 1px 3px 0px rgba(0, 0, 0, 0.05)';
 /** The lifted message may take at most this share of the free height. */
 export const HOLD_MAX_CARD_SHARE = 0.4;
 /** A scrolling menu never shrinks below this many rows. */

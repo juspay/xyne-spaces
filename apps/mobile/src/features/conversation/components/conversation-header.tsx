@@ -6,7 +6,7 @@ import { Stack } from 'expo-router';
 import { ArrowLeft, EllipsisVertical, Phone, type LucideIcon } from 'lucide-react-native';
 import { useCSSVariable } from 'uniwind';
 
-import { OPACITY, cssVar, useIsDark } from '@/src/design-system';
+import { OPACITY, cssVar } from '@/src/design-system';
 import { DropdownMenu } from '@/src/ui/dropdown-menu';
 import { CLOSE_DURATION } from '@/src/ui/dropdown-menu/motion';
 import { TAB_BAR_FADE_ALPHAS } from '@/src/features/bottom-navigation/constants';
@@ -26,7 +26,6 @@ import {
   CONVERSATION_HEADER_GLASS_FILL,
   CONVERSATION_HEADER_GLYPH_SIZE,
   CONVERSATION_HEADER_MORPH_MS,
-  CONVERSATION_HEADER_RIM,
   CONVERSATION_HEADER_TITLE_INSET,
 } from '../constants/conversation';
 
@@ -73,9 +72,8 @@ export function HeaderGlass({
   style,
   children,
 }: HeaderGlassProps): ReactElement {
-  const rim = CONVERSATION_HEADER_RIM[useIsDark() ? 'dark' : 'light'];
   return (
-    <View collapsable={false} style={[styles.glass, { width, boxShadow: rim.shadow }]}>
+    <View collapsable={false} className='shadow-spaces-glass' style={[styles.glass, { width }]}>
       <ChromeGlass radius={RADIUS} />
       <View style={[styles.glassContent, style]}>{children}</View>
     </View>

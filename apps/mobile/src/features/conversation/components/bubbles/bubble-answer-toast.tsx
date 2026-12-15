@@ -13,7 +13,6 @@ import { ChevronRight } from 'lucide-react-native';
 import { useCSSVariable } from 'uniwind';
 
 import {
-  BUBBLE_SHADOW,
   BUBBLE_TOAST_ENTER_MS,
   BUBBLE_TOAST_ENTER_OFFSET,
   BUBBLE_TOAST_EXIT_MS,
@@ -130,7 +129,10 @@ export const BubbleAnswerToast = memo(function BubbleAnswerToast({
       style={[styles.toast, { top, width }]}
     >
       <AgentGlow width={width} />
-      <View className='flex-row items-center bg-spaces-overlay' style={styles.pill}>
+      <View
+        className='flex-row items-center bg-spaces-overlay shadow-spaces-overlay'
+        style={styles.pill}
+      >
         <Pressable
           accessibilityRole='button'
           accessibilityLabel={`${who}. ${title}. Open thread`}
@@ -181,7 +183,6 @@ const styles = StyleSheet.create({
     borderRadius: BUBBLE_TOAST_HEIGHT / 2,
     paddingHorizontal: BUBBLE_TOAST_PADDING_X,
     columnGap: BUBBLE_TOAST_GAP,
-    boxShadow: BUBBLE_SHADOW,
   },
   body: { columnGap: BUBBLE_TOAST_GAP, alignSelf: 'stretch' },
 });

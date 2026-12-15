@@ -2,7 +2,7 @@ import { memo, type ReactElement } from 'react';
 import { StyleSheet, View } from 'react-native';
 import Animated, { useAnimatedStyle, type SharedValue } from 'react-native-reanimated';
 
-import { BUBBLE_BEHIND_DEPTHS, BUBBLE_SHADOW, BUBBLE_SIZE } from '../../constants/bubbles';
+import { BUBBLE_BEHIND_DEPTHS, BUBBLE_SIZE } from '../../constants/bubbles';
 
 type BubbleBehindProps = {
   /** 1 is the card right behind the bubble. */
@@ -44,7 +44,7 @@ export const BubbleBehind = memo(function BubbleBehind({
       style={[styles.slot, style]}
     >
       <View
-        className='bg-spaces-overlay'
+        className='bg-spaces-overlay shadow-spaces-overlay'
         style={{
           position: 'absolute',
           left: look.inset,
@@ -53,7 +53,6 @@ export const BubbleBehind = memo(function BubbleBehind({
           height: BUBBLE_SIZE - look.inset * 2,
           borderRadius: look.radius,
           opacity: look.opacity,
-          boxShadow: BUBBLE_SHADOW,
         }}
       />
     </Animated.View>

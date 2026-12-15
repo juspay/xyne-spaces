@@ -78,9 +78,6 @@ export const FILE_CARD_ICON_SIZE = ICON_SIZE.md;
 export const FILE_CARD_CHEVRON_SIZE = ICON_SIZE.sm;
 /** Between the file's name and the line under it: none, so a `body-sm` name over a `body-xs` line fills the 60. */
 export const FILE_CARD_TEXT_GAP = 0;
-/** Figma: 0 / 2 blur 3 at 4% and 0 / 1 blur 1 at 6%, #12141C. */
-export const FILE_CARD_SHADOW =
-  '0px 2px 3px 0px rgba(18, 20, 28, 0.04), 0px 1px 1px 0px rgba(18, 20, 28, 0.06)';
 
 /**
  * Photos in a message (Figma "Photos in a message", 14 Oct): a flat grid at

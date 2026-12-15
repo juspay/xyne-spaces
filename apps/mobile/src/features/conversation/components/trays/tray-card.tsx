@@ -57,7 +57,6 @@ import {
   TRAY_PADDING_BOTTOM,
   TRAY_RADIUS,
   TRAY_SECTION_GAP,
-  TRAY_SHADOW,
   TRAY_SIDE_INSET,
   TRAY_TOP_GAP,
 } from '../../constants/trays';
@@ -317,7 +316,7 @@ export function TrayCard({
         <View style={frameStyle} pointerEvents='box-none'>
           <GestureDetector gesture={gestures.drag}>
             <Animated.View
-              className='bg-spaces-overlay'
+              className='bg-spaces-overlay shadow-spaces-overlay'
               style={[styles.card, cardFrameStyle, cardStyle]}
               onLayout={handleCardLayout}
               accessibilityViewIsModal
@@ -405,7 +404,7 @@ export function TrayCardSection({ last, children }: TrayCardSectionProps): React
 
 const styles = StyleSheet.create({
   frame: { ...StyleSheet.absoluteFill, justifyContent: 'flex-end' },
-  card: { flexShrink: 1, ...TRAY_SHADOW },
+  card: { flexShrink: 1 },
   clip: { flexShrink: 1, overflow: 'hidden' },
   header: {
     minHeight: TRAY_HEADER_HEIGHT,
