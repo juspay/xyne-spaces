@@ -308,11 +308,25 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
           const scoped = async () => {
           const ctx = getContextOrNull();
           const ws = currentWorkspaceId();
+          // A global table (no workspaceId and no orgId) has nothing to scope by, so it needs no
+          // context: listed in TENANT_KEY_EXCLUDED_MODELS or declaring UnscopedACL.
+          if (
+            !ctx &&
+            model &&
+            !isWorkspaceScopedModel(model) &&
+            !ORG_MODELS.has(model.toLowerCase()) &&
+            (isListedUnscopedModel(model) || declaresUnscoped(toCamel(model), base))
+          ) {
+            countNotAttached(model, operation, 'no_context');
+            return query(args);
+          }
           // Raw queries carry no model and are handled by their call sites.
           if (!ws || !model) {
-            // `system` is intentional; anything else reaching here has no scope to apply.
-            if (ctx && ctx.actor !== 'system')
-              denyUnscoped(model, operation, 'no-workspace');
+            // `system` is intentional; anything else reaching here has no scope to apply. No context
+            // at all is refused too: every caller must open one (request, inWorkspace, asService,
+            // asSystem).
+            if (!ctx || ctx.actor !== 'system')
+              denyUnscoped(model, operation, ctx ? 'no-workspace' : 'no-context');
             countNotAttached(
               model ?? 'unknown',
               operation,

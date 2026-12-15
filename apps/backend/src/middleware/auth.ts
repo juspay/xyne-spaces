@@ -7,6 +7,7 @@ import { workspaceTokenCookieName, LAST_WORKSPACE_COOKIE } from '../services/acc
 import { authSessionService } from '../services/authSessionService';
 import { bearerToken, isSessionJwt } from './bearerToken';
 import { db } from '@/database/client';
+import { inWorkspace } from '@/bypassAcl/base';
 import '../types/express';
 import { config } from '@/config/env';
 import {
@@ -140,7 +141,12 @@ export class AuthMiddleware {
         return;
       }
 
-      const [user, orgMember] = await Promise.all([
+      // The token is verified: scope the lookups to the workspace it was issued for.
+      const [user, orgMember] = await inWorkspace(
+        ['User', 'OrgMember'],
+        'auth: load the token\'s user and org member, scoped to the token\'s workspace',
+        { userId: payload.sub, workspaceId: payload.workspaceId },
+        async () => await Promise.all([
         db.user.findUnique({
           where: { id: payload.sub },
           select: {
@@ -161,7 +167,8 @@ export class AuthMiddleware {
           where: { memberId: payload.memberId },
           select: { role: true, leftAt: true },
         }),
-      ]);
+      ]),
+      );
 
       if (!user || !orgMember || user.workspaceId !== payload.workspaceId || user.orgMemberId !== payload.memberId) {
         logger.warn(`${logPrefix} Token valid, but user or org member not found`, { tokenPreview, tokenSub: payload.sub });

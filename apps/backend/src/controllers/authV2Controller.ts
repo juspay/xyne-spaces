@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import { asService } from '@/bypassAcl/base';
 import { revokeClawDevices } from '@/services/clawAgentService';
 import { CodeChallengeMethod, OAuth2Client } from 'google-auth-library';
 import { signPendingAuthToken, verifyPendingAuthToken } from '@/utils/pendingAuthToken';
@@ -1532,54 +1533,65 @@ export class AuthV2Controller {
 
       logger.info(`[LOGIN-WORKSPACE] User ${oauthUserData.email} logging into workspace ${workspaceId} via ${provider} (platform=${platform})`);
 
-      // Create workspace-scoped user (or get existing)
-      const { user: workspaceUser, isNewUser } = await this.userService.createOrGetWorkspaceUser({
-        providerUserId: (oauthUserData.providerUserId || oauthUserData.googleId)!,
-        email: oauthUserData.email,
-        name: oauthUserData.name,
-        picture: oauthUserData.picture,
+      // The workspace is chosen (workspaceId from the request): everything from here runs inside
+      // that workspace's scope.
+      const { workspaceUser, isNewUser, login, orgRole, selfDmChannelId, workspace } = await asService(
+        ['User', 'UserPresence', 'Channel', 'AuthSession', 'OrgMember'],
+        'login-workspace: create or load the member\'s user in the chosen workspace and issue the session',
+        'login-workspace',
         workspaceId,
-        authProvider: provider,
-      });
+        async () => {
+          // Create workspace-scoped user (or get existing)
+          const { user: workspaceUser, isNewUser } = await this.userService.createOrGetWorkspaceUser({
+            providerUserId: (oauthUserData.providerUserId || oauthUserData.googleId)!,
+            email: oauthUserData.email,
+            name: oauthUserData.name,
+            picture: oauthUserData.picture,
+            workspaceId,
+            authProvider: provider,
+          });
 
-      // Check if user is inactive or has left the workspace
-      if (workspaceUser.status === UserStatus.INACTIVE || workspaceUser.leftAt !== null) {
-        logger.warn(`[LOGIN-WORKSPACE] Workspace login rejected (platform=${platform}, provider=${provider}, workspaceId=${workspaceId}, reason=user_inactive)`);
-        throw new ContractError(403, {
-          error: 'User inactive',
-          message: 'Your account has been deactivated or you have left this workspace'
-        });
-      }
+          // Check if user is inactive or has left the workspace
+          if (workspaceUser.status === UserStatus.INACTIVE || workspaceUser.leftAt !== null) {
+            logger.warn(`[LOGIN-WORKSPACE] Workspace login rejected (platform=${platform}, provider=${provider}, workspaceId=${workspaceId}, reason=user_inactive)`);
+            throw new ContractError(403, {
+              error: 'User inactive',
+              message: 'Your account has been deactivated or you have left this workspace'
+            });
+          }
 
-      // Ensure user presence for workspace-scoped user
-      await this.userService.ensureUserPresence(workspaceUser.id, workspaceId);
-      const selfDmChannelId = await this.ensureSelfDmForUser(workspaceUser.id, workspaceId);
+          // Ensure user presence for workspace-scoped user
+          await this.userService.ensureUserPresence(workspaceUser.id, workspaceId);
+          const selfDmChannelId = await this.ensureSelfDmForUser(workspaceUser.id, workspaceId);
 
-      const workspace = await getWorkspaceLandingChannelData(workspaceId);
+          const workspace = await getWorkspaceLandingChannelData(workspaceId);
 
-      // Auth session (xs) + JWT cookies; supersedes any session the callback auto-login issued.
-      const login = await completeLogin(input, reply, {
-        user: { ...workspaceUser, workspaceId },
-        loginMethod: isAutoLogin ? 'AUTO_LOGIN' : (provider as AuthProvider),
-        providerTokens: {
-          refreshToken: pendingRefreshToken,
-          accessToken: pendingAccessToken,
-          accessTokenExpiry: pendingAccessTokenExpiry,
+          // Auth session (xs) + JWT cookies; supersedes any session the callback auto-login issued.
+          const login = await completeLogin(input, reply, {
+            user: { ...workspaceUser, workspaceId },
+            loginMethod: isAutoLogin ? 'AUTO_LOGIN' : (provider as AuthProvider),
+            providerTokens: {
+              refreshToken: pendingRefreshToken,
+              accessToken: pendingAccessToken,
+              accessTokenExpiry: pendingAccessTokenExpiry,
+            },
+          });
+
+          const isProduction = config.env === 'production';
+          setOnboardingCookie(reply, isNewUser, {
+            secure: isProduction,
+            sameSite: 'strict' as const,
+          });
+          if (isNewUser) {
+            logger.info(`[LOGIN-WORKSPACE] Set is_new_user cookie for new user: ${workspaceUser.email}`);
+          }
+
+          const orgRole = workspaceUser.orgMemberId
+            ? (await this.userService.getOrgRole(workspaceUser.orgMemberId)) ?? ''
+            : '';
+          return { workspaceUser, isNewUser, login, orgRole, selfDmChannelId, workspace };
         },
-      });
-
-      const isProduction = config.env === 'production';
-      setOnboardingCookie(reply, isNewUser, {
-        secure: isProduction,
-        sameSite: 'strict' as const,
-      });
-      if (isNewUser) {
-        logger.info(`[LOGIN-WORKSPACE] Set is_new_user cookie for new user: ${workspaceUser.email}`);
-      }
-
-      const orgRole = workspaceUser.orgMemberId
-        ? (await this.userService.getOrgRole(workspaceUser.orgMemberId)) ?? ''
-        : '';
+      );
 
       // Clear pending auth cookie and return success
       if (pendingTokenKey) {
