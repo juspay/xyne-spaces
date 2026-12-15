@@ -22,6 +22,11 @@ export type FlagDefinition = {
    */
   readonly requires?: string;
   /**
+   * Flag that takes this one's place while on: the switch is greyed out and this one is not
+   * used, whatever storage holds.
+   */
+  readonly overriddenBy?: string;
+  /**
    * Changing it changes the route tree, so applying it remounts the protected
    * shell. Everything else is read where it renders and swaps in place.
    */
@@ -38,8 +43,9 @@ export const FLAGS = {
     remountsShell: true,
   },
   'chat.v3': {
-    label: 'Chat v3',
-    description: 'The rewritten chat screens. Leave and reopen a conversation after changing this.',
+    label: 'Chat v3 (local-first)',
+    description:
+      'Chats read and save messages on this device first, then sync. Classic look for now. Leave and reopen a conversation after changing this.',
     default: false,
     removeBy: '2026-12-31',
   },
@@ -90,6 +96,8 @@ export const FLAGS = {
     // The new room header has no in-chat search field of its own yet; it
     // ships with the new shell like the other redesigned screens.
     requires: 'ui.shell',
+    // Chat v3 has its own screens, in the classic look, so this one is not used while it is on.
+    overriddenBy: 'chat.v3',
     // Mounts the parked-thread bubbles, which the shell reads once per mount.
     remountsShell: true,
   },
@@ -116,6 +124,12 @@ export function isFlagKey(value: string): value is FlagKey {
 export function parentFlag(key: FlagKey): FlagKey | undefined {
   const parent = (FLAGS[key] as FlagDefinition).requires;
   return parent !== undefined && isFlagKey(parent) ? parent : undefined;
+}
+
+/** The flag whose being on means this one is not used, if any. */
+export function overridingFlag(key: FlagKey): FlagKey | undefined {
+  const flag = (FLAGS[key] as FlagDefinition).overriddenBy;
+  return flag !== undefined && isFlagKey(flag) ? flag : undefined;
 }
 
 /** Whether applying a change to this flag remounts the protected shell. */
