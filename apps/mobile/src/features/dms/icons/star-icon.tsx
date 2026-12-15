@@ -1,11 +1,13 @@
 import * as React from 'react';
 import Svg, { Path, type SvgProps } from 'react-native-svg';
 
+import { ICON_SIZE } from '@/src/design-system';
+
 export const STAR_COLOR = '#F5B301';
 
 function StarIcon({
-  width = 16,
-  height = 16,
+  width = ICON_SIZE.sm,
+  height = ICON_SIZE.sm,
   color = STAR_COLOR,
   strokeWidth = 1.26667,
   ...props

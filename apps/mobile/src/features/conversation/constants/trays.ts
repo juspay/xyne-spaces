@@ -59,7 +59,7 @@ export const TRAY_ROW_AVATAR_SIZE = 32;
 export const TRAY_PILL_HEIGHT = 28;
 export const TRAY_PILL_PADDING_X = 12;
 export const TRAY_PILL_GAP = 8;
-export const TRAY_PILL_ICON_SIZE = 12;
+export const TRAY_PILL_ICON_SIZE = ICON_SIZE.xs;
 export const TRAY_NOTE_PADDING_X = 8;
 export const TRAY_LIST_LIMIT = 100;
 /** A tray's text field grows with its words to about four lines, then scrolls. */

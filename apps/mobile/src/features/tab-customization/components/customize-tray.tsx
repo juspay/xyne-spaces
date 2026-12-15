@@ -4,7 +4,7 @@ import { useSharedValue } from 'react-native-reanimated';
 import { useCSSVariable } from 'uniwind';
 import { X } from 'lucide-react-native';
 
-import { cssVar, FONTS, TEXT_STYLE } from '@/src/design-system';
+import { ICON_SIZE, cssVar, FONTS, TEXT_STYLE } from '@/src/design-system';
 import {
   fromDragOrder,
   peekTabLayout,
@@ -102,7 +102,7 @@ export function CustomizeTrayView(): ReactElement {
           onPress={cancel}
           style={[styles.close, { backgroundColor: rowFill }]}
         >
-          <X size={18} color={foreground} />
+          <X size={ICON_SIZE.md} color={foreground} />
         </Pressable>
         <Text style={[styles.title, { color: foreground }]}>Customize</Text>
         {/* Balances the close button so the title stays optically centred. */}

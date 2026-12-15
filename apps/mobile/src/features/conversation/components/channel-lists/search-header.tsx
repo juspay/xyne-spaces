@@ -32,7 +32,6 @@ const CLOSE = { duration: 260, easing: Easing.bezier(0.23, 1, 0.32, 1) } as cons
 /** The field keeps this much room from back. */
 const FIELD_GAP = 8;
 const RADIUS = GLASS_BUTTON_SIZE / 2;
-const CLEAR_SIZE = 18;
 
 type SearchHeaderProps = {
   title: string;
@@ -164,7 +163,7 @@ export function SearchHeader({
                 hitSlop={8}
                 style={styles.clear}
               >
-                <X size={CLEAR_SIZE} color={muted} strokeWidth={2.2} />
+                <X size={ICON_SIZE.md} color={muted} strokeWidth={2.2} />
               </Pressable>
             ) : null}
           </Animated.View>

@@ -4,7 +4,7 @@ import type { ReactElement } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
-import { RADIUS, cssVar } from '@/src/design-system';
+import { ICON_SIZE, RADIUS, cssVar } from '@/src/design-system';
 
 import { LIST_LINE_LEADING } from './list-line';
 
@@ -36,7 +36,7 @@ export function LetterTile({
           contentFit='contain'
         />
       ) : Icon ? (
-        <Icon size={22} color={subtle} strokeWidth={1.75} />
+        <Icon size={ICON_SIZE.lg} color={subtle} strokeWidth={1.75} />
       ) : (
         <Text className='text-h1 font-normal text-spaces-subtle'>{letter}</Text>
       )}

@@ -106,7 +106,7 @@ type DropdownMenuProps = {
  * ```tsx
  * <DropdownMenu>
  *   <DropdownMenu.Trigger accessibilityLabel='More'>
- *     <EllipsisVertical size={22} color={foreground} />
+ *     <EllipsisVertical size={ICON_SIZE.lg} color={foreground} />
  *   </DropdownMenu.Trigger>
  *   <DropdownMenu.Content>
  *     <DropdownMenu.Item icon={Share} onSelect={share}>Share</DropdownMenu.Item>

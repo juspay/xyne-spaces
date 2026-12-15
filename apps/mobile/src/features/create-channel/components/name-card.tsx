@@ -4,7 +4,7 @@ import { ActivityIndicator, StyleSheet, Text, TextInput, View } from 'react-nati
 import Animated from 'react-native-reanimated';
 import { useCSSVariable } from 'uniwind';
 
-import { cssVar, FONTS, TEXT_STYLE, tileGradient } from '@/src/design-system';
+import { ICON_SIZE, cssVar, FONTS, TEXT_STYLE, tileGradient } from '@/src/design-system';
 import { SettingsCard } from '@/src/features/settings/settings-list';
 import { HashIcon } from '@/src/ui/icons';
 
@@ -49,7 +49,7 @@ export function NameCard({
     <SettingsCard>
       <View style={styles.row}>
         <View style={[styles.tile, { backgroundColor: accent }]}>
-          <HashIcon size={28} color={onAccent} strokeWidth={2.2} />
+          <HashIcon size={ICON_SIZE.xl} color={onAccent} strokeWidth={2.2} />
         </View>
         <Animated.View style={[styles.field, shakeAnimatedStyle]}>
           <TextInput
@@ -96,7 +96,7 @@ function HandleLine({
       </Text>
       {status === 'checking' ? <ActivityIndicator size='small' color={muted} /> : null}
       {status === 'available' ? (
-        <Check size={15} color={AVAILABLE_COLOR} strokeWidth={2.6} />
+        <Check size={ICON_SIZE.sm} color={AVAILABLE_COLOR} strokeWidth={2.6} />
       ) : null}
       {note !== null ? (
         <Text

@@ -15,6 +15,7 @@ import {
   useLiveSyncStatus,
   type LiveSyncStatus,
 } from '@/src/components/connection-status-sheet/use-live-sync-status';
+import { ICON_SIZE } from '@/src/design-system';
 import { Tray } from '@/src/ui/tray';
 import { cn } from '@/src/utils/cn';
 import { haptics } from '@/src/utils/haptics';
@@ -132,7 +133,7 @@ function LiveSyncView({
           className='mt-4 flex-row items-center justify-center gap-2 rounded-full bg-spaces-accent active:opacity-pressed'
           style={{ height: BUTTON_HEIGHT }}
         >
-          <RefreshCw size={17} color={onAccent} strokeWidth={2.4} />
+          <RefreshCw size={ICON_SIZE.md} color={onAccent} strokeWidth={2.4} />
           <Text className='text-h4 font-semibold' style={{ color: onAccent }}>
             Refresh
           </Text>

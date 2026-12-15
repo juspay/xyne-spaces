@@ -151,7 +151,7 @@ export function ActivityPeopleView(): ReactElement {
       <BackHeader title={title} onBack={goBack} />
 
       <View className='h-11 flex-row items-center rounded-field bg-spaces-surface px-4'>
-        <Search size={18} color={muted} strokeWidth={2} />
+        <Search size={ICON_SIZE.md} color={muted} strokeWidth={2} />
         <TextInput
           value={query}
           onChangeText={setQuery}
@@ -179,7 +179,7 @@ export function ActivityPeopleView(): ReactElement {
               className='items-center justify-center rounded-full border border-dashed border-spaces-muted'
               style={{ width: AVATAR_SIZE, height: AVATAR_SIZE }}
             >
-              <Icon size={18} color={muted} strokeWidth={2} />
+              <Icon size={ICON_SIZE.md} color={muted} strokeWidth={2} />
             </View>
           }
           onPress={() => choose(null)}

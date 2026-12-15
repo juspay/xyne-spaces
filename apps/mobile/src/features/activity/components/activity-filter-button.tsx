@@ -10,7 +10,7 @@ import { cssVar } from '@/src/design-system';
 import { TAB_OVERLAY_PORTAL_HOST } from '@/src/components/tab-pager/tab-overlay-portal';
 import { useSpacesTabBarHeight } from '@/src/features/bottom-navigation';
 import {
-  ICON_SIZE,
+  TAB_ICON_SIZE,
   ACTION_BUTTON_RADIUS,
   ACTION_BUTTON_SIZE,
   TAB_BAR_HORIZONTAL_PADDING,
@@ -71,7 +71,7 @@ export function ActivityFilterButton(): ReactElement | null {
             right: TAB_BAR_HORIZONTAL_PADDING,
           }}
         >
-          <SlidersHorizontal size={ICON_SIZE} color={onAccent} strokeWidth={2} />
+          <SlidersHorizontal size={TAB_ICON_SIZE} color={onAccent} strokeWidth={2} />
           <ActiveCount />
         </Pressable>
       </View>

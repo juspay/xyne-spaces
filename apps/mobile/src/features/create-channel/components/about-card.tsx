@@ -10,7 +10,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useCSSVariable } from 'uniwind';
 
-import { cssVar, FONTS, TEXT_STYLE } from '@/src/design-system';
+import { ICON_SIZE, cssVar, FONTS, TEXT_STYLE } from '@/src/design-system';
 import { SettingsCard, SettingsTextField } from '@/src/features/settings/settings-list';
 import { SETTINGS_TEXT_INSET } from '@/src/features/settings/constants';
 import { haptics } from '@/src/utils/haptics';
@@ -93,7 +93,7 @@ function TagsField(): ReactElement {
               style={styles.tag}
             >
               <Text className='text-body-xs font-normal text-spaces-foreground'>{tag}</Text>
-              <X size={12} color={muted} strokeWidth={2.4} />
+              <X size={ICON_SIZE.xs} color={muted} strokeWidth={2.4} />
             </Pressable>
           </Animated.View>
         ))}

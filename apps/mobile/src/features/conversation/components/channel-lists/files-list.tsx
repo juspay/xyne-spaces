@@ -6,7 +6,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
 import { openAttachmentsViewer } from '@/src/components/attachments-viewer/utils/openAttachmentsViewer';
-import { RADIUS, cssVar, white } from '@/src/design-system';
+import { ICON_SIZE, RADIUS, cssVar, white } from '@/src/design-system';
 import { useMtlsImage } from '@/src/hooks/useMtlsImage';
 import { useMtlsThumbnail } from '@/src/hooks/useMtlsThumbnail';
 import { useQuery } from '@/src/hooks/useQuery';
@@ -209,7 +209,7 @@ function VideoThumb({ file }: { file: Attachment }): ReactElement {
       <Picture uri={uri} id={file.id} />
       <View className='absolute inset-0 items-center justify-center'>
         <View className='size-6 items-center justify-center rounded-full bg-black/55'>
-          <Play size={11} color={white[100]} fill={white[100]} />
+          <Play size={ICON_SIZE.xs} color={white[100]} fill={white[100]} />
         </View>
       </View>
     </View>

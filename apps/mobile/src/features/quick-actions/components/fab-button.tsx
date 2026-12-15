@@ -11,7 +11,7 @@ import { useCSSVariable } from 'uniwind';
 
 import { cssVar } from '@/src/design-system';
 import {
-  ICON_SIZE,
+  TAB_ICON_SIZE,
   ACTION_BUTTON_RADIUS,
   ACTION_BUTTON_SIZE,
   TAB_BAR_HORIZONTAL_PADDING,
@@ -61,7 +61,7 @@ export function FabButton({ isOpen }: { isOpen: SharedValue<boolean> }): ReactEl
       }}
     >
       <Animated.View style={iconStyle}>
-        <Plus size={ICON_SIZE} color={onAccent} strokeWidth={2} />
+        <Plus size={TAB_ICON_SIZE} color={onAccent} strokeWidth={2} />
       </Animated.View>
     </AnimatedPressable>
   );

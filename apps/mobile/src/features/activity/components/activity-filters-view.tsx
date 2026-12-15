@@ -195,7 +195,7 @@ function PersonRow(): ReactElement {
               <Icon size={ICON_SIZE.md} color={foreground} strokeWidth={2} />
             )
           }
-          trailing={<ChevronRight size={18} color={muted} strokeWidth={2} />}
+          trailing={<ChevronRight size={ICON_SIZE.md} color={muted} strokeWidth={2} />}
           onPress={() => setActivityTrayView('people')}
         />
       </View>

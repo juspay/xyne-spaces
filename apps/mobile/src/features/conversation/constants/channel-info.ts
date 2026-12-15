@@ -37,7 +37,7 @@ export const CHANNEL_INFO_ACTION_ICON_SIZE = ICON_SIZE.md;
 export const CHANNEL_INFO_ACTION_INNER_GAP = 6;
 export const CHANNEL_INFO_ACTION_LABEL_LINE_HEIGHT = 14;
 /** The Call plate's chevron, 2 after its label. */
-export const CHANNEL_INFO_ACTION_CHEVRON_SIZE = 12;
+export const CHANNEL_INFO_ACTION_CHEVRON_SIZE = ICON_SIZE.xs;
 export const CHANNEL_INFO_ACTION_CHEVRON_GAP = 2;
 /** A press: in to 96% fast, back out with a little overshoot. */
 export const CHANNEL_INFO_ACTION_PRESSED_SCALE = 0.96;

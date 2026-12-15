@@ -13,14 +13,14 @@ import Animated, {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
-import { FONTS, TEXT_STYLE } from '@/src/design-system';
+import { FONTS, ICON_SIZE, TEXT_STYLE } from '@/src/design-system';
 import { haptics } from '@/src/utils/haptics';
 
 import { ChevronsIcon } from '../icons';
 
 import {
   HOVER_FADE,
-  ICON_SIZE,
+  TAB_ICON_SIZE,
   NAV_ICON_STROKE_WIDTH,
   INDICATOR_FADE,
   INDICATOR_INSET,
@@ -37,7 +37,7 @@ import {
 import { BadgeCutout } from './badge-cutout';
 import { navIcon, type NavIcon } from './nav-icon';
 
-const CHEVRON_BADGE_SIZE = 13;
+const CHEVRON_BADGE_SIZE = ICON_SIZE.xs;
 const ICON_SWAP = { duration: 280, easing: Easing.out(Easing.cubic) } as const;
 const ChevronBadgeIcon = navIcon(ChevronsIcon);
 
@@ -245,7 +245,11 @@ export const TabIcon = memo(function TabIcon({
           {isMenuTab ? (
             <>
               <Animated.View pointerEvents='none' style={[styles.stackedIcon, restIconStyle]}>
-                <Icon size={ICON_SIZE} color={palette.icon} strokeWidth={NAV_ICON_STROKE_WIDTH} />
+                <Icon
+                  size={TAB_ICON_SIZE}
+                  color={palette.icon}
+                  strokeWidth={NAV_ICON_STROKE_WIDTH}
+                />
               </Animated.View>
               {DestinationIcon ? (
                 <Animated.View
@@ -253,7 +257,7 @@ export const TabIcon = memo(function TabIcon({
                   style={[styles.stackedIcon, destinationIconStyle]}
                 >
                   <DestinationIcon
-                    size={ICON_SIZE}
+                    size={TAB_ICON_SIZE}
                     color={palette.iconActive}
                     strokeWidth={NAV_ICON_STROKE_WIDTH}
                   />
@@ -268,11 +272,15 @@ export const TabIcon = memo(function TabIcon({
           ) : (
             <BadgeCutout badgeWidth={badgeLabel === null ? null : badgeWidth}>
               <Animated.View pointerEvents='none' style={[styles.stackedIcon, restColorStyle]}>
-                <Icon size={ICON_SIZE} color={palette.icon} strokeWidth={NAV_ICON_STROKE_WIDTH} />
+                <Icon
+                  size={TAB_ICON_SIZE}
+                  color={palette.icon}
+                  strokeWidth={NAV_ICON_STROKE_WIDTH}
+                />
               </Animated.View>
               <Animated.View pointerEvents='none' style={[styles.stackedIcon, activeColorStyle]}>
                 <Icon
-                  size={ICON_SIZE}
+                  size={TAB_ICON_SIZE}
                   color={palette.iconActive}
                   strokeWidth={NAV_ICON_STROKE_WIDTH}
                 />
@@ -321,8 +329,8 @@ const styles = StyleSheet.create({
     borderRadius: PILL_BORDER_RADIUS,
   },
   iconWrapper: {
-    width: ICON_SIZE,
-    height: ICON_SIZE,
+    width: TAB_ICON_SIZE,
+    height: TAB_ICON_SIZE,
     alignItems: 'center',
     justifyContent: 'center',
   },

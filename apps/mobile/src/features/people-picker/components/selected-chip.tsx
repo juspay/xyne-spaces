@@ -12,7 +12,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useCSSVariable } from 'uniwind';
 
-import { cssVar } from '@/src/design-system';
+import { ICON_SIZE, cssVar } from '@/src/design-system';
 import { useUser } from '@/src/hooks/useUsers';
 import { AvatarFace } from '@/src/ui/avatar';
 import { haptics } from '@/src/utils/haptics';
@@ -85,7 +85,7 @@ export function SelectedChip({
             pointerEvents='none'
             style={[styles.avatar, styles.remove, removeAnimatedStyle]}
           >
-            <X size={18} color={onAccent} strokeWidth={2.4} />
+            <X size={ICON_SIZE.md} color={onAccent} strokeWidth={2.4} />
           </Animated.View>
           <Text
             numberOfLines={1}

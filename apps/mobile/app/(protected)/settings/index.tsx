@@ -240,7 +240,7 @@ export default function AccountSettingsScreen(): ReactElement {
                     hitSlop={10}
                     className='rounded-full p-1.5 active:opacity-pressed'
                   >
-                    <X size={18} color={muted} />
+                    <X size={ICON_SIZE.md} color={muted} />
                   </Pressable>
                 ) : null
               }
@@ -330,7 +330,7 @@ export default function AccountSettingsScreen(): ReactElement {
         <GlassHeader.Trailing>
           <DropdownMenu>
             <DropdownMenu.Trigger accessibilityLabel='More options'>
-              <EllipsisVertical size={22} color={foreground} strokeWidth={2.2} />
+              <EllipsisVertical size={ICON_SIZE.lg} color={foreground} strokeWidth={2.2} />
             </DropdownMenu.Trigger>
             <DropdownMenu.Content>
               {user?.email ? (

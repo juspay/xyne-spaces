@@ -4,6 +4,7 @@ import { useMemo, useState, type ReactElement } from 'react';
 import { ScrollView, TextInput, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
+import { ICON_SIZE } from '@/src/design-system';
 import { useTray } from '@/src/ui/tray';
 import { haptics } from '@/src/utils/haptics';
 
@@ -68,7 +69,7 @@ export function ManageChannelsView(): ReactElement {
       <BackHeader title={`Manage ${section?.name ?? ''} channels`} onBack={goBack} />
 
       <View className='h-11 flex-row items-center rounded-field bg-spaces-surface px-4'>
-        <Search size={18} color={muted} strokeWidth={2} />
+        <Search size={ICON_SIZE.md} color={muted} strokeWidth={2} />
         <TextInput
           value={query}
           onChangeText={setQuery}

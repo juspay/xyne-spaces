@@ -4,6 +4,7 @@ import { GestureDetector } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 
 import { XyneAIStarIcon } from '@/src/components/icons';
+import { ICON_SIZE } from '@/src/design-system';
 
 import { ACTION_BUTTON_SIZE, PILL_HEIGHT, liquidGlassTransform } from '../constants';
 import { useButtonGestures } from '../hooks/use-button-gestures';
@@ -12,7 +13,6 @@ import { GlowOverlay } from './glow-overlay';
 
 const HALF_W = ACTION_BUTTON_SIZE / 2;
 const HALF_H = PILL_HEIGHT / 2;
-const ICON_SIZE = 24;
 
 /**
  * The round glass button beside the pill. Opens Xyne AI, with the same gradient
@@ -37,7 +37,7 @@ export function AskAiButton({ onPress }: { onPress: () => void }): ReactElement 
       >
         <GlassMaterial borderRadius={HALF_H} style={styles.button}>
           <View style={styles.icon}>
-            <XyneAIStarIcon size={ICON_SIZE} />
+            <XyneAIStarIcon size={ICON_SIZE.lg} />
           </View>
           <GlowOverlay
             size={120}
