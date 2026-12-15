@@ -10,6 +10,7 @@ import {
   putCanvasMigrationBackup,
   readCanvasMigrationPage,
   readCanvasMigrationRow,
+  migrationCursor,
   readCanvasMigrationVersions,
   resealCanvasMigrationVersion,
 } from '@/bypassAcl/canvasMigrationServices';
@@ -42,7 +43,7 @@ export type VersionRow = { id: string; name: string; content: unknown; contentHa
 export type M1Done = { rev: number; stateHash: string };
 export const backupPath = (canvasId: string, file: 'canvas-row.json' | 'state.bin' | 'done.json' | `versions/${string}.json`) => `m1/${canvasId}/${file}`;
 
-export const readCanvasRow = (canvasId: string) => readCanvasMigrationRow(canvasId) as Promise<CanvasRow | null>;
+export const readCanvasRow = (workspaceId: string, canvasId: string) => readCanvasMigrationRow(workspaceId, canvasId) as Promise<CanvasRow | null>;
 
 const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64');
 const envelope = (b: CanvasBlob): CanvasBlobEnvelope => ({ _enc: 'v1', data: b.data });
@@ -293,8 +294,8 @@ async function resealVersions(row: CanvasRow, versions: VersionRow[], failures: 
 
 type Outcome = { kind: 'skipped' | 'clean' | 'done'; states: string[]; concurrent?: boolean };
 
-async function migrateCanvas(canvasId: string, dryRun: boolean, failures: M1Failure[]): Promise<Outcome> {
-  const row = await readCanvasRow(canvasId);
+async function migrateCanvas(workspaceId: string, canvasId: string, dryRun: boolean, failures: M1Failure[]): Promise<Outcome> {
+  const row = await readCanvasRow(workspaceId, canvasId);
   if (!row) return { kind: 'clean', states: [] };
   const lastWrite = Math.max(row.lastEditedAt?.getTime() ?? 0, row.updatedAt.getTime());
   if (Date.now() - lastWrite < QUIET_MS) return { kind: 'skipped', states: [] };
@@ -337,9 +338,9 @@ async function migrateCanvas(canvasId: string, dryRun: boolean, failures: M1Fail
   }
 }
 
-/** One page of canvases by id, every workspace, or only those `userIds` created. A stop ends the page; its cursor resumes at the first unfinished canvas. */
+/** One page of canvases by id, one workspace at a time, or only those `userIds` created. A stop ends the page; its cursor resumes at the first unfinished canvas. */
 export async function runM1(opts: { dryRun: boolean; batchSize: number; cursor: string | null; concurrency: number; userIds?: string[] }) {
-  const page = await readCanvasMigrationPage(opts.cursor, opts.batchSize, opts.userIds);
+  const { workspaceId, rows: page, nextCursor: pageEnd } = await readCanvasMigrationPage(opts.cursor, opts.batchSize, opts.userIds);
   const limit = pLimit(opts.concurrency);
   const failures: M1Failure[] = [];
   const byState: Record<string, number> = {};
@@ -353,7 +354,7 @@ export async function runM1(opts: { dryRun: boolean; batchSize: number; cursor: 
 
   await Promise.all(page.map(({ id }) => limit(async () => {
     if (stopped || (stopped = await redisService.exists(CANVAS_MIGRATION_STOP_KEY))) return;
-    const out = await migrateCanvas(id, opts.dryRun, failures);
+    const out = await migrateCanvas(workspaceId!, id, opts.dryRun, failures);
     finished.add(id);
     if (out.concurrent) verifiedWithConcurrentEdits.push(id);
     if (out.kind === 'skipped') skippedIds.push(id);
@@ -363,8 +364,8 @@ export async function runM1(opts: { dryRun: boolean; batchSize: number; cursor: 
   })));
 
   const firstOpen = page.findIndex(c => !finished.has(c.id));
-  const nextCursor = firstOpen === -1 ? (page.at(-1)?.id ?? opts.cursor) : firstOpen === 0 ? opts.cursor : page[firstOpen - 1]!.id;
-  return { dryRun: opts.dryRun, processed, skipped: skippedIds.length, skippedIds, clean, byState, failures, verifiedWithConcurrentEdits, stopped, nextCursor, done: !stopped && page.length < opts.batchSize };
+  const nextCursor = firstOpen === -1 ? pageEnd : firstOpen === 0 ? opts.cursor : migrationCursor(workspaceId!, page[firstOpen - 1]!.id);
+  return { dryRun: opts.dryRun, processed, skipped: skippedIds.length, skippedIds, clean, byState, failures, verifiedWithConcurrentEdits, stopped, nextCursor, done: !stopped && nextCursor === null };
 }
 
 /** What is left, by Prisma counts. L6 needs a y-sweet read per canvas, so only a run (dryRun) counts it. */

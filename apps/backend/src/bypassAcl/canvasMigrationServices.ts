@@ -7,7 +7,8 @@ import { SYSTEM_USER_ID } from '@/database/tenant/context';
 import { AppError } from '@/middleware/errorHandler';
 import { getEncryptionProvider } from '@/services/encryption';
 import { getStorageService } from '@/services/storage';
-import { asSystem, inWorkspace, transaction } from './base';
+import { inWorkspace, transaction, type TableName } from './base';
+import { listWorkspaceIds, resolveWorkspaceIdFromModel } from './tenantUtils';
 
 // array_contains [] compiles to `@> '[]' AND jsonb_typeof = 'array'`: plain blocks only.
 const plainBlocks = { array_contains: [] } satisfies Prisma.JsonFilter;
@@ -15,9 +16,49 @@ const plainBlocks = { array_contains: [] } satisfies Prisma.JsonFilter;
 // no ids: every canvas
 const byCreator = (userIds?: string[]) => (userIds ? { createdBy: { in: userIds } } : {}) satisfies Prisma.CanvasWhereInput;
 
-/** M1 work left in every workspace, or in the canvases these users created. L4 is total minus sealed: a `NOT path` filter drops rows without the key. */
-export function countCanvasMigrationLeft(userIds?: string[]) {
-  return asSystem(['Canvas', 'CanvasVersion'], 'canvas migration M1 status: counts across every workspace', async () => {
+const WALK_REASON = 'canvas migration: one workspace at a time, admin checked by the route';
+const sortedWorkspaceIds = async () => (await listWorkspaceIds()).sort();
+
+/** `fn` in every workspace's scope. Throws on any workspace: a skipped one would read as done to the status gates and the sweep. */
+async function inEveryWorkspace<T>(tables: TableName[], fn: () => Promise<T>): Promise<T[]> {
+  const out: T[] = [];
+  for (const workspaceId of await sortedWorkspaceIds()) out.push(await inWorkspace(tables, WALK_REASON, inCanvasWorkspace(workspaceId), fn));
+  return out;
+}
+
+/** A migration cursor: `<workspaceId>:<last id done>`, workspaces in id order. */
+export function migrationCursor(workspaceId: string, lastId: string | null): string {
+  return `${workspaceId}:${lastId ?? ''}`;
+}
+
+/**
+ * One page of one workspace, walking workspaces in id order; empty workspaces are passed over. `nextCursor` is null after the
+ * last workspace. `read` runs in the workspace's scope with the last id done there (null: from its start).
+ */
+async function workspacePage<T extends { id: string }>(
+  tables: TableName[],
+  cursor: string | null,
+  take: number,
+  read: (after: string | null) => Promise<T[]>,
+): Promise<{ workspaceId: string | null; rows: T[]; nextCursor: string | null }> {
+  if (cursor && !cursor.includes(':')) throw new AppError('cursor must be a nextCursor from this endpoint: <workspaceId>:<id>', 400, 'BAD_CURSOR');
+  const ids = await sortedWorkspaceIds();
+  const [from, after] = cursor ? [cursor.slice(0, cursor.indexOf(':')), cursor.slice(cursor.indexOf(':') + 1) || null] : [ids[0], null];
+  let i = ids.findIndex(id => id >= from!);
+  let last = i >= 0 && ids[i] === from ? after : null;
+  for (; i >= 0 && i < ids.length; i++, last = null) {
+    const workspaceId = ids[i]!;
+    const rows = await inWorkspace(tables, WALK_REASON, inCanvasWorkspace(workspaceId), () => read(last));
+    if (rows.length === 0) continue;
+    const next = rows.length < take ? ids[i + 1] : workspaceId;
+    return { workspaceId, rows, nextCursor: next === undefined ? null : migrationCursor(next, next === workspaceId ? rows.at(-1)!.id : null) };
+  }
+  return { workspaceId: null, rows: [], nextCursor: null };
+}
+
+/** M1 work left in every workspace (counted per workspace), or in the canvases these users created. L4 is total minus sealed: a `NOT path` filter drops rows without the key. */
+export async function countCanvasMigrationLeft(userIds?: string[]) {
+  const per = await inEveryWorkspace(['Canvas', 'CanvasVersion'], async () => {
     const c = byCreator(userIds);
     const [canvases, L1, L2, L3, versions, sealed, L5] = await Promise.all([
       db.canvas.count({ where: c }),
@@ -30,6 +71,8 @@ export function countCanvasMigrationLeft(userIds?: string[]) {
     ]);
     return { canvases, L1, L2, L3, L4: versions - sealed, L5 };
   });
+  const sum = (k: keyof (typeof per)[number]) => per.reduce((n, w) => n + w[k], 0);
+  return { canvases: sum('canvases'), L1: sum('L1'), L2: sum('L2'), L3: sum('L3'), L4: sum('L4'), L5: sum('L5') };
 }
 
 /** The M1 undo: the backed-up content, only while the row is still at `rev`. Any write since bumps updatedAt. */
@@ -153,8 +196,8 @@ export function restoreCanvasMigrationVersion(
   });
 }
 
-export function readCanvasMigrationRow(canvasId: string) {
-  return asSystem(['Canvas'], 'canvas migration M1 spans every workspace', async () =>
+export function readCanvasMigrationRow(workspaceId: string, canvasId: string) {
+  return inWorkspace(['Canvas'], M1_REASON, inCanvasWorkspace(workspaceId), async () =>
     await db.canvas.findUnique({
       where: { id: canvasId },
       select: { id: true, workspaceId: true, content: true, isCollaborative: true, lastEditedAt: true, updatedAt: true },
@@ -162,11 +205,15 @@ export function readCanvasMigrationRow(canvasId: string) {
   );
 }
 
+/** The workspace of a canvas named by an admin, or null when there is no such canvas. */
+export const canvasWorkspaceId = (canvasId: string): Promise<string | null> =>
+  resolveWorkspaceIdFromModel(db, 'canvas', { id: canvasId }).catch(() => null);
+
 /** A page of canvases by id with every doc id they may have (legacy view/edit access ids), for the store key repair. */
 export function readCanvasDocIdPage(cursor: string | null, take: number, only: { canvasIds?: string[]; userIds?: string[] } = {}) {
-  return asSystem(['Canvas'], 'canvas store key repair and migration restore walk canvases', async () =>
+  return workspacePage(['Canvas'], cursor, take, async after =>
     await db.canvas.findMany({
-      where: { AND: [cursor ? { id: { gt: cursor } } : {}, only.canvasIds ? { id: { in: only.canvasIds } } : {}, byCreator(only.userIds)] },
+      where: { AND: [after ? { id: { gt: after } } : {}, only.canvasIds ? { id: { in: only.canvasIds } } : {}, byCreator(only.userIds)] },
       orderBy: { id: 'asc' },
       take,
       select: { id: true, workspaceId: true, viewAccessId: true, editAccessId: true },
@@ -175,31 +222,35 @@ export function readCanvasDocIdPage(cursor: string | null, take: number, only: {
 }
 
 export function readCanvasMigrationPage(cursor: string | null, take: number, userIds?: string[]) {
-  return asSystem(['Canvas'], 'canvas migration M1 walks every canvas', async () =>
-    await db.canvas.findMany({ where: { ...byCreator(userIds), ...(cursor ? { id: { gt: cursor } } : {}) }, select: { id: true }, orderBy: { id: 'asc' }, take }),
+  return workspacePage(['Canvas'], cursor, take, async after =>
+    await db.canvas.findMany({ where: { ...byCreator(userIds), ...(after ? { id: { gt: after } } : {}) }, select: { id: true }, orderBy: { id: 'asc' }, take }),
   );
 }
 
-/** One page of version rows by id, every workspace. No DB FK: rows of a canvas already deleted are only counted, and left out with `userIds`. */
-export function readCanvasVersionMigrationPage(cursor: string | null, take: number, userIds?: string[]) {
-  return asSystem(['CanvasVersion', 'Canvas'], 'canvas migration M2 spans every workspace', async () => {
-    const page = await db.canvasVersion.findMany({
-      where: { ...(userIds ? { canvas: { is: byCreator(userIds) } } : {}), ...(cursor ? { id: { gt: cursor } } : {}) },
+/** One page of version rows by id, one workspace at a time. No DB FK: rows of a canvas already deleted are only counted, and left out with `userIds`. */
+export async function readCanvasVersionMigrationPage(cursor: string | null, take: number, userIds?: string[]) {
+  const { workspaceId, rows: page, nextCursor } = await workspacePage(['CanvasVersion', 'Canvas'], cursor, take, async after =>
+    await db.canvasVersion.findMany({
+      where: { ...(userIds ? { canvas: { is: byCreator(userIds) } } : {}), ...(after ? { id: { gt: after } } : {}) },
       select: { id: true }, orderBy: { id: 'asc' },
       take,
-    });
-    const rows = await db.canvasVersion.findMany({
-      where: { id: { in: page.map(r => r.id) }, canvas: { is: {} } },
-      select: { id: true, canvasId: true, workspaceId: true, content: true },
-      orderBy: { id: 'asc' },
-    });
-    return { rows, scanned: page.length, lastId: page.at(-1)?.id ?? cursor };
-  });
+    }),
+  );
+  const rows = workspaceId
+    ? await inWorkspace(['CanvasVersion', 'Canvas'], WALK_REASON, inCanvasWorkspace(workspaceId), async () =>
+        await db.canvasVersion.findMany({
+          where: { id: { in: page.map(r => r.id) }, canvas: { is: {} } },
+          select: { id: true, canvasId: true, workspaceId: true, content: true },
+          orderBy: { id: 'asc' },
+        }),
+      )
+    : [];
+  return { rows, scanned: page.length, nextCursor };
 }
 
 /** With `userIds`, orphan rows have no creator: left out, `orphanRows` is 0. */
-export function countCanvasVersionsM2(userIds?: string[]) {
-  return asSystem(['CanvasVersion', 'Canvas'], 'canvas migration M2 status: counts across every workspace', async () => {
+export async function countCanvasVersionsM2(userIds?: string[]) {
+  const per = await inEveryWorkspace(['CanvasVersion', 'Canvas'], async () => {
     const own = userIds ? { canvas: { is: byCreator(userIds) } } : {};
     const [total, orphanRows, sealedRows] = await Promise.all([
       db.canvasVersion.count({ where: own }),
@@ -208,15 +259,21 @@ export function countCanvasVersionsM2(userIds?: string[]) {
     ]);
     return { total, orphanRows, sealedRows };
   });
+  return {
+    total: per.reduce((n, w) => n + w.total, 0),
+    orphanRows: per.reduce((n, w) => n + w.orphanRows, 0),
+    sealedRows: per.flatMap(w => w.sealedRows),
+  };
 }
 
-/** Which of these canvas and version ids still have a row, every workspace: the version object sweep. */
-export function findLiveCanvasVersionIds(canvasIds: string[], versionIds: string[]) {
-  return asSystem(['Canvas', 'CanvasVersion'], 'canvas version orphan sweep spans every workspace', async () => {
+/** Which of these canvas and version ids still have a row in any workspace: the version object sweep. */
+export async function findLiveCanvasVersionIds(canvasIds: string[], versionIds: string[]) {
+  const per = await inEveryWorkspace(['Canvas', 'CanvasVersion'], async () => {
     const [canvases, versions] = await Promise.all([
       db.canvas.findMany({ where: { id: { in: canvasIds } }, select: { id: true } }),
       db.canvasVersion.findMany({ where: { id: { in: versionIds } }, select: { id: true } }),
     ]);
     return { canvases: canvases.map(c => c.id), versions: versions.map(v => v.id) };
   });
+  return { canvases: per.flatMap(w => w.canvases), versions: per.flatMap(w => w.versions) };
 }

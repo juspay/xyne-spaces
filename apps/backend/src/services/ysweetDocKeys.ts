@@ -123,7 +123,7 @@ export async function createYSweetDocKey(docId: string, knownWorkspaceId?: strin
  */
 export async function repairYSweetDocKeys(opts: { dryRun: boolean; cursor: string | null; limit: number; canvasIds?: string[] }) {
   if (!config.enc.enableStorageEncryption) throw new Error('ENABLE_STORAGE_ENCRYPTION is off: y-sweet docs have no store keys');
-  const canvases = await readCanvasDocIdPage(opts.cursor, opts.limit, { canvasIds: opts.canvasIds });
+  const { rows: canvases, nextCursor } = await readCanvasDocIdPage(opts.cursor, opts.limit, { canvasIds: opts.canvasIds });
   const result = { docs: 0, withKeySha256: 0, alreadyCorrect: 0, repaired: [] as string[], failed: [] as { docId: string; error: string }[] };
   const one = async (workspaceId: string, docId: string) => {
     result.docs++;
@@ -147,5 +147,5 @@ export async function repairYSweetDocKeys(opts: { dryRun: boolean; cursor: strin
   };
   const jobs = canvases.flatMap(c => [...new Set([c.id, c.viewAccessId, c.editAccessId])].filter((id): id is string => !!id).map(id => () => one(c.workspaceId, id)));
   for (let i = 0; i < jobs.length; i += 10) await Promise.all(jobs.slice(i, i + 10).map(job => job()));
-  return { dryRun: opts.dryRun, ...result, nextCursor: canvases.at(-1)?.id ?? opts.cursor, done: canvases.length < opts.limit };
+  return { dryRun: opts.dryRun, ...result, nextCursor, done: nextCursor === null };
 }

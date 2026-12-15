@@ -14,8 +14,8 @@ type VersionRow = { id: string; canvasId: string; workspaceId: string; content: 
 type Page = { batchSize: number; cursor: string | null; userIds?: string[] };
 
 async function readPage({ batchSize, cursor, userIds }: Page) {
-  const { rows, scanned, lastId } = await readCanvasVersionMigrationPage(cursor, batchSize, userIds);
-  return { rows: rows as VersionRow[], scanned, orphanRows: scanned - rows.length, lastId };
+  const { rows, scanned, nextCursor } = await readCanvasVersionMigrationPage(cursor, batchSize, userIds);
+  return { rows: rows as VersionRow[], scanned, orphanRows: scanned - rows.length, pageEnd: nextCursor };
 }
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -26,7 +26,7 @@ const sha = (blob: unknown) =>
 
 /** Copies each sealed version row with no object to `{canvasId}/{versionId}.json`. Idempotent: present objects are skipped. */
 export async function backfillM2(opts: Page & { dryRun: boolean; concurrency: number }) {
-  const { rows, scanned, orphanRows, lastId } = await readPage(opts);
+  const { rows, scanned, orphanRows, pageEnd } = await readPage(opts);
   const limit = pLimit(opts.concurrency);
   let copied = 0;
   let present = 0;
@@ -47,13 +47,13 @@ export async function backfillM2(opts: Page & { dryRun: boolean; concurrency: nu
   })));
 
   // a stopped batch is re-run from its start: present objects are skipped.
-  const nextCursor = stopped ? opts.cursor : lastId;
-  return { dryRun: opts.dryRun, scanned, copied, present, plain, orphanRows, failures, stopped, nextCursor, done: !stopped && scanned < opts.batchSize };
+  const nextCursor = stopped ? opts.cursor : pageEnd;
+  return { dryRun: opts.dryRun, scanned, copied, present, plain, orphanRows, failures, stopped, nextCursor, done: !stopped && nextCursor === null };
 }
 
 /** Compares the row JSON with its object. Read-only. */
 export async function verifyM2(opts: Page) {
-  const { rows, scanned, orphanRows, lastId } = await readPage(opts);
+  const { rows, scanned, orphanRows, pageEnd } = await readPage(opts);
   let matched = 0;
   let plain = 0;
   const missing: string[] = [];
@@ -71,7 +71,7 @@ export async function verifyM2(opts: Page) {
       failures.push({ versionId: row.id, error: errorText(e) });
     }
   }
-  return { scanned, matched, plain, orphanRows, missing, mismatches, failures, nextCursor: lastId, done: scanned < opts.batchSize };
+  return { scanned, matched, plain, orphanRows, missing, mismatches, failures, nextCursor: pageEnd, done: pageEnd === null };
 }
 
 /** Totals from the DB and one bucket listing (`objects` is always the whole bucket). Mismatches come from verify. */

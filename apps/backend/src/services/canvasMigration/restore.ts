@@ -1,6 +1,6 @@
 import { isEncryptedBlob, stateHash } from '@xyne/shared/crypto/canvasBlob';
 import { canvasContentRev, isCanvasMigrating } from '@xyne/shared/zero/mutators';
-import { canvasRevConflict, getCanvasMigrationBackup, hasCanvasMigrationBackup, readCanvasDocIdPage, restoreCanvasMigrationVersion, restoreCanvasRow } from '@/bypassAcl/canvasMigrationServices';
+import { canvasRevConflict, canvasWorkspaceId, getCanvasMigrationBackup, hasCanvasMigrationBackup, readCanvasDocIdPage, restoreCanvasMigrationVersion, restoreCanvasRow } from '@/bypassAcl/canvasMigrationServices';
 import { AppError } from '@/middleware/errorHandler';
 import type { BlockNoteBlock } from '@/types/blockNoteTypes';
 import { docOf, replaceBodyDiff, withCanvasWriteLock } from '@/utils/canvasContentWriter';
@@ -25,9 +25,10 @@ export async function restoreM1(opts: { canvasIds?: string[]; userIds?: string[]
   const conflicts: string[] = [];
   const noBackup: string[] = [];
   const failures: Array<{ canvasId: string; error: string }> = [];
-  for (const canvasId of page ? page.map(c => c.id) : (opts.canvasIds ?? [])) {
+  for (const canvasId of page ? page.rows.map(c => c.id) : (opts.canvasIds ?? [])) {
     try {
-      const row = await readCanvasRow(canvasId);
+      const workspaceId = page?.workspaceId ?? (await canvasWorkspaceId(canvasId));
+      const row = workspaceId ? await readCanvasRow(workspaceId, canvasId) : null;
       if (!row) throw new Error('no canvas row');
       if (!(await hasCanvasMigrationBackup(row.workspaceId, backupPath(canvasId, 'canvas-row.json')))) {
         noBackup.push(canvasId);
@@ -40,7 +41,7 @@ export async function restoreM1(opts: { canvasIds?: string[]; userIds?: string[]
       /** The rev to restore the row on, or null when a failed restore already wrote it: the retry finishes versions and doc. */
       const unchangedRev = async (): Promise<number | null> => {
         if (!done) throw canvasRevConflict();
-        const current = await readCanvasRow(canvasId);
+        const current = await readCanvasRow(row.workspaceId, canvasId);
         // M1 changed the row, so a row equal to the backup is this restore's own write
         if (done.rev !== canvasContentRev(backup.content as never) && withoutRev(current?.content) === withoutRev(backup.content)) return null;
         // a browser edit changes only y-sweet, a server write both: both must be as M1 left them
@@ -88,6 +89,6 @@ export async function restoreM1(opts: { canvasIds?: string[]; userIds?: string[]
       else failures.push({ canvasId, error: error instanceof AppError && error.code ? `${error.code}: ${error.message}` : error instanceof Error ? error.message : String(error) });
     }
   }
-  const nextCursor = page ? (page.at(-1)?.id ?? opts.cursor) : null;
-  return { dryRun: opts.dryRun, restored, conflicts, noBackup, failures, nextCursor, done: !page || page.length < opts.limit };
+  const nextCursor = page?.nextCursor ?? null;
+  return { dryRun: opts.dryRun, restored, conflicts, noBackup, failures, nextCursor, done: nextCursor === null };
 }
