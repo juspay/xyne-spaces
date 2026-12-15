@@ -8,17 +8,14 @@ import {
   SEARCH_COMMIT_MAX_WAIT_MS,
   SEARCH_COMMIT_WAIT_MS,
 } from '@/src/features/global-search/utils/debounced-commit';
+import { ICON_SIZE, TEXT_STEPS } from '@/src/design-system';
 import { cn } from '@/src/utils/cn';
 
-import { MESSAGE_BODY_LINE_HEIGHT } from '../../constants/message-rows';
 import { HeaderGlass } from '../conversation-header';
 import {
   FIND_ANDROID_FOCUS_DELAY_MS,
-  FIND_FIELD_FONT_SIZE,
   FIND_FIELD_GAP,
   FIND_FIELD_HEIGHT,
-  FIND_FIELD_ICON_SIZE,
-  FIND_FIELD_LETTER_SPACING,
   FIND_FIELD_PADDING_X,
   FIND_HEADER_ICON_SIZE,
   CONVERSATION_HEADER_CAPSULE_PADDING_X,
@@ -60,7 +57,7 @@ export function SearchPill({
       )}
       style={styles.pill}
     >
-      <Search size={FIND_FIELD_ICON_SIZE} color={colorOf(subtle)} />
+      <Search size={ICON_SIZE.sm} color={colorOf(subtle)} />
       <TextInput
         {...(inputRef === undefined ? {} : { ref: inputRef })}
         value={value}
@@ -138,7 +135,7 @@ export function FindField({ placeholder, onQueryCommit }: FindFieldProps): React
 
   return (
     <HeaderGlass width='100%' style={styles.capsule}>
-      {/* As Telegram's: the glass hint's grey, the clear button the header's white. */}
+      {/* The glass hint's grey, the clear button the header's white. */}
       <Search size={FIND_HEADER_ICON_SIZE} color={colorOf(subtle)} />
       <TextInput
         ref={inputRef}
@@ -161,7 +158,7 @@ export function FindField({ placeholder, onQueryCommit }: FindFieldProps): React
           accessibilityLabel='Clear'
           onPress={() => handleChangeText('')}
           hitSlop={10}
-          className='active:opacity-60'
+          className='active:opacity-pressed'
         >
           <CircleX size={FIND_HEADER_ICON_SIZE} color={colorOf(foreground)} />
         </Pressable>
@@ -182,18 +179,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: FIND_FIELD_PADDING_X,
     columnGap: FIND_FIELD_GAP,
   },
-  // Figma Type/Body. A line height on a one-line iOS field shifts the words off
+  // Body text. A line height on a one-line iOS field shifts the words off
   // centre, so only Android, which needs it to drop its font padding, gets one.
   input: {
     flex: 1,
     height: '100%',
     padding: 0,
-    fontSize: FIND_FIELD_FONT_SIZE,
-    letterSpacing: FIND_FIELD_LETTER_SPACING,
+    fontSize: TEXT_STEPS.body.size,
+    letterSpacing: TEXT_STEPS.body.letterSpacing,
     ...Platform.select({
       android: {
         includeFontPadding: false,
-        lineHeight: MESSAGE_BODY_LINE_HEIGHT,
+        lineHeight: TEXT_STEPS.body.lineHeight,
         textAlignVertical: 'center',
       },
       default: {},

@@ -11,7 +11,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useCSSVariable } from 'uniwind';
 
-import { cssVar } from '@/src/design-system';
+import { ICON_SIZE, cssVar } from '@/src/design-system';
 import { BlurTarget } from '@/src/ui/chrome-blur';
 import { GlassIconButton, useGlassColors } from '@/src/ui/glass-button';
 import { GlassHeader, useGlassHeaderHeight, useGlassHeaderReveal } from '@/src/ui/glass-header';
@@ -83,7 +83,7 @@ export function ListScreen({ title, children }: ListScreenProps): ReactElement {
       <GlassHeader reveal={reveal} backgroundColor={background}>
         <GlassHeader.Leading>
           <GlassIconButton accessibilityLabel='Back' onPress={() => router.back()}>
-            <ChevronLeft size={24} color={glass.foreground} strokeWidth={2.2} />
+            <ChevronLeft size={ICON_SIZE.lg} color={glass.foreground} strokeWidth={2.2} />
           </GlassIconButton>
         </GlassHeader.Leading>
         <GlassHeader.Title alwaysVisible>{title}</GlassHeader.Title>

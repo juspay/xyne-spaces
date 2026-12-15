@@ -6,7 +6,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
 import { openAttachmentsViewer } from '@/src/components/attachments-viewer/utils/openAttachmentsViewer';
-import { cssVar } from '@/src/design-system';
+import { RADIUS, cssVar, white } from '@/src/design-system';
 import { useMtlsImage } from '@/src/hooks/useMtlsImage';
 import { useMtlsThumbnail } from '@/src/hooks/useMtlsThumbnail';
 import { useQuery } from '@/src/hooks/useQuery';
@@ -177,7 +177,7 @@ function TypeTile({ file }: { file: Attachment }): ReactElement {
   return (
     <View style={[styles.typeTile, { backgroundColor: tileColourOf(extension) }]}>
       <View style={[styles.fold, { borderTopColor: card }]} />
-      <Text numberOfLines={1} className='font-semibold text-white' style={styles.extension}>
+      <Text numberOfLines={1} className='text-body-xs font-semibold text-white'>
         {extension}
       </Text>
     </View>
@@ -209,7 +209,7 @@ function VideoThumb({ file }: { file: Attachment }): ReactElement {
       <Picture uri={uri} id={file.id} />
       <View className='absolute inset-0 items-center justify-center'>
         <View className='size-6 items-center justify-center rounded-full bg-black/55'>
-          <Play size={11} color='#fff' fill='#fff' />
+          <Play size={11} color={white[100]} fill={white[100]} />
         </View>
       </View>
     </View>
@@ -219,11 +219,11 @@ function VideoThumb({ file }: { file: Attachment }): ReactElement {
 const FOLD = 12;
 
 const styles = StyleSheet.create({
-  thumb: { width: LIST_LINE_LEADING, height: LIST_LINE_LEADING, borderRadius: 6 },
+  thumb: { width: LIST_LINE_LEADING, height: LIST_LINE_LEADING, borderRadius: RADIUS.md },
   typeTile: {
     width: LIST_LINE_LEADING,
     height: LIST_LINE_LEADING,
-    borderRadius: 6,
+    borderRadius: RADIUS.md,
     overflow: 'hidden',
     justifyContent: 'flex-end',
     padding: 6,
@@ -239,5 +239,4 @@ const styles = StyleSheet.create({
     borderLeftWidth: FOLD,
     borderLeftColor: 'rgba(0,0,0,0.18)',
   },
-  extension: { fontSize: 13, lineHeight: 16 },
 });

@@ -7,6 +7,7 @@ import { useCSSVariable } from 'uniwind';
 
 import { getFileTypeConfig } from '@/src/components/chat/file-attachment-card';
 import type { ComposerAttachment } from '@/src/components/input-composer/input-composer.types';
+import { ICON_SIZE, RADIUS } from '@/src/design-system';
 import { useMtlsImage } from '@/src/hooks/useMtlsImage';
 import { useMtlsThumbnail } from '@/src/hooks/useMtlsThumbnail';
 import { haptics } from '@/src/utils/haptics';
@@ -16,7 +17,6 @@ import {
   TYPING_BAR_ATTACHMENT_PLAY_ICON_SIZE,
   TYPING_BAR_ATTACHMENT_PLAY_INSET,
   TYPING_BAR_ATTACHMENT_PLAY_SIZE,
-  TYPING_BAR_ATTACHMENT_RADIUS,
   TYPING_BAR_ATTACHMENT_REMOVE_HIT_SLOP,
   TYPING_BAR_ATTACHMENT_REMOVE_ICON_SIZE,
   TYPING_BAR_ATTACHMENT_REMOVE_OFFSET,
@@ -27,7 +27,6 @@ import {
   TYPING_BAR_ATTACHMENT_RETRY_SIZE,
   TYPING_BAR_ATTACHMENT_SIZE,
   TYPING_BAR_FILE_CHIP_GAP,
-  TYPING_BAR_FILE_CHIP_ICON_SIZE,
   TYPING_BAR_FILE_CHIP_NAME_MAX_WIDTH,
   TYPING_BAR_FILE_CHIP_PADDING_X,
   TYPING_BAR_FILE_CHIP_PADDING_Y,
@@ -50,11 +49,11 @@ import { colorOf } from '../../model/token-color';
 const MEDIA_STYLE = {
   width: TYPING_BAR_ATTACHMENT_SIZE,
   height: TYPING_BAR_ATTACHMENT_SIZE,
-  borderRadius: TYPING_BAR_ATTACHMENT_RADIUS,
+  borderRadius: RADIUS.xl,
 } as const;
 const FILE_STYLE = {
   height: TYPING_BAR_ATTACHMENT_SIZE,
-  borderRadius: TYPING_BAR_ATTACHMENT_RADIUS,
+  borderRadius: RADIUS.xl,
   paddingVertical: TYPING_BAR_FILE_CHIP_PADDING_Y,
   paddingHorizontal: TYPING_BAR_FILE_CHIP_PADDING_X,
   gap: TYPING_BAR_FILE_CHIP_GAP,
@@ -162,10 +161,10 @@ function FilePreview({ attachment }: { attachment: ComposerAttachment }): ReactE
       className='flex-row items-center border border-spaces-border bg-spaces-background'
       style={FILE_STYLE}
     >
-      <File size={TYPING_BAR_FILE_CHIP_ICON_SIZE} color={muted} />
+      <File size={ICON_SIZE.md} color={muted} />
       <View style={FILE_TEXT_STYLE}>
         <Text
-          className='text-[14px] font-medium leading-[18px] tracking-[-0.14px] text-spaces-foreground'
+          className='text-body-sm font-medium text-spaces-foreground'
           numberOfLines={1}
           ellipsizeMode='middle'
           maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
@@ -173,7 +172,7 @@ function FilePreview({ attachment }: { attachment: ComposerAttachment }): ReactE
           {attachment.originalFilename}
         </Text>
         <Text
-          className='text-[12px] leading-4 text-spaces-subtle'
+          className='text-body-xs text-spaces-subtle'
           numberOfLines={1}
           maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
         >
@@ -249,7 +248,7 @@ function ComposerAttachmentTileComponent({
               hitSlop={TYPING_BAR_ATTACHMENT_RETRY_HIT_SLOP}
               onPressIn={() => void haptics.buttonTap()}
               onPress={handleRetry}
-              className='items-center justify-center bg-spaces-danger active:opacity-60'
+              className='items-center justify-center bg-spaces-danger active:opacity-pressed'
               style={RETRY_STYLE}
             >
               <RotateCw size={TYPING_BAR_ATTACHMENT_RETRY_ICON_SIZE} color={retryColor} />
@@ -264,7 +263,7 @@ function ComposerAttachmentTileComponent({
           hitSlop={TYPING_BAR_ATTACHMENT_REMOVE_HIT_SLOP}
           onPressIn={() => void haptics.buttonTap()}
           onPress={handleRemove}
-          className='absolute items-center justify-center border-spaces-surface bg-spaces-foreground active:opacity-60'
+          className='absolute items-center justify-center border-spaces-surface bg-spaces-foreground active:opacity-pressed'
           style={REMOVE_STYLE}
         >
           <X size={TYPING_BAR_ATTACHMENT_REMOVE_ICON_SIZE} color={background} />

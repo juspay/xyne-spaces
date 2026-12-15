@@ -29,15 +29,15 @@ export const TrayActionButton = memo(function TrayActionButton({
       disabled={disabled}
       onPress={onPress}
       className={cn(
-        'items-center justify-center rounded-full active:opacity-70',
+        'items-center justify-center rounded-full active:opacity-pressed',
         tone === 'primary' ? 'bg-spaces-accent' : '',
-        disabled ? 'opacity-60' : '',
+        disabled ? 'opacity-disabled' : '',
       )}
       style={styles.button}
     >
       <Text
         className={cn(
-          'text-[16px] leading-[22px]',
+          'text-body',
           tone === 'primary' ? 'font-medium text-spaces-accent-foreground' : 'text-spaces-muted',
         )}
         maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}

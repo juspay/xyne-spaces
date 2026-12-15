@@ -14,7 +14,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useCSSVariable } from 'uniwind';
 
-import { cssVar } from '@/src/design-system';
+import { ICON_SIZE, cssVar } from '@/src/design-system';
 
 // Deep imports, as the classic info screen does: the profile barrel drags in every sheet.
 import { AddPeopleModal } from '@/src/components/profile/add-people-modal';
@@ -47,7 +47,6 @@ import {
 
 import {
   CHANNEL_INFO_ACTION_GAP,
-  CHANNEL_INFO_ACTION_ICON_SIZE,
   CHANNEL_INFO_ACTIONS_PADDING_TOP,
   CHANNEL_INFO_ACTIONS_INSET_X,
   CHANNEL_INFO_CARD_INSET_X,
@@ -55,7 +54,6 @@ import {
   CHANNEL_INFO_MEMBER_FACE_OVERLAP,
   CHANNEL_INFO_MEMBER_FACE_SIZE,
   CHANNEL_INFO_PADDING_BOTTOM,
-  CHANNEL_INFO_ROW_ICON_SIZE,
   CHANNEL_INFO_STATUS_EMOJI_SIZE,
 } from '../../constants/channel-info';
 import { useChannelInfo } from '../../hooks/use-channel-info';
@@ -187,11 +185,11 @@ export function ChannelInfoScreen(): ReactElement {
 
   const rowIcon = (glyph: ComponentType<GlyphProps>): ReactElement => {
     const Glyph = glyph;
-    return <Glyph size={CHANNEL_INFO_ROW_ICON_SIZE} color={foreground} />;
+    return <Glyph size={ICON_SIZE.md} color={foreground} />;
   };
 
   const renderAction = (id: ChannelInfoActionId): ReactElement => {
-    const size = CHANNEL_INFO_ACTION_ICON_SIZE;
+    const size = ICON_SIZE.md;
     switch (id) {
       case 'search':
         return (
@@ -254,9 +252,7 @@ export function ChannelInfoScreen(): ReactElement {
           />
         ) : null}
         {info.dmStatusContent ? (
-          <Text className='shrink text-[16px] leading-[22px] text-spaces-foreground'>
-            {info.dmStatusContent}
-          </Text>
+          <Text className='shrink text-body text-spaces-foreground'>{info.dmStatusContent}</Text>
         ) : null}
       </View>
     ) : null;
@@ -347,7 +343,7 @@ export function ChannelInfoScreen(): ReactElement {
 
             {/* Who made it and when, quietly, at the very end. */}
             {info.created === null || isDm ? null : (
-              <Text className='text-center text-[13px] text-spaces-subtle' style={styles.meta}>
+              <Text className='text-center text-body-xs text-spaces-subtle' style={styles.meta}>
                 {info.created}
               </Text>
             )}
@@ -357,7 +353,7 @@ export function ChannelInfoScreen(): ReactElement {
       <GlassHeader reveal={reveal} backgroundColor={background}>
         <GlassHeader.Leading>
           <GlassIconButton accessibilityLabel='Back' onPress={() => router.back()}>
-            <ChevronLeft size={24} color={glass.foreground} strokeWidth={2.2} />
+            <ChevronLeft size={ICON_SIZE.lg} color={glass.foreground} strokeWidth={2.2} />
           </GlassIconButton>
         </GlassHeader.Leading>
         <GlassHeader.Trailing>
