@@ -3,14 +3,13 @@ import { useMemo, useState, type ReactElement } from 'react';
 import { ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
-import { cssVar } from '@/src/design-system';
+import { cssVar, ICON_SIZE, TEXT_STYLE } from '@/src/design-system';
 import { Tray, useTray } from '@/src/ui/tray';
 import { Radio } from '@/src/ui/radio';
 import { OptionRow, TrayTitle } from '@/src/ui/tray/parts';
 
 /** Past this many, a search field above the list earns its place. */
 const SEARCH_FROM_PROJECT_COUNT = 8;
-const ICON_SIZE = 20;
 
 type ProjectOption = { id: string; name: string };
 
@@ -69,7 +68,7 @@ function ProjectTrayView({
           className='mx-3 mb-2 flex-row items-center rounded-full bg-spaces-surface px-3.5'
           style={styles.search}
         >
-          <Search size={16} color={muted} strokeWidth={2} />
+          <Search size={ICON_SIZE.sm} color={muted} strokeWidth={2} />
           <TextInput
             value={query}
             onChangeText={setQuery}
@@ -95,7 +94,7 @@ function ProjectTrayView({
             key={project.id}
             label={project.name}
             highlighted={project.id === selectedId}
-            leading={<Folder size={ICON_SIZE} color={muted} strokeWidth={1.8} />}
+            leading={<Folder size={ICON_SIZE.md} color={muted} strokeWidth={1.8} />}
             trailing={<Radio checked={project.id === selectedId} />}
             onPress={() => {
               onSelect(project.id);
@@ -118,7 +117,7 @@ const styles = StyleSheet.create({
   },
   searchInput: {
     flex: 1,
-    fontSize: 15,
+    ...TEXT_STYLE.body,
     paddingVertical: 0,
   },
 });

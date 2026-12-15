@@ -4,7 +4,7 @@ import { StyleSheet, TextInput } from 'react-native';
 import { MAX_MESSAGE_CONTENT_LENGTH } from '@xyne/shared';
 import { useCSSVariable } from 'uniwind';
 
-import { cssVar } from '@/src/design-system';
+import { cssVar, TEXT_STYLE } from '@/src/design-system';
 import { SETTINGS_TEXT_INSET } from '@/src/features/settings/constants';
 import { SettingsCard } from '@/src/features/settings/settings-list';
 
@@ -51,6 +51,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: SETTINGS_TEXT_INSET,
     paddingTop: 15,
     paddingBottom: 15,
-    fontSize: 16,
+    ...TEXT_STYLE.body,
   },
 });
