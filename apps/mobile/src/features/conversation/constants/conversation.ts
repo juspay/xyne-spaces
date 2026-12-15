@@ -3,6 +3,8 @@
  * notices, offline banner.
  */
 
+import { ICON_SIZE, RADIUS, TEXT_STEPS, white } from '@/src/design-system/tokens';
+
 import { FILE_CARD_SHADOW } from './message-rows';
 
 /**
@@ -35,7 +37,7 @@ export const CONVERSATION_HEADER_AVATAR_SIZE = 40;
  * spells the dark one out in a class (`dark:bg-[#2a2a2b]`), as a class must
  * be written whole.
  */
-export const CONVERSATION_CHROME_COLOR = { light: '#FFFFFF', dark: '#2A2A2B' } as const;
+export const CONVERSATION_CHROME_COLOR = { light: white[100], dark: '#2A2A2B' } as const;
 /**
  * The chrome colour laid again over the header's glass, on top of the glass's
  * own tint (85%), so the header reads nearly solid (about 94%), as the card is.
@@ -49,10 +51,10 @@ export const CONVERSATION_HEADER_GLASS_FILL = 0.6;
  */
 export const CONVERSATION_HEADER_RIM = {
   width: 0.55,
-  light: { top: '#FFFFFF', bottom: '#FFFFFF', shadow: '0px 0.33px 2px 0px rgba(0, 0, 0, 0.125)' },
+  light: { top: white[100], bottom: white[100], shadow: '0px 0.33px 2px 0px rgba(0, 0, 0, 0.125)' },
   dark: {
     top: 'rgba(255, 255, 255, 0.125)',
-    bottom: 'rgba(255, 255, 255, 0.08)',
+    bottom: white[8],
     shadow: '0px 0px 0px 0px transparent',
   },
 } as const;
@@ -70,7 +72,7 @@ export const CONVERSATION_HEADER_GLYPH_SIZE = 22;
 export const CONVERSATION_HEADER_BACK_SIZE = 26;
 /** The ticket page's bar still uses the conversation's old 36 buttons with 20 glyphs. */
 export const CONVERSATION_HEADER_BUTTON_SIZE = 36;
-export const CONVERSATION_HEADER_BUTTON_ICON_SIZE = 20;
+export const CONVERSATION_HEADER_BUTTON_ICON_SIZE = ICON_SIZE.md;
 
 /**
  * Find in this channel: the header's title capsule turns into the field (an
@@ -83,7 +85,7 @@ export const FIND_HEADER_ICON_SIZE = 18;
 export const FIND_FIELD_HEIGHT = 36;
 export const FIND_FIELD_PADDING_X = 12;
 export const FIND_FIELD_GAP = 8;
-export const FIND_FIELD_ICON_SIZE = 16;
+export const FIND_FIELD_ICON_SIZE = ICON_SIZE.sm;
 /** The "4 messages" row over the results: 16 at the sides, 12 above and below. */
 export const FIND_COUNT_PADDING_X = 16;
 export const FIND_COUNT_PADDING_Y = 12;
@@ -95,9 +97,9 @@ export const FIND_NOTE_PADDING_X = 32;
 /** "No message in #channel says …" (Figma "Find / Nothing found"): 160 down, 24 in from the sides. */
 export const FIND_EMPTY_PADDING_TOP = 160;
 export const FIND_EMPTY_PADDING_X = 24;
-/** The find field's words, Figma Type/Body (16 on the body's 22 line). */
-export const FIND_FIELD_FONT_SIZE = 16;
-export const FIND_FIELD_LETTER_SPACING = -0.176;
+/** The find field's words, the `body` step. */
+export const FIND_FIELD_FONT_SIZE = TEXT_STEPS.body.size;
+export const FIND_FIELD_LETTER_SPACING = TEXT_STEPS.body.letterSpacing;
 /** The next page loads once the results are scrolled within this share of their end. */
 export const FIND_LOAD_MORE_THRESHOLD = 0.4;
 
@@ -107,13 +109,13 @@ export const FIND_LOAD_MORE_THRESHOLD = 0.4;
  * without measuring anything.
  */
 export const THREAD_STRIP_HEIGHT = 46;
-export const THREAD_STRIP_RADIUS = 12;
+export const THREAD_STRIP_RADIUS = RADIUS.xl;
 export const THREAD_STRIP_PADDING = 12;
 export const THREAD_STRIP_GAP = 10;
 export const THREAD_STRIP_AVATAR_SIZE = 20;
 export const THREAD_STRIP_AVATAR_OVERLAP = 6;
 export const THREAD_STRIP_MAX_AVATARS = 3;
-export const THREAD_STRIP_CHEVRON_SIZE = 16;
+export const THREAD_STRIP_CHEVRON_SIZE = ICON_SIZE.sm;
 export const THREAD_HOOK_RADIUS = 10;
 /** Gap between the avatar and where the hook starts. */
 export const THREAD_HOOK_TOP_GAP = 6;
@@ -127,7 +129,7 @@ export const CAUGHT_UP_GAP = 8;
  * from 90% and goes quicker than it came.
  */
 export const JUMP_ARROW_SIZE = 40;
-export const JUMP_ARROW_ICON_SIZE = 20;
+export const JUMP_ARROW_ICON_SIZE = ICON_SIZE.md;
 export const JUMP_ARROW_GAP = 12;
 /** Figma: 0 / 2 blur 3 at 4% and 0 / 1 blur 1 at 6%, #12141C. */
 export const JUMP_ARROW_SHADOW = FILE_CARD_SHADOW;
@@ -136,15 +138,15 @@ export const JUMP_ARROW_EXIT_MS = 120;
 export const JUMP_ARROW_ENTER_SCALE = 0.9;
 
 /**
- * Dividers (date, "New", Figma "Room / Divider"): an 18 text line with 22
+ * Dividers (date, "New", Figma "Room / Divider"): a `body-sm` line with 21
  * above and below, a 62 row. With the 12 each message keeps above and below
- * itself, the words sit 34 from the message on either side. Figma's 32 / 12
+ * itself, the words sit 33 from the message on either side. Figma's 32 / 12
  * left them crowding the message under them. The row stays Figma's 62, so the
  * list's height estimates don't move.
  */
-const DIVIDER_LINE_HEIGHT = 18;
-export const DIVIDER_PADDING_TOP = 22;
-export const DIVIDER_PADDING_BOTTOM = 22;
+const DIVIDER_LINE_HEIGHT = TEXT_STEPS['body-sm'].lineHeight;
+export const DIVIDER_PADDING_TOP = 21;
+export const DIVIDER_PADDING_BOTTOM = 21;
 export const DIVIDER_HEIGHT = DIVIDER_PADDING_TOP + DIVIDER_LINE_HEIGHT + DIVIDER_PADDING_BOTTOM;
 /**
  * The date that floats over the list while it scrolls: the
@@ -205,11 +207,11 @@ export const CONVERSATION_SKELETON_PULSE_OPACITY = 0.55;
  * padding, 8 between a 16 icon and the Body/Small words, 8 under it.
  */
 export const OFFLINE_BANNER_INSET_X = 16;
-export const OFFLINE_BANNER_RADIUS = 12;
+export const OFFLINE_BANNER_RADIUS = RADIUS.xl;
 export const OFFLINE_BANNER_PADDING_X = 12;
 export const OFFLINE_BANNER_PADDING_Y = 8;
 export const OFFLINE_BANNER_GAP = 8;
-export const OFFLINE_BANNER_ICON_SIZE = 16;
+export const OFFLINE_BANNER_ICON_SIZE = ICON_SIZE.sm;
 export const OFFLINE_BANNER_MARGIN_BOTTOM = 8;
 /** Reconnect is a text button, so its touch area reaches this far past its words. */
 export const OFFLINE_BANNER_HIT_SLOP = 8;

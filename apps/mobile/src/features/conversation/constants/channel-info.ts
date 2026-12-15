@@ -1,5 +1,7 @@
 /** Channel info screen. */
 
+import { ICON_SIZE, RADIUS } from '@/src/design-system/tokens';
+
 /**
  * Channel info: the grouped look — a grey screen with white cards. Under a
  * glass bar of back and more, who this is sits centred: a 96 round face, its
@@ -28,10 +30,10 @@ export const CHANNEL_INFO_ACTIONS_PADDING_TOP = 8;
 export const CHANNEL_INFO_ACTIONS_INSET_X = 14;
 export const CHANNEL_INFO_ACTION_HEIGHT = 64;
 export const CHANNEL_INFO_ACTION_GAP = 7;
-export const CHANNEL_INFO_ACTION_RADIUS = 16;
+export const CHANNEL_INFO_ACTION_RADIUS = RADIUS['2xl'];
 /** The icon sits a third of the way down, its label close under it and near the bottom. */
 export const CHANNEL_INFO_ACTION_PADDING_TOP = 12;
-export const CHANNEL_INFO_ACTION_ICON_SIZE = 20;
+export const CHANNEL_INFO_ACTION_ICON_SIZE = ICON_SIZE.md;
 export const CHANNEL_INFO_ACTION_INNER_GAP = 6;
 export const CHANNEL_INFO_ACTION_LABEL_LINE_HEIGHT = 14;
 /** The Call plate's chevron, 2 after its label. */
@@ -44,7 +46,7 @@ export const CHANNEL_INFO_ACTION_PRESS_OUT_MS = 350;
 export const CHANNEL_INFO_ACTION_PRESS_OVERSHOOT = 5;
 
 export const CHANNEL_INFO_CARD_INSET_X = 12;
-export const CHANNEL_INFO_CARD_RADIUS = 16;
+export const CHANNEL_INFO_CARD_RADIUS = RADIUS['2xl'];
 export const CHANNEL_INFO_CARD_GAP = 12;
 /** A titled card: 20 above its 14 title, 8 between the title and the card, the title 4 in. */
 export const CHANNEL_INFO_GROUP_GAP = 20;
@@ -59,8 +61,8 @@ export const CHANNEL_INFO_DETAIL_PADDING_Y = 10;
 export const CHANNEL_INFO_ROW_HEIGHT = 48;
 export const CHANNEL_INFO_ROW_PADDING_X = 18;
 export const CHANNEL_INFO_ROW_GAP = 14;
-export const CHANNEL_INFO_ROW_ICON_SIZE = 20;
-export const CHANNEL_INFO_ROW_CHEVRON_SIZE = 16;
+export const CHANNEL_INFO_ROW_ICON_SIZE = ICON_SIZE.md;
+export const CHANNEL_INFO_ROW_CHEVRON_SIZE = ICON_SIZE.sm;
 /** The members' faces the model keeps: at most three. */
 export const CHANNEL_INFO_MAX_FACES = 3;
 

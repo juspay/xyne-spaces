@@ -3,7 +3,6 @@ import { Text, View } from 'react-native';
 import { User } from 'lucide-react-native';
 import { parseTicketMd } from '@xyne/shared';
 
-import { MONO_FONT } from '@/src/features/chat/v2/components/conversation-composer/utils/markdownStyle';
 import { getSenderAvatarFallbackUser } from '@/src/features/chat/v2/paint/chatPaintAvatarFallback';
 import type { TicketPreview } from '@/src/features/chat/v2/paint/chatPaint.types';
 
@@ -25,7 +24,6 @@ import {
   TICKET_STUB_PADDING_X,
   TICKET_STUB_PADDING_Y,
   TICKET_STUB_RADIUS,
-  TICKET_TITLE_LINE_HEIGHT,
   TICKET_TRAILING_GAP,
   TICKET_UNASSIGNED_ICON_SIZE,
 } from '../../constants/message-rows';
@@ -62,15 +60,6 @@ const RIGHT_NOTCH_STYLE = { ...NOTCH_STYLE, right: -TICKET_NOTCH_RADIUS } as con
 const TOP_LINE_STYLE = { height: TICKET_NUMBER_ROW_HEIGHT } as const;
 const LEAD_STYLE = { columnGap: TICKET_NUMBER_GAP } as const;
 const TRAILING_STYLE = { columnGap: TICKET_TRAILING_GAP } as const;
-/** Figma Type/Code: 14 on 20 mono, in Text/Lowest. */
-const CODE_FONT_SIZE = 14;
-const CODE_LINE_HEIGHT = 20;
-const NUMBER_STYLE = {
-  fontFamily: MONO_FONT,
-  fontSize: CODE_FONT_SIZE,
-  lineHeight: CODE_LINE_HEIGHT,
-} as const;
-const TITLE_STYLE = { lineHeight: TICKET_TITLE_LINE_HEIGHT } as const;
 const UNASSIGNED_STYLE = {
   width: TICKET_ASSIGNEE_SIZE,
   height: TICKET_ASSIGNEE_SIZE,
@@ -127,8 +116,7 @@ export const TicketCard = memo(function TicketCard({
         <View className='min-w-0 shrink flex-row items-center' style={LEAD_STYLE}>
           <StatusGlyph glyph={model.status.glyph} />
           <Text
-            className='shrink text-spaces-subtle'
-            style={NUMBER_STYLE}
+            className='shrink font-mono text-code text-spaces-subtle'
             numberOfLines={1}
             maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
           >
@@ -150,8 +138,7 @@ export const TicketCard = memo(function TicketCard({
         </View>
       </View>
       <Text
-        className='text-[16px] font-medium tracking-[-0.24px] text-spaces-foreground'
-        style={TITLE_STYLE}
+        className='text-h4 font-medium text-spaces-foreground'
         numberOfLines={1}
         maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
       >

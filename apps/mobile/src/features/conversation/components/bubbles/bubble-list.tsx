@@ -149,12 +149,10 @@ export function BubbleList({
           accessibilityRole='button'
           accessibilityLabel='Clear all parked threads'
           onPress={onClearAll}
-          className='justify-center bg-spaces-overlay active:opacity-60'
+          className='justify-center bg-spaces-overlay active:opacity-pressed'
           style={styles.clearAll}
         >
-          <Text className='text-[14px] leading-5 tracking-[-0.14px] text-spaces-muted'>
-            Clear all
-          </Text>
+          <Text className='text-body-sm text-spaces-muted'>Clear all</Text>
         </Pressable>
       </Animated.View>
     </>

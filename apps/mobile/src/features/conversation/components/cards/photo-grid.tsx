@@ -25,7 +25,6 @@ import {
   PHOTO_LENGTH_PADDING_X,
   PHOTO_LENGTH_PADDING_Y,
   PHOTO_LENGTH_RADIUS,
-  PHOTO_OVERFLOW_FONT_SIZE,
   PHOTO_PLACEHOLDER_ICON_SIZE,
   PHOTO_PLAY_ICON_SIZE,
   PHOTO_PLAY_SIZE,
@@ -86,7 +85,6 @@ const styles = StyleSheet.create({
     paddingVertical: PHOTO_LENGTH_PADDING_Y,
     backgroundColor: SCRIM_COLOR,
   },
-  overflow: { fontSize: PHOTO_OVERFLOW_FONT_SIZE },
   image: { width: '100%', height: '100%' },
 });
 
@@ -243,12 +241,12 @@ const PhotoGridCell = memo(function PhotoGridCell({
       ) : null}
       {length && overflowCount === 0 ? (
         <View pointerEvents='none' style={styles.length}>
-          <Text className='text-[13px] font-medium text-spaces-accent-foreground'>{length}</Text>
+          <Text className='text-body-xs font-medium text-spaces-accent-foreground'>{length}</Text>
         </View>
       ) : null}
       {overflowCount > 0 ? (
         <View pointerEvents='none' style={styles.wash}>
-          <Text className='font-medium text-spaces-accent-foreground' style={styles.overflow}>
+          <Text className='text-h2 font-medium text-spaces-accent-foreground'>
             +{overflowCount}
           </Text>
         </View>

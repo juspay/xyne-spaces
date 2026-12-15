@@ -1,18 +1,20 @@
 /** Reactions and long press: reaction chips, who-reacted card, target highlight, hold menu. */
 
+import { ICON_SIZE, RADIUS } from '@/src/design-system/tokens';
+
 /**
  * Reactions: 26 tall pills, radius 13, a 16 emoji on a 22 line, 5 before the
  * 12 count, 4 between pills. The add pill ending the row is 32 wide with a 16 plus.
  */
 export const REACTION_CHIP_HEIGHT = 26;
-export const REACTION_CHIP_RADIUS = 13;
+export const REACTION_CHIP_RADIUS = REACTION_CHIP_HEIGHT / 2;
 export const REACTION_CHIP_PADDING_X = 8;
 export const REACTION_CHIP_GAP = 4;
 export const REACTION_CHIP_INNER_GAP = 5;
 export const REACTION_EMOJI_SIZE = 16;
 export const REACTION_EMOJI_LINE_HEIGHT = 22;
 export const ADD_REACTION_CHIP_WIDTH = 32;
-export const ADD_REACTION_ICON_SIZE = 16;
+export const ADD_REACTION_ICON_SIZE = ICON_SIZE.sm;
 
 /**
  * Who reacted (a floating card): radius 32, 19 from the
@@ -34,13 +36,13 @@ export const REACTIONS_CARD_GAP = 16;
 export const REACTIONS_TABS_PADDING_X = 4;
 export const REACTIONS_TABS_GAP = 8;
 export const REACTIONS_TAB_HEIGHT = 36;
-export const REACTIONS_TAB_RADIUS = 12;
+export const REACTIONS_TAB_RADIUS = RADIUS.xl;
 export const REACTIONS_TAB_PADDING_X = 13;
 export const REACTIONS_TAB_INNER_GAP = 6;
 export const REACTIONS_TAB_EMOJI_SIZE = 14;
 export const REACTIONS_TAB_EMOJI_LINE_HEIGHT = 20;
 export const REACTIONS_CLOSE_SIZE = 36;
-export const REACTIONS_CLOSE_ICON_SIZE = 16;
+export const REACTIONS_CLOSE_ICON_SIZE = ICON_SIZE.sm;
 export const REACTIONS_ROW_HEIGHT = 64;
 export const REACTIONS_ROW_PADDING_X = 12;
 export const REACTIONS_ROW_GAP = 12;
@@ -77,9 +79,9 @@ export const HOLD_MORE_ICON_SIZE = 18;
 export const HOLD_MENU_PADDING = 8;
 export const HOLD_MENU_ROW_HEIGHT = 46;
 export const HOLD_MENU_ROW_PADDING_X = 10;
-export const HOLD_MENU_ROW_RADIUS = 12;
+export const HOLD_MENU_ROW_RADIUS = RADIUS.xl;
 export const HOLD_MENU_ROW_GAP = 12;
-export const HOLD_MENU_ICON_SIZE = 20;
+export const HOLD_MENU_ICON_SIZE = ICON_SIZE.md;
 /**
  * Figma "Shadow / Pop": 0 / 1 blur 3 at 5% and 0 / 6 blur 18 at 10% black.
  * The hold menu's reaction rail and action card float on it.

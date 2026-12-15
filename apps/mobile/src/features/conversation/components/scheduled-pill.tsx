@@ -45,11 +45,11 @@ export const ScheduledPill = memo(function ScheduledPill({
       accessibilityLabel={scheduledPillAccessibilityLabel(upcomingCount, next, now)}
       hitSlop={HIT_SLOP}
       onPress={onPress}
-      className='max-w-full flex-row items-center self-start rounded-full bg-spaces-surface active:opacity-70'
+      className='max-w-full flex-row items-center self-start rounded-full bg-spaces-surface active:opacity-pressed'
       style={styles.pill}
     >
       <Clock size={SCHEDULED_PILL_ICON_SIZE} color={colorOf(mutedToken)} />
-      <Text numberOfLines={1} className='shrink text-[13px] leading-[18px] text-spaces-muted'>
+      <Text numberOfLines={1} className='shrink text-body-xs text-spaces-muted'>
         {scheduledPillLabel(upcomingCount, next, now)}
       </Text>
       <ChevronRight size={SCHEDULED_PILL_ICON_SIZE} color={colorOf(subtleToken)} />

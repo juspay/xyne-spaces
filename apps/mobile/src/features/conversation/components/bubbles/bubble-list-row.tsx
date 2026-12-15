@@ -51,20 +51,17 @@ export const BubbleListRow = memo(function BubbleListRow({
         accessibilityRole='button'
         accessibilityLabel={`Open thread ${bubbleLabel(look)}`}
         onPress={() => onOpen(thread)}
-        className='min-w-0 flex-1 flex-row items-center active:opacity-60'
+        className='min-w-0 flex-1 flex-row items-center active:opacity-pressed'
         style={styles.body}
       >
         <View style={styles.tile}>
           <BubbleFaces faceIds={look.faceIds} tile='row' />
         </View>
         <View className='min-w-0 flex-1' style={styles.text}>
-          <Text
-            className='text-[16px] font-medium leading-5 tracking-[-0.24px] text-spaces-foreground'
-            numberOfLines={1}
-          >
+          <Text className='text-h4 font-medium text-spaces-foreground' numberOfLines={1}>
             {look.title}
           </Text>
-          <Text className='text-[12px] leading-4 text-spaces-muted' numberOfLines={1}>
+          <Text className='text-body-xs text-spaces-muted' numberOfLines={1}>
             {look.channelName}
           </Text>
         </View>

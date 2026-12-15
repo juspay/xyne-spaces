@@ -1,22 +1,24 @@
 /** Typing bar and what opens from it: the "+" tray, schedule tray and pill, mentions card. */
 
+import { ICON_SIZE, RADIUS, TEXT_STEPS } from '@/src/design-system/tokens';
+
 import { CONVERSATION_HEADER_RIM } from './conversation';
 
 /**
  * Typing bar: one card 16 from the sides, so its edges line up with the
  * messages', with 8 above (a thread's reply bar has 16 above and below).
  * Unfocused it is one line: "+", the field and mic / Send. The field pads 10
- * above and below a 16 / 22 line; focused it pads 16 left, 3 right and grows
+ * above and below a `body` line; focused it pads 16 left, 3 right and grows
  * to six lines over the tool row.
  */
 export const TYPING_BAR_PADDING_TOP = 8;
-export const TYPING_BAR_LINE_HEIGHT = 22;
+export const TYPING_BAR_LINE_HEIGHT = TEXT_STEPS.body.lineHeight;
 export const TYPING_BAR_MAX_LINES = 6;
 export const TYPING_BAR_FIELD_PADDING_Y = 10;
 export const TYPING_BAR_FIELD_PADDING_LEFT = 16;
 export const TYPING_BAR_FIELD_PADDING_RIGHT = 6;
 const TYPING_BAR_FIELD_HEIGHT = TYPING_BAR_FIELD_PADDING_Y * 2 + TYPING_BAR_LINE_HEIGHT;
-export const TYPING_BAR_ICON_SIZE = 20;
+export const TYPING_BAR_ICON_SIZE = ICON_SIZE.md;
 /**
  * The card's hairline edge, the header glass's rim, drawn inside its frame:
  * the card is the field plus this on each side.
@@ -94,7 +96,7 @@ export const TYPING_BAR_SETTLE_MS = 220;
  */
 /** The "Editing message" strip and the "Also send" row: 32 tall, a 16 icon or 18 check 8 from the words. */
 export const TYPING_BAR_STRIP_HEIGHT = 32;
-export const TYPING_BAR_STRIP_ICON_SIZE = 16;
+export const TYPING_BAR_STRIP_ICON_SIZE = ICON_SIZE.sm;
 export const TYPING_BAR_STRIP_GAP = 8;
 /** Stretches a 32 row's touch area to 44. */
 export const TYPING_BAR_STRIP_HIT_SLOP = (44 - TYPING_BAR_STRIP_HEIGHT) / 2;
@@ -104,7 +106,7 @@ export const TYPING_BAR_STRIP_EXIT_MS = 120;
 export const TYPING_BAR_STRIP_SCALE = 0.96;
 /** Attachment tiles: 56 square, radius 12, 8 apart, 10 below the field's top and 16 from its sides. */
 export const TYPING_BAR_ATTACHMENT_SIZE = 56;
-export const TYPING_BAR_ATTACHMENT_RADIUS = 12;
+export const TYPING_BAR_ATTACHMENT_RADIUS = RADIUS.xl;
 export const TYPING_BAR_ATTACHMENT_GAP = 8;
 export const TYPING_BAR_ATTACHMENT_PADDING_TOP = 10;
 /** A video tile's play badge: a 20 circle, 6 in from the bottom left, with a 10 triangle. */
@@ -114,7 +116,7 @@ export const TYPING_BAR_ATTACHMENT_PLAY_INSET = 6;
 /** A file chip: 56 tall, 8 / 12 padding, a 20 icon 8 from a name of at most 168. */
 export const TYPING_BAR_FILE_CHIP_PADDING_Y = 8;
 export const TYPING_BAR_FILE_CHIP_PADDING_X = 12;
-export const TYPING_BAR_FILE_CHIP_ICON_SIZE = 20;
+export const TYPING_BAR_FILE_CHIP_ICON_SIZE = ICON_SIZE.md;
 export const TYPING_BAR_FILE_CHIP_GAP = 8;
 export const TYPING_BAR_FILE_CHIP_NAME_MAX_WIDTH = 168;
 /** Remove: a 20 circle hanging 6 past the top right corner, a 12 cross, a 2 ring in the field's colour. */
@@ -170,14 +172,14 @@ export const SCHEDULED_PILL_MARGIN_BOTTOM = -4;
 export const MENTIONS_CARD_ANNOUNCE_DELAY_MS = 600;
 export const MENTIONS_CARD_GAP = 8;
 export const MENTIONS_CARD_SIDE_INSET = 16;
-export const MENTIONS_CARD_RADIUS = 24;
+export const MENTIONS_CARD_RADIUS = RADIUS['3xl'];
 export const MENTIONS_CARD_PADDING = 6;
 export const MENTIONS_CARD_ROW_HEIGHT = 54;
 export const MENTIONS_CARD_ROW_RADIUS = MENTIONS_CARD_RADIUS - MENTIONS_CARD_PADDING;
 export const MENTIONS_CARD_ROW_PADDING_X = 10;
 export const MENTIONS_CARD_ROW_GAP = 12;
 export const MENTIONS_CARD_LEADING_SIZE = 32;
-export const MENTIONS_CARD_ICON_SIZE = 16;
+export const MENTIONS_CARD_ICON_SIZE = ICON_SIZE.sm;
 export const MENTIONS_CARD_MAX_ROWS = 4.5;
 export const MENTIONS_CARD_MAX_SHARE = 0.3;
 /** It rises 8 and grows from 98% as it fades in, and goes quicker than it came. */

@@ -37,22 +37,18 @@ export const ConversationNotice = memo(function ConversationNotice({
     >
       <Text
         accessibilityRole='header'
-        className='text-center text-[16px] font-medium leading-5 tracking-[-0.24px] text-spaces-foreground'
+        className='text-center text-h4 font-medium text-spaces-foreground'
       >
         {title}
       </Text>
-      {detail ? (
-        <Text className='text-center text-[14px] leading-5 tracking-[-0.14px] text-spaces-muted'>
-          {detail}
-        </Text>
-      ) : null}
+      {detail ? <Text className='text-center text-body-sm text-spaces-muted'>{detail}</Text> : null}
       {onRetry ? (
         <Pressable
           accessibilityRole='button'
           hitSlop={RETRY_HIT_SLOP}
           onPressIn={() => void haptics.buttonTap()}
           onPress={onRetry}
-          className='items-center justify-center rounded-full bg-spaces-surface active:opacity-60'
+          className='items-center justify-center rounded-full bg-spaces-surface active:opacity-pressed'
           style={{
             marginTop: CONVERSATION_NOTICE_ACTION_GAP - CONVERSATION_NOTICE_GAP,
             height: CONVERSATION_NOTICE_ACTION_HEIGHT,
@@ -60,7 +56,7 @@ export const ConversationNotice = memo(function ConversationNotice({
           }}
         >
           <Text
-            className='text-[14px] font-medium leading-5 text-spaces-foreground'
+            className='text-body-sm font-medium text-spaces-foreground'
             maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
           >
             Try again

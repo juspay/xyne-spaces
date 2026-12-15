@@ -472,7 +472,7 @@ export function HoldMenu({
                             {redesignedIcon(action.id, foreground) ?? action.icon}
                           </View>
                           <Text
-                            className='text-[16px] leading-[22px] text-spaces-foreground'
+                            className='text-body text-spaces-foreground'
                             style={action.variant === 'destructive' ? { color: danger } : undefined}
                             numberOfLines={1}
                             maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}

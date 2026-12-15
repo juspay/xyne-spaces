@@ -48,9 +48,7 @@ export const ConversationOfflineBanner = memo(function ConversationOfflineBanner
         accessibilityLiveRegion='polite'
       >
         <Wifi size={OFFLINE_BANNER_ICON_SIZE} color={positive} />
-        <Text className='text-[14px] leading-5 tracking-[-0.14px] text-spaces-success-soft-foreground'>
-          Connected
-        </Text>
+        <Text className='text-body-sm text-spaces-success-soft-foreground'>Connected</Text>
       </View>
     );
   }
@@ -62,10 +60,7 @@ export const ConversationOfflineBanner = memo(function ConversationOfflineBanner
       accessibilityLiveRegion='polite'
     >
       <WifiOff size={OFFLINE_BANNER_ICON_SIZE} color={muted} />
-      <Text
-        className='min-w-0 flex-1 text-[14px] leading-5 tracking-[-0.14px] text-spaces-muted'
-        numberOfLines={2}
-      >
+      <Text className='min-w-0 flex-1 text-body-sm text-spaces-muted' numberOfLines={2}>
         {message}
       </Text>
       <Pressable
@@ -75,10 +70,10 @@ export const ConversationOfflineBanner = memo(function ConversationOfflineBanner
         onPress={onReconnect}
         disabled={isReconnecting}
         hitSlop={OFFLINE_BANNER_HIT_SLOP}
-        className='shrink-0 active:opacity-60'
+        className='shrink-0 active:opacity-pressed'
       >
         <Text
-          className={`text-[14px] font-medium leading-5 ${isReconnecting ? 'text-spaces-subtle' : 'text-spaces-foreground'}`}
+          className={`text-body-sm font-medium ${isReconnecting ? 'text-spaces-subtle' : 'text-spaces-foreground'}`}
         >
           {isReconnecting ? 'Reconnecting…' : 'Reconnect'}
         </Text>

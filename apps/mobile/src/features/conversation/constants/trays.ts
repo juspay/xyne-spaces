@@ -1,5 +1,7 @@
 /** Floating trays: the tray card and rows, thread tool trays, scrim, tray shadow, nav bar gap. */
 
+import { ICON_SIZE, RADIUS } from '@/src/design-system/tokens';
+
 /**
  * The "+" tray (Figma "Plus tray"): a card floating over the screen and the
  * typing bar, radius 36, 8 inside its bottom edge. Figma's tray is 8 wider
@@ -24,21 +26,21 @@ export const TRAY_HEADER_PADDING_LEFT = 24;
 export const TRAY_HEADER_PADDING_RIGHT = 16;
 export const TRAY_HEADER_GAP = 8;
 export const TRAY_CLOSE_SIZE = 36;
-export const TRAY_CLOSE_ICON_SIZE = 16;
+export const TRAY_CLOSE_ICON_SIZE = ICON_SIZE.sm;
 export const TRAY_HEADER_HEIGHT =
   TRAY_HEADER_PADDING_TOP + TRAY_CLOSE_SIZE + TRAY_HEADER_PADDING_BOTTOM;
 export const TRAY_BODY_PADDING_TOP = 10;
 export const TRAY_BODY_PADDING_X = 8;
 export const TRAY_SECTION_GAP = 10;
-export const TRAY_SECTION_RADIUS = 16;
+export const TRAY_SECTION_RADIUS = RADIUS['2xl'];
 export const TRAY_LAST_SECTION_RADIUS = TRAY_RADIUS - TRAY_PADDING_BOTTOM;
 export const TRAY_ROW_MIN_HEIGHT = 54;
 export const TRAY_ROW_PADDING_X = 16;
 export const TRAY_ROW_PADDING_Y = 11;
 export const TRAY_ROW_GAP = 14;
 export const TRAY_ROW_WORDS_GAP = 2;
-export const TRAY_ICON_SIZE = 20;
-export const TRAY_CHEVRON_SIZE = 16;
+export const TRAY_ICON_SIZE = ICON_SIZE.md;
+export const TRAY_CHEVRON_SIZE = ICON_SIZE.sm;
 /** The card slides up as the scrim fades in, and back. */
 export const TRAY_MOTION_MS = 220;
 /** A drag down past this distance, or flung faster than this (pt/s), closes the tray. */

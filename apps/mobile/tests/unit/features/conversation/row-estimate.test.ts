@@ -108,8 +108,8 @@ describe('estimateFlatMessageHeight', () => {
   it('measures a body with code by its parts, the block at its folded frame', () => {
     const code = Array.from({ length: 40 }, (_, index) => `line ${index}`).join('\n');
     const withCode = row({ plainPreviewText: `look:\n\n\`\`\`ts\n${code}\n\`\`\`` });
-    // Padding 12 + 12, the 20 name line, one 22 line of words, 4, then the frame: 40, 256, 4.
-    assert.equal(estimateFlatMessageHeight(withCode, layout), 12 + 12 + 20 + 22 + 4 + 40 + 256 + 4);
+    // Padding 12 + 12, the 20 name line, one 22 line of words, 4, then the frame: 40, 232, 4.
+    assert.equal(estimateFlatMessageHeight(withCode, layout), 12 + 12 + 20 + 22 + 4 + 40 + 232 + 4);
   });
 });
 
