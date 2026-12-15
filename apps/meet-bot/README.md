@@ -73,8 +73,9 @@ bot never connects to LiveKit without one. The key stays in memory and is never 
 
 As the other services (xyne-spaces-deployment, MANUAL-STEPS 4ap):
 
-- **Secrets** are never in env: `MEET_BOT_API_KEY`, `SSO_PRIVATE_KEY`, `SSO_CERTIFICATE` and
-  `MEET_BOT_TRANSIT_CLIENT_KEY` arrive as Cloud KMS ciphertext, one file each in `/etc/secrets/kms`, and are decrypted at
+- **Secrets** are never in env: `MEET_BOT_API_KEY`, `SSO_PRIVATE_KEY`, `SSO_CERTIFICATE`,
+  `MEET_BOT_TRANSIT_CLIENT_KEY`, and the SSO profile's `SSO_GOOGLE_ENTITY_ID` and `SSO_GOOGLE_ACS_URL`
+  (confidential by Security's call; never logged) arrive as Cloud KMS ciphertext, one file each in `/etc/secrets/kms`, and are decrypted at
   startup with the key `SECRETS_KMS_KEY_NAME` names, through Workload Identity
   (`src/kmsSecrets.ts`). Without `SECRETS_KMS_KEY_NAME` they come from env or `.env`.
 - **Out:** Chrome reaches Google only through Squid (`BROWSER_PROXY`, with `NO_PROXY`'s hosts

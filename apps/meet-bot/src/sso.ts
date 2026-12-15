@@ -71,14 +71,15 @@ export function isGoogleAcs(url: string): boolean {
 /**
  * Throws unless `request` comes from our Google SSO profile: the ACS must be Google's,
  * and when the profile's entity ID and ACS URL are configured they must match exactly.
+ * The messages name no URL or ID: they are logged, and the profile's are confidential.
  */
 export function checkRequestIsOurs(request: AuthnRequest, sso: Pick<SsoConfig, "googleEntityId" | "googleAcsUrl">): void {
-  if (!isGoogleAcs(request.acsUrl)) throw new Error(`refusing to sign in to ${request.acsUrl}: not Google`);
+  if (!isGoogleAcs(request.acsUrl)) throw new Error("refusing to sign in: the ACS URL is not Google's");
   if (sso.googleAcsUrl && request.acsUrl !== sso.googleAcsUrl) {
-    throw new Error(`refusing to sign in to ${request.acsUrl}: not our SSO profile's ACS URL`);
+    throw new Error("refusing to sign in: not our SSO profile's ACS URL");
   }
   if (sso.googleEntityId && request.issuer !== sso.googleEntityId) {
-    throw new Error(`refusing a request from ${request.issuer}: not our SSO profile`);
+    throw new Error("refusing the request: not our SSO profile");
   }
 }
 
@@ -253,7 +254,8 @@ export async function installSsoResponder(page: Page, sso: SsoConfig): Promise<(
         const request = parseAuthnRequest(samlRequest, deflated);
         checkRequestIsOurs(request, sso);
         const body = autoPostPage(request.acsUrl, buildSamlResponse(sso, request), relayState);
-        log.info("sso_assertion_issued", { email: sso.email, audience: request.issuer });
+        // Not the audience: the profile's Entity ID is confidential.
+        log.info("sso_assertion_issued", { email: sso.email });
         await respond(event.requestId, 200, "text/html; charset=utf-8", body);
       } catch (error) {
         lastError = error instanceof Error ? error.message : String(error);

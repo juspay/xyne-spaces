@@ -73,8 +73,9 @@ function loadSso(): SsoConfig | null {
   }
   if (Date.parse(cert.validTo) <= Date.now()) throw new Error(`The SSO certificate expired on ${cert.validTo}`);
 
-  const googleEntityId = process.env.SSO_GOOGLE_ENTITY_ID?.trim();
-  const googleAcsUrl = process.env.SSO_GOOGLE_ACS_URL?.trim();
+  // Confidential (Security's call): from KMS in the cluster, like the key; never logged.
+  const googleEntityId = (kmsSecret("SSO_GOOGLE_ENTITY_ID") ?? process.env.SSO_GOOGLE_ENTITY_ID)?.trim();
+  const googleAcsUrl = (kmsSecret("SSO_GOOGLE_ACS_URL") ?? process.env.SSO_GOOGLE_ACS_URL)?.trim();
   if (!googleEntityId || !googleAcsUrl) {
     throw new Error("Set SSO_GOOGLE_ENTITY_ID and SSO_GOOGLE_ACS_URL to the Google SSO profile's Entity ID and ACS URL");
   }

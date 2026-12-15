@@ -8,7 +8,15 @@ import path from "node:path";
  * config/kmsSecrets.ts. Without SECRETS_KMS_KEY_NAME nothing happens and env (.env) is used.
  * The plaintext stays in this module; it is never written back to process.env.
  */
-export const KMS_SECRET_NAMES = ["MEET_BOT_API_KEY", "SSO_PRIVATE_KEY", "SSO_CERTIFICATE", "MEET_BOT_TRANSIT_CLIENT_KEY"] as const;
+export const KMS_SECRET_NAMES = [
+  "MEET_BOT_API_KEY",
+  "SSO_PRIVATE_KEY",
+  "SSO_CERTIFICATE",
+  "MEET_BOT_TRANSIT_CLIENT_KEY",
+  // The Google SSO profile's Entity ID and ACS URL: Security treats them as confidential.
+  "SSO_GOOGLE_ENTITY_ID",
+  "SSO_GOOGLE_ACS_URL",
+] as const;
 export type KmsSecretName = (typeof KMS_SECRET_NAMES)[number];
 
 export const KMS_CIPHERTEXT_DIR = "/etc/secrets/kms";

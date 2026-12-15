@@ -66,6 +66,14 @@ describe("KMS secrets", () => {
     expect(String(error)).not.toContain("secret-value");
   });
 
+  it("takes the Google SSO profile's Entity ID and ACS URL from KMS too", () => {
+    const dir = secretsDir({ SSO_GOOGLE_ENTITY_ID: "ZW50aXR5", SSO_GOOGLE_ACS_URL: "YWNz" });
+    expect(readCiphertexts(dir)).toEqual([
+      ["SSO_GOOGLE_ENTITY_ID", "ZW50aXR5"],
+      ["SSO_GOOGLE_ACS_URL", "YWNz"],
+    ]);
+  });
+
   it("reads only non-empty files of the bot's own names", () => {
     const dir = secretsDir({ MEET_BOT_API_KEY: "  ", SSO_CERTIFICATE: "Y2VydA==" });
     expect(readCiphertexts(dir)).toEqual([["SSO_CERTIFICATE", "Y2VydA=="]]);
