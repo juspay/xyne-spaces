@@ -1,9 +1,9 @@
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
 
-import { REQUIRED_TOKENS } from "../tokens/contract"
+import { REQUIRED_TOKENS } from "../../tokens/contract"
 
-import { Tabs, TabsContent, TabsList, TabsTrigger, tabsIndicatorVariants, tabsListVariants } from "./tabs"
+import { Tabs, TabsContent, TabsList, TabsTrigger, tabsIndicatorVariants, tabsListVariants } from "."
 
 // tabs.tsx is shadcn's generated file with one Xyne edit: `default` is a soft
 // pill with no track (Xyne's most used look), and shadcn's default (tinted track,

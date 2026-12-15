@@ -1,9 +1,9 @@
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
 
-import { REQUIRED_TOKENS } from "../tokens/contract"
+import { REQUIRED_TOKENS } from "../../tokens/contract"
 
-import { Button, buttonVariants } from "./button"
+import { Button, buttonVariants } from "."
 
 // button.tsx is shadcn's generated file with one documented edit: classes
 // read tokens through --theme(), never var(). These tests pin the behavior

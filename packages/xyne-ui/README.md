@@ -6,11 +6,11 @@ The package is a set of wrappers, like shadcn. A host app imports a component an
 
 ## Layout
 
-The same layout as shadcn's monorepo `packages/ui`: one file per component, where the CLI puts it.
+One folder per component. `index.tsx` holds the component, as shadcn generates it; the folder holds nothing else except the component's tests (`index.test.tsx`). No helper files: variants, types and constants stay in `index.tsx`.
 
 ```
 src/
-├── components/   button.tsx, …       one file per component
+├── components/   button/index.tsx, … one folder per component
 ├── lib/utils.ts  cn()
 ├── hooks/        added when a component needs one
 ├── tokens/       contract.ts         token names components rely on
@@ -46,9 +46,13 @@ A host that already defines these names in its own format (the dashboard's `--co
 
 ```bash
 pnpm dlx shadcn@4.24.1 add <component> -c packages/xyne-ui
+mkdir packages/xyne-ui/src/components/<component>
+mv packages/xyne-ui/src/components/<component>.tsx packages/xyne-ui/src/components/<component>/index.tsx
 ```
 
-Keep the generated file as shadcn writes it, with one edit: any class that reads a token through `var(--…)` reads it through `--theme(--…)` instead (see below). The only other edits are Xyne variant and size decisions, listed under "Xyne variant edits" and "Xyne size edits" below. To take a shadcn update, re-run with `--overwrite` and re-apply these edits; each component's tests fail if one is lost.
+The CLI writes a flat `components/<component>.tsx`; move it into its folder as `index.tsx`. Imports don't change: `@xyne/ui/components/<component>` resolves to the folder's `index.tsx`. The CLI doesn't see folders, so when a component pulls in a dependency that already exists (`toggle-group` pulls `toggle`), it writes a second flat copy: delete it, or answer "n" to the overwrite prompt.
+
+Keep the generated file as shadcn writes it, with one edit: any class that reads a token through `var(--…)` reads it through `--theme(--…)` instead (see below). The only other edits are Xyne variant and size decisions, listed under "Xyne variant edits" and "Xyne size edits" below. To take a shadcn update, re-run `add` (it writes a fresh flat file), move it over the folder's `index.tsx`, and re-apply these edits; each component's tests fail if one is lost.
 
 ### What belongs in the package, and what doesn't
 
@@ -59,13 +63,13 @@ Keep the generated file as shadcn writes it, with one edit: any class that reads
 
 shadcn writes a few classes that read a token directly, like `hover:bg-[color-mix(in_oklch,var(--secondary),…)]` and `rounded-[min(var(--radius-md),10px)]`. `var()` resolves in the browser, so it breaks in hosts whose tokens are bare numbers (`--secondary: 240 5% 96%`) or whose theme variables are declared with `@theme reference` and never reach the page; the dashboard has both. `--theme()` is replaced by Tailwind with the host's own theme value when it builds the host's CSS, so the same class works in every host and compiles to exactly shadcn's CSS in a standard shadcn setup.
 
-Edited in `button.tsx`: the `secondary` hover (`--theme(--color-secondary)`, `--theme(--color-foreground)`) and the corners of `xs`, `sm`, `icon-xs` and `icon-sm` (`--theme(--radius-md)`).
+Edited in `button/index.tsx`: the `secondary` hover (`--theme(--color-secondary)`, `--theme(--color-foreground)`) and the corners of `xs`, `sm`, `icon-xs` and `icon-sm` (`--theme(--radius-md)`).
 
 ### Xyne variant edits
 
 A variant changes only when the team decides that Xyne's most used look should be the package's own. It still reads tokens only.
 
-`tabs.tsx`:
+`tabs/index.tsx`:
 - **`default`** is a soft pill with no track: a transparent list, an `accent` fill and `accent-foreground` text on the active tab with no shadow (shadcn's role for selected items, as in its Toggle), a light `muted` fill on hover, medium weight and 2px between tabs. It's the look of about half the tab rows in the dashboard (25 of 58 on live screens), and at the default size it renders exactly like the channel header's tabs (Messages, Files, Canvas…), which is the reference for this look.
 - **`enclosed`** is shadcn's original `default`, a tinted `muted` track (3px padding) with the active tab raised on `background` with a shadow. It's renamed, not restyled. The name follows Chakra UI's tabs; `slot` was avoided because every part already carries a `data-slot` attribute.
 - **`line`** draws its active bar in `primary` (coral) instead of shadcn's `foreground`, matching 7 of the 10 underline tab rows. The bar sits inside the tab, at its bottom edge. The full-width rule is left to the page: draw it inside the list as an inset shadow, `shadow-[inset_0_-1px_0_0_--theme(--color-border)]`, so the bar covers it under the active tab. A `border-b` would sit below the bar instead.
