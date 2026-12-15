@@ -91,7 +91,8 @@ export async function writeCanvasContent(
   blocks: BlockNoteBlock[],
   /** `dbWrite: false`: the caller stores `content`: with a new row, or on `baseRev` in its transaction. */
   /** `locked`: the caller holds withCanvasWriteLock (it commits the DB write itself, inside it). */
-  opts: { dbWrite?: boolean; workspaceId?: string; locked?: boolean } = {},
+  /** `newCanvas`: canvas.create, which checked that no row has this id: a doc left by its failed try is replaced. */
+  opts: { dbWrite?: boolean; workspaceId?: string; locked?: boolean; newCanvas?: boolean } = {},
 ): Promise<WrittenCanvas | null> {
   try {
     if (!config.ysweet.url) {
@@ -199,7 +200,7 @@ export function rebuildDocDiff(state: Uint8Array, blocks?: BlockNoteBlock[]): Ui
 async function writeOnce(
   canvasId: string,
   blocks: BlockNoteBlock[],
-  opts: { dbWrite?: boolean; workspaceId?: string },
+  opts: { dbWrite?: boolean; workspaceId?: string; newCanvas?: boolean },
   keying: { create: boolean },
 ): Promise<WrittenCanvas> {
   const row = await readCanvasRowForWrite(canvasId);
@@ -213,11 +214,11 @@ async function writeOnce(
   const state = await ysweetGetAsUpdate(canvasId);
   const empty = isEmptyDoc(state);
   // no row: a new canvas. A doc with items is another canvas's (a deleted one, or an id reused).
-  if (!row && !empty) throw new Error(`Canvas ${canvasId} has no row but its Y-Sweet doc has items`);
+  if (!row && !empty && !opts.newCanvas) throw new Error(`Canvas ${canvasId} has no row but its Y-Sweet doc has items`);
   // only a canvas with no versions gets its key here; versions are re-sealed only in the browser.
   // A retry after a create keeps it: the doc may already hold this key's items. The same key comes back.
   // TODO: non-collaborative canvases move to y-sweet with the DB-to-GCS migration.
-  const create = keying.create || (config.ysweet.contentEncryption && !keyed && row?.isCollaborative !== false && empty && !row?._count.versions);
+  const create = keying.create || (config.ysweet.contentEncryption && !keyed && row?.isCollaborative !== false && (empty || !row) && !row?._count.versions);
   keying.create = create;
   const enc = getEncryptionProvider();
   if (create) await enc.provisionEntity({ entityId: workspaceId, orgId: await canvasKeyOrgId(workspaceId), entityType: 'WORKSPACE_CANVAS', canvasId });

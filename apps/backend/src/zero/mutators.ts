@@ -9521,7 +9521,7 @@ export function createMutators(
           // the Y-Sweet write below would replace that canvas's doc before the insert fails on the id.
           if (await resolveYSweetDocWorkspaceId(id)) throw new Error(`Canvas ${id} already exists`);
           await keyNewCanvas(id, { workspaceId: authData.workspaceId });
-          const written = await writeCanvasContent(id, (content ?? []) as BlockNoteBlock[], { dbWrite: false, workspaceId: authData.workspaceId });
+          const written = await writeCanvasContent(id, (content ?? []) as BlockNoteBlock[], { dbWrite: false, workspaceId: authData.workspaceId, newCanvas: true });
           if (!written) throw new Error(`Saving canvas ${id} to Y-Sweet failed`);
 
           await tx.mutate.canvases.insert({
