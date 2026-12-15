@@ -84,3 +84,8 @@ export function isCiphertextValue(value: unknown): value is string {
   const data = CIPHERTEXT_VALUE.exec(value)?.[1];
   return data !== undefined && data.length >= MIN_CIPHERTEXT_BASE64_LENGTH;
 }
+
+/** Ciphertext under this client's transit key (`ENC:v1|tk-<n>|…`): the only kind it can decrypt. */
+export function isTransitCiphertextValue(value: unknown): value is string {
+  return isCiphertextValue(value) && parseTransitKeyId(value.split('|')[1] ?? '') !== null;
+}

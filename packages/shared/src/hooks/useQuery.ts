@@ -18,20 +18,19 @@ import { useZeroFallbackConfig } from './ZeroFallbackContext.js';
 import { useFallbackQuery } from './useFallbackQuery.js';
 import { useEncryptionConfig } from './useEncryptionConfig.js';
 import { decryptionCache } from '../crypto/decryption-cache.js';
-import { isEncryptedField } from '../crypto/field-decrypt.js';
+import { isTransitCiphertextValue } from '../crypto/field-decrypt.js';
 import type { TransitKeyring } from '../crypto/keyring.js';
 import { wasInterrupted } from './metricValidity.js';
 import type { MetricsRecorder } from '../logger/index.js';
 
 /**
- * Decryption pass over query results using server-provided config.
+ * Decryption pass over query results: transit-encrypted values of the rows the proxy tagged.
  * Pure function — no hooks allowed here.
  * Records metrics when metrics API is provided.
  */
 function decryptResultData<TData>(
   data: TData,
   keyring: TransitKeyring | null,
-  encryptedFields: Record<string, { fields: string[]; enforceClientEncryption: boolean }>,
   metrics?: MetricsRecorder,
   queryName?: string,
 ): [TData, boolean] {
@@ -61,24 +60,13 @@ function decryptResultData<TData>(
     record: Record<string, unknown>,
     tableName: string,
   ): [Record<string, unknown>, boolean] {
-    const tableConfig = encryptedFields[tableName];
-    if (!tableConfig || !tableConfig.fields?.length || !tableConfig.enforceClientEncryption) {
-      if ('__tableName' in record) {
-        const { __tableName, ...rest } = record;
-        return [rest, false];
-      }
-      return [record, false];
-    }
-
     tablesEncountered.add(tableName);
-    const fieldsToDecrypt = tableConfig.fields;
     let recordPending = false;
     let modified = false;
     const copy: Record<string, unknown> = {};
 
-    for (const field of fieldsToDecrypt) {
-      const value = record[field];
-      if (isEncryptedField(value)) {
+    for (const [field, value] of Object.entries(record)) {
+      if (isTransitCiphertextValue(value)) {
         fieldsProcessed++;
         const encryptedValue = value as string;
         const cached = decryptionCache.get(encryptedValue);
@@ -125,7 +113,7 @@ function decryptResultData<TData>(
       const firstRow = value[0] as Record<string, unknown> | undefined;
       const tableName = firstRow?.['__tableName'] as string | undefined;
 
-      if (tableName && encryptedFields[tableName]?.enforceClientEncryption) {
+      if (tableName) {
         const decrypted: unknown[] = [];
         for (const row of value) {
           if (row && typeof row === 'object') {
@@ -145,7 +133,7 @@ function decryptResultData<TData>(
     const obj = value as Record<string, unknown>;
     const tableName = obj['__tableName'] as string | undefined;
 
-    if (tableName && encryptedFields[tableName]?.enforceClientEncryption) {
+    if (tableName) {
       const [dr, pending] = decryptRecord(obj, tableName);
       if (pending) hasPending = true;
       return traverseRecord(dr);
@@ -351,12 +339,8 @@ export function useQuery<
     }
   }, [data, details, queryName, startTime, metrics, logger]);
 
-  // Decryption pass — uses server-provided config from context
   const { keyring, config: encConfig } = useEncryptionConfig();
-  const encryptedFields = encConfig?.encryptedFields ?? {};
-  const clientEncryptionEnabled = encConfig?.clientEncryptionEnabled ?? false;
-  const hasEncrypted = Object.keys(encryptedFields).length > 0;
-  const shouldDecrypt = hasEncrypted && clientEncryptionEnabled;
+  const shouldDecrypt = encConfig?.clientEncryptionEnabled ?? false;
 
   const [decryptionTick, setDecryptionTick] = useState(0);
   const triggerRerender = useCallback(() => setDecryptionTick(t => t + 1), []);
@@ -367,9 +351,9 @@ export function useQuery<
   const lastSourceDataRef = useRef<typeof data | null>(null);
 
   const [decryptedData, hasPending] = useMemo(
-    () => (shouldDecrypt ? decryptResultData(data, keyring, encryptedFields, metrics, queryName) : [data, false]),
+    () => (shouldDecrypt ? decryptResultData(data, keyring, metrics, queryName) : [data, false]),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data, keyring, encryptedFields, decryptionTick, shouldDecrypt],
+    [data, keyring, decryptionTick, shouldDecrypt],
   );
 
   // Update stable ref only when we have complete decrypted data
@@ -447,12 +431,8 @@ export function useRawQuery<
     }
   }, [data, details, queryName]);
 
-  // Decryption pass — uses server-provided config from context
   const { keyring, config: encConfig } = useEncryptionConfig();
-  const encryptedFields = encConfig?.encryptedFields ?? {};
-  const clientEncryptionEnabled = encConfig?.clientEncryptionEnabled ?? false;
-  const hasEncrypted = Object.keys(encryptedFields).length > 0;
-  const shouldDecrypt = hasEncrypted && clientEncryptionEnabled;
+  const shouldDecrypt = encConfig?.clientEncryptionEnabled ?? false;
 
   const [decryptionTick, setDecryptionTick] = useState(0);
   const triggerRerender = useCallback(() => setDecryptionTick(t => t + 1), []);
@@ -463,9 +443,9 @@ export function useRawQuery<
   const lastSourceDataRef = useRef<typeof data | null>(null);
 
   const [decryptedData, hasPending] = useMemo(
-    () => (shouldDecrypt ? decryptResultData(data, keyring, encryptedFields, metrics, queryName) : [data, false]),
+    () => (shouldDecrypt ? decryptResultData(data, keyring, metrics, queryName) : [data, false]),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data, keyring, encryptedFields, decryptionTick, shouldDecrypt],
+    [data, keyring, decryptionTick, shouldDecrypt],
   );
 
   // Update stable ref only when we have complete decrypted data
