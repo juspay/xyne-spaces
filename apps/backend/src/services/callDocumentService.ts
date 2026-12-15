@@ -27,7 +27,7 @@ import type { CanvasBlobEnvelope, SealedCanvasReply, SealedMarkedItem } from '@/
 import { logger } from '@/utils/logger';
 import { sanitizeForLog } from '@/middleware/decryptionMiddleware';
 import { formatToISTLocaleString } from '@/utils/dateUtils';
-import type { Prisma, SummaryTemplate } from '@prisma/client';
+import type { Prisma } from '@prisma/client';
 import { canvasContentRev, isCanvasContentKeyed } from '@xyne/shared/zero/mutators';
 import { isCanvasRevConflict, writeCanvasEdit } from '@/bypassAcl/ysweetServices';
 import { canvasRefToken, newCanvasRefNonce } from '@/utils/canvasRef';
@@ -66,7 +66,7 @@ import {
   type CallSummaryInputs,
   type RecordingSummaryMarkedItem,
 } from '@xyne/transform';
-import { summaryTemplateService } from './summaryTemplateService';
+import { summaryTemplateService, type SummaryTemplateDraft } from './summaryTemplateService';
 import { callNotesCanvasService } from './callNotesCanvasService';
 import { isRecording } from '@/utils/callTypeUtils';
 
@@ -84,7 +84,7 @@ interface PRDDocument {
 }
 
 // Participant information for mentions
-import type { DbCall } from '@/database/db';
+import type { DbCall, DbSummaryTemplate } from '@/database/db';
 
 interface ParticipantInfo {
   userId: string;
@@ -111,6 +111,7 @@ import {
   executeStreamingLlmRequest,
   sealedTranscriptNumberedPlaceholder,
   sealedTranscriptPlaceholder,
+  type CallPrompt,
   type SummaryModelType,
   type SummaryReplyCanvas,
 } from './callLlmRetry';
@@ -177,7 +178,7 @@ async function canvasWorkspaceId(canvasId: string): Promise<string | undefined> 
   return canvas?.workspaceId ?? undefined;
 }
 
-export interface RecordingSummaryTemplateSelection<T extends SummaryTemplateCandidate = SummaryTemplate> {
+export interface RecordingSummaryTemplateSelection<T extends SummaryTemplateCandidate = DbSummaryTemplate> {
   template: T | null;
   fellBack: boolean;
   reason: string | null;
@@ -911,7 +912,7 @@ export class CallDocumentService {
 
     // The reply is read as a fact (the chosen template's id), never as text.
     const result = await executeLlmFacts({
-      userPrompt: buildSummaryTemplateSelectionPrompt(transcript, templates),
+      userPrompt: await buildSummaryTemplateSelectionPrompt(transcript, templates, undefined, workspaceId),
       operation: 'summary_template_selection',
       callId,
     }, 'summaryTemplate');
@@ -948,7 +949,7 @@ export class CallDocumentService {
     userId: string,
     callId: string,
     sealed?: SealedSummaryInput,
-  ): Promise<SummaryTemplate | null> {
+  ): Promise<DbSummaryTemplate | null> {
     const { templates, defaultTemplate } = await this.loadRecordingSummaryTemplateCandidates(
       workspaceId,
       userId,
@@ -1006,13 +1007,15 @@ export class CallDocumentService {
       defaultTemplate,
       callId,
       userId,
+      undefined,
+      workspaceId,
     );
   }
 
   private async loadRecordingSummaryTemplateCandidates(
     workspaceId: string,
     userId: string,
-  ): Promise<{ templates: SummaryTemplate[]; defaultTemplate: SummaryTemplate | null }> {
+  ): Promise<{ templates: DbSummaryTemplate[]; defaultTemplate: DbSummaryTemplate | null }> {
     const [templates, defaultTemplate] = await Promise.all([
       summaryTemplateService.list(workspaceId, userId),
       summaryTemplateService.findAccessibleById(
@@ -1029,10 +1032,11 @@ export class CallDocumentService {
     templates: T[],
     defaultTemplate: T | null,
     callId: string,
-    credentialUserId?: string,
+    credentialUserId: string | undefined,
     /** A sealed one comes from meetingTitleForPrompt, with its workspace. */
-    meetingTitle?: string | UnreadableString | null,
-    workspaceId?: string,
+    meetingTitle: string | UnreadableString | null | undefined,
+    /** The workspace the templates' sealed prompts (and a sealed title) are under. */
+    workspaceId: string,
     sealed?: SealedSummaryInput,
   ): Promise<RecordingSummaryTemplateSelection<T>> {
     if (templates.length === 0) {
@@ -1055,7 +1059,7 @@ export class CallDocumentService {
 
     // The reply is read as a fact (the chosen template's id), never as text.
     const result = await executeLlmFacts({
-      userPrompt: buildSummaryTemplateSelectionPrompt(transcript, templates, meetingTitle),
+      userPrompt: await buildSummaryTemplateSelectionPrompt(transcript, templates, meetingTitle, workspaceId),
       operation: 'recording_summary_template_selection',
       callId,
       ...(credentialUserId ? { userId: credentialUserId } : {}),
@@ -1089,7 +1093,7 @@ export class CallDocumentService {
     workspaceId: string,
     callId: string,
     sealed?: SealedSummaryInput,
-  ): Promise<SummaryTemplate | null> {
+  ): Promise<DbSummaryTemplate | null> {
     try {
       const { templates, defaultTemplate } = await this.loadRecordingSummaryTemplateCandidates(
         workspaceId,
@@ -1125,7 +1129,7 @@ export class CallDocumentService {
     call: Pick<DbCall, 'createdByUserId' | 'summaryTemplateId'>,
     workspaceId: string,
     callId: string,
-  ): Promise<SummaryTemplate | null> {
+  ): Promise<DbSummaryTemplate | null> {
     if (!call.summaryTemplateId) return null;
     try {
       const template = await summaryTemplateService.findAccessibleById(
@@ -1168,7 +1172,7 @@ export class CallDocumentService {
     workspaceId: string,
     callId: string,
     sealed?: SealedSummaryInput,
-  ): Promise<SummaryTemplate | null> {
+  ): Promise<DbSummaryTemplate | null> {
     try {
       if (call.summaryTemplateId) {
         const pinned = await summaryTemplateService.findAccessibleById(
@@ -1216,22 +1220,33 @@ export class CallDocumentService {
   private async generateBotCallSummary(
     transcript: string,
     callId: string,
-    template: SummaryTemplate,
+    template: DbSummaryTemplate,
     onDelta?: (accumulatedContent: string) => void | Promise<void>,
     modelType?: SummaryModelType,
     replyCanvas?: SummaryReplyCanvas,
     sealed?: SealedSummaryInput,
   ): Promise<string | null> {
-    const context = sanitizeInput(template.autoTriggerPrompt).trim();
+    // The template's prompts are sealed: used when they have text (facts), cleaned, trimmed and
+    // cut like sanitizeInput(...).trim() by a compose, next to the plaintext.
+    const facts = await readRowFacts(
+      'SummaryTemplate',
+      template,
+      { autoTriggerPrompt: { textIsEmpty: derive.textIsEmpty }, systemPrompt: { textIsEmpty: derive.textIsEmpty } },
+      template.workspaceId,
+    );
+    const promptOptions = { stripControl: true, trim: true, maxLength: SUMMARY_MAX_INPUT_CHARS };
+    const context = template.autoTriggerPrompt && facts.autoTriggerPrompt?.textIsEmpty === false
+      ? await promptText(template.autoTriggerPrompt, template.workspaceId, promptOptions)
+      : null;
     const sections = sanitizeInput(formatSummaryTemplateSections(template.sections));
-    const userPrompt = [
-      context ? `MEETING CONTEXT:\n${context}` : '',
-      sections ? `SECTIONS:\n${sections}` : '',
+    const userPrompt: SealedText = [
+      ...(context ? ['MEETING CONTEXT:\n', context, '\n\n'] : []),
+      sections ? `SECTIONS:\n${sections}\n\n` : '',
       `TRANSCRIPT:\n"""\n${sanitizeInput(transcript)}\n"""`,
-    ]
-      .filter(Boolean)
-      .join('\n\n');
-    const systemPrompt = sanitizeInput(template.systemPrompt).trim();
+    ];
+    const systemPrompt = facts.systemPrompt?.textIsEmpty === false
+      ? [await promptText(template.systemPrompt, template.workspaceId, promptOptions)]
+      : null;
 
     const result = await executeStreamingLlmRequest({
       userPrompt,
@@ -1257,7 +1272,7 @@ export class CallDocumentService {
   private async generateAnnotatedCallSummary(
     transcript: string,
     callId: string,
-    template: SummaryTemplate | null,
+    template: DbSummaryTemplate | null,
     customPrompt: string | undefined,
     /** The channel's own summary fields (sealed), already checked to have text. */
     channelSummaryFields: UnreadableString | undefined,
@@ -1309,7 +1324,7 @@ export class CallDocumentService {
    */
   private async resolveUserDefaultRecordingSummaryTemplate(
     call: DbCall,
-  ): Promise<SummaryTemplate | null> {
+  ): Promise<DbSummaryTemplate | null> {
     if (!isRecording(call) || !call.workspaceId) return null;
     try {
       const preference = await db.userPreference.findUnique({
@@ -1359,7 +1374,7 @@ export class CallDocumentService {
     sealed?: SealedSummaryInput,
   ): Promise<{
     summary: string;
-    template: SummaryTemplate;
+    template: DbSummaryTemplate;
     markedItems: SummaryMarkedItem[];
     // The untouched model output of a bot-created call's template summary; a blob when sealed.
     rawSummary?: string | CanvasBlobEnvelope;
@@ -1448,7 +1463,7 @@ export class CallDocumentService {
     transcript: string,
     workspaceId: string,
     userId: string,
-    draft: Pick<SummaryTemplate, 'name' | 'autoTriggerPrompt' | 'sections' | 'systemPrompt'>,
+    draft: SummaryTemplateDraft,
   ): Promise<{ summary: string; segments: CitationSegment[] } | null> {
     const requestId = `summary-template-output-test:${workspaceId}:${userId}`;
     const systemPrompt = await summaryTemplateService.resolveDraftSystemPrompt(draft, requestId);
@@ -1469,7 +1484,8 @@ export class CallDocumentService {
 
   private async renderRecordingSummary(
     transcript: string,
-    template: Pick<SummaryTemplate, 'autoTriggerPrompt' | 'sections' | 'systemPrompt'>,
+    /** A stored template (sealed prompts) or an unsaved draft (plain). */
+    template: Pick<DbSummaryTemplate | SummaryTemplateDraft, 'autoTriggerPrompt' | 'sections' | 'systemPrompt'>,
     callId: string,
     options: {
       onDelta?: (accumulatedContent: string) => void | Promise<void>;
@@ -1528,10 +1544,12 @@ export class CallDocumentService {
   async generateDetailedSummary(
     transcript: string,
     callId: string,
-    customPrompt?: string,
+    /** The user's instructions, or a template's (sealed: SummaryTemplate.autoTriggerPrompt). */
+    customPrompt?: string | UnreadableString,
     /** A template's fields, or the channel's own (sealed, checked to have text). */
     summaryFields?: string | UnreadableString,
-    systemPrompt?: string,
+    /** A template's system prompt (sealed: SummaryTemplate.systemPrompt), or a draft's text. */
+    systemPrompt?: string | UnreadableString,
     promptTemplate = DETAILED_SUMMARY_PROMPT,
     defaultSummaryFields = DEFAULT_SUMMARY_FIELDS,
     onDelta?: (accumulatedContent: string) => void | Promise<void>,
@@ -1580,7 +1598,26 @@ export class CallDocumentService {
     const sanitizedNotes = notes && 'markdown' in notes ? sanitizeInput(notes.markdown) : notesRef ? canvasRefToken(notesRef.nonce, 0) : '';
 
     const sanitizedTranscript = sanitizeInput(transcript);
-    const sanitizedCustomPrompt = customPrompt ? sanitizeInput(customPrompt) : '';
+    // A template's prompts are sealed: used when they have text (a fact), cleaned and cut like
+    // sanitizeInput by a compose, next to the plaintext.
+    const sealedPromptFacts = call?.workspaceId && (customPrompt instanceof UnreadableString || systemPrompt instanceof UnreadableString)
+      ? await readRowFacts(
+          'SummaryTemplate',
+          {
+            autoTriggerPrompt: customPrompt instanceof UnreadableString ? customPrompt : null,
+            systemPrompt: systemPrompt instanceof UnreadableString ? systemPrompt : null,
+          },
+          { autoTriggerPrompt: { textIsEmpty: derive.textIsEmpty }, systemPrompt: { textIsEmpty: derive.textIsEmpty } },
+          call.workspaceId,
+        )
+      : null;
+    const promptInput = async (value: string | UnreadableString | undefined, isEmpty: boolean | undefined) =>
+      value instanceof UnreadableString
+        ? call?.workspaceId && isEmpty === false
+          ? await promptText(value, call.workspaceId, { stripControl: true, maxLength: SUMMARY_MAX_INPUT_CHARS })
+          : ''
+        : value ? sanitizeInput(value) : '';
+    const sanitizedCustomPrompt = await promptInput(customPrompt, sealedPromptFacts?.autoTriggerPrompt?.textIsEmpty);
     // The channel's fields are sealed: cleaned and cut like sanitizeInput, next to the plaintext.
     const sanitizedFields: string | UnreadableString =
       summaryFields instanceof UnreadableString
@@ -1590,15 +1627,18 @@ export class CallDocumentService {
         : summaryFields?.trim()
           ? sanitizeInput(summaryFields)
           : '';
-    const sanitizedSystemPrompt = systemPrompt ? sanitizeInput(systemPrompt) : '';
-    const effectiveSystemPrompt = sanitizedSystemPrompt
-      ? `${sanitizedSystemPrompt}
+    const sanitizedSystemPrompt = await promptInput(systemPrompt, sealedPromptFacts?.systemPrompt?.textIsEmpty);
+    const outputContract = `
 
 MANDATORY OUTPUT CONTRACT:
 - Return only the completed meeting summary as Markdown.
 - Never wrap the summary in JSON or emit a systemPrompt, summary, content, or markdown property.
-- Follow the section structure, formatting, citation, and marked-item requirements in the user prompt.`
-      : '';
+- Follow the section structure, formatting, citation, and marked-item requirements in the user prompt.`;
+    const effectiveSystemPrompt: CallPrompt = !sanitizedSystemPrompt
+      ? ''
+      : sanitizedSystemPrompt instanceof UnreadableString
+        ? [sanitizedSystemPrompt, outputContract]
+        : `${sanitizedSystemPrompt}${outputContract}`;
 
     const buildPrompt = (withNotes: boolean): SealedText => {
       const prompt: (string | UnreadableString)[] = [
@@ -1614,7 +1654,8 @@ MANDATORY OUTPUT CONTRACT:
       }
 
       if (sanitizedCustomPrompt) {
-        prompt.push(`\n\nADDITIONAL USER INSTRUCTIONS:\nThe user has provided specific instructions for this summary. Please prioritize these instructions:\n"${sanitizedCustomPrompt}"\n`);
+        const instructionsHead = '\n\nADDITIONAL USER INSTRUCTIONS:\nThe user has provided specific instructions for this summary. Please prioritize these instructions:\n"';
+        prompt.push(instructionsHead, sanitizedCustomPrompt, '"\n');
       }
       return prompt;
     };
@@ -2513,7 +2554,7 @@ A comprehensive detailed summary has been generated from this call.
   private async persistCallMarkedItems(
     callId: string,
     items: SummaryMarkedItem[],
-    template: SummaryTemplate | null = null,
+    template: DbSummaryTemplate | null = null,
   ): Promise<void> {
     try {
       // A template may have Decisions or Action Items switched off.
@@ -2545,7 +2586,7 @@ A comprehensive detailed summary has been generated from this call.
   /** Records which template wrote the call's summary; null is the call default. */
   private async persistCallSummaryTemplate(
     call: DbCall,
-    template: SummaryTemplate | null,
+    template: DbSummaryTemplate | null,
   ): Promise<void> {
     // A recording's template is chosen and stored on the note-taker path.
     if (isRecording(call)) return;

@@ -29,6 +29,18 @@ function listBySenderChannelIds(query: Record<string, unknown>): string[] {
 
 const dateish = z.union([z.date(), z.string()]);
 
+/**
+ * A ticket's custom form data in an answer: a STRING field's text is sealed, so that field's
+ * `value` is null and its text is `valueText`.
+ */
+const customFormData = z
+  .looseObject({ fields: z.array(z.looseObject({ value: z.unknown(), valueText: unreadableString().optional() })) })
+  .nullable()
+  .optional();
+
+/** A ticket in a list answer, with its custom form data when it was asked for. */
+const ticketListItem = z.looseObject({ customFormData });
+
 // ─── Ticket writes (bot token): the bodies TicketController checked, moved here. Plain text: the
 // ticket fields are stored as sent (the description is sealed at rest by the database layer).
 
@@ -297,7 +309,7 @@ export const ticket = route('/ticket', {
       }),
     ),
     response: z.object({
-      items: z.array(z.record(z.string(), z.unknown())),
+      items: z.array(ticketListItem),
       nextCursor: z.string().nullable().optional(),
       hasMore: z.boolean(),
     }),
@@ -372,14 +384,14 @@ export const ticket = route('/ticket', {
     path: '/list/search',
     body: ticketSearchBody,
     response: z.object({
-      items: z.array(z.record(z.string(), z.unknown())),
+      items: z.array(ticketListItem),
       nextCursor: z.string().optional(),
       hasMore: z.boolean(),
     }),
   },
   /**
    * GET /apps/ticket/:ticketId/conversation (a ticket id or xyneId): the ticket's email thread, oldest
-   * first, a page at a time. Before `info`. Attachment file names are sealed.
+   * first, a page at a time. Before `info`. Subjects, bodies and attachment file names are sealed.
    */
   conversation: {
     method: 'GET',
@@ -395,8 +407,8 @@ export const ticket = route('/ticket', {
         z.object({
           id: z.string(),
           type: z.string(),
-          subject: z.string(),
-          body: z.string(),
+          subject: unreadableString(),
+          body: unreadableString(),
           to: z.array(z.string()),
           from: z.string(),
           cc: z.array(z.string()),
@@ -427,6 +439,7 @@ export const ticket = route('/ticket', {
     query: z.object({ historyLimit: z.string().optional() }),
     response: z.looseObject({
       description: unreadableString().nullable(),
+      customFormData,
       history: z.array(z.looseObject({ value: z.unknown(), valueText: unreadableString().optional() })),
     }),
   },

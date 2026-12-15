@@ -1,6 +1,6 @@
 import type { Prisma } from '@prisma/client';
 import { AccessType, FormEntityType, type FormEntityValueRead } from '@xyne/shared';
-import { api, type UnreadableString } from '@xyne/spec';
+import { UnreadableString, api } from '@xyne/spec';
 import type { z } from 'zod';
 import { clawReader, readEach, type ClawReader } from '@/api/clawReader';
 import { createTicketAnswer, updateTicketAnswer } from '@/api/tickets/tickets.controller';
@@ -248,7 +248,7 @@ const ticketColumns = {
 
 type TicketRow = DbTicket<{ select: typeof ticketColumns }> & { description?: UnreadableString };
 
-type CustomFieldValue = { fieldId: string; fieldName: string | null; fieldType: string | null; value: string };
+type CustomFieldValue = { fieldId: string; fieldName: string | null; fieldType: string | null } & ({ value: string } | { text: UnreadableString });
 
 /** Custom-field values read per 100 tickets at most. */
 const FIELD_VALUES_MAX = 5000;
@@ -287,11 +287,12 @@ async function ticketFieldValues(reader: ClawReader, ticketIds: string[]): Promi
   );
   const fields = new Map([...legacy, ...globals].map((field) => [field.id, field]));
   for (const row of values) {
-    const value = fieldText(row.value);
+    // A STRING field's text is sealed: it goes out as `text`.
+    const value = row.value instanceof UnreadableString ? { text: row.value } : fieldText(row.value);
     if (value === null) continue;
     const field = fields.get(row.fieldId);
     const list = byTicket.get(row.entityId) ?? [];
-    list.push({ fieldId: row.fieldId, fieldName: field?.fieldName ?? null, fieldType: field?.fieldType ?? null, value });
+    list.push({ fieldId: row.fieldId, fieldName: field?.fieldName ?? null, fieldType: field?.fieldType ?? null, ...(typeof value === 'string' ? { value } : value) });
     byTicket.set(row.entityId, list);
   }
   return byTicket;

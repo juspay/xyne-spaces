@@ -17,7 +17,7 @@ import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { sendExternal } from '@/services/encryption/egress';
 import { gatewayAnswerFacts } from '@/services/callAi/gatewayLlm';
 
-export type MailTextStep = 'trim' | 'escapeHtml' | 'filenameStem';
+export type MailTextStep = 'trim' | 'escapeHtml' | 'filenameStem' | 'stripReplyPrefix';
 
 /** One part of a mail text: plain, a sealed value, or a sealed value with steps (see mailText). */
 export type MailPart =
@@ -259,6 +259,14 @@ export async function graphMailField(
   );
   if (result.unchanged) throw new Error('mailText compose returned no value');
   return result.value;
+}
+
+/**
+ * A mail text as one value to store (Email.subject / Email.body): the text when it is plain, else
+ * one box built by `mailText` under `workspaceId`'s key.
+ */
+export async function storedMailText(text: MailText, workspaceId: string): Promise<string | UnreadableString> {
+  return graphMailField(text, workspaceId);
 }
 
 /** Whether a JSON body holds a box anywhere. */

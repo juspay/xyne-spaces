@@ -4,21 +4,23 @@
  * Callers pass a field's type and its value; how the value is stored (typed columns, the
  * textHash of STRING values, one item row per MULTI_SELECT option or USER id) stays in this
  * file. Reads come back with `value` rebuilt by readFormEntityValue, so callers never touch
- * the storage columns. The local-rules/form-entity-values-through-repository lint rule keeps
+ * the storage columns. A STRING field's text is sealed (SEALED_COLUMNS): it reads back as an
+ * UnreadableString, and a caller that only has it sealed writes it with `text` and its textHash. The local-rules/form-entity-values-through-repository lint rule keeps
  * other files from writing or reading these tables directly.
  */
 import { randomUUID } from 'crypto';
 import { Prisma } from '@prisma/client';
+import { UnreadableString } from '@xyne/spec';
 import {
   type FormEntityValueRead,
   assertFormFieldType,
-  type FormFieldType,
+  FormFieldType,
   formEntityValueItemId,
   readFormEntityValue,
   toTypedFormEntityValue,
 } from '@xyne/shared';
 import { formEntityValueTextHash } from '@/utils/formEntityValueHash';
-import type { DbTx } from '@/database/db';
+import type { DbFormEntityValues, DbTx } from '@/database/db';
 
 type Client = Pick<DbTx, 'formEntityValues' | 'formEntityValueItems'>;
 
@@ -30,15 +32,26 @@ export type FormEntityValueKey = {
   version?: number | null;
 };
 
+/**
+ * A STRING field's text as a caller that only has it sealed writes it: the text and its textHash
+ * (the source row's, or the textHash fact). Null clears it.
+ */
+export type SealedFormEntityText = { textValue: UnreadableString | null; textHash: string | null };
+
 export type NewFormEntityValue = FormEntityValueKey & {
   id?: string;
   workspaceId: string;
   formId: string;
   fieldType: FormFieldType;
   value: unknown;
+  /** Instead of `value`, for a STRING field whose text is sealed. */
+  text?: SealedFormEntityText;
   createdAt?: Date;
   updatedAt?: Date;
 };
+
+/** A stored value as callers read it: a STRING field's text is sealed. */
+export type FormEntityValue = FormEntityValueRead | UnreadableString;
 
 /** A stored value: its row's scalar columns plus the value in the shape callers work with. */
 export type FormEntityValueRecord = {
@@ -52,8 +65,14 @@ export type FormEntityValueRecord = {
   version: number | null;
   createdAt: Date;
   updatedAt: Date;
-  value: FormEntityValueRead;
+  value: FormEntityValue;
+  /** HMAC of the STRING value's lower(trim(text)), for exact-match filters and copies; null otherwise. */
+  textHash: string | null;
 };
+
+/** The record's text with its hash, for writing it elsewhere; undefined when it holds no text. */
+export const sealedTextOf = (record: Pick<FormEntityValueRecord, 'value' | 'textHash'>): SealedFormEntityText | undefined =>
+  record.value instanceof UnreadableString ? { textValue: record.value, textHash: record.textHash } : undefined;
 
 const RECORD_SELECT = {
   id: true,
@@ -67,6 +86,7 @@ const RECORD_SELECT = {
   createdAt: true,
   updatedAt: true,
   textValue: true,
+  textHash: true,
   numberValue: true,
   dateValue: true,
   boolValue: true,
@@ -74,10 +94,10 @@ const RECORD_SELECT = {
   items: { select: { item: true }, orderBy: { item: 'asc' } },
 } satisfies Prisma.FormEntityValuesSelect;
 
-type SelectedRow = Prisma.FormEntityValuesGetPayload<{ select: typeof RECORD_SELECT }>;
+type SelectedRow = DbFormEntityValues<{ select: typeof RECORD_SELECT }>;
 
 /** A row's scalar columns without its value. */
-export type FormEntityValueKeyRecord = Omit<FormEntityValueRecord, 'value'>;
+export type FormEntityValueKeyRecord = Omit<FormEntityValueRecord, 'value' | 'textHash'>;
 
 const KEY_SELECT = {
   id: true,
@@ -104,9 +124,21 @@ const toRecord = (row: SelectedRow): FormEntityValueRecord => ({
   createdAt: row.createdAt,
   updatedAt: row.updatedAt,
   value: readFormEntityValue(row),
+  textHash: row.textHash,
 });
 
-function storedColumns(fieldType: FormFieldType, value: unknown, fieldId: string) {
+function storedColumns(fieldType: FormFieldType, value: unknown, fieldId: string, text?: SealedFormEntityText) {
+  if (text) {
+    if (fieldType !== FormFieldType.STRING) throw new Error(`Custom field ${fieldId}: only a STRING field is written with text`);
+    // No dual write: the text can't be read here (as formEntityValue.createV3 on the Zero side).
+    const { columns, items } = toTypedFormEntityValue(FormFieldType.STRING, null);
+    return {
+      data: { actualFieldValue: Prisma.DbNull, ...columns, dateValue: null, ...(text.textValue === null ? { textHash: null } : text) },
+      items,
+    };
+  }
+  // A sealed value would read as no text and store an empty field.
+  if (value instanceof UnreadableString) throw new Error(`Custom field ${fieldId}: a sealed text is written with text, not value`);
   const typed = toTypedFormEntityValue(assertFormFieldType(fieldType, fieldId), value);
   const { dateValue, ...columns } = typed.columns;
   return {
@@ -171,7 +203,7 @@ function itemOperations(
 }
 
 const newRowData = (input: NewFormEntityValue, id: string) => {
-  const stored = storedColumns(input.fieldType, input.value, input.fieldId);
+  const stored = storedColumns(input.fieldType, input.value, input.fieldId, input.text);
   return {
     stored,
     data: {
@@ -295,7 +327,7 @@ export async function upsertFormEntityValue(
     select: { id: true, workspaceId: true },
   });
   if (!existing) return createFormEntityValue(client, input);
-  const stored = storedColumns(input.fieldType, input.value, input.fieldId);
+  const stored = storedColumns(input.fieldType, input.value, input.fieldId, input.text);
   await runTogether(client, [
     client.formEntityValues.update({
       where: { id: existing.id },
@@ -341,7 +373,7 @@ async function writeFormEntityValues(
   inputs.forEach((input, index) => {
     const existing = existingRows[index];
     if (existing) {
-      const stored = storedColumns(input.fieldType, input.value, input.fieldId);
+      const stored = storedColumns(input.fieldType, input.value, input.fieldId, input.text);
       operations.push(
         client.formEntityValues.update({
           where: { id: existing.id },
@@ -387,9 +419,9 @@ export async function upsertFormEntityValues(
 export async function updateFormEntityValue(
   client: Client,
   id: string,
-  input: { fieldType: FormFieldType; value: unknown; updatedAt?: Date }
+  input: { fieldType: FormFieldType; value: unknown; text?: SealedFormEntityText; updatedAt?: Date }
 ): Promise<WrittenFormEntityValue> {
-  const stored = storedColumns(input.fieldType, input.value, id);
+  const stored = storedColumns(input.fieldType, input.value, id, input.text);
   const row = await client.formEntityValues.findUniqueOrThrow({
     where: { id },
     select: { id: true, workspaceId: true },
@@ -503,16 +535,22 @@ export async function findFormEntityValueKeys(
   return client.formEntityValues.findMany({ ...args, select: KEY_SELECT });
 }
 
+/** One distinct stored value and how many rows hold it: plain, or a STRING text (sealed) with its hash. */
+export type FormEntityValueCount =
+  | { value: string; count: number }
+  | { text: UnreadableString; textHash: string; count: number };
+
 /**
  * Every distinct value stored in the matched rows with how many rows hold it, most common
- * first: STRING values grouped by their hash (which already folds case and spaces), the other
- * scalar columns as stored, and MULTI_SELECT/USER items one option each. Each of the three groupings reads at most `groupLimit` groups.
+ * first: STRING values grouped by their hash (which already folds case and spaces), each with one
+ * of its texts (sealed), the other scalar columns as stored, and MULTI_SELECT/USER items one
+ * option each. Each of the three groupings reads at most `groupLimit` groups.
  */
 export async function countFormEntityValuesByValue(
   client: Client,
   where: Prisma.FormEntityValuesWhereInput,
   groupLimit: number
-): Promise<Array<{ value: string; count: number }>> {
+): Promise<FormEntityValueCount[]> {
   const [scalarGroups, textGroups, itemGroups] = await Promise.all([
     client.formEntityValues.groupBy({
       by: ['plainValue', 'numberValue', 'boolValue', 'dateValue'],
@@ -538,7 +576,7 @@ export async function countFormEntityValuesByValue(
   ]);
 
   const hashes = textGroups.flatMap((group) => (group.textHash ? [group.textHash] : []));
-  const textByHash = new Map<string, string>();
+  const textByHash = new Map<string, UnreadableString>();
   if (hashes.length > 0) {
     const samples = await client.formEntityValues.findMany({
       where: { AND: [where, { textHash: { in: hashes } }] },
@@ -551,15 +589,15 @@ export async function countFormEntityValuesByValue(
     }
   }
 
-  const counts: Array<{ value: string; count: number }> = [];
+  const counts: FormEntityValueCount[] = [];
   for (const group of scalarGroups) {
     const value = readFormEntityValue({ ...group, items: [] });
     if (value !== null && !Array.isArray(value))
       counts.push({ value: String(value), count: group._count.id });
   }
   for (const group of textGroups) {
-    const value = group.textHash ? textByHash.get(group.textHash) : undefined;
-    if (value !== undefined) counts.push({ value, count: group._count.id });
+    const text = group.textHash ? textByHash.get(group.textHash) : undefined;
+    if (text !== undefined && group.textHash) counts.push({ text, textHash: group.textHash, count: group._count.id });
   }
   for (const group of itemGroups) {
     counts.push({ value: group.item, count: group._count.id });

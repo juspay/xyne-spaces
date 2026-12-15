@@ -1,16 +1,17 @@
 import { route } from '../../../../core/api-route.js';
 import { z } from 'zod';
+import { unreadableString } from '../../../../core/unreadable-string.js';
 import { clawPage, commaList } from '../../claw-query.js';
 
 // ── Emails for Claw (/email/claw), app login: the desk email reads of Claw's tools ──
-// Email columns are plaintext (none is sealed).
+// An email's subject and body are sealed (answered sealed); addresses are plain.
 
 /** An email as the Claw routes answer it; `createdAt` an ISO string. */
 const emailRow = z.object({
   id: z.string(),
   type: z.string(),
-  subject: z.string(),
-  body: z.string(),
+  subject: unreadableString(),
+  body: unreadableString(),
   from: z.string(),
   to: z.array(z.string()),
   cc: z.array(z.string()),

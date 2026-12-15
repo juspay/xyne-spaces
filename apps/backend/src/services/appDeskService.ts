@@ -1,5 +1,5 @@
 import { gatewayAnswerFacts } from '@/services/callAi/gatewayLlm';
-import { Prisma, Email, ExternalSource } from '@prisma/client';
+import { Prisma, ExternalSource } from '@prisma/client';
 import { EmailType, ActivityType, ChannelType } from '@xyne/shared';
 import { derive } from '@xyne/spec';
 import { randomUUID } from 'crypto';
@@ -16,7 +16,7 @@ import { sendWebhookNotification } from '@/apps/core/eventSubscriptionUtils';
 import { AppEventType, BaseAppEvent, DeskReplyEventPayload, DeskReplyAttachment } from '@/apps/types';
 import { logger } from '@/utils/logger';
 import { sendAppReplyTx } from '@/bypassAcl/transactions/appDeskService';
-import type { DbConversation } from '@/database/db';
+import type { DbConversation, DbEmail } from '@/database/db';
 import { readFacts } from '@/database/readFacts';
 
 /** A name for an attachment whose filename is sealed: its id, and its extension when it has one. */
@@ -223,7 +223,7 @@ export class AppDeskService {
 
   private async resolveConversationAppSource(
     conversation: DbConversation,
-    emails: Email[],
+    emails: DbEmail[],
   ): Promise<ExternalSource> {
     const channelSources = await this.externalSourceRepo.listChannelAppSources(conversation.channelId);
     const link = await this.externalMessageRepo.findLatestAppDeskLinkByEmailIds(

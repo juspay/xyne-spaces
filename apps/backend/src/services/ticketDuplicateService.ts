@@ -7,6 +7,7 @@ import {
   TicketReferenceRelation,
 } from '@xyne/shared';
 import { UnreadableString, derive } from '@xyne/spec';
+import { formTextDigests } from '@/utils/formEntityText';
 import { findFormEntityValues } from '@/database/repositories/formEntityValueRepository';
 import {
   resolveBoardTicketFormId,
@@ -151,6 +152,9 @@ export const buildDuplicateScopeFieldValues = async (params: {
 
   const rawValueByFieldId = new Map<string, unknown>();
   for (const { fieldId, value } of fieldValues) {
+    // A stored STRING text is sealed and can't become a search token here: that field reads as
+    // missing, so a scoped search skips rather than widens.
+    if (value instanceof UnreadableString) continue;
     if (!fieldId || value === null || value === undefined || rawValueByFieldId.has(fieldId)) continue;
     rawValueByFieldId.set(fieldId, value);
   }
@@ -520,6 +524,15 @@ class TicketDuplicateService {
     // Search excludes parents and dismissed candidates only.
     const excludeTicketIds = [...parentTicketIds, ...dismissedTicketIds];
     const scopeFieldValues = savedValues.map(v => ({ fieldId: v.fieldId, value: v.value }));
+    // A text is sealed: the fingerprint takes its digest, which changes when the text does.
+    const textDigests = await formTextDigests(
+      savedValues.map(v => (v.value instanceof UnreadableString ? v.value : null)),
+      ticket.workspaceId,
+    );
+    const fingerprintFieldValues = savedValues.map((v, index) => ({
+      fieldId: v.fieldId,
+      value: v.value instanceof UnreadableString ? { textDigest: textDigests[index] } : v.value,
+    }));
 
     // Linked duplicates are deliberately OUT of the fingerprint: a new link must not
     // invalidate the cache, or every open would re-run and keep linking the next
@@ -535,7 +548,7 @@ class TicketDuplicateService {
         projectId: ticket.projectId,
         channelId: ticket.channelId,
         scopeConfig: preference?.duplicateScopeConfig ?? null,
-        scopeFieldValues: [...scopeFieldValues].sort((a, b) => a.fieldId.localeCompare(b.fieldId)),
+        scopeFieldValues: [...fingerprintFieldValues].sort((a, b) => a.fieldId.localeCompare(b.fieldId)),
         excludeTicketIds: [...parentTicketIds, ...dismissedTicketIds].sort(),
       }))
       .digest('hex');

@@ -135,8 +135,7 @@ export interface EmailEventPayload {
     workspaceId?: string;
     orgId?: string;
     conversationId: string;
-    subject: string;
-    content: string;
+    // No subject / content: Email.subject / Email.body are sealed and the event carries ids only.
     to : string[];
     from : string;
     recipients: string[];
@@ -158,7 +157,8 @@ export interface AdditionalFormFieldUpdatedPayload {
     boardId: string;
     boardName: string;
     fieldName: string;
-    fieldValue: string;
+    /** Absent (with previousValue) for a STRING field: its text is encrypted and events carry none. */
+    fieldValue?: string;
     previousValue?: string;
     updatedBy: string;
     workspaceId: string;
@@ -402,8 +402,10 @@ export interface EmailRepliesItem {
     id: string;
     parentId: string;
     type: string;
-    subject: string;
-    content: string;
+    /** Email.subject, sealed: answered sealed (apps.email.emailReplies). */
+    subject: UnreadableString;
+    /** Email.body, sealed. */
+    content: UnreadableString;
     to: string[];
     from: string;
     cc: string[];

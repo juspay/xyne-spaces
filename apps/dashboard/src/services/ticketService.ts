@@ -108,11 +108,29 @@ export interface KanbanCountsResponse {
   groups: KanbanCountGroup[];
 }
 
+/**
+ * A STRING form field's group comes named by its text (`displayText`, encrypted on the wire and
+ * read here) with `groupKey` its hash: keyed by the lower-cased text instead, as the board keys
+ * its columns (getFormFieldGroupKeys in useKanbanCounts).
+ */
+const withTextGroups = (
+  data: Omit<KanbanCountsResponse, 'groups'> & {
+    groups: Array<KanbanCountGroup & { displayText?: string }>;
+  },
+): KanbanCountsResponse => ({
+  ...data,
+  groups: data.groups.map(({ displayText, ...group }) =>
+    displayText
+      ? { ...group, groupKey: displayText.toLowerCase(), displayName: displayText }
+      : group,
+  ),
+});
+
 export const getKanbanCounts = async (
   payload: KanbanCountsRequest,
 ): Promise<KanbanCountsResponse> => {
   const response = await apiInstance.post<KanbanCountsResponse>('/tickets/kanban/counts', payload);
-  return response.data;
+  return withTextGroups(response.data);
 };
 
 /** The same counts over one SDLC track's tickets, across every board they are on. */
@@ -131,7 +149,7 @@ export const getTrackKanbanCounts = async (
     '/tickets/kanban/track-counts',
     payload,
   );
-  return response.data;
+  return withTextGroups(response.data);
 };
 
 export interface Merchant {
@@ -169,8 +187,9 @@ export interface FormFieldValuesResponse {
 }
 
 /**
- * Values already stored for one custom form field, for its filter dropdown. Bounded by
- * `limit` and searched with `q` server-side, like the merchant lookup.
+ * Values already stored for one custom form field, for its filter dropdown, most common first,
+ * bounded by `limit`. A STRING field's values come as `text` (encrypted, readable here), so `q`
+ * only narrows the other fields' values: callers filter the list themselves.
  */
 export const getFormFieldValues = async (params: {
   fieldId: string;
@@ -179,7 +198,7 @@ export const getFormFieldValues = async (params: {
 }): Promise<FormFieldValuesResponse> => {
   const response = await apiInstance.get<{
     success: boolean;
-    values: string[];
+    values: Array<{ value?: string; text?: string }>;
     hasMore: boolean;
   }>('/form-field-values', {
     params: {
@@ -188,5 +207,9 @@ export const getFormFieldValues = async (params: {
       ...(params.limit ? { limit: params.limit } : {}),
     },
   });
-  return { values: response.data.values ?? [], hasMore: response.data.hasMore ?? false };
+  const values = (response.data.values ?? []).flatMap(entry => {
+    const value = entry.value ?? entry.text;
+    return value ? [value] : [];
+  });
+  return { values, hasMore: response.data.hasMore ?? false };
 };

@@ -61,8 +61,9 @@ export const EmailSentOutputSchema = TicketContextSchema.partial().extend({
   email: z.object({
     id: z.string(),
     url: z.string().url().nullable(),
-    subject: z.string(),
-    body: z.string(),
+    // Sealed (Email.subject / Email.body): absent from the payload (ids only).
+    subject: z.string().optional(),
+    body: z.string().optional(),
     from: z.string(),
     to: z.array(z.string()),
     cc: z.array(z.string()),
@@ -159,12 +160,12 @@ function matchEmailSent(cfg: EmailSentConfig, payload: EmailSentPayload): boolea
 
   const subjectContains = asStringArray(cfg.subjectContains);
   if (subjectContains.length > 0) {
-    const subject = norm(e.subject);
+    const subject = norm(e.subject ?? '');
     if (!subjectContains.some(needle => subject.includes(norm(needle)))) return false;
   }
   const bodyContains = asStringArray(cfg.bodyContains);
   if (bodyContains.length > 0) {
-    const body = norm(e.body);
+    const body = norm(e.body ?? '');
     if (!bodyContains.some(needle => body.includes(norm(needle)))) return false;
   }
 

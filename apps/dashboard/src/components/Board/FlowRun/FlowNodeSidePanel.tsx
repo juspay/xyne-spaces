@@ -21,6 +21,7 @@ import {
   TicketStatusV2,
   type FlowPlanNode,
   type FormFields,
+  readableTicketActivity,
 } from '@xyne/shared';
 import { Button } from '../../ui/Button';
 import Tooltip from '../../ui/Tooltip';
@@ -88,7 +89,12 @@ const FlowStepCompletionInfo: React.FC<{
 }> = ({ ticketId, status, stage, highlighted = false, gateFormId = '' }) => {
   // Subscribed live (not via the shared query cache): the byline must appear
   // as soon as the mutation commits, like the status chip does.
-  const [activities] = useQuery(queries.ticketActivities({ ticketId }));
+  const [storedActivities] = useQuery(queries.ticketActivities({ ticketId }));
+  // A STRING custom field's change arrives sealed (CUSTOM_FIELD_TEXT): read as its customField row.
+  const activities = useMemo(
+    () => storedActivities?.map(readableTicketActivity),
+    [storedActivities],
+  );
   const [gateFormFields] = useCachedQuery(queries.getFormFieldsByFormId({ formId: gateFormId }), {
     enabled: !!gateFormId,
   });

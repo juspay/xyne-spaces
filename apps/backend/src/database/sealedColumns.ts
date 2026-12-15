@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 import type { EncryptedTableConfig } from '@xyne/shared';
-import { SEALED_COLUMNS as CONTRACT_SEALED_COLUMNS, SEALED_ON_ROW as CONTRACT_SEALED_ON_ROW } from '@xyne/spec';
+import { SEALED_COLUMNS as CONTRACT_SEALED_COLUMNS, SEALED_ON_ROW as CONTRACT_SEALED_ON_ROW, type OnRowRule } from '@xyne/spec';
 import { UNREADABLE_COLUMNS } from '@/zero/unreadableColumns';
 
 type Scalars<M extends Prisma.ModelName> = Prisma.TypeMap['model'][M]['payload']['scalars'];
@@ -32,7 +32,7 @@ export const SEALED_COLUMNS = CONTRACT_SEALED_COLUMNS satisfies { readonly [M in
  * TicketActivity.value). Checked here against the Prisma models.
  */
 export const SEALED_ON_ROW = CONTRACT_SEALED_ON_ROW satisfies {
-  readonly [M in Prisma.ModelName]?: { column: string; when: Readonly<Record<string, string>> };
+  readonly [M in Prisma.ModelName]?: OnRowRule;
 } & { readonly [M in Exclude<keyof typeof CONTRACT_SEALED_ON_ROW, Prisma.ModelName>]: never };
 
 export type SealedModel = keyof typeof SEALED_COLUMNS;

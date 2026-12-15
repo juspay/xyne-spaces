@@ -25,7 +25,7 @@ import { ExternalSourcePlatform } from '@/integrations/core/types';
 import { config as appConfig } from '@/config/env';
 import { gmailGatewayAdapter } from './gmailGateway';
 import type { OutgoingAttachment } from '@/integrations/core/baseMailReplySender';
-import { buildGmailRaw, sendSealedGmailRaw, workspaceIdOfSource, type MailText } from '@/services/email/sealedMail';
+import { buildGmailRaw, concatMailText, sendSealedGmailRaw, workspaceIdOfSource, type MailText } from '@/services/email/sealedMail';
 
 // ─── Constants ──────────────────────────────────────────────────────────────
 
@@ -88,7 +88,8 @@ interface SetupExternalSourceResult {
 interface ReplyParams {
   /** HTML body; may hold sealed parts (a call invite). */
   content: MailText;
-  subject: string;
+  /** May hold sealed parts (the thread's first subject). */
+  subject: MailText;
   to: string[];
   cc?: string[];
   bcc?: string[];
@@ -1189,7 +1190,7 @@ export class GoogleService {
       },
 
       async sendNewEmail(params: {
-        subject: string;
+        subject: MailText;
         content: MailText;
         to: string[];
         cc?: string[];
@@ -1297,8 +1298,15 @@ function decodeBase64Url(data: string): string {
   }
 }
 
-function ensureReplyPrefix(subject: string): string {
-  return subject.toLowerCase().startsWith('re:') ? subject : `Re: ${subject}`;
+/**
+ * "Re: " in front unless the subject starts with it. A subject that starts with a sealed value (the
+ * thread's first subject) gets "Re: " + that value without its own "Re:" prefixes, built where the mail is.
+ */
+function ensureReplyPrefix(subject: MailText): MailText {
+  const [first, ...rest] = concatMailText(subject);
+  if (first instanceof UnreadableString) return ['Re: ', { sealed: first, steps: ['stripReplyPrefix'] }, ...rest];
+  if (typeof first === 'string' && first.toLowerCase().startsWith('re:')) return subject;
+  return concatMailText('Re: ', subject);
 }
 
 async function buildMimeMessage(opts: MimeOptions): Promise<Buffer> {

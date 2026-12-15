@@ -4,6 +4,8 @@
  */
 
 import { logger } from '../utils/logger.js';
+import { formTextIs } from '@/utils/formEntityText';
+import { customFieldActivityRow } from '@/services/ticketCustomFieldActivityService';
 import { resolveFormFieldDefinitionsForForm } from '../utils/fieldDefinition.js';
 import { EmailClassificationRepository } from '../database/repositories/emailClassificationRepository.js';
 import { DatabaseClient } from '../database/client.js';
@@ -25,14 +27,13 @@ import { ticketDuplicateService } from '@/services/ticketDuplicateService';
 import { decide } from '@/services/decision/decide';
 import type { DecisionEngine, DecisionTask, TaskFeature, TaskInput } from '@/services/decision/types';
 import {
-  ActivityType,
   TicketPriority,
   FormContextType,
   FormEntityType,
   FormFieldType,
   OrgLLMServiceAccountPurpose,
 } from '@xyne/shared';
-import { priorityPromptTemplate } from '@xyne/spec';
+import { joinTextTemplate, priorityPromptTemplate } from '@xyne/spec';
 import { UnreadableString, derive } from '@xyne/spec';
 import {
   findFormEntityValues,
@@ -71,8 +72,14 @@ function categoryLabel(mappings: CategoryMapping[], category: string | null, sub
   return (exact ?? sameCategory.find(m => !m.subCategory))?.id ?? OTHER_CATEGORY;
 }
 
-/** The email as the category prompt's user message: its headers, then the body. */
-function buildUserMessage({ emailSubject, emailBody, emailMetadata }: TaskInput): string {
+/**
+ * The email as the category prompt's user message: its headers, then the body. A sealed subject
+ * or body (an ingested email) makes it one sealed value, built by joinText.
+ */
+async function buildUserMessage(
+  { emailSubject, emailBody, emailMetadata }: TaskInput,
+  workspaceId: string,
+): Promise<string | UnreadableString> {
   const headers = [
     emailMetadata?.fromEmail ? `From: ${emailMetadata.fromEmail}` : null,
     emailMetadata?.toEmails?.length ? `To: ${emailMetadata.toEmails.join(', ')}` : null,
@@ -80,10 +87,23 @@ function buildUserMessage({ emailSubject, emailBody, emailMetadata }: TaskInput)
     emailMetadata?.bccEmails?.length ? `BCC: ${emailMetadata.bccEmails.join(', ')}` : null,
     emailMetadata?.replyTo?.length ? `Reply-To: ${emailMetadata.replyTo.join(', ')}` : null,
     emailMetadata?.receivedAt ? `Date: ${emailMetadata.receivedAt}` : null,
-    `Subject: ${emailSubject}`,
-  ].filter(Boolean).join('\n');
-  return `${headers}\n\n${emailBody}`;
+  ].filter(Boolean);
+  const headerLines = headers.map(line => `${line}\n`).join('');
+  if (typeof emailSubject === 'string' && typeof emailBody === 'string') {
+    return `${headerLines}Subject: ${emailSubject}\n\n${emailBody}`;
+  }
+  const part = (value: string | UnreadableString) => (typeof value === 'string' ? value : { sealed: value });
+  const result = await composeSafe(
+    { template: joinTextTemplate, inputs: { parts: [`${headerLines}Subject: `, part(emailSubject), '\n\n', part(emailBody)] } },
+    { workspaceId },
+  );
+  if (result.unchanged) throw new Error('Classification message: compose returned no value');
+  return result.value;
 }
+
+/** A plain text as a box, for a template input that takes a sealed value. */
+const boxed = (value: string | UnreadableString): UnreadableString =>
+  typeof value === 'string' ? UnreadableString.make(value) : value;
 
 /** Default prompt for priority classification */
 const DEFAULT_PRIORITY_PROMPT = `You are an expert support ticket prioritizer for a customer support desk.
@@ -122,8 +142,9 @@ export class EmailClassificationService {
    */
   async classify(
     channelId: string,
-    emailSubject: string,
-    emailBody: string,
+    /** Sealed when read from the Email row; plain from a preview's sample. */
+    emailSubject: string | UnreadableString,
+    emailBody: string | UnreadableString,
     {
       ignoreEnabled = false,
       agentsConfig,
@@ -256,18 +277,25 @@ export class EmailClassificationService {
    */
   private async buildPriorityPrompt(
     customPrompt: UnreadableString | null | undefined,
-    emailSubject: string,
-    emailBody: string,
+    emailSubject: string | UnreadableString,
+    emailBody: string | UnreadableString,
     workspaceId: string | undefined,
   ): Promise<string | UnreadableString> {
-    if (!customPrompt) {
+    if (!customPrompt && typeof emailSubject === 'string' && typeof emailBody === 'string') {
       return DEFAULT_PRIORITY_PROMPT.replace('{subject}', emailSubject).replace('{body}', emailBody);
     }
-    if (!workspaceId) throw new Error('Priority prompt: the desk workspace is required for its custom prompt');
+    // A sealed email (or the desk's sealed prompt) is filled in by the template, without a custom
+    // prompt the default one.
+    if (!workspaceId) throw new Error('Priority prompt: the desk workspace is required for its custom prompt or a sealed email');
     const result = await composeSafe(
       {
         template: priorityPromptTemplate,
-        inputs: { customPrompt, defaultPrompt: DEFAULT_PRIORITY_PROMPT, subject: emailSubject, body: emailBody },
+        inputs: {
+          customPrompt: customPrompt ?? null,
+          defaultPrompt: DEFAULT_PRIORITY_PROMPT,
+          subject: boxed(emailSubject),
+          body: boxed(emailBody),
+        },
       },
       { workspaceId },
     );
@@ -476,15 +504,19 @@ export class EmailClassificationService {
     const currentVersion = existingValues.reduce((max, v) => Math.max(max, v.version ?? 1), 1);
 
     // Prior values at the version we are about to write, so the activity log can show from → to.
+    // A STRING field's text is sealed: kept as it is, and compared on its digest.
     const previousValueByFieldId = new Map(
       existingValues
         .filter(v => (v.version ?? 1) === currentVersion)
         .map(v => {
           const value = v.value;
-          return [v.fieldId, Array.isArray(value) ? value.join(',') : value === null ? '' : String(value)];
+          return [
+            v.fieldId,
+            value instanceof UnreadableString ? value : Array.isArray(value) ? value.join(',') : value === null ? '' : String(value),
+          ];
         }),
     );
-    const changes: { fieldName: string; oldValue: string | null; newValue: string }[] = [];
+    const changes: { fieldName: string; fieldType: string; oldValue: string | UnreadableString | null; newValue: string }[] = [];
     const writtenFieldIds: string[] = [];
 
     for (const field of writableFields) {
@@ -495,7 +527,8 @@ export class EmailClassificationService {
       if (!valueStr) continue;
 
       const previousValue = previousValueByFieldId.get(field.id) ?? null;
-      if (previousValue === valueStr) continue; // no-op — don't rewrite or log
+      // no-op — don't rewrite or log
+      if (previousValue instanceof UnreadableString ? await formTextIs(previousValue, valueStr, ticket.workspaceId) : previousValue === valueStr) continue;
 
       const isMulti = field.fieldType === FormFieldType.MULTI_SELECT || field.fieldType === FormFieldType.USER;
       try {
@@ -512,7 +545,7 @@ export class EmailClassificationService {
           createdAt: now,
           updatedAt: now,
         });
-        changes.push({ fieldName: field.fieldName, oldValue: previousValue, newValue: valueStr });
+        changes.push({ fieldName: field.fieldName, fieldType: field.fieldType, oldValue: previousValue, newValue: valueStr });
         writtenFieldIds.push(field.id);
       } catch (err) {
         logger.warn('[Classification] Failed to upsert form field value', {
@@ -528,20 +561,14 @@ export class EmailClassificationService {
     // has overwritten it. Mirrors the shape used by the UPDATE_FORM_FIELDS automation step.
     if (changes.length > 0 && opts.actorId) {
       try {
+        // A STRING field's change is sealed (CUSTOM_FIELD_TEXT, customFieldActivityRow).
+        const rows = await Promise.all(
+          changes.map(change => customFieldActivityRow({ ...change, isAiClassification: true }, ticket.workspaceId)),
+        );
         await db.ticketActivity.createMany({
-          data: changes.map(change => ({
-            ticketId,
-            workspaceId: ticket.workspaceId,
-            updatedBy: opts.actorId as string,
-            activityType: ActivityType.METADATA,
-            value: {
-              field: 'customField',
-              fieldName: change.fieldName,
-              oldValue: change.oldValue,
-              newValue: change.newValue,
-              isAiClassification: true,
-            },
-          })),
+          data: rows.flatMap(row =>
+            row ? [{ ticketId, workspaceId: ticket.workspaceId, updatedBy: opts.actorId as string, ...row }] : [],
+          ),
         });
       } catch (err) {
         logger.warn('[Classification] Failed to log form field activity', {
@@ -578,7 +605,7 @@ export class EmailClassificationService {
    */
   private async categoryTask(config: ClassificationConfig, input: TaskInput): Promise<DecisionTask<ClassificationRawOutput>> {
     const { mappings, categoryField, subCategoryField, classificationPrompt, workspaceId } = config;
-    const userMessage = buildUserMessage(input);
+    const userMessage = await buildUserMessage(input, workspaceId);
     const criteria = {
       ...Object.fromEntries(mappings.map(m => [m.id, m.subCategory ? `${m.category}: ${m.subCategory}` : m.category])),
       [OTHER_CATEGORY]: 'Other',
@@ -674,7 +701,7 @@ export class EmailClassificationService {
    */
   private async runClassificationAgent(
     systemPrompt: string | UnreadableString,
-    userMessage: string,
+    userMessage: string | UnreadableString,
     modelName: string,
     ownerUserId: string | null | undefined,
     workspaceId: string,
@@ -695,7 +722,7 @@ export class EmailClassificationService {
   private async callLlm(request: {
     agentName: string;
     systemPrompt: string | UnreadableString;
-    userMessage: string;
+    userMessage: string | UnreadableString;
     modelName: string;
     ownerUserId: string | null | undefined;
     workspaceId: string | undefined;

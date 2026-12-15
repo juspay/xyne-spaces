@@ -672,7 +672,7 @@ export async function runCatalogQuery(
       executePostgresQuery(tx.dbTransaction, ast, format, schema, serverSchema),
     );
     conformToZeroShape(data, format as ZeroResultFormat);
-    return await decryptQueryResult(data, { queryName: name });
+    return await decryptQueryResult(data, { queryName: name, ast });
   } catch (error) {
     throw new CatalogQueryError('execute', `Catalog query "${name}" failed.`, error);
   }

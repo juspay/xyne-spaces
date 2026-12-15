@@ -28,7 +28,6 @@ import { resolveFieldDefinitionsByIds } from '@/utils/fieldDefinition';
 import { findFormEntityValues } from '@/database/repositories/formEntityValueRepository';
 import {
   Project,
-  Email,
   CollectionItem,
   Apps,
 } from '@prisma/client';
@@ -36,6 +35,7 @@ import { FileProcessor } from '@/services/fileProcessor';
 import { transformUserToVespa } from '@/services/vespaTransformers';
 import { chunkPlainText, extractPlainTextFromHtml } from '@/utils/contentUtils';
 import { textForIndex } from '@/vespa/indexText';
+import { UnreadableString } from '@xyne/spec';
 import { flowMessageSearchText } from '@/utils/flowJson';
 import { extractLinksFromContent } from '@/utils/urlUtils';
 import vespaClient from '@/vespa/client';
@@ -49,7 +49,7 @@ import { getStorageService } from '@/services/storage';
 import { convertBlockNoteToMarkdown } from '@/services/canvasService';
 import { buildFormFieldGramEntries, buildFormFields, type TicketDynamicFieldRow } from './form-fields';
 import { DESK_EMAIL_SOURCE_TYPE } from '@/tags';
-import type { DbCall, DbCanvas, DbChannel, DbMessage, DbTicket, DbUser } from '@/database/db';
+import type { DbCall, DbCanvas, DbChannel, DbEmail, DbMessage, DbTicket, DbUser } from '@/database/db';
 
 const MAX_INDEXABLE_OBJECT_BYTES = 100 * 1024 * 1024;
 
@@ -88,7 +88,8 @@ const loadTicketFormFields = async (ticketId: string) => {
   });
   const formEntityValues: TicketDynamicFieldRow[] = rows.map(row => ({
     fieldId: row.fieldId,
-    value: row.value,
+    // A STRING field's text is sealed: opened for the index here.
+    value: row.value instanceof UnreadableString ? textForIndex(row.value) : row.value,
     version: row.version,
     updatedAt: row.updatedAt,
   }));
@@ -1517,7 +1518,7 @@ export const mapFile = async (
  *   5. messageAttachment[]   → attachmentFilenames
  *   6. ticket form values    → indexed Desk search values
  */
-export const mapEmail = async (email: Email, workspaceId?: string, orgId?: string): Promise<VespaMailDocument> => {
+export const mapEmail = async (email: DbEmail, workspaceId?: string, orgId?: string): Promise<VespaMailDocument> => {
   // 1. Resolve conversation → channelId and linked ticket
   const conversation = await db.conversation.findUnique({
     where: { conversationId: email.conversationId },
@@ -1582,7 +1583,9 @@ export const mapEmail = async (email: Email, workspaceId?: string, orgId?: strin
   // Chunks contain ONLY the body — subject is indexed separately in the `subject`
   // field, so prepending "Subject: ..." here would produce a redundant snippet
   // ("Subject: X ...") in rendered search results.
-  const plainBody = extractPlainTextFromHtml(email.body || '') || email.subject;
+  // Subject and body are sealed: opened here, for the index only.
+  const subject = textForIndex(email.subject);
+  const plainBody = extractPlainTextFromHtml(textForIndex(email.body) || '') || subject;
   const chunks = chunkPlainText(plainBody);
 
   return {
@@ -1598,7 +1601,7 @@ export const mapEmail = async (email: Email, workspaceId?: string, orgId?: strin
     formFieldGrams,
     // own copy of the channel name: the imported channelName has no encrypted twin
     mailChannelName: conversation?.channel?.name ?? '',
-    subject: email.subject,
+    subject,
     chunks,
     timestamp: toTimestamp(email.createdAt),
     /** app = source name for display/per-source filtering */
@@ -1666,7 +1669,7 @@ export const mapBySchema = async (
             throw new Error(`No mapper defined for sub-app: ${app}`);
         }
       case mailSchema:
-        return mapEmail(args as unknown as Email, workspaceId, orgId);
+        return mapEmail(args as unknown as DbEmail, workspaceId, orgId);
       case appSchema:
         return mapApp(args as Apps);
       case samTranscriptSchema:
@@ -1699,7 +1702,7 @@ export const fetchDataBySchema = async (
   schema: VespaSchema,
   docId: string,
   app?: SubApp
-): Promise<DbChannel | DbMessage | Project | DbTicket | Email | RCAWithRelations | DbCanvas | DbCall | CollectionItem | Apps | DbUser | null> => {
+): Promise<DbChannel | DbMessage | Project | DbTicket | DbEmail | RCAWithRelations | DbCanvas | DbCall | CollectionItem | Apps | DbUser | null> => {
   switch (schema) {
     case userSchema:
       return await db.user.findUnique({

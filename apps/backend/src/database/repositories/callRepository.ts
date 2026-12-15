@@ -12,7 +12,9 @@ import { config } from '@/config/env';
 import { messageMetadataService } from '@/services/messageMetadataService';
 import { callEncryptionService } from '@/services/callEncryptionService';
 import type { CallParticipantMetadata } from '@xyne/shared';
-import type { UnreadableString } from '@xyne/spec';
+import { derive, type UnreadableString } from '@xyne/spec';
+import { extractTextDigest } from '@xyne/transform';
+import { readRowFacts } from '@/database/readFacts';
 import { normalizeEmailList } from '@/utils/email';
 import { CALENDAR_CALL_ORIGINS } from '@/utils/callTypeUtils';
 import { CallVespaFeedSource, queueCallVespaDelete, queueCallVespaFeed } from '@/services/callVespaQueue';
@@ -1075,7 +1077,7 @@ export class CallRepository {
     externalId: string;
     workspaceId: string;
     title: UnreadableString | null;
-    description: string | null;
+    description: UnreadableString | null;
     status: string;
     callOrigin: string;
     createdByUserId: string;
@@ -2193,6 +2195,7 @@ export class CallRepository {
   }): Promise<void> {
     const existing = await this.findByExternalIdSelect(data.externalId, {
       id: true,
+      workspaceId: true,
       title: true,
       description: true,
       status: true,
@@ -2218,7 +2221,20 @@ export class CallRepository {
       return;
     }
 
-    if (!hasExternalCallChanged(existing as unknown as ExistingCallRow, data)) return;
+    // Title and description are sealed: whether the calendar changed them is decided on digests.
+    const sealed = await readRowFacts(
+      'Call',
+      existing,
+      { title: { textDigest: derive.textDigest }, description: { textDigest: derive.textDigest } },
+      existing.workspaceId,
+    );
+    // An empty text and none are the same (as `'' === ''` and `null` were before).
+    const emptyDigest = extractTextDigest('');
+    const known = (digest: string | undefined) => (digest === emptyDigest ? undefined : digest);
+    const digestOf = (text: string | undefined) => (text ? extractTextDigest(text) : undefined);
+    const sealedChanged =
+      known(sealed.title?.textDigest) !== digestOf(data.title) || known(sealed.description?.textDigest) !== digestOf(data.description);
+    if (!sealedChanged && !hasExternalCallChanged(existing as ExistingCallRow, data)) return;
 
     // Merge (not replace): once a call is activated, its metadata also carries
     // `conversationId`/`systemMessageId` (see activateScheduledCall). A plain
@@ -2268,9 +2284,8 @@ export class CallRepository {
   }
 }
 
+/** The plain fields compared on resync (title and description are sealed: compared on digests). */
 interface ExistingCallRow {
-  title: string | null;
-  description: string | null;
   status: CallStatus;
   roomLink: string | null;
   startsAt: Date | null;
@@ -2304,8 +2319,6 @@ function omitActivationKeys(metadata: Prisma.JsonValue): unknown {
 function hasExternalCallChanged(
   existing: ExistingCallRow,
   data: {
-    title: string;
-    description?: string;
     status: CallStatus;
     roomLink?: string;
     startsAt?: Date;
@@ -2317,8 +2330,6 @@ function hasExternalCallChanged(
   },
 ): boolean {
   return (
-    existing.title !== (data.title ?? null) ||
-    existing.description !== (data.description ?? null) ||
     existing.status !== data.status ||
     existing.roomLink !== (data.roomLink ?? null) ||
     existing.startsAt?.getTime() !== data.startsAt?.getTime() ||

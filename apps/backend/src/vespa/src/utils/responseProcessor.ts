@@ -267,6 +267,8 @@ const stripHighlightTags = (text: string): string => {
 
       if (Array.isArray(newFields.chunks)) {
         const highlightedChunks = newFields.chunks.map((c: unknown) => {
+          // A sealed chunk (a mail body refilled from Postgres) is passed on as it is.
+          if (c !== null && typeof c === 'object') return c;
           const r = highlightField(typeof c === 'string' ? c : '', query);
           wasHighlighted = wasHighlighted || r.wasHighlighted;
           return r.highlighted;

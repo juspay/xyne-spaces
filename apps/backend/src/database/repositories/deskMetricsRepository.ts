@@ -1,4 +1,5 @@
 import type { Prisma } from '@prisma/client';
+import type { UnreadableString } from '@xyne/spec';
 import { DatabaseClient, readReplicaDb } from '@/database/client';
 import {
   DeskMetricKey,
@@ -140,7 +141,7 @@ export class DeskMetricsRepository {
   /**
    * Dashboard payload — every metric, every cohort ticket row.
    */
-  async getMetrics(params: DeskMetricsQueryParams): Promise<DeskMetricsResponse> {
+  async getMetrics(params: DeskMetricsQueryParams): Promise<DeskMetricsResponse<UnreadableString>> {
     const ctx = await this.buildContext(params);
     const { db, channelId, gte, lte, sql } = ctx;
 
@@ -186,7 +187,7 @@ export class DeskMetricsRepository {
       includeTickets?: number;
       customFieldBreakdown?: string[];
     }
-  ): Promise<DeskMetricsPartial> {
+  ): Promise<DeskMetricsPartial<UnreadableString>> {
     const ctx = await this.buildContext(params);
     const { db, channelId, gte, lte, sql } = ctx;
 
@@ -230,7 +231,7 @@ export class DeskMetricsRepository {
       fieldValues && breakdownFields.length > 0 ? this.customFieldBreakdown(fieldValues, breakdownFields) : null,
     ]);
 
-    const result: DeskMetricsPartial = {
+    const result: DeskMetricsPartial<UnreadableString> = {
       range: { from: gte.toISOString(), to: lte.toISOString() },
     };
 
@@ -315,12 +316,12 @@ export class DeskMetricsRepository {
   }
 
   /**
-   * Text of the given form_entity_values rows, read through Prisma on the primary, whose client
-   * decrypts it; the replica's does not. A row missing here is left out by the caller, never
+   * Text of the given form_entity_values rows (sealed), read through Prisma on the primary, whose
+   * client decrypts it; the replica's does not. A row missing here is left out by the caller, never
    * replaced by the raw column, which may be ciphertext.
    */
-  private async textValuesById(ids: string[]): Promise<Map<string, string>> {
-    const out = new Map<string, string>();
+  private async textValuesById(ids: string[]): Promise<Map<string, UnreadableString>> {
+    const out = new Map<string, UnreadableString>();
     if (ids.length === 0) return out;
     const db = DatabaseClient.getInstance();
     for (let i = 0; i < ids.length; i += PRISMA_IN_CHUNK) {
@@ -370,8 +371,10 @@ export class DeskMetricsRepository {
       const items = [...v.items]
         .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
         .map((i) => i.item);
+      // A text stands in by its hash (it is sealed): its display text is read by id
+      // (textValuesById), and equal texts share the hash.
       const fieldValue =
-        v.textValue ??
+        (v.textValue !== null ? v.textHash : null) ??
         v.plainValue ??
         (v.numberValue !== null ? String(v.numberValue) : null) ??
         (v.boolValue !== null ? String(v.boolValue) : null) ??
@@ -390,11 +393,11 @@ export class DeskMetricsRepository {
     });
   }
 
-  /** Value distribution for the named custom fields. */
+  /** Value distribution for the named custom fields; a text goes out sealed, as `text`. */
   private async customFieldBreakdown(
     fieldValues: DedupedFieldValue[],
     fields: string[]
-  ): Promise<DeskMetricsCustomFieldBreakdown[]> {
+  ): Promise<DeskMetricsCustomFieldBreakdown<UnreadableString>[]> {
     if (fields.length === 0) return [];
     const wanted = new Set(fields);
     const groups = new Map<string, { field: string; multiValue: boolean; value: string; valueKey: string; textValueId: string | null; tickets: Set<string> }>();
@@ -421,16 +424,20 @@ export class DeskMetricsRepository {
       );
 
     const texts = await this.textValuesById(rows.flatMap(r => (r.textValueId ? [r.textValueId] : [])));
-    const byField = new Map<string, DeskMetricsCustomFieldBreakdown>();
+    const byField = new Map<string, DeskMetricsCustomFieldBreakdown<UnreadableString>>();
     for (const r of rows) {
-      const entry: DeskMetricsCustomFieldBreakdown = byField.get(r.field) ?? {
+      const entry: DeskMetricsCustomFieldBreakdown<UnreadableString> = byField.get(r.field) ?? {
         field: r.field,
         multiValue: r.multiValue,
         values: [],
       };
       entry.multiValue = entry.multiValue || r.multiValue;
-      const value = r.textValueId ? texts.get(r.textValueId) : r.value;
-      if (value !== undefined) entry.values.push({ value, key: r.valueKey, tickets: r.tickets.size });
+      if (r.textValueId) {
+        const text = texts.get(r.textValueId);
+        if (text !== undefined) entry.values.push({ text, key: r.valueKey, tickets: r.tickets.size });
+      } else {
+        entry.values.push({ value: r.value, key: r.valueKey, tickets: r.tickets.size });
+      }
       byField.set(r.field, entry);
     }
     return [...byField.values()].map(entry =>
@@ -493,7 +500,7 @@ export class DeskMetricsRepository {
     ctx: MetricsContext,
     tickets: DeskTicket[],
     options: { limit?: number; withStageMoves: boolean; tagsByTicket?: Map<string, TicketTag[]> }
-  ): Promise<DeskMetricsTicketRow[]> {
+  ): Promise<DeskMetricsTicketRow<UnreadableString>[]> {
     if (tickets.length === 0) return [];
     const { sql, gte } = ctx;
 
@@ -563,22 +570,29 @@ export class DeskMetricsRepository {
       ...moveRows.map((m) => m.updatedBy),
     ]);
 
-    // custom_fields (non-text, by name) and text_value_ids (text, by name), keyed in jsonb order.
+    // custom_fields (non-text, by name) and the texts (sealed, by name), keyed in jsonb order; a
+    // field with a text has no plain entry.
     const fieldsByTicket = new Map<string, DedupedFieldValue[]>();
     for (const f of fieldValues) fieldsByTicket.set(f.ticketId, [...(fieldsByTicket.get(f.ticketId) ?? []), f]);
     const textIds = fieldValues.filter((f) => f.fieldName !== null && f.isText).map((f) => f.valueId);
     const texts = await this.textValuesById(textIds);
-    const customFieldsOf = (ticketId: string): Record<string, string> | null => {
+    const customFieldsOf = (ticketId: string) => {
       const own = [...(fieldsByTicket.get(ticketId) ?? [])].filter((f) => f.fieldName !== null);
       own.sort((a, b) => jsonbKeyOrder(a.fieldName as string, b.fieldName as string));
       const fields: Record<string, string> = {};
+      const fieldTexts = new Map<string, UnreadableString>();
       for (const f of own) if (!f.isText && f.fieldValue !== null) fields[f.fieldName as string] = f.fieldValue;
       for (const f of own) {
         if (!f.isText) continue;
         const text = texts.get(f.valueId);
-        if (text !== undefined) fields[f.fieldName as string] = text;
+        if (text === undefined) continue;
+        delete fields[f.fieldName as string];
+        fieldTexts.set(f.fieldName as string, text);
       }
-      return Object.keys(fields).length > 0 ? fields : null;
+      return {
+        customFields: Object.keys(fields).length > 0 ? fields : null,
+        customFieldTexts: fieldTexts.size > 0 ? [...fieldTexts].map(([field, text]) => ({ field, text })) : null,
+      };
     };
 
     return rows.map((r) => {
@@ -628,7 +642,7 @@ export class DeskMetricsRepository {
           })) ?? null,
         csatScore: typeof score === 'number' && Number.isFinite(score) ? score : null,
         csatRating: csatValue?.rating ?? null,
-        customFields: customFieldsOf(t.id),
+        ...customFieldsOf(t.id),
         tags: tagsByTicket.get(t.id) ?? null,
         hasMergedTickets: mergedTargets.has(t.id),
       };

@@ -45,8 +45,9 @@ export interface ParserWindowMessage {
 
 export interface ParserOpenItem {
   id: string;
-  title: string;
-  context: string | null;
+  /** Sealed (ExecutionItem.title / contextSummary): printed into the prompt by its compose. */
+  title: UnreadableString;
+  context: UnreadableString | null;
   requested_by: string[];
   pending_on: string[];
   /** The message that raised this item. Sent on a reaction pass so the model

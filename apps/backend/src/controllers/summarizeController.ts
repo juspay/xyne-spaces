@@ -1,16 +1,17 @@
 import { Request, Response } from 'express';
 import { AttachmentEntityType } from '@xyne/shared';
-import { derive } from '@xyne/spec';
+import { derive, joinTextTemplate, type ComposeInputs } from '@xyne/spec';
+import { composeBatch } from '@/services/encryption/sealedBuilder';
 import { readFacts } from '@/database/readFacts';
 import {
   summarizeStream,
+  type ThreadMessage,
   type ThreadSummaryInput,
   type SummarizerContext,
 } from '@/agents/summariser';
 import { AgentsConfig } from '@/agents/config';
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
-import { extractPlainTextFromHtml } from '@/utils/contentUtils';
 import { answerForCaller } from '@/framework/answerEncryption';
 import { openEventField } from '@/framework/unreadableResponse';
 import { redisService } from '@/services/redisService';
@@ -245,8 +246,6 @@ export class SummarizeController {
         const toAddresses = Array.isArray(email.to) ? email.to.join(', ') : email.to;
         const ccAddresses = email.cc && email.cc.length > 0 ? `\nCC: ${email.cc.join(', ')}` : '';
 
-        const emailHeader = `Subject: ${email.subject || '(no subject)'}\nTo: ${toAddresses}${ccAddresses}`;
-        const plainBody = email.body ? extractPlainTextFromHtml(email.body) : '';
 
         const attachments = attachmentsByEmailId.get(email.id) ?? [];
         const jafAttachments: Attachment[] = [];
@@ -280,19 +279,36 @@ export class SummarizeController {
           attachmentText = `\n\n[Attachments:\n${attLines.join('\n')}]`;
         }
 
+        // Subject and body are sealed: the text is built by the encryption service (joinText; the
+        // body as plain text by stripHtml).
+        const contentParts: ComposeInputs<typeof joinTextTemplate>['parts'] = [
+          'Subject: ',
+          { sealed: email.subject, fallback: '(no subject)' },
+          `\nTo: ${toAddresses}${ccAddresses}\n\n`,
+          { sealed: email.body, steps: ['stripHtml'] },
+          attachmentText,
+        ];
         return {
           message: {
             id: email.id,
-            content: `${emailHeader}\n\n${plainBody}${attachmentText}`,
             authorName: fromAddress || 'Unknown Sender',
             createdAt: email.createdAt,
             hasAttachment: attachments.length > 0,
           },
+          contentParts,
           jafAttachments,
         };
       }));
 
-      const threadMessages = emailResults.map((r) => r.message);
+      const contents = await composeBatch(
+        emailResults.map((r) => ({ template: joinTextTemplate, inputs: { parts: r.contentParts } })),
+        { workspaceId: conversation.workspaceId },
+      );
+      const threadMessages: ThreadMessage[] = emailResults.map((r, index) => {
+        const built = contents[index];
+        if (!built || built.unchanged) throw new Error('joinText compose returned no email text');
+        return { ...r.message, content: built.value };
+      });
       const allJAFAttachments = emailResults.flatMap((r) => r.jafAttachments);
 
       logger.info(`Found ${threadMessages.length} emails in conversation: ${conversationId}, ${allJAFAttachments.length} attachment(s) sent to LLM`);

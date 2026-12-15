@@ -1,4 +1,4 @@
-import type { Prisma, RecurringCallSeries } from '@prisma/client';
+import type { Prisma } from '@prisma/client';
 import {
   CallOrigin,
   CallStatus,
@@ -41,7 +41,7 @@ import {
   type CallAdminRelation,
   type CallAdminScope,
 } from '@/services/callAdminAccessService';
-import type { Db, DbCall } from '@/database/db';
+import type { Db, DbCall, DbRecurringCallSeries } from '@/database/db';
 
 /**
  * Calls admin panel operations. Every method assumes the controller has already
@@ -289,7 +289,7 @@ class CallAdminService {
   async resolveSeries(
     actor: CallAdminActor,
     seriesId: string,
-  ): Promise<{ series: RecurringCallSeries; relation: CallAdminRelation }> {
+  ): Promise<{ series: DbRecurringCallSeries; relation: CallAdminRelation }> {
     const series = await repositories.recurringCallSeries.findById(seriesId);
     if (!series || series.workspaceId !== actor.workspaceId) {
       throw new CallAdminError('Series not found', 404);
@@ -298,7 +298,7 @@ class CallAdminService {
     return { series, relation };
   }
 
-  async cancelSeries(series: RecurringCallSeries): Promise<{ cancelledCalls: number }> {
+  async cancelSeries(series: DbRecurringCallSeries): Promise<{ cancelledCalls: number }> {
     return recurringCallService.cancelSeries(series.id);
   }
 

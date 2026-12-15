@@ -3,6 +3,8 @@ import { repositories } from '@/database/repositories';
 import { BasePostprocessor } from '@/integrations/core/basePostprocessor';
 import type { PostprocessContext } from '@/integrations/core/types';
 import { logger } from '@/utils/logger';
+import { UnreadableString } from '@xyne/spec';
+import { formTextIs } from '@/utils/formEntityText';
 import { syncSocialMediaTicketCustomFields } from '../ticketCustomFields';
 import { APP_STORE_RESPONSE_STATE_FIELD, APP_STORE_RESPONSE_STATE_STALE } from './constants';
 
@@ -31,11 +33,17 @@ export class AppStoreReviewsPostprocessor extends BasePostprocessor {
 
     const ticket = await db.ticket.findFirst({
       where: { conversationId: context.conversationId },
-      select: { id: true },
+      select: { id: true, workspaceId: true },
     });
     if (!ticket) return context;
     const current = await repositories.forms.getFormEntityValuesByEntityId(ticket.id, 'TICKET');
-    if (current[APP_STORE_RESPONSE_STATE_FIELD] !== APP_STORE_RESPONSE_STATE_STALE) return context;
+    // The state is a STRING field, so it reads sealed: compared on its digest.
+    const state: unknown = current[APP_STORE_RESPONSE_STATE_FIELD];
+    const isStale =
+      state instanceof UnreadableString
+        ? await formTextIs(state, APP_STORE_RESPONSE_STATE_STALE, ticket.workspaceId)
+        : state === APP_STORE_RESPONSE_STATE_STALE;
+    if (!isStale) return context;
 
     return {
       ...context,

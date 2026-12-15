@@ -7,6 +7,7 @@ import {
   type WorkspaceJoinRequestStatus as WorkspaceJoinRequestStatusType,
   WorkspaceType,
 } from '@xyne/shared';
+import type { UnreadableString } from '@xyne/spec';
 import { DatabaseClient } from '@/database/client';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
@@ -29,7 +30,8 @@ export interface WorkspaceJoinRequestListItem {
   status: string;
   reviewedByUserId: string | null;
   reviewedAt: Date | null;
-  reviewNote: string | null;
+  /** Sealed (WorkspaceJoinRequest.reviewNote). */
+  reviewNote: UnreadableString | null;
   createdAt: Date;
   updatedAt: Date;
   workspaceName?: string;
@@ -174,7 +176,8 @@ export class WorkspaceJoinRequestService {
     requestId: string;
     reviewerUserId: string;
     action: WorkspaceJoinRequestActionType;
-    reviewNote?: string;
+    /** Sealed; absent when the reviewer left no note. */
+    reviewNote?: UnreadableString;
   }): Promise<WorkspaceJoinRequestListItem> {
     const workspace = await this.assertOrgReviewer(params.workspaceId, params.reviewerUserId);
 
@@ -201,7 +204,7 @@ export class WorkspaceJoinRequestService {
         status,
         reviewedByUserId: params.reviewerUserId,
         reviewedAt: new Date(),
-        reviewNote: params.reviewNote?.trim() || null,
+        reviewNote: params.reviewNote ?? null,
         updatedAt: new Date(),
       },
     });

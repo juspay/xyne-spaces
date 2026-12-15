@@ -1,6 +1,7 @@
 import { route } from '../../../core/api-route.js';
 import { claw } from './claw/index.js';
 import { z } from 'zod';
+import { unreadableString } from '../../../core/unreadable-string.js';
 
 // Desk metrics (dashboard login; desk owner, channel admin or the desk's metricsMinAccess tier;
 // guests get trend-only reads). The agent-facing /desk-metrics/claw mount stays untyped.
@@ -58,6 +59,8 @@ export const deskMetricsResponse = z.object({
       csatScore: z.number().nullable(),
       csatRating: z.string().nullable(),
       customFields: z.record(z.string(), z.string()).nullable(),
+      /** STRING fields' texts (encrypted), by field name; customFields holds the other fields. */
+      customFieldTexts: z.array(z.object({ field: z.string(), text: unreadableString() })).nullable().optional(),
       tags: z.array(z.object({ tagCategory: z.string(), tag: z.string() })).nullable(),
       hasMergedTickets: z.boolean(),
     }),

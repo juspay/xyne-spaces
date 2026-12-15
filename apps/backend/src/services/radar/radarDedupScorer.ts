@@ -1,4 +1,6 @@
+import { joinTextTemplate, type UnreadableString } from '@xyne/spec';
 import { config } from '@/config/env';
+import { composeBatch } from '@/services/encryption/sealedBuilder';
 import type { ParserOpenItem, ParserOperation } from '@/services/radar/radarParser';
 import { askDecisionNouls } from '@/services/decision/ask';
 import { isDecisionEngineConfigured } from '@/services/decision/targets';
@@ -36,6 +38,29 @@ export const isDuplicate = (check: DedupCheck): check is DuplicateMatch => check
 const quoteAsk = (title: string, context: string | null | undefined): string =>
   context ? `"${title}" (${context})` : `"${title}"`;
 
+/** Each open item's Jev question, `Open item: "<title>" (<context>)`, built by compose: both are sealed. */
+async function openItemQuestions(items: ParserOpenItem[], workspaceId: string): Promise<UnreadableString[]> {
+  const results = await composeBatch(
+    items.map(item => ({
+      template: joinTextTemplate,
+      inputs: {
+        parts: [
+          'Open item: "',
+          { sealed: item.title },
+          '"',
+          ...(item.context ? [' (', { sealed: item.context }, ')'] : []),
+          `\n${SAME_WORK_INSTRUCTIONS}`,
+        ],
+      },
+    })),
+    { workspaceId },
+  );
+  return results.map(result => {
+    if (result.unchanged) throw new Error('joinText: compose returned unchanged without a current value');
+    return result.value;
+  });
+}
+
 /**
  * Scores the parser's creates against the thread's open items with Jev. The
  * flagged ones are a second opinion, not a gate: the caller hands them back to
@@ -60,6 +85,7 @@ class RadarDedupScorer {
   async scoreCreates(
     operations: ParserOperation[],
     openItems: ParserOpenItem[],
+    workspaceId: string,
   ): Promise<DedupCheck[]> {
     if (!this.isActive()) return [];
 
@@ -77,17 +103,23 @@ class RadarDedupScorer {
     );
     if (creates.length === 0 || candidates.length === 0) return [];
 
-    return Promise.all(creates.map(create => this.check(create, candidates)));
+    const itemQuestions = await openItemQuestions(candidates, workspaceId);
+    return Promise.all(creates.map(create => this.check(create, candidates, itemQuestions, workspaceId)));
   }
 
   /** One Jev call per create: every open item is its own question in the batch. */
-  private async check(create: ParserOperation, items: ParserOpenItem[]): Promise<DedupCheck> {
+  private async check(
+    create: ParserOperation,
+    items: ParserOpenItem[],
+    itemQuestions: UnreadableString[],
+    workspaceId: string,
+  ): Promise<DedupCheck> {
     const questions = Object.fromEntries(
-      items.map((item, i): [string, YesNoQuestion] => [
+      items.map((_, i): [string, YesNoQuestion] => [
         `i${i}`,
         {
           type: 'noul',
-          instructions: `Open item: ${quoteAsk(item.title, item.context)}\n${SAME_WORK_INSTRUCTIONS}`,
+          instructions: itemQuestions[i],
           criteria: { true: 'same work (duplicate)', false: 'different work' },
         },
       ]),
@@ -96,7 +128,7 @@ class RadarDedupScorer {
       'A workplace chat tracks open asks (who must do what).\n' +
       `New candidate ask: ${quoteAsk(create.title as string, create.contextSummary)}`;
 
-    const answers = await askDecisionNouls('radar_dedup', state, questions, config.radar.dedupTimeoutMs);
+    const answers = await askDecisionNouls('radar_dedup', state, questions, config.radar.dedupTimeoutMs, { workspaceId });
     if (!answers) return { create, item: null, probability: null, flagged: false };
 
     let best = 0;
@@ -140,8 +172,9 @@ export function duplicateCreateFeedback(matches: DuplicateMatch[]): string | nul
   if (matches.length === 0) return null;
   const lines = matches.map(
     match =>
+      // The open item is named by id: its title is sealed, and open_items in the input has it.
       `- create "${match.create.title}" (sourceMessageId ${match.create.sourceMessageId}) matches ` +
-      `open item ${match.item.id} "${match.item.title}" (duplicate score ` +
+      `open item ${match.item.id} (duplicate score ` +
       `${match.probability.toFixed(2)}). If it is the same work: ${replacementFor(match)}.`,
   );
   return [

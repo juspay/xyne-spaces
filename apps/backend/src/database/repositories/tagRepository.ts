@@ -1,9 +1,10 @@
 import { DatabaseClient } from '../client';
-import { Prisma, Tag, TagsConfig } from '@prisma/client';
+import { Prisma, TagsConfig } from '@prisma/client';
+import type { UnreadableString } from '@xyne/spec';
 import { TagMethod } from '@xyne/shared';
 import { logger } from '../../utils/logger';
 import { DESK_EMAIL_SOURCE_TYPE, deskEmailConfigKey } from '@/tags/deskEmail';
-import type { DbTx } from '@/database/db';
+import type { DbTag, DbTx } from '@/database/db';
 
 export type TxClient = DbTx;
 
@@ -11,7 +12,8 @@ export interface MirrorTagRow {
   tagCategory: string;
   tag: string;
   method: TagMethod;
-  reason?: string | null;
+  /** Sealed (Tag.reason): copied between tag rows as it is. */
+  reason?: UnreadableString | null;
 }
 
 interface InsertConfigRowData {
@@ -95,7 +97,7 @@ export class TagRepository {
     tagCategory: string,
     tag: string,
     tx?: TxClient,
-  ): Promise<Tag | null> {
+  ): Promise<DbTag | null> {
     return this.client(tx).tag.findFirst({
       where: { sourceId, sourceType, tagCategory, tag, isDeleted: false },
     });
@@ -106,7 +108,7 @@ export class TagRepository {
     sourceType: string,
     tagCategory?: string,
     tx?: TxClient,
-  ): Promise<Tag[]> {
+  ): Promise<DbTag[]> {
     return this.client(tx).tag.findMany({
       where: {
         sourceId,
@@ -124,7 +126,7 @@ export class TagRepository {
     sourceType: string,
     tagCategory?: string,
     tx?: TxClient
-  ): Promise<Tag[]> {
+  ): Promise<DbTag[]> {
     if (sourceIds.length === 0) return [];
 
     return this.client(tx).tag.findMany({
@@ -144,7 +146,7 @@ export class TagRepository {
    * Used to resolve id-referencing arrays (e.g. Call.labels) back to display
    * text without exposing raw Tag ids in the UI.
    */
-  async findByIds(ids: string[], workspaceId: string, tx?: TxClient): Promise<Tag[]> {
+  async findByIds(ids: string[], workspaceId: string, tx?: TxClient): Promise<DbTag[]> {
     if (ids.length === 0) return [];
     return this.client(tx).tag.findMany({
       where: { id: { in: ids }, workspaceId, isDeleted: false },
@@ -177,7 +179,7 @@ export class TagRepository {
     return rows.map((r) => r.tag);
   }
 
-  async insertTagRow(data: InsertTagRowData, tx?: TxClient): Promise<Tag> {
+  async insertTagRow(data: InsertTagRowData, tx?: TxClient): Promise<DbTag> {
     const now = new Date();
     return this.client(tx).tag.create({
       data: {
@@ -205,13 +207,13 @@ export class TagRepository {
     });
   }
 
-  async findById(id: string, workspaceId: string, tx?: TxClient): Promise<Tag | null> {
+  async findById(id: string, workspaceId: string, tx?: TxClient): Promise<DbTag | null> {
     return this.client(tx).tag.findFirst({
       where: { id, workspaceId, isDeleted: false },
     });
   }
 
-  async updateTagMethod(id: string, method: TagMethod, updatedBy?: string | null, tx?: TxClient): Promise<Tag> {
+  async updateTagMethod(id: string, method: TagMethod, updatedBy?: string | null, tx?: TxClient): Promise<DbTag> {
     return this.client(tx).tag.update({
       where: { id },
       data: { method, updatedAt: new Date(), ...(updatedBy !== undefined ? { updatedBy } : {}) },

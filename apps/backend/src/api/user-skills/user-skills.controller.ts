@@ -1,4 +1,4 @@
-import { api } from '@xyne/spec';
+import { UnreadableString, api } from '@xyne/spec';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { getSystemSkills } from '@/agents/xyne-ai/langfuse/system-skills';
@@ -24,7 +24,14 @@ export const listSkills = controller(api.userSkills.list, async (input) => {
     ]);
 
     const skills = [
-      ...systemSkills.map(s => ({ ...s, enabled: true, isSystem: true })),
+      // System skills are plain text, sent in the same sealed fields as the user's own.
+      ...systemSkills.map(s => ({
+        ...s,
+        description: UnreadableString.make(s.description),
+        instructions: UnreadableString.make(s.instructions),
+        enabled: true,
+        isSystem: true,
+      })),
       ...userSkills.map(s => ({ ...s, isSystem: false })),
     ];
 
@@ -50,10 +57,10 @@ export const createSkill = controller(api.userSkills.create, async (input, reply
       throw new ContractError(401, { error: 'Unauthorized' });
     }
 
-    // Trim inputs
     const trimmedName = name?.trim() || '';
-    const trimmedDescription = description?.trim() || '';
-    const trimmedInstructions = instructions?.trim() || '';
+    // Description and instructions are sealed: checked on their facts (none = empty). The client trims them.
+    const descriptionFacts = input.derived?.fields.description;
+    const instructionsFacts = input.derived?.fields.instructions;
 
     // Validation - all fields are mandatory
     if (!trimmedName) {
@@ -62,21 +69,21 @@ export const createSkill = controller(api.userSkills.create, async (input, reply
     if (trimmedName.length > 50) {
       throw new ContractError(400, { error: 'Name must be 50 characters or less' });
     }
-    if (!trimmedDescription) {
+    if (!description || !descriptionFacts || descriptionFacts.textIsEmpty) {
       throw new ContractError(400, { error: 'Description is required' });
     }
-    if (trimmedDescription.length > 1000) {
+    if (descriptionFacts.rawLength > 1000) {
       throw new ContractError(400, { error: 'Description must be 1000 characters or less' });
     }
-    if (!trimmedInstructions) {
+    if (!instructions || !instructionsFacts || instructionsFacts.textIsEmpty) {
       throw new ContractError(400, { error: 'Instructions are required' });
     }
-    if (trimmedInstructions.length > 10000) {
+    if (instructionsFacts.rawLength > 10000) {
       throw new ContractError(400, { error: 'Instructions must be 10000 characters or less' });
     }
 
     // Check maximum skill count and create skill atomically
-    const skill = await createSkillTx(userId, trimmedName, trimmedDescription, trimmedInstructions, workspaceId);
+    const skill = await createSkillTx(userId, trimmedName, description, instructions, workspaceId);
 
     logger.info(`[UserSkills] Created skill '${skill.name}' for user ${userId}`);
     reply.status(201);
@@ -115,21 +122,21 @@ export const updateSkill = controller(api.userSkills.update, async (input) => {
 
     const { description, instructions } = input.body;
 
-    // Trim inputs
-    const trimmedDescription = description?.trim() || '';
-    const trimmedInstructions = instructions?.trim() || '';
+    // Sealed: checked on their facts (none = empty). The client trims them.
+    const descriptionFacts = input.derived?.fields.description;
+    const instructionsFacts = input.derived?.fields.instructions;
 
     // Validation - all fields are mandatory (name is not editable)
-    if (!trimmedDescription) {
+    if (!description || !descriptionFacts || descriptionFacts.textIsEmpty) {
       throw new ContractError(400, { error: 'Description is required' });
     }
-    if (trimmedDescription.length > 1000) {
+    if (descriptionFacts.rawLength > 1000) {
       throw new ContractError(400, { error: 'Description must be 1000 characters or less' });
     }
-    if (!trimmedInstructions) {
+    if (!instructions || !instructionsFacts || instructionsFacts.textIsEmpty) {
       throw new ContractError(400, { error: 'Instructions are required' });
     }
-    if (trimmedInstructions.length > 10000) {
+    if (instructionsFacts.rawLength > 10000) {
       throw new ContractError(400, { error: 'Instructions must be 10000 characters or less' });
     }
 
@@ -142,8 +149,8 @@ export const updateSkill = controller(api.userSkills.update, async (input) => {
         },
       },
       data: {
-        description: trimmedDescription,
-        instructions: trimmedInstructions,
+        description,
+        instructions,
       },
     });
 

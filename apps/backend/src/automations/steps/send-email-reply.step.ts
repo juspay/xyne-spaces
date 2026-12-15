@@ -12,7 +12,8 @@ import { logger } from '@/utils/logger';
 import { ChannelExternalSourceResolver } from '@/services/channelExternalSourceResolver';
 import { ExternalSourcePlatform } from '@/integrations/core/types';
 import type { OutgoingAttachment } from '@/integrations/core/baseMailReplySender';
-import { appendReplyQuote } from '@/utils/replyQuote';
+import { appendReplyQuote, quotedBodyFacts } from '@/utils/replyQuote';
+import type { MailText } from '@/services/email/sealedMail';
 import { reattachTrailImages } from '@/utils/reattachTrailImages';
 
 /** A CC/BCC entry resolves to one string (maybe comma-separated) or a list of such strings. */
@@ -87,7 +88,7 @@ export class SendEmailReplyStep extends BaseActionStep<
     const prisma = DatabaseClient.getInstance();
 
     // Gmail needs the trail built client-side; Graph's createReply quotes natively.
-    let replyBody = body;
+    let replyBody: MailText = body;
     let fileAttachments: OutgoingAttachment[] = [];
     const conversation = await repositories.conversations.findById(conversationId);
     const source = conversation
@@ -96,9 +97,12 @@ export class SendEmailReplyStep extends BaseActionStep<
     const emails = await repositories.emails.findByConversationId(conversationId); // newest first
     if (source?.sourceType === ExternalSourcePlatform.GOOGLE) {
       if (emails[0]) {
-        replyBody = appendReplyQuote(body, emails[0]);
+        // The quoted body is sealed: quoted as a sealed part; empty / inline images from facts.
+        const quoteFacts = await quotedBodyFacts(emails[0], emails[0].workspaceId);
+        replyBody = appendReplyQuote(body, emails[0], quoteFacts);
         fileAttachments = await reattachTrailImages({
-          body: replyBody,
+          body,
+          quotedCids: quoteFacts.isEmpty ? [] : quoteFacts.imgCids,
           excludeCids: [],
           priorAttachments: await repositories.messageAttachments.findByEmailIds(emails.map(e => e.id)),
         });

@@ -18,6 +18,8 @@ import {
 import { createTicketCustomFieldActivity } from '@/services/ticketCustomFieldActivityService';
 import { normalizeCustomFieldValue } from '@/apps/controllers/ticketController.helpers';
 import { logger } from '@/utils/logger';
+import { UnreadableString } from '@xyne/spec';
+import { formTextIs, plainFormTextDigest } from '@/utils/formEntityText';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { mailSchema, ticketSchema } from '@/vespa/src/types';
 import {
@@ -50,6 +52,8 @@ export type CustomFieldWritePayload = {
   fieldValues: Array<{
     fieldName: string;
     fieldId: string;
+    /** A STRING field's text is sealed once stored: its change goes out without the text. */
+    fieldType?: string;
     fieldValue: string;
     value: Prisma.InputJsonValue;
   }>;
@@ -231,6 +235,7 @@ export const buildCustomFieldWritePayload = async (
     return {
       fieldName,
       fieldId: field.id,
+      fieldType: field.fieldType,
       fieldValue: normalized.fieldValue,
       value: normalized.value,
     };
@@ -347,6 +352,7 @@ export const buildPartialCustomFieldWritePayload = async (
       const fieldValue = {
         fieldName,
         fieldId: field.id,
+        fieldType: field.fieldType,
         fieldValue: normalized.fieldValue,
         value: normalized.value,
       };
@@ -412,6 +418,11 @@ export type ChangedCustomField = {
   newFieldValue: string;
   previousValue: Prisma.JsonValue | undefined;
   hadPreviousValue: boolean;
+  /**
+   * Set for a STRING field: whether its text changed (decided on digests). Its text is sealed, so
+   * the events say which field changed without its values, and previousValue is not set.
+   */
+  textChanged?: boolean;
 };
 
 /** Coerce an arbitrary custom-field value into the automation TicketChange scalar shape. */
@@ -428,17 +439,21 @@ const toTicketChangeValue = (value: unknown): string | number | null => {
  * user referenced. Mirrors the keying used by emitCustomFieldWriteSideEffects.
  */
 export const buildCreationFormFieldChanges = (
-  fields: ReadonlyArray<{ fieldId: string; fieldName: string; value: unknown }>,
+  fields: ReadonlyArray<{ fieldId: string; fieldName: string; fieldType?: string; value: unknown }>,
 ): FormFieldChanges => {
   const changes = new Map<
     string,
-    { previousValue: string | number | null; newValue: string | number | null }
+    { previousValue?: string | number | null; newValue?: string | number | null }
   >();
   for (const field of fields) {
-    const entry = {
-      previousValue: null,
-      newValue: toTicketChangeValue(field.value),
-    };
+    // A STRING field's text is sealed once stored: the event says the field was set, not its text.
+    const entry =
+      field.fieldType === FormFieldType.STRING
+        ? {}
+        : {
+            previousValue: null,
+            newValue: toTicketChangeValue(field.value),
+          };
     changes.set(field.fieldId, entry);
     changes.set(field.fieldName, entry);
     changes.set(field.fieldName.toLowerCase(), entry);
@@ -536,7 +551,10 @@ export const emitCustomFieldWriteSideEffects = async (
         ...currentSnapshot.formFieldValues,
       };
       for (const field of changedFields) {
-        if (field.hadPreviousValue) {
+        // A text is left out of both snapshots (buildKanbanCountsSnapshot).
+        if (field.textChanged !== undefined) {
+          delete previousFormFieldValues[field.fieldId];
+        } else if (field.hadPreviousValue) {
           previousFormFieldValues[field.fieldId] = field.previousValue ?? null;
         } else {
           delete previousFormFieldValues[field.fieldId];
@@ -581,9 +599,10 @@ export const emitCustomFieldWriteSideEffects = async (
       channelId = conversation?.channelId || channelId;
     }
 
-    const formFieldChanges: Record<string, { previousValue: string | number | null; newValue: string | number | null }> = {};
+    const formFieldChanges: Record<string, { previousValue?: string | number | null; newValue?: string | number | null }> = {};
 
     for (const field of changedFields) {
+      const isText = field.textChanged !== undefined;
       const previousRaw = field.hadPreviousValue ? field.previousValue : undefined;
       const previousFormValue = field.hadPreviousValue
         ? normalizeVespaFieldValue((previousRaw ?? null) as Prisma.JsonValue) || undefined
@@ -596,8 +615,10 @@ export const emitCustomFieldWriteSideEffects = async (
         boardId: ticket.boardId,
         boardName: board?.name || '',
         fieldName: field.fieldName,
-        fieldValue: normalizeVespaFieldValue(field.newActualValue as unknown as Prisma.JsonValue) || '',
-        previousValue: previousFormValue,
+        ...(!isText && {
+          fieldValue: normalizeVespaFieldValue(field.newActualValue as unknown as Prisma.JsonValue) || '',
+          previousValue: previousFormValue,
+        }),
         updatedBy,
         workspaceId: ticket.workspaceId,
       };
@@ -611,13 +632,16 @@ export const emitCustomFieldWriteSideEffects = async (
 
       // Skip no-op writes for the automation trigger so identical re-submits do
       // not spam TICKET_UPDATED automations.
-      const valueChanged =
-        !field.hadPreviousValue || !customFieldValuesEqual(previousRaw, field.newActualValue);
+      const valueChanged = isText
+        ? field.textChanged
+        : !field.hadPreviousValue || !customFieldValuesEqual(previousRaw, field.newActualValue);
       if (valueChanged) {
-        const changeEntry = {
-          previousValue: toTicketChangeValue(previousRaw ?? null),
-          newValue: toTicketChangeValue(field.newActualValue),
-        };
+        const changeEntry = isText
+          ? {}
+          : {
+              previousValue: toTicketChangeValue(previousRaw ?? null),
+              newValue: toTicketChangeValue(field.newActualValue),
+            };
         formFieldChanges[field.fieldId] = changeEntry;
         formFieldChanges[field.fieldName] = changeEntry;
         formFieldChanges[field.fieldName.toLowerCase()] = changeEntry;
@@ -701,6 +725,7 @@ export const syncCustomFieldValues = async (
       await createTicketCustomFieldActivity({
         ticketId,
         fieldName: fieldValue.fieldName,
+        fieldType: definitions.get(fieldValue.fieldId)?.fieldType,
         oldValue: existingValue,
         newValue: fieldValue.value,
         updatedBy,
@@ -708,17 +733,24 @@ export const syncCustomFieldValues = async (
     }),
   );
 
-  const changedFields: ChangedCustomField[] = customFieldValues.fieldValues.map(fieldValue => {
+  const changedFields: ChangedCustomField[] = await Promise.all(customFieldValues.fieldValues.map(async fieldValue => {
     const existingValue = existingValueByFieldId.get(fieldValue.fieldId);
-    return {
+    const hadPreviousValue = existingValueByFieldId.has(fieldValue.fieldId);
+    const changed = {
       fieldId: fieldValue.fieldId,
       fieldName: fieldValue.fieldName,
       newActualValue: fieldValue.value,
       newFieldValue: fieldValue.fieldValue,
-      previousValue: existingValue ?? undefined,
-      hadPreviousValue: existingValueByFieldId.has(fieldValue.fieldId),
+      hadPreviousValue,
     };
-  });
+    if (definitions.get(fieldValue.fieldId)?.fieldType === FormFieldType.STRING || existingValue instanceof UnreadableString) {
+      const textChanged = existingValue instanceof UnreadableString
+        ? !(await formTextIs(existingValue, fieldValue.value, workspaceId))
+        : plainFormTextDigest(fieldValue.value) !== plainFormTextDigest(existingValue);
+      return { ...changed, previousValue: undefined, textChanged };
+    }
+    return { ...changed, previousValue: existingValue ?? undefined };
+  }));
 
   await emitCustomFieldWriteSideEffects(ticketId, changedFields, updatedBy).catch(error => {
     logger.error('[TicketCustomFieldService] Custom-field side effects failed:', {

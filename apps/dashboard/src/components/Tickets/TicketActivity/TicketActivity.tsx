@@ -30,6 +30,7 @@ import {
   type EtaRiskAcknowledgedActivityValue,
   type EtaRiskReopenedActivityValue,
   type EtaRiskResolvedActivityValue,
+  readableTicketActivity,
 } from '@xyne/shared';
 import { formatReferenceLabel } from '../../../hooks/useTicketReferences';
 import { formatDistanceToNow, format } from 'date-fns';
@@ -791,7 +792,7 @@ export const getActivityIcon = (activity: TicketActivityType): ReactElement => {
 };
 
 export const TicketActivity = ({
-  activities,
+  activities: storedActivities,
   users,
   userGroups,
   boards,
@@ -801,6 +802,11 @@ export const TicketActivity = ({
   const [sortOrder, setSortOrder] = useState<SortOrder>('newest');
   const [showExactTime, setShowExactTime] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
+  // A STRING custom field's change arrives sealed (CUSTOM_FIELD_TEXT): read as its customField row.
+  const activities = useMemo(
+    () => storedActivities?.map(readableTicketActivity),
+    [storedActivities],
+  );
 
   const sortedActivities = useMemo(() => {
     if (!activities) return [];

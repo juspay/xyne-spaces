@@ -1,5 +1,6 @@
 import { db } from '@/database/client';
 import { UserResponsibility } from '@xyne/shared';
+import { UnreadableString } from '@xyne/spec';
 import { findFormEntityValues } from '@/database/repositories/formEntityValueRepository';
 
 export type KanbanCountsSnapshot = {
@@ -105,8 +106,11 @@ export const buildKanbanCountsSnapshot = async (
     userIds,
   }));
 
+  // The snapshot is broadcast as it is (Redis, every board client): a STRING field's text is
+  // sealed and left out.
   const formFieldValues: Record<string, unknown> = {};
   for (const value of formValues) {
+    if (value.value instanceof UnreadableString) continue;
     formFieldValues[value.fieldId] = value.value;
   }
 

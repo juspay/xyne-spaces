@@ -3,7 +3,8 @@ import { claw } from '../claw/index.js';
 
 // ── The dashboard's Kanban board counts (/tickets/kanban/...) ──
 // The same bodies and answers as Claw's twins (/tickets/claw/kanban/...). Group names are user
-// names, statuses, priorities and form-field values: plaintext.
+// names, statuses, priorities and form-field values: plaintext, except a STRING field's text
+// (`displayText`, encrypted).
 
 /** `/tickets/kanban`. Key order is the mount order. */
 export const kanban = route('/kanban', {

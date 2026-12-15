@@ -1,4 +1,5 @@
 import { route } from '../../../core/api-route.js';
+import { unreadableString } from '../../../core/unreadable-string.js';
 import { z } from 'zod';
 
 const dateish = z.union([z.date(), z.string()]);
@@ -94,10 +95,18 @@ const deskId = z.object({ channelId: z.string() });
 /** `/custom-instruction`: the caller's custom AI instruction. */
 export const customInstruction = route('/custom-instruction', {
   get: { method: 'GET', path: '', response: z.object({
-      instruction: z.string().nullable(),
+      /** Sealed (UserPreference.askai_custom_instruction). */
+      instruction: unreadableString().nullable(),
       /** Absent when the caller has none. */
       updatedAt: dateish.optional(),
     }) },
-  save: { method: 'PUT', path: '', body: z.object({ instruction: z.unknown().optional() }), response: z.object({ instruction: z.string().nullable(), updatedAt: dateish }) },
+  save: {
+    method: 'PUT',
+    path: '',
+    /** Sealed; `null` clears it. */
+    body: z.object({ instruction: unreadableString().nullable().optional() }),
+    sourceToDerived: { instruction: {} },
+    response: z.object({ instruction: unreadableString().nullable(), updatedAt: dateish }),
+  },
   delete: { method: 'DELETE', path: '', response: successAnswer },
 });

@@ -3,6 +3,7 @@ import {
   BaseInteractionReplySender,
   InteractionReplyContext,
   InteractionReplyValidationError,
+  REPLY_SUBJECT_PREFIX,
 } from '@/integrations/core/baseInteractionReplySender';
 import type { NormalizedData } from '@/integrations/core/types';
 import { SOCIAL_MEDIA_INTERACTION_TYPES } from '@/integrations/social-media/constants';
@@ -94,7 +95,7 @@ export class XReplySender extends BaseInteractionReplySender {
   }
 
   async sendReply(context: InteractionReplyContext): Promise<NormalizedData> {
-    const { source, externalThreadId, subject, body, userId, authorName } = context;
+    const { source, externalThreadId, body, userId, authorName } = context;
     if (!source.channelId) throw new InteractionReplyValidationError('X account is not bound to a desk');
     if (!source.isActive || !source.credentials) {
       throw new InteractionReplyValidationError('X account is disconnected — reconnect it in desk settings');
@@ -107,7 +108,7 @@ export class XReplySender extends BaseInteractionReplySender {
       externalThreadId,
       author: { name: fromName, externalId: creds.xUserId },
       content: body,
-      emailData: { subject: `Re: ${subject}`, from: fromName, to: [], type: EmailType.REPLY, sentByUserId: userId, skipBlockingCheck: true },
+      emailData: { subject: REPLY_SUBJECT_PREFIX, from: fromName, to: [], type: EmailType.REPLY, sentByUserId: userId, skipBlockingCheck: true },
       metadata: {
         eventType: SOCIAL_MEDIA_INTERACTION_TYPES.REPLY,
         timestamp: new Date(),

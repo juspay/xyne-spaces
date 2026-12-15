@@ -1,8 +1,9 @@
 import {
   type ExternalSource,
   Prisma,
-  type Email,
 } from '@prisma/client';
+import type { DbEmail } from '@/database/db';
+import { concatMailText, storedMailText } from '@/services/email/sealedMail';
 import { ActivityType, EmailType, ExternalEntityType } from '@xyne/shared';
 import { db } from '@/database/client';
 import { adapterRegistry } from '@/integrations/core/adapterRegistry';
@@ -83,7 +84,7 @@ class SocialMediaService {
     workspaceId: string;
     userId: string;
     body: string;
-  }): Promise<Email> {
+  }): Promise<DbEmail> {
     const body = params.body.trim();
     if (!body) throw new InteractionReplyValidationError('Reply body is required');
 
@@ -122,7 +123,6 @@ class SocialMediaService {
     const normalizedReply = await adapter.sendInteractionReply({
       source,
       externalThreadId: inboundEmail.externalThreadId,
-      subject: inboundEmail.subject,
       body,
       userId: params.userId,
       authorName: user?.name ?? source.displayName,
@@ -130,6 +130,16 @@ class SocialMediaService {
 
     const [result] = await externalSourceCore.sync(adapter, source.name, normalizedReply, source);
     if (!result?.entityId) throw new Error('Social media reply was not persisted');
+
+    // The sender gave the subject's prefix only ("Re: "): the thread's subject is sealed, so the
+    // reply's subject (prefix + that subject) is built by mailText and stored sealed.
+    const subjectPrefix = normalizedReply.emailData?.subject;
+    if (subjectPrefix !== undefined) {
+      await db.email.update({
+        where: { id: result.entityId },
+        data: { subject: await storedMailText(concatMailText(subjectPrefix, inboundEmail.subject), params.workspaceId) },
+      });
+    }
 
     const interaction = await db.email.findUnique({ where: { id: result.entityId } });
     if (!interaction) throw new Error('Social media reply was not persisted');

@@ -9,18 +9,16 @@
  * there.
  */
 
-const call = ['title', 'aiSummary'] as const;
+const agentToolsMapping = ['specialDescription'] as const;
+const call = ['title', 'aiSummary', 'description'] as const;
+const callMessage = ['message'] as const;
 const canvas = ['title'] as const;
 const canvasComment = ['body'] as const;
 const canvasCommentThread = ['anchorText'] as const;
 const channel = ['callSummaryPrompt'] as const;
 const channelUserStatus = ['customRecapPrompt'] as const;
 const coe = ['action'] as const;
-const collection = ['description'] as const;
 const conversation = ['initial_message_md', 'parent_message_md', 'replies_md', 'ticket_md'] as const;
-const dashboard = ['description'] as const;
-// Claw's set-meta stores it as workspace-key ciphertext (POST /dashboard/claw/set-meta).
-const dynamicDashboard = ['description'] as const;
 // The recap's JSON, built from the summariser's reply by compose (recapSummary).
 const recap = ['summary'] as const;
 // A nudge's title and description (model text). Its `actions` JSON still holds the model's
@@ -29,23 +27,31 @@ const surfaceNudge = ['title', 'description'] as const;
 const delayedMessage = ['content'] as const;
 const draftMessage = ['content'] as const;
 const emailChannelPreference = ['classificationPrompt', 'priorityClassificationPrompt'] as const;
+// An email's subject and body (inbound from mail providers, outbound replies).
+const email = ['subject', 'body'] as const;
 const emailDraft = ['subject', 'draftContent'] as const;
 const emailSignature = ['content'] as const;
+const executionItem = ['title', 'contextSummary'] as const;
+const executionRunLog = ['assessment'] as const;
 const impact = ['impact'] as const;
-const link = ['description'] as const;
 const message = ['content', 'link_preview_md'] as const;
 const messageArtifact = ['messagePreview'] as const;
 const messageAttachment = ['originalFilename'] as const;
+const recurringCallSeries = ['description'] as const;
 const rca = ['title', 'summary', 'rootCause'] as const;
-const role = ['description'] as const;
 const scheduledMessage = ['title', 'messageContent'] as const;
-const sdlcTrack = ['description'] as const;
+const sdlcItemComment = ['body', 'anchorQuote'] as const;
+// A call-summary template's prompts (system prompt sent to the summariser, auto-pick hint).
+const summaryTemplate = ['systemPrompt', 'autoTriggerPrompt'] as const;
+const tag = ['reason'] as const;
 const subTicket = ['title', 'description'] as const;
 const ticket = ['description'] as const;
 const ticketDescription = ['description'] as const;
 const user = ['statusContent'] as const;
+const userPreference = ['askai_custom_instruction'] as const;
+const userSkill = ['description', 'instructions'] as const;
 const userPresence = ['statusContent'] as const;
-const workspace = ['description'] as const;
+const workspaceJoinRequest = ['reviewNote'] as const;
 const formEntityValue = ['textValue'] as const;
 
 
@@ -54,35 +60,38 @@ const formEntityValue = ['textValue'] as const;
  * `UnreadableString`: it can carry them, it cannot read them. Every other column passes through.
  */
 export const UNREADABLE_COLUMNS = {
+  agent_tools_mappings: agentToolsMapping,
+  calls: call,
   canvas_comment_threads: canvasCommentThread,
   canvas_comments: canvasComment,
   canvases: canvas,
   channel_user_status: channelUserStatus,
   channels: channel,
   coes: coe,
-  collections: collection,
   conversations: conversation,
-  dashboards: dashboard,
   delayed_messages: delayedMessage,
   draft_messages: draftMessage,
+  emails: email,
   email_drafts: emailDraft,
   email_channel_preferences: emailChannelPreference,
   email_signatures: emailSignature,
   form_entity_values: formEntityValue,
   impacts: impact,
-  links: link,
   message_artifacts: messageArtifact,
   message_attachments: messageAttachment,
   messages: message,
   rcas: rca,
-  roles: role,
-  sdlc_tracks: sdlcTrack,
+  recurring_call_series: recurringCallSeries,
+  recaps: recap,
+  sdlc_item_comments: sdlcItemComment,
   sub_tickets: subTicket,
+  summary_templates: summaryTemplate,
+  surface_nudges: surfaceNudge,
   ticket_descriptions: ticketDescription,
   tickets: ticket,
   user_presence: userPresence,
+  user_preferences: userPreference,
   users: user,
-  workspaces: workspace,
 } as const;
 
 /**
@@ -96,57 +105,70 @@ export const UNREADABLE_COLUMNS = {
  * the encryption service's encrypted_field_configs (what it encrypts at rest).
  */
 export const SEALED_COLUMNS = {
+  AgentToolsMapping: agentToolsMapping,
   Call: call,
+  CallMessage: callMessage,
   Canvas: canvas,
   CanvasComment: canvasComment,
   CanvasCommentThread: canvasCommentThread,
   Channel: channel,
   ChannelUserStatus: channelUserStatus,
   COE: coe,
-  Collection: collection,
   Conversation: conversation,
-  Dashboard: dashboard,
-  DynamicDashboard: dynamicDashboard,
   Recap: recap,
   SurfaceNudge: surfaceNudge,
   DelayedMessage: delayedMessage,
   DraftMessage: draftMessage,
+  Email: email,
   EmailChannelPreference: emailChannelPreference,
   EmailDraft: emailDraft,
   EmailSignature: emailSignature,
-  // TEMPORARILY OFF: on, ~10 backend form callers that use the text no longer compile.
-  // FormEntityValues: formEntityValue,
+  FormEntityValues: formEntityValue,
+  ExecutionItem: executionItem,
+  ExecutionRunLog: executionRunLog,
   Impact: impact,
-  Link: link,
   Message: message,
   MessageArtifact: messageArtifact,
   MessageAttachment: messageAttachment,
   RCA: rca,
-  Role: role,
+  RecurringCallSeries: recurringCallSeries,
   ScheduledMessage: scheduledMessage,
-  SdlcTrack: sdlcTrack,
+  SdlcItemComment: sdlcItemComment,
   SubTicket: subTicket,
+  SummaryTemplate: summaryTemplate,
   Ticket: ticket,
+  Tag: tag,
   TicketDescription: ticketDescription,
   User: user,
+  UserPreference: userPreference,
+  UserSkill: userSkill,
+  WorkspaceJoinRequest: workspaceJoinRequest,
   UserPresence: userPresence,
-  Workspace: workspace,
 } as const;
 
 /**
  * TicketActivity.value is plain JSON (status, stage, assignee changes, ...) except on DESCRIPTION
- * rows, where it is the whole `{ field, oldValue, newValue }` built by compose and encrypted once
- * (the description is sealed). Read: that row's `value` comes back as an UnreadableString; write: a
- * box is stored as the value it holds.
+ * and CUSTOM_FIELD_TEXT rows, where it is the whole `{ field, oldValue, newValue, ... }` built by
+ * compose and encrypted once (the description and a STRING custom field's text are sealed). Read:
+ * that row's `value` comes back as an UnreadableString; write: a box is stored as the value it holds.
  */
-const ticketActivityDescription = { column: 'value', when: { activityType: 'DESCRIPTION' } } as const;
+const ticketActivitySealed = { column: 'value', when: { activityType: ['DESCRIPTION', 'CUSTOM_FIELD_TEXT'] } } as const;
+
+/** A row matches when each `when` field holds the value given, or one of the values listed. */
+export type OnRowRule = { column: string; when: Readonly<Record<string, string | readonly string[]>> };
+
+/** Whether `row` is one of the rows `rule` seals. */
+export const onRowMatches = (rule: OnRowRule, row: Record<string, unknown>): boolean =>
+  Object.entries(rule.when).every(([field, value]) =>
+    typeof value === 'string' ? row[field] === value : value.includes(row[field] as string),
+  );
 
 /** Zero tables with a column unreadable on some rows only, by a value of the same row. */
-export const UNREADABLE_ON_ROW: Readonly<Record<string, { column: string; when: Readonly<Record<string, string>> }>> = {
-  ticket_activities: ticketActivityDescription,
+export const UNREADABLE_ON_ROW: Readonly<Record<string, OnRowRule>> = {
+  ticket_activities: ticketActivitySealed,
 };
 
 /** Prisma models with a column sealed on some rows only, by a value of the same row. */
 export const SEALED_ON_ROW = {
-  TicketActivity: ticketActivityDescription,
+  TicketActivity: ticketActivitySealed,
 } as const;

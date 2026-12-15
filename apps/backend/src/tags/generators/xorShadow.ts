@@ -1,3 +1,4 @@
+import type { UnreadableString } from '@xyne/spec';
 import { logger } from '@/utils/logger';
 import { AgentsConfig } from '@/agents/config';
 import { askDecision } from '@/services/decision/ask';
@@ -43,13 +44,15 @@ export function buildQuestions(
 
 /** Jev's choices as tags (one per category); null when Jev gave nothing usable. */
 export async function generateJevTags(
-  context: string,
+  context: string | UnreadableString,
   categories: Record<string, CategoryConfig>,
+  /** The workspace whose keys a sealed context is under. */
+  workspaceId: string,
 ): Promise<GeneratedTag[] | null> {
   const questions = buildQuestions(categories);
   if (Object.keys(questions).length === 0) return [];
 
-  const answers = await askDecision('desk_tags', context, questions, SHADOW_TIMEOUT_MS, undefined, { partial: true });
+  const answers = await askDecision('desk_tags', context, questions, SHADOW_TIMEOUT_MS, undefined, { partial: true, workspaceId });
   if (!answers) return null;
   const raw = Object.entries(answers).flatMap(([category, a]) =>
     a.type === 'choice' ? [{ category, tag: a.choice, reason: 'Chosen by Jev' }] : [],
@@ -58,10 +61,12 @@ export async function generateJevTags(
 }
 
 export async function runShadowTagGeneration(
-  context: string,
+  context: string | UnreadableString,
   categories: Record<string, CategoryConfig>,
   primary: GeneratedTag[],
   meta: { jobId: string; sourceId: string; sourceType: string },
+  /** The workspace whose keys a sealed context is under. */
+  workspaceId: string,
 ): Promise<void> {
   try {
     if (!isDecisionEngineConfigured()) return;
@@ -72,12 +77,15 @@ export async function runShadowTagGeneration(
 
     const questions = buildQuestions(categories);
     if (Object.keys(questions).length === 0) return;
+    // A sealed context's length is not known here.
+    const stateChars = typeof context === 'string' ? context.length : undefined;
 
     // askDecision collapses every failure into a plain null; onFailure recovers the cause.
     let failure: AskFailure | undefined;
     const answers = await askDecision('desk_tags', context, questions, SHADOW_TIMEOUT_MS, undefined, {
       partial: true,
       role: 'shadow',
+      workspaceId,
       onFailure: (f) => {
         failure = f;
       },
@@ -90,13 +98,13 @@ export async function runShadowTagGeneration(
         failure?.kind === 'status' ? `status ${failure.status}` : (failure?.kind ?? 'unknown');
       logger.info(
         `[TAG][SHADOW] ${meta.sourceId}  NO ANSWER (${reason})  ` +
-          `[${context.length} chars, ${SHADOW_TIMEOUT_MS}ms limit]`,
+          `[${stateChars ?? 'sealed'} chars, ${SHADOW_TIMEOUT_MS}ms limit]`,
         {
           ...meta,
           reason: failure?.kind ?? 'unknown',
           ...(failure?.kind === 'status' ? { status: failure.status } : {}),
           timeoutMs: SHADOW_TIMEOUT_MS,
-          stateChars: context.length,
+          stateChars,
           categories: Object.keys(questions),
         },
       );
@@ -144,7 +152,7 @@ export async function runShadowTagGeneration(
         shadowModel,
         agreedCount,
         totalCount: comparison.length,
-        stateChars: context.length,
+        stateChars,
         comparison,
       },
     );

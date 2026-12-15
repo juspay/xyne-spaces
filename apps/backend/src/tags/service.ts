@@ -1,4 +1,5 @@
-import { Prisma, Tag, TagsConfig } from '@prisma/client';
+import { Prisma, TagsConfig } from '@prisma/client';
+import type { DbTag } from '@/database/db';
 import { tagRepository } from '@/database/repositories/tagRepository';
 import { TAG_FORMAT_REGEX, TagMethod } from '@xyne/shared';
 import { TagsConfigShapeSchema } from './schema';
@@ -129,7 +130,7 @@ export class TagService {
     createdBy?: string | null,
     override?: boolean,
     configKey?: string | null,
-  ): Promise<Tag> {
+  ): Promise<DbTag> {
     this.assertTagNameFormat(tagCategory, 'Tag category');
     this.assertTagNameFormat(tag, 'Tag');
     await this.assertManualCategoryOrOverride(configKey, tagCategory, override);
@@ -168,7 +169,7 @@ export class TagService {
     updatedBy?: string | null,
     override?: boolean,
     configKey?: string | null,
-  ): Promise<Tag> {
+  ): Promise<DbTag> {
     this.assertTagNameFormat(tagCategory, 'Tag category');
     this.assertTagNameFormat(oldTag, 'Tag');
     this.assertTagNameFormat(newTag, 'Tag');
@@ -213,7 +214,7 @@ export class TagService {
    * no update. Used to "confirm" an AI-suggested tag from a tick/cross UI.
    * Idempotent: confirming an already-manual tag is a no-op.
    */
-  async confirmTag(tagId: string, workspaceId: string, updatedBy?: string | null): Promise<Tag> {
+  async confirmTag(tagId: string, workspaceId: string, updatedBy?: string | null): Promise<DbTag> {
     const existing = await tagRepository.findById(tagId, workspaceId);
     if (!existing) {
       throw new TagServiceError(`No active tag found for id "${tagId}"`, 404);
@@ -236,7 +237,7 @@ export class TagService {
     return tagRepository.distinctTagsByCategory(workspaceId, sourceType, tagCategory);
   }
 
-  async listTags(sourceId: string, sourceType: string, tagCategory?: string): Promise<Tag[]> {
+  async listTags(sourceId: string, sourceType: string, tagCategory?: string): Promise<DbTag[]> {
     if (tagCategory !== undefined) {
       this.assertTagNameFormat(tagCategory, 'Tag category');
     }
@@ -244,7 +245,7 @@ export class TagService {
   }
 
   /** Bulk-resolve Tag ids to their display values, scoped to a workspace. */
-  async getTagsByIds(ids: string[], workspaceId: string): Promise<Tag[]> {
+  async getTagsByIds(ids: string[], workspaceId: string): Promise<DbTag[]> {
     return tagRepository.findByIds(ids, workspaceId);
   }
 

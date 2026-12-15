@@ -45,17 +45,13 @@ const NO_OP_REASSIGN = 'no-op reassign (pendingOn unchanged)';
  * the fix is to make it look again, with "nothing moves" as a legal answer.
  * Null when there is nothing to send back.
  */
-export function noOpReassignFeedback(
-  dropped: DroppedOperation[],
-  openItems: ParserOpenItem[],
-): string | null {
+export function noOpReassignFeedback(dropped: DroppedOperation[]): string | null {
   const noOps = dropped.filter(d => d.reason === NO_OP_REASSIGN);
   if (noOps.length === 0) return null;
-  const byId = new Map(openItems.map(i => [i.id, i]));
+  // Items are named by id: their titles are sealed, and open_items in the input has them.
   const lines = noOps.map(({ op }) => {
-    const title = byId.get(op.itemId as string)?.title ?? '?';
     return (
-      `- reassign of item ${op.itemId} ("${title}") to [${(op.pendingOn ?? []).join(', ')}] ` +
+      `- reassign of item ${op.itemId} to [${(op.pendingOn ?? []).join(', ')}] ` +
       'changed nothing: that item is already pending on exactly those users.'
     );
   });

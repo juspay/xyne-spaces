@@ -1,5 +1,6 @@
 import { route } from '../../../../core/api-route.js';
 import { z } from 'zod';
+import { unreadableString } from '../../../../core/unreadable-string.js';
 import { SlackDeskTriggerMode } from '../../../enums.js';
 
 const dateish = z.union([z.date(), z.string()]);
@@ -92,13 +93,13 @@ const createdDesk = z.object({ channelId: z.string() });
 const updatedCount = z.object({ updated: z.number() });
 /** Meta's data-deletion answer: where to see the status, and the confirmation code. */
 const dataDeletionAnswer = z.object({ url: z.string(), confirmation_code: z.string() });
-/** The reply as stored (an interaction on the conversation). */
+/** The reply as stored (an interaction on the conversation); its subject and body are sealed. */
 const replyInteraction = z.object({
   workspaceId: z.string(),
   id: z.string(),
   type: z.string(),
-  subject: z.string(),
-  body: z.string(),
+  subject: unreadableString(),
+  body: unreadableString(),
   to: z.array(z.string()),
   from: z.string(),
   cc: z.array(z.string()),

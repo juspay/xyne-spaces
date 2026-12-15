@@ -1,5 +1,4 @@
 import { route } from '../../../../core/api-route.js';
-import { unreadableString } from '../../../../core/unreadable-string.js';
 import { z } from 'zod';
 
 // ── Dashboard-ai Claw tools (/dashboard/claw): schema reads, exploration queries and dashboard writes ──
@@ -48,10 +47,8 @@ export const claw = route('/claw', {
   /** Validated only, never saved: the client renders the drill result from the tool call's args. */
   drillResult: { method: 'POST', path: '/drill-result', body: emitBody, response: emitAnswer },
   /**
-   * The dashboard's title (in `args`) and description. `description` is top level and encrypted
-   * (stored in dashboards.description, encrypted at rest; the dashboard UI's dashboard.upsert
-   * sends it encrypted too): the transit proxy encrypts top-level strings only, so it cannot
-   * stay in `args`. `focusedComponentId` is listed so the proxy leaves it plain.
+   * The dashboard's title (in `args`) and description (top level, plain).
+   * `focusedComponentId` is listed so the proxy leaves it plain.
    */
   setMeta: {
     method: 'POST',
@@ -61,9 +58,8 @@ export const claw = route('/claw', {
       draftId: z.string().min(1),
       focusedComponentId: z.string().nullable().optional(),
       args: z.record(z.string(), z.unknown()),
-      description: unreadableString().optional(),
+      description: z.string().optional(),
     }),
-    sourceToDerived: { description: {} },
     response: emitAnswer,
   },
 });

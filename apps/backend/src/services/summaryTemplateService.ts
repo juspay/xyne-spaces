@@ -1,4 +1,8 @@
-import type { Prisma, SummaryTemplate } from '@prisma/client';
+import type { Prisma } from '@prisma/client';
+import { UnreadableString, derive } from '@xyne/spec';
+import { extractTextDigest } from '@xyne/transform';
+import type { DbSummaryTemplate } from '@/database/db';
+import { readRowFacts } from '@/database/readFacts';
 import { DatabaseClient } from '@/database/client';
 import { repositories } from '@/database/repositories';
 import { DefaultOutlet, ShareableEntityType, SummaryTemplateVisibility } from '@xyne/shared';
@@ -21,7 +25,7 @@ export type SummaryTemplateCreateInput = Pick<
 > & { systemPrompt?: string };
 
 export type SummaryTemplateUpdateInput = Partial<SummaryTemplateCreateInput>;
-export type SummaryTemplateView = SummaryTemplate & {
+export type SummaryTemplateView = DbSummaryTemplate & {
   canEdit: boolean;
   isSystem: boolean;
 };
@@ -29,7 +33,14 @@ export type SummaryTemplateView = SummaryTemplate & {
 const SYSTEM_TEMPLATE_CREATOR = 'xyne-system';
 const DEFAULT_SYSTEM_PROMPT =
   'Create an accurate, concise meeting summary using the supplied context and sections.';
+const DEFAULT_SYSTEM_PROMPT_DIGEST = extractTextDigest(DEFAULT_SYSTEM_PROMPT);
 const DEFAULT_TEMPLATE_CREATED_AT = new Date(0);
+
+/** An unsaved template (a preview): its prompts are the text the user typed, not stored values. */
+export type SummaryTemplateDraft = Pick<DbSummaryTemplate, 'name' | 'sections'> & {
+  autoTriggerPrompt: string | null;
+  systemPrompt: string;
+};
 
 export class SummaryTemplateError extends Error {
   constructor(
@@ -90,16 +101,17 @@ function parseBuiltinSections(fields: string): Prisma.JsonValue {
 export class SummaryTemplateService {
   private readonly db = DatabaseClient.getInstance();
 
-  private getDefaultTemplate(workspaceId: string): SummaryTemplate {
+  private getDefaultTemplate(workspaceId: string): DbSummaryTemplate {
     const template = DEFAULT_RECORDING_SUMMARY_TEMPLATE;
     return {
       id: template.id,
       workspaceId,
       name: template.name,
-      autoTriggerPrompt: template.selectionCriteria,
+      // Built-in text, in the sealed fields a stored template has.
+      autoTriggerPrompt: UnreadableString.make(template.selectionCriteria),
       sections: parseBuiltinSections(template.fields),
       version: 1,
-      systemPrompt: DEFAULT_SYSTEM_PROMPT,
+      systemPrompt: UnreadableString.make(DEFAULT_SYSTEM_PROMPT),
       defaultOutlet: DefaultOutlet.EMAIL,
       createdBy: SYSTEM_TEMPLATE_CREATOR,
       createdAt: DEFAULT_TEMPLATE_CREATED_AT,
@@ -153,7 +165,7 @@ export class SummaryTemplateService {
 
   /** The creator, or anyone holding an EDIT share, can edit. */
   private toView(
-    template: SummaryTemplate,
+    template: DbSummaryTemplate,
     actorUserId: string,
     sharedLevels: ReadonlyMap<string, SummaryTemplateShareLevel>
   ): SummaryTemplateView {
@@ -191,7 +203,7 @@ export class SummaryTemplateService {
     templateId: string,
     workspaceId: string,
     actorUserId: string
-  ): Promise<SummaryTemplate | null> {
+  ): Promise<DbSummaryTemplate | null> {
     if (this.isDefaultTemplateId(templateId, workspaceId)) {
       return this.getDefaultTemplate(workspaceId);
     }
@@ -220,19 +232,18 @@ export class SummaryTemplateService {
     return sharedLevels.has(template.id) ? template : null;
   }
 
-  async ensureGeneratedSystemPrompt(template: SummaryTemplate): Promise<SummaryTemplate | null> {
-    if (
-      template.createdBy === SYSTEM_TEMPLATE_CREATOR ||
-      template.systemPrompt.trim() !== DEFAULT_SYSTEM_PROMPT
-    ) {
-      return template;
-    }
+  async ensureGeneratedSystemPrompt(template: DbSummaryTemplate): Promise<DbSummaryTemplate | null> {
+    if (template.createdBy === SYSTEM_TEMPLATE_CREATOR) return template;
+    // The prompt is sealed: whether it is still the placeholder default is decided on digests.
+    const facts = await readRowFacts('SummaryTemplate', template, { systemPrompt: { textDigest: derive.textDigest } }, template.workspaceId);
+    if (facts.systemPrompt?.textDigest !== DEFAULT_SYSTEM_PROMPT_DIGEST) return template;
 
     const systemPrompt = await summaryTemplateAiService.generateSystemPrompt(
       {
         name: template.name,
         meetingContext: template.autoTriggerPrompt,
         sections: toPromptSections(template.sections),
+        workspaceId: template.workspaceId,
       },
       `summary-template-system:${template.workspaceId}:${template.id}`
     );
@@ -246,7 +257,7 @@ export class SummaryTemplateService {
    * persisted) when it has none of its own, as create/ensureGeneratedSystemPrompt would.
    */
   async resolveDraftSystemPrompt(
-    draft: Pick<SummaryTemplate, 'name' | 'autoTriggerPrompt' | 'sections' | 'systemPrompt'>,
+    draft: SummaryTemplateDraft,
     requestId: string
   ): Promise<string | null> {
     const own = draft.systemPrompt.trim();
@@ -407,6 +418,7 @@ export class SummaryTemplateService {
                 ? input.autoTriggerPrompt
                 : existing.autoTriggerPrompt,
             sections: toPromptSections(input.sections ?? existing.sections),
+            workspaceId,
           },
           `summary-template-system:${workspaceId}:${templateId}`
         )) ?? undefined;

@@ -3,7 +3,7 @@ import { clawReader } from '@/api/clawReader';
 import { controller } from '@/framework/api';
 
 // ─── Emails for Claw's tools (/email/claw/...) ──────────────────────────────────
-// Read on the replica in the caller's scope (clawReader). No email column is sealed.
+// Read on the replica in the caller's scope (clawReader). subject / body are sealed: answered as read.
 
 /** GET /email/claw/meta?ids=: each visible email's conversation and channel. */
 export const clawEmailMeta = controller(api.email.claw.meta, async ({ query, user }) => {

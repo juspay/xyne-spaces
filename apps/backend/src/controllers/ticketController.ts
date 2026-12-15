@@ -810,6 +810,7 @@ export class TicketController {
           .map((f: any) => ({
             fieldId: f.id,
             fieldName: f.fieldName,
+            fieldType: f.fieldType,
             value: dynamicFields[f.fieldName],
           }));
         if (fieldsWithValues.length > 0) {

@@ -14,6 +14,8 @@ export const EXTRACTORS = [
   'allUrls',
   'firstUrl',
   'prLinks',
+  'prRefUrls',
+  'prRefNumbers',
   'meetLinks',
   'isBotCommand',
   'commandName',
@@ -54,6 +56,8 @@ export const EXTRACTORS = [
   'threadTypeCitations',
   'duplicateVerdict',
   'messageRef',
+  'imgCids',
+  'callPayload',
 ] as const;
 export type ExtractorName = (typeof EXTRACTORS)[number];
 
@@ -79,6 +83,10 @@ export interface ExtractorOutput {
   firstUrl: string | null;
   /** URLs of pull requests. */
   prLinks: string[];
+  /** Pull requests the text links to, in any pasted form (scheme or www optional), canonicalised (radar). */
+  prRefUrls: string[];
+  /** Pull requests named by number with a PR word in front: "PR 42", "MR !42" (radar). */
+  prRefNumbers: number[];
   /** Google Meet URLs. */
   meetLinks: string[];
   /** The text starts with `/`: a bot command. */
@@ -190,6 +198,14 @@ export interface ExtractorOutput {
   duplicateVerdict: { isDuplicate: boolean; duplicateTicketId: string | null; confidence: number } | null;
   /** A mail service's message or conversation reference (Microsoft Graph ids, `<…@…>` message ids); null when it is not one. */
   messageRef: string | null;
+  /** The `cid:` values the HTML's `<img>` tags point at (a mail's inline images), deduplicated. */
+  imgCids: string[];
+  /**
+   * A call email's body: the backend-written JSON of the call (provider payload: numbers, times,
+   * recording link, transcription state) as an object; null when the text is not a JSON object
+   * with a string `provider`. The telephony service's own state, read back to update it.
+   */
+  callPayload: Record<string, unknown> | null;
 }
 
 /**
@@ -237,6 +253,8 @@ export const fieldFactsSchema: z.ZodType<FieldFacts> = z.object({
   allUrls: z.array(z.string()).optional(),
   firstUrl: z.string().nullable().optional(),
   prLinks: z.array(z.string()).optional(),
+  prRefUrls: z.array(z.string()).optional(),
+  prRefNumbers: z.array(z.number()).optional(),
   meetLinks: z.array(z.string()).optional(),
   isBotCommand: z.boolean().optional(),
   commandName: z.string().nullable().optional(),
@@ -277,6 +295,8 @@ export const fieldFactsSchema: z.ZodType<FieldFacts> = z.object({
   threadTypeCitations: z.array(z.object({ name: z.string(), sourceMessageIds: z.array(z.string()) })).nullable().optional(),
   duplicateVerdict: z.object({ isDuplicate: z.boolean(), duplicateTicketId: z.string().nullable(), confidence: z.number() }).nullable().optional(),
   messageRef: z.string().nullable().optional(),
+  imgCids: z.array(z.string()).optional(),
+  callPayload: z.record(z.string(), z.unknown()).nullable().optional(),
 });
 
 export const derivedFactsSchema: z.ZodType<DerivedFacts> = z.object({

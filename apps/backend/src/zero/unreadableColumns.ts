@@ -1,5 +1,5 @@
 import type { Schema } from '@xyne/shared';
-import { UNREADABLE_COLUMNS as CONTRACT_UNREADABLE_COLUMNS, UNREADABLE_ON_ROW as CONTRACT_UNREADABLE_ON_ROW } from '@xyne/spec';
+import { UNREADABLE_COLUMNS as CONTRACT_UNREADABLE_COLUMNS, UNREADABLE_ON_ROW as CONTRACT_UNREADABLE_ON_ROW, onRowMatches } from '@xyne/spec';
 
 type Tables = Schema['tables'];
 type ColumnOf<T extends keyof Tables> = Extract<keyof Tables[T]['columns'], string>;
@@ -26,8 +26,8 @@ export function unreadableColumnsOf(table: string): readonly string[] {
 
 /**
  * Columns unreadable on some rows only, by a value of the same row (the Prisma side's
- * SEALED_ON_ROW): `ticket_activities.value` is plain JSON except on DESCRIPTION rows, where it is
- * the whole old/new description JSON encrypted once. Listed in @xyne/spec (core/columns.ts).
+ * SEALED_ON_ROW): `ticket_activities.value` is plain JSON except on DESCRIPTION and CUSTOM_FIELD_TEXT
+ * rows, where it is the whole old/new JSON encrypted once. Listed in @xyne/spec (core/columns.ts).
  */
 export const UNREADABLE_ON_ROW = CONTRACT_UNREADABLE_ON_ROW;
 
@@ -35,5 +35,5 @@ export const UNREADABLE_ON_ROW = CONTRACT_UNREADABLE_ON_ROW;
 export function unreadableOnRowColumn(table: string, row: Record<string, unknown>): string | undefined {
   const rule = UNREADABLE_ON_ROW[table];
   if (!rule) return undefined;
-  return Object.entries(rule.when).every(([field, value]) => row[field] === value) ? rule.column : undefined;
+  return onRowMatches(rule, row) ? rule.column : undefined;
 }

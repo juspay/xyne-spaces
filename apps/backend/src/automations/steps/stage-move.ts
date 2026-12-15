@@ -33,6 +33,8 @@ import {
   type ResolvedFormFieldDefinition,
 } from '@/utils/fieldDefinition';
 import { logger } from '@/utils/logger';
+import { UnreadableString } from '@xyne/spec';
+import { formTextIs, plainFormTextDigest } from '@/utils/formEntityText';
 import { variableRef } from '../engine/variable-ref';
 import type { AutomationContext } from '../types/context';
 
@@ -175,7 +177,11 @@ export async function moveTicketToStage(args: StageMoveArgs): Promise<StageMoveR
     }).catch(err => logger.warn(`[automations] ${stepType} stage audit write failed ticketId=${ticketId}:`, err));
 
     if (form && result.newVisitIndex !== undefined) {
-      await emitFormSideEffects(ticketId, changedFields(form.values, before, result.newVisitIndex), updatedBy);
+      await emitFormSideEffects(
+        ticketId,
+        await changedFields(form.values, before, result.newVisitIndex, context.automation.workspaceId),
+        updatedBy,
+      );
     }
     return toResult(form);
   }
@@ -456,20 +462,39 @@ async function saveStageFormValues(
       updatedAt: now,
     })),
   );
-  return changedFields(form.values, before, version);
+  return changedFields(form.values, before, version, workspaceId);
 }
 
-function changedFields(
+async function changedFields(
   values: PreparedFormValue[],
   before: FormEntityValueRecord[],
   version: number,
-): ChangedCustomField[] {
+  workspaceId: string,
+): Promise<ChangedCustomField[]> {
   const previousByFieldId = new Map(
     before.filter(row => (row.version ?? 1) === version).map(row => [row.fieldId, row.value]),
   );
-  return values.flatMap((entry): ChangedCustomField[] => {
+  const changed = await Promise.all(values.map(async (entry): Promise<ChangedCustomField[]> => {
     const hadPreviousValue = previousByFieldId.has(entry.field.id);
     const previousValue = previousByFieldId.get(entry.field.id);
+    // A STRING field's text is sealed: compared on its digest, and its change carries no values.
+    if (entry.field.fieldType === FormFieldType.STRING || previousValue instanceof UnreadableString) {
+      const textChanged = previousValue instanceof UnreadableString
+        ? !(await formTextIs(previousValue, entry.value, workspaceId))
+        : plainFormTextDigest(entry.value) !== plainFormTextDigest(previousValue);
+      if (hadPreviousValue && !textChanged) return [];
+      return [
+        {
+          fieldId: entry.field.id,
+          fieldName: entry.field.fieldName,
+          newActualValue: entry.value,
+          newFieldValue: entry.fieldValue,
+          previousValue: undefined,
+          hadPreviousValue,
+          textChanged: true,
+        },
+      ];
+    }
     if (hadPreviousValue && sameFormEntityValue(previousValue, entry.value)) return [];
     return [
       {
@@ -481,7 +506,8 @@ function changedFields(
         hadPreviousValue,
       },
     ];
-  });
+  }));
+  return changed.flat();
 }
 
 // Same follow-ups a form save from the UI gets: search reindex, counts, app and automation events.

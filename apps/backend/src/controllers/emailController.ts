@@ -33,8 +33,10 @@ import { MicrosoftDeskService } from '@/services/microsoftDeskService';
 import { GoogleService } from '@/services/googleService';
 import { ExternalAttachmentService } from '@/services/externalAttachmentService';
 import { applyInlineAttachments } from '@/utils/inlineAttachments';
-import { appendReplyQuote } from '@/utils/replyQuote';
+import { appendReplyQuote, quotedBodyFacts, replyBaseSubject } from '@/utils/replyQuote';
 import { reattachTrailImages } from '@/utils/reattachTrailImages';
+import { concatMailText, storedMailText, type MailText } from '@/services/email/sealedMail';
+import { stripReplyPrefix } from '@xyne/transform';
 import { ExternalSourcePlatform } from '@/integrations/core/types';
 import { adapterRegistry } from '@/integrations/core/adapterRegistry';
 import { AttachmentUploadError } from '@/integrations/core/baseMailReplySender';
@@ -207,14 +209,18 @@ export class EmailController {
       const quoteSource =
         (replyToEmailId && emails.find(e => e.id === replyToEmailId)) || latestEmail;
       const isGmail = externalSource.sourceType === ExternalSourcePlatform.GOOGLE;
-      const bodyWithQuote =
-        isGmail && quoteSource
-          ? appendReplyQuote(safeBody, {
-              from: quoteSource.from,
-              body: quoteSource.body,
-              createdAt: quoteSource.createdAt,
-            })
-          : safeBody;
+      // The quoted body is sealed: the quote is a sealed part of the mail text, and what it needs
+      // to know of the body (empty? which inline images?) are facts.
+      const quoteFacts =
+        isGmail && quoteSource ? await quotedBodyFacts(quoteSource, channel.workspaceId) : null;
+      const withQuote = (replyBody: string): MailText =>
+        quoteSource && quoteFacts
+          ? appendReplyQuote(
+              replyBody,
+              { from: quoteSource.from, body: quoteSource.body, createdAt: quoteSource.createdAt },
+              quoteFacts,
+            )
+          : replyBody;
 
       const preference = await this.emailChannelPreferenceRepo.findByChannelId(channel.id);
       if (!preference?.ownerUserId) {
@@ -276,15 +282,17 @@ export class EmailController {
           isMailProvider ? { attachmentIds } : {},
         );
 
+      // The user's own text is rewritten (its inline images); the quote goes below it unchanged
+      // (a quoted email's images are not this reply's new attachments).
       const inlineRewrite = isMailProvider
-        ? applyInlineAttachments(bodyWithQuote, preparedAttachments)
+        ? applyInlineAttachments(safeBody, preparedAttachments)
         : {
-            body: bodyWithQuote,
+            body: safeBody,
             attachments: preparedAttachments,
             inlineCidByAttachmentId: new Map<string, string>(),
           };
-          
-      const outboundBody = inlineRewrite.body;
+
+      const outboundBody = withQuote(inlineRewrite.body);
       const inlineCidByAttachmentId = inlineRewrite.inlineCidByAttachmentId;
       const priorEmailIds = emails.map(e => e.id).filter(id => id);
       const priorAttachments = priorEmailIds.length > 0
@@ -304,7 +312,8 @@ export class EmailController {
         : [];
       const trailAttachments = isMailProvider
         ? await reattachTrailImages({
-            body: outboundBody,
+            body: inlineRewrite.body,
+            quotedCids: quoteFacts?.isEmpty === false ? quoteFacts.imgCids : [],
             excludeCids: inlineCidByAttachmentId.values(),
             priorAttachments,
           })
@@ -315,11 +324,14 @@ export class EmailController {
       // messageId (optional) is the per-message unique id from the provider —
       // used for the email row's externalMessageId + webhook dedup. Falls back
       // to threadId for providers (Zoho/Microsoft) that don't expose one.
-      const baseSubject = requestSubject?.trim()
-        ? requestSubject.trim().replace(/^(re:\s*)+/i, '').trim()
-        : (initialEmail?.subject ?? '').replace(/^(re:\s*)+/i, '').trim();
+      // The first email's subject is sealed: its "Re:" prefixes are removed where the mail is built.
+      const baseSubject: MailText = requestSubject?.trim()
+        ? stripReplyPrefix(requestSubject.trim()).trim()
+        : initialEmail
+          ? replyBaseSubject(initialEmail.subject)
+          : '';
       // "Re:" would be a lie on a thread nobody has written to yet.
-      const replySubject = isFirstEmail ? baseSubject : `Re: ${baseSubject}`;
+      const replySubject: MailText = isFirstEmail ? baseSubject : concatMailText('Re: ', baseSubject);
 
       let result: { threadId: string; messageId?: string };
 
@@ -394,7 +406,8 @@ export class EmailController {
 
         const zohoResult = await zohoService.sendReply({
           ticketId,
-          content: bodyWithQuote,
+          // Zoho is never quoted (Gmail only): the user's text as sent.
+          content: safeBody,
           to: toRecipients,
           cc: ccRecipients,
           bcc: bccRecipients,
@@ -426,8 +439,9 @@ export class EmailController {
           : EmailType.REPLY_ALL;
       const newEmail = await this.emailRepo.create({
         type: emailType,
-        subject: replySubject,
-        body: outboundBody,
+        // Built from sealed parts: stored as one sealed value each.
+        subject: await storedMailText(replySubject, channel.workspaceId),
+        body: await storedMailText(outboundBody, channel.workspaceId),
         to: toRecipients,
         from: fromEmailAddress,
         cc: ccRecipients,

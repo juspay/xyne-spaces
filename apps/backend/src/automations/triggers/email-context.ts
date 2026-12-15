@@ -62,10 +62,10 @@ function uniqueDomains(addrs: readonly string[]): string[] {
   return Array.from(out);
 }
 
+// Email.subject / Email.body are sealed: not carried in the payloads (ids only), as message-received
+// does. `subjectContains` / `bodyContains` filters therefore never match, `excluded*Contains` never skip.
 interface EmailRow {
   id: string;
-  subject: string;
-  body: string;
   from: string;
   to: string[];
   cc: string[];
@@ -175,8 +175,6 @@ function deriveAddressFields(email: EmailRow): {
 function emailRowToOutput(email: EmailRow): EmailRow {
   return {
     id: email.id,
-    subject: email.subject,
-    body: email.body,
     from: email.from,
     to: email.to,
     cc: email.cc,

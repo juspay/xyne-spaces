@@ -62,7 +62,9 @@ export interface FormEntityValuePreviousValue {
   entityId: string;
   fieldId: string;
   entityType: string;
+  /** A STRING field's text is an UnreadableString (the job is never serialized). */
   value: unknown;
+  textHash?: string | null;
 }
 
 export interface DelayedMessagePreviousValue {

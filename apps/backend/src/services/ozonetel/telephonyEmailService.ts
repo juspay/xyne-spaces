@@ -8,6 +8,8 @@ import {
   ExternalEntityType,
 } from '@xyne/shared';
 import { db } from '@/database/client';
+import { readRowFacts } from '@/database/readFacts';
+import { derive } from '@xyne/spec';
 import { repositories } from '@/database/repositories';
 import { EmailRepository } from '@/database/repositories/emailRepository';
 import { ExternalMessageRepository } from '@/database/repositories/externalMessageRepository';
@@ -439,7 +441,20 @@ export class TelephonyEmailService {
   private externalMessageRepository = new ExternalMessageRepository();
   private userRepository = new UserRepository();
 
+  /**
+   * A call email with its body as JSON text. Email.body is sealed; a call email's body is this
+   * service's own JSON (the call payload), read back as the `callPayload` fact ('' when the body is
+   * not one) so it can be merged and rewritten.
+   */
   private async findCallEmailById(emailId: string, workspaceId: string) {
+    const email = await this.findCallEmailRow(emailId, workspaceId);
+    if (!email) return null;
+    const facts = await readRowFacts('Email', email, { body: { callPayload: derive.callPayload } }, workspaceId);
+    const payload = facts.body?.callPayload;
+    return { ...email, body: payload ? JSON.stringify(payload) : '' };
+  }
+
+  private async findCallEmailRow(emailId: string, workspaceId: string) {
     return db.email.findFirst({
       where: {
         id: emailId,

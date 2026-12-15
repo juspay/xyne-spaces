@@ -1,6 +1,7 @@
 import type { BoardMetadata } from '@xyne/shared';
-import { TicketStatusV2, resolveParentOption } from '@xyne/shared';
-import { api } from '@xyne/spec';
+import { FormFieldType, TicketStatusV2, resolveParentOption } from '@xyne/shared';
+import { UnreadableString, api } from '@xyne/spec';
+import { formTextIs, plainFormTextDigest } from '@/utils/formEntityText';
 import { appPermission, botChannel } from '@/apps/access';
 import { emitTicketUpdated } from '@/automations/triggers/ticket-updated.trigger';
 import { transferTicketToBoardTx } from '@/bypassAcl/transactions/controllersTicketController';
@@ -776,6 +777,8 @@ export const updateFormField = controller(api.apps.ticket.updateFormField, { che
       where: { entityId: ticketId, entityType: 'TICKET', fieldId: field.id },
     });
     const existingValue = existing ? existing.value : undefined;
+    // A STRING field's text is sealed: compared on its digest, and the events carry no text.
+    const isText = field.fieldType === FormFieldType.STRING || existingValue instanceof UnreadableString;
 
     if (existing) {
       await updateFormEntityValue(prismaClient, existing.id, {
@@ -801,13 +804,18 @@ export const updateFormField = controller(api.apps.ticket.updateFormField, { che
     await createTicketCustomFieldActivity({
       ticketId,
       fieldName: field.fieldName,
+      fieldType: field.fieldType,
       oldValue: existingValue,
       newValue: normalizedFieldValue.value,
       updatedBy: userId,
       timestamp,
     });
 
-    logger.info(`[TicketController] Form field "${fieldName}" updated to "${stringValue}" on ticket ${ticketId}`);
+    logger.info(
+      isText
+        ? `[TicketController] Form field "${fieldName}" updated on ticket ${ticketId}`
+        : `[TicketController] Form field "${fieldName}" updated to "${stringValue}" on ticket ${ticketId}`,
+    );
 
     // Emit ADDITIONAL_FORM_FIELD_UPDATED event to the apps in the ticket's channel
     // Apps (like Genius) filter by fieldName and boardName to handle specific cases
@@ -832,8 +840,11 @@ export const updateFormField = controller(api.apps.ticket.updateFormField, { che
           boardId: ticket.boardId,
           boardName: board.name,
           fieldName,
-          fieldValue: stringValue,
-          previousValue: (Array.isArray(existingValue) ? existingValue.join(',') : existingValue?.toString()) || undefined,
+          ...(!isText && {
+            fieldValue: stringValue,
+            previousValue:
+              (Array.isArray(existingValue) ? existingValue.join(',') : existingValue?.toString()) || undefined,
+          }),
           updatedBy: userId,
           workspaceId,
         };
@@ -860,15 +871,24 @@ export const updateFormField = controller(api.apps.ticket.updateFormField, { che
         if (v == null) return null;
         return String(v);
       };
-      const prevNorm = toChangeValue(prevValue);
-      const newNorm = toChangeValue(newValue);
-      if (prevNorm === newNorm) {
-        return { success: true as const, fieldName, ticketId };
+      let changeEntry: { previousValue?: string | number | null; newValue?: string | number | null } = {};
+      if (isText) {
+        const unchanged =
+          prevValue instanceof UnreadableString
+            ? await formTextIs(prevValue, newValue, ticket.workspaceId)
+            : plainFormTextDigest(newValue) === plainFormTextDigest(prevValue);
+        if (unchanged) return { success: true as const, fieldName, ticketId };
+      } else {
+        const prevNorm = toChangeValue(prevValue);
+        const newNorm = toChangeValue(newValue);
+        if (prevNorm === newNorm) {
+          return { success: true as const, fieldName, ticketId };
+        }
+        changeEntry = {
+          previousValue: prevNorm,
+          newValue: newNorm,
+        };
       }
-      const changeEntry = {
-        previousValue: prevNorm,
-        newValue: newNorm,
-      };
       void emitTicketUpdated({
         ticket: { ...ticket, channelId: ticket.channelId ?? '', projectId: ticket.projectId ?? '', createdBy: ticket.createdBy ?? '' },
         changes: {},

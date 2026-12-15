@@ -40,9 +40,9 @@ const clawCall = z.object({
   id: z.string(),
   /** The id the call links and the transcript and recording routes take. */
   externalId: z.string(),
-  /** Sealed (Call.title). */
+  /** Sealed (Call.title, Call.description). */
   title: unreadableString().nullable(),
-  description: z.string().nullable(),
+  description: unreadableString().nullable(),
   callType: z.string(),
   status: z.string(),
   channelId: z.string().nullable(),

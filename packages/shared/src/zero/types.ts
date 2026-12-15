@@ -214,6 +214,8 @@ export enum Status {
 export enum ActivityType {
   TITLE = 'TITLE',
   DESCRIPTION = 'DESCRIPTION',
+  /** A STRING custom field's change; its value is sealed like DESCRIPTION's (customFieldActivity compose). */
+  CUSTOM_FIELD_TEXT = 'CUSTOM_FIELD_TEXT',
   STATUS = 'STATUS',
   ASSIGNED_TO = 'ASSIGNED_TO',
   TICKET_TYPE = 'TICKET_TYPE',

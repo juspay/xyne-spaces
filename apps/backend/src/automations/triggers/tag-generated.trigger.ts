@@ -34,7 +34,8 @@ const GeneratedTagSchema = z.object({
 
 const EmailContextSchema = z.object({
   id: z.string(),
-  subject: z.string(),
+  // Sealed (Email.subject): absent from the payload (ids only).
+  subject: z.string().optional(),
   from: z.string(),
   to: z.array(z.string()),
   conversationId: z.string(),
@@ -113,7 +114,7 @@ export class TagGeneratedTrigger extends BaseTrigger<typeof TagGeneratedConfigSc
       priorityTag,
       email: {
         id: email.id,
-        subject: email.subject,
+        // Email.subject is sealed: not carried in the payload (ids only).
         from: email.from,
         to: email.to,
         conversationId: email.conversationId,

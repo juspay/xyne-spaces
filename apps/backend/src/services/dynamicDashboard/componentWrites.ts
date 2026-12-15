@@ -1,5 +1,4 @@
 import type { DbDynamicDashboard } from '@/database/db';
-import type { UnreadableString } from '@xyne/spec';
 import { Prisma } from '@prisma/client';
 import {
   defaultSizeFor,
@@ -166,7 +165,7 @@ export async function setDashboardMeta(
   dashboardId: string,
   meta: {
     name?: string | undefined;
-    description?: string | UnreadableString | undefined;
+    description?: string | undefined;
     visibility?: DashboardVisibility | undefined;
     config?: string | undefined;
   },

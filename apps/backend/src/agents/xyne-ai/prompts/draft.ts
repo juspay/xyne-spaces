@@ -115,12 +115,19 @@ export function buildDraftEmailClawTask(params: {
   const rawName = userInfo?.userName?.trim() || 'the support specialist';
   const name = titleCaseName(rawName);
 
-  return `Draft a customer support email reply on behalf of ${name}.
-
-Latest inbound email to reply to:
+  // No email text (a retrigger on a stored email, whose subject and body are sealed): the agent
+  // reads the latest inbound email itself.
+  const latestEmail =
+    emailSubject || emailBody
+      ? `Latest inbound email to reply to:
 Subject: ${emailSubject}
 
-${emailBody}
+${emailBody}`
+      : `Reply to the latest inbound email in this thread: read it first with your tools (conversationId="${conversationId}").`;
+
+  return `Draft a customer support email reply on behalf of ${name}.
+
+${latestEmail}
 
 ---
 Your entire response is the email body that is sent to the customer as-is. The very first character must be the greeting (e.g. "Hi ...") — do NOT prefix it with any summary, "Here is the reply", or commentary about your investigation. Preserve every concrete specific you found; reformat it into a clear reply but never soften or generalize it away. ${hasDeskSignature ? `End after the final sentence — a signature is appended automatically, so add no sign-off or sender name.` : `End with a sign-off as "${name}".`}

@@ -83,6 +83,15 @@ export function activityText(
         newValue: undefined,
         emphasize: undefined,
       };
+    // A STRING custom field's change, sealed (its value is the change as JSON text): shown as the
+    // METADATA row it stands for.
+    case ActivityType.CUSTOM_FIELD_TEXT:
+      return {
+        prefix: ActivityType.METADATA.toLowerCase(),
+        oldValue: undefined,
+        newValue: undefined,
+        emphasize: undefined,
+      };
     default:
       return {
         prefix: activity.activityType.toLowerCase().replaceAll('_', ' '),

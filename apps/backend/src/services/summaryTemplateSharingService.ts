@@ -1,12 +1,12 @@
 import { executeTx } from '@/bypassAcl/transactions/summaryTemplateSharingService';
-import { Prisma, type EntityAccess, type SummaryTemplate } from '@prisma/client';
+import { Prisma, type EntityAccess } from '@prisma/client';
 import { ChannelVisibility, EntityUserAccess, ShareableEntityType } from '@xyne/shared';
 import { db } from '@/database/client';
 import {
   summaryTemplateSharingNotificationService,
   
 } from './summaryTemplateSharingNotificationService';
-import type { DbTx } from '@/database/db';
+import type { DbSummaryTemplate, DbTx } from '@/database/db';
 
 export type SummaryTemplateShareTarget =
   | { type: 'user'; id: string }
@@ -178,7 +178,7 @@ export class SummaryTemplateSharingService {
     client: DbTx | typeof db,
     templateId: string,
     actor: SummaryTemplateSharingActor
-  ): Promise<SummaryTemplate> {
+  ): Promise<DbSummaryTemplate> {
     const template = await client.summaryTemplate.findFirst({
       where: { id: templateId, workspaceId: actor.workspaceId },
     });
@@ -191,7 +191,7 @@ export class SummaryTemplateSharingService {
 
   async validateTargets(
     tx: DbTx,
-    template: SummaryTemplate,
+    template: DbSummaryTemplate,
     actor: SummaryTemplateSharingActor,
     targets: SummaryTemplateShareTarget[],
     action: SummaryTemplateSharingCommand['action']

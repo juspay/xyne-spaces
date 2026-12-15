@@ -1,18 +1,19 @@
 import { DatabaseClient } from '../client';
-import { Email } from '@prisma/client';
+import type { UnreadableString } from '@xyne/spec';
 import { EmailType } from '@xyne/shared';
 import { findEmailExternalIdsInChannel } from '@/bypassAcl/workspace/repositories';
 import { syncTicketEmailCount } from '../syncTicketEmailCount';
 import { normalizeRfcMessageId, normalizeRfcMessageIds } from '@/utils/emailRfcMessageId';
-import type { DbTx } from '@/database/db';
+import type { DbEmail, DbTx } from '@/database/db';
 
 export class EmailRepository {
   private db = DatabaseClient.getInstance();
 
   async create(data: {
     type: EmailType;
-    subject: string;
-    body: string;
+    // Plain text from a mail provider, or a sealed value copied / composed elsewhere.
+    subject: string | UnreadableString;
+    body: string | UnreadableString;
     to: string[];
     from: string;
     cc?: string[];
@@ -28,7 +29,7 @@ export class EmailRepository {
     clientVersionName?: string;
     clientVersionCode?: string;
     createdAt?: Date;
-  }, tx?: DbTx, options?: { workspaceId?: string }): Promise<Email> {
+  }, tx?: DbTx, options?: { workspaceId?: string }): Promise<DbEmail> {
     const db = tx ?? this.db;
     const rfcMessageId = normalizeRfcMessageId(data.rfcMessageId);
     const workspaceId = options?.workspaceId ?? (await db.channel.findUnique({
@@ -80,7 +81,7 @@ export class EmailRepository {
     return email;
   }
 
-  async findById(id: string): Promise<Email | null> {
+  async findById(id: string): Promise<DbEmail | null> {
     return await this.db.email.findUnique({
       where: { id },
     });
@@ -89,7 +90,7 @@ export class EmailRepository {
   async findByExternalMessageIdAndChannel(
     externalMessageId: string,
     channelId: string,
-  ): Promise<Email | null> {
+  ): Promise<DbEmail | null> {
     return await this.db.email.findUnique({
       where: {
         externalMessageId_channelId: {
@@ -110,21 +111,21 @@ export class EmailRepository {
     return emails.map(e => e.externalMessageId);
   }
 
-  async findByConversationId(conversationId: string): Promise<Email[]> {
+  async findByConversationId(conversationId: string): Promise<DbEmail[]> {
     return await this.db.email.findMany({
       where: { conversationId },
       orderBy: { createdAt: 'desc' },
     });
   }
 
-  async findByConversationIdOrdered(conversationId: string): Promise<Email[]> {
+  async findByConversationIdOrdered(conversationId: string): Promise<DbEmail[]> {
     return await this.db.email.findMany({
       where: { conversationId },
       orderBy: { createdAt: 'asc' },
     });
   }
 
-  async findFirstByConversationId(conversationId: string): Promise<Email | null> {
+  async findFirstByConversationId(conversationId: string): Promise<DbEmail | null> {
     return await this.db.email.findFirst({
       where: { conversationId },
       orderBy: { createdAt: 'asc' },
@@ -135,7 +136,7 @@ export class EmailRepository {
     conversationId: string,
     limit: number,
     cursor?: { id: string; createdAt: number }
-  ): Promise<Email[]> {
+  ): Promise<DbEmail[]> {
     const where: any = { conversationId };
 
     if (cursor) {
@@ -159,7 +160,7 @@ export class EmailRepository {
     conversationId: string,
     limit: number,
     cursor?: { id: string; createdAt: number }
-  ): Promise<Email[]> {
+  ): Promise<DbEmail[]> {
     const where: any = { conversationId };
 
     if (cursor) {
@@ -198,7 +199,7 @@ export class EmailRepository {
   async findFirstByThreadAndChannel(
     externalThreadId: string,
     channelId: string,
-  ): Promise<Email | null> {
+  ): Promise<DbEmail | null> {
     return await this.db.email.findFirst({
       where: { externalThreadId, channelId },
       orderBy: { createdAt: 'asc' },
@@ -299,7 +300,7 @@ export class EmailRepository {
     return results.reduce((sum, r) => sum + r.count, 0);
   }
 
-  async updateConversationId(emailId: string, conversationId: string): Promise<Email> {
+  async updateConversationId(emailId: string, conversationId: string): Promise<DbEmail> {
     return await this.db.email.update({
       where: { id: emailId },
       data: { conversationId },
@@ -316,8 +317,8 @@ export class EmailRepository {
   async update(
     id: string,
     data: Partial<{
-      subject: string;
-      body: string;
+      subject: string | UnreadableString;
+      body: string | UnreadableString;
       to: string[];
       from: string;
       cc: string[];
@@ -327,14 +328,14 @@ export class EmailRepository {
       externalMessageId: string;
       sentByUserId: string | null;
     }>,
-  ): Promise<Email> {
+  ): Promise<DbEmail> {
     return await this.db.email.update({
       where: { id },
       data,
     });
   }
 
-  async delete(id: string): Promise<Email> {
+  async delete(id: string): Promise<DbEmail> {
     return await this.db.email.delete({
       where: { id },
     });

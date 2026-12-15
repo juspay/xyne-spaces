@@ -130,8 +130,8 @@ export async function insertChannelsDeskTicket(args: {
         {
           type: EmailType.DEFAULT,
           subject: args.title,
-          // Email.body is not a sealed column, so the sealed description stays off it.
-          body: '',
+          // Email.body is sealed: the sealed description is copied as it is (as before #3853).
+          body: args.description,
           to: [],
           from: args.senderEmail,
           conversationId: stub.conversationId,

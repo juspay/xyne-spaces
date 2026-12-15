@@ -178,7 +178,9 @@ async function hydrateTicketCommentedPayload(
     ...context,
     message: {
       id: messageId,
-      content: messageRow?.content ?? null,
+      // Sealed (Message.content): not carried in the payload (ids only), as message-received does.
+      // A `contentContains` filter therefore never matches.
+      content: null,
       conversationId,
       channelId,
       createdAt: messageRow?.createdAt ?? new Date(),

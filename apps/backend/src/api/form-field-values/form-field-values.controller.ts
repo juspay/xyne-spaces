@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { FormEntityType } from '@xyne/shared';
-import { api } from '@xyne/spec';
+import { type UnreadableString, api } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
 import { db } from '@/database/client';
 import { countFormEntityValuesByValue } from '@/database/repositories/formEntityValueRepository';
@@ -32,6 +32,9 @@ const ListFieldValuesQuerySchema = z.object({
 
 type ValueCount = { value: string; count: number };
 
+/** One listed value: plain, or a STRING field's text (sealed), keyed by its hash. */
+type ListedValue = { value: string } | { text: UnreadableString; textHash: string };
+
 /**
  * GET /form-field-values: list the values already stored for one custom form field, so its
  * filter can offer them as a dropdown instead of a blind text box. Ordered by how often each
@@ -58,7 +61,7 @@ export const listFormFieldValues = controller(api.formFieldValues.list, async (i
     // The whole list is cached per workspace + field, and `q`/`limit` are applied to it below,
     // so a debounced search filters in memory instead of re-running the aggregate per keystroke.
     const cacheKey = `form-field-values:${workspaceId}:${fieldId}`;
-    let ranked = cacheManager.get<string[]>(cacheKey);
+    let ranked = cacheManager.get<Array<ListedValue & { count: number }>>(cacheKey);
 
     if (!ranked) {
       // Grouped in the database so only distinct values cross the wire. Workspace-scoped by the
@@ -70,9 +73,16 @@ export const listFormFieldValues = controller(api.formFieldValues.list, async (i
       );
 
       // Keyed case-insensitively so "MID 1" and "mid 1" are one option. Counts arrive sorted,
-      // so the spelling kept is the most common one.
+      // so the spelling kept is the most common one. Texts are already one group per hash
+      // (lower(trim(text))), each with one of its spellings.
       const tallyByKey = new Map<string, ValueCount>();
-      for (const { value, count } of counts) {
+      const texts: Array<{ text: UnreadableString; textHash: string; count: number }> = [];
+      for (const entry of counts) {
+        if ('text' in entry) {
+          texts.push(entry);
+          continue;
+        }
+        const { value, count } = entry;
         const trimmed = value.trim();
         if (!trimmed) continue;
         const key = trimmed.toLowerCase();
@@ -84,23 +94,22 @@ export const listFormFieldValues = controller(api.formFieldValues.list, async (i
         }
       }
 
-      ranked = [...tallyByKey.values()]
-        .sort((left, right) =>
-          left.count === right.count
-            ? left.value.localeCompare(right.value)
-            : right.count - left.count,
-        )
-        .map(tally => tally.value);
+      // Ties are ordered by the value (plain) or the hash (a text can't be compared).
+      const keyOf = (entry: ListedValue): string => ('text' in entry ? entry.textHash : entry.value);
+      ranked = [...tallyByKey.values(), ...texts].sort((left, right) =>
+        left.count === right.count ? keyOf(left).localeCompare(keyOf(right)) : right.count - left.count,
+      );
 
       cacheManager.set(cacheKey, ranked, CACHE_TTL_SECONDS);
     }
 
+    // `q` filters the plain values; the client filters the texts once it can read them.
     const search = q?.toLowerCase();
-    const matches = search ? ranked.filter(value => value.toLowerCase().includes(search)) : ranked;
+    const matches = search ? ranked.filter(entry => 'text' in entry || entry.value.toLowerCase().includes(search)) : ranked;
 
     return {
       success: true as const,
-      values: matches.slice(0, limit),
+      values: matches.slice(0, limit).map(entry => ('text' in entry ? { text: entry.text } : { value: entry.value })),
       // The client shows a "refine your search" hint rather than paginating.
       hasMore: matches.length > limit,
     };

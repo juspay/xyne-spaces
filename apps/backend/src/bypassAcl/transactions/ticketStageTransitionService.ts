@@ -3,7 +3,8 @@ import { readLockedTicket } from '@/bypassAcl/utils/lockedTicketRead';
 import { resolveStepEstimate, evaluateEta, isTerminalStatus, buildEtaActivityIntents, writeEtaActivitiesPrisma } from '@/services/etaManagement';
 import { loadBoardEtaContext } from '@/bypassAcl/transactions/prismaContext';
 import { prisma } from '@/services/stageTransition/ticketStageTransitionService';
-import { decideVisitVersion } from '@/services/stageTransition/visitVersioning';
+import { decideVisitVersion, hashSubmittedText } from '@/services/stageTransition/visitVersioning';
+import { UnreadableString } from '@xyne/spec';
 import { syncStageOverdueFlag } from '@/services/tickets/syncStageOverdueFlag';
 import { calculateETADeadline } from '@/utils/etaCalculation';
 import { Prisma } from '@prisma/client';
@@ -97,10 +98,13 @@ export function transitionTicketTx(currentStage: any, ticketId: string, userId: 
           );
           // latestValues = the prior visit's submission, at version === maxVisitIndex.
           const atMax = priorRows.filter(r => (r.version ?? 1) === maxVisitIndex);
+          // A STRING field's text is sealed: it folds to its textHash, as the Zero side folds it
+          // (foldFormRowsToValues), and the submission's text is hashed to match (hashSubmittedText).
           const folded: Record<string, unknown> = {};
           for (const row of atMax) {
             const name = fieldIdToName.get(row.fieldId);
-            if (row.value !== null && name) folded[name] = row.value;
+            const value = row.value instanceof UnreadableString ? row.textHash : row.value;
+            if (value !== null && name) folded[name] = value;
           }
           latestValues = folded;
           // Stored values read back typed (a DATE as its ISO string, a NUMBER as a number), so
@@ -108,11 +112,14 @@ export function transitionTicketTx(currentStage: any, ticketId: string, userId: 
           const fieldTypeByName = new Map(
             formFieldsForVersioning.map(f => [f.globalField?.fieldName ?? f.fieldName, f.globalField?.fieldType ?? f.fieldType] as const),
           );
-          submittedValues = Object.fromEntries(
-            Object.entries(formValues ?? {}).map(([name, value]) => {
-              const fieldType = fieldTypeByName.get(name);
-              return [name, fieldType ? asStoredFormEntityValue(fieldType, value) : value];
-            }),
+          submittedValues = hashSubmittedText(
+            Object.fromEntries(
+              Object.entries(formValues ?? {}).map(([name, value]) => {
+                const fieldType = fieldTypeByName.get(name);
+                return [name, fieldType ? asStoredFormEntityValue(fieldType, value) : value];
+              }),
+            ),
+            fieldTypeByName as ReadonlyMap<string, string>,
           );
         }
       }

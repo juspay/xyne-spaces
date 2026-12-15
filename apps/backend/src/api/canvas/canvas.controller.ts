@@ -1,4 +1,4 @@
-import type { Tag } from '@prisma/client';
+import type { DbTag } from '@/database/db';
 import { ActivityClassification, AttachmentEntityType, CanvasRole, SDLC_TRACK_FLAT_RELATION, TagMethod } from '@xyne/shared';
 import { api, type RouteResponse } from '@xyne/spec';
 import { z } from 'zod';
@@ -85,7 +85,7 @@ const isUniqueConstraintError = (error: unknown): boolean => {
   return /unique|constraint|duplicate/i.test(message);
 };
 
-const toCanvasLabelResponse = (row: Tag) => ({
+const toCanvasLabelResponse = (row: DbTag) => ({
   id: row.id,
   canvasId: row.sourceId,
   name: row.tag,

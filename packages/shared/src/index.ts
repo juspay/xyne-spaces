@@ -34,6 +34,7 @@ export * from './utils/slaCalculator';
 export * from './utils/relatedContextDraft';
 export * from './utils/project';
 export * from './utils/activityMetadataParser';
+export * from './utils/sealedActivity';
 export * from './utils/radarRules';
 export * from './utils/canvasHierarchy';
 export * from './utils/canvasDestinationAccess';

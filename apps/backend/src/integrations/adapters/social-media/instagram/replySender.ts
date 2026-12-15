@@ -3,6 +3,7 @@ import {
   BaseInteractionReplySender,
   InteractionReplyContext,
   InteractionReplyValidationError,
+  REPLY_SUBJECT_PREFIX,
 } from '@/integrations/core/baseInteractionReplySender';
 import type { NormalizedData } from '@/integrations/core/types';
 import { SOCIAL_MEDIA_INTERACTION_TYPES } from '@/integrations/social-media/constants';
@@ -23,7 +24,7 @@ const onTokenRejected = (sourceId: string) =>
 
 export class InstagramReplySender extends BaseInteractionReplySender {
   async sendReply(context: InteractionReplyContext): Promise<NormalizedData> {
-    const { source, externalThreadId, subject, body, userId, authorName } = context;
+    const { source, externalThreadId, body, userId, authorName } = context;
 
     // Meta enforces a 1000 UTF-8 byte limit (not character count); multi-byte chars count more.
     if (Buffer.byteLength(body, 'utf8') > INSTAGRAM_MAX_REPLY_LENGTH) {
@@ -66,7 +67,7 @@ export class InstagramReplySender extends BaseInteractionReplySender {
         author: { name: fromName },
         content: body,
         emailData: {
-          subject: `Re: ${subject}`,
+          subject: REPLY_SUBJECT_PREFIX,
           from: fromName,
           to: [],
           type: EmailType.REPLY,
@@ -121,7 +122,7 @@ export class InstagramReplySender extends BaseInteractionReplySender {
       author: { name: fromName },
       content: body,
       emailData: {
-        subject: `Re: ${subject}`,
+        subject: REPLY_SUBJECT_PREFIX,
         from: fromName,
         to: [],
         type: EmailType.REPLY,

@@ -17,6 +17,7 @@ import { buildCallInvitationIcs } from './utils/callInvitationIcs.js';
 import { extractFlowJSONFromHtml, resolveMentionsFromHtml } from './utils/appCommandMessage.js';
 import { RADAR_EDITOR_HTML, RADAR_THREAD_PREVIEW_CHARS, applySteps, appsStyleContent, asStored, escapeHtmlText, isStrippedControl, joinMailText, slackStyleContent, stripJoinedHtmlText, summaryReplyPoints, text } from './utils/composeHelpers.js';
 import { applyCustomEmojis, type CustomEmojiRef } from './utils/customEmoji.js';
+import { emailOwnText } from './utils/mailThread.js';
 import { fillPriorityPrompt, formatSummaryPrompt, stripHtmlText } from './utils/llmPromptText.js';
 import { buildMailMime, textToBase64, toBase64Url } from './utils/mailMime.js';
 import { UNKNOWN_GROUP_MARKER, replaceUnknownGroupMentions } from './utils/unknownGroupMentions.js';
@@ -102,6 +103,7 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
             step === 'trim' ? value.trim()
             : step === 'stripHtml' ? stripJoinedHtmlText(value)
             : step === 'stripTags' ? value.replace(/<[^>]*>/g, '')
+            : step === 'emailOwnText' ? emailOwnText(value)
             : escapeHtmlText(value);
         }
         if (part.maxLength !== undefined) value = value.slice(0, part.maxLength);
@@ -116,6 +118,18 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
     return md;
   },
   descriptionActivity: inputs => JSON.stringify({ field: 'description', oldValue: inputs.oldValue ?? null, newValue: inputs.newValue ?? null }),
+  customFieldActivity: inputs => {
+    const text = (value: string | null | undefined) => (value?.trim() ? value.trim() : null);
+    return JSON.stringify({
+      field: 'customField',
+      fieldName: inputs.fieldName,
+      oldValue: text(inputs.oldValue),
+      newValue: text(inputs.newValue),
+      ...(inputs.contextName && { contextName: inputs.contextName }),
+      ...(inputs.isAutomation && { isAutomation: true }),
+      ...(inputs.isAiClassification && { isAiClassification: true }),
+    });
+  },
   slashArtifactEndedCall: inputs =>
     withSlashCommandArtifactEndedCall(inputs.content as unknown as string, inputs.endedCall as never) ?? (inputs.content as unknown as string),
   slashArtifactPreview: inputs => getSlashCommandArtifactProjection(inputs.content as unknown as string)?.messagePreview ?? '',
@@ -247,7 +261,12 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
       inputs.searchQuery,
     ),
   priorityPrompt: inputs =>
-    fillPriorityPrompt(inputs.customPrompt as unknown as string | null, inputs.defaultPrompt, inputs.subject, inputs.body),
+    fillPriorityPrompt(
+      inputs.customPrompt as unknown as string | null,
+      inputs.defaultPrompt,
+      inputs.subject as unknown as string,
+      inputs.body as unknown as string,
+    ),
   proactivityText: inputs => {
     const text = stripHtmlText(inputs.content as unknown as string);
     const clipped = text.length > inputs.max ? `${text.slice(0, inputs.max)}…` : text;

@@ -1,6 +1,10 @@
+/**
+ * An email's fields as the change check compares them. Email.subject / Email.body are sealed, so
+ * they are compared as digests (`textDigest` of the stored value, `extractTextDigest` of the new text).
+ */
 export interface ExternalInteractionEmailSnapshot {
-  subject: string;
-  body: string;
+  subjectDigest: string | undefined;
+  bodyDigest: string | undefined;
   from: string;
   externalThreadId: string;
   externalMessageId: string;
@@ -16,8 +20,8 @@ export function hasExternalInteractionEmailChanged(
   next: ExternalInteractionEmailSnapshot,
 ): boolean {
   return (
-    current.subject !== next.subject ||
-    current.body !== next.body ||
+    current.subjectDigest !== next.subjectDigest ||
+    current.bodyDigest !== next.bodyDigest ||
     current.from !== next.from ||
     current.externalThreadId !== next.externalThreadId ||
     current.externalMessageId !== next.externalMessageId ||

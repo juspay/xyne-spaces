@@ -1,5 +1,6 @@
 import { route } from '../../../../core/api-route.js';
 import { z } from 'zod';
+import { unreadableString } from '../../../../core/unreadable-string.js';
 
 /**
  * The metrics filters, as query strings. The list ones are JSON string arrays; an unreadable
@@ -52,6 +53,8 @@ const deskMetricsResponse = z.object({
       csatScore: z.number().nullable(),
       csatRating: z.string().nullable(),
       customFields: z.record(z.string(), z.string()).nullable(),
+      /** STRING fields' texts (encrypted), by field name; customFields holds the other fields. */
+      customFieldTexts: z.array(z.object({ field: z.string(), text: unreadableString() })).nullable().optional(),
       tags: z.array(z.object({ tagCategory: z.string(), tag: z.string() })).nullable(),
       hasMergedTickets: z.boolean(),
     }),
