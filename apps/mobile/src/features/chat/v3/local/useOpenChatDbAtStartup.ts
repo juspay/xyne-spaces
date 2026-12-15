@@ -110,6 +110,6 @@ export function useEnsureChatDb(): void {
       return;
     }
     const timer = setTimeout(open, chatDbRetryIn() ?? 0);
-    return () => clearTimeout(timer);
+    return (): void => clearTimeout(timer);
   }, [userId, workspaceId, state]);
 }

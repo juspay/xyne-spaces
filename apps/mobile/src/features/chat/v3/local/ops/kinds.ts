@@ -233,6 +233,13 @@ export function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
 /** How long loading a message into Zero may take before the op waits and tries again. */
 export const HYDRATE_MS = 8_000;
 
+// Zero retries a `zero` (transient) error itself, so only other errors are rejections.
+export const isRejection = (error: unknown): boolean =>
+  !(error && typeof error === 'object' && (error as { type?: unknown }).type === 'zero');
+
+export const messageOf = (error: unknown): string =>
+  error && typeof error === 'object' && 'message' in error ? String(error.message) : String(error);
+
 /**
  * Zero's store is in memory, and the shared mutators read rows from it, throwing when one is not
  * loaded (a throwing client mutator is never pushed). So the rows each one reads are loaded

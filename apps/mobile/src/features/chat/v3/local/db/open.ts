@@ -308,7 +308,7 @@ async function openOnce(
     read: (sql, params) => reader.execSync(sql, params),
     write,
     vacuum,
-    close: () => {
+    close: (): void => {
       reader.close();
       writer.close();
     },

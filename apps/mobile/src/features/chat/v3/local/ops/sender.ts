@@ -1,7 +1,16 @@
 import type { Zero } from '@rocicorp/zero';
 
 import type { ChatDb } from '../db/open';
-import { checksServerFirst, hydrateFor, mutateOp, rowOf, type OpArgs, type OpEntry } from './kinds';
+import {
+  checksServerFirst,
+  hydrateFor,
+  isRejection,
+  messageOf,
+  mutateOp,
+  rowOf,
+  type OpArgs,
+  type OpEntry,
+} from './kinds';
 import { rollbackRejected } from './reapply';
 import { isCommitted, patchOp, pendingOps, removeOp, requeueSending } from './store';
 
@@ -78,15 +87,6 @@ export function dropInflight(db: ChatDb): void {
 
 /** Startup: `sending` ops from an earlier run were maybe never received; they are resent. */
 export const requeueInterrupted = (db: ChatDb): void => requeueSending(db, followed);
-
-// Zero retries a `zero` (transient) error itself, so only other errors are rejections.
-export const isRejection = (error: unknown): boolean =>
-  !(error && typeof error === 'object' && (error as { type?: unknown }).type === 'zero');
-
-const messageOf = (error: unknown): string =>
-  error && typeof error === 'object' && typeof (error as { message?: unknown }).message === 'string'
-    ? (error as { message: string }).message
-    : String(error);
 
 // Deleting what is already gone is what the user asked for (said by the server, not by Zero's copy).
 // So is removing a bookmark that is gone, and changing one that is gone leaves nothing to change.

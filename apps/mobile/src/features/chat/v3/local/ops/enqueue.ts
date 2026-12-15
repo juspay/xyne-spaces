@@ -4,16 +4,8 @@ import { v4 as uuidv4 } from 'uuid';
 import type { ChatDb } from '../db/open';
 import { applyPlanIn } from '../mutations/patchStored';
 import { notifyScope } from '../scope';
-import { planOf, rowOf, supersedes, type OpArgs, type OpEntry } from './kinds';
-import {
-  dropOp,
-  handOver,
-  isRejection,
-  markJournaled,
-  unwatchOp,
-  watchOp,
-  type OpCallbacks,
-} from './sender';
+import { isRejection, planOf, rowOf, supersedes, type OpArgs, type OpEntry } from './kinds';
+import { dropOp, handOver, markJournaled, unwatchOp, watchOp, type OpCallbacks } from './sender';
 import { abortOp, beginOp, commitOp, insertOpIn, opOf, pendingOps, removeOp } from './store';
 
 /**

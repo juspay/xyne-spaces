@@ -6,7 +6,7 @@ type Snapshot = Record<string, number | string>;
 
 /** Dev diagnostics: logs one `[chat-open]` line each time this stage's snapshot changes. */
 export function useOpenDebug(openId: string, stage: string, snapshot: Snapshot): void {
-  const key = JSON.stringify(snapshot);
+  const key = __DEV__ ? JSON.stringify(snapshot) : '';
   useEffect(() => {
     if (__DEV__) markOpen(openId, stage, snapshot);
     // The serialized snapshot is the dependency.

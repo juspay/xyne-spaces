@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/naming-convention -- backend column names */
 import { MessageType, parseInitialMessageMd } from '@xyne/shared';
 import { buildRepliesMdFromMessages, isChatMessageType } from '@xyne/shared/zero/messageMetadata';
 
@@ -10,6 +9,7 @@ import {
   type Change,
   type Copy,
   type Plan,
+  type Raw,
 } from './patchStored';
 import { messageEdit, pinToggle, reactionEdit, setField, tombstone } from './rowEdits';
 
@@ -55,7 +55,12 @@ const typeOf = (copy: Copy): unknown =>
     : parseInitialMessageMd(String(copy.data['initial_message_md'] ?? ''))?.msgType;
 
 /** What the root conversation row becomes when a reply goes: one reply fewer, its repliers rebuilt. */
-const afterReplyGone = (root: Copy, others: readonly Copy[], initialId: unknown, chat: boolean) => {
+const afterReplyGone = (
+  root: Copy,
+  others: readonly Copy[],
+  initialId: unknown,
+  chat: boolean,
+): Raw => {
   const counted = setField(root.data, 'replyCount', Math.max(0, num(root.data['replyCount']) - 1));
   if (!chat || others.length === 0) return counted;
   const remaining = others.map(r => ({

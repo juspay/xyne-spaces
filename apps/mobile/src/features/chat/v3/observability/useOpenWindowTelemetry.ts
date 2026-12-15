@@ -33,6 +33,5 @@ export const useOpenWindowTelemetry = (
       hasPlaceholder,
     });
     // One event per change of these counts, as V2 logs one per change of its signature.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cycle, windowRows, rows.length, isInitialLoadComplete, isLive, hasPlaceholder]);
 };

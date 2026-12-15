@@ -23,20 +23,13 @@ import { queries } from '@/src/zero/queries';
 import { pendingRetryReporter } from '../../observability/pendingRetrySink';
 import { currentChatDb } from '../chatDb';
 import type { ChatDb } from '../db/open';
-import { HYDRATE_MS, withTimeout } from '../ops/kinds';
+import { HYDRATE_MS, isRejection, messageOf, withTimeout } from '../ops/kinds';
 import { outboxEntry, patchOutbox, putOutbox, removeOutbox, type OutboxEntry } from './store';
 
 /** This run of the app; a `sending` entry from another run may never have reached the server. */
 export const RUN_ID = uuidv4();
 // The run of a `sending` entry whose send nobody follows any more, like an earlier run's.
 const NO_RUN = '';
-
-// Zero retries a `zero` (transient) error itself, so only other errors are rejections.
-const isRejection = (error: unknown): boolean =>
-  !(error && typeof error === 'object' && (error as { type?: unknown }).type === 'zero');
-
-const messageOf = (error: unknown): string =>
-  error && typeof error === 'object' && 'message' in error ? String(error.message) : String(error);
 
 const connectionOf = (zero: Zero): ZeroStateName =>
   zero.connection.state.current.name as ZeroStateName;
