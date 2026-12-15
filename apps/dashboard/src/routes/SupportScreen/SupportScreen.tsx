@@ -291,6 +291,7 @@ import {
   type CollapsibleFilterId,
 } from './DeskFilterTrigger';
 import { useDeskToolbarOverflow } from './useDeskToolbarOverflow';
+import { DESK_TYPE_BADGE_CLASS, DeskTypeGroups, deskTypeGroupOf } from './DeskTypeGroups';
 import { clearDeskContactsCache } from '../../hooks/useDeskContacts';
 import { afterReturn, markWhenLeft, usePageCoverage } from '../../hooks/usePageCoverage';
 import { XyneAIStar } from '../../components/icons/xyne-ai';
@@ -3178,56 +3179,47 @@ const SupportScreen = (): ReactElement => {
     [setSelectedChannelId],
   );
 
-  const renderChannelRow = (c: (typeof sortedEmailChannels)[number]): ReactElement => {
+  // New activity since the user last looked, on a desk that is neither open nor muted. Its
+  // row goes bold, and a closed type group holding it counts it.
+  const isDeskUnread = (c: (typeof sortedEmailChannels)[number]): boolean => {
+    const status = statusByChannelId.get(c.id);
+    return (
+      selectedChannelId !== c.id &&
+      status?.desktopNotificationLevel !== NotificationLevel.NONE &&
+      !!status?.lastViewedAt &&
+      !!c.channelStats?.lastActivityAt &&
+      c.channelStats.lastActivityAt > status.lastViewedAt
+    );
+  };
+
+  const renderChannelRow = (
+    c: (typeof sortedEmailChannels)[number],
+    // Inside a type group, a badge naming that type repeats the group's name, so it is left
+    // off. A social desk keeps its Instagram, Facebook or X badge.
+    groupLabel?: string,
+  ): ReactElement => {
     const isPrivate = c.visibility === ChannelVisibility.PRIVATE;
+    // The type's own badge, which its group's header wears too, unless a social desk names
+    // its platform.
+    const typeGroup = deskTypeGroupOf(c.type);
+    const socialSource = c.type === ChannelType.SOCIAL_MEDIA ? socialSourceTypes[c.id] : undefined;
     const deskSource =
-      c.type === ChannelType.SLACK
+      socialSource === 'instagram'
         ? {
-            label: 'Slack',
-            className:
-              'bg-fuchsia-100 text-fuchsia-700 dark:bg-fuchsia-500/20 dark:text-fuchsia-200',
+            label: 'Instagram',
+            className: 'bg-pink-100 text-pink-700 dark:bg-pink-500/20 dark:text-pink-200',
           }
-        : c.type === ChannelType.APP
+        : socialSource === 'facebook'
           ? {
-              label: 'App',
-              className:
-                'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-200',
+              label: 'Facebook',
+              className: 'bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-200',
             }
-          : c.type === ChannelType.SOCIAL_MEDIA
-            ? socialSourceTypes[c.id] === 'instagram'
-              ? {
-                  label: 'Instagram',
-                  className: 'bg-pink-100 text-pink-700 dark:bg-pink-500/20 dark:text-pink-200',
-                }
-              : socialSourceTypes[c.id] === 'facebook'
-                ? {
-                    label: 'Facebook',
-                    className: 'bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-200',
-                  }
-                : socialSourceTypes[c.id] === SOCIAL_MEDIA_SOURCE_TYPE.X
-                  ? {
-                      label: 'X',
-                      className: 'bg-zinc-200 text-zinc-800 dark:bg-zinc-500/20 dark:text-zinc-100',
-                    }
-                  : {
-                      label: 'Social',
-                      className:
-                        'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-200',
-                    }
-            : c.type === ChannelType.CALL
-              ? {
-                  label: 'Call',
-                  className: 'bg-lime-100 text-lime-700 dark:bg-lime-500/20 dark:text-lime-200',
-                }
-              : c.type === ChannelType.CHANNELS
-                ? {
-                    label: 'Channels',
-                    className: 'bg-sky-100 text-sky-700 dark:bg-sky-500/20 dark:text-sky-200',
-                  }
-                : {
-                    label: 'Mailbox',
-                    className: 'bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-200',
-                  };
+          : socialSource === SOCIAL_MEDIA_SOURCE_TYPE.X
+            ? {
+                label: 'X',
+                className: 'bg-zinc-200 text-zinc-800 dark:bg-zinc-500/20 dark:text-zinc-100',
+              }
+            : { label: typeGroup.label, className: typeGroup.badgeClassName };
     const isJoined = joinedChannelIds.has(c.id);
     // Labels apply to every desk type; mailbox folders come in two forms — the full email
     // set for email desks and a single "All items" entry for Slack, App, Call and social
@@ -3237,14 +3229,7 @@ const SupportScreen = (): ReactElement => {
     const canExpandDesk = isJoined;
     const isExpanded = canExpandDesk && expandedDeskIds.has(c.id);
     const isActive = selectedChannelId === c.id;
-    const status = statusByChannelId.get(c.id);
-    const isMuted = status?.desktopNotificationLevel === NotificationLevel.NONE;
-    const shouldShowBold =
-      !isActive &&
-      !isMuted &&
-      !!status?.lastViewedAt &&
-      !!c.channelStats?.lastActivityAt &&
-      c.channelStats.lastActivityAt > status.lastViewedAt;
+    const shouldShowBold = isDeskUnread(c);
     return (
       <div key={c.id}>
         <div
@@ -3306,15 +3291,11 @@ const SupportScreen = (): ReactElement => {
           >
             {c.name?.trim() || 'Unnamed Channel'}
           </span>
-          <Badge
-            variant='secondary'
-            className={cn(
-              'shrink-0 border-transparent px-1.5 py-0 text-[10px] font-medium leading-tight',
-              deskSource.className,
-            )}
-          >
-            {deskSource.label}
-          </Badge>
+          {deskSource.label !== groupLabel && (
+            <Badge variant='secondary' className={cn(DESK_TYPE_BADGE_CLASS, deskSource.className)}>
+              {deskSource.label}
+            </Badge>
+          )}
         </div>
         {isExpanded && (
           <div className='mt-0.5 ml-3 pl-2 border-l border-border/60 flex flex-col gap-1'>
@@ -3484,7 +3465,13 @@ const SupportScreen = (): ReactElement => {
                             <div className='flex items-center h-7 px-3 text-sidebar-foreground text-xs font-medium'>
                               Joined
                             </div>
-                            {joinedEmailChannels.map(c => renderChannelRow(c))}
+                            <DeskTypeGroups
+                              scope='joined'
+                              desks={joinedEmailChannels}
+                              activeDeskId={selectedChannelId}
+                              isUnread={isDeskUnread}
+                              renderDesk={(c, group) => renderChannelRow(c, group.label)}
+                            />
                           </div>
                         )}
                         {notJoinedEmailChannels.length > 0 && (
@@ -3492,7 +3479,13 @@ const SupportScreen = (): ReactElement => {
                             <div className='flex items-center h-7 px-3 text-sidebar-foreground text-xs font-medium'>
                               Not joined
                             </div>
-                            {notJoinedEmailChannels.map(c => renderChannelRow(c))}
+                            <DeskTypeGroups
+                              scope='notJoined'
+                              desks={notJoinedEmailChannels}
+                              activeDeskId={selectedChannelId}
+                              isUnread={isDeskUnread}
+                              renderDesk={(c, group) => renderChannelRow(c, group.label)}
+                            />
                           </div>
                         )}
                       </div>
