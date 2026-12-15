@@ -25,7 +25,7 @@ export const TYPING_BAR_ICON_SIZE = ICON_SIZE.md;
  */
 export const TYPING_BAR_CARD_BORDER = CONVERSATION_HEADER_RIM.width;
 export const TYPING_BAR_CARD_HEIGHT = TYPING_BAR_FIELD_HEIGHT + TYPING_BAR_CARD_BORDER * 2;
-export const TYPING_BAR_CARD_RADIUS = 20;
+export const TYPING_BAR_CARD_RADIUS = RADIUS['3xl'];
 /** The card opens and closes on focus with a linear layout transition. */
 export const TYPING_BAR_CARD_MORPH_MS = 180;
 /** Unfocused, "+" is a 36 tool sitting 6 inside the card's left edge, as mic / Send on the right. */

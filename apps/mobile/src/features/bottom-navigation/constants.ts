@@ -2,7 +2,7 @@ import { Dimensions, ViewStyle } from 'react-native';
 import { Easing, interpolate } from 'react-native-reanimated';
 import { useCSSVariable } from 'uniwind';
 
-import { cssVar, ICON_SIZE } from '@/src/design-system';
+import { cssVar, ICON_SIZE, RADIUS } from '@/src/design-system';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
@@ -68,7 +68,7 @@ export const TAB_BAR_FADE_HEIGHT = 60;
 export const TAB_BAR_FADE_ALPHAS = [0, 0.337, 0.618, 0.814] as const;
 
 export const MENU_WIDTH = TOTAL_WIDTH;
-export const MENU_BORDER_RADIUS = 38;
+export const MENU_BORDER_RADIUS = RADIUS['4xl'];
 export const MENU_ITEM_HEIGHT = 48;
 export const MENU_PADDING_TOP = 12;
 export const MENU_PADDING_HORIZONTAL = 12;
