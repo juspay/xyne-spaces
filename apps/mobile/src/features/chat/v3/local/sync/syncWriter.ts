@@ -1,3 +1,4 @@
+import { reportDbFailed } from '../../observability/localDbSink';
 import type { ChatDb } from '../db/open';
 import { recordEvent } from '../perf/timeline';
 import { markAnswered } from '../scope';
@@ -62,6 +63,7 @@ export const submitWrite = (
     } catch (error) {
       recordEvent('sync-write-failed', 0, { kind });
       console.warn('[chat-local] sync write failed:', error);
+      reportDbFailed({ stage: 'sync_write', kind, rows: rows.length }, error);
     }
     onWritten();
   });

@@ -9,6 +9,7 @@ import {
   type ChatDriver,
   type ChatOwner,
 } from './db/open';
+import { reportDbFailed, reportDbReset } from '../observability/localDbSink';
 import { recordEvent } from './perf/timeline';
 import { forgetParsed } from './read';
 import { resetAnswered } from './scope';
@@ -56,26 +57,30 @@ export function ensureChatDb(owner: ChatOwner, driver?: ChatDriver): Promise<Cha
         db.close(); // owner changed while opening
         throw new Error('Chat database owner changed');
       }
+      const bytes = fileBytes(db);
       recordEvent('db-open', db.openMs, {
         kind: db.opened,
         ...db.phases,
-        bytes: fileBytes(db),
+        bytes,
         cleared: db.rowsCleared ? 1 : 0,
       });
+      if (db.opened === 'reset') reportDbReset({ cleared: 'file', bytes });
+      else if (db.rowsCleared) reportDbReset({ cleared: 'rows', bytes });
       setState({ status: 'ready', db });
       return db;
     },
     (error: unknown) => {
       const message = error instanceof Error ? error.message : String(error);
+      const reason = error instanceof ChatDbOpenError ? error.reason : 'open';
       console.warn('[chat-local] open failed:', message);
-      recordEvent('db-open-failed', 0, {
-        reason: error instanceof ChatDbOpenError ? error.reason : 'open',
-      });
-      if (current?.promise === promise) {
-        current.failures += 1;
-        current.retryAt = Date.now() + retryDelay(current.failures);
+      recordEvent('db-open-failed', 0, { reason });
+      const owned = current?.promise === promise ? current : null;
+      if (owned) {
+        owned.failures += 1;
+        owned.retryAt = Date.now() + retryDelay(owned.failures);
         setState({ status: 'error', message });
       }
+      reportDbFailed({ stage: 'open', reason, ...(owned && { failures: owned.failures }) }, error);
       throw error;
     },
   );

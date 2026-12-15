@@ -9,6 +9,8 @@ export type AuthProvider = 'google' | 'microsoft' | 'email';
 
 export const CHAT_PENDING_RETRY_TAPPED = 'chat_pending_retry_tapped' as const;
 export const CHAT_PENDING_RETRY_MUTATION_RESULT = 'chat_pending_retry_mutation_result' as const;
+export const CHAT_LOCAL_DB_FAILED = 'chat_local_db_failed' as const;
+export const CHAT_LOCAL_DB_RESET = 'chat_local_db_reset' as const;
 
 export type ChatPendingRetrySurface =
   'conversation_message_row' | 'thread_message_row' | 'message_actions';
@@ -340,6 +342,25 @@ type AppLogEvents = {
     permissionStatus: 'authorized' | 'provisional' | 'denied' | 'not_determined' | 'unknown';
     platform: 'ios' | 'android';
     deviceId: string | null;
+  }>;
+
+  /** Chat V3's local database: an open that failed (retried with backoff) or a sync write that failed. */
+  [CHAT_LOCAL_DB_FAILED]: Readonly<{
+    stage: 'open' | 'sync_write';
+    /** For an open, why it failed (`key`, `lost-key`, `cipher`, `open`, `schema`, `format`). */
+    reason?: string;
+    /** For an open, failures in a row for this owner. */
+    failures?: number;
+    /** For a sync write, which page it was and how many rows it carried. */
+    kind?: 'latest' | 'older' | 'newer' | 'view' | 'thread';
+    rows?: number;
+    error: string;
+  }>;
+  /** Chat V3's stored chats were dropped and refill from the server. */
+  [CHAT_LOCAL_DB_RESET]: Readonly<{
+    /** `file`: unreadable or no migration path, rebuilt; `rows`: stored in a shape this build no longer reads. */
+    cleared: 'file' | 'rows';
+    bytes: number;
   }>;
 
   video_playback_ready: VideoPlaybackReadyFields;
