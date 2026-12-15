@@ -18,7 +18,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useCSSVariable } from 'uniwind';
 
-import { ICON_SIZE, TEXT_STEPS, cssVar } from '@/src/design-system';
+import { DURATION, ICON_SIZE, TEXT_STEPS, cssVar } from '@/src/design-system';
 import { ChromeBlur } from '@/src/ui/chrome-blur';
 import { GLASS_BUTTON_SIZE, GlassIconButton, useGlassColors } from '@/src/ui/glass-button';
 import { GlassHeader } from '@/src/ui/glass-header';
@@ -27,8 +27,8 @@ import { GlassRim } from '@/src/ui/glass-rim';
 import { haptics } from '@/src/utils/haptics';
 
 /** The search button opens into a field: out over this long, back a little quicker. */
-const OPEN = { duration: 320, easing: Easing.bezier(0.23, 1, 0.32, 1) } as const;
-const CLOSE = { duration: 260, easing: Easing.bezier(0.23, 1, 0.32, 1) } as const;
+const OPEN = { duration: DURATION.slow, easing: Easing.bezier(0.23, 1, 0.32, 1) } as const;
+const CLOSE = { duration: DURATION.normal, easing: Easing.bezier(0.23, 1, 0.32, 1) } as const;
 /** The field keeps this much room from back. */
 const FIELD_GAP = 8;
 const RADIUS = GLASS_BUTTON_SIZE / 2;

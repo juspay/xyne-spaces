@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react
 import { scheduleOnRN } from 'react-native-worklets';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 
+import { ANIMATION_CONFIG } from '@/src/design-system';
 import { cn } from '@/src/utils/cn';
 import { haptics } from '@/src/utils/haptics';
 
@@ -14,7 +15,7 @@ const HEIGHT = 40;
  * says it will, rather than when a physical spring finally creeps inside its
  * rest thresholds. A little under-damped, so it lands with a hint of life.
  */
-const SPRING = { duration: 260, dampingRatio: 0.85 } as const;
+const SPRING = ANIMATION_CONFIG.snappy;
 
 export type SegmentedControlOption<Id extends string> = {
   id: Id;

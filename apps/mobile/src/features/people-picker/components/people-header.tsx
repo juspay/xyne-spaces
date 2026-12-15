@@ -22,7 +22,7 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useCSSVariable } from 'uniwind';
 
-import { ICON_SIZE, cssVar, FONTS, TEXT_STYLE } from '@/src/design-system';
+import { DURATION, ICON_SIZE, cssVar, FONTS, TEXT_STYLE } from '@/src/design-system';
 import { SCREEN_HEADER_BAR_HEIGHT } from '@/src/features/screen-header';
 import { ChromeBlur } from '@/src/ui/chrome-blur';
 import { RollingCount } from '@/src/ui/rolling-count';
@@ -42,7 +42,7 @@ export const CHIPS_MAX_HEIGHT = CHIP_HEIGHT * 3 + CHIP_GAP * 2 + CHIPS_TOP + CHI
 
 /** The header's growth as chips come and go: quick off the mark, settling softly. */
 const HEADER_TIMING = {
-  duration: 350,
+  duration: DURATION.slow,
   easing: Easing.out(Easing.poly(5)),
 } satisfies WithTimingConfig;
 
@@ -121,8 +121,8 @@ export function PeopleHeader({
   const backdropAnimatedStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: chipsHeight.get() - CHIPS_MAX_HEIGHT }],
   }));
-  // Laid out, not translated: these two take touches. One view each, for the
-  // 350ms the header moves.
+  // Laid out, not translated: these two take touches. One view each, for as
+  // long as the header moves.
   const rootAnimatedStyle = useAnimatedStyle(() => ({
     height: baseHeight + chipsHeight.get(),
   }));

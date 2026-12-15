@@ -1,4 +1,4 @@
-import { TEXT_STEPS } from '@/src/design-system/tokens';
+import { DURATION, TEXT_STEPS } from '@/src/design-system/tokens';
 
 /*
  * A wheel shows five rows. The middle one is the value, marked by two accent
@@ -88,7 +88,7 @@ export function rowCentreY(index: number, offset: number): number {
 const FLING_REACH = 0.3;
 /** Below this (px/s), letting go is not a fling: the wheel just settles on the nearest row. */
 const FLING_MIN_SPEED = 60;
-const SETTLE_DURATION = 300;
+const SETTLE_DURATION = DURATION.slow;
 const FLING_MIN_DURATION = 250;
 const FLING_MAX_DURATION = 1400;
 /** The fling's curve, an ease-out of power 4, sets off at four times its average speed. */

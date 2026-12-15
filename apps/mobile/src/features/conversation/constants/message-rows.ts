@@ -1,7 +1,14 @@
 /** Message rows and the widgets inside them: cards, photos, code, calls, system events, plans, swipe. */
 import type { PressableStateCallbackType } from 'react-native';
 
-import { FONTS, ICON_SIZE, RADIUS, TEXT_STEPS, TEXT_STYLE } from '@/src/design-system/tokens';
+import {
+  DURATION,
+  FONTS,
+  ICON_SIZE,
+  RADIUS,
+  TEXT_STEPS,
+  TEXT_STYLE,
+} from '@/src/design-system/tokens';
 
 import { PRESSED_OPACITY } from './interaction';
 
@@ -370,7 +377,7 @@ export const SWIPE_RUBBER_BAND_MAX = 40;
 /** The affordances grow from this scale as they are uncovered. */
 export const SWIPE_REVEAL_SCALE = 0.6;
 /** How long an affordance takes to change when the drag crosses its threshold. */
-export const SWIPE_ARM_MS = 120;
+export const SWIPE_ARM_MS = DURATION.fast;
 /** The reply circle: 32, 20 from the left, a 20 icon. */
 export const SWIPE_REPLY_SIZE = 32;
 export const SWIPE_REPLY_INSET_LEFT = 20;

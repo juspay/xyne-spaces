@@ -15,7 +15,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
-import { FONTS, ICON_SIZE, RADIUS, TEXT_STYLE } from '@/src/design-system';
+import { DURATION, FONTS, ICON_SIZE, RADIUS, TEXT_STYLE } from '@/src/design-system';
 import { haptics } from '@/src/utils/haptics';
 
 import { entryHref, type TabEntry } from '../model/catalog';
@@ -34,8 +34,8 @@ import {
 
 const STAGGER_IN_MS = 40;
 const STAGGER_OUT_MS = 10;
-const ITEM_IN_DURATION = 250;
-const ITEM_OUT_DURATION = 80;
+const ITEM_IN_DURATION = DURATION.normal;
+const ITEM_OUT_DURATION = DURATION.instant;
 
 /** How much the highlight squashes along its direction of travel. */
 const MAX_STRETCH = 0.14;

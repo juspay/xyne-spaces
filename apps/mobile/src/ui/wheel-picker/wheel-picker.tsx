@@ -13,7 +13,7 @@ import Animated, {
 import { scheduleOnRN } from 'react-native-worklets';
 import { useCSSVariable } from 'uniwind';
 
-import { FONTS, TEXT_STYLE, cssVar } from '@/src/design-system';
+import { DURATION, FONTS, TEXT_STYLE, cssVar } from '@/src/design-system';
 import { haptics } from '@/src/utils/haptics';
 
 import {
@@ -29,7 +29,7 @@ import {
 /** Coming to rest on a row, and the end of a fling: its power matches `landingFor`'s. */
 const SETTLE_EASING = Easing.out(Easing.cubic);
 const FLING_EASING = Easing.out(Easing.poly(4));
-const STEP_DURATION = 300;
+const STEP_DURATION = DURATION.slow;
 
 /** The tick for a row passing the lines; on the JS thread, where haptics live. */
 const tick = (): void => {

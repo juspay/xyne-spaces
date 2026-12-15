@@ -1,6 +1,6 @@
 /** Reactions and long press: reaction chips, who-reacted card, target highlight, hold menu. */
 
-import { ICON_SIZE, RADIUS } from '@/src/design-system/tokens';
+import { DURATION, ICON_SIZE, RADIUS } from '@/src/design-system/tokens';
 
 /**
  * Reactions: 26 tall pills, radius 13, a 16 emoji on a 22 line, 5 before the
@@ -54,7 +54,7 @@ export const REACTIONS_EMOJI_LINE_HEIGHT = 28;
  * message you came for") takes a steady `warning-soft` fill, which eases in
  * rather than snapping on as the row lands.
  */
-export const TARGET_HIGHLIGHT_FADE_MS = 200;
+export const TARGET_HIGHLIGHT_FADE_MS = DURATION.normal;
 
 /**
  * Hold menu (Figma "Hold a message"): a reaction rail above the lifted
@@ -86,7 +86,7 @@ export const HOLD_MAX_CARD_SHARE = 0.4;
 /** A scrolling menu never shrinks below this many rows. */
 export const HOLD_MIN_MENU_ROWS = 3;
 /** With reduced motion the menu fades in this quickly instead of rising into place. */
-export const HOLD_REDUCED_MOTION_MS = 80;
+export const HOLD_REDUCED_MOTION_MS = DURATION.instant;
 /** The rail rises this far into place and the menu drops it, each growing from its start scale. */
 export const HOLD_ENTER_OFFSET = 10;
 export const HOLD_RAIL_ENTER_SCALE = 0.92;

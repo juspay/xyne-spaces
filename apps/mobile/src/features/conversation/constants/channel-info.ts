@@ -1,6 +1,6 @@
 /** Channel info screen. */
 
-import { ICON_SIZE, RADIUS } from '@/src/design-system/tokens';
+import { DURATION, ICON_SIZE, RADIUS } from '@/src/design-system/tokens';
 
 /**
  * Channel info: the grouped look — a grey screen with white cards. Under a
@@ -42,8 +42,8 @@ export const CHANNEL_INFO_ACTION_CHEVRON_SIZE = ICON_SIZE.xs;
 export const CHANNEL_INFO_ACTION_CHEVRON_GAP = 2;
 /** A press: in to 96% fast, back out with a little overshoot. */
 export const CHANNEL_INFO_ACTION_PRESSED_SCALE = 0.96;
-export const CHANNEL_INFO_ACTION_PRESS_IN_MS = 60;
-export const CHANNEL_INFO_ACTION_PRESS_OUT_MS = 350;
+export const CHANNEL_INFO_ACTION_PRESS_IN_MS = DURATION.instant;
+export const CHANNEL_INFO_ACTION_PRESS_OUT_MS = DURATION.slow;
 export const CHANNEL_INFO_ACTION_PRESS_OVERSHOOT = 5;
 
 export const CHANNEL_INFO_CARD_INSET_X = 12;
@@ -69,4 +69,4 @@ export const CHANNEL_INFO_MAX_FACES = 3;
 
 /** The line under the name changes by sliding 6 up and fading, the new one rising 6 into place. */
 export const CHANNEL_INFO_SUBTITLE_SWAP_SHIFT = 6;
-export const CHANNEL_INFO_SUBTITLE_SWAP_MS = 320;
+export const CHANNEL_INFO_SUBTITLE_SWAP_MS = DURATION.slow;

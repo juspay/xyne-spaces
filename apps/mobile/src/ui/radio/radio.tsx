@@ -10,13 +10,13 @@ import Animated, {
 import Svg, { Circle } from 'react-native-svg';
 import { useCSSVariable } from 'uniwind';
 
-import { cssVar } from '@/src/design-system';
+import { DURATION, cssVar } from '@/src/design-system';
 
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
 const DEFAULT_SIZE = 20;
 
-const SELECT_TIMING = { duration: 200, easing: Easing.inOut(Easing.sin) };
+const SELECT_TIMING = { duration: DURATION.normal, easing: Easing.inOut(Easing.sin) };
 
 const RING_WIDTH = 2;
 /** How far in the ring's centre line sits from the edge, at rest; it draws in one more as it fills. */
@@ -36,7 +36,7 @@ export type RadioProps = {
 /**
  * A radio's circle: a ring, with a dot inside once chosen.
  *
- * One progress runs 0 → 1 over 200ms, easing in and out, on the UI thread. In
+ * One progress runs 0 → 1 over `DURATION.normal`, easing in and out, on the UI thread. In
  * its first half the ring fills in from its edge until it is a solid disc; in
  * its second the disc hollows back out to a dot while it turns the checked
  * colour. Unchecking plays it backwards, and a change part way turns round

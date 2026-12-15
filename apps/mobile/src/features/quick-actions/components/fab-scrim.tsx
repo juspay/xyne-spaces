@@ -10,7 +10,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useCSSVariable } from 'uniwind';
 
-import { OPACITY, cssVar, useIsDark } from '@/src/design-system';
+import { DURATION, OPACITY, cssVar, useIsDark } from '@/src/design-system';
 import { useVisualEffects } from '@/src/ui/chrome-blur';
 import { withAlpha } from '@/src/utils/color';
 
@@ -18,6 +18,8 @@ const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 const AnimatedBlurView = Animated.createAnimatedComponent(BlurView);
 
 type ScrimProps = { isOpen: SharedValue<boolean> };
+
+const FADE = { duration: DURATION.slow } as const;
 
 /**
  * The dim behind the menu, and what closes it.
@@ -38,7 +40,7 @@ export function FabBackdrop({ isOpen }: ScrimProps): ReactElement {
 
   const blurProps = useAnimatedProps(() => {
     if (isPlain) return { intensity: 0 };
-    return { intensity: withTiming(isOpen.get() ? 60 : 0) };
+    return { intensity: withTiming(isOpen.get() ? 60 : 0, FADE) };
   });
 
   const containerStyle = useAnimatedStyle(() => {
@@ -46,7 +48,7 @@ export function FabBackdrop({ isOpen }: ScrimProps): ReactElement {
     return {
       pointerEvents: open ? 'auto' : 'none',
       // The blur draws its own dim, so only the plain dim fades this.
-      opacity: isPlain ? withTiming(open ? 1 : 0) : 1,
+      opacity: isPlain ? withTiming(open ? 1 : 0, FADE) : 1,
     };
   });
 
@@ -95,12 +97,12 @@ export function FabOverlay({ isOpen }: ScrimProps): ReactElement | null {
 
   const containerStyle = useAnimatedStyle(() => {
     if (!isShown) return { opacity: 0 };
-    return { opacity: isOpen.get() ? withTiming(1) : withDelay(150, withTiming(0)) };
+    return { opacity: isOpen.get() ? withTiming(1, FADE) : withDelay(150, withTiming(0, FADE)) };
   });
 
   const blurProps = useAnimatedProps(() => {
     if (!isShown) return { intensity: 0 };
-    return { intensity: withTiming(isOpen.get() ? 0 : 40, { duration: 200 }) };
+    return { intensity: withTiming(isOpen.get() ? 0 : 40, { duration: DURATION.normal }) };
   });
 
   if (!isShown) return null;

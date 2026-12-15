@@ -26,6 +26,7 @@ import { useCSSVariable } from 'uniwind';
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { XyneAIStarIcon } from '@/src/components/icons';
+import { DURATION } from '@/src/design-system';
 import { useLatestRef } from '@/src/components/input-composer/utils/use-latest-ref';
 import type { MessageActionsViewProps } from '@/src/features/chat/v2/components/message-actions-sheet';
 import { haptics } from '@/src/utils/haptics';
@@ -70,8 +71,8 @@ import { ConversationPaletteProvider } from './conversation-palette';
 import { ForwardTray } from './trays/forward-tray';
 import { ReminderTray } from './trays/reminder-tray';
 
-const ENTER_MS = 200;
-const EXIT_MS = 140;
+const ENTER_MS = DURATION.normal;
+const EXIT_MS = DURATION.fast;
 const EASE_OUT = Easing.out(Easing.cubic);
 /** Longest the first measure waits for the keyboard to finish hiding. */
 const KEYBOARD_WAIT_MS = 600;
