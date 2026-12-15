@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { GitScopeError, gitScopeReposForProfile, repoAddressProblem, type RepoSetupConfig } from "xyne-claw-shared";
 import { generatedEnvironmentTemplate } from "../sandbox-repo-configs.js";
-import type { SandboxEnvironmentLists } from "./platform.js";
+import { PLACEHOLDER_PATTERN, type SandboxEnvironmentLists } from "./platform.js";
 
 /**
  * What a person fills in to ask for a sandbox environment, and the rules each
@@ -79,10 +79,17 @@ const requestStepSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("run"), label: z.string().min(1), cmd: z.string().min(1), cwd: z.string().optional() }),
 ]);
 
+/**
+ * Characters that show nothing, start a line nobody sees, or turn the text around them: control characters but tab and
+ * line feed, the line separators of Unicode, zero-width ones, and the marks that set the direction of text.
+ */
+const HIDDEN_CHARACTER = /[\u0001-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]/u;
+
 /** Text the database cannot keep: a NUL character, or half of a character pair. Found anywhere in a request, by path. */
 function unstorableText(value: unknown, path: string, out: string[]): void {
   if (typeof value === "string") {
     if (/[\0\p{Surrogate}]/u.test(value)) out.push(`${path || "request"}: holds a character that cannot be stored`);
+    else if (HIDDEN_CHARACTER.test(value)) out.push(`${path || "request"}: holds a hidden character, so a reviewer would not see exactly what runs`);
   } else if (Array.isArray(value)) value.forEach((item, index) => unstorableText(item, path ? `${path}.${index}` : String(index), out));
   else if (value && typeof value === "object") for (const [key, inner] of Object.entries(value)) unstorableText(inner, path ? `${path}.${key}` : key, out);
 }
@@ -138,8 +145,14 @@ export interface ResolvedRepo {
   path: string;
 }
 
-/** Every name a generated environment's objects carry. All are derived from the one name; none is typed. */
+/**
+ * Every name a generated environment's objects carry. All are derived from the one name; none is typed.
+ * The two egress classes start with their own word, so no name a person picks can be the class of another
+ * environment, of a builder, or of a template that was set up by hand.
+ */
 export function environmentNames(name: string) {
+  const egressClass = `env-${name}`;
+  const builderEgressClass = `bake-${name}`;
   return {
     disk: `${name}-golden-pvc`,
     builder: `${name}-golden-builder`,
@@ -147,8 +160,10 @@ export function environmentNames(name: string) {
     bootSteps: `prebake-${name}`,
     template: generatedEnvironmentTemplate(name),
     warmPool: `${name}-warmpool`,
-    networkAddOn: `${name}-egress-proxy`,
-    proxyList: `egress-proxy-allow-${name}`,
+    egressClass,
+    builderEgressClass,
+    networkRule: `sandbox-egress-${egressClass}`,
+    builderNetworkRule: `sandbox-egress-${builderEgressClass}`,
   };
 }
 
@@ -181,10 +196,29 @@ export function isInsideName(domain: string, namespaces: readonly string[] = [])
   );
 }
 
-function domainProblem(domain: string, refused: readonly string[]): string | null {
+/** A host no site list may hold: a git host, or a package registry that takes uploads. The platform's own download hosts stay allowed. */
+export function isRefusedSite(domain: string, lists: Pick<SandboxEnvironmentLists, "refusedInternetHosts" | "packageManagerDomains">): boolean {
+  if (lists.packageManagerDomains.includes(domain)) return false;
+  return lists.refusedInternetHosts.some((host) => domain === host || domain.endsWith(`.${host}`));
+}
+
+function domainProblem(domain: string, lists: SandboxEnvironmentLists): string | null {
   if (!DOMAIN_PATTERN.test(domain)) return "must be one exact site name (lowercase, no wildcard, no address, no port, no path)";
   if (isInsideName(domain)) return "is an inside name; a site list is for outside sites";
-  if (refused.some((host) => domain === host || domain.endsWith(`.${host}`))) return "is a git host; git goes through the gateway only";
+  if (isRefusedSite(domain, lists)) return "is closed to sandboxes: git goes through the gateway only, and a package registry that takes uploads is not for a sandbox";
+  return null;
+}
+
+/**
+ * Text the deploy repo would rewrite. It fills in "{word}" and "{word:key}" wherever they stand in a file, in a
+ * person's text too: a build command that says "{sql_ip:main}" would run with a real inside address in it. So a
+ * person's text may hold none of the listed ones, and nothing else that has the shape with a key. Ordinary shell
+ * ("${NAME}", "${file}", "${file:-default}") stays allowed. Returns the first one found.
+ */
+export function placeholderIn(text: string, words: readonly string[]): string | null {
+  for (const [whole, word] of text.matchAll(PLACEHOLDER_PATTERN)) {
+    if (words.includes(whole.includes(":") ? `${word}:` : word!) || /^\{[a-z_]+:[a-z0-9_]/.test(whole)) return whole;
+  }
   return null;
 }
 
@@ -237,6 +271,14 @@ export function parseEnvironmentSettings(input: unknown, lists: SandboxEnvironme
     }
   }
 
+  const filledIn = (text: string, field: string): void => {
+    const found = placeholderIn(text, lists.placeholderWords);
+    if (found) problems.push(`${field}: holds "${found}", which the deploy repo would replace with a value of its own; write it another way (a variable name in capital letters is fine)`);
+  };
+  settings.repos.forEach((repo, index) => filledIn(repo.url, `repos.${index}.url`));
+  for (const variable of settings.env) filledIn(variable.value, `env.${variable.name}`);
+  filledIn(settings.extraBuildCommands ?? "", "extraBuildCommands");
+
   const ports = new Set<number>();
   for (const [name, port] of Object.entries(settings.ports)) {
     if (port === WORKSPACE_SERVER_PORT) problems.push(`ports.${name}: ${WORKSPACE_SERVER_PORT} is the workspace server's port and is always open`);
@@ -269,7 +311,7 @@ export function parseEnvironmentSettings(input: unknown, lists: SandboxEnvironme
 
   const domains = new Set<string>();
   settings.internet.domains.forEach((domain, index) => {
-    const problem = domainProblem(domain, lists.refusedInternetHosts);
+    const problem = domainProblem(domain, lists);
     if (problem) problems.push(`internet.domains.${index}: ${problem}`);
     else if (domains.has(domain)) problems.push(`internet.domains.${index}: listed twice`);
     domains.add(domain);
@@ -278,11 +320,19 @@ export function parseEnvironmentSettings(input: unknown, lists: SandboxEnvironme
   return problems.length > 0 ? { ok: false, problems } : { ok: true, settings };
 }
 
-/** The site names an environment may reach through the proxy: empty means no internet at all. */
+/** The site names an environment's sandboxes may reach through the proxy: empty means no internet at all. */
 export function allowedDomains(settings: EnvironmentSettings, lists: SandboxEnvironmentLists): string[] {
   const names = new Set<string>(settings.internet.domains);
   if (settings.internet.packageManagers) for (const domain of lists.packageManagerDomains) names.add(domain);
   return [...names].sort();
+}
+
+/**
+ * The site names its builder may reach while it fills the disk: the sandboxes' list and, with "package managers"
+ * chosen, the registries only a builder may use. Never less than the sandboxes' list, and empty without any choice.
+ */
+export function builderAllowedDomains(settings: EnvironmentSettings, lists: SandboxEnvironmentLists): string[] {
+  return [...new Set([...allowedDomains(settings, lists), ...(settings.internet.packageManagers ? lists.builderDomains : [])])].sort();
 }
 
 /**

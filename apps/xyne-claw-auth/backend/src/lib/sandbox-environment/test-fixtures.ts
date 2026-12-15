@@ -12,35 +12,44 @@ export const TEST_PLATFORM_FILE = {
     resourceSizes: {
       standard: {
         label: "Standard",
-        sandbox: { requests: { cpu: "1", memory: "2Gi" }, limits: { cpu: "6", memory: "16Gi" } },
-        builder: { requests: { cpu: "4", memory: "10Gi" }, limits: { cpu: "8", memory: "20Gi" } },
+        sandbox: { requests: { cpu: "2", memory: "16Gi", "ephemeral-storage": "2Gi" }, limits: { cpu: "4", memory: "16Gi", "ephemeral-storage": "20Gi" } },
+        builder: { requests: { cpu: "6", memory: "32Gi", "ephemeral-storage": "2Gi" }, limits: { cpu: "12", memory: "32Gi", "ephemeral-storage": "20Gi" } },
       },
     },
     warmCount: { min: 0, max: 2 },
-    packageManagerDomains: ["pypi.org", "rubygems.org"],
-    refusedInternetHosts: ["github.com", "git.example.net"],
+    packageManagerDomains: ["pypi.org", "static.crates.io"],
+    builderDomains: ["registry.npmjs.org"],
+    refusedInternetHosts: ["github.com", "git.example.net", "crates.io", "npmjs.org"],
+    placeholderWords: ["name:", "project_id", "sql_ip:"],
   },
   cluster: {
     namespace: "sandboxes",
     storageClass: "fast-disk",
     snapshotClass: "disk-snapshots",
-    nodePool: "sandbox-pool",
-    runtimeClass: "sandboxed",
+    runtimeClass: "sandbox-vm",
+    scheduling: {
+      nodeSelector: { "example.com/pool": "{name:sandbox_pool}" },
+      tolerations: [{ key: "workload", value: "sandboxes", effect: "NoSchedule" }],
+    },
+    egressLabel: "example.com/egress",
     reservedNames: ["legacy-app"],
-    deployFolder: "claw-deployments/kata-infra",
+    deployFolder: "stacks/example/k8s",
     images: { golden: `registry.example.net/workspace@sha256:${"a".repeat(64)}` },
     buildTimeoutSeconds: 7200,
     gatewayGitHosts: ["git.example.net", "github.com"],
     buildNoteDays: 90,
-    gitGatewayConfigMap: "sandbox-git-gateway",
+    gitGatewayCa: { configMap: "git-gateway-ca", key: "ca.crt" },
     services: {
-      gitGateway: { hostnames: ["git-gateway.gateway.svc.cluster.local"], address: "192.0.2.10", port: 8080 },
-      npmMirror: { hostnames: ["npm-mirror.sandboxes.svc.cluster.local"], address: "192.0.2.11", port: 4873 },
-      proxy: { hostnames: ["egress-proxy.sandboxes.svc.cluster.local"], address: "192.0.2.12", podLabels: { app: "egress-proxy" } },
+      router: { namespace: "sandboxes", podLabels: { app: "sandbox-router" } },
+      gitGateway: { address: "{name:git_gateway}", port: 443, podPort: 8443, namespace: "git-gateway", podLabels: { app: "git-gateway" } },
+      proxy: { address: "192.0.2.12", namespace: "sandbox-egress", podLabels: { app: "sandbox-egress" } },
     },
     proxyPorts: { from: 3200, to: 3209 },
   },
 };
+
+/** The same platform with an npm mirror inside the cluster. */
+export const TEST_NPM_MIRROR = { address: "192.0.2.11", port: 4873, podPort: 4873, namespace: "sandboxes", podLabels: { app: "npm-mirror" } };
 
 const parsed = parseSandboxEnvironmentPlatform(TEST_PLATFORM_FILE);
 if (!parsed.lists || !parsed.cluster) throw new Error(`test platform is invalid: ${[...parsed.listProblems, ...parsed.clusterProblems].join("; ")}`);

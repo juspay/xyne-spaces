@@ -6,25 +6,34 @@
     "diskSizes": ["60Gi"],
     "resourceSizes": {
       "standard": {
-        "label": "Standard (sandbox up to 6 CPU, 16 GB)",
-        "sandbox": { "requests": { "cpu": "1", "memory": "2Gi" }, "limits": { "cpu": "6", "memory": "16Gi" } },
-        "builder": { "requests": { "cpu": "4", "memory": "10Gi" }, "limits": { "cpu": "8", "memory": "20Gi" } }
+        "label": "Standard (sandbox up to 4 CPU, 16 GB)",
+        "sandbox": { "requests": { "cpu": "2", "memory": "16Gi", "ephemeral-storage": "4Gi" }, "limits": { "cpu": "4", "memory": "16Gi", "ephemeral-storage": "20Gi" } },
+        "builder": { "requests": { "cpu": "6", "memory": "32Gi", "ephemeral-storage": "4Gi" }, "limits": { "cpu": "12", "memory": "32Gi", "ephemeral-storage": "40Gi" } }
       }
     },
     "warmCount": { "min": 0, "max": 2 },
     "packageManagerDomains": [
       "cache.nixos.org",
-      "crates.io",
       "files.pythonhosted.org",
       "index.crates.io",
-      "index.rubygems.org",
       "proxy.golang.org",
       "pypi.org",
-      "rubygems.org",
       "static.crates.io",
       "sum.golang.org"
     ],
-    "refusedInternetHosts": ["github.com", "gitlab.com", "bitbucket.org"]
+    "builderDomains": ["index.rubygems.org", "registry.npmjs.org", "rubygems.org"],
+    "refusedInternetHosts": [
+      "bitbucket.org",
+      "cachix.org",
+      "crates.io",
+      "github.com",
+      "gitlab.com",
+      "haskell.org",
+      "npmjs.org",
+      "rubygems.org",
+      "upload.pypi.org"
+    ],
+    "placeholderWords": ["name:", "project_id"]
   },
   "cluster": null
 }

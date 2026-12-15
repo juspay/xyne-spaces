@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { createServer, type Server } from "node:http";
+import { createServer, type Server } from "node:https";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,14 +10,17 @@ import { TEST_CLUSTER, TEST_LISTS, testBuildNote, testSettings } from "./test-fi
 
 /**
  * Runs the two scripts of a generated builder for real, with bash and git, on a
- * folder that stands in for the disk. Only the gateway is replaced: a small http
- * server on this machine that hands each request to git's own http backend.
+ * folder that stands in for the disk. Only the gateway is replaced: a small HTTPS
+ * server on this machine, with a certificate from a CA made for the test, that
+ * hands each request to git's own http backend. Needs git and openssl.
  */
 let root = "";
 let disk = "";
 let gateway: Server;
 /** What the stand-in gateway was asked for, path and query. */
 let asked: string[] = [];
+/** How many of the next connections the gateway closes at once, as a pod's network does in its first moment. */
+let closedFor = 0;
 /** When set, the gateway answers every request with a redirect to here. */
 let redirectTo = "";
 
@@ -39,9 +42,23 @@ function repository(path: string, branch: string, files: Record<string, string>)
   git(root, "clone", "-q", "--bare", work, join(root, "remote", path));
 }
 
+/** A CA and a certificate it signed for 127.0.0.1, as the gateway has for its own address. */
+function certificate(name: string): { ca: string; key: string; cert: string } {
+  const at = (file: string): string => join(root, `${name}-${file}`);
+  const openssl = (...args: string[]): void => void execFileSync("openssl", args, { cwd: root, stdio: "ignore" });
+  writeFileSync(at("ext"), "basicConstraints=critical,CA:FALSE\nsubjectAltName=IP:127.0.0.1\n");
+  openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", `/CN=${name}-ca`, "-keyout", at("ca.key"), "-out", at("ca.crt"));
+  openssl("req", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=git-gateway", "-keyout", at("tls.key"), "-out", at("tls.csr"));
+  openssl("x509", "-req", "-days", "2", "-in", at("tls.csr"), "-CA", at("ca.crt"), "-CAkey", at("ca.key"), "-CAcreateserial", "-extfile", at("ext"), "-out", at("tls.crt"));
+  return { ca: readFileSync(at("ca.crt"), "utf8"), key: readFileSync(at("tls.key"), "utf8"), cert: readFileSync(at("tls.crt"), "utf8") };
+}
+
 /** git's own server side, one process per request (the CGI way: headers, a blank line, the body). */
 function startGateway(): Promise<Server> {
-  const server = createServer((request, response) => {
+  const { ca, key, cert } = certificate("gateway");
+  mkdirSync(join(root, "ca"), { recursive: true });
+  writeFileSync(join(root, "ca", "ca.crt"), ca);
+  const server = createServer({ key, cert }, (request, response) => {
     asked.push(request.url ?? "");
     if (redirectTo) return void response.writeHead(302, { location: redirectTo + request.url }).end();
     const [path = "", query = ""] = (request.url ?? "").split("?");
@@ -72,6 +89,12 @@ function startGateway(): Promise<Server> {
       response.end(all.subarray(end + 4));
     });
   });
+  server.on("connection", (socket) => {
+    if (closedFor > 0) {
+      closedFor -= 1;
+      socket.destroy();
+    }
+  });
   return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
 }
 
@@ -88,12 +111,15 @@ function run(step: "clone" | "build", extraBuildCommands?: string): Promise<{ st
     env[variable.name] = variable.value
       // what Kubernetes does with a value: "$$" is one "$"
       .replace(/\$\$/g, "$")
-      .replaceAll(`http://${gitGateway.hostnames[0]}:${gitGateway.port}/`, `http://127.0.0.1:${(gateway.address() as AddressInfo).port}/`);
+      .replaceAll(`https://${gitGateway.address}/`, `https://127.0.0.1:${(gateway.address() as AddressInfo).port}/`);
   }
   const script = (container.command[2] as string)
     .replaceAll("/home/nixuser/workspace", disk)
     .replaceAll("/home/nixuser", join(root, "home"))
-    .replaceAll("/tmp/clone-home", join(root, "clone-home"));
+    .replaceAll("/tmp/clone-home", join(root, "clone-home"))
+    .replaceAll("/etc/git-gateway-ca", join(root, "ca"))
+    // the pause between two tries
+    .replace('sleep "$wait"', ":");
   return new Promise((resolve) => {
     const child = spawn("bash", ["-c", script], { env: { ...env, PATH: process.env["PATH"], GIT_CONFIG_NOSYSTEM: "1" } });
     let output = "";
@@ -107,6 +133,7 @@ beforeEach(async () => {
   disk = join(root, "disk");
   asked = [];
   redirectTo = "";
+  closedFor = 0;
   for (const dir of ["disk", "home"]) mkdirSync(join(root, dir), { recursive: true });
   repository("git.example.net/acme/web.git", "main", { "README.md": "web", ".gitattributes": "* filter=planted\n" });
   repository("github.com/acme-org/shared-lib.git", "release/1.x", { "README.md": "shared" });
@@ -153,17 +180,40 @@ describe("the builder's scripts, run for real", () => {
 
   it("a retry cannot be pointed at a repository that is not on the list", async () => {
     expect(await run("clone")).toMatchObject({ status: 0 });
-    const base = `http://127.0.0.1:${(gateway.address() as AddressInfo).port}/git.example.net/acme`;
+    const base = `https://127.0.0.1:${(gateway.address() as AddressInfo).port}/git.example.net/acme`;
     git(join(disk, "web"), "config", `url.${base}/other.git.insteadOf`, `${base}/web.git`);
     expect(await run("clone")).toMatchObject({ status: 0 });
     expect(readdirSync(join(disk, "web")).sort()).toEqual([".git", ".gitattributes", "README.md"]);
     expect(asked.join()).not.toContain("other.git");
   });
 
+  it("waits for a network that opens a moment after the pod starts, and gives up when it stays closed", async () => {
+    closedFor = 2;
+    const late = await run("clone");
+    expect(late).toMatchObject({ status: 0 });
+    expect(late.output.match(/next try in/g)).toHaveLength(2);
+    expect(readdirSync(disk).sort()).toEqual(["shared", "web"]);
+
+    closedFor = Number.MAX_SAFE_INTEGER;
+    asked = [];
+    const never = await run("clone");
+    expect(never.status).toBe(1);
+    expect(never.output.match(/next try in \d+ seconds/g)).toEqual(["next try in 2 seconds", "next try in 4 seconds", "next try in 8 seconds", "next try in 16 seconds"]);
+    expect(never.output).toContain("FATAL: web could not be cloned");
+    expect(never.output).not.toContain("shared");
+    expect(asked).toEqual([]);
+  });
+
   it("the clone does not follow the gateway to another address", async () => {
-    redirectTo = `http://127.0.0.1:${(gateway.address() as AddressInfo).port}/elsewhere`;
+    redirectTo = `https://127.0.0.1:${(gateway.address() as AddressInfo).port}/elsewhere`;
     expect((await run("clone")).status).not.toBe(0);
     expect(asked.join()).not.toContain("elsewhere");
+  });
+
+  it("the clone trusts the gateway's own CA and no other", async () => {
+    writeFileSync(join(root, "ca", "ca.crt"), certificate("other").ca);
+    expect((await run("clone")).status).not.toBe(0);
+    expect(asked).toEqual([]);
   });
 
   it.each([

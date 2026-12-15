@@ -1,14 +1,24 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { parseAllDocuments, stringify } from "yaml";
+import { Document, isScalar, parseAllDocuments, visit } from "yaml";
 import { BUILD_NOTE_ANNOTATION } from "./build-note.js";
 import type { SandboxEnvironmentCluster, SandboxEnvironmentLists } from "./platform.js";
-import { WORKSPACE_SERVER_PORT, allowedDomains, environmentNames, resolveRepos, type EnvironmentSettings } from "./settings.js";
+import { WORKSPACE_SERVER_PORT, allowedDomains, builderAllowedDomains, environmentNames, resolveRepos, type EnvironmentSettings } from "./settings.js";
 
 /**
  * Settings in, deploy files out. Nothing here talks to a cluster, a git host
  * or any other service: the result is text a person reads, adds to the deploy
- * folder and applies by hand.
+ * repo and applies by hand.
+ *
+ * What a set holds, under the environment's own folder:
+ *  - k8s/<unit>/<namespace>/<Kind>.<name>.yaml: one object per file, laid out
+ *    as the deploy repo lays its own out. The units are applied in this order:
+ *    guardrails (the two network rules), bake (the disk and the builder Job)
+ *    and, only after that Job has finished, golden (the snapshot of the disk,
+ *    the boot script, the template, the warm pool).
+ *  - the lines to add to the proxy's own two files, which every environment
+ *    shares: its ports and its site lists.
+ *  - notes for whoever applies it.
  *
  * How a file is built:
  *  - Each one is a fixed structure, written out by the YAML library. What a
@@ -25,11 +35,11 @@ import { WORKSPACE_SERVER_PORT, allowedDomains, environmentNames, resolveRepos, 
  *    that Job; nothing in the builder holds a git key.
  */
 
-/** 2: the builder fetches through the git gateway with a build note, and mounts no git key. */
-export const GENERATOR_VERSION = 2;
-/** On every generated object and pod: the per-environment network add-on selects on it. */
+/** 3: one object per file in the deploy repo's own layout, HTTPS to the gateway, an egress class for each of the two pods. */
+export const GENERATOR_VERSION = 3;
+/** On every generated object and pod. */
 export const ENVIRONMENT_LABEL = "xyne.ai/generated-environment";
-/** On a generated builder's pod: the fixed builder network rule selects on it. */
+/** On a generated builder's pod. */
 export const BUILDER_LABEL = "xyne.ai/generated-builder";
 export const FINGERPRINT_ANNOTATION = "xyne.ai/settings-fingerprint";
 export const REQUEST_ANNOTATION = "xyne.ai/environment-request";
@@ -37,9 +47,18 @@ export const REQUEST_ANNOTATION = "xyne.ai/environment-request";
 export const SNAPSHOT_NUMBER = 1;
 
 const WORKSPACE_DIR = "/home/nixuser/workspace";
+/** Where the gateway's CA certificate is mounted: the only certificate git trusts, in a builder and in a sandbox. */
+export const GATEWAY_CA_DIR = "/etc/git-gateway-ca";
+/** The npm registry itself, named when the cluster has no mirror: it beats any registry an image or a repository sets. */
+export const NPM_REGISTRY = "https://registry.npmjs.org/";
+
+/** The text files of a set. They are not added to the deploy repo: two are copied from, one is read. */
+export const NOTES_FILE = "apply-notes.md";
+export const PROXY_CONFIG_LINES_FILE = "proxy-config-lines.txt";
+export const PROXY_SERVICE_LINES_FILE = "proxy-service-lines.txt";
 
 export interface GeneratedFile {
-  /** Path inside the deploy folder, e.g. "acme-web/05-sandbox-template-acme-web.yaml". */
+  /** Path inside the download, e.g. "acme-web/k8s/golden/sandboxes/SandboxTemplate.acme-web-workspace-template.yaml". */
   path: string;
   content: string;
   sha256: string;
@@ -56,7 +75,10 @@ export interface GenerateInput {
   lists: SandboxEnvironmentLists;
   cluster: SandboxEnvironmentCluster;
   requestId: string;
-  /** This environment's own port on the proxy; null when it has no internet. */
+  /**
+   * The first of this environment's two ports on the proxy: its sandboxes use it, its builder the next one
+   * (see proxyPortsOf). null when it has no internet at all.
+   */
   proxyPort: number | null;
   /**
    * The signed build note for this environment's builder Job (requests.ts signs it: at approval with
@@ -72,6 +94,9 @@ export class GenerationRefused extends Error {
     this.name = "GenerationRefused";
   }
 }
+
+/** The two proxy ports of an environment: one for its sandboxes, the next one for its builder. */
+export const proxyPortsOf = (proxyPort: number): { sandbox: number; builder: number } => ({ sandbox: proxyPort, builder: proxyPort + 1 });
 
 function sha256(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
@@ -109,8 +134,9 @@ export function settingsFingerprint(input: Omit<GenerateInput, "requestId" | "bu
  * repositories on the build note of the pod's Job, and only to fetch.
  *
  * git here takes no setting from anywhere else: no system or user file, no
- * login of any kind, no redirect, no transport but plain http (to the gateway),
- * no hook and no file-watch program. It never runs inside a folder a previous
+ * login of any kind, no redirect, no transport but https, no certificate but
+ * one from the gateway's own CA (so it can only ever talk to the gateway), no
+ * hook and no file-watch program. It never runs inside a folder a previous
  * build left on the disk: each listed folder is removed and cloned again. The
  * addresses arrive in BUILD_REPOS, one "folder|branch|address" line each, and
  * are all the gateway's.
@@ -120,8 +146,8 @@ export HOME=/tmp/clone-home
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0
 WORKSPACE=${WORKSPACE_DIR}
 git_gw() {
-  git -c credential.helper= -c http.followRedirects=false -c protocol.allow=never -c protocol.http.allow=always \\
-    -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"
+  git -c credential.helper= -c http.followRedirects=false -c protocol.allow=never -c protocol.https.allow=always \\
+    -c http.sslVerify=true -c http.sslCAInfo=${GATEWAY_CA_DIR}/ca.crt -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"
 }
 # Git never runs inside a folder an earlier build wrote to: that folder's own settings (a filter, a redirect) would
 # run here. Every listed folder is removed and cloned again, from a folder the disk cannot reach.
@@ -130,9 +156,15 @@ cd "$HOME"
 while IFS='|' read -r folder branch url; do
   if [ -z "$folder" ]; then continue; fi
   case "$folder" in .|..|*/*) echo "FATAL: $folder is not a folder name"; exit 1 ;; esac
-  rm -rf -- "$WORKSPACE/$folder"
   echo "== $folder: cloning $branch =="
-  git_gw clone --depth=1 --template= -b "$branch" -- "$url" "$WORKSPACE/$folder"
+  # A new pod's network opens a moment after the pod starts, so the first try may find it closed.
+  for wait in 2 4 8 16 0; do
+    rm -rf -- "$WORKSPACE/$folder"
+    if git_gw clone --depth=1 --template= -b "$branch" -- "$url" "$WORKSPACE/$folder"; then break; fi
+    if [ "$wait" = 0 ]; then echo "FATAL: $folder could not be cloned"; exit 1; fi
+    echo "   $folder: next try in $wait seconds"
+    sleep "$wait"
+  done
   echo "   $folder is at $(git_gw --git-dir="$WORKSPACE/$folder/.git" rev-parse --short HEAD)"
 done <<REPOS
 $BUILD_REPOS
@@ -224,7 +256,7 @@ prebake_log "\${WORKSPACE_TEMPLATE:-sandbox} prebake start"
 git config --global --add safe.directory '*' 2>/dev/null || true
 # git: through git-gateway, no key in this sandbox. The gateway serves a
 # sandbox only once the runtime has claimed it, so nothing is fetched here.
-mkdir -p "$WORKSPACE_DIR/.cache/nix" "$WORKSPACE_DIR/.config/nix"
+mkdir -p "$WORKSPACE_DIR/.cache/nix" "$WORKSPACE_DIR/.config/nix" "$HOME/.cache" "$HOME/.config"
 [ -L "$HOME/.cache/nix"  ] || { rm -rf "$HOME/.cache/nix";  ln -s "$WORKSPACE_DIR/.cache/nix"  "$HOME/.cache/nix"; }
 [ -L "$HOME/.config/nix" ] || { rm -rf "$HOME/.config/nix"; ln -s "$WORKSPACE_DIR/.config/nix" "$HOME/.config/nix"; }
 prebake_log "\${WORKSPACE_TEMPLATE:-sandbox} prebake done"
@@ -241,11 +273,6 @@ accept-flake-config = false
 
 // ── fixed structure ──────────────────────────────────────────────────────────
 
-const TOLERATIONS = [
-  { key: "workload", value: "xyne-claw", effect: "NoSchedule" },
-  { key: "sandbox.gke.io/runtime", value: "gvisor", effect: "NoSchedule" },
-];
-
 const CONTAINER_SECURITY = {
   runAsNonRoot: true,
   runAsUser: 1000,
@@ -255,6 +282,9 @@ const CONTAINER_SECURITY = {
   capabilities: { drop: ["ALL"] },
   seccompProfile: { type: "RuntimeDefault" },
 };
+
+/** The clone step's own size. Memory request = limit, as for the platform's sizes. */
+const CLONE_RESOURCES = { requests: { cpu: "500m", memory: "2Gi", "ephemeral-storage": "1Gi" }, limits: { cpu: "2", memory: "2Gi", "ephemeral-storage": "1Gi" } };
 
 type EnvVar = { name: string; value: string };
 
@@ -269,14 +299,22 @@ function header(input: GenerateInput, fingerprint: string): string {
 
 /**
  * Kubernetes rewrites a variable's value before the container sees it: "$$" becomes "$" and "$(NAME)" is filled in.
- * This writes a value so that the container gets it exactly as it was typed and reviewed.
+ * This writes a value so that the container gets it exactly as it was typed and reviewed. A "$" right before a character
+ * outside ASCII is doubled too: Kubernetes reads one byte after it, which cuts that character in half, and the container
+ * then cannot be created.
  */
-export const literalEnvValue = (value: string): string => value.replace(/\$(?=[$(])/g, "$$$$");
+export const literalEnvValue = (value: string): string => value.replace(/\$(?=[$(\u0080-\uffff])/g, "$$$$");
 
 /** Writes one object as one YAML document, then reads it back: the text must hold that object and nothing else. */
 function yamlFile(head: string, doc: Record<string, unknown>): string {
   // kubectl reads YAML the 1.1 way, where a bare no, on, y or 1_000 is not text. Writing by the 1.1 rules puts such words in quotes.
-  const body = stringify(doc, { lineWidth: 0, version: "1.1" });
+  const written = new Document(doc, { version: "1.1" });
+  // The deploy tool's own YAML reader refuses a block of text that starts with a tab: such text goes on one quoted line.
+  // So does 0o17, which the 1.1 rules leave bare and the 1.2 rules read as a number.
+  visit(written, (_key, node) => {
+    if (isScalar(node) && typeof node.value === "string" && /[^\x20-\x7e\n]|^0o[0-7]+$/.test(node.value)) node.type = "QUOTE_DOUBLE";
+  });
+  const body = written.toString({ lineWidth: 0, doubleQuotedMinMultiLineLength: Number.MAX_SAFE_INTEGER });
   for (const version of ["1.1", "1.2"] as const) {
     const back = parseAllDocuments(body, { version });
     if (back.length !== 1 || back[0]!.errors.length > 0 || !isDeepStrictEqual(back[0]!.toJS(), doc)) {
@@ -286,9 +324,29 @@ function yamlFile(head: string, doc: Record<string, unknown>): string {
   return head + body;
 }
 
-/** Where the builder file of an environment sits in its set (the one file that holds the build note). */
-export function builderFilePath(env: string): string {
-  return `${env}/02-${env}-golden-builder-job.yaml`;
+/** The builder file of an environment's set (the one file that holds the build note). */
+export function isBuilderFile(path: string, env: string): boolean {
+  return path.startsWith(`${env}/`) && path.endsWith(`/Job.${environmentNames(env).builder}.yaml`);
+}
+
+/** True for a file that is added to the deploy repo as it is; the others are notes and lines to copy. */
+export function isDeployFile(path: string): boolean {
+  return path.endsWith(".yaml");
+}
+
+/**
+ * One environment class of the proxy's config: its port, and the sites that port may reach. The allow line repeats
+ * the two things every request must be (CONNECT, to port 443), so it opens nothing more wherever it is pasted above
+ * the last "deny all". "-n": a request for a bare address is not looked up and matched by its reverse name.
+ */
+function proxyClassLines(egressClass: string, port: number, domains: readonly string[]): string[] {
+  const id = egressClass.replace(/-/g, "_");
+  return [
+    `http_port ${port} name=${egressClass}`,
+    `acl tpl_${id} myportname ${egressClass}`,
+    `acl dst_${id} dstdomain -n ${domains.join(" ")}`,
+    `http_access allow CONNECT SSL_ports tpl_${id} dst_${id}`,
+  ];
 }
 
 /** The whole set for one environment. Throws GenerationRefused when the platform cannot serve these settings. */
@@ -299,8 +357,9 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
   const repos = resolveRepos(settings);
   const size = lists.resourceSizes[settings.resources];
   const image = cluster.images[settings.image];
-  const domains = allowedDomains(settings, lists);
-  const internet = domains.length > 0;
+  const sites = allowedDomains(settings, lists);
+  const builderSites = builderAllowedDomains(settings, lists);
+  const internet = builderSites.length > 0;
 
   const problems: string[] = [];
   if (!size) problems.push("resources: not on the list of CPU and memory sizes");
@@ -310,15 +369,16 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
     if (!cluster.gatewayGitHosts.includes(repo.host)) problems.push(`repos: the git gateway does not serve ${repo.host}, so a builder cannot fetch from it`);
   }
   if (internet && proxyPort === null) problems.push("internet: this environment has a site list but no proxy port");
-  if (proxyPort !== null && (proxyPort < cluster.proxyPorts.from || proxyPort > cluster.proxyPorts.to)) {
-    problems.push("internet: the proxy port is outside the platform's range");
+  if (proxyPort !== null && (proxyPort < cluster.proxyPorts.from || proxyPortsOf(proxyPort).builder > cluster.proxyPorts.to)) {
+    problems.push("internet: the proxy ports are outside the platform's range");
   }
   if (problems.length > 0 || !size || !image) throw new GenerationRefused([...new Set(problems)]);
 
   const fingerprint = settingsFingerprint(input);
   const head = header(input, fingerprint);
   const snapshot = `${names.snapshotPrefix}-v${SNAPSHOT_NUMBER}`;
-  const { gitGateway, npmMirror, proxy } = cluster.services;
+  const { router, gitGateway, npmMirror, proxy } = cluster.services;
+  const ports = proxyPort === null ? null : proxyPortsOf(proxyPort);
 
   const meta = (name: string, component: string) => ({
     name,
@@ -332,47 +392,42 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
     annotations: { [FINGERPRINT_ANNOTATION]: fingerprint, [REQUEST_ANNOTATION]: requestId },
   });
 
-  // A sandbox has no DNS. The services it may reach get fixed addresses in its hosts file;
-  // the proxy looks up outside names. The one "nameserver" is the pod itself: Kubernetes
-  // wants one written down, and nothing answers there.
+  // A pod has no DNS and calls the gateway, the proxy and the mirror by their fixed addresses; the proxy looks up
+  // outside names. The one "nameserver" is the pod itself: Kubernetes wants one written down, and nothing answers there.
   const noDns = {
     dnsPolicy: "None",
     dnsConfig: { nameservers: ["127.0.0.1"], options: [{ name: "timeout", value: "1" }, { name: "attempts", value: "1" }] },
-    hostAliases: [
-      { ip: "127.0.0.1", hostnames: ["localhost", "postgres", "redis"] },
-      { ip: gitGateway.address, hostnames: gitGateway.hostnames },
-      { ip: npmMirror.address, hostnames: npmMirror.hostnames },
-      ...(internet ? [{ ip: proxy.address, hostnames: proxy.hostnames }] : []),
-    ],
+    hostAliases: [{ ip: "127.0.0.1", hostnames: ["localhost", "postgres", "redis"] }],
   };
-
   const scheduling = {
     runtimeClassName: cluster.runtimeClass,
-    tolerations: TOLERATIONS,
-    affinity: {
-      nodeAffinity: {
-        requiredDuringSchedulingIgnoredDuringExecution: {
-          nodeSelectorTerms: [
-            {
-              matchExpressions: [
-                { key: "cloud.google.com/gke-nodepool", operator: "In", values: [cluster.nodePool] },
-                { key: "sandbox.gke.io/runtime", operator: "In", values: ["gvisor"] },
-              ],
-            },
-          ],
-        },
-      },
-    },
+    nodeSelector: cluster.scheduling.nodeSelector,
+    tolerations: cluster.scheduling.tolerations,
   };
 
-  const proxyUrl = internet ? `http://${proxy.hostnames[0]}:${proxyPort}` : null;
-  const noProxy = ["localhost", "127.0.0.1", ...gitGateway.hostnames, ...npmMirror.hostnames].join(",");
+  // git: every address form of the hosts the gateway serves goes to the gateway, over HTTPS, under its own CA
+  const gatewayBase = `https://${gitGateway.address}${gitGateway.port === 443 ? "" : `:${gitGateway.port}`}`;
+  const gitRewrites = cluster.gatewayGitHosts.flatMap((host) =>
+    [`git@${host}:`, `https://${host}/`, `ssh://git@${host}/`].map((from) => ({ key: `url.${gatewayBase}/${host}/.insteadOf`, value: from })),
+  );
+  const gitEnv: EnvVar[] = [
+    { name: "GIT_SSL_CAINFO", value: `${GATEWAY_CA_DIR}/ca.crt` },
+    { name: "GIT_CONFIG_COUNT", value: String(gitRewrites.length) },
+    ...gitRewrites.flatMap(({ key, value }, index) => [
+      { name: `GIT_CONFIG_KEY_${index}`, value: key },
+      { name: `GIT_CONFIG_VALUE_${index}`, value },
+    ]),
+  ];
+  const caVolume = { name: "git-gateway-ca", configMap: { name: cluster.gitGatewayCa.configMap, defaultMode: 0o444, items: [{ key: cluster.gitGatewayCa.key, path: "ca.crt" }] } };
+  const caMount = { name: "git-gateway-ca", mountPath: GATEWAY_CA_DIR, readOnly: true };
+
+  const noProxy = ["localhost", "127.0.0.1", "::1", gitGateway.address, ...(npmMirror ? [npmMirror.address] : [])].join(",");
   // Written AFTER a person's variables: in a pod the later one wins, so none of these can be replaced.
-  const platformEnv: EnvVar[] = [
+  const platformEnv = (port: number | null): EnvVar[] => [
     { name: "TERM", value: "xterm" },
     { name: "LANG", value: "C.UTF-8" },
     { name: "LC_ALL", value: "C.UTF-8" },
-    { name: "NPM_CONFIG_REGISTRY", value: `http://${npmMirror.hostnames[0]}:${npmMirror.port}/` },
+    { name: "NPM_CONFIG_REGISTRY", value: npmMirror ? `http://${npmMirror.address}:${npmMirror.port}/` : NPM_REGISTRY },
     { name: "NPM_CONFIG_AUDIT", value: "false" },
     { name: "NPM_CONFIG_FUND", value: "false" },
     { name: "NPM_CONFIG_UPDATE_NOTIFIER", value: "false" },
@@ -380,22 +435,56 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
     { name: "BUNDLE_PATH", value: `${WORKSPACE_DIR}/.bundle/gems` },
     { name: "BUNDLE_USER_HOME", value: `${WORKSPACE_DIR}/.bundle` },
     { name: "NIX_CONFIG", value: NIX_CONFIG },
-    ...(proxyUrl
-      ? [
-          { name: "HTTP_PROXY", value: proxyUrl },
-          { name: "HTTPS_PROXY", value: proxyUrl },
-          { name: "NO_PROXY", value: noProxy },
-          { name: "http_proxy", value: proxyUrl },
-          { name: "https_proxy", value: proxyUrl },
-          { name: "no_proxy", value: noProxy },
-        ]
-      : []),
+    ...(port === null
+      ? []
+      : ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"].map((name) => ({ name, value: `http://${proxy.address}:${port}` }))),
+    ...(port === null ? [] : ["NO_PROXY", "no_proxy"].map((name) => ({ name, value: noProxy }))),
   ];
   const userEnv: EnvVar[] = settings.env.map((variable) => ({ name: variable.name, value: literalEnvValue(variable.value) }));
 
   const podAnnotations = { "sidecar.istio.io/inject": "false" };
+  const sandboxLabels = { [ENVIRONMENT_LABEL]: env, [cluster.egressLabel]: names.egressClass };
+  const builderLabels = { [ENVIRONMENT_LABEL]: env, [BUILDER_LABEL]: "true", [cluster.egressLabel]: names.builderEgressClass };
 
-  // 1 · the golden disk: one per environment, empty at the start
+  // ── guardrails: the two network rules ──────────────────────────────────────
+  // Each is complete on its own: it names both directions, so whatever it does not open is closed for its pods.
+  const podsOf = (service: { namespace: string; podLabels: Record<string, string> }) => ({
+    namespaceSelector: { matchLabels: { "kubernetes.io/metadata.name": service.namespace } },
+    podSelector: { matchLabels: service.podLabels },
+  });
+  const door = (service: { namespace: string; podLabels: Record<string, string> }, port: number) => ({ to: [podsOf(service)], ports: [{ port, protocol: "TCP" }] });
+  const waysOut = (port: number | null) => [
+    door(gitGateway, gitGateway.podPort),
+    ...(npmMirror ? [door(npmMirror, npmMirror.podPort)] : []),
+    ...(port === null ? [] : [door(proxy, port)]),
+  ];
+  const sandboxPort = sites.length > 0 && ports ? ports.sandbox : null;
+  const builderPort = ports ? ports.builder : null;
+  // in from the router; out to the gateway, the mirror when there is one, and this environment's own proxy port
+  const sandboxRule = {
+    apiVersion: "networking.k8s.io/v1",
+    kind: "NetworkPolicy",
+    metadata: meta(names.networkRule, "sandbox-network"),
+    spec: {
+      podSelector: { matchLabels: sandboxLabels },
+      policyTypes: ["Ingress", "Egress"],
+      ingress: [{ from: [podsOf(router)] }],
+      egress: waysOut(sandboxPort),
+    },
+  };
+  // nothing may connect to a builder; out to the same places, on the builder's own proxy port
+  const builderRule = {
+    apiVersion: "networking.k8s.io/v1",
+    kind: "NetworkPolicy",
+    metadata: meta(names.builderNetworkRule, "builder-network"),
+    spec: {
+      podSelector: { matchLabels: builderLabels },
+      policyTypes: ["Ingress", "Egress"],
+      egress: waysOut(builderPort),
+    },
+  };
+
+  // ── bake: the disk and the builder ─────────────────────────────────────────
   const disk = {
     apiVersion: "v1",
     kind: "PersistentVolumeClaim",
@@ -407,22 +496,21 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
     },
   };
 
-  // 2 · the builder: fetch through the git gateway (no key), then install and build (no git at all)
-  const gatewayBase = `http://${gitGateway.hostnames[0]}:${gitGateway.port}`;
+  // the builder: fetch through the git gateway (no key), then install and build (no git at all)
   const buildRepos = repos.map((repo) => [repo.folder, repo.branch, `${gatewayBase}/${repo.scopeRepo}.git`].join("|")).join("\n");
   const builderMeta = meta(names.builder, "golden-builder");
   const workspaceMount = { name: "workspace", mountPath: WORKSPACE_DIR };
+  // No time limit on keeping a finished Job: a deploy repo that finds it gone would make it, and run it, again.
   const builder = {
     apiVersion: "batch/v1",
     kind: "Job",
     // the gateway reads the note from here, on the Job; the pod never sees it
     metadata: { ...builderMeta, annotations: { ...builderMeta.annotations, [BUILD_NOTE_ANNOTATION]: input.buildNote } },
     spec: {
-      ttlSecondsAfterFinished: 3600,
       backoffLimit: 2,
       activeDeadlineSeconds: cluster.buildTimeoutSeconds,
       template: {
-        metadata: { labels: { [ENVIRONMENT_LABEL]: env, [BUILDER_LABEL]: "true" }, annotations: podAnnotations },
+        metadata: { labels: builderLabels, annotations: podAnnotations },
         spec: {
           restartPolicy: "Never",
           automountServiceAccountToken: false,
@@ -433,6 +521,7 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
           volumes: [
             { name: "workspace", persistentVolumeClaim: { claimName: names.disk } },
             { name: "clone-home", emptyDir: { medium: "Memory", sizeLimit: "16Mi" } },
+            caVolume,
           ],
           initContainers: [
             {
@@ -441,9 +530,9 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
               imagePullPolicy: "IfNotPresent",
               command: ["bash", "-c", CLONE_SCRIPT],
               env: [{ name: "BUILD_REPOS", value: literalEnvValue(buildRepos) }],
-              resources: { requests: { cpu: "500m", memory: "512Mi" }, limits: { cpu: "2", memory: "2Gi" } },
+              resources: CLONE_RESOURCES,
               securityContext: CONTAINER_SECURITY,
-              volumeMounts: [workspaceMount, { name: "clone-home", mountPath: "/tmp/clone-home" }],
+              volumeMounts: [workspaceMount, { name: "clone-home", mountPath: "/tmp/clone-home" }, caMount],
             },
           ],
           containers: [
@@ -454,7 +543,7 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
               command: ["bash", "-c", BUILD_SCRIPT],
               env: [
                 ...userEnv,
-                ...platformEnv,
+                ...platformEnv(builderPort),
                 { name: "BUILD_FOLDERS", value: repos.map((repo) => repo.folder).join(" ") },
                 { name: "BUILD_MAIN_FOLDER", value: repos[0]!.folder },
                 ...(settings.extraBuildCommands?.trim() ? [{ name: "EXTRA_BUILD_COMMANDS", value: literalEnvValue(settings.extraBuildCommands) }] : []),
@@ -469,7 +558,7 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
     },
   };
 
-  // 3 · the snapshot of that disk
+  // ── golden: what a sandbox starts from, once the disk is built ─────────────
   const snapshotDoc = {
     apiVersion: "snapshot.storage.k8s.io/v1",
     kind: "VolumeSnapshot",
@@ -477,7 +566,7 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
     spec: { volumeSnapshotClassName: cluster.snapshotClass, source: { persistentVolumeClaimName: names.disk } },
   };
 
-  // 4 · the boot script the image runs at every start
+  // the boot script the image runs at every start
   const bootSteps = {
     apiVersion: "v1",
     kind: "ConfigMap",
@@ -485,16 +574,17 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
     data: { "prebake.sh": BOOT_SCRIPT },
   };
 
-  // 5 · the template: no Secret, no cluster token, not root, only the named ports
-  const ports = [WORKSPACE_SERVER_PORT, ...Object.values(settings.ports).sort((a, b) => a - b)];
+  // the template: no Secret, no cluster token, not root, only the named ports, and a claim cannot add variables
+  const openPorts = [WORKSPACE_SERVER_PORT, ...Object.values(settings.ports).sort((a, b) => a - b)];
   const template = {
     apiVersion: "extensions.agents.x-k8s.io/v1alpha1",
     kind: "SandboxTemplate",
     metadata: meta(names.template, "sandbox-template"),
     spec: {
+      envVarsInjectionPolicy: "Disallowed",
       networkPolicyManagement: "Unmanaged",
       podTemplate: {
-        metadata: { labels: { [ENVIRONMENT_LABEL]: env }, annotations: podAnnotations },
+        metadata: { labels: sandboxLabels, annotations: podAnnotations },
         spec: {
           enableServiceLinks: false,
           automountServiceAccountToken: false,
@@ -503,15 +593,15 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
           ...scheduling,
           volumes: [
             { name: "prebake", configMap: { name: names.bootSteps, defaultMode: 0o555, items: [{ key: "prebake.sh", path: "prebake.sh" }] } },
+            caVolume,
           ],
           containers: [
             {
               name: "workspace",
               image,
               imagePullPolicy: "IfNotPresent",
-              envFrom: [{ configMapRef: { name: cluster.gitGatewayConfigMap } }],
-              env: [...userEnv, { name: "WORKSPACE_TEMPLATE", value: env }, ...platformEnv],
-              ports: ports.map((containerPort) => ({ containerPort })),
+              env: [...userEnv, { name: "WORKSPACE_TEMPLATE", value: env }, ...gitEnv, ...platformEnv(sandboxPort)],
+              ports: openPorts.map((containerPort) => ({ containerPort })),
               readinessProbe: {
                 tcpSocket: { port: WORKSPACE_SERVER_PORT },
                 initialDelaySeconds: 30,
@@ -522,10 +612,7 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
               },
               resources: size.sandbox,
               securityContext: CONTAINER_SECURITY,
-              volumeMounts: [
-                { name: "prebake", mountPath: "/etc/sandbox", readOnly: true },
-                { name: "workspace", mountPath: WORKSPACE_DIR },
-              ],
+              volumeMounts: [{ name: "prebake", mountPath: "/etc/sandbox", readOnly: true }, caMount, workspaceMount],
             },
           ],
         },
@@ -544,7 +631,6 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
     },
   };
 
-  // 6 · the warm pool
   const warmPool = {
     apiVersion: "extensions.agents.x-k8s.io/v1alpha1",
     kind: "SandboxWarmPool",
@@ -552,114 +638,71 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
     spec: { replicas: settings.warmCount, sandboxTemplateRef: { name: names.template } },
   };
 
-  // 7 · the network add-on: these pods may reach the proxy on this environment's port. Nothing a person typed is in it.
-  const networkAddOn = internet
-    ? {
-        apiVersion: "networking.k8s.io/v1",
-        kind: "NetworkPolicy",
-        metadata: meta(names.networkAddOn, "egress-proxy-door"),
-        spec: {
-          podSelector: { matchLabels: { [ENVIRONMENT_LABEL]: env } },
-          policyTypes: ["Egress"],
-          egress: [{ to: [{ podSelector: { matchLabels: proxy.podLabels } }], ports: [{ port: proxyPort, protocol: "TCP" }] }],
-        },
-      }
-    : null;
-
-  // 8 · the proxy's list for that port: site names only
-  const proxyList = internet
-    ? {
-        apiVersion: "v1",
-        kind: "ConfigMap",
-        metadata: meta(names.proxyList, "egress-proxy-list"),
-        data: { port: String(proxyPort), "allow_hosts.txt": `${domains.join("\n")}\n` },
-      }
-    : null;
-
-  const folder = `${cluster.deployFolder}/${env}`;
-  const builderFile = builderFilePath(env).slice(env.length + 1);
-  const folders = repos.map((repo) => `'${repo.folder}'`);
-  const smoke = [
-    "# File checks only: nothing on the disk is run. The test pod needs no Secret and can mount the disk read-only.",
-    "set -e",
-    "cd /w",
-    `for r in ${folders.join(" ")}; do`,
-    '  test -d "$r/.git" || { echo "MISSING repo $r"; exit 1; }',
-    "done",
-    "for entry in *; do",
-    '  [ -e "$entry" ] || continue',
-    '  case "$entry" in',
-    `    ${[...folders, "'lost+found'"].join("|")}) ;;`,
-    '    *) echo "$entry is on the snapshot but not on the profile\'s list"; exit 1 ;;',
-    "  esac",
-    "done",
-    'echo "smoke OK"',
-    "",
-  ].join("\n");
-
-  const order = [
-    ...(internet ? [`07-${env}-egress-proxy-networkpolicy.yaml`, `08-${env}-egress-proxy-list-cm.yaml`] : []),
-    `01-${env}-golden-pvc.yaml`,
-    `${builderFile}   (wait until the Job has finished)`,
-    `03-${env}-golden-snapshot.yaml`,
-    `04-prebake-${env}-cm.yaml`,
-    `05-sandbox-template-${env}.yaml`,
-    `06-${env}-warmpool.yaml`,
+  // ── the lines for the proxy's own two files ────────────────────────────────
+  const classes = [
+    ...(sandboxPort === null ? [] : [{ egressClass: names.egressClass, portName: `env-${sandboxPort}`, port: sandboxPort, domains: sites, who: "its sandboxes" }]),
+    ...(builderPort === null ? [] : [{ egressClass: names.builderEgressClass, portName: `bake-${builderPort}`, port: builderPort, domains: builderSites, who: "its builder, while the disk is built" }]),
   ];
+  const about = (what: string): string => `# Sandbox environment ${env} (request ${requestId}): ${what}`;
+  const proxyConfigLines = classes.flatMap((entry) => [about(entry.who), ...proxyClassLines(entry.egressClass, entry.port, entry.domains)]);
+  const proxyServiceLines = classes.flatMap((entry) => [about(entry.who), `- { name: "${entry.portName}", port: ${entry.port}, targetPort: ${entry.port}, protocol: "TCP" }`]);
+
+  const units: Array<[string, Array<Record<string, unknown> & { kind: string; metadata: { name: string } }>]> = [
+    ["guardrails", [sandboxRule, builderRule]],
+    ["bake", [disk, builder]],
+    ["golden", [snapshotDoc, bootSteps, template, warmPool]],
+  ];
+  const fileName = (doc: { kind: string; metadata: { name: string } }): string => `${doc.kind}.${doc.metadata.name}.yaml`;
+  const listOf = (unit: string): string[] => units.find(([name]) => name === unit)![1].map((doc) => `   - \`${cluster.deployFolder}/${unit}/${cluster.namespace}/${fileName(doc)}\``);
   const notes = [
     `# Sandbox environment "${env}"`,
     "",
     `Request ${requestId}. Settings fingerprint ${fingerprint}.`,
     "",
-    `These files go in \`${folder}/\` of the deploy repo. Nothing applies them for you.`,
+    "Nothing applies these files for you. Read them, add them to the deploy repo, and apply each step before the next.",
     "",
-    "## Apply by hand, in this order",
+    "## Once per cluster, before the first generated environment",
     "",
-    "Once per cluster, before the first generated environment: `generated-environments/00-fixed-networkpolicy.yaml`.",
-    "It is the rule every generated sandbox and builder runs under; a builder that no rule covers can connect anywhere.",
-    "The git gateway must let generated builders in too (its own network rule and its right to read a Job by name; both are in its deploy files).",
+    `1. The git gateway lets pods with the label \`${ENVIRONMENT_LABEL}\` in (its own network rule, port ${gitGateway.podPort}), and may read a Job by name in \`${cluster.namespace}\` (verb \`get\` on \`jobs\`, nothing more): it finds the build note there.`,
+    `2. If the cluster has a rule on which snapshots a disk may be copied from, it allows this environment's: \`${snapshot}\`.`,
     "",
-    ...order.map((file, index) => `${index + 1}. ${file}`),
+    "## Add and apply, in this order",
     "",
-    internet
-      ? "Until the network add-on is applied the environment has no internet; git and npm still work."
-      : "This environment has no internet: it has no network add-on and no site list. git and npm still work.",
+    "1. Network rules:",
+    ...listOf("guardrails"),
+    ...(classes.length > 0
+      ? [
+          `2. The proxy. Copy \`${PROXY_CONFIG_LINES_FILE}\` into its config, above the last \`http_access deny all\`, and \`${PROXY_SERVICE_LINES_FILE}\` into the ports of its Service. Check that the config parses before you apply it, then restart the proxy: it reads its config only at start. If another proxy stands in front of the internet, these sites must be on its list too:`,
+          ...builderSites.map((site) => `   - \`${site}\`${sites.includes(site) ? "" : " (the builder only)"}`),
+        ]
+      : ["2. The proxy: nothing to do. This environment has no internet."]),
+    "3. The disk and its builder:",
+    ...listOf("bake"),
+    `   Then wait until the Job \`${names.builder}\` has finished, and read its log.`,
+    "4. Only after that Job has finished, add the rest. An apply before that would take the snapshot of a half-built disk:",
+    ...listOf("golden"),
     "",
     "## The build note",
     "",
-    `The builder file carries a signed build note (annotation \`${BUILD_NOTE_ANNOTATION}\` on the Job). It lets this Job, and only a Job named \`${names.builder}\` in \`${cluster.namespace}\`, fetch this environment's repositories through the git gateway, read-only, while its clone step runs. It is not a secret, and the builder holds no git key.`,
+    `The builder file carries a signed build note (annotation \`${BUILD_NOTE_ANNOTATION}\` on the Job). It lets this Job, and only a Job named \`${names.builder}\` in \`${cluster.namespace}\`, fetch this environment's repositories through the git gateway, read-only, while its clone step runs. It is not a secret, and the builder holds no git key. The gateway serves repositories that are all private or all public, and refuses a mix.`,
     "",
-    `The note works for ${cluster.buildNoteDays} days from when it was signed. Its end date is shown with the approved request. Before then, renew it (POST \`/claw/api/v1/admin/sandbox-environment-requests/${requestId}/renew-build-note\`), download the files again and replace the builder file in the deploy repo; no other file changes. After its end date, builds of this environment are refused by the gateway ("note-expired") until the renewed file is applied.`,
+    `The note works for ${cluster.buildNoteDays} days from when it was signed. Its end date is shown with the approved request. Before then, renew it ("Renew build note" beside the request, or POST \`/claw/api/v1/admin/sandbox-environment-requests/${requestId}/renew-build-note\`), download the files again and replace the builder file in the deploy repo; no other file changes. After its end date, builds of this environment are refused by the gateway ("note-expired") until the renewed file is applied.`,
     "",
-    "## Lines to add by hand",
+    "## To build the disk again",
     "",
-    "The nightly rebuild list (`targets` of the nightly job's ConfigMap):",
-    "",
-    "```",
-    `${env}|${folder}/${builderFile}|${names.builder}|${names.disk}|snap:${names.template}:${names.snapshotPrefix}`,
-    "```",
-    "",
-    `The nightly test for this environment is \`smoke-${env}.sh\` in this folder; add it to the nightly job's test scripts under that name.`,
-    ...(internet
-      ? ["", "The proxy's port list (one port and one site list per environment):", "", "```", `${proxyPort} ${names.proxyList}`, "```"]
-      : []),
+    `Run the same Job again (delete it and apply its file, or have the deploy tool replace it). It clones every repository anew. Sandboxes keep starting from \`${snapshot}\` until a new snapshot is taken under a new name and the template points at it.`,
     "",
   ].join("\n");
 
-  const yaml: Array<[string, Record<string, unknown> | null]> = [
-    [`01-${env}-golden-pvc.yaml`, disk],
-    [builderFile, builder],
-    [`03-${env}-golden-snapshot.yaml`, snapshotDoc],
-    [`04-prebake-${env}-cm.yaml`, bootSteps],
-    [`05-sandbox-template-${env}.yaml`, template],
-    [`06-${env}-warmpool.yaml`, warmPool],
-    [`07-${env}-egress-proxy-networkpolicy.yaml`, networkAddOn],
-    [`08-${env}-egress-proxy-list-cm.yaml`, proxyList],
-  ];
   const texts: Array<[string, string]> = [
-    [`00-${env}-apply-notes.md`, notes],
-    ...yaml.flatMap(([file, doc]): Array<[string, string]> => (doc ? [[file, yamlFile(head, doc)]] : [])),
-    [`smoke-${env}.sh`, smoke],
+    [NOTES_FILE, notes],
+    ...units.flatMap(([unit, docs]) => docs.map((doc): [string, string] => [`k8s/${unit}/${cluster.namespace}/${fileName(doc)}`, yamlFile(head, doc)])),
+    ...(classes.length > 0
+      ? [
+          [PROXY_CONFIG_LINES_FILE, `${proxyConfigLines.join("\n")}\n`] as [string, string],
+          [PROXY_SERVICE_LINES_FILE, `${proxyServiceLines.join("\n")}\n`] as [string, string],
+        ]
+      : []),
   ];
   return {
     fingerprint,

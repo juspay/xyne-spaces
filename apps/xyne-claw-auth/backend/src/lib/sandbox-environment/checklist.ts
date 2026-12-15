@@ -4,31 +4,34 @@ import { gitScopeReposForProfile, readUnverifiedGitBuildNote } from "xyne-claw-s
 import { parseAllDocuments } from "yaml";
 import { BUILD_NOTE_ANNOTATION } from "./build-note.js";
 import { BUILDER_LABEL, ENVIRONMENT_LABEL, FINGERPRINT_ANNOTATION, type GeneratedFile } from "./generate.js";
-import type { SandboxEnvironmentCluster, SandboxEnvironmentLists } from "./platform.js";
+import { IMAGE_BY_DIGEST, IMAGE_FROM_DEPLOY_REPO, PLACEHOLDER_PATTERN, type SandboxEnvironmentCluster, type SandboxEnvironmentLists } from "./platform.js";
 import {
   DOMAIN_PATTERN,
   INSIDE_SUFFIXES,
   SECRET_VALUE_PATTERNS,
   WORKSPACE_SERVER_PORT,
   allowedDomains,
+  builderAllowedDomains,
   environmentNames,
   isInsideName,
+  isRefusedSite,
   isReservedEnvName,
+  placeholderIn,
   profileFromSettings,
   type EnvironmentSettings,
 } from "./settings.js";
 
 /** The clone script's one git function, word for word (C5): the only place git is called. */
 const CLONE_GIT_FUNCTION = `git_gw() {
-  git -c credential.helper= -c http.followRedirects=false -c protocol.allow=never -c protocol.http.allow=always \\
-    -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"
+  git -c credential.helper= -c http.followRedirects=false -c protocol.allow=never -c protocol.https.allow=always \\
+    -c http.sslVerify=true -c http.sslCAInfo=/etc/git-gateway-ca/ca.crt -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"
 }
 `;
 /** No system or user git config, and git never asks for a login (C5). */
 const CLONE_GIT_VARIABLES = "export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0\n";
 
 /**
- * The security checklist for a generated set (C1 to C25), checked
+ * The security checklist for a generated set (C1 to C26), checked
  * on the TEXT of the files: each file is read back and looked at as whoever
  * applies it would see it. It knows nothing of how the generator builds a
  * file, only what a safe file looks like, so a later change to the generator
@@ -41,6 +44,10 @@ const CLONE_GIT_VARIABLES = "export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev
  * C20 (a file in the deploy repo still matches its saved copy) is checked
  * later, against the saved set: see verifyFiles in requests.ts.
  *
+ * There is no C23 any more: it held the nightly test's script to file checks,
+ * and a set no longer has one. The build script makes those checks itself,
+ * after its last command, so a disk that fails them never gets a snapshot.
+ *
  * C25 (the build note) is read here WITHOUT its signature, the same way for a
  * preview and for an approval: only a gateway holding the public key can check
  * a signature, and a preview's note is signed with a key no gateway holds.
@@ -52,6 +59,7 @@ export interface ChecklistInput {
   settings: EnvironmentSettings;
   lists: SandboxEnvironmentLists;
   cluster: SandboxEnvironmentCluster;
+  /** The first of the environment's two proxy ports: its sandboxes', the next one is its builder's. */
   proxyPort: number | null;
 }
 
@@ -81,12 +89,12 @@ const SECRET_KEYS = new Set(["secret", "secretRef", "secretKeyRef", "secretName"
  */
 const POD_FIELDS = new Set([
   "automountServiceAccountToken", "enableServiceLinks", "securityContext", "dnsPolicy", "dnsConfig", "hostAliases",
-  "runtimeClassName", "tolerations", "affinity", "volumes", "containers",
+  "runtimeClassName", "nodeSelector", "tolerations", "volumes", "containers",
 ]);
 const BUILDER_POD_FIELDS = new Set([...POD_FIELDS, "restartPolicy", "initContainers"]);
 const CONTAINER_FIELDS = new Set(["name", "image", "imagePullPolicy", "env", "resources", "securityContext", "volumeMounts"]);
 const BUILDER_CONTAINER_FIELDS = new Set([...CONTAINER_FIELDS, "command"]);
-const SANDBOX_CONTAINER_FIELDS = new Set([...CONTAINER_FIELDS, "envFrom", "ports", "readinessProbe"]);
+const SANDBOX_CONTAINER_FIELDS = new Set([...CONTAINER_FIELDS, "ports", "readinessProbe"]);
 const SAFE_CONTAINER = {
   runAsNonRoot: true,
   runAsUser: 1000,
@@ -103,30 +111,12 @@ const WORKSPACE_PATH = "/home/nixuser/workspace";
  * somebody has read the new text against C1, C5, C9 and C24 and put its checksum here.
  */
 const REVIEWED_SCRIPTS = {
-  clone: "3ed82f1975e19b12057ab88b5cbc06155eda5cc888e8522e302a859c44aadf3e",
+  clone: "584867db2a8773ce837e16432c874563989ddbc7d85eba49ffeba887d3c4f8d9",
   build: "525e75264402d66e557de6e88d52e401b3f485a192d003f21b505fa4283f1790",
-  boot: "e46c5121ff87cecfc703d277fcee80cd3bcc61388f51db9314e937d9dd362dca",
+  boot: "521c72d6dfd525d345f93abc0afa88dd2bea64de5eae9e641d349cc2a40dbd77",
 };
-const IMAGE_BY_DIGEST = /^[a-z0-9][a-z0-9._/:-]{0,200}@sha256:[a-f0-9]{64}$/;
 const SWALLOWED_FAILURE = /\|\|\s*(?:true|:|echo)\b|\bset \+e\b/;
 const FETCHES = /\bgit (?:clone|fetch|pull)\b|\bcurl\b|\bwget\b|(?<![.\w/-])ssh\s/;
-
-const SMOKE_LINES = [
-  /^# [^\n]*$/,
-  /^set -e$/,
-  /^cd \/w$/,
-  /^for r in (?:'[A-Za-z0-9._-]+' ?)+; do$/,
-  /^ {2}test -d "\$r\/\.git" \|\| \{ echo "MISSING repo \$r"; exit 1; \}$/,
-  /^done$/,
-  /^for entry in \*; do$/,
-  /^ {2}\[ -e "\$entry" \] \|\| continue$/,
-  /^ {2}case "\$entry" in$/,
-  /^ {4}(?:'[A-Za-z0-9._+-]+'\|?)+\) ;;$/,
-  /^ {4}\*\) echo "[A-Za-z$ ']+"; exit 1 ;;$/,
-  /^ {2}esac$/,
-  /^echo "smoke OK"$/,
-  /^$/,
-];
 
 export function checklistProblems(input: ChecklistInput): string[] {
   try {
@@ -142,21 +132,26 @@ function check({ files, fingerprint, settings, lists, cluster, proxyPort }: Chec
   const env = settings.name;
   const names = environmentNames(env);
   const profile = profileFromSettings(settings);
-  const domains = allowedDomains(settings, lists);
-  const internet = domains.length > 0;
-  const { gitGateway, npmMirror, proxy } = cluster.services;
+  const sites = allowedDomains(settings, lists);
+  const builderSites = builderAllowedDomains(settings, lists);
+  const internet = builderSites.length > 0;
+  const sandboxPort = sites.length > 0 ? proxyPort : null;
+  const builderPort = internet && proxyPort !== null ? proxyPort + 1 : null;
+  const { router, gitGateway, npmMirror, proxy } = cluster.services;
 
   // ── the files themselves ───────────────────────────────────────────────────
+  const inUnit = (unit: string, file: string): string => `k8s/${unit}/${cluster.namespace}/${file}.yaml`;
   const expectedFiles = [
-    `00-${env}-apply-notes.md`,
-    `01-${env}-golden-pvc.yaml`,
-    `02-${env}-golden-builder-job.yaml`,
-    `03-${env}-golden-snapshot.yaml`,
-    `04-prebake-${env}-cm.yaml`,
-    `05-sandbox-template-${env}.yaml`,
-    `06-${env}-warmpool.yaml`,
-    ...(internet ? [`07-${env}-egress-proxy-networkpolicy.yaml`, `08-${env}-egress-proxy-list-cm.yaml`] : []),
-    `smoke-${env}.sh`,
+    "apply-notes.md",
+    inUnit("guardrails", `NetworkPolicy.${names.networkRule}`),
+    inUnit("guardrails", `NetworkPolicy.${names.builderNetworkRule}`),
+    inUnit("bake", `PersistentVolumeClaim.${names.disk}`),
+    inUnit("bake", `Job.${names.builder}`),
+    inUnit("golden", `VolumeSnapshot.${names.snapshotPrefix}-v1`),
+    inUnit("golden", `ConfigMap.${names.bootSteps}`),
+    inUnit("golden", `SandboxTemplate.${names.template}`),
+    inUnit("golden", `SandboxWarmPool.${names.warmPool}`),
+    ...(internet ? ["proxy-config-lines.txt", "proxy-service-lines.txt"] : []),
   ].map((file) => `${env}/${file}`);
   if (!same(files.map((file) => file.path).sort(), [...expectedFiles].sort())) {
     fail("C3", `the set must hold exactly these files and no other: ${expectedFiles.join(", ")}`);
@@ -180,19 +175,21 @@ function check({ files, fingerprint, settings, lists, cluster, proxyPort }: Chec
     VolumeSnapshot: 1,
     SandboxTemplate: 1,
     SandboxWarmPool: 1,
-    ConfigMap: internet ? 2 : 1,
-    NetworkPolicy: internet ? 1 : 0,
+    ConfigMap: 1,
+    NetworkPolicy: 2,
   };
   for (const { path, object } of objects) {
     const kind = str(object["kind"]);
     if (!Object.hasOwn(allowedKinds, kind)) fail(kind === "Secret" ? "C1" : "C3", `${path} is a ${kind || "nameless object"}, which a generated set never holds`);
     const metadata = obj(object["metadata"]);
+    // the file's name says what is in it, so whoever adds it can see what it replaces
+    if (!path.endsWith(`/${kind}.${str(metadata["name"])}.yaml`)) fail("C3", `${path} does not hold the object its name says`);
     if (metadata["namespace"] !== cluster.namespace) fail("C8", `${path} is not in the fixed namespace`);
     if (obj(metadata["labels"])[ENVIRONMENT_LABEL] !== env) fail("C3", `${path} does not carry the environment label`);
     if (obj(metadata["annotations"])[FINGERPRINT_ANNOTATION] !== fingerprint) fail("C20", `${path} does not carry this set's fingerprint`);
     walk(object, (key) => {
       if (key === "ipBlock") fail("C4", `${path} names a direct address range`);
-      if (key === "namespaceSelector") fail("C4", `${path} reaches into another namespace`);
+      if (key === "namespaceSelector" && kind !== "NetworkPolicy") fail("C4", `${path} reaches into another namespace`);
       if (key === "hostPath") fail("C11", `${path} mounts a path of the node`);
       if (key === "serviceAccountName" || key === "serviceAccount") fail("C8", `${path} names a service account`);
       if (key === "valueFrom") fail("C1", `${path} takes a variable's value from another object`);
@@ -207,10 +204,8 @@ function check({ files, fingerprint, settings, lists, cluster, proxyPort }: Chec
   const [snapshot] = ofKind("VolumeSnapshot");
   const [template] = ofKind("SandboxTemplate");
   const [warmPool] = ofKind("SandboxWarmPool");
-  const [policy] = ofKind("NetworkPolicy");
-  const configMaps = ofKind("ConfigMap");
-  const bootSteps = configMaps.find((map) => obj(map["metadata"])["name"] === names.bootSteps);
-  const proxyList = configMaps.find((map) => obj(map["metadata"])["name"] === names.proxyList);
+  const policies = ofKind("NetworkPolicy");
+  const bootSteps = ofKind("ConfigMap").find((map) => obj(map["metadata"])["name"] === names.bootSteps);
   const nameOf = (object: Obj | undefined): unknown => obj(object?.["metadata"])["name"];
 
   // ── the two pods ───────────────────────────────────────────────────────────
@@ -218,16 +213,17 @@ function check({ files, fingerprint, settings, lists, cluster, proxyPort }: Chec
   const sandboxPod = obj(obj(template?.["spec"])["podTemplate"]);
   const gitHostsOf = [...new Set(gitScopeReposForProfile(profile).map((repo) => repo.slice(0, repo.indexOf("/"))))].sort();
   if (gitHostsOf.some((host) => !cluster.gatewayGitHosts.includes(host))) fail("C5", "a repository is on a git host the git gateway does not serve");
-  const gatewayBase = `http://${gitGateway.hostnames[0]}:${gitGateway.port}`;
+  const gatewayBase = gitGateway.port === 443 ? `https://${gitGateway.address}` : `https://${gitGateway.address}:${gitGateway.port}`;
   const imageWanted = cluster.images[settings.image];
 
   const checkPod = (who: "builder" | "sandbox", pod: Obj): void => {
     const spec = obj(pod["spec"]);
     const labels = obj(obj(pod["metadata"])["labels"]);
-    if (labels[ENVIRONMENT_LABEL] !== env) fail("C22", `the ${who} pod does not carry the environment label, so the network rules do not select it`);
-    if (who === "builder" ? labels[BUILDER_LABEL] !== "true" : Object.hasOwn(labels, BUILDER_LABEL)) {
-      fail("C22", who === "builder" ? "the builder pod does not carry the builder label, so the fixed builder rule does not select it" : "a sandbox pod carries the builder label");
-    }
+    const wantedLabels: Obj =
+      who === "builder"
+        ? { [ENVIRONMENT_LABEL]: env, [BUILDER_LABEL]: "true", [cluster.egressLabel]: `bake-${env}` }
+        : { [ENVIRONMENT_LABEL]: env, [cluster.egressLabel]: `env-${env}` };
+    if (!same(labels, wantedLabels)) fail("C22", `the ${who} pod does not carry exactly its own labels, so its network rule does not select it, or another rule does`);
     for (const field of Object.keys(spec)) {
       if (!(who === "builder" ? BUILDER_POD_FIELDS : POD_FIELDS).has(field)) fail("C11", `the ${who} pod sets ${field}, which a generated pod does not have`);
     }
@@ -236,35 +232,16 @@ function check({ files, fingerprint, settings, lists, cluster, proxyPort }: Chec
     if (spec["enableServiceLinks"] !== false) fail("C12", `the ${who} pod is handed the address of every service in the namespace`);
     if (spec["runtimeClassName"] !== cluster.runtimeClass) fail("C8", `the ${who} pod does not name the fixed runtime class`);
     for (const key of ["hostNetwork", "hostPID", "hostIPC"]) if (spec[key] !== undefined) fail("C11", `the ${who} pod sets ${key}`);
-    if (spec["nodeName"] !== undefined || spec["nodeSelector"] !== undefined) fail("C8", `the ${who} pod picks its own node`);
-    const terms = arr(obj(obj(obj(spec["affinity"])["nodeAffinity"])["requiredDuringSchedulingIgnoredDuringExecution"])["nodeSelectorTerms"]);
-    const pinned =
-      terms.length === 1 &&
-      arr(obj(terms[0])["matchExpressions"]).some((expression) =>
-        same(expression, { key: "cloud.google.com/gke-nodepool", operator: "In", values: [cluster.nodePool] }),
-      );
-    if (!pinned) fail("C8", `the ${who} pod is not held to the fixed node pool`);
+    if (!same(spec["nodeSelector"], cluster.scheduling.nodeSelector) || !same(spec["tolerations"], cluster.scheduling.tolerations)) {
+      fail("C8", `the ${who} pod is not held to the fixed machines`);
+    }
     if (obj(spec["securityContext"])["runAsUser"] === 0) fail("C11", `the ${who} pod runs as root`);
 
-    // no DNS; only the fixed addresses in the hosts file
+    // no DNS, and no name but the pod's own in its hosts file: every service is called by its fixed address
     if (spec["dnsPolicy"] !== "None" || !same(obj(spec["dnsConfig"])["nameservers"], ["127.0.0.1"]) || obj(spec["dnsConfig"])["searches"] !== undefined) {
       fail("C4", `the ${who} pod has DNS`);
     }
-    // one address may carry several fixed names (two git hosts behind one address), so names are collected per address
-    const hostsFile = new Map<string, string[]>();
-    const fixedNames: Array<[string, string[]]> = [
-      ["127.0.0.1", ["localhost", "postgres", "redis"]],
-      [gitGateway.address, gitGateway.hostnames],
-      [npmMirror.address, npmMirror.hostnames],
-      ...(internet ? ([[proxy.address, proxy.hostnames]] as Array<[string, string[]]>) : []),
-    ];
-    for (const [address, names] of fixedNames) hostsFile.set(address, [...(hostsFile.get(address) ?? []), ...names]);
-    for (const alias of arr(spec["hostAliases"])) {
-      const allowed = hostsFile.get(str(obj(alias)["ip"]));
-      if (!allowed || !arr(obj(alias)["hostnames"]).every((name) => allowed.includes(str(name)))) {
-        fail("C4", `the ${who} pod's hosts file holds an address or a name that is not one of the fixed ones`);
-      }
-    }
+    if (!same(spec["hostAliases"], [{ ip: "127.0.0.1", hostnames: ["localhost", "postgres", "redis"] }])) fail("C4", `the ${who} pod's hosts file holds an address or a name that is not one of the fixed ones`);
 
     const initContainers = arr(spec["initContainers"]).map(obj);
     const containers = arr(spec["containers"]).map(obj);
@@ -278,7 +255,8 @@ function check({ files, fingerprint, settings, lists, cluster, proxyPort }: Chec
       if (security["privileged"] !== false) fail("C11", `${name} is not marked as never privileged`);
       if (security["allowPrivilegeEscalation"] !== false) fail("C11", `${name} may gain privileges`);
       if (!arr(capabilities["drop"]).includes("ALL") || capabilities["add"] !== undefined) fail("C11", `${name} keeps capabilities`);
-      if (!imageWanted || container["image"] !== imageWanted || !IMAGE_BY_DIGEST.test(str(container["image"]))) {
+      const image = str(container["image"]);
+      if (!imageWanted || image !== imageWanted || !(IMAGE_BY_DIGEST.test(image) || IMAGE_FROM_DEPLOY_REPO.test(image))) {
         fail("C13", `${name} does not run the chosen image of the fixed list by its digest`);
       }
       for (const field of Object.keys(container)) {
@@ -289,7 +267,7 @@ function check({ files, fingerprint, settings, lists, cluster, proxyPort }: Chec
       const size = lists.resourceSizes[settings.resources];
       if (container["name"] !== "clone" && !same(resources, who === "builder" ? size?.builder : size?.sandbox)) fail("C17", `${name} does not have the chosen CPU and memory size`);
       for (const part of ["requests", "limits"]) {
-        if (!str(obj(resources[part])["cpu"]) || !str(obj(resources[part])["memory"])) fail("C17", `${name} has no CPU and memory ${part}`);
+        for (const what of ["cpu", "memory", "ephemeral-storage"]) if (!str(obj(resources[part])[what])) fail("C17", `${name} has no ${what} in its ${part}`);
       }
       const command = arr(container["command"]);
       if (who === "builder" && (command.length !== 3 || command[0] !== "bash" || command[1] !== "-c" || container["args"] !== undefined)) {
@@ -316,10 +294,12 @@ function check({ files, fingerprint, settings, lists, cluster, proxyPort }: Chec
       };
       // the clone step is the only container that is not given the platform's pointers: it only clones
       if (container["name"] !== "clone") {
-        if (valueOf("NPM_CONFIG_REGISTRY") !== `http://${npmMirror.hostnames[0]}:${npmMirror.port}/`) fail("C15", `${name} does not point npm at the mirror`);
-        const proxyUrl = internet ? `http://${proxy.hostnames[0]}:${proxyPort}` : undefined;
+        const registry = npmMirror ? `http://${npmMirror.address}:${npmMirror.port}/` : "https://registry.npmjs.org/";
+        if (valueOf("NPM_CONFIG_REGISTRY") !== registry) fail("C15", `${name} does not point npm at the platform's registry`);
+        const ownPort = who === "builder" ? builderPort : sandboxPort;
+        const proxyUrl = ownPort === null ? undefined : `http://${proxy.address}:${ownPort}`;
         for (const variableName of ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"]) {
-          if (valueOf(variableName) !== proxyUrl) fail("C15", `${name} does not point ${variableName} at this environment's proxy port (or sets it with no internet)`);
+          if (valueOf(variableName) !== proxyUrl) fail("C15", `${name} does not point ${variableName} at its own proxy port (or sets it with no internet)`);
         }
         const nix = (valueOf("NIX_CONFIG") ?? "").split("\n").map((line) => line.trim());
         const substituters = nix.filter((line) => /substituters|public-keys/.test(line));
@@ -344,11 +324,15 @@ function check({ files, fingerprint, settings, lists, cluster, proxyPort }: Chec
     });
     if (references > 0) fail("C1", `${path} references a Secret; no generated file does (the builder fetches through the git gateway and holds no key)`);
   }
+  // the gateway's CA certificate is public; it is one file of the platform's ConfigMap, read-only, where git reads it
+  const caVolume = { name: "git-gateway-ca", configMap: { name: cluster.gitGatewayCa.configMap, defaultMode: 0o444, items: [{ key: cluster.gitGatewayCa.key, path: "ca.crt" }] } };
+  const caMount = { name: "git-gateway-ca", mountPath: "/etc/git-gateway-ca", readOnly: true };
   const builderVolumes = [
     { name: "workspace", persistentVolumeClaim: { claimName: names.disk } },
     { name: "clone-home", emptyDir: { medium: "Memory", sizeLimit: "16Mi" } },
+    caVolume,
   ];
-  if (!same(builderSpec["volumes"], builderVolumes)) fail("C1", "the builder mounts something other than its disk and a memory folder");
+  if (!same(builderSpec["volumes"], builderVolumes)) fail("C1", "the builder mounts something other than its disk, a memory folder and the gateway's CA certificate");
   for (const container of arr(builderSpec["containers"]).map(obj)) {
     if (container["ports"] !== undefined) fail("C19", "the builder opens a port");
     if (!same(container["volumeMounts"], [{ name: "workspace", mountPath: WORKSPACE_PATH }])) fail("C1", "the build step, which runs the repositories' own code, mounts more than the disk");
@@ -358,8 +342,8 @@ function check({ files, fingerprint, settings, lists, cluster, proxyPort }: Chec
   const clone = cloneSteps[0];
   if (cloneSteps.length !== 1 || clone?.["name"] !== "clone") fail("C5", "the builder must have exactly one step before the build: the clone");
   if (clone?.["envFrom"] !== undefined) fail("C1", "the clone step reads variables from another object");
-  if (!same(clone?.["volumeMounts"], [{ name: "workspace", mountPath: WORKSPACE_PATH }, { name: "clone-home", mountPath: "/tmp/clone-home" }])) {
-    fail("C1", "the clone step mounts more than the disk and its memory folder");
+  if (!same(clone?.["volumeMounts"], [{ name: "workspace", mountPath: WORKSPACE_PATH }, { name: "clone-home", mountPath: "/tmp/clone-home" }, caMount])) {
+    fail("C1", "the clone step must mount the disk, its memory folder and the gateway's CA certificate, and nothing else");
   }
   if (!same(arr(clone?.["env"]).map((variable) => str(obj(variable)["name"])), ["BUILD_REPOS"])) fail("C5", "the clone step is given something besides its list of repositories");
 
@@ -397,8 +381,8 @@ function check({ files, fingerprint, settings, lists, cluster, proxyPort }: Chec
   const sum = (text: string): string => createHash("sha256").update(text, "utf8").digest("hex");
   if (sum(cloneScript) !== REVIEWED_SCRIPTS.clone) fail("C5", "the clone script is not the reviewed one");
   if (sum(buildScript) !== REVIEWED_SCRIPTS.build) fail("C24", "the build script is not the reviewed one");
-  // one clone, and every git call through the one fixed function that switches off logins, redirects,
-  // every transport but plain http (to the gateway), hooks and file-watch programs. The function and
+  // one clone, and every git call through the one fixed function that switches off logins, redirects, every
+  // transport but https, every certificate but the gateway CA's, hooks and file-watch programs. The function and
   // the git variables are held to their exact text: a setting with another value ("credential.helper=store")
   // or one more "-c" or GIT_ variable is refused. No ssh, no address in the script.
   const count = (piece: string): number => cloneScript.split(piece).length - 1;
@@ -406,7 +390,7 @@ function check({ files, fingerprint, settings, lists, cluster, proxyPort }: Chec
   const gatewayOnly =
     count(CLONE_GIT_FUNCTION) === 1 &&
     count(CLONE_GIT_VARIABLES) === 1 &&
-    count(" -c ") === 6 &&
+    count(" -c ") === 8 &&
     count("git_gw()") === 1 &&
     (cloneScript.match(/(?<![\w.\/-])git(?![\w-])/g) ?? []).length === 1 &&
     same(gitVariables, ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "GIT_TERMINAL_PROMPT"]);
@@ -419,6 +403,8 @@ function check({ files, fingerprint, settings, lists, cluster, proxyPort }: Chec
     fail("C24", "the build does not check, after its last command, that the disk holds only the profile's folders");
   }
   if (obj(job?.["spec"])["activeDeadlineSeconds"] !== cluster.buildTimeoutSeconds) fail("C18", "the builder has no maximum build time, or not the platform's");
+  // removed by itself, it would be made and run again by the next apply of the deploy repo
+  if (!same(Object.keys(obj(job?.["spec"])).sort(), ["activeDeadlineSeconds", "backoffLimit", "template"])) fail("C18", "the builder Job sets something a generated Job does not have (a time after which it is removed, a schedule, parallel runs)");
 
   // ── C25: the build note: on the builder Job only, for that Job, exactly the profile's repos ──
   const note = readUnverifiedGitBuildNote(obj(obj(job?.["metadata"])["annotations"])[BUILD_NOTE_ANNOTATION]);
@@ -459,6 +445,7 @@ function check({ files, fingerprint, settings, lists, cluster, proxyPort }: Chec
   }
   if (nameOf(template) !== names.template || nameOf(template) !== profile.template) fail("C8", "the template's name is not the one the profile names");
   if (obj(template?.["spec"])["networkPolicyManagement"] !== "Unmanaged") fail("C21", 'the template does not set network management to "Unmanaged"');
+  if (obj(template?.["spec"])["envVarsInjectionPolicy"] !== "Disallowed") fail("C15", "the template lets a claim add variables to the sandbox");
   if (!same(obj(warmPool?.["spec"]), { replicas: settings.warmCount, sandboxTemplateRef: { name: names.template } }) || settings.warmCount > lists.warmCount.max) {
     fail("C8", "the warm pool does not point at this template with the requested count");
   }
@@ -472,50 +459,99 @@ function check({ files, fingerprint, settings, lists, cluster, proxyPort }: Chec
   if (!same(ports.map((port) => port["containerPort"]).sort((a, b) => Number(a) - Number(b)), wantedPorts) || ports.some((port) => Object.keys(port).length !== 1)) {
     fail("C7", "the sandbox opens a port that is not the workspace server's or one named in the request");
   }
-  if (!same(workspace?.["envFrom"], [{ configMapRef: { name: cluster.gitGatewayConfigMap } }])) fail("C5", "the sandbox does not take its git settings from the gateway's own ConfigMap, and only from it");
-  const bootVolume = arr(obj(sandboxPod["spec"])["volumes"]).map(obj);
-  if (bootVolume.length !== 1 || !same(Object.keys(bootVolume[0]!).sort(), ["configMap", "name"]) || obj(bootVolume[0]!["configMap"])["name"] !== names.bootSteps) {
-    fail("C1", "a sandbox mounts something other than its boot script");
+  // git in a sandbox: every address form of every host the gateway serves is sent to the gateway, and nothing else is set
+  const gitVariablesOf = arr(workspace?.["env"]).map(obj).filter((variable) => str(variable["name"]).startsWith("GIT_"));
+  const rewrites = cluster.gatewayGitHosts.flatMap((host) => [`git@${host}:`, `https://${host}/`, `ssh://git@${host}/`].map((from) => [`url.${gatewayBase}/${host}/.insteadOf`, from]));
+  const wantedGit = [
+    { name: "GIT_SSL_CAINFO", value: "/etc/git-gateway-ca/ca.crt" },
+    { name: "GIT_CONFIG_COUNT", value: String(rewrites.length) },
+    ...rewrites.flatMap(([key, value], index) => [{ name: `GIT_CONFIG_KEY_${index}`, value: key }, { name: `GIT_CONFIG_VALUE_${index}`, value }]),
+  ];
+  if (!same(gitVariablesOf, wantedGit)) fail("C5", "the sandbox's git settings do not send every address of every git host to the gateway, under the gateway's certificate, and do nothing else");
+  const bootVolume = { name: "prebake", configMap: { name: names.bootSteps, defaultMode: 0o555, items: [{ key: "prebake.sh", path: "prebake.sh" }] } };
+  const bootMount = { name: "prebake", mountPath: "/etc/sandbox", readOnly: true };
+  if (!same(obj(sandboxPod["spec"])["volumes"], [bootVolume, caVolume]) || !same(workspace?.["volumeMounts"], [bootMount, caMount, { name: "workspace", mountPath: WORKSPACE_PATH }])) {
+    fail("C1", "a sandbox mounts something other than its boot script, the gateway's CA certificate and its own disk");
   }
   if (!same(Object.keys(obj(workspace?.["readinessProbe"])).filter((key) => /^(?:exec|httpGet|grpc|tcpSocket)$/.test(key)), ["tcpSocket"])) fail("C9", "the sandbox's readiness check does more than look at its port");
   const boot = obj(bootSteps?.["data"]);
   if (sum(str(boot["prebake.sh"])) !== REVIEWED_SCRIPTS.boot) fail("C5", "the boot script is not the reviewed one");
   if (!same(Object.keys(boot), ["prebake.sh"]) || FETCHES.test(str(boot["prebake.sh"]))) fail("C5", "the boot script fetches code or holds an extra file; git goes through the gateway after the claim");
 
-  // ── C3, C6, C16: the one network object and the proxy's list ───────────────
+  // ── C3, C4, C6: the two network rules, complete and held to their exact content ──
+  const podsOf = (service: { namespace: string; podLabels: Record<string, string> }): Obj => ({
+    namespaceSelector: { matchLabels: { "kubernetes.io/metadata.name": service.namespace } },
+    podSelector: { matchLabels: service.podLabels },
+  });
+  const open = (service: { namespace: string; podLabels: Record<string, string> }, port: number): Obj => ({ to: [podsOf(service)], ports: [{ port, protocol: "TCP" }] });
+  const wantedEgress = (port: number | null): Obj[] => [
+    open(gitGateway, gitGateway.podPort),
+    ...(npmMirror ? [open(npmMirror, npmMirror.podPort)] : []),
+    ...(port === null ? [] : [open(proxy, port)]),
+  ];
+  const ruleFor = (name: string): Obj => obj(policies.find((policy) => nameOf(policy) === name)?.["spec"]);
+  const sandboxRule = {
+    podSelector: { matchLabels: { [ENVIRONMENT_LABEL]: env, [cluster.egressLabel]: `env-${env}` } },
+    policyTypes: ["Ingress", "Egress"],
+    ingress: [{ from: [podsOf(router)] }],
+    egress: wantedEgress(sandboxPort),
+  };
+  const builderRule = {
+    podSelector: { matchLabels: { [ENVIRONMENT_LABEL]: env, [BUILDER_LABEL]: "true", [cluster.egressLabel]: `bake-${env}` } },
+    policyTypes: ["Ingress", "Egress"],
+    egress: wantedEgress(builderPort),
+  };
+  if (!same(ruleFor(names.networkRule), sandboxRule)) fail("C3", "the sandboxes' network rule must let in the router alone, and let out only to the git gateway, the npm mirror if there is one, and this environment's own proxy port");
+  if (!same(ruleFor(names.builderNetworkRule), builderRule)) fail("C3", "the builder's network rule must let nothing in, and let out only to the git gateway, the npm mirror if there is one, and the builder's own proxy port");
+
+  // ── C6, C16: the lines for the proxy: one port and one list of exact names for each of the two pods ──
+  const textOf = (file: string): string => files.find((entry) => entry.path === `${env}/${file}`)?.content ?? "";
   if (internet) {
-    const wantedPolicy = {
-      podSelector: { matchLabels: { [ENVIRONMENT_LABEL]: env } },
-      policyTypes: ["Egress"],
-      egress: [{ to: [{ podSelector: { matchLabels: proxy.podLabels } }], ports: [{ port: proxyPort, protocol: "TCP" }] }],
-    };
-    if (nameOf(policy) !== names.networkAddOn || !same(obj(policy?.["spec"]), wantedPolicy)) {
-      fail("C3", "the network add-on must open one port, this environment's, to the proxy's pods, for this environment's pods, and nothing else");
+    if (proxyPort === null || proxyPort < cluster.proxyPorts.from || proxyPort + 1 > cluster.proxyPorts.to) fail("C6", "the proxy ports are not two of the platform's range");
+    const wantedClasses = [
+      ...(sandboxPort === null ? [] : [{ name: `env-${env}`, port: sandboxPort, portName: `env-${sandboxPort}`, sites }]),
+      ...(builderPort === null ? [] : [{ name: `bake-${env}`, port: builderPort, portName: `bake-${builderPort}`, sites: builderSites }]),
+    ];
+    const lines = (text: string): string[] => text.replace(/\n$/, "").split("\n").filter((line) => !/^# [\x20-\x7e]*$/.test(line));
+    const configLines = wantedClasses.flatMap(({ name, port, sites: allowed }) => {
+      const id = name.replaceAll("-", "_");
+      return [
+        `http_port ${port} name=${name}`,
+        `acl tpl_${id} myportname ${name}`,
+        `acl dst_${id} dstdomain -n ${allowed.join(" ")}`,
+        `http_access allow CONNECT SSL_ports tpl_${id} dst_${id}`,
+      ];
+    });
+    if (!same(lines(textOf("proxy-config-lines.txt")), configLines)) fail("C6", "the proxy's lines must give each of the two pods one port and exactly the sites the request names for it, and nothing else");
+    if (!same(lines(textOf("proxy-service-lines.txt")), wantedClasses.map(({ port, portName }) => `- { name: "${portName}", port: ${port}, targetPort: ${port}, protocol: "TCP" }`))) {
+      fail("C6", "the lines for the proxy's Service must open this environment's ports and nothing else");
     }
-    if (proxyPort === null || proxyPort < cluster.proxyPorts.from || proxyPort > cluster.proxyPorts.to) fail("C6", "the proxy port is not one of the platform's range");
-    const data = obj(proxyList?.["data"]);
-    const listed = str(data["allow_hosts.txt"]).replace(/\n$/, "").split("\n");
-    const refused = [...lists.refusedInternetHosts, ...cluster.gatewayGitHosts];
-    if (!same(Object.keys(data).sort(), ["allow_hosts.txt", "port"]) || data["port"] !== String(proxyPort)) fail("C6", "the proxy list must hold the site names and this environment's port, and nothing else");
     // "<service>.<namespace>" is a name the cluster's own DNS answers
-    const namespaces = [cluster.namespace, ...[gitGateway, npmMirror, proxy].flatMap((service) => service.hostnames.map((name) => name.split(".")[1] ?? ""))].filter(Boolean);
-    for (const site of listed) {
-      if (isInsideName(site, namespaces)) fail("C16", "the proxy list holds a name that can lead to an inside service or address");
-      if (!DOMAIN_PATTERN.test(site) || INSIDE_SUFFIXES.some((suffix) => site.endsWith(suffix))) fail("C16", "the proxy list holds a line that is not one exact outside site name (a wildcard, an address, a port or an inside name)");
-      if (refused.some((host) => site === host || site.endsWith(`.${host}`))) fail("C6", "the proxy list holds a git host; git goes through the gateway only");
+    const namespaces = [cluster.namespace, gitGateway.namespace, proxy.namespace, router.namespace, ...(npmMirror ? [npmMirror.namespace] : [])];
+    for (const site of builderSites) {
+      if (isInsideName(site, namespaces)) fail("C16", "the site list holds a name that can lead to an inside service or address");
+      if (!DOMAIN_PATTERN.test(site) || INSIDE_SUFFIXES.some((suffix) => site.endsWith(suffix))) fail("C16", "the site list holds a line that is not one exact outside site name (a wildcard, an address, a port or an inside name)");
+      if (cluster.gatewayGitHosts.some((host) => site === host || site.endsWith(`.${host}`))) fail("C6", "the site list holds a git host; git goes through the gateway only");
     }
-    if (!same(listed, domains)) fail("C6", "the proxy list is not exactly the sites the request names");
+    if (sites.some((site) => isRefusedSite(site, lists))) fail("C6", "the sandboxes' site list holds a host that is closed to sandboxes");
   } else if (proxyPort !== null) {
     fail("C6", "an environment with no internet holds a proxy port");
   }
 
-  // ── C23: the nightly test only looks at files ──────────────────────────────
-  const smoke = files.find((file) => file.path === `${env}/smoke-${env}.sh`)?.content ?? "";
-  if (!smoke.split("\n").every((line) => SMOKE_LINES.some((shape) => shape.test(line)))) {
-    fail("C23", "the nightly test does more than file checks; it must run nothing from the disk and need no Secret");
+  // ── C26: the deploy repo fills in only what the platform wrote ──────────────
+  const fromPlatform = new Set([...JSON.stringify(cluster).matchAll(PLACEHOLDER_PATTERN)].map((match) => match[0]));
+  for (const file of files) {
+    for (const [whole] of file.content.matchAll(PLACEHOLDER_PATTERN)) {
+      if (!fromPlatform.has(whole) && placeholderIn(whole, lists.placeholderWords)) fail("C26", `${file.path} holds "${whole}", which the deploy repo would fill in and the platform did not write`);
+    }
   }
-  if (!sameSet(folders, smoke.match(/^for r in (.*); do$/m)?.[1]?.split(" ").map((folder) => folder.replace(/'/g, "")) ?? [])) {
-    fail("C23", "the nightly test does not check exactly the profile's folders");
-  }
+  const typed: string[] = [];
+  const collect = (value: unknown): void => {
+    if (typeof value === "string") typed.push(value);
+    else if (Array.isArray(value)) value.forEach(collect);
+    else if (isObj(value)) Object.values(value).forEach(collect);
+  };
+  collect([settings.repos, settings.env, settings.extraBuildCommands ?? "", settings.internet.domains]);
+  if (typed.some((text) => placeholderIn(text, lists.placeholderWords))) fail("C26", "a value the person typed holds something the deploy repo would fill in");
   return problems;
 }

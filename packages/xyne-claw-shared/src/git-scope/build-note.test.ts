@@ -200,8 +200,13 @@ describe("the signature", () => {
   it("refuses a missing, empty, short or DER-encoded signature", () => {
     expect(reasonOf(check(`${h}.${p}`))).toBe("malformed");
     expect(reasonOf(check(`${h}.${p}.`))).toBe("malformed");
-    // cut mid-byte: no longer strict base64url, so it is refused before any key is looked at
-    expect(reasonOf(check(`${h}.${p}.${s.slice(0, -4)}`))).toBe("malformed");
+    // cut mid-byte: refused as text before any key is looked at. 85 characters can never be
+    // base64url (no encoder writes a length of 4n+1)...
+    expect(reasonOf(check(`${h}.${p}.${s.slice(0, -1)}`))).toBe("malformed");
+    // ...and 82 whose last character carries set leftover bits ("B" = 000001) is another
+    // spelling of 61 bytes. Both are fixed, not random: a plain cut of a random signature
+    // leaves zero bits one time in 16, and that spelling is canonical.
+    expect(reasonOf(check(`${h}.${p}.${s.slice(0, -5)}B`))).toBe("malformed");
     // a clean 63 bytes instead of 64: well formed, but not a signature
     const short = Buffer.from(s, "base64url").subarray(0, 63).toString("base64url");
     expect(reasonOf(check(`${h}.${p}.${short}`))).toBe("bad-signature");

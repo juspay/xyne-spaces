@@ -3,7 +3,6 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { readUnverifiedGitBuildNote, templateRuleProblem, verifyGitBuildNote } from "xyne-claw-shared";
 import { BUILD_NOTE_ANNOTATION, PREVIEW_BUILD_NOTE_KID, buildNoteOf, signEnvironmentBuildNote } from "./build-note.js";
-import { builderFilePath } from "./generate.js";
 import { parseSandboxEnvironmentPlatform } from "./platform.js";
 import {
   approveRequest,
@@ -168,13 +167,13 @@ describe("sandbox environment requests", () => {
     const approved = await approveRequest(db.store, PLATFORM, "admin", request.id, TEST_NOTE_KEY);
 
     expect(approved).toMatchObject({ status: "approved", proxyPort: 3200 });
-    expect(approved.files!.map((file) => file.path)).toContain("acme-web/05-sandbox-template-acme-web.yaml");
+    expect(approved.files!.map((file) => file.path)).toContain("acme-web/k8s/golden/sandboxes/SandboxTemplate.acme-web-workspace-template.yaml");
     // the saved copy is the one that was shown before approval: same request, same fingerprint, same bytes,
     // except the build note, which approval alone signs with a key a gateway trusts
     expect(preview).toMatchObject({ ok: true, fingerprint: approved.filesFingerprint });
     const { files } = await approvedFiles(db.store, request.id);
     const shown = preview && preview.ok ? preview.files : [];
-    const builderPath = builderFilePath("acme-web");
+    const builderPath = "acme-web/k8s/bake/sandboxes/Job.acme-web-golden-builder.yaml";
     expect(shown.filter((file) => file.path !== builderPath)).toEqual(files.filter((file) => file.path !== builderPath));
     const noteless = (content: string) => {
       const job = parse(content);
@@ -231,11 +230,14 @@ describe("sandbox environment requests", () => {
     const b = await submitRequest(db.store, PLATFORM, "asker", testSettings({ name: "acme-api" }));
     const c = await submitRequest(db.store, PLATFORM, "asker", testSettings({ name: "acme-docs", internet: { packageManagers: false, domains: [] } }));
     expect((await approveRequest(db.store, PLATFORM, "admin", a.id, TEST_NOTE_KEY)).proxyPort).toBe(3200);
-    expect((await approveRequest(db.store, PLATFORM, "admin", b.id, TEST_NOTE_KEY)).proxyPort).toBe(3201);
+    expect((await approveRequest(db.store, PLATFORM, "admin", b.id, TEST_NOTE_KEY)).proxyPort).toBe(3202);
     const offline = await approveRequest(db.store, PLATFORM, "admin", c.id, TEST_NOTE_KEY);
     expect(offline.proxyPort).toBeNull();
     expect(offline.files!.map((file) => file.path).some((path) => path.includes("egress-proxy"))).toBe(false);
-    expect(nextProxyPort({ from: 1, to: 2 }, [1, 2])).toBeNull();
+    // two ports each: the second one is the builder's
+    expect(nextProxyPort({ from: 1, to: 5 }, [1])).toBe(3);
+    expect(nextProxyPort({ from: 1, to: 5 }, [1, 3])).toBeNull();
+    expect(nextProxyPort({ from: 2, to: 6 }, [1])).toBe(3);
   });
 
   it("refuses an approval when claw-auth has no signing key, and writes nothing", async () => {
@@ -376,7 +378,7 @@ describe("the security rules of a request", () => {
     const request = await submitRequest(db.store, platform, "asker", testSettings({ internet: { packageManagers: false, domains: ["code.example.org"] } }));
     const detail = await requestDetail(db.store, platform, request.id);
     expect(detail.preview).toMatchObject({ ok: false });
-    expect(detail.preview && !detail.preview.ok ? detail.preview.problems.join("\n") : "").toContain("C6: the proxy list holds a git host");
+    expect(detail.preview && !detail.preview.ok ? detail.preview.problems.join("\n") : "").toContain("C6: the site list holds a git host");
     await expect(approveRequest(db.store, platform, "admin", request.id, TEST_NOTE_KEY)).rejects.toThrow("do not pass the security checklist");
     expect(db.live).toEqual([]);
     expect(db.requests[0]).toMatchObject({ status: "pending", files: null });
@@ -400,17 +402,22 @@ describe("the security rules of a request", () => {
 
     expect(await verifyFiles(db.store, request.id, sent)).toMatchObject({ ok: true });
     // full paths work as well as bare names
-    expect((await verifyFiles(db.store, request.id, files.map((file) => ({ path: `claw-deployments/kata-infra/${file.path}`, sha256: file.sha256 })))).ok).toBe(true);
+    expect((await verifyFiles(db.store, request.id, files.map((file) => ({ path: `stacks/example/${file.path}`, sha256: file.sha256 })))).ok).toBe(true);
 
     const edited = sent.map((file, index) => (index === 4 ? { ...file, sha256: "0".repeat(64) } : file));
     const afterEdit = await verifyFiles(db.store, request.id, edited);
     expect(afterEdit.ok).toBe(false);
     expect(afterEdit.files.filter((file) => file.status !== "same")).toEqual([{ file: sent[4]!.path, status: "changed" }]);
 
-    const afterDrop = await verifyFiles(db.store, request.id, sent.slice(1));
-    expect(afterDrop.files.filter((file) => file.status !== "same")).toEqual([{ file: sent[0]!.path, status: "missing" }]);
+    const afterDrop = await verifyFiles(db.store, request.id, sent.filter((_, index) => index !== 1));
+    expect(afterDrop.files.filter((file) => file.status !== "same")).toEqual([{ file: sent[1]!.path, status: "missing" }]);
 
-    // a file added to the folder is applied with it, so it is not "fine"
+    // the notes and the proxy's lines never reach the deploy repo, so only the objects have to be there
+    const objectsOnly = await verifyFiles(db.store, request.id, sent.filter((file) => file.path.endsWith(".yaml")));
+    expect(objectsOnly).toMatchObject({ ok: true });
+    expect(objectsOnly.files).toHaveLength(8);
+
+    // one more file of this environment is applied with the others, so it is not "fine"
     const afterAdd = await verifyFiles(db.store, request.id, [...sent, { path: "99-open-everything.yaml", sha256: "1".repeat(64) }]);
     expect(afterAdd.ok).toBe(false);
     expect(afterAdd.files.at(-1)).toEqual({ file: "99-open-everything.yaml", status: "unknown" });
@@ -427,7 +434,7 @@ describe("renewing an approved environment's build note", () => {
     db = memoryStore();
   });
   const DAY = 86_400;
-  const builderPath = builderFilePath("acme-web");
+  const builderPath = "acme-web/k8s/bake/sandboxes/Job.acme-web-golden-builder.yaml";
   const savedFiles = () => (db.requests[0]!.files as unknown as Array<{ path: string; content: string; sha256: string }>).map((file) => ({ ...file }));
   const savedNote = () => buildNoteOf(savedFiles().find((file) => file.path === builderPath)!.content);
   const approved = async () => {
@@ -458,7 +465,7 @@ describe("renewing an approved environment's build note", () => {
     expect(verifyGitBuildNote(note.token, { keys: TEST_NOTE_PUBLIC_KEYS, expected: { job: "acme-web-golden-builder", namespace: "sandboxes" }, now: now + 60 })).toMatchObject({ ok: true });
     // whoever applies the files sees that the builder file is the one to replace
     const check = await verifyFiles(db.store, before.id, filesBefore.map((file) => ({ path: file.path, sha256: file.sha256 })));
-    expect(check.files.filter((verdict) => verdict.status !== "same")).toEqual([{ file: "02-acme-web-golden-builder-job.yaml", status: "changed" }]);
+    expect(check.files.filter((verdict) => verdict.status !== "same")).toEqual([{ file: "Job.acme-web-golden-builder.yaml", status: "changed" }]);
     expect((await verifyFiles(db.store, before.id, filesAfter.map((file) => ({ path: file.path, sha256: file.sha256 })))).ok).toBe(true);
   });
 

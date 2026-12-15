@@ -18,9 +18,9 @@ import type { GitScopeSigningKey } from "../git-scope-signing.js";
 import { parseRepoSetupConfig, templateDiskRecord } from "../sandbox-repo-configs.js";
 import { BUILD_NOTE_ANNOTATION, buildNoteOf, previewBuildNoteKey, signEnvironmentBuildNote } from "./build-note.js";
 import { checklistProblems } from "./checklist.js";
-import { GenerationRefused, builderFilePath, generateEnvironmentFiles, type GeneratedFile, type GeneratedSet } from "./generate.js";
+import { GenerationRefused, generateEnvironmentFiles, isBuilderFile, isDeployFile, type GeneratedFile, type GeneratedSet } from "./generate.js";
 import type { SandboxEnvironmentPlatform } from "./platform.js";
-import { allowedDomains, environmentNames, parseEnvironmentSettings, profileFromSettings, resolveRepos, type EnvironmentSettings } from "./settings.js";
+import { builderAllowedDomains, environmentNames, parseEnvironmentSettings, profileFromSettings, resolveRepos, type EnvironmentSettings } from "./settings.js";
 
 /**
  * A sandbox environment request, from the form to the live profile:
@@ -93,6 +93,7 @@ export interface RequestView {
   reviewedAt: Date | null;
   reviewNote: string | null;
   createdAt: Date;
+  /** The first of the environment's two proxy ports: its sandboxes', the next one is its builder's. */
   proxyPort: number | null;
   filesFingerprint: string | null;
   /** The files kept with an approved request: path, checksum and size. The content comes from the files route. */
@@ -111,7 +112,7 @@ function storedFiles(row: RequestRow): GeneratedFile[] | null {
 
 /** The end of the build note in an approved request's saved builder file, or null. */
 function buildNoteExpiry(row: RequestRow): string | null {
-  const builder = row.status === "approved" ? storedFiles(row)?.find((file) => file.path === builderFilePath(row.key)) : undefined;
+  const builder = row.status === "approved" ? storedFiles(row)?.find((file) => isBuilderFile(file.path, row.key)) : undefined;
   const note = builder ? buildNoteOf(builder.content) : null;
   return note?.ok ? new Date(note.payload.exp * 1000).toISOString() : null;
 }
@@ -190,10 +191,13 @@ function settingsOrRefuse(input: unknown, platform: SandboxEnvironmentPlatform):
   return parsed.settings;
 }
 
-/** The lowest port of the platform's range that no approved environment holds. */
+/**
+ * The lowest two neighbouring ports of the platform's range that no approved environment holds, by the first of
+ * them. `used` holds the first port of every approved environment; the one after it is taken too.
+ */
 export function nextProxyPort(range: { from: number; to: number }, used: readonly number[]): number | null {
-  const taken = new Set(used);
-  for (let port = range.from; port <= range.to; port += 1) if (!taken.has(port)) return port;
+  const taken = new Set(used.flatMap((port) => [port, port + 1]));
+  for (let port = range.from; port + 1 <= range.to; port += 1) if (!taken.has(port) && !taken.has(port + 1)) return port;
   return null;
 }
 
@@ -227,7 +231,7 @@ async function generate(
   const { lists, cluster } = platform;
   if (!lists || !cluster) throw new GenerationRefused(["the platform's values are not filled in"]);
   let proxyPort: number | null = null;
-  if (allowedDomains(settings, lists).length > 0) {
+  if (builderAllowedDomains(settings, lists).length > 0) {
     proxyPort = row.proxyPort ?? nextProxyPort(cluster.proxyPorts, await store.usedProxyPorts());
     if (proxyPort === null) throw new GenerationRefused(["internet: every proxy port of the platform's range is in use"]);
   }
@@ -380,8 +384,7 @@ export async function renewBuildNote(
   if (!platform.cluster) {
     throw badRequest(`The build note cannot be renewed until the platform's cluster values are filled in:\n${platform.clusterProblems.join("\n")}`);
   }
-  const path = builderFilePath(row.key);
-  const builder = files.find((file) => file.path === path);
+  const builder = files.find((file) => isBuilderFile(file.path, row.key));
   const saved = builder ? buildNoteOf(builder.content) : null;
   if (!builder || !saved?.ok) {
     throw badRequest("The saved builder file has no build note to renew: it was approved before builders fetched through the git gateway. Approve a new environment instead.");
@@ -425,7 +428,7 @@ export async function renewBuildNote(
   if (!isDeepStrictEqual(parse(content), before)) throw badRequest("Renewing the note would change more than the note; it is not renewed.");
 
   const renewed = files.map((file) =>
-    file.path === path ? { path, content, sha256: createHash("sha256").update(content, "utf8").digest("hex") } : file,
+    file === builder ? { path: file.path, content, sha256: createHash("sha256").update(content, "utf8").digest("hex") } : file,
   );
   if (!(await store.replaceFiles({ id: row.id, files: renewed as unknown as Prisma.InputJsonValue, updatedAt: row.updatedAt }))) {
     throw conflict("The request changed a moment ago; nothing was written. Renew again.");
@@ -444,7 +447,7 @@ export async function approvedFiles(store: RequestStore, id: string): Promise<{ 
 }
 
 export interface FileVerdict {
-  /** The file's name inside the environment's folder. */
+  /** The file's name, without its folder. */
   file: string;
   /** same: as saved · changed: other content · missing: not sent · unknown: sent, but not a file of the saved set */
   status: "same" | "changed" | "missing" | "unknown";
@@ -452,11 +455,12 @@ export interface FileVerdict {
 
 /**
  * Are these the files that were approved? Takes the name and SHA-256 of each
- * file someone is about to add to the deploy repo (or already has there) and
- * compares them with the copy saved with the approved request. Every saved
- * file must be there unchanged, and no other file: a file added to the folder
- * is applied with it. This is the check on what reaches git; nothing here
- * looks at the cluster.
+ * of this environment's files in the deploy repo (or about to be added to it)
+ * and compares them with the copy saved with the approved request. Every
+ * object file must be there unchanged, and no other file of this environment:
+ * the screen sends every file that carries its label. The notes and the lines
+ * for the proxy are not added to the deploy repo, so they may be left out.
+ * This is the check on what reaches git; nothing here looks at the cluster.
  */
 export async function verifyFiles(store: RequestStore, id: string, submitted: unknown): Promise<{ ok: boolean; fingerprint: string | null; files: FileVerdict[] }> {
   const { row, files } = await approvedFiles(store, id);
@@ -468,7 +472,7 @@ export async function verifyFiles(store: RequestStore, id: string, submitted: un
     (entry as { path: string }).path.length <= 300 &&
     /^[a-fA-F0-9]{64}$/.test(String((entry as { sha256?: unknown }).sha256));
   if (!entries || entries.length === 0 || entries.length > 100 || !entries.every(valid)) {
-    throw badRequest("files must be a list of { path, sha256 } with the SHA-256 of each file in the environment's folder");
+    throw badRequest("files must be a list of { path, sha256 } with the SHA-256 of each of the environment's files");
   }
   const base = (path: string): string => path.slice(path.lastIndexOf("/") + 1);
   const sent = new Map<string, string>();
@@ -478,9 +482,10 @@ export async function verifyFiles(store: RequestStore, id: string, submitted: un
   }
   const saved = new Set(files.map((file) => base(file.path)));
   const verdicts: FileVerdict[] = [
-    ...files.map((file): FileVerdict => {
+    ...files.flatMap((file): FileVerdict[] => {
       const checksum = sent.get(base(file.path));
-      return { file: base(file.path), status: checksum === undefined ? "missing" : checksum === file.sha256 ? "same" : "changed" };
+      if (checksum === undefined) return isDeployFile(file.path) ? [{ file: base(file.path), status: "missing" }] : [];
+      return [{ file: base(file.path), status: checksum === file.sha256 ? "same" : "changed" }];
     }),
     ...[...sent.keys()].filter((file) => !saved.has(file)).map((file): FileVerdict => ({ file, status: "unknown" })),
   ];

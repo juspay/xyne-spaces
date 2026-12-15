@@ -18,7 +18,7 @@ vi.mock("../lib/sandbox-environment/requests.js", () => ({
   renewBuildNote: vi.fn(async (...args: unknown[]) => (calls.renew.push(args), { ...view, buildNoteExpiresAt: "2027-03-15T00:00:00.000Z", previousBuildNoteExpiresAt: "2027-01-01T00:00:00.000Z" })),
   approvedFiles: vi.fn(async () => ({
     row: { key: "acme-web", filesFingerprint: "f".repeat(64), reviewedAt: new Date("2026-12-14T00:00:00Z"), updatedAt: new Date("2026-12-14T00:00:00Z") },
-    files: [{ path: "acme-web/01-acme-web-golden-pvc.yaml", content: "kind: PersistentVolumeClaim\n", sha256: "0".repeat(64) }],
+    files: [{ path: "acme-web/PersistentVolumeClaim.acme-web-golden-pvc.yaml", content: "kind: PersistentVolumeClaim\n", sha256: "0".repeat(64) }],
   })),
 }));
 vi.mock("../lib/sandbox-environment/platform.js", () => ({ loadSandboxEnvironmentPlatform: vi.fn(async () => "PLATFORM") }));
@@ -84,7 +84,7 @@ describe("sandbox environment request routes", () => {
   });
 
   it("checks files by the request's id and the list that was sent", async () => {
-    const files = [{ path: "01-acme-web-golden-pvc.yaml", sha256: "0".repeat(64) }];
+    const files = [{ path: "PersistentVolumeClaim.acme-web-golden-pvc.yaml", sha256: "0".repeat(64) }];
     const res = await post("/req-1/verify", { files, fingerprint: "ignored" });
     expect(await res.json()).toMatchObject({ data: { ok: true } });
     expect(calls.verify).toEqual([[{}, "req-1", files]]);
@@ -104,6 +104,6 @@ describe("sandbox environment request routes", () => {
     expect(res.headers.get("content-disposition")).toBe('attachment; filename="acme-web-sandbox-environment.tar"');
     expect(res.headers.get("cache-control")).toBe("no-store");
     const bytes = Buffer.from(await res.arrayBuffer());
-    expect(bytes.subarray(0, 100).toString("utf8").replace(/\0.*$/, "")).toBe("01-acme-web-golden-pvc.yaml");
+    expect(bytes.subarray(0, 100).toString("utf8").replace(/\0.*$/, "")).toBe("PersistentVolumeClaim.acme-web-golden-pvc.yaml");
   });
 });

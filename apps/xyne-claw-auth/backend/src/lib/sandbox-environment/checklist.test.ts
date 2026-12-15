@@ -5,7 +5,7 @@ import { BUILD_NOTE_ANNOTATION } from "./build-note.js";
 import { checklistProblems } from "./checklist.js";
 import { BUILDER_LABEL, ENVIRONMENT_LABEL, FINGERPRINT_ANNOTATION, generateEnvironmentFiles, type GeneratedFile } from "./generate.js";
 import type { EnvironmentSettings } from "./settings.js";
-import { TEST_CLUSTER, TEST_LISTS, testBuildNote, testSettings } from "./test-fixtures.js";
+import { TEST_CLUSTER, TEST_LISTS, TEST_NPM_MIRROR, testBuildNote, testSettings } from "./test-fixtures.js";
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- the tests reach into generated YAML to break one thing at a time */
 
@@ -32,21 +32,26 @@ function generated(settings: EnvironmentSettings = testSettings(), proxyPort: nu
     set.files.map((entry) => {
       if (!entry.path.endsWith(file)) return entry;
       const content = change(entry.content);
+      if (content === entry.content) throw new Error(`the test's edit of ${file} changed nothing`);
       return { path: entry.path, content, sha256: sha(content) };
     });
   return { set, problems, withObject, withText };
 }
 
-const TEMPLATE = "05-sandbox-template-acme-web.yaml";
-const BUILDER = "02-acme-web-golden-builder-job.yaml";
-const POLICY = "07-acme-web-egress-proxy-networkpolicy.yaml";
-const SITES = "08-acme-web-egress-proxy-list-cm.yaml";
+const TEMPLATE = "SandboxTemplate.acme-web-workspace-template.yaml";
+const BUILDER = "Job.acme-web-golden-builder.yaml";
+const DISK = "PersistentVolumeClaim.acme-web-golden-pvc.yaml";
+const BOOT = "ConfigMap.prebake-acme-web.yaml";
+const POLICY = "NetworkPolicy.sandbox-egress-env-acme-web.yaml";
+const BUILDER_POLICY = "NetworkPolicy.sandbox-egress-bake-acme-web.yaml";
+const SITES = "proxy-config-lines.txt";
+const PORTS = "proxy-service-lines.txt";
 const sandbox = (object: any): any => object.spec.podTemplate.spec;
 const builder = (object: any): any => object.spec.template.spec;
 const setEnv = (container: any, name: string, value: string): void => {
   container.env.find((variable: any) => variable.name === name).value = value;
 };
-const GATEWAY = "http://git-gateway.gateway.svc.cluster.local:8080";
+const GATEWAY = "https://{name:git_gateway}";
 const reposOf = (o: any): any => builder(o).initContainers[0].env.find((variable: any) => variable.name === "BUILD_REPOS");
 const cloneScript = (o: any, change: (script: string) => string): void => {
   builder(o).initContainers[0].command[2] = change(builder(o).initContainers[0].command[2]);
@@ -66,24 +71,13 @@ describe("security checklist for a generated set", () => {
     ).toEqual([]);
   });
 
-  it("passes when two platform services sit behind one address, and still refuses a name that is not a fixed one there", () => {
-    const { services } = TEST_CLUSTER;
-    const { address } = services.gitGateway;
-    const cluster = { ...TEST_CLUSTER, services: { ...services, npmMirror: { ...services.npmMirror, address } } };
+  it("passes with an npm mirror in the cluster, and with no image digest in sight when the deploy repo holds it", () => {
     const settings = testSettings();
-    const set = generateEnvironmentFiles({ settings, lists: TEST_LISTS, cluster, requestId: "req-1", proxyPort: PORT, buildNote: testBuildNote(settings) });
-    const check = (files: GeneratedFile[]): string[] => checklistProblems({ files, fingerprint: set.fingerprint, settings, lists: TEST_LISTS, cluster, proxyPort: PORT });
-    expect(check(set.files)).toEqual([]);
-    // an extra name on that same address is still refused
-    const files = set.files.map((file) => {
-      if (!file.path.endsWith(BUILDER)) return file;
-      const docs = parseAllDocuments(file.content).map((doc) => doc.toJS());
-      builder(docs[0]).hostAliases.push({ ip: address, hostnames: ["kubernetes.default.svc"] });
-      const header = file.content.slice(0, file.content.indexOf("apiVersion:"));
-      const content = header + docs.map((doc) => stringify(doc)).join("---\n");
-      return { ...file, content, sha256: sha(content) };
-    });
-    expect(check(files).some((problem) => problem.startsWith("C4: the builder pod's hosts file"))).toBe(true);
+    const images = { golden: "registry.example.net/{project_id}/{name:image_golden}" };
+    for (const cluster of [{ ...TEST_CLUSTER, services: { ...TEST_CLUSTER.services, npmMirror: TEST_NPM_MIRROR } }, { ...TEST_CLUSTER, images }]) {
+      const set = generateEnvironmentFiles({ settings, lists: TEST_LISTS, cluster, requestId: "req-1", proxyPort: PORT, buildNote: testBuildNote(settings) });
+      expect(checklistProblems({ files: set.files, fingerprint: set.fingerprint, settings, lists: TEST_LISTS, cluster, proxyPort: PORT })).toEqual([]);
+    }
   });
 
   const broken: Array<[rule: string, what: string, files: (g: ReturnType<typeof generated>) => GeneratedFile[]]> = [
@@ -98,19 +92,19 @@ describe("security checklist for a generated set", () => {
     ["C1", "the clone step reading variables from another object", (g) => g.withObject(BUILDER, (o) => (builder(o).initContainers[0].envFrom = [{ configMapRef: { name: "git-settings" } }]))],
     ["C1", "the build step reading variables from another object", (g) => g.withObject(BUILDER, (o) => (builder(o).containers[0].envFrom = [{ configMapRef: { name: "git-settings" } }]))],
     ["C1", "a pull secret", (g) => g.withObject(TEMPLATE, (o) => (sandbox(o).imagePullSecrets = [{ name: "regcred" }]))],
-    ["C1", "a Secret object in the set", (g) => g.withObject("04-prebake-acme-web-cm.yaml", (o) => (o.kind = "Secret"))],
+    ["C1", "a Secret object in the set", (g) => g.withObject(BOOT, (o) => (o.kind = "Secret"))],
     ["C2", "the cluster token left on in a sandbox", (g) => g.withObject(TEMPLATE, (o) => (sandbox(o).automountServiceAccountToken = true))],
     ["C2", "the cluster token not switched off in the builder", (g) => g.withObject(BUILDER, (o) => delete builder(o).automountServiceAccountToken)],
-    ["C3", "a second port on the network add-on", (g) => g.withObject(POLICY, (o) => o.spec.egress[0].ports.push({ port: 443, protocol: "TCP" }))],
-    ["C3", "an ingress rule on the network add-on", (g) => g.withObject(POLICY, (o) => ((o.spec.policyTypes = ["Ingress", "Egress"]), (o.spec.ingress = [{}])))],
-    ["C3", "an add-on that selects every pod", (g) => g.withObject(POLICY, (o) => (o.spec.podSelector = {}))],
-    ["C3", "an extra file in the set", (g) => [...g.set.files, { path: "acme-web/09-extra.yaml", content: "kind: Service\n", sha256: sha("kind: Service\n") }]],
-    ["C3", "a network add-on for an environment with no internet", () => {
-      const g = generated();
-      const policy = g.set.files.find((file) => file.path.endsWith(POLICY))!;
-      const none = generated(testSettings({ internet: { packageManagers: false, domains: [] } }), null);
-      return [...none.set.files, policy];
-    }],
+    ["C3", "a second port on a network rule", (g) => g.withObject(POLICY, (o) => o.spec.egress[0].ports.push({ port: 443, protocol: "TCP" }))],
+    ["C3", "a connection into a sandbox from anywhere", (g) => g.withObject(POLICY, (o) => (o.spec.ingress = [{}]))],
+    ["C3", "a network rule that selects every pod", (g) => g.withObject(POLICY, (o) => (o.spec.podSelector = {}))],
+    ["C3", "an extra file in the set", (g) => [...g.set.files, { path: "acme-web/k8s/golden/sandboxes/Service.extra.yaml", content: "kind: Service\n", sha256: sha("kind: Service\n") }]],
+    ["C3", "no network rule for the builder", (g) => g.set.files.filter((file) => !file.path.endsWith(BUILDER_POLICY))],
+    ["C3", "a connection into the builder", (g) => g.withObject(BUILDER_POLICY, (o) => (o.spec.ingress = [{}]))],
+    ["C3", "a builder rule that leaves the way in unnamed", (g) => g.withObject(BUILDER_POLICY, (o) => (o.spec.policyTypes = ["Egress"]))],
+    ["C3", "the sandbox on the builder's proxy port", (g) => g.withObject(POLICY, (o) => (o.spec.egress[1].ports[0].port = PORT + 1))],
+    ["C3", "every pod of the gateway's namespace", (g) => g.withObject(POLICY, (o) => delete o.spec.egress[0].to[0].podSelector)],
+    ["C3", "a file that holds another object than its name says", (g) => g.withObject(DISK, (o) => (o.metadata.name = "other-golden-pvc"))],
     ["C4", "cluster DNS in a sandbox", (g) => g.withObject(TEMPLATE, (o) => ((sandbox(o).dnsPolicy = "ClusterFirst"), delete sandbox(o).dnsConfig))],
     ["C4", "a real name server", (g) => g.withObject(BUILDER, (o) => (builder(o).dnsConfig.nameservers = ["192.0.2.53"]))],
     ["C4", "one more address in the hosts file", (g) => g.withObject(TEMPLATE, (o) => sandbox(o).hostAliases.push({ ip: "192.0.2.99", hostnames: ["kubernetes.default.svc"] }))],
@@ -120,7 +114,18 @@ describe("security checklist for a generated set", () => {
     ["C5", "one more repository on the builder's clone list", (g) => g.withObject(BUILDER, (o) => (reposOf(o).value += `\nother|main|${GATEWAY}/github.com/another-org/secret-repo.git`))],
     ["C5", "another branch than the profile's", (g) => g.withObject(BUILDER, (o) => (reposOf(o).value = reposOf(o).value.replace("|main|", "|other|")))],
     ["C5", "a clone address that skips the gateway", (g) => g.withObject(BUILDER, (o) => (reposOf(o).value = reposOf(o).value.replace(`${GATEWAY}/github.com/`, "https://github.com/")))],
-    ["C5", "a clone address on another gateway", (g) => g.withObject(BUILDER, (o) => (reposOf(o).value = reposOf(o).value.replaceAll(GATEWAY, "http://git-gateway.example.org:8080")))],
+    ["C5", "a clone address on another gateway", (g) => g.withObject(BUILDER, (o) => (reposOf(o).value = reposOf(o).value.replaceAll(GATEWAY, "https://git-gateway.example.org")))],
+    ["C5", "a clone address over plain http", (g) => g.withObject(BUILDER, (o) => (reposOf(o).value = reposOf(o).value.replaceAll("https://{", "http://{")))],
+    ["C5", "a clone script that trusts every CA the image has", (g) => g.withObject(BUILDER, (o) => cloneScript(o, (script) => script.replace(" -c http.sslCAInfo=/etc/git-gateway-ca/ca.crt", "")))],
+    ["C5", "a clone script that skips the certificate check", (g) => g.withObject(BUILDER, (o) => cloneScript(o, (script) => script.replace("http.sslVerify=true", "http.sslVerify=false")))],
+    ["C5", "a clone script that allows plain http", (g) => g.withObject(BUILDER, (o) => cloneScript(o, (script) => script.replace("protocol.https.allow=always", "protocol.http.allow=always")))],
+    ["C1", "the gateway's CA mounted writable", (g) => g.withObject(BUILDER, (o) => delete builder(o).initContainers[0].volumeMounts[2].readOnly)],
+    ["C1", "the gateway's CA in the build step as well", (g) => g.withObject(BUILDER, (o) => builder(o).containers[0].volumeMounts.push({ name: "git-gateway-ca", mountPath: "/etc/git-gateway-ca", readOnly: true }))],
+    ["C1", "a CA from another ConfigMap", (g) => g.withObject(BUILDER, (o) => (builder(o).volumes[2].configMap.name = "other-ca"))],
+    ["C1", "a second file from the CA's ConfigMap", (g) => g.withObject(TEMPLATE, (o) => sandbox(o).volumes[1].configMap.items.push({ key: "token", path: "token" }))],
+    ["C5", "a sandbox whose git reaches one host directly", (g) => g.withObject(TEMPLATE, (o) => setEnv(sandbox(o).containers[0], "GIT_CONFIG_VALUE_4", "https://github.example/"))],
+    ["C5", "a sandbox whose git trusts another certificate", (g) => g.withObject(TEMPLATE, (o) => setEnv(sandbox(o).containers[0], "GIT_SSL_CAINFO", "/etc/ssl/certs/ca-certificates.crt"))],
+    ["C5", "one more git setting in a sandbox", (g) => g.withObject(TEMPLATE, (o) => sandbox(o).containers[0].env.push({ name: "GIT_SSL_NO_VERIFY", value: "1" }))],
     ["C5", "a clone address over ssh", (g) => g.withObject(BUILDER, (o) => (reposOf(o).value = reposOf(o).value.replace(`${GATEWAY}/github.com/`, "ssh://git@github.com/")))],
     ["C5", "one more variable on the clone step", (g) => g.withObject(BUILDER, (o) => builder(o).initContainers[0].env.push({ name: "GIT_ASKPASS", value: "/bin/echo" }))],
     ["C5", "a clone script with a saved-login helper", (g) => g.withObject(BUILDER, (o) => cloneScript(o, (script) => script.replace("-c credential.helper= ", "-c credential.helper=store ")))],
@@ -133,19 +138,23 @@ describe("security checklist for a generated set", () => {
     ["C5", "a clone script that sets a git variable", (g) => g.withObject(BUILDER, (o) => cloneScript(o, (script) => script.replace("cd \"$HOME\"\n", 'export GIT_CONFIG_PARAMETERS="\'protocol.allow=always\'"\ncd "$HOME"\n')))],
     ["C5", "a clone script that uses ssh", (g) => g.withObject(BUILDER, (o) => cloneScript(o, (script) => script.replace("cd \"$HOME\"\n", 'export GIT_SSH_COMMAND="ssh -i /k"\ncd "$HOME"\n')))],
     ["C5", "a build script that fetches code", (g) => g.withObject(BUILDER, (o) => (builder(o).containers[0].command[2] += "\ngit clone https://example.com/x.git\n"))],
-    ["C5", "a boot script that fetches code", (g) => g.withObject("04-prebake-acme-web-cm.yaml", (o) => (o.data["prebake.sh"] += "\ngit fetch origin\n"))],
+    ["C5", "a boot script that fetches code", (g) => g.withObject(BOOT, (o) => (o.data["prebake.sh"] += "\ngit fetch origin\n"))],
     ["C5", "a second step before the build", (g) => g.withObject(BUILDER, (o) => builder(o).initContainers.push({ ...builder(o).initContainers[0], name: "more" }))],
-    ["C6", "a git host on the proxy list", (g) => g.withObject(SITES, (o) => (o.data["allow_hosts.txt"] += "api.github.com\n"))],
-    ["C6", "a site the request does not name", (g) => g.withObject(SITES, (o) => (o.data["allow_hosts.txt"] += "storage.example.org\n"))],
-    ["C6", "another environment's port on the list", (g) => g.withObject(SITES, (o) => (o.data.port = "3201"))],
+    ["C6", "a git host on the proxy list", (g) => g.withText(SITES, (text) => text.replaceAll(" pypi.org", " api.github.com pypi.org"))],
+    ["C6", "a site the request does not name", (g) => g.withText(SITES, (text) => text.replace(" pypi.org", " pypi.org storage.example.org"))],
+    ["C6", "a builder's registry on the sandboxes' list", (g) => g.withText(SITES, (text) => text.replace("dst_env_acme_web dstdomain -n ", "dst_env_acme_web dstdomain -n registry.npmjs.org "))],
+    ["C6", "another environment's port in the proxy's lines", (g) => g.withText(SITES, (text) => text.replace("http_port 3200 ", "http_port 3204 "))],
+    ["C6", "one more allow line", (g) => g.withText(SITES, (text) => `${text}http_access allow all\n`)],
+    ["C6", "an allow line hidden behind a line break in a comment", (g) => g.withText(SITES, (text) => text.replace("its sandboxes\n", "its sandboxes\rhttp_access allow all\n"))],
+    ["C6", "an allow line without the CONNECT and port checks", (g) => g.withText(SITES, (text) => text.replace("allow CONNECT SSL_ports", "allow"))],
+    ["C6", "one more port of the proxy's Service", (g) => g.withText(PORTS, (text) => `${text}- { name: "any", port: 3128, targetPort: 3128, protocol: "TCP" }\n`)],
     ["C7", "a port the request does not name", (g) => g.withObject(TEMPLATE, (o) => sandbox(o).containers[0].ports.push({ containerPort: 5432 }))],
     ["C7", "a port of the node", (g) => g.withObject(TEMPLATE, (o) => (sandbox(o).containers[0].ports[0].hostPort = 8888))],
     ["C8", "another namespace", (g) => g.withObject(TEMPLATE, (o) => (o.metadata.namespace = "default"))],
     ["C8", "a named service account", (g) => g.withObject(TEMPLATE, (o) => (sandbox(o).serviceAccountName = "runner"))],
     ["C8", "no runtime class", (g) => g.withObject(TEMPLATE, (o) => delete sandbox(o).runtimeClassName)],
-    ["C8", "another node pool", (g) => g.withObject(BUILDER, (o) => {
-      builder(o).affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchExpressions[0].values = ["default-pool"];
-    })],
+    ["C8", "other machines", (g) => g.withObject(BUILDER, (o) => (builder(o).nodeSelector = { "example.com/pool": "default-pool" }))],
+    ["C8", "no choice of machines", (g) => g.withObject(TEMPLATE, (o) => delete sandbox(o).nodeSelector)],
     ["C8", "a template under another name than the profile's", (g) => g.withObject(TEMPLATE, (o) => (o.metadata.name = "kata-workspace-template"))],
     ["C9", "a build step whose failure is swallowed", (g) => g.withObject(BUILDER, (o) => {
       builder(o).containers[0].command[2] = builder(o).containers[0].command[2].replace("pnpm install --frozen-lockfile;", "pnpm install --frozen-lockfile || true;");
@@ -172,20 +181,25 @@ describe("security checklist for a generated set", () => {
       builder(o).containers[0].env.find((variable: any) => variable.name === "NIX_CONFIG").value += "extra-substituters = http://192.0.2.5\n";
     })],
     ["C15", "a second HTTPS_PROXY", (g) => g.withObject(TEMPLATE, (o) => sandbox(o).containers[0].env.push({ name: "HTTPS_PROXY", value: "http://192.0.2.77:8080" }))],
-    ["C15", "npm pointed away from the mirror", (g) => g.withObject(BUILDER, (o) => setEnv(builder(o).containers[0], "NPM_CONFIG_REGISTRY", "https://registry.example.org/"))],
-    ["C15", "the proxy variable pointed at another port", (g) => g.withObject(TEMPLATE, (o) => setEnv(sandbox(o).containers[0], "HTTPS_PROXY", "http://egress-proxy.sandboxes.svc.cluster.local:3128"))],
-    ["C16", "a wildcard on the proxy list", (g) => g.withObject(SITES, (o) => (o.data["allow_hosts.txt"] = `.example.com\n${o.data["allow_hosts.txt"]}`))],
-    ["C16", "an address on the proxy list", (g) => g.withObject(SITES, (o) => (o.data["allow_hosts.txt"] += "192.0.2.80\n"))],
+    ["C15", "npm pointed at another registry", (g) => g.withObject(BUILDER, (o) => setEnv(builder(o).containers[0], "NPM_CONFIG_REGISTRY", "https://registry.example.org/"))],
+    ["C15", "the proxy variable pointed at another port", (g) => g.withObject(TEMPLATE, (o) => setEnv(sandbox(o).containers[0], "HTTPS_PROXY", "http://192.0.2.12:3128"))],
+    ["C15", "a sandbox that a claim may add variables to", (g) => g.withObject(TEMPLATE, (o) => (o.spec.envVarsInjectionPolicy = "Allowed"))],
+    ["C6", "a wildcard on the proxy list", (g) => g.withText(SITES, (text) => text.replaceAll(" pypi.org", " .pypi.org"))],
+    ["C6", "an address on the proxy list", (g) => g.withText(SITES, (text) => text.replaceAll(" pypi.org", " 192.0.2.80 pypi.org"))],
+    ["C17", "no limit on what it may write to its node's disk", (g) => g.withObject(TEMPLATE, (o) => delete sandbox(o).containers[0].resources.limits["ephemeral-storage"])],
     ["C17", "no memory limit", (g) => g.withObject(TEMPLATE, (o) => delete sandbox(o).containers[0].resources.limits.memory)],
     ["C17", "no limits on the clone step", (g) => g.withObject(BUILDER, (o) => delete builder(o).initContainers[0].resources.limits)],
     ["C18", "no maximum build time", (g) => g.withObject(BUILDER, (o) => delete o.spec.activeDeadlineSeconds)],
+    ["C18", "a builder Job that removes itself", (g) => g.withObject(BUILDER, (o) => (o.spec.ttlSecondsAfterFinished = 3600))],
     ["C19", "a port on the builder", (g) => g.withObject(BUILDER, (o) => (builder(o).containers[0].ports = [{ containerPort: 9000 }]))],
     ["C20", "a file changed after its checksum was taken", (g) => g.set.files.map((file) => (file.path.endsWith(TEMPLATE) ? { ...file, content: `${file.content}\n# edited\n` } : file))],
     ["C20", "a file from another set", (g) => g.withObject(TEMPLATE, (o) => (o.metadata.annotations[FINGERPRINT_ANNOTATION] = "0".repeat(64)))],
     ["C21", "network management left to the controller", (g) => g.withObject(TEMPLATE, (o) => delete o.spec.networkPolicyManagement)],
     ["C22", "no environment label on the sandbox pod", (g) => g.withObject(TEMPLATE, (o) => delete o.spec.podTemplate.metadata.labels[ENVIRONMENT_LABEL])],
     ["C22", "no builder label on the builder pod", (g) => g.withObject(BUILDER, (o) => delete o.spec.template.metadata.labels[BUILDER_LABEL])],
-    ["C23", "a nightly test that runs git on the disk", (g) => g.withText("smoke-acme-web.sh", (text) => text.replace('echo "smoke OK"', 'git -C web status\necho "smoke OK"'))],
+    ["C22", "no egress class on the sandbox pod: the cluster's rule for name lookups would select it", (g) => g.withObject(TEMPLATE, (o) => delete o.spec.podTemplate.metadata.labels["example.com/egress"])],
+    ["C22", "another class's label on the sandbox pod", (g) => g.withObject(TEMPLATE, (o) => (o.spec.podTemplate.metadata.labels["example.com/egress"] = "bake-acme-web"))],
+    ["C22", "a label that a shared network rule selects by", (g) => g.withObject(BUILDER, (o) => (o.spec.template.metadata.labels.app = "sandbox-router"))],
     ["C24", "one more folder kept on the disk", (g) => g.withObject(BUILDER, (o) => setEnv(builder(o).containers[0], "BUILD_FOLDERS", "web shared other"))],
     ["C24", "no folder check after the last build command", (g) => g.withObject(BUILDER, (o) => {
       const script: string = builder(o).containers[0].command[2];
@@ -202,6 +216,8 @@ describe("security checklist for a generated set", () => {
     ["C25", "a note that works for longer than the platform allows", (g) => withNote(g, testBuildNote(testSettings(), { days: TEST_CLUSTER.buildNoteDays + 1 }))],
     ["C25", "a note on the builder pod as well", (g) => g.withObject(BUILDER, (o) => (o.spec.template.metadata.annotations = { [BUILD_NOTE_ANNOTATION]: o.metadata.annotations[BUILD_NOTE_ANNOTATION] }))],
     ["C25", "a note on the sandbox template", (g) => g.withObject(TEMPLATE, (o) => (o.metadata.annotations[BUILD_NOTE_ANNOTATION] = testBuildNote(testSettings())))],
+    ["C26", "a value for the deploy repo to fill in, in a variable", (g) => g.withObject(TEMPLATE, (o) => setEnv(sandbox(o).containers[0], "APP_MODE", "{sql_ip:main}"))],
+    ["C26", "the platform's own word with another key", (g) => g.withObject(BUILDER, (o) => builder(o).containers[0].env.unshift({ name: "X", value: "x{name:other}" }))],
   ];
 
   it.each(broken)("%s refuses %s", (rule, _what, files) => {
@@ -211,8 +227,6 @@ describe("security checklist for a generated set", () => {
     expect(problems.filter((problem) => problem.startsWith(`${rule}: `) && !problem.endsWith("is not the reviewed one"))).not.toEqual([]);
   });
 
-  const DISK = "01-acme-web-golden-pvc.yaml";
-  const BOOT = "04-prebake-acme-web-cm.yaml";
   const openings: Array<[what: string, file: string, change: (object: any) => void]> = [
     ["a volume of another kind on the builder", BUILDER, (o) => builder(o).volumes.push({ name: "x", csi: { driver: "secrets-store.csi.k8s.io" } })],
     ["another ConfigMap in the build step", BUILDER, (o) => {
@@ -220,7 +234,8 @@ describe("security checklist for a generated set", () => {
       builder(o).containers[0].volumeMounts.push({ name: "x", mountPath: "/x" });
     }],
     ["the clone step's home in the build step", BUILDER, (o) => builder(o).containers[0].volumeMounts.push({ name: "clone-home", mountPath: "/x" })],
-    ["a clone step that runs git in a folder left on the disk", BUILDER, (o) => cloneScript(o, (script) => script.replace('  rm -rf -- "$WORKSPACE/$folder"\n', ""))],
+    ["a clone step that runs git in a folder left on the disk", BUILDER, (o) => cloneScript(o, (script) => script.replace('    rm -rf -- "$WORKSPACE/$folder"\n', ""))],
+    ["a clone step that goes on after a repository could not be cloned", BUILDER, (o) => cloneScript(o, (script) => script.replace("could not be cloned\"; exit 1;", "could not be cloned\"; break;"))],
     ["a clone step that mounts another folder", BUILDER, (o) => builder(o).initContainers[0].volumeMounts.push({ name: "workspace", mountPath: "/x" })],
     ["a build that looks for fewer key files", BUILDER, (o) => (builder(o).containers[0].command[2] = builder(o).containers[0].command[2].replace("-name id_rsa -o ", ""))],
     ["variables from another object in the clone step", BUILDER, (o) => (builder(o).initContainers[0].envFrom = [{ configMapRef: { name: "x" } }])],
@@ -251,15 +266,24 @@ describe("security checklist for a generated set", () => {
     expect(generated(testSettings({ ports: {}, env: [], steps: [], warmCount: 0 })).problems()).toEqual([]);
   });
 
-  it("refuses a site that is a service in one of the platform's own namespaces", () => {
-    const problems = generated(testSettings({ internet: { packageManagers: false, domains: ["claw.sandboxes"] } })).problems();
-    expect(problems.some((problem) => problem.startsWith("C16: "))).toBe(true);
+  it("refuses a site that is a service in one of the platform's own namespaces, an address or a wildcard", () => {
+    for (const site of ["claw.sandboxes", "web.git-gateway", "192.0.2.80", ".example.com"]) {
+      const problems = generated(testSettings({ internet: { packageManagers: false, domains: [site] } })).problems();
+      expect(problems.some((problem) => problem.startsWith("C16: "))).toBe(true);
+    }
+  });
+
+  it("refuses settings whose own text holds something the deploy repo fills in, even if they got past the form", () => {
+    const problems = generated(testSettings({ extraBuildCommands: "curl http://{sql_ip:main}/" })).problems();
+    expect(problems.filter((problem) => problem.startsWith("C26: "))).toHaveLength(2);
+    expect(generated(testSettings({ extraBuildCommands: "echo {name:git_gateway}" })).problems().join()).toContain("a value the person typed holds something");
   });
 
   it("covers every rule of the list that can be read from a file", () => {
     const covered = new Set(broken.map(([rule]) => rule));
-    const all = Array.from({ length: 25 }, (_, index) => `C${index + 1}`);
-    expect(all.filter((rule) => !covered.has(rule))).toEqual([]);
+    const all = Array.from({ length: 26 }, (_, index) => `C${index + 1}`);
+    // C16 (a site that leads inside) is about the request's own sites and has its own test above; C23 is no longer a rule
+    expect(all.filter((rule) => !covered.has(rule))).toEqual(["C16", "C23"]);
   });
 
   it("never repeats a variable's value or a repository address in a problem", () => {
@@ -274,8 +298,8 @@ describe("security checklist for a generated set", () => {
     const read = (file: string): any => parseAllDocuments(set.files.find((entry) => entry.path.endsWith(file))!.content)[0]!.toJS();
     expect(builder(read(BUILDER)).hostAliases).toEqual(sandbox(read(TEMPLATE)).hostAliases);
     expect(JSON.stringify(set.files)).not.toMatch(/198\.51\.100\.|ssh\.git\.example\.net/);
-    expect(builder(read(BUILDER)).runtimeClassName).toBe("sandboxed");
-    expect(sandbox(read(TEMPLATE)).runtimeClassName).toBe("sandboxed");
+    expect(builder(read(BUILDER)).runtimeClassName).toBe("sandbox-vm");
+    expect(sandbox(read(TEMPLATE)).runtimeClassName).toBe("sandbox-vm");
   });
 
   it("says so, instead of throwing, when a file cannot be read", () => {
