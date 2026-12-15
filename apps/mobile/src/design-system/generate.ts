@@ -14,6 +14,7 @@ function staticTheme(): string[] {
   const text = Object.entries(TEXT_STEPS).flatMap(([name, step]) => [
     `  --text-${name}: ${step.size}px;`,
     `  --text-${name}--line-height: ${step.lineHeight}px;`,
+    `  --text-${name}--letter-spacing: ${step.letterSpacing}px;`,
   ]);
   const radius = Object.entries(RADIUS_STEPS).map(
     ([name, multiple]) => `  --radius-${name}: ${RADIUS_BASE * multiple}px;`,
