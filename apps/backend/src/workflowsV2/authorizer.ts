@@ -55,8 +55,13 @@ export class XyneWorkflowAuthorizer implements WorkflowAuthorizer<XyneCtx, XyneF
     return refs.map((ref) => this.decide(ctx, ref, workspaceOf, mayApprove));
   }
 
+  /** The audit trail's actor: the session's user; null when no person is acting. */
+  auditActor(ctx: XyneCtx): { userId: string } | null {
+    return ctx.userId ? { userId: ctx.userId } : null;
+  }
+
   visibleFilter(ctx: XyneCtx, _type: ResourceType): Promise<XyneFilter> {
-    return Promise.resolve({ workspaceId: ctx.workspaceId });
+    return Promise.resolve({ workspaceId: ctx.workspaceId, userId: ctx.userId });
   }
 
   private async mayApprove(ctx: XyneCtx): Promise<boolean> {

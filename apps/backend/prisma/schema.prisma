@@ -10,7 +10,7 @@ generator client {
 
 generator zero {
   provider      = "prisma-generator-zero"
-  excludeTables = ["WorkspaceJoinRequest", "AiProvisioningStatus", "OrgLLMServiceAccountCredential", "OrganizationDomain", "QuestionnaireResponse", "ExternalSource", "WorkflowFolder", "WorkflowCredential", "AgentConversationShare", "OrgMemberCredential"]
+  excludeTables = ["WorkspaceJoinRequest", "AiProvisioningStatus", "OrgLLMServiceAccountCredential", "OrganizationDomain", "QuestionnaireResponse", "ExternalSource", "WorkflowFolder", "WorkflowCredential", "WorkflowTriggerDraft", "WorkflowAuditEntry", "AgentConversationShare", "OrgMemberCredential"]
 }
 
 datasource db {
@@ -493,6 +493,7 @@ model Workflow {
   workflowExecutions WorkflowExecution[]
   ticket             Ticket?             @relation(fields: [ticketId], references: [id])
   deskAutoLabelRuleReferences DeskAutoLabelRuleReference[]
+  triggerDrafts      WorkflowTriggerDraft[]
 
   @@index([ticketId])
   @@index([ticketId, createdAt, id])
@@ -534,6 +535,7 @@ model WorkflowExecution {
   // @deprecated - lock table replaced by Redis-based expiry (workflow:lock:{id})
   workflowExecutionLock   WorkflowExecutionLock?
   workflowExecutionState  WorkflowExecutionState?
+  auditEntries            WorkflowAuditEntry[]
   externalStepResponses   ExternalStepResponse[]
   pullRequests            PullRequests[]
   /// @deprecated -> back-relation of the legacy repos.sdlcSetupExecutionId
@@ -706,6 +708,44 @@ model WorkflowCredential {
   @@unique([workspaceId, name])
   @@index([workspaceId])
   @@map("workflow_credentials")
+  @@schema("workflow")
+}
+
+/// A manual-trigger form saved half-filled by its owner, to run later (@xyne/workflow-sdk trigger drafts).
+model WorkflowTriggerDraft {
+  workspaceId String // denormalized tenant key (stamped on insert)
+  id          String   @id @default(cuid())
+  workflowId  String
+  userId      String // owner: only they see it
+  name        String? // null = unnamed
+  data        String // JSON: the form's values
+  createdAt   DateTime
+  modifiedAt  DateTime
+
+  workflow Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, userId, modifiedAt(sort: Desc)])
+  @@index([workflowId, userId, modifiedAt(sort: Desc)])
+  @@map("workflow_trigger_drafts")
+  @@schema("workflow")
+}
+
+/// One entry of a run's audit trail (@xyne/workflow-sdk AuditEntry): who started, answered, cancelled or reran it.
+model WorkflowAuditEntry {
+  workspaceId String // denormalized tenant key (the run's)
+  id          String   @id // the SDK's entry id
+  executionId String
+  workflowId  String
+  kind        String // run_started | screen_answered | run_cancelled | run_rerun
+  at          DateTime
+  actor       String? // JSON: { userId }, null when no person acted
+  data        String // JSON: the kind's own record
+
+  execution WorkflowExecution @relation(fields: [executionId], references: [id], onDelete: Cascade)
+
+  @@index([executionId, at])
+  @@index([workspaceId])
+  @@map("workflow_audit_entries")
   @@schema("workflow")
 }
 
