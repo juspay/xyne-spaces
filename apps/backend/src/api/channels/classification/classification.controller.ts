@@ -1,7 +1,6 @@
 import type { z } from 'zod';
 import { AutoDraftMode } from '@xyne/shared';
 import { api } from '@xyne/spec';
-import { AgentsConfig } from '@/agents/config';
 import { DatabaseClient } from '@/database/client';
 import { EmailChannelPreferenceRepository } from '@/database/repositories/emailChannelPreferenceRepository';
 import { EmailClassificationRepository } from '@/database/repositories/emailClassificationRepository';
@@ -130,18 +129,6 @@ export const overrideClassificationValues = controller(
 
 // ─── Priority ───────────────────────────────────────────────────────────────
 
-/** The classifier's CAC model, or its default when CAC has none or cannot be read. */
-async function classificationModelName(): Promise<string> {
-  try {
-    const modelName = (await AgentsConfig.fetch()).classificationModelName;
-    if (modelName) return modelName;
-    logger.warn('[PriorityClassificationController] classificationModelName not configured in CAC, using fallback');
-  } catch {
-    logger.error('[PriorityClassificationController] Failed to fetch AgentsConfig, using fallback model');
-  }
-  return 'glm-flash-experimental';
-}
-
 /** POST /channels/:channelId/priority-classification/preview: the priority of a sample email. */
 export const previewPriorityClassification = controller(
   api.channels.priorityClassification.preview,
@@ -149,17 +136,13 @@ export const previewPriorityClassification = controller(
   async ({ params, body }) => {
     const { channelId } = params;
     try {
-      const config = await repo.findConfigByChannelId(channelId);
-      const priorityResult = await service.classifyPriority(
-        channelId,
-        body.emailSubject,
-        body.emailBody,
-        config?.priorityClassificationPrompt,
-        await classificationModelName(),
-      );
+      // Same path as live classification: priorityTask + decide (primary engine, LLM fallback).
+      const preview = await service.previewPriority(channelId, body.emailSubject, body.emailBody);
+      if (!preview) throw new ContractError(400, { error: 'Classification config not found for this channel' });
+      const priorityResult = preview.result;
       if (!priorityResult) {
-        logger.warn('[PriorityClassificationController] classifyPriority returned null');
-        throw new ContractError(500, { error: 'Priority classification failed - unable to parse LLM response' });
+        logger.warn('[PriorityClassificationController] priority decision returned no answer', { channelId });
+        throw new ContractError(500, { error: 'Priority classification failed - no engine returned a usable priority' });
       }
       return { priority: priorityResult.priority, confidence: priorityResult.confidence, reasoning: priorityResult.reasoning };
     } catch (error) {

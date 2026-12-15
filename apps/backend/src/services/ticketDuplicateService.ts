@@ -14,7 +14,6 @@ import {
 } from '@/utils/fieldDefinition';
 import { extractPlainTextFromHtml } from '@/utils/contentUtils';
 import { comparableFormValue } from '@/utils/formEntityValueHash';
-import { resolveWorkspaceIdFromModel } from '@/database/tenant/workspace-utils';
 import { config } from '@/config/env';
 import { DatabaseClient } from '@/database/client';
 import { readRowFacts } from '@/database/readFacts';
@@ -639,8 +638,8 @@ class TicketDuplicateService {
     // Detect as of this epoch-ms instant (a saved ticket's creation): only tickets created
     // before it, within the desk's window ending at it. Omitted means now.
     asOfTimestamp?: number;
-    /** The ticket's workspace: required when the description is sealed. */
-    workspaceId?: string;
+    /** The ticket's workspace: ticket text is sealed under its keys, so analysis needs it. */
+    workspaceId: string;
   }): Promise<{ candidates: TicketDuplicateCandidate[]; analysis: TicketDuplicateCheckAnalysis }> {
     const { title, description, projectId, userId, limit, excludeTicketId, parentTicketId, excludeTicketIds, channelId, scopeFieldValues, jevOnly, asOfTimestamp, workspaceId } = params;
 
@@ -728,7 +727,7 @@ class TicketDuplicateService {
     const analysis = await this.analyzeDuplicate(
       { title, description },
       candidates,
-      { userId, projectId, ...(excludeTicketId ? { ticketId: excludeTicketId } : {}), ...(workspaceId ? { workspaceId } : {}) },
+      { userId, projectId, ...(excludeTicketId ? { ticketId: excludeTicketId } : {}), workspaceId },
       { jevOnly: jevOnly === true },
     );
 
@@ -937,7 +936,8 @@ class TicketDuplicateService {
     scopeFieldValues?: DuplicateScopeFieldValue[];
     preference?: DbEmailChannelPreference | null;
     asOfTimestamp?: number;
-    workspaceId?: string;
+    /** The ticket's workspace: ticket text is sealed under its keys, so analysis needs it. */
+    workspaceId: string;
   }): Promise<DuplicateDetectionOutcome | null> {
     try {
       const { ticketId, ticketCreatedBy, title, description, projectId, userId, parentTicketId, excludeTicketIds, channelId, scopeFieldValues, preference, asOfTimestamp, workspaceId } = params;
@@ -996,8 +996,6 @@ class TicketDuplicateService {
 
       let createdNow = false;
       if (!existingDuplicateLink) {
-        const workspaceId = await resolveWorkspaceIdFromModel(prisma, 'project', { id: projectId });
-
         const { count } = await prisma.ticketReferenceMapping.createMany({
           data: [
             {

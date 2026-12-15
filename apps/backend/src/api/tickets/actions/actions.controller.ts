@@ -102,6 +102,9 @@ export const ticketDuplicates = controller(api.tickets.actions.duplicates, { che
   if (!userId) throw new ContractError(401, { error: 'User not authenticated' });
   try {
     const { title, description, projectId, limit = 10 } = body;
+    // The new ticket's workspace is its project's; candidate text is sealed under it.
+    const project = await prisma.project.findUnique({ where: { id: projectId }, select: { workspaceId: true } });
+    if (!project) throw new ContractError(404, { error: 'Project not found' });
     const { candidates, analysis } = await ticketDuplicateService.checkDuplicates({
       title,
       // As sent: validate() checked the body but passed it on unchanged (no default applied).
@@ -110,6 +113,7 @@ export const ticketDuplicates = controller(api.tickets.actions.duplicates, { che
       userId,
       limit,
       jevOnly: true,
+      workspaceId: project.workspaceId,
     });
     return {
       success: true as const,
@@ -124,6 +128,7 @@ export const ticketDuplicates = controller(api.tickets.actions.duplicates, { che
       },
     };
   } catch (error) {
+    if (error instanceof ContractError) throw error;
     logger.error('Error checking ticket duplicates:', error);
     throw new ContractError(500, { error: 'Failed to check ticket duplicates' });
   }

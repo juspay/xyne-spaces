@@ -95,7 +95,7 @@ import { ticketDuplicateService, type DuplicateScopeFieldValue } from '@/service
 import { tagGenerationPipeline } from '@/tags/pipeline';
 import { DESK_EMAIL_SOURCE_TYPE, deskEmailConfigKey } from '@/tags';
 import { buildDraftEmailClawTask, buildOpeningDraftEmailClawTask } from '@/agents/xyne-ai/prompts/draft';
-import { clawClient } from '@/automations/services/claw-client';
+import { ClawRunRejectedError, clawClient } from '@/automations/services/claw-client';
 import { convert as htmlToText } from 'html-to-text';
 import type { UserInfo as AgentUserInfo } from '@/agents/xyne-ai/tools/types';
 import { computeSlaDueDates } from '@/utils/slaCalculator';
@@ -823,26 +823,44 @@ export class EmailService {
           });
       const clawTask = await unreadableTextValue(clawTaskText, { workspaceId });
       const callbackUrl = `${config.backendUrl.replace(/\/$/, '')}/api/internal/email/autodraft-callback/${encodeURIComponent(conversationId)}/${encodeURIComponent(channelId)}`;
-      const dispatched = await clawClient.runAgentForAutomation({
-        sessionId: randomUUID(),
-        agentSlug: effectiveAgentSlug,
-        task: clawTask,
-        conversationId,
-        channelId,
-        workspaceId,
-        callbackUrl,
-      }).then(() => true, () => false);
-      if (!dispatched) {
-        logger.warn('[AutoDraft] no installed-app webhook for agent — skipping', {
+      try {
+        await clawClient.runAgentForAutomation({
+          sessionId: randomUUID(),
+          agentSlug: effectiveAgentSlug,
+          task: clawTask,
+          conversationId,
+          channelId,
+          workspaceId,
+          callbackUrl,
+        });
+      } catch (dispatchError) {
+        const rejected = dispatchError instanceof ClawRunRejectedError ? dispatchError : null;
+        if (rejected?.deduplicated) {
+          // claw-auth already has this agent drafting this conversation (a second
+          // inbound email inside its dedup window). The seed is that run's
+          // GENERATING marker — leave it so its callback lands.
+          logger.info('[AutoDraft] a drafting run is already in progress — keeping it', {
+            mode: 'autodraft',
+            ticketId,
+            conversationId,
+            agentSlug: effectiveAgentSlug,
+            status: rejected.status,
+          });
+          return;
+        }
+        logger.warn('[AutoDraft] claw-auth did not start the drafting run — skipping', {
           mode: 'autodraft',
           ticketId,
           conversationId,
           agentSlug: effectiveAgentSlug,
+          status: rejected?.status,
+          clawError: rejected?.clawError,
+          error: rejected ? undefined : dispatchError instanceof Error ? dispatchError.message : String(dispatchError),
         });
         await this.clearAutoDraftGenerating(conversationId);
         return;
       }
-      logger.info('[AutoDraft] claw agent fired via APP_MENTIONED (awaiting callback)', {
+      logger.info('[AutoDraft] claw agent run started via /webhook/automation (awaiting callback)', {
         mode: 'autodraft',
         ticketId,
         conversationId,
@@ -882,7 +900,6 @@ export class EmailService {
     }
     const { draftingChannelId } = seedRun;
     if (draftingChannelId) await this.stopOpeningDraftRun(conversationId, draftingChannelId);
-    if (draftingChannelId && (false as boolean)) await this.stopOpeningDraftRun(conversationId, draftingChannelId);
   }
 
   /**
@@ -1047,7 +1064,7 @@ export class EmailService {
      * live in our DB, so tagging is skipped to avoid a doomed update.
      */
     tagSession?: boolean;
-  }): Promise<void> {
+  }): Promise<boolean> {
     const { conversationId, channelId, summary, ticketId, sessionId, tagSession } = params;
 
     if (!summary.trim()) {
@@ -1058,7 +1075,7 @@ export class EmailService {
         sessionId,
       });
       await this.clearAutoDraftGenerating(conversationId);
-      return;
+      return false;
     }
 
     const cleanedSummary = stripCitationBlock(summary).replace(CLF_TOKEN_RE, '');
@@ -1085,7 +1102,7 @@ export class EmailService {
             conversationId,
             sessionId,
           });
-          return;
+          return false;
         }
       }
       if (existingSeed) {
@@ -1114,14 +1131,20 @@ export class EmailService {
         htmlLen: html.length,
       });
     } catch (error) {
+      // Name and Prisma code only: the message of a failed write can echo the draft.
       logger.error('[AutoDraft] persist failed', {
         mode: 'autodraft',
         ticketId,
         conversationId,
         sessionId,
-        error: error,
+        errorName: error instanceof Error ? error.name : typeof error,
+        errorCode: (error as { code?: unknown })?.code,
       });
-      return;
+      // Drop the GENERATING marker so the composer stops spinning (blank seed is
+      // deleted, an earlier draft goes back to READY), then let the callback
+      // answer non-2xx instead of claiming the draft was saved.
+      await this.clearAutoDraftGenerating(conversationId);
+      throw error;
     }
 
     if (sessionId && tagSession) {
@@ -1151,6 +1174,7 @@ export class EmailService {
       sessionId,
       summaryLen: summary.length,
     });
+    return true;
   }
 
   /**
@@ -1373,6 +1397,7 @@ export class EmailService {
         userId,
         channelId,
         scopeFieldValues,
+        workspaceId: ticket.workspaceId,
       }).catch((error: unknown) => {
         logger.error('[EmailService] Failed to persist duplicate references for ticket', {
           ticketId: ticket.id,
@@ -2164,10 +2189,12 @@ export class EmailService {
     if (!existingFirstEmail) {
       preference = await this.emailChannelPreferenceRepository.findByChannelId(channelId);
       if (preference?.emailMergeMode === EmailMergeMode.ENABLED) {
+        // Same sender key as integrations/core/core.ts and the stored side: Reply-To first, else From.
+        const duplicateCheckEmailFrom = firstEmail.replyTo?.[0] || firstEmail.from || '';
         const duplicateCheck = await findDuplicateEmailConversation(
           channelId,
-          firstEmail.from,
-          firstEmail.subject,
+          duplicateCheckEmailFrom,
+          firstEmail.subject || '',
         );
         if (duplicateCheck.isDuplicate && duplicateCheck.match) {
           vespaMatchConversationId = duplicateCheck.match.conversationId;
@@ -2352,6 +2379,7 @@ export class EmailService {
           projectId,
           userId,
           channelId,
+          workspaceId: channel.workspaceId,
         }).catch((error: unknown) => {
           logger.error('[EmailService] Failed to persist duplicate references for ingested ticket', {
             ticketId: txResult.ticketId,

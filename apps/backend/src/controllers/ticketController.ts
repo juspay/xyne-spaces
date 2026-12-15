@@ -274,6 +274,7 @@ export class TicketController {
       projectId,
       userId: createdBy,
       channelId: ticket.channelId,
+      workspaceId: ticket.workspaceId,
     }).catch((error: Error) => {
       logger.error('Failed to persist duplicate references for ticket', {
         ticketId: ticket.id,
@@ -1047,6 +1048,7 @@ export class TicketController {
           channelId: ticket.channelId,
           scopeFieldValues: duplicateScopeValues,
           excludeTicketIds: duplicateDecisions.notSame,
+          workspaceId: ticket.workspaceId,
         }).catch(error => {
           logger.error('Failed to persist duplicate references for ticket', {
             ticketId: ticket.id,

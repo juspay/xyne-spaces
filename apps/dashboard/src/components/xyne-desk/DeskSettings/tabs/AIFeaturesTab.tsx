@@ -60,6 +60,7 @@ export const AIFeaturesTab: React.FC<AIFeaturesTabProps> = ({ channelId, form, s
     setAiFeatureConfig,
     openClassificationConfig,
     openPriorityConfig,
+    openTagGenerationConfig,
     // classification config (controlled)
     classificationPromptDraft,
     setClassificationPromptDraft,
@@ -102,12 +103,17 @@ export const AIFeaturesTab: React.FC<AIFeaturesTabProps> = ({ channelId, form, s
   const { data: deskReportAgent } = useClawAgentDetail(deskReportAgentSlug ?? undefined);
   const draftAgents = withSelectedAgent(clawAgents, draftAgent);
   const reportAgents = withSelectedAgent(clawAgents, deskReportAgent);
+  const tagCategoryCount = Object.keys(tagCategories).length;
 
-  if (aiFeatureConfig === 'priority') {
+  // Configure screens belong to the Attribution sub-tab only; any other sub-tab shows its own content.
+  const activeConfig = section === 'attribution' ? aiFeatureConfig : 'none';
+  const closeConfig = (): void => setAiFeatureConfig('none');
+
+  if (activeConfig === 'priority') {
     return (
       <PriorityClassificationConfigPanel
         canManage={canManage}
-        onBack={() => setAiFeatureConfig('none')}
+        onBack={closeConfig}
         prompt={priorityPromptDraft}
         setPrompt={setPriorityPromptDraft}
         threshold={priorityThresholdDraft}
@@ -120,11 +126,26 @@ export const AIFeaturesTab: React.FC<AIFeaturesTabProps> = ({ channelId, form, s
     );
   }
 
-  if (aiFeatureConfig === 'auto-classification') {
+  if (activeConfig === 'tag-generation') {
+    return (
+      <TagGenerationConfig
+        canManage={canManage}
+        onBack={closeConfig}
+        channelId={channelId}
+        categories={tagCategories}
+        isLoading={isTagConfigLoading}
+        isSaving={isTagConfigSaving}
+        error={tagConfigError}
+        saveCategories={saveTagCategories}
+      />
+    );
+  }
+
+  if (activeConfig === 'auto-classification') {
     return (
       <AIClassificationConfig
         canManage={canManage}
-        onBack={() => setAiFeatureConfig('none')}
+        onBack={closeConfig}
         userGroups={allUserGroups ?? []}
         classificationPrompt={classificationPromptDraft}
         setClassificationPrompt={setClassificationPromptDraft}
@@ -340,80 +361,36 @@ export const AIFeaturesTab: React.FC<AIFeaturesTabProps> = ({ channelId, form, s
         title='Attribution'
         description='Automatically prioritize, classify, and tag incoming tickets with AI.'
       >
-        <div className='flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between sm:gap-6'>
-          <div className='min-w-0 flex-1'>
-            <div className='flex items-center gap-[16px]'>
-              <div className='text-sm font-medium text-foreground'>AI Priority Detection</div>
-              <Switch
-                variant='desk'
-                checked={priorityEnabledDraft}
-                onCheckedChange={setPriorityEnabled}
-                disabled={!canManage}
-              />
-            </div>
-            <div className='text-desk-helper w-full max-w-[400px]'>
-              Automatically detect ticket priority from email content using AI.
-            </div>
-          </div>
-          <span className={!canManage ? 'shrink-0 cursor-not-allowed' : 'shrink-0'}>
-            <button
-              type='button'
-              disabled={!canManage}
-              className='inline-flex items-center gap-1.5 rounded-[10px] border border-border bg-background px-3 py-1.5 text-sm font-medium text-foreground shadow-xs hover:bg-muted/40 focus:outline-hidden focus-visible:ring-1 focus-visible:ring-desk-accent active:border-border disabled:pointer-events-none disabled:opacity-50'
-              onClick={e => {
-                e.currentTarget.blur();
-                openPriorityConfig();
-              }}
-              data-track-category='DeskSettings'
-              data-track-name='ConfigurePriority'
-            >
-              <Pencil size={14} />
-              Configure
-            </button>
-          </span>
-        </div>
-
-        <div className='flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between sm:gap-6'>
-          <div className='min-w-0 flex-1'>
-            <div className='flex items-center gap-2'>
-              <div className='text-sm font-medium text-foreground'>Auto-Classification</div>
-              <Switch
-                variant='desk'
-                checked={classificationEnabledDraft}
-                onCheckedChange={setClassificationEnabled}
-                disabled={!canManage}
-              />
-            </div>
-            <div className='text-desk-helper w-full max-w-[400px]'>
-              Automatically classify and assign incoming tickets using AI.
-            </div>
-          </div>
-          <span className={!canManage ? 'shrink-0 cursor-not-allowed' : 'shrink-0'}>
-            <button
-              type='button'
-              disabled={!canManage}
-              className='inline-flex items-center gap-1.5 rounded-[10px] border border-border bg-background px-3 py-1.5 text-sm font-medium text-foreground shadow-xs hover:bg-muted/40 focus:outline-hidden focus-visible:ring-1 focus-visible:ring-desk-accent active:border-border disabled:pointer-events-none disabled:opacity-50'
-              onClick={e => {
-                e.currentTarget.blur();
-                openClassificationConfig();
-              }}
-              data-track-category='DeskSettings'
-              data-track-name='ConfigureClassification'
-            >
-              <Pencil size={14} />
-              Configure
-            </button>
-          </span>
-        </div>
-
-        <TagGenerationConfig
+        <AttributionFeatureRow
+          title='AI Priority Detection'
+          description='Automatically detect ticket priority from email content using AI.'
+          enabled={priorityEnabledDraft}
+          onEnabledChange={setPriorityEnabled}
           canManage={canManage}
-          channelId={channelId}
-          categories={tagCategories}
-          isLoading={isTagConfigLoading}
-          isSaving={isTagConfigSaving}
-          error={tagConfigError}
-          saveCategories={saveTagCategories}
+          onConfigure={openPriorityConfig}
+          configureTrackName='ConfigurePriority'
+        />
+
+        <AttributionFeatureRow
+          title='Auto-Classification'
+          description='Automatically classify and assign incoming tickets using AI.'
+          enabled={classificationEnabledDraft}
+          onEnabledChange={setClassificationEnabled}
+          canManage={canManage}
+          onConfigure={openClassificationConfig}
+          configureTrackName='ConfigureClassification'
+        />
+
+        <AttributionFeatureRow
+          title='Tag Generation'
+          description={
+            isTagConfigLoading
+              ? 'Automatically tag incoming emails by category using AI.'
+              : `Automatically tag incoming emails by category using AI. ${tagCategoryCount} ${tagCategoryCount === 1 ? 'category' : 'categories'} configured.`
+          }
+          canManage={canManage}
+          onConfigure={openTagGenerationConfig}
+          configureTrackName='ConfigureTagGeneration'
         />
       </AIFeaturesSection>
     );
@@ -435,6 +412,60 @@ export const AIFeaturesTab: React.FC<AIFeaturesTabProps> = ({ channelId, form, s
     </AIFeaturesSection>
   );
 };
+
+interface AttributionFeatureRowProps {
+  title: string;
+  description: string;
+  /** Omit for features without an on/off switch (e.g. tag generation). */
+  enabled?: boolean;
+  onEnabledChange?: (value: boolean) => void;
+  canManage: boolean;
+  onConfigure: () => void;
+  configureTrackName: string;
+}
+
+const AttributionFeatureRow: React.FC<AttributionFeatureRowProps> = ({
+  title,
+  description,
+  enabled,
+  onEnabledChange,
+  canManage,
+  onConfigure,
+  configureTrackName,
+}) => (
+  <div className='flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between sm:gap-6'>
+    <div className='min-w-0 flex-1'>
+      <div className='flex items-center gap-[16px]'>
+        <div className='text-sm font-medium text-foreground'>{title}</div>
+        {enabled !== undefined && onEnabledChange && (
+          <Switch
+            variant='desk'
+            checked={enabled}
+            onCheckedChange={onEnabledChange}
+            disabled={!canManage}
+          />
+        )}
+      </div>
+      <div className='text-desk-helper w-full max-w-[400px]'>{description}</div>
+    </div>
+    <span className={!canManage ? 'shrink-0 cursor-not-allowed' : 'shrink-0'}>
+      <button
+        type='button'
+        disabled={!canManage}
+        className='inline-flex items-center gap-1.5 rounded-[10px] border border-border bg-background px-3 py-1.5 text-sm font-medium text-foreground shadow-xs hover:bg-muted/40 focus:outline-hidden focus-visible:ring-1 focus-visible:ring-desk-accent active:border-border disabled:pointer-events-none disabled:opacity-50'
+        onClick={e => {
+          e.currentTarget.blur();
+          onConfigure();
+        }}
+        data-track-category='DeskSettings'
+        data-track-name={configureTrackName}
+      >
+        <Pencil size={14} />
+        Configure
+      </button>
+    </span>
+  </div>
+);
 
 interface AIFeaturesSectionProps {
   title: string;

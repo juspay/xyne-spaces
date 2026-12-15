@@ -62,21 +62,22 @@ export async function handleAutoDraftCallback(
       return { success: true, persisted: false };
     }
 
-    await persistAutoDraftFromCallback(channel.workspaceId, {
+    // Throws when the write fails (500 below); false when it was deliberately skipped.
+    const persisted = await persistAutoDraftFromCallback(channel.workspaceId, {
       conversationId,
       channelId,
       summary: result,
       sessionId,
     });
 
-    return { success: true, persisted: true };
+    return { success: true, persisted };
   } catch (err) {
     logger.error('[AutoDraft] callback failed', {
       mode: 'autodraft',
       conversationId,
       channelId,
       sessionId,
-      error: err,
+      error: err instanceof Error ? err.name : typeof err,
     });
     throw new ContractError(500, { success: false, error: 'failed to persist auto-draft' });
   }
