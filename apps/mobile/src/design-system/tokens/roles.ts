@@ -1,81 +1,88 @@
 /**
- * The semantic roles a palette defines - meaning, not location.
+ * The colour roles a theme defines: what a colour is for, never which feature
+ * uses it. Mentions, read-more links or a ticket's status take the role that
+ * means the same thing (`info-soft`, `link`, `warning`) instead of a role of
+ * their own.
  */
 
-export const SEMANTIC_ROLES = [
+/** Set by a theme, in light and dark. */
+export const BASE_ROLES = [
+  /** The page behind everything. */
   'background',
+  /** A page of grouped cards, such as Settings: greyer than its cards in light, darker in dark. */
+  'background-secondary',
+  /** Main text and icons. */
   'foreground',
-  /** Secondary text: message preview, timestamp. */
+  /** Secondary text: a message preview, a description. */
   'muted',
-  /** Tertiary text, quieter than `muted`: message time, member count. */
+  /** Quietest text: dates, member counts, placeholders. */
   'subtle',
-  /** Hairline borders: cards, the thread hook line. */
-  'outline',
-  /** A mention of someone else, and the surface behind it. */
-  'mention',
-  'mention-surface',
-  /** A mention of the viewer, and the surface behind it. */
-  'mention-self',
-  'mention-self-surface',
-  /** The viewer's own avatar fill. */
-  'identity-self',
-  /** A raised block on the background: the active filter chip. */
+  /** A block in the page: a chip, a tile, an input, a card. */
   'surface',
-  /**
-   * A surface that floats *above* the screen rather than sitting on it — a
-   * context menu, a popover. Distinct from `surface`, which is a block
-   * within the page; this one has to read as lifted off it.
-   */
-  'surface-raised',
-  /** Unread badge, and anything that has to read as "new". */
+  /** A surface inside a surface, or a picked one. */
+  'surface-secondary',
+  /** Anything that floats over the page: a menu, a popover, a sheet. Lighter than the page in dark. */
+  'overlay',
+  /** Dims the screen behind something that holds attention. Solid: the dim fades it in. */
+  'backdrop',
+  /** The tint of the blurred chrome: the header's round buttons, the bottom bar and their menus. */
+  'glass',
+  /** See-through tint laid over any surface: a pressed or picked row. */
+  'fill',
+  /** Outlines of cards, fields and chips. */
+  'border',
+  /** Hairlines between rows. */
+  'separator',
+  /** Tappable text, such as "Read more". */
+  'link',
+  'field-background',
+  'field-foreground',
+  'field-placeholder',
+  'field-border',
+  /** The brand colour, and the text on it. */
   'accent',
   'accent-foreground',
-  /**
-   * The floating glass controls: a header's round buttons and the menus they
-   * open. The bottom bar's colour, so glass at the top and the bar at the
-   * bottom read as one material.
-   */
-  'glass',
-  /** The tight shadow that lifts glass off the screen. */
-  'glass-shadow',
-  /** A pressed or picked row, laid over whatever surface it sits on. */
-  'highlight',
-  /** What dims the screen behind something that has to hold attention, like an open menu. */
-  'scrim',
-  /**
-   * A page of grouped cards, such as Settings: the page under the cards. Set
-   * apart from `background` so the cards on it can read as raised in both
-   * themes — darker than the cards in the dark, greyer than them in the light.
-   */
-  'grouped-background',
-  /** The cards on a `grouped-background`. */
-  'grouped-surface',
-  /** The "Read more" link under a folded message: the accent, as readable text. */
-  'read-more',
-  /** Something finished well (an agent plan's "Done" tag), and the surface behind it. */
-  'positive',
-  'positive-surface',
-  /**
-   * Figma's Indicator/Positive, for dots and filled buttons (online, ready,
-   * Join); `positive` stays the text green.
-   */
-  'indicator-positive',
-  /**
-   * Syntax colours in a message's code block: keywords, strings, function
-   * names, and type names (and numbers). Comments are `muted`.
-   */
-  'code-keyword',
-  'code-string',
-  'code-function',
-  'code-type',
-  /** Under way (a ticket in progress), and stuck or urgent (a blocked ticket, urgent priority). */
+  /** Done, online, ready. */
+  'success',
+  'success-foreground',
+  /** Under way or needing attention; also a mention of the viewer. */
   'warning',
-  'negative',
+  'warning-foreground',
+  /** Destructive, blocked or urgent. */
+  'danger',
+  'danger-foreground',
+  /** Neutral information; also a mention of someone else. */
+  'info',
+  'info-foreground',
+  /** A code block's keywords, strings, function names and type names. Comments are `muted`. */
+  'syntax-keyword',
+  'syntax-string',
+  'syntax-function',
+  'syntax-type',
 ] as const;
 
+/** The colours with states. Each gets `-pressed`, `-soft` and `-soft-foreground`. */
+export const STATE_COLORS = ['accent', 'success', 'warning', 'danger', 'info'] as const;
+
+export type StateColor = (typeof STATE_COLORS)[number];
+
+/** Worked out from the base roles by the generator; a theme may pin any of them. */
+export const DERIVED_ROLES = [
+  ...STATE_COLORS.flatMap(
+    color => [`${color}-pressed`, `${color}-soft`, `${color}-soft-foreground`] as const,
+  ),
+  /** Keyboard and accessibility focus: the accent. */
+  'focus',
+] as const;
+
+export const SEMANTIC_ROLES = [...BASE_ROLES, ...DERIVED_ROLES] as const;
+
+export type BaseRole = (typeof BASE_ROLES)[number];
+export type DerivedRole = (typeof DERIVED_ROLES)[number];
 export type SemanticRole = (typeof SEMANTIC_ROLES)[number];
 
-/** `Record`, not `Partial` - a palette missing a role is a compile error. */
+/** `Record`, not `Partial`: the default theme missing a base role is a compile error. */
+export type BaseValues = Record<BaseRole, string>;
 export type RoleValues = Record<SemanticRole, string>;
 
 /** Namespaced so these can share Uniwind's `light` and `dark` themes with classic design without either being able to collide with the other. */

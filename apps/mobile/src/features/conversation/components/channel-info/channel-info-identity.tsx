@@ -92,8 +92,8 @@ export function ChannelInfoIdentity({
   overscroll,
   onOpenAvatar,
 }: ChannelInfoIdentityProps): ReactElement {
-  const background = useCSSVariable(cssVar('grouped-background')) as string;
-  const surface = useCSSVariable(cssVar('grouped-surface')) as string;
+  const background = useCSSVariable(cssVar('background-secondary')) as string;
+  const surface = useCSSVariable(cssVar('background')) as string;
   const statusBar = useSafeAreaInsets().top;
   const faceCentre = statusBar + FACE_OPEN.top + FACE_OPEN.size / 2;
   const nameOpenTop = openNameTop(statusBar);
@@ -162,7 +162,7 @@ export function ChannelInfoIdentity({
           radius={CHANNEL_INFO_FACE_SIZE / 2}
         />
         <View
-          className={cn('absolute', isOnline ? 'bg-spaces-indicator-positive' : 'bg-spaces-subtle')}
+          className={cn('absolute', isOnline ? 'bg-spaces-success' : 'bg-spaces-subtle')}
           style={[styles.presence, { borderColor: background }]}
         />
       </Pressable>

@@ -87,7 +87,7 @@ export const ThreadMessageRow = memo(function ThreadMessageRow(
     // The thread list insets its rows by 12; the flat message carries its own padding.
     // A message open in the composer for editing is tinted, so it is clear which one changes.
     <View
-      className={isEditing ? 'bg-spaces-mention-surface' : ''}
+      className={isEditing ? 'bg-spaces-info-soft' : ''}
       style={{ marginHorizontal: -THREAD_LIST_INSET }}
     >
       <FlatMessage

@@ -72,7 +72,7 @@ export const OverlappingAvatars = memo(function OverlappingAvatars({
       {hasMore ? (
         // Figma's container-surface-high: the outline grey is the palette's nearest fill.
         <View
-          className='items-center justify-center bg-spaces-outline'
+          className='items-center justify-center bg-spaces-border'
           style={[
             placeStyle(userIds.length),
             { width: size, height: size, borderRadius: faceRadius },

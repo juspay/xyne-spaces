@@ -117,7 +117,7 @@ export default function AccountSettingsScreen(): ReactElement {
   const insets = useSafeAreaInsets();
   const headerHeight = useGlassHeaderHeight();
   const { reveal, onScroll, setRevealOffset } = useGlassHeaderReveal();
-  const background = useCSSVariable(cssVar('grouped-background')) as string;
+  const background = useCSSVariable(cssVar('background-secondary')) as string;
   const foreground = useCSSVariable(cssVar('foreground')) as string;
   const muted = useCSSVariable(cssVar('muted')) as string;
 
@@ -170,7 +170,7 @@ export default function AccountSettingsScreen(): ReactElement {
               {userId ? (
                 <PresenceDot
                   userId={userId}
-                  className='bottom-px right-px size-6 border-[3px] border-spaces-grouped-background'
+                  className='bottom-px right-px size-6 border-[3px] border-spaces-background-secondary'
                 />
               ) : null}
             </Pressable>

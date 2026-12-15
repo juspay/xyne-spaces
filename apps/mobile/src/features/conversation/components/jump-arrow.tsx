@@ -60,7 +60,7 @@ export function JumpArrow({
             label='Scroll to bottom'
             size={JUMP_ARROW_SIZE}
             onPress={onPress}
-            className='bg-spaces-surface-raised'
+            className='bg-spaces-overlay'
           >
             <ChevronDown size={JUMP_ARROW_ICON_SIZE} color={foreground} />
           </IconButton>

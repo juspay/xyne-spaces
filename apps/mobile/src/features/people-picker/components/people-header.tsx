@@ -247,7 +247,7 @@ function SearchField({
   const foreground = useCSSVariable(cssVar('foreground')) as string;
   const muted = useCSSVariable(cssVar('muted')) as string;
   const accent = useCSSVariable(cssVar('accent')) as string;
-  const highlight = useCSSVariable(cssVar('highlight')) as string;
+  const highlight = useCSSVariable(cssVar('fill')) as string;
 
   return (
     <View style={[styles.search, { backgroundColor: highlight }]}>

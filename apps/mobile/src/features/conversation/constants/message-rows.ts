@@ -472,7 +472,7 @@ export const MESSAGE_NAME_TEXT_CLASS =
 
 /** Your own name, "You", in accent/mention (Figma "Room / Message"). */
 export const MESSAGE_SELF_NAME_TEXT_CLASS =
-  'min-w-0 shrink text-[16px] font-medium leading-5 tracking-[-0.24px] text-spaces-mention';
+  'min-w-0 shrink text-[16px] font-medium leading-5 tracking-[-0.24px] text-spaces-info-soft-foreground';
 
 /** The header's quiet text: the time, and "(edited)" after it. */
 export const MESSAGE_META_TEXT_CLASS =

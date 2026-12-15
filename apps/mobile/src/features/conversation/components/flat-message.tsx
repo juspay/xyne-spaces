@@ -440,7 +440,7 @@ function FlatMessageLayout({
           // `isContinuationRow`) and ends level with the strip's centre, so it
           // reads as the author's thread. The strip is a fixed height for this.
           <View
-            className='flex-1 border-b border-l border-spaces-outline'
+            className='flex-1 border-b border-l border-spaces-border'
             style={THREAD_HOOK_STYLE}
           />
         ) : null}

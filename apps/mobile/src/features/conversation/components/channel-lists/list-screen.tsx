@@ -41,7 +41,7 @@ export function ListScreen({ title, children }: ListScreenProps): ReactElement {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const glass = useGlassColors();
-  const background = useCSSVariable(cssVar('grouped-background')) as string;
+  const background = useCSSVariable(cssVar('background-secondary')) as string;
   const headerHeight = useGlassHeaderHeight();
   const { reveal, onScroll: onRevealScroll } = useGlassHeaderReveal(0);
 

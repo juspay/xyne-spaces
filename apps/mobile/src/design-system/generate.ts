@@ -1,8 +1,9 @@
 import { allThemes } from './tokens/palettes';
 import { SEMANTIC_ROLES, cssVar } from './tokens/roles';
+import { SHADOW_NAMES, shadowVar } from './tokens/shape';
 
 /**
- * Emits the Spaces roles as one Uniwind theme block per variant.
+ * Emits the Spaces roles and shadows as one Uniwind theme block per variant.
  *
  * Written to its own file and imported by `global.css`, so not one line of the
  * classic design's CSS changes: Uniwind accumulates `@variant` blocks across
@@ -11,9 +12,10 @@ import { SEMANTIC_ROLES, cssVar } from './tokens/roles';
  */
 export function generateCss(): string {
   const blocks = allThemes().map(theme => {
-    const declarations = SEMANTIC_ROLES.map(role => `      ${cssVar(role)}: ${theme.roles[role]};`);
+    const colors = SEMANTIC_ROLES.map(role => `      ${cssVar(role)}: ${theme.roles[role]};`);
+    const shadows = SHADOW_NAMES.map(name => `      ${shadowVar(name)}: ${theme.shadows[name]};`);
 
-    return [`    @variant ${theme.variant} {`, ...declarations, '    }'].join('\n');
+    return [`    @variant ${theme.variant} {`, ...colors, ...shadows, '    }'].join('\n');
   });
 
   return [

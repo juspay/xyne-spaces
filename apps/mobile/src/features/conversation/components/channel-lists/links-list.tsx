@@ -91,7 +91,7 @@ const LinkLine = memo(function LinkLine({
           {link.description.trim()}
         </Text>
       ) : null}
-      <Text numberOfLines={1} className='text-[15px] leading-5 text-spaces-mention'>
+      <Text numberOfLines={1} className='text-[15px] leading-5 text-spaces-info-soft-foreground'>
         {link.url}
       </Text>
       {access ? <ListLineDetail>{access}</ListLineDetail> : null}

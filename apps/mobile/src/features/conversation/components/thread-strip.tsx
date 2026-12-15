@@ -60,7 +60,7 @@ export const ThreadStrip = memo(function ThreadStrip({
       accessibilityRole='button'
       accessibilityLabel={`Open thread, ${replyCountLabel(count)}`}
       onPress={onPress}
-      className='flex-row items-center border border-spaces-outline bg-spaces-background'
+      className='flex-row items-center border border-spaces-border bg-spaces-background'
       style={STRIP_STYLE}
     >
       {repliers.length > 0 ? (

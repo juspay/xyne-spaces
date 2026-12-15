@@ -105,7 +105,7 @@ function MenuOverlay({ session, align, tint, children }: MenuOverlayProps): Reac
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const colors = useGlassColors();
-  const scrim = useCSSVariable(cssVar('scrim')) as string;
+  const scrim = useCSSVariable(cssVar('backdrop')) as string;
 
   const { trigger } = session;
   // Each style takes only what it reads: a style re-runs whenever any shared

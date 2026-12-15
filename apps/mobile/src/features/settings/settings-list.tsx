@@ -39,7 +39,7 @@ import {
 
 /** A group of rows on a rounded card. Rows sit flush with its edges, with no dividers between them. */
 export function SettingsCard({ children }: { children: ReactNode }): ReactElement {
-  const surface = useCSSVariable(cssVar('grouped-surface')) as string;
+  const surface = useCSSVariable(cssVar('background')) as string;
   return <View style={[styles.card, { backgroundColor: surface }]}>{children}</View>;
 }
 
@@ -94,7 +94,7 @@ export function SettingsRow(props: SettingsRowProps): ReactElement {
   const foreground = useCSSVariable(cssVar('foreground')) as string;
   const muted = useCSSVariable(cssVar('muted')) as string;
   const accent = useCSSVariable(cssVar('accent')) as string;
-  const highlight = useCSSVariable(cssVar('highlight')) as string;
+  const highlight = useCSSVariable(cssVar('fill')) as string;
 
   return (
     <Pressable

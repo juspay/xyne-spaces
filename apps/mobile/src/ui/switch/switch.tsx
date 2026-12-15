@@ -31,7 +31,7 @@ const SIZES = {
 
 const OFF_TRACK_TOKEN = {
   surface: '--color-spaces-surface',
-  outline: '--color-spaces-outline',
+  outline: '--color-spaces-border',
 } as const;
 
 const THUMB_COLOR = '#FFFFFF';

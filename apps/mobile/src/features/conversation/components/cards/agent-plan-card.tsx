@@ -81,10 +81,10 @@ const MARK_COLUMN_STYLE = { paddingTop: PLAN_MARK_TOP } as const;
 
 /** Done is the only state Figma colours; the rest stay on the quiet surface. */
 const TAG_CLASS: Readonly<Record<AgentPlanState, { box: string; text: string }>> = {
-  done: { box: 'bg-spaces-positive-surface', text: 'text-spaces-positive' },
+  done: { box: 'bg-spaces-success-soft', text: 'text-spaces-success-soft-foreground' },
   running: { box: 'bg-spaces-surface', text: 'text-spaces-foreground' },
   pending: { box: 'bg-spaces-surface', text: 'text-spaces-muted' },
-  failed: { box: 'bg-spaces-surface', text: 'text-spaces-negative' },
+  failed: { box: 'bg-spaces-surface', text: 'text-spaces-danger' },
 };
 
 /** Finished steps recede (Figma: Text/Low); the running one reads at full strength. */
@@ -222,7 +222,7 @@ function StepMark({
     const Icon = state === 'done' ? Check : X;
     return (
       <View
-        className={`items-center justify-center ${state === 'done' ? 'bg-spaces-muted' : 'bg-spaces-negative'}`}
+        className={`items-center justify-center ${state === 'done' ? 'bg-spaces-muted' : 'bg-spaces-danger'}`}
         style={MARK_STYLE}
       >
         <Icon size={PLAN_MARK_ICON_SIZE} color={tickColor} strokeWidth={MARK_ICON_STROKE} />

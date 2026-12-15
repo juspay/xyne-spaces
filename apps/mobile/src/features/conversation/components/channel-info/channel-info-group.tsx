@@ -34,9 +34,9 @@ export function ChannelInfoGroup({
 }: ChannelInfoGroupProps): ReactElement | null {
   // The grouped colours have no classes: they are read as variables, as Settings does.
   // The grouped colours have no classes: they are read as variables, as Settings does.
-  const surface = useCSSVariable(cssVar('grouped-surface')) as string;
+  const surface = useCSSVariable(cssVar('background')) as string;
   // A quiet line: the highlight tint, not the outline, which reads heavy between rows.
-  const hairline = useCSSVariable(cssVar('highlight')) as string;
+  const hairline = useCSSVariable(cssVar('fill')) as string;
   const rows = Children.toArray(children).filter(isValidElement);
   if (rows.length === 0) return null;
 
