@@ -496,6 +496,9 @@ describe("generated files", () => {
     };
     expect(at("NetworkPolicy.sandbox-egress-env")).toBeLessThan(at("Job.acme-web-golden-builder.yaml"));
     expect(at("has finished, and read its log")).toBeLessThan(at("VolumeSnapshot.acme-web"));
+    // every environment adds its own snapshot to the cluster's rule, by name: it is no step for the cluster's first one only
+    expect(at("by its exact name and not as a pattern: `acme-web-golden-snap-v1`")).toBeGreaterThan(at("## Add and apply, in this order"));
+    expect(notes).toContain("Without it this environment's sandboxes cannot start.");
     expect(notes).toContain("- `registry.npmjs.org` (the builder only)");
     expect(notes).toContain("## The build note");
     expect(notes).toContain("works for 90 days");

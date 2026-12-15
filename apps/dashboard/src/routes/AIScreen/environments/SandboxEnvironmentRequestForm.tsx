@@ -812,7 +812,7 @@ function RequestForm({
 
           <Section
             title='Ports'
-            hint='Only the ports named here are opened, next to the workspace server’s own.'
+            hint='The ports your app listens on. Listing them doesn’t open or block anything.'
           >
             {state.ports.map((row, index) => (
               <div

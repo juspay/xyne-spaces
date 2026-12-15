@@ -663,13 +663,13 @@ export function generateEnvironmentFiles(input: GenerateInput): GeneratedSet {
     "",
     "## Once per cluster, before the first generated environment",
     "",
-    `1. The git gateway lets pods with the label \`${ENVIRONMENT_LABEL}\` in (its own network rule, port ${gitGateway.podPort}), and may read a Job by name in \`${cluster.namespace}\` (verb \`get\` on \`jobs\`, nothing more): it finds the build note there.`,
-    `2. If the cluster has a rule on which snapshots a disk may be copied from, it allows this environment's: \`${snapshot}\`.`,
+    `The git gateway lets pods with the label \`${ENVIRONMENT_LABEL}\` in (its own network rule, port ${gitGateway.podPort}), and may read a Job by name in \`${cluster.namespace}\` (verb \`get\` on \`jobs\`, nothing more): it finds the build note there.`,
     "",
     "## Add and apply, in this order",
     "",
-    "1. Network rules:",
+    "1. The cluster's rules:",
     ...listOf("guardrails"),
+    `   If the cluster has a rule on which snapshots a disk may be copied from, add this environment's snapshot to it, by its exact name and not as a pattern: \`${snapshot}\`. Without it this environment's sandboxes cannot start.`,
     ...(classes.length > 0
       ? [
           `2. The proxy. Copy \`${PROXY_CONFIG_LINES_FILE}\` into its config, above the last \`http_access deny all\`, and \`${PROXY_SERVICE_LINES_FILE}\` into the ports of its Service. Check that the config parses before you apply it, then restart the proxy: it reads its config only at start. If another proxy stands in front of the internet, these sites must be on its list too:`,

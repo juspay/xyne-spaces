@@ -20,8 +20,10 @@ holds one is refused.
 |---|---|---|
 | The git gateway's own network rule | Let in pods that carry the label `xyne.ai/generated-environment`, on the gateway's port | Every generated sandbox and builder has the label, so no later environment needs a change here |
 | The git gateway's Role in the sandbox namespace | `get` on `jobs` (group `batch`), nothing more | It reads a builder's signed build note from the Job that owns the calling pod |
-| A rule on which snapshots a disk may be copied from, if there is one | Allow `<name>-golden-snap-v<number>` | Each sandbox's disk is a copy of its environment's snapshot |
 | The proxy's config | Has the lists `CONNECT` and `SSL_ports`, and ends with `http_access deny all` | The lines of each environment use both |
 
 A generated pod needs no shared network rule: each environment brings two complete ones, one for its sandboxes and one
 for its builder.
+
+If the cluster has a rule on which snapshots a disk may be copied from, each environment adds its own snapshot's exact
+name to it, never a pattern: a name nobody approved stays refused. The environment's `apply-notes.md` gives the name.
