@@ -20,6 +20,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 
+import { PRESSED_SCALE } from '@/src/design-system';
 import { useCloseOnScreenBlur } from '@/src/hooks/useCloseOnScreenBlur';
 import { GLASS_BUTTON_SIZE, GlassButtonSurface } from '@/src/ui/glass-button';
 import { haptics } from '@/src/utils/haptics';
@@ -42,7 +43,6 @@ const ZERO_RECT: Rect = { x: 0, y: 0, width: 0, height: 0 };
 const OPEN_CLOCK = { duration: OPEN_DURATION * 1000, easing: Easing.linear };
 const CLOSE_CLOCK = { duration: CLOSE_DURATION * 1000, easing: Easing.linear };
 
-const PRESS_SCALE = 0.92;
 const PRESS_SPRING = { damping: 18, stiffness: 320, mass: 0.6 } as const;
 
 function useMenuMotion(): MenuMotion {
@@ -338,7 +338,7 @@ function DropdownMenuTrigger({
 
   const triggerAnimatedStyle = useAnimatedStyle(() => ({
     opacity: glass ? 1 - active.get() : 1,
-    transform: [{ scale: 1 - (1 - PRESS_SCALE) * pressed.get() }],
+    transform: [{ scale: 1 - (1 - PRESSED_SCALE) * pressed.get() }],
   }));
 
   return (
