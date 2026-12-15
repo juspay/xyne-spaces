@@ -22,7 +22,7 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useCSSVariable } from 'uniwind';
 
-import { cssVar } from '@/src/design-system';
+import { cssVar, TEXT_STYLE } from '@/src/design-system';
 import { SCREEN_HEADER_BAR_HEIGHT } from '@/src/features/screen-header';
 import { ChromeBlur } from '@/src/ui/chrome-blur';
 import { RollingCount } from '@/src/ui/rolling-count';
@@ -31,7 +31,6 @@ import { haptics } from '@/src/utils/haptics';
 import type { PeopleSelection } from '../state/people-selection';
 import { CHIP_HEIGHT, SelectedChip } from './selected-chip';
 
-const SUBTITLE_SIZE = 13;
 const SEARCH_HEIGHT = 40;
 const SEARCH_BOTTOM = 12;
 const CHIP_GAP = 8;
@@ -152,7 +151,7 @@ export function PeopleHeader({
             void haptics.buttonTap();
             router.back();
           }}
-          className='h-10 w-10 items-center justify-center active:opacity-60'
+          className='h-10 w-10 items-center justify-center active:opacity-pressed'
         >
           <ChevronLeft size={26} color={foreground} strokeWidth={2.2} />
         </Pressable>
@@ -160,7 +159,7 @@ export function PeopleHeader({
           <Text
             accessibilityRole='header'
             numberOfLines={1}
-            className='text-[20px] font-semibold text-spaces-foreground'
+            className='text-h2 font-semibold text-spaces-foreground'
           >
             {title}
           </Text>
@@ -317,7 +316,7 @@ const styles = StyleSheet.create({
     marginLeft: 8,
   },
   subtitle: {
-    fontSize: SUBTITLE_SIZE,
+    ...TEXT_STYLE['body-xs'],
   },
   selectedLine: {
     flexDirection: 'row',
@@ -352,7 +351,7 @@ const styles = StyleSheet.create({
   },
   searchInput: {
     flex: 1,
-    fontSize: 16,
+    ...TEXT_STYLE.body,
     paddingVertical: 0,
   },
 });

@@ -117,11 +117,11 @@ export function PersonRowFrame({
         {badge}
       </View>
       <View style={styles.text}>
-        <Text numberOfLines={1} className='text-[16px] font-medium text-spaces-foreground'>
+        <Text numberOfLines={1} className='text-h4 font-medium text-spaces-foreground'>
           {person.name}
         </Text>
         {person.email ? (
-          <Text numberOfLines={1} className='mt-0.5 text-[13px] text-spaces-muted'>
+          <Text numberOfLines={1} className='mt-0.5 text-body-xs text-spaces-muted'>
             {person.email}
           </Text>
         ) : null}

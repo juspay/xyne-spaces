@@ -10,7 +10,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useCSSVariable } from 'uniwind';
 
-import { cssVar } from '@/src/design-system';
+import { cssVar, TEXT_STYLE } from '@/src/design-system';
 import { SettingsCard, SettingsTextField } from '@/src/features/settings/settings-list';
 import { SETTINGS_TEXT_INSET } from '@/src/features/settings/constants';
 import { haptics } from '@/src/utils/haptics';
@@ -92,7 +92,7 @@ function TagsField(): ReactElement {
               className='flex-row items-center rounded-full bg-spaces-surface'
               style={styles.tag}
             >
-              <Text className='text-[13px] text-spaces-foreground'>{tag}</Text>
+              <Text className='text-body-xs text-spaces-foreground'>{tag}</Text>
               <X size={12} color={muted} strokeWidth={2.4} />
             </Pressable>
           </Animated.View>
@@ -147,7 +147,7 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     minWidth: 120,
     height: TAG_HEIGHT,
-    fontSize: 16,
+    ...TEXT_STYLE.body,
     paddingVertical: 0,
   },
 });

@@ -63,11 +63,11 @@ function MemberRow({ id, onRemove }: { id: string; onRemove: (id: string) => voi
     <View style={styles.row}>
       <Avatar userIds={userIds} size={AVATAR_SIZE} />
       <View style={styles.text}>
-        <Text numberOfLines={1} className='text-[16px] text-spaces-foreground'>
+        <Text numberOfLines={1} className='text-h4 text-spaces-foreground'>
           {name}
         </Text>
         {person?.email ? (
-          <Text numberOfLines={1} className='mt-0.5 text-[13px] text-spaces-muted'>
+          <Text numberOfLines={1} className='mt-0.5 text-body-xs text-spaces-muted'>
             {person.email}
           </Text>
         ) : null}
@@ -80,7 +80,7 @@ function MemberRow({ id, onRemove }: { id: string; onRemove: (id: string) => voi
           void haptics.selection();
           onRemove(id);
         }}
-        className='h-8 w-8 items-center justify-center rounded-full active:opacity-60'
+        className='h-8 w-8 items-center justify-center rounded-full active:opacity-pressed'
       >
         <X size={18} color={muted} strokeWidth={2.2} />
       </Pressable>
