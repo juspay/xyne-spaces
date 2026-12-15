@@ -1,6 +1,8 @@
 import { Dimensions, ViewStyle } from 'react-native';
 import { Easing, interpolate } from 'react-native-reanimated';
-import { useUniwind } from 'uniwind';
+import { useCSSVariable, useUniwind } from 'uniwind';
+
+import { black, cssVar, white } from '@/src/design-system';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
@@ -18,7 +20,6 @@ export const ICON_SIZE = 26;
 
 /** Unread badge, pinned to the icon's top-right corner. */
 export const BADGE_HEIGHT = 16;
-export const BADGE_FONT_SIZE = 10;
 export const BADGE_PADDING_HORIZONTAL = 4;
 /**
  * How far the badge hangs past the icon box. The tab it sits in clips its
@@ -126,12 +127,6 @@ export function tabCenterX(index: number): number {
   return TAB_CENTER_XS[index] ?? TABS_START + TAB_ZONE_WIDTH * 0.5;
 }
 
-/** Two Figma drop shadows: 0 6 18 #12141C 10%, then 0 1 3 #12141C 7%. */
-export const TAB_BAR_SHADOW =
-  '0px 6px 18px 0px rgba(18, 20, 28, 0.10), 0px 1px 3px 0px rgba(18, 20, 28, 0.07)';
-
-export const ACTIVE_TAB_INDICATOR = '#0000000D';
-
 export type TabBarPalette = {
   background: string;
   icon: string;
@@ -149,33 +144,30 @@ export type TabBarPalette = {
   menuHighlight: string;
 };
 
+const PALETTE_VARIABLES = [
+  cssVar('glass'),
+  cssVar('muted'),
+  cssVar('foreground'),
+  cssVar('fill'),
+  cssVar('separator'),
+] as const;
+
 export function useTabBarPalette(): TabBarPalette {
+  const [glass, muted, foreground, fill, separator] = useCSSVariable([...PALETTE_VARIABLES]);
   const { theme } = useUniwind();
-  if (theme === 'dark') {
-    return {
-      // A step lighter than the screen (#181819), so the bar reads as raised glass over it.
-      background: '#202020',
-      icon: '#8A8B8D',
-      iconActive: '#F4F4F5',
-      activeIndicator: '#FFFFFF14',
-      surfaceShadow: '0px 0.85px 4.1px 0px rgba(255, 255, 255, 0.016)',
-      textPrimary: 'rgba(255, 255, 255, 0.92)',
-      textSecondary: 'rgba(255, 255, 255, 0.45)',
-      divider: 'rgba(255, 255, 255, 0.12)',
-      menuHighlight: '#FFFFFF14',
-    };
-  }
+  // The glass shadow's colour, on the bar's own wider, softer geometry.
+  const shadowColor = theme === 'dark' ? white[2] : black[12];
 
   return {
-    background: '#FFFFFF',
-    icon: '#A2A3A4',
-    iconActive: '#17181C',
-    activeIndicator: ACTIVE_TAB_INDICATOR,
-    surfaceShadow: '0px 0.85px 4.1px 0px rgba(0, 0, 0, 0.125)',
-    textPrimary: '#111111',
-    textSecondary: '#8E8E93',
-    divider: 'rgba(18, 20, 28, 0.08)',
-    menuHighlight: ACTIVE_TAB_INDICATOR,
+    background: String(glass),
+    icon: String(muted),
+    iconActive: String(foreground),
+    activeIndicator: String(fill),
+    surfaceShadow: `0px 0.85px 4.1px 0px ${shadowColor}`,
+    textPrimary: String(foreground),
+    textSecondary: String(muted),
+    divider: String(separator),
+    menuHighlight: String(fill),
   };
 }
 

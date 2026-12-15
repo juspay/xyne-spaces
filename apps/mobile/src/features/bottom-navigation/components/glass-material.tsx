@@ -2,6 +2,7 @@ import { type ComponentProps, type ReactElement, type ReactNode } from 'react';
 import { StyleSheet } from 'react-native';
 import Animated, { type SharedValue, useAnimatedStyle } from 'react-native-reanimated';
 
+import { RADIUS } from '@/src/design-system';
 import { ChromeBlur } from '@/src/ui/chrome-blur';
 import { GlassRim } from '@/src/ui/glass-rim';
 
@@ -32,7 +33,7 @@ const RIM_BOTTOM_SHIFT = 0.25;
 export function GlassMaterial({
   children,
   style,
-  borderRadius = 12,
+  borderRadius = RADIUS.xl,
 }: GlassMaterialProps): ReactElement {
   const palette = useTabBarPalette();
   const animated = isSharedRadius(borderRadius);

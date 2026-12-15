@@ -65,10 +65,7 @@ export function ScreenHeader({ title, searchTab }: ScreenHeaderProps): ReactElem
       >
         <View className='flex-1 flex-row items-center gap-3'>
           <AppHeader.WorkspaceSwitcher />
-          <Text
-            numberOfLines={1}
-            className='shrink text-[28px] font-semibold text-spaces-foreground'
-          >
+          <Text numberOfLines={1} className='shrink text-h1 font-semibold text-spaces-foreground'>
             {title}
           </Text>
         </View>
@@ -92,7 +89,7 @@ function SearchButton({ tab }: { tab: GlobalSearchTab }): ReactElement {
       accessibilityRole='button'
       accessibilityLabel='Search'
       hitSlop={8}
-      className='items-center justify-center active:opacity-60'
+      className='items-center justify-center active:opacity-pressed'
       onPress={() => {
         void haptics.buttonTap();
         router.push({

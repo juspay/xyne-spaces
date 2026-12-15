@@ -1,3 +1,4 @@
+import { TEXT_STEPS } from '@/src/design-system';
 import { avatarCornerBadgeSize } from '@/src/ui/avatar/avatar.geometry';
 
 /**
@@ -5,8 +6,9 @@ import { avatarCornerBadgeSize } from '@/src/ui/avatar/avatar.geometry';
  *
  * The classic DMs list's row (`components/chat/dm-list`), written as numbers
  * because this list places every slot explicitly instead of letting flex
- * centre them. The classic row is a 48px avatar between 10px of vertical
- * padding, with a 24px title line, a 2px gap and the preview beneath.
+ * centre them: a 48px avatar between 10px of vertical padding, with the
+ * title line, a 2px gap and the preview beneath. Line heights come from the
+ * text steps the row draws with (`h4`, `body-sm`, `body-xs`).
  */
 
 /** Fixed, so LegendList never measures a row. */
@@ -19,18 +21,15 @@ export const DM_ROW_PADDING_RIGHT = 12;
 export const DM_AVATAR_GAP = 12;
 
 export const DM_TEXT_TOP = 12;
-export const DM_TITLE_SIZE = 16;
-export const DM_TITLE_LINE_HEIGHT = 24;
+export const DM_TITLE_LINE_HEIGHT = TEXT_STEPS.h4.lineHeight;
 
 export const DM_PREVIEW_GAP = 2;
-export const DM_PREVIEW_SIZE = 15;
-export const DM_PREVIEW_LINE_HEIGHT = 18;
+export const DM_PREVIEW_LINE_HEIGHT = TEXT_STEPS['body-sm'].lineHeight;
 export const DM_PREVIEW_LINES = 1;
 
 /** Timestamp hangs from the top of the text column. */
 export const DM_META_TOP = 12;
-export const DM_TIMESTAMP_SIZE = 12;
-export const DM_TIMESTAMP_LINE_HEIGHT = 14;
+export const DM_TIMESTAMP_LINE_HEIGHT = TEXT_STEPS['body-xs'].lineHeight;
 
 /**
  * Badge row starts level with the preview row: title line + gap below the
@@ -43,4 +42,3 @@ export const DM_STAR_SIZE = Math.round(avatarCornerBadgeSize(DM_AVATAR_SIZE) * 0
 
 export const DM_BADGE_SIZE = 22;
 export const DM_BADGE_PADDING_X = 6;
-export const DM_BADGE_TEXT_SIZE = 12;

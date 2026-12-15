@@ -24,16 +24,9 @@ import {
   DM_AVATAR_SIZE,
   DM_BADGE_PADDING_X,
   DM_BADGE_SIZE,
-  DM_BADGE_TEXT_SIZE,
-  DM_PREVIEW_LINE_HEIGHT,
   DM_PREVIEW_LINES,
-  DM_PREVIEW_SIZE,
   DM_ROW_HEIGHT,
   DM_STAR_SIZE,
-  DM_TIMESTAMP_LINE_HEIGHT,
-  DM_TIMESTAMP_SIZE,
-  DM_TITLE_LINE_HEIGHT,
-  DM_TITLE_SIZE,
 } from '../constants';
 import { StarIcon } from '../icons';
 import { formatDmTimestamp } from '../model/timestamp';
@@ -107,9 +100,8 @@ function Title(): ReactElement {
   return (
     <Text
       numberOfLines={1}
-      style={{ fontSize: DM_TITLE_SIZE, lineHeight: DM_TITLE_LINE_HEIGHT }}
       className={cn(
-        'font-semibold text-spaces-foreground',
+        'text-h4 font-semibold text-spaces-foreground',
         unreadCount && unreadCount > 0 && 'font-bold',
       )}
     >
@@ -126,8 +118,7 @@ function Preview(): ReactElement {
     <Text
       numberOfLines={DM_PREVIEW_LINES}
       ellipsizeMode='tail'
-      style={{ fontSize: DM_PREVIEW_SIZE, lineHeight: DM_PREVIEW_LINE_HEIGHT }}
-      className='text-spaces-muted'
+      className='text-body-sm text-spaces-muted'
     >
       {text ?? ''}
     </Text>
@@ -155,8 +146,10 @@ function Timestamp(): ReactElement {
 
   return (
     <Text
-      style={{ fontSize: DM_TIMESTAMP_SIZE, lineHeight: DM_TIMESTAMP_LINE_HEIGHT }}
-      className={cn(isUnread ? 'font-semibold text-spaces-accent' : 'text-spaces-muted')}
+      className={cn(
+        'text-body-xs',
+        isUnread ? 'font-semibold text-spaces-accent' : 'text-spaces-muted',
+      )}
     >
       {formatDmTimestamp(activityAt ?? 0, todayStart)}
     </Text>
@@ -176,12 +169,7 @@ function UnreadBadge(): ReactElement | null {
         paddingHorizontal: DM_BADGE_PADDING_X,
       }}
     >
-      <Text
-        style={{ fontSize: DM_BADGE_TEXT_SIZE }}
-        className='font-semibold text-spaces-accent-foreground'
-      >
-        {count}
-      </Text>
+      <Text className='text-body-xs font-semibold text-spaces-accent-foreground'>{count}</Text>
     </View>
   );
 }

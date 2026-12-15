@@ -45,8 +45,8 @@ function buildMentionPalette(theme: string, tokens: MentionPalette): MentionPale
  */
 export function ActivityBodyEnvironment({ children }: { children: ReactNode }): ReactElement {
   const foreground = useCSSVariable('--color-spaces-foreground') as string;
-  const cardBg = useCSSVariable('--color-card') as string;
-  const brand = useCSSVariable('--color-brand') as string;
+  const cardBg = useCSSVariable('--color-spaces-background') as string;
+  const brand = useCSSVariable('--color-spaces-accent') as string;
   const { theme } = useUniwind();
   const otherBg = useCSSVariable('--color-chat-mention-inline-other-bg') as string;
   const otherText = useCSSVariable('--color-chat-mention-inline-other-text') as string;
