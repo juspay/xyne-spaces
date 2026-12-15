@@ -19,7 +19,7 @@ jest.mock('@/utils/ysweetUtils', () => ({
 }));
 const db = {
   authSession: { findMany: jest.fn() },
-  authSessionWorkspaceAccess: { findMany: jest.fn() },
+  authSessionWorkspaceAccess: { findMany: jest.fn(), findFirst: jest.fn() },
 };
 jest.mock('@/database/client', () => ({ db }));
 jest.mock('@/config/env', () => ({
@@ -183,20 +183,41 @@ describe('deadTransitKeyOwners', () => {
   });
 });
 
-describe('sessionsInWorkspace', () => {
-  it('answers the sessions with an active access row for the workspace, in one query', async () => {
-    db.authSessionWorkspaceAccess.findMany.mockResolvedValue([{ authSessionId: 's-entered' }]);
-    const entered = await authSessionService.sessionsInWorkspace(['s-entered', 's-never', 's-entered'], 'ws-2');
-    expect([...entered]).toEqual(['s-entered']);
+describe('workspaceLogins', () => {
+  it('answers the sessions with an active access row for the workspace, each with its row id, in one query', async () => {
+    db.authSessionWorkspaceAccess.findMany.mockResolvedValue([{ id: 'wa-1', authSessionId: 's-entered' }]);
+    const logins = await authSessionService.workspaceLogins(['s-entered', 's-never', 's-entered'], 'ws-2');
+    expect([...logins]).toEqual([['s-entered', 'wa-1']]);
     expect(db.authSessionWorkspaceAccess.findMany).toHaveBeenCalledTimes(1);
     expect(db.authSessionWorkspaceAccess.findMany).toHaveBeenCalledWith({
       where: { authSessionId: { in: ['s-entered', 's-never'] }, workspaceId: 'ws-2', status: AuthSessionStatus.ACTIVE },
-      select: { authSessionId: true },
+      select: { id: true, authSessionId: true },
     });
   });
 
   it('skips the query without sessions', async () => {
-    await expect(authSessionService.sessionsInWorkspace([], 'ws-2')).resolves.toEqual(new Set());
+    await expect(authSessionService.workspaceLogins([], 'ws-2')).resolves.toEqual(new Map());
     expect(db.authSessionWorkspaceAccess.findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe('isLiveWorkspaceLogin', () => {
+  it('is live for an active access row of that workspace on a live session', async () => {
+    db.authSessionWorkspaceAccess.findFirst.mockResolvedValue({ id: 'wa-1' });
+    await expect(authSessionService.isLiveWorkspaceLogin('wa-1', 'ws-1')).resolves.toBe(true);
+    expect(db.authSessionWorkspaceAccess.findFirst).toHaveBeenCalledWith({
+      where: {
+        id: 'wa-1',
+        workspaceId: 'ws-1',
+        status: AuthSessionStatus.ACTIVE,
+        authSession: { status: AuthSessionStatus.ACTIVE, refreshTokenExpiry: { gt: expect.any(Date) } },
+      },
+      select: { id: true },
+    });
+  });
+
+  it('is not live when no such row exists: another workspace, a revoked login or an expired session', async () => {
+    db.authSessionWorkspaceAccess.findFirst.mockResolvedValue(null);
+    await expect(authSessionService.isLiveWorkspaceLogin('wa-1', 'ws-2')).resolves.toBe(false);
   });
 });

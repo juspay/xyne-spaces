@@ -1,3 +1,4 @@
+import type { UnreadableString } from '@xyne/spec';
 import { NotificationProducer } from './producers/notificationProducer';
 import { NotificationWorker } from './consumers/notificationWorker';
 import { logger } from '@/utils/logger';
@@ -36,13 +37,14 @@ export class NotificationService {
     title: string,
     message: string,
     data?: Record<string, any>,
-    actionUrl?: string
+    actionUrl?: string,
+    preview?: UnreadableString,
   ): Promise<string> {
     if (!this.isInitialized) {
       throw new Error('Notification service not initialized');
     }
 
-    return await this.producer.sendNotification(userId, type, title, message, data, actionUrl);
+    return await this.producer.sendNotification(userId, type, title, message, data, actionUrl, preview);
   }
 
   async queueMobilePush(

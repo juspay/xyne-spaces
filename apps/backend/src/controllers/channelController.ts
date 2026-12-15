@@ -1,3 +1,4 @@
+import { composeNotificationPreview } from '@/services/encryption/notificationPreview';
 import { WORKSPACE_LEVEL } from '@/integrations/core/sourceScope';
 import {
   buildSlackDeskSourceName } from '../integrations/core/deskSources';
@@ -397,12 +398,13 @@ export class ChannelController {
         .map(p => p.userId)
         .filter(userId => userId !== senderId);
 
-      // Extract clean content for notification
-      const cleanContent =
-        messageContent.replace(/<[^>]*>/g, '').trim() || 'Sent a message';
+      // Notification text: the content is sealed once stored, so it says what happened, and the
+      // message's own text goes beside it as the sealed preview.
+      const cleanContent = 'Sent a message';
 
       // Fetch workspaceId for notification URL
       const workspaceId = await this.channelRepository.getWorkspaceId(channelId);
+      const preview = recipientIds.length > 0 ? await composeNotificationPreview(createdMessage, workspaceId) : undefined;
 
       // Send notifications to recipients (skip for self-DMs)
       if (recipientIds.length > 0) {
@@ -443,6 +445,7 @@ export class ChannelController {
                   senderInfo.picture ?? '',
                   undefined, // prefetchedData
                   true, // isGroupDM
+                  preview,
                 );
           await Promise.all([
             sendMentions(personalIds, undefined),
@@ -486,7 +489,11 @@ export class ChannelController {
             senderInfo.name,
             cleanContent,
             workspaceId,
-            channelParticipants.length === 2 ? ChannelScopeType.DM : ChannelScopeType.GROUP_DM
+            channelParticipants.length === 2 ? ChannelScopeType.DM : ChannelScopeType.GROUP_DM,
+            '', // senderPicture
+            undefined, // channelName
+            undefined, // prefetchedData
+            preview,
           );
         }
 
@@ -665,6 +672,7 @@ export class ChannelController {
 
       // Fetch workspaceId for notification URL
       const workspaceId = await this.channelRepository.getWorkspaceId(channelId);
+      const preview = recipientIds.length > 0 ? await composeNotificationPreview(result.createdMessage, workspaceId) : undefined;
 
       // Send notifications to recipients (skip for self-DMs)
       if (recipientIds.length > 0) {
@@ -692,6 +700,7 @@ export class ChannelController {
                 senderName: senderInfo.name,
                 senderPicture: senderInfo.picture ?? '',
                 cleanContent,
+                preview,
                 isReply: false,
                 isGroupDM: true,
               });
@@ -717,7 +726,11 @@ export class ChannelController {
           senderInfo.name,
           cleanContent,
           workspaceId,
-          channelParticipants.length === 2 ? ChannelScopeType.DM : ChannelScopeType.GROUP_DM
+          channelParticipants.length === 2 ? ChannelScopeType.DM : ChannelScopeType.GROUP_DM,
+          '', // senderPicture
+          undefined, // channelName
+          undefined, // prefetchedData
+          preview,
         );
 
         // Update unread counts for recipients (skip for self-DMs)

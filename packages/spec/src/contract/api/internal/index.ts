@@ -77,6 +77,16 @@ export const internal = route('/internal', {
     }),
     response: z.object({ workspaceAccessIds: z.array(z.string()), sessionIds: z.array(z.string()) }),
   },
+  /**
+   * Whether `workspaceAccessId` (an `auth_session_workspace_access` id, the JWT `wsa`) is a live
+   * login of `workspaceId`. `x-s2s-key` must be ENC_S2S_KEY (the controller's check).
+   */
+  transitKeyOwnerInWorkspace: {
+    method: 'POST',
+    path: '/transit-key-owners/in-workspace',
+    body: z.object({ workspaceAccessId: z.string().min(1), workspaceId: z.string().min(1) }),
+    response: z.object({ active: z.boolean() }),
+  },
   /** The DM channel between `userId` and `targetUserId` in `workspaceId`, created when missing. */
   getOrCreateDm: {
     method: 'POST',

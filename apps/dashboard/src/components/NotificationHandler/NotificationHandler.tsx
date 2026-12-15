@@ -1,3 +1,4 @@
+import { notificationMessage } from '../../services/notificationPreview';
 import { logger, Event as LogEvent } from '../../utils/logger';
 import { toSafeAppUrl } from '../../utils/safeNavUrl';
 import React, { useEffect, useCallback, useRef, useState } from 'react';
@@ -67,6 +68,8 @@ interface NotificationData {
     type: string;
     title: string;
     message: string;
+    /** The message's own text, encrypted for this client: shown in place of `message` when it opens. */
+    preview?: string;
     actionUrl?: string;
     // Present only on cross-workspace broadcast from the backend.
     workspaceId?: string;
@@ -77,6 +80,7 @@ interface NotificationData {
       messageId?: string;
       senderId?: string;
       senderName?: string;
+      scopeType?: string;
       channelTitle?: string;
       messageType?: string;
       canvasId?: string;
@@ -810,9 +814,11 @@ export const NotificationHandler: React.FC = () => {
   }, [isElectron]);
 
   const handleNotificationRef = useRef(handleNotification);
-  const notificationReceivedListenerRef = useRef((n: NotificationData): void =>
-    handleNotificationRef.current(n),
-  );
+  const notificationReceivedListenerRef = useRef((n: NotificationData): void => {
+    void notificationMessage(n.notification).then(message =>
+      handleNotificationRef.current({ ...n, notification: { ...n.notification, message } }),
+    );
+  });
   const runClientCommand = useDeferredClientCommand();
   const runClientCommandRef = useRef(runClientCommand);
   useEffect(() => {

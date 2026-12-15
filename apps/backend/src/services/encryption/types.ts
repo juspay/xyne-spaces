@@ -406,6 +406,16 @@ export type DeriveFactsInput = {
  */
 export type ComposeItem = { template: string; inputs: Record<string, unknown>; current?: string | null };
 
+/** Users' notification keywords to match against a message the backend holds only encrypted. */
+export type MatchKeywordsInput = {
+  /** Owner of the content's key: the message's workspace. */
+  entityId: string;
+  entityType: string;
+  /** The message content as held (stored ciphertext or plaintext). */
+  content: string;
+  keywordsByUser: Record<string, string[]>;
+};
+
 export type ComposeInput = {
   items: ComposeItem[];
   /** Owner of the value: every encrypted input must be under its key, and the result is encrypted under it. */
@@ -534,6 +544,13 @@ export interface EncryptionProvider {
    * encrypted (or `unchanged`). The backend never sees the plaintext. One result per item, in order.
    */
   compose(input: ComposeInput): Promise<ComposeItemResult[]>;
+  /** Which of each user's keywords the message contains; users with no match are left out. */
+  matchKeywords(input: MatchKeywordsInput): Promise<Record<string, string[]>>;
+  /**
+   * A notification preview (the `notificationPreview` compose template's result) as transit
+   * ciphertext for the client of one workspace login.
+   */
+  notificationPreviewForLogin(workspaceAccessId: string, preview: string): Promise<string>;
   /**
    * DEK-to-transit counterpart of encryptResponse: storage ciphertext (ENC:v1|<dekId>|…) in
    * `body` comes back as transit ciphertext (ENC:v1|tk-…|…) for the client of `caller`;

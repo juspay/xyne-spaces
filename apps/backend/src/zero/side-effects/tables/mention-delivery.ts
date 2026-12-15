@@ -12,6 +12,7 @@
  * a mention delivered late is built and worded exactly like a fresh one.
  */
 
+import { composeNotificationPreview } from '@/services/encryption/notificationPreview';
 import { v4 as uuidv4 } from 'uuid';
 import { db } from '@/database/client';
 import { findDeliveredMentionActivities } from '@/bypassAcl/workspace/zero';
@@ -135,6 +136,8 @@ export interface NotifyMentionedCtx {
   senderName: string;
   senderPicture: string;
   cleanContent: string;
+  /** The message's own text, sealed (composeNotificationPreview). */
+  preview?: UnreadableString;
   isReply: boolean;
   isDM?: boolean;
   isGroupDM?: boolean;
@@ -170,6 +173,7 @@ export async function notifyMentioned(userIds: string[], ctx: NotifyMentionedCtx
       ctx.senderPicture,
       ctx.prefetchedData,
       ctx.isGroupDM ?? false,
+      ctx.preview,
     ));
   } catch (error) {
     logger.error('[MentionDelivery] Mention notifications failed — sending Slack to all recipients', { error });
@@ -286,8 +290,10 @@ export async function deliverMentionsToAddedMembers(
     ? deps.dmChannelName(users.map(u => u.displayName || u.name || 'Unknown')) || 'Direct Message'
     : channel.name || 'Unknown Channel';
   const senderName = sender?.displayName || sender?.name || 'Someone';
-  // The content is sealed and notifications must not carry it: a generic preview stands in.
+  // The content is sealed: the readable text is generic, and the message's own text goes beside
+  // it as the sealed preview.
   const cleanContent = MENTION_PREVIEW;
+  const preview = await composeNotificationPreview(message, deps.workspaceId);
 
   await activityService.createActivities(
     mentionActivities(recipients, { messageId, channelId, senderId, isThreadActivity }),
@@ -324,6 +330,7 @@ export async function deliverMentionsToAddedMembers(
     senderName,
     senderPicture: sender?.picture ?? '',
     cleanContent,
+    preview,
     isReply: isThreadActivity,
     isGroupDM,
     prefetchedData,

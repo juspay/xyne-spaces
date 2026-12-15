@@ -17,6 +17,7 @@ import { activityTrackingService, ActivityEventPayload } from './activityTrackin
 import { repositories } from '@/database/repositories';
 import { authSessionService } from './authSessionService';
 import { eventForWire } from '@/framework/unreadableEvent';
+import { previewForLogin } from '@/services/encryption/notificationPreview';
 import { config } from '@/config/env';
 import { readAgentProgress, type AgentProgressEntry } from './agentProgressService';
 import {
@@ -1384,19 +1385,20 @@ class WebSocketService {
       // A device gets a workspace's notifications only once its auth session has entered that
       // workspace (auth_session_workspace_access): logged in to w1 and never switched to w2, no
       // w2 notification. Read per event, so a switch in any tab of the session counts at once.
-      const entered = await authSessionService.sessionsInWorkspace(
+      const logins = await authSessionService.workspaceLogins(
         sockets.flatMap(socket => (socket.authSessionId ? [socket.authSessionId] : [])),
         workspaceId,
       );
 
       for (const socket of sockets) {
         const delivers = socket.authSessionId
-          ? entered.has(socket.authSessionId)
+          ? logins.has(socket.authSessionId)
           : // No auth session on the token (SDK device-flow): only the workspace it is in.
             socket.workspaceId === workspaceId;
         if (!delivers) continue;
 
-        await this.handleNotificationEvent(sourceUserId, orgMemberId, socket.id, event, workspaceId);
+        const workspaceLoginId = socket.authSessionId ? logins.get(socket.authSessionId) : undefined;
+        await this.handleNotificationEvent(sourceUserId, orgMemberId, socket.id, event, workspaceId, workspaceLoginId);
       }
     } catch (error) {
       logger.error(`[ORGMEMBER-EVENT] Error handling event for orgMember ${orgMemberId}:`, error);
@@ -1458,6 +1460,8 @@ class WebSocketService {
     socketId: string,
     event: OrgMemberEvent,
     workspaceId: string,
+    /** The socket's login in the notification's workspace: the preview is encrypted for its client. */
+    workspaceLoginId: string | undefined,
   ): Promise<boolean> {
     try {
       const platform = await redisService.getOrgMemberSocketPlatform(orgMemberId, socketId);
@@ -1469,8 +1473,7 @@ class WebSocketService {
 
       // For Web/Electron, create a specific notification entry at the edge
       
-      // The socket gets the notification without its preview.
-      const notification = { ...event.data, preview: undefined };
+      const notification = { ...event.data, preview: await this.previewForSocket(event, socketId, workspaceLoginId) };
       const notificationData: NotificationData = {
         title: notification.title,
         message: notification.message,
@@ -1501,6 +1504,24 @@ class WebSocketService {
     } catch (err) {
       logger.error(`❌ [USER-EVENT] Failed to create edge notification for user ${userId} socket ${socketId}:`, err);
       return false; // Fallback to standard emission
+    }
+  }
+
+  /**
+   * The notification's preview as this socket's client reads it; undefined when the event has
+   * none, the socket has no login in the notification's workspace (a token without a session),
+   * or it cannot be encrypted for that login. The notification then shows its readable text.
+   */
+  private async previewForSocket(event: OrgMemberEvent, socketId: string, workspaceLoginId: string | undefined): Promise<UnreadableString | undefined> {
+    if (!event.data.preview || !workspaceLoginId) return undefined;
+    try {
+      return await previewForLogin(event.data.preview, workspaceLoginId);
+    } catch (error) {
+      logger.warn(`[ORGMEMBER-EVENT] Preview not encrypted for socket ${socketId}; sending the notification without it`, {
+        notificationId: event.data.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return undefined;
     }
   }
 

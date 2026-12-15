@@ -1,6 +1,6 @@
 import { isCiphertextValue } from '@xyne/shared';
 import { runComposeTemplate } from '@xyne/transform';
-import { type ComposeInputs, type ComposeResult, type ComposeTemplate } from '@xyne/spec';
+import { keywordMatchesTemplate, type ComposeInputs, type ComposeResult, type ComposeTemplate } from '@xyne/spec';
 import { UnreadableString, openForEncryptionService } from '@xyne/spec';
 import { config } from '@/config/env';
 import { getEncryptionProvider } from './provider';
@@ -75,6 +75,29 @@ export async function composeBatch(
   for (const [template, unchanged] of byTemplate) record({ template, source, unchanged });
 
   return results.map(result => (result.unchanged ? result : { unchanged: false, value: UnreadableString.make(result.value) }));
+}
+
+/**
+ * Which of each user's notification keywords a sealed message contains; users with no match are
+ * absent. As composeSafe builds a value without reading its parts, this matches without reading
+ * the message; with client encryption off the `keywordMatches` template runs here.
+ */
+export async function matchKeywordsSafe(
+  content: UnreadableString,
+  keywordsByUser: ReadonlyMap<string, readonly string[]>,
+  options: { workspaceId: string },
+): Promise<Map<string, string[]>> {
+  if (keywordsByUser.size === 0) return new Map();
+  const inputs = heldInputs(keywordMatchesTemplate, {
+    content,
+    keywordsByUser: Object.fromEntries([...keywordsByUser].map(([userId, keywords]) => [userId, [...keywords]])),
+  }) as { content: string; keywordsByUser: Record<string, string[]> };
+  if (config.enc.apiClientEncryptionEnabled) {
+    const matches = await getEncryptionProvider().matchKeywords({ entityId: options.workspaceId, entityType: WORKSPACE_ENTITY_TYPE, ...inputs });
+    return new Map(Object.entries(matches));
+  }
+  const built = composeLocally({ template: keywordMatchesTemplate.name, inputs, current: null });
+  return new Map(Object.entries(built.unchanged ? {} : (JSON.parse(built.value) as Record<string, string[]>)));
 }
 
 /**

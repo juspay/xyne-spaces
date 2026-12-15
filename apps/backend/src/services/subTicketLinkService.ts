@@ -252,7 +252,7 @@ async function notifySubTicketAdded(
   ticketId: string,
   channelId: string,
   actorId: string,
-  subTicketTitle: string,
+  mappedTicketId: string,
 ): Promise<void> {
   let allActorIds: string[] = [];
   try {
@@ -289,10 +289,12 @@ async function notifySubTicketAdded(
 
   if (allActorIds.length > 0) {
     try {
+      // Not the title: it is sealed, and notification text must not carry it.
+      const mappedTicket = await db.ticket.findUnique({ where: { id: mappedTicketId }, select: { xyneId: true } });
       await notificationService.sendTicketSubticketAddedNotification(
         ticketId,
         allActorIds,
-        subTicketTitle,
+        mappedTicket?.xyneId || 'New sub-ticket',
         actorId,
       );
     } catch (error) {
@@ -329,7 +331,7 @@ export async function linkExistingSubTicket({
 
   const parentChannelId = await linkExistingSubTicketTx(requestActor, ticketId, subTicketId, mappedTicketId, subTicketTitle, now, mappingId);
 
-  void notifySubTicketAdded(ticketId, parentChannelId, requestActor.userId, subTicketTitle);
+  void notifySubTicketAdded(ticketId, parentChannelId, requestActor.userId, mappedTicketId);
 
   return { subTicketId, mappingId };
 }
