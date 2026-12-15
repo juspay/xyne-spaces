@@ -10,7 +10,6 @@
   ],
   "exports": {
     "./components/*": "./src/components/*/index.tsx",
-    "./lib/*": "./src/lib/*.ts",
     "./hooks/*": "./src/hooks/*.ts",
     "./contract": "./src/tokens/contract.ts",
     "./tokens.css": "./src/styles/tokens.css",
@@ -27,9 +26,7 @@
   "dependencies": {
     "@base-ui/react": "1.6.0",
     "class-variance-authority": "0.7.1",
-    "clsx": "2.1.1",
-    "cn": "0.5.2",
-    "tailwind-merge": "3.6.0"
+    "cn": "0.5.2"
   },
   "devDependencies": {
     "@types/react": "19.2.17",
