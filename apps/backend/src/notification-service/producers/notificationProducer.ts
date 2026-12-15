@@ -1,3 +1,4 @@
+import type { UnreadableString } from '@xyne/spec';
 import { NotificationEvent, MobilePushJobData, MobilePushPayload, DeliveryChannel } from '../types';
 import { NotificationStatus } from '@xyne/shared';
 import { notificationWorker } from '../consumers/notificationWorker';
@@ -29,7 +30,9 @@ export class NotificationProducer {
     title: string,
     message: string,
     data?: Record<string, any>,
-    actionUrl?: string
+    actionUrl?: string,
+    /** The text of the message the notification is about, sealed; each device gets it encrypted for its own client. */
+    preview?: UnreadableString,
   ): Promise<string> {
     try {
       const eventId = uuidv4();
@@ -81,6 +84,7 @@ export class NotificationProducer {
             data: {
               ...event,
               sourceUserId: userId,
+              ...(preview && { preview }),
             },
             timestamp: new Date(),
           });
@@ -129,7 +133,7 @@ export class NotificationProducer {
 
   async queueMobilePush(
     userId: string,
-    session: { id: string; token: string; voipToken?: string; platform: string; appVersion?: string },
+    session: { id: string; token: string; voipToken?: string; platform: string; appVersion?: string; workspaceLogin?: MobilePushJobData['workspaceLogin'] },
     payload: MobilePushPayload
   ): Promise<void> {
     try {
@@ -144,6 +148,7 @@ export class NotificationProducer {
         appVersion: session.appVersion,
         payload,
         ...(workspaceId ? { workspaceId } : {}),
+        ...(session.workspaceLogin ? { workspaceLogin: session.workspaceLogin } : {}),
       };
 
       if (payload.type === 'INCOMING_CALL') {

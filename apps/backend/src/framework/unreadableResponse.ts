@@ -80,13 +80,21 @@ function strayBox(value: unknown, where: (string | number)[]): string | undefine
   return undefined;
 }
 
-function openMarked(contract: AnyRouteContract, answer: unknown): unknown {
-  let opened = answer;
-  const paths = unreadableResponsePaths(contract);
+/**
+ * `value` with the fields at `paths` opened, for a value that leaves the process under a schema
+ * that marks them: an answer here, an event in unreadableEvent.ts. Throws UnreadableResponseError
+ * for a box outside the marked fields or readable text in one.
+ */
+export function openMarkedFields(paths: readonly ResponseFieldPath[], value: unknown): unknown {
+  let opened = value;
   for (const path of paths) opened = openAt(opened, path, 0, [], paths);
   const stray = strayBox(opened, []);
   if (stray) throw new UnreadableResponseError(stray, 'holds an UnreadableString but is not encrypted in the contract');
   return opened;
+}
+
+function openMarked(contract: AnyRouteContract, answer: unknown): unknown {
+  return openMarkedFields(unreadableResponsePaths(contract), answer);
 }
 
 /**

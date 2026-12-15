@@ -15,6 +15,7 @@ import type {
   FileChunksResult,
   GenerateKeyInput,
   GenerateStorageKeyInput,
+  MatchKeywordsInput,
   OpenFileChunksInput,
   OpenPlaintextFileChunksInput,
   ProvisionEntityInput,
@@ -135,6 +136,14 @@ const provider: EncryptionProvider = {
 
   async compose(_input: ComposeInput): Promise<ComposeItemResult[]> {
     return unsupported('compose');
+  },
+
+  async matchKeywords(_input: MatchKeywordsInput): Promise<Record<string, string[]>> {
+    return unsupported('matchKeywords');
+  },
+
+  async notificationPreviewForLogin(_workspaceAccessId: string, _preview: string): Promise<string> {
+    return unsupported('notificationPreviewForLogin');
   },
 
   async transformResponse<T>(body: T, _caller: TransitCaller): Promise<TransitEncryptResult<T>> {

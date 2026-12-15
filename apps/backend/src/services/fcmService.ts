@@ -193,6 +193,11 @@ export type FcmNotificationPayload = {
   // `prefetchOnly=1` FCM data field so clients can distinguish it from other
   // silent pushes (read/edit/delete) that mutate an existing tray.
   prefetchOnly?: boolean;
+  /**
+   * The text of what the notification is about, encrypted for this device's key of
+   * `workspaceId`. The device shows it in place of `message` when it can open it.
+   */
+  encryptedPreview?: { value: string; workspaceId: string };
 };
 
 type SessionPushTarget = {
@@ -702,6 +707,10 @@ class FcmPushService {
       data.metadata = JSON.stringify(slimMetadata);
     }
     if (payload.prefetchOnly) data.prefetchOnly = '1';
+    if (!isSilent && payload.encryptedPreview) {
+      data.msg_body_enc = payload.encryptedPreview.value;
+      data.workspaceId = payload.encryptedPreview.workspaceId;
+    }
     // TODO: add image support once native clients need rich media notifications.
 
     // Defense-in-depth: guarantee the assembled data map fits FCM's 4KB limit,
@@ -1008,13 +1017,20 @@ function enforceFcmByteBudget(
     trimmed.push('metadata');
   }
 
-  // 2. Shorten the body further if still over budget.
+  // 2. Drop the encrypted preview: the device shows `msg_body` without it.
+  if (fcmDataByteSize(data) > FCM_DATA_BYTE_BUDGET && data.msg_body_enc !== undefined) {
+    delete data.msg_body_enc;
+    delete data.workspaceId;
+    trimmed.push('msg_body_enc');
+  }
+
+  // 3. Shorten the body further if still over budget.
   if (fcmDataByteSize(data) > FCM_DATA_BYTE_BUDGET && data.msg_body !== undefined) {
     data.msg_body = truncateString(data.msg_body, 120);
     trimmed.push('msg_body_shortened');
   }
 
-  // 3. Last resort — drop the body; title + deeplink still render a useful push.
+  // 4. Last resort — drop the body; title + deeplink still render a useful push.
   if (fcmDataByteSize(data) > FCM_DATA_BYTE_BUDGET && data.msg_body !== undefined) {
     delete data.msg_body;
     trimmed.push('msg_body');

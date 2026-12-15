@@ -540,7 +540,8 @@ export class ScheduleCallController {
         await scheduledCallNotificationService.sendScheduledCallNotifications({
           callId,
           callExternalId: externalId,
-          title,
+          // The title is sealed: notifications use a generic name.
+          title: 'Scheduled Call',
           startsAt: new Date(startsAt),
           endsAt: new Date(endsAt),
           channelId: finalChannelId!,
@@ -553,10 +554,11 @@ export class ScheduleCallController {
 
       // Schedule 10-minute reminder notification for all participants
       try {
+        // The title is sealed: the reminder job and its notification carry a generic name.
         await scheduledCallNotificationService.scheduleCallReminder(
           callId,
           externalId,
-          title,
+          'Scheduled Call',
           new Date(startsAt),
           participantUserIds
         );
@@ -610,7 +612,7 @@ export class ScheduleCallController {
         ? normalizeEmailList(externalInvitees)
         : undefined;
 
-      logger.info(`[updateScheduledCall] request | externalId=${externalId} userId=${userId} reqChannelId=${reqChannelId} targetUserIds=${JSON.stringify(targetUserIds)} externalInvitees=${JSON.stringify(normalizedExternalInvitees)} title=${title} startsAt=${startsAt} endsAt=${endsAt}`);
+      logger.info(`[updateScheduledCall] request | externalId=${externalId} userId=${userId} reqChannelId=${reqChannelId} targetUserIds=${JSON.stringify(targetUserIds)} externalInvitees=${JSON.stringify(normalizedExternalInvitees)} startsAt=${startsAt} endsAt=${endsAt}`);
 
       const call = await repositories.calls.findByExternalId(externalId);
       if (!call) {

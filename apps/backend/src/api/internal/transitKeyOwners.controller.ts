@@ -40,3 +40,23 @@ export const internalDeadTransitKeyOwners = controller(
     return dead;
   },
 );
+
+/**
+ * POST /internal/transit-key-owners/in-workspace: whether the named workspace login is live and
+ * of the named workspace.
+ */
+export const internalTransitKeyOwnerInWorkspace = controller(
+  api.internal.transitKeyOwnerInWorkspace,
+  { checks: { encS2sKey } },
+  async ({ body }, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const active = await authSessionService.isLiveWorkspaceLogin(body.workspaceAccessId, body.workspaceId);
+    if (!active) {
+      logger.warn('[TRANSIT-KEYS] Asked about a login that is not live in the named workspace', {
+        workspaceAccessId: body.workspaceAccessId,
+        workspaceId: body.workspaceId,
+      });
+    }
+    return { active };
+  },
+);

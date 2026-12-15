@@ -515,6 +515,26 @@ export const botMentionQuestionHtmlTemplate = declareComposeTemplate({
 });
 
 /**
+ * A message as its notification shows it: the text cut short, a forward by its note and
+ * original, a flow card by its label. Not stored: the result goes into the notification event and
+ * is encrypted for each recipient's client as it is delivered.
+ */
+export const notificationPreviewTemplate = declareComposeTemplate({
+  name: 'notificationPreview',
+  inputs: z.object({ content: unreadableString(), msgType: z.string(), hasAttachment: z.boolean() }),
+});
+
+/**
+ * Which of each user's notification keywords a message contains, as JSON
+ * `{ <userId>: [<keyword>] }` with users that match nothing left out. Read by the backend as it
+ * is (services/encryption/sealedBuilder.ts, matchKeywordsSafe), never stored.
+ */
+export const keywordMatchesTemplate = declareComposeTemplate({
+  name: 'keywordMatches',
+  inputs: z.object({ content: unreadableString(), keywordsByUser: z.record(z.string(), z.array(z.string())) }),
+});
+
+/**
  * A sealed message's content as conversationService stores it (delayed, draft and scheduled
  * messages delivered by the server): trimmed, then custom emoji shortcodes as inline images
  * (`emojis`, looked up by the backend for the `emojiShortcodes` facts); a flow card only trimmed.
@@ -694,6 +714,8 @@ export const COMPOSE_TEMPLATES = {
   pulseMerchant: pulseMerchantTemplate,
   appActionActioned: appActionActionedTemplate,
   botMentionQuestionHtml: botMentionQuestionHtmlTemplate,
+  notificationPreview: notificationPreviewTemplate,
+  keywordMatches: keywordMatchesTemplate,
   botStreamText: botStreamTextTemplate,
   quotedCandidateQuestion: quotedCandidateQuestionTemplate,
   radarThreadPreview: radarThreadPreviewTemplate,

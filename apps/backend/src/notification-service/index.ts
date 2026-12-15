@@ -1,7 +1,8 @@
+import type { UnreadableString } from '@xyne/spec';
 import { NotificationProducer } from './producers/notificationProducer';
 import { NotificationWorker } from './consumers/notificationWorker';
 import { logger } from '@/utils/logger';
-import { MobilePushPayload } from './types';
+import { MobilePushJobData, MobilePushPayload } from './types';
 
 export class NotificationService {
   private producer: NotificationProducer;
@@ -36,18 +37,19 @@ export class NotificationService {
     title: string,
     message: string,
     data?: Record<string, any>,
-    actionUrl?: string
+    actionUrl?: string,
+    preview?: UnreadableString,
   ): Promise<string> {
     if (!this.isInitialized) {
       throw new Error('Notification service not initialized');
     }
 
-    return await this.producer.sendNotification(userId, type, title, message, data, actionUrl);
+    return await this.producer.sendNotification(userId, type, title, message, data, actionUrl, preview);
   }
 
   async queueMobilePush(
     userId: string,
-    session: { id: string; token: string; voipToken?: string; platform: string; appVersion?: string },
+    session: { id: string; token: string; voipToken?: string; platform: string; appVersion?: string; workspaceLogin?: MobilePushJobData['workspaceLogin'] },
     payload: MobilePushPayload
   ): Promise<void> {
     if (!this.isInitialized) {

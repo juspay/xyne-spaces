@@ -1,6 +1,8 @@
 import Redis from 'ioredis';
 import { logger } from '@/utils/logger';
+import { orgMemberNotificationEvent, type EventPayload } from '@xyne/spec';
 import { createRedisClient, getBaseRedisOptions, connectWithRetryForever } from './redisFactory';
+import { eventForWire, eventFromWire } from '@/framework/unreadableEvent';
 
 export interface ChatMessage {
   messageId: string;
@@ -26,12 +28,8 @@ export interface UserEvent {
   timestamp: Date;
 }
 
-export interface OrgMemberEvent {
-  type: 'notification_received';
-  orgMemberId: string;
-  data: any;
-  timestamp: Date;
-}
+/** A notification for every device of an org member; `data.preview` is an UnreadableString. */
+export type OrgMemberEvent = EventPayload<typeof orgMemberNotificationEvent>;
 
 export interface PresenceEvent {
   userId: string;
@@ -410,7 +408,17 @@ class RedisService {
     if (!this.publisher) throw new Error('Redis publisher not initialized');
 
     const channel = `orgmember:${orgMemberId}:events`;
-    await this.publisher.publish(channel, JSON.stringify(event));
+    let wire: string;
+    try {
+      wire = JSON.stringify(eventForWire(orgMemberNotificationEvent, event));
+    } catch (error) {
+      logger.error(`[REDIS-SERVICE] Org-member event for ${channel} does not match its contract; not published`, {
+        notificationId: event.data?.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return;
+    }
+    await this.publisher.publish(channel, wire);
   }
 
   async broadcastZeroFallbackConfigUpdate(config: { fallbackEnabled: boolean; allowMutations: boolean; pollIntervalMs: number }): Promise<void> {
@@ -561,7 +569,18 @@ class RedisService {
     if (!this.subscriptionCallbacks.has(channel)) {
       this.subscriptionCallbacks.set(channel, []);
     }
-    this.subscriptionCallbacks.get(channel)!.push(callback);
+    this.subscriptionCallbacks.get(channel)!.push((wire: unknown) => {
+      let event: OrgMemberEvent;
+      try {
+        event = eventFromWire(orgMemberNotificationEvent, wire);
+      } catch (error) {
+        logger.error(`[ORGMEMBER-EVENT] Event on ${channel} does not match its contract; dropping`, {
+          error: error instanceof Error ? error.message : String(error),
+        });
+        return;
+      }
+      callback(event);
+    });
 
     this.setupGlobalMessageHandler();
 

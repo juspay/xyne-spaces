@@ -21,6 +21,7 @@ import { fillPriorityPrompt, formatSummaryPrompt, stripHtmlText } from './utils/
 import { buildMailMime, textToBase64, toBase64Url } from './utils/mailMime.js';
 import { UNKNOWN_GROUP_MARKER, replaceUnknownGroupMentions } from './utils/unknownGroupMentions.js';
 import { buildCallSummary } from './utils/callSummary.js';
+import { buildKeywordMatches, buildNotificationPreview } from './utils/notificationPreview.js';
 import { type MessageType } from '@xyne/spec';
 import { COMPOSE_TEMPLATES, UnreadableString, isComposeTemplateName, type ComposeTemplate, type ComposeTemplateName } from '@xyne/spec';
 import type { z } from 'zod';
@@ -148,6 +149,8 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
   pulseItemSent: inputs => markPulseItemAsSent(text(inputs.content), inputs.itemId, inputs.sentAt),
   pulseMerchant: inputs => updatePulseMerchant(text(inputs.content), inputs.localMerchantId, inputs.update),
   appActionActioned: inputs => markAppActionActioned(text(inputs.content), inputs.actionId, inputs.actionedAt),
+  notificationPreview: inputs => buildNotificationPreview({ ...inputs, content: text(inputs.content) }),
+  keywordMatches: inputs => JSON.stringify(buildKeywordMatches({ ...inputs, content: text(inputs.content) })),
   botMentionQuestionHtml: inputs =>
     text(inputs.content).replace(new RegExp(`<span[^>]*data-user-id="${inputs.botUserId}"[^>]*>@[^<]*</span>`, 'g'), ''),
   botStreamText: ({ reply }) => {

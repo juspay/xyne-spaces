@@ -1,9 +1,13 @@
 import Bull from 'bull';
 import { NotificationStatus } from '@xyne/shared';
+import { mobilePushJob } from '@xyne/spec';
 import {
   NotificationJobData,
-  MobilePushJobData
+  MobilePushJobData,
+  QueuedMobilePushJob
 } from '../types';
+import { eventForWire, eventFromWire } from '@/framework/unreadableEvent';
+import { previewForWorkspaceLogin } from '@/services/encryption/sealedBuilder';
 import { MobilePushChannel } from '../channels/mobilePush';
 
 import { logger } from '@/utils/logger';
@@ -124,7 +128,16 @@ export class NotificationWorker {
 
   // Refactored processor logic to be shared
   private async processMobilePushJob(job: Bull.Job<NotificationJobData>) {
-      const data = job.data as MobilePushJobData;
+      let data: MobilePushJobData;
+      try {
+        data = eventFromWire(mobilePushJob, job.data) as MobilePushJobData;
+      } catch (error) {
+        this.logger.error(`${job.queue.name} job does not match its contract — dropping`, {
+          jobId: job.id,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        return { success: false, error: 'Push job does not match its contract', isRetryable: false };
+      }
       const notificationId = data.payload?.notificationId;
 
       this.logger.info(`Processing ${job.queue.name} job`, { 
@@ -150,7 +163,12 @@ export class NotificationWorker {
         return { success: false, error: 'Push job expired before delivery', isRetryable: false };
       }
 
-      const result = await this.mobilePushChannel.deliver(data);
+      // The queued preview is under the workspace's key; the device gets it encrypted for its own login.
+      const preview = await previewForWorkspaceLogin(data.payload.preview, data.workspaceLogin?.id, {
+        channel: 'mobile_push',
+        notificationId,
+      });
+      const result = await this.mobilePushChannel.deliver({ ...data, payload: { ...data.payload, preview } });
 
       if (!result.success) {
         // Track failure in DB
@@ -190,7 +208,7 @@ export class NotificationWorker {
   }
   private bindQueueListeners(queue: Bull.Queue, dlq: Bull.Queue, jobName: string) : void {
     queue.on('completed', (job) => {
-      const data = job.data as MobilePushJobData;
+      const data = job.data as QueuedMobilePushJob;
       const notificationId = data.payload?.notificationId || '';
       const userId = data.userId;
 
@@ -228,7 +246,7 @@ export class NotificationWorker {
     });
 
     queue.on('failed', async (job, err) => {
-      const data = job.data as MobilePushJobData;
+      const data = job.data as QueuedMobilePushJob;
       const notificationId = data.payload?.notificationId || '';
       const userId = data.userId;
 
@@ -277,7 +295,7 @@ export class NotificationWorker {
     });
 
     queue.on('stalled', (job) => {
-      const data = job.data as MobilePushJobData;
+      const data = job.data as QueuedMobilePushJob;
       this.logger.warn(`${jobName} job stalled`, {
         jobId: job.id,
         notificationId: data.payload?.notificationId,
@@ -293,7 +311,7 @@ export class NotificationWorker {
     });
 
     queue.on('active', (job) => {
-      const data = job.data as MobilePushJobData;
+      const data = job.data as QueuedMobilePushJob;
       const notificationId = data.payload?.notificationId || '';
 
       this.logger.info(`${jobName} job active`, { 
@@ -334,7 +352,7 @@ export class NotificationWorker {
 
   async addMobilePushJob(data: MobilePushJobData): Promise<void> {
     try {
-      const job = await this.queue.add('mobile_push', data, {
+      const job = await this.queue.add('mobile_push', eventForWire(mobilePushJob, data), {
         attempts: 2,
         backoff: {
           type: 'exponential',
@@ -369,7 +387,7 @@ export class NotificationWorker {
   async addIncomingCallJob(data: MobilePushJobData): Promise<void> {
     try {
       // High priority job options
-      const job = await this.incomingCallQueue.add('incoming_call', data, {
+      const job = await this.incomingCallQueue.add('incoming_call', eventForWire(mobilePushJob, data), {
         attempts: 3, // Slightly more aggressive retries for calls? Or maybe less is better if it's real-time?
         // Actually, for calls, if it fails, it's probably too late. But let's keep retries for transient flakes.
         backoff: {

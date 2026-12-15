@@ -1,3 +1,4 @@
+import { openForClient } from '@xyne/spec';
 import { MobilePushJobData, NotificationDeliveryResult } from '../types';
 import { fcmPushService } from '@/services/fcmService';
 import { clearRecipientPushToken, resolveRecipientPushTokens } from '@/bypassAcl/mobilePushServices';
@@ -38,6 +39,10 @@ function withSafeActionUrls(payload: MobilePushJobData['payload']): MobilePushJo
 }
 
 export class MobilePushChannel {
+  /**
+   * Delivers `queued` to its device. `payload.preview` goes out as it is held, so the caller
+   * passes it already encrypted for the device's login (previewForWorkspaceLogin), or leaves it out.
+   */
   async deliver(queued: MobilePushJobData): Promise<NotificationDeliveryResult> {
     const targets = await resolveRecipientPushTokens(queued);
     if (!targets) {
@@ -117,6 +122,9 @@ export class MobilePushChannel {
         relatedEntityId: payload.relatedEntityId,
         metadata: payload.metadata,
         prefetchOnly: payload.prefetchOnly,
+        ...(payload.preview && job.workspaceLogin
+          ? { encryptedPreview: { value: openForClient(payload.preview), workspaceId: job.workspaceLogin.workspaceId } }
+          : {}),
       }, platform, appVersion);
 
       if (isIncomingCall) {

@@ -5,7 +5,8 @@ import type { SideEffectJobConfig, MessagePreviousValue } from '../types';
 import { getSlashCommandArtifactDefinition } from '@xyne/shared';
 import { botMentionQuestionHtmlTemplate, joinTextTemplate, messagePreviewMdTemplate } from '@xyne/spec';
 import { derive, type UnreadableString } from '@xyne/spec';
-import { composeSafe } from '@/services/encryption/sealedBuilder';
+import { composeSafe, matchKeywordsSafe } from '@/services/encryption/sealedBuilder';
+import { composeNotificationPreview } from '@/services/encryption/notificationPreview';
 import { readRowFacts, type RowFacts } from '@/database/readFacts';
 
 /**
@@ -84,7 +85,6 @@ import { linkPreviewService, type ExternalLinkMetadata } from '@/services/linkPr
 import { botCatalog } from '@/bots/unified/catalog/bot-catalog';
 import { extractBotMentions, executeBotForMention, CHAT_ENABLED_BOT_IDS } from '@/services/bots';
 import { getSlackRecipientEmails } from '@/utils/notificationHelper';
-import { matchKeywordsForUsers } from '@/utils/keywordMatchUtils';
 import type { BotDefinition } from '@/bots/unified/types/unified-bot';
 import { messageMetadataService } from '@/services/messageMetadataService';
 import { prefetchFilterData, type PrefetchedFilterData } from '@/services/notificationFilterService';
@@ -105,8 +105,9 @@ const channelRepository = new ChannelRepository();
 const installedAppsRepository = new InstalledAppsRepository();
 
 /**
- * Notification preview text. The content is sealed and notifications must not carry it, so the
- * preview names only the kind of message (a slash-command artifact by its badge).
+ * A notification's readable text. The content is sealed, so this names only the kind of message
+ * (a slash-command artifact by its badge); the message's own text travels beside it as the
+ * sealed preview (composeNotificationPreview).
  */
 function getNotificationPreviewContent(
   _content: unknown,
@@ -357,6 +358,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
     // wrote into message content.
     const artifactDefinition = getSlashCommandArtifactDefinition(contentFacts?.slashArtifactCommand);
     const cleanContent = getNotificationPreviewContent(content, message.msgType, message.hasAttachment, artifactDefinition?.badge);
+    const preview = await composeNotificationPreview({ content, msgType: message.msgType, hasAttachment: message.hasAttachment }, this.ctx.workspaceId);
     const artifactBroadcastsToChannel = artifactDefinition?.notifiesChannel ?? false;
     if (artifactDefinition) {
       await syncMessageArtifact(db, messageId);
@@ -492,6 +494,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
         message.hasAttachment,
         dmPrefetchedData,
         mentionFacts,
+        preview,
       );
       return;
     }
@@ -608,12 +611,10 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
     // and deactivated users never match. Runs for top-level messages AND
     // thread replies — keyword recipients are notified regardless of thread
     // subscription. DM channels never reach this point (early return above).
-    // The content is sealed, so the keywords cannot be matched against its text here. Keyword
-    // matching waits for the `keywordMatches` fact (Siraj's PR #3766); until then no keyword
-    // notifications are sent (scanning the sealed value would throw and stop this handler).
-    const keywordScanText: string = '';
+    // The content is sealed: the keywords are matched without reading it (matchKeywordsSafe).
+    // When that fails no keyword notification is sent for this message.
     let keywordMatchesByUser = new Map<string, string[]>();
-    if (keywordScanText && prefetchedData) {
+    if (prefetchedData) {
       const candidateKeywords = new Map<string, string[]>();
       for (const participant of channelParticipants) {
         const userId = participant.userId;
@@ -624,7 +625,11 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
         const keywords = prefetchedData.preferences.get(userId)?.notificationKeywords;
         if (keywords?.length) candidateKeywords.set(userId, keywords);
       }
-      keywordMatchesByUser = matchKeywordsForUsers(keywordScanText, candidateKeywords);
+      try {
+        keywordMatchesByUser = await matchKeywordsSafe(content, candidateKeywords, { workspaceId: this.ctx.workspaceId });
+      } catch (error) {
+        logger.error('[SIDE-EFFECT] Keyword matching failed', { error });
+      }
     }
     const keywordUserIds = [...keywordMatchesByUser.keys()];
     const keywordUserIdSet = new Set(keywordUserIds);
@@ -650,6 +655,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
             this.ctx.workspaceId,
             sender?.picture ?? '',
             prefetchedData,
+            preview,
           );
         } catch (error) {
           logger.error('[SIDE-EFFECT] Spaces channel message notifications failed', { error });
@@ -680,6 +686,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
               senderName,
               senderPicture: sender?.picture ?? '',
               cleanContent,
+              preview,
               isReply: !!isReply,
               isDM: isOneToOneDM,
               mentionType: groupMentionType,
@@ -740,6 +747,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
           !!isReply,
           sender?.picture ?? '',
           prefetchedData,
+          preview,
         );
 
         deliveredKeywordUserIds = deliveredUserIds;
@@ -810,6 +818,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
         false,
         replyExcludedUserIds,
         this.ctx.workspaceId,
+        preview,
       );
     }
 
@@ -1377,6 +1386,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
     isGroupDM: boolean = false,
     excludedUserIds: string[] = [],
     workspaceId?: string,
+    preview?: UnreadableString,
   ): Promise<void> {
     const channelParticipantIds = new Set(channelParticipants.map(p => p.userId));
     const participants = await db.conversationParticipant.findMany({
@@ -1436,6 +1446,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
         senderPicture,
         prefetchedData,
         isGroupDM,
+        preview,
       );
 
       slackRecipientEmails = getSlackRecipientEmails(replyEmails, deliveredUserIds, userEmailMap);
@@ -1472,6 +1483,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
     hasAttachment: boolean,
     prefetchedData: PrefetchedFilterData | undefined,
     mentionFacts: MentionFacts,
+    preview: UnreadableString | undefined,
   ): Promise<void> {
     const isReply = !!(initialMessageId && initialMessageId !== messageId);
     if (mentionType) {
@@ -1536,6 +1548,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
                 senderPicture,
                 prefetchedData,
                 true, // isGroupDM
+                preview,
               );
               return deliveredUserIds;
             } catch (error) {
@@ -1629,6 +1642,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
                 senderPicture,
                 prefetchedData,
                 true, // isGroupDM
+                preview,
               );
             } catch (error) {
               logger.error('[SIDE-EFFECT] GROUP_DM thread mention notifications failed', { error });
@@ -1668,6 +1682,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
         scopeType === ChannelScopeType.GROUP_DM,
         [],
         this.ctx.workspaceId,
+        preview,
       );
     } else {
       const recipientIds = channelParticipants
@@ -1711,6 +1726,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
               senderPicture,
               prefetchedData,
               true, // isGroupDM
+              preview,
             );
             return deliveredUserIds;
           } catch (error) {
@@ -1809,6 +1825,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
               senderPicture,
               prefetchedData,
               true, // isGroupDM
+              preview,
             );
             allDeliveredUserIds = deliveredUserIds;
           } catch (error) {
@@ -1851,6 +1868,7 @@ export class MessagesSideEffectHandler extends BaseSideEffectHandler {
             senderPicture,
             channelName,
             prefetchedData,
+            preview,
           );
           allDeliveredUserIds = [...allDeliveredUserIds, ...deliveredUserIds];
         } catch (error) {

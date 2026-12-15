@@ -444,7 +444,8 @@ class ScheduledCallNotificationService {
    */
   private async sendRemindersToParticipants(call: any, participantIds: string[]): Promise<void> {
     const minutesUntilStart = this.REMINDER_MINUTES_BEFORE;
-    const title = call.title || 'Scheduled Call';
+    // The call's title is sealed: the reminder uses a generic name.
+    const title = 'Scheduled Call';
 
     const startTime = formatDateTimeShort(new Date(call.startsAt));
 

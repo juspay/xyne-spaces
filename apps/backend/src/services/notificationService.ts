@@ -1,8 +1,10 @@
+import type { UnreadableString } from '@xyne/spec';
 import { logger } from '@/utils/logger';
 import { repositories } from '@/database/repositories';
 import { websocketService } from './websocketService';
 import { notificationService as realTimeNotificationService } from '@/notification-service';
-import { fcmPushService, type MobilePushRegistration } from './fcmService';
+import { fcmPushService, type MobilePushRegistration, type PushSessionTarget } from './fcmService';
+import { authSessionService } from './authSessionService';
 import { getNotificationJobsExpected } from '@/services/otel';
 import { DatabaseClient } from '@/database/client';
 import { resolveSdlcNavTarget } from '@/sdlc/sdlcNavTarget';
@@ -50,6 +52,9 @@ interface BrowserSubscription {
   userAgent?: string;
 }
 
+/** A device a push goes to, with its login in the notification's workspace when that workspace is known. */
+type PushSession = PushSessionTarget & { workspaceLogin?: { id: string; workspaceId: string } };
+
 export interface NotificationData {
   title: string;
   message: string;
@@ -59,6 +64,11 @@ export interface NotificationData {
   actionUrl?: string;
   metadata?: any;
   imageUrl?: string;
+  /**
+   * The text of the message the notification is about, sealed (composeNotificationPreview). A
+   * client that can open it shows it in place of `message`.
+   */
+  preview?: UnreadableString;
   /**
    * Workspace the notification belongs to. Optional at the call sites; when
    * omitted, createSessionNotification derives it from the recipient's
@@ -124,6 +134,22 @@ class NotificationService {
       actionUrl: data.actionUrl,
       metadata: data.metadata,
       deliveryMethods: [deliveryMethod],
+    });
+  }
+
+  /**
+   * The user's devices that get a push for `workspaceId`: those whose auth session has entered
+   * that workspace (an active access row), as a socket gets a workspace's notifications only
+   * then. Logged in to w1 and never switched to w2 on the phone: no w2 push there. Each comes
+   * with its login in that workspace, which a notification's preview is encrypted for.
+   */
+  private async pushSessionsInWorkspace(userId: string, workspaceId: string | undefined): Promise<PushSession[]> {
+    const sessions = await fcmPushService.getActiveSessionsWithTokens(userId);
+    if (!workspaceId || sessions.length === 0) return sessions;
+    const logins = await authSessionService.workspaceLogins(sessions.map(session => session.id), workspaceId);
+    return sessions.flatMap(session => {
+      const loginId = logins.get(session.id);
+      return loginId ? [{ ...session, workspaceLogin: { id: loginId, workspaceId } }] : [];
     });
   }
 
@@ -274,13 +300,12 @@ class NotificationService {
           logger.info(`[NOTIFICATION-SERVICE] MOBILE SENT: User ${userId} | Type: ${data.type}`);
 
           try {
-            const sessions = await fcmPushService.getActiveSessionsWithTokens(userId);
-
             // Resolve the tenant ONCE — see createFCMNotification.
             const sessionData: NotificationData = {
               ...data,
               workspaceId: data.workspaceId ?? (await resolveWorkspaceIdFromModel(prisma, 'user', { id: userId })),
             };
+            const sessions = await this.pushSessionsInWorkspace(userId, sessionData.workspaceId);
 
             for (const session of sessions) {
               const deliveryMethod = session.platform === 'ios'
@@ -297,6 +322,7 @@ class NotificationService {
                   type: data.type,
                   title: data.title,
                   message: data.message,
+                  preview: data.preview,
                   notificationId: sessionNotification.id,
                   actionUrl: data.actionUrl,
                   relatedEntityType: data.relatedEntityType,
@@ -342,7 +368,8 @@ class NotificationService {
             relatedEntityType: data.relatedEntityType,
             relatedEntityId: data.relatedEntityId,
           },
-          data.actionUrl
+          data.actionUrl,
+          data.preview,
         );
 
         // Probabilistic heuristic: check active connections AFTER sending.
@@ -377,6 +404,8 @@ class NotificationService {
     workspaceId: string,
     senderPicture: string = '',
     prefetchedData?: PrefetchedFilterData,
+    /** The message's own text, sealed: shown in place of the readable text by a client that can open it. */
+    preview?: UnreadableString,
   ): Promise<{ deliveredUserIds: string[] }> {
     const recipientIds = userIds.filter(id => id !== senderId);
 
@@ -408,6 +437,7 @@ class NotificationService {
     const notificationData = {
       title: `New message in #${channelName}`,
       message: `${cleanContent.substring(0, 100)}${cleanContent.length > 100 ? '...' : ''}`,
+      preview,
       type: NotificationType.CHANNEL_MESSAGE,
       relatedEntityType: 'message' as const,
       relatedEntityId: messageId,
@@ -484,6 +514,8 @@ class NotificationService {
     senderPicture: string = '',
     prefetchedData?: PrefetchedFilterData,
     isGroupDM: boolean = false,
+    /** The message's own text, sealed: shown in place of the readable text by a client that can open it. */
+    preview?: UnreadableString,
   ): Promise<{ deliveredUserIds: string[] }> {
     const title = mentionType
       ? `${mentionType} in #${channelName}`
@@ -528,6 +560,7 @@ class NotificationService {
     const notificationData = {
       title,
       message: `${cleanContent.substring(0, 100)}${cleanContent.length > 100 ? '...' : ''}`,
+      preview,
       type: NotificationType.MENTION,
       relatedEntityType: 'message' as const,
       relatedEntityId: messageId,
@@ -593,6 +626,8 @@ class NotificationService {
     isThreadMessage: boolean = false,
     senderPicture: string = '',
     prefetchedData?: PrefetchedFilterData,
+    /** The message's own text, sealed: shown in place of the readable text by a client that can open it. */
+    preview?: UnreadableString,
   ): Promise<{ deliveredUserIds: string[] }> {
     const recipientIds = userIds.filter(id => id !== senderId);
     if (recipientIds.length === 0) {
@@ -626,6 +661,7 @@ class NotificationService {
     const buildNotificationData = (userId: string) => ({
       title: `Matched a keyword in #${channelName}`,
       message: `${cleanContent.substring(0, 100)}${cleanContent.length > 100 ? '...' : ''}`,
+      preview,
       type: NotificationType.MENTION,
       relatedEntityType: 'message' as const,
       relatedEntityId: messageId,
@@ -1035,6 +1071,8 @@ class NotificationService {
     senderPicture: string = '',
     prefetchedData?: PrefetchedFilterData,
     isGroupDM: boolean = false,
+    /** The message's own text, sealed: shown in place of the readable text by a client that can open it. */
+    preview?: UnreadableString,
   ): Promise<{ deliveredUserIds: string[] }> {
     const recipientIds = userIds.filter(id => id !== senderId);
 
@@ -1062,6 +1100,7 @@ class NotificationService {
     const notificationData = {
       title: isDMChannel ? `New reply from ${senderName}` : `New reply in #${channelName}`,
       message: `${cleanContent.substring(0, 100)}${cleanContent.length > 100 ? '...' : ''}`,
+      preview,
       type: NotificationType.THREAD_REPLY,
       relatedEntityType: 'message' as const,
       relatedEntityId: replyMessageId,
@@ -1126,6 +1165,8 @@ class NotificationService {
     senderPicture: string = '',
     channelName?: string,
     prefetchedData?: PrefetchedFilterData,
+    /** The message's own text, sealed: shown in place of the readable text by a client that can open it. */
+    preview?: UnreadableString,
   ): Promise<{ deliveredUserIds: string[] }> {
     if (recipientIds.length === 0) return { deliveredUserIds: [] };
 
@@ -1158,6 +1199,7 @@ class NotificationService {
     const notificationData = {
       title: scopeType === 'DM' ? `${senderName}` : (channelName ? `${channelName}` : `New Message from ${senderName}`),
       message: cleanContent.substring(0, 100) + (cleanContent.length > 100 ? '...' : ''),
+      preview,
       type: NotificationType.DIRECT_MESSAGE,
       relatedEntityType: 'message' as const,
       relatedEntityId: messageId,
@@ -1247,14 +1289,13 @@ class NotificationService {
         return;
       }
 
-      const sessions = await fcmPushService.getActiveSessionsWithTokens(userId);
-
       // Resolve the tenant ONCE. userId is fixed for this call, so leaving it to
       // createSessionNotification would repeat the same lookup for every session.
       const sessionData: NotificationData = {
         ...data,
         workspaceId: data.workspaceId ?? (await resolveWorkspaceIdFromModel(prisma, 'user', { id: userId })),
       };
+      const sessions = await this.pushSessionsInWorkspace(userId, sessionData.workspaceId);
 
       await Promise.allSettled(
         sessions.map(async (session) => {
@@ -1274,6 +1315,7 @@ class NotificationService {
             type: data.type,
             title: data.title,
             message: data.message,
+            preview: data.preview,
             notificationId: sessionNotification.id, // Use the specific session notification ID
             actionUrl: data.actionUrl,
             relatedEntityType: data.relatedEntityType,
@@ -2797,7 +2839,8 @@ class NotificationService {
   ): Promise<void> {
     if (!appConfig.lotusOwnMessagePrefetchEnabled) return;
     try {
-      const sessions = await fcmPushService.getActiveSessionsWithTokens(senderId);
+      const workspaceId = data.workspaceId ?? (await resolveWorkspaceIdFromModel(prisma, 'user', { id: senderId }));
+      const sessions = await this.pushSessionsInWorkspace(senderId, workspaceId);
       const mobileSessions = sessions.filter(
         s => s.platform === 'ios' || s.platform === 'android',
       );

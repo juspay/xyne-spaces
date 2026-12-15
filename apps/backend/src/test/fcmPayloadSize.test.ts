@@ -134,4 +134,38 @@ describe('fcmService.buildDataPayload — 4KB FCM data limit', () => {
     expect(meta.roomLink).toBe('https://livekit.example.com/room/abc');
     expect(meta.serverUrl).toBe('wss://livekit.example.com');
   });
+
+  it('carries the encrypted preview and its workspace beside the readable body', () => {
+    const data = buildDataPayload({
+      title: 'Asha',
+      message: 'Sent a message',
+      type: 'DIRECT_MESSAGE',
+      encryptedPreview: { value: 'ENC:v1|tk-1|cccc', workspaceId: 'ws-1' },
+    });
+    expect(data.msg_body).toBe('Sent a message');
+    expect(data.msg_body_enc).toBe('ENC:v1|tk-1|cccc');
+    expect(data.workspaceId).toBe('ws-1');
+  });
+
+  it('leaves the encrypted preview out of a silent push', () => {
+    const data = buildDataPayload(
+      { title: 'Asha', message: 'Sent a message', type: 'DIRECT_MESSAGE', encryptedPreview: { value: 'ENC:v1|tk-1|cccc', workspaceId: 'ws-1' } },
+      true,
+    );
+    expect(data.msg_body_enc).toBeUndefined();
+    expect(data.workspaceId).toBeUndefined();
+  });
+
+  it('drops the encrypted preview before the readable body when the data is over the limit', () => {
+    const data = buildDataPayload({
+      title: 'Asha',
+      message: 'Sent a message',
+      type: 'DIRECT_MESSAGE',
+      encryptedPreview: { value: `ENC:v1|tk-1|${'c'.repeat(5000)}`, workspaceId: 'ws-1' },
+    });
+    expect(data.msg_body_enc).toBeUndefined();
+    expect(data.workspaceId).toBeUndefined();
+    expect(data.msg_body).toBe('Sent a message');
+    expect(dataBytes(data)).toBeLessThanOrEqual(FCM_HARD_LIMIT);
+  });
 });

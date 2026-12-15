@@ -1,8 +1,9 @@
 import { isCiphertextValue } from '@xyne/shared';
 import { runComposeTemplate } from '@xyne/transform';
-import { type ComposeInputs, type ComposeResult, type ComposeTemplate } from '@xyne/spec';
+import { keywordMatchesTemplate, type ComposeInputs, type ComposeResult, type ComposeTemplate } from '@xyne/spec';
 import { UnreadableString, openForEncryptionService } from '@xyne/spec';
 import { config } from '@/config/env';
+import { logger } from '@/utils/logger';
 import { getEncryptionProvider } from './provider';
 import type { ComposeItemResult } from './types';
 import { activeMutatorName, recordComposeError, recordComposed, type MetricSource } from '@/zero/zeroMetrics';
@@ -75,6 +76,62 @@ export async function composeBatch(
   for (const [template, unchanged] of byTemplate) record({ template, source, unchanged });
 
   return results.map(result => (result.unchanged ? result : { unchanged: false, value: UnreadableString.make(result.value) }));
+}
+
+/**
+ * Which of each user's notification keywords a sealed message contains; users with no match are
+ * absent. As composeSafe builds a value without reading its parts, this matches without reading
+ * the message; with client encryption off the `keywordMatches` template runs here.
+ */
+export async function matchKeywordsSafe(
+  content: UnreadableString,
+  keywordsByUser: ReadonlyMap<string, readonly string[]>,
+  options: { workspaceId: string },
+): Promise<Map<string, string[]>> {
+  if (keywordsByUser.size === 0) return new Map();
+  const inputs = heldInputs(keywordMatchesTemplate, {
+    content,
+    keywordsByUser: Object.fromEntries([...keywordsByUser].map(([userId, keywords]) => [userId, [...keywords]])),
+  }) as { content: string; keywordsByUser: Record<string, string[]> };
+  if (config.enc.apiClientEncryptionEnabled) {
+    const matches = await getEncryptionProvider().matchKeywords({ entityId: options.workspaceId, entityType: WORKSPACE_ENTITY_TYPE, ...inputs });
+    return new Map(Object.entries(matches));
+  }
+  const built = composeLocally({ template: keywordMatchesTemplate.name, inputs, current: null });
+  return new Map(Object.entries(built.unchanged ? {} : (JSON.parse(built.value) as Record<string, string[]>)));
+}
+
+/**
+ * A notification's preview as the client of one workspace login reads it: encrypted for the
+ * transit key that login registered. With client encryption off the preview is the text itself
+ * and goes out as it is. Throws when it cannot be encrypted for that login; the caller then
+ * sends the notification without a preview.
+ */
+export async function previewForLogin(preview: UnreadableString, workspaceAccessId: string): Promise<UnreadableString> {
+  if (!config.enc.apiClientEncryptionEnabled) return preview;
+  return UnreadableString.make(await getEncryptionProvider().notificationPreviewForLogin(workspaceAccessId, openForEncryptionService(preview)));
+}
+
+/**
+ * previewForLogin for a delivery that goes on without the preview: undefined when the
+ * notification has none, the device has no login in its workspace, or the preview cannot be
+ * encrypted for that login. Never throws. Socket events and mobile pushes both deliver through this.
+ */
+export async function previewForWorkspaceLogin(
+  preview: UnreadableString | undefined,
+  workspaceLoginId: string | undefined,
+  delivery: { channel: 'socket' | 'mobile_push'; notificationId?: string },
+): Promise<UnreadableString | undefined> {
+  if (!preview || !workspaceLoginId) return undefined;
+  try {
+    return await previewForLogin(preview, workspaceLoginId);
+  } catch (error) {
+    logger.warn('[NotificationPreview] Preview not encrypted for the login; delivering the notification without it', {
+      ...delivery,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return undefined;
+  }
 }
 
 /**
