@@ -317,7 +317,7 @@ export function TrayCard({
         <View style={frameStyle} pointerEvents='box-none'>
           <GestureDetector gesture={gestures.drag}>
             <Animated.View
-              className='bg-spaces-surface-raised'
+              className='bg-spaces-overlay'
               style={[styles.card, cardFrameStyle, cardStyle]}
               onLayout={handleCardLayout}
               accessibilityViewIsModal

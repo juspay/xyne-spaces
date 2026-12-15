@@ -46,10 +46,7 @@ export const BubbleListRow = memo(function BubbleListRow({
   const foreground = colorOf(useCSSVariable('--color-spaces-foreground'));
 
   return (
-    <View
-      className='flex-row items-center bg-spaces-surface-raised'
-      style={[styles.row, { width }]}
-    >
+    <View className='flex-row items-center bg-spaces-overlay' style={[styles.row, { width }]}>
       <Pressable
         accessibilityRole='button'
         accessibilityLabel={`Open thread ${bubbleLabel(look)}`}

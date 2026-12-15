@@ -149,7 +149,7 @@ export function BubbleList({
           accessibilityRole='button'
           accessibilityLabel='Clear all parked threads'
           onPress={onClearAll}
-          className='justify-center bg-spaces-surface-raised active:opacity-60'
+          className='justify-center bg-spaces-overlay active:opacity-60'
           style={styles.clearAll}
         >
           <Text className='text-[14px] leading-5 tracking-[-0.14px] text-spaces-muted'>

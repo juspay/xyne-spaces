@@ -4,7 +4,13 @@ import { resolve } from 'node:path';
 import test from 'node:test';
 
 import { GENERATED_CSS_PATH, generateCss } from '../../../src/design-system/generate';
-import { allThemes, resolveTheme } from '../../../src/design-system/tokens/palettes';
+import { mix, parseColor } from '../../../src/design-system/tokens/color';
+import {
+  allThemes,
+  extendDefault,
+  resolveRoles,
+  resolveTheme,
+} from '../../../src/design-system/tokens/palettes';
 import { SEMANTIC_ROLES, cssVar } from '../../../src/design-system/tokens/roles';
 
 const APP_ROOT = resolve(import.meta.dirname, '..', '..', '..');
@@ -64,4 +70,34 @@ test('an unknown stored theme id falls back instead of throwing', () => {
 
   assert.equal(theme.variant, 'dark');
   assert.equal(theme.mode, 'dark');
+});
+
+test('mixing in oklab matches the ends and keeps alpha', () => {
+  assert.equal(mix('#ff0000', 1, '#0000ff'), '#ff0000');
+  assert.equal(mix('#ff0000', 0, '#0000ff'), '#0000ff');
+  assert.equal(mix('#f0716a', 0.15, 'transparent'), 'rgba(240, 113, 106, 0.15)');
+  assert.equal(parseColor('rgba(0, 0, 0, 0.06)').a, 0.06);
+});
+
+test('state colours get their derived roles unless a theme pins them', () => {
+  const light = resolveTheme('default', 'light').roles;
+
+  assert.equal(light.focus, light.accent);
+  assert.match(light['danger-soft'], /^rgba\(/, 'soft is the colour, see-through');
+  assert.notEqual(light['accent-pressed'], light.accent);
+  // Set by design, not mixed.
+  assert.equal(light['info-soft-foreground'], '#1a73e8');
+});
+
+test('a theme built on the default inherits everything it does not name', () => {
+  const palette = extendDefault(
+    { light: 'light', dark: 'dark' },
+    { light: { base: { accent: '#2f7cf6' } }, dark: {} },
+  );
+  const roles = resolveRoles(palette.light);
+  const base = resolveTheme('default', 'light').roles;
+
+  assert.equal(roles.accent, '#2f7cf6');
+  assert.equal(roles.background, base.background);
+  assert.notEqual(roles['accent-soft'], base['accent-soft'], 'derived roles follow the new accent');
 });

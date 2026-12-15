@@ -123,7 +123,7 @@ export function SettingsScreen({
   const { reveal, onScroll, setRevealOffset } = useGlassHeaderReveal(
     revealTitleOnScroll ? Number.POSITIVE_INFINITY : 0,
   );
-  const background = useCSSVariable(cssVar('grouped-background')) as string;
+  const background = useCSSVariable(cssVar('background-secondary')) as string;
   const glass = useGlassColors();
 
   const [saveAction, setSaveAction] = useState<SaveAction | null>(null);

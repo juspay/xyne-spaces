@@ -9,5 +9,6 @@ export {
   type ThemeMode,
 } from './tokens/palettes';
 export { SEMANTIC_ROLES, cssVar, type SemanticRole } from './tokens/roles';
+export { SHADOW_NAMES, shadowVar, type ShadowName } from './tokens/shape';
 export { useIsDark, useResolvedMode, useTheme, useThemeId, useThemeMode } from './react';
-export { tileGlyph, tileGradient, type TileGradient } from './tokens/primitives';
+export { indigo, tileGlyph, tileGradient, type TileGradient } from './tokens/primitives';

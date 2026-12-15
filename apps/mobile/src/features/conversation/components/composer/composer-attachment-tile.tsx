@@ -159,7 +159,7 @@ function FilePreview({ attachment }: { attachment: ComposerAttachment }): ReactE
 
   return (
     <View
-      className='flex-row items-center border border-spaces-outline bg-spaces-background'
+      className='flex-row items-center border border-spaces-border bg-spaces-background'
       style={FILE_STYLE}
     >
       <File size={TYPING_BAR_FILE_CHIP_ICON_SIZE} color={muted} />
@@ -249,7 +249,7 @@ function ComposerAttachmentTileComponent({
               hitSlop={TYPING_BAR_ATTACHMENT_RETRY_HIT_SLOP}
               onPressIn={() => void haptics.buttonTap()}
               onPress={handleRetry}
-              className='items-center justify-center bg-spaces-negative active:opacity-60'
+              className='items-center justify-center bg-spaces-danger active:opacity-60'
               style={RETRY_STYLE}
             >
               <RotateCw size={TYPING_BAR_ATTACHMENT_RETRY_ICON_SIZE} color={retryColor} />

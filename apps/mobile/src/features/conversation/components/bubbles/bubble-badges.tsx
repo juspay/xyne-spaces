@@ -77,7 +77,7 @@ export const BubbleWorkingBadge = memo(function BubbleWorkingBadge(): ReactEleme
   }, [still, tick]);
 
   return (
-    <View className='absolute flex-row bg-spaces-surface-raised' style={styles.working}>
+    <View className='absolute flex-row bg-spaces-overlay' style={styles.working}>
       {DOTS.map(index => (
         <WorkingDot key={index} index={index} tick={tick} still={still} />
       ))}
@@ -88,10 +88,7 @@ export const BubbleWorkingBadge = memo(function BubbleWorkingBadge(): ReactEleme
 /** Figma "Badge / Dot", Ready: an agent's answer is waiting, on the bubble's top-right corner. */
 export function BubbleReadyDot(): ReactElement {
   return (
-    <View
-      className='absolute border-spaces-background bg-spaces-indicator-positive'
-      style={styles.ready}
-    />
+    <View className='absolute border-spaces-background bg-spaces-success' style={styles.ready} />
   );
 }
 

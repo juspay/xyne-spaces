@@ -44,7 +44,7 @@ export const BubbleBehind = memo(function BubbleBehind({
       style={[styles.slot, style]}
     >
       <View
-        className='bg-spaces-surface-raised'
+        className='bg-spaces-overlay'
         style={{
           position: 'absolute',
           left: look.inset,

@@ -173,7 +173,7 @@ function tileColourOf(extension: string): string {
 function TypeTile({ file }: { file: Attachment }): ReactElement {
   const extension = extensionOf(file);
   // The corner folded away shows the card behind it.
-  const card = useCSSVariable(cssVar('grouped-surface')) as string;
+  const card = useCSSVariable(cssVar('background')) as string;
   return (
     <View style={[styles.typeTile, { backgroundColor: tileColourOf(extension) }]}>
       <View style={[styles.fold, { borderTopColor: card }]} />
