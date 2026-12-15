@@ -1,4 +1,4 @@
-import { TEXT_STEPS } from '@/src/design-system';
+import { TEXT_STEPS } from '@/src/design-system/tokens';
 
 /*
  * A wheel shows five rows. The middle one is the value, marked by two accent

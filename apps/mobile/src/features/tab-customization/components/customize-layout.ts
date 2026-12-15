@@ -1,4 +1,4 @@
-import { RADIUS } from '@/src/design-system/tokens/shape';
+import { RADIUS } from '@/src/design-system/tokens';
 import { BOUNDARY_ID } from '@/src/features/bottom-navigation/model/layout';
 
 // Geometry only, and free of `react-native` so the slot maths can be exercised

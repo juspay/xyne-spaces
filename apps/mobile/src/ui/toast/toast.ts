@@ -7,7 +7,7 @@ import {
   type NativeToastEvent,
   type NativeToastPayload,
 } from '@/modules/xyne-toast';
-import { coral, white } from '@/src/design-system';
+import { coral, white } from '@/src/design-system/tokens';
 import { triggerHaptic, type HapticScenario } from '@/src/utils/haptics';
 
 import { resolveToastIcon, type ToastIcon, type ToastIconName } from './icons';
