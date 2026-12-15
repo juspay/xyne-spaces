@@ -4,7 +4,7 @@
  * `@/src/design-system` entry, which re-exports all of this.
  */
 export { SEMANTIC_ROLES, cssVar, type SemanticRole } from './roles';
-export { ANIMATION_CONFIG, OPACITY, PRESSED_SCALE } from './motion';
+export { ANIMATION_CONFIG, DURATION, OPACITY, PRESSED_SCALE } from './motion';
 export {
   RADIUS,
   RADIUS_STEPS,
