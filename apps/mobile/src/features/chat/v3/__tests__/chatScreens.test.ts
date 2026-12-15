@@ -121,7 +121,7 @@ describe('open-path wiring after review', (): void => {
     assert.equal(/onRowEvent/.test(host), true);
     assert.equal(/onLoad=\{onListLoad\}/.test(list), true);
     assert.equal(/useListLayoutReadiness/.test(list), true);
-    assert.equal(/target \?/.test(list), true);
+    assert.equal(/placedTargetFromState\(state\)/.test(list), true);
     assert.equal(/canMountConversationList/.test(list), true);
     assert.equal(/listReadyToMount/.test(list), true);
     assert.equal(/target\?\.kind === 'tail' && surface\.kind === 'channel'/.test(list), true);
@@ -182,7 +182,7 @@ describe('open-path wiring after review', (): void => {
     assert.equal(/status === 'resolving'/.test(open), true);
     assert.equal(/classifyOpen/.test(open), true);
     assert.equal(/resolvedLocationForOpen/.test(open), true);
-    assert.equal(/isWeakerLanding/.test(open), true);
+    assert.equal(/reanchorTargetFor/.test(open), true);
     assert.equal(/dataFactsChanged/.test(open), true);
     assert.equal(/recordTransition/.test(open), true);
     assert.equal(/useOpenTrace/.test(open), false);

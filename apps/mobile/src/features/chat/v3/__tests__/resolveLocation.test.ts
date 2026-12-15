@@ -2,9 +2,14 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import { parseOpenIntent } from '../intent/parseOpenIntent';
-import { resolveLocation, type ResolveLocationDeps } from '../intent/resolveLocation';
+import {
+  LATE_REANCHOR_MS,
+  resolveLocation,
+  type ResolveLocationDeps,
+} from '../intent/resolveLocation';
 import type { OpenIntent } from '../intent/openIntent.types';
 import { landingTargetFrom } from '../machine/revealPolicy';
+import { resolveFor } from '../screens/resolveRetry';
 
 const mustParse = (raw: Record<string, unknown>): OpenIntent => {
   const result = parseOpenIntent(raw);
@@ -217,7 +222,11 @@ describe('resolveLocation', (): void => {
     assert.equal(result.ok, true);
     if (result.ok) {
       assert.deepEqual(result.value.unreadBoundary, { at: 10, conversationId: 'm-1' });
-      assert.equal(landingTargetFrom(result.value).kind, 'tail');
+      assert.deepEqual(landingTargetFrom(result.value), {
+        kind: 'unread',
+        boundaryAt: 10,
+        placement: 'pending',
+      });
     }
   });
 
@@ -227,7 +236,7 @@ describe('resolveLocation', (): void => {
       source: 'tap',
       unreadOpen: '1',
       unreadLastViewedAt: '90',
-      unreadCount: '1',
+      unreadCount: '0',
     });
     const result = await resolveLocation(
       intent,
@@ -343,5 +352,100 @@ describe('resolveLocation', (): void => {
     if (!result.ok) {
       assert.deepEqual(result.error, { reason: 'timeout', stage: 'resolving' });
     }
+  });
+});
+
+describe('a notification message that arrives after the tail landing', (): void => {
+  const notification = (): OpenIntent =>
+    mustParse({ channelId: 'channel-1', messageId: 'm-late', source: 'notification' });
+  const message = {
+    messageId: 'm-late',
+    createdAt: 500,
+    isDeleted: false,
+    conversation: {
+      conversationId: 'c-late',
+      channelId: 'channel-1',
+      initialMessageId: 'm-late',
+      createdAt: 500,
+    },
+  };
+  const lateRun = (
+    answer: unknown,
+    clock: { t: number },
+  ): { deps: ResolveLocationDeps; late: string[]; arrive: () => Promise<void> } => {
+    const late: string[] = [];
+    let release: (value: unknown) => void = () => undefined;
+    const pending = new Promise<unknown>(resolve => {
+      release = resolve;
+    });
+    return {
+      late,
+      deps: deps({
+        tailFallbackMs: 5,
+        now: () => clock.t,
+        runMessage: () => pending,
+        onLateMessage: location => late.push(location.anchor?.messageId ?? 'none'),
+      }),
+      arrive: async (): Promise<void> => {
+        release(answer);
+        await pending;
+        await Promise.resolve();
+      },
+    };
+  };
+
+  it('is handed over with its anchor while the open is young', async (): Promise<void> => {
+    const clock = { t: 0 };
+    const run = lateRun(message, clock);
+    const result = await resolveLocation(notification(), run.deps);
+    assert.equal(result.ok && landingTargetFrom(result.value).kind, 'tail');
+    clock.t = LATE_REANCHOR_MS - 1;
+    await run.arrive();
+    assert.deepEqual(run.late, ['m-late']);
+  });
+
+  it('is left alone after LATE_REANCHOR_MS, when deleted, or when not found', async (): Promise<void> => {
+    for (const [answer, at] of [
+      [message, LATE_REANCHOR_MS + 1],
+      [{ ...message, isDeleted: true }, 100],
+      [undefined, 100],
+    ] as const) {
+      const clock = { t: 0 };
+      const run = lateRun(answer, clock);
+      await resolveLocation(notification(), run.deps);
+      clock.t = at;
+      await run.arrive();
+      assert.deepEqual(run.late, []);
+    }
+  });
+
+  it('does not wait for it when the message came in time', async (): Promise<void> => {
+    const late: string[] = [];
+    const result = await resolveLocation(
+      notification(),
+      deps({ runMessage: async () => message, onLateMessage: () => late.push('late') }),
+    );
+    assert.equal(result.ok && landingTargetFrom(result.value).kind, 'anchor');
+    assert.deepEqual(late, []);
+  });
+
+  it('brings no unread boundary: a read chat gets no divider from a notification', async (): Promise<void> => {
+    const result = await resolveLocation(notification(), deps({ runMessage: async () => message }));
+    assert.equal(result.ok && result.value.unreadBoundary, null);
+  });
+});
+
+describe('a stored resolve answers its own open only', (): void => {
+  const stored = { openKey: 'channel:x', epoch: 0, result: 'x-location' };
+
+  it('is not the answer for another chat reusing the screen', (): void => {
+    assert.equal(resolveFor(stored, 'channel:x', 0), 'x-location');
+    assert.equal(resolveFor(stored, 'channel:y', 0), null);
+    assert.equal(resolveFor(stored, 'channel:x#a2', 0), null);
+  });
+
+  it('is not the answer for another attempt, or before any resolve', (): void => {
+    assert.equal(resolveFor(stored, 'channel:x', 1), null);
+    assert.equal(resolveFor(null, 'channel:x', 0), null);
   });
 });

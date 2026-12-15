@@ -102,6 +102,7 @@ jest.mock('react-native-keyboard-controller', () => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { View } = require('react-native') as typeof import('react-native');
   return {
+    KeyboardController: { isVisible: (): boolean => false, dismiss: jest.fn() },
     KeyboardGestureArea: ({ children }: { children: ReactNode }) =>
       React.createElement(View, null, children),
   };

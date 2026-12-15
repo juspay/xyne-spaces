@@ -453,10 +453,22 @@ describe('notification open into a previously visited channel', (): void => {
 });
 
 describe('open-path landing classification', (): void => {
-  it('lands an unread-open on the last message; the divider is row chrome', (): void => {
+  it('lands an unread-open pending: the data decides divider or newest', (): void => {
     const intent = channelIntent();
     intent.hint.unreadBoundaryAt = 50;
     intent.hint.unreadBoundaryConversationId = 'c-unread';
+    assert.deepEqual(classifyOpen(intent), {
+      kind: 'unread',
+      boundaryAt: 50,
+      placement: 'pending',
+    });
+    assert.equal(landingKeyFor(intent), 'unread:50');
+  });
+
+  it('lands a stale unread cursor on the tail when the tap carried the channel activity', (): void => {
+    const intent = channelIntent();
+    intent.hint.unreadBoundaryAt = 50;
+    intent.hint.unreadLastActivityAt = 50;
     assert.deepEqual(classifyOpen(intent), { kind: 'tail' });
     assert.equal(landingKeyFor(intent), 'tail');
   });

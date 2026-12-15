@@ -44,6 +44,19 @@ const has = (over: Partial<ActionFlags>, id: MessageActionId): boolean =>
   actionVisibility(flags(over)).has(id);
 
 describe('actionVisibility', (): void => {
+  it('ask-ai — v2 rules: channel message, thread first message, call', (): void => {
+    assert.equal(has({}, 'ask-ai'), true);
+    assert.equal(has({ isMessageDeleted: true }, 'ask-ai'), false);
+    assert.equal(has({ isThread: true }, 'ask-ai'), false);
+    assert.equal(has({ isThread: true, isFirstInThread: true }, 'ask-ai'), true);
+    assert.equal(
+      has({ isThread: true, isCallMessage: true, isSystemMessage: true }, 'ask-ai'),
+      true,
+    );
+    assert.equal(has({ isSystemMessage: true }, 'ask-ai'), false);
+    assert.equal(has({ isPending: true, isFailed: true }, 'ask-ai'), false);
+  });
+
   it('reply-in-thread — channel, replies on, not show-in-channel', (): void => {
     assert.equal(has({}, 'reply-in-thread'), true);
     assert.equal(has({ isThread: true }, 'reply-in-thread'), false);
@@ -144,6 +157,7 @@ describe('actionVisibility', (): void => {
       [
         'pending-retry',
         'pending-delete',
+        'ask-ai',
         'reply-in-thread',
         'send-to-channel',
         'edit-in-chat',

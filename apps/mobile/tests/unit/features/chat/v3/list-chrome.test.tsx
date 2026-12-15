@@ -3,6 +3,15 @@ import { render, screen } from '@testing-library/react-native';
 import type { ReactElement, ReactNode } from 'react';
 
 jest.mock('uuid', () => ({ v7: (): string => 'test-session-id' }));
+// The open telemetry reaches V2's policy helpers, which pull in the Zero schema that jest cannot
+// parse; these tests open no cycle, and the telemetry is tested in the node suite.
+jest.mock('@/src/features/chat/v3/observability/useOpenListTelemetry', () => ({
+  useUnreadOutcome: (): { track: () => void; reportSeen: () => void } => ({
+    track: (): void => undefined,
+    reportSeen: (): void => undefined,
+  }),
+  useOpenListTelemetry: (): void => undefined,
+}));
 
 import { ConversationList } from '@/src/features/chat/v3/list/ConversationList';
 import { ListEmpty } from '@/src/features/chat/v3/list/ListEmpty';
@@ -60,6 +69,7 @@ jest.mock('react-native-keyboard-controller', () => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { View } = require('react-native') as typeof import('react-native');
   return {
+    KeyboardController: { isVisible: (): boolean => false, dismiss: jest.fn() },
     KeyboardGestureArea: ({ children }: { children: ReactNode }) =>
       React.createElement(View, null, children),
   };

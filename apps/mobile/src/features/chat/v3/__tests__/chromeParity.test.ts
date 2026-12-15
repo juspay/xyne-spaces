@@ -69,7 +69,7 @@ describe('v3 remaining chrome vs v2', (): void => {
       ),
       'utf8',
     );
-    const v3 = read('../overlays/MessageActionsHost.tsx');
+    const v3 = read('../overlays/deleteDeps.ts');
     assert.match(v2, /text: 'Cancel',[\s\S]*?onPress: \(\): void => closeActionSheet\(\)/);
     assert.match(v3, /text: 'Cancel',[\s\S]*?onPress: \(\): void => onOpenChange\(false\)/);
   });
@@ -503,7 +503,7 @@ describe('v3 remaining chrome vs v2', (): void => {
     const componentRecyclingKey =
       /recyclingKey=\{`\$\{model\.conversationId\}:\$\{componentKey\}`\}/g;
 
-    assert.equal(specialized.match(componentRecyclingKey)?.length, 6);
+    assert.equal(specialized.match(componentRecyclingKey)?.length, 7);
     assert.equal(/recyclingKey=\{model\.conversationId\}/.test(specialized), false);
   });
 
