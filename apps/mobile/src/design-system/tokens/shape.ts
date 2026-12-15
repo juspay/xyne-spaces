@@ -18,6 +18,8 @@ export const RADIUS_STEPS = {
   xl: 1.5,
   '2xl': 2,
   '3xl': 3,
+  /** Trays and the largest floating cards. */
+  '4xl': 4,
   /** Text inputs and search bars: its own step, so fields can change without touching cards. */
   field: 1.5,
 } as const;
