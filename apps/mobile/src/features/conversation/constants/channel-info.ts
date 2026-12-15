@@ -10,6 +10,7 @@ import { ICON_SIZE, RADIUS } from '@/src/design-system/tokens';
  * cards 12 from the sides (radius 16, rows padded 18).
  */
 export const CHANNEL_INFO_FACE_SIZE = 96;
+/** A group or channel's glyph in that face: sized to the face, not an icon step. */
 export const CHANNEL_INFO_TILE_ICON_SIZE = 44;
 /** The name and the line under it keep this far from the sides, clear of the bar's buttons. */
 export const CHANNEL_INFO_NAME_INSET_X = 56;

@@ -19,6 +19,8 @@ export const ACTIVITY_AVATAR_GAP = 14;
 /** The action badge overlapping the avatar's bottom-right corner. */
 export const ACTIVITY_BADGE_SIZE = 22;
 export const ACTIVITY_BADGE_ICON_SIZE = ICON_SIZE.xs;
+/** A reaction's emoji in the badge, sized to fill it as the icon does. */
+export const ACTIVITY_BADGE_EMOJI_SIZE = 12;
 export const ACTIVITY_BADGE_OFFSET = -6;
 
 /** The verb-and-pill line's height; the pill sits inside it. */
