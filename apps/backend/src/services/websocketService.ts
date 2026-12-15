@@ -17,7 +17,7 @@ import { activityTrackingService, ActivityEventPayload } from './activityTrackin
 import { repositories } from '@/database/repositories';
 import { authSessionService } from './authSessionService';
 import { eventForWire } from '@/framework/unreadableEvent';
-import { previewForLogin } from '@/services/encryption/notificationPreview';
+import { previewForLogin } from '@/services/encryption/sealedBuilder';
 import { config } from '@/config/env';
 import { readAgentProgress, type AgentProgressEntry } from './agentProgressService';
 import {

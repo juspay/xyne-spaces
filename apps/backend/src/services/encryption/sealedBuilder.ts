@@ -101,6 +101,17 @@ export async function matchKeywordsSafe(
 }
 
 /**
+ * A notification's preview as the client of one workspace login reads it: encrypted for the
+ * transit key that login registered. With client encryption off the preview is the text itself
+ * and goes out as it is. Throws when it cannot be encrypted for that login; the caller then
+ * sends the notification without a preview.
+ */
+export async function previewForLogin(preview: UnreadableString, workspaceAccessId: string): Promise<UnreadableString> {
+  if (!config.enc.apiClientEncryptionEnabled) return preview;
+  return UnreadableString.make(await getEncryptionProvider().notificationPreviewForLogin(workspaceAccessId, openForEncryptionService(preview)));
+}
+
+/**
  * `inputs` as they go to the encryption service: each of the template's unreadable fields as
  * the value it holds (stored ciphertext, or plaintext), the rest as they are. An
  * `UnreadableString` in any other field is refused: it would go out as "<redacted>".

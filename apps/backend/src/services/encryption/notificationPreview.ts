@@ -1,7 +1,5 @@
-import { UnreadableString, notificationPreviewTemplate, openForClient } from '@xyne/spec';
-import { config } from '@/config/env';
+import { UnreadableString, notificationPreviewTemplate } from '@xyne/spec';
 import { logger } from '@/utils/logger';
-import { getEncryptionProvider } from './provider';
 import { composeSafe } from './sealedBuilder';
 
 /**
@@ -26,15 +24,4 @@ export async function composeNotificationPreview(
     });
     return undefined;
   }
-}
-
-/**
- * A notification's preview as the client of one workspace login reads it: encrypted for the
- * transit key that login registered. With client encryption off the preview is the text itself
- * and goes out as it is. Throws when it cannot be encrypted for that login; the caller then
- * sends the notification without a preview.
- */
-export async function previewForLogin(preview: UnreadableString, workspaceAccessId: string): Promise<UnreadableString> {
-  if (!config.enc.apiClientEncryptionEnabled) return preview;
-  return UnreadableString.make(await getEncryptionProvider().notificationPreviewForLogin(workspaceAccessId, openForClient(preview)));
 }

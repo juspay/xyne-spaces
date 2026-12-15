@@ -60,8 +60,8 @@ IFS= read -r -d '' RULES <<'EOF' || true
 apps/backend/src|reveal|word||Decide on facts: the mutator's `facts`, or tx.read(query, { <column>: { <fact>: derive.<fact> } }). Write the value as it is through tx.mutate, which stores what it holds.
 apps/backend/src|openForZeroWrite|name|zero/unreadableTransaction.ts:1|Door 1, a Zero write: write the value through tx.mutate, which opens it.
 apps/backend/src|openForPrismaWrite|name|database/unreadableLayer.ts:1|Door 2, a Prisma write: write the UnreadableString through db, which opens it.
-apps/backend/src|openForClient|name|framework/unreadableResponse.ts:2,services/websocketService.ts:1,services/encryption/notificationPreview.ts:1|Door 3, the answer to the client: mark the response field unreadableString() in its contract, or send a socket event through openForSocket.
-apps/backend/src|openForEncryptionService|name|services/encryption/sealedBuilder.ts:2,services/encryption/facts.ts:1|Door 4, the encryption service: build the value with composeSafe(), or ask for facts with tx.read / readFacts.
+apps/backend/src|openForClient|name|framework/unreadableResponse.ts:2,services/websocketService.ts:1|Door 3, the answer to the client: mark the response field unreadableString() in its contract, or send a socket event through openForSocket.
+apps/backend/src|openForEncryptionService|name|services/encryption/sealedBuilder.ts:3,services/encryption/facts.ts:1|Door 4, the encryption service: build the value with composeSafe(), or ask for facts with tx.read / readFacts.
 apps/backend/src|openForEgress|name|services/encryption/egress.ts:2,vespa/indexText.ts:1|Door 5, a request to another service: send it with sendExternal() (services/encryption/egress.ts); a search document field through textForIndex.
 apps/backend/src|unwrapColumns|name|zero/unreadableTransaction.ts:2,database/unreadableLayer.ts:1|Opens a row at a database write door: write through tx.mutate or db instead.
 apps/backend/src|unwrapForWrite|name|zero/unreadableTransaction.ts:2,api/ysweet/ysweet.controller.ts:1|Opens a row at the Zero write door: write through tx.mutate instead. (ysweet.controller.ts: canvas/open stores the title it opens here; to move to a db write of the UnreadableString.)
@@ -73,7 +73,7 @@ apps/backend/src|transformRequest|member|zero/encryptedMutation.ts:1,middleware/
 apps/backend/src|deriveFacts|member|services/encryption/facts.ts:1|Ask for the facts with tx.read(query, { <column>: { <fact>: derive.<fact> } }).
 apps/backend/src|compose|member|services/encryption/sealedBuilder.ts:1|Build the value with composeSafe() from services/encryption/sealedBuilder.ts.
 apps/backend/src|matchKeywords|member|services/encryption/sealedBuilder.ts:1|Match a sealed message's keywords with matchKeywordsSafe() from services/encryption/sealedBuilder.ts.
-apps/backend/src|notificationPreviewForLogin|member|services/encryption/notificationPreview.ts:1|Encrypt a notification preview for a client with previewForLogin() from services/encryption/notificationPreview.ts.
+apps/backend/src|notificationPreviewForLogin|member|services/encryption/sealedBuilder.ts:1|Encrypt a notification preview for a client with previewForLogin() from services/encryption/sealedBuilder.ts.
 apps/backend/src|[A-Za-z]*PrismaClient|new|database/client.ts:2,database/commonClient.ts:2,test/setup.ts:1,database/prisma-encryption-extension.ts:0/1|A Prisma client of its own skips the ACL and the unreadable layer (sealed columns come back as plain strings). Use db / commonDb from database/.
 apps/backend/src|pg|module|zero/server.ts:1,services/dynamicDashboard/dataSource/connectors/postgres/index.ts:1|A pg connection skips Prisma, its ACL and the unreadable layer. The app database is read through db; zero-cache and dashboard data sources are the two places that connect directly.
 apps/backend/src|pg-pool|module||A pg pool skips Prisma, its ACL and the unreadable layer. Use db from database/.

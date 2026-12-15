@@ -20,8 +20,8 @@ jest.mock('@xyne/transform', () => {
 jest.mock('@/zero/zeroMetrics', () => ({ activeMutatorName: () => undefined, recordComposeError: jest.fn(), recordComposed: jest.fn() }));
 jest.mock('@/services/otel/apiMetrics', () => ({ recordApiComposeError: jest.fn(), recordApiComposed: jest.fn() }));
 
-import { composeNotificationPreview, previewForLogin } from './notificationPreview';
-import { matchKeywordsSafe } from './sealedBuilder';
+import { composeNotificationPreview } from './notificationPreview';
+import { matchKeywordsSafe, previewForLogin } from './sealedBuilder';
 
 const STORED = 'ENC:v1|dek-1|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const PREVIEW = 'ENC:v1|dek-1|bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
