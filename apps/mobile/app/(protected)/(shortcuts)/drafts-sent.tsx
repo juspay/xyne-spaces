@@ -44,13 +44,13 @@ import {
 import { ScheduleMessageSheet } from '@/src/features/drafts-sent/schedule-message-sheet';
 import { EditScheduledMessageComposer } from '@/src/features/drafts-sent/edit-scheduled-message-composer';
 import { useSentMessages } from '@/src/features/drafts-sent/use-sent-messages';
+import { useDraftLists } from '@/src/features/drafts-sent/use-draft-lists';
 import {
   createChatOpenIntent,
   executeChatOpenIntent,
 } from '@/src/features/chat/navigation/chatOpenIntent';
 import { useConversationUi } from '@/src/features/conversation/flag';
 import { getDraftsSentChatOpenMode } from '@/src/features/drafts-sent/drafts-sent-open';
-import { useQuery } from '@/src/hooks/useQuery';
 import { useTabBarHeight } from '@/src/hooks/useTabBarHeight';
 import { useZero } from '@/src/hooks/useZero';
 import {
@@ -61,7 +61,6 @@ import { showMessageToast } from '@/src/utils/toast';
 import { formatScheduledToast } from '@/src/features/drafts-sent/schedule-message-utils';
 import { haptics } from '@/src/utils/haptics';
 import { mutators } from '@/src/zero/mutators';
-import { queries } from '@/src/zero/queries';
 
 const SHEET_TOP_RADIUS = 28;
 const DEFAULT_TAB_LABEL = 'Drafts';
@@ -118,7 +117,7 @@ const DraftsSentScreen = (): ReactElement => {
   const conversationUi = useConversationUi();
   const { theme } = useUniwind();
   const zero = useZero();
-  const { userID } = useAuthContextValues();
+  const { userID, workspaceId } = useAuthContextValues();
   const insets = useSafeAreaInsets();
   const { tabBarHeight } = useTabBarHeight();
   const listPaddingBottom = Math.max(insets.bottom, tabBarHeight) + 16;
@@ -134,8 +133,8 @@ const DraftsSentScreen = (): ReactElement => {
     setActiveTab(resolvedTab);
   }, [resolvedTab]);
 
-  const [rawDrafts] = useQuery(queries.userDrafts());
-  const [rawScheduled] = useQuery(queries.userDelayedMessages());
+  // Chat V3 keeps them in SQLite and its actions are queued ops (`local`); see `useDraftLists`.
+  const { rawDrafts, rawScheduled, local } = useDraftLists(userID, workspaceId);
   const sentModel = useSentMessages(true);
   const dismissedTwinDraftIds = useDismissedTwinDraftIds();
 
@@ -176,24 +175,24 @@ const DraftsSentScreen = (): ReactElement => {
         return;
       }
       void haptics.success();
+      const mode = getDraftsSentChatOpenMode(navigation.getState()?.routes, conversationUi);
+      if (local.sendDraft(draft)) {
+        openChat(router, draft.channelId, draft.conversationId, mode);
+        return;
+      }
       void (async (): Promise<void> => {
         try {
           const result = await zero.mutate(
             mutators.draftMessages.send({ id: draft.id, timestamp: Date.now() }),
           ).client;
           if (result.type === 'error') throw new Error(result.error.message);
-          openChat(
-            router,
-            draft.channelId,
-            draft.conversationId,
-            getDraftsSentChatOpenMode(navigation.getState()?.routes, conversationUi),
-          );
+          openChat(router, draft.channelId, draft.conversationId, mode);
         } catch (error: unknown) {
           Alert.alert('Send failed', error instanceof Error ? error.message : 'Please try again.');
         }
       })();
     },
-    [conversationUi, navigation, router, zero],
+    [conversationUi, local, navigation, router, zero],
   );
 
   const handleDeleteDraft = useCallback(
@@ -207,13 +206,13 @@ const DraftsSentScreen = (): ReactElement => {
             void haptics.success();
             clearDraft(composerDraftLookupId(draft.channelId, draft.conversationId));
             const remoteId = claimRemoteUserDraftDelete(draft);
-            if (!remoteId) return;
+            if (!remoteId || local.deleteDraft(remoteId)) return;
             void zero.mutate(mutators.draftMessages.delete({ id: remoteId }));
           },
         },
       ]);
     },
-    [zero],
+    [local, zero],
   );
 
   const handleSendScheduled = useCallback(
@@ -223,6 +222,12 @@ const DraftsSentScreen = (): ReactElement => {
         {
           text: 'Send now',
           onPress: (): void => {
+            const mode = getDraftsSentChatOpenMode(navigation.getState()?.routes, conversationUi);
+            if (local.sendNow(row)) {
+              void haptics.success();
+              openChat(router, row.channelId, row.conversationId, mode);
+              return;
+            }
             void (async (): Promise<void> => {
               try {
                 const result = await zero.mutate(
@@ -230,12 +235,7 @@ const DraftsSentScreen = (): ReactElement => {
                 ).client;
                 if (result.type === 'error') throw new Error(result.error.message);
                 void haptics.success();
-                openChat(
-                  router,
-                  row.channelId,
-                  row.conversationId,
-                  getDraftsSentChatOpenMode(navigation.getState()?.routes, conversationUi),
-                );
+                openChat(router, row.channelId, row.conversationId, mode);
               } catch (error: unknown) {
                 Alert.alert(
                   'Send failed',
@@ -247,7 +247,7 @@ const DraftsSentScreen = (): ReactElement => {
         },
       ]);
     },
-    [conversationUi, navigation, router, zero],
+    [conversationUi, local, navigation, router, zero],
   );
 
   const handleCancelScheduled = useCallback(
@@ -259,6 +259,7 @@ const DraftsSentScreen = (): ReactElement => {
           style: 'destructive',
           onPress: (): void => {
             void haptics.success();
+            if (local.cancel(row)) return;
             void zero.mutate(
               mutators.delayedMessages.cancel({ id: row.id, timestamp: Date.now() }),
             );
@@ -266,7 +267,7 @@ const DraftsSentScreen = (): ReactElement => {
         },
       ]);
     },
-    [zero],
+    [local, zero],
   );
 
   const handleEditScheduled = useCallback((row: DelayedMessageRow): void => {
@@ -283,22 +284,25 @@ const DraftsSentScreen = (): ReactElement => {
         if (!canSendDraft(draft.content, !!(draft.hasAttachment || draft.attachments?.length))) {
           throw new Error('Add a message or an attachment first.');
         }
-        const created = await zero.mutate(
-          mutators.delayedMessages.create({
-            id: draft.id,
-            channelId: draft.channelId,
-            ...(draft.conversationId ? { conversationId: draft.conversationId } : {}),
-            content: draft.content,
-            scheduledFor,
-            timestamp: Date.now(),
-          }),
-        ).client;
-        if (created.type === 'error') throw new Error(created.error.message);
+        if (!local.schedule(draft, scheduledFor)) {
+          const created = await zero.mutate(
+            mutators.delayedMessages.create({
+              id: draft.id,
+              channelId: draft.channelId,
+              ...(draft.conversationId ? { conversationId: draft.conversationId } : {}),
+              content: draft.content,
+              scheduledFor,
+              timestamp: Date.now(),
+            }),
+          ).client;
+          if (created.type === 'error') throw new Error(created.error.message);
+        }
         clearDraft(composerDraftLookupId(draft.channelId, draft.conversationId));
         showMessageToast(formatScheduledToast(scheduledFor), 'success');
         setActiveTab('scheduled');
         return;
       }
+      if (local.reschedule(target.row, scheduledFor)) return;
       const rescheduled = await zero.mutate(
         mutators.delayedMessages.reschedule({
           id: target.row.id,
@@ -308,7 +312,7 @@ const DraftsSentScreen = (): ReactElement => {
       ).client;
       if (rescheduled.type === 'error') throw new Error(rescheduled.error.message);
     },
-    [zero],
+    [local, zero],
   );
 
   const listEmpty =

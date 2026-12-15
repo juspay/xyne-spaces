@@ -1,6 +1,7 @@
 import type { Zero } from '@rocicorp/zero';
 
 import type { ChatDb } from '../db/open';
+import { storeActivityReads } from '../directory/activities';
 import {
   checksServerFirst,
   hydrateFor,
@@ -12,6 +13,7 @@ import {
   type OpEntry,
 } from './kinds';
 import { rollbackRejected } from './reapply';
+import { sidebarWaitsOn } from './sidebarOps';
 import { isCommitted, patchOp, pendingOps, removeOp, requeueSending } from './store';
 
 /** What the screen that made an op wants to know; lost on a restart, so `onLost` stands in. */
@@ -33,7 +35,11 @@ const journaled = new Set<string>();
 export const markJournaled = (id: string): void => {
   journaled.add(id);
 };
-const followed = (id: string): boolean => inflight.has(id) || journaled.has(id);
+// Ops the server took whose local follow-up (storing an activity read) is still being written: they
+// stay `sending` until removed, and a reconnect meanwhile must not send them again.
+const finishing = new Set<string>();
+const followed = (id: string): boolean =>
+  inflight.has(id) || journaled.has(id) || finishing.has(id);
 
 /** Zero turned the record's action away before sending it: it is the sender's to send now. */
 export function handOver(db: ChatDb, id: string): void {
@@ -90,15 +96,22 @@ export const requeueInterrupted = (db: ChatDb): void => requeueSending(db, follo
 
 // Deleting what is already gone is what the user asked for (said by the server, not by Zero's copy).
 // So is removing a bookmark that is gone, and changing one that is gone leaves nothing to change.
+// An activity Zero does not hold after loading my unread ones is read already, or gone. So is a
+// draft deleted, or a scheduled message cancelled, that is not there.
 const isGone = (args: OpArgs, error: unknown): boolean =>
-  (args.kind === 'delete' || (args.kind === 'bookmark' && args.mode !== 'add')) &&
+  (args.kind === 'delete' ||
+    args.kind === 'activityRead' ||
+    args.kind === 'draftDelete' ||
+    args.kind === 'scheduledCancel' ||
+    (args.kind === 'bookmark' && args.mode !== 'add')) &&
   /not found/i.test(messageOf(error));
 
 const connectionOf = (zero: Zero): string => zero.connection.state.current.name;
 
 /**
  * The next op of each message, in the order they were made: an op waits for the earlier ones on
- * its row, and for its backoff after a failed send. `onLost` reports a rejected op nobody is
+ * its row (and on the rows it also waits on, see `sidebarWaitsOn`), and for its backoff after a
+ * failed send. `onLost` reports a rejected op nobody is
  * watching any more (made before a restart).
  */
 export function runOps(zero: Zero, db: ChatDb, onLost: (op: OpEntry) => void, env: OpsEnv): void {
@@ -110,9 +123,11 @@ export function runOps(zero: Zero, db: ChatDb, onLost: (op: OpEntry) => void, en
   for (const op of pendingOps(db)) {
     // This run's Zero sends its own records; one it never answers must not hold up the row.
     if (journaled.has(op.id)) continue;
-    const row = rowOf(op.args);
-    if (seen.has(row)) continue;
-    seen.add(row);
+    const rows = [rowOf(op.args), ...sidebarWaitsOn(op.args)];
+    const waits = rows.some(row => seen.has(row));
+    // A waiting op holds its rows too, so the ops after it stay behind it.
+    rows.forEach(row => seen.add(row));
+    if (waits) continue;
     if (op.state !== 'queued' || !isCommitted(op.id) || inflight.has(op.id)) continue;
     const at = op.nextAttemptAt ?? 0;
     if (at > now) wakeAt = Math.min(wakeAt, at);
@@ -145,7 +160,16 @@ function fire(
   const done = (): void => {
     release();
     unwatchOp(op.id);
-    removeOp(db, op.id);
+    // A mark-as-read is stored read first, so the counts never show it unread in between.
+    const stored = storeActivityReads(db, op.args);
+    if (!stored) return removeOp(db, op.id);
+    finishing.add(op.id);
+    void stored
+      .catch((e: unknown) => console.warn('[chat-ops] storing the read state failed:', e))
+      .finally(() => {
+        finishing.delete(op.id);
+        removeOp(db, op.id);
+      });
   };
   // Waits out a backoff that doubles with each failure, so a failing op cannot spin.
   const requeue = (patch: { clientFails?: number } = {}): void => {
@@ -176,8 +200,9 @@ function fire(
   // again; an app error that keeps coming means the op is not valid.
   const failClient = (error: unknown): void => {
     if (!isRejection(error)) return requeue();
-    // Loaded just before: a bookmark that is not there is gone, which is what the op wanted.
-    if (op.args.kind === 'bookmark' && isGone(op.args, error)) return done();
+    // Loaded just before: a bookmark (my unread activity, draft, pending scheduled message) not
+    // there is gone, as the op wanted. A message may just not be loaded.
+    if (op.args.kind !== 'delete' && isGone(op.args, error)) return done();
     const fails = (op.clientFails ?? 0) + 1;
     console.warn('[chat-ops] mutator failed on the client:', messageOf(error));
     if (fails >= MAX_CLIENT_TRIES) return reject();

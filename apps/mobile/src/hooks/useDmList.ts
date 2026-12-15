@@ -27,6 +27,11 @@ import { useSharedAuthContext } from '@xyne/shared/hooks';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { useCachedQuery } from '@/src/hooks/useCachedQuery';
 import { queries } from '@/src/zero/queries';
+import { useChatV3OnMount } from '@/src/features/chat/v3/flag';
+import {
+  storeDmListPage,
+  useStoredDmList,
+} from '@/src/features/chat/v3/local/directory/useDirectory';
 
 export type { DmFilterTab } from '@/src/utils/dm-list-filters';
 
@@ -178,6 +183,8 @@ type UseDmListResult = {
   filterCounts: DmFilterCounts;
   hasCachedData: boolean;
   isListSyncComplete: boolean;
+  /** Where the rows come from: SQLite (Chat V3) or Zero's pages. */
+  rowsSource: 'local' | 'zero';
 };
 
 export const useDmList = ({
@@ -215,6 +222,17 @@ export const useDmList = ({
     [userChannelStatuses],
   );
 
+  // Chat V3 (read once per mount): the list's rows are the ones stored in SQLite, and every page
+  // Zero sends is written there.
+  const isV3 = useChatV3OnMount();
+  const localRows = useStoredDmList(isV3, userID, workspaceId);
+  const storePage = useCallback(
+    (rows: Parameters<typeof storeDmListPage>[1], isLive: boolean): void => {
+      if (userID && workspaceId) storeDmListPage({ userId: userID, workspaceId }, rows, isLive);
+    },
+    [userID, workspaceId],
+  );
+
   const {
     channels,
     messagesMap,
@@ -224,12 +242,15 @@ export const useDmList = ({
     isLoadingMore,
     isLiveReady,
     initialSyncStatus,
+    rowsSource,
   } = useDmsPaginatedMessages({
     liveDataEnabled,
     currentUserId: userID,
     workspaceId,
     filterTab: filterTab === 'starred' ? 'all' : filterTab,
     unreadCounts,
+    localRows,
+    onPage: isV3 ? storePage : undefined,
   });
 
   const channelsForDisplay = useMemo(() => {
@@ -422,5 +443,6 @@ export const useDmList = ({
     filterCounts,
     hasCachedData: hasDisplayData,
     isListSyncComplete: initialSyncStatus === 'complete' || isLiveReady,
+    rowsSource,
   };
 };

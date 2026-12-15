@@ -46,6 +46,23 @@ export function enqueueOp(db: ChatDb, args: OpArgs, on: OpCallbacks): void {
   );
 }
 
+/** Like V2, a failed list action (star, archive, mark-as-read) is not reported; its overlay goes. */
+export const QUIET: OpCallbacks = { onFail: (): void => undefined };
+
+/**
+ * Stars or unstars a channel: the opposite of where its pending star and move ops end (a move into
+ * a section unstars), else of `shown` (what the list shows now), so two quick taps undo each other.
+ */
+export function toggleStarLocal(db: ChatDb, channelId: string, shown: boolean): void {
+  const rows = [`star:${channelId}`, `move:${channelId}`];
+  const last = pendingOps(db)
+    .filter(op => rows.includes(rowOf(op.args)))
+    .at(-1)?.args;
+  const moved = last?.kind === 'move' && last.sectionId !== null ? false : shown;
+  const starred = last?.kind === 'star' ? last.starred : moved;
+  enqueueOp(db, { kind: 'star', channelId, starred: !starred, timestamp: Date.now() }, QUIET);
+}
+
 const isThenable = (v: unknown): v is Promise<unknown> =>
   !!v && typeof (v as { then?: unknown }).then === 'function';
 

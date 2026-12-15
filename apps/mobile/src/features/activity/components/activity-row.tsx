@@ -17,7 +17,6 @@ import { useZero } from '@/src/hooks/useZero';
 import { Avatar } from '@/src/ui';
 import { cn } from '@/src/utils/cn';
 import { haptics } from '@/src/utils/haptics';
-import { mutators } from '@/src/zero/mutators';
 
 import {
   ACTIVITY_ACTOR_LINE_HEIGHT,
@@ -34,6 +33,7 @@ import {
   ACTIVITY_SUMMARY_SIZE,
   ACTIVITY_TIME_SIZE,
 } from '../constants';
+import { markActivityAsRead, useActivityReadDb } from '../actions/markActivityAsRead';
 import type { ActivityRowData } from '../model/row';
 import { openActivityTarget } from '../presentation/openActivityTarget';
 import { activityRow$ } from '../state/rows-store';
@@ -252,6 +252,7 @@ type ActivityRowProps = {
  */
 function ActivityRowComponent({ id, children }: ActivityRowProps): ReactElement {
   const zero = useZero();
+  const readDb = useActivityReadDb();
   const row$ = useMemo(() => activityRow$(id), [id]);
 
   const handlePress = useCallback(() => {
@@ -260,10 +261,10 @@ function ActivityRowComponent({ id, children }: ActivityRowProps): ReactElement 
 
     void haptics.buttonTap();
     if (row.isUnread) {
-      void zero.mutate(mutators.activities.markAsRead({ activityId: id }));
+      markActivityAsRead(zero, id, readDb());
     }
     openActivityTarget(row.target);
-  }, [id, row$, zero]);
+  }, [id, readDb, row$, zero]);
 
   return (
     <ActivityRowContext.Provider value={row$}>

@@ -1,5 +1,8 @@
+import type { ActivityLike } from '@/src/features/activity/domain/activityTypes';
 import { executeFallbackQueries } from '@/src/services/zeroFallbackClient';
 import { queries } from '@/src/zero/queries';
+
+import { coversActivity } from '../directory/activities';
 
 import {
   serverRowHas,
@@ -9,6 +12,9 @@ import {
   type ServerMessage,
   type ServerRow,
 } from './kinds';
+import { isMemberOp, serverMembersHave } from './memberOps';
+import { isShortcutOp, serverShortcutsHave, shortcutServerQuery } from './shortcutOps';
+import { isSidebarOp, serverSectionsHave } from './sidebarOps';
 
 const SERVER_READ_MS = 8_000;
 
@@ -33,6 +39,20 @@ async function readServer(request: {
  * asked; the op then waits and tries again.
  */
 export async function serverHas(args: OpArgs): Promise<boolean> {
+  if (isSidebarOp(args)) {
+    if (args.kind === 'move' || args.kind === 'groupPreference') return false;
+    const sections = await readServer(queries.userChannelSections({}));
+    return serverSectionsHave(sections as { id: string }[], args);
+  }
+  if (isShortcutOp(args) && args.kind !== 'missedCallsRead') {
+    const rows = await readServer(shortcutServerQuery(args));
+    return serverShortcutsHave(rows as { id: string; scheduledFor?: unknown }[], args);
+  }
+  if (isMemberOp(args)) {
+    const { channelId } = args;
+    const members = await readServer(queries.channelParticipants({ channelId }));
+    return serverMembersHave(members as { userId: string; role?: unknown }[], args);
+  }
   switch (args.kind) {
     case 'react':
       return serverRowsHave(
@@ -50,10 +70,19 @@ export async function serverHas(args: OpArgs): Promise<boolean> {
       );
     case 'read':
     case 'unread':
+    case 'star':
+    case 'close':
       return serverRowHas(
         (await readServer(queries.getChannelUserStatus({ channelId: args.channelId })))[0] as
           ServerRow | undefined,
         args,
+      );
+    case 'activityRead':
+    case 'activitiesRead':
+    case 'missedCallsRead':
+      // Done once no unread activity it covers is left (a later one is not the op's).
+      return !((await readServer(queries.userUnreadActivities())) as ActivityLike[]).some(row =>
+        coversActivity(row, args),
       );
     default:
       return false;

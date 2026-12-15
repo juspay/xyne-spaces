@@ -1,11 +1,20 @@
 import type { PromiseWithServerResult, Zero } from '@rocicorp/zero';
-import { BookmarkEntityType, parseReactionsMd } from '@xyne/shared';
+import { BookmarkEntityType, parseReactionsMd, type ActivityClassification } from '@xyne/shared';
 
 import { mutators } from '@/src/zero/mutators';
 import { queries } from '@/src/zero/queries';
 
 import type { Applied, Plan } from '../mutations/patchStored';
 import { deletePlan, editPlan, pinPlan, reactionPlan } from '../mutations/plans';
+import * as members from './memberOps';
+import * as shortcuts from './shortcutOps';
+import {
+  isSidebarOp,
+  mutateSidebarOp,
+  sidebarReads,
+  sidebarRowOf,
+  type SidebarOpArgs,
+} from './sidebarOps';
 
 /** What a row mutation does, in the terms of its mutator; enough to redo it after a restart. */
 export type OpArgs =
@@ -35,6 +44,8 @@ export type OpArgs =
       timestamp: number;
       bookmarkId?: string;
       metadata?: unknown;
+      /** A remove that completes the bookmark instead (the Bookmarks list's done). */
+      markAsDone?: boolean;
     }
   | {
       kind: 'unread';
@@ -43,7 +54,27 @@ export type OpArgs =
       conversationId: string;
       timestamp: number;
     }
-  | { kind: 'read'; channelId: string; conversationId?: string; timestamp: number };
+  | { kind: 'read'; channelId: string; conversationId?: string; timestamp: number }
+  // My status of a DM list row, queued like a pin; star is the end state wanted (its mutator is
+  // a toggle), and archive (`closeDm`) is safe to repeat.
+  | { kind: 'star'; channelId: string; starred: boolean; timestamp: number }
+  | { kind: 'close'; channelId: string; timestamp: number }
+  // My activities, queued like a pin; both mutators only set `isRead`, so a resend is harmless.
+  | { kind: 'activityRead'; activityId: string }
+  | {
+      kind: 'activitiesRead';
+      actorAction?: string;
+      classification?: ActivityClassification;
+      timestamp: number;
+      /** Per channel, the unread activities it covered when made: its status count drop. */
+      counts: Record<string, number>;
+    }
+  // The channel list's sections, moves and group preference (see `sidebarOps.ts`).
+  | SidebarOpArgs
+  // A channel's member role changes and removals (see `memberOps.ts`).
+  | members.MemberOpArgs
+  // My Drafts & Sent and Calls changes (see `shortcutOps.ts`).
+  | shortcuts.ShortcutOpArgs;
 
 /**
  * queued: stored, not handed to Zero (offline, rebuilt client, or waiting its turn on the row).
@@ -95,6 +126,9 @@ export const channelOf = (args: OpArgs): string | null =>
 
 /** The server row an op changes: ops on one row are sent one at a time, oldest first. */
 export const rowOf = (args: OpArgs): string => {
+  if (isSidebarOp(args)) return sidebarRowOf(args);
+  if (members.isMemberOp(args)) return members.memberRowOf(args);
+  if (shortcuts.isShortcutOp(args)) return shortcuts.shortcutRowOf(args);
   switch (args.kind) {
     case 'pin':
       return `pin:${args.conversationId}`;
@@ -103,6 +137,14 @@ export const rowOf = (args: OpArgs): string => {
     case 'read':
     case 'unread':
       return `read:${args.channelId}`;
+    case 'star':
+      return `star:${args.channelId}`;
+    case 'close':
+      return `close:${args.channelId}`;
+    case 'activityRead':
+      return `activity:${args.activityId}`;
+    case 'activitiesRead':
+      return `activities:${args.actorAction ?? ''}:${args.classification ?? ''}`;
     default:
       return args.messageId;
   }
@@ -112,10 +154,14 @@ export const rowOf = (args: OpArgs): string => {
 export const supersedes = (args: OpArgs): boolean =>
   args.kind !== 'bookmark' || args.mode !== 'update';
 
-/** Read the server before the first send too: a pin's mutator flips whatever the server holds. */
-export const checksServerFirst = (args: OpArgs): boolean => args.kind === 'pin';
+/** Read the server before the first send too: a pin's or star's mutator flips what the server holds. */
+export const checksServerFirst = (args: OpArgs): boolean =>
+  args.kind === 'pin' || args.kind === 'star';
 
 export function mutateOp(zero: Zero, args: OpArgs): PromiseWithServerResult {
+  if (isSidebarOp(args)) return mutateSidebarOp(zero, args);
+  if (members.isMemberOp(args)) return members.mutateMemberOp(zero, args);
+  if (shortcuts.isShortcutOp(args)) return shortcuts.mutateShortcutOp(zero, args);
   switch (args.kind) {
     case 'edit':
       return zero.mutate(
@@ -140,7 +186,10 @@ export function mutateOp(zero: Zero, args: OpArgs): PromiseWithServerResult {
     case 'bookmark': {
       const entity = { entityId: args.messageId, entityType: BookmarkEntityType.MESSAGE };
       if (args.mode === 'remove') {
-        return zero.mutate(mutators.bookmark.remove({ ...entity, timestamp: args.timestamp }));
+        const done = args.markAsDone ? { markAsDone: true } : {};
+        return zero.mutate(
+          mutators.bookmark.remove({ ...entity, timestamp: args.timestamp, ...done }),
+        );
       }
       if (args.mode === 'update') {
         return zero.mutate(
@@ -178,6 +227,25 @@ export function mutateOp(zero: Zero, args: OpArgs): PromiseWithServerResult {
           ...(args.conversationId ? { conversationId: args.conversationId } : {}),
         }),
       );
+    case 'star':
+      // A toggle: sent only once the server is known not to hold `starred` (see `serverHas`).
+      return zero.mutate(
+        mutators.channel.toggleStarred({ channelId: args.channelId, updatedAt: args.timestamp }),
+      );
+    case 'close':
+      return zero.mutate(
+        mutators.channel.closeDm({ channelId: args.channelId, updatedAt: args.timestamp }),
+      );
+    case 'activityRead':
+      return zero.mutate(mutators.activities.markAsRead({ activityId: args.activityId }));
+    case 'activitiesRead':
+      return zero.mutate(
+        mutators.activities.markAsReadByFilter({
+          timestamp: args.timestamp,
+          ...(args.actorAction !== undefined ? { actorAction: args.actorAction } : {}),
+          ...(args.classification !== undefined ? { classification: args.classification } : {}),
+        }),
+      );
   }
 }
 
@@ -188,6 +256,8 @@ export type ServerMessage = { reactions_md?: string | null };
 /** The part of a server conversation or channel status row the end-state check reads. */
 export type ServerRow = {
   pinned?: boolean | null;
+  isStarred?: boolean | null;
+  isClosed?: boolean | null;
   lastViewedAt?: number | null;
   updatedAt?: number | null;
 };
@@ -204,6 +274,10 @@ export function serverRowHas(row: ServerRow | undefined, args: OpArgs): boolean 
   switch (args.kind) {
     case 'pin':
       return (row.pinned === true) === args.pinned;
+    case 'star':
+      return (row.isStarred === true) === args.starred;
+    case 'close':
+      return row.isClosed === true;
     case 'read':
       return (row.lastViewedAt ?? 0) >= args.timestamp || (row.updatedAt ?? 0) > args.timestamp;
     case 'unread':
@@ -248,6 +322,9 @@ export const messageOf = (error: unknown): string =>
 export async function hydrateFor(zero: Zero, args: OpArgs): Promise<void> {
   const complete = { type: 'complete' } as const;
   const work = ((): Promise<unknown>[] => {
+    if (isSidebarOp(args)) return sidebarReads(zero, args);
+    if (members.isMemberOp(args)) return members.memberReads(zero, args);
+    if (shortcuts.isShortcutOp(args)) return shortcuts.shortcutReads(zero, args);
     switch (args.kind) {
       case 'react':
         return [];
@@ -258,7 +335,12 @@ export async function hydrateFor(zero: Zero, args: OpArgs): Promise<void> {
       case 'bookmark':
         return [zero.run(queries.userBookmarks(), complete)];
       case 'read':
+      case 'star':
+      case 'close':
         return [zero.run(queries.getChannelUserStatus({ channelId: args.channelId }), complete)];
+      case 'activityRead':
+      case 'activitiesRead':
+        return [zero.run(queries.userUnreadActivities(), complete)];
       case 'unread':
         return [
           zero.run(queries.getChannelUserStatus({ channelId: args.channelId }), complete),

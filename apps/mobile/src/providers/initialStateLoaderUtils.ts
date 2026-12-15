@@ -179,3 +179,17 @@ export const shouldDeferReturningStartupRefresh = (input: {
 
 export const getRetryDelay = (retryCount: number): number =>
   Math.min(1000 * Math.pow(2, retryCount), 10_000);
+
+/**
+ * Chat V3: where the app store's directory comes from. Once SQLite holds users (or open statuses)
+ * for the workspace, the store is filled from there and Zero's answers reach it through SQLite;
+ * until then, and with V3 off (nothing stored), Zero's answers fill it directly. An empty
+ * database therefore never clears the store.
+ */
+export const storedDirectorySource = (stored: {
+  users: readonly unknown[];
+  statuses: readonly unknown[];
+}): { users: 'sqlite' | 'zero'; channels: 'sqlite' | 'zero' } => ({
+  users: stored.users.length > 0 ? 'sqlite' : 'zero',
+  channels: stored.statuses.length > 0 ? 'sqlite' : 'zero',
+});

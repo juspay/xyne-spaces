@@ -1,149 +1,96 @@
 import type { ChatDb, Exec, Row as DbRow } from '../db/open';
-import { serverRowHas, type OpArgs, type ServerRow } from '../ops/kinds';
+import { rowOf, serverRowHas, type OpArgs, type ServerRow } from '../ops/kinds';
 import { pendingOps } from '../ops/store';
-import { commit, isHandled, jsonOfRow, knownRows, markHandled, type Staged } from './known';
-import {
-  directoryChanged,
-  isStatusAnswered,
-  markLive,
-  markStatusAnswered,
-  type DirectoryTable,
-} from './store';
+import { pendingActivityReads, withPendingUnreadDrops } from './activities';
+import { commit, deleteIds, forget, mirrorAnswer, newBatch, upsert, type RowSpec } from './known';
+import { isStatusAnswered, markStatusAnswered } from './store';
 
 // A backend row: its primary key plus whatever columns and relations Zero sends.
 type Row = { readonly id: string; readonly [column: string]: unknown };
 /** A `channel_user_status` row as the visible-channels query sends it, with its channel. */
 export type StatusWithChannel = Row & { channelId: string; channel?: Row | null | undefined };
 
-const CHUNK = 500;
-// Statements run async resume on a later JS task each, so a write of many small statements waits
-// behind rendering at every step (210–980 ms per chat open, holding the chat writes queued after
-// it). Up to this many rows the write runs on the JS thread in one go; a bigger one stays async.
-const SYNC_ROWS = 1000;
-const inOneGo = (rows: number): { sync: boolean } => ({ sync: rows <= SYNC_ROWS });
-
-// Writes the rows whose JSON differs from the stored one; returns how many it wrote. Rows equal to
-// what this run last wrote are not even looked up; `shape` is what is stored of a row.
-async function upsert<T extends Row>(
-  exec: Exec,
-  db: ChatDb,
-  table: DirectoryTable,
-  rows: readonly T[],
-  staged: Staged,
-  channelIdOf?: (row: T) => string,
-  shape?: (row: T) => object,
-): Promise<number> {
-  const known = knownRows(db, table);
-  const todo = rows
-    .map(row => ({ row, json: jsonOfRow(row, shape) }))
-    .filter(({ row, json }) => known.get(row.id) !== json);
-  const stored = new Map<string, string>();
-  for (let i = 0; i < todo.length; i += CHUNK) {
-    const ids = todo.slice(i, i + CHUNK).map(t => t.row.id);
-    const found = await exec(
-      `SELECT id, json FROM ${table} WHERE id IN (${ids.map(() => '?').join(',')})`,
-      ids,
-    );
-    found.forEach(r => stored.set(String(r['id']), String(r['json'])));
-  }
-  todo.forEach(({ row, json }) => staged.push([table, row.id, json]));
-  const changed = todo.filter(({ row, json }) => stored.get(row.id) !== json);
-  // Many rows per statement: a first fill of a big workspace is a few statements, not one per row.
-  for (let i = 0; i < changed.length; i += CHUNK) {
-    const part = changed.slice(i, i + CHUNK);
-    await (channelIdOf
-      ? exec(
-          `INSERT OR REPLACE INTO ${table} (id, channelId, json) VALUES ${part.map(() => '(?,?,?)').join(',')}`,
-          part.flatMap(({ row, json }) => [row.id, channelIdOf(row), json]),
-        )
-      : exec(
-          `INSERT OR REPLACE INTO ${table} (id, json) VALUES ${part.map(() => '(?,?)').join(',')}`,
-          part.flatMap(({ row, json }) => [row.id, json]),
-        ));
-  }
-  return changed.length;
-}
-
-const isEmpty = async (exec: Exec, table: DirectoryTable): Promise<boolean> =>
-  (await exec(`SELECT 1 FROM ${table} LIMIT 1`)).length === 0;
-
 const withoutChannel = ({ channel: _channel, ...status }: StatusWithChannel): Row => status;
 const channelsOf = (statuses: readonly StatusWithChannel[]): Row[] =>
   statuses.flatMap(s => (s.channel ? [s.channel] : []));
+// A status row is stored with its channel id, by which a chat finds it.
+const byChannel = (channelId: (row: Row) => string): RowSpec<Row> => ({
+  columns: ['channelId'],
+  values: (row: Row): string[] => [channelId(row)],
+});
+const statusSpec: RowSpec<StatusWithChannel> = {
+  ...byChannel(r => String(r['channelId'])),
+  shape: withoutChannel,
+};
+
+// Stored ids of `sql` that `rows` lacks.
+const missing = async (
+  exec: Exec,
+  sql: string,
+  params: unknown[],
+  rows: readonly Row[],
+): Promise<string[]> => {
+  const keep = new Set(rows.map(r => r.id));
+  return (await exec(sql, params)).map(r => String(r['id'])).filter(id => !keep.has(id));
+};
 
 /**
- * The workspace's users. Live: written as they change. A cached copy (before the server
- * answers) only seeds an empty table, so it never overwrites newer rows. Users are never deleted:
- * someone who left still names their old messages.
+ * The workspace's users. A live answer is the whole directory (as the store shows it with V3 off):
+ * a stored user it lacks is gone and deleted. A cached copy (before the server answers) only fills
+ * an empty table, so it never overwrites newer rows nor deletes any.
  */
 export async function mirrorUsers(
   db: ChatDb,
   users: readonly Row[],
   isLive: boolean,
 ): Promise<void> {
-  if (isHandled(db, 'users', users, isLive)) return;
-  const staged: Staged = [];
-  const written = await db.write(
-    async exec =>
-      isLive || (await isEmpty(exec, 'users')) ? upsert(exec, db, 'users', users, staged) : 0,
-    inOneGo(users.length),
+  await mirrorAnswer(
+    db,
+    { key: 'users', rows: users, isLive, table: 'users', live: ['users'] },
+    async (exec, batch) => {
+      if (isLive) {
+        const gone = await missing(exec, 'SELECT id FROM users', [], users);
+        await deleteIds(exec, 'users', gone);
+        forget(batch, 'users', gone);
+      }
+      await upsert(exec, db, batch, 'users', users);
+    },
   );
-  commit(db, staged);
-  markHandled(db, 'users', users, isLive);
-  if (written > 0) directoryChanged(db, 'users');
-  if (isLive) markLive(db, 'users');
 }
 
 /**
  * My open channel statuses (the visible-channels query) and their channels. Live, the set is
  * complete for open statuses, so an open status missing from it is gone (left, deleted or
  * closed); a closed one, stored by `mirrorChannelStatus`, is not the set's to remove. A cached
- * copy only seeds empty tables. Channels are never deleted (a chat's old name stays readable).
+ * copy only fills empty tables. Channels are never deleted (a chat's old name stays readable).
+ * Zero's rows as they are: my pending ops are laid over them when read, never stored.
  */
 export async function mirrorVisibleChannels(
   db: ChatDb,
   statuses: readonly StatusWithChannel[],
   isLive: boolean,
 ): Promise<void> {
-  if (isHandled(db, 'visible', statuses, isLive)) return;
-  const staged: Staged = [];
-  const [statusRows, channelRows] = await db.write(async exec => {
-    if (!isLive && !(await isEmpty(exec, 'channel_user_status'))) return [0, 0];
-    const keep = new Set(statuses.map(s => s.id));
-    let removed = 0;
-    if (isLive) {
-      // `isClosed` is a generated column: no stored row is parsed to find the open ones.
-      const gone = (await exec('SELECT id FROM channel_user_status WHERE isClosed IS NOT 1'))
-        .map(r => String(r['id']))
-        .filter(id => !keep.has(id));
-      if (gone.length > 0) {
-        // One statement however many went, so a sudden empty answer cannot hold the JS thread.
-        await exec('DELETE FROM channel_user_status WHERE id IN (SELECT value FROM json_each(?))', [
-          JSON.stringify(gone),
-        ]);
-        gone.forEach(id => staged.push(['channel_user_status', id, null]));
-        removed = gone.length;
+  await mirrorAnswer(
+    db,
+    {
+      key: 'visible',
+      rows: statuses,
+      isLive,
+      table: 'channel_user_status',
+      live: ['channel_user_status', 'channels'],
+    },
+    async (exec, batch) => {
+      if (isLive) {
+        // `isClosed` is a generated column: no stored row is parsed to find the open ones.
+        const sql = 'SELECT id FROM channel_user_status WHERE isClosed IS NOT 1';
+        const gone = await missing(exec, sql, [], statuses);
+        await deleteIds(exec, 'channel_user_status', gone);
+        forget(batch, 'channel_user_status', gone);
       }
-    }
-    const status = await upsert(
-      exec,
-      db,
-      'channel_user_status',
-      statuses,
-      staged,
-      r => r.channelId,
-      withoutChannel,
-    );
-    return [removed + status, await upsert(exec, db, 'channels', channelsOf(statuses), staged)];
-  }, inOneGo(statuses.length));
-  commit(db, staged);
-  markHandled(db, 'visible', statuses, isLive);
-  if (statusRows > 0) directoryChanged(db, 'channel_user_status');
-  if (channelRows > 0) directoryChanged(db, 'channels');
-  if (isLive) {
-    markLive(db, 'channel_user_status');
-    markLive(db, 'channels');
-  }
+      await upsert(exec, db, batch, 'channel_user_status', statuses, statusSpec);
+      await upsert(exec, db, batch, 'channels', channelsOf(statuses));
+    },
+  );
 }
 
 /** One channel's status as the server answers it: the row (closed ones too), or none. */
@@ -152,34 +99,21 @@ export async function mirrorChannelStatus(
   channelId: string,
   status: (Row & { channelId: string }) | null,
 ): Promise<void> {
-  const staged: Staged = [];
-  const written = await db.write(
+  const batch = newBatch();
+  await db.write(
     async exec => {
-      const others = await exec(
-        'SELECT id FROM channel_user_status WHERE channelId=? AND id IS NOT ?',
-        [channelId, status?.id ?? null],
-      );
-      if (others.length > 0) {
-        await exec('DELETE FROM channel_user_status WHERE channelId=? AND id IS NOT ?', [
-          channelId,
-          status?.id ?? null,
-        ]);
-        others.forEach(r => staged.push(['channel_user_status', String(r['id']), null]));
-      }
-      return (
-        others.length +
-        (status
-          ? await upsert(exec, db, 'channel_user_status', [status], staged, () => channelId)
-          : 0)
-      );
+      const sql = 'SELECT id FROM channel_user_status WHERE channelId=?';
+      const others = await missing(exec, sql, [channelId], status ? [status] : []);
+      await deleteIds(exec, 'channel_user_status', others);
+      forget(batch, 'channel_user_status', others);
+      if (status) await upsert(exec, db, batch, 'channel_user_status', [status], statusSpec);
     },
     { sync: true },
   );
-  commit(db, staged);
   // The first answer also turns a missing row from "not known yet" into "not a member".
-  const first = !isStatusAnswered(db, channelId);
+  if (!isStatusAnswered(db, channelId)) batch.changed.add('channel_user_status');
   markStatusAnswered(db, channelId);
-  if (written > 0 || first) directoryChanged(db, 'channel_user_status');
+  commit(db, batch);
 }
 
 export type ViewedAt = {
@@ -194,30 +128,22 @@ async function writeViewed(
   channelId: string,
   viewedAt: (exec: Exec, status: StatusWithChannel) => Promise<ViewedAt | null>,
 ): Promise<ViewedAt | null> {
-  const staged: Staged = [];
+  const batch = newBatch();
   let viewed: ViewedAt | null = null;
-  const written = await db.write(
+  await db.write(
     async exec => {
       const stored = await exec('SELECT json FROM channel_user_status WHERE channelId=? LIMIT 1', [
         channelId,
       ]);
-      if (!stored[0]) return 0;
+      if (!stored[0]) return;
       const status = JSON.parse(String(stored[0]['json'])) as StatusWithChannel;
       viewed = await viewedAt(exec, status);
-      if (!viewed) return 0;
-      return upsert(
-        exec,
-        db,
-        'channel_user_status',
-        [{ ...status, ...viewed }],
-        staged,
-        () => channelId,
-      );
+      if (!viewed) return;
+      await upsert(exec, db, batch, 'channel_user_status', [{ ...status, ...viewed }], statusSpec);
     },
     { sync: true },
   );
-  commit(db, staged);
-  if (written > 0) directoryChanged(db, 'channel_user_status');
+  commit(db, batch);
   return viewed;
 }
 
@@ -300,39 +226,58 @@ export function mirrorUnread(
   );
 }
 
-type ReadOp = Extract<OpArgs, { kind: 'read' | 'unread' }>;
+type StatusOp = Extract<OpArgs, { kind: 'read' | 'unread' | 'star' | 'close' | 'move' }>;
+const STATUS_ROWS = ['read', 'star', 'close', 'move'];
+const NO_SECTION = { sectionId: null, sectionPosition: null };
 
-// The read position a pending read or mark-unread sets, unless the server's row already holds it.
-function pendingPosition(db: ChatDb, status: StatusWithChannel, op: ReadOp): ViewedAt | null {
+// What a pending op on my status shows, unless the server's row already holds it.
+function pendingPatch(db: ChatDb, status: StatusWithChannel, op: StatusOp): object | null {
   if (serverRowHas(status as ServerRow, op)) return null;
+  if (op.kind === 'star') return { isStarred: op.starred };
+  if (op.kind === 'close') return { isClosed: true };
   if (op.kind === 'unread') return unreadPosition(db, op, userIdOf(status));
-  return {
-    lastViewedAt: op.timestamp,
-    unreadCount: 0,
-    ...(op.conversationId ? { lastViewedConversationId: op.conversationId } : {}),
-  };
+  // As `moveToSection` sets it: into a section also unstars.
+  if (op.kind === 'move') {
+    const { sectionId, position } = op;
+    return sectionId ? { sectionId, sectionPosition: position, isStarred: false } : NO_SECTION;
+  }
+  const conversation = op.conversationId ? { lastViewedConversationId: op.conversationId } : {};
+  return { lastViewedAt: op.timestamp, unreadCount: 0, ...conversation };
 }
 
 /**
- * My statuses with the read positions set on this phone that the server has not taken yet, so a
- * refresh of Zero's copy (offline, or before the op lands) does not undo them in the list.
+ * My statuses with the status ops made on this phone that the server has not taken yet laid over
+ * them (read positions, unread marks, stars, archives, section moves, the channels a pending
+ * section delete lets go, and the unread drops of activity reads), so a refresh of Zero's copy
+ * (offline, or before the op lands) does not undo them in the list. Only ever applied when
+ * reading: the drops subtract, so an overlaid row must never be stored.
  */
-export function withPendingReads<T extends StatusWithChannel>(db: ChatDb, statuses: T[]): T[] {
-  // Ops on a channel's read position are sent in order, so the last one is where it ends.
-  const last = new Map<string, ReadOp>();
-  pendingOps(db).forEach(({ args }) => {
-    if (args.kind === 'read' || args.kind === 'unread') last.set(args.channelId, args);
+export function withPendingStatusOps<T extends StatusWithChannel>(db: ChatDb, statuses: T[]): T[] {
+  // Ops on one row (`read:`, `star:`, `close:`, `move:` a channel) are sent in order: the last one
+  // is where it ends. A star and a move are laid in the order they were made.
+  const last = new Map<string, { op: StatusOp; at: number }>();
+  const removed = new Set<string>();
+  pendingOps(db).forEach(({ args }, at) => {
+    if (args.kind === 'sectionRemove') removed.add(args.sectionId);
+    const row = rowOf(args);
+    if (STATUS_ROWS.includes(row.split(':')[0] ?? '')) last.set(row, { op: args as StatusOp, at });
   });
-  if (last.size === 0) return statuses;
-  let changed = false;
+  // A pending mark-as-read of activities takes them off their channels' unread counts too.
+  const drops = pendingActivityReads(db);
   const shown = statuses.map(status => {
-    const op = last.get(status.channelId);
-    const viewed = op ? pendingPosition(db, status, op) : null;
-    if (!viewed) return status;
-    changed = true;
-    return { ...status, ...viewed };
+    if (last.size === 0 && removed.size === 0) return status;
+    const ops = STATUS_ROWS.map(row => last.get(`${row}:${status.channelId}`))
+      .filter(found => found !== undefined)
+      .sort((a, b) => a.at - b.at);
+    const next = ops.reduce((row, { op }) => {
+      const patch = pendingPatch(db, status, op);
+      return patch ? { ...row, ...patch } : row;
+    }, status);
+    // The section's delete lets its channels go back to the Channels group, as its mutator does.
+    const section = next['sectionId'];
+    return typeof section === 'string' && removed.has(section) ? { ...next, ...NO_SECTION } : next;
   });
-  return changed ? shown : statuses;
+  return withPendingUnreadDrops(shown.some((s, i) => s !== statuses[i]) ? shown : statuses, drops);
 }
 
 /** A channel's members: the server's answer is the whole set. */
@@ -341,24 +286,23 @@ export async function mirrorParticipants(
   channelId: string,
   participants: readonly Row[],
 ): Promise<void> {
-  const staged: Staged = [];
-  const written = await db.write(async exec => {
-    const keep = new Set(participants.map(p => p.id));
-    const gone = (await exec('SELECT id FROM channel_participants WHERE channelId=?', [channelId]))
-      .map(r => String(r['id']))
-      .filter(id => !keep.has(id));
-    if (gone.length > 0) {
-      await exec('DELETE FROM channel_participants WHERE id IN (SELECT value FROM json_each(?))', [
-        JSON.stringify(gone),
-      ]);
-      gone.forEach(id => staged.push(['channel_participants', id, null]));
-    }
-    const removed = gone.length;
-    return (
-      removed +
-      (await upsert(exec, db, 'channel_participants', participants, staged, () => channelId))
-    );
-  }, inOneGo(participants.length));
-  commit(db, staged);
-  if (written > 0) directoryChanged(db, 'channel_participants');
+  const batch = newBatch();
+  await db.write(
+    async exec => {
+      const sql = 'SELECT id FROM channel_participants WHERE channelId=?';
+      const gone = await missing(exec, sql, [channelId], participants);
+      await deleteIds(exec, 'channel_participants', gone);
+      forget(batch, 'channel_participants', gone);
+      await upsert(
+        exec,
+        db,
+        batch,
+        'channel_participants',
+        participants,
+        byChannel(() => channelId),
+      );
+    },
+    { sync: participants.length <= 1000 },
+  );
+  commit(db, batch);
 }

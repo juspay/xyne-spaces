@@ -34,7 +34,7 @@ const VIEWING_DEBOUNCE_MS = 1_000;
  * Marks the channel read through Zero, with its draft as today. The read position is also recorded
  * until the server has it, so one set offline still reaches it after the app closes.
  */
-const sendViewed = (
+export const sendViewed = (
   zero: ReturnType<typeof useZero>,
   channelId: string,
   timestamp: number,
@@ -52,7 +52,11 @@ const sendViewed = (
 };
 
 // The list and the next open read the channel as read now, not when Zero's write comes back.
-const showChannelRead = (channelId: string, lastViewedAt: number, conversationId: string): void => {
+export const showChannelRead = (
+  channelId: string,
+  lastViewedAt: number,
+  conversationId: string,
+): void => {
   stateMachineActor.send({
     type: 'UPDATE_USER_CHANNEL_STATUS',
     channelId,

@@ -16,6 +16,7 @@ import type { ConversationParticipantRow } from '@/src/utils/threadsSnapshotCach
 type Props = {
   row: ConversationParticipantRow;
   currentUserId: string;
+  workspaceId?: string | null | undefined;
 };
 
 // ─── Rich message content using the same markdown pipeline as chat ────────────
@@ -116,9 +117,14 @@ const ThreadItemSkeleton = () => (
 
 // ─── Main item ────────────────────────────────────────────────────────────────
 
-export const ThreadItem = memo(({ row, currentUserId }: Props) => {
+export const ThreadItem = memo(({ row, currentUserId, workspaceId }: Props) => {
   const router = useRouter();
-  const preview = useThreadConversationPreview(row.conversationId, row.channelId, currentUserId);
+  const preview = useThreadConversationPreview(
+    row.conversationId,
+    row.channelId,
+    currentUserId,
+    workspaceId,
+  );
 
   const handleReply = useCallback(() => {
     router.push(`/chat/${preview.channelId}/${preview.conversationId}`);

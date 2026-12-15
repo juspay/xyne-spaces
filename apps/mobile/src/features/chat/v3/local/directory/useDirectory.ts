@@ -14,15 +14,23 @@ import { useQuery } from '@/src/hooks/useQuery';
 import { parseDMParticipantIds } from '@/src/utils/channel-utils';
 import { queries } from '@/src/zero/queries';
 
-import { chatDbFor, useChatDb } from '../chatDb';
+import { chatDbFor } from '../chatDb';
 import type { ChatDb } from '../db/open';
-import { opsVersion, subscribeOps } from '../ops/store';
+import { mirrorDmList, withPendingDmWork } from './dmList';
+import { warn } from './known';
+import {
+  useCurrentDb,
+  useOpsVersion,
+  useOutboxVersion,
+  useOwnerDb,
+  useStoredRead,
+} from './useStored';
 import {
   mirrorChannelStatus,
   mirrorParticipants,
   mirrorUsers,
   mirrorVisibleChannels,
-  withPendingReads,
+  withPendingStatusOps,
   type StatusWithChannel,
 } from './mirror';
 import {
@@ -30,17 +38,19 @@ import {
   isLive,
   isStatusAnswered,
   readChannel,
+  readAllUsers,
   readChannelUserStatus,
+  readDmList,
+  readOpenStatuses,
   readParticipants,
   readUser,
   subscribeDirectory,
   type DirectoryTable,
+  type DmListRow,
+  type VisibleStatusRow,
 } from './store';
 
-const useDb = (): ChatDb | null => {
-  const state = useChatDb();
-  return state.status === 'ready' ? state.db : null;
-};
+const useDb = (): ChatDb | null => useCurrentDb(true);
 
 // Re-renders on a write to the table; returns its version.
 const useTable = (table: DirectoryTable): number =>
@@ -48,11 +58,6 @@ const useTable = (table: DirectoryTable): number =>
     useCallback((l: () => void) => subscribeDirectory(table, l), [table]),
     () => directoryVersion(table),
   );
-
-const warn =
-  (what: string) =>
-  (error: unknown): void =>
-    console.warn(`[chat-directory] ${what} failed:`, error);
 
 // One stored row; the same object until its table is written, so readers of other rows
 // re-render only when that table changes.
@@ -171,8 +176,8 @@ export function useLocalParticipants(
 
 /**
  * Mounted where the app loads its directory (InitialStateLoader): writes the users and my
- * visible channels into SQLite. `*Live` marks the server's answer; before it, a cached copy only
- * seeds empty tables.
+ * visible channels into SQLite, as Zero sends them (never with my pending ops laid over). `*Live`
+ * marks the server's answer; before it, a cached copy only fills empty tables.
  */
 export function useMirrorDirectory(input: {
   enabled: boolean;
@@ -186,6 +191,7 @@ export function useMirrorDirectory(input: {
   const userId = owner?.userId;
   const workspaceId = owner?.workspaceId;
   useEffect(() => {
+    // An empty answer never empties the directory.
     if (!enabled || !userId || !workspaceId || users.length === 0) return;
     void chatDbFor({ userId, workspaceId })
       ?.then(db => mirrorUsers(db, users, usersLive))
@@ -200,20 +206,81 @@ export function useMirrorDirectory(input: {
   }, [enabled, userId, workspaceId, statuses, statusesLive]);
 }
 
+const NO_USERS: readonly User[] = [];
+const NO_STATUSES: readonly VisibleStatusRow[] = [];
+
 /**
- * `statuses` with the read positions set on this phone that the server has not taken yet, worked
- * out again whenever pending ops change; the list then keeps them through Zero's refreshes.
+ * Mounted where the app store is filled (InitialStateLoader): every stored user and my stored
+ * open statuses with their channels, for the owner. Empty while off, before the owner's database
+ * opens, or while it holds none; the same arrays until a write changes them.
  */
-export function useWithPendingReads<T extends StatusWithChannel>(
+export function useStoredDirectory(
+  enabled: boolean,
+  userId: string | undefined,
+  workspaceId: string | null,
+): { users: readonly User[]; statuses: readonly VisibleStatusRow[] } {
+  const db = useOwnerDb(enabled, userId, workspaceId);
+  const users = useStoredRead(db, ['users'], readAllUsers, NO_USERS);
+  const statuses = useStoredRead(
+    db,
+    ['channel_user_status', 'channels'],
+    readOpenStatuses,
+    NO_STATUSES,
+  );
+  return useMemo(() => ({ users, statuses }), [users, statuses]);
+}
+
+/**
+ * Where the DM list writes each page Zero gives it (`isLive`: a server answer; a cached copy only
+ * fills an empty table). Nothing is written while another owner's database is open.
+ */
+export function storeDmListPage(
+  owner: { userId: string; workspaceId: string },
+  rows: readonly DmListRow[],
+  isLive: boolean,
+): void {
+  if (rows.length === 0) return;
+  void chatDbFor(owner)
+    ?.then(db => mirrorDmList(db, rows, isLive))
+    .catch(warn('DM list write'));
+}
+
+/**
+ * The stored DM list, most recent first, for the owner, with my unsent messages and pending edits
+ * laid over it (see `withPendingDmWork`); null while off or before the owner's database opens. The
+ * same array until a write, an unsent message or a pending op changes it.
+ */
+export function useStoredDmList(
+  enabled: boolean,
+  userId: string | undefined,
+  workspaceId: string | null | undefined,
+): readonly DmListRow[] | null {
+  const db = useOwnerDb(enabled, userId, workspaceId);
+  const rows = useStoredRead(db, ['channel_stats'], readDmList, null);
+  const unsent = useOutboxVersion(enabled);
+  const ops = useOpsVersion(enabled);
+  return useMemo(
+    () => (db && rows ? withPendingDmWork(db, rows) : rows),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the versions signal a change
+    [db, rows, unsent, ops],
+  );
+}
+
+/**
+ * `statuses` with my pending status ops laid over them (see `withPendingStatusOps`), worked out
+ * again whenever pending ops change. Only for showing: never store what this returns. While off,
+ * `statuses` as they are, with no subscription.
+ */
+export function useWithPendingStatusOps<T extends StatusWithChannel>(
   enabled: boolean,
   statuses: T[],
 ): T[] {
-  const db = useDb();
-  const ops = useSyncExternalStore(subscribeOps, opsVersion);
+  const db = useCurrentDb(enabled);
+  const ops = useOpsVersion(enabled);
   return useMemo(
-    () => (enabled && db ? withPendingReads(db, statuses) : statuses),
+    () => (db ? withPendingStatusOps(db, statuses) : statuses),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the version signals an op change
-    [enabled, db, statuses, ops],
+    [db, statuses, ops],
   );
 }
 

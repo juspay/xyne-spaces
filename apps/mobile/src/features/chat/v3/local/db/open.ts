@@ -126,6 +126,13 @@ const SERVER_TABLES = [
   'channels',
   'channel_user_status',
   'channel_participants',
+  'channel_stats',
+  'activities',
+  'channel_sections',
+  'user_preferences',
+  'conversation_participants',
+  'conversations',
+  'query_rows',
 ];
 
 // Rows stored in a shape this build's Zero rows no longer have (a column dropped, renamed or
@@ -138,7 +145,11 @@ const adoptRowFormat = (writer: Connection, format: string, empty: boolean): boo
   if (stored === format) return false;
   const clear = !empty && !readsAs(stored, format);
   inTransaction(writer, () => {
-    if (clear) for (const table of SERVER_TABLES) writer.execSync(`DELETE FROM ${table}`);
+    if (clear) {
+      for (const table of SERVER_TABLES) writer.execSync(`DELETE FROM ${table}`);
+      // The stored unread set is gone with its rows: not whole until the server's comes again.
+      writer.execSync("DELETE FROM meta WHERE key='unreadActivities'");
+    }
     writer.execSync(
       "INSERT INTO meta (key, value) VALUES ('rowFormat', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
       [format],

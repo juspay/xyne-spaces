@@ -7,15 +7,39 @@ type Source = { tables: unknown; relationships: unknown };
 /**
  * The Zero tables whose rows SQLite keeps as JSON, with the relationships stored inside them: a
  * channel row is a `conversations` row with its initial message's parts, a thread row a
- * `messages` row with its parts, and the directory keeps each status row with its channel.
+ * `messages` row with its parts, the directory keeps each status row with its channel, and the DM
+ * list each `channel_stats` row with its channel and that channel's latest conversation, and the
+ * activities each row with what the feed shows of it (a message with its conversation and
+ * attachments, a canvas with its SDLC artifact, …) and, from the unread set, its channel. My
+ * sidebar sections and preference row are stored as they are, and so are my thread participant
+ * rows (the Threads list); a thread's preview is a `conversations` row with its messages. The
+ * list queries' answers (`query_rows`) are links with who they are shared with, attachments,
+ * pinned conversations with their initial and parent message, ticket and authors, bookmarks, and
+ * a message with its conversation and attachments.
  */
 export const ROOTS: readonly (readonly [table: string, relationships: readonly string[]])[] = [
-  ['conversations', ['initialMessageAttachments', 'initialMessageNudgeCounts']],
-  ['messages', ['attachments', 'nudgeCounts']],
+  [
+    'conversations',
+    [
+      ...['initialMessageAttachments', 'initialMessageNudgeCounts', 'messages'],
+      // Pinned conversations (`query_rows`).
+      ...['initialMessage', 'parentMessage', 'ticket', 'participants'],
+    ],
+  ],
+  ['messages', ['attachments', 'nudgeCounts', 'conversation']],
   ['channel_user_status', ['channel']],
-  ['channels', ['channelStats']],
+  ['channels', ['channelStats', 'conversations']],
+  ['channel_stats', ['channel']],
   ['users', []],
   ['channel_participants', []],
+  ['activities', ['message', 'reaction', 'canvas', 'savedView', 'call', 'ticket', 'channel']],
+  ['canvases', ['sdlcArtifact']],
+  ['channel_sections', []],
+  ['user_preferences', []],
+  ['conversation_participants', []],
+  ['links', ['sharedWith']],
+  ['message_attachments', []],
+  ['bookmarks', []],
 ];
 
 /**

@@ -13,6 +13,8 @@ import {
 
 import { useAuthContextValues } from '@/src/contexts/AuthContext';
 import { isChatV3Enabled } from '@/src/features/chat/v3/flag';
+import { currentChatDb } from '@/src/features/chat/v3/local/chatDb';
+import { toggleStarLocal } from '@/src/features/chat/v3/local/ops/enqueue';
 import { useLocalHeaderSources } from '@/src/features/chat/v3/local/directory/useDirectory';
 import { resolveChannelMemberCount } from '@/src/features/chat/channel-members/channel-member-actions';
 import { canPromoteConversationToChannel } from '@/src/features/chat/promoteToChannelPolicy';
@@ -227,8 +229,11 @@ export const useConversationHeaderData = (
 
   const handleStarToggle = useCallback(() => {
     if (!canUseMemberActions) return;
+    // Chat V3: a queued op, shown at once and sent when connected (as on the channel list).
+    const db = v3 ? currentChatDb() : null;
+    if (db) return toggleStarLocal(db, channelId, isStarred);
     zero.mutate(mutators.channel.toggleStarred({ channelId, updatedAt: Date.now() }));
-  }, [canUseMemberActions, zero, channelId]);
+  }, [canUseMemberActions, zero, channelId, v3, isStarred]);
 
   const callPromptOpen = useRef(false);
   const [isCallConfirmationOpen, setIsCallConfirmationOpen] = useState(false);

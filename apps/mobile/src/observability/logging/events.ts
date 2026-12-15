@@ -11,6 +11,7 @@ export const CHAT_PENDING_RETRY_TAPPED = 'chat_pending_retry_tapped' as const;
 export const CHAT_PENDING_RETRY_MUTATION_RESULT = 'chat_pending_retry_mutation_result' as const;
 export const CHAT_LOCAL_DB_FAILED = 'chat_local_db_failed' as const;
 export const CHAT_LOCAL_DB_RESET = 'chat_local_db_reset' as const;
+export const LOTUS_LIST_OPEN = 'lotus_list_open' as const;
 
 export type ChatPendingRetrySurface =
   'conversation_message_row' | 'thread_message_row' | 'message_actions';
@@ -361,6 +362,28 @@ type AppLogEvents = {
     /** `file`: unreadable or no migration path, rebuilt; `rows`: stored in a shape this build no longer reads. */
     cleared: 'file' | 'rows';
     bytes: number;
+  }>;
+
+  /** A list screen drew its first rows: where they came from and how long after mount. */
+  [LOTUS_LIST_OPEN]: Readonly<{
+    list:
+      | 'dms'
+      | 'activity'
+      | 'channels'
+      | 'threads'
+      | 'members'
+      | 'links'
+      | 'files'
+      | 'pinned'
+      | 'bookmarks'
+      | 'drafts'
+      | 'scheduled'
+      | 'sent'
+      | 'calls';
+    /** `local`: Chat V3's SQLite; `zero`: Zero's pages or their cache (always, with V3 off). */
+    source: 'local' | 'zero';
+    firstPaintMs: number;
+    rows: number;
   }>;
 
   video_playback_ready: VideoPlaybackReadyFields;

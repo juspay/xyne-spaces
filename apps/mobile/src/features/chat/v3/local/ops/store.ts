@@ -43,7 +43,8 @@ const mirror = (db: ChatDb): Map<string, OpEntry> => {
     mirrored = db;
     saving.clear();
     entries = new Map(
-      db.read(`SELECT id, state, createdAt, json FROM ops ORDER BY createdAt, rowid`).map(r => {
+      // `_rowid_`, the insert order: `rowid` would name the `rowId` column (names ignore case).
+      db.read(`SELECT id, state, createdAt, json FROM ops ORDER BY createdAt, _rowid_`).map(r => {
         const rest = JSON.parse(String(r['json'])) as Omit<OpEntry, 'id' | 'createdAt' | 'state'>;
         const entry: OpEntry = {
           ...rest,

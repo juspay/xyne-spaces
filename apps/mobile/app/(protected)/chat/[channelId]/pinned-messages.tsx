@@ -21,6 +21,11 @@ import { useGetChannelUserStatus } from '@/src/hooks/useChannels';
 import { useSelf } from '@/src/hooks/useUsers';
 import { queries } from '@/src/zero/queries';
 import { useConversationUi } from '@/src/features/conversation/flag';
+import { useAuthContextValues } from '@/src/contexts/AuthContext';
+import { useChatV3OnMount } from '@/src/features/chat/v3/flag';
+import { useStoredPinned } from '@/src/features/chat/v3/local/directory/lists';
+import { useReportListOpen } from '@/src/observability/logging/hooks/lists/useReportListOpen';
+import { isLiveAnswer } from '@/src/utils/localLists';
 
 // Loaded only when the redesign is on, so a classic start never evaluates it.
 const RedesignedPinnedScreen = lazy(() =>
@@ -62,14 +67,28 @@ const PinnedMessagesScreen = (): ReactElement => {
   const userChannelStatus = useGetChannelUserStatus(channelId ?? '');
   const currentUser = useSelf();
 
-  const [pinned, details] = useCachedQuery(
-    queries.getPinnedMessegesV2({
-      channelId: channelId ?? '',
-      isMember: !!userChannelStatus,
-    }),
+  const { userID, workspaceId } = useAuthContextValues();
+  const isV3 = useChatV3OnMount();
+  const pinnedQuery = queries.getPinnedMessegesV2({
+    channelId: channelId ?? '',
+    isMember: !!userChannelStatus,
+  });
+  const [zeroPinned, details, meta] = useCachedQuery(
+    pinnedQuery,
+    isV3 ? { includeMeta: true } : undefined,
   );
+  // Chat V3 (read once per mount): the pinned list stored in SQLite (Zero's answer is written
+  // there), shown at once and offline, with my pending pins and unpins laid over it.
+  const stored = useStoredPinned(
+    isV3,
+    { userId: userID, workspaceId },
+    pinnedQuery,
+    channelId ?? '',
+    { rows: zeroPinned, isLive: isLiveAnswer(meta) },
+  );
+  const pinned = stored?.rows ?? zeroPinned;
 
-  const isLoading = details.type === 'unknown';
+  const isLoading = details.type === 'unknown' && stored?.source !== 'local';
 
   const rows = useMemo<PinnedListRow[]>(() => {
     if (!pinned) return [];
@@ -104,6 +123,7 @@ const PinnedMessagesScreen = (): ReactElement => {
 
     return nextRows;
   }, [pinned]);
+  useReportListOpen('pinned', stored?.source ?? 'zero', pinned?.length ?? 0);
 
   const renderItem = ({ item }: { item: PinnedListRow }): ReactElement => {
     if (item.type === 'date') {

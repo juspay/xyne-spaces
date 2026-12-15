@@ -1,3 +1,5 @@
+import { getRetryDelay } from './initialStateLoaderUtils';
+
 /** Zero serializes `ClientNotFound` as this phrase on the connection error. */
 const CLIENT_NOT_FOUND_PATTERN = /client\s*not\s*found/i;
 const FATAL_COOKIE_PATTERN =
@@ -65,4 +67,36 @@ export const ensureReactNativeDocumentVisibleForZero = (): void => {
   } catch {
     // ignore non-configurable polyfills
   }
+};
+
+const MAX_QUICK_RETRIES = 4;
+/** Chat V3: after the quick retries, keep trying at this pace (live sync is never given up). */
+export const SLOW_RETRY_MS = 30_000;
+/** Chat V3 off: after the quick retries, the "Unable to connect" alert shows this much later. */
+export const GIVE_UP_ALERT_MS = 60_000;
+
+/**
+ * What a Zero `error` state does after `retries` retries: retry after a delay, or (Chat V3 off,
+ * retries spent) give up and show the alert. With `keepTrying` (Chat V3) it never gives up.
+ */
+export const nextZeroRetry = (
+  retries: number,
+  keepTrying: boolean,
+): { retryInMs: number } | { alertInMs: number } => {
+  if (retries < MAX_QUICK_RETRIES) return { retryInMs: getRetryDelay(retries) };
+  return keepTrying ? { retryInMs: SLOW_RETRY_MS } : { alertInMs: GIVE_UP_ALERT_MS };
+};
+
+/**
+ * NetInfo (Chat V3): reconnect at once when the network comes back from offline while Zero is in
+ * error. Only a change from offline counts: NetInfo also reports the current state on subscribe.
+ */
+export const reconnectOnNetChange = (
+  wasOffline: boolean,
+  net: { isConnected: boolean | null; isInternetReachable?: boolean | null | undefined },
+  connectionName: string,
+): { wasOffline: boolean; reconnect: boolean } => {
+  const online = net.isConnected === true && net.isInternetReachable !== false;
+  if (!online) return { wasOffline: true, reconnect: false };
+  return { wasOffline: false, reconnect: wasOffline && connectionName === 'error' };
 };

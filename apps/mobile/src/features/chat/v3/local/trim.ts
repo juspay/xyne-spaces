@@ -1,4 +1,5 @@
 import type { ChatDb, Exec } from './db/open';
+import { activitiesTrimmed, trimActivitiesIn } from './directory/activities';
 import { notifyScope } from './scope';
 
 /**
@@ -43,7 +44,7 @@ async function dropScope(exec: Exec, scope: string): Promise<void> {
 }
 
 /**
- * Keeps the stored chats within the limits. The database is a cache of the server, so trimmed
+ * Keeps the stored chats (and activities, see `trimActivitiesIn`) within the limits. The database is a cache of the server, so trimmed
  * rows only cost a fetch when scrolled to again. Unsent messages (outbox) are never touched, and
  * neither is a chat on screen (`isOpen`): if one opens before the trim commits, it rolls back.
  */
@@ -85,13 +86,15 @@ export async function trimChatDb(
     }
 
     if ([...touched.keys()].some(isOpen)) throw new TrimInterrupted();
-    return touched;
+    return { touched, activities: await trimActivitiesIn(exec) };
   });
 
-  const rows = [...trimmed.values()].reduce((sum, n) => sum + n, 0);
+  activitiesTrimmed(db, trimmed.activities);
+  const rows =
+    [...trimmed.touched.values()].reduce((sum, n) => sum + n, 0) + trimmed.activities.length;
   if (rows > 0) {
-    trimmed.forEach((_, scope) => notifyScope(scope));
+    trimmed.touched.forEach((_, scope) => notifyScope(scope));
     await db.vacuum();
   }
-  return { scopes: trimmed.size, rows };
+  return { scopes: trimmed.touched.size, rows };
 }

@@ -13,7 +13,7 @@ import { logger, Event } from '@/src/utils/logger';
 import { useCachedQuery } from '@/src/hooks/useCachedQuery';
 import { useZero } from '@/src/hooks/useZero';
 import { useAuth } from '@/src/contexts/AuthContext';
-import { getBoolean, getString, setBoolean } from '@/src/services/localStorage';
+import { getBoolean, getString, setBoolean, USER_ID_KEY } from '@/src/services/localStorage';
 import {
   clearActivitySnapshot,
   persistActivitySnapshot,
@@ -40,6 +40,8 @@ import {
 import {
   ACTIVITY_FIRST_PAGE_SIZE,
   buildUserActivitiesPaginatedV2Query,
+  matchesActivityQuery,
+  type ActivityPageInfo,
 } from '@/src/features/activity/domain/activityPaginatedQuery';
 import {
   getUnreadActivitySignature,
@@ -51,6 +53,7 @@ import {
 import type { ActivityLike, ActivityTab } from '@/src/features/activity/domain/activityTypes';
 import type { ActivityWithRelated } from '@/src/types/activity';
 import { buildListSyncPayload } from '@/src/utils/listSyncTelemetry';
+import { isLiveAnswer, walksOn } from '@/src/utils/localLists';
 import { useForegroundListSyncProbe } from '@/src/hooks/useForegroundListSyncProbe';
 import { useListLiveUpdateProbe } from '@/src/hooks/useListLiveUpdateProbe';
 import { markTabAsRead } from '@/src/features/activity/actions/markTabAsRead';
@@ -66,7 +69,6 @@ const isSameActivityCursor = (
     next !== null &&
     current.id === next.id &&
     current.updatedAt === next.updatedAt);
-const LOTUS_USER_ID_STORAGE_KEY = '@lotus_user_id';
 const ACTIVITY_UNREAD_TOGGLE_STORAGE_KEY = 'activity_unread_toggle';
 
 const isRenderableActivity = <TActivity extends { id?: string | null }>(
@@ -247,12 +249,29 @@ export type ActivityScreenModel = {
    */
   unreadActivityIds: ReadonlySet<string> | undefined;
   markAsRead: () => void;
+  /** Where the rows shown come from: SQLite (Chat V3) or Zero's pages (and their cache). */
+  rowsSource: 'local' | 'zero';
+};
+
+/** Chat V3: the activities stored in SQLite, shown in place of Zero's pages once they hold any. */
+export type LocalActivities = {
+  /** The stored feed rows, newest first; null before the database opens or while it holds none. */
+  rows: readonly ActivityWithRelated[] | null;
+  /** The stored unread set; null until it is whole. */
+  unread: readonly ActivityLike[] | null;
+  /** Where every page Zero gives the feed goes. */
+  onPage: (rows: readonly ActivityWithRelated[], page: ActivityPageInfo) => void;
+  /** Mark-as-read of a tab, as a queued op. */
+  markTabRead: (tab: ActivityTab) => void;
+  /** An actor's kind, for the actor filter (the query reads it from the user). */
+  actorTypeOf: (userId: string) => string | undefined;
 };
 
 export type ActivityScreenModelOptions = {
   screenReady?: boolean;
   /** Narrows the feed to one kind of actor, or one actor. Unset: everyone. */
   actor?: ActivityActorFilter | undefined;
+  local?: LocalActivities | undefined;
 };
 
 export const useActivityScreenModel = (
@@ -265,7 +284,7 @@ export const useActivityScreenModel = (
   const syncState = useActivitySyncState();
   const { user } = useAuth();
   const { hasQueryCacheHydrated } = useStartupPhase();
-  const [cachedUserId] = useState(() => getString(LOTUS_USER_ID_STORAGE_KEY) ?? '');
+  const [cachedUserId] = useState(() => getString(USER_ID_KEY) ?? '');
   const currentUserId = user?.user_id ?? cachedUserId;
   const workspaceId = user?.workspaceId ?? zero.context.workspaceId ?? '';
 
@@ -423,11 +442,31 @@ export const useActivityScreenModel = (
     [actor, classificationFilter, currentTypes, fetchCursor, showUnreadOnly],
   );
 
-  const [activitiesPage, activitiesDetails] = useCachedQuery(activityPageQuery, {
+  const [activitiesPage, activitiesDetails, activitiesMeta] = useCachedQuery(activityPageQuery, {
     cursorEnabled: fetchCursor !== null,
     ttl: '10m',
     enabled: liveDataEnabled,
+    includeMeta: true,
   });
+
+  // Chat V3: every page Zero gives the feed goes to SQLite. An unfiltered page is the whole feed
+  // from where it starts, so the store also drops what it lacks there.
+  const onPage = options.local?.onPage;
+  const isUnfiltered = currentTypes.length === 0 && !classificationFilter && !isScoped;
+  const storePage = useCallback(
+    (rawPage: ActivityWithRelated[], start: ActivityCursor | null, isLive: boolean): void => {
+      if (!onPage || rawPage.length === 0) return;
+      onPage(rawPage, {
+        isLive,
+        ...(isUnfiltered ? { range: { start, complete: rawPage.length < PAGE_SIZE } } : {}),
+      });
+    },
+    [isUnfiltered, onPage],
+  );
+  useEffect(() => {
+    if (activitiesDetails.type !== 'complete') return;
+    storePage(compactActivityPage(activitiesPage), null, isLiveAnswer(activitiesMeta));
+  }, [activitiesDetails.type, activitiesMeta, activitiesPage, storePage]);
 
   const resolveDisplayPage = useCallback(
     async (
@@ -458,6 +497,7 @@ export const useActivityScreenModel = (
             { type: 'complete' },
           )) ?? [],
         );
+        storePage(nextRawPage, nextCursor, true);
 
         queryRowCount += nextRawPage.length;
         rows = selectVisibleActivities(
@@ -476,7 +516,7 @@ export const useActivityScreenModel = (
         queryRowCount,
       };
     },
-    [activeTab, actor, classificationFilter, currentTypes, showUnreadOnly, workspaceId],
+    [activeTab, actor, classificationFilter, currentTypes, showUnreadOnly, storePage, workspaceId],
   );
 
   const logForegroundSyncIfNewer = useCallback(
@@ -986,6 +1026,7 @@ export const useActivityScreenModel = (
           acceptedNonEmptyLiveTabsRef.current.add(tabCacheKey);
         }
 
+        onPage?.(displayPage.rows, { isLive: true });
         // Same merge protection in the sync-reconciliation path.
         const mergedSync = mergeActivitiesByIdLatestWins(activitiesRef.current, displayPage.rows);
         commitActivities(mergedSync);
@@ -1029,12 +1070,46 @@ export const useActivityScreenModel = (
     fetchCursor,
     liveDataEnabled,
     logForegroundSyncIfNewer,
+    onPage,
     resolveDisplayPage,
     showUnreadOnly,
     syncState.refreshNonce,
     syncState.urgency,
     workspaceId,
   ]);
+
+  // Chat V3: the rows shown are the stored ones under the query's own filters, painted at once
+  // (offline too); Zero's rows until the store holds any for this feed.
+  const localRows = options.local?.rows;
+  const actorTypeOf = options.local?.actorTypeOf;
+  const localFeed = useMemo(() => {
+    if (!localRows || !actorTypeOf) return [];
+    const query = {
+      types: currentTypes,
+      classification: classificationFilter,
+      showUnreadOnly,
+      actor,
+    };
+    return selectActivitiesForWorkspace(localRows, workspaceId).filter(activity =>
+      matchesActivityQuery(activity, query, actorTypeOf),
+    );
+  }, [
+    actor,
+    actorTypeOf,
+    classificationFilter,
+    currentTypes,
+    localRows,
+    showUnreadOnly,
+    workspaceId,
+  ]);
+  const fromLocal = localFeed.length > 0;
+  const shownActivities = fromLocal ? localFeed : activities;
+  const localIds = useMemo(
+    () => (fromLocal ? new Set([...localFeed, ...activities].map(activity => activity.id)) : null),
+    [activities, fromLocal, localFeed],
+  );
+  const localIdsRef = useRef(localIds);
+  localIdsRef.current = localIds;
 
   const isRefreshingFirstPage = fetchCursor === null && activitiesDetails.type !== 'complete';
 
@@ -1071,11 +1146,48 @@ export const useActivityScreenModel = (
       )
       .then(async page => {
         const rawPage = compactActivityPage(page);
-        const displayPage = await resolveDisplayPage(
+        storePage(rawPage, cursor, true);
+        let displayPage = await resolveDisplayPage(
           rawPage,
           getActivityCursor(rawPage[rawPage.length - 1]),
           rawPage.length >= PAGE_SIZE,
         );
+        // Chat V3: the stored rows are on screen too; walk on until a page brings one that is not,
+        // a few pages at most (the next load-more goes on from there).
+        const shown = localIdsRef.current;
+        let fetched = 1;
+        while (
+          shown &&
+          displayPage.nextCursor &&
+          walksOn({
+            fetched,
+            broughtNew: !displayPage.rows.every(activity => shown.has(activity.id)),
+            atEnd: !displayPage.hasMore,
+            capped: true,
+          })
+        ) {
+          fetched += 1;
+          const start: ActivityCursor = displayPage.nextCursor;
+          const nextRawPage = compactActivityPage(
+            await zero.run(
+              buildUserActivitiesPaginatedV2Query({
+                limit: PAGE_SIZE,
+                start,
+                types: currentTypes,
+                classification: classificationFilter,
+                showUnreadOnly,
+                actor,
+              }),
+              { type: 'complete' },
+            ),
+          );
+          storePage(nextRawPage, start, true);
+          displayPage = await resolveDisplayPage(
+            nextRawPage,
+            getActivityCursor(nextRawPage[nextRawPage.length - 1]),
+            nextRawPage.length >= PAGE_SIZE,
+          );
+        }
         const previousIds = new Set(activitiesRef.current.map(activity => activity.id));
         const newRows = displayPage.rows.filter(activity => !previousIds.has(activity.id));
         const combined = mergeActivitiesById(activitiesRef.current, displayPage.rows);
@@ -1148,6 +1260,7 @@ export const useActivityScreenModel = (
     nextCursor,
     resolveDisplayPage,
     showUnreadOnly,
+    storePage,
     zero,
   ]);
 
@@ -1179,7 +1292,8 @@ export const useActivityScreenModel = (
     }
   }, [liveUnreadSignature, syncedUnreadActivities, unreadActivities]);
 
-  const effectiveUnreadActivities = syncedUnreads ?? unreadActivities;
+  // Chat V3: the stored unread set, once whole, with my pending mark-as-reads shown.
+  const effectiveUnreadActivities = options.local?.unread ?? syncedUnreads ?? unreadActivities;
 
   const activityCounts = useMemo(
     () => getUnreadActivityCounts(effectiveUnreadActivities as readonly ActivityLike[] | undefined),
@@ -1192,16 +1306,20 @@ export const useActivityScreenModel = (
   );
 
   const filteredActivities = useMemo(() => {
-    const visibleActivities = selectVisibleActivities(activities, activeTab, showUnreadOnly);
+    const visibleActivities = selectVisibleActivities(shownActivities, activeTab, showUnreadOnly);
 
     if (!showUnreadOnly || unreadActivityIdSet === undefined) {
       return visibleActivities;
     }
 
     return visibleActivities.filter(activity => unreadActivityIdSet.has(activity.id));
-  }, [activities, activeTab, showUnreadOnly, unreadActivityIdSet]);
+  }, [shownActivities, activeTab, showUnreadOnly, unreadActivityIdSet]);
 
-  const markAsRead = useCallback(() => markTabAsRead(zero, activeTab), [activeTab, zero]);
+  const markTabRead = options.local?.markTabRead;
+  const markAsRead = useCallback(
+    () => (markTabRead ? markTabRead(activeTab) : markTabAsRead(zero, activeTab)),
+    [activeTab, markTabRead, zero],
+  );
 
   const isInitialLoading =
     (activitiesDetails.type !== 'complete' || isLoading) &&
@@ -1221,5 +1339,6 @@ export const useActivityScreenModel = (
     activityCounts,
     unreadActivityIds: unreadActivityIdSet,
     markAsRead,
+    rowsSource: fromLocal ? 'local' : 'zero',
   };
 };

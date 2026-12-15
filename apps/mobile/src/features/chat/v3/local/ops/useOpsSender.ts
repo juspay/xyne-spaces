@@ -20,6 +20,27 @@ const TITLES: Record<OpEntry['args']['kind'], string | null> = {
   bookmark: 'Failed to update bookmark',
   unread: 'Could not mark as unread',
   read: null,
+  star: 'Failed to update star',
+  close: 'Failed to archive conversation',
+  // Like V2, a failed mark-as-read is not reported: the activities show unread again.
+  activityRead: null,
+  activitiesRead: null,
+  // Like V2, the channel list's own changes are not reported: the list shows the server's again.
+  sectionCreate: null,
+  sectionUpdate: null,
+  sectionRemove: null,
+  move: null,
+  groupPreference: null,
+  memberRole: 'Could not change the role',
+  memberRemove: 'Could not remove member',
+  // As V2 reports them: a deleted draft, a cancel or a missed-call read fails silently.
+  draftSend: 'Send failed',
+  draftDelete: null,
+  scheduledSendNow: 'Send failed',
+  scheduledCancel: null,
+  scheduledReschedule: 'Could not reschedule message',
+  scheduledCreate: 'Could not schedule message',
+  missedCallsRead: null,
 };
 
 const ENV: OpsEnv = { serverHas };

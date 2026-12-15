@@ -13,11 +13,14 @@ import {
 import { hasNewActivity } from '@/src/components/chat/channel-list/channel-list.utils';
 import { useActivityBadgeModel } from '@/src/features/activity/hooks/useActivityBadgeModel';
 import { useAuth } from '@/src/contexts/AuthContext';
+import { useChatV3OnMount } from '@/src/features/chat/v3/flag';
+import { useChannelsStored } from '@/src/features/chat/v3/local/directory/sidebar';
 import { useChannelGroupCollapse } from '@/src/hooks/useChannelGroupCollapse';
 import { useChannelGroupPreferences } from '@/src/hooks/useChannelGroupPreferences';
 import { useChannelSections } from '@/src/hooks/useChannelSections';
 import { groupWorkspaceChannels } from '@/src/hooks/useChannelList';
 import { useAllVisibleChannels, useUserChannelStatuses } from '@/src/hooks/useChannels';
+import { useReportListOpen } from '@/src/observability/logging/hooks/lists/useReportListOpen';
 
 import { buildChannelLayout, type ChannelRowData, type ChannelSectionData } from '../model/layout';
 import { channelFilter$, setChannelFilterCounts } from '../state/filter-store';
@@ -143,6 +146,12 @@ export function useChannelRows(): ChannelListMeta {
   useLayoutEffect(() => {
     setChannelFilterCounts(layout.counts);
   }, [layout.counts]);
+
+  // Chat V3 (read once per mount): the app store's channels come from SQLite once it holds any
+  // (see InitialStateLoader), else from Zero, as with V3 off.
+  const isV3 = useChatV3OnMount();
+  const stored = useChannelsStored(isV3, { userId: user?.user_id, workspaceId });
+  useReportListOpen('channels', stored ? 'local' : 'zero', channels.length);
 
   return {
     isEmpty: channels.length === 0,

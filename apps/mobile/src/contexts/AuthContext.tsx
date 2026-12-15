@@ -43,7 +43,15 @@ import {
   setCommunityLandingChannelId,
 } from '../services/communityIntent';
 import { requestMicrosoftAuthorizationCode } from '../services/microsoftOAuth';
-import { deleteKeys, getJson, getString, setJson, setString } from '../services/localStorage';
+import {
+  deleteKeys,
+  getJson,
+  getString,
+  setJson,
+  setString,
+  USER_ID_KEY,
+} from '../services/localStorage';
+import { clearTransitReplays } from '../services/encryption/transitPlatform';
 import {
   decodeAuthJwtClaims,
   deleteStoredAuthToken,
@@ -98,7 +106,7 @@ import { unregisterDeviceWithBackend } from '../notifications/backend/deviceRegi
 import { ShareTargetNative } from '../features/share-target/nativeShareTarget';
 
 // Storage keys
-const USER_ID_KEY = '@lotus_user_id';
+export { USER_ID_KEY };
 const USER_CACHE_KEY = '@lotus_user_cache';
 const PROTECTED_NATIVE_AUTH_CONTEXT_VERSION = 2;
 const CLEAR_PENDING_SHARE_TIMEOUT_MS = 1000;
@@ -510,6 +518,10 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
         {
           stage: 'delete_mmkv_user_id',
           run: (): void => deleteKeys([USER_ID_KEY, ATTACHMENT_CACHE_NONCE_KEY]),
+        },
+        {
+          stage: 'clear_transit_replays',
+          run: clearTransitReplays,
         },
         {
           stage: 'delete_mmkv_user_cache',

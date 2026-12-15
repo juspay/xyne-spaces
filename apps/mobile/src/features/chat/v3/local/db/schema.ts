@@ -9,14 +9,32 @@
  * - users, channels, channel_user_status, channel_participants: the backend tables of the same
  *   name (primary key `id`), each row as Zero sends it, for what a chat shows around its
  *   messages: names, avatars, the channel, membership, members.
- * - meta: facts about the file itself; `rowFormat` is the Zero row shape its rows were stored in.
+ * - channel_stats: the DM list, one row per DM (id = channelId), each as the DM list query sends
+ *   it (with its channel and latest visible conversation); `lastActivityAt` orders the list.
+ * - activities: my activities (id = activity id), each as the feed query sends it (with its
+ *   message, reaction, canvas, …) merged with the unread query's (with its channel). `inFeed`: a
+ *   feed page held it (a row only the unread set brought lacks the feed's relationships).
+ *   `sortAt` orders them as the feed does; `isRead` finds the unread set.
+ * - channel_sections, user_preferences: the backend tables of the same name, as Zero sends them: my
+ *   sidebar sections (the channel list's groups) and my preference row (its group filter and sort).
+ * - conversation_participants: the Threads list, my followed threads (id = participant row id),
+ *   each as the Threads query sends it; `lastReplyAt` orders the list.
+ * - conversations: the Threads list's previews (id = conversationId), each as the thread query
+ *   sends it, its messages cut to the root and the replies the list shows.
+ * - query_rows: whole answers of list queries (links, files, pinned, bookmarks, a message preview),
+ *   one row per answer row: `queryKey` names the query and its args, `pos` its place in the answer,
+ *   `json` the row as Zero sends it; id = queryKey and the row's own id.
+ * - meta: facts about the file itself; `rowFormat` is the Zero row shape its rows were stored in;
+ *   `unreadActivities` is set once a live unread set is stored (the stored one is then whole).
  * Every table names its backend source; anything else stays on Zero.
  *
  * Versions: 3 dropped spans wrongly recorded from a short live update; 4 added the outbox;
  * 5 dropped the unused channel_state; 6 added the directory tables; 7 added the indexed
- * `items.messageId` and `channel_user_status.isClosed` generated columns; 8 added ops; 9 added meta.
+ * `items.messageId` and `channel_user_status.isClosed` generated columns; 8 added ops; 9 added meta;
+ * 10 added channel_stats; 11 added activities; 12 added channel_sections and user_preferences;
+ * 13 added conversation_participants and conversations; 14 added query_rows.
  */
-export const SCHEMA_VERSION = 9;
+export const SCHEMA_VERSION = 14;
 
 // Also migration step 5, so frozen: a later change to these tables is a new step.
 const DIRECTORY_SQL = [
@@ -51,6 +69,44 @@ const OPS_SQL = [
 // Also migration step 8, so frozen.
 const META_SQL = [`CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`];
 
+// Also migration step 9, so frozen.
+const DM_LIST_SQL = [
+  `CREATE TABLE channel_stats (id TEXT PRIMARY KEY, json TEXT NOT NULL,
+    lastActivityAt INTEGER GENERATED ALWAYS AS (json_extract(json, '$.lastActivityAt')) VIRTUAL)`,
+  `CREATE INDEX channel_stats_by_activity ON channel_stats (lastActivityAt, id)`,
+];
+
+// Also migration step 10, so frozen.
+const ACTIVITIES_SQL = [
+  `CREATE TABLE activities (id TEXT PRIMARY KEY, json TEXT NOT NULL, inFeed INTEGER NOT NULL DEFAULT 0,
+    sortAt INTEGER GENERATED ALWAYS AS
+      (COALESCE(json_extract(json, '$.updatedAt'), json_extract(json, '$.createdAt'))) VIRTUAL,
+    isRead INTEGER GENERATED ALWAYS AS (json_extract(json, '$.isRead')) VIRTUAL)`,
+  `CREATE INDEX activities_by_time ON activities (sortAt, id)`,
+  `CREATE INDEX activities_by_read ON activities (isRead)`,
+];
+
+// Also migration step 11, so frozen.
+const SIDEBAR_SQL = [
+  `CREATE TABLE channel_sections (id TEXT PRIMARY KEY, json TEXT NOT NULL)`,
+  `CREATE TABLE user_preferences (id TEXT PRIMARY KEY, json TEXT NOT NULL)`,
+];
+
+// Also migration step 12, so frozen.
+const THREADS_SQL = [
+  `CREATE TABLE conversation_participants (id TEXT PRIMARY KEY, json TEXT NOT NULL,
+    lastReplyAt INTEGER GENERATED ALWAYS AS (json_extract(json, '$.lastReplyAt')) VIRTUAL)`,
+  `CREATE INDEX conversation_participants_by_reply ON conversation_participants (lastReplyAt, id)`,
+  `CREATE TABLE conversations (id TEXT PRIMARY KEY, json TEXT NOT NULL)`,
+];
+
+// Also migration step 13, so frozen.
+const QUERY_ROWS_SQL = [
+  `CREATE TABLE query_rows (id TEXT PRIMARY KEY, queryKey TEXT NOT NULL, pos INTEGER NOT NULL,
+    json TEXT NOT NULL)`,
+  `CREATE INDEX query_rows_by_key ON query_rows (queryKey, pos)`,
+];
+
 export const OPS_COLUMNS = 'id, scope, rowId, kind, state, createdAt, json';
 
 // rowId: the id the message's stored row will have (channel: conversationId, thread: messageId).
@@ -74,6 +130,11 @@ export const SCHEMA_SQL = [
   ...INDEXED_SQL,
   ...OPS_SQL,
   ...META_SQL,
+  ...DM_LIST_SQL,
+  ...ACTIVITIES_SQL,
+  ...SIDEBAR_SQL,
+  ...THREADS_SQL,
+  ...QUERY_ROWS_SQL,
 ];
 
 /**
@@ -87,6 +148,11 @@ export const MIGRATIONS: ReadonlyMap<number, readonly string[]> = new Map([
   [6, INDEXED_SQL],
   [7, OPS_SQL],
   [8, META_SQL],
+  [9, DM_LIST_SQL],
+  [10, ACTIVITIES_SQL],
+  [11, SIDEBAR_SQL],
+  [12, THREADS_SQL],
+  [13, QUERY_ROWS_SQL],
 ]);
 
 /** Every step from `from` to the current version, or null when a file must be rebuilt instead. */

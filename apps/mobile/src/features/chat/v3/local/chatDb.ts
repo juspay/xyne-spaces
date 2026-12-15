@@ -106,6 +106,10 @@ export const chatDbExists = (owner: ChatOwner, driver: ChatDriver = nativeDriver
 
 export const currentChatDb = (): ChatDb | null => (state.status === 'ready' ? state.db : null);
 
+/** The open database when it is the owner's; opens nothing. */
+export const openChatDbOf = (owner: ChatOwner): ChatDb | null =>
+  current?.ownerKey === ownerKeyOf(owner) ? currentChatDb() : null;
+
 /** An open has started and not finished yet. */
 export const isChatDbOpening = (): boolean =>
   current !== null && state.status !== 'ready' && current.retryAt === Infinity;

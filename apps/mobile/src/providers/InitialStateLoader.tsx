@@ -16,8 +16,10 @@ import { useAuth } from '@/src/contexts/AuthContext';
 import { useChatV3Enabled } from '@/src/features/chat/v3/flag';
 import {
   useMirrorDirectory,
-  useWithPendingReads,
+  useStoredDirectory,
+  useWithPendingStatusOps,
 } from '@/src/features/chat/v3/local/directory/useDirectory';
+import type { VisibleStatusRow } from '@/src/features/chat/v3/local/directory/store';
 import { useOpsSender } from '@/src/features/chat/v3/local/ops/useOpsSender';
 import { useOutboxSender } from '@/src/features/chat/v3/local/outbox/useOutboxSender';
 import { useZero } from '@/src/hooks/useZero';
@@ -56,6 +58,7 @@ import {
   resolveNotificationProcessAgeMs,
   persistedContextMatchesSession,
   shouldDeferReturningStartupRefresh as shouldDeferReturningStartupRefreshFor,
+  storedDirectorySource,
   type PermissionsApiResponse,
 } from './initialStateLoaderUtils';
 import { useStartupZeroConnection } from './useStartupZeroConnection';
@@ -84,6 +87,7 @@ const publishUserDirectory = (
   users: User[],
   hasUsersForActiveWorkspace: boolean,
   isWorkspaceSwitchStartup: boolean,
+  countForStartup = true,
 ): boolean => {
   const workspaceSwitching = isWorkspaceSwitchInProgress();
   if (workspaceSwitching && !isWorkspaceSwitchStartup) return false;
@@ -101,7 +105,7 @@ const publishUserDirectory = (
   // and do not trigger another whole-directory replacement.
   const reconciliation = reconcileUserDirectory(currentUsers, users);
   const wm = computeUsersWatermark(users);
-  startupTimings.setQueryCount('users_v2.initial', users.length);
+  if (countForStartup) startupTimings.setQueryCount('users_v2.initial', users.length);
 
   if (reconciliation.isNoop) {
     return false;
@@ -113,6 +117,14 @@ const publishUserDirectory = (
     usersUpdatedAt: wm,
   });
   return true;
+};
+
+const publishVisibleChannels = (statuses: VisibleStatusRow[]): void => {
+  const channels = statuses
+    .map(status => status.channel)
+    .filter((channel): channel is NonNullable<typeof channel> => channel !== undefined);
+  stateMachineActor.send({ type: 'ADD_VISIBLE_CHANNELS', channels });
+  stateMachineActor.send({ type: 'ADD_USER_CHANNEL_STATUSES', userChannelStatuses: statuses });
 };
 
 function WorkspaceSwitchDmPreloader({
@@ -440,13 +452,35 @@ function InitialStateDataLoader({ children }: InitialStateLoaderProps): ReactEle
   const canUseReturningSessionFastPathWithUsers =
     canUseReturningSessionFastPathForStartup && hasCompleteUserDirectory && directoryReadyForShell;
 
+  // Chat V3: once SQLite holds the directory, the store is filled from it, as soon as the database
+  // opens (offline too); Zero's answers reach the store through the mirror below. Until then, and
+  // with V3 off, Zero's answers fill it directly.
+  const storedDirectory = useStoredDirectory(chatV3, userID, activeWorkspaceId);
+  const storedUsers = useMemo(
+    () => filterUsersForWorkspace(storedDirectory.users, activeWorkspaceId),
+    [activeWorkspaceId, storedDirectory.users],
+  );
+  const storedLatestStatuses = useMemo(
+    () =>
+      takeLatestVisibleChannelStatusRows(
+        filterVisibleChannelRowsForWorkspace([...storedDirectory.statuses], activeWorkspaceId),
+      ),
+    [activeWorkspaceId, storedDirectory.statuses],
+  );
+  const storedStatuses = useWithPendingStatusOps(chatV3, storedLatestStatuses);
+  const source = storedDirectorySource({ users: storedUsers, statuses: storedStatuses });
+  const usersFromSqlite = source.users === 'sqlite';
+  const channelsFromSqlite = source.channels === 'sqlite';
+
   useLayoutEffect(() => {
     if (!hasCompleteUserDirectory) return;
-    publishUserDirectory(
-      usersForActiveWorkspace,
-      hasUsersForActiveWorkspace,
-      isWorkspaceSwitchStartup,
-    );
+    if (!usersFromSqlite) {
+      publishUserDirectory(
+        usersForActiveWorkspace,
+        hasUsersForActiveWorkspace,
+        isWorkspaceSwitchStartup,
+      );
+    }
     if (publishedUserDirectoryKey !== userDirectoryKey) {
       setPublishedUserDirectoryKey(userDirectoryKey);
     }
@@ -457,7 +491,13 @@ function InitialStateDataLoader({ children }: InitialStateLoaderProps): ReactEle
     publishedUserDirectoryKey,
     userDirectoryKey,
     usersForActiveWorkspace,
+    usersFromSqlite,
   ]);
+
+  useLayoutEffect(() => {
+    if (!usersFromSqlite) return; // an empty database never clears the store
+    publishUserDirectory(storedUsers, true, isWorkspaceSwitchStartup, false);
+  }, [isWorkspaceSwitchStartup, storedUsers, usersFromSqlite]);
 
   // Visible channels is a full-set query (no updatedAt delta). useCachedQuery
   // replaces the cached snapshot when live data arrives, so closed/deleted
@@ -478,8 +518,8 @@ function InitialStateDataLoader({ children }: InitialStateLoaderProps): ReactEle
       ),
     [activeWorkspaceId, visibleChannels],
   );
-  // Chat V3: read positions set on this phone stay shown until the server has them.
-  const visibleChannelsForActiveWorkspace = useWithPendingReads(chatV3, latestVisibleChannels);
+  // Chat V3: status ops made on this phone stay shown until the server has them.
+  const visibleChannelsForActiveWorkspace = useWithPendingStatusOps(chatV3, latestVisibleChannels);
 
   const didMarkVisibleChannelsStartRef = useRef(false);
   useEffect(() => {
@@ -504,21 +544,19 @@ function InitialStateDataLoader({ children }: InitialStateLoaderProps): ReactEle
     }
 
     void startupTimings.mark('zero_visible_channels_loaded');
-    const channels = visibleChannelsForActiveWorkspace
-      .map(status => status.channel)
-      .filter((channel): channel is NonNullable<typeof channel> => channel !== undefined);
     startupTimings.setQueryStatus('user_visible_channels_v2', 'complete');
     startupTimings.setQueryCount(
       'user_visible_channels_v2',
       visibleChannelsForActiveWorkspace.length,
     );
-    stateMachineActor.send({ type: 'ADD_VISIBLE_CHANNELS', channels });
-    stateMachineActor.send({
-      type: 'ADD_USER_CHANNEL_STATUSES',
-      userChannelStatuses: visibleChannelsForActiveWorkspace,
-    });
+    if (!channelsFromSqlite) publishVisibleChannels(visibleChannelsForActiveWorkspace);
     void startupTimings.mark('zero_visible_channels_state_sent');
-  }, [visibleChannelsDetails.type, visibleChannelsForActiveWorkspace]);
+  }, [channelsFromSqlite, visibleChannelsDetails.type, visibleChannelsForActiveWorkspace]);
+
+  useLayoutEffect(() => {
+    if (!channelsFromSqlite) return; // an empty database never clears the store
+    publishVisibleChannels(storedStatuses);
+  }, [channelsFromSqlite, storedStatuses]);
 
   useEffect(() => {
     setVisibleChannelsReady(
@@ -532,7 +570,9 @@ function InitialStateDataLoader({ children }: InitialStateLoaderProps): ReactEle
     owner: userID && activeWorkspaceId ? { userId: userID, workspaceId: activeWorkspaceId } : null,
     users: usersForActiveWorkspace,
     usersLive: hasCompleteUserDirectory,
-    statuses: visibleChannelsForActiveWorkspace,
+    // Zero's rows as they are: the pending ops are laid over them when read (an unread drop laid
+    // over twice would lower the count twice).
+    statuses: latestVisibleChannels,
     statusesLive: visibleChannelsDetails.type === 'complete',
   });
 

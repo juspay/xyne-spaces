@@ -11,20 +11,26 @@ import { ConversationParticipantRow } from '@/src/utils/threadsSnapshotCache';
 export const AllThreadsList = () => {
   const { user } = useAuth();
   const currentUserId = user?.user_id ?? '';
+  const workspaceId = user?.workspaceId;
   const { topSafeHeight, headerHeight } = useHeaderHeight();
 
   const listPaddingTop = topSafeHeight + headerHeight;
   const listPaddingBottom = 100;
 
-  const { rows, loadMore, hasMore: _, isLoading } = useAllThreadsScreenModel(currentUserId);
+  const {
+    rows,
+    loadMore,
+    hasMore: _,
+    isLoading,
+  } = useAllThreadsScreenModel(currentUserId, workspaceId);
 
   const keyExtractor = useCallback((item: ConversationParticipantRow) => item.id, []);
 
   const renderItem = useCallback(
     ({ item }: { item: ConversationParticipantRow }) => (
-      <ThreadItem row={item} currentUserId={currentUserId} />
+      <ThreadItem row={item} currentUserId={currentUserId} workspaceId={workspaceId} />
     ),
-    [currentUserId],
+    [currentUserId, workspaceId],
   );
 
   if (isLoading) {

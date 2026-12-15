@@ -16,6 +16,9 @@ import { useAuthContextValues } from '@/src/contexts/AuthContext';
 import { LinksHeaderV3 } from '@/src/components/chat/links-header-v3';
 import { isSafeExternalUrl } from '@/src/utils/webViewSecurity';
 import { useConversationUi } from '@/src/features/conversation/flag';
+import { useChatV3OnMount } from '@/src/features/chat/v3/flag';
+import { useStoredQuery } from '@/src/features/chat/v3/local/directory/queryRows';
+import { useReportListOpen } from '@/src/observability/logging/hooks/lists/useReportListOpen';
 
 // Loaded only when the redesign is on, so a classic start never evaluates it.
 const RedesignedLinksScreen = lazy(() =>
@@ -28,6 +31,7 @@ const HEADER_RESERVED = 60;
 const ROW_MIN_HEIGHT = 64;
 
 type LinkRow = QueryResultType<ReturnType<typeof queries.channelLinks>>[number];
+const linkId = (link: LinkRow): string => link.id;
 
 type SectionRow = { kind: 'section'; id: string; label: string; count: number };
 type ItemRow = { kind: 'item'; id: string; link: LinkRow; isSharedWithMe: boolean };
@@ -133,12 +137,25 @@ const SectionHeader = ({
 
 const LinksScreen = (): ReactElement => {
   const { channelId } = useLocalSearchParams<{ channelId: string }>();
-  const { userID: currentUserId } = useAuthContextValues();
+  const { userID: currentUserId, workspaceId } = useAuthContextValues();
   const insets = useSafeAreaInsets();
   const foregroundColor = useCSSVariable('--color-foreground') as string;
   const mutedForeground = useCSSVariable('--color-muted-foreground') as string;
 
-  const [links] = useQuery(queries.channelLinks({ channelId }), { enabled: !!channelId });
+  const linksQuery = queries.channelLinks({ channelId });
+  const [zeroLinks, details] = useQuery(linksQuery, { enabled: !!channelId });
+  // Chat V3 (read once per mount): the links stored in SQLite (Zero's settled answer is written
+  // there), shown at once and offline; Zero's until any are stored.
+  const isV3 = useChatV3OnMount();
+  const stored = useStoredQuery(
+    isV3,
+    { userId: currentUserId, workspaceId },
+    linksQuery,
+    { rows: details.type === 'complete' ? zeroLinks : undefined, isLive: true },
+    linkId,
+  );
+  const links = stored?.rows ?? zeroLinks;
+  useReportListOpen('links', stored?.source ?? 'zero', links?.length ?? 0);
 
   const { rows, isEmpty } = useMemo(() => {
     const list = links ?? [];
