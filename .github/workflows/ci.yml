@@ -317,9 +317,37 @@ jobs:
         if: steps.affected.outputs.run == 'true'
         run: pnpm install ${{ env.PNPM_FLAGS }} --filter xyne-automation...
 
+      # Picks the specs a pull request needs from the files it changed, via
+      # tools/xyne-automation/config/impact-map.json; the reasoning goes to the job summary.
+      # Shadow mode until vars.SELECT_TESTS is 'true': the selection is only logged and the
+      # full suite still runs. The merge queue always runs the full suite.
+      - name: Select tests
+        id: select
+        if: steps.affected.outputs.run == 'true'
+        working-directory: tools/xyne-automation
+        env:
+          SELECT_TESTS: ${{ vars.SELECT_TESTS }}
+        run: |
+          set -uo pipefail
+          targets=tests
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            # On pull_request the checkout is a merge commit; HEAD^1 is the base tip.
+            if selected=$(node_modules/.bin/ts-node --project tsconfig.json scripts/select-tests.ts --base=HEAD^1); then
+              echo "Selected: $selected"
+              if [ "${SELECT_TESTS:-}" = true ]; then targets=$selected; fi
+            else
+              echo "::warning::Test selection failed; running the full suite"
+            fi
+          fi
+          echo "Running: $targets"
+          echo "targets=$targets" >> "$GITHUB_OUTPUT"
+
       - name: Run automation tests
         if: steps.affected.outputs.run == 'true'
-        run: pnpm run test
+        env:
+          TARGETS: ${{ steps.select.outputs.targets }}
+        # $TARGETS is unquoted on purpose: one runner argument per selected path.
+        run: pnpm run test ${TARGETS:-tests}
 
       - name: Show container states and logs
         if: always() && steps.affected.outputs.run == 'true'
