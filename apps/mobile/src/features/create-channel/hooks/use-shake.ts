@@ -7,7 +7,10 @@ import Animated, {
   type WithTimingConfig,
 } from 'react-native-reanimated';
 
-const STEP = { duration: 50 } satisfies WithTimingConfig;
+import { DURATION } from '@/src/design-system';
+
+/** The shake's five swings fit a `normal` move, each a fifth of it. */
+const STEP = { duration: DURATION.normal / 5 } satisfies WithTimingConfig;
 
 export type ShakeAnimatedStyle = ComponentProps<typeof Animated.View>['style'];
 

@@ -1,6 +1,6 @@
 /** Parked thread bubbles: bubble, list, edge tab, close target, answer toast. */
 
-import { ICON_SIZE, RADIUS, blue, orange, purple } from '@/src/design-system/tokens';
+import { DURATION, ICON_SIZE, RADIUS, blue, orange, purple } from '@/src/design-system/tokens';
 
 /**
  * Parked threads (Figma "Bubbles · park a thread"): a 58 bubble, radius 24,
@@ -47,7 +47,7 @@ export const BUBBLE_TRAIL_FOLLOW = 0.35;
 /** The bubble moved less than this since the last frame: it is at rest, and the trail may stop. */
 export const BUBBLE_HEAD_STILL = 0.05;
 /** Cards behind fade out and back as a drag starts and ends. */
-export const BUBBLE_FOLD_MS = 180;
+export const BUBBLE_FOLD_MS = DURATION.fast;
 /** "Working": a 29 x 20 plate, radius 10, on the bottom-left corner; three 3 dots, 2 apart, stepping. */
 export const BUBBLE_WORKING_LEFT = -4;
 export const BUBBLE_WORKING_TOP = 42;
@@ -87,8 +87,8 @@ export const BUBBLE_CLEAR_ALL_PADDING_X = 16;
  * which the scroll view would otherwise clip.
  */
 export const BUBBLE_LIST_SHADOW_ROOM = 24;
-export const BUBBLE_LIST_ENTER_MS = 180;
-export const BUBBLE_LIST_EXIT_MS = 120;
+export const BUBBLE_LIST_ENTER_MS = DURATION.fast;
+export const BUBBLE_LIST_EXIT_MS = DURATION.fast;
 export const BUBBLE_LIST_ENTER_SCALE = 0.96;
 /** A newly parked bubble pops in from this scale where it lands. */
 export const BUBBLE_POP_SCALE = 0.6;
@@ -136,8 +136,8 @@ export const BUBBLE_TOAST_FACE_OVERLAP = 9;
 export const BUBBLE_TOAST_OPEN_SIZE = 36;
 export const BUBBLE_TOAST_ICON_SIZE = ICON_SIZE.sm;
 export const BUBBLE_TOAST_LINGER_MS = 6000;
-export const BUBBLE_TOAST_ENTER_MS = 220;
-export const BUBBLE_TOAST_EXIT_MS = 160;
+export const BUBBLE_TOAST_ENTER_MS = DURATION.normal;
+export const BUBBLE_TOAST_EXIT_MS = DURATION.fast;
 export const BUBBLE_TOAST_ENTER_OFFSET = -16;
 /** The glow behind the toast, agents only: three blurred ellipses at 35% (Figma "Glow · agents only"). */
 export const BUBBLE_TOAST_GLOW_COLORS = [purple[700], blue[550], orange[700]] as const;

@@ -9,7 +9,7 @@ import Animated, {
 import { scheduleOnRN } from 'react-native-worklets';
 import { useCSSVariable } from 'uniwind';
 
-import { OPACITY, white } from '@/src/design-system';
+import { DURATION, OPACITY, white } from '@/src/design-system';
 import { haptics } from '@/src/utils/haptics';
 
 type SwitchSize = 'default' | 'compact';
@@ -41,7 +41,7 @@ const THUMB_COLOR = white[100];
  * rest thresholds, which for a damped one is several times longer than the
  * motion the eye sees.
  */
-const SPRING = { duration: 220, dampingRatio: 1 } as const;
+const SPRING = { duration: DURATION.normal, dampingRatio: 1 } as const;
 
 export type SwitchProps = {
   value: boolean;

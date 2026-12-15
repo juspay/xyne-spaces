@@ -2,7 +2,7 @@ import { Dimensions, ViewStyle } from 'react-native';
 import { Easing, interpolate } from 'react-native-reanimated';
 import { useCSSVariable } from 'uniwind';
 
-import { cssVar, ICON_SIZE, RADIUS } from '@/src/design-system';
+import { cssVar, DURATION, ICON_SIZE, RADIUS } from '@/src/design-system';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
@@ -165,9 +165,12 @@ export function useTabBarPalette(): TabBarPalette {
 }
 
 /** Cross-fade when the active highlight moves from one tab to another. */
-export const INDICATOR_FADE = { duration: 180, easing: Easing.out(Easing.cubic) } as const;
+export const INDICATOR_FADE = {
+  duration: DURATION.fast,
+  easing: Easing.out(Easing.cubic),
+} as const;
 /** Press feedback lands faster than the active highlight settles. */
-export const HOVER_FADE = { duration: 90, easing: Easing.out(Easing.quad) } as const;
+export const HOVER_FADE = { duration: DURATION.instant, easing: Easing.out(Easing.quad) } as const;
 
 export const SPRING = { damping: 24, stiffness: 170, mass: 1 } as const;
 export const SPRING_BOUNCY = { damping: 22, stiffness: 250, mass: 0.6 } as const;

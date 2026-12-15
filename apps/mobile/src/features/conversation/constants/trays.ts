@@ -1,6 +1,6 @@
 /** Floating trays: the tray card and rows, thread tool trays, scrim, nav bar gap. */
 
-import { ICON_SIZE, RADIUS } from '@/src/design-system/tokens';
+import { DURATION, ICON_SIZE, RADIUS } from '@/src/design-system/tokens';
 
 /**
  * The "+" tray (Figma "Plus tray"): a card floating over the screen and the
@@ -42,7 +42,7 @@ export const TRAY_ROW_WORDS_GAP = 2;
 export const TRAY_ICON_SIZE = ICON_SIZE.md;
 export const TRAY_CHEVRON_SIZE = ICON_SIZE.sm;
 /** The card slides up as the scrim fades in, and back. */
-export const TRAY_MOTION_MS = 220;
+export const TRAY_MOTION_MS = DURATION.normal;
 /** A drag down past this distance, or flung faster than this (pt/s), closes the tray. */
 export const TRAY_DISMISS_DISTANCE = 96;
 export const TRAY_DISMISS_VELOCITY = 900;

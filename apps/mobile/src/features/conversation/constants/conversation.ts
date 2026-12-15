@@ -3,7 +3,7 @@
  * notices, offline banner.
  */
 
-import { ICON_SIZE, RADIUS, TEXT_STEPS, white } from '@/src/design-system/tokens';
+import { DURATION, ICON_SIZE, RADIUS, TEXT_STEPS, white } from '@/src/design-system/tokens';
 
 /**
  * Conversation and thread headers, on Settings' glass header (`GlassHeader`, a
@@ -50,7 +50,7 @@ export const CONVERSATION_HEADER_RIM = {
 export const CONVERSATION_HEADER_FADE_PAST_BAR = 1;
 export const CONVERSATION_HEADER_FADE_HEIGHT = 48;
 /** The title widening into the find field, the actions fading. */
-export const CONVERSATION_HEADER_MORPH_MS = 220;
+export const CONVERSATION_HEADER_MORPH_MS = DURATION.normal;
 /** The Call and "⋮" glyphs. */
 export const CONVERSATION_HEADER_GLYPH_SIZE = ICON_SIZE.lg;
 /** The back chevron. */
@@ -111,13 +111,13 @@ export const CAUGHT_UP_GAP = 8;
 /**
  * Jump arrow (Figma "Room / Jump arrow"): a 40 raised circle with a 20
  * chevron, centred across the conversation and 12 above the typing bar. It fades in
- * from 90% and goes quicker than it came.
+ * from 90%.
  */
 export const JUMP_ARROW_SIZE = 40;
 export const JUMP_ARROW_ICON_SIZE = ICON_SIZE.md;
 export const JUMP_ARROW_GAP = 12;
-export const JUMP_ARROW_ENTER_MS = 160;
-export const JUMP_ARROW_EXIT_MS = 120;
+export const JUMP_ARROW_ENTER_MS = DURATION.fast;
+export const JUMP_ARROW_EXIT_MS = DURATION.fast;
 export const JUMP_ARROW_ENTER_SCALE = 0.9;
 
 /**

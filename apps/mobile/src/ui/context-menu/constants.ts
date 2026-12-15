@@ -1,4 +1,4 @@
-import { ICON_SIZE, RADIUS } from '@/src/design-system/tokens';
+import { DURATION, ICON_SIZE, RADIUS } from '@/src/design-system/tokens';
 
 /**
  * The context menu's metrics, in points (which React Native lays out in).
@@ -31,12 +31,12 @@ export const MENU_SCREEN_PADDING = 12;
  * `startAnimation`: the card's `backScaleY` runs for `150 + 16 * count`, so a
  * longer menu takes slightly longer to unfurl.
  */
-export const MENU_OPEN_BASE_MS = 150;
+export const MENU_OPEN_BASE_MS = DURATION.fast;
 export const MENU_OPEN_PER_ITEM_MS = 16;
-export const MENU_CLOSE_MS = 120;
+export const MENU_CLOSE_MS = DURATION.fast;
 
 /** `startChildAnimation`: alpha and a 6dp slide, decelerating. */
-export const MENU_ITEM_FADE_MS = 180;
+export const MENU_ITEM_FADE_MS = DURATION.fast;
 export const MENU_ITEM_SLIDE = 6;
 /** Starts each item a little after the one above it. */
 export const MENU_ITEM_STAGGER_MS = 20;

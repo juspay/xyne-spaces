@@ -13,7 +13,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
-import { FONTS, ICON_SIZE, TEXT_STYLE } from '@/src/design-system';
+import { DURATION, FONTS, ICON_SIZE, TEXT_STYLE } from '@/src/design-system';
 import { haptics } from '@/src/utils/haptics';
 
 import { ChevronsIcon } from '../icons';
@@ -38,7 +38,7 @@ import { BadgeCutout } from './badge-cutout';
 import { navIcon, type NavIcon } from './nav-icon';
 
 const CHEVRON_BADGE_SIZE = ICON_SIZE.xs;
-const ICON_SWAP = { duration: 280, easing: Easing.out(Easing.cubic) } as const;
+const ICON_SWAP = { duration: DURATION.slow, easing: Easing.out(Easing.cubic) } as const;
 const ChevronBadgeIcon = navIcon(ChevronsIcon);
 
 export type TabIconProps = {
@@ -117,7 +117,7 @@ export const TabIcon = memo(function TabIcon({
         .onBegin(() => {
           touchX.set(tabCenterX(index));
           touchY.set(PILL_HEIGHT / 2);
-          pillPressed.set(withTiming(1, { duration: 80 }));
+          pillPressed.set(withTiming(1, { duration: DURATION.instant }));
           cancelAnimation(glowProgress);
           glowProgress.set(1);
           hoveredTab.set(index);
@@ -125,8 +125,8 @@ export const TabIcon = memo(function TabIcon({
         // The pill's own gesture cancels this tap the moment it activates, so
         // the press has to be acted on here rather than in `onEnd`.
         .onFinalize(() => {
-          pillPressed.set(withTiming(0, { duration: 150 }));
-          glowProgress.set(withTiming(2, { duration: 300 }));
+          pillPressed.set(withTiming(0, { duration: DURATION.fast }));
+          glowProgress.set(withTiming(2, { duration: DURATION.slow }));
           scheduleOnRN(triggerHaptic);
           if (isMenuTab) {
             hoveredTab.set(-1);

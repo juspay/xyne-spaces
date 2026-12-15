@@ -9,14 +9,14 @@ import Animated, {
 import Svg, { Circle, Line } from 'react-native-svg';
 import { useCSSVariable } from 'uniwind';
 
-import { cssVar, white } from '@/src/design-system';
+import { DURATION, cssVar, white } from '@/src/design-system';
 
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 const AnimatedLine = Animated.createAnimatedComponent(Line);
 
 const DEFAULT_SIZE = 20;
 
-const CHECK_TIMING = { duration: 200, easing: Easing.bezier(0, 0, 0.58, 1) };
+const CHECK_TIMING = { duration: DURATION.normal, easing: Easing.bezier(0, 0, 0.58, 1) };
 
 /** The resting ring: 1.5 wide, its centre line 1.5 in from the edge. */
 const RING_WIDTH = 1.5;
@@ -63,7 +63,7 @@ export type CheckboxProps = {
 /**
  * A round checkbox that fills in from its edge, then draws its tick.
  *
- * One progress runs 0 → 1 over 200ms, ease-out, on the UI thread. In its first
+ * One progress runs 0 → 1 over `DURATION.normal`, ease-out, on the UI thread. In its first
  * half the fill closes in from the edge until the circle is solid; in its
  * second both arms of the tick grow out of their corner. Unchecking plays it
  * backwards, and a change part way turns round from where it is. It appears

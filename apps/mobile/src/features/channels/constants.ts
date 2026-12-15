@@ -1,4 +1,4 @@
-import { ICON_SIZE } from '@/src/design-system/tokens';
+import { DURATION, ICON_SIZE } from '@/src/design-system/tokens';
 
 /**
  * Row metrics.
@@ -26,4 +26,4 @@ export const SECTION_CHEVRON_SIZE = ICON_SIZE.sm;
 export const SECTION_MORE_ICON_SIZE = ICON_SIZE.md;
 
 /** Spring-free: a fixed-duration ease reads the same at any row count. */
-export const SECTION_TOGGLE_MS = 240;
+export const SECTION_TOGGLE_MS = DURATION.normal;

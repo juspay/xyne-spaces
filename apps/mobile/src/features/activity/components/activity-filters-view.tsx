@@ -16,7 +16,7 @@ import { useCSSVariable } from 'uniwind';
 
 import { useUsersById } from '@xyne/shared/hooks';
 
-import { ICON_SIZE } from '@/src/design-system';
+import { DURATION, ICON_SIZE } from '@/src/design-system';
 import { useZero } from '@/src/hooks/useZero';
 import { Avatar } from '@/src/ui';
 import { SegmentedControl, type SegmentedControlOption } from '@/src/ui/segmented-control';
@@ -38,7 +38,7 @@ import {
   setViewMode,
 } from '../state/preferences-store';
 
-const PERSON_ROW_MS = 180;
+const PERSON_ROW_MS = DURATION.fast;
 
 const styles = StyleSheet.create({
   person: { overflow: 'hidden' },

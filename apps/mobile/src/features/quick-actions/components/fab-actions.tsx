@@ -8,7 +8,7 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated';
 
-import { ICON_SIZE } from '@/src/design-system';
+import { DURATION, ICON_SIZE } from '@/src/design-system';
 import {
   ACTION_BUTTON_SIZE,
   TAB_BAR_HORIZONTAL_PADDING,
@@ -110,7 +110,7 @@ export function FabActions({ isOpen, actions, onSelect }: FabActionsProps): Reac
   const containerHeight = useSharedValue(0);
 
   const containerStyle = useAnimatedStyle(() => ({
-    opacity: withTiming(isOpen.get() ? 1 : 0),
+    opacity: withTiming(isOpen.get() ? 1 : 0, { duration: DURATION.slow }),
     pointerEvents: isOpen.get() ? 'box-none' : 'none',
   }));
 

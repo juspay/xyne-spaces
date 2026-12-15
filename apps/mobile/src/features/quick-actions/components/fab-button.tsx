@@ -9,7 +9,7 @@ import Animated, {
 import { Plus } from 'lucide-react-native';
 import { useCSSVariable } from 'uniwind';
 
-import { cssVar } from '@/src/design-system';
+import { DURATION, cssVar } from '@/src/design-system';
 import {
   TAB_ICON_SIZE,
   ACTION_BUTTON_RADIUS,
@@ -37,7 +37,7 @@ export function FabButton({ isOpen }: { isOpen: SharedValue<boolean> }): ReactEl
     transform: [
       {
         rotate: isOpen.get()
-          ? withTiming('45deg')
+          ? withTiming('45deg', { duration: DURATION.slow })
           : withSpring('0deg', { damping: 70, stiffness: 1600 }),
       },
     ],

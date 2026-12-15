@@ -10,7 +10,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useCSSVariable } from 'uniwind';
 
-import { ICON_SIZE, cssVar, FONTS, TEXT_STYLE } from '@/src/design-system';
+import { DURATION, ICON_SIZE, cssVar, FONTS, TEXT_STYLE } from '@/src/design-system';
 import { SettingsCard, SettingsTextField } from '@/src/features/settings/settings-list';
 import { SETTINGS_TEXT_INSET } from '@/src/features/settings/constants';
 import { haptics } from '@/src/utils/haptics';
@@ -24,9 +24,9 @@ const TAG_HEIGHT = 28;
 /** Typing one of these ends a tag, as Enter does. */
 const TAG_SEPARATOR = /[,\s]$/;
 
-const TAG_ENTER = ZoomIn.duration(150);
-const TAG_EXIT = ZoomOut.duration(150);
-const TAG_LAYOUT = LinearTransition.duration(150);
+const TAG_ENTER = ZoomIn.duration(DURATION.fast);
+const TAG_EXIT = ZoomOut.duration(DURATION.fast);
+const TAG_LAYOUT = LinearTransition.duration(DURATION.fast);
 
 type AboutCardProps = {
   descriptionRef: Ref<TextInput>;

@@ -10,7 +10,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { FONTS, TEXT_STYLE } from '@/src/design-system';
+import { DURATION, FONTS, TEXT_STYLE } from '@/src/design-system';
 import { OVERLAY_BORDER_WIDTH, useOverlayBorderColor } from '@/src/ui/overlay-border';
 import { Portal } from '@/src/components/primitives/portal';
 import { TAB_OVERLAY_PORTAL_HOST } from '@/src/components/tab-pager/tab-overlay-portal';
@@ -118,7 +118,7 @@ export function ContextMenuCard({
           */}
           <Animated.View
             style={StyleSheet.absoluteFill}
-            entering={FadeIn.duration(120)}
+            entering={FadeIn.duration(DURATION.fast)}
             exiting={FadeOut.duration(MENU_CLOSE_MS)}
           >
             <Pressable

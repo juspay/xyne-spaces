@@ -13,7 +13,7 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useCSSVariable } from 'uniwind';
 
-import { PRESSED_SCALE } from '@/src/design-system';
+import { DURATION, PRESSED_SCALE } from '@/src/design-system';
 import {
   ACTION_BUTTON_SIZE,
   TAB_ICON_SIZE,
@@ -28,7 +28,7 @@ const STEP_BUTTON_GAP = 16;
 export const STEP_BUTTON_CLEARANCE = ACTION_BUTTON_SIZE + STEP_BUTTON_GAP * 2;
 
 const PRESS_SPRING = { damping: 18, stiffness: 320, mass: 0.6 } satisfies WithSpringConfig;
-const ICON_ENTER = FadeIn.duration(150);
+const ICON_ENTER = FadeIn.duration(DURATION.fast);
 
 type StepButtonProps = {
   /** `next` moves on through the flow; `done` finishes it. */

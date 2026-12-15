@@ -1,5 +1,7 @@
 import { Easing, type WithTimingConfig } from 'react-native-reanimated';
 
+import { DURATION } from '@/src/design-system';
+
 /** The row the header's buttons and title sit in, below the status bar. */
 export const GLASS_HEADER_BAR_HEIGHT = 56;
 
@@ -21,6 +23,6 @@ export const GLASS_HEADER_TINT_ALPHA = 160 / 255;
  * over this long, and back out when it returns.
  */
 export const GLASS_HEADER_REVEAL = {
-  duration: 420,
+  duration: DURATION.slower,
   easing: Easing.bezier(0.23, 1, 0.32, 1),
 } satisfies WithTimingConfig;
