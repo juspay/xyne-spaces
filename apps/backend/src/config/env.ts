@@ -496,6 +496,8 @@ const envSchema = Joi.object({
   OTEL_BASE_URL: Joi.string().default('http://localhost:4318'),
   OTEL_SERVICE_NAME: Joi.string().default('xyne-spaces-backend'),
   OTEL_EXPORT_INTERVAL_MS: Joi.number().default(60000),
+  // Per-query ACL coverage metric db_query_total{site, category} (database/tenant/queryMetrics.ts). Off by default: it reads the call site of every query.
+  ENABLE_ACL_QUERY_METRICS: Joi.boolean().default(false),
   SCM_WEBHOOK_SECRET: Joi.string().default(''),
   BITBUCKET_AUTH: Joi.string().allow('').default(''),
   BITBUCKET_SSH_BASE_URL: Joi.string().allow('').default(''),
@@ -1451,6 +1453,7 @@ export const config = {
     baseUrl: envVars.OTEL_BASE_URL,
     serviceName: envVars.OTEL_SERVICE_NAME,
     exportIntervalMs: envVars.OTEL_EXPORT_INTERVAL_MS,
+    aclQueryMetricsEnabled: envVars.ENABLE_ACL_QUERY_METRICS,
   },
   xyneAiExtended: {
     url: envVars.XYNE_AI_EXTENDED_URL,

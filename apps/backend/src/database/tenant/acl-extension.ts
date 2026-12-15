@@ -17,6 +17,7 @@ import { BaseQueryACL } from '@/database/acl/base-acl';
 import { UnscopedACL } from '@/database/acl/tables/unscoped-acl';
 import { ORG_SCOPED_MODELS, TENANT_KEY_EXCLUDED_MODELS } from './tenant-key-exclusions';
 import { recordAclNotAttached, type AclNotAttachedReason } from '@/services/otel/aclMetrics';
+import { setQueryCategory, withoutQueryMetrics } from './queryMetrics';
 import type { Db } from '@/database/db';
 import { logger } from '@/utils/logger';
 
@@ -154,6 +155,7 @@ function notePattern(tag: string, model: string | undefined, operation: string, 
 
 /** Counts a query no filter or check was applied to. */
 function countNotAttached(table: string, operation: string, reason: AclNotAttachedReason): void {
+  setQueryCategory('none');
   const frame = txStorage.getStore();
   recordAclNotAttached({ table, operation, reason, transaction: frame?.open ? frame.name : 'none' });
 }
@@ -299,8 +301,9 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
           const lookup = inTx ? (frame!.tx as unknown as Db) : base;
           // Async on purpose: a Prisma promise only fires when awaited, and that has to happen
           // inside the guarded scope.
+          // Not counted in db_query_total: these are the ACL's own checks, not app queries.
           const internal = <R>(fn: () => PromiseLike<R>): Promise<R> =>
-            inTx ? internalLookup.run(true, async () => await fn()) : Promise.resolve(fn());
+            withoutQueryMetrics(() => (inTx ? internalLookup.run(true, async () => await fn()) : Promise.resolve(fn())));
 
           const scoped = async () => {
           const ctx = getContextOrNull();
@@ -353,15 +356,19 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
             // query's connectId/canvasId (Slack Connect canvas-child gate); most ACLs ignore it.
             const queryWhere = (args as { where?: Record<string, unknown> } | undefined)?.where;
             let aclWhere = acl ? ((await internal(() => acl.getWhereClause(queryWhere))) as Record<string, unknown> | null) : null;
+            // A table ACL that returns only the workspace scalar scopes by workspace alone.
+            if (aclWhere) setQueryCategory(isWorkspaceOnly(aclWhere, ws) ? 'workspace_only' : 'per_table_acl');
             if (!aclWhere) {
               // Reached when the table's ACL expressed no opinion, or the caller is a
               // service actor: fall back to plain workspace scope.
               if (isWorkspaceScopedModel(model)) {
                 aclWhere = { workspaceId: ws };
+                setQueryCategory('workspace_only');
               } else if (isOrgScopedModel(model)) {
                 // No workspaceId column but an orgId one: scope to the org instead.
                 const orgId = await internal(() => scopeOrgId(ctx?.memberId, ws, lookup));
                 aclWhere = orgWhere(orgId);
+                setQueryCategory('org_only');
               } else {
                 // Not org-scoped. bypassAcl (asService / inWorkspace) runs a listed table as-is; a request context is refused here.
                 if (!isRequestContext()) {
@@ -459,6 +466,8 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
             }
             const unchecked = uncheckedCreate(acl, model);
             if (unchecked) countNotAttached(model, operation, unchecked);
+            // Checked by the table's own canCreate, or else by the workspace stamp (uncheckedCreate).
+            else setQueryCategory(acl && acl.canCreate !== BaseQueryACL.prototype.canCreate ? 'per_table_acl' : 'workspace_only');
             return query(args);
           }
 
@@ -472,14 +481,17 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
           // query's connectId/canvasId (Slack Connect canvas-child gate); most ACLs ignore it.
           const mutateQueryWhere = (args as { where?: Record<string, unknown> } | undefined)?.where;
           let mutateWhere = acl ? ((await internal(() => acl.getMutateWhere(mutateQueryWhere))) as Record<string, unknown> | null) : null;
+          if (mutateWhere) setQueryCategory(isWorkspaceOnly(mutateWhere, ws) ? 'workspace_only' : 'per_table_acl');
           if (!mutateWhere) {
             // Service actors only — see the read branch.
             if (isWorkspaceScopedModel(model)) {
               mutateWhere = { workspaceId: ws };
+              setQueryCategory('workspace_only');
             } else if (isOrgScopedModel(model)) {
               // Same org fallback as reads.
               const orgId = await internal(() => scopeOrgId(ctx?.memberId, ws, lookup));
               mutateWhere = orgWhere(orgId);
+              setQueryCategory('org_only');
             } else {
               // Not org-scoped. bypassAcl (asService / inWorkspace) runs a listed table as-is; a request context is refused here.
               if (!isRequestContext()) {
