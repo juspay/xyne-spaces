@@ -63,10 +63,10 @@ export function NameInput({
         returnKeyType='done'
         onSubmitEditing={onSubmitEditing}
         accessibilityLabel={placeholder}
-        className='h-11 rounded-field bg-spaces-surface px-4 text-body text-spaces-foreground'
+        className='h-11 rounded-field bg-spaces-surface px-4 text-body font-normal text-spaces-foreground'
       />
       {error !== null ? (
-        <Text className='px-4 pt-2 text-body-xs text-spaces-accent'>{error}</Text>
+        <Text className='px-4 pt-2 text-body-xs font-normal text-spaces-accent'>{error}</Text>
       ) : null}
     </View>
   );

@@ -91,7 +91,7 @@ export function TrayRowButton<Id extends string>({
           <Text
             numberOfLines={1}
             className={cn(
-              'text-body-sm',
+              'text-body-sm font-normal',
               row.disabled ? 'text-spaces-subtle' : 'text-spaces-muted',
             )}
           >
@@ -107,7 +107,7 @@ export function TrayRowButton<Id extends string>({
 /** A line of the tray's own words (counts, empty notes), off the cards. */
 export function TrayNote({ children }: { children: ReactNode }): ReactElement {
   return (
-    <Text className='text-body-sm text-spaces-muted' style={styles.note}>
+    <Text className='text-body-sm font-normal text-spaces-muted' style={styles.note}>
       {children}
     </Text>
   );
@@ -133,7 +133,7 @@ export function TrayTextField({ label, inputRef, ...props }: TrayTextFieldProps)
       accessibilityLabel={label}
       placeholderTextColor={colorOf(subtle)}
       selectionColor={colorOf(accent)}
-      className='text-body'
+      className='text-body font-normal'
       style={[styles.field, { color: colorOf(foreground) }]}
     />
   );

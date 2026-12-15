@@ -142,7 +142,7 @@ e
           <Text className='text-h4 font-medium text-spaces-foreground mb-1'>
             Couldn&apos;t load conversations
           </Text>
-          <Text className='text-body-sm text-spaces-muted text-center'>
+          <Text className='text-body-sm font-normal text-spaces-muted text-center'>
             Check your connection and try again.
           </Text>
         </View>
@@ -154,7 +154,7 @@ e
           <Text className='text-h4 font-medium text-spaces-foreground mb-1'>
             {isFiltering ? 'Nothing here' : 'No conversations yet'}
           </Text>
-          <Text className='text-body-sm text-spaces-muted text-center'>
+          <Text className='text-body-sm font-normal text-spaces-muted text-center'>
             {isFiltering
               ? 'No conversations match this filter.'
               : 'Start a new chat with your team members.'}
@@ -190,7 +190,9 @@ e
           paddingRight: DM_ROW_PADDING_RIGHT,
         }}
       >
-        <Text className='text-body-sm text-spaces-muted'>Tap on the button to start a new DM</Text>
+        <Text className='text-body-sm font-normal text-spaces-muted'>
+          Tap on the button to start a new DM
+        </Text>
       </View>
     );
   }, [hasMore, isLoadingMore, order.length]);

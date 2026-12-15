@@ -49,7 +49,7 @@ const SystemEventRow = memo(function SystemEventRow({
 
   return (
     <View style={ROW_STYLE}>
-      <Text className='text-center text-body-xs text-spaces-subtle'>
+      <Text className='text-center text-body-xs font-normal text-spaces-subtle'>
         {renderSegments(segments)}
       </Text>
     </View>
@@ -110,13 +110,19 @@ export const SystemEventGroup = memo(function SystemEventGroup({
         accessibilityLabel={`${words.map(segment => segment.text).join('')}${timeText}`}
         accessibilityState={{ expanded: isExpanded }}
       >
-        <Text className='text-body-xs text-spaces-subtle' style={WORDS_STYLE} numberOfLines={1}>
+        <Text
+          className='text-body-xs font-normal text-spaces-subtle'
+          style={WORDS_STYLE}
+          numberOfLines={1}
+        >
           {renderSegments(words)}
         </Text>
         <View style={isExpanded ? CHEVRON_UP_STYLE : undefined}>
           <ChevronDownIcon color={subtle} />
         </View>
-        {timeText ? <Text className='text-body-xs text-spaces-subtle'>{timeText}</Text> : null}
+        {timeText ? (
+          <Text className='text-body-xs font-normal text-spaces-subtle'>{timeText}</Text>
+        ) : null}
       </Pressable>
       {isExpanded ? lines : null}
     </View>

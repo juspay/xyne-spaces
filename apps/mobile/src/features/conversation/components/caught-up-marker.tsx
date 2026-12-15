@@ -36,7 +36,9 @@ export const CaughtUpMarker = memo(function CaughtUpMarker({
       className='absolute bottom-0 left-0 right-0 items-center'
       style={[shownStyle, liftStyle]}
     >
-      <Text className='text-body-xs text-spaces-muted'>{'🎉  You’re all caught up'}</Text>
+      <Text className='text-body-xs font-normal text-spaces-muted'>
+        {'🎉  You’re all caught up'}
+      </Text>
     </Animated.View>
   );
 });

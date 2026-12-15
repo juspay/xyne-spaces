@@ -74,7 +74,7 @@ export function ListLineDetail({
   lines?: number;
 }): ReactElement {
   return (
-    <Text numberOfLines={lines} className='text-body-sm text-spaces-subtle'>
+    <Text numberOfLines={lines} className='text-body-sm font-normal text-spaces-subtle'>
       {children}
     </Text>
   );

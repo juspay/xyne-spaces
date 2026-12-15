@@ -61,7 +61,7 @@ export const BubbleListRow = memo(function BubbleListRow({
           <Text className='text-h4 font-medium text-spaces-foreground' numberOfLines={1}>
             {look.title}
           </Text>
-          <Text className='text-body-xs text-spaces-muted' numberOfLines={1}>
+          <Text className='text-body-xs font-normal text-spaces-muted' numberOfLines={1}>
             {look.channelName}
           </Text>
         </View>

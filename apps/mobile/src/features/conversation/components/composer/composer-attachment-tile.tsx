@@ -172,7 +172,7 @@ function FilePreview({ attachment }: { attachment: ComposerAttachment }): ReactE
           {attachment.originalFilename}
         </Text>
         <Text
-          className='text-body-xs text-spaces-subtle'
+          className='text-body-xs font-normal text-spaces-subtle'
           numberOfLines={1}
           maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
         >

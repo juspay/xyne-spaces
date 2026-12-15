@@ -37,7 +37,7 @@ export const TrayActionButton = memo(function TrayActionButton({
     >
       <Text
         className={cn(
-          'text-body',
+          'text-body font-normal',
           tone === 'primary' ? 'font-medium text-spaces-accent-foreground' : 'text-spaces-muted',
         )}
         maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}

@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 import { useCSSVariable } from 'uniwind';
 
-import { OPACITY, TEXT_STYLE, cssVar } from '@/src/design-system';
+import { OPACITY, FONTS, TEXT_STYLE, cssVar } from '@/src/design-system';
 import { useGlassColors } from '@/src/ui/glass-button';
 
 import {
@@ -138,6 +138,7 @@ const styles = StyleSheet.create({
   label: {
     flexShrink: 1,
     ...TEXT_STYLE.body,
+    fontFamily: FONTS.normal,
   },
   separator: {
     height: MENU_SEPARATOR_HEIGHT,

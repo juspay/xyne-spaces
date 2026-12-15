@@ -3,7 +3,7 @@ import { useMemo, useState, type ReactElement } from 'react';
 import { ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
-import { cssVar, ICON_SIZE, TEXT_STYLE } from '@/src/design-system';
+import { cssVar, ICON_SIZE, FONTS, TEXT_STYLE } from '@/src/design-system';
 import { Tray, useTray } from '@/src/ui/tray';
 import { Radio } from '@/src/ui/radio';
 import { OptionRow, TrayTitle } from '@/src/ui/tray/parts';
@@ -118,6 +118,7 @@ const styles = StyleSheet.create({
   searchInput: {
     flex: 1,
     ...TEXT_STYLE.body,
+    fontFamily: FONTS.normal,
     paddingVertical: 0,
   },
 });

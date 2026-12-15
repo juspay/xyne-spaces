@@ -156,7 +156,9 @@ export const AgentPlanCard = memo(function AgentPlanCard({
             {plan.title}
           </Text>
           {plan.description ? (
-            <Text className='mt-0.5 text-body-sm text-spaces-muted'>{plan.description}</Text>
+            <Text className='mt-0.5 text-body-sm font-normal text-spaces-muted'>
+              {plan.description}
+            </Text>
           ) : null}
         </View>
         <View className={tag.box} style={TAG_STYLE}>
@@ -177,7 +179,7 @@ export const AgentPlanCard = memo(function AgentPlanCard({
 
 function PlanNote({ note }: { note: string }): ReactElement {
   return (
-    <Text className='min-w-0 flex-1 text-body-xs text-spaces-muted' numberOfLines={1}>
+    <Text className='min-w-0 flex-1 text-body-xs font-normal text-spaces-muted' numberOfLines={1}>
       {note}
     </Text>
   );
@@ -195,7 +197,7 @@ function PlanStep({ step, tickColor }: { step: AgentPlanStep; tickColor: string 
       <View style={MARK_COLUMN_STYLE}>
         <StepMark state={step.state} tickColor={tickColor} />
       </View>
-      <Text className={`min-w-0 flex-1 text-body-sm ${STEP_TEXT_CLASS[step.state]}`}>
+      <Text className={`min-w-0 flex-1 text-body-sm font-normal ${STEP_TEXT_CLASS[step.state]}`}>
         {step.text}
       </Text>
     </View>

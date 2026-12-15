@@ -235,7 +235,9 @@ function NoOneFound(): ReactElement {
   return (
     <View className='flex-1 items-center px-8 pt-16'>
       <Text className='mb-1 text-h4 font-medium text-spaces-foreground'>No one found</Text>
-      <Text className='text-center text-body-sm text-spaces-muted'>Try another name or email.</Text>
+      <Text className='text-center text-body-sm font-normal text-spaces-muted'>
+        Try another name or email.
+      </Text>
     </View>
   );
 }

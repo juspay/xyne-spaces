@@ -385,7 +385,7 @@ function TicketOverview({
       ) : null}
       {riskNotice ? (
         <View className='rounded-2xl bg-spaces-surface' style={[styles.underValue, styles.notice]}>
-          <Text className='text-body-sm text-spaces-foreground'>{riskNotice}</Text>
+          <Text className='text-body-sm font-normal text-spaces-foreground'>{riskNotice}</Text>
           <Pressable
             accessibilityRole='button'
             accessibilityLabel='Acknowledge planning risk'
@@ -507,7 +507,7 @@ function TicketOverview({
             placeholder='Add a description'
             editable={loaded}
             onSave={ticket.handleSaveDescription}
-            textClassName='text-body text-spaces-foreground'
+            textClassName='text-body font-normal text-spaces-foreground'
             multiline
           />
         </>
@@ -527,7 +527,10 @@ function TicketOverview({
             style={({ pressed }) => [styles.channel, pressed && styles.pressed]}
           >
             <Hash size={TICKET_PAGE_CHANNEL_ICON_SIZE} color={subtle} />
-            <Text className='min-w-0 flex-1 text-body text-spaces-foreground' numberOfLines={1}>
+            <Text
+              className='min-w-0 flex-1 text-body font-normal text-spaces-foreground'
+              numberOfLines={1}
+            >
               {ticket.channelDisplayName}
             </Text>
             <ChevronRight size={TICKET_PAGE_CHANNEL_ICON_SIZE} color={subtle} />
@@ -570,7 +573,7 @@ function CustomFields({
     <>
       <Heading>Fields</Heading>
       {ticket.isArchived ? (
-        <Text className='pb-2 text-body-sm text-spaces-muted'>
+        <Text className='pb-2 text-body-sm font-normal text-spaces-muted'>
           Read-only, as this ticket is archived
         </Text>
       ) : null}
@@ -830,8 +833,10 @@ function PropertyRow({
   const content = (
     <>
       <View style={styles.label}>
-        <Text className='text-body-sm text-spaces-muted'>{label}</Text>
-        {labelNote ? <Text className='text-body-xs text-spaces-subtle'>{labelNote}</Text> : null}
+        <Text className='text-body-sm font-normal text-spaces-muted'>{label}</Text>
+        {labelNote ? (
+          <Text className='text-body-xs font-normal text-spaces-subtle'>{labelNote}</Text>
+        ) : null}
       </View>
       <View
         className={`min-w-0 flex-1 flex-row items-center${wrap ? ' flex-wrap' : ''}`}
@@ -887,7 +892,7 @@ function ValueText({
       ? 'text-spaces-danger'
       : 'text-spaces-foreground';
   return (
-    <Text className={`min-w-0 shrink text-body ${tone}`} numberOfLines={1}>
+    <Text className={`min-w-0 shrink text-body font-normal ${tone}`} numberOfLines={1}>
       {children}
     </Text>
   );

@@ -48,7 +48,9 @@ export const ConversationOfflineBanner = memo(function ConversationOfflineBanner
         accessibilityLiveRegion='polite'
       >
         <Wifi size={OFFLINE_BANNER_ICON_SIZE} color={positive} />
-        <Text className='text-body-sm text-spaces-success-soft-foreground'>Connected</Text>
+        <Text className='text-body-sm font-normal text-spaces-success-soft-foreground'>
+          Connected
+        </Text>
       </View>
     );
   }
@@ -60,7 +62,7 @@ export const ConversationOfflineBanner = memo(function ConversationOfflineBanner
       accessibilityLiveRegion='polite'
     >
       <WifiOff size={OFFLINE_BANNER_ICON_SIZE} color={muted} />
-      <Text className='min-w-0 flex-1 text-body-sm text-spaces-muted' numberOfLines={2}>
+      <Text className='min-w-0 flex-1 text-body-sm font-normal text-spaces-muted' numberOfLines={2}>
         {message}
       </Text>
       <Pressable

@@ -84,7 +84,7 @@ function Timestamp({ id }: { id: string }): ReactElement {
   return (
     <Text
       className={cn(
-        'text-body-xs',
+        'text-body-xs font-normal',
         isUnread ? 'font-semibold text-spaces-accent' : 'text-spaces-muted',
       )}
     >

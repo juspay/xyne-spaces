@@ -90,7 +90,7 @@ export function SelectedChip({
           <Text
             numberOfLines={1}
             style={[styles.name, armed ? { color: onAccent } : null]}
-            className='text-body-sm text-spaces-foreground'
+            className='text-body-sm font-normal text-spaces-foreground'
           >
             {name}
           </Text>

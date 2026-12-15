@@ -76,7 +76,7 @@ export function MentionsCard({
       <View style={styles.clip}>
         {items.length === 0 ? (
           <View className='justify-center' style={styles.empty}>
-            <Text className='text-body-sm text-spaces-muted'>
+            <Text className='text-body-sm font-normal text-spaces-muted'>
               {mentionsCardEmptyLabel(isChannelMode)}
             </Text>
           </View>

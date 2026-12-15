@@ -67,7 +67,7 @@ export const PullRequestCard = memo(function PullRequestCard({
       >
         {model.title}
       </Text>
-      <Text className='text-body-xs text-spaces-subtle' numberOfLines={1}>
+      <Text className='text-body-xs font-normal text-spaces-subtle' numberOfLines={1}>
         {model.subtitle}
       </Text>
     </MessageCardFrame>

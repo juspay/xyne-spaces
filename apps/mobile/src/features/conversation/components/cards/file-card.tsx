@@ -66,11 +66,11 @@ export const FileCard = memo(function FileCard({
         >
           {fileName}
         </Text>
-        <Text className='text-body-xs text-spaces-subtle' numberOfLines={1}>
+        <Text className='text-body-xs font-normal text-spaces-subtle' numberOfLines={1}>
           {fileCardSubtitle(typeLabel, sizeBytes, senderName)}
         </Text>
       </View>
-      <Text className='text-body-xs text-spaces-subtle'>{timeLabel}</Text>
+      <Text className='text-body-xs font-normal text-spaces-subtle'>{timeLabel}</Text>
       <ChevronRight size={FILE_CARD_CHEVRON_SIZE} color={subtle} />
     </Pressable>
   );

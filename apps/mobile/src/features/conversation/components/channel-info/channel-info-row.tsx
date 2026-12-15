@@ -63,7 +63,7 @@ export function ChannelInfoRow({
         {label}
       </Text>
       {value === null ? null : (
-        <Text numberOfLines={1} className='shrink text-body-xs text-spaces-subtle'>
+        <Text numberOfLines={1} className='shrink text-body-xs font-normal text-spaces-subtle'>
           {value}
         </Text>
       )}

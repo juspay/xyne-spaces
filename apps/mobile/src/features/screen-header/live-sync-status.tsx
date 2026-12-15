@@ -61,7 +61,7 @@ export function LiveSyncStatus(): ReactElement {
       >
         <Dot color={current.dotColor} />
         {stateName !== 'connected' ? (
-          <Text className='text-body-xs text-spaces-muted'>{current.label}</Text>
+          <Text className='text-body-xs font-normal text-spaces-muted'>{current.label}</Text>
         ) : null}
         {stateName === 'connecting' ? <ConnectingSpinner color={muted} /> : null}
       </Pressable>
@@ -106,14 +106,14 @@ function LiveSyncView({
         <Text className='flex-1 text-h3 font-semibold text-spaces-foreground'>
           {LIVE_SYNC_TITLE}
         </Text>
-        <Text className='text-body-sm text-spaces-muted'>{current.label}</Text>
+        <Text className='text-body-sm font-normal text-spaces-muted'>{current.label}</Text>
       </View>
 
       {needsAttention ? (
         <View className='pt-2'>
-          <Text className='text-body text-spaces-foreground'>{current.whatToDo}</Text>
+          <Text className='text-body font-normal text-spaces-foreground'>{current.whatToDo}</Text>
           {reason !== undefined ? (
-            <Text numberOfLines={2} className='pt-1 text-body-xs text-spaces-muted'>
+            <Text numberOfLines={2} className='pt-1 text-body-xs font-normal text-spaces-muted'>
               {reason}
             </Text>
           ) : null}
@@ -160,7 +160,10 @@ function LiveSyncView({
               >
                 {entry.label}
               </Text>
-              <Text numberOfLines={1} className='flex-1 text-right text-body-xs text-spaces-muted'>
+              <Text
+                numberOfLines={1}
+                className='flex-1 text-right text-body-xs font-normal text-spaces-muted'
+              >
                 {entry.brief}
               </Text>
             </View>

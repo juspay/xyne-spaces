@@ -378,12 +378,14 @@ const styles = StyleSheet.create({
   },
   email: {
     ...TEXT_STYLE['body-xs'],
+    fontFamily: FONTS.normal,
     textAlign: 'center',
   },
   footer: {
     paddingHorizontal: 21,
     paddingVertical: 10,
     ...TEXT_STYLE['body-sm'],
+    fontFamily: FONTS.normal,
     textAlign: 'center',
   },
 });

@@ -4,7 +4,7 @@ import { ActivityIndicator, StyleSheet, Text, TextInput, View } from 'react-nati
 import Animated from 'react-native-reanimated';
 import { useCSSVariable } from 'uniwind';
 
-import { cssVar, TEXT_STYLE, tileGradient } from '@/src/design-system';
+import { cssVar, FONTS, TEXT_STYLE, tileGradient } from '@/src/design-system';
 import { SettingsCard } from '@/src/features/settings/settings-list';
 import { HashIcon } from '@/src/ui/icons';
 
@@ -140,6 +140,7 @@ const styles = StyleSheet.create({
   },
   input: {
     ...TEXT_STYLE.h3,
+    fontFamily: FONTS.normal,
     paddingVertical: 4,
   },
   handleLine: {
@@ -152,8 +153,10 @@ const styles = StyleSheet.create({
   handle: {
     flexShrink: 1,
     ...TEXT_STYLE['body-xs'],
+    fontFamily: FONTS.normal,
   },
   note: {
     ...TEXT_STYLE['body-xs'],
+    fontFamily: FONTS.normal,
   },
 });

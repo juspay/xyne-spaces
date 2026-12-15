@@ -87,11 +87,11 @@ const LinkLine = memo(function LinkLine({
       onPress={() => openLink(link.url)}
     >
       {link.description?.trim() ? (
-        <Text numberOfLines={3} className='text-body-sm text-spaces-foreground'>
+        <Text numberOfLines={3} className='text-body-sm font-normal text-spaces-foreground'>
           {link.description.trim()}
         </Text>
       ) : null}
-      <Text numberOfLines={1} className='text-body-sm text-spaces-info-soft-foreground'>
+      <Text numberOfLines={1} className='text-body-sm font-normal text-spaces-info-soft-foreground'>
         {link.url}
       </Text>
       {access ? <ListLineDetail>{access}</ListLineDetail> : null}

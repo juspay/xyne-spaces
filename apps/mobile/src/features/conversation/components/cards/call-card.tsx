@@ -350,7 +350,7 @@ function LiveCall({ view }: { view: CallCardView }): ReactElement {
   );
 }
 
-const LINE_CLASS = 'text-body-xs text-spaces-muted';
+const LINE_CLASS = 'text-body-xs font-normal text-spaces-muted';
 
 /** "12 min · 4 people", moved on by the conversation's shared minute clock. */
 function LiveLine({

@@ -107,7 +107,7 @@ function Time(): ReactElement {
   const todayStart = useValue(todayStart$);
 
   return (
-    <Text className='text-body-xs text-spaces-muted'>
+    <Text className='text-body-xs font-normal text-spaces-muted'>
       {formatDmTimestamp(timeMs ?? 0, todayStart)}
     </Text>
   );
@@ -131,7 +131,7 @@ function Summary(): ReactElement {
       className='flex-row items-center gap-1.5'
       style={{ height: ACTIVITY_SUMMARY_LINE_HEIGHT }}
     >
-      <Text numberOfLines={1} className='shrink text-body-sm text-spaces-muted'>
+      <Text numberOfLines={1} className='shrink text-body-sm font-normal text-spaces-muted'>
         {verb ?? ''}
       </Text>
       {label !== null ? (
@@ -141,7 +141,7 @@ function Summary(): ReactElement {
             isUnread ? 'bg-spaces-accent/14' : 'bg-spaces-surface',
           )}
         >
-          <Text numberOfLines={1} className='text-body-sm text-spaces-muted'>
+          <Text numberOfLines={1} className='text-body-sm font-normal text-spaces-muted'>
             {label}
           </Text>
         </View>
@@ -171,7 +171,11 @@ function Body(): ReactElement | null {
           ) : null}
         </>
       ) : (
-        <Text numberOfLines={2} ellipsizeMode='tail' className='text-body text-spaces-foreground'>
+        <Text
+          numberOfLines={2}
+          ellipsizeMode='tail'
+          className='text-body font-normal text-spaces-foreground'
+        >
           {body.text}
         </Text>
       )}

@@ -464,4 +464,4 @@ export const MESSAGE_SELF_NAME_TEXT_CLASS =
   'min-w-0 shrink text-h4 font-medium text-spaces-info-soft-foreground';
 
 /** The header's quiet text: the time, and "(edited)" after it. */
-export const MESSAGE_META_TEXT_CLASS = 'text-body-sm text-spaces-subtle';
+export const MESSAGE_META_TEXT_CLASS = 'text-body-sm font-normal text-spaces-subtle';

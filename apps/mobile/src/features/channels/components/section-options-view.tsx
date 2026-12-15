@@ -48,7 +48,7 @@ function CurrentChoice({ label }: { label: string }): ReactElement {
 
   return (
     <View className='flex-row items-center gap-1'>
-      <Text numberOfLines={1} className='text-body-sm text-spaces-muted'>
+      <Text numberOfLines={1} className='text-body-sm font-normal text-spaces-muted'>
         {label}
       </Text>
       <ChevronRight size={18} color={muted} strokeWidth={2} />

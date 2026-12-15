@@ -161,7 +161,7 @@ export function ActivityPeopleView(): ReactElement {
           autoCorrect={false}
           returnKeyType='search'
           accessibilityLabel={placeholder}
-          className='ml-2 flex-1 text-body text-spaces-foreground'
+          className='ml-2 flex-1 text-body font-normal text-spaces-foreground'
         />
       </View>
 
@@ -196,7 +196,9 @@ export function ActivityPeopleView(): ReactElement {
         ))}
 
         {query.trim() !== '' && visible.length === 0 ? (
-          <Text className='px-3 py-6 text-center text-body-sm text-spaces-muted'>No results</Text>
+          <Text className='px-3 py-6 text-center text-body-sm font-normal text-spaces-muted'>
+            No results
+          </Text>
         ) : null}
       </ScrollView>
     </View>

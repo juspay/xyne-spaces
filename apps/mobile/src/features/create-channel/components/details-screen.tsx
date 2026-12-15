@@ -122,7 +122,7 @@ export function DetailsScreen(): ReactElement {
             trailing={
               <Text
                 numberOfLines={1}
-                className='text-body-sm text-spaces-muted'
+                className='text-body-sm font-normal text-spaces-muted'
                 style={styles.value}
               >
                 {project?.name ?? 'Loading…'}

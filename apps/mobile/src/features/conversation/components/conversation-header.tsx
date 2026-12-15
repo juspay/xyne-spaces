@@ -253,7 +253,7 @@ function ConversationHeaderTitle({
                     </Text>
                     {subtitle ? (
                       <Text
-                        className='text-body-sm text-spaces-subtle'
+                        className='text-body-sm font-normal text-spaces-subtle'
                         numberOfLines={1}
                         maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
                       >

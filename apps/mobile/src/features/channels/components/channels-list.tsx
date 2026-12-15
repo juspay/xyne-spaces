@@ -21,7 +21,7 @@ function EmptyState({ isFiltering }: { isFiltering: boolean }): ReactElement {
       <Text className='text-h4 font-medium text-spaces-foreground mb-1'>
         {isFiltering ? 'Nothing here' : 'No channels yet'}
       </Text>
-      <Text className='text-body-sm text-spaces-muted text-center'>
+      <Text className='text-body-sm font-normal text-spaces-muted text-center'>
         {isFiltering ? 'No channels match this filter.' : 'Channels you join will show up here.'}
       </Text>
     </View>
