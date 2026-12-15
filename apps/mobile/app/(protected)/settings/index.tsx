@@ -45,18 +45,15 @@ import {
 } from '@/src/utils/statusUtils';
 import { showMessageToast } from '@/src/utils/toast';
 import { APP_VERSION_LABEL } from '@/src/utils/appVersion';
-import { cssVar, useThemeMode } from '@/src/design-system';
+import { cssVar, FONTS, ICON_SIZE, TEXT_STYLE, useThemeMode } from '@/src/design-system';
 import {
   SETTINGS_AVATAR_SIZE,
   SETTINGS_AVATAR_TOP,
-  SETTINGS_FOOTER_TEXT_SIZE,
   SETTINGS_NAME_LINE_HEIGHT,
-  SETTINGS_NAME_SIZE,
   SETTINGS_NAME_TOP,
   SETTINGS_PAGE_PADDING_X,
   SETTINGS_PAGE_TOP,
   SETTINGS_PROFILE_HEIGHT,
-  SETTINGS_PROFILE_SUBTITLE_SIZE,
 } from '@/src/features/settings/constants';
 import { SettingsCard, SettingsIconTile, SettingsRow } from '@/src/features/settings/settings-list';
 import { BlurTarget } from '@/src/ui/chrome-blur';
@@ -162,7 +159,7 @@ export default function AccountSettingsScreen(): ReactElement {
               onPress={() => router.push('/settings/profile-photo' as Href)}
               accessibilityRole='button'
               accessibilityLabel='Preview profile photo'
-              className='rounded-full active:opacity-80'
+              className='rounded-full active:opacity-pressed'
               style={styles.avatar}
             >
               <Avatar userIds={userId ? [userId] : []} size={SETTINGS_AVATAR_SIZE} />
@@ -202,7 +199,7 @@ export default function AccountSettingsScreen(): ReactElement {
                 accessibilityRole='button'
                 accessibilityLabel={`Copy email ${user.email}`}
                 hitSlop={8}
-                className='active:opacity-60'
+                className='active:opacity-pressed'
               >
                 <Text numberOfLines={1} style={[styles.email, { color: muted }]}>
                   {user.email}
@@ -241,7 +238,7 @@ export default function AccountSettingsScreen(): ReactElement {
                     accessibilityRole='button'
                     accessibilityLabel='Remove status'
                     hitSlop={10}
-                    className='rounded-full p-1.5 active:opacity-60'
+                    className='rounded-full p-1.5 active:opacity-pressed'
                   >
                     <X size={18} color={muted} />
                   </Pressable>
@@ -326,7 +323,7 @@ export default function AccountSettingsScreen(): ReactElement {
       <GlassHeader reveal={reveal} backgroundColor={background}>
         <GlassHeader.Leading>
           <GlassIconButton accessibilityLabel='Back' onPress={() => router.back()}>
-            <ChevronLeft size={24} color={foreground} strokeWidth={2.2} />
+            <ChevronLeft size={ICON_SIZE.lg} color={foreground} strokeWidth={2.2} />
           </GlassIconButton>
         </GlassHeader.Leading>
         <GlassHeader.Title>Settings</GlassHeader.Title>
@@ -373,19 +370,20 @@ const styles = StyleSheet.create({
   },
   name: {
     flexShrink: 1,
-    fontSize: SETTINGS_NAME_SIZE,
+    ...TEXT_STYLE.h2,
+    // Positional: the line runs down to where the subtitle starts.
     lineHeight: SETTINGS_NAME_LINE_HEIGHT,
-    fontWeight: '500',
+    fontFamily: FONTS.medium,
     textAlign: 'center',
   },
   email: {
-    fontSize: SETTINGS_PROFILE_SUBTITLE_SIZE,
+    ...TEXT_STYLE['body-xs'],
     textAlign: 'center',
   },
   footer: {
     paddingHorizontal: 21,
     paddingVertical: 10,
-    fontSize: SETTINGS_FOOTER_TEXT_SIZE,
+    ...TEXT_STYLE['body-sm'],
     textAlign: 'center',
   },
 });

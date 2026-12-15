@@ -54,11 +54,8 @@ export function FabBackdrop({ isOpen }: ScrimProps): ReactElement {
     return (
       <AnimatedPressable
         onPress={close}
-        style={[
-          StyleSheet.absoluteFill,
-          { backgroundColor: isDark ? 'rgba(0,0,0,0.55)' : 'rgba(23,23,28,0.28)' },
-          containerStyle,
-        ]}
+        className={isDark ? 'bg-spaces-backdrop/55' : 'bg-spaces-backdrop/28'}
+        style={[StyleSheet.absoluteFill, containerStyle]}
       />
     );
   }

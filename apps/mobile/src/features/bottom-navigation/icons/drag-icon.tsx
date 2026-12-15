@@ -1,11 +1,13 @@
 import * as React from 'react';
 import Svg, { G, Path, type SvgProps } from 'react-native-svg';
 
+import { neutral } from '@/src/design-system';
+
 /** Grip on a reorderable row. Carries its own dimming, so pass a solid colour. */
 function DragIcon({
   width = 18,
   height = 18,
-  color = '#17181C',
+  color = neutral[900],
   strokeWidth = 1.275,
   opacity = 0.26,
   ...props

@@ -16,6 +16,7 @@ import { useCSSVariable } from 'uniwind';
 
 import { useUsersById } from '@xyne/shared/hooks';
 
+import { ICON_SIZE } from '@/src/design-system';
 import { useZero } from '@/src/hooks/useZero';
 import { Avatar } from '@/src/ui';
 import { SegmentedControl, type SegmentedControlOption } from '@/src/ui/segmented-control';
@@ -37,7 +38,6 @@ import {
   setViewMode,
 } from '../state/preferences-store';
 
-const ICON_SIZE = 20;
 const PERSON_ROW_MS = 180;
 
 const styles = StyleSheet.create({
@@ -53,7 +53,7 @@ function segmentIcon(glyph: LucideIcon) {
     const foreground = useCSSVariable('--color-spaces-foreground') as string;
     const muted = useCSSVariable('--color-spaces-muted') as string;
     const Glyph = glyph;
-    return <Glyph size={16} color={active ? foreground : muted} strokeWidth={2} />;
+    return <Glyph size={ICON_SIZE.sm} color={active ? foreground : muted} strokeWidth={2} />;
   };
 }
 
@@ -69,7 +69,7 @@ const VIEW_OPTIONS: readonly SegmentedControlOption<ActivityViewMode>[] = [
 ];
 
 function SectionLabel({ children }: { children: string }): ReactElement {
-  return <Text className='px-3 pb-2 pt-1 text-[14px] text-spaces-muted'>{children}</Text>;
+  return <Text className='px-3 pb-2 pt-1 text-body-sm text-spaces-muted'>{children}</Text>;
 }
 
 /**
@@ -97,7 +97,7 @@ function SwitchRow({
 }): ReactElement {
   return (
     <View className='flex-row items-center px-3' style={{ height: TRAY_ROW_HEIGHT }}>
-      <Text className='flex-1 text-[16px] font-medium text-spaces-foreground'>{label}</Text>
+      <Text className='flex-1 text-h4 font-medium text-spaces-foreground'>{label}</Text>
       <Switch
         value={value}
         onValueChange={onValueChange}
@@ -130,10 +130,7 @@ function ActionRow({
       style={{ height: TRAY_ROW_HEIGHT }}
     >
       <View className='w-6 items-center justify-center'>{icon}</View>
-      <Text
-        numberOfLines={1}
-        className='ml-3 flex-1 text-[16px] font-medium text-spaces-foreground'
-      >
+      <Text numberOfLines={1} className='ml-3 flex-1 text-h4 font-medium text-spaces-foreground'>
         {label}
       </Text>
       {trailing}
@@ -191,9 +188,9 @@ function PersonRow(): ReactElement {
           label={chosen !== undefined ? getUserDisplayName(chosen) : anyLabel}
           icon={
             chosen !== undefined ? (
-              <Avatar userIds={[chosen.id]} size={ICON_SIZE} />
+              <Avatar userIds={[chosen.id]} size={ICON_SIZE.md} />
             ) : (
-              <Icon size={ICON_SIZE} color={foreground} strokeWidth={2} />
+              <Icon size={ICON_SIZE.md} color={foreground} strokeWidth={2} />
             )
           }
           trailing={<ChevronRight size={18} color={muted} strokeWidth={2} />}
@@ -217,7 +214,7 @@ export function ActivityFiltersView(): ReactElement {
     <View className='px-3 pb-4 pt-3'>
       <ActionRow
         label='Mark as read'
-        icon={<CheckCheck size={ICON_SIZE} color={foreground} strokeWidth={2} />}
+        icon={<CheckCheck size={ICON_SIZE.md} color={foreground} strokeWidth={2} />}
         onPress={() => {
           markTabAsRead(zero, activityFilter$.peek());
           void haptics.success();

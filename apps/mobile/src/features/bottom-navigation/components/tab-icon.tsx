@@ -13,8 +13,10 @@ import Animated, {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
-import { ChevronsIcon } from '../icons';
+import { FONTS, TEXT_STYLE } from '@/src/design-system';
 import { haptics } from '@/src/utils/haptics';
+
+import { ChevronsIcon } from '../icons';
 
 import {
   HOVER_FADE,
@@ -25,7 +27,6 @@ import {
   PILL_BORDER_RADIUS,
   PILL_HEIGHT,
   PILL_WIDTH,
-  BADGE_FONT_SIZE,
   BADGE_HEIGHT,
   BADGE_OFFSET_RIGHT,
   BADGE_OFFSET_TOP,
@@ -347,10 +348,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   badgeLabel: {
-    fontSize: BADGE_FONT_SIZE,
-    fontWeight: '700',
-    // The glyph box is taller than the digits; without this the label sits low.
-    lineHeight: BADGE_FONT_SIZE + 2,
+    ...TEXT_STYLE['body-2xs'],
+    fontFamily: FONTS.bold,
   },
   chevronBadge: {
     position: 'absolute',

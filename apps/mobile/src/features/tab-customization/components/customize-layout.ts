@@ -1,10 +1,11 @@
+import { RADIUS } from '@/src/design-system/tokens/shape';
 import { BOUNDARY_ID } from '@/src/features/bottom-navigation/model/layout';
 
 // Geometry only, and free of `react-native` so the slot maths can be exercised
 // directly. Anything that needs Reanimated lives in `customize-motion`.
 
 export const ROW_HEIGHT = 52;
-export const GROUP_RADIUS = 14;
+export const GROUP_RADIUS = RADIUS['2xl'];
 /** A lifted row is a capsule, whatever shape it had in the group. */
 export const LIFTED_RADIUS = ROW_HEIGHT / 2;
 

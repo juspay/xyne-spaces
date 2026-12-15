@@ -2,10 +2,12 @@ import * as React from 'react';
 import { NAV_ICON_STROKE_WIDTH } from '../constants';
 import Svg, { Path, type SvgProps } from 'react-native-svg';
 
+import { neutral } from '@/src/design-system';
+
 function MorningBriefIcon({
   width = 24,
   height = 24,
-  color = '#17181C',
+  color = neutral[900],
   strokeWidth = NAV_ICON_STROKE_WIDTH,
   ...props
 }: SvgProps): React.ReactElement {

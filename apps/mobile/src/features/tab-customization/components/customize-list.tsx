@@ -15,6 +15,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
+import { FONTS, TEXT_STYLE } from '@/src/design-system';
 import { haptics } from '@/src/utils/haptics';
 import { TAB_CATALOG } from '@/src/features/bottom-navigation/model/catalog';
 import { BOUNDARY_ID, moveInDragOrder } from '@/src/features/bottom-navigation/model/layout';
@@ -224,11 +225,11 @@ const styles = StyleSheet.create({
     paddingBottom: 32,
   },
   sectionLabel: {
-    fontSize: 13,
-    fontWeight: '600',
-    letterSpacing: 0.2,
+    ...TEXT_STYLE['body-xs'],
+    fontFamily: FONTS.semibold,
     paddingHorizontal: LIST_SIDE_PADDING + 4,
     height: SECTION_LABEL_HEIGHT,
+    // Centres the label in its fixed slot, which the drag maths counts on.
     lineHeight: SECTION_LABEL_HEIGHT,
   },
   hiddenLabelSlot: {
@@ -239,9 +240,8 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   hiddenLabel: {
-    fontSize: 13,
-    fontWeight: '600',
-    letterSpacing: 0.2,
+    ...TEXT_STYLE['body-xs'],
+    fontFamily: FONTS.semibold,
     paddingHorizontal: LIST_SIDE_PADDING + 4,
     height: SECTION_LABEL_HEIGHT,
     lineHeight: SECTION_LABEL_HEIGHT,
@@ -257,7 +257,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   emptyGroupLabel: {
-    fontSize: 15,
-    fontWeight: '500',
+    ...TEXT_STYLE['body-sm'],
+    fontFamily: FONTS.medium,
   },
 });

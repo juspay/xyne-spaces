@@ -7,7 +7,9 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated';
 import { Plus } from 'lucide-react-native';
+import { useCSSVariable } from 'uniwind';
 
+import { cssVar } from '@/src/design-system';
 import {
   ICON_SIZE,
   ACTION_BUTTON_RADIUS,
@@ -29,6 +31,7 @@ const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
  */
 export function FabButton({ isOpen }: { isOpen: SharedValue<boolean> }): ReactElement {
   const barHeight = useSpacesTabBarHeight();
+  const onAccent = useCSSVariable(cssVar('accent-foreground')) as string;
 
   const iconStyle = useAnimatedStyle(() => ({
     transform: [
@@ -58,7 +61,7 @@ export function FabButton({ isOpen }: { isOpen: SharedValue<boolean> }): ReactEl
       }}
     >
       <Animated.View style={iconStyle}>
-        <Plus size={ICON_SIZE} color='#FFFFFF' strokeWidth={2} />
+        <Plus size={ICON_SIZE} color={onAccent} strokeWidth={2} />
       </Animated.View>
     </AnimatedPressable>
   );
