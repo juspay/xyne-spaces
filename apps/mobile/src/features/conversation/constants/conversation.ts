@@ -5,8 +5,6 @@
 
 import { ICON_SIZE, RADIUS, TEXT_STEPS, white } from '@/src/design-system/tokens';
 
-import { FILE_CARD_SHADOW } from './message-rows';
-
 /**
  * Conversation and thread headers, on Settings' glass header (`GlassHeader`, a 56 bar
  * under the status bar), as Telegram's chat header (`ActionBar`): a 46 glass
@@ -36,19 +34,15 @@ export const CONVERSATION_HEADER_AVATAR_SIZE = 40;
  */
 export const CONVERSATION_HEADER_GLASS_FILL = 0.6;
 /**
- * The header glass's rim and shadow, Telegram's chat header's
+ * The header glass's rim, Telegram's chat header's
  * (`BlurredBackgroundProviderImpl.topPanelChatActivity`): a 0.55 stroke along
  * the top and bottom, white in light, and in dark white at 12.5% on top and 8%
- * below; a 12.5% black shadow in light only (1 blur, 1/3 down).
+ * below. Its shadow is the theme's `glass` shadow.
  */
 export const CONVERSATION_HEADER_RIM = {
   width: 0.55,
-  light: { top: white[100], bottom: white[100], shadow: '0px 0.33px 2px 0px rgba(0, 0, 0, 0.125)' },
-  dark: {
-    top: 'rgba(255, 255, 255, 0.125)',
-    bottom: white[8],
-    shadow: '0px 0px 0px 0px transparent',
-  },
+  light: { top: white[100], bottom: white[100] },
+  dark: { top: 'rgba(255, 255, 255, 0.125)', bottom: white[8] },
 } as const;
 /**
  * Telegram's chat top fade (`ChatActivityFadeView`): its zone ends 1 past the
@@ -123,8 +117,6 @@ export const CAUGHT_UP_GAP = 8;
 export const JUMP_ARROW_SIZE = 40;
 export const JUMP_ARROW_ICON_SIZE = ICON_SIZE.md;
 export const JUMP_ARROW_GAP = 12;
-/** Figma: 0 / 2 blur 3 at 4% and 0 / 1 blur 1 at 6%, #12141C. */
-export const JUMP_ARROW_SHADOW = FILE_CARD_SHADOW;
 export const JUMP_ARROW_ENTER_MS = 160;
 export const JUMP_ARROW_EXIT_MS = 120;
 export const JUMP_ARROW_ENTER_SCALE = 0.9;

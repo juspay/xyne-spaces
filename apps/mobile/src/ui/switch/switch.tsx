@@ -14,19 +14,17 @@ import { haptics } from '@/src/utils/haptics';
 
 type SwitchSize = 'default' | 'compact';
 
-/** `compact` is Figma's 40 × 24 "Toggle": a 20 thumb with a softer shadow. */
+/** `compact` is Figma's 40 × 24 "Toggle": a 20 thumb. */
 const SIZES = {
   default: {
     trackWidth: 52,
     trackHeight: 32,
     thumbSize: 26,
-    thumbShadow: '0px 1px 3px rgba(0, 0, 0, 0.25)',
   },
   compact: {
     trackWidth: 40,
     trackHeight: 24,
     thumbSize: 20,
-    thumbShadow: '0px 1px 2px rgba(18, 20, 28, 0.06), 0px 2px 6px rgba(18, 20, 28, 0.035)',
   },
 } as const satisfies Record<SwitchSize, object>;
 
@@ -126,14 +124,14 @@ export function Switch({
       style={disabled ? styles.disabled : null}
     >
       <Animated.View style={[track, trackStyle]}>
-        <Animated.View style={[thumb, thumbStyle]} />
+        <Animated.View className='shadow-spaces-surface' style={[thumb, thumbStyle]} />
       </Animated.View>
     </Pressable>
   );
 }
 
 function sizeStyles(size: SwitchSize): { track: ViewStyle; thumb: ViewStyle; travel: number } {
-  const { trackWidth, trackHeight, thumbSize, thumbShadow } = SIZES[size];
+  const { trackWidth, trackHeight, thumbSize } = SIZES[size];
   const inset = (trackHeight - thumbSize) / 2;
   return {
     travel: trackWidth - thumbSize - inset * 2,
@@ -149,7 +147,6 @@ function sizeStyles(size: SwitchSize): { track: ViewStyle; thumb: ViewStyle; tra
         height: thumbSize,
         borderRadius: thumbSize / 2,
         backgroundColor: THUMB_COLOR,
-        boxShadow: thumbShadow,
       },
     }),
   };

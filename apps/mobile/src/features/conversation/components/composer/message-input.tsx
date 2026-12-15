@@ -135,7 +135,7 @@ const CARD_STYLE_BY_SCHEME = {
 } as const;
 function cardStyle(scheme: 'light' | 'dark'): ViewStyle {
   const rim = CONVERSATION_HEADER_RIM[scheme];
-  const shape = { borderRadius: TYPING_BAR_CARD_RADIUS, boxShadow: rim.shadow };
+  const shape = { borderRadius: TYPING_BAR_CARD_RADIUS };
   if (CARD_IS_GLASS) return { ...shape, padding: TYPING_BAR_CARD_BORDER };
   return {
     ...shape,
@@ -421,6 +421,7 @@ function ComposerCard({
         >
           <Animated.View
             layout={CARD_LAYOUT}
+            className='shadow-spaces-glass'
             style={[
               CARD_STYLE_BY_SCHEME[isDark ? 'dark' : 'light'],
               CARD_IS_GLASS ? null : { backgroundColor: glass },

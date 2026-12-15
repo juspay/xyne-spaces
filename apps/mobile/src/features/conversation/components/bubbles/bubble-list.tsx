@@ -19,7 +19,6 @@ import {
   BUBBLE_LIST_GAP,
   BUBBLE_LIST_ROW_WIDTH,
   BUBBLE_LIST_SHADOW_ROOM,
-  BUBBLE_SHADOW,
 } from '../../constants/bubbles';
 import {
   LOADING_LOOK,
@@ -149,7 +148,7 @@ export function BubbleList({
           accessibilityRole='button'
           accessibilityLabel='Clear all parked threads'
           onPress={onClearAll}
-          className='justify-center bg-spaces-overlay active:opacity-pressed'
+          className='justify-center bg-spaces-overlay shadow-spaces-overlay active:opacity-pressed'
           style={styles.clearAll}
         >
           <Text className='text-body-sm font-normal text-spaces-muted'>Clear all</Text>
@@ -164,6 +163,5 @@ const styles = StyleSheet.create({
     height: BUBBLE_CLEAR_ALL_HEIGHT,
     borderRadius: BUBBLE_CLEAR_ALL_HEIGHT / 2,
     paddingHorizontal: BUBBLE_CLEAR_ALL_PADDING_X,
-    boxShadow: BUBBLE_SHADOW,
   },
 });

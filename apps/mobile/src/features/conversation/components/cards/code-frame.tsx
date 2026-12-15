@@ -28,7 +28,6 @@ import {
   CODE_SHOW_MORE_STYLE,
   FACE_HIT_SLOP,
 } from '../../constants/message-rows';
-import { ROW_SHADOW } from '../../constants/interaction';
 import { runEndsWithGuardLine } from '../../model/body-end-guard';
 import {
   bodyPartsOf,
@@ -249,7 +248,7 @@ const CodeFrame = memo(function CodeFrame({
               accessibilityLabel='Show more'
               hitSlop={FACE_HIT_SLOP}
               onPress={() => setExpanded(true)}
-              className='flex-row items-center bg-spaces-background active:opacity-pressed'
+              className='flex-row items-center bg-spaces-background shadow-spaces-surface active:opacity-pressed'
               style={styles.showMore}
             >
               <ChevronBigDownIcon color={muted} />
@@ -270,5 +269,5 @@ const styles = StyleSheet.create({
   row: { height: CODE_LINE_HEIGHT, paddingRight: CODE_PANEL_PADDING_RIGHT },
   number: { ...mono, paddingRight: CODE_NUMBER_GAP, textAlign: 'right' },
   code: { ...mono, flex: 1 },
-  showMore: { ...CODE_SHOW_MORE_STYLE, boxShadow: ROW_SHADOW },
+  showMore: CODE_SHOW_MORE_STYLE,
 });

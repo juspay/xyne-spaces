@@ -1,10 +1,6 @@
-/** How conversation rows and controls feel: shadows, press feedback, touch targets, text scaling. */
+/** How conversation rows and controls feel: press feedback, touch targets, text scaling. */
 
 import { OPACITY } from '@/src/design-system/tokens';
-
-/** Figma "Shadow / Row": 0 / 1 blur 2 at 0x0F and 0 / 2 blur 6 at 0x09, #12141C. */
-export const ROW_SHADOW =
-  '0px 1px 2px 0px rgba(18, 20, 28, 0.06), 0px 2px 6px 0px rgba(18, 20, 28, 0.035)';
 
 /**
  * Shared press feedback: a pressed row fades to this, as the message rows do.

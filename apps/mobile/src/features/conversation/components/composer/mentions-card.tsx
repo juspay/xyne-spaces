@@ -16,7 +16,6 @@ import {
   MENTIONS_CARD_ROW_HEIGHT,
   MENTIONS_CARD_ROW_PADDING_X,
 } from '../../constants/composer';
-import { TRAY_SHADOW } from '../../constants/trays';
 import { fadeScaleTransition } from '../fade-scale-transition';
 import { mentionsCardEmptyLabel, mentionsCardListHeight } from '../../model/mentions-card';
 import { colorOf } from '../../model/token-color';
@@ -69,7 +68,7 @@ export function MentionsCard({
     <Animated.View
       entering={entering}
       exiting={exiting}
-      className='bg-spaces-overlay'
+      className='bg-spaces-overlay shadow-spaces-overlay'
       style={styles.card}
     >
       {/* A separate clip, because clipping the shadowed view would clip its shadow on iOS. */}
@@ -100,7 +99,7 @@ export function MentionsCard({
 }
 
 const styles = StyleSheet.create({
-  card: { borderRadius: MENTIONS_CARD_RADIUS, transformOrigin: 'bottom', ...TRAY_SHADOW },
+  card: { borderRadius: MENTIONS_CARD_RADIUS, transformOrigin: 'bottom' },
   clip: {
     borderRadius: MENTIONS_CARD_RADIUS,
     overflow: 'hidden',
