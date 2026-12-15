@@ -1,8 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../db.js", () => ({ prisma: {} }));
-vi.mock("../config.js", () => ({ CONFIG: { encryptionKey: "k", litellmUrl: "", litellmApiKey: "" } }));
-vi.mock("./provider-credential-vault.js", () => ({ openProviderKey: async (_provider: string, row: { encryptedKey: string }) => `dec:${row.encryptedKey}` }));
+vi.mock("../config.js", () => ({ CONFIG: { encryptionKey: "k", litellmUrl: "", litellmApiKey: "", allowedLlmProviders: [], customLlmEndpoints: "off" } }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info() {}, warn() {}, error() {}, debug() {} }) }));
 
 const state = {
@@ -18,10 +17,7 @@ vi.mock("../repositories/index.js", () => ({
   userProviderCredentialsRepository: { listByUser: async () => state.userCreds, upsert: async () => {} },
   agentProviderCredentialsRepository: { listByAgent: async () => state.agentCreds },
   userSubagentConfigRepository: { listByUser: async () => { state.listSubagentConfigs(); return state.subagentConfigs; } },
-  sharedProviderCredentialRepository: { persistBundle: async () => {} },
 }));
-vi.mock("./claude-oauth-refresh.js", () => ({ getValidClaudeBearer: async () => "fresh-claude" }));
-vi.mock("./codex-oauth-refresh.js", () => ({ getValidCodexBearer: async () => "fresh-codex" }));
 
 import { personalProviderDispatch, resolveProvidersForDispatch } from "./provider-resolution.js";
 
@@ -35,6 +31,9 @@ function cred(provider: string, extra: Record<string, unknown> = {}) {
     baseUrl: null,
     authType: null,
     reasoningEffort: null,
+    // The key is never opened: a run names it by its scope; facts already read by the data plane.
+    facts: {},
+    vaultScope: { org: "org1", user: "u1", path: `creds/user/${provider}` },
     ...extra,
   };
 }
@@ -77,12 +76,12 @@ describe("resolveProvidersForDispatch", () => {
   it("userDeferredToAgent (\"spaces\") skips user creds entirely; agent creds used", async () => {
     state.userAgentConfig = { provider: "spaces" };
     state.userCreds = [cred("codex", { encryptedKey: "USER-codex" })];
-    state.agentCreds = [cred("codex", { encryptedKey: "AGENT-codex" })];
+    state.agentCreds = [cred("codex", { encryptedKey: "AGENT-codex", vaultScope: { org: "org1", user: "agent", agent: "a1", path: "creds/agent/codex" } })];
     const r = await run({ config: { provider: "codex" } });
     expect(r.userDeferredToAgent).toBe(true);
     expect(r.personalProvider).toBeUndefined();
     expect(r.providerScope["codex"]).toBe("agent");
-    expect(r.providerConfigs["codex"]?.apiKey).toBe("dec:AGENT-codex");
+    expect(r.providerConfigs["codex"]?.credential?.path).toBe("creds/agent/codex");
     expect(r.resolvedParentProvider).toBe("codex");
   });
 
@@ -142,14 +141,6 @@ describe("resolveProvidersForDispatch", () => {
     expect(r.runtimeProviderOrder).toEqual(["codex"]);
   });
 
-  it("refreshes oauth bearers for both providers through the shared helper", async () => {
-    state.userCreds = [cred("claude", { authType: "oauth_token" })];
-    state.agentCreds = [cred("codex", { authType: "oauth_token", sharedCredentialId: "s1" })];
-    const r = await run({ config: { providerOrder: ["claude", "codex"] } });
-    expect(r.providerConfigs["claude"]?.apiKey).toBe("fresh-claude");
-    expect(r.providerConfigs["codex"]?.apiKey).toBe("fresh-codex");
-  });
-
   it("ignores legacy Settings overrides and preserves the agent mode", async () => {
     state.subagentConfigs = [{ subagentName: "researcher", provider: "codex" }];
     const r = await run({ config: { subagentProviderMode: "parent" } });
@@ -167,7 +158,7 @@ describe("personalProviderDispatch", () => {
     const dispatch = personalProviderDispatch(await run({ config: { providerOrder: ["codex"] } }));
     expect(dispatch?.provider).toBe("claude");
     expect(dispatch?.providerOrder).toEqual(["claude", "codex"]);
-    expect(dispatch?.providerConfigs["claude"]?.apiKey).toBe("dec:claude-key");
+    expect(dispatch?.providerConfigs["claude"]).toMatchObject({ apiKey: "", credential: { path: "creds/user/claude" } });
   });
 
   it("leaves the run on the agent's providers when the pick has no credential", async () => {

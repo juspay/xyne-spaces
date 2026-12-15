@@ -279,8 +279,14 @@ export class ScheduleCallController {
   async createSeries(
     user: AuthenticatedUser,
     body: RouteBody<typeof api.calls.series.create>,
+    /** Facts of the sealed description (none when it is empty or absent). */
+    descriptionFacts?: { rawLength: number },
   ): Promise<RouteResponse<typeof api.calls.series.create>> {
     const userId = user.id;
+    // The description's 1000 limit, answered like the rest of a bad body (the route's 500).
+    if ((descriptionFacts?.rawLength ?? 0) > 1000) {
+      throw new ContractError(500, { success: false, error: 'Failed to create recurring call series' });
+    }
     try {
       const {
         title,

@@ -55,8 +55,11 @@ export function escapeHtmlAttribute(value: string): string {
 export interface GoogleEventBodyParams {
   /** Call.title is sealed: it is the event's `summary` as a whole value (see writeGoogleEventSealed). */
   title: string | UnreadableString;
-  /** Organizer-authored agenda, if any. Rendered above the join block. */
-  description?: string | null;
+  /**
+   * The event description: Call.description (sealed) above the join block, built by compose
+   * (`joinBlock` gives the plain part). Absent when the call has no agenda: the join block alone.
+   */
+  description?: UnreadableString;
   roomLink: string;
   startsAt: Date;
   endsAt: Date;
@@ -71,10 +74,8 @@ export interface GoogleEventBodyParams {
  * both web and mobile, so the join link shows as a clickable "Join Xyne Call"
  * rather than a pasted URL — matching what the inbound link injector writes.
  */
-function buildEventDescription(description: string | null | undefined, roomLink: string): string {
-  const joinBlock = `<b>𝓧  <a href="${escapeHtmlAttribute(roomLink)}">Join Xyne Call</a></b>`;
-  const agenda = description?.trim();
-  return agenda ? `${agenda}\n\n${joinBlock}` : joinBlock;
+export function joinBlock(roomLink: string): string {
+  return `<b>𝓧  <a href="${escapeHtmlAttribute(roomLink)}">Join Xyne Call</a></b>`;
 }
 
 /**
@@ -88,7 +89,7 @@ function buildEventDescription(description: string | null | undefined, roomLink:
 export function buildGoogleEventBody(params: GoogleEventBodyParams): Record<string, unknown> {
   return {
     summary: params.title,
-    description: buildEventDescription(params.description, params.roomLink),
+    description: params.description ?? joinBlock(params.roomLink),
     start: { dateTime: params.startsAt.toISOString(), timeZone: params.timezone },
     end: { dateTime: params.endsAt.toISOString(), timeZone: params.timezone },
     attendees: params.attendeeEmails.map((email) => ({ email })),
@@ -109,10 +110,14 @@ export function buildGoogleEventBody(params: GoogleEventBodyParams): Record<stri
 }
 
 /**
- * Digest of the payload written to Google, used to skip no-op updates. A sealed `summary` cannot
- * be serialised: the caller passes its text digest, which stands in for it.
+ * Digest of the payload written to Google, used to skip no-op updates. A sealed `summary` or
+ * `description` cannot be serialised: the caller passes the text digests that stand in for them.
  */
-export function hashEventBody(body: Record<string, unknown>, summaryDigest?: string): string {
-  const hashed = summaryDigest === undefined ? body : { ...body, summary: summaryDigest };
+export function hashEventBody(body: Record<string, unknown>, summaryDigest?: string, descriptionDigest?: string): string {
+  const hashed = {
+    ...body,
+    ...(summaryDigest !== undefined && { summary: summaryDigest }),
+    ...(descriptionDigest !== undefined && { description: descriptionDigest }),
+  };
   return createHash('sha1').update(JSON.stringify(hashed)).digest('hex');
 }

@@ -39,7 +39,7 @@ export function containsDekCiphertext(value: unknown): boolean {
 }
 
 /** The same switches encryptedRoute's DEK passthrough uses: stored data is encrypted, and clients get transit keys. */
-function answerEncryptionOn(): boolean {
+export function answerEncryptionOn(): boolean {
   return config.enc.enableDbEncryption && config.enc.apiClientEncryptionEnabled;
 }
 

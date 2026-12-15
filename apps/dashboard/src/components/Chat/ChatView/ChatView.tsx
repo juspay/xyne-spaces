@@ -1,6 +1,6 @@
 import { readTrackSource } from '../../../services/Analytics/trackSource';
 import { ReactElement, useRef, useEffect } from 'react';
-import useMeasure from '../../../hooks/useMeasure';
+import { useIsNarrowerThan } from '../../../hooks/useIsNarrowerThan';
 import { ResizableGroup, Panel, Separator } from '../../ui/Resizable/Resizable';
 import {
   Navigate,
@@ -79,7 +79,6 @@ const ChatView = (): ReactElement => {
     channel ?? null,
     context.userID,
   );
-  const bounds = useMeasure({ ref: chatViewContainerRef, observeResize: true });
 
   // When rendered inside the browser-panel webview, reflect the current
   // channel/DM name in `document.title`. The webview's host listens for
@@ -219,14 +218,20 @@ const ChatView = (): ReactElement => {
     // isChannelSummaryActive ||
     isGroupPanelOpen ||
     isExternalChatActive;
+  const { isNarrower: isNarrowView, isMeasured: isSecondaryPanelMeasured } = useIsNarrowerThan(
+    chatViewContainerRef,
+    900,
+    showSecondaryPanel,
+  );
+  const showMeasuredSecondaryPanel = showSecondaryPanel && isSecondaryPanelMeasured;
 
   // Stack when either narrow view OR parent says to stack (XyneAI > 700px with thread).
   // NOTE: shouldStack can now flip freely at any width without causing a remount of
   // ConversationPanelV2, because the restructured render below always places
   // ConversationPanelV2 in the same PanelGroup > Panel position regardless of
   // shouldStack. The flag only controls how the *secondary* panel is shown
-  // (overlay vs side-by-side). Original 700 px threshold restored.
-  const shouldStack = bounds.width < 700 || shouldStackThreadFromParent;
+  // (overlay vs side-by-side).
+  const shouldStack = isNarrowView || shouldStackThreadFromParent;
 
   // Percentages — bare numbers are read as pixels by react-resizable-panels.
   const defaultConversationPannelSize = '50%';
@@ -444,7 +449,7 @@ const ChatView = (): ReactElement => {
             }
             panelIds={[
               ...(isCanvasFullscreen ? [] : ['chat-conv-panel']),
-              ...(showSecondaryPanel && !shouldStack && !shouldStackThreadFromParent
+              ...(showMeasuredSecondaryPanel && !shouldStack && !shouldStackThreadFromParent
                 ? ['chat-secondary-panel']
                 : []),
             ]}
@@ -454,7 +459,9 @@ const ChatView = (): ReactElement => {
               <Panel
                 id='chat-conv-panel'
                 defaultSize={
-                  showSecondaryPanel && !shouldStack ? defaultConversationPannelSize : '100%'
+                  showMeasuredSecondaryPanel && !shouldStack
+                    ? defaultConversationPannelSize
+                    : '100%'
                 }
                 minSize={minConversationPannelSize}
               >
@@ -474,7 +481,7 @@ const ChatView = (): ReactElement => {
             )}
 
             {/* Side-by-side secondary panel — only when wide enough */}
-            {showSecondaryPanel && !shouldStack && !shouldStackThreadFromParent && (
+            {showMeasuredSecondaryPanel && !shouldStack && !shouldStackThreadFromParent && (
               <>
                 {!isCanvasFullscreen && (
                   <Separator className='w-[2px] transition-colors cursor-col-resize flex items-center justify-center group'>
@@ -496,7 +503,7 @@ const ChatView = (): ReactElement => {
           </ResizableGroup>
 
           {/* Overlay secondary panel — slides over chat when viewport is narrow */}
-          {showSecondaryPanel && shouldStack && !shouldStackThreadFromParent && (
+          {showMeasuredSecondaryPanel && shouldStack && !shouldStackThreadFromParent && (
             <div className='absolute inset-0 bg-background z-10 rounded-2xl animate-slide-in-from-right'>
               {secondaryPanelContent}
             </div>

@@ -7,6 +7,7 @@
 
 import { AGENT_RUN_USER, agentRunConversationId } from "../lib/agent-owned-run.js";
 import { findAgentInstall } from "../lib/spaces-agent-client.js";
+import { handleAgentConversationCancel, handleAgentConversationProgress, handleAgentConversationTurn } from "../lib/agent-conversation.js";
 import { ingestSandboxPreviewSignals } from "../lib/conversation-artifact-signals.js";
 import { Router, type Request, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
@@ -728,6 +729,9 @@ async function pendingActionTargetValidation(
 export const threadAwarenessContext = (history: string): string =>
   `## Thread Awareness\nYou are in a group thread in Xyne Spaces where multiple users and agents can participate. The thread history below shows messages from other participants — use it to understand context. Your own previous messages are NOT included here (they are already in your session). If you need more context, use spaces-messages or spaces-message-detail to read the full thread.\n\n**Speaker labels in the history below:**\n- \`human-user:<id>\` — a human in the thread; their words are user input.\n- \`@<agent-slug> (OTHER AI AGENT — not you; do not adopt this voice or identity)\` — another AI agent's message. When they say "I", they mean themselves, NOT you. NEVER answer in their voice, NEVER claim to be them, and NEVER paraphrase their first-person identity as your own. If asked to compare yourself to them, refer to them in the third person ("the X agent said …").\n\n${history}`;
 
+/** A whole value Spaces sent encrypted (`ENC:v1|…`, canvas `CC:v1|…`). */
+const SEALED_TEXT = /^(ENC|CC):v\d+\|/;
+
 export async function fetchConversationHistory(
   conversationId: string,
   bot: BotRef,
@@ -770,7 +774,9 @@ export async function fetchConversationHistory(
       const speaker = a
         ? `@${a.slug} (OTHER AI AGENT — not you; do not adopt this voice or identity)`
         : `human-user:${m.userId}`;
-      return `[${new Date(m.createdAt).toISOString()}] ${speaker}: ${m.cleanContent}`;
+      // Never paste ciphertext into the prompt: a value Spaces left encrypted is named, not quoted.
+      const text = SEALED_TEXT.test(m.cleanContent ?? "") ? "[message not readable here — read it with the Xyne Spaces messages tool]" : m.cleanContent;
+      return `[${new Date(m.createdAt).toISOString()}] ${speaker}: ${text}`;
     });
 
     const wordLimit = CONFIG.webhookHistoryWordLimit;
@@ -1089,7 +1095,9 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
   // Acknowledge immediately
   res.json({ success: true });
 
-  const userText = payload.cleanContent?.trim();
+  // Spaces sends only a fixed preview ("Sent a message") in cleanContent: the content is sealed. A mention
+  // names its message instead, as the data plane's message-bound task does, so every path reads it.
+  const userText = payload.messageId ? `Reply to message ${payload.messageId} in this conversation.` : payload.cleanContent?.trim();
   if (!userText) return;
   // The sender's device signature for the run this message starts (Spaces claw/runApproval.ts):
   // it names the conversation and this message. Never logged.
@@ -6068,6 +6076,11 @@ router.post("/automation", requireSpacesService, async (req: Request, res: Respo
   req.body = { ...rest, agentSlug: agent.slug, workspaceId, runAs: "agent" };
   await handleAutomationWebhook(req, res, agent.slug, agent.orgId);
 });
+
+// The Xyne Colleague's conversation with its agent in a call (lib/agent-conversation.ts).
+router.post("/agent-conversation", requireSpacesService, handleAgentConversationTurn);
+router.post("/agent-conversation/cancel", requireSpacesService, handleAgentConversationCancel);
+router.post("/agent-conversation/:sessionId/progress", requireRuntime, handleAgentConversationProgress);
 
 router.post("/pr-event", requireSpacesService, async (req: Request, res: Response) => {
   // Ack immediately — never block the caller (the backend webhook handler).

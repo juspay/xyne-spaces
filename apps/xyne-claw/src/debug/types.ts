@@ -46,8 +46,8 @@ export interface ToolInvocation {
   parentToolCallId?: string;
   subagentName?: string;
   toolCallId?: string;
-  citations?: Citation[];
-  debug?: Record<string, unknown>;
+  citations?: import("../citations.js").HeldCitation[];
+  debug?: import("../citations.js").HeldDebug;
   background?: boolean;
   backgroundState?: "running" | "completed" | "error";
   backgroundTaskId?: string;

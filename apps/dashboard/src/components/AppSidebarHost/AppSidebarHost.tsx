@@ -5,12 +5,14 @@ import {
   Separator,
   type PanelImperativeHandle,
 } from '../ui/Resizable/Resizable';
+import { cn } from '../../utils/classNames';
 
 export interface SidebarPanelDescriptor {
   id: string;
   isActive: boolean;
   size: { default: number; min: number; max: number };
   content: ReactNode;
+  maximized?: boolean;
   /** For panels a sibling module needs to resize imperatively. */
   panelRef?: RefObject<PanelImperativeHandle | null>;
 }
@@ -34,6 +36,7 @@ export const AppSidebarHost = ({
   mainPanelRef,
 }: AppSidebarHostProps): ReactElement => {
   const activePanel = panels.find(panel => panel.isActive) ?? null;
+  const isMaximized = activePanel?.maximized === true;
   const slotPanelId = activePanel ? `app-root-slot-${activePanel.id}` : null;
   const slotPanelRef = useRef<PanelImperativeHandle>(null);
   const forwardedPanelRef = useRef<RefObject<PanelImperativeHandle | null> | null>(null);
@@ -56,7 +59,10 @@ export const AppSidebarHost = ({
     <div className='flex flex-col h-screen'>
       <ResizableGroup
         orientation='horizontal'
-        className='flex-1 no-scrollbar overflow-auto'
+        className={cn(
+          'flex-1 no-scrollbar overflow-auto',
+          isMaximized && '[&>#app-root-left]:hidden! [&>[data-separator]]:hidden!',
+        )}
         autoSaveId='app-root-browser'
         panelIds={slotPanelId ? ['app-root-left', slotPanelId] : ['app-root-left']}
       >

@@ -238,11 +238,20 @@ const envSchema = Joi.object({
   LIVEKIT_CLIENT_URL: Joi.string().default('http://localhost:7880'),
   LIVEKIT_SERVER_URL: Joi.string().default('ws://localhost:7880'),
   // 32 random bytes, base64. Master secret that per-call end-to-end encryption keys
-  // are derived from (callEncryptionService). Required wherever LiveKit is configured:
-  // every AUDIO/VIDEO call is encrypted, so without it no call can be joined.
+  // are derived from (callEncryptionService). Required where LiveKit is configured and
+  // calls are keyed `derived` (CALL_E2EE_KEY_SOURCE, the default): there every AUDIO/VIDEO
+  // call is encrypted with a key derived from it, so without it no call can be joined.
+  // With `encryption-service` nothing derives a key for a new call, so a process that only
+  // manages rooms (the call validation worker) runs without it. A process that hands out keys
+  // for calls activated `derived` before the switch still needs it: the backend keeps it.
   CALL_E2EE_MASTER_KEY: Joi.when('LIVEKIT_API_SECRET', {
     is: Joi.string().min(1),
-    then: Joi.string().base64().required(),
+    // Only an explicit `encryption-service` drops it: unset means the `derived` default.
+    then: Joi.when('CALL_E2EE_KEY_SOURCE', {
+      is: 'encryption-service',
+      then: Joi.string().allow('').base64().default(''),
+      otherwise: Joi.string().base64().required(),
+    }),
     otherwise: Joi.string().allow('').base64().default(''),
   }),
   // Version of CALL_E2EE_MASTER_KEY. Calls pin the version current when they activate.
@@ -487,6 +496,8 @@ const envSchema = Joi.object({
   OTEL_BASE_URL: Joi.string().default('http://localhost:4318'),
   OTEL_SERVICE_NAME: Joi.string().default('xyne-spaces-backend'),
   OTEL_EXPORT_INTERVAL_MS: Joi.number().default(60000),
+  // Per-query ACL coverage metric db_query_total{site, category} (database/tenant/queryMetrics.ts). Off by default: it reads the call site of every query.
+  ENABLE_ACL_QUERY_METRICS: Joi.boolean().default(false),
   SCM_WEBHOOK_SECRET: Joi.string().default(''),
   BITBUCKET_AUTH: Joi.string().allow('').default(''),
   BITBUCKET_SSH_BASE_URL: Joi.string().allow('').default(''),
@@ -528,6 +539,9 @@ const envSchema = Joi.object({
   API_CLIENT_ENCRYPTION_ENABLED: Joi.boolean().default(false),
   ENABLE_DB_ENCRYPTION: Joi.boolean().default(false),
   ENABLE_DB_DECRYPTION: Joi.boolean().default(false),
+  // Temporary: a worker that runs only the Vespa workers decrypts every encrypted column on read
+  // (the Vespa gateway still needs the text). See database/searchIndexingMode.ts.
+  VESPA_WORKER_DECRYPT_ALL: Joi.boolean().default(false),
   ENABLE_STORAGE_ENCRYPTION: Joi.boolean().default(false),
   ENABLE_STORAGE_DECRYPTION: Joi.boolean().default(false),
   // Plaintext bytes per chunk of an encrypted file (@xyne/shared file-container), for files
@@ -583,6 +597,8 @@ const envSchema = Joi.object({
   // 8083, not 8080: y-sweet owns 8080, so docker-compose.dev.yml publishes Vespa's feed port on 8083.
   VESPA_FEED_URL: Joi.string().uri().default('http://127.0.0.1:8083'),
   VESPA_QUERY_URL: Joi.string().uri().default('http://127.0.0.1:8081'),
+  // The second brain's Claw routes (/vespaSearch/claw/brain/*): off answers 404.
+  ENABLE_BRAIN_SEARCH: Joi.boolean().default(false),
   // Bearer tokens of the encryption gateways behind VESPA_QUERY_URL / VESPA_FEED_URL (the gateway's auth_token secret).
   // Empty: no Authorization header, for a Vespa reached directly.
   VESPA_QUERY_TOKEN: Joi.string().min(32).allow('').default(''),
@@ -600,6 +616,9 @@ const envSchema = Joi.object({
   // Xyne Colleague, the voice agent in calls (python-agent colleague_main.py): the LiveKit agent name
   // its workers register under; every call dispatches it (liveKitService.dispatchColleagueForCall). Unset: off.
   XYNE_COLLEAGUE_AGENT_NAME: Joi.string().allow('').default(''),
+  // The claw agent that does Xyne Colleague's work (/internal/xyne-colleague): the slug of an
+  // agent added to the call's workspace.
+  XYNE_COLLEAGUE_CLAW_AGENT: Joi.string().default('xyne-colleague'),
   // EC P-256 private key (PKCS#8 PEM) that signs Spaces→claw-auth delegation tokens
   // (services/clawDelegationToken.ts). claw-auth holds the public key.
   CLAW_DELEGATION_PRIVATE_KEY: Joi.string().allow('').default(''),
@@ -1437,6 +1456,7 @@ export const config = {
     baseUrl: envVars.OTEL_BASE_URL,
     serviceName: envVars.OTEL_SERVICE_NAME,
     exportIntervalMs: envVars.OTEL_EXPORT_INTERVAL_MS,
+    aclQueryMetricsEnabled: envVars.ENABLE_ACL_QUERY_METRICS,
   },
   xyneAiExtended: {
     url: envVars.XYNE_AI_EXTENDED_URL,
@@ -1507,6 +1527,7 @@ export const config = {
     apiClientEncryptionEnabled: envVars.API_CLIENT_ENCRYPTION_ENABLED as boolean,
     enableDbEncryption: envVars.ENABLE_DB_ENCRYPTION as boolean,
     enableDbDecryption: envVars.ENABLE_DB_DECRYPTION as boolean,
+    vespaWorkerDecryptAll: envVars.VESPA_WORKER_DECRYPT_ALL as boolean,
     enableStorageEncryption: envVars.ENABLE_STORAGE_ENCRYPTION as boolean,
     enableStorageDecryption: envVars.ENABLE_STORAGE_DECRYPTION as boolean,
     storageFileChunkSize: envVars.STORAGE_FILE_CHUNK_SIZE as number,
@@ -1548,6 +1569,7 @@ export const config = {
   },
   xyneColleague: {
     agentName: envVars.XYNE_COLLEAGUE_AGENT_NAME as string,
+    clawAgentSlug: envVars.XYNE_COLLEAGUE_CLAW_AGENT as string,
   },
   microsoftGraph: {
     baseUrl: envVars.MICROSOFT_GRAPH_BASE_URL as string,
@@ -1786,6 +1808,7 @@ export const config = {
     backfillAgeDays: envVars.VESPA_BACKFILL_AGE_DAYS as number,
     feedUrl: envVars.VESPA_FEED_URL as string,
     queryUrl: envVars.VESPA_QUERY_URL as string,
+    brainSearchEnabled: envVars.ENABLE_BRAIN_SEARCH as boolean,
     queryToken: envVars.VESPA_QUERY_TOKEN as string,
     feedToken: envVars.VESPA_FEED_TOKEN as string,
     configServerUrl: envVars.VESPA_CONFIG_SERVER_URL as string,

@@ -97,13 +97,22 @@ import {
   XYNE_CALENDAR_SIDEBAR_MAX_SIZE,
 } from '../components/Chat/XyneCalendarSidebar/xyneCalendarSidebar.utils';
 import { xyneCalendarActor, setXyneCalendarPanelRef } from '../machines/xyneCalendarMachine';
-import {
-  AppSidebarHost,
-  type SidebarPanelDescriptor,
-} from '../components/AppSidebarHost/AppSidebarHost';
+import { type SidebarPanelDescriptor } from '../components/AppSidebarHost/AppSidebarHost';
 import { BrowserPanel, BrowserPanelHandler } from '../components/BrowserPanel';
 import { xyneAIStreamManager } from '../services/XyneAI';
 import { AttachmentGalleryModal } from '../components/FileViewer/FileViewerModal';
+import { ArtifactSidebarHost } from '../components/ArtifactPanel/ArtifactSidebarHost';
+import {
+  artifactPanelOpenRouter,
+  collapseArtifactPanelForOtherPanel,
+  openWebTab,
+  restoreArtifactPanelsAfterOtherPanel,
+  setArtifactPanelScope,
+} from '../components/ArtifactPanel/artifactPanelStore';
+import { getArtifactScope } from '../components/ArtifactPanel/conversationChannel';
+import { setAttachmentOpenRouter } from '../machines/attachmentViewerMachine';
+import { registerArtifactPanelHost, setArtifactLinkOpener } from '../utils/artifactOpenMode';
+import { useArtifactLinkClicks } from '../components/ArtifactPanel/useArtifactLinkClicks';
 import { AttachmentCitationPreview } from '../components/FileViewer/AttachmentCitationPreview';
 import { ThreadCitationModal } from '../components/xyne-desk/ThreadCitationModal/ThreadCitationModal';
 import { UserGroupDialog } from '../components/UserGroup/UserGroupDialog/UserGroupDialog';
@@ -661,6 +670,53 @@ const AppRoot = (): ReactElement => {
   const showWindowXyneAI = isSdlcWindow() && isXyneAIDrawerOpen && !isMobile && !isOnAIPage;
   const showBrowserPanel = browserPanelState === 'open' && !location.pathname.endsWith('/browser');
 
+  const canHostArtifactPanel = isElectronApp() && !isInPanelWebview && !isOnboarding;
+  useEffect(() => {
+    if (!canHostArtifactPanel) return undefined;
+    const unregisterHost = registerArtifactPanelHost();
+    setAttachmentOpenRouter(artifactPanelOpenRouter);
+    setArtifactLinkOpener(openWebTab);
+    return (): void => {
+      setArtifactLinkOpener(null);
+      setAttachmentOpenRouter(null);
+      unregisterHost();
+    };
+  }, [canHostArtifactPanel]);
+  useArtifactLinkClicks(canHostArtifactPanel);
+  const canShowArtifactPanel = !isMobile && canHostArtifactPanel;
+
+  const otherRightPanelsRef = useRef({
+    ai: isXyneAIDrawerOpen,
+    calendar: isCalendarOpen,
+    browser: browserPanelState === 'open',
+  });
+  useEffect(() => {
+    const previous = otherRightPanelsRef.current;
+    const current = {
+      ai: isXyneAIDrawerOpen,
+      calendar: isCalendarOpen,
+      browser: browserPanelState === 'open',
+    };
+    otherRightPanelsRef.current = current;
+    const anotherPanelOpened =
+      (current.ai && !previous.ai) ||
+      (current.calendar && !previous.calendar) ||
+      (current.browser && !previous.browser);
+    if (anotherPanelOpened) {
+      collapseArtifactPanelForOtherPanel();
+      return;
+    }
+    if (!current.ai && !current.calendar && !current.browser) {
+      restoreArtifactPanelsAfterOtherPanel();
+    }
+  }, [isXyneAIDrawerOpen, isCalendarOpen, browserPanelState]);
+
+  const artifactScope = getArtifactScope(location.pathname);
+  useEffect(() => {
+    const { ai, calendar, browser } = otherRightPanelsRef.current;
+    setArtifactPanelScope(artifactScope, ai || calendar || browser);
+  }, [artifactScope]);
+
   const renderPanels: SidebarPanelDescriptor[] = [
     {
       id: 'xyneai',
@@ -710,7 +766,7 @@ const AppRoot = (): ReactElement => {
     {
       id: 'browser',
       isActive: showBrowserPanel,
-      size: { default: 35, min: 0, max: 50 },
+      size: { default: 35, min: 25, max: 50 },
       panelRef: browserPanelRightRef,
       content: (
         <div className='h-full'>
@@ -934,7 +990,8 @@ const AppRoot = (): ReactElement => {
                         </Suspense>
                       </main>
                     ) : (
-                      <AppSidebarHost
+                      <ArtifactSidebarHost
+                        canShowArtifactPanel={canShowArtifactPanel}
                         panels={renderPanels}
                         mainPanelRef={browserPanelLeftRef}
                         forceRender={
@@ -995,7 +1052,7 @@ const AppRoot = (): ReactElement => {
                           </main>
                           <SiteMap />
                         </div>
-                      </AppSidebarHost>
+                      </ArtifactSidebarHost>
                     )}
                     <RouteLoadingBar />
                     {/* Global overlays and IPC handlers — skipped in the panel

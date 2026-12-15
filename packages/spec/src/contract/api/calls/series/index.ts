@@ -1,4 +1,6 @@
 import { route } from '../../../../core/api-route.js';
+import { derive } from '../../../../core/extractors.js';
+import { unreadableString } from '../../../../core/unreadable-string.js';
 import { z } from 'zod';
 import { CallRingNotification } from '../../../enums.js';
 import { callInvitation } from '../schedule/index.js';
@@ -22,7 +24,8 @@ export const series = route('/series', {
     body: z
       .object({
         title: z.string().min(1, 'Title is required').max(200, 'Title must be at most 200 characters'),
-        description: z.string().max(1000).optional(),
+        /** Sealed (RecurringCallSeries.description); `rawLength` checks 1000. */
+        description: unreadableString().optional(),
         channelId: z.string().optional(),
         targetUserIds: z.array(z.string()).optional(),
         callUpdatesChannel: z.string().optional(), // Explicit broadcast channel for summaries/action items
@@ -57,6 +60,7 @@ export const series = route('/series', {
         (data) => !data.externalInvitees || data.externalInvitees.length === 0 || !!data.invitation,
         'invitation is required when externalInvitees is non-empty',
       ),
+    sourceToDerived: { description: { rawLength: derive.rawLength } },
     response: z.object({ success: z.literal(true), seriesId: z.string(), channelId: z.string() }),
   },
   /**

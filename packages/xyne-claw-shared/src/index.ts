@@ -13,6 +13,8 @@ export { PRESENTATION_TOOL_SOURCES, PRESENTATION_CATALOG_SOURCE, isPresentationT
 export { classifyToolRisk, riskAtOrBelow, TOOL_RISK_LADDER, type ToolRiskLevel } from "./tools/tool-risk.js";
 export { openPaletteMode, openPaletteModeFromTools, openPaletteAdmits, type OpenPaletteMode } from "./tools/open-palette.js";
 export { getSandboxSession, probeSession, buildSandboxStoreKey, sandboxConversationIdFromMeta, sandboxContentType, DEFAULT_REPO_CONFIGS, SBX_GIT, type RepoSetupConfig, type SetupStep, buildEffectiveRepoConfigs, getCachedRepoConfigs, getRepoConfig, getRepoConfigs, getRepoConfigsFor, repoConfigsForWorkspace, setRepoConfigLoader, type RepoConfigLoader, type RepoConfigMap, type RepoConfigOverride, isSameTemplateFamily, cleanRepoAddress, normalizeRepoUrl, repoAddressProblem, rotationVariantNames } from "./tools/sandbox/index.js";
+export { findSecretKinds } from "./tools/sandbox/redact.js";
+export { checkWebEgress, findSensitiveText, findSensitiveUrl, siteOf, webEgressConfig, webEgressJevContext, webEgressJevFinding, webEgressJevItem, WEB_EGRESS_JEV_QUESTIONS, type WebEgressConfig, type WebEgressFinding, type WebEgressJudge, type WebEgressKind } from "./tools/web-egress-guard.js";
 export type { Citation, CitationIconKey } from "./types/citation.js";
 export { citationIconUrl, citationIconKey, iconUrlForKey, toolIconKey, CITATION_ICONS } from "./types/citation.js";
 export type { ClassifierExchange } from "./types/classifier-exchange.js";
@@ -149,11 +151,13 @@ export {
   ClawSseParser,
   KEEPALIVE_FRAME,
   frameSseEvent,
+  isSealedJson,
 } from "./stream/events.js";
 export type {
   ClawStreamEvent,
   ClawStreamEventName,
   ClawAttachmentPayload,
+  SealedJson,
   ClawSandboxPreviewPayload,
   ClawProgressLabelPayload,
   ClawStreamMeta,

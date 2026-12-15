@@ -16,7 +16,8 @@
 import { sanitizeCitations } from "../src/citation-sanitizer";
 import { openSignature } from "./device";
 import { z } from "zod";
-import { b64url, BytesSchema, CryptoKeySchema, enc, fetchData, keySlot, randomB64url, unb64url, type Bytes } from "./util";
+import { b64url, BytesSchema, CryptoKeySchema, fetchData, keySlot, randomB64url, unb64url } from "./util";
+import { aesOpen, openingKey } from "./sealed-box";
 
 /** The tag on a streamed delta sealed under its run's key: `ENC:s1|<run>|<step>.<seq>|<body>`. */
 const SEALED_DELTA = "ENC:s1";
@@ -96,25 +97,10 @@ export async function transitHeaders(): Promise<Record<string, string>> {
   return key ? { "x-claw-transit-key": publicKey(key) } : {};
 }
 
-/** The AES key agreed with an ephemeral point, as the data plane derived it. */
-async function agreed(key: BrowserKey, epk: Bytes, info: string): Promise<CryptoKey> {
-  const peer = await crypto.subtle.importKey("raw", epk, { name: "ECDH", namedCurve: "P-256" }, false, []);
-  const secret = await crypto.subtle.deriveBits({ name: "ECDH", public: peer }, key.privateKey, 256);
-  const hkdf = await crypto.subtle.importKey("raw", secret, "HKDF", false, ["deriveBits"]);
-  const salt = new Uint8Array([...epk, ...key.point]);
-  const raw = await crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt, info: enc.encode(info) }, hkdf, 256);
-  return crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["decrypt"]);
-}
-
-async function open(aes: CryptoKey, aad: string, sealed: Bytes): Promise<Bytes> {
-  const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: sealed.slice(0, 12), additionalData: enc.encode(aad) }, aes, sealed.slice(12));
-  return new Uint8Array(plain);
-}
-
 /** A run key the data plane locked to `key`: ECDH with its one-time key → HKDF → AES-GCM open. */
 async function unlockRunKey(key: BrowserKey, locked: { epk: string; box: string }, runId: string): Promise<CryptoKey> {
-  const unlocking = await agreed(key, unb64url(locked.epk), STREAM_INFO);
-  const raw = await open(unlocking, `${STREAM_INFO}|${runId}`, unb64url(locked.box)); // fails if it's another run's copy
+  const unlocking = await openingKey(key.privateKey, key.point, unb64url(locked.epk), STREAM_INFO);
+  const raw = await aesOpen(unlocking, `${STREAM_INFO}|${runId}`, unb64url(locked.box)); // fails if it's another run's copy
   return crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["decrypt"]); // decrypt-only, can't be read out
 }
 
@@ -157,7 +143,7 @@ export class TransitReader {
     if (!sealed || !partId) throw new Error("malformed transit delta");
     const [, runId, at, body] = sealed;
     const aes = await this.runKey(runId);
-    return dec.decode(await open(aes, `${runId}|${partId}|${kind}|${at}`, unb64url(body)));
+    return dec.decode(await aesOpen(aes, `${runId}|${partId}|${kind}|${at}`, unb64url(body)));
   }
 
   /** `value` with its markers opened (conversation `convId`); a marker that can't be opened stays. */
@@ -176,9 +162,9 @@ export class TransitReader {
         this.headers,
       );
       if (!out.epk || !out.items) continue;
-      const aes = await agreed(key, unb64url(out.epk), OPEN_INFO);
+      const aes = await openingKey(key.privateKey, key.point, unb64url(out.epk), OPEN_INFO);
       for (const [id, sealed] of Object.entries(out.items)) {
-        texts.set(id, dec.decode(await open(aes, `${OPEN_INFO}|${id}`, unb64url(sealed))));
+        texts.set(id, dec.decode(await aesOpen(aes, `${OPEN_INFO}|${id}`, unb64url(sealed))));
       }
     }
     const fill = (v: unknown): unknown => {

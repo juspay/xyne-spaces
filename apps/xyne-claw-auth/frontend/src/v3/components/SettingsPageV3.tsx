@@ -47,6 +47,10 @@ import type { AgentLight } from "../../lib/types";
 /*  CONFIG                                                              */
 /* =================================================================== */
 
+/** Shown under Model while a key is typed but not saved: models come from the saved key only. */
+const SAVE_KEY_FOR_MODELS = "Save the key to see its models.";
+
+
 const PROVIDER_META: Record<
   string,
   { name: string; description: string; icon: typeof AirplaneTiltIcon }
@@ -763,19 +767,20 @@ function GenericProviderConfigForm({
       .catch(() => {});
   }, [provider, userId, isClaude, isLitellm]);
 
-  // Fetch models when connected. LiteLLM additionally supports a just-typed key
-  // so the user can pick from the Grid/LiteLLM allow-list before saving.
+  // Fetch models once a key is saved: a typed key is encrypted in the browser on
+  // save and never sent anywhere else, so it can't list models before that.
   useEffect(() => {
-    const typedKey = apiKey.trim();
-    const typedBase = baseUrl.trim();
-    if (!isLitellm && !existing?.hasApiKey) return;
-    if (isLitellm && !typedKey && !existing?.hasApiKey) return;
+    if (!existing?.hasApiKey) {
+      setModels(null);
+      setModelsErr(apiKey.trim() ? SAVE_KEY_FOR_MODELS : null);
+      return;
+    }
 
     let cancelled = false;
     setModelsErr(null);
     const t = setTimeout(() => {
       const promise = isLitellm
-        ? listLitellmModelsForUser(userId, typedKey ? { apiKey: typedKey, ...(typedBase ? { baseUrl: typedBase } : {}) } : (typedBase ? { baseUrl: typedBase } : undefined))
+        ? listLitellmModelsForUser(userId)
         : (isClaude ? listClaudeModelsForUser : listCodexModelsForUser)(userId);
 
       promise
@@ -796,7 +801,7 @@ function GenericProviderConfigForm({
     }, isLitellm ? 400 : 0);
 
     return () => { cancelled = true; clearTimeout(t); };
-  }, [provider, existing?.hasApiKey, userId, isClaude, isLitellm, apiKey, baseUrl]);
+  }, [provider, existing?.hasApiKey, userId, isClaude, isLitellm, apiKey]);
 
   const hasKey = existing?.hasApiKey ?? false;
   const isOauth = authType === "oauth_token";
@@ -808,11 +813,21 @@ function GenericProviderConfigForm({
       baseUrl?: string;
       authType?: "api_key" | "oauth_token";
       reasoningEffort?: "low" | "medium" | "high";
-    } = { model, baseUrl, reasoningEffort };
-    if (supportsOauth) payload.authType = authType;
-    if (apiKey) payload.apiKey = apiKey;
-    else if (!hasKey) {
+    } = { model, reasoningEffort };
+    // The endpoint and key type are sealed with the key: send them only with a new
+    // key, or when they change (which then needs the key typed again).
+    const shownBaseUrl = existing?.baseUrl ?? (isClaude ? "https://api.anthropic.com" : isLitellm ? "" : "https://api.openai.com/v1");
+    const baseUrlChanged = baseUrl.trim() !== shownBaseUrl;
+    const authTypeChanged = supportsOauth && authType !== (existing?.authType ?? "api_key");
+    if (apiKey) {
+      payload.apiKey = apiKey;
+      payload.baseUrl = baseUrl;
+      if (supportsOauth) payload.authType = authType;
+    } else if (!hasKey) {
       setErr("API key is required");
+      return;
+    } else if (baseUrlChanged || authTypeChanged) {
+      setErr(`Type the key again to change the ${baseUrlChanged ? "base URL" : "key type"}.`);
       return;
     }
 
@@ -973,7 +988,9 @@ function GenericProviderConfigForm({
         ) : (
           <TextField value={model} onChange={(e) => setModel(e.target.value)} />
         )}
-        {modelsErr && <p className="mt-1 text-[11px] text-xyne-warning-fg">Couldn&apos;t fetch models — {modelsErr}</p>}
+        {modelsErr === SAVE_KEY_FOR_MODELS ? (
+          <p className="mt-1 text-[11px] text-xyne-fg-tertiary">{SAVE_KEY_FOR_MODELS}</p>
+        ) : modelsErr && <p className="mt-1 text-[11px] text-xyne-warning-fg">Couldn&apos;t fetch models — {modelsErr}</p>}
       </div>
 
       <TextField

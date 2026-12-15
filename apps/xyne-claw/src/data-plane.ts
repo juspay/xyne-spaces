@@ -100,8 +100,16 @@ type ErrorReply = z.infer<typeof ErrorReply>;
 
 const AttachmentSchema = z.object({ fileName: z.string(), mimeType: z.string(), data: z.string() });
 
-/** An MCP call's result as the data plane returns it: references and metadata, no text. */
-const ToolCallResultSchema = z.object({
+/** MCP metadata the data plane sealed as JSON: carried as is, opened by claw-auth. */
+const SealedJsonSchema = z.strictObject({ sealedJson: z.string() });
+/** A pending write action: sealed, with the ids claw dedupes and routes on. */
+const SealedActionSchema = z.strictObject({ sealedJson: z.string(), tool: z.string().optional(), signature: z.string().optional() });
+
+/**
+ * An MCP call's result as the data plane returns it: references, sealed metadata and counts, no
+ * text. Strict, so a new plain field fails loudly instead of reaching the runtime.
+ */
+const ToolCallResultSchema = z.strictObject({
   /** The result, when it fits the cap. */
   inline: RefSchema.nullish(),
   /** Over the cap: the whole result (reflowed into lines) and a preview. */
@@ -112,12 +120,16 @@ const ToolCallResultSchema = z.object({
   attachmentFile: AttachmentSchema.nullish(),
   chars: z.number().nullish(),
   citeChunks: z.number().nullish(),
+  /** How many citation tokens the result holds: the data plane sends it with every result (plane/tool.rs). */
+  citationTokens: z.number().nullish(),
   /** The result's citation tokens (`[clf-<call>#n]`): kept in the result's details, see sealToolResult. */
   clfTokens: z.array(z.string()).nullish(),
-  citations: z.array(z.unknown()).nullish(),
-  pendingAction: z.record(z.string(), z.unknown()).nullish(),
-  attachments: z.array(AttachmentSchema).nullish(),
-  debug: z.record(z.string(), z.unknown()).nullish(),
+  /** Sealed metadata: citation records, a write waiting for approval, generated files, debug. */
+  citations: z.array(SealedJsonSchema).nullish(),
+  pendingAction: SealedActionSchema.nullish(),
+  attachments: z.array(SealedJsonSchema).nullish(),
+  debug: SealedJsonSchema.nullish(),
+  isError: z.boolean().nullish(),
 });
 export type ToolCallResult = z.infer<typeof ToolCallResultSchema>;
 

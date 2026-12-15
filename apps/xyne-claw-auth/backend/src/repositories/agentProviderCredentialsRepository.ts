@@ -13,6 +13,7 @@
  */
 
 import { prisma } from "../db.js";
+import type { SealedCredential } from "../lib/data-plane.js";
 import { applySharedCredentialOverride } from "../lib/shared-credential-override.js";
 import { agentCredentialScope, sharedCredentialScope, type CredentialFields, type CredentialScope } from "../lib/provider-credential-scope.js";
 import type { AgentProviderCredentials, SharedProviderCredential } from "@prisma/client";
@@ -40,6 +41,7 @@ function materialize(
     iv: shared.iv,
     authTag: shared.authTag,
     authType: shared.authType,
+    facts: shared.facts,
     model: rest.model ?? shared.model,
     baseUrl: rest.baseUrl ?? shared.baseUrl,
     reasoningEffort: rest.reasoningEffort ?? shared.reasoningEffort,
@@ -65,22 +67,17 @@ export const agentProviderCredentialsRepository = {
   },
 
   /**
-   * Write the row's `fields`, and `secret` (an API key or OAuth bundle) when given: sealed by
-   * the vault for this agent (provider-credential-vault.ts keyColumns).
+   * Write the row's `fields`, and the key when `sealed` is given: what the data plane sealed for
+   * this agent and the facts it read. claw-auth never holds the key. Writing a key converts a
+   * binding back into a dedicated credential (a stale sharedCredentialId would keep shadowing it).
    */
-  upsert: async (agentId: string, provider: string, fields: CredentialFields & { createdByUserId?: string | null }, secret?: string) => {
+  upsert: async (agentId: string, provider: string, fields: CredentialFields & { createdByUserId?: string | null }, sealed?: SealedCredential) => {
     const where = { agentId_provider: { agentId, provider } };
-    const existing = await prisma.agentProviderCredentials.findUnique({ where });
-    const { orgId } = await prisma.agent.findUniqueOrThrow({ where: { id: agentId }, select: { orgId: true } });
-    const { keyColumns } = await import("../lib/provider-credential-vault.js");
-    const key = await keyColumns(agentCredentialScope(orgId, agentId, provider), provider, fields, secret, existing);
+    const key = sealed ? { encryptedKey: sealed.ciphertext, iv: null, authTag: null, facts: sealed.facts } : {};
     return prisma.agentProviderCredentials.upsert({
       where,
       create: { agentId, provider, ...fields, ...key },
-      // Writing own key material converts a binding back into a dedicated
-      // credential — otherwise the stale sharedCredentialId would keep
-      // shadowing the newly connected key at materialize time.
-      update: secret !== undefined ? { ...fields, ...key, sharedCredentialId: null } : { ...fields, ...key },
+      update: sealed ? { ...fields, ...key, sharedCredentialId: null } : { ...fields },
     });
   },
 

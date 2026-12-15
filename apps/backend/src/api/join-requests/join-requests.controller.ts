@@ -1,5 +1,5 @@
 import { WorkspaceJoinRequestAction, type WorkspaceJoinRequestAction as WorkspaceJoinRequestActionType, WorkspaceJoinRequestStatus } from '@xyne/shared';
-import { api } from '@xyne/spec';
+import { api, type RouteBody } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
 import type { AuthenticatedUser } from '@/types/express';
 import { workspaceJoinRequestService } from '@/services/workspaceJoinRequestService';
@@ -107,15 +107,15 @@ async function listOrgJoinRequests(query: { orgId?: unknown; status?: unknown },
 /** POST /join-requests/:workspaceId/:requestId/review and its /community path: approve or reject. */
 async function reviewJoinRequest(
   params: { workspaceId: string; requestId: string },
-  body: unknown,
+  body: RouteBody<typeof api.joinRequests.review>,
+  /** Facts of the sealed note: none (or textIsEmpty) means no note. */
+  reviewNoteFacts: { textIsEmpty: boolean } | undefined,
   user: AuthenticatedUser | undefined,
 ) {
   try {
     const { workspaceId, requestId } = params;
-    const { action, reviewNote } = body as {
-      action?: WorkspaceJoinRequestActionType;
-      reviewNote?: string;
-    };
+    const action = body.action as WorkspaceJoinRequestActionType | undefined;
+    const reviewNote = reviewNoteFacts && !reviewNoteFacts.textIsEmpty ? body.reviewNote : undefined;
     const reviewerUserId = user?.id;
 
     if (!workspaceId || !requestId) {
@@ -174,8 +174,8 @@ export const requestJoinWorkspace = controller(api.joinRequests.request, async (
 });
 
 /** POST /join-requests/:workspaceId/:requestId/review, session login. */
-export const reviewJoinRequestRoute = controller(api.joinRequests.review, async ({ params, body, user }) =>
-  reviewJoinRequest(params, body, user),
+export const reviewJoinRequestRoute = controller(api.joinRequests.review, async ({ params, body, derived, user }) =>
+  reviewJoinRequest(params, body, derived?.fields.reviewNote, user),
 );
 
 /** GET /community/join-requests (legacy GET /join-requests), session login. */
@@ -191,6 +191,6 @@ export const communityJoin = controller(api.community.join, async (input, reply)
 });
 
 /** POST /community/:workspaceId/join-requests/:requestId/review (legacy review path), session login. */
-export const communityReviewJoinRequest = controller(api.community.review, async ({ params, body, user }) =>
-  reviewJoinRequest(params, body, user),
+export const communityReviewJoinRequest = controller(api.community.review, async ({ params, body, derived, user }) =>
+  reviewJoinRequest(params, body, derived?.fields.reviewNote, user),
 );

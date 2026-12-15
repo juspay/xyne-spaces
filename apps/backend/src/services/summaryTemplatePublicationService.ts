@@ -1,4 +1,4 @@
-import type { SummaryTemplate } from '@prisma/client';
+import type { DbSummaryTemplate } from '@/database/db';
 import { AccessType, SummaryTemplateVisibility } from '@xyne/shared';
 import { db } from '@/database/client';
 import { summaryTemplateSharingService } from './summaryTemplateSharingService';
@@ -46,7 +46,7 @@ export class SummaryTemplatePublicationService {
     templateId: string,
     actor: SummaryTemplatePublicationActor,
     action: SummaryTemplatePublicationAction
-  ): Promise<SummaryTemplate & { canEdit: boolean; isSystem: false }> {
+  ): Promise<DbSummaryTemplate & { canEdit: boolean; isSystem: false }> {
     const template = await db.summaryTemplate.findFirst({
       where: { id: templateId, workspaceId: actor.workspaceId },
     });

@@ -1,15 +1,20 @@
 import { agentProviderCredentialsRepository, sharedProviderCredentialRepository, userProviderCredentialsRepository } from "../repositories/index.js";
 import { errMsg } from "./errors.js";
-import { openProviderKey, type CredentialScope } from "./provider-credential-vault.js";
-import { getValidClaudeBearer } from "./claude-oauth-refresh.js";
-import { getValidCodexBearer } from "./codex-oauth-refresh.js";
+import type { CredentialScope } from "./provider-credential-scope.js";
+import { CredentialFacts, labelCredential } from "./data-plane.js";
+import { credentialKind } from "./providers.js";
+import { writeSealed } from "./model-credential-rows.js";
 import { createLogger } from "../logger.js";
 import { effectiveLlmEndpoint, isLlmEndpointApproved } from "./llm-endpoints.js";
 
 const log = createLogger("agent-provider-config");
 
 export interface ProviderConfig {
+  /** Always empty for a stored credential: claw-auth never opens one. claw gets the handle (or a
+   *  stand-in shaped like the key) in its place (data-plane.ts handOutProviderConfigs). */
   apiKey: string;
+  /** Non-secret facts the data plane read from the stored key (an account id, an expiry). */
+  facts?: CredentialFacts;
   model: string;
   /** The stored credential's vault scope: a run lists it in its token, and claw gets its
    *  handle in place of the key (data-plane.ts). Absent for keys not stored here. */
@@ -159,6 +164,7 @@ export function resolveSubagentProviderMode(config?: unknown): SubagentProviderM
 
 export type CredRow = {
   encryptedKey: string | null;
+  facts?: unknown;
   vaultScope: CredentialScope;
   model: string | null;
   baseUrl: string | null;
@@ -166,70 +172,28 @@ export type CredRow = {
   reasoningEffort: string | null;
 };
 
+
 /**
- * Where an agent-scoped credential's OAuth refresh must single-flight and
- * persist. Binding rows (sharedCredentialId set) refresh against the SHARED
- * row — one live provider session for every bound agent — while dedicated
- * rows keep the per-agent key/write-back. Used by every agent-cred refresh
- * site (this file, webhook.ts, agent-chat.ts) so the target logic can't drift.
+ * The row's facts. A row sealed before kinds has none: the data plane labels it with its kind once
+ * (re-sealed, with its facts) and the row keeps both. Never opens the key here.
  */
-type CredBundleRow = { encryptedKey: string | null; authType: string | null; vaultScope: CredentialScope };
-
-export function agentCredRefreshTarget(
-  agentId: string,
-  provider: string,
-  row: { sharedCredentialId?: string | null },
-): { credKey: string; persist: (bundle: string) => Promise<void>; reload: () => Promise<CredBundleRow | null> } {
-  const sharedId = row.sharedCredentialId;
-  if (sharedId) {
-    return {
-      credKey: `shared:${sharedId}:${provider}`,
-      persist: async (bundle) => {
-        await sharedProviderCredentialRepository.persistBundle(sharedId, bundle);
-      },
-      reload: () => sharedProviderCredentialRepository.findById(sharedId),
-    };
+async function factsOf(provider: string, row: CredRow): Promise<CredentialFacts> {
+  const stored = CredentialFacts.safeParse(row.facts);
+  if (stored.success) return stored.data;
+  const scope = row.vaultScope;
+  try {
+    const sealed = await labelCredential({ orgId: scope.org, userId: scope.user }, scope, credentialKind(provider, row.authType));
+    await writeSealed(scope, sealed);
+    return sealed.facts;
+  } catch (err) {
+    log.warn(`Could not label the stored ${provider} credential with its kind`, { path: scope.path, error: errMsg(err) });
+    return {};
   }
-  return {
-    credKey: `agent:${agentId}:${provider}`,
-    persist: async (bundle) => {
-      await agentProviderCredentialsRepository.upsert(agentId, provider, {}, bundle);
-    },
-    reload: () => agentProviderCredentialsRepository.findByAgentAndProvider(agentId, provider),
-  };
-}
-
-/** User-scope twin of agentCredRefreshTarget: personal credential rows can
- *  also be bindings to a shared credential (the "connect once personally,
- *  share to agents" flow), in which case the refresh must target the shared
- *  row — otherwise the personal copy and the shared copy would hold two
- *  OAuth sessions of the same account and invalidate each other. */
-export function userCredRefreshTarget(
-  userId: string,
-  provider: string,
-  row: { sharedCredentialId?: string | null },
-): { credKey: string; persist: (bundle: string) => Promise<void>; reload: () => Promise<CredBundleRow | null> } {
-  const sharedId = row.sharedCredentialId;
-  if (sharedId) {
-    return {
-      credKey: `shared:${sharedId}:${provider}`,
-      persist: async (bundle) => {
-        await sharedProviderCredentialRepository.persistBundle(sharedId, bundle);
-      },
-      reload: () => sharedProviderCredentialRepository.findById(sharedId),
-    };
-  }
-  return {
-    credKey: `user:${userId}:${provider}`,
-    persist: async (bundle) => {
-      await userProviderCredentialsRepository.upsert(userId, provider, {}, bundle);
-    },
-    reload: () => userProviderCredentialsRepository.findByUserAndProvider(userId, provider),
-  };
 }
 
 /**
- * Open (vault) + shape one credential row into a ProviderConfig (null on failure).
+ * Shape one credential row into a ProviderConfig (null when it has no key or its endpoint isn't
+ * approved). The key is never opened here: the run names it by handle and the data plane opens it.
  * SINGLE SOURCE OF TRUTH for per-provider default models + OAuth-bundle
  * extraction — imported by webhook / agent-chat / flow-action so a provider's
  * default model lives in ONE place (they previously drifted).
@@ -243,8 +207,7 @@ export async function buildProviderConfig(provider: string, row: CredRow): Promi
     return null;
   }
   try {
-    // Codex & Claude OAuth-mode store a JSON bundle; this is the bare access_token.
-    const apiKey = await openProviderKey(provider, { vaultScope: row.vaultScope, encryptedKey: row.encryptedKey });
+    const facts = await factsOf(provider, row);
     // Keep in sync with defaultModelForProvider() in services/providerCredentials.ts,
     // which documents the measured ok-rates behind these choices. A stale id here
     // fails silently — ~300ms error, read as an empty completion, fallback to
@@ -262,7 +225,8 @@ export async function buildProviderConfig(provider: string, row: CredRow): Promi
       // path (0 ok / 1425 fail over 72h).
       "claude-opus-4-8";
     return {
-      apiKey,
+      apiKey: "",
+      facts,
       credential: row.vaultScope,
       model: row.model ?? defaultModel,
       ...(row.baseUrl ? { baseUrl: row.baseUrl } : {}),
@@ -270,7 +234,7 @@ export async function buildProviderConfig(provider: string, row: CredRow): Promi
       ...(row.reasoningEffort ? { reasoningEffort: row.reasoningEffort } : {}),
     };
   } catch (err) {
-    log.error(`Failed to open ${provider} key for agent`, { error: errMsg(err) });
+    log.error(`Failed to build the ${provider} provider config`, { error: errMsg(err) });
     return null;
   }
 }
@@ -347,37 +311,7 @@ export async function resolveAgentProviderConfigs(
   }
   applyFastModeModels(providerConfigs, agent.config, speed);
 
-  // Refresh short-lived OAuth tokens before use (persist the rotated token back
-  // to the agent cred row), same as the chat path. api_key / not-yet-expired
-  // tokens pass through with no network call.
-  const claudeCfg = providerConfigs["claude"];
-  if (claudeCfg && claudeCfg.authType === "oauth_token") {
-    const credRow = agentCredsByProvider.get("claude");
-    if (credRow) {
-      const target = agentCredRefreshTarget(agent.id, "claude", credRow);
-      try {
-        claudeCfg.apiKey = await getValidClaudeBearer(target.credKey, credRow, target.persist, target.reload);
-      } catch (err) {
-        log.warn("Claude OAuth refresh failed for agent — credential likely needs reconnect", {
-          error: errMsg(err),
-        });
-      }
-    }
-  }
-  const codexCfg = providerConfigs["codex"];
-  if (codexCfg && codexCfg.authType === "oauth_token") {
-    const credRow = agentCredsByProvider.get("codex");
-    if (credRow) {
-      const target = agentCredRefreshTarget(agent.id, "codex", credRow);
-      try {
-        codexCfg.apiKey = await getValidCodexBearer(target.credKey, credRow, target.persist, target.reload);
-      } catch (err) {
-        log.warn("Codex OAuth refresh failed for agent — credential likely needs reconnect", {
-          error: errMsg(err),
-        });
-      }
-    }
-  }
+  // OAuth tokens are refreshed by the data plane when it opens them (plane/credentials.rs).
 
   // STRICT RANKING — the order is the source of truth, top first. "spaces" is
   // the keyless platform provider and can ALWAYS serve, so an explicit spaces

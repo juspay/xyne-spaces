@@ -1,10 +1,12 @@
+import type { UnreadableString } from '@xyne/spec';
 import { DatabaseClient } from '../client';
 
 export class CallMessageRepository {
   async create(data: {
     callId: string;
     participantId: string;
-    message: string;
+    /** Sealed from the in-call chat; plain text from a guest in the lobby (no transit key). */
+    message: string | UnreadableString;
   }) {
     const db = DatabaseClient.getInstance();
     const call = await db.call.findUniqueOrThrow({

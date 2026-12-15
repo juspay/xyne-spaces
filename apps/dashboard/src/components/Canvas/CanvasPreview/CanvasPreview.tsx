@@ -27,6 +27,7 @@ import { useNavigate } from '../../../hooks/useWorkspaceNavigate';
 import { useQuery } from '@tanstack/react-query';
 import { isEncryptedBlob } from '@xyne/shared/crypto/canvasBlob';
 import { readCanvasBlocks } from '../../../utils/canvasVersioning';
+import { openCanvasInArtifactPanel } from '../../ArtifactPanel/artifactPanelStore';
 
 interface CanvasPreviewProps {
   canvasId?: string;
@@ -108,6 +109,8 @@ export const CanvasPreview: React.FC<CanvasPreviewProps> = ({
       window.open(canvasUrl, '_blank');
       return;
     }
+
+    if (canvasId && openCanvasInArtifactPanel(canvasId)) return;
 
     if (canvasId && openCanvas) {
       openCanvas(canvasId);

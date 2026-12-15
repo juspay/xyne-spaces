@@ -1,4 +1,6 @@
 import { route } from '../../../core/api-route.js';
+import { derive } from '../../../core/extractors.js';
+import { unreadableString } from '../../../core/unreadable-string.js';
 import { z } from 'zod';
 
 // ─── Workspace join requests (/join-requests/...). ──────────────────────────────────────────
@@ -9,7 +11,8 @@ import { z } from 'zod';
 // The legacy /community paths (community/index.ts) answer the same with these schemas.
 
 /** A join request as the service answers it (the database row, with the workspace's name and type). */
-const joinRequestRow = z.record(z.string(), z.unknown());
+/** A join request row; its `reviewNote` is sealed (WorkspaceJoinRequest.reviewNote). */
+const joinRequestRow = z.looseObject({ reviewNote: unreadableString().nullable().optional() });
 
 /** The query of the org's join request list (`orgId`, `status`), checked by the handler. */
 export const joinRequestListQuery = z.object({ orgId: z.unknown().optional(), status: z.unknown().optional() });
@@ -25,8 +28,10 @@ export const joinRequestCreatedResponse = z.object({
   joinRequest: z.object({ id: z.string(), status: z.string(), isExisting: z.boolean() }),
 });
 
-/** A review's body (`action`: APPROVE or REJECT; `reviewNote`), each field checked by the handler. */
-export const joinRequestReviewBody = z.object({ action: z.unknown().optional(), reviewNote: z.unknown().optional() });
+/** A review's body (`action`: APPROVE or REJECT, checked by the handler; `reviewNote`, sealed). */
+export const joinRequestReviewBody = z.object({ action: z.unknown().optional(), reviewNote: unreadableString().optional() });
+/** An empty note is stored as none: decided on `textIsEmpty`. */
+export const joinRequestReviewFacts = { reviewNote: { textIsEmpty: derive.textIsEmpty } } as const;
 
 /** A join request reviewed (`action`: APPROVE or REJECT, optional `reviewNote`). */
 export const joinRequestReviewedResponse = z.object({
@@ -59,6 +64,7 @@ export const joinRequests = route('/join-requests', {
     path: '/:workspaceId/:requestId/review',
     params: z.object({ workspaceId: z.string(), requestId: z.string() }),
     body: joinRequestReviewBody,
+    sourceToDerived: joinRequestReviewFacts,
     response: joinRequestReviewedResponse,
   },
 });

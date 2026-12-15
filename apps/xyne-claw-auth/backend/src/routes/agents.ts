@@ -1,17 +1,21 @@
 import { Router, type Request, type RequestHandler, type Response } from "express";
 import { sealedMcpCredential, sealMcpCredentials } from "../lib/mcp-credential-vault.js";
-import { DataPlaneError } from "../lib/data-plane.js";
+import { DataPlaneError, type ConnectionActor } from "../lib/data-plane.js";
 import { deviceSignatureOf, storedConnectionHealth, storedConnectionTools, type StoredConnection } from "../lib/mcp-connection-relay.js";
 import { recordServerTools } from "../tool-sync.js";
-import { bearerOf, openProviderSecret, agentCredentialScope } from "../lib/provider-credential-vault.js";
+import { agentCredentialScope, userCredentialScope } from "../lib/provider-credential-vault.js";
+import { copyToShared, credentialIntake, dataPlaneStatus, finishConnect, IntakeQuery, orgOfUser, SaveCredentialBody, saveBodyError, saveTypedKey, startConnect } from "../lib/model-credential-flows.js";
+import { z } from "zod";
 import { errMsg } from "../lib/errors.js";
 import { assertSafeOutboundUrl } from "../mcpgateway/services/http-client.js";
 import { internalFetch, safeFetch } from "../lib/safe-fetch.js";
 import {
-  extractProviderMessage,
+  listStoredModels,
   modelServedBy,
   providerNeedsKey,
-  verifyProviderCredential,
+  storedModelList,
+  verifyStoredCredential,
+  type StoredModelSource,
 } from "../lib/provider-credential-verify.js";
 import multer from "multer";
 import crypto from "node:crypto";
@@ -3164,180 +3168,68 @@ export interface ClaudeModelInfo {
   displayName: string;
 }
 
-export async function fetchAnthropicModels(apiKey: string, baseUrl?: string, authType?: string): Promise<ClaudeModelInfo[]> {
-  const root = (baseUrl?.trim() || ANTHROPIC_BASE_URL).replace(/\/+$/, "");
-  // Anthropic OAuth tokens (Pro/Max via `claude setup-token`) authenticate
-  // with Authorization: Bearer + anthropic-beta=oauth-2025-04-20. The API
-  // key path (Console keys) uses x-api-key. Sending the OAuth token as
-  // x-api-key returns 401 "invalid x-api-key".
-  const isOAuth = authType === "oauth_token";
-  const headers: Record<string, string> = {
-    "anthropic-version": ANTHROPIC_VERSION,
-    "content-type": "application/json",
-  };
-  if (isOAuth) {
-    headers["Authorization"] = `Bearer ${apiKey}`;
-    headers["anthropic-beta"] = "oauth-2025-04-20";
-  } else {
-    headers["x-api-key"] = apiKey;
-  }
-  const res = await safeFetch(`${root}/v1/models`, { method: "GET", headers }, { timeoutMs: 10_000 });
-
-  if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    const detail = extractProviderMessage(text);
-    throw new Error(detail ? `Anthropic: ${detail}` : `Anthropic API ${res.status}`);
-  }
-
-  const body = (await res.json()) as {
-    data?: Array<{ id?: string; display_name?: string }>;
-  };
-
-  return (body.data ?? [])
-    .filter((m): m is { id: string; display_name?: string } => Boolean(m.id))
-    .map((m) => ({
-      id: m.id,
-      displayName: m.display_name ?? m.id,
-    }));
+/** The Claude models a stored credential can use (the data plane lists them; the key is never opened here). */
+export async function fetchAnthropicModels(actor: ConnectionActor, row: StoredModelSource): Promise<ClaudeModelInfo[]> {
+  return (await listStoredModels(actor, "claude", row)).map((m) => ({ id: m.id, displayName: m.name }));
 }
 
+// GitHub Copilot sign-in for this user (device flow), run by the data plane: it keeps the device
+// code and the token; claw-auth stores the sealed result. The poll carries the person's device
+// signature over the flow (op "credential").
 router.post("/:slug/user-config/:userId/github-login", pinUserIdParam, async (req: Request<{ slug: string; userId: string }>, res: Response) => {
   try {
-    const ghRes = await safeFetch(GITHUB_DEVICE_CODE_URL, {
-      method: "POST",
-      headers: { Accept: "application/json" },
-      body: new URLSearchParams({ client_id: GITHUB_CLIENT_ID, scope: "read:user" }),
-    });
-
-    if (!ghRes.ok) {
-      const text = await ghRes.text().catch(() => "");
-      res.status(502).json({ success: false, error: `GitHub error: ${text.slice(0, 200)}` });
-      return;
-    }
-
-    const data = await ghRes.json() as {
-      device_code: string;
-      user_code: string;
-      verification_uri: string;
-      expires_in: number;
-      interval: number;
-    };
-
-    // Store device_code in Redis so poll endpoint can use it
-    const key = `${DEVICE_CODE_PREFIX}${req.params.userId}:${req.params.slug}`;
-    const redis = redisService.getConnection();
-    await redis.set(key, JSON.stringify({
-      device_code: data.device_code,
-      interval: data.interval,
-    }), "EX", DEVICE_CODE_TTL);
-
-    res.json({
-      success: true,
-      data: {
-        userCode: data.user_code,
-        verificationUri: data.verification_uri,
-        expiresIn: data.expires_in,
-        interval: data.interval,
-      },
-    });
+    const userId = await resolveCanonicalUserIdOrSelf(req.params.userId);
+    const orgId = await orgOfUser(userId);
+    const flow = await startConnect({ orgId, userId }, userCredentialScope(orgId, userId, "copilot"), "copilot");
+    res.json({ success: true, data: flow });
   } catch (err) {
     log.error("[agents] github-login error:", err);
-    res.status(500).json({ success: false, error: "Failed to initiate GitHub login" });
+    res.status(dataPlaneStatus(err)).json({ success: false, error: "Failed to start GitHub login" });
   }
 });
 
 router.post("/:slug/user-config/:userId/github-poll", pinUserIdParam, async (req: Request<{ slug: string; userId: string }>, res: Response) => {
   try {
-    const key = `${DEVICE_CODE_PREFIX}${req.params.userId}:${req.params.slug}`;
-    const redis = redisService.getConnection();
-    const raw = await redis.get(key);
-
-    if (!raw) {
-      res.status(400).json({ success: false, error: "No pending login — start again" });
+    const { flow, deviceSignature } = (req.body ?? {}) as { flow?: string; deviceSignature?: string };
+    if (!flow || !deviceSignature) {
+      res.status(400).json({ success: false, error: "flow and deviceSignature are required" });
       return;
     }
-
-    const { device_code } = JSON.parse(raw) as { device_code: string; interval: number };
-
-    const ghRes = await safeFetch(GITHUB_ACCESS_TOKEN_URL, {
-      method: "POST",
-      headers: { Accept: "application/json" },
-      body: new URLSearchParams({
-        client_id: GITHUB_CLIENT_ID,
-        device_code,
-        grant_type: "urn:ietf:params:oauth:grant-type:device_code",
-      }),
-    });
-
-    const data = await ghRes.json() as {
-      access_token?: string;
-      error?: string;
-      error_description?: string;
-    };
-
-    if (data.access_token) {
-      // Success — encrypt and store the token at user-level
-
-      // Credential + config rows key on Claw's canonical id; the URL param is
-      // pinned to the caller but may carry their raw Spaces alias.
-      const canonicalUserId = await resolveCanonicalUserIdOrSelf(req.params.userId);
-      await userProviderCredentialsRepository.upsert(canonicalUserId, "copilot", {
-        model: "gpt-4o",
-        baseUrl: "https://api.githubcopilot.com",
-      }, data.access_token);
+    // Credential + config rows key on Claw's canonical id; the URL param is pinned to the caller
+    // but may carry their raw Spaces alias.
+    const userId = await resolveCanonicalUserIdOrSelf(req.params.userId);
+    const orgId = await orgOfUser(userId);
+    const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
+    if (!agent) { logAgentScopedMiss(req, "agents/copilot-login-poll", req.params.slug); res.status(404).json({ success: false, error: "Agent not found" }); return; }
+    const status = await finishConnect({ orgId, userId }, userCredentialScope(orgId, userId, "copilot"), "copilot", { flow, deviceSignature }, (sealed) =>
+      userProviderCredentialsRepository.upsert(userId, "copilot", { model: "gpt-4o", authType: "oauth_token", baseUrl: "https://api.githubcopilot.com" }, sealed),
+    );
+    if (status === "approved") {
       // Also flip this agent's provider to copilot
-      const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
-      if (!agent) { logAgentScopedMiss(req, "agents/copilot-login-poll", req.params.slug); res.status(404).json({ success: false, error: "Agent not found" }); return; }
-      await userAgentConfigRepository.upsert(canonicalUserId, req.params.slug, { provider: "copilot" }, agent.orgId);
-
-      // Cleanup Redis
-      await redis.del(key);
-
+      await userAgentConfigRepository.upsert(userId, req.params.slug, { provider: "copilot" }, agent.orgId);
       log.info(`[agents] GitHub Copilot login success for user ${req.params.userId} / agent ${req.params.slug}`);
-      res.json({ success: true, data: { status: "approved" } });
-      return;
     }
-
-    if (data.error === "authorization_pending") {
-      res.json({ success: true, data: { status: "pending" } });
-      return;
-    }
-
-    if (data.error === "slow_down") {
-      res.json({ success: true, data: { status: "slow_down" } });
-      return;
-    }
-
-    // Other error
-    await redis.del(key);
-    res.json({ success: false, error: data.error_description ?? data.error ?? "Authorization failed" });
+    res.json({ success: true, data: { status } });
   } catch (err) {
     log.error("[agents] github-poll error:", err);
-    res.status(500).json({ success: false, error: "Failed to poll GitHub" });
+    res.status(dataPlaneStatus(err)).json({ success: false, error: err instanceof DataPlaneError ? err.reason ?? "Authorization failed" : "Failed to poll GitHub" });
   }
 });
 
 router.post("/:slug/user-config/:userId/claude-models", pinUserIdParam, async (req: Request<{ slug: string; userId: string }>, res: Response) => {
   try {
-    const { apiKey, baseUrl, authType } = req.body as { apiKey?: string; baseUrl?: string; authType?: string };
-    const cred = await resolveClaudeModelsCredential({
-      // Credentials are stored under Claw's canonical id; the URL param may be
-      // the caller's raw Spaces alias, so canonicalize before the lookup.
-      userId: await resolveCanonicalUserIdOrSelf(req.params.userId),
-      agentSlug: req.params.slug,
-      orgId: getOrgId(req),
-      ...(apiKey !== undefined ? { apiKey } : {}),
-      ...(baseUrl !== undefined ? { baseUrl } : {}),
-      ...(authType !== undefined ? { authType } : {}),
-    });
+    // Credentials are stored under Claw's canonical id; the URL param may be the caller's raw
+    // Spaces alias, so canonicalize before the lookup. Models come from a saved key only: a
+    // typed key is saved first (encrypted in the browser, credentials/obtain), never sent here.
+    const userId = await resolveCanonicalUserIdOrSelf(req.params.userId);
+    const cred = await resolveClaudeModelsCredential({ userId, agentSlug: req.params.slug, orgId: getOrgId(req) });
     if (!cred) {
-      res.status(400).json({ success: false, error: "apiKey is required" });
+      res.status(400).json({ success: false, error: "Save a Claude key first" });
       return;
     }
-
     // Never send the key to an endpoint the org's admins have not approved (lib/llm-endpoints.ts).
     await assertLlmEndpointUsable(getOrgId(req) ?? "", "claude", cred.baseUrl, cred.authType);
-    const models = await fetchAnthropicModels(cred.apiKey, cred.baseUrl, cred.authType);
+    const models = await fetchAnthropicModels({ orgId: cred.vaultScope.org, userId }, cred);
     res.json({ success: true, data: models });
   } catch (err) {
     log.error("[agents] claude-models error:", err);
@@ -4008,388 +3900,71 @@ void decrypt;
 //     state path.
 // ─────────────────────────────────────────────────────────────────────────────
 
-const AGENT_CODEX_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann";
-const AGENT_CODEX_AUTHORIZE_URL = "https://auth.openai.com/oauth/authorize";
-const AGENT_CODEX_TOKEN_URL = "https://auth.openai.com/oauth/token";
-const AGENT_CODEX_REDIRECT_URI = "http://localhost:1455/auth/callback";
-const AGENT_CODEX_SCOPE = "openid profile email offline_access";
-const AGENT_CODEX_PKCE_PREFIX = "codex-pkce-agent:";
-const AGENT_CODEX_PKCE_TTL = 600;
+// The agent's own accounts (Codex, Claude: OAuth with PKCE; Copilot: GitHub's device flow),
+// connected in the data plane: it keeps the verifier or device code and the tokens, and seals the
+// session for the agent. claw-auth relays the code the person pastes (or a poll) with their
+// device signature over the flow (op "credential", agent named) and stores the ciphertext.
+const AGENT_CONNECTS: Record<string, { start: string; finish: string; fields: () => { authType: string; baseUrl: string } }> = {
+  codex: { start: "codex/oauth/start", finish: "codex/oauth/exchange", fields: () => ({ authType: "oauth_token", baseUrl: "https://api.openai.com/v1" }) },
+  claude: { start: "claude/oauth/start", finish: "claude/oauth/exchange", fields: () => ({ authType: "oauth_token", baseUrl: "https://api.anthropic.com" }) },
+  copilot: { start: "copilot/github-login", finish: "copilot/github-poll", fields: () => ({ authType: "oauth_token", baseUrl: "https://api.githubcopilot.com" }) },
+};
 
-function agentBase64UrlEncode(buf: Buffer): string {
-  return buf.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+/** A pasted code: a bare code, `code#state`, or the full redirect URL (which also names the flow). */
+function pastedCode(raw: string | undefined): { code?: string; flow?: string } {
+  const text = (raw ?? "").trim();
+  if (text.startsWith("http") || text.includes("code=")) {
+    try {
+      const u = text.startsWith("http") ? new URL(text) : new URL(`http://x?${text}`);
+      return { ...(u.searchParams.get("code") ? { code: u.searchParams.get("code")! } : {}), ...(u.searchParams.get("state") ? { flow: u.searchParams.get("state")! } : {}) };
+    } catch { /* a bare code */ }
+  }
+  const [code, flow] = text.split("#", 2);
+  return { ...(code ? { code } : {}), ...(flow ? { flow } : {}) };
 }
 
-function generateAgentCodexPkce(): { verifier: string; challenge: string } {
-  const verifier = agentBase64UrlEncode(crypto.randomBytes(32));
-  const challenge = agentBase64UrlEncode(crypto.createHash("sha256").update(verifier).digest());
-  return { verifier, challenge };
-}
-
-router.post(
-  "/:slug/provider-credentials/codex/oauth/start",
-  requireAgentOwnerOrAdmin,
-  async (req: Request<{ slug: string }>, res: Response) => {
+for (const [provider, connect] of Object.entries(AGENT_CONNECTS)) {
+  router.post(`/:slug/provider-credentials/${connect.start}`, requireAgentOwnerOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
     try {
       const agent = req.agentContext!.agent;
-      const { verifier, challenge } = generateAgentCodexPkce();
-      const state = agentBase64UrlEncode(crypto.randomBytes(16));
-
-      const redis = redisService.getConnection();
-      await redis.set(`${AGENT_CODEX_PKCE_PREFIX}${agent.id}:${state}`, verifier, "EX", AGENT_CODEX_PKCE_TTL);
-
-      const url = new URL(AGENT_CODEX_AUTHORIZE_URL);
-      url.searchParams.set("response_type", "code");
-      url.searchParams.set("client_id", AGENT_CODEX_CLIENT_ID);
-      url.searchParams.set("redirect_uri", AGENT_CODEX_REDIRECT_URI);
-      url.searchParams.set("scope", AGENT_CODEX_SCOPE);
-      url.searchParams.set("code_challenge", challenge);
-      url.searchParams.set("code_challenge_method", "S256");
-      url.searchParams.set("state", state);
-      url.searchParams.set("id_token_add_organizations", "true");
-      url.searchParams.set("codex_cli_simplified_flow", "true");
-      url.searchParams.set("originator", "codex_cli_rs");
-
-      res.json({ success: true, data: { url: url.toString(), state, expiresIn: AGENT_CODEX_PKCE_TTL } });
+      const requesterId = requireRequester(req);
+      const flow = await startConnect({ orgId: agent.orgId, userId: requesterId }, agentCredentialScope(agent.orgId, agent.id, provider), provider);
+      // `state` is the flow id too, for callers that read the old field.
+      res.json({ success: true, data: { ...flow, state: flow["flow"] } });
     } catch (err) {
-      log.error("[agents] codex/oauth/start error:", err);
-      res.status(500).json({ success: false, error: "Failed to start Codex login" });
+      log.error(`[agents] ${provider} connect start error:`, err);
+      res.status(dataPlaneStatus(err)).json({ success: false, error: `Failed to start ${provider} login` });
     }
-  },
-);
+  });
 
-router.post(
-  "/:slug/provider-credentials/codex/oauth/exchange",
-  requireAgentOwnerOrAdmin,
-  async (req: Request<{ slug: string }>, res: Response) => {
+  router.post(`/:slug/provider-credentials/${connect.finish}`, requireAgentOwnerOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
     try {
       const agent = req.agentContext!.agent;
-      const requesterId = getRequesterId(req);
-      let { code, state } = (req.body ?? {}) as { code?: string; state?: string };
-
-      // Tolerate user pasting the full callback URL instead of bare code.
-      const raw = (code ?? "").trim();
-      if (raw && (raw.startsWith("http") || raw.includes("code="))) {
-        try {
-          const u = raw.startsWith("http") ? new URL(raw) : new URL(`http://x?${raw}`);
-          code = u.searchParams.get("code") ?? code;
-          state = u.searchParams.get("state") ?? state;
-        } catch { /* keep original */ }
-      }
-
-      if (!code || !state) {
-        res.status(400).json({ success: false, error: "code and state are required" });
+      const requesterId = requireRequester(req);
+      const body = (req.body ?? {}) as { code?: string; state?: string; flow?: string; deviceSignature?: string };
+      const pasted = pastedCode(body.code);
+      const flow = body.flow ?? body.state ?? pasted.flow;
+      if (!flow || !body.deviceSignature || (provider !== "copilot" && !pasted.code)) {
+        res.status(400).json({ success: false, error: "flow, deviceSignature and (for a sign-in) code are required" });
         return;
       }
-
-      const redis = redisService.getConnection();
-      const key = `${AGENT_CODEX_PKCE_PREFIX}${agent.id}:${state}`;
-      const verifier = await redis.get(key);
-      if (!verifier) {
-        res.status(400).json({ success: false, error: "PKCE verifier expired — start login again" });
-        return;
-      }
-      await redis.del(key);
-
-      const tokRes = await safeFetch(AGENT_CODEX_TOKEN_URL, {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({
-          grant_type: "authorization_code",
-          client_id: AGENT_CODEX_CLIENT_ID,
-          code,
-          code_verifier: verifier,
-          redirect_uri: AGENT_CODEX_REDIRECT_URI,
-        }),
-      });
-
-      if (!tokRes.ok) {
-        const text = await tokRes.text().catch(() => "");
-        res.status(502).json({ success: false, error: `OpenAI token exchange failed: ${tokRes.status} ${text.slice(0, 200)}` });
-        return;
-      }
-
-      const tokens = (await tokRes.json()) as { access_token?: string; refresh_token?: string; expires_in?: number };
-      if (!tokens.access_token || !tokens.refresh_token) {
-        res.status(502).json({ success: false, error: "OpenAI did not return tokens" });
-        return;
-      }
-
-      // Store the bundle (access + refresh + expiry) so a future refresh flow
-      // can mint new access tokens without re-prompting.
-      const bundle = JSON.stringify({
-        access_token: tokens.access_token,
-        refresh_token: tokens.refresh_token,
-        expires_at: Date.now() + (tokens.expires_in ?? 600) * 1000,
-      });
-
-      await agentProviderCredentialsRepository.upsert(agent.id, "codex", {
-        authType: "oauth_token",
-        baseUrl: "https://api.openai.com/v1",
-        ...(requesterId ? { createdByUserId: requesterId } : {}),
-      }, bundle);
-
-      await writeAuditLog({
-        ...(requesterId ? { actorUserId: requesterId } : {}),
-        eventType: "AGENT_SHARED",
-        targetId: agent.id,
-        description: `Configured Codex OAuth credentials on agent "${agent.slug}" via ChatGPT sign-in`,
-      });
-
-      res.json({ success: true });
-    } catch (err) {
-      log.error("[agents] codex/oauth/exchange error:", err);
-      res.status(500).json({ success: false, error: "Codex login exchange failed" });
-    }
-  },
-);
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Agent-level Claude (Anthropic) OAuth. Captures the {access_token,
-// refresh_token, expires_at} bundle so the access token can be AUTO-REFRESHED
-// (see lib/claude-oauth-refresh.ts) — pasting a bare token (the old way) gave us
-// no refresh token, so it just expired → 401. Same endpoints/scopes the Claude
-// Code CLI uses (via pi-ai). Browser-paste flow like codex: open the URL,
-// complete login, paste back the code (or the full redirect URL / "code#state").
-// ─────────────────────────────────────────────────────────────────────────────
-const AGENT_CLAUDE_CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
-const AGENT_CLAUDE_AUTHORIZE_URL = "https://claude.ai/oauth/authorize";
-const AGENT_CLAUDE_TOKEN_URL = "https://platform.claude.com/v1/oauth/token";
-const AGENT_CLAUDE_REDIRECT_URI = "http://localhost:53692/callback";
-const AGENT_CLAUDE_SCOPES = "org:create_api_key user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload";
-const AGENT_CLAUDE_PKCE_PREFIX = "claude-pkce-agent:";
-const AGENT_CLAUDE_PKCE_TTL = 600;
-
-router.post(
-  "/:slug/provider-credentials/claude/oauth/start",
-  requireAgentOwnerOrAdmin,
-  async (req: Request<{ slug: string }>, res: Response) => {
-    try {
-      const agent = req.agentContext!.agent;
-      const { verifier, challenge } = generateAgentCodexPkce(); // generic S256 PKCE
-      // Anthropic's flow uses the verifier as `state` (matches pi-ai's Claude
-      // Code flow). Stash it so the exchange can recover the verifier.
-      const state = verifier;
-      await redisService.getConnection().set(`${AGENT_CLAUDE_PKCE_PREFIX}${agent.id}:${state}`, verifier, "EX", AGENT_CLAUDE_PKCE_TTL);
-
-      const url = new URL(AGENT_CLAUDE_AUTHORIZE_URL);
-      url.searchParams.set("code", "true");
-      url.searchParams.set("client_id", AGENT_CLAUDE_CLIENT_ID);
-      url.searchParams.set("response_type", "code");
-      url.searchParams.set("redirect_uri", AGENT_CLAUDE_REDIRECT_URI);
-      url.searchParams.set("scope", AGENT_CLAUDE_SCOPES);
-      url.searchParams.set("code_challenge", challenge);
-      url.searchParams.set("code_challenge_method", "S256");
-      url.searchParams.set("state", state);
-
-      res.json({ success: true, data: { url: url.toString(), state, expiresIn: AGENT_CLAUDE_PKCE_TTL } });
-    } catch (err) {
-      log.error("[agents] claude/oauth/start error:", err);
-      res.status(500).json({ success: false, error: "Failed to start Claude login" });
-    }
-  },
-);
-
-router.post(
-  "/:slug/provider-credentials/claude/oauth/exchange",
-  requireAgentOwnerOrAdmin,
-  async (req: Request<{ slug: string }>, res: Response) => {
-    try {
-      const agent = req.agentContext!.agent;
-      const requesterId = getRequesterId(req);
-      let { code, state } = (req.body ?? {}) as { code?: string; state?: string };
-
-      // Tolerate: full redirect URL, "code#state", or bare code.
-      let raw = (code ?? "").trim();
-      if (raw.startsWith("http") || raw.includes("code=")) {
-        try {
-          const u = raw.startsWith("http") ? new URL(raw) : new URL(`http://x?${raw}`);
-          code = u.searchParams.get("code") ?? code;
-          state = u.searchParams.get("state") ?? state;
-          raw = (code ?? "").trim();
-        } catch { /* keep original */ }
-      }
-      if (raw.includes("#")) {
-        const [c, s] = raw.split("#", 2);
-        code = c;
-        if (!state && s) state = s;
-      }
-
-      if (!code || !state) {
-        res.status(400).json({ success: false, error: "code and state are required" });
-        return;
-      }
-
-      const redis = redisService.getConnection();
-      const key = `${AGENT_CLAUDE_PKCE_PREFIX}${agent.id}:${state}`;
-      const verifier = await redis.get(key);
-      if (!verifier) {
-        res.status(400).json({ success: false, error: "PKCE verifier expired — start login again" });
-        return;
-      }
-      await redis.del(key);
-
-      const tokRes = await safeFetch(AGENT_CLAUDE_TOKEN_URL, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({
-          grant_type: "authorization_code",
-          client_id: AGENT_CLAUDE_CLIENT_ID,
-          code,
-          state,
-          redirect_uri: AGENT_CLAUDE_REDIRECT_URI,
-          code_verifier: verifier,
-        }),
-      });
-      if (!tokRes.ok) {
-        const text = await tokRes.text().catch(() => "");
-        res.status(502).json({ success: false, error: `Anthropic token exchange failed: ${tokRes.status} ${text.slice(0, 200)}` });
-        return;
-      }
-
-      const tokens = (await tokRes.json()) as { access_token?: string; refresh_token?: string; expires_in?: number };
-      if (!tokens.access_token || !tokens.refresh_token) {
-        res.status(502).json({ success: false, error: "Anthropic did not return tokens" });
-        return;
-      }
-
-      const bundle = JSON.stringify({
-        access_token: tokens.access_token,
-        refresh_token: tokens.refresh_token,
-        expires_at: Date.now() + (tokens.expires_in ?? 3600) * 1000,
-      });
-      await agentProviderCredentialsRepository.upsert(agent.id, "claude", {
-        authType: "oauth_token",
-        baseUrl: "https://api.anthropic.com",
-        ...(requesterId ? { createdByUserId: requesterId } : {}),
-      }, bundle);
-
-      res.json({ success: true, data: { connected: true } });
-    } catch (err) {
-      log.error("[agents] claude/oauth/exchange error:", err);
-      res.status(500).json({ success: false, error: "Claude login exchange failed" });
-    }
-  },
-);
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Agent-level GitHub Copilot device-code login. Mirrors the user-level flow in
-// settings.ts, but stores the token as an AGENT credential so every run of this
-// agent uses it, rather than binding it to the person who signed in.
-//
-// Note this spends the signing-in user's Copilot seat on behalf of everyone who
-// runs the agent — unlike Claude/ChatGPT team accounts, Copilot is licensed per
-// user. Owner-or-admin only, and the acting user is recorded on the credential.
-// ─────────────────────────────────────────────────────────────────────────────
-
-const AGENT_COPILOT_DEVICE_PREFIX = "gh-device-agent:";
-
-router.post(
-  "/:slug/provider-credentials/copilot/github-login",
-  requireAgentOwnerOrAdmin,
-  async (req: Request<{ slug: string }>, res: Response) => {
-    try {
-      const agent = req.agentContext!.agent;
-      const ghRes = await safeFetch(GITHUB_DEVICE_CODE_URL, {
-        method: "POST",
-        headers: { Accept: "application/json" },
-        body: new URLSearchParams({ client_id: GITHUB_CLIENT_ID, scope: "read:user" }),
-      });
-      if (!ghRes.ok) {
-        const text = await ghRes.text().catch(() => "");
-        res.status(502).json({ success: false, error: `GitHub error: ${text.slice(0, 200)}` });
-        return;
-      }
-      const data = (await ghRes.json()) as {
-        device_code: string;
-        user_code: string;
-        verification_uri: string;
-        expires_in: number;
-        interval: number;
-      };
-      const redis = redisService.getConnection();
-      await redis.set(
-        `${AGENT_COPILOT_DEVICE_PREFIX}${agent.id}`,
-        JSON.stringify({ device_code: data.device_code, interval: data.interval }),
-        "EX",
-        DEVICE_CODE_TTL,
+      const status = await finishConnect(
+        { orgId: agent.orgId, userId: requesterId },
+        agentCredentialScope(agent.orgId, agent.id, provider),
+        provider,
+        { flow, ...(pasted.code ? { code: pasted.code } : {}), deviceSignature: body.deviceSignature },
+        (sealed) => agentProviderCredentialsRepository.upsert(agent.id, provider, { ...connect.fields(), createdByUserId: requesterId }, sealed),
       );
-      res.json({
-        success: true,
-        data: {
-          userCode: data.user_code,
-          verificationUri: data.verification_uri,
-          expiresIn: data.expires_in,
-          interval: data.interval,
-        },
-      });
+      if (status === "approved") {
+        await writeAuditLog({ actorUserId: requesterId, eventType: "AGENT_SHARED", targetId: agent.id, description: `Connected ${provider} on agent "${agent.slug}"` });
+      }
+      res.json({ success: true, data: { status, connected: status === "approved" } });
     } catch (err) {
-      log.error("[agents] copilot/github-login error:", err);
-      res.status(500).json({ success: false, error: "Failed to initiate GitHub login" });
+      log.error(`[agents] ${provider} connect finish error:`, err);
+      res.status(dataPlaneStatus(err)).json({ success: false, error: err instanceof DataPlaneError ? err.reason ?? `${provider} login failed` : `${provider} login failed` });
     }
-  },
-);
-
-router.post(
-  "/:slug/provider-credentials/copilot/github-poll",
-  requireAgentOwnerOrAdmin,
-  async (req: Request<{ slug: string }>, res: Response) => {
-    try {
-      const agent = req.agentContext!.agent;
-      const requesterId = getRequesterId(req);
-      const key = `${AGENT_COPILOT_DEVICE_PREFIX}${agent.id}`;
-      const redis = redisService.getConnection();
-      const raw = await redis.get(key);
-      if (!raw) {
-        res.status(400).json({ success: false, error: "No pending login — start again" });
-        return;
-      }
-      const { device_code } = JSON.parse(raw) as { device_code: string };
-
-      const ghRes = await safeFetch(GITHUB_ACCESS_TOKEN_URL, {
-        method: "POST",
-        headers: { Accept: "application/json" },
-        body: new URLSearchParams({
-          client_id: GITHUB_CLIENT_ID,
-          device_code,
-          grant_type: "urn:ietf:params:oauth:grant-type:device_code",
-        }),
-      });
-      const data = (await ghRes.json()) as {
-        access_token?: string;
-        error?: string;
-        error_description?: string;
-      };
-
-      if (data.access_token) {
-        await agentProviderCredentialsRepository.upsert(agent.id, "copilot", {
-          authType: "oauth_token",
-          baseUrl: "https://api.githubcopilot.com",
-          ...(requesterId ? { createdByUserId: requesterId } : {}),
-        }, data.access_token);
-        await redis.del(key);
-        res.json({ success: true, data: { status: "approved" } });
-        return;
-      }
-      if (data.error === "authorization_pending") {
-        res.json({ success: true, data: { status: "pending" } });
-        return;
-      }
-      if (data.error === "slow_down") {
-        res.json({ success: true, data: { status: "slow_down" } });
-        return;
-      }
-      await redis.del(key);
-      res.status(400).json({
-        success: false,
-        error: data.error_description ?? data.error ?? "Authorization failed",
-      });
-    } catch (err) {
-      log.error("[agents] copilot/github-poll error:", err);
-      res.status(500).json({ success: false, error: "GitHub login failed" });
-    }
-  },
-);
+  });
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Agent-level Codex model list — mirror of `/settings/codex/models` but reads
@@ -4410,19 +3985,6 @@ interface AgentCodexBackendModel {
   priority?: number;
 }
 
-function decodeAgentChatgptAccountId(jwt: string): string | undefined {
-  try {
-    const parts = jwt.split(".");
-    if (parts.length !== 3 || !parts[1]) return undefined;
-    const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString()) as Record<string, unknown>;
-    const auth = payload["https://api.openai.com/auth"] as Record<string, unknown> | undefined;
-    const accountId = auth?.["chatgpt_account_id"];
-    return typeof accountId === "string" ? accountId : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 router.get(
   "/:slug/provider-credentials/codex/models",
   requireAgentOwnerOrAdmin,
@@ -4435,33 +3997,17 @@ router.get(
         return;
       }
 
-      const decrypted = await openProviderSecret(cred.vaultScope, cred.encryptedKey);
-      const apiKey = extractCodexBearer(decrypted);
+      // The data plane lists them with the stored key (its kind's `models` call: the ChatGPT
+      // backend's /codex/models for a sign-in, /models for an API key); the key never comes here.
       const isOauth = cred.authType === "oauth_token";
-
-      const url = isOauth
-        ? `${AGENT_CODEX_CHATGPT_BACKEND}/codex/models?client_version=0.0.0`
-        : `${(cred.baseUrl || "https://api.openai.com/v1").replace(/\/+$/, "")}/models`;
-
-      const headers: Record<string, string> = { Authorization: `Bearer ${apiKey}` };
-      if (isOauth) {
-        headers["originator"] = "codex_cli_rs";
-        headers["User-Agent"] = "codex_cli_rs/0.0.0 (xyne-claw-auth)";
-        const accountId = decodeAgentChatgptAccountId(apiKey);
-        if (accountId) headers["ChatGPT-Account-Id"] = accountId;
-      } else {
-        headers["User-Agent"] = "codex-cli";
-      }
-
-      const upstream = await safeFetch(url, { headers }, { timeoutMs: 20_000 });
-      if (!upstream.ok) {
-        const text = await upstream.text().catch(() => "");
-        res.status(502).json({ success: false, error: `Models endpoint ${upstream.status}: ${text.slice(0, 200)}` });
+      const reply = await storedModelList({ actor: { orgId: agent.orgId, userId: requireRequester(req) }, credential: cred.vaultScope, provider: "codex", baseUrl: cred.baseUrl, authType: cred.authType });
+      if (!reply.ok) {
+        res.status(502).json({ success: false, error: `Models endpoint ${reply.status}` });
         return;
       }
 
       if (isOauth) {
-        const body = (await upstream.json()) as { models?: AgentCodexBackendModel[] };
+        const body = reply.body as { models?: AgentCodexBackendModel[] };
         const data = body.models ?? [];
         const models = data
           .filter((m) => m.slug)
@@ -4472,7 +4018,7 @@ router.get(
         return;
       }
 
-      const body = (await upstream.json()) as { data?: Array<{ id?: string }> };
+      const body = reply.body as { data?: Array<{ id?: string }> };
       const models = (body.data ?? [])
         .filter((m): m is { id: string } => Boolean(m.id))
         .filter((m) => /^(gpt-|o\d|chatgpt-)/i.test(m.id))
@@ -4486,14 +4032,9 @@ router.get(
 );
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Agent-level LiteLLM model list — lists the models the owner's LiteLLM key can
-// access on the proxy. Unlike Codex/Claude (GET) this is a POST so the add-
-// credential form can populate the model dropdown for a JUST-TYPED key BEFORE
-// the credential is saved. With no `apiKey` in the body we fall back to
-// decrypting the saved `litellm` cred. Models come from the proxy's OpenAI-
-// compatible `/v1/models`, which LiteLLM scopes to the key's allowed models —
-// so the dropdown already reflects exactly what this key may use. Base URL
-// precedence: body → saved cred → platform default (CONFIG.litellmBaseUrl).
+// Agent-level LiteLLM model list: the models the agent's saved LiteLLM key may use (LiteLLM's
+// /v1/models is scoped to the key). Listed by the data plane with the saved key; a key the owner
+// just typed is saved first (encrypted in the browser), never sent here in plain text.
 // ─────────────────────────────────────────────────────────────────────────────
 router.post(
   "/:slug/provider-credentials/litellm/models",
@@ -4501,52 +4042,27 @@ router.post(
   async (req: Request<{ slug: string }>, res: Response) => {
     try {
       const agent = req.agentContext!.agent;
-      const body = (req.body ?? {}) as { apiKey?: string; baseUrl?: string };
-      const typedKey = (body.apiKey ?? "").trim();
-
-      let apiKey = typedKey;
-      let baseUrl = (body.baseUrl ?? "").trim();
-      if (!apiKey) {
-        // No key in the body → list against the already-saved credential.
-        const cred = await agentProviderCredentialsRepository.findByAgentAndProvider(agent.id, "litellm");
-        if (!cred?.encryptedKey) {
-          res.status(400).json({ success: false, error: "LiteLLM is not configured on this agent. Enter an API key first." });
-          return;
-        }
-        apiKey = await openProviderSecret(cred.vaultScope, cred.encryptedKey);
-        if (!baseUrl) baseUrl = cred.baseUrl ?? "";
+      if ((req.body as { apiKey?: string } | undefined)?.apiKey) {
+        res.status(400).json({ success: false, error: "Save the key first; it is never sent to the server in plain text." });
+        return;
       }
-
+      const cred = await agentProviderCredentialsRepository.findByAgentAndProvider(agent.id, "litellm");
+      if (!cred?.encryptedKey) {
+        res.status(400).json({ success: false, error: "LiteLLM is not configured on this agent. Save an API key first." });
+        return;
+      }
       try {
-        await assertLlmEndpointUsable(agent.orgId, "litellm", baseUrl || null);
+        await assertLlmEndpointUsable(agent.orgId, "litellm", cred.baseUrl ?? null);
       } catch (err) {
         if (!(err instanceof LlmEndpointNotApprovedError)) throw err;
         res.status(400).json({ success: false, error: err.message });
         return;
       }
-      const root = (baseUrl || CONFIG.litellmBaseUrl).replace(/\/+$/, "");
-      log.info(`[agents] litellm/models fetching ${root}/v1/models (keyLen=${apiKey.length}, source=${typedKey ? "typed" : "saved-cred"})`);
-      const upstream = await safeFetch(
-        `${root}/v1/models`,
-        { headers: { Authorization: `Bearer ${apiKey}`, "User-Agent": "xyne-claw-auth" } },
-        { timeoutMs: 20_000 },
-      );
-      if (!upstream.ok) {
-        const text = await upstream.text().catch(() => "");
-        log.warn(`[agents] litellm/models upstream ${upstream.status} at ${root}/v1/models: ${text.slice(0, 200)}`);
-        res.status(502).json({ success: false, error: `Models endpoint ${upstream.status}: ${text.slice(0, 200)}` });
-        return;
-      }
-
-      const payload = (await upstream.json()) as { data?: Array<{ id?: string }> };
-      const models = (payload.data ?? [])
-        .filter((m): m is { id: string } => Boolean(m.id))
-        .map((m) => ({ id: m.id, name: m.id }))
-        .sort((a, b) => a.name.localeCompare(b.name));
+      const models = (await listStoredModels({ orgId: agent.orgId, userId: requireRequester(req) }, "litellm", cred)).sort((a, b) => a.name.localeCompare(b.name));
       res.json({ success: true, data: models });
     } catch (err) {
       log.error("[agents] litellm/models error:", err);
-      res.status(500).json({ success: false, error: err instanceof Error ? err.message : "Failed to fetch models" });
+      res.status(502).json({ success: false, error: err instanceof Error ? err.message : "Failed to fetch models" });
     }
   },
 );
@@ -4562,9 +4078,8 @@ router.post(
 //   - Write (POST/PATCH/DELETE) → AGENT_OWNER or admin (requireAgentOwnerOrAdmin)
 //   - Read status (GET — never the decrypted key) → OWNER / CONTRIBUTOR / admin
 //     (requireAgentOwnerContributorOrAdmin)
-//   - The decrypted apiKey is NEVER returned by any endpoint; it is only ever
-//     decrypted in-process at dispatch time (webhook.ts / agent-chat.ts) and
-//     forwarded to xyne-claw inside the /run payload.
+//   - claw-auth never holds the key: it is typed into the browser, encrypted to the data plane
+//     and sealed there (credentials/obtain); runs name it by handle and the data plane opens it.
 //
 // Resolution precedence at session dispatch (see webhook.ts ≈ line 962):
 //   1. user's personal provider (userAgentConfig + userProviderCredentials)
@@ -4637,7 +4152,7 @@ router.post(
         res.status(400).json({ success: false, error: `provider must be one of: ${[...ALLOWED_PROVIDERS].join(", ")}` });
         return;
       }
-      const { name, agentIds, platform } = req.body as { name?: string; agentIds?: string[]; platform?: boolean };
+      const { name, agentIds, platform, sharedId: pendingSharedId, deviceSignature } = req.body as { name?: string; agentIds?: string[]; platform?: boolean; sharedId?: string; deviceSignature?: string };
       const targetAgentIds = Array.isArray(agentIds)
         ? agentIds.filter((a): a is string => typeof a === "string" && !!a.trim() && a !== agent.id)
         : [];
@@ -4667,19 +4182,30 @@ router.post(
           res.status(400).json({ success: false, error: `Agent's ${provider} credential has no key material — reconnect it first` });
           return;
         }
-        // Sealed for the agent; opened and sealed again for the shared row.
-        const secret = await openProviderSecret(agentCredentialScope(agent.orgId, agent.id, provider), raw.encryptedKey);
-        const shared = await sharedProviderCredentialRepository.create({
-          orgId: agent.orgId,
-          provider,
-          name: name?.trim() || `${provider} (shared from ${agent.slug})`,
-          model: raw.model,
-          baseUrl: raw.baseUrl,
-          authType: raw.authType,
-          reasoningEffort: raw.reasoningEffort,
-          ownerUserId: requesterId,
-        }, secret);
-        sharedId = shared.id;
+        // The data plane copies the agent's key to a new shared row, on the requester's device
+        // signature (op "share"); claw-auth never opens it. First call: the row is made and the
+        // browser gets what to sign; the second (with sharedId and the signature) copies.
+        const copied = await copyToShared({
+          actor: { orgId: agent.orgId, userId: requesterId },
+          from: agentCredentialScope(agent.orgId, agent.id, provider),
+          sharedId: pendingSharedId,
+          deviceSignature,
+          create: () => sharedProviderCredentialRepository.create({
+            orgId: agent.orgId,
+            provider,
+            name: name?.trim() || `${provider} (shared from ${agent.slug})`,
+            model: raw.model,
+            baseUrl: raw.baseUrl,
+            authType: raw.authType,
+            reasoningEffort: raw.reasoningEffort,
+            ownerUserId: requesterId,
+          }),
+        });
+        if (copied.status === "sign") {
+          res.json({ success: true, data: { needsSignature: true, sharedId: copied.sharedId, sign: copied.sign } });
+          return;
+        }
+        sharedId = copied.sharedId;
         // Convert the source agent's row into a binding (keeping its model/
         // effort as overrides) so no dedicated copy of the session survives.
         await agentProviderCredentialsRepository.bindShared(agent.id, provider, sharedId, {
@@ -4732,6 +4258,9 @@ router.post(
   },
 );
 
+/** The agent's save body: the shared one, naming the provider in the body. */
+const AgentSaveBody = SaveCredentialBody.extend({ provider: z.string().optional() });
+
 router.post(
   "/:slug/provider-credentials",
   requireAgentOwnerOrAdmin,
@@ -4739,17 +4268,14 @@ router.post(
     try {
       const agent = req.agentContext!.agent;
       const requesterId = getRequesterId(req);
-      const body = req.body as {
-        provider?: string;
-        apiKey?: string;
-        model?: string;
-        baseUrl?: string;
-        authType?: string;
-        reasoningEffort?: string | null;
-      };
-
+      const parsed = AgentSaveBody.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        res.status(400).json({ success: false, error: saveBodyError(parsed.error) });
+        return;
+      }
+      const body = parsed.data;
       const provider = (body.provider ?? "").trim();
-      const apiKey = (body.apiKey ?? "").trim();
+      const keyBox = body.key;
       const model = (body.model ?? "").trim() || null;
       const baseUrl = (body.baseUrl ?? "").trim() || null;
       // A custom provider baseUrl is fetched server-side at model-probe and at
@@ -4763,27 +4289,14 @@ router.post(
           return;
         }
       }
-      const authType = (body.authType ?? "").trim() || null;
-      const rawEffort = typeof body.reasoningEffort === "string" ? body.reasoningEffort.trim() : body.reasoningEffort;
-      let reasoningEffort: string | null;
-      if (rawEffort === undefined || rawEffort === null || rawEffort === "") {
-        reasoningEffort = null;
-      } else if (rawEffort !== "low" && rawEffort !== "medium" && rawEffort !== "high") {
-        res.status(400).json({ success: false, error: "reasoningEffort must be 'low', 'medium', or 'high'" });
-        return;
-      } else {
-        reasoningEffort = rawEffort;
-      }
+      const authType = body.authType ?? null;
+      const reasoningEffort = body.reasoningEffort || null;
 
       if (!provider || !ALLOWED_PROVIDERS.has(provider)) {
         res.status(400).json({
           success: false,
           error: `provider must be one of: ${[...ALLOWED_PROVIDERS].join(", ")}`,
         });
-        return;
-      }
-      if (authType && authType !== "api_key" && authType !== "oauth_token") {
-        res.status(400).json({ success: false, error: "authType must be 'api_key' or 'oauth_token'" });
         return;
       }
 
@@ -4811,61 +4324,46 @@ router.post(
         }
       }
 
-      // Allow model-only / baseUrl-only updates when the credential already
-      // exists (no apiKey supplied). The OAuth flow saves the bundle first
-      // with no model, then the UI calls back with the chosen model from the
-      // dropdown — we must not require apiKey for that follow-up update.
-      if (!apiKey && !existing) {
-        res.status(400).json({ success: false, error: "apiKey is required for the first save" });
+      // Model-only updates need no key (the OAuth flow saves the session first, then the UI sends
+      // the chosen model). The endpoint and auth type are sealed with the key, so changing either
+      // needs the key again.
+      if (!keyBox && !existing) {
+        res.status(400).json({ success: false, error: "A key is required for the first save" });
+        return;
+      }
+      const fields = {
+        model,
+        // A new key goes to exactly the endpoint this request names (the box must name the same
+        // one, the data plane checks); without a key the saved one stays.
+        baseUrl: keyBox ? baseUrl : baseUrl ?? existing?.baseUrl ?? null,
+        authType: authType ?? existing?.authType ?? null,
+        reasoningEffort: body.reasoningEffort === undefined ? existing?.reasoningEffort ?? null : reasoningEffort,
+        ...(requesterId ? { createdByUserId: requesterId } : {}),
+      };
+      if (!keyBox && existing && (fields.baseUrl !== existing.baseUrl || fields.authType !== existing.authType)) {
+        res.status(400).json({ success: false, error: "Changing the endpoint or auth type needs the key again" });
         return;
       }
 
-      if (apiKey && providerNeedsKey(provider) && endpointStatus === "approved") {
-        const verification = await verifyProviderCredential(
-          {
-            orgId: agent.orgId,
-            provider,
-            apiKey,
-            baseUrl: baseUrl ?? existing?.baseUrl ?? null,
-            authType: authType ?? existing?.authType ?? null,
-          },
-          CONFIG.litellmBaseUrl,
-        );
-        if (!verification.ok) {
-          res
-            .status(verification.kind === "rejected" ? 400 : 502)
-            .json({ success: false, error: verification.message });
-          return;
-        }
-        if (!modelServedBy(verification.models, model ?? existing?.model ?? null)) {
-          res.status(400).json({
-            success: false,
-            error: `This key cannot serve the model "${model ?? existing?.model}". Pick one it has access to.`,
-          });
-          return;
-        }
-      }
-
-      if (apiKey) {
-        // Sealed by the vault for this agent (the repository; provider-credential-vault.ts).
-        await agentProviderCredentialsRepository.upsert(agent.id, provider, {
-          model,
-          baseUrl,
-          authType,
-          reasoningEffort,
-          ...(requesterId ? { createdByUserId: requesterId } : {}),
-        }, apiKey);
-      } else {
-        // Update metadata only — the stored key is kept (sealed again by the
-        // repository when baseUrl or authType change, both sealed with it).
-        // Useful for: pick model from dropdown after OAuth, rename baseUrl, etc.
-        await agentProviderCredentialsRepository.upsert(agent.id, provider, {
-          model,
-          baseUrl: baseUrl ?? existing!.baseUrl,
-          authType: authType ?? existing!.authType,
-          reasoningEffort: rawEffort === undefined ? existing!.reasoningEffort : reasoningEffort,
-          ...(requesterId ? { createdByUserId: requesterId } : {}),
+      if (keyBox) {
+        const verification = await saveTypedKey({
+          actor: { orgId: agent.orgId, userId: requesterId ?? "" },
+          credential: agentCredentialScope(agent.orgId, agent.id, provider),
+          provider,
+          authType: fields.authType,
+          baseUrl: fields.baseUrl,
+          box: keyBox,
+          model: model ?? existing?.model ?? null,
+          // A key for an endpoint still waiting for approval is saved but not sent anywhere yet.
+          check: providerNeedsKey(provider) && endpointStatus === "approved",
+          write: (sealed) => agentProviderCredentialsRepository.upsert(agent.id, provider, fields, sealed),
         });
+        if (!verification.ok) {
+          res.status(verification.kind === "rejected" ? 400 : 502).json({ success: false, error: verification.message });
+          return;
+        }
+      } else {
+        await agentProviderCredentialsRepository.upsert(agent.id, provider, fields);
       }
 
       await writeAuditLog({
@@ -4882,7 +4380,7 @@ router.post(
           model,
           baseUrl,
           authType,
-          reasoningEffort: rawEffort === undefined ? existing?.reasoningEffort ?? null : reasoningEffort,
+          reasoningEffort: body.reasoningEffort === undefined ? existing?.reasoningEffort ?? null : reasoningEffort,
           configured: true,
           baseUrlStatus: endpointStatus,
           ...(endpointStatus === "pending" ? { message: "Saved. This endpoint is used once an admin of your org approves it." } : {}),
@@ -4891,6 +4389,35 @@ router.post(
     } catch (err) {
       log.error("[agents] set provider-credentials error:", err);
       res.status(500).json({ success: false, error: "Internal server error" });
+    }
+  },
+);
+
+// What the browser encrypts a typed key to (the data plane's intake key) and for (the agent's
+// row: owner, path, kind), and signs. The key never comes here.
+const AgentIntakeParams = z.object({ provider: z.string().refine((p) => ALLOWED_PROVIDERS.has(p), "invalid provider") });
+
+router.get(
+  "/:slug/provider-credentials/:provider/intake",
+  requireAgentOwnerOrAdmin,
+  async (req: Request<{ slug: string; provider: string }>, res: Response) => {
+    try {
+      const agent = req.agentContext!.agent;
+      const params = AgentIntakeParams.safeParse(req.params);
+      if (!params.success) {
+        res.status(400).json({ success: false, error: "invalid provider" });
+        return;
+      }
+      const query = IntakeQuery.safeParse(req.query);
+      if (!query.success) {
+        res.status(400).json({ success: false, error: "authType must be 'api_key' or 'oauth_token'" });
+        return;
+      }
+      const { provider } = params.data;
+      res.json({ success: true, data: await credentialIntake(agentCredentialScope(agent.orgId, agent.id, provider), provider, query.data.authType ?? null) });
+    } catch (err) {
+      log.error("[agents] provider-credentials intake error:", err);
+      res.status(dataPlaneStatus(err)).json({ success: false, error: "Keys can't be saved right now" });
     }
   },
 );
@@ -4913,12 +4440,13 @@ router.post(
         return;
       }
 
-      const stored = await openProviderSecret(cred.vaultScope, cred.encryptedKey);
-      const apiKey = bearerOf(provider, stored);
-      const verification = await verifyProviderCredential(
-        { orgId: cred.vaultScope.org, provider, apiKey, baseUrl: cred.baseUrl, authType: cred.authType },
-        CONFIG.litellmBaseUrl,
-      );
+      const verification = await verifyStoredCredential({
+        actor: { orgId: agent.orgId, userId: requireRequester(req) },
+        credential: cred.vaultScope,
+        provider,
+        baseUrl: cred.baseUrl,
+        authType: cred.authType,
+      });
 
       if (!verification.ok) {
         res.json({

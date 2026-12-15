@@ -22,7 +22,8 @@ const callMessage = z.object({
   id: z.string(),
   callId: z.string(),
   participantId: z.string(),
-  message: z.string(),
+  /** Sealed (CallMessage.message): opened as the answer goes out. */
+  message: unreadableString(),
   createdAt: dateish,
   displayName: z.string(),
   isExternal: z.boolean(),

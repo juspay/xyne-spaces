@@ -1,4 +1,4 @@
-import type { DecideQuestion } from "xyne-claw-shared";
+import type { DecideQuestion, WebEgressFinding, WebEgressJudge } from "xyne-claw-shared";
 import { CONFIG } from "../config.js";
 import { errMsg } from "../lib/errors.js";
 import { runtimeAuthHeaders, serviceCallsConfigured } from "../lib/internal-call.js";
@@ -50,6 +50,25 @@ export async function tryChecksViaClaw(req: {
     return { ok: false, status: 502, error: "xor try failed — claw did not answer" };
   }
 }
+
+/** Jev for webfetch: the runtime judges it with web-search's judge and key. Any failure means "could not answer". */
+export const judgeWebEgressViaClaw: WebEgressJudge = async (texts, kind, timeoutMs) => {
+  if (!serviceCallsConfigured()) return null;
+  const url = `${CONFIG.xyneClawUrl.replace(/\/$/, "")}/web-egress/judge`;
+  try {
+    const res = await internalFetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...runtimeAuthHeaders("POST", url) },
+      body: JSON.stringify({ texts, kind, timeoutMs }),
+      signal: AbortSignal.timeout(timeoutMs + 1_000),
+    });
+    const data = (await res.json().catch(() => ({}))) as { findings?: Array<WebEgressFinding | null> };
+    return res.ok && data.findings?.length === texts.length ? data.findings : null;
+  } catch (err) {
+    logger.warn("[xor-try-client] web egress judge failed", { err: errMsg(err) });
+    return null;
+  }
+};
 
 export interface EvalModelSummary {
   model: string;

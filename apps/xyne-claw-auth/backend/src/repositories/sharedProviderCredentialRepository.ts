@@ -5,25 +5,19 @@
  * Why: per-agent copies of one ChatGPT-account OAuth bundle invalidate each
  * other (every re-auth/refresh of one copy revokes the others' sessions —
  * the 2026-07-14 "codex not working" incident). A shared row means exactly
- * one live provider session per credential; OAuth refresh persists back HERE.
+ * one live provider session per credential; the data plane's OAuth refresh persists back HERE.
  *
- * Admin-managed (routes/admin.ts). The key is sealed by the vault for the row's
- * org and owner (provider-credential-vault.ts); every shared credential has both.
+ * Admin-managed (routes/admin.ts). The key is sealed by the data plane (through the vault) for
+ * the row's org and owner; claw-auth stores the ciphertext and never opens it.
  */
 
 import type { SharedProviderCredential } from "@prisma/client";
 import { prisma } from "../db.js";
-import { sharedCredentialScope, type CredentialFields, type CredentialScope } from "../lib/provider-credential-scope.js";
+import { sharedCredentialScope, type CredentialScope } from "../lib/provider-credential-scope.js";
 
 export type EffectiveSharedCredRow = SharedProviderCredential & { vaultScope: CredentialScope };
 
 const effective = (row: SharedProviderCredential | null): EffectiveSharedCredRow | null => (row ? { ...row, vaultScope: sharedCredentialScope(row) } : null);
-
-/** Seal `secret` for the shared row `row` (sealed with its baseUrl and authType). */
-async function sealFor(row: { id: string; orgId: string; ownerUserId: string; provider: string }, secret: string, p: CredentialFields) {
-  const { sealProviderSecret } = await import("../lib/provider-credential-vault.js");
-  return sealProviderSecret(sharedCredentialScope(row), row.provider, secret, p);
-}
 
 export const sharedProviderCredentialRepository = {
   findById: async (id: string): Promise<EffectiveSharedCredRow | null> =>
@@ -41,8 +35,11 @@ export const sharedProviderCredentialRepository = {
       orderBy: [{ provider: "asc" }, { name: "asc" }],
     }),
 
-  /** A new shared credential holding `secret`, sealed for it (its id is part of the scope). */
-  create: async (data: {
+  /**
+   * A new shared credential with no key yet: its id is part of the vault scope, so the data plane
+   * seals the key for it afterwards (credentials/copy or obtain) and writeSealed stores it.
+   */
+  create: (data: {
     orgId: string;
     provider: string;
     name: string;
@@ -51,27 +48,11 @@ export const sharedProviderCredentialRepository = {
     authType: string | null;
     reasoningEffort: string | null;
     ownerUserId: string;
-  }, secret: string) => {
-    const row = await prisma.sharedProviderCredential.create({ data: { ...data, encryptedKey: null, iv: null, authTag: null } });
-    return prisma.sharedProviderCredential.update({ where: { id: row.id }, data: await sealFor(row, secret, data) });
-  },
+  }) => prisma.sharedProviderCredential.create({ data: { ...data, encryptedKey: null, iv: null, authTag: null } }),
 
-  /** OAuth-refresh write-back: rotate the stored bundle in place. */
-  persistBundle: async (id: string, secret: string) => {
-    const row = await prisma.sharedProviderCredential.findUniqueOrThrow({ where: { id } });
-    return prisma.sharedProviderCredential.update({ where: { id }, data: await sealFor(row, secret, row) });
-  },
-
-  /** Replace key material + auth metadata (adopt/re-auth path). */
-  updateCredential: async (
-    id: string,
-    fields: { authType: string | null; model?: string | null; baseUrl?: string | null; reasoningEffort?: string | null },
-    secret: string,
-  ) => {
-    const row = await prisma.sharedProviderCredential.findUniqueOrThrow({ where: { id } });
-    const p = { baseUrl: fields.baseUrl !== undefined ? fields.baseUrl : row.baseUrl, authType: fields.authType };
-    return prisma.sharedProviderCredential.update({ where: { id }, data: { ...fields, ...(await sealFor(row, secret, p)) } });
-  },
+  /** Auth metadata beside a key the data plane sealed for this row (adopt / re-auth path). */
+  updateFields: (id: string, fields: { authType?: string | null; model?: string | null; baseUrl?: string | null; reasoningEffort?: string | null; ownerUserId?: string }) =>
+    prisma.sharedProviderCredential.update({ where: { id }, data: fields }),
 
   delete: (id: string) => prisma.sharedProviderCredential.delete({ where: { id } }),
 

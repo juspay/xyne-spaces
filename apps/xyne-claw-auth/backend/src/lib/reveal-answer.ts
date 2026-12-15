@@ -8,12 +8,17 @@
  * the model's text and tool-call arguments, and the MCP output claw-auth itself served. A
  * marker for an input or for what the runtime put (sandbox output) stays as it is.
  *
+ * An MCP result's metadata (citation records, a write waiting for approval, generated files,
+ * debug) reaches the runtime sealed as JSON, `{ sealedJson: marker }`: it only carries them. They
+ * are opened here too, in every run, one encrypted to the browser included: claw-auth acts on
+ * them (approval cards, files, the tool card's sources), as it did when they came plain.
+ *
  * One writer: the result is still the runtime's, sent once; this only replaces markers in it.
  */
 
 import type { NextFunction, Request, Response } from "express";
 import { z } from "zod";
-import { sanitizeCitations } from "xyne-claw-shared";
+import { citationIconKey, isSealedJson, sanitizeCitations, type Citation } from "xyne-claw-shared";
 import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
 import { dataPlaneRunFor, isTransitRun, revealRefs } from "./data-plane.js";
@@ -35,6 +40,78 @@ function fill(v: unknown, texts: Record<string, string>): unknown {
   return v;
 }
 
+/** The texts of `ids` in `sessionId`'s data-plane run; null when the session has none. */
+async function revealed(sessionId: string | undefined, ids: string[]): Promise<Record<string, string> | null> {
+  const runId = sessionId ? await dataPlaneRunFor(sessionId) : null;
+  if (!runId) return null;
+  const texts: Record<string, string> = {};
+  for (let i = 0; i < ids.length; i += MAX_REFS) Object.assign(texts, await revealRefs(runId, ids.slice(i, i + MAX_REFS)));
+  return texts;
+}
+
+const ONE_MARKER = /^⟦ref:(r_[0-9a-f]{24})⟧$/;
+
+function sealedIds(v: unknown, out: Set<string>): Set<string> {
+  if (isSealedJson(v)) {
+    const id = ONE_MARKER.exec(v.sealedJson)?.[1];
+    if (id) out.add(id);
+  } else if (Array.isArray(v)) v.forEach((x) => sealedIds(x, out));
+  else if (v && typeof v === "object") Object.values(v).forEach((x) => sealedIds(x, out));
+  return out;
+}
+
+function fillSealed(v: unknown, texts: Record<string, string>): unknown {
+  if (isSealedJson(v)) {
+    const text = texts[ONE_MARKER.exec(v.sealedJson)?.[1] ?? ""];
+    if (text === undefined) return v;
+    try {
+      return JSON.parse(text) as unknown;
+    } catch {
+      return v;
+    }
+  }
+  if (Array.isArray(v)) return v.map((x) => fillSealed(x, texts));
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fillSealed(x, texts)]));
+  return v;
+}
+
+/** The brand-icon key on each opened citation, as the runtime stamps its own (claw citations.ts). */
+function stampIconKeys(v: unknown): void {
+  if (Array.isArray(v)) return v.forEach(stampIconKeys);
+  if (!v || typeof v !== "object") return;
+  const citations = (v as { citations?: unknown }).citations;
+  if (Array.isArray(citations)) {
+    for (const c of citations) {
+      if (!c || typeof c !== "object" || isSealedJson(c)) continue;
+      const citation = c as Citation;
+      if (!citation.iconKey) {
+        const key = citationIconKey(citation);
+        if (key) citation.iconKey = key;
+      }
+    }
+  }
+  Object.values(v).forEach(stampIconKeys);
+}
+
+/**
+ * `payload` with its sealed MCP metadata opened from `sessionId`'s data-plane run. Returned as
+ * is when it has none. Throws when the data plane can't answer, so a callback can be retried.
+ */
+export async function openSealedJson<T>(sessionId: string | undefined, payload: T): Promise<T> {
+  const ids = [...sealedIds(payload, new Set())];
+  if (ids.length === 0) return payload;
+  const texts = await revealed(sessionId, ids);
+  if (!texts) {
+    log.warn(`[reveal-answer] ${ids.length} sealed item(s) but no data-plane run for session=${sessionId ?? "?"}`);
+    return payload;
+  }
+  const missing = ids.length - Object.keys(texts).length;
+  if (missing > 0) log.warn(`[reveal-answer] ${missing} of ${ids.length} sealed item(s) not opened session=${sessionId}`);
+  const out = fillSealed(payload, texts) as T;
+  stampIconKeys(out);
+  return out;
+}
+
 /**
  * `payload` with its markers filled from `sessionId`'s data-plane run. Returned as is when it
  * has none. Throws when the data plane can't answer, so a callback can be retried.
@@ -42,13 +119,11 @@ function fill(v: unknown, texts: Record<string, string>): unknown {
 export async function revealAnswer<T>(sessionId: string | undefined, payload: T): Promise<T> {
   const ids = markerIds(payload);
   if (ids.length === 0) return payload;
-  const runId = sessionId ? await dataPlaneRunFor(sessionId) : null;
-  if (!runId) {
+  const texts = await revealed(sessionId, ids);
+  if (!texts) {
     log.warn(`[reveal-answer] ${ids.length} marker(s) but no data-plane run for session=${sessionId ?? "?"}`);
     return payload;
   }
-  const texts: Record<string, string> = {};
-  for (let i = 0; i < ids.length; i += MAX_REFS) Object.assign(texts, await revealRefs(runId, ids.slice(i, i + MAX_REFS)));
   const missing = ids.length - Object.keys(texts).length;
   if (missing > 0) log.warn(`[reveal-answer] ${missing} of ${ids.length} marker(s) not revealed session=${sessionId}`);
   return fill(payload, texts) as T;
@@ -104,7 +179,8 @@ function withUnfinished<T>(payload: T, unfinished: ReplyDelta[]): T {
 
 /** The run's result as it is stored and forwarded: stopped words added, markers filled, citations checked. */
 export async function finishAnswer<T>(sessionId: string | undefined, payload: T): Promise<T> {
-  let out = payload;
+  // Sealed MCP metadata opens in every run (pending actions, files, sources).
+  let out = await openSealedJson(sessionId, payload);
   // The data plane sends a stopped block's words as markers: add them before filling.
   if (sessionId && Stopped.safeParse(out).success) {
     out = withUnfinished(out, await takeUnfinished(sessionId).catch(() => []));
@@ -114,8 +190,8 @@ export async function finishAnswer<T>(sessionId: string | undefined, payload: T)
   return sanitizeAnswer(await revealAnswer(sessionId, out));
 }
 
-/** A runtime post (a result, a progress update): the session it names, and its tool card. */
-const RuntimePost = z.object({ sessionId: z.string().optional().catch(undefined), toolInvocation: z.unknown().optional() });
+/** A runtime post (a result, a progress update): the session it names, its tool card and file. */
+const RuntimePost = z.object({ sessionId: z.string().optional().catch(undefined), toolInvocation: z.unknown().optional(), attachment: z.unknown().optional() });
 
 /** For a result route: fill the body's markers before the handler reads it; 503 so the runtime retries. */
 export async function revealAnswerBody(req: Request, res: Response, next: NextFunction): Promise<void> {
@@ -129,22 +205,41 @@ export async function revealAnswerBody(req: Request, res: Response, next: NextFu
   }
 }
 
-/** A tool card: filled when the data plane answers, else kept with its markers. Never throws. */
+/**
+ * A tool card or a file: its sealed metadata opened and, outside a transit run, its markers
+ * filled when the data plane answers; else kept as it came. Never throws.
+ */
 export async function revealProgress<T>(sessionId: string | undefined, payload: T): Promise<T> {
   try {
-    if (sessionId && (await isTransitRun(sessionId))) return payload;
-    return await revealAnswer(sessionId, payload);
+    const opened = await openSealedJson(sessionId, payload);
+    if (sessionId && (await isTransitRun(sessionId))) return opened;
+    return await revealAnswer(sessionId, opened);
   } catch (err) {
     log.warn(`[reveal-answer] tool card not revealed session=${sessionId ?? "?"}: ${errMsg(err)}`);
     return payload;
   }
 }
 
-/** For a progress route: fill the tool card in the body; progress is never held up by it. */
+/** For a progress route: fill the tool card and open the file in the body; progress is never held up by it. */
 export async function revealProgressBody(req: Request, _res: Response, next: NextFunction): Promise<void> {
   const post = RuntimePost.safeParse(req.body).data;
   if (post?.toolInvocation !== undefined) {
     (req.body as { toolInvocation: unknown }).toolInvocation = await revealProgress(post.sessionId, post.toolInvocation);
   }
+  if (post?.attachment !== undefined) {
+    (req.body as { attachment: unknown }).attachment = await revealProgress(post.sessionId, post.attachment);
+  }
   next();
+}
+
+/** For a route that stores what the runtime reports and reads no answer (a delegated run's finish): open its sealed metadata. */
+export async function openSealedBody(req: Request, res: Response, next: NextFunction): Promise<void> {
+  const sessionId = RuntimePost.safeParse(req.body).data?.sessionId;
+  try {
+    req.body = await openSealedJson(sessionId, req.body as unknown);
+    next();
+  } catch (err) {
+    log.error(`[reveal-answer] sealed metadata not opened session=${sessionId ?? "?"}: ${errMsg(err)}`);
+    res.status(503).json({ success: false, error: "Could not read the run from the data plane" });
+  }
 }

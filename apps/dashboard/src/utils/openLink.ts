@@ -3,6 +3,7 @@ import { detectReactNativeWebView, reactNativeBridge } from './reactNativeBridge
 import { browserPanelActor } from '../machines/browserPanelMachine';
 import { isCallWindowRoute } from './callWindow';
 import { logger, Event } from './logger';
+import { artifactPanelTakesLinks, openUrlInArtifactPanel } from './artifactOpenMode';
 
 const LINK_OPEN_EXTERNAL_KEY = 'xyne:link-open-external-default';
 
@@ -54,7 +55,7 @@ export interface OpenLinkOpts {
 export const linkOpenPrefIsRelevant = (): boolean => isElectronApp() || detectReactNativeWebView();
 
 const wantsExternal = (event?: MouseLike | null, opts?: OpenLinkOpts): boolean => {
-  const externalDefault = getLinkOpenExternalDefault();
+  const externalDefault = !artifactPanelTakesLinks() && getLinkOpenExternalDefault();
   const modifier = !!(event?.metaKey || event?.ctrlKey);
 
   return opts?.force ? opts.force === 'external' : externalDefault !== modifier;
@@ -96,6 +97,7 @@ const openExternal = (url: string): void => {
 };
 
 const openInApp = (url: string): void => {
+  if (openUrlInArtifactPanel(url)) return;
   // The browser panel is mounted by the main window only. A window an SDLC item
   // opened in has this actor with no panel behind it, so sending to it would
   // drop the link on the floor. window.open reaches Electron's window-open

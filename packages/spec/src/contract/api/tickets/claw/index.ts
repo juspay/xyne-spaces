@@ -431,7 +431,8 @@ export const claw = route('/claw', {
         z.object({
           category: z.string(),
           color: z.string().nullish(),
-          tags: z.array(z.object({ tag: z.string(), reason: z.string().nullish() })),
+          /** `reason` is sealed (Tag.reason). */
+          tags: z.array(z.object({ tag: z.string(), reason: unreadableString().nullish() })),
           configOptions: z
             .object({
               method: z.string().nullish(),

@@ -88,7 +88,11 @@ type DbRow<M extends Prisma.ModelName, A = object> = Prisma.Result<Extended[Key<
 
 // One per sealed model: `DbTicket` is a ticket row, `DbTicket<{ include: { ... } }>` one read with
 // relations. Models without sealed columns keep Prisma's own types.
+export type DbAgentToolsMapping<A = object> = DbRow<'AgentToolsMapping', A>;
+// No sealed column of its own; its agentToolsMappings include is sealed.
+export type DbAgent<A = object> = DbRow<'Agent', A>;
 export type DbCall<A = object> = DbRow<'Call', A>;
+export type DbCallMessage<A = object> = DbRow<'CallMessage', A>;
 export type DbCanvas<A = object> = DbRow<'Canvas', A>;
 export type DbCanvasComment<A = object> = DbRow<'CanvasComment', A>;
 export type DbCanvasCommentThread<A = object> = DbRow<'CanvasCommentThread', A>;
@@ -106,31 +110,40 @@ export type DbDraftMessage<A = object> = DbRow<'DraftMessage', A>;
 export type DbEmailChannelPreference<A = object> = DbRow<'EmailChannelPreference', A>;
 export type DbEmailDraft<A = object> = DbRow<'EmailDraft', A>;
 export type DbEmailSignature<A = object> = DbRow<'EmailSignature', A>;
+export type DbExecutionItem<A = object> = DbRow<'ExecutionItem', A>;
+export type DbExecutionRunLog<A = object> = DbRow<'ExecutionRunLog', A>;
 export type DbImpact<A = object> = DbRow<'Impact', A>;
 export type DbLink<A = object> = DbRow<'Link', A>;
 export type DbMessage<A = object> = DbRow<'Message', A>;
 export type DbMessageArtifact<A = object> = DbRow<'MessageArtifact', A>;
 export type DbMessageAttachment<A = object> = DbRow<'MessageAttachment', A>;
 export type DbRCA<A = object> = DbRow<'RCA', A>;
+export type DbRecurringCallSeries<A = object> = DbRow<'RecurringCallSeries', A>;
 export type DbRole<A = object> = DbRow<'Role', A>;
 export type DbScheduledMessage<A = object> = DbRow<'ScheduledMessage', A>;
+export type DbSdlcItemComment<A = object> = DbRow<'SdlcItemComment', A>;
 export type DbSdlcTrack<A = object> = DbRow<'SdlcTrack', A>;
 export type DbSubTicket<A = object> = DbRow<'SubTicket', A>;
+export type DbSummaryTemplate<A = object> = DbRow<'SummaryTemplate', A>;
+export type DbTag<A = object> = DbRow<'Tag', A>;
 export type DbTicket<A = object> = DbRow<'Ticket', A>;
 export type DbTicketDescription<A = object> = DbRow<'TicketDescription', A>;
 export type DbUser<A = object> = DbRow<'User', A>;
+export type DbUserPreference<A = object> = DbRow<'UserPreference', A>;
+export type DbUserSkill<A = object> = DbRow<'UserSkill', A>;
+export type DbWorkspaceJoinRequest<A = object> = DbRow<'WorkspaceJoinRequest', A>;
 export type DbUserPresence<A = object> = DbRow<'UserPresence', A>;
 export type DbWorkspace<A = object> = DbRow<'Workspace', A>;
 
 /** Every sealed model has its name above: a model added to SEALED_COLUMNS without one fails here. */
 type Named = {
-  Call: DbCall; Canvas: DbCanvas; CanvasComment: DbCanvasComment; CanvasCommentThread: DbCanvasCommentThread;
+  AgentToolsMapping: DbAgentToolsMapping; Call: DbCall; CallMessage: DbCallMessage; Canvas: DbCanvas; CanvasComment: DbCanvasComment; CanvasCommentThread: DbCanvasCommentThread;
   Channel: DbChannel; ChannelUserStatus: DbChannelUserStatus; COE: DbCOE; Collection: DbCollection;
   Conversation: DbConversation; Dashboard: DbDashboard; DynamicDashboard: DbDynamicDashboard; Recap: DbRecap; SurfaceNudge: DbSurfaceNudge; DelayedMessage: DbDelayedMessage; DraftMessage: DbDraftMessage;
   EmailChannelPreference: DbEmailChannelPreference; EmailDraft: DbEmailDraft; EmailSignature: DbEmailSignature;
-  Impact: DbImpact; Link: DbLink; Message: DbMessage; MessageArtifact: DbMessageArtifact;
-  MessageAttachment: DbMessageAttachment; RCA: DbRCA; Role: DbRole; ScheduledMessage: DbScheduledMessage;
-  SdlcTrack: DbSdlcTrack; SubTicket: DbSubTicket; Ticket: DbTicket; TicketDescription: DbTicketDescription;
-  User: DbUser; UserPresence: DbUserPresence; Workspace: DbWorkspace;
+  ExecutionItem: DbExecutionItem; ExecutionRunLog: DbExecutionRunLog; Impact: DbImpact; Link: DbLink; Message: DbMessage; MessageArtifact: DbMessageArtifact;
+  MessageAttachment: DbMessageAttachment; RCA: DbRCA; RecurringCallSeries: DbRecurringCallSeries; Role: DbRole; ScheduledMessage: DbScheduledMessage;
+  SdlcItemComment: DbSdlcItemComment; SdlcTrack: DbSdlcTrack; SubTicket: DbSubTicket; SummaryTemplate: DbSummaryTemplate; Tag: DbTag; Ticket: DbTicket; TicketDescription: DbTicketDescription;
+  User: DbUser; UserPreference: DbUserPreference; UserSkill: DbUserSkill; WorkspaceJoinRequest: DbWorkspaceJoinRequest; UserPresence: DbUserPresence; Workspace: DbWorkspace;
 };
 export const SEALED_MODELS_NAMED: [Exclude<SealedModel, keyof Named>] extends [never] ? true : never = true;

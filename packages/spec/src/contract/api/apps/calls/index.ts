@@ -47,11 +47,12 @@ export const calls = route('/calls', {
         name: z.string(),
         workspaceId: z.string(),
         visibility: z.string(),
-        autoTriggerPrompt: z.string().nullable(),
+        /** Sealed (SummaryTemplate.autoTriggerPrompt / systemPrompt). */
+        autoTriggerPrompt: unreadableString().nullable(),
         // The sections are the template's own JSON document (any shape), so they stay open.
         sections: z.unknown(),
         version: z.number(),
-        systemPrompt: z.string(),
+        systemPrompt: unreadableString(),
         defaultOutlet: z.string(),
         createdBy: z.string(),
         createdAt: z.union([z.date(), z.string()]),
@@ -128,7 +129,7 @@ export const calls = route('/calls', {
       call: z.object({
         callId: z.string(),
         title: unreadableString().nullable(),
-        description: z.string().nullable(),
+        description: unreadableString().nullable(),
         status: z.string(),
         callType: z.string(),
         callOrigin: z.string(),

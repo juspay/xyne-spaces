@@ -65,10 +65,10 @@ const FILTERED_MESSAGE_TABLES: TableName[] = ['Message', 'Conversation', 'Channe
 async function analyticsNumbers<T extends Record<string, number>>(
   client: AnalyticsClient,
   tables: TableName[],
-  reason: string,
+  purpose: string,
   sql: Prisma.Sql,
 ): Promise<T[]> {
-  const rows = await rawQuery(tables, reason, () => client.$queryRaw<Array<{ [column: string]: RawNumber }>>(sql));
+  const rows = await rawQuery(tables, purpose, () => client.$queryRaw<Array<{ [column: string]: RawNumber }>>(sql));
   return rows.map(row => {
     const out: Record<string, number> = {};
     for (const [key, value] of Object.entries(row)) {

@@ -130,13 +130,31 @@ export function AgentKeysDialog({
   const submit = async (): Promise<void> => {
     if (!form || !canSubmit) return;
     setSaveError(null);
+    const typedKey = form.apiKey.trim();
+    // With custom endpoints off the field is disabled: send none, so the provider's own endpoint is used.
+    const baseUrl = customEndpoints ? form.baseUrl.trim() : '';
+    // The endpoint and key type are sealed with the key: without a new key they
+    // can't change, so ask for the key instead of letting the save fail.
+    const saved = configured.find(entry => entry.provider === form.provider);
+    if (saved && !typedKey) {
+      const baseUrlChanged = customEndpoints && baseUrl !== (saved.baseUrl ?? '');
+      const authTypeChanged = form.authType !== (saved.authType ?? 'api_key');
+      if (baseUrlChanged || authTypeChanged) {
+        setSaveError(
+          `Type the key again to change the ${baseUrlChanged ? 'base URL' : 'key type'}.`,
+        );
+        return;
+      }
+    }
     const failure = await save({
       provider: form.provider,
-      ...(form.apiKey.trim() ? { apiKey: form.apiKey.trim() } : {}),
       ...(form.model.trim() ? { model: form.model.trim() } : {}),
-      // With custom endpoints off the field is disabled: send none, so the provider's own endpoint is used.
-      ...(customEndpoints && form.baseUrl.trim() ? { baseUrl: form.baseUrl.trim() } : {}),
-      authType: form.authType,
+      // Endpoint and key type travel only with a new key (they are sealed with it).
+      ...(typedKey
+        ? { apiKey: typedKey, ...(baseUrl ? { baseUrl } : {}), authType: form.authType }
+        : saved
+          ? {}
+          : { authType: form.authType }),
       ...(supportsReasoning(form.provider)
         ? { reasoningEffort: form.reasoningEffort === '' ? null : form.reasoningEffort }
         : {}),

@@ -49,14 +49,16 @@ async function liveCallOf(
 export const sendCallChatMessage = controller(
   api.calls.chat.send,
   { invalidRequest: () => new ContractError(400, { error: 'message is required' }) },
-  async ({ params, body, user }, reply) => {
+  async ({ params, body, derived, user }, reply) => {
     const live = await liveCallOf(params.externalId, user);
     if (live.ended) return { status: 'ended' as const };
     const { callId, userId } = live;
     try {
+      // The message is sealed: decided on its facts (no facts = empty). The client trims it.
       const { message } = body;
-      if (message.trim().length === 0) throw new ContractError(400, { error: 'message is required' });
-      if (message.length > 4000) throw new ContractError(400, { error: 'message must be 4000 characters or fewer' });
+      const facts = derived?.fields.message;
+      if (!facts || facts.textIsEmpty) throw new ContractError(400, { error: 'message is required' });
+      if (facts.rawLength > 4000) throw new ContractError(400, { error: 'message must be 4000 characters or fewer' });
 
       const participant = await db.callParticipant.findFirst({
         where: { userId, callId },
@@ -78,7 +80,7 @@ export const sendCallChatMessage = controller(
       const created = await repositories.callMessages.create({
         callId,
         participantId: userId,
-        message: message.trim(),
+        message,
       });
 
       reply.status(201);

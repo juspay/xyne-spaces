@@ -1,7 +1,8 @@
 import { Router, type Request, type Response } from "express";
 import { sealMcpCredentials } from "../lib/mcp-credential-vault.js";
 import { resolveConnectorDefinition } from "../mcp/connector-definitions.js";
-import { openProviderSecret, agentCredentialScope } from "../lib/provider-credential-vault.js";
+import { agentCredentialScope } from "../lib/provider-credential-vault.js";
+import { copyToShared } from "../lib/model-credential-flows.js";
 import { errMsg } from "../lib/errors.js";
 import { asyncHandler, ok, badRequest, forbidden, notFound, conflict, HttpError } from "../lib/http.js";
 import { requireClawAdmin, getRequesterId, getOrgId, isClawAdmin, isOrgAdmin, hasSearchEvalAccess , requireRequester} from "../middleware/agent-acl.js";
@@ -583,7 +584,7 @@ router.get("/provider-credentials", requireClawAdmin, asyncHandler(async (req: R
  *  the provider on one agent via the existing UI, then promote + bind others. */
 router.post("/provider-credentials/promote", requireClawAdmin, asyncHandler(async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req)!;
-  const { agentId, provider, name, platform } = req.body as { agentId?: string; provider?: string; name?: string; platform?: boolean };
+  const { agentId, provider, name, platform, sharedId, deviceSignature } = req.body as { agentId?: string; provider?: string; name?: string; platform?: boolean; sharedId?: string; deviceSignature?: string };
   if (!agentId || !provider || !name?.trim()) throw badRequest("agentId, provider and name are required");
   if (!SHAREABLE_PROVIDERS.has(provider)) throw badRequest(`provider must be one of: ${[...SHAREABLE_PROVIDERS].join(", ")}`);
   const agent = await prisma.agent.findUnique({ where: { id: agentId }, select: { id: true, orgId: true, slug: true } });
@@ -595,18 +596,30 @@ router.post("/provider-credentials/promote", requireClawAdmin, asyncHandler(asyn
   });
   if (!raw?.encryptedKey || raw.sharedCredentialId) throw badRequest("Agent has no dedicated credential for this provider to promote");
   if (platform) throw badRequest("A shared credential belongs to one org");
-  // Sealed for the agent; opened and sealed again for the shared row.
-  const secret = await openProviderSecret(agentCredentialScope(agent.orgId, agent.id, provider), raw.encryptedKey);
-  const shared = await sharedProviderCredentialRepository.create({
-    orgId: agent.orgId,
-    provider,
-    name: name.trim(),
-    model: raw.model,
-    baseUrl: raw.baseUrl,
-    authType: raw.authType,
-    reasoningEffort: raw.reasoningEffort,
-    ownerUserId: requesterId,
-  }, secret);
+  // The data plane copies the agent's key to the new shared row on the admin's device signature
+  // (op "share"); claw-auth never opens it. First call: the row is made and the browser gets what
+  // to sign; the second (with sharedId and the signature) copies.
+  const copied = await copyToShared({
+    actor: { orgId: agent.orgId, userId: requesterId },
+    from: agentCredentialScope(agent.orgId, agent.id, provider),
+    sharedId,
+    deviceSignature,
+    create: () => sharedProviderCredentialRepository.create({
+      orgId: agent.orgId,
+      provider,
+      name: name.trim(),
+      model: raw.model,
+      baseUrl: raw.baseUrl,
+      authType: raw.authType,
+      reasoningEffort: raw.reasoningEffort,
+      ownerUserId: requesterId,
+    }),
+  });
+  if (copied.status === "sign") {
+    ok(res, { needsSignature: true, sharedId: copied.sharedId, sign: copied.sign });
+    return;
+  }
+  const shared = (await sharedProviderCredentialRepository.findById(copied.sharedId))!;
   await agentProviderCredentialsRepository.bindShared(agentId, provider, shared.id, {
     model: null, // shared default applies; set an override via bind if needed
     reasoningEffort: null,
@@ -667,7 +680,7 @@ router.post("/provider-credentials/:id/unbind", requireClawAdmin, asyncHandler(a
  *  session on its next run — no per-agent reconnects. */
 router.post("/provider-credentials/:id/adopt", requireClawAdmin, asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
   const requesterId = getRequesterId(req)!;
-  const { agentId } = req.body as { agentId?: string };
+  const { agentId, deviceSignature } = req.body as { agentId?: string; deviceSignature?: string };
   if (!agentId) throw badRequest("agentId is required");
   const shared = await sharedProviderCredentialRepository.findById(req.params.id);
   if (!shared) throw notFound("Shared credential not found");
@@ -677,9 +690,22 @@ router.post("/provider-credentials/:id/adopt", requireClawAdmin, asyncHandler(as
   if (!raw?.encryptedKey || raw.sharedCredentialId) throw badRequest("Agent has no fresh dedicated credential to adopt — reconnect the provider on it first");
   const agent = await prisma.agent.findUniqueOrThrow({ where: { id: agentId }, select: { orgId: true } });
   if (agent.orgId !== shared.orgId) throw forbidden("Agent and credential belong to different orgs");
-  // Sealed for the agent; opened and sealed again for the shared row.
-  const secret = await openProviderSecret(agentCredentialScope(agent.orgId, agentId, shared.provider), raw.encryptedKey);
-  await sharedProviderCredentialRepository.updateCredential(shared.id, { authType: raw.authType }, secret);
+  // The data plane copies the agent's key into the shared row on the admin's device signature
+  // (op "share"); claw-auth never opens it. The key is sealed for the row's owner, so the admin
+  // adopting it becomes the owner (as re-connecting it would make them).
+  if (shared.ownerUserId !== requesterId) await sharedProviderCredentialRepository.updateFields(shared.id, { ownerUserId: requesterId });
+  const copied = await copyToShared({
+    actor: { orgId: agent.orgId, userId: requesterId },
+    from: agentCredentialScope(agent.orgId, agentId, shared.provider),
+    sharedId: shared.id,
+    deviceSignature,
+    create: () => Promise.reject(new Error("adopt fills an existing shared credential")),
+  });
+  if (copied.status === "sign") {
+    ok(res, { needsSignature: true, sharedId: copied.sharedId, sign: copied.sign });
+    return;
+  }
+  await sharedProviderCredentialRepository.updateFields(shared.id, { authType: raw.authType });
   await agentProviderCredentialsRepository.bindShared(agentId, shared.provider, shared.id, {
     model: raw.model,
     reasoningEffort: raw.reasoningEffort,

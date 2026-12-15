@@ -1,7 +1,12 @@
-import { type Prisma, type RecurringCallSeries } from '@prisma/client';
+import { type Prisma } from '@prisma/client';
 import type { RecurringCallSeriesStatus } from '@xyne/shared';
+import type { UnreadableString } from '@xyne/spec';
 import { DatabaseClient } from '../client';
-import type { DbTx } from '@/database/db';
+import type { DbRecurringCallSeries, DbTx } from '@/database/db';
+
+/** `description` is sealed: written from an UnreadableString (or a copy of one). */
+type SeriesCreate = Omit<Prisma.RecurringCallSeriesUncheckedCreateInput, 'description'> & { description?: UnreadableString | null };
+type SeriesUpdate = Omit<Prisma.RecurringCallSeriesUncheckedUpdateInput, 'description'> & { description?: UnreadableString | null };
 
 export class RecurringCallSeriesRepository {
   private client(tx?: DbTx) {
@@ -9,16 +14,16 @@ export class RecurringCallSeriesRepository {
   }
 
   async create(
-    data: Prisma.RecurringCallSeriesUncheckedCreateInput,
+    data: SeriesCreate,
     tx?: DbTx,
-  ): Promise<RecurringCallSeries> {
+  ): Promise<DbRecurringCallSeries> {
     return this.client(tx).recurringCallSeries.create({ data });
   }
 
   async findById(
     seriesId: string,
     tx?: DbTx,
-  ): Promise<RecurringCallSeries | null> {
+  ): Promise<DbRecurringCallSeries | null> {
     return this.client(tx).recurringCallSeries.findUnique({
       where: { id: seriesId },
     });
@@ -26,9 +31,9 @@ export class RecurringCallSeriesRepository {
 
   async update(
     seriesId: string,
-    data: Prisma.RecurringCallSeriesUncheckedUpdateInput,
+    data: SeriesUpdate,
     tx?: DbTx,
-  ): Promise<RecurringCallSeries> {
+  ): Promise<DbRecurringCallSeries> {
     return this.client(tx).recurringCallSeries.update({
       where: { id: seriesId },
       data,
@@ -48,7 +53,7 @@ export class RecurringCallSeriesRepository {
       search?: string;
     },
     options: { limit: number; cursor?: { createdAt: Date; id: string } },
-  ): Promise<{ series: RecurringCallSeries[]; nextCursor: { createdAt: Date; id: string } | null }> {
+  ): Promise<{ series: DbRecurringCallSeries[]; nextCursor: { createdAt: Date; id: string } | null }> {
     const conditions: Prisma.RecurringCallSeriesWhereInput[] = [{ workspaceId: filters.workspaceId }];
 
     if (filters.participantUserId) {

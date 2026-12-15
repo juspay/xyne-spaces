@@ -50,16 +50,30 @@
     --wui-surface: hsl(var(--card));
     --wui-bg-subtle: hsl(var(--muted));
     --wui-bg-muted: hsl(var(--secondary));
+    /* 1.3.76 reads the shadcn names below; the ones above stay for the parts that still use them. */
+    --wui-background: hsl(var(--background));
+    --wui-card: hsl(var(--card));
+    --wui-card-foreground: hsl(var(--card-foreground));
+    --wui-popover: hsl(var(--popover));
+    --wui-popover-foreground: hsl(var(--popover-foreground));
+    --wui-muted: hsl(var(--muted));
+    --wui-secondary: hsl(var(--secondary));
+    --wui-secondary-foreground: hsl(var(--secondary-foreground));
+    --wui-accent: hsl(var(--accent));
 
     /* ── Text ───────────────────────────────────────────────────────────────── */
     --wui-fg: hsl(var(--foreground));
     --wui-fg-muted: hsl(var(--muted-foreground));
+    --wui-foreground: hsl(var(--foreground));
+    --wui-muted-foreground: hsl(var(--muted-foreground));
     /* The host has no third text tier, so this is derived rather than invented. */
     --wui-fg-subtle: hsl(var(--muted-foreground) / 0.7);
 
     /* ── Lines ──────────────────────────────────────────────────────────────── */
     --wui-border: hsl(var(--border));
     --wui-border-strong: hsl(var(--ring));
+    --wui-input: hsl(var(--input));
+    --wui-ring: hsl(var(--ring));
 
     /* ── Brand ──────────────────────────────────────────────────────────────── */
     --wui-primary: hsl(var(--primary));
@@ -68,6 +82,8 @@
     --wui-primary-light: hsl(var(--primary) / 0.12);
     --wui-primary-muted: hsl(var(--primary) / 0.35);
     --wui-danger: hsl(var(--destructive));
+    --wui-primary-foreground: hsl(var(--primary-foreground));
+    --wui-destructive: hsl(var(--destructive));
 
     /* ── Controls ───────────────────────────────────────────────────────────── */
     --wui-control-bg: hsl(var(--background));
@@ -108,6 +124,9 @@
     --wui-bg-muted: hsl(var(--foreground) / 0.08);
     --wui-fg-subtle: hsl(var(--muted-foreground) / 0.65);
     --wui-control-bg-hover: hsl(var(--foreground) / 0.06);
+    --wui-muted: hsl(var(--foreground) / 0.04);
+    --wui-secondary: hsl(var(--foreground) / 0.08);
+    --wui-accent: hsl(var(--foreground) / 0.06);
 
     /* Mid-tones that read on white go muddy on near-black. These are the lighter
      400/500 variants, not the same hues dimmed. */

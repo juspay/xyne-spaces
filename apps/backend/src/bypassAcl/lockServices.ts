@@ -44,10 +44,10 @@ export function advisoryXactLockExtended(
 export async function tryAdvisoryXactLock(
   tx: DbTx,
   tables: TableName[],
-  reason: string,
+  purpose: string,
   key: string,
 ): Promise<boolean> {
-  const rows = await rawQuery(tables, reason, () => tx.$queryRaw<Array<{ locked: number }>>`
+  const rows = await rawQuery(tables, purpose, () => tx.$queryRaw<Array<{ locked: number }>>`
         SELECT pg_try_advisory_xact_lock(hashtext(${key}))::int AS locked
       `);
   return rows[0]?.locked === 1;

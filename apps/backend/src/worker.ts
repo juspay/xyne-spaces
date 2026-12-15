@@ -9,6 +9,7 @@ import { describeRejection, logger } from '@/utils/logger'
 import { initTextHashKey } from '@/utils/formEntityValueHash'
 import { vespaWorker } from './workers/vespaWorker'
 import { vespaFileWorker } from './workers/vespaFileWorker'
+import { enterSearchIndexingOnlyMode } from '@/database/searchIndexingMode'
 // import {
 //   startDriveImportWorker,
 //   closeDriveImportQueue,
@@ -28,8 +29,7 @@ import {
 } from './workers/personalizationSchedule';
 import { initializeOpenTelemetry, shutdownOpenTelemetry } from '@/services/otel';
 import { callTimeoutWorker } from '@/workers/callTimeoutWorker';
-// Disabled (not yet brought up)
-// import { callValidationWorker } from '@/workers/callValidationWorker';
+import { callValidationWorker } from '@/workers/callValidationWorker';
 import { initializeBotRegistry } from '@/bots/registry';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { dataSourceIngestionWorker } from '@/workers/dataSourceIngestionWorker';
@@ -94,6 +94,21 @@ class WorkerService {
       logger.info('Initializing Vespa queue (producer)...')
       await vespaQueue.initialize()
 
+      // VESPA_WORKER_DECRYPT_ALL: this pod indexes search and does nothing else, whatever the other
+      // worker flags say, because only it may read every encrypted column as text.
+      if (appConfig.enc.vespaWorkerDecryptAll) {
+        if (!appConfig.vespaWorkerEnabled && !appConfig.vespaFileWorkerEnabled) {
+          throw new Error('VESPA_WORKER_DECRYPT_ALL is on but no Vespa worker is enabled')
+        }
+        enterSearchIndexingOnlyMode()
+        logger.warn('Search indexing only (VESPA_WORKER_DECRYPT_ALL): starting the Vespa workers alone')
+        if (appConfig.vespaWorkerEnabled) await vespaWorker.start()
+        if (appConfig.vespaFileWorkerEnabled) await vespaFileWorker.start()
+        process.on('SIGINT', () => this.shutdown())
+        process.on('SIGTERM', () => this.shutdown())
+        return
+      }
+
       const vespaEnabled = appConfig.vespaWorkerEnabled
       const vespaFileWorkerEnabled = appConfig.vespaFileWorkerEnabled
       const ticketCleanupEnabled = appConfig.ticketCleanupWorkerEnabled
@@ -101,8 +116,7 @@ class WorkerService {
       const workerSchedulerEnabled = appConfig.workerSchedulerEnabled
       // Disabled (LLM)
       // const proactiveNudgeWorkerEnabled = appConfig.proactiveNudgeWorkerEnabled
-      // Disabled (not yet brought up)
-      // const callValidationEnabled = appConfig.callValidationWorkerEnabled
+      const callValidationEnabled = appConfig.callValidationWorkerEnabled
       const socialMediaSyncEnabled = appConfig.enableSocialMediaSyncWorker
       const workflowsEnabled = appConfig.workflows.workerEnabled
       // Disabled (LLM)
@@ -167,11 +181,10 @@ class WorkerService {
       //   await proactiveNudgeWorker.start()
       // }
 
-      // Disabled (not yet brought up)
-      // if (callValidationEnabled) {
-      //   logger.info('Starting call validation worker service...');
-      //   await callValidationWorker.start();
-      // }
+      if (callValidationEnabled) {
+        logger.info('Starting call validation worker service...');
+        await callValidationWorker.start();
+      }
 
       if (socialMediaSyncEnabled) {
         logger.info('Initializing email classification queue (producer)...');
@@ -469,8 +482,7 @@ class WorkerService {
       const notificationWorkerEnabled = appConfig.notificationWorkerEnabled
       // Disabled (LLM)
       // const proactiveNudgeWorkerEnabled = appConfig.proactiveNudgeWorkerEnabled
-      // Disabled (not yet brought up)
-      // const callValidationEnabled = appConfig.callValidationWorkerEnabled
+      const callValidationEnabled = appConfig.callValidationWorkerEnabled
       const socialMediaSyncEnabled = appConfig.enableSocialMediaSyncWorker
       const workflowsEnabled = appConfig.workflows.workerEnabled
       // Disabled (LLM)
@@ -504,10 +516,9 @@ class WorkerService {
       //   await proactiveNudgeWorker.shutdown()
       // }
 
-      // Disabled (not yet brought up)
-      // if (callValidationEnabled) {
-      //   await callValidationWorker.stop();
-      // }
+      if (callValidationEnabled) {
+        callValidationWorker.stop();
+      }
 
       if (socialMediaSyncEnabled) {
         socialMediaSyncWorker.stop();

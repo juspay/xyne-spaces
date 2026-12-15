@@ -374,13 +374,20 @@ describe("MCP results held at the data plane", () => {
     toolReply = (b) =>
       (b["call"] as { tool: string }).tool === "blocked"
         ? json(403, { success: false, error: "Connector blocked" })
-        : json(200, { inline: ref("r_0000000000000000000000c1", 12), citations: [{ kind: "ticket", ticketId: "PROJ-1" }] });
+        : (b["call"] as { tool: string }).tool === "plain"
+          ? json(200, { inline: ref("r_0000000000000000000000c1", 12), citations: [{ kind: "ticket", ticketId: "PROJ-1" }] })
+          : // The counts the data plane sends with every result (plane/tool.rs), not just the references.
+            json(200, { inline: ref("r_0000000000000000000000c1", 12), chars: 12, citationTokens: 0, clfTokens: [], citations: [{ sealedJson: "⟦ref:r_0000000000000000000000c2⟧" }], pendingAction: { sealedJson: "⟦ref:r_0000000000000000000000c3⟧", tool: "send", signature: "s1" } });
     await dp.withDataPlaneRun("sess-11", "tok", async () => {
       const run = dp.currentDataPlaneRun()!;
       const req = { sessionToken: "session-token", toolCallId: "call_1", cap: 100, previewBytes: 10, cite: false, sift: false };
       const out = await dp.callTool(run, { ...req, call: { serverType: "jira", tool: "search", params: {} } });
       expect(out.inline?.marker).toBe("⟦ref:r_0000000000000000000000c1⟧");
       expect(run.facts.get("r_0000000000000000000000c1")?.chars).toBe(12);
+      // Metadata comes sealed; a plain field fails instead of reaching the runtime.
+      expect(out.citations).toEqual([{ sealedJson: "⟦ref:r_0000000000000000000000c2⟧" }]);
+      expect(out.pendingAction).toMatchObject({ tool: "send", signature: "s1" });
+      await expect(dp.callTool(run, { ...req, call: { serverType: "jira", tool: "plain", params: {} } })).rejects.toThrow();
       await expect(dp.callTool(run, { ...req, call: { serverType: "jira", tool: "blocked", params: {} } })).rejects.toMatchObject({ name: "ToolCallRefused", status: 403, message: "Connector blocked" });
     });
     expect(JSON.parse(seen.find((x) => x.path === "/v1/tool")!.body)).toMatchObject({ sessionToken: "session-token", toolCallId: "call_1", call: { serverType: "jira", tool: "search" } });
