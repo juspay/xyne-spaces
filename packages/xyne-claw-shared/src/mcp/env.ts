@@ -19,8 +19,9 @@ export const SERVER_ENV = {
       ""
     );
   },
-  get directVespaSearch(): boolean {
-    return ["1", "true", "on", "yes"].includes((callEnv("DIRECT_VESPA_SEARCH") ?? "").trim().toLowerCase());
+  /** The second brain's tools (spaces-brain-*): listed only with BRAIN_SEARCH on; the backend needs ENABLE_BRAIN_SEARCH too. */
+  get brainSearch(): boolean {
+    return ["1", "true", "on", "yes"].includes((callEnv("BRAIN_SEARCH") ?? "").trim().toLowerCase());
   },
   get vespaQueryEndpoint(): string {
     return vespaQuery();

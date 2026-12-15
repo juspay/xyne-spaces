@@ -17,12 +17,6 @@ if (!process.env["XYNE_SPACES_URL"] || (!process.env["XYNE_SPACES_TOKEN"] && !pr
   process.stderr.write("xyne-spaces-server: XYNE_SPACES_URL and XYNE_SPACES_TOKEN (or XYNE_SPACES_AGENT_TOKEN) must be set\n");
   process.exit(1);
 }
-if (process.env["DIRECT_VESPA_SEARCH"] === "true" && (process.env["VESPA_QUERY_ENDPOINT"] ?? "http://localhost:8081").includes("localhost")) {
-  process.stderr.write(
-    "[xyne-spaces-server] WARNING: DIRECT_VESPA_SEARCH=true but VESPA_QUERY_ENDPOINT is still localhost — " +
-      "set VESPA_QUERY_ENDPOINT to the production Vespa search node in non-local environments\n",
-  );
-}
 
 const server = new Server({ name: "xyne-spaces", version: "0.1.0" }, { capabilities: { tools: {} } });
 

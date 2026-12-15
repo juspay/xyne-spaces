@@ -1,11 +1,11 @@
 import { callEnv } from "./call-env.js";
 import { configuredFetch } from "./safe-fetch.js";
 /**
- * Direct Vespa access for the `spaces-vespa-search` MCP tool and the other
- * direct-Vespa callers (corpus scan, evidence pack, context assembler), gated
- * by DIRECT_VESPA_SEARCH. Callers hand queryDirect() a YQL string built in
- * code; it injects the per-schema ACL guard, picks a rank profile, runs the
- * query against VESPA_QUERY_ENDPOINT, and shapes the response.
+ * Direct Vespa access for claw-auth's context assembler, the search evals and
+ * the bench lane's onyx-bench-search (Claw's Spaces Vespa tools go through the
+ * backend instead). Callers hand queryDirect() a YQL string built in code; it
+ * injects the per-schema ACL guard, picks a rank profile, runs the query
+ * against VESPA_QUERY_ENDPOINT, and shapes the response.
  *
  * NOTE: this is NOT used by `spaces-search`. That tool always goes through the
  * Spaces backend /api/vespaSearch (the canonical YqlBuilder). An earlier
