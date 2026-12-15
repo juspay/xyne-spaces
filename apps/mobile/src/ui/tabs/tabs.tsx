@@ -7,6 +7,7 @@ import {
   type ReactNode,
 } from 'react';
 import {
+  PixelRatio,
   Pressable,
   StyleSheet,
   type LayoutChangeEvent,
@@ -146,20 +147,42 @@ function List({
 }
 
 type IndicatorProps = {
-  /** Its look: colour, radius, height. Position and width are set here. */
+  /**
+   * Its look: colour and height, and where it sits vertically (`top`). Its
+   * ends are always fully round. Position and width are set here.
+   */
   style?: StyleProp<ViewStyle>;
-  children?: ReactNode;
 };
+
+/** The middle bar's laid-out width; it is scaled to the length it needs. */
+const BAR_WIDTH = 100;
+
+/** A position on the device's pixel grid, so the pill's three parts meet without a seam. */
+function snap(value: number, ratio: number): number {
+  'worklet';
+  return Math.round(value * ratio) / ratio;
+}
 
 /**
  * What marks the chosen tab, laid under the triggers. It springs to the tab
  * and takes its width; the first time it knows where to go, it is simply
  * there.
+ *
+ * It is drawn as a round end each side and a bar between, and only their
+ * transforms change. Animating `width` instead sent every frame of the spring
+ * through a commit of the whole native tree, ~3 ms a frame, on the frames a
+ * tab's content was also being drawn.
  */
-function Indicator({ style, children }: IndicatorProps): ReactElement {
+function Indicator({ style }: IndicatorProps): ReactElement {
   const { selected, layouts } = useTabs();
   const x = useSharedValue(0);
   const width = useSharedValue(0);
+  const ratio = PixelRatio.get();
+
+  const { backgroundColor, height: heightStyle, ...frame } = StyleSheet.flatten(style) ?? {};
+  delete frame.borderRadius;
+  const height = typeof heightStyle === 'number' ? heightStyle : 0;
+  const cap = height / 2;
 
   // Primitives, so the reactions below run when a number changes, not every
   // time the layouts object is rebuilt.
@@ -181,16 +204,42 @@ function Indicator({ style, children }: IndicatorProps): ReactElement {
     },
   );
 
-  // Width is a layout property, but on this one view only.
-  const indicatorAnimatedStyle = useAnimatedStyle(() => ({
-    opacity: width.get() > 0 ? 1 : 0,
-    width: width.get(),
-    transform: [{ translateX: x.get() }],
+  // Unchanged while the pill moves, so it is sent only when it first appears.
+  const shownStyle = useAnimatedStyle(() => ({ opacity: width.get() > 0 ? 1 : 0 }));
+  const startStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: snap(x.get(), ratio) }],
+  }));
+  const barStyle = useAnimatedStyle(() => {
+    const left = snap(x.get() + cap, ratio);
+    const right = snap(x.get() + width.get() - cap, ratio);
+    return {
+      transform: [{ translateX: left }, { scaleX: Math.max(right - left, 0) / BAR_WIDTH }],
+    };
+  });
+  const endStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: snap(x.get() + width.get() - cap, ratio) }],
   }));
 
+  const part = { height, backgroundColor };
   return (
-    <Animated.View pointerEvents='none' style={[styles.indicator, style, indicatorAnimatedStyle]}>
-      {children}
+    <Animated.View pointerEvents='none' style={[styles.indicator, frame, { height }, shownStyle]}>
+      <Animated.View
+        style={[
+          styles.part,
+          part,
+          { width: cap, borderTopLeftRadius: cap, borderBottomLeftRadius: cap },
+          startStyle,
+        ]}
+      />
+      <Animated.View style={[styles.part, styles.bar, part, barStyle]} />
+      <Animated.View
+        style={[
+          styles.part,
+          part,
+          { width: cap, borderTopRightRadius: cap, borderBottomRightRadius: cap },
+          endStyle,
+        ]}
+      />
     </Animated.View>
   );
 }
@@ -232,7 +281,10 @@ function Trigger({ value, children, accessibilityLabel, style }: TriggerProps): 
 }
 
 const styles = StyleSheet.create({
-  indicator: { position: 'absolute', left: 0 },
+  indicator: { position: 'absolute', left: 0, right: 0 },
+  part: { position: 'absolute', left: 0, top: 0 },
+  // Scaled from its left edge, so its translation is where it starts.
+  bar: { width: BAR_WIDTH, transformOrigin: 'left' },
 });
 
 /**

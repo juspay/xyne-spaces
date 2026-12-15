@@ -16,7 +16,8 @@ const NATIVE_RANK = 'default_native';
 /**
  * One server-searched tab's results for `query` and `filters`, a page at a
  * time. Nothing is sent while the tab is off screen, or until there is text or
- * a filter. The request is the classic screen's: a picked channel is searched
+ * a filter; off screen it keeps its last results, so coming back to it shows
+ * them without building its list again. The request is the classic screen's: a picked channel is searched
  * even if you are not in it, and it is ranked as the backend decides, unless
  * `search.nativeRank` asks for text-only ranking.
  */
@@ -43,5 +44,7 @@ export function useServerSearch(
       scope: null,
     });
   }, [active, filters, nativeRank, query, tab]);
-  return useSearchResults(request);
+  const [kept, setKept] = useState(request);
+  if (active && request !== kept) setKept(request);
+  return useSearchResults(active ? request : kept);
 }

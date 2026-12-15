@@ -37,7 +37,6 @@ const CAPSULE_RADIUS = SEARCH_TABS_PILL_HEIGHT / 2;
  * either side of its label, Telegram's proportions at this height.
  */
 const PILL_HEIGHT = SEARCH_TABS_PILL_HEIGHT - 8;
-const PILL_RADIUS = PILL_HEIGHT / 2;
 const PILL_PAD_X = 14;
 /** Labels sit 32 apart: the pills' padding either side, and this between. */
 const TAB_GAP = 32 - PILL_PAD_X * 2;
@@ -121,7 +120,6 @@ const styles = StyleSheet.create({
   pill: {
     top: (SEARCH_TABS_PILL_HEIGHT - PILL_HEIGHT) / 2,
     height: PILL_HEIGHT,
-    borderRadius: PILL_RADIUS,
   },
   trigger: {
     flexGrow: 1,

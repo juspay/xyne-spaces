@@ -1,5 +1,5 @@
-import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
-import { memo, useCallback, useEffect, useMemo, useRef, type ReactElement } from 'react';
+import { LegendList } from '@legendapp/list/react-native';
+import { memo, useCallback, useMemo, type ReactElement } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useCSSVariable } from 'uniwind';
@@ -44,8 +44,7 @@ function toRows(results: DeviceResults, mode: DeviceResultsMode): Row[] {
 
 /**
  * People or channels found on the device: everyone, or every channel, until
- * something is typed. The list scrolls under the floating top row and tabs,
- * and back to the top when the tab changes.
+ * something is typed. The list scrolls under the floating top row and tabs.
  */
 export function DeviceResultsList({
   results,
@@ -55,13 +54,7 @@ export function DeviceResultsList({
   navigation,
 }: DeviceResultsListProps): ReactElement {
   const { bottom } = useSafeAreaInsets();
-  const listRef = useRef<LegendListRef>(null);
   const rows = useMemo(() => toRows(results, mode), [mode, results]);
-
-  // A new tab starts at the top.
-  useEffect(() => {
-    listRef.current?.scrollToOffset({ offset: 0, animated: false });
-  }, [mode]);
 
   const { openPerson, openChannel } = navigation;
   const renderItem = useCallback(
@@ -87,7 +80,6 @@ export function DeviceResultsList({
 
   return (
     <LegendList
-      ref={listRef}
       data={rows}
       renderItem={renderItem}
       keyExtractor={rowKey}
