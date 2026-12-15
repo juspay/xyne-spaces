@@ -160,7 +160,7 @@ export function Tabs<T extends string>({
   return (
     <div className='flex w-full flex-col gap-3'>
       <UiTabs value={active} onValueChange={value => setActive(value as T)}>
-        <TabsList variant='enclosed' size='lg'>
+        <TabsList variant='enclosed' size='default'>
           {options.map(option => (
             <TabsTrigger
               key={option}
