@@ -9,6 +9,7 @@ import { describeRejection, logger } from '@/utils/logger'
 import { initTextHashKey } from '@/utils/formEntityValueHash'
 import { vespaWorker } from './workers/vespaWorker'
 import { vespaFileWorker } from './workers/vespaFileWorker'
+import { enterSearchIndexingOnlyMode } from '@/database/searchIndexingMode'
 // import {
 //   startDriveImportWorker,
 //   closeDriveImportQueue,
@@ -93,6 +94,21 @@ class WorkerService {
       //
       logger.info('Initializing Vespa queue (producer)...')
       await vespaQueue.initialize()
+
+      // VESPA_WORKER_DECRYPT_ALL: this pod indexes search and does nothing else, whatever the other
+      // worker flags say, because only it may read every encrypted column as text.
+      if (appConfig.enc.vespaWorkerDecryptAll) {
+        if (!appConfig.vespaWorkerEnabled && !appConfig.vespaFileWorkerEnabled) {
+          throw new Error('VESPA_WORKER_DECRYPT_ALL is on but no Vespa worker is enabled')
+        }
+        enterSearchIndexingOnlyMode()
+        logger.warn('Search indexing only (VESPA_WORKER_DECRYPT_ALL): starting the Vespa workers alone')
+        if (appConfig.vespaWorkerEnabled) await vespaWorker.start()
+        if (appConfig.vespaFileWorkerEnabled) await vespaFileWorker.start()
+        process.on('SIGINT', () => this.shutdown())
+        process.on('SIGTERM', () => this.shutdown())
+        return
+      }
 
       const vespaEnabled = appConfig.vespaWorkerEnabled
       const vespaFileWorkerEnabled = appConfig.vespaFileWorkerEnabled
