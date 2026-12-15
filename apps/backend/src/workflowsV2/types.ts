@@ -6,6 +6,8 @@ export type XyneCtx = {
 
 export type XyneFilter = {
   workspaceId: string;
+  /** The caller: owner scope for what is theirs alone (trigger drafts). */
+  userId: string;
 };
 
 export type XyneResourceAttrs = {
@@ -21,5 +23,7 @@ declare module '@xyne/workflow-sdk' {
       credential: XyneResourceAttrs;
     };
     authContext: XyneCtx;
+    /** Who acted, as each audit-trail entry records it. */
+    auditActor: { userId: string };
   }
 }
