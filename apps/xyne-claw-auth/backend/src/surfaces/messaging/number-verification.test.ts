@@ -44,6 +44,12 @@ const fake = vi.hoisted(() => {
     async hget(key: string, field: string) {
       return (live(key)?.value as Map<string, string> | undefined)?.get(field) ?? null;
     },
+    async hdel(key: string, field: string) {
+      const h = live(key)?.value;
+      if (!(h instanceof Map) || !h.delete(field)) return 0;
+      if (h.size === 0) data.delete(key);
+      return 1;
+    },
     async hgetall(key: string) {
       const h = live(key)?.value;
       return h instanceof Map ? Object.fromEntries(h) : {};
@@ -80,9 +86,9 @@ const fake = vi.hoisted(() => {
     const queued: Array<() => Promise<unknown>> = [];
     const chain: Record<string, unknown> = {
       async exec() {
-        const out: Array<[null, unknown]> = [];
-        for (const run of queued) out.push([null, await run()]);
-        return out;
+        // All at once, as Redis runs a MULTI: nothing lands between its commands.
+        const results = await Promise.all(queued.map((run) => run()));
+        return results.map((value): [null, unknown] => [null, value]);
       },
     };
     for (const name of Object.keys(ops) as Op[]) {
@@ -163,6 +169,25 @@ describe("issueCode / checkCode", () => {
     expect(await checkCode(claim, code)).toEqual({ outcome: "ok" });
     // Single use: the same code again finds nothing.
     expect(await checkCode(claim, code)).toEqual({ outcome: "expired" });
+  });
+
+  it("is used once however requests with the right code overlap", async () => {
+    // A check that finds the code gone counts its attempt on a fresh key. That
+    // key must not be taken for the code by a check still on its way to use it,
+    // so try the second and third request at every point of the first.
+    const after = async (ticks: number, code: string) => {
+      for (let i = 0; i < ticks; i++) await Promise.resolve();
+      return checkCode(claim, code);
+    };
+    for (let second = 0; second < 12; second++) {
+      for (let third = 0; third < 12; third++) {
+        fake.data.clear();
+        const code = await issued();
+        const outcomes = (await Promise.all([after(0, code), after(second, code), after(third, code)])).map((r) => r.outcome);
+        expect(outcomes.filter((o) => o === "ok"), `second +${second}, third +${third}: ${outcomes.join(", ")}`).toHaveLength(1);
+        expect([...fake.data.keys()].filter((key) => !key.includes(":rate:"))).toEqual([]);
+      }
+    }
   });
 
   it("stores only a hash of the code, never the code itself", async () => {

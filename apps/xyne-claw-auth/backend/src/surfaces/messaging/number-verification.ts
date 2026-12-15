@@ -159,10 +159,11 @@ export async function checkCode(claim: NumberClaim, code: string): Promise<Check
     }
     return { outcome: "wrong", attemptsLeft: MAX_ATTEMPTS - attempts };
   }
-  // Single use: of two requests racing in with the right code, only the one
-  // whose delete actually removed the key gets to link.
-  const removed = await redis().del(key);
-  return removed === 1 ? { outcome: "ok" } : { outcome: "expired" };
+  // Single use: of requests racing in with the right code, only the one that
+  // removes the hash gets to link. Deleting the key is not proof of that: a
+  // check that came too late recreates the key by counting its attempt on it.
+  const used = await redis().multi().hdel(key, "hash").del(key).exec();
+  return used?.[0]?.[1] === 1 ? { outcome: "ok" } : { outcome: "expired" };
 }
 
 export interface CodeSender {
