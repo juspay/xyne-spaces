@@ -3,7 +3,7 @@ import { SYSTEM_USER_ID } from '@/database/tenant/context';
 import { deleteCanvasVersion, getCanvasVersion, hasCanvasVersion, putCanvasVersion } from '@/services/canvasVersionStore';
 import { inWorkspace } from './base';
 
-// SafeStorageService seals and opens the object under the canvas workspace's storage key, whoever the caller is.
+// canvasVersionStore encrypts and decrypts the object under the canvas's store key, whoever the caller is.
 const REASON = 'canvas version GCS object: the canvas workspace storage key, access checked by the caller';
 const scope = (workspaceId: string) => ({ userId: SYSTEM_USER_ID, workspaceId, auditUserId: null });
 

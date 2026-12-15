@@ -48,7 +48,7 @@ function buildStorageConfig(): StorageConfig {
  * under its workspace storage key unless its bucket is listed here.
  */
 const UNENCRYPTED_BUCKETS: ReadonlyMap<string, string> = new Map<string, string>([
-  [config.gcs.canvasVersionsBucketName, 'each canvas version is already a CanvasContentKey blob'],
+  [config.gcs.canvasVersionsBucketName, 'each canvas version is encrypted by Enc under its canvas store key before upload'],
   [config.gcs.canvasBackupBucketName, 'each canvas migration backup is encrypted under its workspace backup key before upload'],
 ].filter((entry): entry is [string, string] => !!entry[0]));
 

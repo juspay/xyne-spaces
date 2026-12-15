@@ -2,10 +2,12 @@ import type { CanvasBlob } from '@xyne/shared/crypto/canvasBlob';
 import { isEncryptedBlob } from '@xyne/shared/crypto/canvasBlob';
 import { config } from '@/config/env';
 import { getStorageService } from '@/services/storage/storageServiceFactory';
+import { getEncryptionProvider } from '@/services/encryption';
 
 /**
- * One immutable object per canvas version: `{canvasId}/{versionId}.json`, the blob as it is (CanvasContentKey). The
- * bucket is in UNENCRYPTED_BUCKETS: a second layer would add an Enc call per read and protect nothing.
+ * One immutable object per canvas version: `{canvasId}/{versionId}.json`, the blob (CanvasContentKey) encrypted again
+ * by Enc under the canvas's own y-sweet store key (`CANVAS_STORE`): the doc and its versions share one store key.
+ * An object written before that is the plain blob JSON, and reads it as it is.
  */
 export const versionObjectKey = (canvasId: string, versionId: string): string => `${canvasId}/${versionId}.json`;
 
@@ -17,9 +19,10 @@ function store() {
 /** Writes once: a second write of the same version is refused by GCS (ifGenerationMatch 0). */
 export async function putCanvasVersion(canvasId: string, versionId: string, blob: CanvasBlob): Promise<void> {
   if (!isEncryptedBlob(blob)) throw new Error('Canvas version must be a sealed blob');
-  await store().uploadFileV2(Buffer.from(JSON.stringify(blob)), {
+  const [sealed] = await getEncryptionProvider().encryptBatch([{ value: JSON.stringify(blob), entityId: canvasId, entityType: 'CANVAS_STORE' }]);
+  await store().uploadFileV2(Buffer.from(sealed!), {
     path: versionObjectKey(canvasId, versionId),
-    contentType: 'application/json',
+    contentType: 'text/plain',
     ifNotExists: true,
   });
 }
@@ -28,7 +31,8 @@ export async function getCanvasVersion(canvasId: string, versionId: string): Pro
   const s = store();
   const key = versionObjectKey(canvasId, versionId);
   if (!(await s.fileExists(key))) return null;
-  return JSON.parse((await s.getFileBuffer(key)).toString('utf8')) as CanvasBlob;
+  const [json] = await getEncryptionProvider().decryptBatch([(await s.getFileBuffer(key)).toString('utf8')]);
+  return JSON.parse(json!) as CanvasBlob;
 }
 
 export async function hasCanvasVersion(canvasId: string, versionId: string): Promise<boolean> {
