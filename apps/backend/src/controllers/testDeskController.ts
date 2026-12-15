@@ -23,10 +23,6 @@ import {
   type GooglePubSubData,
   type ParsedEmailData,
 } from '@/integrations/adapters/google';
-import {
-  upsertMockDeskChannelSourceTx,
-  type MockDeskChannelSourceType,
-} from '@/bypassAcl/transactions/mockDeskChannelSource';
 import { ChannelExternalSourceResolver } from '@/services/channelExternalSourceResolver';
 import type { AuthenticatedUser } from '@/types/express';
 import { logger } from '@/utils/logger';
@@ -155,6 +151,11 @@ function normalizeEmail(value: string): string {
 function emailFromParam(value: string): string {
   return normalizeEmail(decodeURIComponent(value));
 }
+
+type MockDeskChannelSourceType =
+  | ExternalSourcePlatform.GOOGLE
+  | ExternalSourcePlatform.MICROSOFT
+  | ExternalSourcePlatform.SLACK_DESK;
 
 function getMockDeskChannelSourceType(value: unknown): MockDeskChannelSourceType {
   if (value === ExternalSourcePlatform.MICROSOFT) return ExternalSourcePlatform.MICROSOFT;
@@ -543,17 +544,41 @@ export const channelSource = controller(api.test.desk.channelSource, async ({ bo
   }
   rejectNonMockSourceOverwrite(existingSource);
 
-  const externalSource = await upsertRetryingUniqueRace(() =>
-    upsertMockDeskChannelSourceTx({
-      name,
-      workspaceId,
-      userId,
-      channelId,
-      boardId,
-      email,
-      sourceType,
-      credentials: buildMockDeskCredentials({ email, sourceType }),
-    })
+  const credentials = buildMockDeskCredentials({ email, sourceType });
+  // The board preference and the source commit together. The two writes don't depend on
+  // each other, so the array form is enough: each query goes through the ACL-wrapped db.
+  const [, externalSource] = await upsertRetryingUniqueRace(() =>
+    db.$transaction([
+      // Upsert, not updateMany: a channel with no preference row must still get one
+      // pointing at the resolved board, or the source lands on a channel with no board.
+      db.emailChannelPreference.upsert({
+        where: { channelId },
+        create: { channelId, workspaceId, boardId },
+        update: { boardId },
+      }),
+      db.externalSource.upsert({
+        where: { name },
+        create: {
+          name,
+          workspaceId,
+          sourceType,
+          displayName: email,
+          channelId,
+          ownerUserId: userId,
+          credentials,
+          isActive: true,
+        },
+        update: {
+          sourceType,
+          displayName: email,
+          channelId,
+          ownerUserId: userId,
+          credentials,
+          isActive: true,
+        },
+        select: EXTERNAL_SOURCE_SUMMARY,
+      }),
+    ])
   );
 
   logger.info('[TestDesk] Mock channel Desk source configured', {
