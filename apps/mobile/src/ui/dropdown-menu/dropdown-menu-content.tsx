@@ -211,6 +211,9 @@ function MenuOverlay({ session, align, tint, children }: MenuOverlayProps): Reac
     const gone = Math.min(progress.get() / fadeSpan, 1);
     const shrunk = Math.min(progress.get() / ICON_FADE_OPEN, 1);
     return {
+      // Where it already sits, sent each frame: see `menuAnimatedStyle`.
+      left: 0,
+      top: 0,
       opacity: 1 - gone,
       transform: [
         { translateX: start.x - shape.x },
@@ -226,6 +229,12 @@ function MenuOverlay({ session, align, tint, children }: MenuOverlayProps): Reac
     const shape = shapeAt(startRect.get(), end, width.get(), height.get());
     const [fadeFrom, fadeTo] = opening.get() ? CONTENT_FADE_OPEN : CONTENT_FADE_CLOSE;
     return {
+      // The corner it already hangs from, sent each frame. An update holding
+      // only a transform and an opacity reaches the screen a frame before the
+      // shape, which is laid out; with a layout prop in it, it goes through
+      // layout too and lands with the shape, so the rows never run ahead of
+      // the glass they sit in.
+      ...anchor,
       opacity: smoothstep(fadeFrom, fadeTo, progress.get()),
       transform: [
         { scale: end.width > 0 ? Math.max(CONTENT_MIN_SCALE, shape.width / end.width) : 1 },
