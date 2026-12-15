@@ -21,7 +21,7 @@ jest.mock('@/zero/zeroMetrics', () => ({ activeMutatorName: () => undefined, rec
 jest.mock('@/services/otel/apiMetrics', () => ({ recordApiComposeError: jest.fn(), recordApiComposed: jest.fn() }));
 
 import { composeNotificationPreview } from './notificationPreview';
-import { matchKeywordsSafe, previewForLogin } from './sealedBuilder';
+import { matchKeywordsSafe, previewForLogin, previewForWorkspaceLogin } from './sealedBuilder';
 
 const STORED = 'ENC:v1|dek-1|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const PREVIEW = 'ENC:v1|dek-1|bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
@@ -76,6 +76,28 @@ describe('previewForLogin', () => {
     const preview = UnreadableString.make('hello team');
     await expect(previewForLogin(preview, 'wa-1')).resolves.toBe(preview);
     expect(provider.notificationPreviewForLogin).not.toHaveBeenCalled();
+  });
+});
+
+describe('previewForWorkspaceLogin', () => {
+  const delivery = { channel: 'mobile_push' as const, notificationId: 'n-1' };
+
+  it('answers the preview encrypted for the login', async () => {
+    provider.notificationPreviewForLogin.mockResolvedValue('ENC:v1|tk-1|cccc');
+    const sealed = await previewForWorkspaceLogin(UnreadableString.make(PREVIEW), 'wa-1', delivery);
+    expect(openForClient(sealed as UnreadableString)).toBe('ENC:v1|tk-1|cccc');
+  });
+
+  it('answers undefined, and asks nothing, without a preview or without a login', async () => {
+    await expect(previewForWorkspaceLogin(undefined, 'wa-1', delivery)).resolves.toBeUndefined();
+    await expect(previewForWorkspaceLogin(UnreadableString.make(PREVIEW), undefined, delivery)).resolves.toBeUndefined();
+    expect(provider.notificationPreviewForLogin).not.toHaveBeenCalled();
+  });
+
+  it('answers undefined, and does not throw, when the preview is refused for that login', async () => {
+    provider.notificationPreviewForLogin.mockRejectedValue(new Error('403'));
+    await expect(previewForWorkspaceLogin(UnreadableString.make(PREVIEW), 'wa-2', delivery)).resolves.toBeUndefined();
+    expect(logger.warn).toHaveBeenCalledTimes(1);
   });
 });
 

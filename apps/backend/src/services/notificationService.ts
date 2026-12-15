@@ -3,7 +3,7 @@ import { logger } from '@/utils/logger';
 import { repositories } from '@/database/repositories';
 import { websocketService } from './websocketService';
 import { notificationService as realTimeNotificationService } from '@/notification-service';
-import { fcmPushService, type MobilePushRegistration } from './fcmService';
+import { fcmPushService, type MobilePushRegistration, type PushSessionTarget } from './fcmService';
 import { authSessionService } from './authSessionService';
 import { getNotificationJobsExpected } from '@/services/otel';
 import { DatabaseClient } from '@/database/client';
@@ -51,6 +51,9 @@ interface BrowserSubscription {
   auth: string;
   userAgent?: string;
 }
+
+/** A device a push goes to, with its login in the notification's workspace when that workspace is known. */
+type PushSession = PushSessionTarget & { workspaceLogin?: { id: string; workspaceId: string } };
 
 export interface NotificationData {
   title: string;
@@ -137,13 +140,17 @@ class NotificationService {
   /**
    * The user's devices that get a push for `workspaceId`: those whose auth session has entered
    * that workspace (an active access row), as a socket gets a workspace's notifications only
-   * then. Logged in to w1 and never switched to w2 on the phone: no w2 push there.
+   * then. Logged in to w1 and never switched to w2 on the phone: no w2 push there. Each comes
+   * with its login in that workspace, which a notification's preview is encrypted for.
    */
-  private async pushSessionsInWorkspace(userId: string, workspaceId: string | undefined) {
+  private async pushSessionsInWorkspace(userId: string, workspaceId: string | undefined): Promise<PushSession[]> {
     const sessions = await fcmPushService.getActiveSessionsWithTokens(userId);
     if (!workspaceId || sessions.length === 0) return sessions;
     const logins = await authSessionService.workspaceLogins(sessions.map(session => session.id), workspaceId);
-    return sessions.filter(session => logins.has(session.id));
+    return sessions.flatMap(session => {
+      const loginId = logins.get(session.id);
+      return loginId ? [{ ...session, workspaceLogin: { id: loginId, workspaceId } }] : [];
+    });
   }
 
   async saveSubscription(userId: string, subscription: BrowserSubscription): Promise<void> {
@@ -315,6 +322,7 @@ class NotificationService {
                   type: data.type,
                   title: data.title,
                   message: data.message,
+                  preview: data.preview,
                   notificationId: sessionNotification.id,
                   actionUrl: data.actionUrl,
                   relatedEntityType: data.relatedEntityType,
@@ -1307,6 +1315,7 @@ class NotificationService {
             type: data.type,
             title: data.title,
             message: data.message,
+            preview: data.preview,
             notificationId: sessionNotification.id, // Use the specific session notification ID
             actionUrl: data.actionUrl,
             relatedEntityType: data.relatedEntityType,
@@ -2830,7 +2839,8 @@ class NotificationService {
   ): Promise<void> {
     if (!appConfig.lotusOwnMessagePrefetchEnabled) return;
     try {
-      const sessions = await fcmPushService.getActiveSessionsWithTokens(senderId);
+      const workspaceId = data.workspaceId ?? (await resolveWorkspaceIdFromModel(prisma, 'user', { id: senderId }));
+      const sessions = await this.pushSessionsInWorkspace(senderId, workspaceId);
       const mobileSessions = sessions.filter(
         s => s.platform === 'ios' || s.platform === 'android',
       );

@@ -2,7 +2,7 @@ import type { UnreadableString } from '@xyne/spec';
 import { NotificationProducer } from './producers/notificationProducer';
 import { NotificationWorker } from './consumers/notificationWorker';
 import { logger } from '@/utils/logger';
-import { MobilePushPayload } from './types';
+import { MobilePushJobData, MobilePushPayload } from './types';
 
 export class NotificationService {
   private producer: NotificationProducer;
@@ -49,7 +49,7 @@ export class NotificationService {
 
   async queueMobilePush(
     userId: string,
-    session: { id: string; token: string; voipToken?: string; platform: string; appVersion?: string },
+    session: { id: string; token: string; voipToken?: string; platform: string; appVersion?: string; workspaceLogin?: MobilePushJobData['workspaceLogin'] },
     payload: MobilePushPayload
   ): Promise<void> {
     if (!this.isInitialized) {

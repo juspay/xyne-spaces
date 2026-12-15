@@ -22,7 +22,7 @@ const notification = z.object({
   title: z.string(),
   message: z.string(),
   preview: unreadableString().optional(),
-  actionUrl: z.string().optional(),
+  actionUrl: z.string().nullish(),
   data: plainData.optional(),
   createdAt: eventDate,
   workspaceId: z.string().optional(),
@@ -76,5 +76,10 @@ export const mobilePushJob = defineEvent(
     }),
     /** The recipient's workspace. Absent on jobs queued with no workspace in context: delivery then looks the recipient up. */
     workspaceId: z.string().optional(),
+    /**
+     * The device's login in the notification's workspace: `payload.preview` is encrypted for it
+     * at delivery, and the push names its workspace. Absent: the push goes out without a preview.
+     */
+    workspaceLogin: z.object({ id: z.string(), workspaceId: z.string() }).optional(),
   }),
 );

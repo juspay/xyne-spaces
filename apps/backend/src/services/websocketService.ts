@@ -17,7 +17,7 @@ import { activityTrackingService, ActivityEventPayload } from './activityTrackin
 import { repositories } from '@/database/repositories';
 import { authSessionService } from './authSessionService';
 import { eventForWire } from '@/framework/unreadableEvent';
-import { previewForLogin } from '@/services/encryption/sealedBuilder';
+import { previewForWorkspaceLogin } from '@/services/encryption/sealedBuilder';
 import { config } from '@/config/env';
 import { readAgentProgress, type AgentProgressEntry } from './agentProgressService';
 import {
@@ -1473,12 +1473,13 @@ class WebSocketService {
 
       // For Web/Electron, create a specific notification entry at the edge
       
-      const notification = { ...event.data, preview: await this.previewForSocket(event, socketId, workspaceLoginId) };
+      const preview = await previewForWorkspaceLogin(event.data.preview, workspaceLoginId, { channel: 'socket', notificationId: event.data.id });
+      const notification = { ...event.data, preview };
       const notificationData: NotificationData = {
         title: notification.title,
         message: notification.message,
         type: notification.type as NotificationType, // Cast to enum value
-        actionUrl: notification.actionUrl,
+        actionUrl: notification.actionUrl ?? undefined,
         relatedEntityType: notification.data?.relatedEntityType as string | undefined,
         relatedEntityId: notification.data?.relatedEntityId as string | undefined,
         workspaceId,
@@ -1504,24 +1505,6 @@ class WebSocketService {
     } catch (err) {
       logger.error(`❌ [USER-EVENT] Failed to create edge notification for user ${userId} socket ${socketId}:`, err);
       return false; // Fallback to standard emission
-    }
-  }
-
-  /**
-   * The notification's preview as this socket's client reads it; undefined when the event has
-   * none, the socket has no login in the notification's workspace (a token without a session),
-   * or it cannot be encrypted for that login. The notification then shows its readable text.
-   */
-  private async previewForSocket(event: OrgMemberEvent, socketId: string, workspaceLoginId: string | undefined): Promise<UnreadableString | undefined> {
-    if (!event.data.preview || !workspaceLoginId) return undefined;
-    try {
-      return await previewForLogin(event.data.preview, workspaceLoginId);
-    } catch (error) {
-      logger.warn(`[ORGMEMBER-EVENT] Preview not encrypted for socket ${socketId}; sending the notification without it`, {
-        notificationId: event.data.id,
-        error: error instanceof Error ? error.message : String(error),
-      });
-      return undefined;
     }
   }
 

@@ -3,6 +3,7 @@ import { runComposeTemplate } from '@xyne/transform';
 import { keywordMatchesTemplate, type ComposeInputs, type ComposeResult, type ComposeTemplate } from '@xyne/spec';
 import { UnreadableString, openForEncryptionService } from '@xyne/spec';
 import { config } from '@/config/env';
+import { logger } from '@/utils/logger';
 import { getEncryptionProvider } from './provider';
 import type { ComposeItemResult } from './types';
 import { activeMutatorName, recordComposeError, recordComposed, type MetricSource } from '@/zero/zeroMetrics';
@@ -109,6 +110,28 @@ export async function matchKeywordsSafe(
 export async function previewForLogin(preview: UnreadableString, workspaceAccessId: string): Promise<UnreadableString> {
   if (!config.enc.apiClientEncryptionEnabled) return preview;
   return UnreadableString.make(await getEncryptionProvider().notificationPreviewForLogin(workspaceAccessId, openForEncryptionService(preview)));
+}
+
+/**
+ * previewForLogin for a delivery that goes on without the preview: undefined when the
+ * notification has none, the device has no login in its workspace, or the preview cannot be
+ * encrypted for that login. Never throws. Socket events and mobile pushes both deliver through this.
+ */
+export async function previewForWorkspaceLogin(
+  preview: UnreadableString | undefined,
+  workspaceLoginId: string | undefined,
+  delivery: { channel: 'socket' | 'mobile_push'; notificationId?: string },
+): Promise<UnreadableString | undefined> {
+  if (!preview || !workspaceLoginId) return undefined;
+  try {
+    return await previewForLogin(preview, workspaceLoginId);
+  } catch (error) {
+    logger.warn('[NotificationPreview] Preview not encrypted for the login; delivering the notification without it', {
+      ...delivery,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return undefined;
+  }
 }
 
 /**

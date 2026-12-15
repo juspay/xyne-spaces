@@ -408,7 +408,17 @@ class RedisService {
     if (!this.publisher) throw new Error('Redis publisher not initialized');
 
     const channel = `orgmember:${orgMemberId}:events`;
-    await this.publisher.publish(channel, JSON.stringify(eventForWire(orgMemberNotificationEvent, event)));
+    let wire: string;
+    try {
+      wire = JSON.stringify(eventForWire(orgMemberNotificationEvent, event));
+    } catch (error) {
+      logger.error(`[REDIS-SERVICE] Org-member event for ${channel} does not match its contract; not published`, {
+        notificationId: event.data?.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return;
+    }
+    await this.publisher.publish(channel, wire);
   }
 
   async broadcastZeroFallbackConfigUpdate(config: { fallbackEnabled: boolean; allowMutations: boolean; pollIntervalMs: number }): Promise<void> {

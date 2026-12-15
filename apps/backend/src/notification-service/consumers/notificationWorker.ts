@@ -7,6 +7,7 @@ import {
   QueuedMobilePushJob
 } from '../types';
 import { eventForWire, eventFromWire } from '@/framework/unreadableEvent';
+import { previewForWorkspaceLogin } from '@/services/encryption/sealedBuilder';
 import { MobilePushChannel } from '../channels/mobilePush';
 
 import { logger } from '@/utils/logger';
@@ -162,7 +163,12 @@ export class NotificationWorker {
         return { success: false, error: 'Push job expired before delivery', isRetryable: false };
       }
 
-      const result = await this.mobilePushChannel.deliver(data);
+      // The queued preview is under the workspace's key; the device gets it encrypted for its own login.
+      const preview = await previewForWorkspaceLogin(data.payload.preview, data.workspaceLogin?.id, {
+        channel: 'mobile_push',
+        notificationId,
+      });
+      const result = await this.mobilePushChannel.deliver({ ...data, payload: { ...data.payload, preview } });
 
       if (!result.success) {
         // Track failure in DB

@@ -60,7 +60,7 @@ IFS= read -r -d '' RULES <<'EOF' || true
 apps/backend/src|reveal|word||Decide on facts: the mutator's `facts`, or tx.read(query, { <column>: { <fact>: derive.<fact> } }). Write the value as it is through tx.mutate, which stores what it holds.
 apps/backend/src|openForZeroWrite|name|zero/unreadableTransaction.ts:1|Door 1, a Zero write: write the value through tx.mutate, which opens it.
 apps/backend/src|openForPrismaWrite|name|database/unreadableLayer.ts:1|Door 2, a Prisma write: write the UnreadableString through db, which opens it.
-apps/backend/src|openForClient|name|framework/unreadableResponse.ts:2,services/websocketService.ts:1|Door 3, the answer to the client: mark the response field unreadableString() in its contract, or send a socket event through openForSocket.
+apps/backend/src|openForClient|name|framework/unreadableResponse.ts:2,services/websocketService.ts:1,notification-service/channels/mobilePush.ts:1|Door 3, the answer to the client: mark the response field unreadableString() in its contract, or send a socket event through openForSocket.
 apps/backend/src|openForEncryptionService|name|services/encryption/sealedBuilder.ts:3,services/encryption/facts.ts:1|Door 4, the encryption service: build the value with composeSafe(), or ask for facts with tx.read / readFacts.
 apps/backend/src|openForEgress|name|services/encryption/egress.ts:2,vespa/indexText.ts:1|Door 5, a request to another service: send it with sendExternal() (services/encryption/egress.ts); a search document field through textForIndex.
 apps/backend/src|unwrapColumns|name|zero/unreadableTransaction.ts:2,database/unreadableLayer.ts:1|Opens a row at a database write door: write through tx.mutate or db instead.

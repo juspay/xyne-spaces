@@ -133,7 +133,7 @@ export class NotificationProducer {
 
   async queueMobilePush(
     userId: string,
-    session: { id: string; token: string; voipToken?: string; platform: string; appVersion?: string },
+    session: { id: string; token: string; voipToken?: string; platform: string; appVersion?: string; workspaceLogin?: MobilePushJobData['workspaceLogin'] },
     payload: MobilePushPayload
   ): Promise<void> {
     try {
@@ -148,6 +148,7 @@ export class NotificationProducer {
         appVersion: session.appVersion,
         payload,
         ...(workspaceId ? { workspaceId } : {}),
+        ...(session.workspaceLogin ? { workspaceLogin: session.workspaceLogin } : {}),
       };
 
       if (payload.type === 'INCOMING_CALL') {
