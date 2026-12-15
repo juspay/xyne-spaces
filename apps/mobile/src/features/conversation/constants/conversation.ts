@@ -53,9 +53,9 @@ export const CONVERSATION_HEADER_FADE_HEIGHT = 48;
 /** The title widening into the find field, the actions fading. */
 export const CONVERSATION_HEADER_MORPH_MS = 220;
 /** The Call and "⋮" glyphs. */
-export const CONVERSATION_HEADER_GLYPH_SIZE = 22;
+export const CONVERSATION_HEADER_GLYPH_SIZE = ICON_SIZE.lg;
 /** Telegram's back arrow, about 15 across. */
-export const CONVERSATION_HEADER_BACK_SIZE = 26;
+export const CONVERSATION_HEADER_BACK_SIZE = ICON_SIZE.xl;
 /** The ticket page's bar still uses the conversation's old 36 buttons with 20 glyphs. */
 export const CONVERSATION_HEADER_BUTTON_SIZE = 36;
 export const CONVERSATION_HEADER_BUTTON_ICON_SIZE = ICON_SIZE.md;
@@ -66,7 +66,7 @@ export const CONVERSATION_HEADER_BUTTON_ICON_SIZE = ICON_SIZE.md;
  */
 /** Android's wait before focusing the find field; global search measured 300 as the first reliable delay. */
 export const FIND_ANDROID_FOCUS_DELAY_MS = 300;
-export const FIND_HEADER_ICON_SIZE = 18;
+export const FIND_HEADER_ICON_SIZE = ICON_SIZE.md;
 /** The tool trays' search pill (`SearchPill`): 36 tall, 12 at the sides, a 16 icon 8 before the words. */
 export const FIND_FIELD_HEIGHT = 36;
 export const FIND_FIELD_PADDING_X = 12;

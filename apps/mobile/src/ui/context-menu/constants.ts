@@ -14,7 +14,7 @@ export const MENU_ITEM_HEIGHT = 48;
 export const MENU_ITEM_PADDING_X = 18;
 export const MENU_ICON_SIZE = ICON_SIZE.lg;
 /** The disclosure chevron after an item's value. */
-export const MENU_CHEVRON_SIZE = 18;
+export const MENU_CHEVRON_SIZE = ICON_SIZE.md;
 /** Text sits 43 past the padding, so the icon column is 24 wide plus this. */
 export const MENU_ICON_GAP = 19;
 

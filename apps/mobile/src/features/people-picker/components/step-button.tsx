@@ -15,7 +15,7 @@ import { useCSSVariable } from 'uniwind';
 
 import {
   ACTION_BUTTON_SIZE,
-  ICON_SIZE,
+  TAB_ICON_SIZE,
   TAB_BAR_HORIZONTAL_PADDING,
 } from '@/src/features/bottom-navigation/constants';
 import { haptics } from '@/src/utils/haptics';
@@ -94,7 +94,7 @@ export function StepButton({
               </Animated.View>
             ) : (
               <Animated.View key={icon} entering={ICON_ENTER}>
-                <Icon size={ICON_SIZE} color={onAccent} strokeWidth={2.2} />
+                <Icon size={TAB_ICON_SIZE} color={onAccent} strokeWidth={2.2} />
               </Animated.View>
             )}
           </LayoutAnimationConfig>

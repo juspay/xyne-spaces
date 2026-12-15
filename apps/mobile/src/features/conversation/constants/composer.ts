@@ -33,8 +33,8 @@ export const TYPING_BAR_PLUS_INSET = TYPING_BAR_FIELD_PADDING_RIGHT;
 /** The mic and Send are 32 circles, 6 inside the field's right edge, so the card's edge shows around them. */
 export const TYPING_BAR_MIC_SIZE = 32;
 export const TYPING_BAR_SEND_SIZE = 32;
-export const TYPING_BAR_SEND_ICON_SIZE = 19.2;
-export const TYPING_BAR_STOP_ICON_SIZE = 14;
+export const TYPING_BAR_SEND_ICON_SIZE = ICON_SIZE.md;
+export const TYPING_BAR_STOP_ICON_SIZE = ICON_SIZE.xs;
 export const TYPING_BAR_DICTATING_WIDTH = 128;
 /**
  * The 32 controls sit on the field's last line, centred on it: on one line
@@ -109,9 +109,9 @@ export const TYPING_BAR_ATTACHMENT_SIZE = 56;
 export const TYPING_BAR_ATTACHMENT_RADIUS = RADIUS.xl;
 export const TYPING_BAR_ATTACHMENT_GAP = 8;
 export const TYPING_BAR_ATTACHMENT_PADDING_TOP = 10;
-/** A video tile's play badge: a 20 circle, 6 in from the bottom left, with a 10 triangle. */
+/** A video tile's play badge: a 20 circle, 6 in from the bottom left, with a 12 triangle. */
 export const TYPING_BAR_ATTACHMENT_PLAY_SIZE = 20;
-export const TYPING_BAR_ATTACHMENT_PLAY_ICON_SIZE = 10;
+export const TYPING_BAR_ATTACHMENT_PLAY_ICON_SIZE = ICON_SIZE.xs;
 export const TYPING_BAR_ATTACHMENT_PLAY_INSET = 6;
 /** A file chip: 56 tall, 8 / 12 padding, a 20 icon 8 from a name of at most 168. */
 export const TYPING_BAR_FILE_CHIP_PADDING_Y = 8;
@@ -122,12 +122,12 @@ export const TYPING_BAR_FILE_CHIP_NAME_MAX_WIDTH = 168;
 /** Remove: a 20 circle hanging 6 past the top right corner, a 12 cross, a 2 ring in the field's colour. */
 export const TYPING_BAR_ATTACHMENT_REMOVE_SIZE = 20;
 export const TYPING_BAR_ATTACHMENT_REMOVE_OFFSET = 6;
-export const TYPING_BAR_ATTACHMENT_REMOVE_ICON_SIZE = 12;
+export const TYPING_BAR_ATTACHMENT_REMOVE_ICON_SIZE = ICON_SIZE.xs;
 export const TYPING_BAR_ATTACHMENT_REMOVE_RING = 2;
 export const TYPING_BAR_ATTACHMENT_REMOVE_HIT_SLOP = (44 - TYPING_BAR_ATTACHMENT_REMOVE_SIZE) / 2;
-/** Retry on a failed upload: a 24 circle with a 14 arrow. */
+/** Retry on a failed upload: a 24 circle with a 12 arrow. */
 export const TYPING_BAR_ATTACHMENT_RETRY_SIZE = 24;
-export const TYPING_BAR_ATTACHMENT_RETRY_ICON_SIZE = 14;
+export const TYPING_BAR_ATTACHMENT_RETRY_ICON_SIZE = ICON_SIZE.xs;
 export const TYPING_BAR_ATTACHMENT_RETRY_HIT_SLOP = (44 - TYPING_BAR_ATTACHMENT_RETRY_SIZE) / 2;
 /** An uploading or failed tile shows through at half strength. */
 export const TYPING_BAR_ATTACHMENT_PENDING_OPACITY = 0.5;
@@ -155,7 +155,7 @@ export const SCHEDULE_TRAY_CUSTOM_STEP_MINUTES = 15;
 export const SCHEDULED_PILL_HEIGHT = 32;
 export const SCHEDULED_PILL_PADDING_X = 12;
 export const SCHEDULED_PILL_GAP = 6;
-export const SCHEDULED_PILL_ICON_SIZE = 14;
+export const SCHEDULED_PILL_ICON_SIZE = ICON_SIZE.xs;
 /** Pulls the pill 4 into the typing bar's 8 column gap, so it sits 4 above the card. */
 export const SCHEDULED_PILL_MARGIN_BOTTOM = -4;
 

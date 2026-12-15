@@ -8,8 +8,8 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated';
 
+import { ICON_SIZE } from '@/src/design-system';
 import {
-  ICON_SIZE,
   ACTION_BUTTON_SIZE,
   TAB_BAR_HORIZONTAL_PADDING,
 } from '@/src/features/bottom-navigation/constants';
@@ -140,7 +140,7 @@ export function FabActions({ isOpen, actions, onSelect }: FabActionsProps): Reac
           >
             <ActionPill
               label={action.label}
-              icon={<Icon size={ICON_SIZE - 4} color={iconColor} strokeWidth={1.8} />}
+              icon={<Icon size={ICON_SIZE.lg} color={iconColor} strokeWidth={1.8} />}
               onPress={() => {
                 void haptics.buttonTap();
                 isOpen.set(false);

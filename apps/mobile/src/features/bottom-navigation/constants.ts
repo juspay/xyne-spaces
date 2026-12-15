@@ -2,7 +2,7 @@ import { Dimensions, ViewStyle } from 'react-native';
 import { Easing, interpolate } from 'react-native-reanimated';
 import { useCSSVariable } from 'uniwind';
 
-import { cssVar } from '@/src/design-system';
+import { cssVar, ICON_SIZE } from '@/src/design-system';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
@@ -16,15 +16,15 @@ export const TAB_BAR_GAP = 18;
 export const PILL_HEIGHT = 56;
 export const PILL_BORDER_RADIUS = PILL_HEIGHT / 2;
 
-export const ICON_SIZE = 26;
+export const TAB_ICON_SIZE = ICON_SIZE.xl;
 
 /** Unread badge, pinned to the icon's top-right corner. */
 export const BADGE_HEIGHT = 16;
 export const BADGE_PADDING_HORIZONTAL = 4;
 /**
  * How far the badge hangs past the icon box. The tab it sits in clips its
- * children, and on the narrowest phone the zone leaves only ~10pt either side
- * of the 26pt icon, so this has to stay under that.
+ * children, and on the narrowest phone the zone leaves only ~9pt either side
+ * of the 28pt icon, so this has to stay under that.
  */
 export const BADGE_OFFSET_RIGHT = -6;
 export const BADGE_OFFSET_TOP = -4;

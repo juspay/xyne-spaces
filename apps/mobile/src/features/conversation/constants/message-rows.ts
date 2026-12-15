@@ -132,7 +132,7 @@ export const TICKET_ASSIGNEE_SIZE = 20;
 /** The face's corner at 20 (Figma Avatar: 34% to whole pixels). */
 export const TICKET_ASSIGNEE_RADIUS = 7;
 /** Figma "Avatar / Unassigned": a dashed 1 outline round a 12 user icon. */
-export const TICKET_UNASSIGNED_ICON_SIZE = 12;
+export const TICKET_UNASSIGNED_ICON_SIZE = ICON_SIZE.xs;
 export const TICKET_TITLE_LINE_HEIGHT = TEXT_STEPS.h4.lineHeight;
 export const TICKET_STATUS_SIZE = 14;
 /** The status ring is 1.6 thick; its fill is 8 across (a half for in progress). */
@@ -235,7 +235,7 @@ export const CODE_SHOW_MORE_STYLE = {
   paddingRight: 13,
   columnGap: 6,
 } as const;
-export const CODE_SHOW_MORE_ICON_SIZE = 12;
+export const CODE_SHOW_MORE_ICON_SIZE = ICON_SIZE.xs;
 /**
  * A card right under the header (a ticket row has no words): Figma's body
  * puts 4 between the header and a card, 2 more than above words.
@@ -283,7 +283,7 @@ export const CALL_JOIN_HIT_SLOP = 6;
 export const CALL_ENDED_HEAD_HEIGHT = 36;
 export const CALL_ENDED_HEAD_PADDING_X = 8;
 export const CALL_ENDED_HEAD_GAP = 6;
-export const CALL_ENDED_ICON_SIZE = 15;
+export const CALL_ENDED_ICON_SIZE = ICON_SIZE.sm;
 export const CALL_ENDED_PANEL_RADIUS = RADIUS.xl;
 export const CALL_ENDED_PANEL_PADDING = 12;
 export const CALL_ENDED_PANEL_GAP = 12;
@@ -307,7 +307,7 @@ export const SYSTEM_EVENT_PADDING_X = 16;
 export const SYSTEM_EVENT_PADDING_Y = 8;
 export const SYSTEM_EVENT_LINE_HEIGHT = TEXT_STEPS['body-xs'].lineHeight;
 /** A grouped event line: the words, a 12 chevron in Text/Lowest, 2, then " · time". */
-export const SYSTEM_GROUP_CHEVRON_SIZE = 12;
+export const SYSTEM_GROUP_CHEVRON_SIZE = ICON_SIZE.xs;
 export const SYSTEM_GROUP_GAP = 2;
 /**
  * A link in the words as a smart link (Figma "Embeds"): the
@@ -371,10 +371,10 @@ export const SWIPE_RUBBER_BAND_MAX = 40;
 export const SWIPE_REVEAL_SCALE = 0.6;
 /** How long an affordance takes to change when the drag crosses its threshold. */
 export const SWIPE_ARM_MS = 120;
-/** The reply circle: 32, 20 from the left, an 18 icon. */
+/** The reply circle: 32, 20 from the left, a 20 icon. */
 export const SWIPE_REPLY_SIZE = 32;
 export const SWIPE_REPLY_INSET_LEFT = 20;
-export const SWIPE_REPLY_ICON_SIZE = 18;
+export const SWIPE_REPLY_ICON_SIZE = ICON_SIZE.md;
 /** The Ask AI pill: 36 tall, 10 / 12 padding, 6 between a 16 spark and the label. */
 export const SWIPE_ASK_AI_HEIGHT = 36;
 export const SWIPE_ASK_AI_PADDING_LEFT = 10;
@@ -411,7 +411,7 @@ export const PLAN_STEP_PADDING_Y = 5;
 export const PLAN_STEP_MARK_GAP = 9;
 export const PLAN_MARK_SIZE = 16;
 export const PLAN_MARK_TOP = 2;
-export const PLAN_MARK_ICON_SIZE = 12;
+export const PLAN_MARK_ICON_SIZE = ICON_SIZE.xs;
 /** An open step's ring, and the dot inside the running one. */
 export const PLAN_MARK_RING = 1.5;
 export const PLAN_MARK_DOT_SIZE = 6;

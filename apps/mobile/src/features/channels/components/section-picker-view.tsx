@@ -4,6 +4,7 @@ import { type ReactElement } from 'react';
 import { ScrollView, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
+import { ICON_SIZE } from '@/src/design-system';
 import { LayersIcon } from '@/src/features/bottom-navigation/icons';
 import { Radio } from '@/src/ui/radio';
 import { useTray } from '@/src/ui/tray';
@@ -12,8 +13,6 @@ import { useChannelActions } from '../hooks/use-channel-actions';
 import { channelRow$, channelSections$ } from '../state/rows-store';
 import { sectionPicker$ } from '../state/section-picker-store';
 import { OptionRow, TrayTitle } from './section-tray-parts';
-
-const ICON_SIZE = 22;
 
 export const SECTIONS_VIEW = 'sections';
 
@@ -56,7 +55,7 @@ export function SectionPickerView(): ReactElement {
             key={section.id}
             label={section.name}
             highlighted={section.id === currentSectionId}
-            leading={<LayersIcon width={ICON_SIZE} height={ICON_SIZE} color={muted} />}
+            leading={<LayersIcon width={ICON_SIZE.lg} height={ICON_SIZE.lg} color={muted} />}
             trailing={<Radio checked={section.id === currentSectionId} />}
             onPress={() => choose(section.id)}
           />
@@ -64,7 +63,7 @@ export function SectionPickerView(): ReactElement {
         <OptionRow
           label='No section'
           highlighted={currentSectionId === null}
-          leading={<X size={ICON_SIZE} color={foreground} strokeWidth={1.8} />}
+          leading={<X size={ICON_SIZE.lg} color={foreground} strokeWidth={1.8} />}
           trailing={<Radio checked={currentSectionId === null} />}
           onPress={() => choose(null)}
         />
@@ -73,7 +72,7 @@ export function SectionPickerView(): ReactElement {
       <OptionRow
         label='New section'
         emphasis
-        leading={<Plus size={ICON_SIZE} color={accent} strokeWidth={2} />}
+        leading={<Plus size={ICON_SIZE.lg} color={accent} strokeWidth={2} />}
         onPress={() => setView('new-section')}
       />
     </View>

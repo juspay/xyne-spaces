@@ -364,7 +364,7 @@ export function ChannelInfoScreen(): ReactElement {
         <GlassHeader.Trailing>
           <DropdownMenu>
             <DropdownMenu.Trigger accessibilityLabel='More options'>
-              <EllipsisVertical size={22} color={glass.foreground} strokeWidth={2.2} />
+              <EllipsisVertical size={ICON_SIZE.lg} color={glass.foreground} strokeWidth={2.2} />
             </DropdownMenu.Trigger>
             <DropdownMenu.Content>
               {info.canStar ? (

@@ -22,7 +22,7 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useCSSVariable } from 'uniwind';
 
-import { cssVar, FONTS, TEXT_STYLE } from '@/src/design-system';
+import { ICON_SIZE, cssVar, FONTS, TEXT_STYLE } from '@/src/design-system';
 import { SCREEN_HEADER_BAR_HEIGHT } from '@/src/features/screen-header';
 import { ChromeBlur } from '@/src/ui/chrome-blur';
 import { RollingCount } from '@/src/ui/rolling-count';
@@ -153,7 +153,7 @@ export function PeopleHeader({
           }}
           className='h-10 w-10 items-center justify-center active:opacity-pressed'
         >
-          <ChevronLeft size={26} color={foreground} strokeWidth={2.2} />
+          <ChevronLeft size={ICON_SIZE.xl} color={foreground} strokeWidth={2.2} />
         </Pressable>
         <View style={styles.titles}>
           <Text
@@ -250,7 +250,7 @@ function SearchField({
 
   return (
     <View style={[styles.search, { backgroundColor: highlight }]}>
-      <Search size={18} color={muted} strokeWidth={2} />
+      <Search size={ICON_SIZE.md} color={muted} strokeWidth={2} />
       <TextInput
         value={query}
         onChangeText={onChangeQuery}
@@ -278,7 +278,7 @@ function SearchField({
           hitSlop={8}
           onPress={() => onChangeQuery('')}
         >
-          <X size={18} color={muted} strokeWidth={2} />
+          <X size={ICON_SIZE.md} color={muted} strokeWidth={2} />
         </Pressable>
       ) : null}
     </View>

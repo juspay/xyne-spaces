@@ -4,7 +4,7 @@ import { useMemo, type ReactElement } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
-import { cssVar } from '@/src/design-system';
+import { ICON_SIZE, cssVar } from '@/src/design-system';
 import {
   SettingsCard,
   SettingsIconTile,
@@ -82,7 +82,7 @@ function MemberRow({ id, onRemove }: { id: string; onRemove: (id: string) => voi
         }}
         className='h-8 w-8 items-center justify-center rounded-full active:opacity-pressed'
       >
-        <X size={18} color={muted} strokeWidth={2.2} />
+        <X size={ICON_SIZE.md} color={muted} strokeWidth={2.2} />
       </Pressable>
     </View>
   );

@@ -1,7 +1,7 @@
 import * as React from 'react';
 import Svg, { Path } from 'react-native-svg';
 
-import { neutral } from '@/src/design-system';
+import { ICON_SIZE, neutral } from '@/src/design-system';
 
 type ContactCardIconProps = {
   size?: number;
@@ -10,7 +10,7 @@ type ContactCardIconProps = {
 };
 
 function ContactCardIcon({
-  size = 24,
+  size = ICON_SIZE.lg,
   color = neutral[900],
   strokeWidth = 2,
 }: ContactCardIconProps): React.ReactElement {

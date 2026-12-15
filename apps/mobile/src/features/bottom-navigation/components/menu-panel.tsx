@@ -328,7 +328,7 @@ export function MenuPanel({
           onPress={onCustomize}
           style={[styles.configButton, { backgroundColor: palette.activeIndicator }]}
         >
-          <SlidersHorizontal size={17} color={palette.iconActive} />
+          <SlidersHorizontal size={ICON_SIZE.md} color={palette.iconActive} />
         </Pressable>
       </View>
     </Animated.View>

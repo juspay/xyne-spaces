@@ -3,7 +3,7 @@ import { StyleSheet } from 'react-native';
 
 import { CutoutView, type CutoutHole } from '@/modules/xyne-cutout';
 
-import { BADGE_HEIGHT, BADGE_OFFSET_RIGHT, BADGE_OFFSET_TOP, ICON_SIZE } from '../constants';
+import { BADGE_HEIGHT, BADGE_OFFSET_RIGHT, BADGE_OFFSET_TOP, TAB_ICON_SIZE } from '../constants';
 
 /** Clear space kept between the badge and the icon around it. */
 const CUTOUT_GAP = 1.33;
@@ -49,7 +49,7 @@ export function BadgeCutout({ badgeWidth, children }: BadgeCutoutProps): ReactEl
  * part over the icon is cut.
  */
 function cutoutHole(badgeWidth: number): CutoutHole {
-  const right = ICON_SIZE - BADGE_OFFSET_RIGHT + CUTOUT_GAP;
+  const right = TAB_ICON_SIZE - BADGE_OFFSET_RIGHT + CUTOUT_GAP;
   const left = right - badgeWidth - CUTOUT_GAP * 2;
   const top = BADGE_OFFSET_TOP - CUTOUT_GAP;
   const bottom = BADGE_OFFSET_TOP + BADGE_HEIGHT + CUTOUT_GAP;

@@ -173,7 +173,7 @@ export const CustomizeRow = memo(function CustomizeRow({
           <Text numberOfLines={1} style={[styles.label, { color: palette.label }]}>
             {entry.label}
           </Text>
-          <DragIcon width={18} height={18} color={palette.handle} />
+          <DragIcon width={ICON_SIZE.md} height={ICON_SIZE.md} color={palette.handle} />
           <Animated.View
             pointerEvents='none'
             style={[styles.separator, { backgroundColor: palette.separator }, separatorStyle]}
