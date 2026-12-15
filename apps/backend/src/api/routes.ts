@@ -342,6 +342,7 @@ import {
   internalDeskCanvasCallback,
   internalDeskReportCallback,
   internalGetOrCreateDm,
+  internalOutboundVerify,
   internalPostAsUser,
   internalReactAsUser,
   internalSdlcAgentRegistered,
@@ -2185,6 +2186,7 @@ export const routes = implement(api, {
     callAiClawCallback: internalCallAiClawCallback,
     clawUserProfile: internalClawUserProfile,
     deadTransitKeyOwners: internalDeadTransitKeyOwners,
+    outboundVerify: internalOutboundVerify,
   },
   externalSourceSync: {
     sources: listChannelSources,

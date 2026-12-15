@@ -137,7 +137,29 @@ export type SealEventTarget =
       timeoutSecs?: number;
     }
   /** Graph sendMail / Gmail upload send with the user's token; `body` is the provider message (MIME for Gmail). */
-  | { type: 'mail'; provider: 'gmail' | 'graph'; accessToken: string };
+  | { type: 'mail'; provider: 'gmail' | 'graph'; accessToken: string }
+  /**
+   * A request with an outbound credential the encryption service owns (`outbound_credentials`):
+   * the backend names it; the URL host and the login are added inside the seal, after the
+   * encryption service checks this system's mesh identity, the workspace's org, the expiry, and
+   * confirms `requestId` with the backend (`POST /internal/outbound/verify`). See sendWithCredential.
+   */
+  | {
+      type: 'credential';
+      name: string;
+      purpose: string;
+      requestId: string;
+      /** Under the credential's base URL, with its query. */
+      path: string;
+      method?: OutboundMethod;
+      /** What the request is made for; the credential's verifier checks it in its own data. */
+      resource: OutboundResource;
+    };
+
+export type OutboundMethod = 'GET' | 'POST';
+
+/** E.g. `{ type: 'WORKFLOW_EXECUTION', id: executionId, part: stepName }`; `type` is UPPER_SNAKE. */
+export type OutboundResource = { type: string; id: string; part?: string };
 
 /**
  * A canvas whose text the egress proxy puts in place of `{{canvasRef:<nonce>:N}}` in `body`. `content` is
