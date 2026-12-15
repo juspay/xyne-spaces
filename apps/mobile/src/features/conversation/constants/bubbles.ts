@@ -3,12 +3,12 @@
 import { ICON_SIZE, RADIUS, blue, orange, purple } from '@/src/design-system/tokens';
 
 /**
- * Parked threads (Figma "Bubbles · park a thread"): a 58 bubble, radius 20,
+ * Parked threads (Figma "Bubbles · park a thread"): a 58 bubble, radius 24,
  * landing 14 from the right edge and 120 from the top; letting go snaps it 14
  * from the nearer side.
  */
 export const BUBBLE_SIZE = 58;
-export const BUBBLE_RADIUS = 20;
+export const BUBBLE_RADIUS = RADIUS['3xl'];
 export const BUBBLE_EDGE_INSET = 14;
 /** Where a first bubble lands: below the screen headers and Activity's filter chips. */
 export const BUBBLE_LAND_TOP = 200;

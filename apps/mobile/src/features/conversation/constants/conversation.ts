@@ -102,7 +102,7 @@ export const THREAD_STRIP_AVATAR_SIZE = 20;
 export const THREAD_STRIP_AVATAR_OVERLAP = 6;
 export const THREAD_STRIP_MAX_AVATARS = 3;
 export const THREAD_STRIP_CHEVRON_SIZE = ICON_SIZE.sm;
-export const THREAD_HOOK_RADIUS = 10;
+export const THREAD_HOOK_RADIUS = RADIUS.lg;
 /** Gap between the avatar and where the hook starts. */
 export const THREAD_HOOK_TOP_GAP = 6;
 

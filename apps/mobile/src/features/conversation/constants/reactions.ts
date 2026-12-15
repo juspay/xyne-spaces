@@ -17,14 +17,14 @@ export const ADD_REACTION_CHIP_WIDTH = 32;
 export const ADD_REACTION_ICON_SIZE = ICON_SIZE.sm;
 
 /**
- * Who reacted (a floating card): radius 32, 19 from the
+ * Who reacted (a floating card): radius 32 (4xl), 19 from the
  * screen sides and 35 from its bottom, padded 16 / 12 / 12, 16 between the
  * tab row and the people. The tab row is inset 4 more: tabs 36 tall, radius
  * 12, 13 padding, 6 between a 14/20 emoji and the 14/18 count, 8 apart, then
  * a 36 close plate with a 16 cross. People are 64 rows, 12 padding, 12
  * between a 40 face, the name and a 22/28 emoji.
  */
-export const REACTIONS_CARD_RADIUS = 32;
+export const REACTIONS_CARD_RADIUS = RADIUS['4xl'];
 export const REACTIONS_CARD_SIDE_INSET = 19;
 export const REACTIONS_CARD_BOTTOM_GAP = 35;
 /** The card never reaches higher than this below the status bar. */
@@ -69,7 +69,7 @@ export const TARGET_HIGHLIGHT_FADE_MS = 200;
 export const HOLD_EDGE_INSET = 8;
 export const HOLD_SIDE_INSET = 11;
 export const HOLD_BLOCK_GAP = 8;
-export const HOLD_RADIUS = 20;
+export const HOLD_RADIUS = RADIUS['3xl'];
 export const HOLD_RAIL_HEIGHT = 54;
 export const HOLD_RAIL_PADDING = 5;
 export const HOLD_REACTION_SIZE = 44;

@@ -13,7 +13,7 @@ import { ICON_SIZE, RADIUS } from '@/src/design-system/tokens';
  * concentric with the tray's). A row is at least 54 tall, pads 16 / 11 and
  * puts 14 between a 20 icon, the words (2 apart) and a 16 chevron.
  */
-export const TRAY_RADIUS = 36;
+export const TRAY_RADIUS = RADIUS['4xl'];
 export const TRAY_SIDE_INSET = 8;
 /** Above the screen bottom (Android keeps clear of its navigation bar). */
 export const TRAY_BOTTOM_GAP = 22;
