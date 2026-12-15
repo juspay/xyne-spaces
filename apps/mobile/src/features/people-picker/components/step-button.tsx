@@ -13,6 +13,7 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useCSSVariable } from 'uniwind';
 
+import { PRESSED_SCALE } from '@/src/design-system';
 import {
   ACTION_BUTTON_SIZE,
   TAB_ICON_SIZE,
@@ -26,7 +27,6 @@ const STEP_BUTTON_GAP = 16;
 /** How much room the button takes at the bottom: pad a list's end by this. */
 export const STEP_BUTTON_CLEARANCE = ACTION_BUTTON_SIZE + STEP_BUTTON_GAP * 2;
 
-const PRESS_SCALE = 0.92;
 const PRESS_SPRING = { damping: 18, stiffness: 320, mass: 0.6 } satisfies WithSpringConfig;
 const ICON_ENTER = FadeIn.duration(150);
 
@@ -58,7 +58,7 @@ export function StepButton({
   const pressed = useSharedValue(0);
 
   const pressAnimatedStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: 1 - (1 - PRESS_SCALE) * pressed.get() }],
+    transform: [{ scale: 1 - (1 - PRESSED_SCALE) * pressed.get() }],
   }));
 
   const Icon = icon === 'next' ? ArrowRight : Check;
