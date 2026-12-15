@@ -1,4 +1,4 @@
-import { ArrowLeft, Users, Trash2, Plus, CircleHelp } from 'lucide-react';
+import { Users, CircleHelp } from 'lucide-react';
 import { useState, useEffect, useRef } from 'react';
 import {
   Select,
@@ -8,6 +8,14 @@ import {
   SelectValue,
 } from '../../ui/Select/Select';
 import { TestClassificationForm } from './TestClassificationForm';
+import {
+  ConfigBackButton,
+  ConfigErrorBanner,
+  ConfigFormCard,
+  ConfigListCard,
+  ConfigRowActions,
+  ConfigSectionHeading,
+} from './ConfigPanelParts';
 import type {
   ClassificationMapping,
   SaveMappingPayload,
@@ -136,29 +144,18 @@ export const AIClassificationConfig: React.FC<AIClassificationConfigProps> = ({
 
   return (
     <div className='flex flex-col gap-[16px]'>
-      <button
-        type='button'
-        className='text-desk-label flex items-center gap-[6px]'
+      <ConfigBackButton
+        label='Configure Auto-classification'
         onClick={onBack}
-        data-track-category='DeskSettings'
-        data-track-name='BackFromClassificationConfig'
-      >
-        <ArrowLeft size={16} />
-        Configure Auto-classification
-      </button>
+        trackName='BackFromClassificationConfig'
+      />
 
-      {validationError && (
-        <div className='rounded-[10px] bg-destructive/10 px-3 py-2 text-[13px] font-medium leading-[120%] tracking-[-0.1px] text-destructive'>
-          {validationError}
-        </div>
-      )}
+      {validationError && <ConfigErrorBanner>{validationError}</ConfigErrorBanner>}
 
-      <div className='flex flex-col gap-[2px]'>
-        <div className='text-desk-label'>Field Mapping</div>
-        <div className='text-desk-helper'>
-          Enter the exact key name your prompt returns for each field.
-        </div>
-      </div>
+      <ConfigSectionHeading
+        title='Field Mapping'
+        description='Enter the exact key name your prompt returns for each field.'
+      />
 
       <div className='flex flex-col gap-[8px]'>
         <label htmlFor='classification-category-field' className='text-desk-label'>
@@ -312,33 +309,22 @@ export const AIClassificationConfig: React.FC<AIClassificationConfigProps> = ({
 
       {error && <div className='text-sm text-destructive'>{error}</div>}
 
-      <div
-        className={`border border-border rounded-[10px] pt-[12px] px-[8px] pb-[16px] space-y-4 bg-background ${!rulesReady ? 'opacity-50 pointer-events-none select-none' : ''}`}
-      >
-        {!rulesReady && (
-          <p className='text-xs text-muted-foreground px-[8px] mb-1'>
-            Add your classification prompt above to enable assignment rules.
-          </p>
-        )}
-        <div className='flex items-center justify-between px-[8px]'>
-          <div className='text-desk-label'>Assignment Rule</div>
-          {canManage && (
-            <button
-              type='button'
-              className='flex items-center gap-1 text-sm text-desk-accent'
-              onClick={() => {
+      <ConfigListCard
+        title='Assignment Rule'
+        disabledHint={
+          rulesReady ? null : 'Add your classification prompt above to enable assignment rules.'
+        }
+        addLabel='Add rule'
+        onAdd={
+          canManage
+            ? () => {
                 cancelEditRule();
                 setShowNewRuleForm(true);
-              }}
-              data-track-category='DeskSettings'
-              data-track-name='AddClassificationRule'
-            >
-              <Plus size={14} />
-              <span>Add rule</span>
-            </button>
-          )}
-        </div>
-
+              }
+            : undefined
+        }
+        addTrackName='AddClassificationRule'
+      >
         <div className='overflow-x-auto -mx-1 px-1'>
           <div className='grid grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(72px,100px)] gap-x-4 min-w-lg px-4 pb-[8px]'>
             <div className='text-desk-helper pb-2'>Category</div>
@@ -427,30 +413,15 @@ export const AIClassificationConfig: React.FC<AIClassificationConfigProps> = ({
                   <span className='truncate'>{getUserGroupName(mapping.userGroupId)}</span>
                 </div>
                 {canManage && (
-                  <div className='flex items-center justify-end gap-2 opacity-0 group-hover:opacity-100 transition-opacity'>
-                    <button
-                      type='button'
-                      onClick={() => startEditRule(mapping)}
-                      className='text-desk-label'
-                      title='Edit rule'
-                      data-track-category='DeskSettings'
-                      data-track-name='EditClassificationRule'
-                    >
-                      Edit
-                    </button>
-                    <button
-                      type='button'
-                      onClick={() => handleDeleteRule(mapping.id)}
-                      className='text-red-500 hover:text-red-600 transition-colors'
-                      title='Delete rule'
-                      aria-label='Delete rule'
-                      data-track-category='DeskSettings'
-                      data-track-name='DeleteClassificationRule'
-                      data-ph-capture-attribute-track-id='desk_classification_rule_delete'
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  </div>
+                  <ConfigRowActions
+                    onEdit={() => startEditRule(mapping)}
+                    onDelete={() => handleDeleteRule(mapping.id)}
+                    editTitle='Edit rule'
+                    deleteLabel='Delete rule'
+                    editTrackName='EditClassificationRule'
+                    deleteTrackName='DeleteClassificationRule'
+                    deletePhTrackId='desk_classification_rule_delete'
+                  />
                 )}
               </div>
             );
@@ -458,12 +429,23 @@ export const AIClassificationConfig: React.FC<AIClassificationConfigProps> = ({
         </div>
 
         {canManage && showNewRuleForm && (
-          <div
-            ref={newRuleFormRef}
-            className='rounded-[10px] p-4 space-y-4 bg-muted/50 dark:bg-muted/20'
+          <ConfigFormCard
+            formRef={newRuleFormRef}
+            title='New rule'
+            onCancel={() => {
+              setShowNewRuleForm(false);
+              setNewCategory('');
+              setNewSubCategory('');
+              setNewUserGroup('');
+            }}
+            onConfirm={handleAddRule}
+            confirmLabel='Add Rule'
+            confirmDisabled={!newCategory.trim() || !newUserGroup}
+            cancelTrackName='CancelNewRule'
+            confirmTrackName='ConfirmAddRule'
+            confirmTrackMetadata={JSON.stringify({ ruleCount: (mappings ?? []).length })}
+            confirmPhTrackId='desk_classification_rule_create'
           >
-            <div className='text-sm font-bold text-foreground'>New rule</div>
-
             <div className='grid grid-cols-2 gap-4 items-start'>
               <div className='flex flex-col gap-[8px]'>
                 <label htmlFor='new-rule-category' className='text-sm text-foreground'>
@@ -519,38 +501,9 @@ export const AIClassificationConfig: React.FC<AIClassificationConfigProps> = ({
                 data-track-name='NewRuleSubCategory'
               />
             </div>
-
-            <div className='flex items-center justify-end gap-2'>
-              <button
-                type='button'
-                onClick={() => {
-                  setShowNewRuleForm(false);
-                  setNewCategory('');
-                  setNewSubCategory('');
-                  setNewUserGroup('');
-                }}
-                className='px-[12px] py-[6px] text-sm font-medium text-foreground bg-background border border-border rounded-[10px] hover:bg-accent transition-colors'
-                data-track-category='DeskSettings'
-                data-track-name='CancelNewRule'
-              >
-                Cancel
-              </button>
-              <button
-                type='button'
-                onClick={handleAddRule}
-                disabled={!newCategory.trim() || !newUserGroup}
-                className='rounded-[10px] bg-desk-accent px-[12px] py-[6px] text-sm font-medium text-white transition-colors hover:bg-desk-accent-hover disabled:cursor-not-allowed disabled:opacity-50'
-                data-track-category='DeskSettings'
-                data-track-name='ConfirmAddRule'
-                data-track-metadata={JSON.stringify({ ruleCount: (mappings ?? []).length })}
-                data-ph-capture-attribute-track-id='desk_classification_rule_create'
-              >
-                Add Rule
-              </button>
-            </div>
-          </div>
+          </ConfigFormCard>
         )}
-      </div>
+      </ConfigListCard>
     </div>
   );
 };

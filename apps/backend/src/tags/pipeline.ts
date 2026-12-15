@@ -5,9 +5,7 @@ import { logger } from '@/utils/logger';
 import { redisService } from '@/services/redisService';
 import { tagRepository } from '@/database/repositories/tagRepository';
 import { generateLlmTags } from './generators/llm';
-import { buildQuestions, generateJevTags, runShadowTagGeneration } from './generators/xorShadow';
-import { AgentsConfig } from '@/agents/config';
-import { isPrivateDecisionEngineConfigured } from '@/services/decision/targets';
+import { generateTagsForContext } from './generate';
 import { TagsConfigShapeSchema } from './schema';
 import { tagService } from './service';
 import { DESK_EMAIL_SOURCE_TYPE, DEFAULT_DESK_EMAIL_CONFIG } from './deskEmail';
@@ -98,6 +96,10 @@ async function hasActiveConfig(configKey: string, sourceType: string): Promise<b
   }
   return false;
 }
+
+/** Stable per source+config, so the same email isn't queued twice while a job is in flight. */
+const generationJobId = (item: { sourceType: string; sourceId: string; configKey: string }): string =>
+  `tag-gen-${item.sourceType}-${item.sourceId}-${item.configKey}`;
 
 export class TagGenerationPipeline extends EventEmitter {
   private queue: Bull.Queue<TagGenerationJobData> | null = null;
@@ -218,7 +220,7 @@ export class TagGenerationPipeline extends EventEmitter {
       return '';
     }
 
-    const jobId = `tag-gen-${data.sourceType}-${data.sourceId}-${data.configKey}`;
+    const jobId = generationJobId(data);
     await this.queue.add('generate-tags', { jobId, ...data }, { jobId, priority });
     logger.info(`[TAG][PIPELINE] Enqueued job ${jobId} (priority=${priority})`);
 
@@ -257,7 +259,7 @@ export class TagGenerationPipeline extends EventEmitter {
         return true;
       })
       .map(item => {
-        const jobId = `tag-gen-${item.sourceType}-${item.sourceId}-${item.configKey}`;
+        const jobId = generationJobId(item);
         return {
           name: 'generate-tags',
           data: { jobId, ...item } as TagGenerationJobData,
@@ -395,39 +397,16 @@ export class TagGenerationPipeline extends EventEmitter {
     }
 
     const context = await buildContext(sourceId, sourceType);
-    let consumeJev = false;
-    if (sourceType === DESK_EMAIL_SOURCE_TYPE && isPrivateDecisionEngineConfigured()) {
-      const cacConfig = await AgentsConfig.fetch();
-      consumeJev = cacConfig.shadowTagGenerationEnabled && cacConfig.tagGenerationJevEnabled;
-    }
-
-    const generated: GeneratedTag[] = [];
-    if (consumeJev) {
-      // Jev only, no LLM: a failed call throws so Bull retries.
-      const jevTags = await generateJevTags(context, categories);
-      if (!jevTags) throw new Error(`[TAG][PIPELINE] Jev gave no answer for ${sourceId}`);
-      generated.push(...jevTags);
-    }
-    // Categories Jev can't be asked (non-llm, fewer than 2 options) still use their generator.
-    const askable = consumeJev ? buildQuestions(categories) : {};
-    const byMethod = this.groupCategoriesByMethod(
-      Object.fromEntries(Object.entries(categories).filter(([name]) => !(name in askable))),
-    );
-
-    for (const [method, group] of Object.entries(byMethod)) {
-      if (method === 'manual') continue;
-
-      const generator = this.getGenerator(method as GeneratorMethod);
-      if (!generator) {
-        logger.warn(`[TAG][PIPELINE] No generator registered for method "${method}", skipping`);
-        continue;
-      }
-
-      generated.push(...(await generator(context, group, workspaceId)));
-    }
-
-    // Log-only. Not awaited so a slow candidate cannot hold the job's Bull lock.
-    if (!consumeJev) void runShadowTagGeneration(context, categories, generated, { jobId, sourceId, sourceType });
+    // Same engine selection and fallback as the config preview (tags/generate.ts): every llm
+    // category is attempted, by Jev where it can answer and by the LLM otherwise.
+    const { tags: generated } = await generateTagsForContext({
+      context,
+      categories,
+      sourceType,
+      workspaceId,
+      meta: { jobId, sourceId },
+      llmGenerator: this.getGenerator('llm'),
+    });
 
     // If an LLM generator returned a tag outside `tags` for a category with
     // is_new_tag_allowed=true, fold that new tag back into the config's vocabulary
@@ -446,15 +425,12 @@ export class TagGenerationPipeline extends EventEmitter {
       await invalidateTagConfigCache(configKey);
     }
 
-    // Replacement clears every category passed in, so keep Jev's unanswered ones out of it.
-    const replaceable = consumeJev
-      ? Object.fromEntries(Object.entries(mergedCategories).filter(([name]) => generated.some((t) => t.category === name)))
-      : mergedCategories;
+    // Every llm category was attempted (Jev or LLM fallback), so all are replaced, as in LLM mode.
     const persisted = await tagService.replaceTagsForCategories(
       sourceId,
       sourceType,
       workspaceId,
-      replaceable,
+      mergedCategories,
       generated,
       configKey,
     );
@@ -495,17 +471,6 @@ export class TagGenerationPipeline extends EventEmitter {
     }
 
     return { categories: updated, changed };
-  }
-
-  private groupCategoriesByMethod(
-    categories: Record<string, CategoryConfig>,
-  ): Record<string, Record<string, CategoryConfig>> {
-    const byMethod: Record<string, Record<string, CategoryConfig>> = {};
-    for (const [category, categoryConfig] of Object.entries(categories)) {
-      byMethod[categoryConfig.method] = byMethod[categoryConfig.method] ?? {};
-      byMethod[categoryConfig.method][category] = categoryConfig;
-    }
-    return byMethod;
   }
 }
 

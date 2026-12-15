@@ -57,6 +57,25 @@ export interface RunAgentResponse {
   success: boolean;
   sessionId?: string;
   error?: string;
+  /** Set by claw-auth when the run was refused (409) or absorbed (200) as a duplicate. */
+  deduplicated?: boolean;
+}
+
+/**
+ * claw-auth answered but refused to start the run. Carries only the HTTP status and claw-auth's
+ * short error string — never the request body (task text, customer content).
+ */
+export class ClawRunRejectedError extends Error {
+  constructor(
+    readonly operation: string,
+    readonly status: number,
+    readonly clawError: string | undefined,
+    /** claw-auth refused it as a duplicate of a run already in progress (409, AUTOMATION_RUN_DEDUP_TTL). */
+    readonly deduplicated: boolean,
+  ) {
+    super(`[claw-client] ${operation}: claw rejected the run (HTTP ${status}, error=${clawError ?? 'unknown'})`);
+    this.name = 'ClawRunRejectedError';
+  }
 }
 
 class ClawClient {
@@ -166,8 +185,11 @@ class ClawClient {
       logger.warn(
         `[claw-client] runAgentForAutomation rejected — sessionId=${req.sessionId} agentSlug=${req.agentSlug} status=${res.status} error=${json.error ?? '∅'}`,
       );
-      throw new Error(
-        `[claw-client] runAgentForAutomation: claw rejected the run (HTTP ${res.status}, error=${json.error ?? 'unknown'})`,
+      throw new ClawRunRejectedError(
+        'runAgentForAutomation',
+        res.status,
+        json.error,
+        res.status === 409 || json.deduplicated === true,
       );
     }
     return json;

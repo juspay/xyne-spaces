@@ -300,16 +300,23 @@ export const createTicket = controller(api.apps.ticket.createTicket, { checks: w
 
     // Check for duplicate tickets and persist references
     if (result.ticketId) {
-      ticketDuplicateService
-        .persistDuplicateReferences({
-          ticketId: result.ticketId,
-          ticketCreatedBy: userId,
-          title,
-          description,
-          projectId,
-          userId,
-          channelId: resolvedChannelId,
-          scopeFieldValues: duplicateScopeValues,
+      const createdTicketId = result.ticketId;
+      // The ticket's own workspace: its text is sealed under that workspace's keys.
+      prismaClient.ticket
+        .findUnique({ where: { id: createdTicketId }, select: { workspaceId: true } })
+        .then(created => {
+          if (!created) throw new Error('Created ticket not found');
+          return ticketDuplicateService.persistDuplicateReferences({
+            ticketId: createdTicketId,
+            ticketCreatedBy: userId,
+            title,
+            description,
+            projectId,
+            userId,
+            channelId: resolvedChannelId,
+            scopeFieldValues: duplicateScopeValues,
+            workspaceId: created.workspaceId,
+          });
         })
         .catch(error => {
           logger.error('[Apps Ticket Creation] Failed to persist duplicate references for ticket', {

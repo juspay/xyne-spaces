@@ -66,6 +66,32 @@ function stripHtml(html: string): string {
   return text.replace(/\n{3,}/g, '\n\n').trim();
 }
 
+/** One email of a thread, as the desk-email context renders it. */
+export interface DeskEmailContextEntry {
+  from?: string | null;
+  date?: Date | null;
+  /** Raw body (HTML or plain text); stripped the same way for every caller. */
+  body: string;
+}
+
+/**
+ * The desk-email tag-generation context: subject, then each email oldest first, the last one
+ * labeled `[Latest email]` and the rest `[Previous conversation]` (the labels the LLM system
+ * prompt keys on). Shared by the live context builder and the config preview so both send
+ * the model the same format.
+ */
+export function formatDeskEmailContext(subject: string, thread: DeskEmailContextEntry[]): string {
+  const sections = thread.map((e, i) => {
+    const label = i === thread.length - 1 ? '[Latest email]' : '[Previous conversation]';
+    const header = [label, e.from ? `From: ${e.from}` : null, e.date ? `Date: ${e.date.toISOString()}` : null]
+      .filter((line): line is string => line !== null)
+      .join('\n');
+    return `${header}\n\n${stripHtml(e.body)}`;
+  });
+
+  return `Subject: ${subject}\n\n${sections.join('\n\n---\n\n')}`;
+}
+
 /**
  * Context builder for sourceType `desk-email`.
  *
@@ -84,12 +110,10 @@ export async function buildDeskEmailContext(sourceId: string): Promise<string> {
   const emailIndex = emails.findIndex((e) => e.id === sourceId);
   const thread = emailIndex === -1 ? emails : emails.slice(0, emailIndex + 1);
 
-  const sections = thread.map((e, i) => {
-    const label = i === thread.length - 1 ? '[Latest email]' : '[Previous conversation]';
-    return `${label}\nFrom: ${e.from}\nDate: ${e.createdAt.toISOString()}\n\n${stripHtml(e.body)}`;
-  });
-
-  return `Subject: ${email.subject}\n\n${sections.join('\n\n---\n\n')}`;
+  return formatDeskEmailContext(
+    email.subject,
+    thread.map((e) => ({ from: e.from, date: e.createdAt, body: e.body })),
+  );
 }
 
 export function registerDeskEmailTags(framework: TagGenerationPipeline): void {

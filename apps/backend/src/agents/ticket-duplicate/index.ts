@@ -277,7 +277,9 @@ export const isJevScoringEnabled = async (agentsConfig?: AgentsConfig): Promise<
 /**
  * One Jev call with two questions per candidate: whether it is the same issue, and how it
  * relates (duplicate, regression, related, unrelated). "Likely" needs both to agree;
- * "similar" is anything worth a glance. Null when Jev can't answer. Never throws.
+ * "similar" is anything worth a glance. Null when Jev can't answer — including when building
+ * the question fails (e.g. sealed text that cannot be shaped). Never throws, so the caller's
+ * LLM fallback always gets its turn.
  */
 async function scoreWithJev(
   input: TicketDuplicateInput,
@@ -285,6 +287,24 @@ async function scoreWithJev(
   allowPartial: boolean,
   role: RunRole = 'live',
   workspaceId?: string,
+): Promise<TicketDuplicateOutput | null> {
+  try {
+    return await askJev(input, thresholds, allowPartial, role, workspaceId);
+  } catch (error) {
+    logger.warn(`[${AGENT_NAME}] Jev scoring failed`, {
+      role,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return null;
+  }
+}
+
+async function askJev(
+  input: TicketDuplicateInput,
+  thresholds: { likely: number; similar: number },
+  allowPartial: boolean,
+  role: RunRole,
+  workspaceId: string | undefined,
 ): Promise<TicketDuplicateOutput | null> {
   const candidates = input.candidates.slice(0, JEV_MAX_CANDIDATES);
   const state = {
@@ -484,6 +504,11 @@ export async function analyzeTicketDuplicates(
           answered: shadow !== null,
           candidates: input.candidates.map(candidate => candidate.id),
           matches: scoresForLog(shadow),
+        });
+      }).catch((shadowError: unknown) => {
+        logger.warn(`[${AGENT_NAME}] Shadow Jev run failed`, {
+          ticketId: context.ticketId,
+          error: shadowError instanceof Error ? shadowError.message : String(shadowError),
         });
       });
     }
