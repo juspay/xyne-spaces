@@ -19,7 +19,8 @@ function staticTheme(): string[] {
     ([name, multiple]) => `  --radius-${name}: ${RADIUS_BASE * multiple}px;`,
   );
   const opacity = Object.entries(OPACITY).map(([name, value]) => `  --opacity-${name}: ${value};`);
-  return ['@theme {', ...fonts, ...text, ...radius, ...opacity, '}'];
+  const shadows = SHADOW_NAMES.map(name => `  --shadow-spaces-${name}: var(${shadowVar(name)});`);
+  return ['@theme {', ...fonts, ...text, ...radius, ...opacity, ...shadows, '}'];
 }
 
 /**

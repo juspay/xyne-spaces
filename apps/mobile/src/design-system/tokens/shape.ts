@@ -39,7 +39,12 @@ export const SHADOW_NAMES = ['surface', 'overlay', 'field', 'glass'] as const;
 export type ShadowName = (typeof SHADOW_NAMES)[number];
 export type ShadowValues = Record<ShadowName, string>;
 
-/** `--shadow-spaces-overlay` → the `shadow-spaces-overlay` class. Namespaced like the colours. */
+/**
+ * The variable each theme sets, for reading a shadow in JS. The
+ * `shadow-spaces-overlay` class reads it through `--shadow-spaces-overlay`
+ * in `@theme`: Tailwind only builds a shadow class from a theme key, and a
+ * theme key can't change between light and dark.
+ */
 export function shadowVar(name: ShadowName): string {
-  return `--shadow-spaces-${name}`;
+  return `--spaces-shadow-${name}`;
 }
