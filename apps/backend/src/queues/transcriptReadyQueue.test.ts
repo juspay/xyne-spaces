@@ -42,7 +42,7 @@ describe('transcript-ready job', () => {
     const call = { ...liveCall, callType: 'HEADLESS' };
     findByExternalId.mockResolvedValue(call);
     await processTranscriptReady({ callId: 'room-1', hasTranscript: false });
-    expect(processTranscript).toHaveBeenCalledWith(call, false);
+    expect(processTranscript).toHaveBeenCalledWith(call, false, undefined);
     expect(processCallWithSummary).not.toHaveBeenCalled();
   });
 
@@ -50,6 +50,20 @@ describe('transcript-ready job', () => {
     findByExternalId.mockResolvedValue(liveCall);
     processCallWithSummary.mockRejectedValue(new Error('db down'));
     await expect(processTranscriptReady({ callId: 'room-1', hasTranscript: true })).rejects.toThrow('db down');
+  });
+
+  it("hands the Meet chat's report to the note-taker pipeline", async () => {
+    const call = { ...liveCall, callType: 'HEADLESS' };
+    findByExternalId.mockResolvedValue(call);
+    const meetChat = { messageCount: 2, sealed: true };
+    await processTranscriptReady({ callId: 'room-1', hasTranscript: true, meetChat });
+    expect(processTranscript).toHaveBeenCalledWith(call, true, meetChat);
+  });
+
+  it('keeps a version with more chat apart from one without', () => {
+    expect(transcriptReadyJobId('room-1', 3)).not.toEqual(transcriptReadyJobId('room-1', 3, 2));
+    expect(transcriptReadyJobId('room-1', 3, 2)).not.toEqual(transcriptReadyJobId('room-1', 3, 4));
+    expect(transcriptReadyJobId('room-1', 3, 0)).toEqual(transcriptReadyJobId('room-1', 3));
   });
 
   it('skips a call that no longer exists', async () => {

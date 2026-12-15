@@ -73,3 +73,60 @@ export async function setMeetBotTranscriptSource(
     },
   );
 }
+
+/** An attendee's own Call names the carrier whose Meet chat it reads, and how many messages it has. */
+export const MEET_CHAT_FROM = 'meetChatFrom';
+export const MEET_CHAT_COUNT = 'meetChatCount';
+
+/**
+ * The call whose Meet chat `callId` reads: the bot's carrier, when the call points at it and the
+ * carrier lists the call as delivered to (as for a sealed transcript); null when it has none. The
+ * call is read as its caller reads it; only the carrier is read in the call's workspace.
+ */
+export async function meetChatSourceId(callId: string): Promise<string | null> {
+  const call = await db.call.findUnique({ where: { externalId: callId }, select: { workspaceId: true, metadata: true } });
+  const from = objectOf(call?.metadata)[MEET_CHAT_FROM];
+  const workspaceId = call?.workspaceId;
+  if (!workspaceId || typeof from !== 'string' || !from) return null;
+  const carrier = await inWorkspace(
+    ['Call'],
+    "a Meet bot attendee's call reads the meeting's chat from the bot's carrier call",
+    { userId: MEET_BOT_ACTOR, workspaceId, auditUserId: currentWorkspaceScope()?.auditUserId ?? null },
+    async () =>
+      await db.call.findFirst({
+        where: { externalId: from, workspaceId, callOrigin: CallOrigin.MEET_BOT },
+        select: { metadata: true },
+      }),
+  );
+  const deliveredTo = objectOf(objectOf(carrier?.metadata).meetBot).deliveredTo;
+  return Array.isArray(deliveredTo) && deliveredTo.includes(callId) ? from : null;
+}
+
+/** Points an attendee's own Call at the carrier's Meet chat, with its message count (see above). */
+export async function setMeetChatSource(
+  recipient: { id: string; externalId: string; workspaceId: string | null },
+  carrierExternalId: string,
+  messageCount: number,
+): Promise<void> {
+  const workspaceId = recipient.workspaceId;
+  if (!workspaceId) throw new Error(`Call ${recipient.id} has no workspace`);
+  await inWorkspace(
+    ['Call'],
+    "meet bot delivers the meeting's chat to an attendee's own call",
+    { userId: MEET_BOT_ACTOR, workspaceId, auditUserId: currentWorkspaceScope()?.auditUserId ?? null },
+    async () => {
+      const current = await db.call.findFirst({ where: { id: recipient.id, workspaceId }, select: { metadata: true } });
+      if (!current) throw new Error(`Call ${recipient.id} not found in its workspace`);
+      await db.call.updateMany({
+        where: { id: recipient.id, workspaceId },
+        data: {
+          metadata: {
+            ...objectOf(current.metadata),
+            [MEET_CHAT_FROM]: carrierExternalId,
+            [MEET_CHAT_COUNT]: messageCount,
+          } as Prisma.InputJsonValue,
+        },
+      });
+    },
+  );
+}

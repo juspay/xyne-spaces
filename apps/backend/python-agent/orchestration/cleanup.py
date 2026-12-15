@@ -7,6 +7,7 @@ from typing import Awaitable, Callable, List, Optional
 
 from livekit import rtc
 from transcription import TranscriptionStorage
+from transcription.meet_chat import MeetChatStore
 from infra import WebhookNotifier
 from history import ConversationStore
 from config import get_logger
@@ -27,6 +28,7 @@ class CleanupManager:
         room: rtc.Room,
         conversation_store: Optional[ConversationStore] = None,
         additional_storages: Optional[List[TranscriptionStorage]] = None,
+        meet_chat: Optional[MeetChatStore] = None,
     ):
         self.call_id = call_id
         self.storage = storage
@@ -34,6 +36,8 @@ class CleanupManager:
         self.room = room
         self.conversation_store = conversation_store
         self.additional_storages: List[TranscriptionStorage] = additional_storages or []
+        # The Meet bot's chat (transcription.meet_chat): flushed and reported with the transcript.
+        self.meet_chat = meet_chat
         # MultiUserTranscriber.drain: last turns still being transcribed and the final eval batch
         self.transcriber_drain: Optional[Callable[[], Awaitable[None]]] = None
 
@@ -87,6 +91,8 @@ class CleanupManager:
             self.storage.release()
             for extra in self.additional_storages:
                 extra.release()
+            if self.meet_chat is not None:
+                self.meet_chat.release()
             logger.info("storage_memory_released", extra={"call_id": self.call_id})
         except Exception:
             logger.error("storage_memory_release_failed", exc_info=True)
@@ -122,6 +128,12 @@ class CleanupManager:
         except Exception:
             logger.error(f"storage_flush_failed | stage=initial", exc_info=True)
 
+        if self.meet_chat is not None:
+            try:
+                await self.meet_chat.flush()
+            except Exception:
+                logger.error("meet_chat_flush_failed", exc_info=True)
+
         for extra in self.additional_storages:
             try:
                 await extra.flush()
@@ -131,7 +143,11 @@ class CleanupManager:
 
     async def _notify_backend(self):
         try:
-            await self.webhook.notify_transcript_ready(self.call_id, **self._transcript_report())
+            report = self._transcript_report()
+            chat = self.meet_chat.report() if self.meet_chat is not None else None
+            if chat is not None:
+                report["meet_chat"] = chat
+            await self.webhook.notify_transcript_ready(self.call_id, **report)
             logger.info(f"backend_webhook_sent | endpoint=transcript-ready")
         except Exception:
             logger.error(f"backend_webhook_failed | stage=initial", exc_info=True)

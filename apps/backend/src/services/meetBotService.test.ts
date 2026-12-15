@@ -30,7 +30,10 @@ jest.mock('@/services/meetBotSenderQueries', () => ({
   findOwnCalendarMeetsBetween: jest.fn(),
   findOwnEmail: jest.fn(),
 }));
-jest.mock('@/bypassAcl/meetBotTranscriptSource', () => ({ setMeetBotTranscriptSource: jest.fn() }));
+jest.mock('@/bypassAcl/meetBotTranscriptSource', () => ({
+  setMeetBotTranscriptSource: jest.fn(),
+  setMeetChatSource: jest.fn(),
+}));
 jest.mock('@/bypassAcl/meetTranscriptServices', () => ({
   processMeetTranscriptAsOwner: jest.fn(),
   storeMeetTranscriptAsOwner: jest.fn(),
@@ -721,6 +724,48 @@ describe('delivering the transcript', () => {
     await meetBotService.deliverTranscript(bot, [] as never);
 
     expect(mirrorMeetBotOnLinkCalls).not.toHaveBeenCalled();
+  });
+});
+
+describe('delivering the Meet chat', () => {
+  it('points every transcript recipient at the carrier for it, the carrier naming them first', async () => {
+    const bot = carrier('ENDED', { status: 'ended', requestedBy: ['u4'], invited: ['u1@x.com', 'u5@x.com'] });
+    (findCalendarCopiesOfMeeting as jest.Mock).mockResolvedValue([
+      calendarCall({ id: 'a', externalId: 'gcal-a', createdByUserId: 'u1' }),
+      // Not opted in: no transcript, so no chat either.
+      calendarCall({ id: 'b', externalId: 'gcal-b', createdByUserId: 'u5', metadata: { calendarOwnerEmail: 'u5@x.com' } }),
+    ]);
+    (findMeetLinkCalls as jest.Mock).mockResolvedValue([calendarCall({ id: 'link', externalId: 'link-4', createdByUserId: 'u4' })]);
+    (findMeetTranscriptUserIds as jest.Mock).mockResolvedValue(new Set(['u1']));
+    (findMeetTranscriptCall as jest.Mock).mockImplementation(async (id: string) => ({ id }));
+    (findMeetBotCarrierByExternalId as jest.Mock).mockResolvedValue(bot);
+    const { setMeetChatSource } = jest.requireMock('@/bypassAcl/meetBotTranscriptSource');
+
+    await meetBotService.deliverMeetChat(bot, { messageCount: 3, sealed: true });
+
+    const update = (updateMeetBotCarrier as jest.Mock).mock.calls.at(-1)[1].metadata.meetBot;
+    expect(update.deliveredTo.sort()).toEqual(['gcal-a', 'link-4']);
+    expect(update.chat).toEqual({ messageCount: 3, sealed: true });
+    expect((setMeetChatSource as jest.Mock).mock.calls.map(([call, from, count]) => [call.id, from, count]).sort()).toEqual([
+      ['a', 'room-1', 3],
+      ['link', 'room-1', 3],
+    ]);
+    // The carrier is written before any call points at it.
+    expect((updateMeetBotCarrier as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan(
+      (setMeetChatSource as jest.Mock).mock.invocationCallOrder[0],
+    );
+    // The chat is never copied into anyone's transcript.
+    expect(storeMeetTranscriptAsOwner).not.toHaveBeenCalled();
+  });
+
+  it('does nothing for an empty chat', async () => {
+    const bot = carrier('ENDED', { status: 'ended', invited: ['u1@x.com'] });
+    const { setMeetChatSource } = jest.requireMock('@/bypassAcl/meetBotTranscriptSource');
+
+    await meetBotService.deliverMeetChat(bot, { messageCount: 0, sealed: true });
+
+    expect(updateMeetBotCarrier).not.toHaveBeenCalled();
+    expect(setMeetChatSource).not.toHaveBeenCalled();
   });
 });
 

@@ -33,6 +33,7 @@ jest.mock('@/services/encryption', () => ({ getEncryptionProvider: () => ({ seal
 jest.mock('@xyne/shared', () => ({
   CallStatus: { PENDING: 'PENDING', SCHEDULED: 'SCHEDULED', ACTIVE: 'ACTIVE', IN_PROGRESS: 'IN_PROGRESS', ENDED: 'ENDED' },
   CallType: { HEADLESS: 'HEADLESS' },
+  CallOrigin: { MEET_BOT: 'MEET_BOT' },
   TicketStatusV2: {},
 }));
 
@@ -185,6 +186,31 @@ describe('POST /transcription-agent/:callId/transcript-ready', () => {
     await ready({ hasTranscript: false, notStored: { reason: 'base_load_failed' } });
     expect(updateCall).not.toHaveBeenCalled();
     expect(enqueue).toHaveBeenCalledWith({ callId: 'room-1', hasTranscript: false }, undefined);
+  });
+
+  it("queues a Meet bot's chat with its transcript, its count in the dedup", async () => {
+    findByExternalId.mockResolvedValue({ id: 'c-1', externalId: 'room-1', callType: 'HEADLESS', callOrigin: 'MEET_BOT', metadata: {} });
+    const meetChat = { path: 'transcriptions/room-1.chat.sealed', sealed: true, stats: { messageCount: 4 } };
+    expect((await ready({ hasTranscript: true, sealed, meetChat })).status).toBe(200);
+    expect(enqueue).toHaveBeenCalledWith(
+      { callId: 'room-1', hasTranscript: true, meetChat: { messageCount: 4, sealed: true } },
+      12,
+    );
+  });
+
+  it("ignores a chat report for a call that isn't a Meet bot's, or an empty one", async () => {
+    const meetChat = { sealed: true, stats: { messageCount: 4 } };
+    await ready({ hasTranscript: true, sealed, meetChat });
+    expect(enqueue).toHaveBeenLastCalledWith({ callId: 'room-1', hasTranscript: true }, 12);
+    findByExternalId.mockResolvedValue({ id: 'c-1', externalId: 'room-1', callType: 'HEADLESS', callOrigin: 'MEET_BOT', metadata: {} });
+    await ready({ hasTranscript: true, sealed, meetChat: { sealed: true, stats: { messageCount: 0 } } });
+    expect(enqueue).toHaveBeenLastCalledWith({ callId: 'room-1', hasTranscript: true }, 12);
+  });
+
+  it('refuses a malformed chat report', async () => {
+    findByExternalId.mockResolvedValue({ id: 'c-1', externalId: 'room-1', callType: 'HEADLESS', callOrigin: 'MEET_BOT', metadata: {} });
+    expect((await ready({ hasTranscript: true, meetChat: { sealed: 'yes', stats: { messageCount: 4 } } })).status).toBe(400);
+    expect((await ready({ hasTranscript: true, meetChat: { sealed: true, stats: { messageCount: -1 } } })).status).toBe(400);
   });
 
   it('refuses a notStored reason that is not a plain code', async () => {

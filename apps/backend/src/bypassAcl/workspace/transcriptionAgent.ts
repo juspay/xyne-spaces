@@ -4,6 +4,7 @@ import { repositories } from '@/database/repositories';
 import type { DbCall } from '@/database/db';
 import { logger } from '@/utils/logger';
 import type { AgentAnswer } from '@/controllers/transcriptionAgentController';
+import type { MeetChatReport } from '@/queues/transcriptReadyQueue';
 
 /** What the transcription agent asked about the call named in its URL. */
 export type TranscriptionAgentRequest =
@@ -49,6 +50,7 @@ export async function answerTranscriptionAgentInCallWorkspace(
 export async function processTranscriptReadyInCallWorkspace(
   call: DbCall,
   hasTranscript: boolean,
+  meetChat?: MeetChatReport,
 ): Promise<void> {
   await inWorkspace(
     [],
@@ -58,7 +60,7 @@ export async function processTranscriptReadyInCallWorkspace(
       // Imported here: both services pull in most of the backend, which the queue module should not.
       if (call.callType === CallType.HEADLESS) {
         const { noteTakerTranscriptService } = await import('@/services/noteTakerTranscriptService');
-        await noteTakerTranscriptService.processTranscript(call, hasTranscript);
+        await noteTakerTranscriptService.processTranscript(call, hasTranscript, meetChat);
         return;
       }
       const callMessage = await repositories.messages.findHeadMessageByCallId(call.externalId);

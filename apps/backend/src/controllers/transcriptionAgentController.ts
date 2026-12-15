@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import { CallStatus, CallType } from '@xyne/shared';
+import { CallOrigin, CallStatus, CallType } from '@xyne/shared';
 import { z } from 'zod';
 import { DatabaseClient } from '@/database/client';
 import { repositories } from '@/database/repositories';
@@ -113,6 +113,11 @@ class TranscriptionAgentController {
         // This session's transcript could not be stored without overwriting what is there
         // (base_unreadable, base_load_failed, write_conflict).
         notStored: z.object({ reason: z.string().regex(/^[a-z_]{1,64}$/) }).optional(),
+        // The Meet chat the agent stored from the Meet bot (a carrier's only): counts, never text.
+        meetChat: z
+          .object({ sealed: z.boolean(), stats: z.object({ messageCount: z.number().int().min(0).max(100_000) }).passthrough() })
+          .passthrough()
+          .optional(),
       });
 
       const validationResult = transcriptReadySchema.safeParse(body);
@@ -122,6 +127,11 @@ class TranscriptionAgentController {
       }
 
       const { hasTranscript, sealed, notStored } = validationResult.data;
+      // Only the Meet bot's carrier has a Meet chat; reported for any other call, it is ignored.
+      const meetChat =
+        validationResult.data.meetChat && call.callOrigin === CallOrigin.MEET_BOT && validationResult.data.meetChat.stats.messageCount > 0
+          ? { messageCount: validationResult.data.meetChat.stats.messageCount, sealed: validationResult.data.meetChat.sealed }
+          : undefined;
       if (notStored) {
         // Logged (alertable), not kept on the call: nothing reads it there.
         logger.error(`[${call.externalId}] transcript_not_stored | reason=${notStored.reason}`);
@@ -130,6 +140,7 @@ class TranscriptionAgentController {
       logger.info(`[${callId}] e2ee: backend_transcript_ready`, {
         transcript: sealed ? 'sealed' : hasTranscript ? 'PLAINTEXT' : 'none',
         entries: sealed?.stats?.entryCount,
+        ...(meetChat && { meetChat: meetChat.sealed ? 'sealed' : 'PLAINTEXT', meetChatMessages: meetChat.messageCount }),
       });
 
       // NOTE_TAKER (HEADLESS / "Xyne Oats") calls never have a channel or message; any other
@@ -141,7 +152,7 @@ class TranscriptionAgentController {
 
       // Success only once the job is in Redis; if it can't be queued the agent gets a 500 and retries.
       const queued = await transcriptReadyQueue.enqueue(
-        { callId, hasTranscript: hasTranscript ?? true },
+        { callId, hasTranscript: hasTranscript ?? true, ...(meetChat && { meetChat }) },
         sealed?.stats?.entryCount,
       );
       return { status: 200, body: { success: true, message: queued ? 'Transcript queued' : 'Transcript already queued' } };

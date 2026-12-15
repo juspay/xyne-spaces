@@ -48,6 +48,7 @@ import { mergeRecordingSummaryMarkedItems } from '@xyne/transform';
 import type { CanvasBlobEnvelope } from '@/services/encryption';
 import { emitCallSummaryReadyToApp } from '@/services/callSummaryAppEventService';
 import type { DbCall } from '@/database/db';
+import type { MeetChatReport } from '@/queues/transcriptReadyQueue';
 
 // Activity.actorAction for "the AI summary for this recording is ready".
 // Rendered by the dashboard's RecordingSummaryActivity.
@@ -100,7 +101,7 @@ function sealedSummaryInput(call: DbCall, sealedTranscript: SealedTranscript): S
 }
 
 class NoteTakerTranscriptService {
-  async processTranscript(call: DbCall, hasTranscript: boolean): Promise<void> {
+  async processTranscript(call: DbCall, hasTranscript: boolean, meetChat?: MeetChatReport): Promise<void> {
     const callId = call.externalId;
 
     // Serialize processing per call — the room_finished reconcile fallback can
@@ -121,6 +122,14 @@ class NoteTakerTranscriptService {
     const stopKeepingLock = keepLockAlive(lockHandle, 180);
 
     try {
+      // The Meet bot's carrier: the meeting's chat goes to the same people as its transcript,
+      // whether or not anyone spoke. First, under this same lock, so the two deliveries never
+      // write the same calls at once.
+      if (meetChat && call.callOrigin === CallOrigin.MEET_BOT) {
+        const { meetBotService } = await import('@/services/meetBotService');
+        await meetBotService.deliverMeetChat(call, meetChat);
+      }
+
       if (!hasTranscript) {
         logger.warn('transcript_processing_skipped', {
           call_id: callId,

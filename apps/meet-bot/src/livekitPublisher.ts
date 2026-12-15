@@ -10,6 +10,7 @@ import {
   TrackSource,
 } from "@livekit/rtc-node";
 import { log } from "./log.js";
+import { type ChatMessage, MEET_CHAT_TOPIC, meetChatKey, sealChatMessage } from "./meetChat.js";
 
 /** Sample rate of the PCM the meeting page sends (see inpage/meet-capture.js). */
 export const CAPTURE_SAMPLE_RATE = 48_000;
@@ -52,6 +53,8 @@ export class LivekitPublisher {
   private pending = new Int16Array(0);
   private queue: Promise<unknown> = Promise.resolve();
   private failed = false;
+  /** The key the meeting's chat travels under (meetChat.ts), once connected. Never log it. */
+  private chatKey: Buffer | null = null;
   disconnected = false;
 
   constructor(
@@ -69,6 +72,7 @@ export class LivekitPublisher {
     const connected = this.queue.then(async () => {
       const { livekitUrl, token, callKey } = await credentials();
       await this.room.connect(livekitUrl, token, { autoSubscribe: false, dynacast: false, encryption: e2eeOptions(callKey) });
+      this.chatKey = meetChatKey(callKey);
       const track = LocalAudioTrack.createAudioTrack("google-meet", this.source);
       await this.room.localParticipant!.publishTrack(
         track,
@@ -103,6 +107,22 @@ export class LivekitPublisher {
         );
     }
     this.pending = all.slice(offset);
+  }
+
+  /** Sends one Google Meet chat message into the room, encrypted (meetChat.ts), after the connection. */
+  sendChat(message: ChatMessage): void {
+    this.queue = this.queue
+      .then(async () => {
+        const room = this.room.name;
+        if (!this.usable || !this.chatKey || !room) return;
+        await this.room.localParticipant!.publishData(sealChatMessage(this.chatKey, room, message), {
+          reliable: true,
+          topic: MEET_CHAT_TOPIC,
+        });
+      })
+      .catch((error: unknown) =>
+        log.warn("meet_chat_send_failed", { sessionId: this.sessionId, participant: this.label, error: String(error) }),
+      );
   }
 
   async close(): Promise<void> {

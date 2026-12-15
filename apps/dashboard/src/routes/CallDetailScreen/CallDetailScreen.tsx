@@ -9,6 +9,7 @@ import {
   // ChevronDown,
   Loader2,
   FileText,
+  MessageSquare,
 } from 'lucide-react';
 import {
   ORIGINAL_TRANSCRIPT_LANGUAGE,
@@ -30,7 +31,11 @@ import { useAskAiTicketContext } from '../../hooks/useAskAiTicketContext';
 import { useCachedQuery } from '../../hooks/useCachedQuery';
 import { queries } from '../../zero/queries';
 import { cn } from '../../utils/classNames';
-import { hasSealedTranscript, meetNotetakerFallbackTitle } from '../../utils/meetNotetaker';
+import {
+  hasSealedTranscript,
+  meetChatCount,
+  meetNotetakerFallbackTitle,
+} from '../../utils/meetNotetaker';
 import Tooltip from '../../components/ui/Tooltip/Tooltip';
 import { hasCallEnded, type Call } from '../CallHistoryScreen/callHistoryItem.utils';
 import { xyneAIActor } from '../../machines/xyneAIMachine';
@@ -41,6 +46,7 @@ import {
   type TranscriptPanelTarget,
 } from '../../components/Chat/TranscriptCitationModal/TranscriptSidePanel';
 import { DetailedSummaryCanvasTab } from './DetailedSummaryCanvasTab';
+import { MeetChatTab } from './MeetChatTab/MeetChatTab';
 import { PrdCanvasTab } from './PrdCanvasTab';
 import { CallParticipantsPopover } from './CallParticipantsPopover';
 import { CallSummaryTemplatePicker } from './CallSummaryTemplatePicker';
@@ -321,12 +327,17 @@ export default function CallDetailScreen(): ReactElement {
     onTabCreate: setSelectedTab,
   });
 
+  // The Google Meet chat Xyne Automatic captured: a tab of its own once it was delivered here.
+  const chatMessageCount = meetChatCount(call?.metadata);
+  const hasMeetChatTab = chatMessageCount > 0;
+
   const availableTabIds = useMemo<string[]>(
     () => [
       ...(hasDetailedSummaryTab ? ['detailed-summary'] : []),
+      ...(hasMeetChatTab ? ['meet-chat'] : []),
       ...prdEntries.map(prd => prd.id),
     ],
-    [hasDetailedSummaryTab, prdEntries],
+    [hasDetailedSummaryTab, hasMeetChatTab, prdEntries],
   );
 
   // Honour the user's pick while that tab still exists, otherwise fall back to the
@@ -703,6 +714,18 @@ export default function CallDetailScreen(): ReactElement {
                     className={pillClassName(activeTab === 'detailed-summary')}
                   />
                 )}
+                {hasMeetChatTab && (
+                  <button
+                    onClick={() => setSelectedTab('meet-chat')}
+                    data-track-category='CallDetail'
+                    data-track-name='tab-meet-chat'
+                    className={pillClassName(activeTab === 'meet-chat')}
+                  >
+                    <MessageSquare className='size-3.5 shrink-0' />
+                    <span>Meet chat</span>
+                    <span className='text-muted-foreground'>{chatMessageCount}</span>
+                  </button>
+                )}
                 {prdEntries.map(prd => (
                   <button
                     key={prd.id}
@@ -851,6 +874,8 @@ export default function CallDetailScreen(): ReactElement {
                   <Loader2 className='size-4 animate-spin' />
                   Loading...
                 </div>
+              ) : activeTab === 'meet-chat' && call?.externalId ? (
+                <MeetChatTab externalId={call.externalId} messageCount={chatMessageCount} />
               ) : activeTab === 'detailed-summary' && detailedSummaryCanvasId ? (
                 <DetailedSummaryCanvasTab
                   key={`${detailedSummaryCanvasId}:${summary.canvasNonce}`}

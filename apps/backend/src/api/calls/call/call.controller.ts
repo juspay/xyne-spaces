@@ -894,6 +894,52 @@ export const sealedTranscript = controller(api.calls.call.sealedTranscript, asyn
 });
 
 /**
+ * GET /calls/:callId/meet-chat: the Google Meet chat the Meet bot captured, from the carrier the
+ * call points at. Access exactly as for the sealed transcript. A sealed chat is streamed through
+ * the encryption service, re-encrypted for this session as a sealed transcript is, and never
+ * answered plain; an unsealed one (transcript sealing off) is sent as stored.
+ */
+export const meetChat = controller(api.calls.call.meetChat, async ({ params, user }, reply) => {
+  const { callId } = params;
+  const userId = user!.id;
+  const call = await repositories.calls.findByExternalId(callId);
+  if (!call) throw new ContractError(404, { success: false, error: 'Call not found' });
+  if (call.callType !== CallType.HEADLESS && !(await callShareService.isCallAudience(call, userId))) {
+    throw new ContractError(403, { success: false, error: 'You do not have access to this call' });
+  }
+  if (!(await callController.assertCanViewCallRecordings(callId, userId))) {
+    throw new ContractError(403, { success: false, error: 'Access denied' });
+  }
+  if (isTranscriptUnlinked(call)) throw new ContractError(404, { success: false, error: 'Meet chat not available for this call' });
+
+  const source = await transcriptService.openMeetChatObject(callId);
+  if (!source) throw new ContractError(404, { success: false, error: 'Meet chat not available for this call' });
+  reply.header('Cache-Control', 'no-store');
+  if (!source.sealed) {
+    reply.header('Content-Type', 'application/json');
+    return file(Readable.from(source.stream));
+  }
+
+  const caller = sealedTranscriptCaller();
+  if (!caller) throw new ContractError(409, { success: false, error: 'TRANSIT_KEY_REQUIRED' });
+  let stream: Readable;
+  try {
+    stream = await startedStream(reencryptFileForClient(source.stream, { workspaceId: call.workspaceId, caller }));
+  } catch (error) {
+    const { status, body } = error as { status?: number; body?: { code?: unknown } };
+    logger.warn(`[${callId}] meet_chat_open_failed`, { status, userId });
+    if (status === 409 || body?.code === 'TRANSIT_KEY_REQUIRED') {
+      throw new ContractError(409, { success: false, error: 'TRANSIT_KEY_REQUIRED' });
+    }
+    if (status === 404) throw new ContractError(404, { success: false, error: 'Meet chat not available for this call' });
+    throw new ContractError(503, { success: false, error: 'Meet chat unavailable' });
+  }
+  logger.info(`[${callId}] e2ee: backend_meet_chat_streamed_to_viewer`, { userId, meetChatHeldByBackend: 'sealed_only' });
+  reply.header('Content-Type', 'application/octet-stream');
+  return file(stream);
+});
+
+/**
  * The transit caller a sealed transcript is re-encrypted for: a browser session that asked for an
  * encrypted file (`x-file-encryption: XEF1`). Not tied to the storage-encryption switches the
  * clientFileEncryption middleware follows: a sealed transcript is only ever sent encrypted.

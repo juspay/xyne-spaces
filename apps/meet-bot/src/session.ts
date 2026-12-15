@@ -10,6 +10,7 @@ import {
   leaveMeeting,
   readState,
   startCapture,
+  startChatCapture,
   waitUntilInCall,
   type EndReason,
   type MeetState,
@@ -181,6 +182,16 @@ export class MeetSession {
     });
     const router = this.router;
     await startCapture(page, (base64Pcm, speaker) => router.push(decodePcm(base64Pcm), speaker));
+    if (this.config.captureChat) {
+      // The chat is extra: a meeting whose chat can't be read is still transcribed.
+      let messages = 0;
+      await startChatCapture(page, (message) => {
+        publisher.sendChat(message);
+        messages++;
+        // Counts only: never who wrote what.
+        log.info("meet_chat_captured", { sessionId, messages });
+      }).catch((error: unknown) => log.warn("meet_chat_unavailable", { sessionId, error: String(error) }));
+    }
   }
 
   private async credentials(speaker?: Speaker): Promise<LivekitCredentials> {

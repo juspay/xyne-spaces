@@ -524,6 +524,53 @@ class RecordingService {
   }
 
   /**
+   * The Google Meet chat Xyne Automatic captured for a call, in the order it was sent. Sealed
+   * (transcript sealing on), it is downloaded like the sealed transcript: re-encrypted for this
+   * session's transit key and decrypted only in this tab. Otherwise it comes as stored JSON.
+   */
+  async openMeetChat(callId: string): Promise<MeetChatMessage[]> {
+    // A sealed chat needs this session's transit keys (registered after sign-in); a plain one
+    // doesn't, so they are waited for only when the chat turns out to need them.
+    const keysReady = (): Promise<unknown> =>
+      waitFor(encryptionActor, s => s.matches('ready'), { timeout: 10_000 }).catch(() => undefined);
+    const download = (): Promise<AxiosResponse<ArrayBuffer>> =>
+      apiInstance.get(`/calls/${callId}/meet-chat`, {
+        responseType: 'arraybuffer',
+        headers: { [FILE_ENCRYPTION_HEADER]: FILE_ENCRYPTION_HEADER_VALUE },
+      });
+    let response: AxiosResponse<ArrayBuffer>;
+    try {
+      response = await download();
+    } catch (error) {
+      if ((error as { response?: { status?: number } }).response?.status !== 409) throw error;
+      await keysReady();
+      response = await download();
+    }
+    const bytes = new Uint8Array(response.data);
+    let plain = bytes;
+    // The file interceptor decrypts the transit container; decrypt here if it left it.
+    if (hasFileContainerMagic(bytes)) {
+      if (!getEncryptionState().keyring) await keysReady();
+      const { keyring } = getEncryptionState();
+      if (!keyring) throw new Error('Transit keys are not ready to open this chat');
+      plain = await decryptDownloadedFile(bytes, keyring);
+    }
+    let messages: unknown;
+    try {
+      messages = (JSON.parse(new TextDecoder().decode(plain)) as { messages?: unknown } | null)
+        ?.messages;
+    } catch {
+      // Never the content: it is the meeting's chat.
+      throw new Error('Meet chat could not be read');
+    }
+    const parsed = Array.isArray(messages) ? messages.flatMap(parseMeetChatMessage) : [];
+    // Counts only: the text never leaves this tab.
+    // eslint-disable-next-line no-console -- the e2ee trace's browser hop (counts only, never text)
+    console.info('[e2ee] meet chat opened in this browser', { callId, messages: parsed.length });
+    return parsed;
+  }
+
+  /**
    * What "Copy transcript" puts on the clipboard: the stored transcript, as the transcript
    * panel shows it on "Original". Throws NoTranscriptError when there is no text.
    */
@@ -854,3 +901,22 @@ class RecordingService {
 }
 
 export const recordingService = new RecordingService();
+
+/** One Google Meet chat message, as the transcription agent stored it from Xyne Automatic. */
+export interface MeetChatMessage {
+  id: string;
+  sender: string;
+  text: string;
+  /** When it was sent, epoch seconds. */
+  timestamp: number;
+}
+
+function parseMeetChatMessage(value: unknown): MeetChatMessage[] {
+  if (!value || typeof value !== 'object') return [];
+  const { id, sender, text, timestamp } = value as Record<string, unknown>;
+  if (typeof id !== 'string' || typeof text !== 'string' || typeof timestamp !== 'number')
+    return [];
+  return [
+    { id, sender: typeof sender === 'string' && sender ? sender : 'Unknown', text, timestamp },
+  ];
+}

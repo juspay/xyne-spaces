@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Page } from "playwright";
+import type { ChatMessage } from "./meetChat.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -168,7 +169,39 @@ export async function startCapture(
   await page.evaluate("window.__xyneMeetBot.startCapture()");
 }
 
+/** The most a chat message carries (the agent bounds them the same way). */
+const CHAT_LIMITS = { id: 200, sender: 200, text: 8000 } as const;
+
+/**
+ * A chat message as the page hands it over, checked and bounded, or null when it isn't one.
+ * A message whose sender Meet doesn't show is kept as "Unknown".
+ */
+export function chatMessageFromPage(id: unknown, sender: unknown, text: unknown, sentAt: unknown): ChatMessage | null {
+  if (typeof id !== "string" || typeof text !== "string" || typeof sentAt !== "number") return null;
+  const cleanId = id.trim().slice(0, CHAT_LIMITS.id);
+  const cleanText = text.trim().slice(0, CHAT_LIMITS.text);
+  if (!cleanId || !cleanText || !Number.isFinite(sentAt) || sentAt <= 0) return null;
+  const cleanSender = (typeof sender === "string" ? sender.trim() : "").slice(0, CHAT_LIMITS.sender) || "Unknown";
+  return { id: cleanId, sender: cleanSender, text: cleanText, sentAt: Math.round(sentAt) };
+}
+
+/**
+ * Opens the meeting's chat panel and hands each message to `onMessage`, once. Read only: the
+ * bot never posts in the chat.
+ */
+export async function startChatCapture(page: Page, onMessage: (message: ChatMessage) => void): Promise<void> {
+  // Like the audio: only the meeting page itself (our capture script) may hand over chat.
+  await page.exposeBinding("__xyneChat", (source, id: unknown, sender: unknown, text: unknown, sentAt: unknown) => {
+    if (source.frame !== page.mainFrame()) return;
+    const message = chatMessageFromPage(id, sender, text, sentAt);
+    if (message) onMessage(message);
+  });
+  await page.evaluate("window.__xyneMeetBot.startChat()");
+}
+
 export async function leaveMeeting(page: Page): Promise<void> {
+  // The last messages are handed over before the bot leaves.
+  await page.evaluate("window.__xyneMeetBot.stopChat()").catch(() => undefined);
   await page.evaluate("window.__xyneMeetBot.stopCapture()").catch(() => undefined);
   await page.locator('[aria-label^="Leave call"]').first().click({ timeout: 3_000 }).catch(() => undefined);
 }

@@ -26,7 +26,7 @@ import { countLiveMeetLinkCalls, createMeetLinkCall, findOwnCalendarMeetsBetween
 import { resolveCallSttRouting } from '@/services/callSttRouting';
 import { LIVEKIT_ROOM_MAX_PARTICIPANTS, livekitService } from '@/services/liveKitService';
 import type { SealedTranscript, TranscriptEntry } from '@/services/transcriptService';
-import { setMeetBotTranscriptSource } from '@/bypassAcl/meetBotTranscriptSource';
+import { setMeetBotTranscriptSource, setMeetChatSource } from '@/bypassAcl/meetBotTranscriptSource';
 import { pinCallEncryptionKeyVersion } from '@/bypassAcl/callServices';
 import { callEncryptionService, type SealedCallKey } from '@/services/callEncryptionService';
 import { acquireLock, releaseLock } from '@/utils/distributedLock';
@@ -82,8 +82,13 @@ export interface MeetBotMetadata {
   startedBy?: string;
   /** People who asked it to leave but may not remove it for everyone: they get no transcript. */
   optedOut?: string[];
-  /** The attendees' Calls a sealed transcript was delivered to (bypassAcl/meetBotTranscriptSource.ts). */
+  /**
+   * The attendees' Calls a sealed transcript, or the Meet chat, was delivered to
+   * (bypassAcl/meetBotTranscriptSource.ts): their pointers to this carrier count only while listed here.
+   */
   deliveredTo?: string[];
+  /** The meeting's chat, as the transcription agent stored it from the bot (counts only, never text). */
+  chat?: { messageCount: number; sealed: boolean };
 }
 
 /** What people see of the bot in a meeting. */
@@ -857,42 +862,16 @@ class MeetBotService {
     transcript: { entries: TranscriptEntry[] } | { sealed: SealedTranscript },
   ): Promise<void> {
     const entryCount = 'entries' in transcript ? transcript.entries.length : transcript.sealed.stats.entryCount;
-    const meetBot = meetBotOf(carrier);
-    const occurrence = carrierOccurrence(carrier);
-    if (!meetBot || !occurrence) {
-      logger.error('[MEET-BOT] deliver_skipped', { callId: carrier.externalId, reason: 'not_a_carrier' });
-      return;
-    }
-    // The exact meeting (the query matches the link loosely).
-    const copies = (await findCalendarCopiesOfMeeting(occurrence)).filter(
-      (copy) => occurrenceOf(copy)?.meetCode === occurrence.meetCode,
-    );
-    const owners = [...new Set(copies.map((copy) => copy.createdByUserId))];
-    const optedIn = await findMeetTranscriptUserIds(owners);
-    const accountEmails = await findUserEmails(occurrence.workspaceId, owners);
-    const senders = new Set(meetBot.requestedBy);
-    // A calendar copy gets it only while its owner has "Google Meet transcripts" on, and only
-    // when they sent the bot or are on the session's invite list: a copy of one's own making
-    // with the same link doesn't count.
-    const optedOut = new Set(meetBot.optedOut ?? []);
-    const invitedCopies = copies.filter((copy) => {
-      if (!optedIn.has(copy.createdByUserId) || optedOut.has(copy.createdByUserId)) return false;
-      if (senders.has(copy.createdByUserId)) return true;
-      const emails = [calendarOwnerEmailOf(copy), accountEmails.get(copy.createdByUserId)];
-      return isInvited(meetBot, emails.filter((email): email is string => !!email));
-    });
-    const recipients = [
-      ...invitedCopies,
-      // Everyone who sent the bot by link has a Call of their own for the meeting.
-      ...(await findMeetLinkCalls(occurrence)).filter((call) => senders.has(call.createdByUserId)),
-    ];
+    const found = await this.recipientsOf(carrier, 'deliver_skipped');
+    if (!found) return;
+    const { recipients, calendarCopies, notInvited } = found;
     logger.info('[MEET-BOT] transcript_delivering', {
       callId: carrier.externalId,
       entries: entryCount,
       sealed: 'sealed' in transcript,
       recipients: recipients.length,
-      calendarCopies: copies.length,
-      notInvited: copies.filter((copy) => optedIn.has(copy.createdByUserId)).length - invitedCopies.length,
+      calendarCopies,
+      notInvited,
     });
     if ('sealed' in transcript) {
       // Listed on the carrier first: an attendee's pointer counts only once the carrier names them.
@@ -920,6 +899,74 @@ class MeetBotService {
     // The pipeline runs once the bot has left the room, so the notes are done even if the
     // bot never reported it (it crashed or restarted): the senders' Calls stop showing live.
     await this.markBotDone(latest);
+  }
+
+  /**
+   * The meeting's chat, which the transcription agent stored from the bot (the carrier's chat
+   * object, sealed under its transcript key or plain): the same people get it as get the
+   * transcript. Each one's own Call points at the carrier's chat, and the carrier lists that Call
+   * first, as for a sealed transcript. Idempotent: the agent sends it again on every retry.
+   */
+  async deliverMeetChat(carrier: DbCall, chat: { messageCount: number; sealed: boolean }): Promise<void> {
+    if (chat.messageCount <= 0) return;
+    const found = await this.recipientsOf(carrier, 'chat_deliver_skipped');
+    if (!found) return;
+    const { recipients } = found;
+    const latest = (await findMeetBotCarrierByExternalId(carrier.externalId, carrier.workspaceId!)) ?? carrier;
+    const delivered = new Set([...(meetBotOf(latest)?.deliveredTo ?? []), ...recipients.map((copy) => copy.externalId)]);
+    await updateMeetBotCarrier(latest, { metadata: withMeetBot(latest, { deliveredTo: [...delivered], chat }) });
+    for (const copy of recipients) {
+      await setMeetChatSource(copy, carrier.externalId, chat.messageCount);
+    }
+    logger.info('[MEET-BOT] chat_delivered', {
+      callId: carrier.externalId,
+      messages: chat.messageCount,
+      sealed: chat.sealed,
+      recipients: recipients.length,
+    });
+  }
+
+  /**
+   * Who gets a carrier's meeting notes: each attendee's own calendar copy of the meeting while
+   * its owner has "Google Meet transcripts" on and either sent the bot or is on the session's
+   * invite list (a copy of one's own making with the same link doesn't count), and every
+   * sender's own link Call. Null (logged as `skipped`) when the Call is not a carrier.
+   */
+  private async recipientsOf(
+    carrier: DbCall,
+    skipped: string,
+  ): Promise<{ recipients: MeetBotCalendarCall[]; calendarCopies: number; notInvited: number } | null> {
+    const meetBot = meetBotOf(carrier);
+    const occurrence = carrierOccurrence(carrier);
+    if (!meetBot || !occurrence) {
+      logger.error(`[MEET-BOT] ${skipped}`, { callId: carrier.externalId, reason: 'not_a_carrier' });
+      return null;
+    }
+    // The exact meeting (the query matches the link loosely).
+    const copies = (await findCalendarCopiesOfMeeting(occurrence)).filter(
+      (copy) => occurrenceOf(copy)?.meetCode === occurrence.meetCode,
+    );
+    const owners = [...new Set(copies.map((copy) => copy.createdByUserId))];
+    const optedIn = await findMeetTranscriptUserIds(owners);
+    const accountEmails = await findUserEmails(occurrence.workspaceId, owners);
+    const senders = new Set(meetBot.requestedBy);
+    const optedOut = new Set(meetBot.optedOut ?? []);
+    const invitedCopies = copies.filter((copy) => {
+      if (!optedIn.has(copy.createdByUserId) || optedOut.has(copy.createdByUserId)) return false;
+      if (senders.has(copy.createdByUserId)) return true;
+      const emails = [calendarOwnerEmailOf(copy), accountEmails.get(copy.createdByUserId)];
+      return isInvited(meetBot, emails.filter((email): email is string => !!email));
+    });
+    const recipients = [
+      ...invitedCopies,
+      // Everyone who sent the bot by link has a Call of their own for the meeting.
+      ...(await findMeetLinkCalls(occurrence)).filter((call) => senders.has(call.createdByUserId)),
+    ];
+    return {
+      recipients,
+      calendarCopies: copies.length,
+      notInvited: copies.filter((copy) => optedIn.has(copy.createdByUserId)).length - invitedCopies.length,
+    };
   }
 
   private assertEnabled(): void {

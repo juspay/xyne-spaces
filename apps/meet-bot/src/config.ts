@@ -139,6 +139,11 @@ export interface Config {
    * which inside the container is the container itself (e.g. ws://livekit:7880).
    */
   livekitUrlOverride: string | undefined;
+  /**
+   * Whether the bot reads the meeting's Google Meet chat (CAPTURE_CHAT, default on) and hands it,
+   * encrypted, to the transcription agent. It only reads the chat; it never posts in it.
+   */
+  captureChat: boolean;
   maxConcurrentSessions: number;
   waitingRoomTimeoutMs: number;
   aloneTimeoutMs: number;
@@ -163,6 +168,7 @@ export function loadConfig(): Config {
     browserProxy: proxyFromEnv(),
     chromeSandbox: bool("CHROME_SANDBOX", true),
     livekitUrlOverride: process.env.LIVEKIT_URL_OVERRIDE?.trim() || undefined,
+    captureChat: bool("CAPTURE_CHAT", true),
     maxConcurrentSessions: int("MAX_CONCURRENT_SESSIONS", 4),
     waitingRoomTimeoutMs: int("WAITING_ROOM_TIMEOUT_SECONDS", 600) * 1000,
     aloneTimeoutMs: int("ALONE_TIMEOUT_SECONDS", 60) * 1000,
