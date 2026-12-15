@@ -45,6 +45,12 @@ export type ChromeBlurProps = {
   color: string;
   /** The corner radius of the surface this fills; glass bends light along it. */
   cornerRadius?: number | SharedValue<number>;
+  /**
+   * For a surface growing out of another (the menu out of its button): the
+   * tint starts as `from`'s and reaches this variant's own as `progress` goes
+   * from 0 to 1, so the two read as one glass.
+   */
+  blendFrom?: { variant: ChromeBlurVariant; progress: SharedValue<number> };
 };
 
 const AnimatedBlurSurface = Animated.createAnimatedComponent(BlurSurface);
@@ -65,7 +71,12 @@ function isSharedRadius(value: number | SharedValue<number>): value is SharedVal
  * Only shows content that sits inside a `BlurTarget` (Android). Wrap a
  * screen's list in one; never wrap the surface itself.
  */
-export function ChromeBlur({ variant, color, cornerRadius = 0 }: ChromeBlurProps): ReactElement {
+export function ChromeBlur({
+  variant,
+  color,
+  cornerRadius = 0,
+  blendFrom,
+}: ChromeBlurProps): ReactElement {
   const { blur, glass } = useVisualEffects();
   const isGlass = USES_GLASS[variant] && glass;
 
@@ -84,6 +95,7 @@ export function ChromeBlur({ variant, color, cornerRadius = 0 }: ChromeBlurProps
       isGlass={isGlass}
       sharedRadius={sharedRadius}
       staticRadius={staticRadius}
+      blendFrom={blendFrom}
     />
   );
 }
@@ -100,27 +112,44 @@ function BlurredChrome({
   isGlass,
   sharedRadius,
   staticRadius,
-}: ChromeRadius & { variant: ChromeBlurVariant; color: string; isGlass: boolean }): ReactElement {
+  blendFrom,
+}: ChromeRadius & {
+  variant: ChromeBlurVariant;
+  color: string;
+  isGlass: boolean;
+  blendFrom: ChromeBlurProps['blendFrom'];
+}): ReactElement {
   const { theme } = useUniwind();
   const scheme = theme === 'dark' ? 'dark' : 'light';
   // What goes under the content: the screen's own background.
   const base = useCSSVariable('--color-spaces-background') as string;
 
-  // An animating radius reaches the native view on the UI thread, without a
-  // React render per frame.
-  const radiusProps = useAnimatedProps(() => ({
-    cornerRadius: sharedRadius ? sharedRadius.get() : staticRadius,
-  }));
+  const tintAlpha = isGlass ? GLASS_TINT_ALPHA : TINT_ALPHA[variant][scheme];
+  const fromAlpha = blendFrom
+    ? isGlass
+      ? GLASS_TINT_ALPHA
+      : TINT_ALPHA[blendFrom.variant][scheme]
+    : tintAlpha;
+  const blendProgress = blendFrom?.progress;
+  // An animating radius, and a tint on its way from another surface's, reach
+  // the native view on the UI thread, without a React render per frame.
+  const animatedProps = useAnimatedProps(() => {
+    const progress = blendProgress ? Math.min(Math.max(blendProgress.get(), 0), 1) : 1;
+    return {
+      cornerRadius: sharedRadius ? sharedRadius.get() : staticRadius,
+      tintAlpha: fromAlpha + (tintAlpha - fromAlpha) * progress,
+    };
+  });
 
   return (
     <AnimatedBlurSurface
       style={StyleSheet.absoluteFill}
       baseColor={base}
       tintColor={color}
-      tintAlpha={isGlass ? GLASS_TINT_ALPHA : TINT_ALPHA[variant][scheme]}
       colorScheme={scheme}
       material={isGlass ? 'glass' : 'frost'}
-      animatedProps={radiusProps}
+      tintAlpha={tintAlpha}
+      animatedProps={animatedProps}
     />
   );
 }
