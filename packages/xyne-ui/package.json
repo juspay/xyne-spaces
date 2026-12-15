@@ -9,7 +9,7 @@
     "*.css"
   ],
   "exports": {
-    "./components/*": "./src/components/*.tsx",
+    "./components/*": "./src/components/*/index.tsx",
     "./lib/*": "./src/lib/*.ts",
     "./hooks/*": "./src/hooks/*.ts",
     "./contract": "./src/tokens/contract.ts",
