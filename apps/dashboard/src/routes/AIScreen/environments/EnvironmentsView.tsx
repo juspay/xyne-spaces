@@ -48,6 +48,7 @@ import { getApiErrorMessage } from '@/utils/apiError';
 import { cn } from '@/utils/classNames';
 import { ProviderIcon } from './ProviderIcon';
 import { repoUrlKey } from './repoUrlKey';
+import { SandboxEnvironmentRequestsPanel } from './SandboxEnvironmentRequestsPanel';
 import { useIsClawAdmin } from '@/hooks/useIsClawAdmin';
 import { useSandboxProfiles, useSetSandboxProfileEnabled } from './useSandboxProfiles';
 import { channelIcon } from '../library/shared/components/channelIcon';
@@ -874,6 +875,8 @@ export function EnvironmentsView({
                 </>
               )}
             </p>
+
+            {isClawAdmin && <SandboxEnvironmentRequestsPanel />}
 
             <div className='sticky top-0 z-10 -mx-1 flex items-center gap-3 bg-background px-1 pb-4 pt-5'>
               <div className='relative flex-1'>

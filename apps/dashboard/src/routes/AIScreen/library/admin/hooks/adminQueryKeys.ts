@@ -38,6 +38,25 @@ export const auditAgentOptionsKey = (userId: string): unknown[] => [
 
 export const mcpPublishKey = (): unknown[] => ['claw-admin-mcp-publish'];
 
+export const sandboxEnvironmentRequestsPrefix = (): unknown[] => [
+  'claw-admin-sandbox-environment-requests',
+];
+
+export const sandboxEnvironmentRequestsKey = (status: string): unknown[] => [
+  'claw-admin-sandbox-environment-requests',
+  status,
+];
+
+export const sandboxEnvironmentRequestKey = (requestId: string): unknown[] => [
+  'claw-admin-sandbox-environment-requests',
+  'detail',
+  requestId,
+];
+
+export const sandboxEnvironmentOptionsKey = (): unknown[] => [
+  'claw-admin-sandbox-environment-options',
+];
+
 export const mcpEditKey = (): unknown[] => ['claw-admin-mcp-edit'];
 
 export const workflowRequestsKey = (scope: AdminOrgScope): unknown[] => [
