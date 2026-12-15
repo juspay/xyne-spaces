@@ -92,6 +92,19 @@ All icons are the default `Stroke` variant, like lucide and like the dashboard's
 
 A variant changes only when the team decides that Xyne's most used look should be the package's own. It still reads tokens only.
 
+`button/button.tsx` (decided 20 Dec 2026):
+- **Open fill only on popup triggers.** `outline` and `ghost` use `aria-expanded:[&[aria-haspopup]]:bg-muted` and `secondary` uses `aria-expanded:[&[aria-haspopup]]:bg-secondary`, where shadcn has plain `aria-expanded:`. Radix and Base UI popup triggers (menu, popover, select, combobox, dialog) all set `aria-haspopup`; a collapsible section header sets only `aria-expanded`, so it stays flat instead of staying filled while open. Found on the chat sidebar's Projects and Recents headers. The colours are unchanged.
+- **`outline` and `ghost` set `text-foreground` at rest**, which shadcn leaves to the parent. A button then keeps its colour under a muted parent, as the dashboard's buttons did. A site class still overrides it.
+
+### Xyne size edits
+
+A size is added only when the team decides Xyne needs one shadcn's scale lacks. Existing sizes stay shadcn's.
+
+`button/button.tsx`:
+- **`xl`** is 40px tall: `h-10`, 16px side padding (12px on the icon's side, via `data-icon`), and an 8px gap. It continues shadcn's steps above `lg` (36px). It's for 40px buttons such as call controls and larger touch targets (74 buttons on live dashboard screens are 40px tall).
+- **`icon-xl`** is its icon-only pair: a 40px square with a 20px icon.
+- **`inline`** (decided 20 Dec 2026) is a button inside running text. It has no height or padding and takes the text size and weight of its context: `h-auto justify-start p-0 text-[length:inherit] font-[inherit]`, keeping the 6px gap.
+
 ## Rules for code built on top (host wrappers)
 
 - Style with token utilities (`bg-primary`, `rounded-md`). When an arbitrary value needs a token, use `--theme(--color-primary)`, never `var(…)`: Tailwind inlines `--theme()` with the host's own value at build time, so it works whatever format the host stores tokens in.

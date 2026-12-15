@@ -10,7 +10,7 @@ import { Button, buttonVariants } from "."
 // hosts rely on and check its colors against the token contract.
 
 const VARIANTS = ["default", "outline", "secondary", "ghost", "destructive", "link"] as const
-const SIZES = ["default", "xs", "sm", "lg", "icon", "icon-xs", "icon-sm", "icon-lg"] as const
+const SIZES = ["default", "xs", "sm", "lg", "xl", "icon", "icon-xs", "icon-sm", "icon-lg", "icon-xl"] as const
 
 const allClasses = (): string[] => {
   const out = new Set<string>()
@@ -45,6 +45,15 @@ describe("Button (shadcn base-nova)", () => {
     expect(allClasses().filter((c) => c.includes("var(--"))).toEqual([])
     expect(buttonVariants({ variant: "secondary" })).toContain("--theme(--color-secondary)")
     expect(buttonVariants({ size: "xs" })).toContain("--theme(--radius-md)")
+  })
+
+  it("has a 40px xl size (Xyne addition), with an icon-only pair", () => {
+    // Not in shadcn's scale: added on the team's decision for 40px buttons (round call controls,
+    // larger touch targets). It continues shadcn's steps: taller, more padding, a wider gap.
+    expect(buttonVariants({ size: "xl" })).toContain("h-10")
+    expect(buttonVariants({ size: "xl" })).toContain("px-4")
+    expect(buttonVariants({ size: "icon-xl" })).toContain("size-10")
+    expect(buttonVariants({ size: "icon-xl" })).toContain("[&_svg:not([class*='size-'])]:size-5")
   })
 
   it("merges a host className last", () => {
