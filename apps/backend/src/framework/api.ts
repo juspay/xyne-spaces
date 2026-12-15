@@ -765,11 +765,15 @@ function containsCiphertext(value: unknown): boolean {
 
 /**
  * Routes that have no REQUEST rule: they set up the encryption lane itself, so they cannot go
- * through it (API-MANIFEST-CHECKLIST.md). The route that registers the caller's transit key, and
+ * through it (API-MANIFEST-CHECKLIST.md). The routes that register the caller's transit key (the
+ * register call and its emailed-code verify and resend: the key is not bound until verify succeeds, and
+ * the proof and the sealed code are opened by the encryption service, not with a session key), and
  * the bot proxy's token check, which it calls with the bot's token alone before it encrypts anything.
  */
 const WITHOUT_REQUEST_RULE: ReadonlySet<string> = new Set([
   'POST /transit/register',
+  'POST /transit/register/verify',
+  'POST /transit/register/resend',
   'POST /internal/transit-proxy/verify-token',
 ]);
 
