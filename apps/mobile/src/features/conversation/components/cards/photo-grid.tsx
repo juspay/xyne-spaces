@@ -9,6 +9,9 @@ import {
 } from 'react-native';
 import { Image } from 'expo-image';
 import { Image as ImageIcon, Play, Video } from 'lucide-react-native';
+import { useCSSVariable } from 'uniwind';
+
+import { OPACITY, cssVar } from '@/src/design-system';
 
 import { formatAttachmentDuration } from '@/src/features/chat/v2/components/conversation-composer/attachment-layout';
 import {
@@ -17,6 +20,7 @@ import {
 } from '@/src/features/chat/v2/media/mediaPreviewCache';
 import { useMtlsImage } from '@/src/hooks/useMtlsImage';
 import { useMtlsThumbnail } from '@/src/hooks/useMtlsThumbnail';
+import { withAlpha } from '@/src/utils/color';
 
 import {
   PHOTO_CELL_EDGE_OPACITY,
@@ -30,7 +34,6 @@ import {
   PHOTO_PLAY_SIZE,
 } from '../../constants/message-rows';
 import { PRESSED_OPACITY } from '../../constants/interaction';
-import { SCRIM_COLOR } from '../../constants/trays';
 import { mediaMetadata, photoGridLayout, type PhotoCell } from '../../model/photo-grid';
 import { useConversationPalette } from '../conversation-palette';
 
@@ -61,7 +64,6 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: SCRIM_COLOR,
   },
   centre: {
     ...StyleSheet.absoluteFill,
@@ -74,7 +76,6 @@ const styles = StyleSheet.create({
     borderRadius: PHOTO_PLAY_SIZE / 2,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: SCRIM_COLOR,
   },
   length: {
     position: 'absolute',
@@ -83,7 +84,6 @@ const styles = StyleSheet.create({
     borderRadius: PHOTO_LENGTH_RADIUS,
     paddingHorizontal: PHOTO_LENGTH_PADDING_X,
     paddingVertical: PHOTO_LENGTH_PADDING_Y,
-    backgroundColor: SCRIM_COLOR,
   },
   image: { width: '100%', height: '100%' },
 });
@@ -168,6 +168,12 @@ const PhotoGridCell = memo(function PhotoGridCell({
   onOpen,
 }: PhotoGridCellProps): ReactElement {
   const { muted, accentForeground: onMedia } = useConversationPalette();
+  // The washes carry text, so the dim is in their fill rather than their opacity.
+  const backdrop = useCSSVariable(cssVar('backdrop')) as string | undefined;
+  const scrim = useMemo(
+    () => ({ backgroundColor: withAlpha(backdrop, OPACITY.scrim) }),
+    [backdrop],
+  );
   const isVideo = item.kind === 'video';
   const { uri: imageUri, error: imageError } = useMtlsImage(isVideo ? undefined : item.id, {
     enabled: hydrate,
@@ -234,18 +240,18 @@ const PhotoGridCell = memo(function PhotoGridCell({
       <View pointerEvents='none' className='border-spaces-foreground' style={styles.edge} />
       {isVideo && overflowCount === 0 ? (
         <View pointerEvents='none' style={styles.centre}>
-          <View style={styles.play}>
+          <View style={[styles.play, scrim]}>
             <Play size={PHOTO_PLAY_ICON_SIZE} color={onMedia} fill={onMedia} />
           </View>
         </View>
       ) : null}
       {length && overflowCount === 0 ? (
-        <View pointerEvents='none' style={styles.length}>
+        <View pointerEvents='none' style={[styles.length, scrim]}>
           <Text className='text-body-xs font-medium text-spaces-accent-foreground'>{length}</Text>
         </View>
       ) : null}
       {overflowCount > 0 ? (
-        <View pointerEvents='none' style={styles.wash}>
+        <View pointerEvents='none' style={[styles.wash, scrim]}>
           <Text className='text-h2 font-medium text-spaces-accent-foreground'>
             +{overflowCount}
           </Text>

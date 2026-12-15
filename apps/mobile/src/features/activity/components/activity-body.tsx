@@ -1,6 +1,6 @@
 import { createContext, memo, useContext, useMemo, type ReactElement, type ReactNode } from 'react';
 import { View } from 'react-native';
-import { useCSSVariable, useUniwind } from 'uniwind';
+import { useCSSVariable } from 'uniwind';
 import type { MarkdownStyle } from 'react-native-enriched-markdown';
 
 import { MessageAttachmentsGrid } from '@/src/components/chat/all-threads-list/message-attachments-grid';
@@ -16,7 +16,6 @@ import {
 import { useSelf } from '@/src/hooks/useUsers';
 
 import { ACTIVITY_BODY_LINES, ACTIVITY_PREVIEW_CACHE_SIZE } from '../constants';
-import { mentionedYouColors } from '../model/mentioned-you-colors';
 import type { ActivityAttachment } from '../model/row';
 
 type BodyEnvironment = {
@@ -28,11 +27,24 @@ type BodyEnvironment = {
 const BodyEnvironmentContext = createContext<BodyEnvironment | null>(null);
 
 /**
- * The mention chips' colours, as the shared tokens give them — except a mention
- * of *you*, which takes the default chat bubble theme's colours for that case.
+ * The mention chips' colours, as the conversation screen draws them: anyone
+ * else in the info pair, the viewer in the warning pair. Who wrote the message
+ * does not change them.
  */
-function buildMentionPalette(theme: string, tokens: MentionPalette): MentionPalette {
-  return { ...tokens, ...mentionedYouColors(theme) };
+function buildMentionPalette(
+  other: { bg: string; text: string },
+  self: { bg: string; text: string },
+): MentionPalette {
+  return {
+    otherBg: other.bg,
+    otherText: other.text,
+    currentOtherBg: other.bg,
+    currentOtherText: other.text,
+    mentionedYouBg: self.bg,
+    mentionedYouText: self.text,
+    currentSelfBg: self.bg,
+    currentSelfText: self.text,
+  };
 }
 
 /**
@@ -47,19 +59,11 @@ export function ActivityBodyEnvironment({ children }: { children: ReactNode }): 
   const foreground = useCSSVariable('--color-spaces-foreground') as string;
   const cardBg = useCSSVariable('--color-spaces-background') as string;
   const brand = useCSSVariable('--color-spaces-accent') as string;
-  const { theme } = useUniwind();
-  const otherBg = useCSSVariable('--color-chat-mention-inline-other-bg') as string;
-  const otherText = useCSSVariable('--color-chat-mention-inline-other-text') as string;
-  const currentOtherBg = useCSSVariable('--color-chat-mention-inline-current-other-bg') as string;
-  const currentOtherText = useCSSVariable(
-    '--color-chat-mention-inline-current-other-text',
-  ) as string;
-  const mentionedYouBg = useCSSVariable('--color-chat-mention-inline-mentioned-you-bg') as string;
-  const mentionedYouText = useCSSVariable(
-    '--color-chat-mention-inline-mentioned-you-text',
-  ) as string;
-  const currentSelfBg = useCSSVariable('--color-chat-mention-inline-current-self-bg') as string;
-  const currentSelfText = useCSSVariable('--color-chat-mention-inline-current-self-text') as string;
+  const link = useCSSVariable('--color-spaces-link') as string;
+  const otherBg = useCSSVariable('--color-spaces-info-soft') as string;
+  const otherText = useCSSVariable('--color-spaces-info-soft-foreground') as string;
+  const selfBg = useCSSVariable('--color-spaces-warning-soft') as string;
+  const selfText = useCSSVariable('--color-spaces-warning-soft-foreground') as string;
   const currentUser = useSelf();
   const currentUserId = currentUser?.id;
 
@@ -70,36 +74,16 @@ export function ActivityBodyEnvironment({ children }: { children: ReactNode }): 
         foregroundMuted: foreground,
         cardBg,
         brand,
-        linkColor: theme === 'light' ? '#1B8755' : '#21C063',
+        linkColor: link,
         variant: 'activity',
       }),
-      mentionPalette: buildMentionPalette(theme, {
-        otherBg,
-        otherText,
-        currentOtherBg,
-        currentOtherText,
-        mentionedYouBg,
-        mentionedYouText,
-        currentSelfBg,
-        currentSelfText,
-      }),
+      mentionPalette: buildMentionPalette(
+        { bg: otherBg, text: otherText },
+        { bg: selfBg, text: selfText },
+      ),
       currentUserId,
     }),
-    [
-      brand,
-      cardBg,
-      currentOtherBg,
-      currentOtherText,
-      currentSelfBg,
-      currentSelfText,
-      currentUserId,
-      foreground,
-      mentionedYouBg,
-      mentionedYouText,
-      otherBg,
-      otherText,
-      theme,
-    ],
+    [brand, cardBg, currentUserId, foreground, link, otherBg, otherText, selfBg, selfText],
   );
 
   return (
