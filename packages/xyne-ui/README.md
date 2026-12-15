@@ -78,6 +78,13 @@ A variant changes only when the team decides that Xyne's most used look should b
 - **Scrolling.** The list scrolls sideways when the tabs don't fit (`overflow-x-auto max-w-full`, scrollbar hidden) and centers only when they do (`justify-center-safe`; plain `justify-center` pushed the first tab out of reach). Everything a tab draws stays inside the tab: the focus ring is inset (`ring-inset`, outline offset -1px) and the `line` bar sits at the tab's bottom edge, so the scroll area never clips them. This is how Radix Themes and MUI handle it. The `default` list has no track, so it also has no corners (`rounded-none`): a rounded list would clip a half-visible tab to a curve, which looks like a shrinking pill.
 - **Motion** (`animated`, on by default). A Base UI `Tabs.Indicator` inside each list slides to the active tab and draws its look: the `accent` fill for `default`, the raised pill for `enclosed`, the `primary` bar for `line`. Panels move as in Base UI's animated-panels demo: half their size in the direction the user moved (Base UI's `data-activation-direction`), opacity over 175ms (`ease`) and movement over 350ms (`cubic-bezier(0.22, 1, 0.36, 1)`), overlapping in one grid cell while they swap, with the root clipping along the slide axis. `animated={false}` drops the indicator and keeps the static active styles; `animatePanels={false}` keeps the sliding indicator but swaps panels instantly, for screens whose content shouldn't move. `prefers-reduced-motion` turns off the indicator's slide and the panels' movement; panels still crossfade, as in Base UI's demo. `indicatorClassName` on `TabsList` restyles the indicator, for example `rounded-full bg-primary`.
 
+### Xyne size edits
+
+A size is added only when the team decides Xyne needs one shadcn's scale lacks. Existing sizes stay shadcn's.
+
+`button/index.tsx`:
+- **`xl`** is 40px tall: `h-10`, 16px side padding (12px on the icon's side, via `data-icon`), and an 8px gap. It continues shadcn's steps above `lg` (36px). It's for 40px buttons such as call controls and larger touch targets (74 buttons on live dashboard screens are 40px tall).
+- **`icon-xl`** is its icon-only pair: a 40px square with a 20px icon.
 
 ## Rules for code built on top (host wrappers)
 
