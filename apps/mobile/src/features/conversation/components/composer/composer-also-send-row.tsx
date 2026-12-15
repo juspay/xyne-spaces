@@ -54,11 +54,11 @@ function ComposerAlsoSendRowComponent(): ReactElement | null {
       hitSlop={HIT_SLOP}
       onPress={handlePress}
       // No bottom padding: the 32 row already leaves room under the check, near the 8 every stacked strip keeps.
-      className='flex-row items-center self-start px-4 active:opacity-60'
+      className='flex-row items-center self-start px-4 active:opacity-pressed'
     >
       <View className='shrink flex-row items-center' style={ROW_STYLE}>
         <Checkbox checked={checked} />
-        <Text className='shrink text-[14px] leading-[18px] text-spaces-muted' numberOfLines={1}>
+        <Text className='shrink text-body-sm text-spaces-muted' numberOfLines={1}>
           {label}
         </Text>
       </View>

@@ -5,6 +5,7 @@ import Animated from 'react-native-reanimated';
 import { useCSSVariable } from 'uniwind';
 
 import { useChatInputConversation, useChatInputHandlers } from '@/src/components/input-composer';
+import { ICON_SIZE, cssVar } from '@/src/design-system';
 import { haptics } from '@/src/utils/haptics';
 
 import {
@@ -13,7 +14,6 @@ import {
   TYPING_BAR_STRIP_GAP,
   TYPING_BAR_STRIP_HEIGHT,
   TYPING_BAR_STRIP_HIT_SLOP,
-  TYPING_BAR_STRIP_ICON_SIZE,
   TYPING_BAR_STRIP_SCALE,
 } from '../../constants/composer';
 import { fadeScaleTransition } from '../fade-scale-transition';
@@ -44,7 +44,7 @@ const { entering, exiting } = fadeScaleTransition({
 function ComposerEditStripComponent(): ReactElement | null {
   const { isEditing } = useChatInputConversation();
   const { onCancelEdit } = useChatInputHandlers();
-  const muted = colorOf(useCSSVariable('--color-spaces-muted'));
+  const muted = colorOf(useCSSVariable(cssVar('muted')));
 
   if (!isEditing) return null;
 
@@ -55,11 +55,8 @@ function ComposerEditStripComponent(): ReactElement | null {
       className='w-full flex-row items-center'
       style={STRIP_STYLE}
     >
-      <Pencil size={TYPING_BAR_STRIP_ICON_SIZE} color={muted} />
-      <Text
-        className='min-w-0 flex-1 text-[14px] font-medium leading-[18px] text-spaces-muted'
-        numberOfLines={1}
-      >
+      <Pencil size={ICON_SIZE.sm} color={muted} />
+      <Text className='min-w-0 flex-1 text-body-sm font-medium text-spaces-muted' numberOfLines={1}>
         Editing message
       </Text>
       <Pressable
@@ -68,12 +65,10 @@ function ComposerEditStripComponent(): ReactElement | null {
         hitSlop={CANCEL_HIT_SLOP}
         onPressIn={() => void haptics.buttonTap()}
         onPress={() => onCancelEdit?.()}
-        className='justify-center active:opacity-60'
+        className='justify-center active:opacity-pressed'
         style={CANCEL_STYLE}
       >
-        <Text className='text-[16px] leading-[22px] tracking-[-0.176px] text-spaces-link'>
-          Cancel
-        </Text>
+        <Text className='text-body text-spaces-link'>Cancel</Text>
       </Pressable>
     </Animated.View>
   );

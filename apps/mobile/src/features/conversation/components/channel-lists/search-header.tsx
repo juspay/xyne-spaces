@@ -18,7 +18,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useCSSVariable } from 'uniwind';
 
-import { cssVar } from '@/src/design-system';
+import { ICON_SIZE, TEXT_STEPS, cssVar } from '@/src/design-system';
 import { ChromeBlur } from '@/src/ui/chrome-blur';
 import { GLASS_BUTTON_SIZE, GlassIconButton, useGlassColors } from '@/src/ui/glass-button';
 import { GlassHeader } from '@/src/ui/glass-header';
@@ -32,7 +32,6 @@ const CLOSE = { duration: 260, easing: Easing.bezier(0.23, 1, 0.32, 1) } as cons
 /** The field keeps this much room from back. */
 const FIELD_GAP = 8;
 const RADIUS = GLASS_BUTTON_SIZE / 2;
-const ICON_SIZE = 20;
 const CLEAR_SIZE = 18;
 
 type SearchHeaderProps = {
@@ -114,7 +113,7 @@ export function SearchHeader({
           accessibilityLabel={searching ? 'Close search' : 'Back'}
           onPress={() => (searching ? close() : router.back())}
         >
-          <ChevronLeft size={24} color={glass.foreground} strokeWidth={2.2} />
+          <ChevronLeft size={ICON_SIZE.lg} color={glass.foreground} strokeWidth={2.2} />
         </GlassIconButton>
       </GlassHeader.Leading>
       <Animated.View pointerEvents='none' style={[StyleSheet.absoluteFill, titleAnimatedStyle]}>
@@ -136,7 +135,7 @@ export function SearchHeader({
             style={styles.iconSlot}
           >
             <Search
-              size={ICON_SIZE}
+              size={ICON_SIZE.md}
               color={searching ? muted : glass.foreground}
               strokeWidth={2.2}
             />
@@ -154,7 +153,7 @@ export function SearchHeader({
               autoCorrect={false}
               autoCapitalize='none'
               returnKeyType='search'
-              className='text-[16px] text-spaces-foreground'
+              className='text-spaces-foreground'
               style={styles.input}
             />
             {query.length > 0 ? (
@@ -193,6 +192,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   field: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center' },
-  input: { flex: 1, minWidth: 0, paddingVertical: 0, paddingRight: 8 },
+  // Body text without its line height, which would push a one-line iOS field's words off centre.
+  input: {
+    flex: 1,
+    minWidth: 0,
+    paddingVertical: 0,
+    paddingRight: 8,
+    fontSize: TEXT_STEPS.body.size,
+    letterSpacing: TEXT_STEPS.body.letterSpacing,
+  },
   clear: { paddingRight: 14, paddingLeft: 4 },
 });

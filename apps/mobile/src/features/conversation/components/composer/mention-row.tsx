@@ -3,10 +3,10 @@ import { memo, useCallback, useMemo, type ReactElement } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import Avatar from '@/src/components/ui/avatar';
+import { ICON_SIZE } from '@/src/design-system';
 import type { MentionListItem } from '@/src/components/input-composer/utils/mentions';
 
 import {
-  MENTIONS_CARD_ICON_SIZE,
   MENTIONS_CARD_LEADING_SIZE,
   MENTIONS_CARD_ROW_GAP,
   MENTIONS_CARD_ROW_HEIGHT,
@@ -74,10 +74,7 @@ export const MentionRow = memo(function MentionRow({
         <LeadingIcon icon={LEADING_ICONS[leading]} color={iconColor} />
       )}
       <View className='min-w-0 flex-1'>
-        <Text
-          numberOfLines={1}
-          className='text-[16px] font-medium leading-[22px] text-spaces-foreground'
-        >
+        <Text numberOfLines={1} className='text-h4 font-medium text-spaces-foreground'>
           {title.before}
           {title.match.length > 0 ? (
             <Text className='text-spaces-info-soft-foreground'>{title.match}</Text>
@@ -85,7 +82,7 @@ export const MentionRow = memo(function MentionRow({
           {title.after}
         </Text>
         {subtitle === null ? null : (
-          <Text numberOfLines={1} className='text-[14px] leading-[20px] text-spaces-muted'>
+          <Text numberOfLines={1} className='text-body-sm text-spaces-muted'>
             {subtitle}
           </Text>
         )}
@@ -101,7 +98,7 @@ function LeadingIcon({ icon, color }: { icon: LucideIcon; color: string }): Reac
       className='items-center justify-center rounded-full bg-spaces-surface'
       style={styles.leading}
     >
-      <Icon size={MENTIONS_CARD_ICON_SIZE} color={color} />
+      <Icon size={ICON_SIZE.sm} color={color} />
     </View>
   );
 }
