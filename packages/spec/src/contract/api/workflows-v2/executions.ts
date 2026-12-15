@@ -61,6 +61,17 @@ export const executionOrigin = z.object({
   publicTrigger: z.literal(true).optional(),
 });
 
+/** How far a run has got (the package's RunProgress): the share of its steps done and the screen it is on. */
+export const runProgress = z.object({
+  done: z.number(),
+  total: z.number(),
+  percent: z.number(),
+  currentStep: z.string().optional(),
+  currentState: z.enum(['running', 'waiting', 'failed']).optional(),
+  screens: z.array(z.string()).optional(),
+  screen: z.number().optional(),
+});
+
 /** One run. */
 export const executionRecord = z.object({
   id: z.string(),
@@ -78,6 +89,8 @@ export const executionRecord = z.object({
   /** Why it ended without doing its work. */
   endReason: z.string().optional(),
   workflowName: z.string().optional(),
+  /** How far it has got, for a list row; absent when the store does not work it out. */
+  progress: runProgress.optional(),
 });
 
 /** One step of a run. */
@@ -126,6 +139,8 @@ export const pendingApprovalRow = z.object({
   createdAt: z.date(),
   dueAt: z.date().optional(),
   tags: z.array(z.string()).optional(),
+  /** How far the paused run has got; absent when the store does not work it out. */
+  progress: runProgress.optional(),
 });
 
 export const pendingApprovalFacets = z.object({
@@ -227,6 +242,10 @@ export const pauseState = z.object({
       }),
     )
     .optional(),
+  /** Form fields worked out from others as the approver types: `target` = `expr` over `dependsOn`. */
+  recalc: z
+    .array(z.object({ target: z.string(), expr: z.string(), dependsOn: z.array(z.string()), override: z.boolean().optional() }))
+    .optional(),
 });
 
 // ── Server-sent events (`event: <name>`, `data: <JSON>`, `: keepalive` comments between) ──
@@ -253,7 +272,17 @@ export const executionStreamFrame = z.discriminatedUnion('event', [
   z.object({ event: z.literal('step_failed'), data: z.object({ stepName: z.string(), error: z.string(), nodePath: z.string().optional() }) }),
   /** A step's progress (agent thinking, a tool call, a log line): the rest of `data` is the step's. */
   z.object({ event: z.literal('step_progress'), data: z.looseObject({ stepName: z.string(), nodePath: z.string().optional() }) }),
-  z.object({ event: z.literal('execution_paused'), data: z.object({ stepName: z.string(), pauseState, nodePath: z.string().optional() }) }),
+  z.object({
+    event: z.literal('execution_paused'),
+    data: z.object({
+      stepName: z.string(),
+      pauseState,
+      nodePath: z.string().optional(),
+      /** The paused step's input and output: their shape is the step's. */
+      input: workflowDefined.optional(),
+      output: workflowDefined.optional(),
+    }),
+  }),
   z.object({ event: z.literal('execution_completed'), data: z.object({ status: z.string() }) }),
   z.object({ event: z.literal('execution_failed'), data: z.object({ error: z.string() }) }),
   z.object({ event: z.literal('execution_cancelled'), data: workflowDefined }),
@@ -270,7 +299,7 @@ export const workflowEventsFrame = z.discriminatedUnion('event', [
     event: z.literal('workflow_changed'),
     data: z.object({
       workflowId: z.string(),
-      change: z.enum(['created', 'updated', 'activated', 'deactivated', 'submitted', 'approved', 'rejected']),
+      change: z.enum(['created', 'updated', 'activated', 'deactivated', 'deleted', 'submitted', 'approved', 'rejected']),
       /** The writer's own `X-Workflow-Origin`, echoed back. */
       origin: z.string().optional(),
       at: z.string(),
@@ -294,10 +323,29 @@ export const workflowEventsFrame = z.discriminatedUnion('event', [
 /** A resume's decision (the package's ResumePayload). */
 export const resumePayload = z.object({
   action: z.enum(['approve', 'retry', 'abort']),
+  /** Which of the gate's buttons was pressed (its `key`), when it has several for one action. */
+  actionKey: z.string().optional(),
   feedback: z.string().optional(),
   attachments: z.array(attachment).optional(),
   /** The step's own form fields: their shape is the step's form. */
   data: workflowDefined.optional(),
+  /** For each table field, which original row each submitted row came from (null: added). */
+  rowOrigins: z.record(z.string(), z.array(z.number().nullable())).optional(),
+});
+
+/**
+ * One entry of a run's audit trail (the package's AuditEntry): `kind` names what happened and
+ * `data` is that kind's own record (checked by the package when written); `actor` is who acted,
+ * as this host records it, or null.
+ */
+export const auditEntry = z.object({
+  id: z.string(),
+  executionId: z.string(),
+  workflowId: z.string(),
+  kind: z.enum(['run_started', 'screen_answered', 'run_cancelled', 'run_rerun']),
+  at: z.date(),
+  actor: z.object({ userId: z.string() }).nullable(),
+  data: workflowDefined,
 });
 
 const execParams = z.object({ execId: z.string() });
@@ -366,7 +414,14 @@ export const executions = route('', {
   listExecutions: {
     method: 'GET',
     path: '/executions',
-    query: z.object({ ...pageQuery, workflowId: z.string().optional(), status: z.string().optional(), folderId: z.string().optional() }),
+    /** `sourceExecutionId`: only the runs made from that one by a rerun. */
+    query: z.object({
+      ...pageQuery,
+      workflowId: z.string().optional(),
+      status: z.string().optional(),
+      folderId: z.string().optional(),
+      sourceExecutionId: z.string().optional(),
+    }),
     response: paged(executionRecord),
   },
   /** One run with its steps. 404 `Execution <id> not found`. */
@@ -375,6 +430,13 @@ export const executions = route('', {
     path: '/executions/:execId',
     params: execParams,
     response: executionDetail,
+  },
+  /** A run's audit trail, oldest first: who started, answered, cancelled or reran it. 404 as for the run. */
+  auditTrail: {
+    method: 'GET',
+    path: '/executions/:execId/audit-trail',
+    params: execParams,
+    response: z.object({ entries: z.array(auditEntry) }),
   },
   /**
    * Resume a paused run: `data` (the decision), or `abort: true`; `nodePath` picks the gate when
@@ -405,6 +467,8 @@ export const executions = route('', {
       /** The step's input: its shape is the step's. */
       configOverrides: workflowDefined.nullish(),
       inheritStepState: z.boolean().nullish(),
+      /** The new run's name; one already used in the workflow is 409. Omitted: the source's name with a `#n` suffix. */
+      runName: z.string().optional(),
     }),
     response: z.object({ executionId: z.string() }),
   },

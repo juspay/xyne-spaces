@@ -8,6 +8,7 @@ import type {
   PendingWorkflowSummary,
   RouteDefinition,
   RouteResponse,
+  TriggerDraftRecord,
   ValidationIssueCode,
   ValidationResult,
   WorkflowRecord,
@@ -72,6 +73,8 @@ const contractIsThePackage: {
   createFolder: Same<Out<'createFolder'>, FolderRecord>;
   moveFolder: Same<NonNullable<MoveBatchBody['folders']>[number], MoveBatchInput['folders'][number]>;
   moveWorkflow: Same<NonNullable<MoveBatchBody['workflows']>[number], MoveBatchInput['workflows'][number]>;
+  listMyTriggerDrafts: Same<Out<'listMyTriggerDrafts'>, { drafts: Awaited<ReturnType<Runtime['listMyTriggerDrafts']>> }>;
+  listTriggerDrafts: Same<Out<'listTriggerDrafts'>, { drafts: TriggerDraftRecord[] }>;
 } = {
   action: true,
   list: true,
@@ -88,6 +91,8 @@ const contractIsThePackage: {
   createFolder: true,
   moveFolder: true,
   moveWorkflow: true,
+  listMyTriggerDrafts: true,
+  listTriggerDrafts: true,
 };
 void contractIsThePackage;
 
@@ -106,6 +111,7 @@ const KEYS = {
   approve: 'POST /workflows/:id/approve',
   reject: 'POST /workflows/:id/reject',
   trigger: 'POST /workflows/:id/trigger',
+  delete: 'DELETE /workflows/:id',
   listFolders: 'GET /folders',
   getFolder: 'GET /folders/:id',
   capabilities: 'GET /capabilities',
@@ -113,6 +119,12 @@ const KEYS = {
   updateFolder: 'PUT /folders/:id',
   deleteFolder: 'DELETE /folders/:id',
   moveBatch: 'POST /move-batch',
+  listMyTriggerDrafts: 'GET /trigger-drafts',
+  listTriggerDrafts: 'GET /workflows/:id/trigger-drafts',
+  createTriggerDraft: 'POST /workflows/:id/trigger-drafts',
+  updateTriggerDraft: 'PUT /workflows/:id/trigger-drafts/:draftId',
+  deleteTriggerDraft: 'DELETE /workflows/:id/trigger-drafts/:draftId',
+  runTriggerDraft: 'POST /workflows/:id/trigger-drafts/:draftId/run',
 } as const;
 type Name = keyof typeof KEYS;
 const routes = Object.fromEntries(Object.entries(KEYS).map(([name, key]) => [name, packageRoute(key)])) as Record<
@@ -256,6 +268,11 @@ export const triggerWorkflowManually = controller(contracts.trigger, common, asy
   answer<Out<'trigger'>>('trigger', { params, query: undefined, body, headers, user }, reply),
 );
 
+/** DELETE /workflows-v2/workflows/:id: delete a workflow (archived; its runs are kept). */
+export const deleteWorkflow = controller(contracts.delete, { ...common }, async ({ params, body, headers, user }, reply) =>
+  answer<Out<'delete'>>('delete', { params, query: undefined, body, headers, user }, reply),
+);
+
 // ── Folders ──
 
 /** GET /workflows-v2/folders: the folders the caller may see, a page at a time. */
@@ -291,4 +308,36 @@ export const deleteWorkflowFolder = controller(contracts.deleteFolder, { ...comm
 /** POST /workflows-v2/move-batch: move folders and workflows in one go. */
 export const moveWorkflowsBatch = controller(contracts.moveBatch, { ...common }, async ({ body, headers, user }, reply) =>
   answer<Out<'moveBatch'>>('moveBatch', { params: undefined, query: undefined, body, headers, user }, reply),
+);
+
+// ── Trigger drafts (the caller's own) ──
+
+/** GET /workflows-v2/trigger-drafts: every draft the caller owns, across workflows. */
+export const listMyTriggerDrafts = controller(contracts.listMyTriggerDrafts, { ...common }, async ({ body, headers, user }, reply) =>
+  answer<Out<'listMyTriggerDrafts'>>('listMyTriggerDrafts', { params: undefined, query: undefined, body, headers, user }, reply),
+);
+
+/** GET /workflows-v2/workflows/:id/trigger-drafts: the caller's drafts for one workflow. */
+export const listTriggerDrafts = controller(contracts.listTriggerDrafts, { ...common }, async ({ params, body, headers, user }, reply) =>
+  answer<Out<'listTriggerDrafts'>>('listTriggerDrafts', { params, query: undefined, body, headers, user }, reply),
+);
+
+/** POST /workflows-v2/workflows/:id/trigger-drafts: save the run form as a new draft (201). */
+export const createTriggerDraft = controller(contracts.createTriggerDraft, { ...common }, async ({ params, body, headers, user }, reply) =>
+  answer<Out<'createTriggerDraft'>>('createTriggerDraft', { params, query: undefined, body, headers, user }, reply),
+);
+
+/** PUT /workflows-v2/workflows/:id/trigger-drafts/:draftId: overwrite one of the caller's drafts. */
+export const updateTriggerDraft = controller(contracts.updateTriggerDraft, { ...common }, async ({ params, body, headers, user }, reply) =>
+  answer<Out<'updateTriggerDraft'>>('updateTriggerDraft', { params, query: undefined, body, headers, user }, reply),
+);
+
+/** DELETE /workflows-v2/workflows/:id/trigger-drafts/:draftId: throw one of the caller's drafts away. */
+export const deleteTriggerDraft = controller(contracts.deleteTriggerDraft, { ...common }, async ({ params, body, headers, user }, reply) =>
+  answer<Out<'deleteTriggerDraft'>>('deleteTriggerDraft', { params, query: undefined, body, headers, user }, reply),
+);
+
+/** POST /workflows-v2/workflows/:id/trigger-drafts/:draftId/run: run one of the caller's drafts (201 `{ executionId }`). */
+export const runTriggerDraft = controller(contracts.runTriggerDraft, { ...common }, async ({ params, body, headers, user }, reply) =>
+  answer<Out<'runTriggerDraft'>>('runTriggerDraft', { params, query: undefined, body, headers, user }, reply),
 );

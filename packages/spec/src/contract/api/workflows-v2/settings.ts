@@ -54,8 +54,13 @@ export const analyticsSummary = z.object({
   totalWorkflows: z.number(),
 });
 
-/** The package's ApprovalAnalyticsResult: approvals decided since `since`, on time or late. */
-export const approvalAnalytics = z.object({ onTime: z.number(), late: z.number() });
+/** The package's ApprovalAnalyticsResult: approvals decided since `since`, on time or late, and the mean time to decide. */
+export const approvalAnalytics = z.object({
+  onTime: z.number(),
+  late: z.number(),
+  avgDecisionMs: z.number().nullable(),
+  decisions: z.number(),
+});
 
 /** The package's TopError: a recurring failure message and the runs that hit it. */
 export const topError = z.object({

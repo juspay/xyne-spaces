@@ -60,8 +60,10 @@ export const workflowRecord = z.object({
   id: z.string(),
   /** DRAFT, ACTIVE, INACTIVE, PENDING_APPROVAL, REJECTED, ... (the package's WorkflowStatus). */
   status: z.string(),
-  /** The definition (a WorkflowConfig), as JSON text. */
+  /** The definition (a WorkflowConfig), as JSON text. Null in a summary listing (`view=summary`). */
   config: z.string().nullable(),
+  /** How many top-level steps it has; set only by a summary listing. */
+  stepCount: z.number().optional(),
   /** Host-defined metadata (its `name` among it), as JSON text. */
   metadata: z.string().nullable(),
   /** The trigger type. */
@@ -164,6 +166,22 @@ const metadata = workflowDefined;
 const page = { limit: z.string().optional(), cursor: z.string().optional() };
 const workflowParams = z.object({ id: z.string() });
 const folderParams = z.object({ id: z.string() });
+const triggerDraftParams = z.object({ id: z.string(), draftId: z.string() });
+
+/** A manual run's form saved half-filled (the package's `TriggerDraftRecord`); only its owner sees it. */
+const triggerDraftRecord = z.object({
+  id: z.string(),
+  workflowId: z.string(),
+  /** Absent: unnamed. */
+  name: z.string().optional(),
+  /** The form's values as it held them. */
+  data: workflowDefined,
+  createdAt: z.date(),
+  modifiedAt: z.date(),
+});
+
+/** A save: both always stated, as a save replaces both (a null `name` clears it; a blank one is 400). */
+const triggerDraftBody = z.object({ name: z.string().nullable(), data: workflowDefined });
 
 /** `/workflows-v2`: workflow definitions and folders. Key order is the mount order. */
 export const workflows = route('', {
@@ -171,7 +189,8 @@ export const workflows = route('', {
   list: {
     method: 'GET',
     path: '/workflows',
-    query: z.object({ ...page, folderId: z.string().optional() }),
+    /** `view=summary`: each without its definition (`config` null), with its `stepCount`. */
+    query: z.object({ ...page, folderId: z.string().optional(), view: z.literal('summary').optional() }),
     response: z.object({ workflows: z.array(workflowRecord), nextCursor: z.string().optional() }),
   },
   /** The workflows awaiting review the caller may see, a page at a time. */
@@ -292,6 +311,59 @@ export const workflows = route('', {
     params: workflowParams,
     /** The run's input: its shape is the workflow's trigger form, known only at runtime. */
     body: workflowDefined,
+    response: z.object({ executionId: z.string() }),
+  },
+  /** Delete a workflow: its trigger stops and it is archived, out of every list (its runs are kept). 404. */
+  delete: {
+    method: 'DELETE',
+    path: '/workflows/:id',
+    params: workflowParams,
+    response: z.object({ deleted: z.literal(true) }),
+  },
+  /** Every draft the caller owns, across workflows they may still run, newest first (Home's Drafts list). */
+  listMyTriggerDrafts: {
+    method: 'GET',
+    path: '/trigger-drafts',
+    response: z.object({ drafts: z.array(triggerDraftRecord.extend({ workflowName: z.string() })) }),
+  },
+  /** The caller's drafts for one workflow, newest first. 404 when they may not run it. */
+  listTriggerDrafts: {
+    method: 'GET',
+    path: '/workflows/:id/trigger-drafts',
+    params: workflowParams,
+    response: z.object({ drafts: z.array(triggerDraftRecord) }),
+  },
+  /** Save the run form as a new draft. 201 `{ draftId }`; 404, 400. */
+  createTriggerDraft: {
+    method: 'POST',
+    path: '/workflows/:id/trigger-drafts',
+    params: workflowParams,
+    body: triggerDraftBody,
+    response: z.object({ draftId: z.string() }),
+  },
+  /** Overwrite one of the caller's drafts (name and values). 404, 400. */
+  updateTriggerDraft: {
+    method: 'PUT',
+    path: '/workflows/:id/trigger-drafts/:draftId',
+    params: triggerDraftParams,
+    body: triggerDraftBody,
+    response: z.object({ saved: z.literal(true) }),
+  },
+  /** Throw one of the caller's drafts away (its uploaded files stay). 404. */
+  deleteTriggerDraft: {
+    method: 'DELETE',
+    path: '/workflows/:id/trigger-drafts/:draftId',
+    params: triggerDraftParams,
+    response: z.object({ deleted: z.literal(true) }),
+  },
+  /**
+   * Run one of the caller's drafts: it is used up by the run. 201 `{ executionId }`; 404, 409 (its
+   * run name is taken), 400 — on a failure the draft stays, to be corrected and run again.
+   */
+  runTriggerDraft: {
+    method: 'POST',
+    path: '/workflows/:id/trigger-drafts/:draftId/run',
+    params: triggerDraftParams,
     response: z.object({ executionId: z.string() }),
   },
   /** The folders the caller may see, a page at a time. */

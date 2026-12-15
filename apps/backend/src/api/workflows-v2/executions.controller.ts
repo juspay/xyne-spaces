@@ -104,6 +104,7 @@ const KEYS = {
   pendingApprovals: 'GET /executions/pending-approvals',
   listExecutions: 'GET /executions',
   getExecution: 'GET /executions/:execId',
+  auditTrail: 'GET /executions/:execId/audit-trail',
   resumeExecution: 'POST /executions/:execId/resume',
   rerunExecution: 'POST /executions/:execId/rerun',
   cancelExecution: 'POST /executions/:execId/cancel',
@@ -271,6 +272,11 @@ export const listExecutions = controller(contracts.listExecutions, { ...common }
 /** GET /workflows-v2/executions/:execId: a run with its steps. */
 export const getExecution = controller(contracts.getExecution, { ...common }, async ({ params, headers, user }, reply) =>
   json<Out<'getExecution'>>('getExecution', await run('getExecution', { params, body: undefined, headers, user }), reply),
+);
+
+/** GET /workflows-v2/executions/:execId/audit-trail: the run's audit trail, oldest first. */
+export const auditTrail = controller(contracts.auditTrail, { ...common }, async ({ params, headers, user }, reply) =>
+  json<Out<'auditTrail'>>('auditTrail', await run('auditTrail', { params, body: undefined, headers, user }), reply),
 );
 
 /** POST /workflows-v2/executions/:execId/resume: `{ resumed: true }`. */
