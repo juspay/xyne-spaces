@@ -7,6 +7,7 @@ import {
   type NativeToastEvent,
   type NativeToastPayload,
 } from '@/modules/xyne-toast';
+import { coral, white } from '@/src/design-system';
 import { triggerHaptic, type HapticScenario } from '@/src/utils/haptics';
 
 import { resolveToastIcon, type ToastIcon, type ToastIconName } from './icons';
@@ -152,10 +153,10 @@ type Palette = Required<{ [K in keyof ToastColors]: ColorValue }>;
  */
 const DEFAULT_PALETTE: Palette = {
   background: 'rgba(24, 24, 24, 0.96)',
-  title: '#FFFFFF',
-  description: '#FFFFFF',
-  action: '#F0716A',
-  icon: '#FFFFFF',
+  title: white[100],
+  description: white[100],
+  action: coral[500],
+  icon: white[100],
 };
 
 const TONE_ICON: Record<ToastTone, ToastIcon | null> = {

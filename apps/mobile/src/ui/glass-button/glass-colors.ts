@@ -1,6 +1,6 @@
 import { useCSSVariable, useUniwind } from 'uniwind';
 
-import { cssVar, shadowVar } from '@/src/design-system';
+import { cssVar, shadowVar, white } from '@/src/design-system';
 
 export type GlassColors = {
   /** The glass's own colour, laid over what shows through it. */
@@ -38,7 +38,7 @@ export function useGlassColors(): GlassColors {
     shadow: String(shadow),
     // White light on the edge: faint on dark glass, the top twice the bottom;
     // full on light glass, where the shadow does the outlining.
-    rimTop: isDark ? 'rgba(255, 255, 255, 0.157)' : '#ffffff',
-    rimBottom: isDark ? 'rgba(255, 255, 255, 0.078)' : '#ffffff',
+    rimTop: isDark ? 'rgba(255, 255, 255, 0.157)' : white[100],
+    rimBottom: isDark ? white[8] : white[100],
   };
 }

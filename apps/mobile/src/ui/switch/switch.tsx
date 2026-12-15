@@ -9,6 +9,7 @@ import Animated, {
 import { scheduleOnRN } from 'react-native-worklets';
 import { useCSSVariable } from 'uniwind';
 
+import { OPACITY, white } from '@/src/design-system';
 import { haptics } from '@/src/utils/haptics';
 
 type SwitchSize = 'default' | 'compact';
@@ -34,7 +35,7 @@ const OFF_TRACK_TOKEN = {
   outline: '--color-spaces-border',
 } as const;
 
-const THUMB_COLOR = '#FFFFFF';
+const THUMB_COLOR = white[100];
 
 /**
  * Duration-based, so the slide ends — and `onSettled` fires — when it says it
@@ -158,6 +159,6 @@ const SIZE_STYLES = { default: sizeStyles('default'), compact: sizeStyles('compa
 
 const styles = StyleSheet.create({
   disabled: {
-    opacity: 0.4,
+    opacity: OPACITY.disabled,
   },
 });

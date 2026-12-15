@@ -10,6 +10,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { TEXT_STYLE } from '@/src/design-system';
 import { OVERLAY_BORDER_WIDTH, useOverlayBorderColor } from '@/src/ui/overlay-border';
 import { Portal } from '@/src/components/primitives/portal';
 import { TAB_OVERLAY_PORTAL_HOST } from '@/src/components/tab-pager/tab-overlay-portal';
@@ -19,7 +20,6 @@ import {
   MENU_CLOSE_MS,
   MENU_CORNER_RADIUS,
   MENU_LABEL_HEIGHT,
-  MENU_LABEL_TEXT_SIZE,
   MENU_OPEN_BASE_MS,
   MENU_OPEN_PER_ITEM_MS,
 } from './constants';
@@ -148,7 +148,7 @@ export function ContextMenuCard({
               size !== null ? { width: size.width } : null,
               { borderColor },
             ]}
-            className='bg-spaces-background'
+            className='bg-spaces-background shadow-spaces-overlay'
           >
             {label !== undefined ? (
               <Text numberOfLines={1} style={styles.label} className='text-spaces-muted'>
@@ -179,14 +179,13 @@ const styles = StyleSheet.create({
     borderRadius: MENU_CORNER_RADIUS,
     overflow: 'hidden',
     paddingVertical: 6,
-    boxShadow: '0px 8px 24px 0px rgba(18, 20, 28, 0.16), 0px 2px 6px 0px rgba(18, 20, 28, 0.08)',
     borderCurve: 'continuous',
     borderWidth: OVERLAY_BORDER_WIDTH,
   },
   label: {
+    ...TEXT_STYLE['body-sm'],
     height: MENU_LABEL_HEIGHT,
     lineHeight: MENU_LABEL_HEIGHT,
     paddingHorizontal: 18,
-    fontSize: MENU_LABEL_TEXT_SIZE,
   },
 });

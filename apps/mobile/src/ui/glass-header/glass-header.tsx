@@ -12,7 +12,6 @@ import {
   GLASS_HEADER_EDGE_INSET,
   GLASS_HEADER_TINT_ALPHA,
   GLASS_HEADER_TITLE_INSET,
-  GLASS_HEADER_TITLE_SIZE,
 } from './constants';
 
 const RevealContext = createContext<SharedValue<number> | null>(null);
@@ -128,8 +127,7 @@ function GlassHeaderTitle({
   return (
     <Animated.View pointerEvents='none' style={[styles.title, titleAnimatedStyle]}>
       <Text
-        className='font-semibold text-spaces-foreground'
-        style={styles.titleText}
+        className='text-h3 font-semibold text-spaces-foreground'
         numberOfLines={1}
         accessibilityRole='header'
       >
@@ -177,8 +175,5 @@ const styles = StyleSheet.create({
     right: GLASS_HEADER_TITLE_INSET,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  titleText: {
-    fontSize: GLASS_HEADER_TITLE_SIZE,
   },
 });

@@ -13,7 +13,7 @@ import Animated, {
 import { scheduleOnRN } from 'react-native-worklets';
 import { useCSSVariable } from 'uniwind';
 
-import { cssVar } from '@/src/design-system';
+import { TEXT_STYLE, cssVar } from '@/src/design-system';
 import { haptics } from '@/src/utils/haptics';
 
 import {
@@ -21,7 +21,6 @@ import {
   WHEEL_LINE_WIDTH,
   WHEEL_RENDER_MARGIN,
   WHEEL_ROW_HEIGHT,
-  WHEEL_TEXT_SIZE,
   landingFor,
   rowCentreY,
   rowVisualAt,
@@ -297,7 +296,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   label: {
-    fontSize: WHEEL_TEXT_SIZE,
+    ...TEXT_STYLE.h3,
   },
   line: {
     position: 'absolute',
