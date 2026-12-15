@@ -11,7 +11,8 @@ import {
 } from '@/services/radar/radarParser';
 import { radarApplier, type ApplyOperation } from '@/services/radar/radarApplier';
 import { dmChannelIdFromScopeKey, radarScopeFor, type RadarScope } from '@/services/radar/radarScope';
-import { namesAnotherPr, normalisePrUrl } from '@/services/radar/radarPrLinks';
+import { normalisePrUrl } from '@xyne/transform';
+import { namesAnotherPr } from '@/services/radar/radarPrLinks';
 
 const prisma = DatabaseClient.getInstance();
 const TAG = '[RADAR-PR-MERGE]';
@@ -92,8 +93,9 @@ interface RunState {
 interface Candidate {
   id: string;
   conversationId: string;
-  title: string;
-  contextSummary: string | null;
+  /** Sealed (ExecutionItem.title / contextSummary). */
+  title: UnreadableString;
+  contextSummary: UnreadableString | null;
   requestedBy: string[];
   pendingOn: string[];
   sourceMessageId: string;
@@ -156,7 +158,17 @@ class RadarPrMergeResolver {
       // and my vespa PR 323"). Kept from the model, not left to its judgement.
       const prUrl = normalisePrUrl(event.prUrl);
       const open = await this.candidatesFor(event, scope, links);
-      candidates = open.filter(c => !namesAnotherPr(c.title, c.contextSummary, prUrl, event.prNumber));
+      // Title and summary are sealed: the PRs they name come as facts.
+      const refs = await readFacts(
+        'ExecutionItem',
+        open,
+        { title: { prRefUrls: derive.prRefUrls, prRefNumbers: derive.prRefNumbers }, contextSummary: { prRefUrls: derive.prRefUrls } },
+        event.workspaceId,
+      );
+      candidates = open.filter((_, i) => {
+        const urls = [...new Set([...(refs[i].title?.prRefUrls ?? []), ...(refs[i].contextSummary?.prRefUrls ?? [])])];
+        return !namesAnotherPr({ urls, titleNumbers: refs[i].title?.prRefNumbers ?? [] }, prUrl, event.prNumber);
+      });
       notOffered = open.filter(c => !candidates.includes(c)).map(c => c.id);
       if (candidates.length === 0) {
         if (notOffered.length > 0) {

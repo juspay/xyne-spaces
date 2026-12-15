@@ -1,3 +1,4 @@
+import type { UnreadableString } from '@xyne/spec';
 import { tagService } from './service';
 import { DESK_EMAIL_SOURCE_TYPE, DEFAULT_DESK_EMAIL_CONFIG } from './deskEmail';
 import type { TagsConfigShape } from './types';
@@ -5,7 +6,8 @@ import type { TagsConfigShape } from './types';
 export interface TagGroup {
   category: string;
   color?: string;
-  tags: { tag: string; reason?: string | null }[];
+  /** `reason` is sealed (Tag.reason). */
+  tags: { tag: string; reason?: UnreadableString | null }[];
 }
 
 export interface TagGroupConfigOptions {

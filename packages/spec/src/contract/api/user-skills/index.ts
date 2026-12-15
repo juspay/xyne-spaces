@@ -1,20 +1,25 @@
 import { route } from '../../../core/api-route.js';
+import { derive } from '../../../core/extractors.js';
+import { unreadableString } from '../../../core/unreadable-string.js';
 import { z } from 'zod';
 
-// The caller's own skills (dashboard login), plus the system skills in the list. The text fields
-// are checked by the controller (trimmed, required, length caps), as before: its messages are
-// shown to the user.
+// The caller's own skills (dashboard login), plus the system skills in the list. Description and
+// instructions are sealed (UserSkill): the controller checks them on facts (required, length caps;
+// the client trims), and its messages are shown to the user.
 
 const userSkill = z.object({
   userId: z.string(),
   workspaceId: z.string(),
   name: z.string(),
-  description: z.string().nullable(),
-  instructions: z.string().nullable(),
+  description: unreadableString().nullable(),
+  instructions: unreadableString().nullable(),
   enabled: z.boolean(),
 });
 const skillName = z.object({ skillName: z.string().min(1) });
 const text = z.string().optional();
+const sealedText = unreadableString().optional();
+/** What the controller checks: required (not empty) and the length caps. */
+const skillTextFacts = { textIsEmpty: derive.textIsEmpty, rawLength: derive.rawLength } as const;
 
 /** `/user-skills`: the caller's skills. Key order is the mount order. */
 export const userSkills = route('/user-skills', {
@@ -23,19 +28,17 @@ export const userSkills = route('/user-skills', {
     path: '',
     /** System skills first (always enabled), then the user's own. */
     response: z.object({
-      skills: z.array(
-        z.union([
-          z.object({ name: z.string(), description: z.string(), instructions: z.string(), enabled: z.boolean(), isSystem: z.boolean() }),
-          userSkill.extend({ isSystem: z.boolean() }),
-        ]),
-      ),
+      // One row shape (the answer boundary does not look into unions): system skills have no
+      // userId / workspaceId, and their texts are sent in the same sealed fields.
+      skills: z.array(userSkill.partial({ userId: true, workspaceId: true }).extend({ isSystem: z.boolean() })),
     }),
   },
   /** Answers 201. At most MAX_SKILLS_PER_USER (20) per user; 409 for a name already taken. */
   create: {
     method: 'POST',
     path: '',
-    body: z.object({ name: text, description: text, instructions: text }),
+    body: z.object({ name: text, description: sealedText, instructions: sealedText }),
+    sourceToDerived: { description: skillTextFacts, instructions: skillTextFacts },
     response: z.object({ skill: userSkill }),
   },
   /** The name is not editable. */
@@ -43,7 +46,8 @@ export const userSkills = route('/user-skills', {
     method: 'PUT',
     path: '/:skillName',
     params: skillName,
-    body: z.object({ description: text, instructions: text }),
+    body: z.object({ description: sealedText, instructions: sealedText }),
+    sourceToDerived: { description: skillTextFacts, instructions: skillTextFacts },
     response: z.object({ skill: userSkill }),
   },
   delete: {

@@ -2,6 +2,7 @@ import { route } from '../../../../core/api-route.js';
 import { z } from 'zod';
 import { CallRingNotification, MeetingStatus, RecordingType, RingStatus } from '../../../enums.js';
 import { recordingEmailContext, recordingSendEmail, recordingSharing } from '../recordings/index.js';
+import { callChatMessage } from '../chat/index.js';
 
 // ── One call's actions (/calls/:callId/...) ──
 // The downloads (files) and the whiteboard (an upload) are in ../index.ts.
@@ -114,12 +115,12 @@ export const call = route('', {
     params: callParams,
     response: z.object({ success: z.literal(true), participants: rows }),
   },
-  /** The in-call chat (call_messages, not stored encrypted), for the recording page. */
+  /** The in-call chat (call_messages), for the recording page. */
   chatHistory: {
     method: 'GET',
     path: '/:callId/chat-history',
     params: callParams,
-    response: z.object({ success: z.literal(true), messages: rows, hasExternalMessages: z.boolean() }),
+    response: z.object({ success: z.literal(true), messages: z.array(callChatMessage), hasExternalMessages: z.boolean() }),
   },
   /** The call's labels (Tag ids or raw text; raw text becomes a Tag); answers the resolved ids. */
   labels: {

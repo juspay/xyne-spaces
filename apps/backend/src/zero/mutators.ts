@@ -5399,12 +5399,18 @@ export function createMutators(
           const activeRequests = await tx.run(
             zql.call_participants
               .where('userId', authData.sub)
-              .where('response', InvitationResponse.REQUESTED)
-              .related('call'),
+              .where('response', InvitationResponse.REQUESTED),
+          );
+          // calls has unreadable columns, so its rows are read on their own, not through .related().
+          const otherCallIds = [...new Set(activeRequests.map((request) => request.callId).filter((id) => id !== call.id))];
+          const activeCallIds = new Set(
+            otherCallIds.length === 0
+              ? []
+              : (await tx.run(zql.calls.where('id', 'IN', otherCallIds).where('status', CallStatus.ACTIVE))).map((other) => other.id),
           );
 
           for (const request of activeRequests) {
-            if (request.callId === call.id || request.call?.status !== CallStatus.ACTIVE) {
+            if (request.callId === call.id || !activeCallIds.has(request.callId)) {
               continue;
             }
 
@@ -11878,10 +11884,7 @@ export function createMutators(
        */
       addSdlcFolderItem: defineContractMutator(
         'sdlc.addSdlcFolderItem',
-        async ({ tx, facts, args }) => {
-          if ((facts.linkDescription?.rawLength ?? 0) > 2000) {
-            throw new Error('Description must be 2000 characters or less');
-          }
+        async ({ tx, args }) => {
           const participant = await tx.run(
             zql.channel_participants
               .where('channelId', args.channelId)
@@ -11988,8 +11991,8 @@ export function createMutators(
 
       createTrack: defineContractMutator(
         'sdlc.createTrack',
-        async ({ tx, facts, args }) => {
-          if ((facts.description?.rawLength ?? 0) > 2000) {
+        async ({ tx, args }) => {
+          if ((args.description?.length ?? 0) > 2000) {
             throw new Error('Description must be 2000 characters or less');
           }
           // Tracks belong to the hub, never to one repository in it.
@@ -12029,8 +12032,8 @@ export function createMutators(
       ),
       updateTrack: defineContractMutator(
         'sdlc.updateTrack',
-        async ({ tx, facts, args }) => {
-          if ((facts.description?.rawLength ?? 0) > 2000) {
+        async ({ tx, args }) => {
+          if ((args.description?.length ?? 0) > 2000) {
             throw new Error('Description must be 2000 characters or less');
           }
           const track = await tx.run(zql.sdlc_tracks.where('id', args.trackId).one());
@@ -12071,7 +12074,11 @@ export function createMutators(
     // Hub membership, authorship and workspace are checked by SdlcItemCommentsACL on each write.
     sdlcItemComment: {
       add: defineContractMutator('sdlcItemComment.add',
-        async ({ tx, args }) => {
+        async ({ tx, facts, args }) => {
+          // The body is sealed: no facts means it is empty.
+          if (!facts.body?.rawLength) {
+            throw new Error('Comment body is required');
+          }
           await tx.mutate.sdlc_item_comments.insert({
             id: args.id,
             workspaceId: authData.workspaceId,
@@ -14647,7 +14654,7 @@ export function createMutators(
     links: {
       create: defineContractMutator(
         'links.create',
-        async ({ tx, facts, ctx, args }) => {
+        async ({ tx, ctx, args }) => {
           const { id, url, title, description, favicon, channelId, visibility, createdAt, updatedAt } = args;
           const userId = ctx.userID;
 
@@ -14669,7 +14676,7 @@ export function createMutators(
             id,
             url,
             title,
-            description: facts.description ? description : null,
+            description: description || null,
             favicon: favicon || null,
             channelId,
             createdBy: userId,
@@ -14682,7 +14689,7 @@ export function createMutators(
 
       update: defineContractMutator(
         'links.update',
-        async ({ tx, facts, ctx, args }) => {
+        async ({ tx, ctx, args }) => {
           const { id, title, description, favicon, visibility, updatedAt } = args;
           const userId = ctx.userID;
 
@@ -14699,10 +14706,7 @@ export function createMutators(
             id,
             updatedAt,
             ...(title !== undefined && { title }),
-            // No facts means the description was empty, as `description || null` had it.
-            ...(description !== undefined && {
-              description: facts.description ? description : null,
-            }),
+            ...(description !== undefined && { description: description || null }),
             ...(favicon !== undefined && { favicon: favicon || null }),
             ...(visibility !== undefined && {
               visibility: visibility === 'DEFAULT' ? LinkVisibility.DEFAULT : LinkVisibility.PERSONAL,

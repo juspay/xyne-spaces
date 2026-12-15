@@ -1011,13 +1011,12 @@ export const mutatorContracts = {
   }),
 
   'collection.createCollection': defineRequestContract({
-    sourceToDerived: { description: {} },
     schema: z.object({
       id: z.string(),
       scopeType: z.string(),
       scopeId: z.string(),
       name: z.string(),
-      description: unreadableString().nullable().optional(),
+      description: z.string().nullable().optional(),
       isPrivate: z.boolean().optional(),
       permissionId: z.string(),
       timestamp: z.number(),
@@ -1077,11 +1076,10 @@ export const mutatorContracts = {
   }),
 
   'collection.updateCollection': defineRequestContract({
-    sourceToDerived: { description: {} },
     schema: z.object({
       id: z.string(),
       name: z.string().optional(),
-      description: unreadableString().nullable().optional(),
+      description: z.string().nullable().optional(),
       isPrivate: z.boolean().optional(),
       timestamp: z.number(),
     }),
@@ -1201,11 +1199,10 @@ export const mutatorContracts = {
   }),
 
   'dashboard.upsert': defineRequestContract({
-    sourceToDerived: { description: {} },
     schema: z.object({
       id: z.string(),
       name: z.string(),
-      description: unreadableString().optional(),
+      description: z.string().optional(),
       createdBy: z.string(),
       timestamp: z.number(),
     }),
@@ -1673,17 +1670,13 @@ export const mutatorContracts = {
     }),
   }),
 
-  /**
-   * `title` stays plaintext: the SDLC agent reads it. `description` lists one fact so that "no
-   * facts" means it was empty (`description || null`).
-   */
+  /** `title` stays plaintext: the SDLC agent reads it. */
   'links.create': defineRequestContract({
-    sourceToDerived: { description: { textLength: derive.textLength } },
     schema: z.object({
       id: z.string(),
       url: z.string().url(),
       title: z.string().min(1),
-      description: unreadableString().optional(),
+      description: z.string().optional(),
       favicon: z.string().optional(),
       channelId: z.string(),
       visibility: z.enum(['DEFAULT', 'PERSONAL']).default('DEFAULT'),
@@ -1713,11 +1706,10 @@ export const mutatorContracts = {
   }),
 
   'links.update': defineRequestContract({
-    sourceToDerived: { description: { textLength: derive.textLength } },
     schema: z.object({
       id: z.string(),
       title: z.string().min(1).optional(),
-      description: unreadableString().optional(),
+      description: z.string().optional(),
       favicon: z.string().optional(),
       visibility: z.enum(['DEFAULT', 'PERSONAL']).optional(),
       updatedAt: z.number(),
@@ -2161,11 +2153,10 @@ export const mutatorContracts = {
   }),
 
   'role.create': defineRequestContract({
-    sourceToDerived: { description: {} },
     schema: z.object({
       id: z.string(),
       name: z.string(),
-      description: unreadableString().optional(),
+      description: z.string().optional(),
       timestamp: z.number(),
     }),
   }),
@@ -2177,11 +2168,10 @@ export const mutatorContracts = {
   }),
 
   'role.update': defineRequestContract({
-    sourceToDerived: { description: {} },
     schema: z.object({
       id: z.string(),
       name: z.string().optional(),
-      description: unreadableString().optional(),
+      description: z.string().optional(),
       timestamp: z.number(),
     }),
   }),
@@ -2232,12 +2222,8 @@ export const mutatorContracts = {
     }),
   }),
 
-  /**
-   * `linkDescription` is the encrypted, top-level description; `link.description` is still accepted
-   * (plaintext) from older clients. `rawLength` checks the 2000 limit.
-   */
+  /** `linkDescription` is the top-level description; `link.description` is still accepted from older clients. */
   'sdlc.addSdlcFolderItem': defineRequestContract({
-    sourceToDerived: { linkDescription: { rawLength: derive.rawLength } },
     schema: z.object({
       itemType: z.enum(['ATTACHMENT', 'LINK']),
       itemId: z.string(),
@@ -2255,7 +2241,7 @@ export const mutatorContracts = {
           favicon: z.string().optional(),
         })
         .optional(),
-      linkDescription: unreadableString(z.string().trim()).optional(),
+      linkDescription: z.string().trim().max(2000).optional(),
       timestamp: z.number(),
     }),
   }),
@@ -2282,17 +2268,14 @@ export const mutatorContracts = {
     }),
   }),
 
-  /**
-   * `rawLength` checks the 2000 limit on the description, which zod cannot measure on ciphertext.
-   */
+  /** The 2000 limit on the description is checked by the mutator. */
   'sdlc.createTrack': defineRequestContract({
-    sourceToDerived: { description: { rawLength: derive.rawLength } },
     schema: z.object({
       id: z.string(),
       linkId: z.string(),
       channelId: z.string(),
       name: z.string().trim().min(1).max(120),
-      description: unreadableString(z.string().trim()).optional(),
+      description: z.string().trim().optional(),
       timestamp: z.number(),
     }),
   }),
@@ -2342,29 +2325,27 @@ export const mutatorContracts = {
     }),
   }),
 
-  /**
-   * `rawLength` checks the 2000 limit on the description, which zod cannot measure on ciphertext.
-   */
+  /** The 2000 limit on the description is checked by the mutator. */
   'sdlc.updateTrack': defineRequestContract({
-    sourceToDerived: { description: { rawLength: derive.rawLength } },
     schema: z.object({
       trackId: z.string(),
       name: z.string().trim().min(1).max(120).optional(),
-      description: unreadableString(z.string().trim()).nullable().optional(),
+      description: z.string().trim().nullable().optional(),
       status: sdlcTrackStatusSchema.optional(),
       icon: sdlcIconNameSchema.nullable().optional(),
       timestamp: z.number(),
     }),
   }),
 
-  /** A comment on a hub item. Its body is plaintext: sdlc_item_comments has no sealed column. */
+  /** A comment on a hub item. `body` and `anchorQuote` are sealed; `rawLength` checks the body is not empty. */
   'sdlcItemComment.add': defineRequestContract({
+    sourceToDerived: { body: { rawLength: derive.rawLength }, anchorQuote: {} },
     schema: z.object({
       id: z.string(),
       entityType: z.string().min(1),
       entityId: z.string().min(1),
-      body: z.string().min(1),
-      anchorQuote: z.string().optional(),
+      body: unreadableString(),
+      anchorQuote: unreadableString().optional(),
       anchorSelector: z.string().optional(),
       timestamp: z.number(),
     }),
@@ -2746,12 +2727,11 @@ export const mutatorContracts = {
    * `updates` is the old nested shape, still accepted from older clients; nothing in it is encrypted.
    */
   'workspace.update': defineRequestContract({
-    sourceToDerived: { description: {} },
     schema: z.object({
       workspaceId: z.string(),
       timestamp: z.number(),
       name: z.string().optional(),
-      description: unreadableString().optional(),
+      description: z.string().optional(),
       updates: z
         .object({
           name: z.string().optional(),

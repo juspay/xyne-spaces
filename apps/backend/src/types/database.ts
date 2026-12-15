@@ -1,5 +1,5 @@
 import { Prisma } from '@prisma/client';
-import type { DbChannel, DbConversation, DbDashboard, DbMessage, DbMessageAttachment, DbSubTicket, DbTicket, DbUser, DbUserPresence, DbWorkspace } from '@/database/db';
+import type { DbAgent, DbAgentToolsMapping, DbChannel, DbConversation, DbDashboard, DbMessage, DbMessageAttachment, DbSubTicket, DbTicket, DbUser, DbUserPresence, DbWorkspace } from '@/database/db';
 
 // Common types for all entities
 export interface QueryOptions {
@@ -31,14 +31,14 @@ export type UpdateAgentInput = Prisma.AgentUpdateInput;
 export type AgentWithModel = Prisma.AgentGetPayload<{
   include: { model: true };
 }>;
-export type AgentWithTools = Prisma.AgentGetPayload<{
+export type AgentWithTools = DbAgent<{
   include: {
     agentToolsMappings: {
       include: { tool: true };
     };
   };
 }>;
-export type FullAgent = Prisma.AgentGetPayload<{
+export type FullAgent = DbAgent<{
   include: {
     model: true;
     agentToolsMappings: {
@@ -59,7 +59,7 @@ export type CreateToolInput = Prisma.ToolCreateInput;
 export type UpdateToolInput = Prisma.ToolUpdateInput;
 
 // Agent Tools Mapping types
-export type AgentToolsMapping = Prisma.AgentToolsMappingGetPayload<{}>;
+export type AgentToolsMapping = DbAgentToolsMapping<{}>;
 export type CreateAgentToolsMappingInput = Prisma.AgentToolsMappingCreateInput;
 export type UpdateAgentToolsMappingInput = Prisma.AgentToolsMappingUpdateInput;
 

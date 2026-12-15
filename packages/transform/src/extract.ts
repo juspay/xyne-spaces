@@ -7,6 +7,7 @@ import { isHeicAttachment } from './utils/heic.js';
 import { parseForwardedMessageXml } from './utils/forwardedMessage.js';
 import { extractAllMentions, stripCodeRegions } from './utils/mentionParser.js';
 import { keptExtensionOf } from './utils/sdlc.js';
+import { extractPrNumbers, extractPrUrls } from './utils/prRefs.js';
 import { parseSlashCommandArtifactMessage } from './utils/slashCommandArtifact.js';
 import { getMessageContentLength } from './utils/messageContent.js';
 import { parseParentMessageMd, resolveConversationAnchorType } from './utils/activityMetadataParser.js';
@@ -49,6 +50,8 @@ const EXTRACTOR_FNS: { [K in ExtractorName]: (g: Groups) => ExtractorOutput[K] }
   allUrls: g => g.links().all,
   firstUrl: g => g.links().first,
   prLinks: g => g.links().pr,
+  prRefUrls: g => extractPrUrls(g.raw),
+  prRefNumbers: g => extractPrNumbers(g.raw),
   meetLinks: g => g.links().meet,
   isBotCommand: g => g.command()?.isBot ?? false,
   commandName: g => g.command()?.name ?? null,

@@ -218,7 +218,8 @@ async function buildEventPayload(
         sourceId: email.id,
         sourceType: DESK_EMAIL_SOURCE_TYPE,
         channelId: email.channelId,
-        tags: tags.map(t => ({ category: t.tagCategory, tag: t.tag, reason: t.reason ?? null })),
+        // Tag.reason is sealed: not carried in the step output (ids only; the engine stores it as JSON).
+        tags: tags.map(t => ({ category: t.tagCategory, tag: t.tag, reason: null })),
       };
     }
   }

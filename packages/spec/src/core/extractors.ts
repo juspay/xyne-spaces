@@ -14,6 +14,8 @@ export const EXTRACTORS = [
   'allUrls',
   'firstUrl',
   'prLinks',
+  'prRefUrls',
+  'prRefNumbers',
   'meetLinks',
   'isBotCommand',
   'commandName',
@@ -79,6 +81,10 @@ export interface ExtractorOutput {
   firstUrl: string | null;
   /** URLs of pull requests. */
   prLinks: string[];
+  /** Pull requests the text links to, in any pasted form (scheme or www optional), canonicalised (radar). */
+  prRefUrls: string[];
+  /** Pull requests named by number with a PR word in front: "PR 42", "MR !42" (radar). */
+  prRefNumbers: number[];
   /** Google Meet URLs. */
   meetLinks: string[];
   /** The text starts with `/`: a bot command. */
@@ -237,6 +243,8 @@ export const fieldFactsSchema: z.ZodType<FieldFacts> = z.object({
   allUrls: z.array(z.string()).optional(),
   firstUrl: z.string().nullable().optional(),
   prLinks: z.array(z.string()).optional(),
+  prRefUrls: z.array(z.string()).optional(),
+  prRefNumbers: z.array(z.number()).optional(),
   meetLinks: z.array(z.string()).optional(),
   isBotCommand: z.boolean().optional(),
   commandName: z.string().nullable().optional(),

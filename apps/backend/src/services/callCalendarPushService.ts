@@ -29,7 +29,7 @@
  */
 
 import { AuthProvider, CallOrigin, CallStatus } from '@xyne/shared';
-import { derive } from '@xyne/spec';
+import { derive, joinTextTemplate } from '@xyne/spec';
 import { readRowFacts } from '@/database/readFacts';
 import { repositories } from '@/database/repositories';
 import type {
@@ -42,7 +42,8 @@ import {
   writeGoogleEventSealed,
   GoogleCalendarEventGoneError,
 } from '@/services/googleCalendarApi';
-import { buildGoogleEventBody, hashEventBody } from '@/services/calendarEventPayload';
+import { buildGoogleEventBody, hashEventBody, joinBlock } from '@/services/calendarEventPayload';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { normalizeCalendarOwnerEmail } from '@/services/calendarCallStore.utils';
 import { syncCallToGoogleCalendarAsCreator } from '@/bypassAcl/callServices';
 import { buildCallInviteUrl } from '@/utils/urlUtils';
@@ -209,12 +210,29 @@ export async function pushCallToCalendar(call: CalendarPushCall): Promise<void> 
   }
 
   const attendeeEmails = await resolveAttendeeEmails(call.id, organizer.email);
+  // Every scheduled call is created with a roomLink; derive it from the
+  // public id rather than emit a dead "Join" link if one is ever missing.
+  const roomLink = call.roomLink ?? buildCallInviteUrl(call.externalId);
+  // Title and description are sealed: the hash takes their digests in their place, and the
+  // event description (agenda above the join block) is built by compose.
+  const sealed = await readRowFacts(
+    'Call',
+    call,
+    { title: { textDigest: derive.textDigest }, description: { textIsEmpty: derive.textIsEmpty, textDigest: derive.textDigest } },
+    call.workspaceId,
+  );
+  const hasAgenda = !!call.description && sealed.description?.textIsEmpty === false;
+  const description = hasAgenda
+    ? await composeSafe(
+        { template: joinTextTemplate, inputs: { parts: [{ sealed: call.description, steps: ['trim'] }, `\n\n${joinBlock(roomLink)}`] } },
+        { workspaceId: call.workspaceId },
+      )
+    : undefined;
+  if (description?.unchanged) throw new Error('joinText: compose returned unchanged without a current value');
   const body = buildGoogleEventBody({
     title: call.title ?? 'Xyne Call',
-    description: call.description,
-    // Every scheduled call is created with a roomLink; derive it from the
-    // public id rather than emit a dead "Join" link if one is ever missing.
-    roomLink: call.roomLink ?? buildCallInviteUrl(call.externalId),
+    description: description?.value,
+    roomLink,
     startsAt: call.startsAt,
     endsAt: call.endsAt,
     timezone: call.timezone,
@@ -223,11 +241,11 @@ export async function pushCallToCalendar(call: CalendarPushCall): Promise<void> 
     callExternalId: call.externalId,
   });
 
-  // The title is sealed: the hash takes its digest in its place.
-  const titleDigest = call.title
-    ? (await readRowFacts('Call', call, { title: { textDigest: derive.textDigest } }, call.workspaceId)).title?.textDigest
-    : undefined;
-  const contentHash = hashEventBody(body, titleDigest);
+  const contentHash = hashEventBody(
+    body,
+    call.title ? sealed.title?.textDigest : undefined,
+    hasAgenda ? sealed.description?.textDigest : undefined,
+  );
 
   // Nothing about the event changed since the last push. Reconciles run for
   // reasons that have nothing to do with the calendar (a series cascade, a

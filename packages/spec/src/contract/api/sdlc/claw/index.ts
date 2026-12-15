@@ -25,11 +25,8 @@ const row = z.unknown();
 /** A body field the controller reads leniently or checks itself. */
 const anyField = z.unknown().optional();
 
-/**
- * A track as the hub service answers it; its other fields pass through. Its description is stored
- * sealed, so it is `unreadableString()` and the framework opens it.
- */
-const track = z.looseObject({ description: unreadableString().nullable().optional() });
+/** A track as the hub service answers it; its fields pass through. */
+const track = z.looseObject({ description: z.string().nullable().optional() });
 
 /**
  * `/sdlc/claw`. Key order is the mount order: literal paths before `:param` ones.

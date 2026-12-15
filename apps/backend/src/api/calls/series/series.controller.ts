@@ -17,7 +17,7 @@ import { logger } from '@/utils/logger';
 export const createRecurringSeries = controller(
   api.calls.series.create,
   { invalidRequest: () => new ContractError(500, { success: false, error: 'Failed to create recurring call series' }) },
-  ({ body, user }) => scheduleCallController.createSeries(user!, body),
+  ({ body, derived, user }) => scheduleCallController.createSeries(user!, body, derived?.fields.description),
 );
 
 /** POST /calls/series/:seriesId/update: edit a series; title and time changes cascade to its SCHEDULED instances. */

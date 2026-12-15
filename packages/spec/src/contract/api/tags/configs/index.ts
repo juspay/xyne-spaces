@@ -1,5 +1,6 @@
 import { route } from '../../../../core/api-route.js';
 import { z } from 'zod';
+import { unreadableString } from '../../../../core/unreadable-string.js';
 import { TAG_FORMAT_MESSAGE, TAG_FORMAT_REGEX, TagsConfigShapeSchema } from '../../../types.js';
 import { TagMethod } from '../../../enums.js';
 
@@ -34,7 +35,8 @@ const tagRow = z.object({
   tagCategory: z.string(),
   tag: z.string(),
   method: z.string(),
-  reason: z.string().nullable(),
+  /** Sealed (Tag.reason). */
+  reason: unreadableString().nullable(),
   createdBy: z.string().nullable(),
   updatedBy: z.string().nullable(),
   createdAt: dateish,

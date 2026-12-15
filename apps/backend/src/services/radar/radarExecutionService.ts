@@ -139,8 +139,8 @@ const dedupTrail = (
   checks: checks.map(c => ({
     title: c.create.title,
     sourceMessageId: c.create.sourceMessageId,
+    // The matched item by id only: its title is sealed and this trail is stored as JSON.
     itemId: c.item?.id ?? null,
-    itemTitle: c.item?.title ?? null,
     probability: c.probability,
     verdict: c.item === null ? 'unscored' : c.flagged ? 'duplicate' : 'distinct',
     ...(c.flagged && firstOps && finalOps ? { outcome: dedupOutcome(c, firstOps, finalOps) } : {}),
@@ -434,7 +434,7 @@ class RadarExecutionService {
                   // once it names them. Copies, so the answer is untouched.
                   const scored = firstAttempt.valid.map(op => ({ ...op }));
                   await this.directDmOwnerless(scored, scope, windowSenders, allowedUserIds);
-                  dedupChecks = await radarDedupScorer.scoreCreates(scored, openItems);
+                  dedupChecks = await radarDedupScorer.scoreCreates(scored, openItems, window[0].workspaceId);
                 }
               } catch (error) {
                 // An optional check must never cost the window its parse.
@@ -446,7 +446,7 @@ class RadarExecutionService {
                 dedupChecks = [];
               }
               const feedback = [
-                noOpReassignFeedback(firstAttempt.dropped, openItems),
+                noOpReassignFeedback(firstAttempt.dropped),
                 duplicateCreateFeedback(dedupChecks.filter(isDuplicate)),
               ].filter(Boolean);
               // Recorded now, so a retry that fails still leaves the verdicts

@@ -49,12 +49,8 @@ export const saveCustomInstruction = controller(api.customInstruction.save, asyn
       throw new ContractError(401, { error: 'Unauthorized' });
     }
 
+    // Sealed: the contract checks it is a string or null.
     const { instruction } = input.body;
-
-    // Validation
-    if (instruction !== null && instruction !== undefined && typeof instruction !== 'string') {
-      throw new ContractError(400, { error: 'Instruction must be a string or null' });
-    }
 
     // Upsert user preference
     const userPreference = await db.userPreference.upsert({

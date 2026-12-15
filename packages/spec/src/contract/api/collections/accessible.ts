@@ -1,4 +1,3 @@
-import { unreadableString, type UnreadableString } from '../../../core/unreadable-string.js';
 import { z } from 'zod';
 
 // ── The knowledge-base tree a caller can read: GET /collections/accessible and Claw's copy ──
@@ -18,7 +17,7 @@ const accessibleItem = z.object({
 export type AccessibleNode = {
   id: string;
   name: string;
-  description: UnreadableString | null;
+  description: string | null;
   isPrivate: boolean;
   ownerId: string;
   scopeType: string;
@@ -34,14 +33,13 @@ export type AccessibleNode = {
 };
 
 /**
- * A root collection (or, with includeItems, a sub-folder) the caller can access. A plain object,
- * not z.lazy, so the response boundary finds the sealed `description` (it does not look into
- * z.lazy); only `children` recurse.
+ * A root collection (or, with includeItems, a sub-folder) the caller can access. Only `children`
+ * recurse (z.lazy).
  */
 const accessibleNode: z.ZodType<AccessibleNode, unknown> = z.object({
   id: z.string(),
   name: z.string(),
-  description: unreadableString().nullable(),
+  description: z.string().nullable(),
   isPrivate: z.boolean(),
   ownerId: z.string(),
   scopeType: z.string(),

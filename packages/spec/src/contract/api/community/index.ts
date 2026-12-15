@@ -5,6 +5,7 @@ import {
   joinRequestListQuery,
   joinRequestListResponse,
   joinRequestReviewBody,
+  joinRequestReviewFacts,
   joinRequestReviewedResponse,
 } from '../join-requests/index.js';
 
@@ -35,6 +36,7 @@ export const community = route('/community', {
     path: '/:workspaceId/join-requests/:requestId/review',
     params: z.object({ workspaceId: z.string(), requestId: z.string() }),
     body: joinRequestReviewBody,
+    sourceToDerived: joinRequestReviewFacts,
     response: joinRequestReviewedResponse,
   },
 });
