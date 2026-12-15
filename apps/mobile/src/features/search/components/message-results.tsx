@@ -14,6 +14,8 @@ import { useMessageLabels, type MessageLabels } from '../hooks/use-message-label
 import { Highlighted, ServerResults, type ResultsWording } from './server-results';
 
 const FACE_SIZE = 40;
+/** 5 under the usual 12: the text sits closer to the face. */
+const FACE_GAP = 7;
 
 const WORDING: ResultsWording = {
   idleTitle: 'Search messages',
@@ -28,7 +30,7 @@ type MessageResultsProps = {
   onOpen: (result: DisplaySearchResult) => void;
 };
 
-/** Messages found by the server: who said it and when, and the words that matched. */
+/** Messages found by the server: who said it, where and when, and the words that matched. */
 export function MessageResults({
   results,
   query,
@@ -69,14 +71,21 @@ const MessageRow = memo(function MessageRow({
   const foreground = useCSSVariable(cssVar('foreground')) as string;
   const context = result.searchContext;
   const sender = labels.sender(context?.senderId, context?.senderName || result.title);
+  const location = labels.location({
+    channelId: context?.channelId,
+    replyCount: context?.replyCount,
+    senderId: context?.senderId,
+  });
   const when = formatSearchResultTimestamp({
     createdAtTimestamp: context?.createdAtTimestamp,
     metadataTimestamp: result.metadata.timestamp,
+    dateOnly: true,
   });
 
   return (
     <ListLine
       alignTop
+      leadingGap={FACE_GAP}
       leading={
         context?.senderId ? (
           <PersonFace userId={context.senderId} size={FACE_SIZE} radius={FACE_SIZE / 2} />
@@ -87,8 +96,9 @@ const MessageRow = memo(function MessageRow({
         )
       }
       title={sender}
+      titleDetail={location}
       {...(when
-        ? { titleAside: <Text className='text-[13px] text-spaces-subtle'>{when}</Text> }
+        ? { titleAside: <Text className='text-[12px] text-spaces-subtle'>{when}</Text> }
         : {})}
       onPress={() => onOpen(result)}
     >

@@ -7,8 +7,11 @@
 export function formatSearchResultTimestamp(options: {
   createdAtTimestamp?: number | undefined;
   metadataTimestamp?: string | undefined;
+  /** "23 Nov" (with the year when it isn't this one), without the time. */
+  dateOnly?: boolean;
 }): string {
-  const { createdAtTimestamp, metadataTimestamp } = options;
+  const { createdAtTimestamp, metadataTimestamp, dateOnly = false } = options;
+  const formatLocalDateTime = (date: Date): string => formatLocal(date, dateOnly);
 
   if (typeof createdAtTimestamp === 'number' && Number.isFinite(createdAtTimestamp)) {
     const date = new Date(createdAtTimestamp);
@@ -48,7 +51,7 @@ function parseUtcWallClock(value: string): Date | null {
   return new Date(Date.UTC(Number(year), month, Number(day), hours, Number(minute)));
 }
 
-function formatLocalDateTime(date: Date): string {
+function formatLocal(date: Date, dateOnly: boolean): string {
   const now = new Date();
   const sameYear = date.getFullYear() === now.getFullYear();
 
@@ -56,8 +59,6 @@ function formatLocalDateTime(date: Date): string {
     day: 'numeric',
     month: 'short',
     ...(sameYear ? {} : { year: 'numeric' }),
-    hour: 'numeric',
-    minute: '2-digit',
-    hour12: true,
+    ...(dateOnly ? {} : { hour: 'numeric', minute: '2-digit', hour12: true }),
   });
 }
