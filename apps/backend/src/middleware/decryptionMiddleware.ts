@@ -70,6 +70,19 @@ function runsCatalogMutation(req: Request): boolean {
   return isZeroPush(req) || sdkMutatorNameFor(req) !== undefined;
 }
 
+/**
+ * Transit key registration: its `pop` and `sealedCode` are sealed for the encryption service with
+ * the key being registered (shared crypto/transit-proof.ts), in the same `ENC:v1|tk-` envelope,
+ * and the session has no key to open them with yet. routes/transit.ts hands them to the service
+ * as they are.
+ */
+const TRANSIT_KEY_PROOF_PATHS = new Set(['/api/transit/register', '/api/transit/register/verify']);
+
+function carriesTransitKeyProof(req: Request): boolean {
+  const path = (req.originalUrl ?? '').split('?')[0].replace(/\/+$/, '');
+  return TRANSIT_KEY_PROOF_PATHS.has(path);
+}
+
 export async function decryptRequestBody(req: Request, next: NextFunction): Promise<void> {
   try {
     const method = req.method?.toUpperCase();
@@ -78,7 +91,7 @@ export async function decryptRequestBody(req: Request, next: NextFunction): Prom
       return next();
     }
 
-    if (runsCatalogMutation(req) || !hasEncryptedFields(req.body)) {
+    if (runsCatalogMutation(req) || carriesTransitKeyProof(req) || !hasEncryptedFields(req.body)) {
       return next();
     }
 

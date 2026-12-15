@@ -21,6 +21,8 @@ export interface TransitCrypto {
     data: Uint8Array<ArrayBuffer>,
     aad?: Uint8Array<ArrayBuffer>,
   ): Promise<Uint8Array>;
+  /** SHA-256, for the key fingerprint (transitKeyFingerprint); absent where a host has none. */
+  sha256?(data: Uint8Array<ArrayBuffer>): Promise<Uint8Array>;
 }
 
 const aesGcm = (iv: Uint8Array<ArrayBuffer>, aad?: Uint8Array<ArrayBuffer>): AesGcmParams =>
@@ -42,5 +44,8 @@ export const webCryptoTransitCrypto: TransitCrypto = {
   },
   async decrypt(key, iv, data, aad) {
     return new Uint8Array(await crypto.subtle.decrypt(aesGcm(iv, aad), key as CryptoKey, data));
+  },
+  async sha256(data) {
+    return new Uint8Array(await crypto.subtle.digest('SHA-256', data));
   },
 };

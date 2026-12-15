@@ -2,6 +2,10 @@ import type { FieldFacts } from '@xyne/spec';
 import { config } from '@/config/env';
 import type {
   ClientEncryptionConfig,
+  RegisterTransitKeyInput,
+  RegisterTransitKeyResult,
+  ResendTransitKeyCodeResult,
+  VerifyTransitKeyResult,
   ComposeInput,
   ComposeItemResult,
   DeriveFactsInput,
@@ -71,6 +75,22 @@ const provider: EncryptionProvider = {
 
   async registerTransitClientKey(_owner: TransitKeyOwner, _clientKey: string): Promise<TransitServerKeys> {
     return unsupported('registerTransitClientKey');
+  },
+
+  async registerTransitKey(_input: RegisterTransitKeyInput): Promise<RegisterTransitKeyResult> {
+    return unsupported('registerTransitKey');
+  },
+
+  async verifyTransitKey(_input: { authToken: string; challengeId: string; sealedCode: string }): Promise<VerifyTransitKeyResult> {
+    return unsupported('verifyTransitKey');
+  },
+
+  async resendTransitKeyCode(_input: { authToken: string; challengeId: string }): Promise<ResendTransitKeyCodeResult> {
+    return unsupported('resendTransitKeyCode');
+  },
+
+  async discardTransitKeyChallenge(_input: { authToken: string; challengeId: string }): Promise<void> {
+    return unsupported('discardTransitKeyChallenge');
   },
 
   async transitClientKey(_owner: TransitKeyOwner): Promise<string | undefined> {
