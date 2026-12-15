@@ -1,4 +1,9 @@
-import { TransitKeyring, decryptField, fetchTransitServerKeys, isCiphertextValue } from '@xyne/shared';
+import {
+  TransitKeyring,
+  decryptField,
+  fetchTransitServerKeys,
+  isCiphertextValue,
+} from '@xyne/shared';
 import { getEncryptionState, isEncryptionReady } from '../machines/encryptionMachine';
 import { logger } from '../utils/logger';
 import { transitKeyStore } from './transitKeyStore';
@@ -22,9 +27,10 @@ const otherWorkspaceKeyrings = new Map<string, Promise<TransitKeyring>>();
 function keyringOf(workspaceId: string): Promise<TransitKeyring> {
   let keyring = otherWorkspaceKeyrings.get(workspaceId);
   if (!keyring) {
-    keyring = Promise.all([transitKeyStore.getOrCreate(workspaceId), fetchTransitServerKeys()]).then(
-      ([pair, serverKeys]) => new TransitKeyring(pair, serverKeys, fetchTransitServerKeys),
-    );
+    keyring = Promise.all([
+      transitKeyStore.getOrCreate(workspaceId),
+      fetchTransitServerKeys(),
+    ]).then(([pair, serverKeys]) => new TransitKeyring(pair, serverKeys, fetchTransitServerKeys));
     otherWorkspaceKeyrings.set(workspaceId, keyring);
     keyring.catch(() => otherWorkspaceKeyrings.delete(workspaceId));
   }
@@ -32,7 +38,10 @@ function keyringOf(workspaceId: string): Promise<TransitKeyring> {
 }
 
 /** The preview's text; null when this client cannot open it. */
-async function openPreview(preview: string, workspaceId: string | undefined): Promise<string | null> {
+async function openPreview(
+  preview: string,
+  workspaceId: string | undefined,
+): Promise<string | null> {
   // With client encryption off the server sends the text itself.
   if (!isCiphertextValue(preview)) return preview;
   if (!isEncryptionReady()) return null;

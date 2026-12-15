@@ -47,8 +47,8 @@ export function extractTextFromFlowJson(content: string): string {
 export function cleanNotificationText(raw: string): string {
   if (!raw) return '';
   return raw
-    .replace(/<userid:[^>]+>/g, '')
-    .replace(/<channelid:[^>]+>/g, '#channel')
+    .replace(/<userid:[^<>]+>/g, '')
+    .replace(/<channelid:[^<>]+>/g, '#channel')
     .replace(/<broadcast:channel>/gi, '@channel ')
     .replace(/<broadcast:here>/gi, '@here ')
     .replace(/<broadcast:([^>]+)>/gi, '@$1')
