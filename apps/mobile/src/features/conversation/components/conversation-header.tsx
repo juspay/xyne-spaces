@@ -62,10 +62,10 @@ type HeaderGlassProps = {
 };
 
 /**
- * The header's glass, as Telegram's chat header: the bar's glass (Liquid Glass
- * where the device draws it, frost elsewhere) 46 tall with round ends, lit by
- * Telegram's rim along its top and bottom and lifted by its shadow. It is the
- * conversation's chrome colour, nearly solid, as the typing bar's card is.
+ * The header's glass: the bar's glass (Liquid Glass where the device draws
+ * it, frost elsewhere) 46 tall with round ends, lit by a rim along its top
+ * and bottom and lifted by its shadow. It is the `glass` colour, nearly
+ * solid, as the typing bar's card is.
  */
 export function HeaderGlass({
   width = GLASS_BUTTON_SIZE,
@@ -114,9 +114,9 @@ type ConversationHeaderProps = {
 /**
  * The conversation and thread headers, on Settings' `GlassHeader`: a glass back
  * button, a glass capsule holding the title (or the find field, which widens
- * into the actions' place), and a capsule of actions, over Telegram's chat
- * fade: the messages fade out under it into the screen's colour, never quite
- * gone, and only the glass blurs them, so the list pads its content by
+ * into the actions' place), and a capsule of actions, over the chat fade: the
+ * messages fade out under it into the screen's colour, never quite gone, and
+ * only the glass blurs them, so the list pads its content by
  * `useGlassHeaderHeight()`. On Android the glass shows only what sits in a
  * `BlurTarget`: the list sits in one, this header outside it.
  */
@@ -130,7 +130,7 @@ function ConversationHeaderRoot({
   const background = useCSSVariable('--color-spaces-background') as string;
   // The bar's own backdrop stays out: the fade below stands in for it.
   const hidden = useSharedValue(0);
-  // Telegram's fade zone: the status bar and the bar, and 1 past it.
+  // The fade zone: the status bar and the bar, and 1 past it.
   const height = useGlassHeaderHeight() + CONVERSATION_HEADER_FADE_PAST_BAR;
   return (
     // Holds the header's own height so its buttons take touches on Android.
@@ -171,7 +171,7 @@ function ConversationHeaderRoot({
 type GradientColors = readonly [string, string, ...string[]];
 
 /**
- * Telegram's chat fade (`ChatActivityFadeView`, over a plain background),
+ * The chat fade, over a plain background,
  * filling what it sits in: the screen's colour, clear at the edge facing the
  * messages and building over `CONVERSATION_HEADER_FADE_HEIGHT` through its alphas
  * (the navigation bar's, which came from it), then holding the strongest to
@@ -212,7 +212,7 @@ type ConversationHeaderTitleProps = {
 };
 
 /**
- * The title's capsule, Telegram's in glass mode: a button that opens what the
+ * The title's capsule: a button that opens what the
  * conversation is about, filling the room between back and the actions.
  */
 function ConversationHeaderTitle({

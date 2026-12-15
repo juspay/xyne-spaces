@@ -70,7 +70,7 @@ function Root({ children }: { children: ReactNode }): ReactElement {
 
 export type ContextMenuTriggerProps = {
   onPress?: (() => void) | undefined;
-  /** Held this long before the menu opens. Telegram's own default is 250ms. */
+  /** Held this long before the menu opens. */
   longPressDelay?: number;
   disabled?: boolean;
   style?: StyleProp<ViewStyle>;

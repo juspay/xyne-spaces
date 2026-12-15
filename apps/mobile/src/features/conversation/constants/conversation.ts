@@ -6,14 +6,14 @@
 import { ICON_SIZE, RADIUS, TEXT_STEPS, white } from '@/src/design-system/tokens';
 
 /**
- * Conversation and thread headers, on Settings' glass header (`GlassHeader`, a 56 bar
- * under the status bar), as Telegram's chat header (`ActionBar`): a 46 glass
- * back button, then 6 apart a capsule of glass as tall holding the title,
- * and 6 apart a capsule of Call and "⋮". Finding, the title's capsule becomes
- * the field and widens into the actions' place.
+ * Conversation and thread headers, on Settings' glass header (`GlassHeader`, a
+ * 56 bar under the status bar): a 46 glass back button, then 6 apart a capsule
+ * of glass as tall holding the title, and 6 apart a capsule of Call and "⋮".
+ * Finding, the title's capsule becomes the field and widens into the actions'
+ * place.
  */
 export const CONVERSATION_HEADER_GAP = 6;
-/** Each action's slot: Telegram's 48 items, drawn 5 into each other on either side. */
+/** Each action's slot: 48 wide items, drawn 5 into each other on either side. */
 export const CONVERSATION_HEADER_ACTION_WIDTH = 38;
 /** Inside the find field's capsule, before its icon. */
 export const CONVERSATION_HEADER_CAPSULE_PADDING_X = 14;
@@ -34,8 +34,7 @@ export const CONVERSATION_HEADER_AVATAR_SIZE = 40;
  */
 export const CONVERSATION_HEADER_GLASS_FILL = 0.6;
 /**
- * The header glass's rim, Telegram's chat header's
- * (`BlurredBackgroundProviderImpl.topPanelChatActivity`): a 0.55 stroke along
+ * The header glass's rim: a 0.55 stroke along
  * the top and bottom, white in light, and in dark white at 12.5% on top and 8%
  * below. Its shadow is the theme's `glass` shadow.
  */
@@ -45,7 +44,7 @@ export const CONVERSATION_HEADER_RIM = {
   dark: { top: white[12], bottom: white[8] },
 } as const;
 /**
- * Telegram's chat top fade (`ChatActivityFadeView`): its zone ends 1 past the
+ * The chat's top fade: its zone ends 1 past the
  * bar, and it builds over 48 up from there.
  */
 export const CONVERSATION_HEADER_FADE_PAST_BAR = 1;
@@ -54,7 +53,7 @@ export const CONVERSATION_HEADER_FADE_HEIGHT = 48;
 export const CONVERSATION_HEADER_MORPH_MS = 220;
 /** The Call and "⋮" glyphs. */
 export const CONVERSATION_HEADER_GLYPH_SIZE = ICON_SIZE.lg;
-/** Telegram's back arrow, about 15 across. */
+/** The back chevron. */
 export const CONVERSATION_HEADER_BACK_SIZE = ICON_SIZE.xl;
 /** The ticket page's bar still uses the conversation's old 36 buttons with 20 glyphs. */
 export const CONVERSATION_HEADER_BUTTON_SIZE = 36;
