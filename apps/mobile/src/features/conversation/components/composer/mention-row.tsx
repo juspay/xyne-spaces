@@ -80,7 +80,7 @@ export const MentionRow = memo(function MentionRow({
         >
           {title.before}
           {title.match.length > 0 ? (
-            <Text className='text-spaces-mention'>{title.match}</Text>
+            <Text className='text-spaces-info-soft-foreground'>{title.match}</Text>
           ) : null}
           {title.after}
         </Text>

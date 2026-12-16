@@ -308,7 +308,7 @@ function LiveCall({ view }: { view: CallCardView }): ReactElement {
             <PhoneIcon color={foreground} />
           </View>
         </AvatarCutout>
-        <View className='bg-spaces-indicator-positive' style={LIVE_DOT_STYLE} />
+        <View className='bg-spaces-success' style={LIVE_DOT_STYLE} />
       </View>
       <View className='min-w-0 flex-1'>
         <Text
@@ -338,7 +338,7 @@ function LiveCall({ view }: { view: CallCardView }): ReactElement {
           accessibilityLabel='Join'
           onPress={view.openCall}
           hitSlop={JOIN_HIT_SLOP}
-          className='items-center justify-center bg-spaces-indicator-positive'
+          className='items-center justify-center bg-spaces-success'
           style={getJoinStyle}
         >
           <Text
@@ -481,7 +481,7 @@ function CallCardButton({
       className={
         isPrimary
           ? 'items-center justify-center border-spaces-accent bg-spaces-accent'
-          : 'items-center justify-center border-spaces-outline'
+          : 'items-center justify-center border-spaces-border'
       }
       style={getButtonStyle}
     >

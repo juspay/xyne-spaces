@@ -99,7 +99,7 @@ export const FloatingDate = memo(function FloatingDate({
     <View className='items-center' style={FLOATING_DATE_ROW_STYLE}>
       <View
         collapsable={false}
-        className='rounded-full border border-spaces-outline bg-spaces-background'
+        className='rounded-full border border-spaces-border bg-spaces-background'
         style={FLOATING_DATE_STYLE}
         onLayout={handleLayout}
       >
@@ -111,5 +111,5 @@ export const FloatingDate = memo(function FloatingDate({
 
 /** Figma "Rule": a plain inset hairline between the thread's root message and its replies. */
 export function ReplyDivider(): ReactElement {
-  return <View className='bg-spaces-outline' style={REPLY_RULE_STYLE} />;
+  return <View className='bg-spaces-border' style={REPLY_RULE_STYLE} />;
 }

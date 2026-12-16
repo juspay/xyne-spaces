@@ -113,7 +113,7 @@ export function ChannelInfoScreen(): ReactElement {
   const info = useChannelInfo(channelId);
   const [openSheet, setOpenSheet] = useState<OpenSheet>(null);
   const foreground = colorOf(useCSSVariable('--color-spaces-foreground'));
-  const background = useCSSVariable(cssVar('grouped-background')) as string;
+  const background = useCSSVariable(cssVar('background-secondary')) as string;
   const self = useSelfFace();
   const glass = useGlassColors();
   const isDm = info.kind === 'dm';

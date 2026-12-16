@@ -78,7 +78,7 @@ export const ChannelInfoAction = memo(function ChannelInfoAction({
   onPress,
 }: ChannelInfoActionProps): ReactElement {
   const chevronColor = colorOf(useCSSVariable('--color-spaces-foreground'));
-  const surface = useCSSVariable(cssVar('grouped-surface')) as string;
+  const surface = useCSSVariable(cssVar('background')) as string;
   const scale = useSharedValue(1);
   const pressAnimatedStyle = useAnimatedStyle(() => ({ transform: [{ scale: scale.get() }] }));
   // A plate shorter than 64 only while the header folds: its own height then,

@@ -1,7 +1,5 @@
 require('./config/loadLotusEnv.cjs').loadLotusEnv();
-const {
-  getConfiguredPublicDeepLinkOriginOrEmpty,
-} = require('./config/publicDeepLinkOrigin.cjs');
+const { getConfiguredPublicDeepLinkOriginOrEmpty } = require('./config/publicDeepLinkOrigin.cjs');
 
 const {
   resolveVariantKey,
@@ -148,9 +146,24 @@ module.exports = ({ config }) => {
       './plugins/withShareTargetAndroid.cjs',
       './plugins/withShareTargetIOS.cjs',
       'expo-router',
-      // Morning Brief title face (matches the dashboard's font-serif). Family
-      // name resolves as the file's PostScript name: LibreBaskerville-Italic.
-      ['expo-font', { fonts: ['./assets/fonts/LibreBaskerville-Italic.ttf'] }],
+      // The app's faces, matching the dashboard: Inter for text (one file per
+      // weight, see src/design-system/tokens/typography.ts) and Geist Mono for code,
+      // plus the Morning Brief title face (the dashboard's font-serif). Each
+      // file is named after its PostScript name, so iOS and Android resolve the
+      // same family string.
+      [
+        'expo-font',
+        {
+          fonts: [
+            './assets/fonts/Inter-Regular.ttf',
+            './assets/fonts/Inter-Medium.ttf',
+            './assets/fonts/Inter-SemiBold.ttf',
+            './assets/fonts/Inter-Bold.ttf',
+            './assets/fonts/GeistMono-Regular.ttf',
+            './assets/fonts/LibreBaskerville-Italic.ttf',
+          ],
+        },
+      ],
       './plugins/withNotificationIconManifestFix.cjs',
       './plugins/withNotifeeReceiverHardeningAndroid.cjs',
       [

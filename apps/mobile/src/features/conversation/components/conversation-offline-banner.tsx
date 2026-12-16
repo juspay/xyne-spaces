@@ -38,7 +38,7 @@ export const ConversationOfflineBanner = memo(function ConversationOfflineBanner
   onReconnect,
 }: OfflineBannerViewProps): ReactElement {
   const muted = colorOf(useCSSVariable('--color-spaces-muted'));
-  const positive = colorOf(useCSSVariable('--color-spaces-positive'));
+  const positive = colorOf(useCSSVariable('--color-spaces-success-soft-foreground'));
 
   if (status === 'reconnected') {
     return (
@@ -48,7 +48,7 @@ export const ConversationOfflineBanner = memo(function ConversationOfflineBanner
         accessibilityLiveRegion='polite'
       >
         <Wifi size={OFFLINE_BANNER_ICON_SIZE} color={positive} />
-        <Text className='text-[14px] leading-5 tracking-[-0.14px] text-spaces-positive'>
+        <Text className='text-[14px] leading-5 tracking-[-0.14px] text-spaces-success-soft-foreground'>
           Connected
         </Text>
       </View>

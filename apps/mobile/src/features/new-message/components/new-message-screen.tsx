@@ -178,7 +178,7 @@ type StartRowProps = {
 
 function StartRow({ icon, color, title, onPress }: StartRowProps): ReactElement {
   const Icon = icon;
-  const highlight = useCSSVariable(cssVar('highlight')) as string;
+  const highlight = useCSSVariable(cssVar('fill')) as string;
   const [top, bottom] = tileGradient[color];
   return (
     <Pressable

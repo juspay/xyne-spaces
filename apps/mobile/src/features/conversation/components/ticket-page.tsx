@@ -899,7 +899,7 @@ function ValueText({
   const tone = empty
     ? 'text-spaces-subtle'
     : overdue
-      ? 'text-spaces-negative'
+      ? 'text-spaces-danger'
       : 'text-spaces-foreground';
   return (
     <Text className={`min-w-0 shrink text-[16px] leading-[22px] ${tone}`} numberOfLines={1}>

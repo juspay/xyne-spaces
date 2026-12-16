@@ -66,7 +66,7 @@ export function ComposerFormatStrip({ disabled }: { disabled: boolean }): ReactE
       >
         <X size={TYPING_BAR_ICON_SIZE} color={muted} />
       </IconButton>
-      <View className='bg-spaces-outline' style={styles.divider} />
+      <View className='bg-spaces-border' style={styles.divider} />
       <View className='min-w-0 flex-1'>
         <ScrollView
           horizontal

@@ -69,7 +69,7 @@ export function MentionsCard({
     <Animated.View
       entering={entering}
       exiting={exiting}
-      className='bg-spaces-surface-raised'
+      className='bg-spaces-overlay'
       style={styles.card}
     >
       {/* A separate clip, because clipping the shadowed view would clip its shadow on iOS. */}
