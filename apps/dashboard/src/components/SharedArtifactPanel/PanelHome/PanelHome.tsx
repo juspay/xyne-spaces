@@ -4,10 +4,25 @@ import { formatRelativeTime } from '../../../utils/dateUtils';
 import { homePageFor } from '../../../utils/browserAddress';
 import { DelayedSpinner } from '../../ui/DelayedSpinner';
 import { artifactKindIcon, artifactKindLabel } from '../../AIScreen/Workspace/artifactKinds';
-import { homeSections } from '../SharedArtifactPanel.utils';
+import { homeItems } from '../SharedArtifactPanel.utils';
 import type { PanelHomeProps } from './PanelHome.types';
 
 const TRACK = 'SHARED_ARTIFACT_PANEL';
+
+const CARD_GRID = 'grid grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] gap-x-4 gap-y-5';
+const CARD =
+  'group flex min-w-0 flex-col gap-2.5 rounded-xl text-left outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4 focus-visible:ring-offset-background';
+const CARD_TILE =
+  'flex aspect-[16/10] w-full items-center justify-center rounded-xl bg-muted transition-colors group-hover:bg-border/70';
+const CARD_ICON = 'size-6 text-muted-foreground/70';
+const CARD_TEXT = 'flex min-w-0 flex-col gap-0.5 px-0.5';
+const CARD_TITLE = 'truncate text-sm font-medium text-foreground';
+const CARD_META = 'truncate text-xs text-muted-foreground';
+
+function createdLabel(createdAt: string): string {
+  const relative = formatRelativeTime(new Date(createdAt));
+  return `Created ${relative === 'Just now' ? 'just now' : relative}`;
+}
 
 export function PanelHome({
   artifacts,
@@ -18,7 +33,7 @@ export function PanelHome({
   onOpenBrowser,
 }: PanelHomeProps): ReactElement {
   const [query, setQuery] = useState('');
-  const sections = useMemo(() => homeSections(artifacts, query), [artifacts, query]);
+  const items = useMemo(() => homeItems(artifacts, query), [artifacts, query]);
   const hasAny = artifacts.length > 0;
   const placeholder = showConversationItems
     ? 'Search this conversation, or enter a URL'
@@ -38,7 +53,7 @@ export function PanelHome({
       onOpenBrowser(url);
       return;
     }
-    const first = sections[0]?.artifacts[0];
+    const first = items[0];
     if (first) onOpenArtifact(first.id);
   };
 
@@ -61,23 +76,30 @@ export function PanelHome({
 
         <section className='flex flex-col gap-3'>
           <h3 className='text-sm text-muted-foreground'>Open</h3>
-          <div className='grid grid-cols-[repeat(auto-fill,minmax(9rem,1fr))] gap-3'>
+          <div className={CARD_GRID}>
             <button
               type='button'
               onClick={() => onOpenBrowser(null)}
-              className='flex h-24 flex-col justify-between rounded-2xl bg-secondary/60 p-4 text-left transition-colors hover:bg-secondary'
+              className={CARD}
               data-track-category={TRACK}
               data-track-name='HOME_OPEN_BROWSER'
             >
-              <Globe className='size-4 text-muted-foreground' aria-hidden='true' />
-              <span className='text-sm font-medium text-foreground'>Browser</span>
+              <span className={CARD_TILE}>
+                <Globe className={CARD_ICON} aria-hidden='true' />
+              </span>
+              <span className={CARD_TEXT}>
+                <span className={CARD_TITLE}>Browser</span>
+                <span className={CARD_META}>Open a web page</span>
+              </span>
             </button>
           </div>
         </section>
 
         {showConversationItems ? (
           <section className='flex flex-col gap-3'>
-            <h3 className='text-sm text-muted-foreground'>In this conversation</h3>
+            <h3 className='text-sm text-muted-foreground'>
+              In this conversation{hasAny ? ` · ${items.length}` : ''}
+            </h3>
             {isLoading && !hasAny ? (
               <DelayedSpinner className='flex justify-center py-6' />
             ) : isError && !hasAny ? (
@@ -86,38 +108,30 @@ export function PanelHome({
               </p>
             ) : !hasAny ? (
               <p className='text-sm text-muted-foreground'>
-                Files, apps, pages and changes the agent makes here will show up in this list.
+                Files, apps, pages and changes the agent makes here will show up here.
               </p>
-            ) : sections.length === 0 ? (
+            ) : items.length === 0 ? (
               <p className='text-sm text-muted-foreground'>{`Nothing matches "${query.trim()}".`}</p>
             ) : (
-              <div className='flex flex-col gap-4'>
-                {sections.map(section => (
-                  <div key={section.id} className='flex flex-col'>
-                    {sections.length > 1 && (
-                      <p className='px-2 pb-1 text-xs text-muted-foreground'>{section.label}</p>
-                    )}
-                    {section.artifacts.map(artifact => (
-                      <button
-                        key={artifact.id}
-                        type='button'
-                        onClick={() => onOpenArtifact(artifact.id)}
-                        title={artifact.title}
-                        className='flex min-w-0 items-center gap-3 rounded-lg px-2 py-2 text-left transition-colors hover:bg-secondary/60'
-                        data-track-category={TRACK}
-                        data-track-name='HOME_OPEN_ARTIFACT'
-                      >
-                        {artifactKindIcon(artifact.kind, 'size-4 shrink-0 text-muted-foreground')}
-                        <span className='min-w-0 flex-1 truncate text-sm text-foreground'>
-                          {artifact.title}
-                        </span>
-                        <span className='shrink-0 text-xs text-muted-foreground'>
-                          {artifactKindLabel(artifact.kind)} ·{' '}
-                          {formatRelativeTime(new Date(artifact.updatedAt))}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
+              <div className={CARD_GRID}>
+                {items.map(artifact => (
+                  <button
+                    key={artifact.id}
+                    type='button'
+                    onClick={() => onOpenArtifact(artifact.id)}
+                    title={artifact.title}
+                    className={CARD}
+                    data-track-category={TRACK}
+                    data-track-name='HOME_OPEN_ARTIFACT'
+                  >
+                    <span className={CARD_TILE}>{artifactKindIcon(artifact.kind, CARD_ICON)}</span>
+                    <span className={CARD_TEXT}>
+                      <span className={CARD_TITLE}>{artifact.title}</span>
+                      <span className={CARD_META}>
+                        {artifactKindLabel(artifact.kind)} · {createdLabel(artifact.createdAt)}
+                      </span>
+                    </span>
+                  </button>
                 ))}
               </div>
             )}

@@ -1,5 +1,3 @@
-import type { ConversationArtifact } from '../../services/XyneAI/XyneAIArtifactsService';
-
 export type PanelTab =
   | { id: string; kind: 'home' }
   | { id: string; kind: 'artifact'; artifactId: string }
@@ -26,12 +24,4 @@ export interface SharedArtifactPanelProps {
   openRequest?: PanelOpenRequest | null;
   linkRequest?: PanelLinkRequest | null;
   onCollapse?: () => void;
-}
-
-export type HomeSectionId = 'artifacts' | 'files' | 'changes' | 'sources';
-
-export interface HomeSection {
-  id: HomeSectionId;
-  label: string;
-  artifacts: ConversationArtifact[];
 }

@@ -3,7 +3,7 @@ import type { ConversationArtifact } from '../../services/XyneAI/XyneAIArtifacts
 import {
   MAX_PANEL_TABS,
   closePanelTab,
-  homeSections,
+  homeItems,
   homeState,
   movePanelTab,
   openArtifactTab,
@@ -176,7 +176,7 @@ describe('saving tabs', () => {
   });
 });
 
-describe('home sections', () => {
+describe('home items', () => {
   const rows = [
     artifact('doc', 'SPEC', { updatedAt: '2026-12-16T09:00:00.000Z' }),
     artifact('app', 'REACT_APP', { updatedAt: '2026-12-16T11:00:00.000Z' }),
@@ -185,32 +185,24 @@ describe('home sections', () => {
     artifact('page', 'PAGE'),
   ];
 
-  it('groups artifacts, newest first, and leaves out empty groups', () => {
-    const sections = homeSections(rows, '');
-    expect(sections.map(section => section.id)).toEqual([
-      'artifacts',
-      'files',
-      'changes',
-      'sources',
-    ]);
-    expect(sections[0]?.artifacts.map(row => row.id)).toEqual(['app', 'doc']);
-    expect(homeSections([artifact('only', 'SPEC')], '').map(section => section.id)).toEqual([
-      'artifacts',
+  it('puts what the agent made first, then files, changes and sources, newest first', () => {
+    expect(homeItems(rows, '').map(row => row.id)).toEqual([
+      'app',
+      'doc',
+      'data.csv',
+      'diff',
+      'page',
     ]);
   });
 
   it('filters by title', () => {
-    const sections = homeSections(rows, 'CSV');
-    expect(sections).toHaveLength(1);
-    expect(sections[0]?.artifacts[0]?.id).toBe('data.csv');
+    expect(homeItems(rows, 'CSV').map(row => row.id)).toEqual(['data.csv']);
+    expect(homeItems(rows, 'nothing like this')).toEqual([]);
   });
 
   it('hides the html file a design was saved as', () => {
     const design = artifact('design', 'DESIGN_HTML', { latestVersionRef: 'ref-page.html' });
     const copy = artifact('page.html', 'FILE');
-    const ids = homeSections([design, copy], '').flatMap(section =>
-      section.artifacts.map(row => row.id),
-    );
-    expect(ids).toEqual(['design']);
+    expect(homeItems([design, copy], '').map(row => row.id)).toEqual(['design']);
   });
 });

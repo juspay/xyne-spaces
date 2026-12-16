@@ -2,12 +2,7 @@ import type {
   ConversationArtifact,
   ConversationArtifactKind,
 } from '../../services/XyneAI/XyneAIArtifactsService';
-import type {
-  HomeSection,
-  HomeSectionId,
-  PanelTab,
-  PanelTabsState,
-} from './SharedArtifactPanel.types';
+import type { PanelTab, PanelTabsState } from './SharedArtifactPanel.types';
 
 export const MAX_PANEL_TABS = 12;
 const MAX_STORED_CONVERSATIONS = 100;
@@ -201,23 +196,16 @@ export function writePanelTabs(conversationId: string, state: PanelTabsState): v
   }
 }
 
-const SECTION_OF: Partial<Record<ConversationArtifactKind, HomeSectionId>> = {
-  FILE: 'files',
-  UPLOAD: 'files',
-  DIFF: 'changes',
-  PREVIEW: 'changes',
-  PAGE: 'sources',
-  LINK: 'sources',
+const KIND_GROUP: Partial<Record<ConversationArtifactKind, number>> = {
+  FILE: 1,
+  UPLOAD: 1,
+  DIFF: 2,
+  PREVIEW: 2,
+  PAGE: 3,
+  LINK: 3,
 };
 
-const SECTION_LABELS: Record<HomeSectionId, string> = {
-  artifacts: 'Artifacts',
-  files: 'Files',
-  changes: 'Changes',
-  sources: 'Sources',
-};
-
-const SECTION_ORDER: HomeSectionId[] = ['artifacts', 'files', 'changes', 'sources'];
+const kindGroup = (artifact: ConversationArtifact): number => KIND_GROUP[artifact.kind] ?? 0;
 
 function isDesignCopy(
   artifact: ConversationArtifact,
@@ -237,22 +225,13 @@ function newestFirst(a: ConversationArtifact, b: ConversationArtifact): number {
   return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
 }
 
-export function homeSections(
+export function homeItems(
   artifacts: readonly ConversationArtifact[],
   query: string,
-): HomeSection[] {
+): ConversationArtifact[] {
   const needle = query.trim().toLowerCase();
-  const grouped = new Map<HomeSectionId, ConversationArtifact[]>();
-  for (const artifact of artifacts) {
-    if (isDesignCopy(artifact, artifacts)) continue;
-    if (needle && !artifact.title.toLowerCase().includes(needle)) continue;
-    const section = SECTION_OF[artifact.kind] ?? 'artifacts';
-    grouped.set(section, [...(grouped.get(section) ?? []), artifact]);
-  }
-  return SECTION_ORDER.flatMap(id => {
-    const rows = grouped.get(id);
-    return rows?.length
-      ? [{ id, label: SECTION_LABELS[id], artifacts: [...rows].sort(newestFirst) }]
-      : [];
-  });
+  return artifacts
+    .filter(artifact => !isDesignCopy(artifact, artifacts))
+    .filter(artifact => !needle || artifact.title.toLowerCase().includes(needle))
+    .sort((a, b) => kindGroup(a) - kindGroup(b) || newestFirst(a, b));
 }
