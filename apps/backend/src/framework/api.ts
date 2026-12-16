@@ -802,7 +802,7 @@ const gatedRoutes: GatedRoute[] = [];
  *     route with encrypted fields, where they derive facts and wrap them locally (transformRequest
  *     counts the skip); any other route's skip is counted here.
  * A skipTransform rule on a contract with encrypted fields (its handler expects UnreadableString)
- * is the manifest's error: refused too. Boot checks every route (checkRequestRules).
+ * is the manifest's error: boot lists it with the routes that have no rule (checkRequestRules).
  * `name` is the route's name (`routeNames` / `internalRouteNames`); a route with none (only a test's
  * own contract) is treated as one with no rules loaded.
  */
@@ -829,10 +829,6 @@ function requestRuleGate(contract: AnyRouteContract, auth: MountAuth, name: stri
         return refuse(res, 'ENC_NO_MANIFEST_RULE', 'No client encryption manifest rule for this request');
       }
       if (rule.skipTransform) {
-        if (encrypted) {
-          logger.error('[api] a skipTransform rule on a route with encrypted fields', { route: contract.key, tag, name });
-          return refuse(res, 'ENC_SKIP_TRANSFORM_ENCRYPTED', 'The route has encrypted fields: its manifest rule cannot skip transform-request');
-        }
         recordEncTransformSkipped({ kind: 'api', name, reason: 'skip_transform' });
         return next();
       }
