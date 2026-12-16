@@ -186,6 +186,7 @@ import { userAssignmentStateService } from '@/services/userAssignmentStateServic
 import { notificationService } from '@/services/notificationService';
 import { sendAddAndRemoveParticipantsSystemMessage, sendCallSystemMessage, updateCallSystemMessageOnEnd } from '@/zero/utils/systemMessagesUtils';
 import { keepRunApproval } from '@/claw/runApproval';
+import { isAgentUser, isClawAgentApp, mayBeClawAgentApp } from '@/claw/agentSenders';
 import { addChannelParticipant, removeChannelParticipant } from '@/zero/utils/channelParticipantUtils';
 import { typingService } from '@/services/typingService';
 import { logger } from '@/utils/logger';
@@ -646,6 +647,28 @@ async function resolveMentionParticipantUserIds(
   }
 
   return [...resolvedUserIds];
+}
+
+async function mentionsAnAgent(
+  tx: AnyTransaction,
+  workspaceId: string,
+  mentions: Partial<Pick<ExtractorOutput, 'userIds' | 'spanMentionUserIds'>>,
+): Promise<boolean> {
+  const userIds = [...new Set([...(mentions.userIds ?? []), ...(mentions.spanMentionUserIds ?? [])])];
+  if (userIds.length === 0) return false;
+  const users = await tx.run(zql.users.where(({ cmp }) => cmp('id', 'IN', userIds)));
+  if (users.some(isAgentUser)) return true;
+  for (const user of users.filter(mayBeClawAgentApp)) {
+    try {
+      if (await isClawAgentApp({ id: user.id, userType: user.userType, workspaceId })) return true;
+    } catch (error) {
+      logger.warn('[mentionsAnAgent] Could not check whether a mentioned app is an agent', {
+        userId: user.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  return false;
 }
 
 async function addMentionedConversationParticipants(
@@ -2713,6 +2736,7 @@ export function createMutators(
 
           const user = await tx.run(zql.users.where('id', authData.sub).one());
           const now = timestamp;
+          const agentMentioned = await mentionsAnAgent(tx, authData.workspaceId, facts);
 
           const participant = await tx.run(zql.channel_participants
             .where('userId', authData.sub)
@@ -2832,6 +2856,7 @@ export function createMutators(
             pinned: false,
             metadata: undefined,
             createdAt: now,
+            ...(agentMentioned && { lastAgentActivityAt: now }),
           });
 
           if (entityLinkContext) {
@@ -3758,10 +3783,12 @@ export function createMutators(
 
           const repliesMd = serializeRepliesMd(addReplyToData(parseRepliesMd(conversation.replies_md), authData.sub));
 
+          const agentMentioned = await mentionsAnAgent(tx, authData.workspaceId, facts);
           await tx.mutate.conversations.update({
             conversationId,
             replyCount: conversation.replyCount + 1,
             lastActivityAt: timestamp,
+            ...(agentMentioned && { lastAgentActivityAt: timestamp }),
             ...(repliesMd !== conversation.replies_md && { replies_md: repliesMd }),
           });
 
