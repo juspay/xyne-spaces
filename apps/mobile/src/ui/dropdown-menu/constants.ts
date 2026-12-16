@@ -1,4 +1,4 @@
-import { ICON_SIZE, RADIUS } from '@/src/design-system';
+import { ICON_SIZE, RADIUS } from '@/src/design-system/tokens';
 
 /** Corner radius of the open menu. It starts as the trigger's own, a circle. */
 export const MENU_RADIUS = RADIUS['3xl'];

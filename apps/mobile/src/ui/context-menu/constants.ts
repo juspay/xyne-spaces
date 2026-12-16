@@ -1,4 +1,4 @@
-import { ICON_SIZE, RADIUS } from '@/src/design-system';
+import { ICON_SIZE, RADIUS } from '@/src/design-system/tokens';
 
 /**
  * Metrics from Telegram for Android's context menu.

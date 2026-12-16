@@ -1,4 +1,4 @@
-import { TEXT_STEPS } from '@/src/design-system';
+import { TEXT_STEPS } from '@/src/design-system/tokens';
 import { avatarCornerBadgeSize } from '@/src/ui/avatar/avatar.geometry';
 
 /**
