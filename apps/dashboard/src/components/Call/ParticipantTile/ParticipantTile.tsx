@@ -13,7 +13,8 @@ import { getAvatarColors } from '../ParticipantAvatar/avatarColors';
 import { cn } from '../../../utils/classNames';
 import { useProfilePictureUrl } from '../../../hooks/useProfilePicture';
 import { isScreenShareActive } from '../../../utils/livekitScreenShare';
-import { isTranscriptionAgentIdentity } from '../../../utils/livekitAgent';
+import { isTranscriptionAgentIdentity, isVoiceAgentIdentity } from '../../../utils/livekitAgent';
+import { VoiceAgentTileStatus } from './VoiceAgentTileStatus';
 import CompactActionsMenu from '../../ui/CompactActionsMenu';
 import { SlashedBot } from '../CallPrivacyIndicator/CallPrivacyIndicator';
 import { BackgroundPicker } from '../BackgroundPicker/BackgroundPicker';
@@ -574,6 +575,10 @@ export function ParticipantTile({
             ? `Requested control from ${aiController?.name}`
             : `Acquired by ${controlledBy?.name}`}
         </div>
+      )}
+
+      {isVoiceAgentIdentity(participant.identity) && !isScreenShare && (
+        <VoiceAgentTileStatus identity={participant.identity} compact={compact} />
       )}
 
       {/* Network quality indicator.
