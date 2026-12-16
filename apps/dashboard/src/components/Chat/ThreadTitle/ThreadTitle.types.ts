@@ -11,6 +11,7 @@ export interface ThreadTitleProps {
 export interface ThreadTitleInputProps {
   initial: string;
   placeholder: string;
+  className?: string;
   onCommit: (next: string) => void;
   onCancel: () => void;
 }

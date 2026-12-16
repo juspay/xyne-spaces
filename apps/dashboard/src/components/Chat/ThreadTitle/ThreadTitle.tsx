@@ -9,6 +9,7 @@ import type { ThreadTitleInputProps, ThreadTitleProps } from './ThreadTitle.type
 function ThreadTitleInput({
   initial,
   placeholder,
+  className,
   onCommit,
   onCancel,
 }: ThreadTitleInputProps): ReactElement {
@@ -19,19 +20,22 @@ function ThreadTitleInput({
   });
 
   return (
-    <input
-      ref={inputRef}
-      value={value}
-      onChange={event => setValue(event.target.value)}
-      onKeyDown={onKeyDown}
-      onBlur={onBlur}
-      maxLength={CONVERSATION_TITLE_MAX_LENGTH}
-      placeholder={placeholder}
-      aria-label='Thread title'
-      data-track-category='THREAD_PANEL'
-      data-track-name='RENAME_THREAD_INPUT'
-      className='h-8 w-full min-w-0 flex-1 rounded-md border border-border bg-background px-1.5 text-[17px] font-semibold text-foreground placeholder:text-muted-foreground focus:border-ring focus:outline-hidden focus:ring-1 focus:ring-ring'
-    />
+    <h3 className={className}>
+      <input
+        ref={inputRef}
+        value={value}
+        onChange={event => setValue(event.target.value)}
+        onKeyDown={onKeyDown}
+        onBlur={onBlur}
+        maxLength={CONVERSATION_TITLE_MAX_LENGTH}
+        placeholder={placeholder}
+        size={Math.max(value.length, placeholder.length, 1)}
+        aria-label='Thread title'
+        data-track-category='THREAD_PANEL'
+        data-track-name='RENAME_THREAD_INPUT'
+        className='max-w-full min-w-0 border-0 bg-transparent p-0 [font:inherit] text-inherit outline-hidden [field-sizing:content] placeholder:text-muted-foreground'
+      />
+    </h3>
   );
 }
 
@@ -69,6 +73,7 @@ export const ThreadTitle = memo(function ThreadTitle({
       <ThreadTitleInput
         initial={customTitle}
         placeholder={placeholder}
+        {...(className && { className })}
         onCommit={handleCommit}
         onCancel={handleCancel}
       />
