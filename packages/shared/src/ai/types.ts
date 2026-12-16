@@ -153,6 +153,10 @@ export interface RawDataMessage {
   new_controller_name?: string;
   /** The voice agent a control message is for (absent: Xyne AI). */
   agent?: string;
+  /** colleague_status: a voice agent's work, shown on its tile. */
+  working?: boolean;
+  activity?: string;
+  ready?: boolean;
   enabled?: boolean;
   at?: number;
   participantId?: string;

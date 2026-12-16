@@ -4,14 +4,13 @@ Xyne Colleague's background agent: the call's claw conversation, reached through
 
 One run per call at a time: a turn while one runs steers it (claw-auth interrupts the earlier run, whose
 stream then ends), so the earlier run is superseded and its answer is never said. What the current run
-streams reaches the conductor (its `events`): finding (a NOTE line), activity (what it is doing, paced),
-answer and failure. How the agent writes those lines is its prompt's business (agent-prompt.md).
+streams reaches the conductor (its `events`): finding (a NOTE line), activity (what it is doing, as it
+changes), answer and failure. How the agent writes those lines is its prompt's business (agent-prompt.md).
 """
 import asyncio
 import codecs
 import json
 import re
-import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -22,8 +21,6 @@ from config.logging import get_logger
 
 logger = get_logger(__name__)
 
-QUIET = 10.0          # a progress label is said after this much quiet about the run...
-UPDATE_EVERY = 15.0   # ...then at most this often
 NOTE_SETTLE = 0.6     # a NOTE with nothing after it is shared once the stream pauses this long
 NOTE_CHARS, MESSAGE_CHARS, RECENT_CHARS = 240, 4000, 3000
 # Refusals as the call hears them (narrator.plain_reason words the rest).
@@ -147,11 +144,8 @@ class Run:
     shared: int = -1          # where the last shared NOTE started
     note: Optional[Tuple[str, int]] = None   # a NOTE held until it is clear what follows it
     found: str = ""           # the last NOTE shared
-    label: str = ""           # the latest progress label, not said yet
-    said_at: float = 0.0
-    updated_at: float = float("-inf")
+    label: str = ""           # what it is doing, as last reported
     note_timer: Optional[asyncio.TimerHandle] = None
-    pace_timer: Optional[asyncio.TimerHandle] = None
 
 
 class ClawAgent:
@@ -190,7 +184,7 @@ class ClawAgent:
             self._quiet(prev)
         # The first request and the newest label: a steer's correction must not be clipped off the end.
         topic = prev.topic if prev else label
-        run = Run(f"{clip(topic, 60)}; {clip(label, 60)}" if prev else label, topic=topic, said_at=time.monotonic())
+        run = Run(f"{clip(topic, 60)}; {clip(label, 60)}" if prev else label, topic=topic)
         self.run = run
         self._runs = [run, *self._runs][:10]
         logger.info(f"colleague_agent_{'steer' if prev else 'turn'} | {clip(said, 200)}")
@@ -267,9 +261,8 @@ class ClawAgent:
             self._scan(run)
         elif event == "label":
             label = clip(" ".join(MARKER.sub("", str(data.get("text") or "")).split()), 80)
-            if label and not GENERIC_LABEL.match(label):
-                run.label = label
-                self._pace(run)
+            if not GENERIC_LABEL.match(label):
+                self._doing(run, label)
         elif event == "tool" and data.get("status") == "running":
             # Text before a tool call was not the answer: a NOTE in it is shared now, even one with no final punctuation.
             if run.shared != run.scanned:
@@ -278,10 +271,7 @@ class ClawAgent:
                     run.note = (note, run.scanned)
             self._share_note(run)
             run.text, run.scanned, run.shared = "", 0, -1
-            activity = activity_of(str(data.get("name") or ""))
-            if activity:
-                run.label = activity
-                self._pace(run)
+            self._doing(run, activity_of(str(data.get("name") or "")))
         elif event == "done":
             self._end(run, str(data.get("status") or "failed"), text=data.get("text"), error=data.get("error"))
         elif event == "error":
@@ -306,11 +296,9 @@ class ClawAgent:
                                        "the work was stopped before it finished" if status == "cancelled" else "the work failed"))
 
     def _quiet(self, run: Run) -> None:
-        for timer in (run.note_timer, run.pace_timer):
-            if timer:
-                timer.cancel()
-        run.note_timer = run.pace_timer = None
-        run.note = None
+        if run.note_timer:
+            run.note_timer.cancel()
+        run.note_timer = run.note = None
 
     def _scan(self, run: Run) -> None:
         """Reads the text since the last tool call a line at a time. A NOTE is held until it is clear what follows
@@ -345,23 +333,12 @@ class ClawAgent:
         run.shared = note[1]
         if not note[0] or note[0] == run.found:
             return
-        run.found, run.said_at = note[0], time.monotonic()
+        run.found = note[0]
         self._on.finding(note[0], run)
 
-    def _pace(self, run: Run) -> None:
-        """The latest label is said only after QUIET with nothing said about the run, then at most every UPDATE_EVERY."""
-        if run.pace_timer or self._muted(run):
+    def _doing(self, run: Run, label: str) -> None:
+        """What the run is doing now, reported when it changes ("" for a tool with no words keeps the last)."""
+        if not label or label == run.label or self._muted(run):
             return
-        due = max(run.said_at + QUIET, run.updated_at + UPDATE_EVERY)
-        run.pace_timer = asyncio.get_running_loop().call_later(max(0.0, due - time.monotonic()), self._paced, run)
-
-    def _paced(self, run: Run) -> None:
-        run.pace_timer = None
-        if self._muted(run) or not run.label:
-            return
-        if time.monotonic() < max(run.said_at + QUIET, run.updated_at + UPDATE_EVERY):
-            self._pace(run)   # a finding was said meanwhile
-            return
-        label, run.label = run.label, ""
-        run.updated_at = run.said_at = time.monotonic()
+        run.label = label
         self._on.activity(label, run)

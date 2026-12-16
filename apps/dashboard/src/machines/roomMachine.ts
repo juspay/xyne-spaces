@@ -218,6 +218,17 @@ function syncBackgroundEffect(
 export interface VoiceAgentControlState {
   controller: { id: string; name: string } | null;
   request: { requesterId: string; requesterName: string } | null;
+  status?: VoiceAgentStatus;
+}
+
+/**
+ * A voice agent's work, shown on its tile (it never says it): whether it is working and on what,
+ * and `ready` when a result waits for someone to take control and hear it.
+ */
+export interface VoiceAgentStatus {
+  working: boolean;
+  activity: string;
+  ready: boolean;
 }
 
 export interface RoomContext {
@@ -430,6 +441,7 @@ export type RoomMachineEvent =
       controller: { id: string; name: string } | null;
     }
   | { type: 'VOICE_AGENT_REQUEST'; agent: string; request: VoiceAgentControlState['request'] }
+  | { type: 'VOICE_AGENT_STATUS'; agent: string; status: VoiceAgentStatus }
   | {
       type: 'VOICE_AGENT_COMMAND';
       agent: string;
@@ -924,6 +936,19 @@ export const roomMachine = setup({
                     ? { id: data.controller, name: data.controllerName }
                     : null;
                 sendBack({ type: 'VOICE_AGENT_CONTROLLER', agent: voiceAgent, controller });
+              } else if (
+                data.type === 'colleague_status' &&
+                _participant?.identity === voiceAgent
+              ) {
+                sendBack({
+                  type: 'VOICE_AGENT_STATUS',
+                  agent: voiceAgent,
+                  status: {
+                    working: data.working === true,
+                    activity: typeof data.activity === 'string' ? data.activity : '',
+                    ready: data.ready === true,
+                  },
+                });
               } else if (
                 data.type === 'ai_control_request' &&
                 data.requester_id &&
@@ -2708,7 +2733,24 @@ export const roomMachine = setup({
           actions: assign({
             voiceAgents: ({ context, event }) => ({
               ...context.voiceAgents,
-              [event.agent]: { controller: event.controller, request: null },
+              [event.agent]: {
+                ...context.voiceAgents[event.agent],
+                controller: event.controller,
+                request: null,
+              },
+            }),
+          }),
+        },
+        VOICE_AGENT_STATUS: {
+          actions: assign({
+            voiceAgents: ({ context, event }) => ({
+              ...context.voiceAgents,
+              [event.agent]: {
+                controller: null,
+                request: null,
+                ...context.voiceAgents[event.agent],
+                status: event.status,
+              },
             }),
           }),
         },
@@ -2717,6 +2759,7 @@ export const roomMachine = setup({
             voiceAgents: ({ context, event }) => ({
               ...context.voiceAgents,
               [event.agent]: {
+                ...context.voiceAgents[event.agent],
                 controller: context.voiceAgents[event.agent]?.controller ?? null,
                 request: event.request,
               },

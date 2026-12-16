@@ -19,7 +19,10 @@ stop, or clear.
 What it says out loud on its own, and when (line): lines wait in one slot per kind. Whatever is ready
 when the floor is free goes out as ONE reply, most important first, so nothing queues up behind an older
 line. Nothing starts while a person is talking or has just stopped, except an 'ack', the answer to the
-controller's own turn: it only waits for the floor.
+controller's own turn: it only waits for the floor. And nothing is said while nobody has control: a result
+that comes in then waits for whoever takes control next, and is said in place of their greeting.
+
+What its work is doing is never said: it is shown on its tile (status: working, what on, a result waiting).
 """
 import asyncio
 import json
@@ -41,8 +44,6 @@ logger = get_logger(__name__)
 
 RECENT_LINES = 6
 OTHERS_TOLD = 60          # lines of others' talk told to the voice at most at once
-FINDING_LIFE = 30.0       # a finding that can't be said by now is stale (the answer still comes)
-UPDATE_LIFE = 15.0        # so is a progress line
 ASKED_FOR = 60.0          # a question its answer ended with is open this long
 CONFIRM_FOR = 30.0        # so is the clear question
 SPEC_GAP = 1.0            # a pause this soon after a transcription still out doesn't start another
@@ -50,7 +51,8 @@ TICK = 0.5
 HUMAN_GAP = 1.5
 MERGED_CHARS = 600
 MAX_UNHEARD = 5           # a must line dropped unheard this often is given up on
-ORDER = ("ack", "failure", "say", "update")   # most important first
+ORDER = ("ack", "failure", "say")   # most important first
+RESULTS = ("failure", "say")       # what the work came to: kept for the next controller when nobody has control
 INTENTS = ("agent", "none", "stop", "clear")
 COLLEAGUE = "Xyne Colleague"
 LINES_KEPT = 600
@@ -238,8 +240,11 @@ def plain_reason(reason: object) -> str:
 
 class Conductor:
     def __init__(self, call_id: str, memory: Optional[redis.Redis], backend: Backend, ming_url: str, ming_model: str,
-                 ming_voice: Optional[str], play: Callable[[bytes], Awaitable[None]]):
+                 ming_voice: Optional[str], play: Callable[[bytes], Awaitable[None]],
+                 on_status: Callable[[dict], None]):
         self._backend = backend
+        self._on_status = on_status
+        self._activity = ""                             # what the run in hand is doing, for the tile
         self._ming = (ming_url, ming_model, ming_voice, play)
         self.context = CallContext(call_id, memory)
         self.gen = 0
@@ -282,15 +287,42 @@ class Conductor:
 
     # ── The call ───────────────────────────────────────────────────────────────
 
-    async def on_controller(self, person: Optional[Person], previous: Optional[Person]) -> None:
+    def on_controller(self, person: Optional[Person], previous: Optional[Person]) -> None:
+        """Takes effect at once (nothing more is said once nobody has control); the greeting follows."""
         self.controller, self._controller_since = person, time.time()
         self.unspeculate()
-        if person:
-            await self.voice.prepare()
-            await self._refresh()
+        if person is None:
+            # Only a result waits for the next controller; a reply still held answered someone who has left.
+            self._slots = {key: self._slots.get(key) for key in RESULTS}
+            self.voice.drop_held("nobody in control")
+        self._publish()
+        asyncio.ensure_future(self._welcome(person, previous))
+
+    async def _welcome(self, person: Optional[Person], previous: Optional[Person]) -> None:
+        if person is None:
+            if previous:
+                self.voice.tell(f"{previous.name} stopped talking with you. Nobody is talking with you now.")
+            return
+        await self.voice.prepare()
+        await self._refresh()
+        if self.controller is not person:
+            return
+        if self._result_waiting():
+            self._tick()   # they took control to hear it
+        else:
             self.voice.say(prompts.greeting(person.name, previous.name if previous else None), instruct=True)
-        elif previous:
-            self.voice.tell(f"{previous.name} stopped talking with you. Nobody is talking with you now.")
+
+    def _result_waiting(self) -> bool:
+        return any(self._slots.get(key) for key in RESULTS)
+
+    def status(self) -> dict:
+        """What its tile shows: work in hand and what it is doing, and a result waiting for someone to take control."""
+        working = self.agent.running
+        return {"working": working, "activity": self._activity if working else "",
+                "ready": self.controller is None and self._result_waiting()}
+
+    def _publish(self) -> None:
+        self._on_status(self.status())
 
     def people_talking(self, talking: bool) -> None:
         """Whether anyone in the call is speaking (LiveKit's active speakers): lines wait for the floor."""
@@ -418,12 +450,15 @@ class Conductor:
             self.asked = None
             self.context.work("asked", text)
             self.agent.turn(text, line.who, state.recent, intent.label)
+            self._activity = ""
+            self._publish()
         elif intent.intent == "stop":
             stopping = asyncio.ensure_future(self.agent.stop())
             # Only the answer to this turn is left, and nothing cut off before it is said again.
             self._slots, self._inflight = {"ack": self._slots.get("ack")}, {}
             self.voice.hush()   # nothing queued before the stop is said after it
             was, ok = await stopping
+            self._publish()
             if was:
                 self.context.work("stopped")
             if was and not ok:
@@ -450,6 +485,7 @@ class Conductor:
             if was:   # reset() stops the work first, so that part did happen
                 self.context.work("stopped")
             self._ack(prompts.CLEAR_FAILED_STOPPED if was else prompts.CLEAR_FAILED, 8.0)
+            self._publish()
             return
         self.gen += 1
         self.agent.dispose()
@@ -462,6 +498,7 @@ class Conductor:
         self._controller_since = time.time()
         self.agent = self._new_agent()
         logger.info("colleague_cleared")
+        self._publish()
         await self.voice.prepare()
         await self._refresh()
         self.voice.say(prompts.CLEARED, instruct=True)
@@ -469,13 +506,13 @@ class Conductor:
     # ── What the agent's current run streams (claw.py; a disposed agent says nothing) ──
 
     def finding(self, text: str, run: Run) -> None:
+        """Never said: kept for follow-up questions."""
         self.context.work("found", text)
-        # Not said once a steer or a stop has moved on from its run: the new run answers for both.
-        self.line("say", text, exact=True, ttl=FINDING_LIFE, valid=lambda: not (run.superseded or run.stopped))
 
     def activity(self, label: str, run: Run) -> None:
-        self.line("update", prompts.still_working(run.request, label), instruct=True, ttl=UPDATE_LIFE,
-                  valid=lambda: not (run.ended or run.superseded or run.stopped))
+        """Never said: shown on the tile."""
+        self._activity = label
+        self._publish()
 
     def _moot_started(self) -> None:
         """A started line still waiting is moot once the answer or the failure is in, and must not merge with it
@@ -489,10 +526,12 @@ class Conductor:
         self.asked = (spoken, time.monotonic()) if spoken.endswith("?") else None
         self.voice.tell(f"What your background work found, in full, for follow-up questions (say only what is asked): {full}")
         self.line("say", spoken, exact=True, answers_turn=True)
+        self._publish()
 
     def failure(self, reason: str) -> None:
         self._moot_started()
         self.line("failure", prompts.failed(plain_reason(reason)))
+        self._publish()
 
     # ── Speaking ───────────────────────────────────────────────────────────────
 
@@ -512,6 +551,9 @@ class Conductor:
         self.line("ack", text, exact=True, must=False, ttl=ttl)
 
     def _tick(self) -> None:
+        if not self.controller:   # nobody to speak to: a result waits for whoever takes control
+            self._note_wait("nobody in control")
+            return
         now = time.monotonic()
         blocked = ("voice busy" if self.voice.busy else "voice speaking" if self.voice.speaking
                    else "people talking" if self._people_talking else "")
@@ -567,3 +609,4 @@ class Conductor:
             merged = f"{line.text} {queued.text}" if queued else line.text
             self._slots[key] = replace(queued or line, text=merged, unheard=line.unheard + 1)
             logger.info(f"colleague_line_unheard | {key}, saying it again")
+        self._publish()   # cut off by a release before any of it was heard: it waits again
