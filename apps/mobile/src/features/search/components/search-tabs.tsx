@@ -1,7 +1,9 @@
 import type { ReactElement } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { useCSSVariable } from 'uniwind';
 
 import { useGlassColors } from '@/src/ui/glass-button';
+import { cssVar } from '@/src/design-system';
 import { ChromeBlur } from '@/src/ui/chrome-blur';
 import { GlassRim } from '@/src/ui/glass-rim';
 import { Tabs } from '@/src/ui/tabs';
@@ -41,11 +43,12 @@ type SearchTabsProps = {
 
 /**
  * What to search, on a glass capsule like the field's: the labels scroll
- * inside it, the chosen one on a pill that slides between them, as the tab
- * bar marks its chosen tab.
+ * inside it, the chosen one in the accent on a faint accent pill that slides
+ * between them.
  */
 export function SearchTabs({ value, onValueChange }: SearchTabsProps): ReactElement {
   const glass = useGlassColors('raised');
+  const accentSoft = useCSSVariable(cssVar('accent-soft')) as string;
   return (
     <View style={styles.row}>
       <View style={[styles.capsule, { boxShadow: glass.shadow }]}>
@@ -59,14 +62,14 @@ export function SearchTabs({ value, onValueChange }: SearchTabsProps): ReactElem
             style={styles.list}
             contentContainerStyle={styles.content}
           >
-            <Tabs.Indicator style={[styles.pill, { backgroundColor: glass.highlight }]} />
+            <Tabs.Indicator style={[styles.pill, { backgroundColor: accentSoft }]} />
             {TABS.map(tab => (
               <Tabs.Trigger key={tab.value} value={tab.value} style={styles.trigger}>
                 {({ selected }) => (
                   <Text
                     className={cn(
                       'text-body-sm font-spaces-medium',
-                      selected ? 'text-spaces-foreground' : 'text-spaces-muted',
+                      selected ? 'text-spaces-accent-soft-foreground' : 'text-spaces-muted',
                     )}
                   >
                     {tab.label}

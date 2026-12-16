@@ -72,6 +72,8 @@ export const coral = {
   500: '#F0716A',
   /** The accent's hue tuned to read as text on the light page. */
   600: '#c9524b',
+  /** The accent see-through, 31 of 255: a chosen tab's pill. */
+  tint: 'rgba(240, 113, 106, 0.122)',
 } as const;
 
 /** Finished, done: Figma's Container/Positive (`100`) and Text/Positive (`700`), with dark-page twins. */
