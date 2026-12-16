@@ -1,4 +1,5 @@
 import { ReactElement } from 'react';
+import { Skeleton } from '@/components/ui/Skeleton';
 
 // Varied per row so the skeleton reads as "content coming", not a striped pattern.
 const SKELETON_ROW_WIDTHS = [
@@ -8,8 +9,8 @@ const SKELETON_ROW_WIDTHS = [
   { title: 'w-[48%]', subtitle: 'w-[70%]', body: 'w-[64%]' },
 ];
 
-// Bar colour + gradient live in global.css. Not the shared `Skeleton`: its `bg-muted`
-// is near-invisible on white and `animate-pulse` blinks the whole bar.
+// Bars use the shared `Skeleton` in its `strong` tone: its plain `bg-muted` is near-invisible
+// on white and `animate-pulse` blinks the whole bar. The gradient lives in global.css.
 // The full-screen column is far wider than the palette, so the same percentages
 // would read as full-width slabs. Narrower ones match how the cards actually fill.
 const PAGE_ROW_WIDTHS = [
@@ -18,8 +19,6 @@ const PAGE_ROW_WIDTHS = [
   { title: 'w-[20%]', subtitle: 'w-[40%]', body: 'w-[30%]' },
   { title: 'w-[29%]', subtitle: 'w-[44%]', body: 'w-[38%]' },
 ];
-
-const SKELETON_BAR_CLASS = 'search-skeleton-bar';
 
 /**
  * Which result row this stands in for. `message|ticket|file|desk` copy cmdK's
@@ -43,11 +42,9 @@ const PAGE_VARIANTS = new Set<SkeletonVariant>([
 ]);
 
 const Bar = ({ className }: { className: string }): ReactElement => (
-  <div className={`rounded-md ${className} ${SKELETON_BAR_CLASS}`} />
+  <Skeleton tone='strong' className={`rounded-md ${className}`} />
 );
-const Icon = (): ReactElement => (
-  <div className={`h-4 w-4 shrink-0 rounded-sm ${SKELETON_BAR_CLASS}`} />
-);
+const Icon = (): ReactElement => <Skeleton tone='strong' className='h-4 w-4 shrink-0 rounded-sm' />;
 
 // Loading rows for a backend result section. Plain divs, not Command.Items, so arrow keys skip
 // them. Each variant copies its row's box in SearchResultItem — message 70px, ticket/file 66px,
@@ -80,7 +77,7 @@ const SearchSectionSkeleton = ({
                 <Bar className={`h-3.5 ${width.title}`} />
               </div>
               <Bar className='h-3.5 w-14 shrink-0' />
-              <div className={`size-5 shrink-0 rounded-lg ${SKELETON_BAR_CLASS}`} />
+              <Skeleton tone='strong' className='size-5 shrink-0 rounded-lg' />
             </div>
           );
         }
@@ -91,7 +88,7 @@ const SearchSectionSkeleton = ({
               key={index}
               className='flex items-start gap-3 rounded-xl border border-border bg-card px-4 py-3'
             >
-              <div className={`size-9 shrink-0 rounded-lg ${SKELETON_BAR_CLASS}`} />
+              <Skeleton tone='strong' className='size-9 shrink-0 rounded-lg' />
               <div className='min-w-0 flex-1'>
                 <div className='flex h-5 items-center justify-between gap-2'>
                   <Bar className={`h-3.5 ${width.title}`} />
@@ -118,7 +115,7 @@ const SearchSectionSkeleton = ({
               key={index}
               className='flex items-center gap-3 rounded-xl border border-border bg-card px-4 py-3'
             >
-              <div className={`size-9 shrink-0 rounded-lg ${SKELETON_BAR_CLASS}`} />
+              <Skeleton tone='strong' className='size-9 shrink-0 rounded-lg' />
               <div className='min-w-0 flex-1'>
                 <div className='flex h-6 items-center justify-between gap-2'>
                   <Bar className={`h-3.5 ${width.title}`} />
@@ -137,7 +134,7 @@ const SearchSectionSkeleton = ({
             <div key={index} className='rounded-xl border border-border/60 bg-card py-1'>
               <div className='flex items-start gap-3 px-4 py-1.5'>
                 {/* MessageBubble's avatar is a size-8 rounded-sm square, not a circle. */}
-                <div className={`size-8 shrink-0 rounded-sm ${SKELETON_BAR_CLASS}`} />
+                <Skeleton tone='strong' className='size-8 shrink-0 rounded-sm' />
                 <div className='min-w-0 flex-1'>
                   <div className='flex h-5 items-center justify-between gap-2'>
                     <Bar className='h-3.5 w-28' />

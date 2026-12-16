@@ -47,16 +47,15 @@ const CARD_CLASS = 'mb-2 px-2 py-1.5';
  */
 const ANSWER_MAX_HEIGHT = 'max-h-36';
 
-// Same look as cmd+K's result skeleton (SearchSectionSkeleton): Skeleton's own `bg-muted`
-// barely shows on the palette, so the bars are darkened (`!` beats Skeleton's bg class),
-// and widths vary so it reads as a paragraph coming, not stripes.
+// Same look as cmd+K's result skeleton (SearchSectionSkeleton): the `strong` tone, because
+// Skeleton's own `bg-muted` barely shows on the palette. Widths vary so it reads as a
+// paragraph coming, not stripes.
 const ANSWER_LINE_WIDTHS = ['w-full', 'w-[92%]', 'w-[58%]'];
-const SKELETON_BAR_CLASS = 'bg-muted-foreground/30!';
 
 const AnswerSkeleton = (): ReactElement => (
   <div aria-hidden='true' className='flex flex-col gap-2.5 py-1'>
     {ANSWER_LINE_WIDTHS.map(width => (
-      <Skeleton key={width} className={`h-3 ${width} ${SKELETON_BAR_CLASS}`} />
+      <Skeleton key={width} tone='strong' className={`h-3 ${width}`} />
     ))}
   </div>
 );
