@@ -215,7 +215,6 @@ export function SdlcKnowledgeSection(props: {
       await request();
       if (done) {
         toast.success(done.message, {
-          className: 'hub-inline-action',
           ...(done.description && { description: done.description }),
           action: { label: 'Undo', onClick: done.undo },
         });

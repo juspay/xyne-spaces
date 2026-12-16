@@ -3047,15 +3047,6 @@ class XyneAIStreamManager {
             },
           }
         : {}),
-      // Sonner lays the toast out as a row, so the action button sits beside
-      // the text by default. Wrapping the card and giving the title/description
-      // block the full basis drops the button onto its own line under the
-      // preview. Spacing goes through actionButtonStyle rather than a class:
-      // per-toast classNames are appended to the Toaster-level ones (App.tsx
-      // sets `mt-8!`), and between two equally-specific utilities CSS source
-      // order decides — an inline style is the only reliable override.
-      classNames: { toast: 'flex-wrap!', content: 'basis-full!' },
-      actionButtonStyle: { marginTop: 8, marginLeft: 'auto' },
       onAutoClose: clear,
       onDismiss: clear,
     });

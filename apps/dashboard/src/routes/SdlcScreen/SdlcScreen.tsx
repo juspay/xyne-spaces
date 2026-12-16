@@ -823,7 +823,6 @@ export default function SdlcScreen(): ReactElement {
           toast.success(
             `${title ? `"${title}"` : 'Document'} ${archived ? 'archived' : 'restored'}`,
             {
-              className: 'hub-inline-action',
               action: {
                 label: 'Undo',
                 onClick: () => archiveArtifact(canvasId, !archived, title),
