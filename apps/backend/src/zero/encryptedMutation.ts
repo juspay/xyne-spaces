@@ -12,7 +12,6 @@ import {
   formatRequestPath,
   mapAtPath,
   parseRequestPath,
-  requestPathsOf,
   UnreadableString,
   isMutatorName,
   mutatorContracts,
@@ -257,7 +256,6 @@ async function transformMutationArgs(
       authToken,
       mutator: name,
       contractDerived: derivedNames(contract),
-      contractPlaintext: requestPathsOf(contract.schema).plaintext,
       entityId: workspaceId,
       entityType: 'WORKSPACE',
     }));
