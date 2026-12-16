@@ -50,7 +50,26 @@ const StoredDevice = z.object({ id: z.string(), privateKey: CryptoKeySchema, exp
 type StoredDevice = z.infer<typeof StoredDevice>;
 const VouchReply = z.object({ spacesVouch: z.string().min(1) });
 const VouchFailure = z.object({ error: z.string() });
-const Challenge = z.object({ challenge: z.string(), credentialIds: z.array(z.string()).default([]) });
+const Challenge = z.object({ challenge: z.string(), nonce: z.string().optional(), credentialIds: z.array(z.string()).default([]) });
+
+/**
+ * The challenge a passkey signs to approve something (the data plane's devices.rs
+ * bound_challenge): base64url SHA-256 of `claw-webauthn/v1`, the purpose, what it approves and
+ * the nonce, one per line. Computed here from this browser's own values: a device key or admin
+ * action that claw-auth put in the request makes another challenge, so Touch ID never signs it.
+ */
+export async function boundChallenge(purpose: "approve" | "admin", approved: string[], nonce: string): Promise<string> {
+  const text = ["claw-webauthn/v1", purpose, ...approved, nonce].join("\n");
+  return b64url(await crypto.subtle.digest("SHA-256", enc.encode(text)));
+}
+
+/** The challenge to sign: ours, and only if the data plane's is the same. */
+export async function ownChallenge(c: z.output<typeof Challenge>, purpose: "approve" | "admin", approved: string[]): Promise<string> {
+  if (!c.nonce || approved.some((v) => /[\r\n]/.test(v))) throw new HttpError(400, "challenge-not-bound");
+  const ours = await boundChallenge(purpose, approved, c.nonce);
+  if (ours !== c.challenge) throw new HttpError(400, "challenge-not-bound");
+  return ours;
+}
 const Approved = z.object({ deviceId: z.string(), expiresAt: z.number() });
 /** The user's passkeys, approved browsers and delegations (Settings → Devices). */
 export const DeviceList = z.object({
@@ -221,10 +240,11 @@ function ensureDevice(api: DeviceApi, user: User, vouch: SpacesVouch, recheck = 
         // user is regiestered so wil get the approve challenge
         c = await ask();
       }
-      //  the user's passkey signs the challenge, which approves this device's public key
+      // the user's passkey signs the challenge, which is this device's public key (ownChallenge)
+      const challenge = await ownChallenge(c, "approve", [devicePublicKey]);
       const cred = (await navigator.credentials.get({
         publicKey: {
-          challenge: unb64url(c.challenge),
+          challenge: unb64url(challenge),
           rpId: location.hostname,
           allowCredentials: c.credentialIds.map((id) => ({ type: "public-key" as const, id: unb64url(id) })),
           userVerification: "required",
@@ -235,7 +255,7 @@ function ensureDevice(api: DeviceApi, user: User, vouch: SpacesVouch, recheck = 
       const r = cred.response as AuthenticatorAssertionResponse;
       // send the signed approval; the data plane checks it against the saved passkey and returns the device id and expiry (7 days)
       const out = await api("approve", {
-        challenge: c.challenge,
+        challenge,
         assertion: { id: cred.id, clientDataJSON: b64url(r.clientDataJSON), authenticatorData: b64url(r.authenticatorData), signature: b64url(r.signature) },
       }, Approved);
       // save the device record: from now on the private key signs runs and history opens silently
@@ -270,9 +290,10 @@ async function adminPasskey(api: DeviceApi, user: User, vouch: SpacesVouch, acti
       await registerPasskey(api, user, vouch);
       c = await ask();
     }
+    const challenge = await ownChallenge(c, "admin", [action, target]);
     const cred = (await navigator.credentials.get({
       publicKey: {
-        challenge: unb64url(c.challenge),
+        challenge: unb64url(challenge),
         rpId: location.hostname,
         allowCredentials: c.credentialIds.map((id) => ({ type: "public-key" as const, id: unb64url(id) })),
         userVerification: "required",
@@ -282,7 +303,7 @@ async function adminPasskey(api: DeviceApi, user: User, vouch: SpacesVouch, acti
     if (!cred) throw new HttpError(400, "passkey-cancelled");
     const r = cred.response as AuthenticatorAssertionResponse;
     const proof = {
-      challenge: c.challenge,
+      challenge,
       assertion: { id: cred.id, clientDataJSON: b64url(r.clientDataJSON), authenticatorData: b64url(r.authenticatorData), signature: b64url(r.signature) },
     };
     return b64url(enc.encode(JSON.stringify(proof)));
