@@ -4,8 +4,8 @@ Xyne Colleague's background agent: the call's claw conversation, reached through
 
 One run per call at a time: a turn while one runs steers it (claw-auth interrupts the earlier run, whose
 stream then ends), so the earlier run is superseded and its answer is never said. What the current run
-streams reaches the conductor (its `events`): finding (a NOTE line), activity (what it is doing, as it
-changes), answer and failure. How the agent writes those lines is its prompt's business (agent-prompt.md).
+streams reaches the conductor (its `events`): finding (a NOTE line), activity (what it is doing has changed:
+the run's `label`), answer and failure. How the agent writes those lines is its prompt's business (agent-prompt.md).
 """
 import asyncio
 import codecs
@@ -144,12 +144,13 @@ class Run:
     shared: int = -1          # where the last shared NOTE started
     note: Optional[Tuple[str, int]] = None   # a NOTE held until it is clear what follows it
     found: str = ""           # the last NOTE shared
-    label: str = ""           # what it is doing, as last reported
+    label: str = ""           # what it is doing now, for the tile: "" between tools and for a tool with no words
+    tools: int = 0            # tool calls still running
     note_timer: Optional[asyncio.TimerHandle] = None
 
 
 class ClawAgent:
-    """`events`: finding(text, run), activity(label, run), answer(spoken, full) and failure(reason). `context()`: the
+    """`events`: finding(text), activity(), answer(spoken, full) and failure(reason). `context()`: the
     call's transcript so far, sent with this agent's first turn (a clear makes a new agent)."""
 
     def __init__(self, backend: Backend, events: Any, context: Callable[[], str]):
@@ -271,7 +272,12 @@ class ClawAgent:
                     run.note = (note, run.scanned)
             self._share_note(run)
             run.text, run.scanned, run.shared = "", 0, -1
+            run.tools += 1
             self._doing(run, activity_of(str(data.get("name") or "")))
+        elif event == "tool":
+            run.tools = max(0, run.tools - 1)
+            if not run.tools:
+                run.label = ""   # that step is over; the tile says so by its next tick, unless another has begun
         elif event == "done":
             self._end(run, str(data.get("status") or "failed"), text=data.get("text"), error=data.get("error"))
         elif event == "error":
@@ -334,11 +340,11 @@ class ClawAgent:
         if not note[0] or note[0] == run.found:
             return
         run.found = note[0]
-        self._on.finding(note[0], run)
+        self._on.finding(note[0])
 
     def _doing(self, run: Run, label: str) -> None:
         """What the run is doing now, reported when it changes ("" for a tool with no words keeps the last)."""
         if not label or label == run.label or self._muted(run):
             return
         run.label = label
-        self._on.activity(label, run)
+        self._on.activity()

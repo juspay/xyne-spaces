@@ -121,7 +121,7 @@ class ColleagueSession:
         self.controller = person
         logger.info(f"colleague_controller | {'set' if person else 'cleared'}")
         self._subscribe(person.identity if person else None)
-        self.conductor.on_controller(person, previous)   # first: the status announced is the one after the change
+        self.conductor.on_controller(person, previous)
         self._announce()
         if person is None:
             self._interrupt()
@@ -131,7 +131,8 @@ class ColleagueSession:
                            "controller": self.controller.identity if self.controller else None,
                            "controllerName": self.controller.name if self.controller else None})
         self._publish(body, to)
-        self._send_status(to)
+        if to:   # someone who just joined; everyone else has had it as it changed
+            self._send_status(to)
 
     def _on_status(self, status: dict) -> None:
         if status != self.status:

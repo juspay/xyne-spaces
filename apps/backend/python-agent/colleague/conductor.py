@@ -35,7 +35,7 @@ from typing import Awaitable, Callable, Dict, List, Optional, Tuple
 import redis.asyncio as redis
 
 from colleague import prompts
-from colleague.claw import Backend, ClawAgent, Run
+from colleague.claw import Backend, ClawAgent
 from colleague.text import clip
 from colleague.ming import MingVoice, Reply, chat, transcribe
 from config.logging import get_logger
@@ -290,26 +290,29 @@ class Conductor:
         """Takes effect at once (nothing more is said once nobody has control); the greeting follows."""
         self.controller, self._controller_since = person, time.time()
         self.unspeculate()
-        if person is None:
-            # Only a result waits for the next controller; a reply still held answered someone who has left.
-            self._slots = {key: self._slots.get(key) for key in RESULTS}
-            self.voice.drop_held("nobody in control")
+        # Only a result outlives a change of control: an answer to the last controller's turn (a clear asked about,
+        # too) is not the next one's to hear or to say yes to.
+        self._slots = {key: self._slots.get(key) for key in RESULTS}
+        self._confirm_clear = None
         # Decided now: the ticker may have said the waiting result by the time the greeting would be.
         hears_result = person is not None and self._result_waiting()
-        self._publish()
-        asyncio.ensure_future(self._welcome(person, previous, hears_result))
-
-    async def _welcome(self, person: Optional[Person], previous: Optional[Person], hears_result: bool) -> None:
+        # And told now, in the order it happened: before anything is said to them.
         if person is None:
+            self.voice.drop_turns("nobody in control")
             if previous:
                 self.voice.tell(f"{previous.name} stopped talking with you. Nobody is talking with you now.")
-            return
+        elif hears_result:
+            self.voice.tell(f"{person.name} is talking with you now, to hear what your background work came to.")
+        self._publish()
+        if person:
+            asyncio.ensure_future(self._welcome(person, previous, hears_result))
+
+    async def _welcome(self, person: Person, previous: Optional[Person], hears_result: bool) -> None:
         await self.voice.prepare()
         await self._refresh()
         if self.controller is not person:
             return
         if hears_result:   # they took control to hear it: it is said in place of the greeting
-            self.voice.tell(f"{person.name} is talking with you now, to hear what your background work came to.")
             self._tick()
         else:
             self.voice.say(prompts.greeting(person.name, previous.name if previous else None), instruct=True)
@@ -361,20 +364,21 @@ class Conductor:
 
     async def turn(self, pcm: bytes) -> None:
         gen, spec, self._spec = self.gen, self._spec, None
+        who = self.controller   # whose turn it is, whoever has control by the time it is answered
         await self.voice.prepare()
         await self._refresh()
-        if not self.controller:   # they let go of control meanwhile: a reply now would be to nobody
-            logger.info("colleague_turn_dropped | nobody in control")
+        if not who or self.controller != who:   # control changed meanwhile: a reply now would be to someone else, or nobody
+            logger.info("colleague_turn_dropped | control changed")
             if spec:
                 spec.cancel()
             return
         voice = self.voice   # the verdict goes to the voice that made the reply, even after a clear
         reply = voice.commit_turn(pcm)
-        line = self.context.heard(self.controller.name)
+        line = self.context.heard(who.name)
         heard = asyncio.ensure_future(self._hear(spec, pcm))
         intent = asyncio.ensure_future(self._intent(heard, line, gen))
-        played = asyncio.ensure_future(self._verdict(voice, reply, heard, intent, gen))
-        self._chain = asyncio.ensure_future(self._handle(self._chain, heard, intent, played, line, gen))
+        played = asyncio.ensure_future(self._verdict(voice, reply, heard, intent, gen, who))
+        self._chain = asyncio.ensure_future(self._handle(self._chain, heard, intent, played, line, gen, who))
 
     async def _hear(self, spec: Optional["asyncio.Task[str]"], pcm: bytes) -> str:
         """The turn's words: the early transcription when it came back, else the whole turn's ('' when that fails)."""
@@ -400,7 +404,7 @@ class Conductor:
             return None
 
     async def _verdict(self, voice: MingVoice, reply: Reply, heard: "asyncio.Future[str]", intent: "asyncio.Future[Optional[Intent]]",
-                       gen: int) -> bool:
+                       gen: int, who: Person) -> bool:
         """The voice's own reply was made before anything happened, so it plays only for a turn answered by talking.
         A turn that starts work gets a line that knows it; a stop or a clear says itself once it took effect.
         Whether the voice's own reply played."""
@@ -414,12 +418,12 @@ class Conductor:
             return True
         if not voice.drop(reply, f"intent {decided.intent}"):
             return True   # the hold ran out and it has played
-        if decided.intent == "agent":
+        if decided.intent == "agent" and self.controller == who:
             self.line("ack", prompts.started(decided.label), instruct=True, must=False, ttl=4.0)
         return False
 
     async def _handle(self, prev: Optional[asyncio.Future], heard: "asyncio.Future[str]", intent: "asyncio.Future[Optional[Intent]]",
-                      played: "asyncio.Future[bool]", line: Line, gen: int) -> None:
+                      played: "asyncio.Future[bool]", line: Line, gen: int, who: Person) -> None:
         if prev:
             await asyncio.gather(prev, return_exceptions=True)
         try:
@@ -431,7 +435,7 @@ class Conductor:
             decided = await intent
             if decided and gen == self.gen:
                 logger.info(f"colleague_heard | {text}")
-                await self._route(text, line, decided, played)
+                await self._route(text, line, decided, played, who)
         except asyncio.CancelledError:
             self.context.drop(line)
         except Exception as e:  # noqa: BLE001
@@ -446,7 +450,9 @@ class Conductor:
             recent=self.context.recent(RECENT_LINES, line),
         )
 
-    async def _route(self, text: str, line: Line, decided: Intent, played: "asyncio.Future[bool]") -> None:
+    async def _route(self, text: str, line: Line, decided: Intent, played: "asyncio.Future[bool]", who: Person) -> None:
+        """Work asked for is started and a stop stops it even when `who` asked has let go of control since; but
+        nothing is answered to whoever has it now, and their memory is not cleared on someone else's word."""
         state = self.router_state(line)
         # Classified while other work was (or wasn't) running: that changes what the words mean ("stop this and ...").
         same = (decided.state.busy, decided.state.asked, decided.state.confirming) == (state.busy, state.asked, state.confirming)
@@ -457,6 +463,8 @@ class Conductor:
             self.asked = None
             self.context.work("asked", text)
             self.agent.turn(text, line.who, state.recent, intent.label)
+            # Known even when the line that says so is never said (control changed, or the floor stayed taken).
+            self.voice.tell(f'Your background agent has started on this for {line.who}: "{intent.label}". Nothing has come back yet.')
         elif intent.intent == "stop":
             stopping = asyncio.ensure_future(self.agent.stop())
             # Only the answer to this turn is left, and nothing cut off before it is said again.
@@ -465,11 +473,13 @@ class Conductor:
             was, ok = await stopping
             if was:
                 self.context.work("stopped")
+            if self.controller != who:
+                return
             if was and not ok:
                 self._ack(prompts.STOP_FAILED, 8.0)   # even after its own "Okay.", which was not true
             elif not await played:
                 self._ack("Okay, stopped." if was else "Okay.", 5.0)
-        elif intent.intent == "clear":
+        elif intent.intent == "clear" and self.controller == who:
             # A clear by voice is asked about first: talk about clearing something else must never wipe its memory.
             if not state.confirming:
                 self._confirm_clear = time.monotonic()
@@ -508,13 +518,13 @@ class Conductor:
 
     # ── What the agent's current run streams (claw.py; a disposed agent says nothing) ──
 
-    def finding(self, text: str, run: Run) -> None:
+    def finding(self, text: str) -> None:
         """Never said: kept for follow-up questions."""
         self.context.work("found", text)
         self.voice.tell(f"What your background work has found so far, for when you are asked how it is going: {text}")
 
-    def activity(self, label: str, run: Run) -> None:
-        """Never said: shown on the tile (the run's label), at once."""
+    def activity(self) -> None:
+        """What the run is doing now (its label) is never said: it is shown on the tile, at once."""
         self._publish()
 
     def _moot_started(self) -> None:

@@ -34,7 +34,7 @@ export function VoiceAgentTileStatus({
           e.stopPropagation();
           roomActor.send({ type: 'VOICE_AGENT_COMMAND', agent: identity, command: 'talk' });
         }}
-        title='Take control and hear the answer'
+        title='Take control and hear what its work came to'
         data-track-category='CALLS'
         data-track-name='VOICE_AGENT_HEAR_ANSWER'
         data-track-metadata={JSON.stringify({ agent: identity })}
@@ -44,12 +44,13 @@ export function VoiceAgentTileStatus({
         )}
       >
         <Volume2 className={icon} />
-        <span className='truncate'>Hear answer</span>
+        <span className='truncate'>Hear result</span>
       </button>
     );
   }
 
-  const activity = status.activity || 'working';
+  // A label can come with its own ending ("Reading the docs...", or cut short with "…").
+  const activity = status.activity.replace(/[.…\s]+$/, '') || 'working';
   return (
     <div className={cn(position, 'pointer-events-none bg-black/60')} role='status'>
       <Loader2 className={cn(icon, 'animate-spin')} />

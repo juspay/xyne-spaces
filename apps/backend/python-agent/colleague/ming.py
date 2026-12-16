@@ -239,6 +239,13 @@ class MingVoice:
             if turn is not None and turn.gate == "held":
                 self.drop(turn, reason)
 
+    def drop_turns(self, reason: str) -> None:
+        """Whoever spoke them has gone: no reply to a turn is started any more, not one whose verdict released it
+        either. The reply being made is interrupt()'s."""
+        self.drop_held(reason)
+        self._wants = [w for w in self._wants if w.kind != "turn"]
+        self._replay, self._last_turn = [], None
+
     def interrupt(self) -> None:
         """Someone talked over it: the reply stops, what was still to play is dropped, and lines not started yet
         are reported unheard. A turn reply still held for its verdict is left to it: nothing of it has played."""
