@@ -31,35 +31,8 @@ function hasEncryptedFields(obj: unknown): boolean {
   return false;
 }
 
-/** Requests whose transit fields the route's encryption step transforms itself (encryptedRoute). */
-const transformedByRoute = new WeakSet<Request>();
-
-/** The login step leaves this request's transit fields for the route's own transform-request. */
-export function leaveBodyForRoute(req: Request): void {
-  transformedByRoute.add(req);
-}
-
 /**
- * Decrypt `ENC:v1|tk-<version>|…` fields with the keys derived for the transit public key
- * the caller's session registered. Runs after authentication: the auth middlewares call
- * it in place of `next()` once `req.user` is set, rather than it being mounted globally.
- *
- * TEMPORARY, remove after the skipTransform release: every API now has a client manifest rule, and
- * clients send a skipTransform route's body as it is. This stays one release only for tabs opened
- * before it, which still encrypt the untyped bodies of /zero/push-fallback, /zero/query-fallback and
- * /workflows-v2/workflows/:id/trigger. Then delete it with decryptRequestBody and leaveBodyForRoute.
- */
-export async function decryptRequestBodyMiddleware(
-  req: Request,
-  _res: Response,
-  next: NextFunction,
-): Promise<void> {
-  if (transformedByRoute.has(req)) return next();
-  await decryptRequestBody(req, next);
-}
-
-/**
- * Requests whose mutations this middleware leaves alone: Zero pushes, and SDK v3 `/mutate` calls
+ * Requests whose mutations decryptRequestBody leaves alone: Zero pushes, and SDK v3 `/mutate` calls
  * whose op runs a Zero mutator (`runCatalogMutation`). Each of their mutations goes through
  * zero/encryptedMutation.ts prepareEncryptedMutations: a mutator with a manifest rule is
  * transformed by the encryption service before it runs, and one without a rule takes plaintext

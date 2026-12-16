@@ -67,9 +67,7 @@ function makeBodyUnreadable(contract: RequestContract) {
 }
 
 /**
- * Per-route counterpart of decryptRequestBodyMiddleware. It runs after the upload
- * middleware: express.json() skips multipart, so `req.body` is still undefined when the
- * auth middleware runs and is only filled in by multer. Checks the body's shape against the
+ * Runs after the upload middleware (multer fills `req.body` for multipart). Checks the body's shape against the
  * route's contract (keys it does not list are allowed; req.body is not replaced), then has the
  * encryption service transform it; the caller's transit key must be known, as the answer goes
  * back under it. With DB encryption off there is no DEK to re-encrypt under, so it decrypts to

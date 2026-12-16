@@ -110,8 +110,8 @@ export class App {
   public async initializeDatabase(): Promise<void> {
     try {
       await DatabaseClient.connect();
-      // Every mounted typed route has its client manifest rule (loaded by connect): fails boot with
-      // the list of routes the manifest misses, rather than a 400 on every call to them.
+      // Every mounted typed route has its client manifest rule (loaded by connect): logs the list of
+      // routes the manifest misses; boot goes on and only those routes are refused.
       await checkRequestRules();
       const isCommonDatabaseConnected = await CommonDatabaseClient.connect();
       logger.info('Database initialization completed', {

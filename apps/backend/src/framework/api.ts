@@ -38,8 +38,8 @@ import { inWorkspaceRoute } from '@/bypassAcl/base';
 import { encryptedRoute } from '@/middleware/encryptedRoute';
 import { getEncryptionProvider } from '@/services/encryption';
 import { recordEncTransformRefused, recordEncTransformSkipped } from '@/services/otel/transformRequestMetrics';
-import { encryptResponseBodyMiddleware, leaveBodyForRoute, transitCaller } from '@/middleware/decryptionMiddleware';
-import type { RequestRule, TransitCaller } from '@/services/encryption/types';
+import { encryptResponseBodyMiddleware, transitCaller } from '@/middleware/decryptionMiddleware';
+import type { TransitCaller } from '@/services/encryption/types';
 import { AppError, errorHandler } from '@/middleware/errorHandler';
 import multer from 'multer';
 import { authenticateApp } from '@/apps/middelware/authenticator';
@@ -791,36 +791,9 @@ function manifestTagOf(auth: MountAuth): 'apps' | 'default' {
   return auth === 'app' || auth === 'slack-app' || auth === 'claw-user' ? 'apps' : 'default';
 }
 
-/** A request's manifest rule, read once per request and shared by every step after it. */
-const REQUEST_RULE = Symbol('requestRule');
 /** The gate's verdict, read by every encryption step after it. */
 const RUN_ENCRYPTION_STEPS = Symbol('runEncryptionSteps');
-/** `loaded: false`: no rules (API client encryption off, the public build). */
-type RuleLookup = { loaded: false } | { loaded: true; rule: RequestRule | undefined };
-type GatedRequest = Request & { [REQUEST_RULE]?: RuleLookup; [RUN_ENCRYPTION_STEPS]?: boolean };
-
-/**
- * The request's rule, by tag and name. Read from the provider once per request: the login step
- * (deferBodyDecrypt) and the gate must agree on it, and a cache refresh between them must not
- * change it.
- */
-async function requestRuleOf(req: Request, tag: string, name: string): Promise<RuleLookup> {
-  const gated = req as GatedRequest;
-  if (gated[REQUEST_RULE]) return gated[REQUEST_RULE];
-  const rules = await getEncryptionProvider().getRequestRules();
-  const lookup: RuleLookup = rules ? { loaded: true, rule: rules.get(tag)?.rules.get(name) } : { loaded: false };
-  gated[REQUEST_RULE] = lookup;
-  return lookup;
-}
-
-/**
- * Whether the route's encryption steps run for this request: its rule is there and does not skip
- * transform-request; with no rules loaded (API client encryption off, the public build), only for
- * a route with encrypted fields (the steps then only derive facts and wrap them locally).
- */
-function runsEncryptionSteps(lookup: RuleLookup, encrypted: boolean): boolean {
-  return lookup.loaded ? lookup.rule !== undefined && !lookup.rule.skipTransform : encrypted;
-}
+type GatedRequest = Request & { [RUN_ENCRYPTION_STEPS]?: boolean };
 
 /** Every gated route, for the boot check (checkRequestRules). */
 type GatedRoute = { route: string; tag: 'apps' | 'default'; name: string; encrypted: boolean };
@@ -838,7 +811,9 @@ const gatedRoutes: GatedRoute[] = [];
  *   - any other rule: the steps run (transform-request, then the field check).
  *   - no rule: refused, 400 ENC_NO_MANIFEST_RULE, before the handler (fail closed, as the
  *     encryption service refuses it).
- *   - no rules loaded: runsEncryptionSteps.
+ *   - no rules loaded (API client encryption off, the public build): the steps run only for a
+ *     route with encrypted fields, where they derive facts and wrap them locally (transformRequest
+ *     counts the skip); any other route's skip is counted here.
  * A skipTransform rule on a contract with encrypted fields (its handler expects UnreadableString)
  * is the manifest's error: refused too. Boot checks every route (checkRequestRules).
  * `name` is the route's name (`routeNames` / `internalRouteNames`); a route with none (only a test's
@@ -855,12 +830,13 @@ function requestRuleGate(contract: AnyRouteContract, auth: MountAuth, name: stri
   };
   const gate: RequestHandler = async function requestRuleGateMiddleware(req, res, next) {
     try {
-      const lookup = await requestRuleOf(req, tag, name);
-      if (!lookup.loaded) {
-        (req as GatedRequest)[RUN_ENCRYPTION_STEPS] = runsEncryptionSteps(lookup, encrypted);
+      const rules = await getEncryptionProvider().getRequestRules();
+      if (!rules) {
+        (req as GatedRequest)[RUN_ENCRYPTION_STEPS] = encrypted;
+        if (!encrypted) recordEncTransformSkipped({ kind: 'api', name, reason: 'client_encryption_off' });
         return next();
       }
-      const { rule } = lookup;
+      const rule = rules.get(tag)?.rules.get(name);
       if (!rule) {
         logger.error('[api] no client manifest rule for this route', { route: contract.key, tag, name });
         return refuse(res, 'ENC_NO_MANIFEST_RULE', 'No client encryption manifest rule for this request');
@@ -890,8 +866,9 @@ function requestRuleGate(contract: AnyRouteContract, auth: MountAuth, name: stri
 /**
  * Boot: every mounted route against the loaded rules, the two ways the gate would refuse it.
  * A route the manifest misses (a new API without its rule, an encryption service on an older
- * manifest version, a tag it does not serve) fails boot with the whole list, instead of a 400 on
- * every call. Nothing to check without rules (API client encryption off, the public build).
+ * manifest version) is logged with the whole list; boot goes on, and only those routes are
+ * refused (requestRuleGate). Nothing to check without rules (API client encryption off, the
+ * public build).
  */
 export async function checkRequestRules(): Promise<void> {
   const rules = await getEncryptionProvider().getRequestRules();
@@ -902,38 +879,12 @@ export async function checkRequestRules(): Promise<void> {
     if (!rule) problems.push(`${tag} ${name} (${route}): no REQUEST rule`);
     else if (rule.skipTransform && encrypted) problems.push(`${tag} ${name} (${route}): skipTransform on a route with encrypted fields`);
   }
+  const versions = Object.fromEntries([...rules].map(([tag, { version }]) => [tag, version]));
   if (problems.length > 0) {
-    const versions = [...rules].map(([tag, { version }]) => `${tag} v${version}`).join(', ');
-    throw new Error(`The client manifest's REQUEST rules (${versions}) do not cover the mounted routes; fix apps/encryption/manifest.json or CLIENT_MANIFEST_VERSIONS:\n${problems.join('\n')}`);
+    logger.warn('[api] routes the client manifest does not cover are refused until it does; fix apps/encryption/manifest.json or CLIENT_MANIFEST_VERSIONS', { versions, count: problems.length, problems });
+    return;
   }
-  logger.info('[api] every typed route has its client manifest rule', { routes: gatedRoutes.length, versions: Object.fromEntries([...rules].map(([tag, { version }]) => [tag, version])) });
-}
-
-const leaveBodyStep: RequestHandler = (req, _res, next) => {
-  leaveBodyForRoute(req);
-  next();
-};
-
-/**
- * The login leaves the body as sent (deferBodyDecrypt) only for a request whose route runs
- * transform-request itself (runsEncryptionSteps, as the gate decides it). Any other request keeps
- * the login's decrypt (TEMPORARY, decryptRequestBodyMiddleware). The rule read here is the one the
- * gate uses (requestRuleOf).
- */
-function deferBodyDecrypt(auth: MountAuth, name: string | undefined, encrypted: boolean): RequestHandler[] {
-  if (auth !== 'session') return [];
-  if (name === undefined) return encrypted ? [leaveBodyStep] : [];
-  const tag = manifestTagOf(auth);
-  return [
-    async function deferBodyDecryptMiddleware(req, _res, next) {
-      try {
-        if (runsEncryptionSteps(await requestRuleOf(req, tag, name), encrypted)) leaveBodyForRoute(req);
-        next();
-      } catch (error) {
-        next(error);
-      }
-    },
-  ];
+  logger.info('[api] every typed route has its client manifest rule', { routes: gatedRoutes.length, versions });
 }
 
 /** Whether `value` is, or holds at any depth, ciphertext under a client's transit key (`ENC:v1|tk-…`). */
@@ -1209,9 +1160,6 @@ function build<C extends AnyRouteContract>(contract: C, impl: RouteImpl, ruleNam
         ? [express.json({ limit: impl.bodyLimit }), express.urlencoded({ extended: true, limit: impl.bodyLimit })]
         : parseBody),
     encryptResponseBodyMiddleware as RequestHandler,
-    // The login leaves the body as sent when the route's own encryption step sends it to the
-    // encryption service (its manifest rule does not skip transform-request).
-    ...deferBodyDecrypt(auth, ruleName, requestContractOf(contract) !== undefined),
     ...(auth === 'claw-user' ? [clawUserLogin(requestContractOf(contract)?.unreadableFields ?? [])] : AUTH_STEPS[auth]),
     ...(impl.rateLimit ? [impl.rateLimit] : []),
     ...(impl.workspaceScoped ? [inWorkspaceRoute(`typed route ${contract.key} declared workspaceScoped`)] : []),
