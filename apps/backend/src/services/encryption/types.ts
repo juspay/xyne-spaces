@@ -181,6 +181,12 @@ export type SealEventInput = {
    * returns only `{ answer }`. The backend relays it; only the agent opens it.
    */
   replyValue?: { purpose: 'meet-chat-answer' };
+  /**
+   * With `transcript`: earlier meetings' sealed transcripts (at most 5, newest first), each opened
+   * under its own call's key in the event's workspace and filled, headed by its `label`, into
+   * `{{xyne:earlier_transcripts:<transcript.nonce>}}`. One that does not open is left out.
+   */
+  earlierTranscripts?: Array<{ callId: string; sealed: string; label: string }>;
 };
 
 /**

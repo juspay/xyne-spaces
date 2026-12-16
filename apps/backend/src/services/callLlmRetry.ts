@@ -126,6 +126,14 @@ export const newSealedTranscriptNonce = (): string => randomBytes(16).toString('
 /** Where the prompt takes a sealed transcript (filled in by the encryption service, never here). */
 export const sealedTranscriptPlaceholder = (t: Pick<SealedTranscriptInput, 'nonce'>): string =>
   `{{xyne:transcript:${t.nonce}}}`;
+/**
+ * Where the prompt takes the call's earlier meetings (`earlierTranscripts` of the seal), filled in
+ * by the encryption service only when it opened some.
+ */
+export const sealedEarlierTranscriptsPlaceholder = (t: Pick<SealedTranscriptInput, 'nonce'>): string =>
+  `{{xyne:earlier_transcripts:${t.nonce}}}`;
+/** An earlier meeting's sealed transcript for the prompt: `label` heads it (its date, never content). */
+export type SealedEarlierTranscript = { callId: string; sealed: string; label: string };
 /** Same, numbered `[n] [mm:ss] Speaker: text` for citations (numberTranscriptSegments). */
 export const sealedTranscriptNumberedPlaceholder = (t: Pick<SealedTranscriptInput, 'nonce'>): string =>
   `{{xyne:transcript_numbered:${t.nonce}}}`;
