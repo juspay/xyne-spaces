@@ -8,18 +8,18 @@ import {
   type ReactElement,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { useNavigate, type NavigateFunction } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
-  findCallTicket,
   getSoftphone,
   linkCall,
   TELEPHONY_QUERY_KEYS,
-  type CallTicket,
   type SoftphoneConnection,
   type SoftphoneInfo,
 } from '../../../services/clients/telephonyApi';
+import { useQuery as useZeroQuery } from '../../../hooks/useQuery';
+import { queries } from '../../../zero/queries';
 import { parseSoftphoneMessage, type SoftphoneCall } from './softphones';
 import Tooltip from '../../ui/Tooltip';
 import { PhoneDefault } from '@xyne/icons';
@@ -154,10 +154,8 @@ const shownTickets: OpenTicket[] = [];
 const handledCallIds = new Set<string>();
 // Calls dialled from the ticket on screen: the agent is already on their ticket.
 const linkedCallIds = new Set<string>();
-// Answered calls whose ticket was looked for, so a call's ticket opens at most once.
+// Answered calls, so each call's ticket is watched for at most once.
 const answeredCallIds = new Set<string>();
-// The call answered last: an earlier call's ticket that turns up after it is not opened.
-let latestAnsweredCallKey: string | null = null;
 
 /** `ticket` is on screen: calls are linked to it until another is shown. Returns its hiding. */
 export function showCloudAgentOpenTicket(ticket: OpenTicket): () => void {
@@ -198,36 +196,18 @@ function linkCallToOpenTicket(connectionId: string, call: SoftphoneCall): void {
   });
 }
 
-// The ticket is made from the provider's webhook, which can land after the answer (a desk that makes
-// tickets on answer makes it from that very event), so it is looked for again for about 30s.
-const CALL_TICKET_RETRY_DELAYS_MS = [1_000, 2_000, 2_000, 3_000, 4_000, 5_000, 6_000, 7_000];
-
-function wait(ms: number): Promise<void> {
-  return new Promise(resolve => setTimeout(resolve, ms));
+/** A call the agent answered, whose ticket opens once the provider's webhook has made it. */
+interface AnsweredCall {
+  key: string;
+  /** The ids the webhook may have filed the call under: monitorUcid, else ucid. */
+  callIds: string[];
+  /** The page the agent was on when they answered. */
+  answeredOn: string;
 }
 
-async function waitForCallTicket(
-  connectionId: string,
-  call: SoftphoneCall,
-  isLatest: () => boolean,
-): Promise<CallTicket | null> {
-  for (const delayMs of [0, ...CALL_TICKET_RETRY_DELAYS_MS]) {
-    if (delayMs > 0) await wait(delayMs);
-    // A later call was answered: this call's ticket won't be opened, so stop asking for it.
-    if (!isLatest()) return null;
-    try {
-      const ticket = await findCallTicket({
-        connectionId,
-        monitorUcid: call.callId,
-        ...(call.altCallId ? { ucid: call.altCallId } : {}),
-      });
-      if (ticket) return ticket;
-    } catch {
-      // A failed lookup is retried like a ticket that isn't there yet.
-    }
-  }
-  return null;
-}
+// The live query brings the ticket the moment its webhook has made it. This only keeps a ticket made
+// long after the answer, say from a late webhook, from pulling the agent away.
+const CALL_TICKET_WAIT_MS = 60_000;
 
 /** Focus in a text field: navigating would pull the agent out of what they are typing. */
 function isTyping(): boolean {
@@ -241,44 +221,53 @@ function isTyping(): boolean {
 }
 
 /**
- * Opens the ticket of a call the agent just answered, so they have it during the call. Not for a
- * call dialled from the ticket on screen, nor once a later call is answered. Offered in a toast
- * instead while the agent is typing or has moved to another page since answering. A call no desk
- * made a ticket for opens nothing.
+ * Opens the ticket of a call the agent just answered, so they have it during the call. It watches
+ * the call's email live, so the ticket opens as soon as the provider's webhook has made it. Offered
+ * in a toast instead while the agent is typing or has moved to another page since answering. A call
+ * no desk made a ticket for opens nothing.
  */
-async function openAnsweredCallTicket(
-  connectionId: string,
-  call: SoftphoneCall,
-  navigate: NavigateFunction,
-): Promise<void> {
-  const callKey = `${connectionId}:${call.callId}`;
-  if (!call.connected || answeredCallIds.has(callKey)) return;
-  answeredCallIds.add(callKey);
-  // Set for a call dialled from the ticket on screen too, so an earlier call's ticket can't pull
-  // the agent off it.
-  latestAnsweredCallKey = callKey;
-  if (linkedCallIds.has(callKey)) return;
-  const isLatest = (): boolean => latestAnsweredCallKey === callKey;
-  const answeredOn = window.location.pathname;
+function AnsweredCallTicketOpener({
+  call,
+  onDone,
+}: {
+  call: AnsweredCall;
+  onDone: () => void;
+}): null {
+  const navigate = useNavigate();
+  const [callEmail] = useZeroQuery(queries.getCallTicket({ callIds: call.callIds }));
+  const ticket = callEmail?.ticket;
+  const handledRef = useRef(false);
 
-  const ticket = await waitForCallTicket(connectionId, call, isLatest);
-  if (!ticket || !isLatest()) return;
-  const path = `/support/${ticket.channelId}/${ticket.xyneId}`;
-  if (window.location.pathname === path) return;
+  useEffect(() => {
+    const timer = setTimeout(onDone, CALL_TICKET_WAIT_MS);
+    return (): void => clearTimeout(timer);
+  }, [onDone]);
 
-  const open = (): void => {
-    void navigate(path, { state: { conversationId: ticket.conversationId, ticketId: ticket.id } });
-  };
-  // Offered, not forced, while the agent types or once they have moved to another page.
-  if (isTyping() || window.location.pathname !== answeredOn) {
-    toast('Ticket ready for the call you answered', {
-      description: ticket.xyneId,
-      action: { label: 'Open', onClick: open },
-      duration: 15_000,
-    });
-    return;
-  }
-  open();
+  useEffect(() => {
+    if (!ticket || handledRef.current) return;
+    handledRef.current = true;
+    onDone();
+    const path = `/support/${ticket.channelId}/${ticket.xyneId}`;
+    if (window.location.pathname === path) return;
+
+    const open = (): void => {
+      void navigate(path, {
+        state: { conversationId: ticket.conversationId, ticketId: ticket.id },
+      });
+    };
+    // Offered, not forced, while the agent types or once they have moved to another page.
+    if (isTyping() || window.location.pathname !== call.answeredOn) {
+      toast('Ticket ready for the call you answered', {
+        description: ticket.xyneId,
+        action: { label: 'Open', onClick: open },
+        duration: 15_000,
+      });
+      return;
+    }
+    open();
+  }, [ticket, call.answeredOn, navigate, onDone]);
+
+  return null;
 }
 
 export function openFloatingDock(
@@ -385,7 +374,8 @@ function FloatingCloudAgentPanel({
   const iframesRef = useRef(new Map<string, HTMLIFrameElement>());
   const openedRef = useRef(opened);
   const active = opened.find(connection => connection.id === activeId);
-  const navigate = useNavigate();
+  const [answeredCall, setAnsweredCall] = useState<AnsweredCall | null>(null);
+  const clearAnsweredCall = useCallback(() => setAnsweredCall(null), []);
 
   useEffect(() => {
     openedRef.current = opened;
@@ -402,11 +392,25 @@ function FloatingCloudAgentPanel({
       if (!call) return;
       // Linking first: a call dialled from the ticket on screen is not opened again.
       linkCallToOpenTicket(connection.id, call);
-      void openAnsweredCallTicket(connection.id, call, navigate);
+
+      const key = `${connection.id}:${call.callId}`;
+      if (!call.connected || answeredCallIds.has(key)) return;
+      answeredCallIds.add(key);
+      // The call answered last is the one whose ticket opens. One dialled from the ticket on screen
+      // opens nothing, as the agent is already on it.
+      setAnsweredCall(
+        linkedCallIds.has(key)
+          ? null
+          : {
+              key,
+              callIds: [...new Set([call.callId, call.altCallId ?? call.callId])],
+              answeredOn: window.location.pathname,
+            },
+      );
     };
     window.addEventListener('message', onMessage);
     return (): void => window.removeEventListener('message', onMessage);
-  }, [navigate]);
+  }, []);
 
   const close = useCallback(() => {
     onRequestClose();
@@ -483,6 +487,14 @@ function FloatingCloudAgentPanel({
         display: isOpen ? undefined : 'none',
       }}
     >
+      {/* Keyed by call: a newer answer replaces the watch, so an earlier call's ticket never opens. */}
+      {answeredCall && (
+        <AnsweredCallTicketOpener
+          key={answeredCall.key}
+          call={answeredCall}
+          onDone={clearAnsweredCall}
+        />
+      )}
       <div className='flex min-h-0 w-full flex-col'>
         <div className='flex items-center gap-2 border-b border-border bg-muted/40 px-4 py-2.5'>
           <button

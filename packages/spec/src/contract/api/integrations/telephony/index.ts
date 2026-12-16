@@ -119,24 +119,6 @@ export const telephony = route('/telephony', {
     }),
     response: ok,
   },
-  /**
-   * The ticket a call landed on, for the softphone to open when the agent answers. `ticket` is null
-   * until the call's first event is ingested, for a call no desk took, and on a desk the viewer can't open.
-   */
-  callTicket: {
-    method: 'GET',
-    path: '/call-ticket',
-    query: z.object({
-      connectionId: z.unknown().optional(),
-      monitorUcid: z.unknown().optional(),
-      ucid: z.unknown().optional(),
-    }),
-    response: z.object({
-      ticket: z
-        .object({ id: z.string(), xyneId: z.string(), channelId: z.string(), conversationId: z.string() })
-        .nullable(),
-    }),
-  },
   connection: {
     method: 'GET',
     path: '/connections/:connectionId',
