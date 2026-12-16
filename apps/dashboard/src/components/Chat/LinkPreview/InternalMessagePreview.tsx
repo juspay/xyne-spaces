@@ -22,6 +22,7 @@ import {
   useRecordingShareMessage,
   type ResolvedRecordingShareMessage,
 } from '../../ui/MessageBubble/recordingShareMessage';
+import { Skeleton } from '@/components/ui/Skeleton';
 interface InternalMessagePreviewProps {
   metadata: InternalMessageLinkMetadata;
   onClose?: () => void;
@@ -170,7 +171,7 @@ const NestedLinkCard: React.FC<{
 
       {previewImage && !imageError && (
         <div className='relative aspect-2/1 w-full overflow-hidden border-t border-border'>
-          {!imageLoaded && <div className='absolute inset-0 animate-pulse bg-muted' />}
+          {!imageLoaded && <Skeleton className='absolute inset-0 rounded-none' />}
           <img
             src={previewImage}
             alt={nestedTitle ?? ''}

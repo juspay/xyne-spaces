@@ -44,6 +44,7 @@ import {
 import { cn } from '../../utils/classNames';
 import { getApiErrorMessage } from '../../utils/apiError';
 import { surfaceMutationError } from '../../utils/zeroMutationToast';
+import { Skeleton } from '@/components/ui/Skeleton';
 import {
   LayoutGridTwoVertical as Columns3,
   TicketToken as TicketIcon,
@@ -506,9 +507,9 @@ const EmailImageThumbnail = ({
 
   if (!url) {
     return (
-      <div className='h-28 w-28 flex items-center justify-center animate-pulse bg-muted'>
+      <Skeleton className='h-28 w-28 flex items-center justify-center rounded-none'>
         <Paperclip size={20} className='text-muted-foreground' />
-      </div>
+      </Skeleton>
     );
   }
   return <img src={url} alt={filename} className='h-28 w-28 object-cover' />;

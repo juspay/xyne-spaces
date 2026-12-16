@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { cn } from '../../../../utils/classNames';
+import { Skeleton } from '@/components/ui/Skeleton';
 
 /** A thumbnail's width on screen. */
 const THUMB_WIDTH = 112;
@@ -132,7 +133,7 @@ function Thumbnail(props: {
         {url ? (
           <img src={url} alt='' draggable={false} className='block h-auto w-full' />
         ) : (
-          <span className='block size-full animate-pulse bg-muted/60 motion-reduce:animate-none' />
+          <Skeleton className='block size-full rounded-none bg-muted/60' />
         )}
       </span>
       <span

@@ -3,6 +3,7 @@ import { ChevronDown, PlusDefault, ShieldCheck, UserThree } from '@xyne/icons';
 import type { Role } from '@xyne/shared';
 import { cn } from '../../utils/classNames';
 import { usePlatform } from '../../hooks/usePlatform';
+import { Skeleton } from '@/components/ui/Skeleton';
 
 interface RolesSidebarProps {
   roles: Role[];
@@ -52,7 +53,7 @@ const RolesSidebar = ({
           {loading && (
             <div className='space-y-1'>
               {Array.from({ length: 5 }).map((_, i) => (
-                <div key={i} className='h-9 rounded-[10px] animate-pulse' />
+                <Skeleton key={i} className='h-9 rounded-[10px]' />
               ))}
             </div>
           )}

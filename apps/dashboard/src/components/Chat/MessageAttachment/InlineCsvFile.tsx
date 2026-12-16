@@ -9,6 +9,7 @@ import {
   parseCsvPreview,
   type CsvPreview,
 } from './csvPreview';
+import { Skeleton } from '@/components/ui/Skeleton';
 
 const useNearViewport = <T extends Element>(): [React.RefObject<T | null>, boolean] => {
   const ref = useRef<T | null>(null);
@@ -128,10 +129,10 @@ export const InlineCsvFile: React.FC<{
               Could not load preview: {error}
             </div>
           ) : !preview ? (
-            <div className='p-3 bg-muted rounded-lg border border-border animate-pulse space-y-2 h-[120px]'>
-              <div className='h-3 bg-accent rounded w-full' />
-              <div className='h-3 bg-accent rounded w-full' />
-              <div className='h-3 bg-accent rounded w-4/5' />
+            <div className='p-3 rounded-lg border border-border space-y-2 h-[120px]'>
+              <Skeleton className='h-3 rounded w-full' />
+              <Skeleton className='h-3 rounded w-full' />
+              <Skeleton className='h-3 rounded w-4/5' />
             </div>
           ) : isEmpty ? (
             <div className='p-3 bg-muted rounded-lg border border-border text-xs text-muted-foreground'>

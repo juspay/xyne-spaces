@@ -60,6 +60,7 @@ import {
   LabelChip,
   SuggestedLabelChip,
 } from '../../RecordingDetailV2Screen/components/RecordingLabelPicker';
+import { Skeleton } from '@/components/ui/Skeleton';
 
 export interface RecordingsV2PillProps {
   recording: Pick<
@@ -521,7 +522,7 @@ const RecordingsV2Pill = ({
         ) : pendingLabelCount > 0 ? (
           <span className='flex flex-wrap items-center gap-1.5'>
             {Array.from({ length: pendingLabelCount }, (_, index) => (
-              <span key={index} className='h-6 w-14 animate-pulse rounded-lg bg-muted' />
+              <Skeleton key={index} className='h-6 w-14 rounded-lg' />
             ))}
           </span>
         ) : // Disabled (LLM)

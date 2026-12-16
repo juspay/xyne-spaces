@@ -4,6 +4,7 @@ import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 import { cn } from '../../utils/classNames';
 import type { FindProvider } from './find';
 import type { PreviewSkeleton } from './types';
+import { Skeleton } from '@/components/ui/Skeleton';
 
 /**
  * What the frame lends the previewer inside it: two places on its toolbar, the
@@ -180,7 +181,7 @@ export function PreviewMessage(props: {
   );
 }
 
-const bar = 'rounded bg-muted animate-pulse motion-reduce:animate-none';
+const bar = 'rounded';
 
 /** The pane's shape while the file is on its way, so it never sits blank. */
 export function PreviewSkeletonView(props: {
@@ -194,15 +195,15 @@ export function PreviewSkeletonView(props: {
         <div className='space-y-2.5 p-4'>
           {[72, 54, 88, 40, 66, 80, 35, 60, 74, 48].map((width, index) => (
             <div key={index} className='flex items-center gap-4'>
-              <div className={cn(bar, 'h-3 w-6 opacity-60')} />
-              <div className={cn(bar, 'h-3')} style={{ width: `${width}%` }} />
+              <Skeleton className={cn(bar, 'h-3 w-6 opacity-60')} />
+              <Skeleton className={cn(bar, 'h-3')} style={{ width: `${width}%` }} />
             </div>
           ))}
         </div>
       )}
       {props.shape === 'document' && (
         <div className='mx-auto max-w-[760px] space-y-3 px-8 py-10'>
-          <div className={cn(bar, 'mb-6 h-7 w-2/3')} />
+          <Skeleton className={cn(bar, 'mb-6 h-7 w-2/3')} />
           {[100, 96, 92, 98, 60].map((width, index) => (
             <div key={index} className={cn(bar, 'h-3.5')} style={{ width: `${width}%` }} />
           ))}
@@ -221,7 +222,7 @@ export function PreviewSkeletonView(props: {
       )}
       {props.shape === 'media' && (
         <div className='flex h-full items-center justify-center p-8'>
-          <div className={cn(bar, 'aspect-video w-full max-w-[720px] rounded-xl')} />
+          <Skeleton className={cn(bar, 'aspect-video w-full max-w-[720px] rounded-xl')} />
         </div>
       )}
       {props.note && (

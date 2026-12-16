@@ -39,6 +39,7 @@ import { usePlatform } from '../../../hooks/usePlatform';
 import Tooltip from '../../../components/ui/Tooltip/Tooltip';
 import { useSelector } from '@xstate/react';
 import { roomActor } from '../../../machines/roomMachine';
+import { Skeleton } from '@/components/ui/Skeleton';
 
 interface CallHistoryItemProps {
   call: Call;
@@ -272,7 +273,7 @@ export const CallCard = ({
                   <LabelChip key={label} label={resolveLabel(label)} />
                 ))}
                 {Array.from({ length: pendingLabelCount }, (_, index) => (
-                  <span key={index} className='h-6 w-14 animate-pulse rounded-lg bg-muted' />
+                  <Skeleton key={index} className='h-6 w-14 rounded-lg' />
                 ))}
               </div>
             )}

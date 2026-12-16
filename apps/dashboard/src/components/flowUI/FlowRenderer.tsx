@@ -24,6 +24,7 @@ import {
   presentThrownFlowActionError,
   type PresentedFlowActionError,
 } from './flowActionErrorPresenter';
+import { Skeleton } from '@/components/ui/Skeleton';
 
 interface FlowRendererProps {
   flow: FlowDefinition;
@@ -473,7 +474,7 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
   // The node registry is populated synchronously at module load (see NodeRegistry.ts),
   // so the only thing we wait for here is the one-tick flow validation below.
   if (!validatedFlow) {
-    return <div className='animate-pulse bg-muted h-32 rounded-lg' />;
+    return <Skeleton className='h-32 rounded-lg' />;
   }
 
   // A trailing row or button is the screen's action bar; anything else at the

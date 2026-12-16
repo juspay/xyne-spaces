@@ -18,6 +18,7 @@ import { TruncatedTooltip } from '../ui/Tooltip/TruncatedTooltip';
 import { Link } from '../ui/WorkspaceLink';
 import { AgentGlyph } from './AIAgentSelector';
 import { useAgentDirectory } from './ConversationAgents';
+import { Skeleton } from '@/components/ui/Skeleton';
 
 interface AboutAgentPanelProps {
   agentSlug: string;
@@ -127,7 +128,7 @@ function AboutAgentContent({
             )}
           </div>
           {agentLoading ? (
-            <div className='mt-1 h-3 w-40 animate-pulse rounded bg-muted' />
+            <Skeleton className='mt-1 h-3 w-40 rounded' />
           ) : (
             <TruncatedTooltip content={description} side='bottom'>
               <p
@@ -203,7 +204,7 @@ function UsageSummary({
     return <p className='text-xs text-muted-foreground'>Send a message to start tracking usage.</p>;
   }
   if (loading) {
-    return <div className='h-12 w-full animate-pulse rounded-lg bg-muted' />;
+    return <Skeleton className='h-12 w-full rounded-lg' />;
   }
   if (failed || !usage) {
     return (

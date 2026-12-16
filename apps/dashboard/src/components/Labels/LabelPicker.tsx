@@ -13,6 +13,7 @@ import {
 import { cn } from '../../utils/classNames';
 import { normalizeRecordingTags, slugifyRecordingLabel } from '../../utils/recordingUtils';
 import { getTagTheme } from '../../utils/tagTheme';
+import { Skeleton } from '@/components/ui/Skeleton';
 
 export interface LabelPickerProps {
   labels: string[];
@@ -36,7 +37,7 @@ const SUGGESTION_CHIP_CLASS_NAME = cn(
   'border border-dashed border-muted-foreground/40',
 );
 
-const LOADING_CHIP_CLASS_NAME = 'h-6 w-14 shrink-0 animate-pulse rounded-lg bg-muted';
+const LOADING_CHIP_CLASS_NAME = 'h-6 w-14 shrink-0 rounded-lg';
 
 const LIST_INHERITS_POPOVER_CLASS_NAME =
   '[[data-theme=midnight]_&_[role=listbox][aria-multiselectable]]:bg-transparent!';
@@ -219,7 +220,7 @@ export function LabelPicker({
   //     : null;
 
   const loadingPills = loadingLabels.map(label => (
-    <span key={label} className={LOADING_CHIP_CLASS_NAME} aria-hidden='true' />
+    <Skeleton key={label} className={LOADING_CHIP_CLASS_NAME} aria-hidden='true' />
   ));
 
   if (!canEdit) {

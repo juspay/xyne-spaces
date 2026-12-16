@@ -8,6 +8,7 @@ import {
 import { createPreviewUrl } from '../../../services/clients/fileFetchService';
 import { isHeicAttachment } from '../../../services/heicAttachmentService';
 import { getFileExtension } from '../../Chat/MessageAttachment/utils';
+import { Skeleton } from '@/components/ui/Skeleton';
 
 export type PanelAttachmentRow = {
   id: string;
@@ -188,7 +189,7 @@ function PanelAuthImageThumb({
   }, [attachmentId, mimeType, isVideo, isHeic, thumbnailUrl]);
 
   if (loading) {
-    return <div className={cn('bg-muted animate-pulse', className)} aria-hidden />;
+    return <Skeleton className={cn('rounded-none', className)} aria-hidden />;
   }
   if (!blobUrl) {
     return (

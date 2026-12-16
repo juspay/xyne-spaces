@@ -13,6 +13,7 @@ import {
   revokeDesignShare,
   type DesignShare,
 } from '../../../../services/XyneAI/designShareService';
+import { Skeleton } from '@/components/ui/Skeleton';
 
 const ACTION =
   'inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors disabled:opacity-50';
@@ -149,7 +150,7 @@ function DesignSharePanel({
       </div>
 
       {shareQuery.isLoading ? (
-        <div className='h-16 animate-pulse rounded-lg bg-muted' />
+        <Skeleton className='h-16 rounded-lg' />
       ) : shareQuery.isError ? (
         <p className='text-xs text-muted-foreground'>
           Couldn’t load the link.{' '}

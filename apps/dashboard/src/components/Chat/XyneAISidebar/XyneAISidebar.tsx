@@ -68,6 +68,7 @@ import { useRoutedSubmit } from '../../Assistant/useRoutedSubmit';
 import { cn } from '../../../utils/classNames';
 import { type Attachment } from './components/XyneAIInputBox';
 import { XyneAIInputBox } from './components/XyneAIInputBox';
+import { Skeleton } from '@/components/ui/Skeleton';
 import {
   type SelectedChannel,
   type SelectedTicket,
@@ -2709,13 +2710,13 @@ const XyneAISidebar = ({
                   <div className='px-3 py-4'>
                     <div className='space-y-4'>
                       <div className='flex justify-end'>
-                        <div className='h-12 w-3/4 animate-pulse rounded-xl bg-muted' />
+                        <Skeleton className='h-12 w-3/4 rounded-xl' />
                       </div>
                       <div className='flex justify-start'>
                         <div className='w-full space-y-2'>
-                          <div className='h-4 animate-pulse rounded bg-muted' />
-                          <div className='h-4 w-5/6 animate-pulse rounded bg-muted' />
-                          <div className='h-4 w-4/6 animate-pulse rounded bg-muted' />
+                          <Skeleton className='h-4 rounded' />
+                          <Skeleton className='h-4 w-5/6 rounded' />
+                          <Skeleton className='h-4 w-4/6 rounded' />
                         </div>
                       </div>
                     </div>

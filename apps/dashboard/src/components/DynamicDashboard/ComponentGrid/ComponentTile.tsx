@@ -41,6 +41,7 @@ import { getRendererForType } from './renderers';
 import { formatFetchError, isVisualType, untitledFor } from './utils';
 import { ComponentPreviewDialog } from './preview';
 import { getDataSourceId } from '../../../hooks/useComponentPreview';
+import { Skeleton } from '@/components/ui/Skeleton';
 
 export interface ComponentTileData {
   id: string;
@@ -461,12 +462,12 @@ class TileBodyErrorBoundary extends ReactComponent<
 function LoadingState(): ReactElement {
   return (
     <div className='flex flex-col gap-3 h-full p-4'>
-      <div className='h-6 w-1/3 rounded bg-muted animate-pulse' />
-      <div className='flex-1 rounded bg-muted/60 animate-pulse' />
+      <Skeleton className='h-6 w-1/3 rounded' />
+      <Skeleton className='flex-1 rounded bg-muted/60' />
       <div className='flex gap-2'>
-        <div className='h-2.5 w-12 rounded bg-muted animate-pulse' />
-        <div className='h-2.5 w-12 rounded bg-muted animate-pulse' />
-        <div className='h-2.5 w-12 rounded bg-muted animate-pulse' />
+        <Skeleton className='h-2.5 w-12 rounded' />
+        <Skeleton className='h-2.5 w-12 rounded' />
+        <Skeleton className='h-2.5 w-12 rounded' />
       </div>
     </div>
   );

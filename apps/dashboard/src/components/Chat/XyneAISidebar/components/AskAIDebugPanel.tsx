@@ -57,6 +57,7 @@ import type {
   DebugEventRecord,
   FollowUpDiagnostic,
 } from '../utils/XyneAITypes';
+import { Skeleton } from '@/components/ui/Skeleton';
 
 /** Inlined from claw's `toolFormat`: deep-parse JSON-in-strings and unwrap MCP
  *  `[{type:"text",text}]` content blocks so the tree viewer expands nested
@@ -3008,8 +3009,8 @@ export function AskAIDebugPanel({
             {running && (
               <p className='text-[12px] text-xyne-fg-muted'>Waiting for debug artifacts…</p>
             )}
-            <div className='h-24 animate-pulse rounded-md bg-xyne-surface-subtle' />
-            <div className='h-72 animate-pulse rounded-md bg-xyne-surface-subtle' />
+            <Skeleton className='h-24 bg-xyne-surface-subtle' />
+            <Skeleton className='h-72 bg-xyne-surface-subtle' />
           </div>
         ) : error && !unifiedBundle ? (
           <p className='py-4 text-[13px] text-red-700 dark:text-red-300'>{error}</p>

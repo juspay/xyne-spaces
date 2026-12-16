@@ -57,7 +57,7 @@ export function RecordingsV2Skeleton(): ReactElement {
               <div key={row.id} className='flex w-full items-start gap-3 rounded-xl px-3 py-3'>
                 <div className='relative mt-0.5 shrink-0'>
                   <Skeleton className='size-11 rounded-xl' />
-                  <span className='absolute -bottom-1 -right-1 size-5 animate-pulse rounded-full bg-muted ring-2 ring-background' />
+                  <Skeleton className='absolute -bottom-1 -right-1 size-5 rounded-full ring-2 ring-background' />
                 </div>
 
                 <div className='flex min-w-0 flex-1 items-start justify-between gap-4'>

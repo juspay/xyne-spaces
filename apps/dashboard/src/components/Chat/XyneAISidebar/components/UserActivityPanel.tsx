@@ -12,6 +12,7 @@ import { AliasManager } from './AliasManager';
 import { useIntersectionObserver } from '../../../../hooks/useIntersectionObserver';
 import { usePlatform } from '../../../../hooks/usePlatform';
 import { xyneAIActor } from '../../../../machines/xyneAIMachine';
+import { Skeleton } from '@/components/ui/Skeleton';
 
 interface UserActivityPanelProps {
   isOpen: boolean;
@@ -311,10 +312,10 @@ export const UserActivityPanel = ({
               <div className='px-4 py-4 space-y-3'>
                 {Array.from({ length: 3 }, (_, i) => (
                   <div key={i} className='flex items-start gap-3'>
-                    <div className='w-4 h-4 bg-muted rounded animate-pulse shrink-0 mt-0.5' />
+                    <Skeleton className='w-4 h-4 rounded shrink-0 mt-0.5' />
                     <div className='flex-1 space-y-2'>
-                      <div className='h-4 bg-muted rounded animate-pulse w-3/4' />
-                      <div className='h-3 bg-muted rounded animate-pulse w-1/2' />
+                      <Skeleton className='h-4 rounded w-3/4' />
+                      <Skeleton className='h-3 rounded w-1/2' />
                     </div>
                   </div>
                 ))}

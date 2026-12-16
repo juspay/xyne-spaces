@@ -28,6 +28,7 @@ import {
   useSandboxTemplates,
   useSaveSandboxProfile,
 } from './useSandboxProfiles';
+import { Skeleton } from '@/components/ui/Skeleton';
 
 const KEY_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
@@ -1115,5 +1116,5 @@ export function SandboxProfileFormPage(): ReactElement {
       />
     );
   }
-  return <div className='m-8 h-40 animate-pulse rounded-xl bg-muted/30' />;
+  return <Skeleton className='m-8 h-40 rounded-xl bg-muted/30' />;
 }

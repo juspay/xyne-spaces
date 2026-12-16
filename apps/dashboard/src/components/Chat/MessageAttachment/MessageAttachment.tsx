@@ -61,6 +61,7 @@ import {
   attachmentViewerActor,
   AttachmentViewerState,
 } from '../../../machines/attachmentViewerMachine';
+import { Skeleton } from '@/components/ui/Skeleton';
 
 interface MessageAttachmentProps {
   attachment: QueryResultType<typeof queries.conversationMessagesV2>[number]['attachments'][number];
@@ -252,9 +253,9 @@ const Preview: React.FC<{
 
   if (isLoading) {
     return (
-      <div
+      <Skeleton
         className={cn(
-          'bg-muted animate-pulse flex items-center justify-center',
+          'flex items-center justify-center rounded-none',
           (isInGrid || fullSize) && 'w-full h-full',
         )}
         style={
@@ -588,12 +589,12 @@ const InlineTextFile: React.FC<{
 
   if (isLoading) {
     return (
-      <div className='max-w-2xl p-4 bg-muted rounded-lg border border-border animate-pulse'>
-        <div className='h-4 bg-accent rounded w-1/3 mb-3'></div>
+      <div className='max-w-2xl p-4 rounded-lg border border-border'>
+        <Skeleton className='h-4 rounded w-1/3 mb-3' />
         <div className='space-y-2'>
-          <div className='h-3 bg-accent rounded w-full'></div>
-          <div className='h-3 bg-accent rounded w-full'></div>
-          <div className='h-3 bg-accent rounded w-4/5'></div>
+          <Skeleton className='h-3 rounded w-full' />
+          <Skeleton className='h-3 rounded w-full' />
+          <Skeleton className='h-3 rounded w-4/5' />
         </div>
       </div>
     );
@@ -1136,7 +1137,7 @@ const InlineVideoPlayer: React.FC<{
         >
           {/* Show thumbnail on mobile or until user clicks to play on desktop */}
           {loading ? (
-            <div className='bg-muted animate-pulse flex items-center justify-center w-full h-full' />
+            <Skeleton className='flex items-center justify-center w-full h-full rounded-none' />
           ) : !hasClickedPlay || isMobile ? (
             <div
               className='relative h-full cursor-pointer'
