@@ -264,3 +264,90 @@ describe("write tool facts and the call clock", () => {
     expect(mocks.spacesFetch.mock.calls[0]![0]).toContain(`from=${1_000_000_000_000 - 3_600_000}`);
   });
 });
+
+describe("Claw Vespa tools", () => {
+  const ctx = { userId: "u1", authMode: "user" as const };
+  const run = async (name: string, args: Record<string, unknown>, answer: unknown) => {
+    mocks.spacesFetch.mockResolvedValueOnce(answer);
+    const tool = (await import("./xyne-spaces-tools.js")).tools.find((t) => t.name === name)!;
+    const result = await tool.handler(args, ctx);
+    const [path, init, , opts] = mocks.spacesFetch.mock.calls[0]!;
+    return { text: result.content.map((c: { text?: string }) => c.text ?? "").join("\n"), isError: result.isError, path, body: init?.body ? JSON.parse(init.body) : undefined, opts, result };
+  };
+  const user = (fields: Record<string, unknown>) => ({ relevance: 1, fields: { docType: "user", docId: "u9", ...fields } });
+  const bucket = (...pairs: Array<[number, number]>) => pairs.map(([key, count]) => ({ key, count }));
+
+  beforeEach(() => vi.clearAllMocks());
+
+  it("vespa-search posts the typed body, renders hits and hides values that stayed sealed", async () => {
+    const r = await run("spaces-vespa-search", { searchArea: "user", query: "ada", hits: "x", fields: ["name"] }, {
+      success: true, totalCount: 2, truncated: true, yql: "select * from sources user where ...",
+      hits: [user({ name: "Ada", email: "ada@x.io" }), user({ docId: "u8", name: "ENC:v1|k1|c2VjcmV0", email: "bob@x.io" })],
+    });
+    expect([r.path, r.opts, r.body]).toEqual(["/api/vespaSearch/claw/areas/search", { sessionFallback: false }, { searchArea: "user", query: "ada", hits: 20, offset: 0 }]);
+    expect(r.text).toContain("Found 2 result(s)");
+    expect(r.text).toContain("Ada");
+    expect(r.text).toContain("left out by the answer size limit");
+    expect(r.text).not.toContain("ENC:");
+  });
+
+  it("vespa-search renders a grouped answer and keeps the backend's refusal text", async () => {
+    const g = await run("spaces-vespa-search", { searchArea: "user", groupBy: "scopeType", hits: 0 }, {
+      success: true, hits: [], yql: "y", groups: [{ value: "PUBLIC", count: 3, hits: [user({ name: "Ada" })] }],
+    });
+    expect(g.text).toContain("--- PUBLIC (3) ---");
+    mocks.spacesFetch.mockRejectedValueOnce(new Error('Spaces API 400: {"error":"Unknown searchArea \\"x\\"."}'));
+    const tool = (await import("./xyne-spaces-tools.js")).tools.find((t) => t.name === "spaces-vespa-search")!;
+    expect((await tool.handler({ searchArea: "x" }, ctx)).content[0]).toEqual({ type: "text", text: 'vespa-search error: Unknown searchArea "x".' });
+  });
+
+  it("corpus-scan computes totals and shares from the counts", async () => {
+    const r = await run("spaces-corpus-scan", { searchArea: "message", terms: [" refund", "Refund"], bucket: "month" }, {
+      success: true, area: "message", bucket: "month", scope: { after: "01/12/2024" }, autoBounded: true,
+      terms: [{ index: 0, buckets: bucket([202412, 5], [202501, 10]) }], totals: bucket([202412, 50], [202501, 40]),
+      yql: { term: "TERM-YQL", totals: "TOTALS-YQL" },
+    });
+    expect([r.path, r.body.terms]).toEqual(["/api/vespaSearch/claw/areas/corpus-scan", ["refund"]]);
+    expect(r.text).toContain("auto-bounded to the last 24 months (after=01/12/2024)");
+    expect(r.text).toContain("TERM-YQL");
+    const json = JSON.parse(r.text.slice(r.text.indexOf("{\n")));
+    expect(json).toMatchObject({ termTotals: { refund: 15 }, windowTotal: 90, shares: { refund: { 202412: "10.00%", 202501: "25.00%" } }, scope: { after: "01/12/2024" } });
+    expect(r.result._meta?.["debug"]).toEqual({ payloads: [expect.objectContaining({ yql: "TERM-YQL" }), expect.objectContaining({ yql: "TOTALS-YQL" })] });
+  });
+
+  it("evidence-pack needs a topic, then dedupes rows, orders them oldest first and notes skipped cells", async () => {
+    const tool = (await import("./xyne-spaces-tools.js")).tools.find((t) => t.name === "spaces-evidence-pack")!;
+    expect((await tool.handler({ searchArea: "message", terms: ["a"], bucket: "year" }, ctx)).content[0]).toEqual({ type: "text", text: "evidence-pack error: evidence-pack: spec.topic is required — packs are per-topic artifacts." });
+    expect(mocks.spacesFetch).not.toHaveBeenCalled();
+    const hit = (docId: string, ts: number) => ({ relevance: 0, fields: { docType: "message", docId, text: `body ${docId}`, channelId: "ch1", createdAt: ts } });
+    const r = await run("spaces-evidence-pack", { searchArea: "message", topic: "T", terms: ["a", "b"], bucket: "year" }, {
+      success: true, area: "message", timestampField: "createdAt", perBucket: 6,
+      terms: [{ index: 0, buckets: bucket([2025, 2], [2024, 1]) }, { index: 1, buckets: bucket([2025, 1]) }],
+      fetches: [{ index: 0, bucket: 2025, hits: [hit("m2", 1_750_000_000_000), hit("m1", 1_700_000_000_000)] }, { index: 1, bucket: 2025, hits: [hit("m2", 1_750_000_000_000)] }],
+      skipped: [{ index: 0, bucket: 2024 }], yql: { census: "C", fetch: "F" },
+    });
+    const pack = JSON.parse(r.text.slice(r.text.indexOf("{\n")));
+    expect(pack.pack.map((p: { docId: string }) => p.docId)).toEqual(["m1", "m2"]);
+    expect(pack.pack[0]).toMatchObject({ date: "15/11/2023", channel: "ch1", term: "a", bucket: 2025 });
+    expect(pack.coverage).toMatchObject({ bucketsFetched: 2, bucketsSkipped: 1 });
+    expect(pack.coverage.note).toContain("oldest skipped bucket: 2024");
+    expect(pack.termTotals).toEqual({ a: 3, b: 1 });
+  });
+
+  it("user-activity-context reports a missing profile and renders the weights otherwise", async () => {
+    const miss = await run("spaces-user-activity-context", { userId: "u9" }, { success: true, profile: null });
+    expect([miss.path, miss.isError, miss.text]).toEqual(["/api/vespaSearch/claw/activity-profile?userId=u9", true, "No Vespa activity profile found for userId u9."]);
+    mocks.spacesFetch.mockReset();
+    mocks.spacesFetch.mockImplementation(async (path: string) =>
+      path.includes("activity-profile")
+        ? { success: true, profile: { name: "ENC:v1|k|c2Vj", email: "ada@x.io", channelWeights: { "channel:c1": 0.5 }, userWeights: {}, channelTimestamps: { "channel:c1": 1_700_000_000_000 }, userTimestamps: {} } }
+        : {},
+    );
+    const tool = (await import("./xyne-spaces-tools.js")).tools.find((t) => t.name === "spaces-user-activity-context")!;
+    const text = (await tool.handler({ userId: "u9" }, ctx)).content.map((c: { text?: string }) => c.text ?? "").join("\n");
+    expect(text).toContain("<ada@x.io>");
+    expect(text).toContain("channelId: c1");
+    expect(text).not.toContain("ENC:");
+    mocks.spacesFetch.mockReset();
+  });
+});
