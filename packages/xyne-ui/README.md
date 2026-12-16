@@ -73,6 +73,23 @@ shadcn's Sonner passes `theme as ToasterProps["theme"]`. `useTheme()` returns `s
 
 `next-themes` stays a dependency of the package, as shadcn generates it. Without a `ThemeProvider` its `useTheme()` returns no theme, so the Toaster falls back to `"system"` and the host passes `theme` itself (the dashboard reads its own `<html data-theme>`).
 
+### Edit to generated files: icon swap (pika instead of lucide)
+
+shadcn's components import their glyphs from `lucide-react`. Xyne's icon set is pika (`@xyne/icons`), so the package depends on `@xyne/icons` (a workspace package) and never on lucide. After every `shadcn add`, replace the lucide imports with the pika icon below, keeping every `className` as generated. `components.json` keeps `iconLibrary: "lucide"`, because shadcn has no pika option. `src/icons.test.ts` fails if any file under `src/` imports `lucide-react`.
+
+| shadcn (lucide) | Xyne (`@xyne/icons`) | Used in |
+| --- | --- | --- |
+| `CheckIcon` | `CheckTickSingle` | checkbox tick, select selected-item tick |
+| `XIcon` | `MultipleCrossCancelDefault` | dialog close |
+| `ChevronDownIcon`, `ChevronUpIcon` | `ChevronDown`, `ChevronUp` | select trigger and scroll arrows |
+| `CircleCheckIcon` | `CheckTickCircle` | toast success |
+| `InfoIcon` | `InformationCircle` | toast info |
+| `TriangleAlertIcon` | `AlertTriangle` | toast warning |
+| `OctagonXIcon` | `AlertCircle` | toast error |
+| `Loader2Icon` | `Spinner` | toast loading (with `animate-spin`) |
+
+All icons are the default `Stroke` variant, like lucide and like the dashboard's own toast icons. A host can still replace the toast icons through the Toaster's `icons` prop.
+
 ### Xyne variant edits
 
 A variant changes only when the team decides that Xyne's most used look should be the package's own. It still reads tokens only.
