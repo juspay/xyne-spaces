@@ -171,6 +171,8 @@ import {
 } from '../../../utils/board/boardFormEntityValues';
 import { resolveDisplayFormFields } from '../../../utils/board/resolveDisplayFormFields';
 import { ThreadNavigationContext } from '../../Chat/ThreadNavigationContext';
+import { Kbd } from '@xyne/ui/components/kbd';
+import { formatShortcut } from '../../../shortcuts';
 
 type SubTicketTreeMapping = QueryResultType<typeof queries.subTicketMappingsForTickets>[number];
 type SubTicketTreeSubTicket = NonNullable<SubTicketTreeMapping['subTicket']>;
@@ -4815,9 +4817,7 @@ export const TicketDetails: React.FC<TicketDetailsProps> = ({
                 </button>
                 <div className='flex-1' />
                 <span className='flex items-center gap-1.5 text-[11.5px] text-muted-foreground'>
-                  <span className='rounded-[5px] border border-border bg-background px-[5px] py-0.5 font-mono text-[11px] font-medium'>
-                    {isMacPlatform ? '⌘↵' : 'Ctrl↵'}
-                  </span>
+                  <Kbd>{formatShortcut('mod+enter', isMacPlatform)}</Kbd>
                   to save
                 </span>
               </div>

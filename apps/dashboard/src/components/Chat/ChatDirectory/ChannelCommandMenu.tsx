@@ -31,6 +31,7 @@ import {
   CheckTickSingle,
 } from '@xyne/icons';
 import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
+import { Kbd, KbdGroup } from '@xyne/ui/components/kbd';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { Channel, ChannelVisibility, isDeskChannelType, TicketPriority } from '@xyne/shared';
 import { ChannelChipIcon, resolveChipName, PRIORITY_ICON_COLOR } from './FilterChipNode';
@@ -6002,9 +6003,7 @@ const ChannelCommandMenuContent = ({
           {/* Left: Ask AI hint and the Feedback button */}
           <span className='flex items-center gap-5'>
             <span className='flex items-center gap-2.5'>
-              <span className='flex items-center justify-center px-1.5 py-1 bg-muted rounded-lg leading-none'>
-                /
-              </span>
+              <Kbd>/</Kbd>
               <span>Ask AI</span>
             </span>
             {canPostFeedback && (
@@ -6037,9 +6036,9 @@ const ChannelCommandMenuContent = ({
               )}
             <span className='flex gap-2.5 items-center'>
               <span>Open</span>
-              <span className='p-1 bg-muted rounded-lg'>
+              <Kbd>
                 <ArrowTurnDownLeft size={10} />
-              </span>
+              </Kbd>
             </span>
             {/* Navigate hint (↑↓). Shown when the selected row isn't ⌥↵-actionable — a message/
                 ticket/file/desk row, or nothing selected — so the footer always offers a next step.
@@ -6047,14 +6046,14 @@ const ChannelCommandMenuContent = ({
             {!activeItemActionable && (
               <span className='flex gap-2.5 items-center'>
                 <span>Navigate</span>
-                <span className='flex items-center gap-1'>
-                  <span className='p-1 bg-muted rounded-lg'>
+                <KbdGroup>
+                  <Kbd>
                     <ArrowUp size={10} />
-                  </span>
-                  <span className='p-1 bg-muted rounded-lg'>
+                  </Kbd>
+                  <Kbd>
                     <ArrowDown size={10} />
-                  </span>
-                </span>
+                  </Kbd>
+                </KbdGroup>
               </span>
             )}
             {/* Actions menu hint (⌥↵). Shown whenever the selected row is a user/channel — whether
@@ -6063,19 +6062,17 @@ const ChannelCommandMenuContent = ({
             {activeItemActionable && (
               <span className='flex gap-2.5 items-center'>
                 <span>Actions</span>
-                <span className='flex items-center gap-1 px-1.5 py-1 bg-muted rounded-lg leading-none'>
+                <Kbd>
                   <span>⌥</span>
                   <ArrowTurnDownLeft size={10} />
-                </span>
+                </Kbd>
               </span>
             )}
             {previewTicket ? (
               <span className='flex gap-2.5 items-center'>
-                <span className='flex gap-1'>
-                  <span className='p-1 bg-muted rounded-lg'>
-                    <ArrowLeft size={12} />
-                  </span>
-                </span>
+                <Kbd>
+                  <ArrowLeft size={12} />
+                </Kbd>
                 <span>Close</span>
               </span>
             ) : activeTab === TabType.TICKETS ||
@@ -6084,11 +6081,9 @@ const ChannelCommandMenuContent = ({
                 (isPreviewableTicketResult(hoveredResult) ||
                   isPreviewableTicketResult(keyboardSelectedResult))) ? (
               <span className='flex gap-2.5 items-center'>
-                <span className='flex gap-1'>
-                  <span className='p-1 bg-muted rounded-lg'>
-                    <ArrowRight size={12} />
-                  </span>
-                </span>
+                <Kbd>
+                  <ArrowRight size={12} />
+                </Kbd>
                 <span>Quick look</span>
               </span>
             ) : null}
