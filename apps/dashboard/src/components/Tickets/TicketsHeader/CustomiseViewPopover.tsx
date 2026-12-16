@@ -195,7 +195,6 @@ export const CustomiseViewPopover = (props: CustomiseViewPopoverProps): ReactEle
           <button
             type='button'
             aria-label='Customise view'
-            title='Customise view'
             className={cn(
               'flex size-[30px] shrink-0 items-center justify-center rounded-lg border transition-colors hover:border-muted-foreground/40 hover:text-foreground',
               open

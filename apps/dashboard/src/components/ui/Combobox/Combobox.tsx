@@ -26,8 +26,7 @@ const ComboboxItemContent = ({ item }: { item: DropdownListItemType }) => {
       side='top'
       sideOffset={8}
       delayDuration={400}
-      className='z-200'
-      providerProps={{ disableHoverableContent: true, children: undefined }}
+      zIndexClassName='z-200'
     >
       {content}
     </Tooltip>

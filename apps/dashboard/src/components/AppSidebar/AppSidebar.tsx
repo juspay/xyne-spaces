@@ -860,7 +860,6 @@ const AppSidebar = (): ReactElement => {
               <button
                 type='button'
                 aria-label='Invite people to workspace'
-                title='Invite people'
                 onClick={() => setIsInviteDialogOpen(true)}
                 data-testid='nav-invite-people'
                 data-track-category='App_Sidebar'

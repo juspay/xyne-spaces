@@ -1061,13 +1061,7 @@ export const ForwardMessageForm: React.FC<ForwardMessageFormProps> = ({
                       <span className='text-xs'>{target.name}</span>
                     </span>
                   ) : target.type === 'group_dm' && badgeTooltip ? (
-                    <Tooltip
-                      content={badgeTooltip}
-                      side='top'
-                      sideOffset={6}
-                      delayDuration={400}
-                      providerProps={{ disableHoverableContent: true, children: undefined }}
-                    >
+                    <Tooltip content={badgeTooltip} side='top' sideOffset={6} delayDuration={400}>
                       <span className='text-xs cursor-default'>{target.name}</span>
                     </Tooltip>
                   ) : (

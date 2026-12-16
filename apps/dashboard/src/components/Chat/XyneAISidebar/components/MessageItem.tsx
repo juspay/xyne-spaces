@@ -2731,18 +2731,12 @@ const ParticipantsAvatars: React.FC<{ participants: Participant[] }> = ({
 
   return (
     <Tooltip content={dropdownContent} side='top' align='start' delayDuration={200} sideOffset={4}>
-      <div
-        className='flex items-center -space-x-1.5 cursor-pointer hover:opacity-80'
-        title={`${uniqueParticipants.length} participant${uniqueParticipants.length > 1 ? 's' : ''}`}
-      >
+      <div className='flex items-center -space-x-1.5 cursor-pointer hover:opacity-80'>
         {top3.map(p => (
           <ParticipantAvatar key={p.id} participant={p} />
         ))}
         {remaining > 0 && (
-          <div
-            className='w-6 h-6 rounded-lg bg-muted ring-2 ring-background flex items-center justify-center text-xs font-medium text-muted-foreground shrink-0'
-            title={`${remaining} more participant${remaining > 1 ? 's' : ''}`}
-          >
+          <div className='w-6 h-6 rounded-lg bg-muted ring-2 ring-background flex items-center justify-center text-xs font-medium text-muted-foreground shrink-0'>
             +{remaining}
           </div>
         )}

@@ -206,7 +206,6 @@ export const ShareViewPopover = ({ viewId, viewName }: ShareViewPopoverProps): R
           <button
             type='button'
             aria-label='Share view'
-            title='Share this view'
             className={cn(
               'flex size-[30px] shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-muted hover:text-foreground',
               open ? 'bg-muted text-foreground' : 'text-foreground/80',

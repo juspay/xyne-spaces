@@ -121,7 +121,6 @@ function HeaderActionButton({
       <button
         type='button'
         aria-label={label}
-        title={label}
         onClick={onClick}
         onPointerDown={(e): void => e.stopPropagation()}
         className={cn(

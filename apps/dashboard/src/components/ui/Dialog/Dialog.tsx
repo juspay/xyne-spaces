@@ -155,7 +155,15 @@ export const Dialog = ({
             }
             onInteractOutside?.(event);
           }}
-          {...(onEscapeKeyDown && { onEscapeKeyDown })}
+          // Temporary: a hovered tooltip is open on top of the dialog, so Escape closes only the
+          // tooltip (as Radix's tooltip did). The Dialog wave replaces this with the Base UI dialog.
+          onEscapeKeyDown={event => {
+            if (document.querySelector('[data-slot="tooltip-content"][data-open]')) {
+              event.preventDefault();
+              return;
+            }
+            onEscapeKeyDown?.(event);
+          }}
           {...(onPointerDownOutside && { onPointerDownOutside })}
           data-testid={testId ?? 'dialog-content'}
           className={cn(

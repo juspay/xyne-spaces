@@ -32,9 +32,8 @@ export interface TruncatedTooltipProps extends Omit<
 /**
  * Tooltip that reveals the full value only when the text is actually cut off.
  *
- * An unclipped child renders bare, with no Radix `Root`/`Trigger` at all. Vetoing
- * via controlled `open` instead would strand the provider's `isOpenDelayedRef`,
- * costing every tooltip in the app its hover delay.
+ * An unclipped child renders bare, with no tooltip `Root`/`Trigger` at all, so it
+ * costs nothing per row and takes no part in the provider's skip-delay.
  *
  * @example
  * <TruncatedTooltip content={ticket.title}>
@@ -48,14 +47,14 @@ export const TruncatedTooltip = ({
   className,
   ...tooltipProps
 }: TruncatedTooltipProps): ReactElement => {
-  // In state, not a ref: Radix's Slot recomposes the child ref every render.
+  // In state, not a ref: the trigger recomposes the child ref every render.
   const [node, setNode] = useState<HTMLElement | null>(null);
   const [clipped, setClipped] = useState(false);
   const isOpenRef = useRef(false);
   const staleWhileOpenRef = useRef(false);
 
-  // Never un-wrap while open — dropping `Root` mid-open skips Radix's close
-  // bookkeeping. Hold the verdict and apply it on close instead.
+  // Never un-wrap while open — dropping `Root` mid-open makes the tooltip vanish
+  // without its close animation. Hold the verdict and apply it on close instead.
   const applyClipped = useCallback((next: boolean): void => {
     if (!next && isOpenRef.current) {
       staleWhileOpenRef.current = true;

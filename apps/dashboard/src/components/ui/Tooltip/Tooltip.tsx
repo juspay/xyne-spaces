@@ -1,206 +1,170 @@
 import * as React from 'react';
-import * as TooltipPrimitive from '@radix-ui/react-tooltip';
+import {
+  Tooltip as UiTooltip,
+  TooltipContent,
+  TooltipProvider as UiTooltipProvider,
+  TooltipTrigger,
+} from '@xyne/ui/components/tooltip';
+import { useOverlayZIndex } from '../../../contexts/OverlayZIndexContext';
 import { cn } from '../../../utils/classNames';
 
-export interface TooltipProps extends React.ComponentProps<typeof TooltipPrimitive.Root> {
+/**
+ * The stock tooltip sits 4px from its trigger; the Radix one this wrapper replaced
+ * sat about 10px away (Radix adds the arrow's height to `sideOffset`). Every call
+ * site's `sideOffset` is on top of that, so the swap changes nothing on screen.
+ * Set it to 0 to take the package's spacing.
+ */
+const TOOLTIP_GAP = 10;
+
+/** Above the dashboard's `z-50` dialogs and drawers, like the Radix tooltip it replaced. */
+const DEFAULT_Z_INDEX_CLASS = 'z-60';
+
+type ContentProps = React.ComponentProps<typeof TooltipContent>;
+
+interface TriggerChildProps {
+  'aria-label'?: string | undefined;
+  id?: string | undefined;
+}
+
+export interface TooltipProps {
   children: React.ReactNode;
   content: string | React.ReactNode;
+  /** Milliseconds before the tooltip opens on hover. */
   delayDuration?: number;
+  /** Ignored: the skip-delay belongs to the root `TooltipProvider`. Kept so call sites compile. */
   skipDelayDuration?: number;
-  side?: React.ComponentProps<typeof TooltipPrimitive.Content>['side'];
-  align?: React.ComponentProps<typeof TooltipPrimitive.Content>['align'];
+  /** Ignored: provider options belong to the root `TooltipProvider`. Kept so call sites compile. */
+  providerProps?: unknown;
+  side?: ContentProps['side'];
+  align?: ContentProps['align'];
   sideOffset?: number;
   alignOffset?: number;
+  /** `false` lets the tooltip sit over its trigger instead of flipping or sliding. */
   avoidCollisions?: boolean;
-  collisionBoundary?: React.ComponentProps<typeof TooltipPrimitive.Content>['collisionBoundary'];
-  collisionPadding?: React.ComponentProps<typeof TooltipPrimitive.Content>['collisionPadding'];
-  sticky?: React.ComponentProps<typeof TooltipPrimitive.Content>['sticky'];
-  hideWhenDetached?: boolean;
+  collisionPadding?: ContentProps['collisionPadding'];
   showArrow?: boolean;
+  /** Classes for the tooltip bubble, merged after the wrapper's `flex max-w-none text-balance`. */
   className?: string;
-  providerProps?: Omit<
-    React.ComponentProps<typeof TooltipPrimitive.Provider>,
-    'delayDuration' | 'skipDelayDuration'
-  >;
+  /** Classes for the arrow, for a bubble drawn in other colours. */
+  arrowClassName?: string;
+  /**
+   * Tailwind z-index class for the tooltip. Defaults to the enclosing
+   * `OverlayZIndexContext` (Cmd+K raises it), then `z-60`.
+   */
+  zIndexClassName?: string;
+  open?: boolean;
+  defaultOpen?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }
+
+/**
+ * Single shared Tooltip provider — mount ONCE at app root. Per-instance providers
+ * meant 500 channel rows = 500 providers (timers/listeners), churned on every
+ * dir↔dm mount/unmount. Each tooltip still takes its own `delayDuration`; the
+ * provider's job is the skip-delay: after one tooltip opens, the next one opens
+ * at once while the pointer moves along a row of controls.
+ */
+export const TooltipProvider = ({
+  delayDuration = 0,
+  children,
+}: {
+  delayDuration?: number;
+  children?: React.ReactNode;
+}): React.ReactElement => <UiTooltipProvider delay={delayDuration}>{children}</UiTooltipProvider>;
 
 /**
  * Tooltip Component
  *
- * A flexible tooltip component built on Radix UI Tooltip primitives.
- * Supports all Radix Tooltip APIs via props spreading.
+ * The dashboard's tooltip, drawn with `@xyne/ui`'s Tooltip (Base UI). The
+ * `content` prop API is unchanged so call sites keep their shape.
+ *
+ * - The trigger is the child itself (it must forward its props and ref to a
+ *   DOM element, as with any Radix `asChild`).
+ * - A string `content` is also set as the trigger's `aria-description`, unless
+ *   it repeats the child's `aria-label`.
+ * - Empty `content` renders the child bare.
  *
  * @example
- * // Simple usage with string content
- * <Tooltip content="This is a tooltip">
- *   <button>Hover me</button>
+ * <Tooltip content="Reply in thread">
+ *   <button aria-label="Reply in thread">…</button>
  * </Tooltip>
  *
  * @example
- * // With React element content
- * <Tooltip
- *   content={
- *     <div>
- *       <strong>Rich content</strong>
- *       <p>With multiple elements</p>
- *     </div>
- *   }
- * >
- *   <button>Hover me</button>
- * </Tooltip>
- *
- * @example
- * // Set delay duration (how long to wait before showing tooltip)
- * <Tooltip
- *   content="Delayed tooltip"
- *   delayDuration={500} // 500ms delay
- *   skipDelayDuration={300} // 300ms delay when moving between tooltips
- * >
- *   <button>Hover me</button>
- * </Tooltip>
- *
- * @example
- * // Set position (side, align, offsets)
- * <Tooltip
- *   content="Positioned tooltip"
- *   side="top" // 'top' | 'right' | 'bottom' | 'left'
- *   align="center" // 'start' | 'center' | 'end'
- *   sideOffset={8} // Distance from trigger (in pixels)
- *   alignOffset={4} // Additional offset for alignment
- * >
- *   <button>Hover me</button>
- * </Tooltip>
- *
- * @example
- * // Set collision boundary and padding
- * <Tooltip
- *   content="Collision-aware tooltip"
- *   side="bottom"
- *   avoidCollisions={true} // Auto-adjust position to avoid collisions
- *   collisionBoundary={[document.body]} // Element(s) to check collisions against
- *   collisionPadding={8} // Padding around collision boundary
- * >
- *   <button>Hover me</button>
- * </Tooltip>
- *
- * @example
- * // Controlled tooltip (programmatic control)
- * <Tooltip
- *   content="Controlled tooltip"
- *   open={isOpen}
- *   onOpenChange={setIsOpen}
- *   defaultOpen={false}
- * >
- *   <button>Click me</button>
- * </Tooltip>
- *
- * @example
- * // Complete example with all positioning options
- * <Tooltip
- *   content="Fully configured tooltip"
- *   delayDuration={300}
- *   skipDelayDuration={0}
- *   side="top"
- *   align="start"
- *   sideOffset={10}
- *   alignOffset={5}
- *   avoidCollisions={true}
- *   collisionBoundary={[document.body]}
- *   collisionPadding={8}
- *   sticky="partial" // 'always' | 'partial'
- *   hideWhenDetached={false}
- * >
- *   <button>Hover me</button>
+ * // Delay, placement, and a controlled tooltip
+ * <Tooltip content="Schedule" delayDuration={500} side="bottom" sideOffset={6} open={false}>
+ *   <button>…</button>
  * </Tooltip>
  */
-/**
- * Single shared Tooltip provider — mount ONCE at app root. Per-instance providers
- * meant 500 channel rows = 500 providers (timers/listeners), churned on every
- * dir↔dm mount/unmount. Tooltip.Root still takes delayDuration per-Root.
- */
-export const TooltipProvider = ({
-  delayDuration = 0,
-  skipDelayDuration,
-  children,
-  ...rest
-}: React.ComponentProps<typeof TooltipPrimitive.Provider>): React.ReactElement => (
-  <TooltipPrimitive.Provider
-    data-slot='tooltip-provider'
-    delayDuration={delayDuration}
-    {...(skipDelayDuration !== undefined && { skipDelayDuration })}
-    {...rest}
-  >
-    {children}
-  </TooltipPrimitive.Provider>
-);
-
 export const Tooltip = ({
   children,
   content,
   delayDuration = 0,
-  // skipDelayDuration / providerProps are provider-level — now owned by the single
-  // root <TooltipProvider>. Accepted here for source-compat but intentionally unused.
   skipDelayDuration: _skipDelayDuration,
+  providerProps: _providerProps,
   side,
   align = 'center',
   sideOffset = 0,
   alignOffset,
   avoidCollisions = true,
-  collisionBoundary,
-  collisionPadding = 0,
-  sticky = 'partial',
-  hideWhenDetached,
+  collisionPadding,
   showArrow = true,
   className,
-  providerProps: _providerProps,
-  ...rootProps
+  arrowClassName,
+  zIndexClassName,
+  open,
+  defaultOpen,
+  onOpenChange,
 }: TooltipProps): React.ReactElement => {
+  const overlayZIndex = useOverlayZIndex();
+
+  if (content === null || content === undefined || content === false || content === '') {
+    return <>{children}</>;
+  }
+
+  const child: React.ReactElement<TriggerChildProps> = React.isValidElement<TriggerChildProps>(
+    children,
+  ) ? (
+    children
+  ) : (
+    <span>{children}</span>
+  );
+
   // A trigger already labelled with the same text would be announced twice.
-  const ownLabel = React.isValidElement<{ 'aria-label'?: string }>(children)
-    ? children.props['aria-label']
-    : undefined;
+  const ownLabel = child.props['aria-label'];
   const description =
     typeof content === 'string' && content.trim().toLowerCase() !== ownLabel?.trim().toLowerCase()
       ? content
       : undefined;
 
+  // Base UI closes a tooltip a few ms after it opens when the `id` sits on the
+  // rendered element, so the id goes on the Trigger instead (same DOM result).
+  const { id } = child.props;
+
   return (
-    <TooltipPrimitive.Root data-slot='tooltip' delayDuration={delayDuration} {...rootProps}>
-      <TooltipPrimitive.Trigger asChild data-slot='tooltip-trigger' aria-description={description}>
-        {children}
-      </TooltipPrimitive.Trigger>
-      <TooltipPrimitive.Portal>
-        <TooltipPrimitive.Content
-          data-slot='tooltip-content'
-          {...(side !== undefined && { side })}
-          align={align}
-          sideOffset={sideOffset}
-          {...(alignOffset !== undefined && { alignOffset })}
-          avoidCollisions={avoidCollisions}
-          {...(collisionBoundary !== undefined && { collisionBoundary })}
-          collisionPadding={collisionPadding}
-          sticky={sticky}
-          {...(hideWhenDetached !== undefined && { hideWhenDetached })}
-          className={cn(
-            'bg-foreground text-background',
-            'animate-in fade-in-0 zoom-in-95',
-            'data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95',
-            'data-[side=bottom]:slide-in-from-top-2',
-            'data-[side=left]:slide-in-from-right-2',
-            'data-[side=right]:slide-in-from-left-2',
-            'data-[side=top]:slide-in-from-bottom-2',
-            'z-60 w-fit origin-(--radix-tooltip-content-transform-origin)',
-            'rounded-md px-3 py-1.5 text-xs text-balance',
-            className,
-          )}
-        >
-          {content}
-          {showArrow && (
-            <TooltipPrimitive.Arrow className='bg-foreground fill-foreground z-60 size-2.5 translate-y-[calc(-50%-2px)] rotate-45 rounded-[2px]' />
-          )}
-        </TooltipPrimitive.Content>
-      </TooltipPrimitive.Portal>
-    </TooltipPrimitive.Root>
+    <UiTooltip open={open} defaultOpen={defaultOpen} onOpenChange={onOpenChange}>
+      <TooltipTrigger
+        {...(id !== undefined && { id })}
+        delay={delayDuration}
+        aria-description={description}
+        render={id !== undefined ? React.cloneElement(child, { id: undefined }) : child}
+      />
+      <TooltipContent
+        {...(side !== undefined && { side })}
+        align={align}
+        sideOffset={sideOffset + TOOLTIP_GAP}
+        {...(alignOffset !== undefined && { alignOffset })}
+        {...(collisionPadding !== undefined && { collisionPadding })}
+        {...(!avoidCollisions && {
+          collisionAvoidance: { side: 'none', align: 'none', fallbackAxisSide: 'none' },
+        })}
+        positionerClassName={zIndexClassName ?? overlayZIndex ?? DEFAULT_Z_INDEX_CLASS}
+        showArrow={showArrow}
+        {...(arrowClassName !== undefined && { arrowClassName })}
+        className={cn('flex max-w-none text-balance', className)}
+      >
+        {content}
+      </TooltipContent>
+    </UiTooltip>
   );
 };
 

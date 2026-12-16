@@ -445,7 +445,6 @@ export const HoverActionsToolbar: React.FC<HoverActionsToolbarProps> = ({
               if (isDropdownOpen) handleDropdownOpenChange(false);
             }}
             disabled={action.disabled ?? false}
-            title={action.label}
             aria-label={action.label}
             aria-pressed={action.pressed}
             data-bar-glyph=''
