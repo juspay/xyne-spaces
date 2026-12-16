@@ -19,16 +19,14 @@ import {
 } from '../constants/message-rows';
 import { dayMonthOf, dayMonthYearOf } from './message-time';
 
-/** Figma "Ticket / Status": Todo dashed, In progress half full, Done full, Blocked red ring. */
-export type TicketStatusGlyph = 'todo' | 'inProgress' | 'done' | 'blocked';
-
-/** Figma "Ticket / Priority": three rising bars, `lit` of them dark; urgent lights all three red. */
-export type TicketPriorityMark = { label: string; lit: 1 | 2 | 3; isUrgent: boolean };
+/** A ticket's priority, by its name and the value its icon is drawn from. */
+export type TicketPriorityMark = { label: string; value: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL' };
 
 type TicketCardModel = {
   number: string;
   title: string;
-  status: { label: string; glyph: TicketStatusGlyph };
+  /** `value` is the ticket's statusV2 (an unknown one reads as TODO), for its icon. */
+  status: { label: string; value: string };
   priority: TicketPriorityMark | null;
   /**
    * The ticket's ETA as "15 Oct"; null when it has none. The card does not
@@ -44,27 +42,22 @@ type TicketRecordFacts = {
   eta?: number | null | undefined;
 };
 
-const STATUS_GLYPH: Readonly<Record<string, TicketStatusGlyph>> = {
-  TODO: 'todo',
-  STARTED: 'inProgress',
-  COMPLETED: 'done',
-  PAUSED: 'blocked',
-  CANCELLED: 'blocked',
-};
+const STATUSES = new Set(['TODO', 'STARTED', 'PAUSED', 'COMPLETED', 'CANCELLED']);
 
 const PRIORITY_MARK: Readonly<Record<string, TicketPriorityMark>> = {
-  LOW: { label: 'Low', lit: 1, isUrgent: false },
-  MEDIUM: { label: 'Medium', lit: 2, isUrgent: false },
-  HIGH: { label: 'High', lit: 3, isUrgent: false },
-  CRITICAL: { label: 'Urgent', lit: 3, isUrgent: true },
+  LOW: { label: 'Low', value: 'LOW' },
+  MEDIUM: { label: 'Medium', value: 'MEDIUM' },
+  HIGH: { label: 'High', value: 'HIGH' },
+  CRITICAL: { label: 'Urgent', value: 'CRITICAL' },
 };
 
-/** The status mark for a ticket's stage; an unknown one reads as to-do. */
-export function ticketStatusGlyph(statusV2: string | null | undefined): TicketStatusGlyph {
-  return STATUS_GLYPH[(statusV2 ?? '').toUpperCase()] ?? 'todo';
+/** A ticket's status for its icon; an unknown one reads as to-do. */
+export function ticketStatusValue(statusV2: string | null | undefined): string {
+  const value = (statusV2 ?? '').toUpperCase();
+  return STATUSES.has(value) ? value : 'TODO';
 }
 
-/** The priority bars for a ticket's priority; null for none or an unknown one. */
+/** A ticket's priority; null for none or an unknown one. */
 export function ticketPriorityMark(priority: string | null | undefined): TicketPriorityMark | null {
   return PRIORITY_MARK[priority ?? ''] ?? null;
 }
@@ -103,7 +96,7 @@ export function ticketCardModel(
   return {
     number: preview.ticketId,
     title: preview.title,
-    status: { label: preview.statusLabel, glyph: ticketStatusGlyph(record?.statusV2) },
+    status: { label: preview.statusLabel, value: ticketStatusValue(record?.statusV2) },
     priority: ticketPriorityMark(preview.priority),
     dueLabel: dueLabel || null,
   };

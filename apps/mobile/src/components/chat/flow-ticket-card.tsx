@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router';
-import { Calendar, NotebookText, TriangleAlert, User } from 'lucide-react-native';
+import { Calendar, NotebookText, User } from 'lucide-react-native';
 import { memo, useCallback, useState, type ReactElement } from 'react';
 import {
   ActivityIndicator,
@@ -16,14 +16,14 @@ import Avatar from '@/src/components/ui/avatar';
 import { TicketCard } from '@/src/features/chat/v3/rows/parts/TicketCard';
 import { useRecyclingState } from '@/src/features/chat/v3/rows/useRecyclingState';
 import { useUser } from '@/src/hooks/useUsers';
+import { ICON_SIZE } from '@/src/design-system/tokens';
+import { TicketPriorityIcon, TicketStatusIcon } from '@/src/ui/icons';
 import type { FlowActionButton } from '@/src/utils/flowAction';
 import type { FlowComponentLike } from '@/src/utils/flowJsonMarkdown';
 import {
   createTicketCardViewModel,
   toTicketPreview,
   type TicketCardViewModel,
-  type TicketPriority,
-  type TicketStatus,
 } from '@/src/utils/flowTicketUtils';
 import {
   buildWebTicketLinkFromIds,
@@ -40,49 +40,6 @@ export type TicketCardActions = {
   executeAction: (action: FlowAction) => Promise<unknown>;
 };
 const BUTTON_HEIGHT = 36;
-
-const STATUS_DOT_CLASS: Record<TicketStatus, string> = {
-  TODO: 'bg-ticket-status-todo',
-  STARTED: 'bg-ticket-status-started',
-  PAUSED: 'bg-ticket-status-paused',
-  CANCELLED: 'bg-ticket-status-cancelled',
-  COMPLETED: 'bg-ticket-status-completed',
-};
-
-const PRIORITY_VAR: Record<TicketPriority, string> = {
-  LOW: '--color-ticket-priority-low',
-  MEDIUM: '--color-ticket-priority-medium',
-  HIGH: '--color-ticket-priority-high',
-  CRITICAL: '--color-ticket-priority-critical',
-};
-
-const PRIORITY_BARS: Record<TicketPriority, number> = {
-  LOW: 1,
-  MEDIUM: 2,
-  HIGH: 3,
-  CRITICAL: 0,
-};
-
-const BAR_HEIGHTS = [6, 10, 14];
-
-const PriorityGlyph = ({ priority }: { priority: TicketPriority }): ReactElement => {
-  const color = useCSSVariable(PRIORITY_VAR[priority]) as string;
-  if (priority === 'CRITICAL') {
-    return <TriangleAlert size={14} color={color} strokeWidth={2} />;
-  }
-  const active = PRIORITY_BARS[priority];
-  return (
-    <View className='h-3.5 flex-row items-end gap-0.5'>
-      {BAR_HEIGHTS.map((height, index) => (
-        <View
-          key={height}
-          className='w-0.5 rounded-sm'
-          style={{ height, backgroundColor: color, opacity: index < active ? 1 : 0.25 }}
-        />
-      ))}
-    </View>
-  );
-};
 
 const Assignee = ({ assigneeId }: { assigneeId: string | undefined }): ReactElement => {
   const muted = useCSSVariable('--color-muted-text') as string;
@@ -229,11 +186,11 @@ const DraftTicketCard = ({
           </View>
           <View className='flex-row items-center gap-3'>
             <View className='flex-row items-center gap-1.5'>
-              <View className={`h-2 w-2 rounded-full ${STATUS_DOT_CLASS[viewModel.status]}`} />
+              <TicketStatusIcon status={viewModel.status} size={ICON_SIZE.sm} />
               <Text className='text-sm text-foreground'>{viewModel.statusLabel}</Text>
             </View>
             <View className='flex-row items-center gap-1.5'>
-              <PriorityGlyph priority={viewModel.priority} />
+              <TicketPriorityIcon priority={viewModel.priority} size={ICON_SIZE.sm} />
               <Text className='text-sm text-foreground'>{viewModel.priorityLabel}</Text>
             </View>
           </View>

@@ -72,6 +72,8 @@ export const coral = {
   500: '#F0716A',
   /** The accent's hue tuned to read as text on the light page. */
   600: '#c9524b',
+  /** The accent see-through, 31 of 255: a chosen tab's pill. */
+  tint: 'rgba(240, 113, 106, 0.122)',
 } as const;
 
 /** Finished, done: Figma's Container/Positive (`100`) and Text/Positive (`700`), with dark-page twins. */
@@ -94,13 +96,22 @@ export const red = {
  * what has to show the surface beneath it, like a press highlight or a shadow.
  */
 export const black = {
+  /** Raised glass's bottom hairline. */
+  2.5: 'rgba(0, 0, 0, 0.025)',
   6: 'rgba(0, 0, 0, 0.06)',
+  /** Raised glass's top hairline. */
+  7: 'rgba(0, 0, 0, 0.067)',
   12: 'rgba(0, 0, 0, 0.125)',
+  /** Raised glass's shadow. */
+  15: 'rgba(0, 0, 0, 0.15)',
   100: '#000000',
 } as const;
 
 export const white = {
   2: 'rgba(255, 255, 255, 0.016)',
+  /** Raised glass's hairlines on the dark page: the top, then the bottom. */
+  2.4: 'rgba(255, 255, 255, 0.024)',
+  2.7: 'rgba(255, 255, 255, 0.027)',
   8: 'rgba(255, 255, 255, 0.08)',
   12: 'rgba(255, 255, 255, 0.125)',
   16: 'rgba(255, 255, 255, 0.157)',

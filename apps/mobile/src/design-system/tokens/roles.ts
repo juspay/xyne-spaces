@@ -41,6 +41,9 @@ export const SEMANTIC_ROLES = [
   /** The brand colour, and the text on it. */
   'accent',
   'accent-foreground',
+  /** A quiet tint of the accent for something chosen, like a tab's pill, and the text on it. */
+  'accent-soft',
+  'accent-soft-foreground',
   /** Done, online, ready. */
   'success',
   /** Under way or needing attention. */

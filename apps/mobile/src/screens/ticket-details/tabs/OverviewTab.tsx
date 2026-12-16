@@ -6,7 +6,8 @@ import { useCSSVariable } from 'uniwind';
 
 import Avatar from '@/src/components/ui/avatar';
 import { CopyableValue } from '@/src/components/ui/copyable-value';
-import { cn } from '@/src/utils/cn';
+import { ICON_SIZE } from '@/src/design-system/tokens';
+import { TicketStatusIcon } from '@/src/ui/icons';
 import { useBubbleAccent } from '@/src/theme/useBubbleAccent';
 import type { MetaRow } from '../types';
 
@@ -14,7 +15,9 @@ type OverviewTabProps = {
   boardName: string;
   ticketShortId: string;
   title: string;
-  statusDotClass: string;
+  /** The ticket's statusV2 and how far through its board it is, for the status icon. */
+  statusV2: string | null | undefined;
+  statusProgress?: number | null | undefined;
   statusLabel: string;
   assigneeName: string;
   assigneeId?: string;
@@ -33,7 +36,8 @@ export function OverviewTab({
   boardName,
   ticketShortId,
   title,
-  statusDotClass,
+  statusV2,
+  statusProgress,
   statusLabel,
   assigneeName,
   assigneeId,
@@ -140,7 +144,7 @@ export function OverviewTab({
 
         <View className='flex-row items-center gap-2 pt-4 border-t border-ticket-overview-divider'>
           <View className='flex-row items-center gap-1.5'>
-            <View className={cn('h-2 w-2 rounded-full', statusDotClass)} />
+            <TicketStatusIcon status={statusV2} progress={statusProgress} size={ICON_SIZE.sm} />
             <Text className='text-sm font-medium text-ticket-overview-meta-text'>
               {statusLabel}
             </Text>

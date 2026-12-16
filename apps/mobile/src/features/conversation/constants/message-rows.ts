@@ -141,15 +141,8 @@ export const TICKET_ASSIGNEE_RADIUS = 7;
 /** Figma "Avatar / Unassigned": a dashed 1 outline round a 12 user icon. */
 export const TICKET_UNASSIGNED_ICON_SIZE = ICON_SIZE.xs;
 export const TICKET_TITLE_LINE_HEIGHT = TEXT_STEPS.h4.lineHeight;
-export const TICKET_STATUS_SIZE = 14;
-/** The status ring is 1.6 thick; its fill is 8 across (a half for in progress). */
-export const TICKET_STATUS_RING = 1.6;
-export const TICKET_STATUS_FILL = 8;
-/** Priority: three 3 wide bars, 2 apart, 5, 8 and 12 tall, radius 1. */
-export const TICKET_PRIORITY_BAR_WIDTH = 3;
-export const TICKET_PRIORITY_BAR_GAP = 2;
-export const TICKET_PRIORITY_BAR_HEIGHTS = [5, 8, 12] as const;
-export const TICKET_PRIORITY_BAR_RADIUS = 1;
+/** The status and priority icons on a ticket's top line. */
+export const TICKET_MARK_SIZE = ICON_SIZE.sm;
 
 /** Pull request card: radius 16 outside, a 12 white card with 12 padding, the title (`h4`, up to two lines) 4 above a `body-xs` line. */
 export const PULL_REQUEST_CARD_RADIUS = RADIUS['2xl'];

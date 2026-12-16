@@ -36,7 +36,12 @@ export const RADIUS = Object.fromEntries(
  * `palettes.ts` (dark ones are light edges, since a drop shadow barely shows
  * on a dark page).
  */
-export const SHADOW_NAMES = ['surface', 'overlay', 'field', 'glass'] as const;
+/**
+ * `glass` lifts chrome that floats over content (the header's buttons, the tab
+ * bar); `glass-raised` sets apart glass that sits on the page as a bar (the
+ * search field and tabs), where a tight edge would vanish into the page.
+ */
+export const SHADOW_NAMES = ['surface', 'overlay', 'field', 'glass', 'glass-raised'] as const;
 
 export type ShadowName = (typeof SHADOW_NAMES)[number];
 export type ShadowValues = Record<ShadowName, string>;
@@ -49,4 +54,18 @@ export type ShadowValues = Record<ShadowName, string>;
  */
 export function shadowVar(name: ShadowName): string {
   return `--spaces-shadow-${name}`;
+}
+
+/**
+ * A shadow variable as read in JS, ready for `boxShadow`. `useCSSVariable`
+ * hands it back with its lengths stripped of units (`0 0.25 3 0 #00000026`),
+ * and React Native drops a `boxShadow` whose non-zero lengths have none, so
+ * the units go back on.
+ */
+export function boxShadow(value: unknown): string {
+  // Colours keep their numbers bare: a hex, or a colour function's arguments.
+  return String(value ?? '').replace(
+    /#[\da-f]+|\([^)]*\)|(?<![\w.-])(-?\d*\.?\d+)(?![\w.%(])/gi,
+    (match, length: string | undefined) => (length === undefined ? match : `${length}px`),
+  );
 }

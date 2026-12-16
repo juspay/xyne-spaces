@@ -30,29 +30,29 @@ describe('ticketCardModel', () => {
     const model = ticketCardModel(preview, { statusV2: 'STARTED' });
     assert.equal(model.number, 'XYN-241');
     assert.equal(model.title, 'Make the payment ID once');
-    assert.deepEqual(model.status, { label: 'In progress', glyph: 'inProgress' });
-    assert.deepEqual(model.priority, { label: 'Urgent', lit: 3, isUrgent: true });
+    assert.deepEqual(model.status, { label: 'In progress', value: 'STARTED' });
+    assert.deepEqual(model.priority, { label: 'Urgent', value: 'CRITICAL' });
     assert.equal(model.dueLabel, null);
   });
 
-  it('lights one bar per priority step', () => {
-    const lit = (priority: string): number | undefined =>
-      ticketCardModel({ ...preview, priority }, null).priority?.lit;
-    assert.equal(lit('LOW'), 1);
-    assert.equal(lit('MEDIUM'), 2);
-    assert.equal(lit('HIGH'), 3);
+  it('names each priority', () => {
+    const label = (priority: string): string | undefined =>
+      ticketCardModel({ ...preview, priority }, null).priority?.label;
+    assert.equal(label('LOW'), 'Low');
+    assert.equal(label('MEDIUM'), 'Medium');
+    assert.equal(label('HIGH'), 'High');
   });
 
   it('leaves an unknown priority off and reads an unknown status as to-do', () => {
     const model = ticketCardModel({ ...preview, priority: null }, null);
     assert.equal(model.priority, null);
-    assert.equal(model.status.glyph, 'todo');
+    assert.equal(model.status.value, 'TODO');
   });
 
   it('marks finished and stopped tickets', () => {
-    assert.equal(ticketCardModel(preview, { statusV2: 'COMPLETED' }).status.glyph, 'done');
-    assert.equal(ticketCardModel(preview, { statusV2: 'PAUSED' }).status.glyph, 'blocked');
-    assert.equal(ticketCardModel(preview, { statusV2: 'CANCELLED' }).status.glyph, 'blocked');
+    assert.equal(ticketCardModel(preview, { statusV2: 'COMPLETED' }).status.value, 'COMPLETED');
+    assert.equal(ticketCardModel(preview, { statusV2: 'paused' }).status.value, 'PAUSED');
+    assert.equal(ticketCardModel(preview, { statusV2: 'CANCELLED' }).status.value, 'CANCELLED');
   });
 
   it('shows the ETA as a date', () => {

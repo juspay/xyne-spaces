@@ -27,6 +27,7 @@ import {
   type TicketDetailsController,
   type TicketDetailsScreenProps,
 } from '@/src/screens/ticket-details/use-ticket-details-controller';
+import { TicketPriorityIcon, TicketStatusIcon } from '@/src/ui/icons';
 import { SegmentedControl } from '@/src/ui/segmented-control';
 import { getUserDisplayName } from '@/src/utils/channel-utils';
 import { formatCountLabel } from '@/src/utils/countLabel';
@@ -73,14 +74,12 @@ import {
   etaNotes,
   planningRiskNotice,
   ticketPriorityMark,
-  ticketStatusGlyph,
 } from '../model/ticket-card';
 import { colorOf } from '../model/token-color';
 import { CONVERSATION_TICKET_SKIN } from '../skin';
 import { ConversationPaletteProvider } from './conversation-palette';
 import { IconButton } from './icon-button';
 import { PersonFace } from './person-face';
-import { PriorityBars, StatusGlyph } from './cards/ticket-card';
 import { FieldEditTray, openView, TicketEditTray, type FieldEdit } from './trays/ticket-edit-tray';
 
 const TABS = [
@@ -320,7 +319,10 @@ function TicketOverview({
           hint='Change status'
           onPress={edit(editors.handleOpenStatusPicker)}
         >
-          <StatusGlyph glyph={ticketStatusGlyph(ticket.ticketStatusV2)} />
+          <TicketStatusIcon
+            status={ticket.ticketStatusV2}
+            progress={ticket.statusMarks[ticket.selectedStageName ?? '']?.progress}
+          />
           <ValueText>{ticket.statusLabel}</ValueText>
         </PropertyRow>
       ) : null}
@@ -331,7 +333,7 @@ function TicketOverview({
           hint='Change priority'
           onPress={edit(editors.handleOpenPriorityPicker)}
         >
-          {priorityMark ? <PriorityBars priority={priorityMark} /> : null}
+          <TicketPriorityIcon priority={ticket.selectedPriority} />
           <ValueText empty={!priorityMark}>{priorityMark?.label ?? 'None'}</ValueText>
         </PropertyRow>
       ) : null}

@@ -23,11 +23,10 @@ import {
 import { LONG_PRESS_DELAY_MS } from '../../constants/interaction';
 import { pullRequestTitle } from '../../model/pull-request';
 import type { SmartLink, SmartLinkSegment } from '../../model/smart-link';
-import { ticketStatusGlyph } from '../../model/ticket-card';
 import { colorOf } from '../../model/token-color';
 import { FigmaIcon, GitPullRequestIcon } from '../conversation-icons';
 import { useConversationPalette } from '../conversation-palette';
-import { StatusGlyph } from './ticket-card';
+import { TicketStatusIcon } from '@/src/ui/icons';
 
 type MarkdownBodyProps = ComponentProps<typeof ConversationComposerMarkdownBody>;
 
@@ -126,7 +125,7 @@ function TicketChip({
   }
   return (
     <Chip
-      icon={<StatusGlyph glyph={ticketStatusGlyph(ticket?.statusV2)} />}
+      icon={<TicketStatusIcon status={ticket?.statusV2} />}
       kind='Ticket'
       name={ticket?.xyneId || 'Ticket'}
       detail={ticket?.title || null}

@@ -53,6 +53,7 @@
   --shadow-spaces-overlay: var(--spaces-shadow-overlay);
   --shadow-spaces-field: var(--spaces-shadow-field);
   --shadow-spaces-glass: var(--spaces-shadow-glass);
+  --shadow-spaces-glass-raised: var(--spaces-shadow-glass-raised);
 }
 
 @layer theme {
@@ -74,6 +75,8 @@
       --color-spaces-link: #c9524b;
       --color-spaces-accent: #F0716A;
       --color-spaces-accent-foreground: #ffffff;
+      --color-spaces-accent-soft: rgba(240, 113, 106, 0.122);
+      --color-spaces-accent-soft-foreground: #c9524b;
       --color-spaces-success: #3fa362;
       --color-spaces-warning: #f0a35e;
       --color-spaces-danger: #d0453b;
@@ -91,6 +94,7 @@
       --spaces-shadow-overlay: 0px 10px 28px 0px rgba(0, 0, 0, 0.12), 0px 2px 6px 0px rgba(0, 0, 0, 0.08);
       --spaces-shadow-field: 0px 1px 2px 0px rgba(0, 0, 0, 0.05);
       --spaces-shadow-glass: 0px 0.33px 1.5px 0px rgba(0, 0, 0, 0.125);
+      --spaces-shadow-glass-raised: 0px 0.25px 3px 0px rgba(0, 0, 0, 0.15);
     }
     @variant dark {
       --color-spaces-background: #181819;
@@ -109,6 +113,8 @@
       --color-spaces-link: #e07a73;
       --color-spaces-accent: #F0716A;
       --color-spaces-accent-foreground: #ffffff;
+      --color-spaces-accent-soft: rgba(240, 113, 106, 0.122);
+      --color-spaces-accent-soft-foreground: #e07a73;
       --color-spaces-success: #3fa362;
       --color-spaces-warning: #f0a35e;
       --color-spaces-danger: #d0453b;
@@ -126,6 +132,7 @@
       --spaces-shadow-overlay: 0px 0px 0px 1px rgba(255, 255, 255, 0.08), 0px 12px 32px 0px rgba(0, 0, 0, 0.55);
       --spaces-shadow-field: 0px 0px 0px 1px rgba(255, 255, 255, 0.06);
       --spaces-shadow-glass: 0px 0.33px 1.5px 0px rgba(255, 255, 255, 0.016);
+      --spaces-shadow-glass-raised: 0px 0.25px 3px 0px rgba(255, 255, 255, 0.016);
     }
   }
 }

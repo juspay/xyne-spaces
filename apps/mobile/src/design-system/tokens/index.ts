@@ -9,6 +9,7 @@ export {
   RADIUS,
   RADIUS_STEPS,
   SHADOW_NAMES,
+  boxShadow,
   shadowVar,
   type RadiusStep,
   type ShadowName,
