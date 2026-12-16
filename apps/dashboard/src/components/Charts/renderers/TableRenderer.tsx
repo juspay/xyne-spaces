@@ -27,7 +27,7 @@ import {
   useReactTable,
 } from '@tanstack/react-table';
 import type { TableData } from '@xyne/shared';
-import { Popover } from '../../../ui/Popover/Popover';
+import { Popover } from '../../ui/Popover/Popover';
 import { formatCellValue, humanize, toStr } from './utils';
 
 interface TableRendererProps {

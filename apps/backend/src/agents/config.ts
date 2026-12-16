@@ -18,7 +18,6 @@
  */
 
 import { superpositionClient, type SuperpositionContext } from '@/services/superpositionClient';
-import { config as envConfig } from '@/config/env';
 import { logger } from '@/utils/logger';
 
 // ============================================================================
@@ -51,7 +50,6 @@ const DEFAULT_SUMMARISER_MODEL = 'glm-flash-experimental';
 const DEFAULT_ATTACHMENT_SUMMARISER_MODEL = 'kimi-latest';
 const DEFAULT_DESK_SUMMARISER_MODEL = 'glm-flash-experimental';
 const DEFAULT_CLASSIFICATION_MODEL = 'glm-flash-experimental';
-const DEFAULT_DATA_SOURCE_INGEST_TABLE_LIMIT = envConfig.dataSource.ingestTableLimit;
 const DEFAULT_EMAIL_QUICK_REWRITE_MODEL = 'glm-flash-experimental';
 
 // Nudge agents defaults
@@ -109,8 +107,6 @@ const CAC_KEYS = {
   nudgeRelatedTicketModel: 'nudge_related_ticket_model_name',
   nudgeRelatedMessageModel: 'nudge_related_message_model_name',
   classificationModel: 'email_classification_model_name',
-  // Dashboard data source
-  dataSourceIngestTableLimit: 'data_source_ingest_table_limit',
   emailQuickRewriteModel: 'email_quick_rewrite_model_name',
   // Xyne AI per-tool soft token budgets
   xyneAiToolBudgetSearchRelevantContent: 'xyne_ai_tool_budget_search_relevant_content',
@@ -189,9 +185,6 @@ export class AgentsConfig {
   public readonly xyneAiHistoryCompactionTrigger: number;
   public readonly xyneAiHistoryCompactionTarget: number;
 
-  // Dashboard data-source ingest cap (UI + API + LLM prompt)
-  public readonly dataSourceIngestTableLimit: number;
-
   private constructor(
     xyneAiTracingEnabled: boolean,
     xyneAiMaskingEnabled: boolean,
@@ -217,7 +210,6 @@ export class AgentsConfig {
     xyneAiToolBudgetSearchFiles: number,
     xyneAiHistoryCompactionTrigger: number,
     xyneAiHistoryCompactionTarget: number,
-    dataSourceIngestTableLimit: number,
     releaseAiModelName: string,
     shadowTagGenerationEnabled: boolean,
     shadowTagGenerationLogEnabled: boolean,
@@ -254,7 +246,6 @@ export class AgentsConfig {
     this.xyneAiToolBudgetSearchFiles = xyneAiToolBudgetSearchFiles;
     this.xyneAiHistoryCompactionTrigger = xyneAiHistoryCompactionTrigger;
     this.xyneAiHistoryCompactionTarget = xyneAiHistoryCompactionTarget;
-    this.dataSourceIngestTableLimit = dataSourceIngestTableLimit;
     this.releaseAiModelName = releaseAiModelName;
     this.shadowTagGenerationEnabled = shadowTagGenerationEnabled;
     this.shadowTagGenerationLogEnabled = shadowTagGenerationLogEnabled;
@@ -344,9 +335,6 @@ export class AgentsConfig {
       // Extract Xyne AI history compaction thresholds
       const xyneAiHistoryCompactionTrigger = getValue<number>(CAC_KEYS.xyneAiHistoryCompactionTrigger, DEFAULT_XYNE_AI_HISTORY_COMPACTION_TRIGGER);
       const xyneAiHistoryCompactionTarget = getValue<number>(CAC_KEYS.xyneAiHistoryCompactionTarget, DEFAULT_XYNE_AI_HISTORY_COMPACTION_TARGET);
-
-      // Extract dashboard data-source ingest cap
-      const dataSourceIngestTableLimit = getValue<number>(CAC_KEYS.dataSourceIngestTableLimit, DEFAULT_DATA_SOURCE_INGEST_TABLE_LIMIT);
 
       // Check which values were actually fetched from CAC vs using defaults
       const fromCAC: string[] = [];
@@ -492,13 +480,7 @@ export class AgentsConfig {
         usingDefaults.push(CAC_KEYS.xyneAiHistoryCompactionTarget);
       }
 
-      if (CAC_KEYS.dataSourceIngestTableLimit in allConfigs) {
-        fromCAC.push(CAC_KEYS.dataSourceIngestTableLimit);
-      } else {
-        usingDefaults.push(CAC_KEYS.dataSourceIngestTableLimit);
-      }
-
-      const totalKeys = 25;
+      const totalKeys = 24;
       if (usingDefaults.length === totalKeys) {
         logger.debug('[Agents Config] All configs using DEFAULTS (not configured in CAC)', {
           xyneAiTracingEnabled: `${xyneAiTracingEnabled} (default)`,
@@ -587,7 +569,6 @@ export class AgentsConfig {
         xyneAiToolBudgetSearchFiles,
         xyneAiHistoryCompactionTrigger,
         xyneAiHistoryCompactionTarget,
-        dataSourceIngestTableLimit,
         releaseAiModelName,
         shadowTagGenerationEnabled,
         shadowTagGenerationLogEnabled,
@@ -628,7 +609,6 @@ export class AgentsConfig {
         DEFAULT_XYNE_AI_TOOL_BUDGET_SEARCH_FILES,
         DEFAULT_XYNE_AI_HISTORY_COMPACTION_TRIGGER,
         DEFAULT_XYNE_AI_HISTORY_COMPACTION_TARGET,
-        DEFAULT_DATA_SOURCE_INGEST_TABLE_LIMIT,
         DEFAULT_RELEASE_AI_MODEL,
         DEFAULT_SHADOW_TAG_GENERATION_ENABLED,
         DEFAULT_SHADOW_TAG_GENERATION_LOG_ENABLED,
@@ -670,7 +650,6 @@ export class AgentsConfig {
       DEFAULT_XYNE_AI_TOOL_BUDGET_SEARCH_FILES,
       DEFAULT_XYNE_AI_HISTORY_COMPACTION_TRIGGER,
       DEFAULT_XYNE_AI_HISTORY_COMPACTION_TARGET,
-      DEFAULT_DATA_SOURCE_INGEST_TABLE_LIMIT,
       DEFAULT_RELEASE_AI_MODEL,
       DEFAULT_SHADOW_TAG_GENERATION_ENABLED,
       DEFAULT_SHADOW_TAG_GENERATION_LOG_ENABLED,

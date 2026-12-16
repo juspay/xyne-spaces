@@ -47,7 +47,7 @@ const log = createLogger("app-connectors-internal");
 /**
  * Claw's own plumbing, not services a user connected. Each one short-circuits
  * in lib/credentials-loader.ts to a credential the user never handed over:
- *  - xyne-spaces / xyne-dashboard: the viewer's LIVE Spaces
+ *  - xyne-spaces: the viewer's LIVE Spaces
  *    session — exposing them would give an app a second, ungated route into
  *    Spaces that bypasses the /api/sdk gateway;
  *  - xyne-spaces-app-tools: an agent's bot app token;
@@ -55,7 +55,6 @@ const log = createLogger("app-connectors-internal");
  */
 const PLATFORM_INTERNAL_TYPES = new Set<string>([
   "xyne-spaces",
-  "xyne-dashboard",
   "xyne-spaces-app-tools",
   ...EXTRA_CONNECTORS.platformInternalTypes,
 ]);

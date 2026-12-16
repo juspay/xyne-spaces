@@ -283,12 +283,6 @@ const DashboardCreation = lazy(() => import('./DashboardCreation/DashboardCreati
 const QueryDashboardScreen = lazy(
   () => import('../components/AnalyticsDashboard/QueryDashboardScreen'),
 );
-const DynamicDashboardPanel = lazy(() =>
-  import('../components/DynamicDashboard').then(m => ({ default: m.DynamicDashboardPanel })),
-);
-const DynamicDashboardScreen = lazy(() =>
-  import('../components/DynamicDashboard').then(m => ({ default: m.DynamicDashboardScreen })),
-);
 const RCADetailScreen = lazy(() => import('./RCAScreen/RCAScreen.tsx'));
 const RCAListScreen = lazy(() => import('./RCAScreen/RCAListScreen.tsx'));
 const StreamsScreen = lazy(() => import('../components/Streams/StreamsScreen'));
@@ -1857,21 +1851,6 @@ export const router = createBrowserRouter([
                     <QueryDashboardScreen />
                   </ResourceProtectedRoute>
                 ),
-              },
-              {
-                path: 'dashboards',
-                element: (
-                  <ResourceProtectedRoute resourceName='ANALYTICS'>
-                    <DynamicDashboardPanel />
-                  </ResourceProtectedRoute>
-                ),
-                children: [
-                  { index: true, element: null },
-                  {
-                    path: ':dashboardId',
-                    element: <DynamicDashboardScreen />,
-                  },
-                ],
               },
               {
                 path: 'support',

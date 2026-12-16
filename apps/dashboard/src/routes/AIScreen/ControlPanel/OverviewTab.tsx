@@ -18,7 +18,7 @@ import { Table, type ColumnDef } from '@/components/ui/Table';
 import { Tooltip as HoverTip } from '@/components/ui/Tooltip';
 import { MetricsCard } from '@/components/ClawAgents/metrics/MetricsCard';
 import { Hero } from '@/components/ClawAgents/metrics/MetricsOverview';
-import { ChartTooltip } from '@/components/DynamicDashboard/ComponentGrid/renderers/ChartTooltip';
+import { ChartTooltip } from '@/components/Charts/renderers/ChartTooltip';
 import {
   CHART_GRID_DASH,
   CHART_LEGEND_HEIGHT,
@@ -27,7 +27,7 @@ import {
   CHART_MARGIN,
   CHART_TOOLTIP_WRAPPER_STYLE,
   CHART_XAXIS_MIN_TICK_GAP,
-} from '@/components/DynamicDashboard/ComponentGrid/renderers/constants';
+} from '@/components/Charts/renderers/constants';
 import { useUsageSeries } from '@/hooks/useClawUsage';
 import type {
   RateGroup,

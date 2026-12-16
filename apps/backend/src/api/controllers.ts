@@ -2,7 +2,6 @@ import { TestFixturesController } from '@/controllers/testFixturesController';
 import { TestAuthController } from '@/controllers/testAuthController';
 import { EmailController } from '@/controllers/emailController';
 import { DeskTagsConfigController } from '@/controllers/deskTagsConfigController';
-import { DashboardController } from '@/controllers/dashboardController';
 /**
  * Every controller, in one place, so the routes file (and anything else) imports them from here.
  */
@@ -141,7 +140,6 @@ export { TicketMigrationController } from '@/controllers/ticketMigrationControll
 export { ingestWebhook, ingestWebhookCheck, listChannelSources, refetchChannelSources } from '@/api/external-source-sync/external-source-sync.controller';
 export { authCallback, connect, connectChannelEmailWorkspace, connectChannelEmailWorkspaceInit, connectInit, connectRecordingDocInit, connectRecordingEmailInit, connectWorkspace, connectWorkspaceInit } from '@/integrations/routes/google-auth';
 export { confirmTag, createConfig, createTag, deleteConfig, deleteTag, getCategoriesCatalog, getConfig as getConfig_tags, getTagsByIds, getUniqueTagValues, listConfigs, listTags, setManualTags, updateConfig, updateTag } from '@/tags/controller';
-export const dashboards = new DashboardController();
 
 export const deskTags = new DeskTagsConfigController();
 
@@ -150,7 +148,6 @@ export const email = new EmailController();
 export const testAuthController = new TestAuthController();
 
 export const testFixturesController = new TestFixturesController();
-export { addComponent, dashboardDrillResult, dashboardRunQuery, getTableSchema, listSchema, removeComponent, setMeta, updateComponent } from '@/api/dashboard/claw/claw.controller';
 export { listClawDesks, queryDeskMetrics } from '@/api/desk-metrics/claw/claw.controller';
 export { clawChannelInfo, clawListChannels } from '@/api/channels/claw/claw.controller';
 export { clawAttachmentsFromConversation, clawBoardFields, clawBulkTags, clawCanvasFromThread, clawFlowGroupBacklog, clawFlowGroupSkip, clawFlowRunExportPdf, clawKanbanCounts, clawKanbanTrackCounts, clawLatestEmailTags, clawMerge, clawMyBoardIds, clawReleaseReportPublish, clawUnmerge, clawUpdateTicket, clawWorkflowMetrics, clawCreateTicket, clawListTickets, clawTicketRefs, clawGetTicket } from '@/api/tickets/claw/claw.controller';

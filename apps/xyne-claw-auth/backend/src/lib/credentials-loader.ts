@@ -119,7 +119,6 @@ async function subagentInstanceFor(
  */
 export const AMBIENT_USER_CREDENTIAL_SERVER_TYPES = new Set([
   "xyne-spaces",
-  "xyne-dashboard",
 ]);
 
 /**
@@ -163,7 +162,7 @@ async function resolveSpacesAppToolsWorkspaceId(
 }
 
 /** Synthesize EffectiveCredentials for the Spaces-session-backed server types
- *  (xyne-spaces, xyne-dashboard): the run's agent acting for the user through
+ *  (xyne-spaces): the run's agent acting for the user through
  *  the agent's app token (lib/spaces-agent-client.ts). The agent is the
  *  `agentSlug` in scope, in `agentOrgId` (else the user's org). Returns null
  *  with no agent in scope or when Spaces won't let the agent act for the user.
@@ -236,18 +235,6 @@ export async function loadEffectiveCredentials(
     return loaded ? { source: "user", connectionId: userConn.id, ...loaded, isUserOwned: true } : null;
   }
 
-  // xyne-dashboard: the dashboard-ai agent's dedicated server. Same
-  // live-session synthesis as xyne-spaces, but it must short-circuit BEFORE
-  // the agent-pin cascade: the seeded AgentMcpConnection row (needed so
-  // /mcp/tools lists the server for the agent) carries EMPTY creds by design,
-  // and returning those would spawn the child with no url/token.
-  if (serverType === "xyne-dashboard") {
-    const live = await liveSpacesCredentials(userId, workspaceHint, agentSlug, agentOrgId);
-    if (live) return live;
-    log.info(`[creds-loader] xyne-dashboard userId=${userId} agent=${agentSlug ?? "(none)"} → no Spaces agent auth`);
-    return null;
-  }
-
   // xyne-spaces-app-tools: resolved HERE, before the agent-pin cascade. The
   // adapter declares credentialFields: [] — there is no per-user or per-agent
   // secret to store — but an AgentMcpConnection row is still seeded for the
@@ -255,7 +242,7 @@ export async function loadEffectiveCredentials(
   // EMPTY creds by design. Resolving it through the cascade would spawn the
   // child with no url and no token, and every Spaces call (including
   // apps-send-message) fails with "Spaces base URL is not configured".
-  // Same short-circuit, same reason, as xyne-dashboard above.
+  // Short-circuits before the agent-pin cascade (see liveSpacesCredentials).
   //
   // The MCP server runs as the AGENT'S bot (a short-lived bot token for the
   // agent in this workspace; lib/spaces-bot.ts).
@@ -457,7 +444,7 @@ export async function loadEffectiveCredentials(
     return null;
   }
 
-  // Spaces-session servers (xyne-spaces, xyne-dashboard): ONLY the run's agent
+  // Spaces-session servers (xyne-spaces): ONLY the run's agent
   // as its bot (the agent's app token). No cached copy of the
   // user's Spaces credentials (userMcpConnection) and no global fallback: if
   // no agent is in scope or Spaces won't let it act for the user, there is no

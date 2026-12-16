@@ -18,8 +18,8 @@ import {
   YAxis,
 } from 'recharts';
 import type { ChartProps } from '@xyne/shared';
-import { ChartTooltip } from '../../DynamicDashboard/ComponentGrid/renderers/ChartTooltip';
-import { CHART_GRID_DASH } from '../../DynamicDashboard/ComponentGrid/renderers/constants';
+import { ChartTooltip } from '../../Charts/renderers/ChartTooltip';
+import { CHART_GRID_DASH } from '../../Charts/renderers/constants';
 
 const CHART_MARGIN = { top: 8, right: 8, left: 0, bottom: 0 } as const;
 const Y_AXIS_WIDTH = 32;

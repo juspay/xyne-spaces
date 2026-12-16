@@ -1,6 +1,6 @@
 /**
  * Jenkins MCP server — standalone process spawned by the jenkins adapter.
- * Same skeleton as xyne-dashboard-server; serves the Jenkins CI toolset
+ * Same skeleton as xyne-spaces-app-tools-server; serves the Jenkins CI toolset
  * (see jenkins-tools.ts).
  *
  * Reads JENKINS_BASE_URL, JENKINS_JOB_PATH, JENKINS_USERNAME and

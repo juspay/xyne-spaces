@@ -13,7 +13,6 @@ import {
   FileText,
   CalendarTimer,
   Globe,
-  GridDashboard01,
   SwapArrowHorizontal,
   Grid02,
   QuestionMarkCircle,
@@ -358,13 +357,6 @@ export const NAVIGATION_ITEMS: NavigationItem[] = [
     label: 'Knowledge Base',
     description: 'Files and folders Ask AI can search',
     icon: Notebook,
-    popout: true,
-  },
-  {
-    path: '/dashboards',
-    label: 'Dashboards',
-    description: 'Charts and reports built from data sources',
-    icon: GridDashboard01,
     popout: true,
   },
   {

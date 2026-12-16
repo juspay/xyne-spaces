@@ -1,6 +1,6 @@
 import { memo, type ReactElement } from 'react';
 import { QueryVisualizationType } from '@xyne/shared';
-import { getRendererForType } from '../../DynamicDashboard/ComponentGrid/renderers';
+import { getRendererForType } from '../../Charts/renderers';
 import { parseChartJSON, chartMinContentWidth } from './ChartBlock.utils';
 import type { ChartBlockProps } from './ChartBlock.types';
 

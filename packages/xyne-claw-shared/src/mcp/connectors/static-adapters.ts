@@ -3,7 +3,6 @@ import { grafanaAdapter } from "./adapters/grafana.js";
 import { bitbucketAdapter } from "./adapters/bitbucket.js";
 import { kibanaAdapter } from "./adapters/kibana.js";
 import { xyneSpacesAdapter } from "./adapters/xyne-spaces.js";
-import { xyneDashboardAdapter } from "./adapters/xyne-dashboard.js";
 import { figmaAdapter } from "./adapters/figma.js";
 import { sequencethinkingAdapter } from "./adapters/sequentialthinking.js";
 import { githubAdapter } from "./adapters/github.js";
@@ -60,7 +59,6 @@ export const STATIC_ADAPTERS: Record<string, McpAdapter> = {
   bitbucket: bitbucketAdapter,
   kibana: kibanaAdapter,
   "xyne-spaces": xyneSpacesAdapter,
-  "xyne-dashboard": xyneDashboardAdapter,
   google: googleAdapter,
   microsoft: microsoftAdapter,
   figma: figmaAdapter,

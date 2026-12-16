@@ -1,10 +1,7 @@
 import { QueryVisualizationType } from '@xyne/shared';
-import { getRendererForType } from '../../DynamicDashboard/ComponentGrid/renderers';
-import {
-  CHART_XAXIS_MIN_TICK_GAP,
-  CHART_YAXIS_WIDTH,
-} from '../../DynamicDashboard/ComponentGrid/renderers/constants';
-import { formatTimeTick } from '../../DynamicDashboard/ComponentGrid/renderers/utils';
+import { getRendererForType } from '../../Charts/renderers';
+import { CHART_XAXIS_MIN_TICK_GAP, CHART_YAXIS_WIDTH } from '../../Charts/renderers/constants';
+import { formatTimeTick } from '../../Charts/renderers/utils';
 import type { ChartBlockPayload } from './ChartBlock.types';
 
 // Approximate rendered width of one character at CHART_TICK_STYLE

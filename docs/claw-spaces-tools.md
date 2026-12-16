@@ -1,6 +1,6 @@
 # Spaces tools in Claw: the call record loop
 
-Claw agents read and write Xyne Spaces through three MCP servers: `xyne-spaces`, `xyne-dashboard`
+Claw agents read and write Xyne Spaces through two MCP servers: `xyne-spaces`
 and `xyne-spaces-app-tools` (`SPACES_SERVERS` in
 `packages/xyne-claw-shared/src/mcp/spaces-tools/servers.ts`). Their tools run in the Claw MCP
 service (`apps/xyne-claw-mcp-service`), in its own process. Claw's data plane (the private

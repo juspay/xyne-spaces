@@ -35,7 +35,6 @@ const EXACT_MODULES = new Set([
   '/knowledge-base',
   '/analytics',
   '/analytics-dashboard',
-  '/dashboards',
   '/projects',
   '/team-intelligence',
   '/user-groups',

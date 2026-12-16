@@ -6,7 +6,6 @@ export const PATH_TO_RESOURCE: Record<string, string> = {
   '/support': 'SUPPORT',
   '/sdlc': 'SDLC',
   '/analytics': 'ANALYTICS',
-  '/dashboards': 'ANALYTICS',
   '/listProjects': 'LISTPROJECTS',
   '/forms': 'FORMS',
   '/projects': 'TICKETS',

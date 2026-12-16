@@ -622,7 +622,6 @@
       "apps/dashboard/src/components/ClawAgents/**",
       "apps/dashboard/src/components/ClawDeviceApproval/**",
       "apps/dashboard/src/components/ClawDevices/**",
-      "apps/dashboard/src/components/DynamicDashboard/**",
       "apps/dashboard/src/components/Legal/**",
       "apps/dashboard/src/components/Notetaker/**",
       "apps/dashboard/src/components/NotionOrganisePage/**",
