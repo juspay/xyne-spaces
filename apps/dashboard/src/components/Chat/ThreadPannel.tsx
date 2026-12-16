@@ -1661,7 +1661,7 @@ export const ThreadMessages = ({
                 }
                 customTitle={customTitle}
                 placeholder={discussionTitle || 'Thread message'}
-                multiline={headerShowsTitle || (!!customTitle && !isTicketThread)}
+                multiline={headerShowsTitle}
                 editable={canRenameThread && !!derivedConversationId}
                 className='text-[17px] font-semibold overflow-hidden min-w-0'
               />
@@ -2155,9 +2155,7 @@ export const ThreadMessages = ({
                     }
                     customTitle={customTitle}
                     placeholder={discussionTitle || 'Thread message'}
-                    multiline={
-                      !simpleView && (headerShowsTitle || (!!customTitle && !isTicketThread))
-                    }
+                    multiline={!simpleView && headerShowsTitle}
                     editable={canRenameThread && !simpleView && !!derivedConversationId}
                     className='text-[17px] font-semibold overflow-hidden min-w-0 text-foreground first:ml-1.5'
                   />

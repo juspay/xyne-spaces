@@ -88,7 +88,7 @@ export const ThreadTitle = memo(function ThreadTitle({
       <button
         type='button'
         onClick={() => setIsEditing(true)}
-        title={multiline ? `${text}\n\nClick to rename` : 'Click to rename'}
+        title={`${text}\n\nClick to rename`}
         aria-label={`Rename thread: ${text}`}
         data-track-category='THREAD_PANEL'
         data-track-name='RENAME_THREAD'
