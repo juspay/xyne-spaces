@@ -102,11 +102,12 @@ const plainText = (v: unknown): string[] =>
   : v && typeof v === 'object' ? Object.entries(v).flatMap(([k, x]) => (k === 'text' && typeof x === 'string' ? [x] : plainText(x)))
   : [];
 const textOf = (blocks: unknown[]) => plainText(blocks).join(' ').replace(/\s+/g, ' ').trim();
-// every key=value but the text, which textOf covers (the editor merges text runs)
+// every key=value but the text, which textOf covers (the editor merges text runs). jsonb stores an
+// undefined array item (a table's unset column width) as null, the editor gives it back as undefined.
 const valuesOf = (v: unknown, key = ''): string[] =>
   Array.isArray(v) ? v.flatMap(x => valuesOf(x, key))
   : v && typeof v === 'object' ? Object.entries(v).flatMap(([k, x]) => valuesOf(x, k))
-  : key === 'text' || key === 'content' ? [] : [`${key}=${JSON.stringify(v)}`];
+  : key === 'text' || key === 'content' ? [] : [`${key}=${JSON.stringify(v ?? null)}`];
 
 /** The editor round trip drops what it does not know (an unknown block type or prop), and verify would pass on both sides. */
 function checkText(blocks: unknown[], step: Step): void {
