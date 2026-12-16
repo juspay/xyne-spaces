@@ -455,6 +455,7 @@ export async function drainGroupInScope(
   let offset = 0;
   let stoppedEarly = false;
   let rescored = false;
+  let overCapacity = false;
   let hasMorePages = true;
 
   while (hasMorePages && !stoppedEarly) {
@@ -475,7 +476,6 @@ export async function drainGroupInScope(
       }
       kept++;
       const context = readAutoAssignContext(contexts[index]);
-  let overCapacity = false;
 
       try {
         let ticket = await readTicket(ticketId);
@@ -544,6 +544,7 @@ export async function drainGroupInScope(
         }
         if (claim.outcome === 'over-capacity') {
           skippedPools.add(pool);
+          overCapacity = true;
           logger.info(`${TAG} Picked ${claim.userId} for ticket ${ticketId} but their live load is at maxWorkload; its pool waits`);
           await syncUserWorkloadAllBoards(claim.userId, group.id, actorId).catch(error =>
             logger.error(`${TAG} Workload sync failed for user ${claim.userId}:`, error),
@@ -557,6 +558,9 @@ export async function drainGroupInScope(
         await removeQueueEntry(group.id, ticketId).catch(error =>
           logger.error(`${TAG} Failed to remove claimed ticket ${ticketId} from the queue:`, error),
         );
+        await syncUserWorkload(claim.userId, group.id, ticket.boardId, actorId).catch(error =>
+          logger.error(`${TAG} Workload sync failed for user ${claim.userId}:`, error),
+        );
 
         try {
           await processSideEffectJobsInWorkspace(
@@ -564,7 +568,6 @@ export async function drainGroupInScope(
             [
               {
                 entityType: 'tickets',
-          overCapacity = true;
                 entityId: ticketId,
                 operation: 'update',
                 args: { id: ticketId, assignedTo: claim.userId },
@@ -578,9 +581,6 @@ export async function drainGroupInScope(
             logger.error(`${TAG} Workload sync failed for user ${claim.userId}:`, error),
           );
         }
-        await syncUserWorkload(claim.userId, group.id, ticket.boardId, actorId).catch(error =>
-          logger.error(`${TAG} Workload sync failed for user ${claim.userId}:`, error),
-        );
 
         const assigned = await prisma.ticket.findUnique({ where: { id: ticketId } });
         if (!assigned) continue;
