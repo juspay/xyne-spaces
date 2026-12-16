@@ -35,13 +35,15 @@ export function SharedArtifactPanel(props: SharedArtifactPanelProps): ReactEleme
 }
 
 function SharedArtifactPanelInner({
+  panelKey,
   conversationId,
   openRequest,
+  linkRequest,
   onCollapse,
 }: SharedArtifactPanelProps): ReactElement {
   registerArtifactCommentStore();
-  const panel = useSharedArtifactPanelTabs(conversationId);
-  const { tabs, activeTab, openArtifact, prune } = panel;
+  const panel = useSharedArtifactPanelTabs(panelKey);
+  const { tabs, activeTab, openArtifact, openLink, prune } = panel;
   const { artifacts, isLoading, isError } = useConversationArtifacts(conversationId);
   const reviewGuide = useReviewGuide(artifacts);
   const artifactsById = useMemo(
@@ -60,6 +62,13 @@ function SharedArtifactPanelInner({
     if (requestSeq === null || !requestArtifactId) return;
     openArtifact(requestArtifactId);
   }, [requestSeq, requestArtifactId, openArtifact]);
+
+  const linkSeq = linkRequest?.seq ?? null;
+  const linkUrl = linkRequest?.url ?? null;
+  useEffect(() => {
+    if (linkSeq === null || !linkUrl) return;
+    openLink(linkUrl);
+  }, [linkSeq, linkUrl, openLink]);
 
   const [maximized, setMaximized] = useState(false);
   const coverage = usePageCoverage();
@@ -140,6 +149,7 @@ function SharedArtifactPanelInner({
           artifacts={artifacts}
           isLoading={isLoading}
           isError={isError}
+          showConversationItems={conversationId !== null}
           onOpenArtifact={artifactId => panel.openArtifact(artifactId, tab.id)}
           onOpenBrowser={url => panel.openBrowser(url, tab.id)}
         />

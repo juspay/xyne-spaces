@@ -11,6 +11,7 @@ import {
   newTabId,
   openArtifactTab,
   openBrowserTab,
+  openLinkTab,
   openHomeTab,
   pruneArtifactTabs,
   readPanelTabs,
@@ -29,6 +30,7 @@ export interface SharedArtifactPanelTabs {
   openHome: () => void;
   openArtifact: (artifactId: string, inTabId?: string) => void;
   openBrowser: (url: string | null, inTabId?: string) => void;
+  openLink: (url: string) => void;
   setBrowserUrl: (tabId: string, url: string) => void;
   activate: (tabId: string) => void;
   close: (tabId: string) => void;
@@ -71,6 +73,10 @@ export function useSharedArtifactPanelTabs(conversationId: string): SharedArtifa
       update(state => openBrowserTab(state, url, newTabId(), inTabId)),
     [update],
   );
+  const openLink = useCallback(
+    (url: string) => update(state => openLinkTab(state, url, newTabId())),
+    [update],
+  );
   const setBrowserUrl = useCallback(
     (tabId: string, url: string) => update(state => setBrowserTabUrl(state, tabId, url)),
     [update],
@@ -102,6 +108,7 @@ export function useSharedArtifactPanelTabs(conversationId: string): SharedArtifa
     openHome,
     openArtifact,
     openBrowser,
+    openLink,
     setBrowserUrl,
     activate,
     close,

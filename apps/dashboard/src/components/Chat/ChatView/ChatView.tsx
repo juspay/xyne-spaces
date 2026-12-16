@@ -20,9 +20,13 @@ import { ThreadSummary } from '../Summary';
 import { ThreadMessages } from '../ThreadPannel';
 import ThreadArtifactsPane from '../ThreadArtifactsPane/ThreadArtifactsPane';
 import {
+  announceThreadLink,
+  channelPanelKey,
   setThreadArtifactsNarrowLayout,
   useThreadArtifactsPane,
 } from '../../../hooks/useThreadArtifactsPane';
+import { registerArtifactLinkOpener } from '../../../utils/artifactOpenMode';
+import { isStandaloneWindow } from '../../../utils/electronApp';
 import { useZero } from '../../../hooks/useZero';
 import { ChannelScopeType, isDeskChannelType } from '@xyne/shared';
 import { useAuthContextValues } from '../../../hooks/useAuth';
@@ -210,6 +214,11 @@ const ChatView = (): ReactElement => {
   const threadArtifactsPane = useThreadArtifactsPane(isFocusThread ? conversationId : null);
   const showThreadArtifacts = isFocusThread && threadArtifactsPane.isOpen && !!conversationId;
   const isProfileActive = !!userId;
+  const channelPaneKey = channelId && !isThreadActive ? channelPanelKey(channelId) : null;
+  const channelPane = useThreadArtifactsPane(channelPaneKey);
+  const otherSecondaryActive =
+    isCanvasActive || isProfileActive || isGroupPanelOpen || isExternalChatActive;
+  const showChannelPane = !!channelPaneKey && channelPane.isOpen && !otherSecondaryActive;
   const isThreadProfileActive = isThreadActive && isProfileActive;
   // Deactivated-user profile: reached from Cmd+K's fallback when the target
   // has no prior DM. Render the profile route full-viewport (like the
@@ -228,7 +237,8 @@ const ChatView = (): ReactElement => {
     // Disabled (LLM)
     // isChannelSummaryActive ||
     isGroupPanelOpen ||
-    isExternalChatActive;
+    isExternalChatActive ||
+    showChannelPane;
   const { isNarrower: isNarrowView, isMeasured: isSecondaryPanelMeasured } = useIsNarrowerThan(
     chatViewContainerRef,
     900,
@@ -249,6 +259,46 @@ const ChatView = (): ReactElement => {
   }, [isFocusThread, isSecondaryPanelMeasured, isNarrowView]);
 
   const shouldStack = isNarrowView || shouldStackThreadFromParent;
+
+  const canFocusThread =
+    !isMobile &&
+    !isStandaloneWindow() &&
+    !shouldStackThreadFromParent &&
+    !searchParams.get('ticketId');
+  const linkTakesThread =
+    !!conversationId &&
+    !isThreadProfileActive &&
+    !isThreadSummaryActive &&
+    (isFocusThread || canFocusThread);
+  useEffect(() => {
+    if (!channelId) return undefined;
+    return registerArtifactLinkOpener(url => {
+      if (conversationId) {
+        if (!linkTakesThread) return false;
+        if (!isFocusThread) {
+          const params = new URLSearchParams(location.search);
+          params.set('focusThread', '1');
+          void navigate(`${location.pathname}?${params.toString()}${location.hash}`);
+        }
+        announceThreadLink(conversationId, url);
+        return true;
+      }
+      if (!channelPaneKey || otherSecondaryActive) return false;
+      announceThreadLink(channelPaneKey, url);
+      return true;
+    });
+  }, [
+    channelId,
+    conversationId,
+    channelPaneKey,
+    linkTakesThread,
+    isFocusThread,
+    otherSecondaryActive,
+    location.pathname,
+    location.search,
+    location.hash,
+    navigate,
+  ]);
 
   // Percentages — bare numbers are read as pixels by react-resizable-panels.
   const defaultConversationPannelSize = '50%';
@@ -344,6 +394,7 @@ const ChatView = (): ReactElement => {
                 minSize={minArtifactsPanelSize}
               >
                 <ThreadArtifactsPane
+                  paneKey={conversationId}
                   conversationId={conversationId}
                   onCollapse={threadArtifactsPane.close}
                 />
@@ -354,6 +405,7 @@ const ChatView = (): ReactElement => {
         {showThreadArtifacts && isNarrowView && conversationId && (
           <div className='absolute inset-0 bg-background z-10 rounded-2xl animate-slide-in-from-right'>
             <ThreadArtifactsPane
+              paneKey={conversationId}
               conversationId={conversationId}
               onCollapse={threadArtifactsPane.close}
               closeOnEscape
@@ -412,28 +464,36 @@ const ChatView = (): ReactElement => {
 
   // Secondary panel content — defined once, reused for both overlay and
   // side-by-side layouts so there is no JSX duplication.
-  const secondaryPanelContent = isExternalChatActive ? (
-    <CallExternalChatPanel callExternalId={externalChatCallId} />
-  ) : isCanvasActive ? (
-    <CanvasScreen
-      canvasId={canvasId}
-      isFullscreen={isCanvasFullscreen}
-      onToggleFullscreen={toggleCanvasFullscreen}
-      onClose={handleCloseCanvas}
-    />
-  ) : (
-    // Disabled (LLM)
-    // ) : isChannelSummaryActive ? (
-    //   <ChannelSummary
-    //     channelId={channelId ?? ''}
-    //     channelName={channel?.['name'] || 'channel'}
-    //     {...(channel?.scopeType && { scopeType: channel.scopeType as string })}
-    //     dateFrom={channelSummaryParams.dateFrom}
-    //     dateTo={channelSummaryParams.dateTo}
-    //     onClose={handleCloseChannelSummary}
-    //   />
-    <Outlet />
-  );
+  const secondaryPanelContent =
+    showChannelPane && channelPaneKey ? (
+      <ThreadArtifactsPane
+        paneKey={channelPaneKey}
+        conversationId={null}
+        onCollapse={channelPane.close}
+        closeOnEscape={shouldStack}
+      />
+    ) : isExternalChatActive ? (
+      <CallExternalChatPanel callExternalId={externalChatCallId} />
+    ) : isCanvasActive ? (
+      <CanvasScreen
+        canvasId={canvasId}
+        isFullscreen={isCanvasFullscreen}
+        onToggleFullscreen={toggleCanvasFullscreen}
+        onClose={handleCloseCanvas}
+      />
+    ) : (
+      // Disabled (LLM)
+      // ) : isChannelSummaryActive ? (
+      //   <ChannelSummary
+      //     channelId={channelId ?? ''}
+      //     channelName={channel?.['name'] || 'channel'}
+      //     {...(channel?.scopeType && { scopeType: channel.scopeType as string })}
+      //     dateFrom={channelSummaryParams.dateFrom}
+      //     dateTo={channelSummaryParams.dateTo}
+      //     onClose={handleCloseChannelSummary}
+      //   />
+      <Outlet />
+    );
 
   return (
     <div

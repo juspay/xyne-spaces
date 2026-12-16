@@ -1,9 +1,13 @@
 import { Suspense, lazy, memo, useEffect, useMemo, useRef, type ReactElement } from 'react';
-import type { PanelOpenRequest } from '../../SharedArtifactPanel/SharedArtifactPanel.types';
+import type {
+  PanelLinkRequest,
+  PanelOpenRequest,
+} from '../../SharedArtifactPanel/SharedArtifactPanel.types';
 import { DelayedSpinner } from '../../ui/DelayedSpinner';
 import { useShortcut } from '../../../shortcuts';
 import {
   consumeNewThreadArtifact,
+  consumeThreadLink,
   useThreadArtifactsPane,
 } from '../../../hooks/useThreadArtifactsPane';
 import type { ThreadArtifactsPaneProps } from './ThreadArtifactsPane.types';
@@ -22,25 +26,40 @@ const isFocusInOverlay = (): boolean =>
   !!document.activeElement.closest(OVERLAY_SELECTOR);
 
 const ThreadArtifactsPane = ({
+  paneKey,
   conversationId,
   onCollapse,
   closeOnEscape = false,
 }: ThreadArtifactsPaneProps): ReactElement => {
   const containerRef = useRef<HTMLDivElement>(null);
-  const { newArtifact } = useThreadArtifactsPane(conversationId);
+  const { newArtifact, newLink } = useThreadArtifactsPane(paneKey);
   const openRequest = useMemo<PanelOpenRequest | null>(
     () => (newArtifact ? { seq: newArtifact.seq, artifactId: newArtifact.id } : null),
     [newArtifact],
   );
+  const linkRequest = useMemo<PanelLinkRequest | null>(
+    () => (newLink ? { seq: newLink.seq, url: newLink.url } : null),
+    [newLink],
+  );
   const pendingSeq = newArtifact?.seq ?? null;
+  const pendingLinkSeq = newLink?.seq ?? null;
 
   useEffect(
     () => (): void => {
       if (pendingSeq !== null) {
-        consumeNewThreadArtifact(conversationId, pendingSeq);
+        consumeNewThreadArtifact(paneKey, pendingSeq);
       }
     },
-    [conversationId, pendingSeq],
+    [paneKey, pendingSeq],
+  );
+
+  useEffect(
+    () => (): void => {
+      if (pendingLinkSeq !== null) {
+        consumeThreadLink(paneKey, pendingLinkSeq);
+      }
+    },
+    [paneKey, pendingLinkSeq],
   );
 
   useShortcut('escape', onCollapse, {
@@ -61,8 +80,10 @@ const ThreadArtifactsPane = ({
     >
       <Suspense fallback={<DelayedSpinner className='flex h-full items-center justify-center' />}>
         <SharedArtifactPanel
+          panelKey={paneKey}
           conversationId={conversationId}
           openRequest={openRequest}
+          linkRequest={linkRequest}
           onCollapse={onCollapse}
         />
       </Suspense>

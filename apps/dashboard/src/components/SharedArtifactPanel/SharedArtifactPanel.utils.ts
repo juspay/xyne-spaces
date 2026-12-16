@@ -74,6 +74,22 @@ export function openBrowserTab(
   return placeTab(state, { id, kind: 'browser', url }, inTabId);
 }
 
+function sameAddress(left: string, right: string): boolean {
+  try {
+    return new URL(left).href === new URL(right).href;
+  } catch {
+    return left === right;
+  }
+}
+
+export function openLinkTab(state: PanelTabsState, url: string, id: string): PanelTabsState {
+  const existing = state.tabs.find(
+    tab => tab.kind === 'browser' && tab.url !== null && sameAddress(tab.url, url),
+  );
+  if (existing) return activateTab(state, existing.id);
+  return placeTab(state, { id, kind: 'browser', url });
+}
+
 export function setBrowserTabUrl(state: PanelTabsState, id: string, url: string): PanelTabsState {
   let changed = false;
   const tabs = state.tabs.map(tab => {

@@ -9,6 +9,7 @@ import {
   openArtifactTab,
   openBrowserTab,
   openHomeTab,
+  openLinkTab,
   parsePanelTabs,
   pruneArtifactTabs,
   readPanelTabs,
@@ -84,6 +85,32 @@ describe('opening tabs', () => {
     const state = openHomeTab(homeState('h'), 'h2');
     expect(state.tabs.map(tab => tab.kind)).toEqual(['home', 'home']);
     expect(state.activeId).toBe('h2');
+  });
+});
+
+describe('opening links', () => {
+  it('appends a link as a new active browser tab, leaving Home in place', () => {
+    const state = openLinkTab(homeState('h'), 'https://example.com/', 'b');
+    expect(state.tabs).toEqual([
+      { id: 'h', kind: 'home' },
+      { id: 'b', kind: 'browser', url: 'https://example.com/' },
+    ]);
+    expect(state.activeId).toBe('b');
+  });
+
+  it('switches to a tab already showing the same address', () => {
+    const opened = openLinkTab(homeState('h'), 'https://example.com/', 'b');
+    const back = { ...opened, activeId: 'h' };
+    const again = openLinkTab(back, 'https://example.com', 'c');
+    expect(again.tabs).toHaveLength(2);
+    expect(again.activeId).toBe('b');
+  });
+
+  it('opens a different address in its own tab', () => {
+    const opened = openLinkTab(homeState('h'), 'https://example.com/', 'b');
+    const other = openLinkTab(opened, 'https://example.org/', 'c');
+    expect(other.tabs.map(tab => tab.id)).toEqual(['h', 'b', 'c']);
+    expect(other.activeId).toBe('c');
   });
 });
 

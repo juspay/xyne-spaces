@@ -1,5 +1,6 @@
 export interface ThreadArtifactsPaneProps {
-  conversationId: string;
+  paneKey: string;
+  conversationId: string | null;
   onCollapse: () => void;
   closeOnEscape?: boolean;
 }

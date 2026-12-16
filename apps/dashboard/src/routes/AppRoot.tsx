@@ -111,7 +111,7 @@ import {
 } from '../components/ArtifactPanel/artifactPanelStore';
 import { getArtifactScope } from '../components/ArtifactPanel/conversationChannel';
 import { setAttachmentOpenRouter } from '../machines/attachmentViewerMachine';
-import { registerArtifactPanelHost, setArtifactLinkOpener } from '../utils/artifactOpenMode';
+import { registerArtifactLinkOpener, registerArtifactPanelHost } from '../utils/artifactOpenMode';
 import { useArtifactLinkClicks } from '../components/ArtifactPanel/useArtifactLinkClicks';
 import { AttachmentCitationPreview } from '../components/FileViewer/AttachmentCitationPreview';
 import { ThreadCitationModal } from '../components/xyne-desk/ThreadCitationModal/ThreadCitationModal';
@@ -669,9 +669,12 @@ const AppRoot = (): ReactElement => {
     if (!canHostArtifactPanel) return undefined;
     const unregisterHost = registerArtifactPanelHost();
     setAttachmentOpenRouter(artifactPanelOpenRouter);
-    setArtifactLinkOpener(openWebTab);
+    const unregisterOpener = registerArtifactLinkOpener(url => {
+      openWebTab(url);
+      return true;
+    });
     return (): void => {
-      setArtifactLinkOpener(null);
+      unregisterOpener();
       setAttachmentOpenRouter(null);
       unregisterHost();
     };

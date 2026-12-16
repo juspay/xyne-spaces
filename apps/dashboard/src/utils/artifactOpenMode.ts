@@ -57,25 +57,30 @@ const modalIsOpen = (): boolean =>
 export const artifactPanelCanOpen = (): boolean =>
   getEffectiveArtifactOpenMode() === 'side-panel' && !modalIsOpen();
 
-type ArtifactLinkOpener = (url: string) => void;
+type ArtifactLinkOpener = (url: string) => boolean;
 
-let artifactLinkOpener: ArtifactLinkOpener | null = null;
+const artifactLinkOpeners: ArtifactLinkOpener[] = [];
 
-export const setArtifactLinkOpener = (opener: ArtifactLinkOpener | null): void => {
-  artifactLinkOpener = opener;
+export const registerArtifactLinkOpener = (opener: ArtifactLinkOpener): (() => void) => {
+  artifactLinkOpeners.push(opener);
+  return (): void => {
+    const index = artifactLinkOpeners.lastIndexOf(opener);
+    if (index !== -1) artifactLinkOpeners.splice(index, 1);
+  };
 };
 
 export const artifactPanelCanTakeLinks = (): boolean =>
-  artifactLinkOpener !== null && getArtifactPanelHostAvailable() && !modalIsOpen();
+  artifactLinkOpeners.length > 0 && getArtifactPanelHostAvailable() && !modalIsOpen();
 
 export const artifactPanelTakesLinks = (): boolean =>
   artifactPanelCanTakeLinks() && getEffectiveArtifactOpenMode() === 'side-panel';
 
 export const openUrlInArtifactPanel = (url: string): boolean => {
-  const opener = artifactLinkOpener;
-  if (!opener || !artifactPanelCanTakeLinks()) return false;
-  opener(url);
-  return true;
+  if (!artifactPanelCanTakeLinks()) return false;
+  for (let index = artifactLinkOpeners.length - 1; index >= 0; index -= 1) {
+    if (artifactLinkOpeners[index]?.(url)) return true;
+  }
+  return false;
 };
 
 const subscribe = (listener: () => void): (() => void) => {

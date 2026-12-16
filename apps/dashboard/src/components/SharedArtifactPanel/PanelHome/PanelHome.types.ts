@@ -4,6 +4,7 @@ export interface PanelHomeProps {
   artifacts: readonly ConversationArtifact[];
   isLoading: boolean;
   isError: boolean;
+  showConversationItems: boolean;
   onOpenArtifact: (artifactId: string) => void;
   onOpenBrowser: (url: string | null) => void;
 }

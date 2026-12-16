@@ -15,9 +15,16 @@ export interface PanelOpenRequest {
   artifactId: string;
 }
 
+export interface PanelLinkRequest {
+  seq: number;
+  url: string;
+}
+
 export interface SharedArtifactPanelProps {
-  conversationId: string;
+  panelKey: string;
+  conversationId: string | null;
   openRequest?: PanelOpenRequest | null;
+  linkRequest?: PanelLinkRequest | null;
   onCollapse?: () => void;
 }
 
