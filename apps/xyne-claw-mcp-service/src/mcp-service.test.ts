@@ -359,6 +359,49 @@ describe("Spaces dispatches", () => {
   });
 });
 
+describe("in-process tools: the knowledge base and webfetch", () => {
+  const dp = { iss: "xyne-claw-data-plane", kid: "dp-1" };
+  const claw = { iss: "xyne-claw-auth", kid: "claw-1" };
+  const d = MCP_SERVICE_PATHS.dispatch;
+  const body = (serverType: string, tool: string, args: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) => ({
+    session: { key: serverType, serverType, fingerprint: "" },
+    connector: { serverType, credentials: {} },
+    tool,
+    arguments: args,
+    flags: {},
+    ...extra,
+  });
+  const post = (caller: typeof dp, value: unknown) => {
+    const raw = JSON.stringify(value);
+    return rawPostJson(d, raw, signedBy(caller, caller === dp ? ENC_PRIVATE_PEM : PRIVATE_PEM, d, raw));
+  };
+
+  it.each([
+    ["knowledge-base", "kb-search"],
+    ["mcp-builtin", "webfetch"],
+  ])("lists %s for either caller", async (serverType, tool) => {
+    for (const caller of [claw, dp]) {
+      const { status, json } = await post(caller, body(serverType, "", {}, { action: "list" }));
+      expect(status).toBe(200);
+      expect((json["result"] as { tools: Array<{ name: string }> }).tools.map((t) => t.name)).toContain(tool);
+    }
+  });
+
+  it("runs the knowledge base only for the data plane, under its call record", async () => {
+    const kb = (extra: Record<string, unknown> = {}) => body("knowledge-base", "kb-search", { query: "q" }, extra);
+    expect((await post(claw, kb())).status).toBe(403);
+    expect((await post(claw, kb({ spaces: { round: 1, lane: "1", opened: {}, sealed: {}, record: { gets: [], bodies: [], host: [] } } }))).status).toBe(400);
+    expect((await post(dp, kb())).status).toBe(400);
+  });
+
+  it("runs webfetch only for the data plane, and never fetches a private address", async () => {
+    expect((await post(claw, body("mcp-builtin", "webfetch", { url: "https://example.com" }))).status).toBe(403);
+    const { status, json } = await post(dp, body("mcp-builtin", "webfetch", { url: "http://127.0.0.1:9/admin" }));
+    expect(status).toBe(200);
+    expect((json["result"] as { content: string }).content).toMatch(/^Error:/);
+  });
+});
+
 describe("AssertionVerifier", () => {
   it("refuses to run without caller keys", () => {
     expect(new AssertionVerifier(callerKeysFromEnv({})).configured).toBe(false);

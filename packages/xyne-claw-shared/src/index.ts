@@ -14,7 +14,7 @@ export { classifyToolRisk, riskAtOrBelow, TOOL_RISK_LADDER, type ToolRiskLevel }
 export { openPaletteMode, openPaletteModeFromTools, openPaletteAdmits, type OpenPaletteMode } from "./tools/open-palette.js";
 export { getSandboxSession, probeSession, buildSandboxStoreKey, sandboxConversationIdFromMeta, sandboxContentType, DEFAULT_REPO_CONFIGS, SBX_GIT, type RepoSetupConfig, type SetupStep, buildEffectiveRepoConfigs, getCachedRepoConfigs, getRepoConfig, getRepoConfigs, getRepoConfigsFor, repoConfigsForWorkspace, setRepoConfigLoader, type RepoConfigLoader, type RepoConfigMap, type RepoConfigOverride, isSameTemplateFamily, cleanRepoAddress, normalizeRepoUrl, repoAddressProblem, rotationVariantNames } from "./tools/sandbox/index.js";
 export { findSecretKinds } from "./tools/sandbox/redact.js";
-export { checkWebEgress, findSensitiveText, findSensitiveUrl, siteOf, webEgressConfig, webEgressJevContext, webEgressJevFinding, webEgressJevItem, WEB_EGRESS_JEV_QUESTIONS, type WebEgressConfig, type WebEgressFinding, type WebEgressJudge, type WebEgressKind } from "./tools/web-egress-guard.js";
+export { checkWebEgress, judgeWebEgressOnly, findSensitiveText, findSensitiveUrl, siteOf, webEgressConfig, webEgressJevContext, webEgressJevFinding, webEgressJevItem, WEB_EGRESS_JEV_QUESTIONS, type WebEgressConfig, type WebEgressFinding, type WebEgressJudge, type WebEgressKind } from "./tools/web-egress-guard.js";
 export type { Citation, CitationIconKey } from "./types/citation.js";
 export { citationIconUrl, citationIconKey, iconUrlForKey, toolIconKey, CITATION_ICONS } from "./types/citation.js";
 export type { ClassifierExchange } from "./types/classifier-exchange.js";

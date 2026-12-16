@@ -1597,7 +1597,7 @@ function DebugEventItem({
                 <JsonViewer value={data.args} title="Arguments" defaultExpandedDepth={999} />
               </div>
             )}
-            {/* Vespa query — emitted by kb-search and spaces-search. Lives
+            {/* Vespa query — emitted by spaces-search. Lives
                   on data.debug.payloads (one entry per Vespa hit: "exact" +
                   optional "fuzzy-fallback"). Renders the YQL string verbatim so
                   it can be copy-pasted into a Vespa shell for replay. */}

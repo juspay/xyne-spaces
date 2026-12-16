@@ -1,44 +1,31 @@
 /**
- * Local handlers for the Knowledge Base MCP tools (kb-list-resources,
- * kb-search, kb-list-files, kb-read-file). These run inline in claw-auth's
- * `/mcp/call` route — NOT in the spawned xyne-spaces MCP subprocess — because
- * they need:
+ * The Knowledge Base tools (kb-list-resources, kb-search, kb-list-files, kb-read-file,
+ * kb-get-chunks, kb-search-within-doc). They run in the MCP service as a Spaces server
+ * (servers.ts), for the data plane only, under its call record: the agent's Spaces reads come
+ * back encrypted to the data plane and open there, and the result is sealed there. claw-auth
+ * only decides the call and names the scope; it never sees an argument or a result.
  *
- *   1. The agent's AgentCollection allowlist (claw-auth Prisma DB).
- *   2. Spaces auth: the run's agent as its bot (its app
- *      agent token, surfaces/spaces/user-auth.ts).
+ * The call's environment carries:
+ *   - the agent's Spaces token and workspace (XYNE_SPACES_AGENT_TOKEN, XYNE_SPACES_WORKSPACE_ID),
+ *     as for the xyne-spaces tools;
+ *   - the agent's KB scope (XYNE_KB_SCOPE, tools.ts kbScopeEnv): claw-auth's grants, its governance.
  *
  * Two-layer access check on every call:
  *   - Layer 1: requested resource must be in the agent's allowlist.
  *   - Layer 2: the agent's bot must still have spaces-side permission to
  *     read that resource (re-verified via /api/collections/claw/accessible so
  *     a revoked permission stops working immediately, without redeploys).
+ *
+ * Nothing here logs a query, a title or a Spaces error: they are the person's data.
  */
-
-import type { Citation } from "xyne-claw-shared";
-import { errMsg } from "../lib/errors.js";
-import { prisma } from "../db.js";
-import { fetchAccessibleKb, indexKbTree, type KbCollectionNode } from "../lib/spaces-kb.js";
-import { spacesFetchBuffer, search as spacesVespaSearch } from "xyne-claw-shared/mcp/xyne-spaces-client";
-import { resolveAgentSpacesAuth, agentSpacesAuthContext } from "../surfaces/spaces/user-auth.js";
-import { createLogger } from "../logger.js";
-import { extractXlsxText, isXlsxFile } from "./kb-xlsx.js";
-
-/**
- * Debug sidecar — the YQL spaces actually emitted to Vespa for this call.
- * Returned by /api/vespaSearch/claw when `includeDebugInfo=true`. We carry it
- * through `KbHandlerResult` to the MCP route so it can ride alongside the
- * tool's `content` as `data.debug` — the model never sees it, claw stashes it
- * via takeDebug() and attaches to the persisted ToolInvocation so it's
- * inspectable in turn debug data.
- */
-export interface VespaDebugBlock {
-  payloads?: Array<{
-    stage: string;
-    yql: string;
-    vespaParams: Record<string, unknown>;
-  }>;
-}
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import type { Citation } from "../../../types/citation.js";
+import { createLogger } from "../../../logger.js";
+import { callEnv } from "../../call-env.js";
+import { spacesFetchBuffer, search as spacesVespaSearch } from "../../xyne-spaces-client.js";
+import { fetchAgentKbTree, indexKbTree, type KbCollectionNode } from "./tree.js";
+import { KB_TOOL_NAMES, type KbScope, type KbToolName } from "./tools.js";
+import { extractXlsxText, isXlsxFile } from "./xlsx.js";
 
 const log = createLogger("kb-handlers");
 
@@ -47,14 +34,18 @@ export interface KbHandlerResult {
   content: string;
   citations?: Citation[];
   isError?: boolean;
-  /**
-   * Optional Vespa-query debug sidecar — populated by kb-search when spaces'
-   * /api/vespaSearch/claw returns `data.debug` (always requested for kb-search,
-   * always cheap: just YQL strings). Surfaced on the /mcp/call response as
-   * `data.debug` so claw can stash it via takeDebug() onto the persisted
-   * ToolInvocation. Never makes it into the model-visible `content`.
-   */
-  debug?: VespaDebugBlock;
+}
+
+function scopeFromEnv(): KbScope | null {
+  try {
+    const v = JSON.parse(callEnv("XYNE_KB_SCOPE") ?? "") as Partial<KbScope>;
+    if (v.kbScope !== "COLLECTIONS" && v.kbScope !== "USER") return null;
+    const grants = Array.isArray(v.grants) ? v.grants : [];
+    const ok = grants.every((g) => g && typeof g.collectionId === "string" && (g.fileId === null || typeof g.fileId === "string"));
+    return ok ? { kbScope: v.kbScope, grants } : null;
+  } catch {
+    return null;
+  }
 }
 
 interface KbResolution {
@@ -155,33 +146,16 @@ interface KbResolution {
    * 404 on the React Router catch-all.
    */
   workspaceId?: string;
-  /** Claw agent (prisma.agent.id) whose Spaces token the handlers act with. */
-  clawAgentId: string;
 }
 
-async function resolveKbContext(
-  userId: string,
-  agentSlug: string,
-): Promise<KbResolution | { error: string }> {
-  const user = await prisma.user.findUnique({ where: { id: userId }, select: { orgId: true } });
-  if (!user?.orgId) return { error: `User has no orgId: ${userId}` };
-  const agent = await prisma.agent.findUnique({
-    where: { orgId_slug: { orgId: user.orgId, slug: agentSlug } },
-    include: { collections: true },
-  });
-  if (!agent) return { error: `Agent not found: ${agentSlug}` };
-  const scope: "COLLECTIONS" | "USER" = agent.kbScope === "USER" ? "USER" : "COLLECTIONS";
-  if (scope === "COLLECTIONS" && agent.collections.length === 0) {
+async function resolveKbContext(): Promise<KbResolution | { error: string }> {
+  const kb = scopeFromEnv();
+  if (!kb) return { error: "This agent's Knowledge Base scope is missing." };
+  const scope = kb.kbScope;
+  if (scope === "COLLECTIONS" && kb.grants.length === 0) {
     return { error: "This agent has no Knowledge Base grants configured." };
   }
-
-  // The agent acting for the calling user in Spaces. Unscoped workspace: the
-  // user's single active Spaces identity; handlers below re-use the workspace
-  // this returns.
-  const agentAuth = await resolveAgentSpacesAuth({ clawAgentId: agent.id, userId, caller: "agent-chat" });
-  const tree = agentAuth
-    ? await fetchAccessibleKb(userId, { includeItems: true, auth: agentSpacesAuthContext(agentAuth) })
-    : null;
+  const tree = await fetchAgentKbTree();
   if (tree === null) {
     return { error: "Spaces session unavailable — cannot verify Knowledge Base access." };
   }
@@ -252,7 +226,7 @@ async function resolveKbContext(
   }
 
   // Workspace for citation deep-links: the one the agent token is scoped to.
-  const workspaceId = agentAuth?.workspaceId;
+  const workspaceId = callEnv("XYNE_SPACES_WORKSPACE_ID") || undefined;
 
   return {
     scope,
@@ -260,7 +234,7 @@ async function resolveKbContext(
     // retained in the DB by agents.ts (so flipping back to COLLECTIONS
     // restores the picker's previous selection) but dropped from the
     // runtime context. The accessibility layer is the only gate in USER mode.
-    grants: scope === "USER" ? [] : agent.collections.map((c: { collectionId: string; fileId: string | null }) => ({ collectionId: c.collectionId, fileId: c.fileId })),
+    grants: scope === "USER" ? [] : kb.grants,
     accessibleTree: tree,
     accessibleCollectionIds: collections,
     accessibleFileIds: files,
@@ -269,7 +243,6 @@ async function resolveKbContext(
     nodesById,
     vespaDocIdToItemId,
     ...(workspaceId ? { workspaceId } : {}),
-    clawAgentId: agent.id,
   };
 }
 
@@ -424,8 +397,8 @@ function fileCitation(
 
 // ── kb-list-resources ────────────────────────────────────────────────────────
 
-export async function handleKbListResources(args: { userId: string; agentSlug: string }): Promise<KbHandlerResult> {
-  const ctx = await resolveKbContext(args.userId, args.agentSlug);
+export async function handleKbListResources(): Promise<KbHandlerResult> {
+  const ctx = await resolveKbContext();
   if ("error" in ctx) return { content: ctx.error, isError: true };
 
   // USER scope: there is no allowlist — list the user's ROOT collections so
@@ -561,8 +534,6 @@ interface VespaClawSearchResponse {
     groups?: Array<{ groupValue: string; count: number; results: VespaCollectionHit[] }>;
     results?: VespaCollectionHit[];
     totalCount?: number;
-    /** Only present when includeDebugInfo=true on the request. */
-    debug?: VespaDebugBlock;
   };
 }
 
@@ -652,8 +623,6 @@ function buildVespaScope(
 }
 
 export async function handleKbSearch(args: {
-  userId: string;
-  agentSlug: string;
   query: string;
   collectionId?: string;
   limit?: number;
@@ -664,7 +633,7 @@ export async function handleKbSearch(args: {
   on?: string;
   range?: string;
 }): Promise<KbHandlerResult> {
-  const ctx = await resolveKbContext(args.userId, args.agentSlug);
+  const ctx = await resolveKbContext();
   if ("error" in ctx) return { content: ctx.error, isError: true };
 
   if (args.collectionId && !collectionAllowed(ctx, args.collectionId)) {
@@ -678,10 +647,6 @@ export async function handleKbSearch(args: {
   const scope = buildVespaScope(ctx, args.collectionId);
   if ("error" in scope) return { content: scope.error, isError: true };
 
-  // Re-scope the identity resolution to the workspace resolveKbContext
-  // already selected (session-derived) — safe for two-workspace users.
-  const auth = await resolveAgentSpacesAuth({ clawAgentId: ctx.clawAgentId, userId: args.userId, workspaceId: ctx.workspaceId ?? null, caller: "agent-chat" });
-  if (!auth) return { content: "Spaces session unavailable — cannot search the Knowledge Base.", isError: true };
 
   // Fetch a bit more than `limit` so the post-filter pass (single-file grants,
   // revoked-since-index files) has room to drop ineligible hits without
@@ -713,60 +678,21 @@ export async function handleKbSearch(args: {
   if (args.range) params["range"] = args.range;
   if (typeof args.offset === "number" && args.offset > 0) params["offset"] = String(args.offset);
 
-  // Always request the YQL so it can be persisted on the ToolInvocation
-  // record — see KbHandlerResult.debug. The cost is just a few extra hundred
-  // bytes per response (no model context impact — claw strips it before
-  // building the tool result).
-  params["includeDebugInfo"] = "true";
-
-  log.info(
-    `[kb-search] DEBUG agent=${args.agentSlug} user=${args.userId} scope=${ctx.scope} ` +
-    `grants=${ctx.grants.length} vespaScope=${scope.kind}` +
-    `${scope.kind === "collection" ? `(${scope.ids.length})` : scope.kind === "file" ? `(${scope.docIds.length})` : ""} ` +
-    `accessibleCollections=${ctx.accessibleCollectionIds.size} ` +
-    `accessibleFiles=${ctx.accessibleFileIds.size} params=${JSON.stringify(params)}`
-  );
 
   let raw: unknown;
   try {
-    raw = await spacesVespaSearch(params, agentSpacesAuthContext(auth));
+    raw = await spacesVespaSearch(params);
   } catch (err) {
-    log.warn(`[kb-search] vespa call failed: ${errMsg(err)}`);
+    log.warn("[kb-search] vespa call failed");
     return { content: `KB search failed: ${err instanceof Error ? err.message : "unknown error"}`, isError: true };
   }
 
   const data = raw as VespaClawSearchResponse;
 
-  // Compact raw-response shape log (don't dump entire payload — chunks can be huge).
-  const rawFlatForDebug = data?.data?.grouped && data?.data?.groups
-    ? data.data.groups.flatMap(g => g.results ?? [])
-    : (data?.data?.results ?? []);
-  try {
-    log.info(
-      `[kb-search] DEBUG vespa response success=${data?.success} hasData=${!!data?.data} ` +
-      `grouped=${data?.data?.grouped} totalCount=${data?.data?.totalCount} rawHits=${rawFlatForDebug.length} ` +
-      `sampleHit=${rawFlatForDebug.length > 0 ? JSON.stringify({
-        id: rawFlatForDebug[0]?.id,
-        type: rawFlatForDebug[0]?.type,
-        title: rawFlatForDebug[0]?.title,
-        subtitle: rawFlatForDebug[0]?.subtitle,
-        hasContext: !!rawFlatForDebug[0]?.context,
-        contextLen: rawFlatForDebug[0]?.context?.length ?? 0,
-        searchContext: rawFlatForDebug[0]?.searchContext,
-      }) : "none"}`
-    );
-  } catch (e) {
-    log.warn(`[kb-search] DEBUG log of response shape failed: ${errMsg(e)}`);
-  }
-
-  // Capture for attachment to the result below. Spaces returns the YQL +
-  // bound params under `data.debug.payloads` when includeDebugInfo=true.
-  const debugBlock: VespaDebugBlock | undefined = data?.data?.debug;
 
   if (!data?.success || !data.data) {
     return {
       content: `No matching files for query "${args.query}" in this agent's KB scope.`,
-      ...(debugBlock ? { debug: debugBlock } : {}),
     };
   }
 
@@ -785,12 +711,6 @@ export async function handleKbSearch(args: {
   };
   const hits: Hit[] = [];
   const seen = new Set<string>();
-  let droppedNoIds = 0;
-  let droppedDuplicate = 0;
-  let droppedNotAllowed = 0;
-  let droppedUnknownDocId = 0;
-  const droppedNotAllowedSample: string[] = [];
-  const droppedUnknownSample: string[] = [];
   for (const r of flat) {
     const sc = r.searchContext ?? {};
     // Vespa's docId on file docs is collectionItem.fileId, but everywhere else
@@ -798,19 +718,9 @@ export async function handleKbSearch(args: {
     // collectionItem.id. Translate before the allow-check.
     const vespaDocId = sc.docId ?? r.id;
     const collectionId = sc.collectionId;
-    if (!vespaDocId || !collectionId) { droppedNoIds++; continue; }
+    if (!vespaDocId || !collectionId) continue;
     const itemId = ctx.vespaDocIdToItemId.get(vespaDocId);
-    if (!itemId) {
-      droppedUnknownDocId++;
-      if (droppedUnknownSample.length < 5) droppedUnknownSample.push(vespaDocId);
-      continue;
-    }
-    if (seen.has(itemId)) { droppedDuplicate++; continue; }
-    if (!fileAllowed(ctx, itemId)) {
-      droppedNotAllowed++;
-      if (droppedNotAllowedSample.length < 5) droppedNotAllowedSample.push(itemId);
-      continue;
-    }
+    if (!itemId || seen.has(itemId) || !fileAllowed(ctx, itemId)) continue;
     seen.add(itemId);
     const fileMeta = ctx.filesById.get(itemId);
     const chunks = (r.chunks ?? [])
@@ -830,16 +740,8 @@ export async function handleKbSearch(args: {
     if (hits.length >= limit) break;
   }
 
-  log.info(
-    `[kb-search] DEBUG post-filter rawHits=${flat.length} kept=${hits.length} ` +
-    `droppedNoIds=${droppedNoIds} droppedDuplicate=${droppedDuplicate} ` +
-    `droppedUnknownDocId=${droppedUnknownDocId}${droppedUnknownSample.length > 0 ? ` unknownSample=${JSON.stringify(droppedUnknownSample)}` : ""} ` +
-    `droppedNotAllowed=${droppedNotAllowed}${droppedNotAllowedSample.length > 0 ? ` notAllowedSample=${JSON.stringify(droppedNotAllowedSample)}` : ""}`
-  );
-
   if (hits.length === 0) return {
     content: `No matching files for query "${args.query}" in this agent's KB scope.`,
-    ...(debugBlock ? { debug: debugBlock } : {}),
   };
 
   // Same XML + inline `cite="[clf-__TOOL_CALL_ID__#N]"` pattern as
@@ -873,7 +775,6 @@ export async function handleKbSearch(args: {
   return {
     content: lines.join("\n"),
     citations,
-    ...(debugBlock ? { debug: debugBlock } : {}),
   };
 }
 
@@ -939,12 +840,10 @@ function snippetText(s: string, maxChars: number): string {
 }
 
 export async function handleKbListFiles(args: {
-  userId: string;
-  agentSlug: string;
   collectionId: string;
   depth?: number;
 }): Promise<KbHandlerResult> {
-  const ctx = await resolveKbContext(args.userId, args.agentSlug);
+  const ctx = await resolveKbContext();
   if ("error" in ctx) return { content: ctx.error, isError: true };
 
   if (!collectionAllowed(ctx, args.collectionId)) {
@@ -1050,11 +949,9 @@ export async function handleKbListFiles(args: {
 // ── kb-read-file ─────────────────────────────────────────────────────────────
 
 export async function handleKbReadFile(args: {
-  userId: string;
-  agentSlug: string;
   fileId: string;
 }): Promise<KbHandlerResult> {
-  const ctx = await resolveKbContext(args.userId, args.agentSlug);
+  const ctx = await resolveKbContext();
   if ("error" in ctx) return { content: ctx.error, isError: true };
 
   if (!fileAllowed(ctx, args.fileId)) {
@@ -1063,16 +960,10 @@ export async function handleKbReadFile(args: {
 
   const fileMeta = ctx.filesById.get(args.fileId)!;
 
-  // Fetch the binary via spaces' download endpoint for the agent's app token (the
-  // /claw copy; the dashboard's takes only a user's session), as the agent's bot.
-  // Scoped to ctx.workspaceId — see handleKbSearch for why.
-  const auth = await resolveAgentSpacesAuth({ clawAgentId: ctx.clawAgentId, userId: args.userId, workspaceId: ctx.workspaceId ?? null, caller: "agent-chat" });
-  if (!auth) return { content: "Spaces session unavailable — cannot fetch file content.", isError: true };
 
   try {
     const { buffer, contentType } = await spacesFetchBuffer(
       `/api/collections/claw/items/${encodeURIComponent(args.fileId)}/download`,
-      agentSpacesAuthContext(auth),
     );
 
     // Best-effort text extraction: if the response is plain text / markdown /
@@ -1110,7 +1001,7 @@ export async function handleKbReadFile(args: {
     const body = text.length > 100_000 ? text.slice(0, 100_000) + "\n\n…(truncated to 100k characters)" : text;
     return { content: header + body, citations: [citation] };
   } catch (err) {
-    log.warn(`[kb-read-file] download failed fileId=${args.fileId} err=${errMsg(err)}`);
+    log.warn("[kb-read-file] download failed");
     return { content: `Failed to read file \`${args.fileId}\`: ${err instanceof Error ? err.message : "unknown error"}`, isError: true };
   }
 }
@@ -1152,7 +1043,6 @@ interface ChunksResponse {
     end?: number;
     has_more?: boolean;
     chunks?: ChunkPayload[];
-    debug?: VespaDebugBlock;
   };
   error?: string;
 }
@@ -1166,7 +1056,6 @@ interface WithinDocResponse {
     query?: string;
     total_chunks?: number;
     hits?: WithinDocHit[];
-    debug?: VespaDebugBlock;
   };
   error?: string;
 }
@@ -1199,13 +1088,11 @@ function escapeXmlText(s: string): string {
 }
 
 export async function handleKbGetChunks(args: {
-  userId: string;
-  agentSlug: string;
   fileId: string;
   startChunkIndex: number;
   limit?: number;
 }): Promise<KbHandlerResult> {
-  const ctx = await resolveKbContext(args.userId, args.agentSlug);
+  const ctx = await resolveKbContext();
   if ("error" in ctx) return { content: ctx.error, isError: true };
 
   if (!fileAllowed(ctx, args.fileId)) {
@@ -1223,11 +1110,6 @@ export async function handleKbGetChunks(args: {
     };
   }
 
-  // Scoped to ctx.workspaceId — see handleKbSearch for why.
-  const auth = await resolveAgentSpacesAuth({ clawAgentId: ctx.clawAgentId, userId: args.userId, workspaceId: ctx.workspaceId ?? null, caller: "agent-chat" });
-  if (!auth) {
-    return { content: "Spaces session unavailable — cannot fetch chunks.", isError: true };
-  }
 
   const limit = Math.min(Math.max(args.limit ?? 15, 1), 30);
   const start = Math.max(args.startChunkIndex, 0);
@@ -1240,16 +1122,13 @@ export async function handleKbGetChunks(args: {
     chunkLimit: String(limit),
     q: "",
     filterOnly: "true",
-    includeDebugInfo: "true",
   };
 
   let raw: unknown;
   try {
-    raw = await spacesVespaSearch(params, agentSpacesAuthContext(auth));
+    raw = await spacesVespaSearch(params);
   } catch (err) {
-    log.warn(
-      `[kb-get-chunks] vespa call failed fileId=${args.fileId} err=${errMsg(err)}`,
-    );
+    log.warn("[kb-get-chunks] vespa call failed");
     return {
       content: `kb-get-chunks failed: ${err instanceof Error ? err.message : "unknown error"}`,
       isError: true,
@@ -1264,7 +1143,6 @@ export async function handleKbGetChunks(args: {
     };
   }
   const d = resp.data;
-  const debugBlock = d.debug;
   const chunks = d.chunks ?? [];
   const total = d.total_chunks ?? chunks.length;
   const returned = d.returned ?? chunks.length;
@@ -1322,18 +1200,15 @@ export async function handleKbGetChunks(args: {
   return {
     content: lines.join("\n"),
     citations,
-    ...(debugBlock ? { debug: debugBlock } : {}),
   };
 }
 
 export async function handleKbSearchWithinDoc(args: {
-  userId: string;
-  agentSlug: string;
   fileId: string;
   query: string;
   limit?: number;
 }): Promise<KbHandlerResult> {
-  const ctx = await resolveKbContext(args.userId, args.agentSlug);
+  const ctx = await resolveKbContext();
   if ("error" in ctx) return { content: ctx.error, isError: true };
 
   if (!fileAllowed(ctx, args.fileId)) {
@@ -1356,15 +1231,6 @@ export async function handleKbSearchWithinDoc(args: {
     };
   }
 
-  // Scoped to ctx.workspaceId — see handleKbSearch for why.
-  const auth = await resolveAgentSpacesAuth({ clawAgentId: ctx.clawAgentId, userId: args.userId, workspaceId: ctx.workspaceId ?? null, caller: "agent-chat" });
-  if (!auth) {
-    return {
-      content: "Spaces session unavailable — cannot search within document.",
-      isError: true,
-    };
-  }
-
   const limit = Math.min(Math.max(args.limit ?? 15, 1), 30);
   const params: Record<string, string> = {
     q,
@@ -1373,16 +1239,13 @@ export async function handleKbSearchWithinDoc(args: {
     fileId: fileMeta.vespaDocId,
     includeChunkLevel: "true",
     chunkLimit: String(limit),
-    includeDebugInfo: "true",
   };
 
   let raw: unknown;
   try {
-    raw = await spacesVespaSearch(params, agentSpacesAuthContext(auth));
+    raw = await spacesVespaSearch(params);
   } catch (err) {
-    log.warn(
-      `[kb-search-within-doc] vespa call failed fileId=${args.fileId} err=${errMsg(err)}`,
-    );
+    log.warn("[kb-search-within-doc] vespa call failed");
     return {
       content: `kb-search-within-doc failed: ${err instanceof Error ? err.message : "unknown error"}`,
       isError: true,
@@ -1397,7 +1260,6 @@ export async function handleKbSearchWithinDoc(args: {
     };
   }
   const d = resp.data;
-  const debugBlock = d.debug;
   const hits = d.hits ?? [];
   const title = d.title ?? fileMeta.name;
 
@@ -1458,6 +1320,51 @@ export async function handleKbSearchWithinDoc(args: {
   return {
     content: lines.join("\n"),
     citations,
-    ...(debugBlock ? { debug: debugBlock } : {}),
+  };
+}
+const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
+const num = (v: unknown): number | undefined => (typeof v === "number" ? v : undefined);
+/** `{ k: v }` when v is defined, else `{}` (the handlers' optional fields). */
+const opt = <K extends string, V>(k: K, v: V | undefined): Partial<Record<K, V>> => (v === undefined ? {} : ({ [k]: v } as Record<K, V>));
+
+async function runKbTool(name: KbToolName, p: Record<string, unknown>): Promise<KbHandlerResult> {
+  switch (name) {
+    case "kb-list-resources":
+      return handleKbListResources();
+    case "kb-search":
+      return handleKbSearch({
+        query: String(p["query"] ?? ""),
+        ...opt("collectionId", str(p["collectionId"])),
+        ...opt("limit", num(p["limit"])),
+        ...opt("offset", num(p["offset"])),
+        ...opt("createdBy", str(p["createdBy"])),
+        ...opt("before", str(p["before"])),
+        ...opt("after", str(p["after"])),
+        ...opt("on", str(p["on"])),
+        ...opt("range", str(p["range"])),
+      });
+    case "kb-list-files":
+      return handleKbListFiles({ collectionId: String(p["collectionId"] ?? ""), ...opt("depth", num(p["depth"])) });
+    case "kb-read-file":
+      return handleKbReadFile({ fileId: String(p["fileId"] ?? "") });
+    case "kb-get-chunks":
+      return handleKbGetChunks({
+        fileId: String(p["fileId"] ?? ""),
+        startChunkIndex: num(p["startChunkIndex"]) ?? Number(p["startChunkIndex"] ?? 0),
+        ...opt("limit", num(p["limit"])),
+      });
+    case "kb-search-within-doc":
+      return handleKbSearchWithinDoc({ fileId: String(p["fileId"] ?? ""), query: String(p["query"] ?? ""), ...opt("limit", num(p["limit"])) });
+  }
+}
+
+/** One KB tool call, as an MCP result: citations in `_meta`, as the Spaces tools carry them. */
+export async function callKbTool(name: string, args: Record<string, unknown>): Promise<CallToolResult> {
+  if (!(KB_TOOL_NAMES as readonly string[]).includes(name)) return { content: [{ type: "text", text: `Unknown tool: ${name}` }], isError: true };
+  const out = await runKbTool(name as KbToolName, args);
+  return {
+    content: [{ type: "text", text: out.content }],
+    ...(out.isError ? { isError: true } : {}),
+    ...(out.citations && out.citations.length > 0 ? { _meta: { citations: out.citations } } : {}),
   };
 }
