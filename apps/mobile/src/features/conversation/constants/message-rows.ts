@@ -461,11 +461,12 @@ export const MESSAGE_HEADER_STYLE = { columnGap: MESSAGE_HEADER_GAP } as const;
 export const MESSAGE_HEADER_CLASS = 'mb-0.5 flex-row items-center';
 
 /** The sender's name, the `h4` step, shrinking before anything after it does. */
-export const MESSAGE_NAME_TEXT_CLASS = 'min-w-0 shrink text-h4 font-medium text-spaces-foreground';
+export const MESSAGE_NAME_TEXT_CLASS =
+  'min-w-0 shrink text-h4 font-spaces-medium text-spaces-foreground';
 
 /** Your own name, "You", in accent/mention (Figma "Room / Message"). */
 export const MESSAGE_SELF_NAME_TEXT_CLASS =
-  'min-w-0 shrink text-h4 font-medium text-spaces-info-soft-foreground';
+  'min-w-0 shrink text-h4 font-spaces-medium text-spaces-info-soft-foreground';
 
 /** The header's quiet text: the time, and "(edited)" after it. */
-export const MESSAGE_META_TEXT_CLASS = 'text-body-sm font-normal text-spaces-subtle';
+export const MESSAGE_META_TEXT_CLASS = 'text-body-sm font-spaces-normal text-spaces-subtle';

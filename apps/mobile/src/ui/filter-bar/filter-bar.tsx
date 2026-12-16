@@ -46,7 +46,7 @@ const ChipCount = memo(function ChipCount({
   return (
     <Text
       className={cn(
-        'text-body-xs font-medium',
+        'text-body-xs font-spaces-medium',
         isActive ? 'text-spaces-foreground' : 'text-spaces-muted',
       )}
     >
@@ -88,7 +88,7 @@ const Chip = memo(function Chip({ id, label, active$, count$, onSelect }: ChipPr
     >
       <Text
         className={cn(
-          'text-body-sm font-medium',
+          'text-body-sm font-spaces-medium',
           isActive ? 'text-spaces-foreground' : 'text-spaces-muted',
         )}
       >

@@ -61,8 +61,8 @@ function Name({ id }: { id: string }): ReactElement {
       className={cn(
         'text-h4',
         hasUnread === true
-          ? 'font-semibold text-spaces-foreground'
-          : 'font-medium text-spaces-muted',
+          ? 'font-spaces-semibold text-spaces-foreground'
+          : 'font-spaces-medium text-spaces-muted',
       )}
     >
       {name ?? ''}
@@ -84,8 +84,8 @@ function Timestamp({ id }: { id: string }): ReactElement {
   return (
     <Text
       className={cn(
-        'text-body-xs font-normal',
-        isUnread ? 'font-semibold text-spaces-accent' : 'text-spaces-muted',
+        'text-body-xs font-spaces-normal',
+        isUnread ? 'font-spaces-semibold text-spaces-accent' : 'text-spaces-muted',
       )}
     >
       {formatDmTimestamp(activityAt ?? 0, todayStart)}
@@ -119,7 +119,7 @@ function UnreadBadge({ id }: { id: string }): ReactElement | null {
         paddingHorizontal: CHANNEL_BADGE_PADDING_X,
       }}
     >
-      <Text className='text-body-xs font-semibold text-spaces-accent-foreground'>
+      <Text className='text-body-xs font-spaces-semibold text-spaces-accent-foreground'>
         {formatCountLabel(count)}
       </Text>
     </View>

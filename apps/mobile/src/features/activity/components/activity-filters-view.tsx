@@ -70,7 +70,9 @@ const VIEW_OPTIONS: readonly SegmentedControlOption<ActivityViewMode>[] = [
 
 function SectionLabel({ children }: { children: string }): ReactElement {
   return (
-    <Text className='px-3 pb-2 pt-1 text-body-sm font-normal text-spaces-muted'>{children}</Text>
+    <Text className='px-3 pb-2 pt-1 text-body-sm font-spaces-normal text-spaces-muted'>
+      {children}
+    </Text>
   );
 }
 
@@ -99,7 +101,7 @@ function SwitchRow({
 }): ReactElement {
   return (
     <View className='flex-row items-center px-3' style={{ height: TRAY_ROW_HEIGHT }}>
-      <Text className='flex-1 text-h4 font-medium text-spaces-foreground'>{label}</Text>
+      <Text className='flex-1 text-h4 font-spaces-medium text-spaces-foreground'>{label}</Text>
       <Switch
         value={value}
         onValueChange={onValueChange}
@@ -132,7 +134,10 @@ function ActionRow({
       style={{ height: TRAY_ROW_HEIGHT }}
     >
       <View className='w-6 items-center justify-center'>{icon}</View>
-      <Text numberOfLines={1} className='ml-3 flex-1 text-h4 font-medium text-spaces-foreground'>
+      <Text
+        numberOfLines={1}
+        className='ml-3 flex-1 text-h4 font-spaces-medium text-spaces-foreground'
+      >
         {label}
       </Text>
       {trailing}

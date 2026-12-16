@@ -100,7 +100,7 @@ export const ReactionChip = memo(function ReactionChip({
       </View>
       {/* The chip's height is counted on by the row estimates, so the count grows only so far. */}
       <Text
-        className='text-body-xs font-medium text-spaces-muted'
+        className='text-body-xs font-spaces-medium text-spaces-muted'
         maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
       >
         {label}

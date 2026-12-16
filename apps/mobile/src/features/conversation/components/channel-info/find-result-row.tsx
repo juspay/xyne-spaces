@@ -72,7 +72,7 @@ export const FindResultRow = memo(function FindResultRow({
           {isAgent ? <AgentTag /> : null}
           {time ? <Text className={`shrink-0 ${MESSAGE_META_TEXT_CLASS}`}>{time}</Text> : null}
         </View>
-        <Text className='text-body font-normal text-spaces-foreground'>{words}</Text>
+        <Text className='text-body font-spaces-normal text-spaces-foreground'>{words}</Text>
       </View>
     </Pressable>
   );

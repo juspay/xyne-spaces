@@ -49,7 +49,7 @@ const SystemEventRow = memo(function SystemEventRow({
 
   return (
     <View style={ROW_STYLE}>
-      <Text className='text-center text-body-xs font-normal text-spaces-subtle'>
+      <Text className='text-center text-body-xs font-spaces-normal text-spaces-subtle'>
         {renderSegments(segments)}
       </Text>
     </View>
@@ -59,7 +59,7 @@ const SystemEventRow = memo(function SystemEventRow({
 function renderSegments(segments: readonly SystemEventSegment[]): (ReactElement | string)[] {
   return segments.map((segment, index) =>
     segment.strong ? (
-      <Text key={index} className='font-medium text-spaces-muted'>
+      <Text key={index} className='font-spaces-medium text-spaces-muted'>
         {segment.text}
       </Text>
     ) : (
@@ -111,7 +111,7 @@ export const SystemEventGroup = memo(function SystemEventGroup({
         accessibilityState={{ expanded: isExpanded }}
       >
         <Text
-          className='text-body-xs font-normal text-spaces-subtle'
+          className='text-body-xs font-spaces-normal text-spaces-subtle'
           style={WORDS_STYLE}
           numberOfLines={1}
         >
@@ -121,7 +121,7 @@ export const SystemEventGroup = memo(function SystemEventGroup({
           <ChevronDownIcon color={subtle} />
         </View>
         {timeText ? (
-          <Text className='text-body-xs font-normal text-spaces-subtle'>{timeText}</Text>
+          <Text className='text-body-xs font-spaces-normal text-spaces-subtle'>{timeText}</Text>
         ) : null}
       </Pressable>
       {isExpanded ? lines : null}

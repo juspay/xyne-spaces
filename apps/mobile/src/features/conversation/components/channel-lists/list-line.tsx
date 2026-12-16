@@ -53,7 +53,7 @@ export function ListLine({
         <View className='min-w-0 flex-1'>
           <Text
             numberOfLines={1}
-            className={cn('text-h4 text-spaces-foreground', strong && 'font-semibold')}
+            className={cn('text-h4 text-spaces-foreground', strong && 'font-spaces-semibold')}
           >
             {title}
           </Text>
@@ -74,7 +74,7 @@ export function ListLineDetail({
   lines?: number;
 }): ReactElement {
   return (
-    <Text numberOfLines={lines} className='text-body-sm font-normal text-spaces-subtle'>
+    <Text numberOfLines={lines} className='text-body-sm font-spaces-normal text-spaces-subtle'>
       {children}
     </Text>
   );

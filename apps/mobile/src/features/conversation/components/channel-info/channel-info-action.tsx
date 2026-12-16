@@ -119,7 +119,10 @@ export const ChannelInfoAction = memo(function ChannelInfoAction({
         <Animated.View className='items-center' style={[styles.content, contentAnimatedStyle]}>
           {icon}
           <View className='flex-row items-center' style={styles.label}>
-            <Text numberOfLines={1} className='text-body-2xs font-bold text-spaces-foreground'>
+            <Text
+              numberOfLines={1}
+              className='text-body-2xs font-spaces-bold text-spaces-foreground'
+            >
               {label}
             </Text>
             {chevron ? (

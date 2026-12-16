@@ -38,7 +38,7 @@ export function LetterTile({
       ) : Icon ? (
         <Icon size={ICON_SIZE.lg} color={subtle} strokeWidth={1.75} />
       ) : (
-        <Text className='text-h1 font-normal text-spaces-subtle'>{letter}</Text>
+        <Text className='text-h1 font-spaces-normal text-spaces-subtle'>{letter}</Text>
       )}
     </View>
   );

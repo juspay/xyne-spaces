@@ -74,7 +74,7 @@ export const MentionRow = memo(function MentionRow({
         <LeadingIcon icon={LEADING_ICONS[leading]} color={iconColor} />
       )}
       <View className='min-w-0 flex-1'>
-        <Text numberOfLines={1} className='text-h4 font-medium text-spaces-foreground'>
+        <Text numberOfLines={1} className='text-h4 font-spaces-medium text-spaces-foreground'>
           {title.before}
           {title.match.length > 0 ? (
             <Text className='text-spaces-info-soft-foreground'>{title.match}</Text>
@@ -82,7 +82,7 @@ export const MentionRow = memo(function MentionRow({
           {title.after}
         </Text>
         {subtitle === null ? null : (
-          <Text numberOfLines={1} className='text-body-sm font-normal text-spaces-muted'>
+          <Text numberOfLines={1} className='text-body-sm font-spaces-normal text-spaces-muted'>
             {subtitle}
           </Text>
         )}

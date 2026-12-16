@@ -159,7 +159,7 @@ export function PeopleHeader({
           <Text
             accessibilityRole='header'
             numberOfLines={1}
-            className='text-h2 font-semibold text-spaces-foreground'
+            className='text-h2 font-spaces-semibold text-spaces-foreground'
           >
             {title}
           </Text>

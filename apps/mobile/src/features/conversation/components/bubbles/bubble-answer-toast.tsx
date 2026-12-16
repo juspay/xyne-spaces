@@ -147,10 +147,13 @@ export const BubbleAnswerToast = memo(function BubbleAnswerToast({
             self={self}
           />
           <View className='min-w-0 flex-1'>
-            <Text className='text-body-sm font-medium text-spaces-foreground' numberOfLines={1}>
+            <Text
+              className='text-body-sm font-spaces-medium text-spaces-foreground'
+              numberOfLines={1}
+            >
               {who}
             </Text>
-            <Text className='text-body-xs font-normal text-spaces-muted' numberOfLines={1}>
+            <Text className='text-body-xs font-spaces-normal text-spaces-muted' numberOfLines={1}>
               {title}
             </Text>
           </View>

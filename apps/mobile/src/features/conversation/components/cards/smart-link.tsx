@@ -187,12 +187,15 @@ function Chip({
       style={SMART_LINK_STYLE}
     >
       {icon}
-      <Text className='shrink text-body-sm font-medium text-spaces-foreground' numberOfLines={1}>
+      <Text
+        className='shrink text-body-sm font-spaces-medium text-spaces-foreground'
+        numberOfLines={1}
+      >
         {name}
       </Text>
       {detail ? (
         <Text
-          className='shrink text-body-sm font-normal text-spaces-muted'
+          className='shrink text-body-sm font-spaces-normal text-spaces-muted'
           style={SMART_LINK_DETAIL_TEXT_STYLE}
           numberOfLines={1}
         >

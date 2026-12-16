@@ -191,7 +191,7 @@ function TypeTile({ file }: { file: Attachment }): ReactElement {
   return (
     <View style={[styles.typeTile, { backgroundColor: tileColourOf(extension) }]}>
       <View style={[styles.fold, { borderTopColor: card }]} />
-      <Text numberOfLines={1} className='text-body-xs font-semibold text-white'>
+      <Text numberOfLines={1} className='text-body-xs font-spaces-semibold text-white'>
         {extension}
       </Text>
     </View>

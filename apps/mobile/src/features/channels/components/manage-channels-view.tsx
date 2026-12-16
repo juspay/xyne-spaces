@@ -79,7 +79,7 @@ export function ManageChannelsView(): ReactElement {
           autoCorrect={false}
           returnKeyType='search'
           accessibilityLabel='Search channels'
-          className='ml-2 flex-1 text-body font-normal text-spaces-foreground'
+          className='ml-2 flex-1 text-body font-spaces-normal text-spaces-foreground'
         />
       </View>
 

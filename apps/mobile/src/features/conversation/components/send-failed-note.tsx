@@ -17,7 +17,7 @@ export const SendFailedNote = memo(function SendFailedNote({
 }: SendFailedNoteProps): ReactElement {
   return (
     <Text
-      className='text-body-xs font-medium text-spaces-danger'
+      className='text-body-xs font-spaces-medium text-spaces-danger'
       style={{ marginTop }}
       accessibilityRole='alert'
       accessibilityLiveRegion='polite'

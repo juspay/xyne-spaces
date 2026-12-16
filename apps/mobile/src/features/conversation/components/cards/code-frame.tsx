@@ -160,7 +160,7 @@ const CodeFrame = memo(function CodeFrame({
     >
       <View className='flex-row items-center' style={CODE_HEADER_STYLE}>
         <Text
-          className='min-w-0 flex-1 text-body-sm font-medium text-spaces-foreground'
+          className='min-w-0 flex-1 text-body-sm font-spaces-medium text-spaces-foreground'
           numberOfLines={1}
         >
           {language ?? 'Code'}
@@ -252,7 +252,9 @@ const CodeFrame = memo(function CodeFrame({
               style={styles.showMore}
             >
               <ChevronBigDownIcon color={muted} />
-              <Text className='text-body-xs font-medium text-spaces-foreground'>Show more</Text>
+              <Text className='text-body-xs font-spaces-medium text-spaces-foreground'>
+                Show more
+              </Text>
             </Pressable>
           </View>
         ) : null}

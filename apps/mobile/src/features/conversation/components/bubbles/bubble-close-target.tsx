@@ -59,7 +59,7 @@ export const BubbleCloseTarget = memo(function BubbleCloseTarget({
   const content = (color: string): ReactElement => (
     <>
       <X size={BUBBLE_CLOSE_ICON_SIZE} color={color} />
-      <Text className='text-body-sm font-medium' style={{ color }}>
+      <Text className='text-body-sm font-spaces-medium' style={{ color }}>
         Close
       </Text>
     </>

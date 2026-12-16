@@ -252,7 +252,7 @@ export function ChannelInfoScreen(): ReactElement {
           />
         ) : null}
         {info.dmStatusContent ? (
-          <Text className='shrink text-body font-normal text-spaces-foreground'>
+          <Text className='shrink text-body font-spaces-normal text-spaces-foreground'>
             {info.dmStatusContent}
           </Text>
         ) : null}
@@ -346,7 +346,7 @@ export function ChannelInfoScreen(): ReactElement {
             {/* Who made it and when, quietly, at the very end. */}
             {info.created === null || isDm ? null : (
               <Text
-                className='text-center text-body-xs font-normal text-spaces-subtle'
+                className='text-center text-body-xs font-spaces-normal text-spaces-subtle'
                 style={styles.meta}
               >
                 {info.created}

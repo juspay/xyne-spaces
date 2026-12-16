@@ -62,12 +62,12 @@ export const PullRequestCard = memo(function PullRequestCard({
       accessibilityLabel={`Pull request ${model.subtitle}, ${model.title}`}
     >
       <Text
-        className='text-h4 font-medium text-spaces-foreground'
+        className='text-h4 font-spaces-medium text-spaces-foreground'
         numberOfLines={PULL_REQUEST_TITLE_MAX_LINES}
       >
         {model.title}
       </Text>
-      <Text className='text-body-xs font-normal text-spaces-subtle' numberOfLines={1}>
+      <Text className='text-body-xs font-spaces-normal text-spaces-subtle' numberOfLines={1}>
         {model.subtitle}
       </Text>
     </MessageCardFrame>

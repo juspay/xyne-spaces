@@ -31,7 +31,7 @@ function ActiveCount(): ReactElement | null {
 
   return (
     <View className='absolute -right-1 -top-1 h-5 min-w-5 items-center justify-center rounded-full border-2 border-spaces-background bg-spaces-foreground px-1'>
-      <Text className='text-body-2xs font-semibold text-spaces-background'>{count}</Text>
+      <Text className='text-body-2xs font-spaces-semibold text-spaces-background'>{count}</Text>
     </View>
   );
 }

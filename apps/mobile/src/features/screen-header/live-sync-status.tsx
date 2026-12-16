@@ -62,7 +62,7 @@ export function LiveSyncStatus(): ReactElement {
       >
         <Dot color={current.dotColor} />
         {stateName !== 'connected' ? (
-          <Text className='text-body-xs font-normal text-spaces-muted'>{current.label}</Text>
+          <Text className='text-body-xs font-spaces-normal text-spaces-muted'>{current.label}</Text>
         ) : null}
         {stateName === 'connecting' ? <ConnectingSpinner color={muted} /> : null}
       </Pressable>
@@ -104,17 +104,22 @@ function LiveSyncView({
     <View className='px-5 pt-5 pb-3' style={{ flexShrink: 1 }}>
       <View className='flex-row items-center gap-2.5'>
         <Dot color={current.dotColor} size={12} />
-        <Text className='flex-1 text-h3 font-semibold text-spaces-foreground'>
+        <Text className='flex-1 text-h3 font-spaces-semibold text-spaces-foreground'>
           {LIVE_SYNC_TITLE}
         </Text>
-        <Text className='text-body-sm font-normal text-spaces-muted'>{current.label}</Text>
+        <Text className='text-body-sm font-spaces-normal text-spaces-muted'>{current.label}</Text>
       </View>
 
       {needsAttention ? (
         <View className='pt-2'>
-          <Text className='text-body font-normal text-spaces-foreground'>{current.whatToDo}</Text>
+          <Text className='text-body font-spaces-normal text-spaces-foreground'>
+            {current.whatToDo}
+          </Text>
           {reason !== undefined ? (
-            <Text numberOfLines={2} className='pt-1 text-body-xs font-normal text-spaces-muted'>
+            <Text
+              numberOfLines={2}
+              className='pt-1 text-body-xs font-spaces-normal text-spaces-muted'
+            >
               {reason}
             </Text>
           ) : null}
@@ -134,7 +139,7 @@ function LiveSyncView({
           style={{ height: BUTTON_HEIGHT }}
         >
           <RefreshCw size={ICON_SIZE.md} color={onAccent} strokeWidth={2.4} />
-          <Text className='text-h4 font-semibold' style={{ color: onAccent }}>
+          <Text className='text-h4 font-spaces-semibold' style={{ color: onAccent }}>
             Refresh
           </Text>
         </Pressable>
@@ -156,14 +161,14 @@ function LiveSyncView({
               <Text
                 className={cn(
                   'text-body-sm text-spaces-foreground',
-                  isCurrent ? 'font-semibold' : 'font-normal',
+                  isCurrent ? 'font-spaces-semibold' : 'font-spaces-normal',
                 )}
               >
                 {entry.label}
               </Text>
               <Text
                 numberOfLines={1}
-                className='flex-1 text-right text-body-xs font-normal text-spaces-muted'
+                className='flex-1 text-right text-body-xs font-spaces-normal text-spaces-muted'
               >
                 {entry.brief}
               </Text>
@@ -185,7 +190,9 @@ function LiveSyncView({
         hitSlop={8}
         className='mt-3 items-center py-2 active:opacity-pressed'
       >
-        <Text className='text-body-sm font-medium text-spaces-accent'>How live sync works</Text>
+        <Text className='text-body-sm font-spaces-medium text-spaces-accent'>
+          How live sync works
+        </Text>
       </Pressable>
     </View>
   );

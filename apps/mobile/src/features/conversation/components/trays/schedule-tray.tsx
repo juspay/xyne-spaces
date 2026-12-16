@@ -247,7 +247,7 @@ function ConfirmStep({ picker, scheduledFor, isHiding }: ConfirmStepProps): Reac
       <TrayCardSection last={false}>
         <Text
           ref={summaryRef}
-          className='text-body font-normal text-spaces-foreground'
+          className='text-body font-spaces-normal text-spaces-foreground'
           style={styles.summary}
         >
           {scheduleConfirmLabel(new Date(scheduledFor))}

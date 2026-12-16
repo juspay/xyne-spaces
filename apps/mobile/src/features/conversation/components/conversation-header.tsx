@@ -241,7 +241,7 @@ function ConversationHeaderTitle({
                   {avatar ?? leading}
                   <View className='min-w-0 shrink'>
                     <Text
-                      className='text-h3 font-medium text-spaces-foreground'
+                      className='text-h3 font-spaces-medium text-spaces-foreground'
                       numberOfLines={1}
                       maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
                     >
@@ -249,7 +249,7 @@ function ConversationHeaderTitle({
                     </Text>
                     {subtitle ? (
                       <Text
-                        className='text-body-sm font-normal text-spaces-subtle'
+                        className='text-body-sm font-spaces-normal text-spaces-subtle'
                         numberOfLines={1}
                         maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
                       >

@@ -159,7 +159,7 @@ function StartRows({
         <Text
           accessibilityRole='header'
           style={styles.section}
-          className='text-body-xs font-semibold text-spaces-muted'
+          className='text-body-xs font-spaces-semibold text-spaces-muted'
         >
           Suggested
         </Text>
@@ -195,7 +195,7 @@ function StartRow({ icon, color, title, onPress }: StartRowProps): ReactElement 
       <Text
         numberOfLines={1}
         style={styles.rowTitle}
-        className='text-h4 font-medium text-spaces-foreground'
+        className='text-h4 font-spaces-medium text-spaces-foreground'
       >
         {title}
       </Text>
@@ -233,8 +233,8 @@ const ContactRow = memo(function ContactRow({
 function NoOneFound(): ReactElement {
   return (
     <View className='flex-1 items-center px-8 pt-16'>
-      <Text className='mb-1 text-h4 font-medium text-spaces-foreground'>No one found</Text>
-      <Text className='text-center text-body-sm font-normal text-spaces-muted'>
+      <Text className='mb-1 text-h4 font-spaces-medium text-spaces-foreground'>No one found</Text>
+      <Text className='text-center text-body-sm font-spaces-normal text-spaces-muted'>
         Try another name or email.
       </Text>
     </View>

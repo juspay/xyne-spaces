@@ -65,7 +65,10 @@ export function ScreenHeader({ title, searchTab }: ScreenHeaderProps): ReactElem
       >
         <View className='flex-1 flex-row items-center gap-3'>
           <AppHeader.WorkspaceSwitcher />
-          <Text numberOfLines={1} className='shrink text-h1 font-semibold text-spaces-foreground'>
+          <Text
+            numberOfLines={1}
+            className='shrink text-h1 font-spaces-semibold text-spaces-foreground'
+          >
             {title}
           </Text>
         </View>

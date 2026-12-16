@@ -63,10 +63,12 @@ export function NameInput({
         returnKeyType='done'
         onSubmitEditing={onSubmitEditing}
         accessibilityLabel={placeholder}
-        className='h-11 rounded-field bg-spaces-surface px-4 text-body font-normal text-spaces-foreground'
+        className='h-11 rounded-field bg-spaces-surface px-4 text-body font-spaces-normal text-spaces-foreground'
       />
       {error !== null ? (
-        <Text className='px-4 pt-2 text-body-xs font-normal text-spaces-accent'>{error}</Text>
+        <Text className='px-4 pt-2 text-body-xs font-spaces-normal text-spaces-accent'>
+          {error}
+        </Text>
       ) : null}
     </View>
   );
@@ -105,7 +107,7 @@ export function PillButton({
     >
       <Text
         className={cn(
-          'text-h4 font-semibold',
+          'text-h4 font-spaces-semibold',
           !isAccent && (disabled ? 'text-spaces-muted' : 'text-spaces-foreground'),
         )}
         style={isAccent ? { color: onAccent } : undefined}

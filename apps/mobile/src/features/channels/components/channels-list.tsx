@@ -18,10 +18,10 @@ import { ChannelsFilterBar } from './channels-filter-bar';
 function EmptyState({ isFiltering }: { isFiltering: boolean }): ReactElement {
   return (
     <View className='items-center justify-center px-8 py-16'>
-      <Text className='text-h4 font-medium text-spaces-foreground mb-1'>
+      <Text className='text-h4 font-spaces-medium text-spaces-foreground mb-1'>
         {isFiltering ? 'Nothing here' : 'No channels yet'}
       </Text>
-      <Text className='text-body-sm font-normal text-spaces-muted text-center'>
+      <Text className='text-body-sm font-spaces-normal text-spaces-muted text-center'>
         {isFiltering ? 'No channels match this filter.' : 'Channels you join will show up here.'}
       </Text>
     </View>

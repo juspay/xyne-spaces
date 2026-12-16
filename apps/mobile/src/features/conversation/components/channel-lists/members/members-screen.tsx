@@ -109,7 +109,7 @@ export function MembersScreen(): ReactElement {
             shown.length === 0 ? null : (
               <Text
                 accessibilityRole='header'
-                className='text-body-sm font-medium text-spaces-muted'
+                className='text-body-sm font-spaces-medium text-spaces-muted'
                 style={styles.count}
               >
                 {filtering

@@ -63,11 +63,14 @@ function MemberRow({ id, onRemove }: { id: string; onRemove: (id: string) => voi
     <View style={styles.row}>
       <Avatar userIds={userIds} size={AVATAR_SIZE} />
       <View style={styles.text}>
-        <Text numberOfLines={1} className='text-h4 font-normal text-spaces-foreground'>
+        <Text numberOfLines={1} className='text-h4 font-spaces-normal text-spaces-foreground'>
           {name}
         </Text>
         {person?.email ? (
-          <Text numberOfLines={1} className='mt-0.5 text-body-xs font-normal text-spaces-muted'>
+          <Text
+            numberOfLines={1}
+            className='mt-0.5 text-body-xs font-spaces-normal text-spaces-muted'
+          >
             {person.email}
           </Text>
         ) : null}

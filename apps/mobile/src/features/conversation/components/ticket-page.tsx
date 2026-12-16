@@ -171,7 +171,7 @@ function TicketPage({ ticket, onOpenChannel, thread }: TicketPageProps): ReactEl
             onPress={copyNumber}
             className='min-w-0 flex-1 items-center'
           >
-            <Text className='font-mono text-code text-spaces-subtle' numberOfLines={1}>
+            <Text className='font-spaces-mono text-code text-spaces-subtle' numberOfLines={1}>
               {ticketShortId}
             </Text>
           </Pressable>
@@ -208,7 +208,7 @@ function TicketPage({ ticket, onOpenChannel, thread }: TicketPageProps): ReactEl
                   className='items-center justify-center rounded-full bg-spaces-accent'
                   style={styles.badge}
                 >
-                  <Text className='text-body-2xs font-semibold text-spaces-accent-foreground'>
+                  <Text className='text-body-2xs font-spaces-semibold text-spaces-accent-foreground'>
                     {formatCountLabel(threadUnreadCount)}
                   </Text>
                 </View>
@@ -308,7 +308,7 @@ function TicketOverview({
           placeholder='Untitled ticket'
           editable={loaded}
           onSave={ticket.handleSaveTitle}
-          textClassName='text-h2 font-semibold text-spaces-foreground'
+          textClassName='text-h2 font-spaces-semibold text-spaces-foreground'
           isHeader
         />
       </View>
@@ -374,7 +374,7 @@ function TicketOverview({
               style={styles.pill}
             >
               <Text
-                className={`text-body-xs font-medium ${note.tone === 'warning' ? 'text-spaces-warning' : 'text-spaces-muted'}`}
+                className={`text-body-xs font-spaces-medium ${note.tone === 'warning' ? 'text-spaces-warning' : 'text-spaces-muted'}`}
                 numberOfLines={1}
               >
                 {note.label}
@@ -385,7 +385,9 @@ function TicketOverview({
       ) : null}
       {riskNotice ? (
         <View className='rounded-2xl bg-spaces-surface' style={[styles.underValue, styles.notice]}>
-          <Text className='text-body-sm font-normal text-spaces-foreground'>{riskNotice}</Text>
+          <Text className='text-body-sm font-spaces-normal text-spaces-foreground'>
+            {riskNotice}
+          </Text>
           <Pressable
             accessibilityRole='button'
             accessibilityLabel='Acknowledge planning risk'
@@ -402,7 +404,7 @@ function TicketOverview({
             })}
             style={({ pressed }) => [styles.noticeAction, pressed && styles.pressed]}
           >
-            <Text className='text-body-sm font-medium text-spaces-accent'>Acknowledge</Text>
+            <Text className='text-body-sm font-spaces-medium text-spaces-accent'>Acknowledge</Text>
           </Pressable>
         </View>
       ) : null}
@@ -435,7 +437,10 @@ function TicketOverview({
               className='justify-center rounded-full bg-spaces-surface'
               style={styles.pill}
             >
-              <Text className='text-body-xs font-medium text-spaces-foreground' numberOfLines={1}>
+              <Text
+                className='text-body-xs font-spaces-medium text-spaces-foreground'
+                numberOfLines={1}
+              >
                 {label}
               </Text>
             </View>
@@ -507,7 +512,7 @@ function TicketOverview({
             placeholder='Add a description'
             editable={loaded}
             onSave={ticket.handleSaveDescription}
-            textClassName='text-body font-normal text-spaces-foreground'
+            textClassName='text-body font-spaces-normal text-spaces-foreground'
             multiline
           />
         </>
@@ -528,7 +533,7 @@ function TicketOverview({
           >
             <Hash size={TICKET_PAGE_CHANNEL_ICON_SIZE} color={subtle} />
             <Text
-              className='min-w-0 flex-1 text-body font-normal text-spaces-foreground'
+              className='min-w-0 flex-1 text-body font-spaces-normal text-spaces-foreground'
               numberOfLines={1}
             >
               {ticket.channelDisplayName}
@@ -573,7 +578,7 @@ function CustomFields({
     <>
       <Heading>Fields</Heading>
       {ticket.isArchived ? (
-        <Text className='pb-2 text-body-sm font-normal text-spaces-muted'>
+        <Text className='pb-2 text-body-sm font-spaces-normal text-spaces-muted'>
           Read-only, as this ticket is archived
         </Text>
       ) : null}
@@ -605,7 +610,7 @@ function CustomFields({
           className='justify-center self-start'
           style={({ pressed }) => [styles.toggle, pressed && styles.pressed]}
         >
-          <Text className='text-body-sm font-medium text-spaces-muted'>
+          <Text className='text-body-sm font-spaces-medium text-spaces-muted'>
             {showEmpty
               ? 'Hide empty fields'
               : `Show ${emptyCount} empty field${emptyCount === 1 ? '' : 's'}`}
@@ -833,9 +838,9 @@ function PropertyRow({
   const content = (
     <>
       <View style={styles.label}>
-        <Text className='text-body-sm font-normal text-spaces-muted'>{label}</Text>
+        <Text className='text-body-sm font-spaces-normal text-spaces-muted'>{label}</Text>
         {labelNote ? (
-          <Text className='text-body-xs font-normal text-spaces-subtle'>{labelNote}</Text>
+          <Text className='text-body-xs font-spaces-normal text-spaces-subtle'>{labelNote}</Text>
         ) : null}
       </View>
       <View
@@ -892,7 +897,7 @@ function ValueText({
       ? 'text-spaces-danger'
       : 'text-spaces-foreground';
   return (
-    <Text className={`min-w-0 shrink text-body font-normal ${tone}`} numberOfLines={1}>
+    <Text className={`min-w-0 shrink text-body font-spaces-normal ${tone}`} numberOfLines={1}>
       {children}
     </Text>
   );
@@ -902,7 +907,7 @@ function Heading({ children }: { children: string }): ReactElement {
   return (
     <Text
       accessibilityRole='header'
-      className='text-body-sm font-medium text-spaces-muted'
+      className='text-body-sm font-spaces-medium text-spaces-muted'
       style={styles.heading}
     >
       {children}

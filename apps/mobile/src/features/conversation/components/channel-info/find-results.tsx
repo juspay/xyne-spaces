@@ -89,7 +89,7 @@ function FindResultsPanel({
     () => (
       <Text
         accessibilityLiveRegion='polite'
-        className='text-body-xs font-normal text-spaces-subtle'
+        className='text-body-xs font-spaces-normal text-spaces-subtle'
         style={styles.count}
       >
         {isSearching ? 'Searching…' : findCountLabel(results.data.length, results.hasMore)}
@@ -130,7 +130,7 @@ function FindResultsPanel({
       ) : view === 'empty' ? (
         <Text
           accessibilityLiveRegion='polite'
-          className='text-center text-body-sm font-normal text-spaces-muted'
+          className='text-center text-body-sm font-spaces-normal text-spaces-muted'
           style={styles.empty}
         >
           {findEmptyLabel(label, query)}

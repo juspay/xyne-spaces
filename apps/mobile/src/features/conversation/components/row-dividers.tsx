@@ -42,7 +42,7 @@ export function UnreadDivider(): ReactElement {
   return (
     <View className='items-center' style={DIVIDER_STYLE}>
       <Text
-        className='text-body-sm font-medium text-spaces-accent'
+        className='text-body-sm font-spaces-medium text-spaces-accent'
         maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
       >
         New
@@ -54,7 +54,7 @@ export function UnreadDivider(): ReactElement {
 function DateLabel({ dateText }: { dateText: string }): ReactElement {
   return (
     <Text
-      className='text-body-sm font-medium text-spaces-subtle'
+      className='text-body-sm font-spaces-medium text-spaces-subtle'
       maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
     >
       {dateText}

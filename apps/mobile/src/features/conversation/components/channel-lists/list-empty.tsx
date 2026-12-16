@@ -17,8 +17,12 @@ export function ListEmpty({ icon, title, body }: ListEmptyProps): ReactElement {
   return (
     <View className='items-center px-8' style={styles.room}>
       <EmptyIllustration icon={icon} />
-      <Text className='mt-5 text-center text-h3 font-semibold text-spaces-foreground'>{title}</Text>
-      <Text className='mt-1.5 text-center text-body-sm font-normal text-spaces-muted'>{body}</Text>
+      <Text className='mt-5 text-center text-h3 font-spaces-semibold text-spaces-foreground'>
+        {title}
+      </Text>
+      <Text className='mt-1.5 text-center text-body-sm font-spaces-normal text-spaces-muted'>
+        {body}
+      </Text>
     </View>
   );
 }

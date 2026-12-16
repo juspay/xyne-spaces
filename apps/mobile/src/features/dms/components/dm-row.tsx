@@ -101,8 +101,8 @@ function Title(): ReactElement {
     <Text
       numberOfLines={1}
       className={cn(
-        'text-h4 font-semibold text-spaces-foreground',
-        unreadCount && unreadCount > 0 && 'font-bold',
+        'text-h4 font-spaces-semibold text-spaces-foreground',
+        unreadCount && unreadCount > 0 && 'font-spaces-bold',
       )}
     >
       {title ?? ''}
@@ -118,7 +118,7 @@ function Preview(): ReactElement {
     <Text
       numberOfLines={DM_PREVIEW_LINES}
       ellipsizeMode='tail'
-      className='text-body-sm font-normal text-spaces-muted'
+      className='text-body-sm font-spaces-normal text-spaces-muted'
     >
       {text ?? ''}
     </Text>
@@ -147,8 +147,8 @@ function Timestamp(): ReactElement {
   return (
     <Text
       className={cn(
-        'text-body-xs font-normal',
-        isUnread ? 'font-semibold text-spaces-accent' : 'text-spaces-muted',
+        'text-body-xs font-spaces-normal',
+        isUnread ? 'font-spaces-semibold text-spaces-accent' : 'text-spaces-muted',
       )}
     >
       {formatDmTimestamp(activityAt ?? 0, todayStart)}
@@ -169,7 +169,9 @@ function UnreadBadge(): ReactElement | null {
         paddingHorizontal: DM_BADGE_PADDING_X,
       }}
     >
-      <Text className='text-body-xs font-semibold text-spaces-accent-foreground'>{count}</Text>
+      <Text className='text-body-xs font-spaces-semibold text-spaces-accent-foreground'>
+        {count}
+      </Text>
     </View>
   );
 }

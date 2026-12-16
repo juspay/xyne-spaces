@@ -57,7 +57,7 @@ function Header({ group }: { group: ChannelGroup }): ReactElement {
   }));
 
   const title = (
-    <Text numberOfLines={1} className='shrink text-body-sm font-medium text-spaces-muted'>
+    <Text numberOfLines={1} className='shrink text-body-sm font-spaces-medium text-spaces-muted'>
       {group.title}
     </Text>
   );

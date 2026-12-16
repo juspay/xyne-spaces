@@ -62,7 +62,7 @@ export function ChannelInfoGroup({
       <Text
         accessibilityRole='header'
         numberOfLines={1}
-        className='text-body-sm font-medium text-spaces-muted'
+        className='text-body-sm font-spaces-medium text-spaces-muted'
         style={styles.title}
       >
         {title}

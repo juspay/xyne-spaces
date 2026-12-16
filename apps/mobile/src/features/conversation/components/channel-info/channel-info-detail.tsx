@@ -33,11 +33,11 @@ export function ChannelInfoDetail({
     <>
       <View className='min-w-0 flex-1'>
         {typeof value === 'string' ? (
-          <Text className='text-body font-normal text-spaces-foreground'>{value}</Text>
+          <Text className='text-body font-spaces-normal text-spaces-foreground'>{value}</Text>
         ) : (
           value
         )}
-        <Text numberOfLines={1} className='text-body-xs font-normal text-spaces-subtle'>
+        <Text numberOfLines={1} className='text-body-xs font-spaces-normal text-spaces-subtle'>
           {caption}
         </Text>
       </View>

@@ -152,17 +152,22 @@ export const AgentPlanCard = memo(function AgentPlanCard({
     >
       <View className='flex-row items-start' style={showSteps ? TOP_STYLE : TOP_FOLDED_STYLE}>
         <View className='min-w-0 flex-1'>
-          <Text accessibilityRole='header' className='text-h4 font-medium text-spaces-foreground'>
+          <Text
+            accessibilityRole='header'
+            className='text-h4 font-spaces-medium text-spaces-foreground'
+          >
             {plan.title}
           </Text>
           {plan.description ? (
-            <Text className='mt-0.5 text-body-sm font-normal text-spaces-muted'>
+            <Text className='mt-0.5 text-body-sm font-spaces-normal text-spaces-muted'>
               {plan.description}
             </Text>
           ) : null}
         </View>
         <View className={tag.box} style={TAG_STYLE}>
-          <Text className={`text-body-xs font-medium ${tag.text}`}>{planTagLabel(plan)}</Text>
+          <Text className={`text-body-xs font-spaces-medium ${tag.text}`}>
+            {planTagLabel(plan)}
+          </Text>
         </View>
       </View>
 
@@ -179,7 +184,10 @@ export const AgentPlanCard = memo(function AgentPlanCard({
 
 function PlanNote({ note }: { note: string }): ReactElement {
   return (
-    <Text className='min-w-0 flex-1 text-body-xs font-normal text-spaces-muted' numberOfLines={1}>
+    <Text
+      className='min-w-0 flex-1 text-body-xs font-spaces-normal text-spaces-muted'
+      numberOfLines={1}
+    >
       {note}
     </Text>
   );
@@ -197,7 +205,9 @@ function PlanStep({ step, tickColor }: { step: AgentPlanStep; tickColor: string 
       <View style={MARK_COLUMN_STYLE}>
         <StepMark state={step.state} tickColor={tickColor} />
       </View>
-      <Text className={`min-w-0 flex-1 text-body-sm font-normal ${STEP_TEXT_CLASS[step.state]}`}>
+      <Text
+        className={`min-w-0 flex-1 text-body-sm font-spaces-normal ${STEP_TEXT_CLASS[step.state]}`}
+      >
         {step.text}
       </Text>
     </View>

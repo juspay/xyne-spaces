@@ -111,7 +111,7 @@ const PinnedMessageLine = memo(function PinnedMessageLine({
         })
       }
     >
-      <Text numberOfLines={2} className='text-body font-normal text-spaces-foreground'>
+      <Text numberOfLines={2} className='text-body font-spaces-normal text-spaces-foreground'>
         {text}
       </Text>
       <ListLineDetail>

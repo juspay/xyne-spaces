@@ -247,12 +247,14 @@ const PhotoGridCell = memo(function PhotoGridCell({
       ) : null}
       {length && overflowCount === 0 ? (
         <View pointerEvents='none' style={[styles.length, scrim]}>
-          <Text className='text-body-xs font-medium text-spaces-accent-foreground'>{length}</Text>
+          <Text className='text-body-xs font-spaces-medium text-spaces-accent-foreground'>
+            {length}
+          </Text>
         </View>
       ) : null}
       {overflowCount > 0 ? (
         <View pointerEvents='none' style={[styles.wash, scrim]}>
-          <Text className='text-h2 font-medium text-spaces-accent-foreground'>
+          <Text className='text-h2 font-spaces-medium text-spaces-accent-foreground'>
             +{overflowCount}
           </Text>
         </View>

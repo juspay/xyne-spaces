@@ -83,7 +83,7 @@ function ActionPill({ label, icon, onPress }: PillProps): ReactElement {
       className='flex-row items-center gap-3 rounded-full bg-spaces-background px-5 py-3.5 shadow-spaces-overlay'
     >
       {icon}
-      <Text className='text-h3 font-medium text-spaces-foreground'>{label}</Text>
+      <Text className='text-h3 font-spaces-medium text-spaces-foreground'>{label}</Text>
     </Pressable>
   );
 }

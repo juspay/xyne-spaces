@@ -17,7 +17,7 @@ const TAG_STYLE = {
 export const AgentTag = memo(function AgentTag(): ReactElement {
   return (
     <View className='shrink-0 bg-spaces-surface' style={TAG_STYLE}>
-      <Text className='text-body-2xs font-semibold uppercase text-spaces-muted'>AGENT</Text>
+      <Text className='text-body-2xs font-spaces-semibold uppercase text-spaces-muted'>AGENT</Text>
     </View>
   );
 });

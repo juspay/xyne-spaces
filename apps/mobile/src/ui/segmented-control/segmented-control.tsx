@@ -150,7 +150,7 @@ export function SegmentedControl<Id extends string>({
             <Text
               numberOfLines={1}
               className={cn(
-                'text-body-sm font-medium',
+                'text-body-sm font-spaces-medium',
                 active ? classNames.activeLabel : classNames.inactiveLabel,
               )}
             >

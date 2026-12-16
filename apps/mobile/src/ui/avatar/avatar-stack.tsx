@@ -76,7 +76,7 @@ export const AvatarStack = memo(function AvatarStack({
           }}
         >
           <Text
-            className='font-semibold text-spaces-foreground'
+            className='font-spaces-semibold text-spaces-foreground'
             style={{ fontSize: Math.max(9, Math.round(size * 0.26)) }}
           >
             {memberCount}

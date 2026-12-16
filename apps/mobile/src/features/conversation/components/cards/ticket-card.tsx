@@ -116,7 +116,7 @@ export const TicketCard = memo(function TicketCard({
         <View className='min-w-0 shrink flex-row items-center' style={LEAD_STYLE}>
           <StatusGlyph glyph={model.status.glyph} />
           <Text
-            className='shrink font-mono text-code text-spaces-subtle'
+            className='shrink font-spaces-mono text-code text-spaces-subtle'
             numberOfLines={1}
             maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
           >
@@ -138,7 +138,7 @@ export const TicketCard = memo(function TicketCard({
         </View>
       </View>
       <Text
-        className='text-h4 font-medium text-spaces-foreground'
+        className='text-h4 font-spaces-medium text-spaces-foreground'
         numberOfLines={1}
         maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
       >

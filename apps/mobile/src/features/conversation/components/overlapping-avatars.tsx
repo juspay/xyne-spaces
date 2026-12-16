@@ -78,7 +78,7 @@ export const OverlappingAvatars = memo(function OverlappingAvatars({
             { width: size, height: size, borderRadius: faceRadius },
           ]}
         >
-          <Text className='text-body-2xs font-semibold text-spaces-muted'>
+          <Text className='text-body-2xs font-spaces-semibold text-spaces-muted'>
             +{Math.min(moreCount, MAX_MORE_COUNT)}
           </Text>
         </View>

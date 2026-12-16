@@ -368,7 +368,7 @@ function TrayHeader({ title, titleRef, onClose }: TrayHeaderProps): ReactElement
         ref={titleRef}
         accessibilityRole='header'
         numberOfLines={1}
-        className='min-w-0 flex-1 text-h4 font-medium text-spaces-foreground'
+        className='min-w-0 flex-1 text-h4 font-spaces-medium text-spaces-foreground'
       >
         {title}
       </Text>

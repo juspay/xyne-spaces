@@ -149,14 +149,14 @@ export const ConversationChannelScreen = (): ReactElement => {
                 <BlurTarget style={FLEX_STYLE}>
                   {isResolvingLinkUnavailable ? (
                     <View className='flex-1 items-center justify-center gap-3 px-6'>
-                      <Text className='text-center text-body-sm font-normal text-spaces-foreground'>
+                      <Text className='text-center text-body-sm font-spaces-normal text-spaces-foreground'>
                         This message is unavailable.
                       </Text>
                       <Pressable
                         accessibilityRole='button'
                         onPress={() => router.setParams({ resolving: '1' })}
                       >
-                        <Text className='text-body-sm font-normal text-spaces-accent'>
+                        <Text className='text-body-sm font-spaces-normal text-spaces-accent'>
                           Try again
                         </Text>
                       </Pressable>

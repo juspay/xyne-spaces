@@ -56,14 +56,17 @@ export function ChannelInfoRow({
         numberOfLines={1}
         className={cn(
           'min-w-0 flex-1',
-          caption ? 'text-body-xs text-spaces-muted' : 'text-h4 font-medium',
+          caption ? 'text-body-xs text-spaces-muted' : 'text-h4 font-spaces-medium',
           !caption && (destructive ? 'text-spaces-danger' : 'text-spaces-foreground'),
         )}
       >
         {label}
       </Text>
       {value === null ? null : (
-        <Text numberOfLines={1} className='shrink text-body-xs font-normal text-spaces-subtle'>
+        <Text
+          numberOfLines={1}
+          className='shrink text-body-xs font-spaces-normal text-spaces-subtle'
+        >
           {value}
         </Text>
       )}

@@ -169,7 +169,7 @@ function FilePreview({ attachment }: { attachment: ComposerAttachment }): ReactE
       <File size={ICON_SIZE.md} color={muted} />
       <View style={FILE_TEXT_STYLE}>
         <Text
-          className='text-body-sm font-medium text-spaces-foreground'
+          className='text-body-sm font-spaces-medium text-spaces-foreground'
           numberOfLines={1}
           ellipsizeMode='middle'
           maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
@@ -177,7 +177,7 @@ function FilePreview({ attachment }: { attachment: ComposerAttachment }): ReactE
           {attachment.originalFilename}
         </Text>
         <Text
-          className='text-body-xs font-normal text-spaces-subtle'
+          className='text-body-xs font-spaces-normal text-spaces-subtle'
           numberOfLines={1}
           maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
         >

@@ -245,7 +245,9 @@ function TrayList({
     <View className='px-3 pt-5 pb-3' style={styles.shrink}>
       <TrayTitle>{title}</TrayTitle>
       {note ? (
-        <Text className='px-3 pb-3 text-body-sm font-normal text-spaces-foreground'>{note}</Text>
+        <Text className='px-3 pb-3 text-body-sm font-spaces-normal text-spaces-foreground'>
+          {note}
+        </Text>
       ) : null}
       {header}
       <ScrollView
@@ -272,7 +274,7 @@ function matching(options: readonly Choice[], query: string): readonly Choice[] 
 /** The line a list shows when nothing is in it. */
 function EmptyLine({ children }: { children: string }): ReactElement {
   return (
-    <Text className='px-3 py-6 text-center text-body-sm font-normal text-spaces-muted'>
+    <Text className='px-3 py-6 text-center text-body-sm font-spaces-normal text-spaces-muted'>
       {children}
     </Text>
   );
@@ -747,7 +749,7 @@ function TextView({
         accessibilityLabel={edit.title}
         multiline={!edit.numeric}
         keyboardType={edit.numeric ? 'numeric' : 'default'}
-        className='rounded-field bg-spaces-surface px-4 py-3 text-body font-normal text-spaces-foreground'
+        className='rounded-field bg-spaces-surface px-4 py-3 text-body font-spaces-normal text-spaces-foreground'
         style={styles.textInput}
       />
     </TrayList>

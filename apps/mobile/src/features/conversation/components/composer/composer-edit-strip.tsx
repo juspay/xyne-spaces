@@ -56,7 +56,10 @@ function ComposerEditStripComponent(): ReactElement | null {
       style={STRIP_STYLE}
     >
       <Pencil size={ICON_SIZE.sm} color={muted} />
-      <Text className='min-w-0 flex-1 text-body-sm font-medium text-spaces-muted' numberOfLines={1}>
+      <Text
+        className='min-w-0 flex-1 text-body-sm font-spaces-medium text-spaces-muted'
+        numberOfLines={1}
+      >
         Editing message
       </Text>
       <Pressable
@@ -68,7 +71,7 @@ function ComposerEditStripComponent(): ReactElement | null {
         className='justify-center active:opacity-pressed'
         style={CANCEL_STYLE}
       >
-        <Text className='text-body font-normal text-spaces-link'>Cancel</Text>
+        <Text className='text-body font-spaces-normal text-spaces-link'>Cancel</Text>
       </Pressable>
     </Animated.View>
   );

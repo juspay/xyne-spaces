@@ -60,10 +60,10 @@ export const BubbleListRow = memo(function BubbleListRow({
           <BubbleFaces faceIds={look.faceIds} tile='row' />
         </View>
         <View className='min-w-0 flex-1' style={styles.text}>
-          <Text className='text-h4 font-medium text-spaces-foreground' numberOfLines={1}>
+          <Text className='text-h4 font-spaces-medium text-spaces-foreground' numberOfLines={1}>
             {look.title}
           </Text>
-          <Text className='text-body-xs font-normal text-spaces-muted' numberOfLines={1}>
+          <Text className='text-body-xs font-spaces-normal text-spaces-muted' numberOfLines={1}>
             {look.channelName}
           </Text>
         </View>

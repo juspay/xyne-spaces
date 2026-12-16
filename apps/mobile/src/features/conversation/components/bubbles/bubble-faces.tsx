@@ -46,7 +46,9 @@ export const BubbleFaces = memo(function BubbleFaces({
             borderRadius: BUBBLE_MORE_RADIUS,
           }}
         >
-          <Text className='text-body-2xs font-semibold text-spaces-muted'>+{more.count}</Text>
+          <Text className='text-body-2xs font-spaces-semibold text-spaces-muted'>
+            +{more.count}
+          </Text>
         </View>
       ) : null}
     </>

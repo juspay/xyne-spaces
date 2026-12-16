@@ -151,7 +151,7 @@ export function BubbleList({
           className='justify-center bg-spaces-overlay shadow-spaces-overlay active:opacity-pressed'
           style={styles.clearAll}
         >
-          <Text className='text-body-sm font-normal text-spaces-muted'>Clear all</Text>
+          <Text className='text-body-sm font-spaces-normal text-spaces-muted'>Clear all</Text>
         </Pressable>
       </Animated.View>
     </>

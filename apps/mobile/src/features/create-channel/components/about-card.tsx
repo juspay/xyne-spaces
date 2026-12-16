@@ -92,7 +92,7 @@ function TagsField(): ReactElement {
               className='flex-row items-center rounded-full bg-spaces-surface'
               style={styles.tag}
             >
-              <Text className='text-body-xs font-normal text-spaces-foreground'>{tag}</Text>
+              <Text className='text-body-xs font-spaces-normal text-spaces-foreground'>{tag}</Text>
               <X size={ICON_SIZE.xs} color={muted} strokeWidth={2.4} />
             </Pressable>
           </Animated.View>

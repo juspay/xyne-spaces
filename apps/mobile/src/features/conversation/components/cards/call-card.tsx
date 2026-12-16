@@ -311,7 +311,7 @@ function LiveCall({ view }: { view: CallCardView }): ReactElement {
         <View className='bg-spaces-success' style={LIVE_DOT_STYLE} />
       </View>
       <View className='min-w-0 flex-1'>
-        <Text className='text-body-sm font-medium text-spaces-foreground' numberOfLines={1}>
+        <Text className='text-body-sm font-spaces-medium text-spaces-foreground' numberOfLines={1}>
           {view.title}
         </Text>
         {view.state === 'in' ? (
@@ -339,7 +339,7 @@ function LiveCall({ view }: { view: CallCardView }): ReactElement {
           style={getJoinStyle}
         >
           <Text
-            className='text-body-sm font-medium text-spaces-accent-foreground'
+            className='text-body-sm font-spaces-medium text-spaces-accent-foreground'
             maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
           >
             Join
@@ -350,7 +350,7 @@ function LiveCall({ view }: { view: CallCardView }): ReactElement {
   );
 }
 
-const LINE_CLASS = 'text-body-xs font-normal text-spaces-muted';
+const LINE_CLASS = 'text-body-xs font-spaces-normal text-spaces-muted';
 
 /** "12 min · 4 people", moved on by the conversation's shared minute clock. */
 function LiveLine({
@@ -413,7 +413,7 @@ function EndedCall({
           Call ended
         </Text>
         <Text
-          className='min-w-0 flex-1 text-body-xs font-medium text-spaces-foreground'
+          className='min-w-0 flex-1 text-body-xs font-spaces-medium text-spaces-foreground'
           numberOfLines={1}
           maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
         >
@@ -424,7 +424,9 @@ function EndedCall({
         <View className='flex-row items-center' style={SUMMARY_STYLE}>
           <View className='min-w-0 flex-1'>
             {view.lengthLabel ? (
-              <Text className='text-h4 font-medium text-spaces-foreground'>{view.lengthLabel}</Text>
+              <Text className='text-h4 font-spaces-medium text-spaces-foreground'>
+                {view.lengthLabel}
+              </Text>
             ) : null}
             <Text className={LINE_CLASS} numberOfLines={1}>
               {line}
@@ -483,8 +485,8 @@ function CallCardButton({
       <Text
         className={
           isPrimary
-            ? 'text-body-sm font-medium text-spaces-accent-foreground'
-            : 'text-body-sm font-medium text-spaces-foreground'
+            ? 'text-body-sm font-spaces-medium text-spaces-accent-foreground'
+            : 'text-body-sm font-spaces-medium text-spaces-foreground'
         }
         maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
       >

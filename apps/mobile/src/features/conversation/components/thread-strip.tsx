@@ -72,7 +72,7 @@ export const ThreadStrip = memo(function ThreadStrip({
       ) : null}
       {/* The row estimates and the thread hook count on the strip's height, so its words grow only so far. */}
       <Text
-        className='flex-1 text-body-sm font-normal text-spaces-muted'
+        className='flex-1 text-body-sm font-spaces-normal text-spaces-muted'
         numberOfLines={1}
         maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
       >
@@ -80,7 +80,7 @@ export const ThreadStrip = memo(function ThreadStrip({
       </Text>
       {time ? (
         <Text
-          className='text-body-sm font-normal text-spaces-subtle'
+          className='text-body-sm font-spaces-normal text-spaces-subtle'
           maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
         >
           {time}
