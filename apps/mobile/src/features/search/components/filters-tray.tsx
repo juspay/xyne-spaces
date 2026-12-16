@@ -23,6 +23,8 @@ import {
   filterCount,
   mentionCount,
   NO_FILTERS,
+  priorityLabel,
+  statusLabel,
   toggled,
   type FilterPerson,
   type FilterTab,
@@ -30,8 +32,20 @@ import {
 } from '../filters';
 import { DateView, DayView, startDay, type DayMode } from './filter-date';
 import { ChannelPicker, MentionsPicker, PeoplePicker } from './filter-pickers';
+import { BoardPicker, PriorityView, StatusView } from './ticket-filters';
 
-type TrayView = 'filters' | 'from' | 'in' | 'with' | 'mentions' | 'date' | 'day';
+type TrayView =
+  | 'filters'
+  | 'from'
+  | 'in'
+  | 'with'
+  | 'mentions'
+  | 'date'
+  | 'day'
+  | 'assignee'
+  | 'board'
+  | 'priority'
+  | 'status';
 
 /** Senders whose messages are hidden unless bots are included. */
 const AUTOMATED: ReadonlySet<string> = new Set([UserType.BOT, UserType.APP, UserType.AGENT]);
@@ -53,7 +67,8 @@ type FiltersTrayProps = {
 
 /**
  * What to narrow the server search to, as the dashboard offers it: who said
- * it, where, with whom, who it mentions, and when, then three switches. Each
+ * it, where, with whom, who it mentions, and when; for tickets, who has them,
+ * how far they have got, how urgent and on which board; then the switches. Each
  * list opens its picker one step in, in the same card. Picks are a draft until
  * Search applies them; Reset clears the draft. Inside a picker, Reset makes way
  * and Search takes the whole footer.
@@ -180,6 +195,46 @@ export function FiltersTray({
               onBack={back}
             />
           </Tray.View>
+          <Tray.View name='assignee' style={{ flexShrink: 1 }}>
+            <PeoplePicker
+              title='Assignee'
+              chosen={draft.assignees}
+              onToggle={person =>
+                update(current => ({ assignees: toggled(current.assignees, person) }))
+              }
+              onBack={back}
+            />
+          </Tray.View>
+          <Tray.View name='board' style={{ flexShrink: 1 }}>
+            <BoardPicker
+              chosen={draft.boards}
+              onToggle={board => update(current => ({ boards: toggled(current.boards, board) }))}
+              onBack={back}
+            />
+          </Tray.View>
+          <Tray.View name='priority' style={{ flexShrink: 1 }}>
+            <PriorityView
+              chosen={draft.priority}
+              onPick={priority => {
+                update(() => ({ priority }));
+                back();
+              }}
+              onBack={back}
+            />
+          </Tray.View>
+          <Tray.View name='status' style={{ flexShrink: 1 }}>
+            <StatusView
+              chosen={draft.statuses}
+              onToggle={status =>
+                update(current => ({
+                  statuses: current.statuses.includes(status)
+                    ? current.statuses.filter(existing => existing !== status)
+                    : [...current.statuses, status],
+                }))
+              }
+              onBack={back}
+            />
+          </Tray.View>
           <Tray.View name='day' style={{ flexShrink: 1 }}>
             <DayView
               mode={dayMode}
@@ -269,6 +324,37 @@ function FiltersView({
           />
         ) : null}
         <FilterRow label='Date' value={dateLabel(filters.date)} onPress={() => onOpen('date')} />
+        {appliesTo('assignee', tab) ? (
+          <FilterRow
+            label='Assignee'
+            value={names(filters.assignees, 'Anyone')}
+            onPress={() => onOpen('assignee')}
+          />
+        ) : null}
+        {appliesTo('status', tab) ? (
+          <FilterRow
+            label='Status'
+            value={names(
+              filters.statuses.map(status => ({ label: statusLabel(status) })),
+              'Any',
+            )}
+            onPress={() => onOpen('status')}
+          />
+        ) : null}
+        {appliesTo('priority', tab) ? (
+          <FilterRow
+            label='Priority'
+            value={priorityLabel(filters.priority)}
+            onPress={() => onOpen('priority')}
+          />
+        ) : null}
+        {appliesTo('board', tab) ? (
+          <FilterRow
+            label='Board'
+            value={names(filters.boards, 'Any')}
+            onPress={() => onOpen('board')}
+          />
+        ) : null}
       </View>
       <View className='my-1 h-px bg-spaces-outline' />
       <ToggleRow
@@ -286,6 +372,13 @@ function FiltersView({
           label='Include bots'
           value={filters.includeBots}
           onValueChange={includeBots => onChange({ includeBots })}
+        />
+      ) : null}
+      {appliesTo('showArchived', tab) ? (
+        <ToggleRow
+          label='Show archived'
+          value={filters.showArchived}
+          onValueChange={showArchived => onChange({ showArchived })}
         />
       ) : null}
     </View>

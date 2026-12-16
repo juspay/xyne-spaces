@@ -9,6 +9,28 @@ import {
 export type FilterPerson = { id: string; label: string };
 export type FilterChannel = { id: string; label: string; isPrivate: boolean };
 export type FilterGroup = { id: string; label: string };
+export type FilterBoard = { id: string; label: string };
+
+/** A ticket's priority, as the backend names it; '' for any. */
+export type TicketPriority = '' | 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+
+export const TICKET_PRIORITIES: readonly { value: Exclude<TicketPriority, ''>; label: string }[] = [
+  { value: 'LOW', label: 'Low' },
+  { value: 'MEDIUM', label: 'Medium' },
+  { value: 'HIGH', label: 'High' },
+  { value: 'CRITICAL', label: 'Urgent' },
+];
+
+/** How far a ticket has got, as the backend names it. */
+export const TICKET_STATUSES = [
+  { value: 'TODO', label: 'To do' },
+  { value: 'STARTED', label: 'In progress' },
+  { value: 'PAUSED', label: 'Paused' },
+  { value: 'COMPLETED', label: 'Done' },
+  { value: 'CANCELLED', label: 'Cancelled' },
+] as const;
+
+export type TicketStatus = (typeof TICKET_STATUSES)[number]['value'];
 
 /**
  * A date filter: one of the backend's keywords, or days of the user's own.
@@ -21,7 +43,7 @@ export type DateFilter =
 
 /**
  * What the server search is narrowed to, beyond the text. Mirrors the
- * dashboard's filters, less the ones only tickets use.
+ * dashboard's filters.
  */
 export type SearchFilters = {
   /** Said by any of these people. */
@@ -41,6 +63,16 @@ export type SearchFilters = {
   exactMatch: boolean;
   /** Messages from bots and automations too. Messages only. */
   includeBots: boolean;
+  /** Tickets assigned to any of these people. Tickets only. */
+  assignees: readonly FilterPerson[];
+  /** Tickets on any of these boards. Tickets only. */
+  boards: readonly FilterBoard[];
+  /** Tickets at this priority. Tickets only. */
+  priority: TicketPriority;
+  /** Tickets at any of these stages. Tickets only. */
+  statuses: readonly TicketStatus[];
+  /** Archived tickets too. Tickets only. */
+  showArchived: boolean;
 };
 
 export const NO_FILTERS: SearchFilters = {
@@ -54,27 +86,48 @@ export const NO_FILTERS: SearchFilters = {
   onlyMyChannels: true,
   exactMatch: false,
   includeBots: false,
+  assignees: [],
+  boards: [],
+  priority: '',
+  statuses: [],
+  showArchived: false,
 };
 
 export type FilterTab = 'messages' | 'files' | 'tickets';
 
-/** What a tab's search can use; the rest is dropped on the way to it. */
+/** What only one tab's search can use; the rest is dropped on the way to the others. */
 const MESSAGES_ONLY = ['with', 'mentions', 'includeBots'] as const;
+type TicketsOnly = 'assignee' | 'board' | 'priority' | 'status' | 'showArchived';
 
-export function appliesTo(filter: (typeof MESSAGES_ONLY)[number], tab: FilterTab): boolean {
-  return tab === 'messages' || !MESSAGES_ONLY.includes(filter);
+type TabFilter = (typeof MESSAGES_ONLY)[number] | TicketsOnly;
+
+export function appliesTo(filter: TabFilter, tab: FilterTab): boolean {
+  if ((MESSAGES_ONLY as readonly string[]).includes(filter)) return tab === 'messages';
+  return tab === 'tickets';
 }
 
 /** The filters with what `tab` cannot use set back to their defaults. */
 export function forTab(filters: SearchFilters, tab: FilterTab): SearchFilters {
-  if (tab === 'messages') return filters;
   return {
     ...filters,
-    with: NO_FILTERS.with,
-    mentionPeople: NO_FILTERS.mentionPeople,
-    mentionChannels: NO_FILTERS.mentionChannels,
-    mentionGroups: NO_FILTERS.mentionGroups,
-    includeBots: NO_FILTERS.includeBots,
+    ...(tab === 'messages'
+      ? {}
+      : {
+          with: NO_FILTERS.with,
+          mentionPeople: NO_FILTERS.mentionPeople,
+          mentionChannels: NO_FILTERS.mentionChannels,
+          mentionGroups: NO_FILTERS.mentionGroups,
+          includeBots: NO_FILTERS.includeBots,
+        }),
+    ...(tab === 'tickets'
+      ? {}
+      : {
+          assignees: NO_FILTERS.assignees,
+          boards: NO_FILTERS.boards,
+          priority: NO_FILTERS.priority,
+          statuses: NO_FILTERS.statuses,
+          showArchived: NO_FILTERS.showArchived,
+        }),
   };
 }
 
@@ -94,7 +147,12 @@ export function filterCount(filters: SearchFilters): number {
     (filters.date.kind === 'any' ? 0 : 1) +
     (filters.onlyMyChannels ? 0 : 1) +
     (filters.exactMatch ? 1 : 0) +
-    (filters.includeBots ? 1 : 0)
+    (filters.includeBots ? 1 : 0) +
+    filters.assignees.length +
+    filters.boards.length +
+    (filters.priority === '' ? 0 : 1) +
+    filters.statuses.length +
+    (filters.showArchived ? 1 : 0)
   );
 }
 
@@ -118,6 +176,14 @@ export function dateLabel(date: DateFilter): string {
     return after === before ? `On ${dayLabel(after)}` : `${dayLabel(after)} – ${dayLabel(before)}`;
   }
   return after ? `After ${dayLabel(after)}` : `Before ${dayLabel(before)}`;
+}
+
+export function priorityLabel(priority: TicketPriority): string {
+  return TICKET_PRIORITIES.find(option => option.value === priority)?.label ?? 'Any';
+}
+
+export function statusLabel(status: TicketStatus): string {
+  return TICKET_STATUSES.find(option => option.value === status)?.label ?? status;
 }
 
 /** One list's choices with `item` added, or taken out if it was there. */
@@ -185,6 +251,42 @@ export function chipsFor(filters: SearchFilters): FilterChip[] {
     ...(filters.includeBots
       ? [{ key: 'bots', label: 'Including bots', remove: without('includeBots', false) }]
       : []),
+    ...filters.assignees.map(person => ({
+      key: `assignee:${person.id}`,
+      label: `Assigned to ${person.label}`,
+      remove: drop('assignees', filters.assignees, person.id),
+    })),
+    ...filters.boards.map(board => ({
+      key: `board:${board.id}`,
+      label: `Board ${board.label}`,
+      remove: drop('boards', filters.boards, board.id),
+    })),
+    ...(filters.priority === ''
+      ? []
+      : [
+          {
+            key: 'priority',
+            label: `${priorityLabel(filters.priority)} priority`,
+            remove: without('priority', NO_FILTERS.priority),
+          },
+        ]),
+    ...filters.statuses.map(status => ({
+      key: `status:${status}`,
+      label: statusLabel(status),
+      remove: without(
+        'statuses',
+        filters.statuses.filter(existing => existing !== status),
+      ),
+    })),
+    ...(filters.showArchived
+      ? [
+          {
+            key: 'archived',
+            label: 'Including archived',
+            remove: without('showArchived', false),
+          },
+        ]
+      : []),
   ];
 }
 
@@ -221,6 +323,11 @@ export function toRequestFilters(filters: SearchFilters): {
       dateRange: date.kind === 'preset' ? date.keyword : '',
       after: date.kind === 'custom' ? date.after : '',
       before: date.kind === 'custom' ? date.before : '',
+      assignees: [...filters.assignees],
+      boards: [...filters.boards],
+      priority: filters.priority,
+      statuses: [...filters.statuses],
+      showArchived: filters.showArchived,
     },
     onlyMyChannels: filters.onlyMyChannels,
     exactMatch: filters.exactMatch,

@@ -1,26 +1,23 @@
 import { useDeferredValue, useState, type ReactElement, type ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useCSSVariable } from 'uniwind';
 
 import { cssVar } from '@/src/design-system';
-import { ListEmpty } from '@/src/features/conversation/components/channel-lists/list-empty';
 import { useSearchNavigation } from '@/src/features/global-search/hooks/use-search-navigation';
 import { BlurTarget } from '@/src/ui/chrome-blur';
-import { SearchGlyph } from '@/src/ui/icons';
 
 import { filterCount, forTab, NO_FILTERS, type FilterTab, type SearchFilters } from '../filters';
 import { useDeviceSearch } from '../hooks/use-device-search';
 import { useServerSearch } from '../hooks/use-server-search';
 import { DeviceResultsList } from './device-results';
 import { FileResults } from './file-results';
+import { TicketResults } from './ticket-results';
 import { FILTER_CHIPS_HEIGHT, FilterChips } from './filter-chips';
 import { FiltersTray } from './filters-tray';
 import { MessageResults } from './message-results';
 import { SearchChrome, useSearchChromeHeight } from './search-chrome';
 import { SearchHeader } from './search-header';
 import { SearchTabs, type SearchTab } from './search-tabs';
-import { EmptyRoom } from './server-results';
 
 /** The tabs the server searches, and so the ones filters narrow. */
 function serverTab(tab: SearchTab): FilterTab | null {
@@ -36,7 +33,6 @@ function serverTab(tab: SearchTab): FilterTab | null {
  */
 export function SearchScreen(): ReactElement {
   const background = useCSSVariable(cssVar('background')) as string;
-  const { bottom } = useSafeAreaInsets();
   const [tab, setTab] = useState<SearchTab>('messages');
   // The tabs chosen so far: each is built the first time, then kept.
   const [opened, setOpened] = useState<ReadonlySet<SearchTab>>(() => new Set([tab]));
@@ -61,6 +57,7 @@ export function SearchScreen(): ReactElement {
   // Only the tab on screen asks the server; the others keep their last page cached.
   const messages = useServerSearch('messages', deferredQuery, filters, tab === 'messages');
   const files = useServerSearch('files', deferredQuery, filters, tab === 'files');
+  const tickets = useServerSearch('tickets', deferredQuery, filters, tab === 'tickets');
   const navigation = useSearchNavigation(noop);
 
   return (
@@ -102,16 +99,12 @@ export function SearchScreen(): ReactElement {
           <FileResults results={files} query={deferredQuery} contentTop={chromeHeight} />
         </TabPane>
         <TabPane opened={opened.has('tickets')} shown={tab === 'tickets'}>
-          {/* Padded like the result lists, so the state sits where theirs does. */}
-          <View style={[styles.fill, { paddingTop: chromeHeight, paddingBottom: bottom + 24 }]}>
-            <EmptyRoom>
-              <ListEmpty
-                icon={SearchGlyph}
-                title='Coming soon'
-                body='Searching tickets arrives in a later update.'
-              />
-            </EmptyRoom>
-          </View>
+          <TicketResults
+            results={tickets}
+            query={deferredQuery}
+            contentTop={chromeHeight}
+            onOpen={navigation.openResult}
+          />
         </TabPane>
       </BlurTarget>
 

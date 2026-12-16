@@ -19,10 +19,10 @@ import { useDeviceSearch } from '../hooks/use-device-search';
 const PICK_LIMIT = 30;
 /** Mentions lists three kinds at once, so fewer of each, as the dashboard does. */
 const MENTION_LIMIT = 10;
-const FACE_SIZE = 32;
+export const FACE_SIZE = 32;
 
 /** A picker's search field and its list. */
-function PickerFrame({
+export function PickerFrame({
   title,
   placeholder,
   query,
@@ -67,7 +67,7 @@ function PickerFrame({
   );
 }
 
-function PickRow({
+export function PickRow({
   label,
   selected,
   leading,
@@ -111,12 +111,12 @@ function SectionLabel({ children }: { children: string }): ReactElement {
   return <Text className='px-3 pb-1 pt-3 text-[13px] text-spaces-muted'>{children}</Text>;
 }
 
-function NoMatches(): ReactElement {
+export function NoMatches(): ReactElement {
   return <Text className='px-3 py-6 text-center text-[15px] text-spaces-muted'>No matches</Text>;
 }
 
 /** The chosen first, so their ticks stay in view; then what matches, less them. */
-function chosenFirst<T extends { id: string }>(
+export function chosenFirst<T extends { id: string }>(
   chosen: readonly T[],
   found: readonly T[],
   query: string,
