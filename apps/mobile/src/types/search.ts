@@ -57,6 +57,9 @@ export interface SearchContext {
   priority?: string;
   assignedTo?: string;
   assigneeName?: string;
+  /** Who raised a ticket, and their name when the server has it. */
+  createdBy?: string;
+  creatorName?: string;
   boardName?: string;
   /** Postgres email id for desk mail results (scroll-to target). */
   mailId?: string;

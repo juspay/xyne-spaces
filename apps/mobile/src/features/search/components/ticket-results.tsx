@@ -19,8 +19,8 @@ import { TicketGlyph } from '@/src/ui/icons';
 
 import { useMessageLabels, type MessageLabels } from '../hooks/use-message-labels';
 import { statusLabel, TICKET_STATUSES, type TicketStatus } from '../filters';
-import { LINE_DATE, LINE_TEXT, SEARCH_LINE, SearchLine } from './search-line';
-import { Highlighted, ServerResults, type ResultsWording } from './server-results';
+import { LINE_DATE, LineDetail, SEARCH_LINE, SearchLine } from './search-line';
+import { ServerResults, type ResultsWording } from './server-results';
 
 const TILE_SIZE = SEARCH_LINE.picture;
 
@@ -30,7 +30,7 @@ const WORDING: ResultsWording = {
   noneTitle: 'No tickets',
 };
 
-/** Markup out of a ticket's text: its description is HTML, and Vespa tags its matches. */
+/** Markup out of a ticket's text: Vespa tags its matches. */
 function plain(text: string | undefined): string {
   return (text ?? '')
     .replace(/<[^>]+>/g, ' ')
@@ -51,9 +51,9 @@ type TicketResultsProps = {
 };
 
 /**
- * Tickets found by the server: the title and where it was raised, how far it
- * has got and its number, who has it and how urgent it is, and the words of
- * its description that matched. A tap opens the ticket.
+ * Tickets found by the server: the title and when it was raised, its channel,
+ * then how far it has got, its number, who raised it and how urgent it is. A
+ * tap opens the ticket.
  */
 export function TicketResults({
   results,
@@ -64,9 +64,9 @@ export function TicketResults({
   const labels = useMessageLabels();
   const renderRow = useCallback(
     (result: DisplaySearchResult): ReactElement => (
-      <TicketRow result={result} query={query} labels={labels} onOpen={onOpen} />
+      <TicketRow result={result} labels={labels} onOpen={onOpen} />
     ),
-    [labels, onOpen, query],
+    [labels, onOpen],
   );
   return (
     <ServerResults
@@ -82,12 +82,10 @@ export function TicketResults({
 
 const TicketRow = memo(function TicketRow({
   result,
-  query,
   labels,
   onOpen,
 }: {
   result: DisplaySearchResult;
-  query: string;
   labels: MessageLabels;
   onOpen: (result: DisplaySearchResult) => void;
 }): ReactElement {
@@ -96,20 +94,17 @@ const TicketRow = memo(function TicketRow({
   const context = result.searchContext;
   const status = (context?.ticketStatus ?? '').toUpperCase();
   const priority = ticketPriorityMark(context?.priority);
-  const description = plain(result.context);
-  const where = context?.boardName || result.metadata.channelName;
+  const channel = result.metadata.channelName;
   const when = formatSearchResultTimestamp({
     createdAtTimestamp: context?.createdAtTimestamp,
     metadataTimestamp: result.metadata.timestamp,
     dateOnly: true,
   });
-  const facts = [
-    isStatus(status) ? statusLabel(status) : null,
-    // The lean summary has who it is assigned to, not their name.
-    context?.assignedTo
-      ? labels.sender(context.assignedTo, context.assigneeName || 'Someone')
-      : 'Unassigned',
-  ].filter(Boolean);
+  // The lean summary has who raised it, not their name.
+  const creator = context?.createdBy
+    ? labels.sender(context.createdBy, context.creatorName || 'Someone')
+    : null;
+  const facts = [isStatus(status) ? statusLabel(status) : null, creator].filter(Boolean);
 
   return (
     <SearchLine
@@ -119,10 +114,10 @@ const TicketRow = memo(function TicketRow({
         </View>
       }
       title={plain(result.title) || 'Untitled ticket'}
-      titleDetail={where ? (context?.boardName ? where : `#${where}`) : null}
       {...(when ? { titleAside: <Text className={LINE_DATE}>{when}</Text> } : {})}
       onPress={() => onOpen(result)}
     >
+      {channel ? <LineDetail>{`#${plain(channel)}`}</LineDetail> : null}
       <View className='mt-1 flex-row items-center' style={styles.facts}>
         <StatusGlyph glyph={ticketStatusGlyph(status)} />
         {context?.xyneId ? (
@@ -139,9 +134,6 @@ const TicketRow = memo(function TicketRow({
           </View>
         ) : null}
       </View>
-      {description ? (
-        <Highlighted text={description} query={query} lines={1} className={LINE_TEXT} />
-      ) : null}
     </SearchLine>
   );
 });
