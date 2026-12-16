@@ -1,0 +1,200 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+
+import {
+  buildCallsList,
+  dayLabel,
+  elapsedLabel,
+  isLiveNow,
+  nextCallBadge,
+  rowDetail,
+  type CallsListItem,
+} from '@/src/features/calls/model/calls-list';
+import type { CallDisplayData } from '@/src/types/calls';
+
+// Thu 17 Dec 2026, 10:16 local time.
+const NOW = new Date(2026, 11, 17, 10, 16).getTime();
+const MIN = 60_000;
+const DAY = 86_400_000;
+
+function call(id: string, patch: Partial<CallDisplayData> = {}): CallDisplayData {
+  return {
+    id,
+    externalId: `ext-${id}`,
+    status: 'ENDED',
+    callType: 'AUDIO',
+    channelId: null,
+    createdByUserId: 'me',
+    startedAt: NOW - 60 * MIN,
+    endedAt: NOW - 50 * MIN,
+    startsAt: null,
+    endsAt: null,
+    title: null,
+    transcript: null,
+    roomLink: null,
+    recurringSeriesId: null,
+    participants: null,
+    metadata: null,
+    createdAt: NOW - 60 * MIN,
+    channel: null,
+    isOutgoing: true,
+    hasJoined: true,
+    userJoinedAndLeft: true,
+    isMissed: false,
+    didNotAnswer: false,
+    isActive: false,
+    isScheduled: false,
+    displayTitle: id,
+    statusText: '',
+    participantCount: 1,
+    participantAvatars: [],
+    duration: null,
+    durationMs: 0,
+    timeAgo: '',
+    isChannelCall: false,
+    channelVisibility: null,
+    hasSummary: false,
+    hasRecording: false,
+    ...patch,
+  } as CallDisplayData;
+}
+
+const types = (items: CallsListItem[]): string[] => items.map(i => i.type);
+
+describe('isLiveNow', () => {
+  it('counts a live call and a scheduled call that has started but not ended', () => {
+    assert.equal(isLiveNow(call('a', { isActive: true }), NOW), true);
+    assert.equal(
+      isLiveNow(
+        call('b', { isScheduled: true, startsAt: NOW - 5 * MIN, endsAt: NOW + 25 * MIN }),
+        NOW,
+      ),
+      true,
+    );
+  });
+
+  it('leaves out a scheduled call still to start, or already over', () => {
+    assert.equal(isLiveNow(call('a', { isScheduled: true, startsAt: NOW + MIN }), NOW), false);
+    assert.equal(
+      isLiveNow(call('b', { isScheduled: true, startsAt: NOW - 60 * MIN, endsAt: NOW - MIN }), NOW),
+      false,
+    );
+  });
+});
+
+describe('buildCallsList', () => {
+  it('puts live calls first, then the next call, then earlier calls by day', () => {
+    const items = buildCallsList({
+      calls: [
+        call('live', { isActive: true }),
+        call('today', { startedAt: NOW - 2 * 60 * MIN }),
+        call('yesterday', { startedAt: NOW - DAY }),
+      ],
+      upcoming: [call('soon', { isScheduled: true, startsAt: NOW + 14 * MIN })],
+      filter: 'all',
+      now: NOW,
+    });
+    assert.deepEqual(types(items), [
+      'actions',
+      'label',
+      'live',
+      'label',
+      'next',
+      'earlier-header',
+      'day',
+      'row',
+      'day',
+      'row',
+    ]);
+  });
+
+  it('marks the first and last row of each day', () => {
+    const items = buildCallsList({
+      calls: [
+        call('a', { startedAt: NOW - 10 * MIN }),
+        call('b', { startedAt: NOW - 20 * MIN }),
+        call('c', { startedAt: NOW - DAY }),
+      ],
+      upcoming: [],
+      filter: 'all',
+      now: NOW,
+    });
+    const rows = items.filter(i => i.type === 'row');
+    assert.deepEqual(
+      rows.map(r => [r.key, r.first, r.last]),
+      [
+        ['a', true, false],
+        ['b', false, true],
+        ['c', true, true],
+      ],
+    );
+  });
+
+  it('filters earlier calls only, and keeps the header when nothing matches', () => {
+    const items = buildCallsList({
+      calls: [call('live', { isActive: true }), call('done')],
+      upcoming: [],
+      filter: 'missed',
+      now: NOW,
+    });
+    assert.deepEqual(types(items), ['actions', 'label', 'live', 'earlier-header', 'empty']);
+  });
+
+  it('keeps missed and recorded calls for their filters', () => {
+    const calls = [call('missed', { isMissed: true }), call('rec', { hasRecording: true })];
+    const keys = (filter: 'missed' | 'recorded'): string[] =>
+      buildCallsList({ calls, upcoming: [], filter, now: NOW })
+        .filter(i => i.type === 'row')
+        .map(i => i.key);
+    assert.deepEqual(keys('missed'), ['missed']);
+    assert.deepEqual(keys('recorded'), ['rec']);
+  });
+
+  it('shows the actions and one empty row when there are no calls at all', () => {
+    const items = buildCallsList({ calls: [], upcoming: [], filter: 'missed', now: NOW });
+    assert.deepEqual(types(items), ['actions', 'empty']);
+    assert.equal(items[1]?.type === 'empty' && items[1].filter, 'all');
+  });
+});
+
+describe('nextCallBadge', () => {
+  it('counts down inside the hour', () => {
+    assert.deepEqual(nextCallBadge(NOW + 14 * MIN, NOW), { top: 'IN', main: '14', bottom: 'MIN' });
+  });
+
+  it('shows the start time later today', () => {
+    assert.deepEqual(nextCallBadge(new Date(2026, 11, 17, 15, 5).getTime(), NOW), {
+      top: 'AT',
+      main: '3:05',
+      bottom: 'PM',
+    });
+  });
+
+  it('shows the date on a later day', () => {
+    const badge = nextCallBadge(new Date(2026, 11, 18, 9, 0).getTime(), NOW);
+    assert.equal(badge.main, '18');
+  });
+});
+
+describe('dayLabel', () => {
+  it('names today and yesterday', () => {
+    assert.equal(dayLabel(NOW - MIN, NOW), 'Today');
+    assert.equal(dayLabel(NOW - DAY, NOW), 'Yesterday');
+  });
+});
+
+describe('elapsedLabel', () => {
+  it('reads minutes, then hours and minutes', () => {
+    assert.equal(elapsedLabel(NOW - 30_000, NOW), 'Just started');
+    assert.equal(elapsedLabel(NOW - 12 * MIN, NOW), '12 min');
+    assert.equal(elapsedLabel(NOW - 65 * MIN, NOW), '1 h 5 min');
+  });
+});
+
+describe('rowDetail', () => {
+  it('says how the call went after its time', () => {
+    assert.match(rowDetail(call('a', { duration: '12m' })), / · 12m$/);
+    assert.match(rowDetail(call('b', { isMissed: true, duration: '12m' })), / · Missed$/);
+    assert.match(rowDetail(call('c', { didNotAnswer: true })), / · No answer$/);
+  });
+});
