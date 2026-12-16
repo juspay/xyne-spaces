@@ -5,6 +5,7 @@ import { checkAppDeskManager } from '@/api/integrations/app-desk.controller';
 import { db } from '@/database/client';
 import { ContractError, controller } from '@/framework/api';
 import { resourceAccess } from '@/framework/dashboardAccess';
+import { findCallTicket } from '@/services/ozonetel/telephonyTicketLink';
 import { redisService } from '@/services/redisService';
 import { callConnectionService, type CallConnection } from '@/services/telephony/callConnectionService';
 import { CallConfigError, type CallProvider } from '@/services/telephony/callProvider';
@@ -63,6 +64,12 @@ const linkCallSchema = z.object({
   ticketId: z.string().min(1),
   monitorUcid: z.string().min(1),
   ucid: z.string().optional(),
+});
+
+const callTicketSchema = z.object({
+  connectionId: z.string().trim().min(1),
+  monitorUcid: z.string().trim().min(1),
+  ucid: z.string().trim().optional(),
 });
 
 /** The body checked by `schema`, or the 400 `{ error, fieldErrors }` the routes have always answered. */
@@ -277,6 +284,25 @@ export const telephonyLinkCall = controller(
         ucid,
       });
       return { ok: true as const };
+    }),
+);
+
+/**
+ * GET /integrations/telephony/call-ticket: the ticket a call landed on, so the softphone can open it
+ * when the agent answers. Null until the call's first event is ingested; the page asks again.
+ */
+export const telephonyCallTicket = controller(
+  api.integrations.telephony.callTicket,
+  { ...supportRead },
+  async ({ user, query }) =>
+    telephony(user, async ({ workspaceId }) => {
+      const { connectionId, monitorUcid, ucid } = parse(callTicketSchema, query);
+      const connection = await callConnectionService.get(workspaceId, connectionId);
+      if (!connection) throw new CallConfigError('Call connection not found', 404);
+
+      // The webhook keys a call on monitorUCID and falls back to ucid, as link-call stores both.
+      const callIds = [...new Set([monitorUcid, ucid].filter((id): id is string => !!id))];
+      return { ticket: await findCallTicket(connection.id, callIds) };
     }),
 );
 

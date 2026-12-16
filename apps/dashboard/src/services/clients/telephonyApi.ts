@@ -232,3 +232,23 @@ export async function linkCall(input: {
 }): Promise<void> {
   await apiInstance.post(`${BASE}/link-call`, input);
 }
+
+/** The ticket a call landed on. */
+export interface CallTicket {
+  id: string;
+  xyneId: string;
+  channelId: string;
+  conversationId: string;
+}
+
+/** Null until the call's first event reaches the backend, and for a call no desk took. */
+export async function findCallTicket(input: {
+  connectionId: string;
+  monitorUcid: string;
+  ucid?: string;
+}): Promise<CallTicket | null> {
+  const res = await apiInstance.get<{ ticket: CallTicket | null }>(`${BASE}/call-ticket`, {
+    params: input,
+  });
+  return res.data.ticket;
+}

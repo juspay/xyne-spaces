@@ -5,13 +5,17 @@ export interface SoftphoneCall {
   /** Another id the webhook may fall back to. */
   altCallId?: string;
   dialledNumber: string;
+  /** The call is connected to the agent: they answered it, or it was answered for them. */
+  connected: boolean;
 }
 
 function asText(value: unknown): string {
   return typeof value === 'string' || typeof value === 'number' ? String(value).trim() : '';
 }
 
-// Ozonetel's toolbar posts { action, token: { monitorUcid, ucid, callerId } }; busyAgent can repeat per call.
+// Ozonetel's toolbar posts { action, token: { monitorUcid, ucid, callerId } }. busyAgent is its "Call
+// Answered": the call connected to the agent. The toolbar posts it again when it reconnects mid-call,
+// and posts newCall only when it reconnects while the call is still ringing.
 function parseOzonetelMessage(data: unknown): SoftphoneCall | null {
   const message = data as { action?: unknown; token?: unknown } | null;
   if (message?.action !== 'busyAgent' && message?.action !== 'newCall') return null;
@@ -23,7 +27,12 @@ function parseOzonetelMessage(data: unknown): SoftphoneCall | null {
   const callId = asText(token.monitorUcid);
   if (!callId) return null;
   const altCallId = asText(token.ucid);
-  return { callId, ...(altCallId ? { altCallId } : {}), dialledNumber: asText(token.callerId) };
+  return {
+    callId,
+    ...(altCallId ? { altCallId } : {}),
+    dialledNumber: asText(token.callerId),
+    connected: message.action === 'busyAgent',
+  };
 }
 
 const PARSERS: Record<string, (data: unknown) => SoftphoneCall | null> = {
