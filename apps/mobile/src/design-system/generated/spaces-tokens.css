@@ -4,12 +4,11 @@
  */
 
 @theme {
-  --font-normal: 'Inter-Regular';
-  --font-medium: 'Inter-Medium';
-  --font-semibold: 'Inter-SemiBold';
-  --font-bold: 'Inter-Bold';
-  --font-mono: 'GeistMono-Regular';
-  --font-mono-medium: 'GeistMono-Medium';
+  --font-spaces-normal: 'Inter-Regular';
+  --font-spaces-medium: 'Inter-Medium';
+  --font-spaces-semibold: 'Inter-SemiBold';
+  --font-spaces-bold: 'Inter-Bold';
+  --font-spaces-mono: 'GeistMono-Regular';
   --text-h1: 28px;
   --text-h1--line-height: 34px;
   --text-h1--letter-spacing: -0.42px;

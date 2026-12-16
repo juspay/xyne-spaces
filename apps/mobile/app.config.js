@@ -160,7 +160,6 @@ module.exports = ({ config }) => {
             './assets/fonts/Inter-SemiBold.ttf',
             './assets/fonts/Inter-Bold.ttf',
             './assets/fonts/GeistMono-Regular.ttf',
-            './assets/fonts/GeistMono-Medium.ttf',
             './assets/fonts/LibreBaskerville-Italic.ttf',
           ],
         },

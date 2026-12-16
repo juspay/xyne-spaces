@@ -7,7 +7,7 @@ import { GENERATED_CSS_PATH, generateCss } from '../../../src/design-system/gene
 import { allThemes, extendDefault, resolveTheme } from '../../../src/design-system/tokens/palettes';
 import { SEMANTIC_ROLES, cssVar } from '../../../src/design-system/tokens/roles';
 import { shadowVar } from '../../../src/design-system/tokens/shape';
-import { FONTS, TEXT_STEPS } from '../../../src/design-system/tokens/typography';
+import { FONTS, TEXT_STEPS, fontVar } from '../../../src/design-system/tokens/typography';
 
 const APP_ROOT = resolve(import.meta.dirname, '..', '..', '..');
 
@@ -81,6 +81,15 @@ test('a theme built on the default inherits everything it does not name', () => 
   assert.equal(roles['info-soft'], base['info-soft']);
 });
 
+test('no font key takes over a Tailwind weight class', () => {
+  // `--font-medium` would turn `font-medium` into Inter on every classic screen.
+  const css = generateCss();
+
+  for (const weight of ['thin', 'light', 'normal', 'medium', 'semibold', 'bold', 'black']) {
+    assert.ok(!css.includes(`--font-${weight}:`), `--font-${weight} overrides font-${weight}`);
+  }
+});
+
 test('every text step, radius and font is in the generated theme', () => {
   const css = generateCss();
 
@@ -88,7 +97,7 @@ test('every text step, radius and font is in the generated theme', () => {
     assert.ok(css.includes(`--text-${name}: ${step.size}px;`), `text-${name} missing`);
   }
   for (const [weight, family] of Object.entries(FONTS)) {
-    assert.ok(css.includes(`--font-${weight}: '${family}';`), `font-${weight} missing`);
+    assert.ok(css.includes(`${fontVar(weight)}: '${family}';`), `font-spaces-${weight} missing`);
   }
   assert.ok(css.includes('--radius-field:'));
   assert.ok(css.includes(shadowVar('overlay')));

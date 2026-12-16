@@ -2,15 +2,15 @@ import { allThemes } from './tokens/palettes';
 import { SEMANTIC_ROLES, cssVar } from './tokens/roles';
 import { OPACITY } from './tokens/motion';
 import { RADIUS_BASE, RADIUS_STEPS, SHADOW_NAMES, shadowVar } from './tokens/shape';
-import { FONTS, TEXT_STEPS } from './tokens/typography';
+import { FONTS, TEXT_STEPS, fontVar } from './tokens/typography';
 
 /**
  * The values that are the same in every theme, as Tailwind theme keys:
- * `font-medium` (a font file, see `FONTS`), `text-body`, `rounded-xl`,
+ * `font-spaces-medium` (a font file, see `FONTS`), `text-body`, `rounded-xl`,
  * `opacity-pressed`.
  */
 function staticTheme(): string[] {
-  const fonts = Object.entries(FONTS).map(([name, family]) => `  --font-${name}: '${family}';`);
+  const fonts = Object.entries(FONTS).map(([name, family]) => `  ${fontVar(name)}: '${family}';`);
   const text = Object.entries(TEXT_STEPS).flatMap(([name, step]) => [
     `  --text-${name}: ${step.size}px;`,
     `  --text-${name}--line-height: ${step.lineHeight}px;`,
