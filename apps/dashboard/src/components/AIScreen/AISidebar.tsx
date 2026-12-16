@@ -314,9 +314,11 @@ interface SessionHistoryProps {
   projects: ChatProject[];
   onMoveToProject: (session: ConversationHistoryType, projectId: string | null) => Promise<void>;
   showEmpty?: boolean;
+  /** One-line rows, title only, pin inside the menu */
+  compact?: boolean;
 }
 
-function SessionHistory({
+export function SessionHistory({
   sessions,
   activeSessionId,
   onSelect,
@@ -326,6 +328,7 @@ function SessionHistory({
   projects,
   onMoveToProject,
   showEmpty = true,
+  compact = false,
 }: SessionHistoryProps): ReactElement | null {
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [exportingId, setExportingId] = useState<string | null>(null);
@@ -391,7 +394,8 @@ function SessionHistory({
                 className={cn(
                   LIST_ROW_CLASS,
                   isActive ? LIST_ROW_ACTIVE_CLASS : LIST_ROW_IDLE_CLASS,
-                  openDropdownId === session.id && 'sidebar-title-static',
+                  compact && 'mt-0 min-h-9 border-0 px-3 py-0 font-normal',
+                  (compact || openDropdownId === session.id) && 'sidebar-title-static',
                 )}
               >
                 {renamingId === session.id ? (
@@ -424,15 +428,21 @@ function SessionHistory({
                     className={cn(
                       'flex min-w-0 flex-1 items-center self-stretch pr-1 text-left text-sm transition-[padding] group-hover:pr-14',
                       openDropdownId === session.id && 'pr-14',
+                      compact && 'group-hover:pr-7',
+                      compact && openDropdownId === session.id && 'pr-7',
                     )}
                     data-track-category='XyneAI'
                     data-track-name='SELECT_SESSION'
                   >
-                    <ConversationRowContent
-                      conversation={session}
-                      title={<SessionTitle title={session.title} />}
-                      ringClassName={isActive ? 'ring-sidebar-accent' : 'ring-sidebar'}
-                    />
+                    {compact ? (
+                      <SessionTitle title={session.title} />
+                    ) : (
+                      <ConversationRowContent
+                        conversation={session}
+                        title={<SessionTitle title={session.title} />}
+                        ringClassName={isActive ? 'ring-sidebar-accent' : 'ring-sidebar'}
+                      />
+                    )}
                   </button>
                 )}
                 <span
@@ -451,6 +461,7 @@ function SessionHistory({
                     className={cn(
                       'flex shrink-0 items-center justify-center rounded-md p-1 opacity-0 transition-opacity hover:bg-sidebar-accent focus-visible:opacity-100 group-hover:opacity-100',
                       openDropdownId === session.id && 'opacity-100',
+                      compact && 'hidden',
                     )}
                     aria-label={session.isStarred ? 'Unpin chat' : 'Pin chat'}
                     title={session.isStarred ? 'Unpin' : 'Pin'}
@@ -692,6 +703,89 @@ function SessionHistory({
 // Main AISidebar Export
 // ═══════════════════════════════════════════════════════════════════════════════
 
+/**
+ * What a chat row does: open, delete, rename, pin, move to a project. Shared by Ask AI's
+ * sidebar and Meet Bot's chat list; spread the result into `SessionHistory`.
+ */
+export function useSessionRowActions({
+  activeSessionId,
+  onSelectSession,
+  onCreateChat,
+}: {
+  activeSessionId?: string | undefined;
+  onSelectSession: (sessionId: string) => void;
+  onCreateChat: () => void;
+}): Pick<
+  SessionHistoryProps,
+  | 'activeSessionId'
+  | 'projects'
+  | 'onSelect'
+  | 'onDelete'
+  | 'onRename'
+  | 'onTogglePin'
+  | 'onMoveToProject'
+> {
+  const { setSelectedAgentSlug } = useSelectedAgent();
+  const { invalidateSessions: invalidateV2Sessions } = useV2SessionInvalidator();
+  const { patchSession } = useV2SessionPatcher();
+  const { projects } = useV2ChatProjects();
+  const { moveChatToProject } = useV2ChatProjectActions();
+
+  // Every action names the row's own agent: a Spaces thread is listed once per
+  // agent and its rename/pin/delete are per agent; for a direct chat the server
+  // resolves the conversation whichever agent is named.
+  const rowAgentSlug = (session: ConversationHistoryType): string | null =>
+    session.agentSlug ?? null;
+
+  return {
+    activeSessionId,
+    projects,
+    onSelect: session => {
+      // Continue with the agent this chat was last with, so the next message
+      // doesn't silently switch it to whichever agent was picked before.
+      if (session.agentSlug) {
+        setSelectedAgentSlug(session.agentSlug === 'ask-ai' ? null : session.agentSlug);
+      }
+      onSelectSession(session.sessionId);
+    },
+    onDelete: async session => {
+      try {
+        await deleteV2Conversation(session.sessionId, rowAgentSlug(session));
+        if (session.sessionId === activeSessionId) onCreateChat();
+      } finally {
+        invalidateV2Sessions();
+      }
+    },
+    onRename: async (session, title) => {
+      const rollback = patchSession(session.id, { title, titleGenerated: true });
+      try {
+        await updateV2Conversation(session.sessionId, { title }, rowAgentSlug(session));
+        invalidateV2Sessions();
+      } catch {
+        rollback();
+        toast.error('Could not rename chat');
+      }
+    },
+    onTogglePin: async (session, pinned) => {
+      const rollback = patchSession(session.id, { isStarred: pinned });
+      try {
+        await updateV2Conversation(session.sessionId, { pinned }, rowAgentSlug(session));
+        invalidateV2Sessions();
+      } catch {
+        rollback();
+        toast.error(pinned ? 'Could not pin chat' : 'Could not unpin chat');
+      }
+    },
+    onMoveToProject: async (session, projectId) => {
+      try {
+        await moveChatToProject(session.id, session.sessionId, projectId, rowAgentSlug(session));
+      } catch {
+        toast.error(projectId ? 'Could not move chat' : 'Could not remove chat from project');
+      }
+    },
+  };
+}
+
 export function AISidebar({
   activeSessionId,
   onCreateChat,
@@ -716,7 +810,6 @@ export function AISidebar({
 
   // One history across every agent, newest first, 50 at a time; the filter
   // narrows it to one agent on the server, so it reaches unloaded chats too.
-  const { setSelectedAgentSlug } = useSelectedAgent();
   const [agentFilter, setAgentFilter] = useState<string | null>(null);
   // Recents holds the unfiled chats; a filed one lives under its project
   // instead, so `'none'` keeps a chat from appearing in both places at once.
@@ -735,85 +828,16 @@ export function AISidebar({
   const { own: ownSessions } = splitAutoReplies(sessions.filter(session => !session.isStarred));
   const recentGroups = groupByRecency(ownSessions);
   const visibleCount = pinnedSessions.length + ownSessions.length;
-  const { invalidateSessions: invalidateV2Sessions } = useV2SessionInvalidator();
-  const { patchSession } = useV2SessionPatcher();
-  const { projects } = useV2ChatProjects();
-  const { moveChatToProject } = useV2ChatProjectActions();
   // Scopes the remembered expanded-projects set to whoever is signed in.
   const { user } = useAuth();
-  const handleMoveToProject = async (
-    session: ConversationHistoryType,
-    projectId: string | null,
-  ): Promise<void> => {
-    try {
-      await moveChatToProject(session.id, session.sessionId, projectId, rowAgentSlug(session));
-    } catch {
-      toast.error(projectId ? 'Could not move chat' : 'Could not remove chat from project');
-    }
-  };
-
-  // Every action names the row's own agent: a Spaces thread is listed once per
-  // agent and its rename/pin/delete are per agent; for a direct chat the server
-  // resolves the conversation whichever agent is named.
-  const rowAgentSlug = (session: ConversationHistoryType): string | null =>
-    session.agentSlug ?? null;
-
-  const handleSelectSession = (session: ConversationHistoryType): void => {
-    // Continue with the agent this chat was last with, so the next message
-    // doesn't silently switch it to whichever agent was picked before.
-    if (session.agentSlug) {
-      setSelectedAgentSlug(session.agentSlug === 'ask-ai' ? null : session.agentSlug);
-    }
-    onSelectSession(session.sessionId);
-  };
-
-  const handleDeleteSession = async (session: ConversationHistoryType): Promise<void> => {
-    try {
-      await deleteV2Conversation(session.sessionId, rowAgentSlug(session));
-      // If the user just deleted the conversation they're viewing, bounce
-      // back to the new-chat landing so the thread pane isn't stuck on a
-      // stale session id.
-      if (session.sessionId === activeSessionId) {
-        onCreateChat();
-      }
-    } finally {
-      invalidateV2Sessions();
-    }
-  };
-
-  const handleRenameSession = async (
-    session: ConversationHistoryType,
-    title: string,
-  ): Promise<void> => {
-    const agentSlug = rowAgentSlug(session);
-    const rollback = patchSession(session.id, {
-      title,
-      titleGenerated: true,
-      sealedTitle: undefined,
-    });
-    try {
-      await updateV2Conversation(session.sessionId, { title }, agentSlug);
-      invalidateV2Sessions();
-    } catch {
-      rollback();
-      toast.error('Could not rename chat');
-    }
-  };
-
-  const handleTogglePinSession = async (
-    session: ConversationHistoryType,
-    pinned: boolean,
-  ): Promise<void> => {
-    const agentSlug = rowAgentSlug(session);
-    const rollback = patchSession(session.id, { isStarred: pinned });
-    try {
-      await updateV2Conversation(session.sessionId, { pinned }, agentSlug);
-      invalidateV2Sessions();
-    } catch {
-      rollback();
-      toast.error(pinned ? 'Could not pin chat' : 'Could not unpin chat');
-    }
-  };
+  const {
+    projects,
+    onSelect: handleSelectSession,
+    onDelete: handleDeleteSession,
+    onRename: handleRenameSession,
+    onTogglePin: handleTogglePinSession,
+    onMoveToProject: handleMoveToProject,
+  } = useSessionRowActions({ activeSessionId, onSelectSession, onCreateChat });
 
   return (
     <div className={cn('flex h-full w-full flex-col', isMobile && 'bg-sidebar')}>

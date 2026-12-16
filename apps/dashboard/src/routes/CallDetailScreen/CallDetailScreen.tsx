@@ -34,6 +34,7 @@ import { hasSealedTranscript, meetNotetakerFallbackTitle } from '../../utils/mee
 import Tooltip from '../../components/ui/Tooltip/Tooltip';
 import { hasCallEnded, type Call } from '../CallHistoryScreen/callHistoryItem.utils';
 import { xyneAIActor } from '../../machines/xyneAIMachine';
+import { openAskAIForCall } from '../../services/Call/openAskAIForCall';
 import { usePlatform } from '../../hooks/usePlatform';
 import { useTranscriptTranslation } from '../../hooks/useTranscriptTranslation';
 import {
@@ -54,6 +55,7 @@ import { callService } from '../../services/Call/callService';
 import { Dialog } from '../../components/ui/Dialog/Dialog';
 import { CallShareModal } from './CallShareModal';
 import { Button } from '../../components/ui/Button/Button';
+import XyneAIStar from '../../components/icons/xyne-ai/XyneAIStar';
 // Disabled (LLM)
 // import {
 //   DropdownMenu,
@@ -87,7 +89,11 @@ const getCanvasIdFromUrl = (url: unknown): string | null => {
 
 const EMPTY_LABEL_SUGGESTIONS: string[] = [];
 
-export default function CallDetailScreen(): ReactElement {
+export default function CallDetailScreen({
+  backLabel = 'Calls Home',
+}: {
+  backLabel?: string;
+} = {}): ReactElement {
   const navigate = useNavigate();
   const location = useLocation();
   const { callId: callIdParam } = useParams<{ callId: string }>();
@@ -383,17 +389,9 @@ export default function CallDetailScreen(): ReactElement {
   const openAI = useCallback((): void => {
     if (!call) return;
     _userClosedAIForCallId = null;
-    xyneAIActor.send({
-      type: 'OPEN',
-      trackSource: 'call_detail_auto',
-      ...(call.channelId ? { channelId: call.channelId } : {}),
-      threadInfo: callConversationId
-        ? { conversationId: callConversationId, previewText: call.title ?? 'Call' }
-        : null,
-      startFreshChat: true,
-    });
+    openAskAIForCall(call, { trackSource: 'call_detail_auto' });
     aiOpenedRef.current = true;
-  }, [call, callConversationId]);
+  }, [call]);
 
   const callId = call?.id;
 
@@ -567,39 +565,44 @@ export default function CallDetailScreen(): ReactElement {
           )}
         >
           <div className='mx-auto w-full max-w-[884px] px-4 pt-6 pb-24'>
-            {/* Breadcrumb + Ask AI */}
-            <div className='flex items-center gap-[7px] mb-[18px]'>
-              <button
-                onClick={() => void navigate('..')}
-                data-track-category='CallDetail'
-                data-track-name='breadcrumb-calls'
-                className='text-[13px] text-muted-foreground hover:text-foreground transition-colors shrink-0'
-              >
-                Calls Home
-              </button>
-              <span className='text-[13px] text-muted-foreground/60 shrink-0'>/</span>
-              <Tooltip content={title} delayDuration={500}>
-                <span className='min-w-0 truncate text-[13px] font-medium text-foreground/85'>
-                  {title}
-                </span>
-              </Tooltip>
-              <div className='flex-1' />
+            {/* Same pinned breadcrumb row as RecordingDetailV2Screen. */}
+            <div className='sticky top-0 z-20 -mx-4 -mt-6 flex items-center justify-between gap-3 bg-background px-4 pb-3 pt-6'>
+              <nav aria-label='Breadcrumb' className='min-w-0'>
+                <ol className='flex items-center gap-1.5 text-sm'>
+                  <li>
+                    <button
+                      type='button'
+                      onClick={() => void navigate('..')}
+                      className='flex items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground duration-300'
+                      data-track-category='CallDetail'
+                      data-track-name='breadcrumb-calls'
+                    >
+                      {backLabel}
+                    </button>
+                  </li>
+                  <li aria-hidden='true' className='text-muted-foreground'>
+                    /
+                  </li>
+                  <li className='truncate text-foreground'>{title}</li>
+                </ol>
+              </nav>
               {!isAIOpen && !isMobile && (
-                <Tooltip content='Ask AI' delayDuration={300}>
-                  <button
-                    onClick={openAI}
-                    data-track-category='CallDetail'
-                    data-track-name='open-ask-ai'
-                    className='size-8 shrink-0 flex items-center justify-center rounded-lg transition-colors hover:bg-accent'
-                  >
-                    <img
-                      alt='Ask AI'
-                      width='18'
-                      height='18'
-                      src='/svgs/icons/ai-bot-gradient-star.svg'
-                    />
-                  </button>
-                </Tooltip>
+                <div className='ml-auto flex shrink-0 items-center gap-1'>
+                  <Tooltip content='Ask AI about this call' side='bottom'>
+                    <Button
+                      type='button'
+                      variant='ghost'
+                      size='iconSm'
+                      onClick={openAI}
+                      className='size-8 rounded-lg text-muted-foreground hover:text-foreground'
+                      aria-label='Ask AI about this call'
+                      data-track-category='CallDetail'
+                      data-track-name='open-ask-ai'
+                    >
+                      <XyneAIStar />
+                    </Button>
+                  </Tooltip>
+                </div>
               )}
             </div>
 

@@ -15,22 +15,13 @@ export function useMeetNotetakerEnabled(): boolean {
   return available && source === 'bot';
 }
 
-/**
- * "Add Xyne Automatic to a Google Meet": paste a link, the bot joins, and my call for the
- * meeting shows at the top of Calls with its progress. Opened from the Calls page's
- * start-a-call options.
- */
-export function MeetNotetakerDialog({
-  open,
-  onOpenChange,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-}): ReactElement {
+/** Sends Xyne Automatic to a meeting link; resolves false when the send failed. */
+export function useSendMeetNotetaker(): {
+  sending: boolean;
+  send: (meetingUrl: string) => Promise<boolean>;
+} {
   const navigate = useNavigate();
-  const [meetingUrl, setMeetingUrl] = useState('');
   const [sending, setSending] = useState(false);
-  const isValid = looksLikeMeetingLink(meetingUrl);
 
   const stop = async (callId: string): Promise<void> => {
     try {
@@ -41,11 +32,11 @@ export function MeetNotetakerDialog({
     }
   };
 
-  const send = async (): Promise<void> => {
+  const send = async (meetingUrl: string): Promise<boolean> => {
+    if (sending) return false;
+    setSending(true);
     try {
       const { callId, externalId, joined } = await sendMeetBotToLink(meetingUrl.trim());
-      setMeetingUrl('');
-      onOpenChange(false);
       const view = {
         label: 'View call',
         onClick: () => void navigate(`/calls/${externalId}/detail`),
@@ -60,16 +51,42 @@ export function MeetNotetakerDialog({
           cancel: { label: 'Stop', onClick: () => void stop(callId) },
         });
       }
+      return true;
     } catch (error) {
       toast.error(meetBotErrorMessage(error));
+      return false;
+    } finally {
+      setSending(false);
     }
   };
+
+  return { sending, send };
+}
+
+/**
+ * "Add Xyne Automatic to a Google Meet": paste a link, the bot joins, and my call for the
+ * meeting shows at the top of Calls with its progress. Opened from the Calls page's
+ * start-a-call options.
+ */
+export function MeetNotetakerDialog({
+  open,
+  onOpenChange,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}): ReactElement {
+  const [meetingUrl, setMeetingUrl] = useState('');
+  const { sending, send } = useSendMeetNotetaker();
+  const isValid = looksLikeMeetingLink(meetingUrl);
 
   const onSubmit = (event: FormEvent): void => {
     event.preventDefault();
     if (!isValid || sending) return;
-    setSending(true);
-    void send().finally(() => setSending(false));
+    void send(meetingUrl).then(sent => {
+      if (!sent) return;
+      setMeetingUrl('');
+      onOpenChange(false);
+    });
   };
 
   return (

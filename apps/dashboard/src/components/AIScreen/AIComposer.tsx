@@ -1,5 +1,6 @@
 import { aiSendButtonTrackingMetadata } from '../../services/Analytics/xyneAiTracking';
 import {
+  useContext,
   useEffect,
   useRef,
   useState,
@@ -34,6 +35,7 @@ import { useDesignStudio } from './Workspace/design/designStudioContext';
 import { usePageSelection } from './Workspace/pageSelectionContext';
 import { fetchAccessibleClawAgents } from '../../services/clawAgentListService';
 import {
+  LockedAgentContext,
   rememberNoAgentChoice,
   useDefaultAgent,
   useSelectedAgent,
@@ -229,7 +231,9 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
 
   const { selectedAgentSlug, setSelectedAgentSlug } = useSelectedAgent();
   const { isAuto, setAuto } = useAskAIAuto();
-  const isAutoOn = isAuto && assistant !== undefined && selectedAgentSlug === null;
+  // A locked agent (LockedAgentContext) is fixed: no picker, no Auto routing.
+  const agentLocked = useContext(LockedAgentContext) !== undefined;
+  const isAutoOn = isAuto && !agentLocked && assistant !== undefined && selectedAgentSlug === null;
   // Beta: Auto acts on screen only once turned on in Preferences → Developer.
   const screenActions = useUserPreference('screenActionsEnabled');
   const { data: agents = [] } = useQuery({
@@ -869,7 +873,7 @@ export const AIComposer = forwardRef<AIComposerHandle, AIComposerProps>(function
           }),
         }}
         agent={
-          showAgentSelector
+          showAgentSelector && !agentLocked
             ? {
                 agents,
                 selectedSlug: selectedAgentSlug,

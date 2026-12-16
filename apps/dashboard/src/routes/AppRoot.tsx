@@ -171,6 +171,12 @@ const FileViewerLayout = lazy(() =>
   })),
 );
 const AnalyticsScreen = lazy(() => import('./AnalyticsScreen/AnalyticsScreen'));
+const SecretsScreen = lazy(() => import('./SecretsScreen/SecretsScreen'));
+const MeetBotScreen = lazy(() => import('./MeetBotScreen/MeetBotScreen'));
+const MeetBotCallDetail = lazy(() => import('./MeetBotScreen/MeetBotCallDetail'));
+const MeetBotAIChat = lazy(() =>
+  import('./MeetBotScreen/MeetBotChat').then(m => ({ default: m.MeetBotAIChat })),
+);
 const ProjectsScreen = lazy(() => import('./ProjectsScreen/ProjectsScreen'));
 const UserGroupsScreen = lazy(() => import('./UserGroupsScreen/UserGroupsScreen'));
 const ProjectDetailScreen = lazy(() => import('./ProjectDetailScreen/ProjectDetailScreen'));
@@ -1658,6 +1664,15 @@ export const router = createBrowserRouter([
                     <AnalyticsScreen />
                   </ResourceProtectedRoute>
                 ),
+              },
+              {
+                path: 'meet-bot',
+                element: <MeetBotScreen />,
+                children: [
+                  { index: true, element: <Navigate to='chat/new' replace /> },
+                  { path: 'chat/:sessionId', element: <MeetBotAIChat /> },
+                  { path: 'calls/:callId/detail', element: <MeetBotCallDetail /> },
+                ],
               },
               {
                 path: 'projects',

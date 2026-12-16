@@ -160,6 +160,8 @@ interface AIShellProps {
   onToggleCollapse?: (() => void) | undefined;
   /** Receives a toggle function for the sidebar, for the chat header button. */
   sidebarToggleRef?: React.MutableRefObject<(() => void) | null> | undefined;
+  /** Replaces Ask AI's sidebar; `null` renders none, for a host that keeps its own. */
+  sidebar?: ReactNode | undefined;
   children: ReactNode;
 }
 
@@ -181,6 +183,7 @@ export function AIShell({
   onSidebarCollapsedChange,
   onToggleCollapse,
   sidebarToggleRef,
+  sidebar,
   children,
 }: AIShellProps): ReactElement {
   const sidebarPanelRef = useRef<PanelImperativeHandle>(null);
@@ -324,12 +327,15 @@ export function AIShell({
   // last — a two-panel layout onto a three-panel tree — then recomputes, fires
   // onLayoutChanged, and churns. Memoized because a fresh array on every render
   // re-initializes useDefaultLayout and reproduces the same churn.
+  // `sidebar={null}`: the host screen keeps its own sidebar (Meet Bot), so this shell has none.
+  const hasSidebar = sidebar !== null;
   const panelIds = useMemo(
-    () =>
-      paneMounted
-        ? ['ai-sidebar-panel', 'ai-chat', 'ai-workspace']
-        : ['ai-sidebar-panel', 'ai-chat'],
-    [paneMounted],
+    () => [
+      ...(hasSidebar ? ['ai-sidebar-panel'] : []),
+      'ai-chat',
+      ...(paneMounted ? ['ai-workspace'] : []),
+    ],
+    [hasSidebar, paneMounted],
   );
 
   useSidebarResizeShortcut({
@@ -342,37 +348,43 @@ export function AIShell({
     <ResizableGroup
       orientation='horizontal'
       className={cn('flex h-full align-top', animating && 'ai-shell-animating')}
-      autoSaveId='ai-screen-resize'
+      autoSaveId={hasSidebar ? 'ai-screen-resize' : 'ai-screen-resize-embedded'}
       panelIds={panelIds}
     >
       <style>{PANE_ANIMATION_CSS}</style>
-      <Panel
-        id='ai-sidebar-panel'
-        panelRef={sidebarPanelRef}
-        defaultSize={CHAT_SIDEBAR_DEFAULT_WIDTH}
-        minSize={CHAT_SIDEBAR_MIN_WIDTH}
-        maxSize={CHAT_SIDEBAR_MAX_WIDTH}
-        groupResizeBehavior='preserve-pixel-size'
-        collapsible
-        collapsedSize={0}
-        onResize={(size: PanelSize) => onSidebarCollapsedChange?.(size.inPixels === 0)}
-      >
-        <aside id='ai-sidebar' aria-label='AI Sidebar' className='h-full w-full'>
-          <AISidebar
-            activeSessionId={activeSessionId}
-            onCreateChat={onCreateChat}
-            onSelectSession={onSelectSession}
-            onAccount={onAccount}
-            mobileOpen={mobileOpen}
-            onMobileOpenChange={onMobileOpenChange}
-            onToggleCollapse={onToggleCollapse}
-          />
-        </aside>
-      </Panel>
+      {hasSidebar && (
+        <>
+          <Panel
+            id='ai-sidebar-panel'
+            panelRef={sidebarPanelRef}
+            defaultSize={CHAT_SIDEBAR_DEFAULT_WIDTH}
+            minSize={CHAT_SIDEBAR_MIN_WIDTH}
+            maxSize={CHAT_SIDEBAR_MAX_WIDTH}
+            groupResizeBehavior='preserve-pixel-size'
+            collapsible
+            collapsedSize={0}
+            onResize={(size: PanelSize) => onSidebarCollapsedChange?.(size.inPixels === 0)}
+          >
+            <aside id='ai-sidebar' aria-label='AI Sidebar' className='h-full w-full'>
+              {sidebar ?? (
+                <AISidebar
+                  activeSessionId={activeSessionId}
+                  onCreateChat={onCreateChat}
+                  onSelectSession={onSelectSession}
+                  onAccount={onAccount}
+                  mobileOpen={mobileOpen}
+                  onMobileOpenChange={onMobileOpenChange}
+                  onToggleCollapse={onToggleCollapse}
+                />
+              )}
+            </aside>
+          </Panel>
 
-      <Separator className='group flex w-[2px] cursor-col-resize items-center justify-center transition-colors'>
-        <div className='h-full w-[2px] bg-transparent group-hover:bg-primary group-active:bg-primary' />
-      </Separator>
+          <Separator className='group flex w-[2px] cursor-col-resize items-center justify-center transition-colors'>
+            <div className='h-full w-[2px] bg-transparent group-hover:bg-primary group-active:bg-primary' />
+          </Separator>
+        </>
+      )}
 
       <Panel id='ai-chat' minSize='30%'>
         <div
