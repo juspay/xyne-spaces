@@ -144,7 +144,10 @@ export function markAnswerTransformed(req: Request): void {
  * runs after the route's auth middleware, so `req.user` is already resolved. The encryption
  * service decides whether the body has fields to encrypt; when it has and the caller
  * presented no key, the response is `400 TRANSIT_KEY_REQUIRED` rather than plaintext.
- * An answer the answer step already converted (answerEncryption.ts) passes through.
+ * An answer the answer step already converted (answerEncryption.ts) passes through. An error
+ * answer the service cannot encrypt because the caller has no transit key yet (one registering
+ * its key, or one the gate refused) goes as it is: it holds no stored data, and the refusal must
+ * not turn into TRANSIT_KEY_REQUIRED.
  */
 export function encryptResponseBodyMiddleware(
   req: Request,
@@ -165,6 +168,10 @@ export function encryptResponseBodyMiddleware(
         // The service's own verdict (no client key for a body that needs encrypting) goes
         // to the client as sent, with its code.
         const { status, body: verdict } = error as { status?: unknown; body?: unknown };
+        if (res.statusCode >= 400 && (verdict as { code?: unknown } | undefined)?.code === 'TRANSIT_KEY_REQUIRED' && !res.headersSent) {
+          originalJson(body);
+          return;
+        }
         if (status === 400 && typeof (verdict as { code?: unknown } | undefined)?.code === 'string' && !res.headersSent) {
           res.status(400);
           originalJson(verdict);
