@@ -114,6 +114,8 @@ export type ProvisionEntityInput = {
   entityId: string;
   orgId: string;
   entityType: string;
+  /** `WORKSPACE_CANVAS` only, `entityId` the workspace: makes that canvas's CanvasContentKey if missing. */
+  canvasId?: string;
 };
 
 export type ProvisionEntityResult = {
@@ -240,9 +242,9 @@ export type SealEventInput = {
 /**
  * call-litellm only: the egress proxy seals the LLM reply under this canvas's key (the
  * grant Enc put in the seal); `/deliver` returns only that `rawSummary` blob. The backend hands it
- * to Enc `canvas/reply`, which composes it through the transformer and seals the canvas.
+ * to Enc's compose (`canvasSealedCallSummary`), which composes it through the transformer and seals the canvas.
  */
-export type CanvasReplyCompose = { template: 'callSummary'; inputs: Record<string, unknown> };
+export type CanvasReplyCompose = { template: 'canvasSealedCallSummary'; inputs: Record<string, unknown> };
 
 export type ReplyCanvas = {
   canvasId: string;
@@ -259,16 +261,33 @@ export type SealedMarkedItem = {
   text: CanvasBlobEnvelope;
 };
 
-/** An SDK write's sealed canvas content, whose markdown replaces the live doc. */
-export type ApplyCanvasMarkdownInput = { workspaceId: string; canvasId: string; content: CanvasBlobEnvelope };
+/**
+ * One compose canvas-mode item. `doc`: a y-sweet doc, base64 Yjs v1, as y-sweet returns it (a keyed canvas's
+ * letters encrypted). An `update` is encrypted, a change to that `doc`, to push to Y-Sweet.
+ */
+export type ComposeCanvasItem =
+  /** The live doc → its sealed head (a head or a version). */
+  | { template: 'canvasSealedYsweetDoc'; inputs: { doc: string } }
+  /** Blocks the backend built → their sealed blob; `both`: also the update that replaces the current doc's body. */
+  | { template: 'canvasPlainBlockNote'; returnType: 'blob'; inputs: { blocks: unknown[] } }
+  | { template: 'canvasPlainBlockNote'; returnType: 'both'; inputs: { blocks: unknown[]; doc: string } }
+  /** An SDK write's sealed content → the update that replaces the doc's body with its markdown. */
+  | { template: 'canvasSealedMarkdown'; inputs: { content: CanvasBlobEnvelope; doc: string } }
+  /** M1: a plain pinned snapshot `doc` (or `blocks`) as fresh encrypted items, every older item deleted. */
+  | { template: 'canvasPlainYsweetDoc'; inputs: { doc: string; blocks?: unknown[] } }
+  /** The egress proxy's `rawSummary` blob (AAD `canvas-raw/v1|<canvasId>`) → the summary canvas. */
+  | { template: 'canvasSealedCallSummary'; inputs: CanvasReplyCompose['inputs'] & { reply: CanvasBlobEnvelope; doc?: string } };
 
-export type BuildCanvasReplyInput = {
-  workspaceId: string;
-  canvasId: string;
-  /** The egress proxy's `rawSummary` blob (AAD `canvas-raw/v1|<canvasId>`). */
-  reply: CanvasBlobEnvelope;
-  compose: CanvasReplyCompose;
-};
+export type ComposeCanvasInput<T extends ComposeCanvasItem = ComposeCanvasItem> = { workspaceId: string; canvasId: string } & T;
+
+/** Sealed blobs carry `contentHash` (over the blocks), but a call summary's. */
+export type ComposeCanvasAnswer<T extends ComposeCanvasItem> = T extends { template: 'canvasSealedCallSummary' }
+  ? Omit<SealedCanvasReply, 'rawSummary'>
+  : T extends { template: 'canvasSealedMarkdown' }
+    ? { update: Uint8Array }
+    : T extends { template: 'canvasSealedYsweetDoc' } | { returnType: 'blob' }
+      ? { content: CanvasBlobEnvelope }
+      : { content: CanvasBlobEnvelope; update: Uint8Array };
 
 /** `rawSummary`: the untouched reply, for a bot call's webhook as a `raw` canvasRef. */
 export type SealedCanvasReply = {
@@ -349,32 +368,12 @@ export type OpenCanvasContentKeyInput = {
 /** envelope of a canvas content blob (a version is a copy of one), sealed with CanvasContentKey. */
 export type CanvasBlobEnvelope = {
   _enc: 'v1';
-  keyVersion: number;
+  keyVersion?: number;
   data: string;
   stateHash?: string;
   contentHash?: string;
   apply?: 'markdown';
 };
-
-/** A Yjs v1 diff the backend built from its own data, for the encryption service to encrypt. */
-export type EncryptCanvasUpdateInput = {
-  workspaceId: string;
-  canvasId: string;
-  create: boolean;
-  /** With `create`: the workspace's org, so Enc can make the workspace canvas DEK when it is missing. */
-  orgId?: string;
-  update: Uint8Array;
-  document: { blocks: unknown[] | null; markdown: string };
-};
-
-/** `encrypted: false`: the canvas has no key, so its content stays plain. */
-export type EncryptCanvasUpdateResult =
-  | { encrypted: false }
-  | {
-      encrypted: true;
-      update: Uint8Array;
-      content: CanvasBlobEnvelope;
-    };
 
 /** One chunk of a chunked encrypted file container (`@xyne/shared` file-container). */
 export type FileChunk = {
@@ -644,12 +643,8 @@ export interface EncryptionProvider {
    * `authToken`. The backend can't open it.
    */
   openCanvasContentKey(input: OpenCanvasContentKeyInput): Promise<OpenCanvasContentKeyResult>;
-  /** encrypts a diff and seals the doc the backend built; never returns the key or stored plaintext. */
-  encryptCanvasUpdate(input: EncryptCanvasUpdateInput): Promise<EncryptCanvasUpdateResult>;
   /** The ingress proxy's `canvas/service-key` grant, sent with `canvasRefs` in a reply; `null`: the canvas has no key. */
   grantCanvasKeyToIngress(input: GrantCanvasKeyToIngressInput): Promise<CanvasProxyGrant | null>;
-  /** Enc opens the proxy's sealed reply, composes the summary canvas through the transformer and seals it. */
-  buildCanvasReply(input: BuildCanvasReplyInput): Promise<Omit<SealedCanvasReply, 'rawSummary'>>;
-  /** The live doc's change to an SDK write's markdown, encrypted (Yjs v1, base64), to push to Y-Sweet. */
-  applyCanvasMarkdown(input: ApplyCanvasMarkdownInput): Promise<{ update: string }>;
+  /** Enc's compose-batch in canvas mode: all canvas content in and out, never plaintext back. Never makes a key. */
+  composeCanvas<T extends ComposeCanvasItem>(input: ComposeCanvasInput<T>): Promise<ComposeCanvasAnswer<T>>;
 }

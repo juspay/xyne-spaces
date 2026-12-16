@@ -3,6 +3,7 @@ import { db } from '@/database/client';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { createRedisClient } from '@/services/redisFactory';
 import { logger } from '@/utils/logger';
+import { dropCanvasVersionObjects } from '@/services/canvasMigration/sweep';
 import { fileSchema, SubApp } from '@/vespa/src/types';
 
 const LEGACY_WORKFLOW_TYPES = ['SDLC_WIKI', 'SDLC_WORK', 'SDLC_SETUP'];
@@ -79,6 +80,7 @@ async function deleteCanvases(canvasIds: string[]): Promise<void> {
     }),
     db.canvas.deleteMany({ where: { id: ids } }),
   ]);
+  await dropCanvasVersionObjects(canvasIds);
   for (const docId of canvasIds) {
     void vespaQueue
       .addJob({ schema: fileSchema, docId, jobType: 'delete', app: SubApp.CANVAS })

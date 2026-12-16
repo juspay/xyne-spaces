@@ -6,30 +6,13 @@
 
 import type { ClientToken } from '@y-sweet/sdk';
 import * as Y from 'yjs';
-import { ServerBlockNoteEditor } from '@blocknote/server-util';
-import { createCanvasServerSchema } from '@xyne/shared/canvas/serverSchema';
+import { getServerEditor, YSWEET_XML_FRAGMENT } from '@xyne/transform/utils/canvas';
 import { config } from '@/config/env.js';
 import { logger } from '@/utils/logger.js';
 import { prepareYSweetDocKey } from '@/services/ysweetDocKeys.js';
 import type { BlockNoteBlock } from '@/types/blockNoteTypes.js';
 
-function createServerEditor() {
-  return ServerBlockNoteEditor.create({ schema: createCanvasServerSchema() });
-}
-type ServerEditor = ReturnType<typeof createServerEditor>;
-
-let sharedServerEditor: ServerEditor | null = null;
-export function getServerEditor(): ServerEditor {
-  if (!sharedServerEditor) {
-    sharedServerEditor = createServerEditor();
-  }
-  return sharedServerEditor;
-}
-
-/**
- * Y-Sweet XML fragment name used by the frontend collaborative editor
- */
-export const YSWEET_XML_FRAGMENT = 'document-store';
+export { getServerEditor, YSWEET_XML_FRAGMENT };
 
 export class YSweetHttpError extends Error {
   constructor(

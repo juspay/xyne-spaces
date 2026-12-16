@@ -1,5 +1,8 @@
 import { ReadonlyJSONValue, defineMutators, ApplicationError } from '@rocicorp/zero';
 import { canvasAuthService } from '@/services/canvasAuthService';
+import { resolveYSweetDocWorkspaceId } from '@/bypassAcl/ysweetServices';
+import { keyNewCanvas, writeCanvasContent, writeCanvasContentIfEmpty, writeSealedCanvasContent } from '@/utils/canvasContentWriter';
+import type { BlockNoteBlock } from '@/types/blockNoteTypes';
 import { AutomationStatus } from '../automations/types/status';
 import { toDisplayFilename } from '@/utils/filename';
 import { buildAutomationMetadata, parseAutomationMetadata } from '../automations/types/workflow-adapter';
@@ -139,6 +142,7 @@ import {
 } from '@xyne/shared';
 import {
   ATTACHMENT_STILL_UPLOADING,
+  canvasContentRev,
   checkCanvasContentWrite,
   isAttachmentUploaded,
   isAttachmentUploadInFlight,
@@ -193,6 +197,8 @@ import { bookmarkReminderService } from '@/services/bookmarkReminderService';
 import { releaseDevTicketNotifyService } from '@/services/release/releaseDevTicketNotifyService';
 import { EntitySequenceService } from '@/services/entitySequenceService';
 import { isEncryptedBlob } from '@xyne/shared/crypto/canvasBlob';
+import { dropCanvasVersionObjects } from '@/services/canvasMigration/sweep';
+import { syncCanvasVersionObject } from '@/services/canvasVersions';
 
 import { nudgeRegistry } from '@/nudges/registry';
 import { initializeRotationForGroup } from '@/utils/rotationEngine';
@@ -9508,12 +9514,21 @@ export function createMutators(
 
           await assertCanvasChannelNotArchived(tx, resolvedChannelId);
 
+          // the content goes to Y-Sweet (and gets its key) before the row: the row stores what that write returns.
+          if (content !== undefined && content !== null && !Array.isArray(content)) {
+            throw new Error('canvas.create takes content as plain blocks');
+          }
+          // the Y-Sweet write below would replace that canvas's doc before the insert fails on the id.
+          if (await resolveYSweetDocWorkspaceId(id)) throw new Error(`Canvas ${id} already exists`);
+          await keyNewCanvas(id, { workspaceId: authData.workspaceId });
+          const written = await writeCanvasContent(id, (content ?? []) as BlockNoteBlock[], { dbWrite: false, workspaceId: authData.workspaceId, newCanvas: true });
+          if (!written) throw new Error(`Saving canvas ${id} to Y-Sweet failed`);
+
           await tx.mutate.canvases.insert({
             workspaceId: authData.workspaceId,
             id,
             title,
-            // a non-collaborative canvas (SDK v1 canvases.create) gets no key.
-            content: content || [],
+            content: written.content as never,
             channelId: resolvedChannelId,
             folderId,
             projectId: resolvedProjectId,
@@ -9521,7 +9536,7 @@ export function createMutators(
             visibility: visibility || CanvasVisibility.PRIVATE,
             isTemplate: false,
             isArchived: false,
-            isCollaborative: false,
+            isCollaborative: true,
             docType: DocType.Canvas,
             lastEditedBy: authData.sub,
             lastEditedAt: now,
@@ -9564,7 +9579,7 @@ export function createMutators(
                 userId: authData.sub,
                 userName: authData.name,
                 docType: DocType.Canvas,
-                isCollaborative: false,
+                isCollaborative: true,
               });
             } catch (error) {
               logger.error('❌ [ANALYTICS] Failed to log canvas_created', error);
@@ -10107,7 +10122,7 @@ export function createMutators(
             });
           }
 
-          // Analytics: isCollaborative is always false at creation and only flipped to true here
+          // Analytics: an older canvas (created with isCollaborative false) turning collaborative
           const isEnablingCollaboration =
             params.isCollaborative === true && !canvas.isCollaborative;
           let collaborationCreatorName: string | null = null;
@@ -10135,6 +10150,16 @@ export function createMutators(
             ...(resolvedProjectId !== undefined && { projectId: resolvedProjectId }),
             ...(resolvedChannelId !== undefined && { channelId: resolvedChannelId }),
           });
+          // a copy's first content (rev 0, or the key's empty blob at rev 1) goes into the doc now, not when an editor opens it.
+          if (canvas.isCollaborative && tx.location === 'server') {
+            const workspaceId = canvas.workspaceId;
+            if (isEncryptedBlob(content) && canvasContentRev(canvas.content) <= 1) {
+              awaitedPostCommitTasks.push(() => writeSealedCanvasContent(canvas.id, content, { workspaceId })
+                .catch((error: unknown) => { logger.warn(`[canvas.update] Canvas ${canvas.id} not written to Y-Sweet; an editor writes it on open`, error); }));
+            } else if (Array.isArray(content) && content.length > 0 && Array.isArray(canvas.content) && canvas.content.length === 0) {
+              awaitedPostCommitTasks.push(() => writeCanvasContentIfEmpty(canvas.id, content as unknown as BlockNoteBlock[]));
+            }
+          }
           if (isEnablingCollaboration) {
             asyncTasks.push(async () => {
               try {
@@ -10173,8 +10198,12 @@ export function createMutators(
           await Promise.all(
             discussionLinks.map(link => tx.mutate.sdlc_entity_links.delete({ id: link.id })),
           );
+          // relationMode prisma: no DB cascade from canvases to canvas_versions
+          const versions = await tx.run(zql.canvas_versions.where('canvasId', id));
+          await Promise.all(versions.map(v => tx.mutate.canvas_versions.delete({ id: v.id })));
 
           await tx.mutate.canvases.delete({ id });
+          if (tx.location === 'server') asyncTasks.push(() => dropCanvasVersionObjects([id]));
         },
       ),
       archiveCanvas: defineContractMutator('canvas.archiveCanvas',
@@ -10517,6 +10546,7 @@ export function createMutators(
             return;
           }
 
+          await syncCanvasVersionObject(authData.workspaceId, canvasId, id, content);
           await tx.mutate.canvas_versions.insert({
             workspaceId: authData.workspaceId,
             id,
@@ -10609,6 +10639,20 @@ export function createMutators(
           }
           // A replay (Zero rebase, push retry) finds its own blob: no-op, never blob over blob.
           if (isEncryptedBlob(version.content)) return;
+          // the unique (canvasId, contentHash) key: a version whose content another version already
+          // holds is dropped. Same keyed hash = same blocks, so nothing is lost.
+          const holder = await tx.run(
+            zql.canvas_versions
+              .where('canvasId', version.canvasId)
+              .where('contentHash', contentHash)
+              .where('id', '!=', id)
+              .one(),
+          );
+          if (holder) {
+            await tx.mutate.canvas_versions.delete({ id });
+            return;
+          }
+          await syncCanvasVersionObject(version.workspaceId, version.canvasId, id, content);
           await tx.mutate.canvas_versions.update({ id, content: content as never, contentHash, updatedAt: timestamp });
         },
       ),

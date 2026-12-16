@@ -47,7 +47,9 @@ function buildStorageConfig(): StorageConfig {
  * is wrapped in SafeStorageService, so a file written through getStorageService() is encrypted
  * under its workspace storage key unless its bucket is listed here.
  */
-const UNENCRYPTED_BUCKETS: ReadonlyMap<string, string> = new Map<string, string>([]);
+const UNENCRYPTED_BUCKETS: ReadonlyMap<string, string> = new Map<string, string>([
+  [config.gcs.canvasVersionsBucketName, 'each canvas version is encrypted by Enc under its canvas store key before upload'],
+].filter((entry): entry is [string, string] => !!entry[0]));
 
 function withEncryption(service: StorageService, bucketName: string): StorageService {
   const { enableStorageEncryption, enableStorageDecryption, storageFileChunkSize } = config.enc;

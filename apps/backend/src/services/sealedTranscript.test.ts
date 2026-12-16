@@ -125,19 +125,19 @@ describe('executeStreamingLlmRequest with a sealed transcript (detailed summary)
   });
 
   it('goes through the sealed summary canvas: Enc gets the object, the backend only the sealed canvas', async () => {
-    const buildCanvasReply = jest.fn().mockResolvedValue({
+    const composeCanvas = jest.fn().mockResolvedValue({
       content: { _enc: 'v1', keyVersion: 1, data: 'c' },
       facts: { mentions: [] },
       markedItems: [],
     });
     const provider = jest.requireMock('@/services/encryption').getEncryptionProvider;
-    jest.requireMock('@/services/encryption').getEncryptionProvider = () => ({ ...provider(), buildCanvasReply });
+    jest.requireMock('@/services/encryption').getEncryptionProvider = () => ({ ...provider(), composeCanvas });
     (global.fetch as jest.Mock).mockResolvedValue({
       ok: true,
       json: async () => ({ status: 200, body: { rawSummary: { _enc: 'v1', keyVersion: 1, data: 'r' } } }),
     });
     try {
-      const replyCanvas = { canvasId: 'cnv-1', workspaceId: 'ws-1', compose: { template: 'callSummary' as const, inputs: {} } };
+      const replyCanvas = { canvasId: 'cnv-1', workspaceId: 'ws-1', compose: { template: 'canvasSealedCallSummary' as const, inputs: {} } };
       const result = await executeStreamingLlmRequest({
         userPrompt: `Summarise:\n${NUMBERED_TOKEN}`,
         operation: 'detailed_summary_generation',

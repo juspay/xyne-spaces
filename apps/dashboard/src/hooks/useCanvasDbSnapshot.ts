@@ -13,7 +13,6 @@ import {
   type CanvasMigratingMarker,
   type CanvasStoredContent,
   canvasAnchorAad,
-  canvasContentHash,
   openBlob,
   openCanvasContent,
   sealCanvasContent,
@@ -23,22 +22,17 @@ import { isCanvasMigrating, canvasContentRev as revOf } from '@xyne/shared/zero/
 import { mutators } from '../zero/mutators';
 import { queries } from '../zero/queries';
 import { canvasService } from '../services/Canvas/canvasService';
-import {
-  parseSealedText,
-  rebuildWithoutLegacy,
-  registerCanvasWriter,
-  trackCanvasWrite,
-} from '../utils/canvasDbSnapshot';
+import { liveLegacyItems, parseSealedText, rebuildWithoutLegacy } from '../utils/canvasDbSnapshot';
 import { normalizeCanvasContent } from '../utils/canvasVersioning';
 import { logger, Event } from '../utils/logger';
 
-const WRITE_DEBOUNCE_MS = 5000;
 const WRITE_TRIES = 3;
-const WRITE_BACKOFF_MAX_MS = 120_000;
 const AUTHORITATIVE_POLL_MS = 250;
 const AUTHORITATIVE_WAIT_MS = 15_000;
 const YSWEET_ACK_MS = 30_000;
 const MIGRATION_TAKEOVER_MS = 60_000;
+// the server fills a new copy's doc right after its commit; a tab that opens it sooner waits this long for that.
+const COPY_FILL_WAIT_MS = 30_000;
 // the `data` prefix (its random IV) of the reply this doc already holds, so one tab applies it.
 const APPLIED = 'canvasDb';
 
@@ -60,10 +54,27 @@ interface UseCanvasDbSnapshotOptions {
   awareness: Awareness | null;
   /** Edit access (not the `editable` prop): viewers never write. */
   canWrite: boolean;
+  /** Edit access alone: the migration's own socket close must not show the old text. */
+  canEdit: boolean;
   /** Editor mounted and the socket synced. */
   ready: boolean;
   replaceBlocks: (blocks: unknown[]) => void;
 }
+
+/** True when the doc got an update from `origin` (the socket) before `ms` passed. */
+const docUpdatedWithin = (doc: Y.Doc, origin: unknown, ms: number): Promise<boolean> =>
+  new Promise(resolve => {
+    const done = (updated: boolean): void => {
+      clearTimeout(timer);
+      doc.off('update', onUpdate);
+      resolve(updated);
+    };
+    const onUpdate = (_update: Uint8Array, from: unknown): void => {
+      if (from === origin) done(true);
+    };
+    const timer = setTimeout(() => done(false), ms);
+    doc.on('update', onUpdate);
+  });
 
 export const isDocumentEmpty = (blocks: unknown[]): boolean => {
   const first = blocks[0] as { type?: string; content?: unknown } | undefined;
@@ -96,8 +107,8 @@ const ySweetConfirmed = (provider: YSweetProvider | null): Promise<void> =>
   });
 
 /**
- * Keeps `canvases.content` in step with the live doc: lazy migration, repair on
- * open, apply of a markdown reply, and the write 5 s after the last local change.
+ * Lazy migration and the apply of a markdown reply. Content reads come from the live doc, so the
+ * row is written only when a migration ends, a reply is applied or a plain copy gets sealed.
  */
 export function useCanvasDbSnapshot({
   docId,
@@ -108,9 +119,10 @@ export function useCanvasDbSnapshot({
   migrationEnabled,
   awareness,
   canWrite,
+  canEdit,
   ready,
   replaceBlocks,
-}: UseCanvasDbSnapshotOptions): void {
+}: UseCanvasDbSnapshotOptions): boolean {
   const z = useZero();
   const contentRef = useRef(content);
   contentRef.current = content;
@@ -119,6 +131,7 @@ export function useCanvasDbSnapshot({
   const migratedHereRef = useRef(false);
   const [rerun, setRerun] = useState(0);
   const [peers, setPeers] = useState(0);
+  const [migrationFailed, setMigrationFailed] = useState(false);
 
   useEffect(() => {
     if (!awareness) return;
@@ -196,28 +209,21 @@ export function useCanvasDbSnapshot({
   // A newer markdown reply goes into the doc before the doc is written over it. `baseRev` comes from the
   // local row, so the optimistic mutator never conflicts with this client's own pending write.
   const write = useCallback(
-    (keys: CanvasContentKeys, finishing = false): Promise<void> =>
-      trackCanvasWrite(
-        docId,
-        (async (): Promise<void> => {
-          let row = await readRow();
-          for (let tries = 0; tries < WRITE_TRIES; tries++) {
-            // only the migration's own write replaces its marker; a stale tab's would drop legacySv.
-            if (!finishing && isCanvasMigrating(row)) return;
-            const reply = replyOf(row);
-            if (reply) await applyReply(keys, reply);
-            const sent = await writeOnce(keys, revOf(row));
-            if (sent === null) return;
-            row = await authoritativeRow(sent);
-          }
-          throw new Error('CANVAS_REV_CONFLICT');
-        })(),
-      ),
-    [applyReply, authoritativeRow, docId, readRow, writeOnce],
+    async (keys: CanvasContentKeys, finishing = false): Promise<void> => {
+      let row = await readRow();
+      for (let tries = 0; tries < WRITE_TRIES; tries++) {
+        // only the migration's own write replaces its marker; a stale tab's would drop legacySv.
+        if (!finishing && isCanvasMigrating(row)) return;
+        const reply = replyOf(row);
+        if (reply) await applyReply(keys, reply);
+        const sent = await writeOnce(keys, revOf(row));
+        if (sent === null) return;
+        row = await authoritativeRow(sent);
+      }
+      throw new Error('CANVAS_REV_CONFLICT');
+    },
+    [applyReply, authoritativeRow, readRow, writeOnce],
   );
-  // useZero returns a new proxy each render, so `write` does too; the write effect must not re-run on it.
-  const writeRef = useRef(write);
-  writeRef.current = write;
 
   // no plaintext version of a migrated canvas stays in the DB.
   const resealVersions = useCallback(
@@ -227,8 +233,8 @@ export function useCanvasDbSnapshot({
       })) as unknown as { id: string; content: CanvasStoredContent | ReadonlyJSONValue }[];
       for (const version of versions) {
         if (!editor || !Array.isArray(version.content)) continue;
-        const blocks = normalizeCanvasContent(version.content);
-        // a version is sealed as content is: same AAD, same hash.
+        // sealed as a new save is: M2 copies it to GCS and its hash dedupes with saves.
+        const blocks = normalizeCanvasContent(version.content) as unknown[];
         const sealed = await sealCanvasContent(
           keys,
           docId,
@@ -280,6 +286,7 @@ export function useCanvasDbSnapshot({
     // The backend closes every socket of the doc; the reconnect brings the key (keyedOpen).
     const { canvasContentKey } = await canvasService.openCanvas({ docId, migrate: true });
     if (canvasContentKey) migratedHereRef.current = true;
+    else setMigrationFailed(true);
   }, [doc, docId, editor, z]);
 
   // end: no legacy item may stay alive in Y-Sweet once the marker is gone.
@@ -290,8 +297,15 @@ export function useCanvasDbSnapshot({
       const shown =
         migratedHereRef.current ||
         (cipher?.legacySv !== undefined && toBase64(cipher.legacySv) === marker.legacySv);
-      rebuildWithoutLegacy(doc, fromBase64(marker.legacySv));
-      if (!shown) replaceBlocks(marker.legacy);
+      const legacySv = fromBase64(marker.legacySv);
+      // already rebuilt (by M1, or a tab that stopped before its write): the keyed edits made since stay.
+      const rebuilt =
+        doc.getXmlFragment('document-store').length > 0 &&
+        liveLegacyItems(doc, legacySv).length === 0;
+      if (!rebuilt) {
+        rebuildWithoutLegacy(doc, legacySv);
+        if (!shown) replaceBlocks(marker.legacy);
+      }
       await ySweetConfirmed(provider);
       await resealVersions(keys);
       await write(keys, true);
@@ -324,19 +338,29 @@ export function useCanvasDbSnapshot({
       const opened = blob ? await openCanvasContent(keys, docId, blob) : null;
       // A copy or duplicate arrives as DB content only.
       const source = opened?.blocks ?? (Array.isArray(row) ? row : null);
-      if (source?.length && isDocumentEmpty(editor.document)) replaceBlocks(source);
+      if (source?.length && isDocumentEmpty(editor.document)) {
+        // a new copy's doc is filled by the server after commit: filling it here too doubles every block.
+        const wait =
+          revOf(row) <= 2 ? COPY_FILL_WAIT_MS - (Date.now() - (await readUpdatedAt())) : 0;
+        // the server fill failed: the copy goes in, before what the user typed during the wait.
+        if (!(wait > 0 && (await docUpdatedWithin(doc, provider, wait))))
+          replaceBlocks(
+            isDocumentEmpty(editor.document) ? source : [...source, ...editor.document],
+          );
+      }
       if (!blob) return write(keys);
-      // a tab closed before its debounced write. Yjs history alone (type, then delete) is no change.
-      if (blob.contentHash && blob.stateHash === (await stateHash(doc))) return;
-      const blocks = JSON.parse(JSON.stringify(editor.document)) as unknown[];
-      const now = await canvasContentHash(
-        keys,
-        blocks,
-        editor.blocksToMarkdownLossy(blocks as never[]),
-      );
-      if (blob.contentHash !== now) await write(keys);
     },
-    [doc, docId, editor, finishMigration, readUpdatedAt, replaceBlocks, resealVersions, write],
+    [
+      doc,
+      docId,
+      editor,
+      finishMigration,
+      provider,
+      readUpdatedAt,
+      replaceBlocks,
+      resealVersions,
+      write,
+    ],
   );
 
   useEffect(() => {
@@ -360,6 +384,7 @@ export function useCanvasDbSnapshot({
     busyRef.current = true;
     void job
       .catch((error: unknown) => {
+        setMigrationFailed(true);
         logger.error(Event.CANVAS_SAVE_FAILED, {
           canvasId: docId,
           phase: keys ? 'keyed' : 'legacy',
@@ -384,55 +409,17 @@ export function useCanvasDbSnapshot({
     rerun,
   ]);
 
-  // Writes 5 s after the last local change, and when the page hides. Remote changes come from the
-  // provider and are written by their own tab.
-  useEffect(() => {
-    if (!canWrite) return;
-    let pending: { keys: CanvasContentKeys; timer: ReturnType<typeof setTimeout> } | null = null;
-    let failures = 0;
-    const flush = (): void => {
-      if (!pending) return;
-      clearTimeout(pending.timer);
-      const { keys } = pending;
-      pending = null;
-      writeRef.current(keys).then(
-        () => {
-          failures = 0;
-        },
-        (error: unknown) => {
-          failures++;
-          logger.error(Event.CANVAS_SAVE_FAILED, {
-            canvasId: docId,
-            error: error instanceof Error ? error.message : String(error),
-          });
-        },
-      );
-    };
-    const onUpdate = (_update: Uint8Array, origin: unknown): void => {
-      // Captured now: the key is dropped on close, before this hook's cleanup flushes.
-      const keys = canvasCipherFor(docId)?.keys;
-      // No write mid-migration: the blob ends it, only after every version is re-sealed.
-      if (origin === provider || !keys || busyRef.current) return;
-      if (isCanvasMigrating(contentRef.current)) return;
-      if (pending) clearTimeout(pending.timer);
-      const delay = Math.min(WRITE_DEBOUNCE_MS * 2 ** failures, WRITE_BACKOFF_MAX_MS);
-      pending = { keys, timer: setTimeout(flush, delay) };
-    };
-    const onVisibility = (): void => {
-      if (document.visibilityState === 'hidden') flush();
-    };
-    doc.on('update', onUpdate);
-    document.addEventListener('visibilitychange', onVisibility);
-    window.addEventListener('pagehide', flush);
-    const unregister = registerCanvasWriter(docId, flush);
-    return (): void => {
-      doc.off('update', onUpdate);
-      document.removeEventListener('visibilitychange', onVisibility);
-      window.removeEventListener('pagehide', flush);
-      flush();
-      unregister();
-    };
-  }, [canWrite, doc, docId, provider]);
+  // True while this editor will migrate (or is migrating) the canvas: its plaintext doc stays hidden
+  // until the sealed blob replaces the row. With no key and a peer this tab never migrates: show the doc.
+  const hasKeys = !!canvasCipherFor(docId)?.keys;
+  return (
+    canEdit &&
+    migrationEnabled &&
+    !migrationFailed &&
+    content !== undefined &&
+    !isEncryptedBlob(content) &&
+    (hasKeys || peers === 0)
+  );
 }
 
 /** the plaintext of a comment's `anchorText`; legacy plaintext passes, a sealed one opens. */

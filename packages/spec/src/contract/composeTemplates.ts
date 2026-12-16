@@ -665,34 +665,65 @@ export const unknownGroupProbeTemplate = declareComposeTemplate({
 });
 
 /**
- * The detailed-summary canvas from a call summary's LLM reply: the encryption service sets
- * `reply` (the egress proxy's LLM answer, decrypted there) and `canvasId`, the backend sends the
- * rest. Returns `CallSummaryOutput` as JSON; the encryption service seals its `markdown` as the
- * canvas blob. The transformer adds `update`, the live doc's change to the summary (Yjs v1, base64).
+ * Canvas templates: the encryption service's compose canvas mode (`entityType: WORKSPACE_CANVAS`) builds only these,
+ * each from one input shape. `doc` is a y-sweet doc, base64 Yjs v1. `update` is a Yjs v1 change to `doc`, base64, which the encryption service encrypts. The transformer never
+ * reads y-sweet: a change is built on the `doc` it is given.
  */
-export const callSummaryTemplate = declareComposeTemplate({
-  name: 'callSummary',
+
+/** The live doc, decrypted by the encryption service → `{ blocks, markdown }`: a head or a version. */
+export const canvasSealedYsweetDocTemplate = declareComposeTemplate({
+  name: 'canvasSealedYsweetDoc',
+  inputs: z.object({ doc: z.string() }),
+});
+
+/** `blocks` → `{ blocks, markdown }`; with the current `doc` also the `update` that replaces its body (a server write). */
+export const canvasPlainBlockNoteTemplate = declareComposeTemplate({
+  name: 'canvasPlainBlockNote',
+  inputs: z.object({ blocks: z.array(z.unknown()), doc: z.string().optional() }),
+});
+
+/**
+ * An SDK write of a keyed canvas: the encryption service sets `markdown` and `blocks` from the sealed content.
+ * → `{ markdown, update }`, the update replacing `doc`'s body.
+ */
+export const canvasSealedMarkdownTemplate = declareComposeTemplate({
+  name: 'canvasSealedMarkdown',
+  // `blocks`: the sealed blob's blocks, when it has them; markdown alone is lossy.
+  inputs: z.object({ markdown: z.string(), doc: z.string(), blocks: z.array(z.unknown()).optional() }),
+});
+
+/**
+ * M1's plain snapshot `doc` → `{ blocks, markdown, update }`: the update copies its body (or puts `blocks` in its
+ * place) as fresh items and deletes every older item.
+ */
+export const canvasPlainYsweetDocTemplate = declareComposeTemplate({
+  name: 'canvasPlainYsweetDoc',
+  inputs: z.object({ doc: z.string(), blocks: z.array(z.unknown()).optional() }),
+});
+
+/**
+ * The detailed-summary canvas from a call summary's LLM reply: the encryption service sets `reply` (the egress
+ * proxy's LLM answer, decrypted there), the backend sends the rest. Returns `CallSummaryOutput` as JSON, with `doc`
+ * also an `update` replacing its body; the encryption service seals `markdown` as the canvas blob.
+ */
+export const canvasSealedCallSummaryTemplate = declareComposeTemplate({
+  name: 'canvasSealedCallSummary',
   inputs: z.object({
     reply: z.string(),
-    canvasId: z.string().optional(),
+    doc: z.string().optional(),
     callId: z.string(),
     segments: z.array(z.object({ n: z.number(), timestamp: z.string(), speaker: z.string(), speakerId: z.string(), snippet: z.string() })),
     participants: z.array(z.object({ userId: z.string(), username: z.string(), userEmail: z.string(), userPicture: z.string() })),
   }),
 });
 
-/**
- * An SDK write of a keyed canvas: the encryption service sets `markdown` (opened from the sealed content) and
- * `canvasId`. Returns `{ markdown }`; the transformer adds `update`, the live doc's change to it (Yjs v1, base64).
- */
-export const canvasMarkdownTemplate = declareComposeTemplate({
-  name: 'canvasMarkdown',
-  inputs: z.object({ markdown: z.string(), canvasId: z.string() }),
-});
-
 /** Every compose template, by name: the names the encryption service and the transformer accept. */
 export const COMPOSE_TEMPLATES = {
-  canvasMarkdown: canvasMarkdownTemplate,
+  canvasSealedYsweetDoc: canvasSealedYsweetDocTemplate,
+  canvasPlainBlockNote: canvasPlainBlockNoteTemplate,
+  canvasSealedMarkdown: canvasSealedMarkdownTemplate,
+  canvasPlainYsweetDoc: canvasPlainYsweetDocTemplate,
+  canvasSealedCallSummary: canvasSealedCallSummaryTemplate,
   forwardedMessage: forwardedMessageTemplate,
   forwardedMessageEdit: forwardedMessageEditTemplate,
   initialMessageMd: initialMessageMdTemplate,
@@ -732,7 +763,6 @@ export const COMPOSE_TEMPLATES = {
   callInvitationHtml: callInvitationHtmlTemplate,
   callInvitationIcs: callInvitationIcsTemplate,
   mailMime: mailMimeTemplate,
-  callSummary: callSummaryTemplate,
 } as const;
 
 export type ComposeTemplateName = keyof typeof COMPOSE_TEMPLATES;

@@ -1442,7 +1442,7 @@ export class ConfluenceImportService {
     }
     await this.ensureCanvasOwners(canvasId, [lastEditorUserId], ownersWorkspaceId);
 
-    await writeCanvasContent(canvasId, safeContent as unknown as BlockNoteBlock[], { markdown });
+    await writeCanvasContent(canvasId, safeContent as unknown as BlockNoteBlock[]);
   }
 
   private markPageResultPartial(

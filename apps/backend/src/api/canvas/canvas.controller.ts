@@ -21,9 +21,12 @@ import { getSlackRecipientEmails } from '@/utils/notificationHelper';
 import { cleanupProxiedFile } from '@/utils/attachmentUtils';
 import { uploadFiles } from '@/services/fileUploadService';
 import { config } from '@/config/env';
-import { keyNewCanvas, writeCanvasContent } from '@/utils/canvasContentWriter';
+import { keyNewCanvas, readCanvasContent, writeCanvasContent } from '@/utils/canvasContentWriter';
 import { logger } from '@/utils/logger';
 import { uploadSingle } from '@/middleware/upload';
+import { isCanvasContentKeyed } from '@xyne/shared/zero/mutators';
+import { isEncryptedBlob } from '@xyne/shared/crypto/canvasBlob';
+import { readCanvasVersionContent, saveCanvasVersion } from '@/services/canvasVersions';
 
 // ─── Canvas labels ──────────────────────────────────────────────────────────
 
@@ -914,7 +917,7 @@ export async function createCanvasFromMarkdown(user: AuthenticatedUser | undefin
 
     await keyNewCanvas(canvasId);
     // also the key, while the doc is empty, so claw-auth never writes a keyless new canvas.
-    if (!(await writeCanvasContent(canvasId, blocks, markdown ? { markdown } : {}))) {
+    if (!(await writeCanvasContent(canvasId, blocks))) {
       throw new ContractError(500, { error: 'Failed to initialize canvas content' });
     }
 
@@ -1077,3 +1080,60 @@ export async function uploadCanvasFile(
 export const uploadCanvasAttachment = controller(api.canvas.upload, { upload: uploadSingle({ nameAfterNewRow: true }) }, async ({ body, user, files }) =>
   uploadCanvasFile(user, body, files?.[0]),
 );
+
+/** POST /canvas/:canvasId/versions: a version of a canvas the caller can edit (GCS object, then the row). */
+export const saveCanvasVersionRoute = controller(api.canvas.saveVersion, async ({ params, body, user }) => {
+  try {
+    const canvasId = await assertCanvasAccess(user, params.canvasId, true);
+    const canvas = await DatabaseClient.getInstance().canvas.findUnique({
+      where: { id: canvasId },
+      select: { workspaceId: true, content: true, connectId: true },
+    });
+    if (!canvas) throw new ContractError(404, { error: 'Canvas not found' });
+    let { content, contentHash } = body;
+    if (isCanvasContentKeyed(canvas)) {
+      if (content === undefined) {
+        if (!isEncryptedBlob(canvas.content)) throw new ContractError(409, { error: 'The canvas content is not encrypted yet' });
+        // the live doc: the row is no longer kept in step with it
+        const read = await readCanvasContent({ id: canvasId, ...canvas }, { strict: true });
+        if (read.encrypted) content = read.blob;
+      }
+      if (!isEncryptedBlob(content) || !content.contentHash || content.apply) {
+        throw new ContractError(400, { error: 'A keyed canvas version is a sealed blob with its contentHash' });
+      }
+      contentHash = content.contentHash;
+    } else if (!Array.isArray(content) || !contentHash) {
+      throw new ContractError(400, { error: 'Send the version content and its hash' });
+    }
+    const id = await saveCanvasVersion(
+      DatabaseClient.getInstance(),
+      {
+        id: body.id,
+        workspaceId: canvas.workspaceId,
+        canvasId,
+        name: body.name.trim(),
+        content,
+        contentHash: contentHash!,
+        createdBy: user!.id!,
+        canvasConnectId: canvas.connectId,
+      },
+      { updatedAt: new Date() },
+    );
+    return { id };
+  } catch (error) {
+    if (isUniqueConstraintError(error)) throw new ContractError(409, { error: 'This version was just saved' });
+    throw canvasFailure(error, '[CANVAS-VERSION] Failed to save:', { error: 'Failed to save canvas version' });
+  }
+});
+
+/** GET /canvas/:canvasId/versions/:versionId/content: the version's blob (or blocks), for a caller who can view the canvas. */
+export const canvasVersionContent = controller(api.canvas.versionContent, async ({ params, user }) => {
+  try {
+    const canvasId = await assertCanvasAccess(user, params.canvasId);
+    const content = await readCanvasVersionContent(user!.workspaceId!, canvasId, params.versionId);
+    if (content === null) throw new ContractError(404, { error: 'Canvas version not found' });
+    return { content: content as never };
+  } catch (error) {
+    throw canvasFailure(error, '[CANVAS-VERSION] Failed to read:', { error: 'Failed to read canvas version' });
+  }
+});
