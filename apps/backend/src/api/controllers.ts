@@ -113,7 +113,7 @@ export { callController } from '@/controllers/callController';
 export { channelController } from '@/controllers/channelController';
 export { channelsDeskController } from '@/controllers/channelsDeskController';
 export { collectionController } from '@/controllers/collectionController';
-export { clawCollectionItems } from '@/api/collections/claw/claw.controller';
+export { clawAccessibleCollections, clawCollectionItems, clawDownloadCollectionItem } from '@/api/collections/claw/claw.controller';
 export { csatController } from '@/controllers/csatController';
 export { customEmojiController } from '@/controllers/customEmojiController';
 export { deleteCustomInstruction, getCustomInstruction, saveCustomInstruction } from '@/controllers/customInstructionController';

@@ -71,6 +71,7 @@ import {
   channelMembers,
   channelsDeskController,
   checkDuplicate,
+  clawAccessibleCollections,
   clawAddCanvasLabels,
   clawAgentCancel,
   clawAgentProgress,
@@ -101,6 +102,7 @@ import {
   clawCreateCanvas,
   clawDeclineReplyDraft,
   clawDownloadCallRecording,
+  clawDownloadCollectionItem,
   clawDownloadRecording,
   clawEmailMeta,
   clawFlowGroupBacklog,
@@ -1714,6 +1716,8 @@ export const routes = implement(api, {
   },
   collections: {
     claw: {
+      accessible: clawAccessibleCollections,
+      download: clawDownloadCollectionItem,
       items: clawCollectionItems,
     },
     accessible: collectionController.listAccessibleCollections,
