@@ -5,7 +5,7 @@ import { logger } from '@/utils/logger';
 import { handleTicketAssignmentChange, syncUserWorkload, syncWorkloadForUsers } from '@/utils/workloadUtils';
 import { repositories } from '@/database/repositories';
 import { userResponsibilityFromRoleId, roleIdFromEnum } from '@/utils/roleFrameworkUtils';
-import { drainGroup, queueTicketForAutoAssign } from '@/services/assignmentDrainService';
+import { queueTicketAndAssignNow } from '@/services/assignmentDrainService';
 
 const prisma = DatabaseClient.getInstance();
 const TICKET_FETCH_MAX_RETRIES = 3;
@@ -519,7 +519,7 @@ export class TicketAssignmentService {
       assignedUserId = primaryUserIdOf(fullRoles);
     } else {
       const isOpen = !ticket.isArchived
-        && (ticket.statusV2 === TicketStatusV2.TODO || ticket.statusV2 === TicketStatusV2.STARTED);
+        && (ticket.statusV2 === TicketStatusV2.TODO || ticket.statusV2 === TicketStatusV2.STARTED || ticket.statusV2 === TicketStatusV2.PAUSED);
       if (ticket.assignedTo && (ticket.userGroupId === groupId || !isOpen)) {
         return ticket.assignedTo;
       }
@@ -544,13 +544,7 @@ export class TicketAssignmentService {
           await handleTicketAssignmentChange(null, ticket.assignedTo, ticket.userGroupId, ticket.boardId, actorId);
         }
       }
-      await queueTicketForAutoAssign({ ticketId, userGroupId: groupId, source: 'Automation' });
-      try {
-        await drainGroup(groupId, ticket.workspaceId);
-      } catch (error) {
-        logger.error(`[AUTO-ASSIGN] Inline drain failed for group ${groupId}; ticket ${ticketId} stays queued`, error);
-      }
-      return (await fetchTicket())?.assignedTo ?? null;
+      return queueTicketAndAssignNow({ ticketId, userGroupId: groupId, source: 'Automation' });
     }
 
     if (!assignedUserId) {

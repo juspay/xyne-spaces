@@ -6873,7 +6873,7 @@ export function createMutators(
           }
 
           // Sync workload for assignedTo changes (async, non-blocking)
-          if (params.assignedTo !== undefined && params.assignedTo !== oldAssignedTo && ticket.userGroupId && ticket.boardId) {
+          if ((params.assignedTo !== undefined || updateData.assignedTo === null) && params.assignedTo !== oldAssignedTo && ticket.userGroupId && ticket.boardId) {
             const usersToSync = [oldAssignedTo, params.assignedTo].filter(Boolean) as string[];
             for (const userId of usersToSync) {
               asyncTasks.push(async () => {

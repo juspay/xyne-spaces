@@ -32,7 +32,7 @@ import { sameStoredValue } from '@/utils/formEntityValueHash';
 import { toEventFieldValue } from '@/utils/formEntityValueText';
 import { logger } from '@/utils/logger';
 import { syncConversationTicketMdFromPrismaTicket } from '@/utils/ticketMd';
-import { syncWorkloadForTicket } from '@/utils/workloadUtils';
+import { handleTicketAssignmentChange, syncWorkloadForTicket } from '@/utils/workloadUtils';
 import { prismaClient } from '../../../apps/controllers/ticketController';
 import { normalizeCustomFieldValue } from '../../../apps/controllers/ticketController.helpers';
 import { emitEventToChannelApps } from '../../../apps/core/eventSubscriptionUtils';
@@ -644,6 +644,9 @@ export const updateTicket = controller(api.apps.ticket.updateTicket, { checks: w
             ([TicketStatusV2.TODO, TicketStatusV2.STARTED] as string[]).includes(statusV2 ?? ticket.statusV2)
           ) {
             await repositories.tickets.updateTicketAssignee(ticketId, null, userId);
+            if (ticket.userGroupId) {
+              await handleTicketAssignmentChange(null, ticket.assignedTo, ticket.userGroupId, ticket.boardId, userId);
+            }
           }
           await queueTicketForAutoAssign({ ticketId, userGroupId: effectiveGroupId, source: 'Group change' });
         }

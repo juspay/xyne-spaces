@@ -26,6 +26,7 @@ const DEFAULT_MAX_CLAIMS = 200;
 const DEFAULT_BUDGET_MS = 20_000;
 const ENQUEUE_RETRY_EVERY_MS = 60_000;
 const INLINE_DRAIN_BUDGET_MS = 3_000;
+const INLINE_MAX_CLAIMS = 5;
 const GROUPS_KEY = 'autoassign:group-workspaces';
 const REBUILT_KEY = 'autoassign:rebuilt';
 const REBUILD_LOCK_KEY = 'lock:autoassign:rebuild';
@@ -248,7 +249,7 @@ export async function queueTicketForAutoAssign(params: QueueTicketParams): Promi
 export async function queueTicketAndAssignNow(params: QueueTicketParams): Promise<string | null> {
   const workspaceId = await queueTicketForAutoAssign(params);
   try {
-    if (workspaceId) await drainGroup(params.userGroupId, workspaceId, { budgetMs: INLINE_DRAIN_BUDGET_MS });
+    if (workspaceId) await drainGroup(params.userGroupId, workspaceId, { maxClaims: INLINE_MAX_CLAIMS, budgetMs: INLINE_DRAIN_BUDGET_MS });
   } catch (error) {
     logger.error(`${TAG} Inline drain failed for group ${params.userGroupId}; ticket ${params.ticketId} stays queued`, error);
   }
@@ -474,6 +475,7 @@ export async function drainGroupInScope(
       }
       kept++;
       const context = readAutoAssignContext(contexts[index]);
+  let overCapacity = false;
 
       try {
         let ticket = await readTicket(ticketId);
@@ -562,6 +564,7 @@ export async function drainGroupInScope(
             [
               {
                 entityType: 'tickets',
+          overCapacity = true;
                 entityId: ticketId,
                 operation: 'update',
                 args: { id: ticketId, assignedTo: claim.userId },
@@ -575,6 +578,9 @@ export async function drainGroupInScope(
             logger.error(`${TAG} Workload sync failed for user ${claim.userId}:`, error),
           );
         }
+        await syncUserWorkload(claim.userId, group.id, ticket.boardId, actorId).catch(error =>
+          logger.error(`${TAG} Workload sync failed for user ${claim.userId}:`, error),
+        );
 
         const assigned = await prisma.ticket.findUnique({ where: { id: ticketId } });
         if (!assigned) continue;
@@ -598,7 +604,7 @@ export async function drainGroupInScope(
   const remaining = await client.zcard(key);
   if (remaining === 0) {
     await clearCapacityAlert(group.id);
-  } else if (stoppedEarly || rescored) {
+  } else if (stoppedEarly || rescored || (overCapacity && claimed.length > 0)) {
     requestGroupDrain(group.id, group.workspaceId, 'drain:continue');
   }
   logger.info(`${TAG} Group ${group.id}: assigned ${claimed.length}, ${remaining} still waiting${stoppedEarly ? ', continuing' : ''}`);
