@@ -49,26 +49,6 @@ export const canvasMigration = route('/canvas-migration', {
       stopped: z.boolean(),
     }),
   },
-  /**
-   * Body `{ canvasIds | userIds, dryRun?: true, cursor?, limit?: 50 }`: writes the M1 backup back. A canvas edited since keeps its
-   * content and gets only its versions back, listed in `conflicts`. userIds: one page of their canvases, pass `nextCursor` back.
-   */
-  restore: {
-    method: 'POST',
-    path: '/restore',
-    body: z.object({ canvasIds, userIds, cursor, limit: int(1, 100, 50), dryRun })
-      .refine(o => !o.canvasIds !== !o.userIds, { message: 'Give either canvasIds or userIds' }),
-    response: z.object({
-      success: z.literal(true),
-      dryRun: z.boolean(),
-      restored: z.array(z.string()),
-      conflicts: z.array(z.string()),
-      noBackup: z.array(z.string()),
-      failures: z.array(z.object({ canvasId: z.string(), error: z.string() })),
-      nextCursor: z.string().nullable(),
-      done: z.boolean(),
-    }),
-  },
   /** Sets `canvas-migration:stop`: every run stops before its next item. */
   stop: { method: 'POST', path: '/stop', response: z.object({ success: z.literal(true), stopped: z.boolean() }) },
   resume: { method: 'POST', path: '/resume', response: z.object({ success: z.literal(true), stopped: z.boolean() }) },

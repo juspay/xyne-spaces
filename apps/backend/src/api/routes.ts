@@ -574,7 +574,6 @@ import {
   sdlcRemoveChannelRepository,
   canvasMigrationM1Run,
   canvasMigrationStatus,
-  canvasMigrationRestore,
   canvasMigrationStop,
   canvasMigrationResume,
   canvasMigrationM2Backfill,
@@ -1865,7 +1864,6 @@ export const routes = implement(api, {
     canvasMigration: {
       m1Run: canvasMigrationM1Run,
       status: canvasMigrationStatus,
-      restore: canvasMigrationRestore,
       stop: canvasMigrationStop,
       resume: canvasMigrationResume,
       m2Backfill: canvasMigrationM2Backfill,

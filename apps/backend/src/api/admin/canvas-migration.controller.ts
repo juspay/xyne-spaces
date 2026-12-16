@@ -5,7 +5,6 @@ import { resourceAccess } from '@/framework/dashboardAccess';
 import { BACKFILL_ADMIN_RESOURCE } from '@/middleware/backfillAdminAuth';
 import { logger } from '@/utils/logger';
 import { runM1, setM1Stopped, statusM1 } from '@/services/canvasMigration/m1';
-import { restoreM1 } from '@/services/canvasMigration/restore';
 import { backfillM2, statusM2, verifyM2 } from '@/services/canvasMigration/m2';
 import { sweepCanvasVersionObjects } from '@/services/canvasMigration/sweep';
 import { repairYSweetDocKeys } from '@/services/ysweetDocKeys';
@@ -28,14 +27,6 @@ export const canvasMigrationM1Run = controller(m.m1Run, { checks: backfillAdmin 
 export const canvasMigrationStatus = controller(m.status, { checks: backfillAdmin }, async (input) => {
   logger.info('[canvas-migration] m1 status called', { actorId: input.user?.id, ...input.query });
   return { success: true as const, ...(await statusM1(input.query.userIds)) };
-});
-
-export const canvasMigrationRestore = controller(m.restore, { checks: backfillAdmin }, async (input) => {
-  const opts = input.body;
-  logger.info('[canvas-migration] m1 restore called', { actorId: input.user?.id, ...opts });
-  const result = await restoreM1(opts);
-  logger.info('[canvas-migration] m1 restore', result);
-  return { success: true as const, ...result };
 });
 
 export const canvasMigrationStop = controller(m.stop, { checks: backfillAdmin }, async (input) => {

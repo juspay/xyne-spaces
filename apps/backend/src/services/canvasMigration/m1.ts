@@ -6,8 +6,6 @@ import { canvasContentRev, isCanvasMigrating } from '@xyne/shared/zero/mutators'
 import {
   countCanvasMigrationLeft,
   deleteCanvasMigrationVersion,
-  getCanvasMigrationBackup,
-  putCanvasMigrationBackup,
   readCanvasMigrationPage,
   readCanvasMigrationRow,
   migrationCursor,
@@ -40,10 +38,6 @@ export type CanvasRow = {
 };
 export type VersionRow = { id: string; name: string; content: unknown; contentHash: string; createdBy: string | null; canvasConnectId: string | null; createdAt: Date };
 
-/** `done.json`: the rev and y-sweet stateHash M1 left, so restore can refuse a canvas edited since. */
-export type M1Done = { rev: number; stateHash: string };
-export const backupPath = (canvasId: string, file: 'canvas-row.json' | 'state.bin' | 'done.json' | `versions/${string}.json`) => `m1/${canvasId}/${file}`;
-
 export const readCanvasRow = (workspaceId: string, canvasId: string) => readCanvasMigrationRow(workspaceId, canvasId) as Promise<CanvasRow | null>;
 
 const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64');
@@ -69,23 +63,6 @@ function headState(row: CanvasRow, ysweetEmpty: boolean): M1State | null {
     return null;
   }
   return null;
-}
-
-const putJson = (row: CanvasRow, path: string, value: unknown) =>
-  putCanvasMigrationBackup(row.workspaceId, path, Buffer.from(JSON.stringify(value)), 'application/json');
-
-/**
- * True when the backup holds this run's starting row and doc: then a done.json may pair with it. An earlier
- * run's backup counts only while nothing changed since, else restore would roll back the edits in between.
- */
-async function backup(row: CanvasRow, state: Uint8Array, versions: VersionRow[]): Promise<boolean> {
-  const wroteRow = await putJson(row, backupPath(row.id, 'canvas-row.json'), { ...row, versions });
-  const wroteState = await putCanvasMigrationBackup(row.workspaceId, backupPath(row.id, 'state.bin'), Buffer.from(state), 'application/octet-stream');
-  if (wroteRow && wroteState) return true;
-  const old = JSON.parse((await getCanvasMigrationBackup(row.workspaceId, backupPath(row.id, 'canvas-row.json'))).toString('utf8')) as CanvasRow;
-  const oldState = new Uint8Array(await getCanvasMigrationBackup(row.workspaceId, backupPath(row.id, 'state.bin')));
-  return JSON.stringify(old.content) === JSON.stringify(row.content) && old.isCollaborative === row.isCollaborative
-    && (await stateHash(docOf(oldState))) === (await stateHash(docOf(state)));
 }
 
 type Source = { clone: boolean; blocks: unknown[] };
@@ -267,7 +244,7 @@ async function fillEmptyDoc(kind: 'L5' | 'L6', row: CanvasRow, step: Step) {
   return { ...(await verify(row, null, { contentHash: content.contentHash }, docOf(update))), baseRev: canvasContentRev(row.content as never) };
 }
 
-/** L4: each plaintext version, oldest first. A hash clash keeps the row already there and deletes this one after its backup. */
+/** L4: each plaintext version, oldest first. A hash clash keeps the row already there and deletes this one. */
 async function resealVersions(row: CanvasRow, versions: VersionRow[], failures: M1Failure[]): Promise<void> {
   const enc = getEncryptionProvider();
   for (const v of versions) {
@@ -283,8 +260,6 @@ async function resealVersions(row: CanvasRow, versions: VersionRow[], failures: 
       await resealCanvasMigrationVersion(row.workspaceId, v.id, content as Prisma.InputJsonValue, content.contentHash);
     } catch (error) {
       if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) throw error;
-      // the canvas backup may predate this version (a rerun), so it gets its own
-      await putJson(row, backupPath(row.id, `versions/${v.id}.json`), v);
       await deleteCanvasMigrationVersion(row.workspaceId, v.id);
       // its plain content: the object written above goes with the row
       await syncCanvasVersionObject(row.workspaceId, row.id, v.id, v.content);
@@ -310,11 +285,7 @@ async function migrateCanvas(workspaceId: string, canvasId: string, dryRun: bool
     if (states.length === 0) return { kind: 'clean', states };
     if (dryRun) return { kind: 'done', states };
 
-    step.name = 'backup';
-    const backupIsStart = await backup(row, state, versions);
-
     let fixed: Awaited<ReturnType<typeof migrateLegacy>> | undefined;
-    let done: M1Done = { rev: canvasContentRev(row.content as never), stateHash: await stateHash(docOf(state)) };
     if (head) {
       fixed = head === 'L5' || head === 'L6' ? await fillEmptyDoc(head, row, step) : await migrateLegacy(head, row, step);
       step.name = 'head';
@@ -322,11 +293,7 @@ async function migrateCanvas(workspaceId: string, canvasId: string, dryRun: bool
       // replacing the marker is what clears it; an L3 (also one retried from its marker) joins y-sweet in the same transaction
       if ((head === 'L3' || head === 'L2') && !row.isCollaborative) await writeCanvasEdit(row.id, content, fixed.baseRev, { isCollaborative: true });
       else await writeCanvasRowContent(row.id, content, fixed.baseRev);
-      done = { rev: content.rev, stateHash: fixed.head.stateHash };
     }
-    step.name = 'done-record';
-    // no done.json: restore refuses the canvas (conflict) rather than pair this state with an older backup
-    if (backupIsStart) await putJson(row, backupPath(row.id, 'done.json'), done);
     step.name = 'L4';
     await resealVersions(row, versions, failures);
     return { kind: 'done', states, concurrent: fixed?.concurrent };
