@@ -5,7 +5,6 @@ import { logger as baseLogger, loggerContext, type LogContext } from '@/utils/lo
 import { jwtService, type JwtPayload } from '../services/jwtService';
 import { workspaceTokenCookieName, LAST_WORKSPACE_COOKIE } from '../services/accessTokenService';
 import { authSessionService } from '../services/authSessionService';
-import { decryptRequestBodyMiddleware } from './decryptionMiddleware';
 import { bearerToken, isSessionJwt } from './bearerToken';
 import { db } from '@/database/client';
 import '../types/express';
@@ -215,10 +214,9 @@ export class AuthMiddleware {
       this.setCohortCookie(req, res, user.id);
 
       const context: LogContext = { ...loggerContext.getStore(), emailId: user.email };
-      await loggerContext.run(context, async () => {
+      loggerContext.run(context, () => {
         logger.info(`${logPrefix} Authenticated user: ${user.email} (${user.id})`, { tokenPreview });
-        // Session-key decryption of the body runs here, after req.user.sid is known.
-        await decryptRequestBodyMiddleware(req, res, next);
+        next();
       });
     } catch (error) {
       logger.error(`${logPrefix} Authentication error`, {

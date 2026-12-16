@@ -9,6 +9,21 @@ export type ClientEncryptionConfig = {
   apiClientEncryptionEnabled: boolean;
 };
 
+/** One REQUEST rule of a client manifest, as the backend reads it (`GET /internal/encryption/request-rules`). */
+export type RequestRule = {
+  /** `<METHOD> /path`, as the contract's key. */
+  route: string;
+  /** The API's body is not transformed: its handler gets the request as sent. */
+  skipTransform: boolean;
+};
+
+/**
+ * Per manifest tag (`default`, `apps`, …), the active manifest's version and its REQUEST rules by
+ * API name (`routeNames.of(contract)`). The typed framework gates every API by it: a skipTransform
+ * rule runs no encryption step, any other rule goes through transform-request, no rule is refused.
+ */
+export type RequestRules = ReadonlyMap<string, { version: number; rules: ReadonlyMap<string, RequestRule> }>;
+
 export type TransitServerKey = {
   version: number;
   /** Base64 uncompressed P-256 point. */
@@ -500,6 +515,11 @@ export type TransitEncryptResult<T> = {
 export interface EncryptionProvider {
   getClientConfig(): Promise<ClientEncryptionConfig>;
   getEncryptedFieldsConfig(): Promise<Record<string, EncryptedFieldConfig>>;
+  /**
+   * Every manifest tag's REQUEST rules (cached, refreshed in the background). Null where client
+   * encryption of APIs is off (and in the public build): no manifest decides, routes run as built.
+   */
+  getRequestRules(): Promise<RequestRules | null>;
   /** The encryption service's public keys; the client derives its transit keys from them. */
   getTransitServerKeys(): Promise<TransitServerKeys>;
   /**

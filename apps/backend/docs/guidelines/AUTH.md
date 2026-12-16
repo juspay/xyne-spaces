@@ -22,7 +22,7 @@ accepted as a user credential. Every request re-checks the user (`status`, `left
 ## Middleware Chain
 
 For most endpoints:
-1. `authMiddleware.authenticate` - Validates user identity, then decrypts an encrypted body (`decryptRequestBodyMiddleware`)
+1. `authMiddleware.authenticate` - Validates user identity. A typed route's encrypted body is handled after login by its client manifest rule (the request-rule gate in `framework/api.ts`)
 2. `aclMiddleware.checkAccess` - Checks resource permissions
 3. Route handler
 

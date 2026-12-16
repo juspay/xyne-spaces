@@ -11,6 +11,7 @@ import type {
   DeriveFactsInput,
   EncryptBatchItem,
   EncryptedFieldConfig,
+  RequestRules,
   EncryptionProvider,
   FileChunksResult,
   GenerateKeyInput,
@@ -68,6 +69,11 @@ const provider: EncryptionProvider = {
   async getEncryptedFieldsConfig(): Promise<Record<string, EncryptedFieldConfig>> {
     if (!config.enc.enableDbEncryption && !config.enc.enableDbDecryption) return {};
     return unsupported('getEncryptedFieldsConfig');
+  },
+
+  // No encryption service here: no manifest gates the typed routes, they run as built.
+  async getRequestRules(): Promise<RequestRules | null> {
+    return null;
   },
 
   async getTransitServerKeys(): Promise<TransitServerKeys> {

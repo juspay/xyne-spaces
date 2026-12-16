@@ -2,7 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import { AppError } from '@/middleware/errorHandler';
 import { getCryptoOperations } from '@/services/otel/cryptoMetrics';
 import { logger } from '@/utils/logger';
-import { getEncryptionProvider, isDekPassthrough } from '@/services/encryption';
+import { getEncryptionProvider } from '@/services/encryption';
 import type { TransitCaller } from '@/services/encryption/types';
 import { sdkMutatorNameFor } from '@/api/sdk/operations';
 
@@ -31,30 +31,8 @@ function hasEncryptedFields(obj: unknown): boolean {
   return false;
 }
 
-/** Requests whose transit fields the route's encryption step transforms itself (encryptedRoute). */
-const transformedByRoute = new WeakSet<Request>();
-
-/** The login step leaves this request's transit fields for the route's own transform-request. */
-export function leaveBodyForRoute(req: Request): void {
-  transformedByRoute.add(req);
-}
-
 /**
- * Decrypt `ENC:v1|tk-<version>|…` fields with the keys derived for the transit public key
- * the caller's session registered. Runs after authentication: the auth middlewares call
- * it in place of `next()` once `req.user` is set, rather than it being mounted globally.
- */
-export async function decryptRequestBodyMiddleware(
-  req: Request,
-  _res: Response,
-  next: NextFunction,
-): Promise<void> {
-  if (transformedByRoute.has(req)) return next();
-  await decryptRequestBody(req, next);
-}
-
-/**
- * Requests whose mutations this middleware leaves alone: Zero pushes, and SDK v3 `/mutate` calls
+ * Requests whose mutations decryptRequestBody leaves alone: Zero pushes, and SDK v3 `/mutate` calls
  * whose op runs a Zero mutator (`runCatalogMutation`). Each of their mutations goes through
  * zero/encryptedMutation.ts prepareEncryptedMutations: a mutator with a manifest rule is
  * transformed by the encryption service before it runs, and one without a rule takes plaintext
@@ -70,19 +48,6 @@ function runsCatalogMutation(req: Request): boolean {
   return isZeroPush(req) || sdkMutatorNameFor(req) !== undefined;
 }
 
-/**
- * Transit key registration: its `pop` and `sealedCode` are sealed for the encryption service with
- * the key being registered (shared crypto/transit-proof.ts), in the same `ENC:v1|tk-` envelope,
- * and the session has no key to open them with yet. routes/transit.ts hands them to the service
- * as they are.
- */
-const TRANSIT_KEY_PROOF_PATHS = new Set(['/api/transit/register', '/api/transit/register/verify']);
-
-function carriesTransitKeyProof(req: Request): boolean {
-  const path = (req.originalUrl ?? '').split('?')[0].replace(/\/+$/, '');
-  return TRANSIT_KEY_PROOF_PATHS.has(path);
-}
-
 export async function decryptRequestBody(req: Request, next: NextFunction): Promise<void> {
   try {
     const method = req.method?.toUpperCase();
@@ -91,7 +56,7 @@ export async function decryptRequestBody(req: Request, next: NextFunction): Prom
       return next();
     }
 
-    if (runsCatalogMutation(req) || carriesTransitKeyProof(req) || !hasEncryptedFields(req.body)) {
+    if (runsCatalogMutation(req) || !hasEncryptedFields(req.body)) {
       return next();
     }
 
@@ -179,8 +144,10 @@ export function markAnswerTransformed(req: Request): void {
  * runs after the route's auth middleware, so `req.user` is already resolved. The encryption
  * service decides whether the body has fields to encrypt; when it has and the caller
  * presented no key, the response is `400 TRANSIT_KEY_REQUIRED` rather than plaintext.
- * Routes mounted with encryptedRoute re-encrypt their own response from the DEK; under DEK
- * passthrough this passes that body through.
+ * An answer the answer step already converted (answerEncryption.ts) passes through. An error
+ * answer the service cannot encrypt because the caller has no transit key yet (one registering
+ * its key, or one the gate refused) goes as it is: it holds no stored data, and the refusal must
+ * not turn into TRANSIT_KEY_REQUIRED.
  */
 export function encryptResponseBodyMiddleware(
   req: Request,
@@ -190,7 +157,7 @@ export function encryptResponseBodyMiddleware(
   const originalJson = res.json.bind(res);
 
   res.json = ((body?: unknown): Response => {
-    if (!req.user?.sid || !body || typeof body !== 'object' || isDekPassthrough() || transformedAnswers.has(req)) {
+    if (!req.user?.sid || !body || typeof body !== 'object' || transformedAnswers.has(req)) {
       return originalJson(body);
     }
 
@@ -201,6 +168,10 @@ export function encryptResponseBodyMiddleware(
         // The service's own verdict (no client key for a body that needs encrypting) goes
         // to the client as sent, with its code.
         const { status, body: verdict } = error as { status?: unknown; body?: unknown };
+        if (res.statusCode >= 400 && (verdict as { code?: unknown } | undefined)?.code === 'TRANSIT_KEY_REQUIRED' && !res.headersSent) {
+          originalJson(body);
+          return;
+        }
         if (status === 400 && typeof (verdict as { code?: unknown } | undefined)?.code === 'string' && !res.headersSent) {
           res.status(400);
           originalJson(verdict);

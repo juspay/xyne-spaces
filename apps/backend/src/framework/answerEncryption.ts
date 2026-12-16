@@ -2,7 +2,6 @@ import type { Request } from 'express';
 import { isCiphertextValue } from '@xyne/shared';
 import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption';
-import { isDekPassthrough } from '@/services/encryption/dekPassthrough';
 import { hasTransitCaller, markAnswerTransformed, transitCaller } from '@/middleware/decryptionMiddleware';
 import { recordApiAnswer, type ApiAnswerResult } from '@/services/otel/apiMetrics';
 
@@ -14,12 +13,10 @@ import { recordApiAnswer, type ApiAnswerResult } from '@/services/otel/apiMetric
  *
  * Decided by what the answer holds, not by the route: an answer with DEK ciphertext anywhere in
  * it (a marked `unreadableString()` field, a row read from the read replica, a value a handler
- * passed on) is converted, whatever its request looked like. A request under DEK passthrough
- * (encryptedRoute) is converted as before, even without DEK ciphertext in the answer: the service
- * also encrypts the plaintext fields its config names.
+ * passed on) is converted, whatever its request looked like.
  *
- * Answers without DEK ciphertext, off passthrough, are left to encryptResponseBodyMiddleware as
- * before (plaintext → CEK for a session).
+ * Answers without DEK ciphertext are left to encryptResponseBodyMiddleware as before (plaintext →
+ * CEK for a session).
  */
 
 /** Transit ciphertext names a transit key (`tk-…`): a session's or a proxy's. Anything else is storage (DEK) ciphertext. */
@@ -38,7 +35,7 @@ export function containsDekCiphertext(value: unknown): boolean {
   return false;
 }
 
-/** The same switches encryptedRoute's DEK passthrough uses: stored data is encrypted, and clients get transit keys. */
+/** Stored data is encrypted, and clients get transit keys. */
 export function answerEncryptionOn(): boolean {
   return config.enc.enableDbEncryption && config.enc.apiClientEncryptionEnabled;
 }
@@ -68,15 +65,9 @@ async function convertAnswer(req: Request, body: unknown): Promise<{ answer: Cal
   if (!answerEncryptionOn() || !body || typeof body !== 'object') return { answer: { kind: 'as-is', body }, result: 'off' };
   // A route whose caller needs the stored value itself (contract `answerAsStored`).
   if (req.apiContract?.answerAsStored) return { answer: { kind: 'as-is', body }, result: 'as_stored' };
-  const passthrough = isDekPassthrough();
-  if (!passthrough && !containsDekCiphertext(body)) return { answer: { kind: 'as-is', body }, result: 'nothing_stored' };
+  if (!containsDekCiphertext(body)) return { answer: { kind: 'as-is', body }, result: 'nothing_stored' };
   const caller = transitCaller(req);
-  if (!hasTransitCaller(caller)) {
-    // Under passthrough with nothing stored in the answer there is nothing to protect: as before.
-    return passthrough && !containsDekCiphertext(body)
-      ? { answer: { kind: 'as-is', body }, result: 'nothing_stored' }
-      : { answer: { kind: 'no-key' }, result: 'no_key' };
-  }
+  if (!hasTransitCaller(caller)) return { answer: { kind: 'no-key' }, result: 'no_key' };
   const { body: converted } = await getEncryptionProvider().transformResponse(body, caller);
   if (containsDekCiphertext(converted)) {
     throw new Error('the encryption service left storage (DEK) ciphertext in the answer');
