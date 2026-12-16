@@ -1,5 +1,5 @@
 import { useCallback, useRef, type ReactElement, type RefObject } from 'react';
-import type { View } from 'react-native';
+import type { ViewInstance } from 'react-native';
 
 import { useLatestRef } from '@/src/components/input-composer/utils/use-latest-ref';
 import {
@@ -28,10 +28,10 @@ export function useHoldSource(
   buildCopy: () => ReactElement,
   topInset = 0,
 ): {
-  rowRef: RefObject<View | null>;
+  rowRef: RefObject<ViewInstance | null>;
   registerHold: (messageId: string | null) => void;
 } {
-  const rowRef = useRef<View>(null);
+  const rowRef = useRef<ViewInstance>(null);
   const tokens = useChatRenderTokens();
   const sourceRef = useLatestRef({ buildCopy, tokens, topInset });
 

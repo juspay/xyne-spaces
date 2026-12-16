@@ -1,5 +1,5 @@
 import { useEffect, useRef, type RefObject } from 'react';
-import { AccessibilityInfo, type View } from 'react-native';
+import { AccessibilityInfo, type ViewInstance } from 'react-native';
 
 /**
  * Moves the screen reader to `ref` once it has mounted, after `delayMs` (the
@@ -8,7 +8,7 @@ import { AccessibilityInfo, type View } from 'react-native';
  * must not cancel the move.
  */
 export function useMountAccessibilityFocus(
-  ref: RefObject<View | null>,
+  ref: RefObject<ViewInstance | null>,
   enabled: boolean,
   delayMs: number,
 ): void {

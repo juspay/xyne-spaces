@@ -1,6 +1,6 @@
 import { X } from 'lucide-react-native';
 import { useCallback, useRef, type ReactElement } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import { ScrollView, StyleSheet, View, type ViewInstance } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
 import { useChatInputActions } from '@/src/components/input-composer';
@@ -46,7 +46,7 @@ export function ComposerFormatStrip({ disabled }: { disabled: boolean }): ReactE
   ]);
   const active = colorOf(activeToken);
   const muted = colorOf(mutedToken);
-  const closeRef = useRef<View>(null);
+  const closeRef = useRef<ViewInstance>(null);
   useMountAccessibilityFocus(closeRef, true, TYPING_BAR_TOOLS_SWAP_MS);
 
   const hide = useCallback(
