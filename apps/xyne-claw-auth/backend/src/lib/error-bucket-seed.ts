@@ -90,7 +90,7 @@ export const ERROR_BUCKET_SEED: ErrorBucketSeed[] = [
       "Failed to auto-end call", "process_call_with_summary_failed", "Failed to start egress", "Failed to stop egress",
       "prd_generation_failed", "detailed_summary_generation_failed",
       "[AskAI]", "[Summariser]", "[TitleGenerator]", "[DescriptionGenerator]", "[TicketDuplicate]",
-      "[TicketBoard]", "[ReleaseNotes]", "[DashboardAI]", "[ClawAgentService]", "[ResearchAgentService]",
+      "[TicketBoard]", "[ReleaseNotes]", "[ClawAgentService]", "[ResearchAgentService]",
       "[AiContextService]", "[ContextFetcher]", "[SummarizationService]", "[ConversationAnalysisService]",
       "[DocumentAnalysisService]", "[Classification]", "[PriorityClassification]", "[Memory]", "[ProjectRecap]",
       "[Recap]", "[ReleaseNotesService]", "[ReleaseReport]", "[PERSONALIZATION]", "[SudoQuery]", "[Tool]",

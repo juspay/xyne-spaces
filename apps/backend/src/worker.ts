@@ -32,7 +32,6 @@ import { callTimeoutWorker } from '@/workers/callTimeoutWorker';
 import { callValidationWorker } from '@/workers/callValidationWorker';
 import { initializeBotRegistry } from '@/bots/registry';
 import { vespaQueue } from '@/queues/vespaQueue';
-import { dataSourceIngestionWorker } from '@/workers/dataSourceIngestionWorker';
 import { delayedMessageWorker } from '@/workers/delayedMessageWorker';
 import { scheduledMessageWorker } from '@/workers/scheduledMessageWorker';
 // import { stageEtaDeadlineWorker } from '@/workers/stageEtaDeadlineWorker';
@@ -436,12 +435,6 @@ class WorkerService {
         });
       }
 
-      const dataSourceIngestionWorkerEnabled = appConfig.dataSourceIngestionWorkerEnabled;
-      if (dataSourceIngestionWorkerEnabled) {
-        logger.info('Starting data source ingestion worker...');
-        await dataSourceIngestionWorker.start();
-      }
-
       const delayedMessageWorkerEnabled = appConfig.enableDelayedMessageWorker;
       if (delayedMessageWorkerEnabled) {
         logger.info('Starting delayed message worker...');
@@ -622,11 +615,6 @@ class WorkerService {
 
       if (appConfig.enableTagGenerationPipeline) {
         await tagGenerationPipeline.close();
-      }
-
-      const dataSourceIngestionWorkerEnabled = appConfig.dataSourceIngestionWorkerEnabled;
-      if (dataSourceIngestionWorkerEnabled) {
-        await dataSourceIngestionWorker.shutdown();
       }
 
       const delayedMessageWorkerEnabled = appConfig.enableDelayedMessageWorker;

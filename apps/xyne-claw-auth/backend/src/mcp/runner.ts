@@ -299,7 +299,6 @@ async function resolveSession(
 const SHARED_TOOL_LIST_SERVER_TYPES = new Set<string>([
   "xyne-spaces",
   "xyne-spaces-app-tools",
-  "xyne-dashboard",
   "google",
   "microsoft",
   "jenkins",

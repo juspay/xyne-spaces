@@ -25,7 +25,6 @@ export const BUILTIN_SERVERS: ReadonlySet<string> = new Set([
   "reddit-server",
   "twitter-server",
   "x-news-server",
-  "xyne-dashboard-server",
   "xyne-spaces-app-tools-server",
   "xyne-spaces-server",
   ...EXTRA_BUILTIN_SERVERS,

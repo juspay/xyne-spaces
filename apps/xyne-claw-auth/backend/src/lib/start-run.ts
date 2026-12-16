@@ -23,7 +23,6 @@ import {
   type AttachedContextRef,
 } from "../services/agentChatContextService.js";
 import { storeForSession as storeAttachedContextForSession } from "../mcp/attached-context-injector.js";
-import { storeRunScalars } from "../mcp/run-scalars.js";
 import { parseSdlcAgentRunContext } from "../mcp/sdlc-agent-run-context.js";
 import type { SpacesAuthContext } from "xyne-claw-shared/mcp/xyne-spaces-client";
 import { resolveCustomSubagentsForRun } from "./subagent-resolver.js";
@@ -1445,27 +1444,6 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
     // run still works without it; only auto-scoping is degraded.
     if (normalizedAttached.length > 0) {
       storeAttachedContextForSession(sessionId, normalizedAttached).catch(() => {});
-    }
-
-    // Run scalars: the Spaces proxy passes what the user has OPEN via agentConfig — the
-    // dashboard being edited. Stored
-    // per-session so the MCP /call boundary can force-inject them into that server's tool
-    // calls, rather than trusting the model to carry an id across a compaction.
-    // Fire-and-forget.
-    {
-      const ac = mergedAgentConfig as Record<string, unknown>;
-      const scalar = (k: string): string | undefined =>
-        typeof ac[k] === "string" && ac[k] ? (ac[k] as string) : undefined;
-      const pick = (k: string, v: string | undefined): Record<string, string> =>
-        v ? { [k]: v } : {};
-      const scalars = {
-        ...pick("dataSourceId", scalar("SPACES_DATA_SOURCE_ID")),
-        ...pick("draftId", scalar("SPACES_DASHBOARD_DRAFT_ID")),
-        ...pick("focusedComponentId", scalar("SPACES_FOCUSED_COMPONENT_ID")),
-      };
-      if (Object.keys(scalars).length > 0) {
-        storeRunScalars(sessionId, scalars).catch(() => {});
-      }
     }
 
     // Pipeline-mode trust gate (see forwardBody below). Honor a requested pipeline

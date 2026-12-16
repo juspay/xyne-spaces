@@ -20,7 +20,7 @@ import {
   MIN_TILE_W,
   ROW_HEIGHT_PX,
   TILE_MARGIN_PX,
-} from '../DynamicDashboard/ComponentGrid/constants';
+} from '../Charts/gridConstants';
 import { buildAnalyticsGridLayout } from './analyticsGridUtils';
 import { useReferenceLabels } from '../../hooks/useReferenceLabels';
 import { formatReferenceDisplayValue } from '../../utils/referenceLabelUtils';

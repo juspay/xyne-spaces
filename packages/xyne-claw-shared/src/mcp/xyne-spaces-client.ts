@@ -196,7 +196,6 @@ const APP_ROUTE_MOUNTS = [
   "/api/automations/claw/workflow-stats",
   "/api/vespaSearch/claw",
   "/api/collections/claw",
-  "/api/dashboard/claw",
   "/api/desk-metrics/claw",
   "/api/memory/claw",
 ];

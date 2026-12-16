@@ -1,4 +1,4 @@
-import { XYNE_FOUNDATION_TOKENS } from '../../../../themes/XYNE_FOUNDATION_TOKENS';
+import { XYNE_FOUNDATION_TOKENS } from '../../../themes/XYNE_FOUNDATION_TOKENS';
 
 const C = XYNE_FOUNDATION_TOKENS.colors;
 export const DASHBOARD_SERIES_COLORS: ReadonlyArray<string> = [

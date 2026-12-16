@@ -76,7 +76,7 @@ apps/backend/src|compose|member|services/encryption/sealedBuilder.ts:1|Build the
 apps/backend/src|matchKeywords|member|services/encryption/sealedBuilder.ts:1|Match a sealed message's keywords with matchKeywordsSafe() from services/encryption/sealedBuilder.ts.
 apps/backend/src|notificationPreviewForLogin|member|services/encryption/sealedBuilder.ts:1|Encrypt a notification preview for a client with previewForLogin() from services/encryption/sealedBuilder.ts.
 apps/backend/src|[A-Za-z]*PrismaClient|new|database/client.ts:2,database/commonClient.ts:2,test/setup.ts:1,database/prisma-encryption-extension.ts:0/1|A Prisma client of its own skips the ACL and the unreadable layer (sealed columns come back as plain strings). Use db / commonDb from database/.
-apps/backend/src|pg|module|zero/server.ts:1,services/dynamicDashboard/dataSource/connectors/postgres/index.ts:1|A pg connection skips Prisma, its ACL and the unreadable layer. The app database is read through db; zero-cache and dashboard data sources are the two places that connect directly.
+apps/backend/src|pg|module|zero/server.ts:1|A pg connection skips Prisma, its ACL and the unreadable layer. The app database is read through db; zero-cache is the one place that connects directly.
 apps/backend/src|pg-pool|module||A pg pool skips Prisma, its ACL and the unreadable layer. Use db from database/.
 apps/backend/src|postgres|module||A postgres connection skips Prisma, its ACL and the unreadable layer. Use db from database/.
 packages/shared/src|openFor[A-Z][A-Za-z]*|name||Shared (client) code never holds an UnreadableString, so it never opens one.

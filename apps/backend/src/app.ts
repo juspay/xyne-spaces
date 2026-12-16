@@ -403,10 +403,6 @@ export class App {
     // logger.info('Initializing team intelligence queue (producer)...');
     // await teamIntelligenceQueue.initialize();
 
-    logger.info('Initializing data source ingest queue (producer)...');
-    const { dataSourceIngestQueue } = await import('@/queues/dataSourceIngestQueue');
-    await dataSourceIngestQueue.initialize();
-
     logger.info('Initializing delayed message queue (producer)...');
     const { delayedMessageQueue } = await import('@/queues/delayedMessageQueue');
     await delayedMessageQueue.initialize();

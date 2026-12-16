@@ -131,7 +131,6 @@
 /apps/backend/src/database/prisma-encryption-extension.ts @juspay/xyne-spec-guardians
 /apps/backend/src/database/readFacts.ts @juspay/xyne-spec-guardians
 /apps/backend/src/zero/server.ts @juspay/xyne-spec-guardians
-/apps/backend/src/services/dynamicDashboard/dataSource/connectors/postgres/ @juspay/xyne-spec-guardians
 
 # Where routes are mounted and checked against their contracts
 /apps/backend/src/framework/api.ts @juspay/xyne-spec-guardians

@@ -63,7 +63,6 @@ import {
   loadForSession as loadAttachedContextForSession,
   injectDefaults as injectAttachedContextDefaults,
 } from "../mcp/attached-context-injector.js";
-import { loadRunScalars } from "../mcp/run-scalars.js";
 import { KB_TOOLS, KB_TOOL_NAMES, type KbToolName } from "../mcp/kb-tools.js";
 import {
   handleKbListResources,
@@ -2292,20 +2291,6 @@ router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, 
     // attached, this is a no-op fast path.
     const attachedItems = await loadAttachedContextForSession(req.params.sessionId);
     let effectiveParams = injectAttachedContextDefaults(serverType, tool, callParams, attachedItems);
-
-    // xyne-dashboard: force-set the run's dashboard scalars (stored in /run,
-    // see mcp/run-scalars.ts). Authoritative — overwrites anything the model
-    // put in these slots so a hallucinated dataSourceId/draftId can never
-    // reach the Spaces endpoints.
-    if (serverType === "xyne-dashboard") {
-      const scalars = await loadRunScalars(req.params.sessionId);
-      effectiveParams = {
-        ...effectiveParams,
-        ...(scalars.dataSourceId ? { dataSourceId: scalars.dataSourceId } : {}),
-        ...(scalars.draftId ? { draftId: scalars.draftId } : {}),
-        ...(scalars.focusedComponentId ? { focusedComponentId: scalars.focusedComponentId } : {}),
-      };
-    }
 
     // Write tools always require approval — cannot be overridden by agent config
     const definition = await resolveConnectorDefinition(serverType);

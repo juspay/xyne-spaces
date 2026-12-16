@@ -23,7 +23,6 @@ import {
   BookmarkDefault,
   // Disabled (LLM)
   // SparkleAi01,
-  GridDashboard01,
   QuestionMarkCircle,
   InformationCircle,
   AlertCircle,
@@ -123,12 +122,6 @@ const mobileNavigationItems = [
     label: 'Canvas',
     description: 'Your canvas documents',
     icon: FileText,
-  },
-  {
-    path: '/dashboards',
-    label: 'Dashboards',
-    description: 'Charts and reports built from data sources',
-    icon: GridDashboard01,
   },
   {
     path: '/recorder',
@@ -1251,7 +1244,6 @@ const MobileNavbar = ({
   const mobileNavItems = filteredNavigationItems.filter(item => {
     // Filter analytics based on admin access
     if (item.path === '/analytics' && !analyticsPermission) return false;
-    if (item.path === '/dashboards' && !analyticsPermission) return false;
     if (item.path === '/recorder' && !reactNativeBridge.isAvailable()) return false;
 
     return true;

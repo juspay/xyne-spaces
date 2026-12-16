@@ -48,8 +48,6 @@ const ESSENTIAL_RESOURCES = [
   { name: 'LISTPROJECTS', description: 'Project listing and management access' },
   { name: 'CHANNELS', description: 'Read only will not allow to create channel' },
   { name: 'CANVASES', description: 'Canvases creation access' },
-  { name: 'DATA_SOURCES', description: 'Dynamic dashboard data source connect + introspection (/api/data-sources/*)' },
-  { name: 'DASHBOARDS', description: 'Dynamic dashboard feature gate — create/view/share dashboards' },
   { name: 'WORKSPACE', description: 'Workspace management access' },
   { name: 'ORGANIZATIONS', description: 'Organization management access' },
   { name: 'TICKET-MIGRATION', description: 'Admin access to Jira and ticket migration workflows'},

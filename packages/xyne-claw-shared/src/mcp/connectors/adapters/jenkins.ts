@@ -8,7 +8,7 @@ import type { StdioMcpAdapter } from "../types.js";
  * mode behind the "error on approve" incident.
  *
  * Now a first-class MCP connector, following the same in-repo stdio pattern as
- * xyne-dashboard: per-connection credentials are stored encrypted, decrypted
+ * xyne-spaces-app-tools: per-connection credentials are stored encrypted, decrypted
  * server-side, injected as env vars into a spawned in-repo server, and verified
  * at connect time by the `jenkins_check_connection` health check. No external
  * npm binary is spawned — the toolset lives in this repo.

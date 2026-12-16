@@ -68,12 +68,6 @@ declare -a PATTERNS=(
 #   zero/server.ts:100    getServerSchema(tx.dbTransaction, ...) (column types for the compiler)
 #   zero/server.ts:672    executePostgresQuery(tx.dbTransaction, ...) (Zero's executor for catalog reads)
 ZERO_DIRECT_SQL_ALLOWED='apps/backend/src/zero/server\.ts:(8|100|672):'
-# Dynamic-dashboard data source for a CUSTOMER's own Postgres (host and credentials the user
-# enters): it never reaches our database, so our ACL has nothing to guard there. Pinned to
-# file:line like Zero's, so a new direct-SQL line or a moved one is reviewed.
-#   connectors/postgres/index.ts:1    import { Pool, Client } from 'pg' (customer database driver)
-#   connectors/postgres/index.ts:86   pool.query('SELECT 1') (connection check on the customer database)
-EXTERNAL_DB_DIRECT_SQL_ALLOWED='apps/backend/src/services/dynamicDashboard/dataSource/connectors/postgres/index\.ts:(1|86):'
 # Zero's dbTransaction may only be handed, as is, to these bypassAcl/ operations (each takes the
 # handle and runs its own SQL on it). Anything else done with the handle is a violation.
 DB_TRANSACTION_HANDOFF_ALLOWED='[^A-Za-z0-9_$](lockCanvasRow)\(tx\.dbTransaction,'
@@ -100,7 +94,7 @@ for i in "${!PATTERNS[@]}"; do
     || true)
   case "$label" in
     "Postgres driver / SQL library import"*|"SQL text sent through"*|"Zero's raw pg transaction handle"*)
-      [ -n "$hits" ] && hits=$(echo "$hits" | grep -vE "$ZERO_DIRECT_SQL_ALLOWED" | grep -vE "$EXTERNAL_DB_DIRECT_SQL_ALLOWED" || true) ;;
+      [ -n "$hits" ] && hits=$(echo "$hits" | grep -vE "$ZERO_DIRECT_SQL_ALLOWED" || true) ;;
   esac
   if [ "$label" = "Zero's raw pg transaction handle (dbTransaction): runs SQL outside Prisma" ] && [ -n "$hits" ]; then
     hits=$(echo "$hits" | grep -vE "$DB_TRANSACTION_HANDOFF_ALLOWED" || true)
