@@ -294,10 +294,12 @@ class Conductor:
             # Only a result waits for the next controller; a reply still held answered someone who has left.
             self._slots = {key: self._slots.get(key) for key in RESULTS}
             self.voice.drop_held("nobody in control")
+        # Decided now: the ticker may have said the waiting result by the time the greeting would be.
+        hears_result = person is not None and self._result_waiting()
         self._publish()
-        asyncio.ensure_future(self._welcome(person, previous))
+        asyncio.ensure_future(self._welcome(person, previous, hears_result))
 
-    async def _welcome(self, person: Optional[Person], previous: Optional[Person]) -> None:
+    async def _welcome(self, person: Optional[Person], previous: Optional[Person], hears_result: bool) -> None:
         if person is None:
             if previous:
                 self.voice.tell(f"{previous.name} stopped talking with you. Nobody is talking with you now.")
@@ -306,8 +308,9 @@ class Conductor:
         await self._refresh()
         if self.controller is not person:
             return
-        if self._result_waiting():
-            self._tick()   # they took control to hear it
+        if hears_result:   # they took control to hear it: it is said in place of the greeting
+            self.voice.tell(f"{person.name} is talking with you now, to hear what your background work came to.")
+            self._tick()
         else:
             self.voice.say(prompts.greeting(person.name, previous.name if previous else None), instruct=True)
 
@@ -360,9 +363,14 @@ class Conductor:
         gen, spec, self._spec = self.gen, self._spec, None
         await self.voice.prepare()
         await self._refresh()
+        if not self.controller:   # they let go of control meanwhile: a reply now would be to nobody
+            logger.info("colleague_turn_dropped | nobody in control")
+            if spec:
+                spec.cancel()
+            return
         voice = self.voice   # the verdict goes to the voice that made the reply, even after a clear
         reply = voice.commit_turn(pcm)
-        line = self.context.heard(self.controller.name if self.controller else "Someone")
+        line = self.context.heard(self.controller.name)
         heard = asyncio.ensure_future(self._hear(spec, pcm))
         intent = asyncio.ensure_future(self._intent(heard, line, gen))
         played = asyncio.ensure_future(self._verdict(voice, reply, heard, intent, gen))
@@ -495,13 +503,15 @@ class Conductor:
         logger.info("colleague_cleared")
         await self.voice.prepare()
         await self._refresh()
-        self.voice.say(prompts.CLEARED, instruct=True)
+        if self.controller:   # whoever asked may have let go of control meanwhile
+            self.voice.say(prompts.CLEARED, instruct=True)
 
     # ── What the agent's current run streams (claw.py; a disposed agent says nothing) ──
 
     def finding(self, text: str, run: Run) -> None:
         """Never said: kept for follow-up questions."""
         self.context.work("found", text)
+        self.voice.tell(f"What your background work has found so far, for when you are asked how it is going: {text}")
 
     def activity(self, label: str, run: Run) -> None:
         """Never said: shown on the tile (the run's label), at once."""
@@ -565,6 +575,8 @@ class Conductor:
         batch = ready[:1] if ready[0][0] == "ack" and ready[0][1].exact else ready
         for key, _ in batch:
             self._slots[key] = None
+            if key == "say" and self.asked:   # its closing question is open from when it is said: it may have waited
+                self.asked = (self.asked[0], now)
         first = batch[0][1]
         if len(batch) == 1:
             reply = self.voice.say(first.text, exact=first.exact, instruct=first.instruct)

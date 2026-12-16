@@ -121,8 +121,8 @@ class ColleagueSession:
         self.controller = person
         logger.info(f"colleague_controller | {'set' if person else 'cleared'}")
         self._subscribe(person.identity if person else None)
+        self.conductor.on_controller(person, previous)   # first: the status announced is the one after the change
         self._announce()
-        self.conductor.on_controller(person, previous)
         if person is None:
             self._interrupt()
 
