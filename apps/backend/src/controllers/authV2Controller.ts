@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import { asService } from '@/bypassAcl/base';
+import { asService, asSystem, inWorkspace } from '@/bypassAcl/base';
 import { revokeClawDevices } from '@/services/clawAgentService';
 import { CodeChallengeMethod, OAuth2Client } from 'google-auth-library';
 import { signPendingAuthToken, verifyPendingAuthToken } from '@/utils/pendingAuthToken';
@@ -618,7 +618,7 @@ export class AuthV2Controller {
     try {
       logger.info(`[${requestId}] Refresh session endpoint called`);
 
-      const session = await authSessionService.validateRefresh(input);
+      const session = await asSystem(['AuthSession', 'AuthSessionWorkspaceAccess'], 'refresh-session: find the session by its cookie token, before any org or workspace is known', async () => await authSessionService.validateRefresh(input));
       if (!session) {
         logger.warn(`[${requestId}] Refresh rejected: xs cookie missing, unknown, revoked or expired`);
         throw new ContractError(401, {
@@ -633,7 +633,7 @@ export class AuthV2Controller {
       const lastWorkspaceCookie = input.cookies?.[LAST_WORKSPACE_COOKIE];
       let workspaceId: string | null = null;
       if (typeof lastWorkspaceCookie === 'string' && lastWorkspaceCookie) {
-        if (await authSessionService.hasWorkspaceAccess(session.id, lastWorkspaceCookie)) {
+        if (await asService(['AuthSessionWorkspaceAccess'], "refresh-session: does this session have access to the cookie's last workspace", 'refresh-session', lastWorkspaceCookie, async () => await authSessionService.hasWorkspaceAccess(session.id, lastWorkspaceCookie))) {
           workspaceId = lastWorkspaceCookie;
         } else {
           logger.warn(`[${requestId}] Ignoring xyne_last_workspace: session never entered that workspace`, {
@@ -642,7 +642,7 @@ export class AuthV2Controller {
           });
         }
       }
-      workspaceId ??= (await authSessionService.lastWorkspaceAccess(session.id))?.workspaceId ?? null;
+      workspaceId ??= (await asSystem(['AuthSessionWorkspaceAccess'], "refresh-session: the session's most recently used workspace, across its workspaces", async () => await authSessionService.lastWorkspaceAccess(session.id)))?.workspaceId ?? null;
       if (!workspaceId) {
         logger.warn(`[${requestId}] Refresh rejected: no workspace to refresh for`, { authSessionId: session.id });
         throw new ContractError(401, {
@@ -951,7 +951,7 @@ export class AuthV2Controller {
           await this.userService.ensureUserPresence(workspaceUser.id, workspaceId);
           const selfDmChannelId = await this.ensureSelfDmForUser(workspaceUser.id, workspaceId);
           const workspace = await getWorkspaceLandingChannelData(workspaceId);
-          const orgRole = (await this.userService.getOrgRole(workspaceUser.orgMemberId)) ?? '';
+          const orgRole = (await inWorkspace(['OrgMember'], "electron exchange: the user's org role, in the workspace being logged into", { userId: workspaceUser.id, workspaceId }, async () => await this.userService.getOrgRole(workspaceUser.orgMemberId))) ?? '';
 
           logger.info(`${tag()} Google OAuth login succeeded (platform=electron, outcome=${workspaceOutcome(workspaces.length)}, count=${workspaces.length})`);
 

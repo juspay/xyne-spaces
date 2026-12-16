@@ -9,6 +9,7 @@ import {
 import { config } from '@/config/env';
 import { DatabaseClient } from '@/database/client';
 import { asService } from '@/bypassAcl/base';
+import { findWorkspacesWhere } from '@/bypassAcl/tenantUtils';
 import {
   AI_PROVISIONING_JOB_NAME,
   AIProvisioningJobData,
@@ -164,9 +165,29 @@ class AIProvisioningWorker {
 
   private async provisionSubject(subjectType: string, subjectId: string): Promise<void> {
     switch (subjectType) {
-      case AIProvisioningSubjectType.ORG:
-        await this.provisionOrg(subjectId);
+      case AIProvisioningSubjectType.ORG: {
+        const [orgWorkspaceId] = await findWorkspacesWhere(
+          ['Organization'],
+          'ai provisioning (org): find a workspace of the org, one workspace at a time',
+          'ai-provisioning',
+          async () =>
+            await this.prisma.organization.findUnique({
+              where: { orgId: subjectId },
+              select: { orgId: true },
+            }),
+        );
+        if (!orgWorkspaceId) {
+          throw new Error(`[AiProvisioning] No workspace found for org ${subjectId}`);
+        }
+        await asService(
+          ['Organization', 'OrgLLMServiceAccountCredential'],
+          'ai provisioning (org): provision the org, in one of its workspaces',
+          'ai-provisioning',
+          orgWorkspaceId,
+          async () => await this.provisionOrg(subjectId),
+        );
         return;
+      }
       case AIProvisioningSubjectType.WORKSPACE:
         // The subject is the workspace itself: run inside it.
         await asService(
@@ -177,9 +198,52 @@ class AIProvisioningWorker {
           async () => await this.provisionWorkspace(subjectId),
         );
         return;
-      case AIProvisioningSubjectType.USER:
-        await this.provisionUser(subjectId);
+      case AIProvisioningSubjectType.USER: {
+        const memberWorkspaceIds = await findWorkspacesWhere(
+          ['User'],
+          'ai provisioning (user): find the workspaces where the org member has an active user',
+          'ai-provisioning',
+          async () =>
+            await this.prisma.user.findFirst({
+              where: { orgMemberId: subjectId, leftAt: null },
+              select: { id: true },
+            }),
+        );
+        // provisionUser takes the member's OLDEST active user: pick the workspace holding it.
+        let oldest: { workspaceId: string; createdAt: Date } | null = null;
+        for (const workspaceId of memberWorkspaceIds) {
+          const user = await asService(
+            ['User'],
+            "ai provisioning (user): the member's oldest active user in this workspace",
+            'ai-provisioning',
+            workspaceId,
+            async () =>
+              await this.prisma.user.findFirst({
+                where: { orgMemberId: subjectId, leftAt: null },
+                orderBy: { createdAt: 'asc' },
+                select: { createdAt: true },
+              }),
+          );
+          if (user && (!oldest || user.createdAt < oldest.createdAt)) {
+            oldest = { workspaceId, createdAt: user.createdAt };
+          }
+        }
+        if (!oldest) {
+          // Same behaviour as provisionUser when no active user exists: non-retryable error.
+          throw new ClawSpacesSyncError(
+            `No active workspace user found for AI provisioning org member: ${subjectId}`,
+            { retryable: false },
+          );
+        }
+        await asService(
+          ['User', 'Organization', 'Workspace', 'OrgMember', 'OrgLLMServiceAccountCredential'],
+          "ai provisioning (user): provision the member, in the workspace of their oldest active user",
+          'ai-provisioning',
+          oldest.workspaceId,
+          async () => await this.provisionUser(subjectId),
+        );
         return;
+      }
       default:
         throw new ClawSpacesSyncError(`Unknown AI provisioning subject type: ${subjectType}`, {
           retryable: false,

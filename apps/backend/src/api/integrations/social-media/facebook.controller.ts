@@ -28,7 +28,8 @@ import { authorizeSocialMediaManager } from '@/integrations/routes/social-media/
 import { disconnectDeskSourceBySystem } from '@/integrations/core/deskSourceDisconnect';
 import { oauthDeskStartSchema, parseOAuthPlatform, validateOAuthDeskSetup } from '@/integrations/routes/social-media/deskSetup';
 import { ContractError, type ControllerFn, controller, redirect } from '@/framework/api';
-import { inWorkspace } from '@/bypassAcl/base';
+import { asService, inWorkspace } from '@/bypassAcl/base';
+import { findWorkspacesWhere } from '@/bypassAcl/tenantUtils';
 
 const TAG = '[FacebookRoutes]';
 
@@ -459,42 +460,65 @@ export const handleFacebookDataDeletion = controller(api.integrations.socialMedi
       }
 
       // fbUserId lives inside the encrypted credentials, so match by decrypting every source
-      // that still holds a token, including ones already deactivated.
-      const sources = await db.externalSource.findMany({
-        where: { sourceType: ExternalSourcePlatform.FACEBOOK, NOT: { credentials: '' } },
-        select: { id: true, credentials: true, isActive: true },
-      });
-      const matching = sources.flatMap(source => {
-        try {
-          const creds = JSON.parse(decrypt(source.credentials)) as FacebookCredentials;
-          return creds.fbUserId === payload.user_id
-            ? [{ id: source.id, creds, wasActive: source.isActive }]
-            : [];
-        } catch {
-          return [];
-        }
-      });
-      if (matching.length > 0) {
-        // Active ones one at a time, so only a source this request actually flipped is notified
-        // about; the update after it wipes tokens on sources that were already inactive.
-        for (const source of matching.filter(source => source.wasActive)) {
-          await disconnectDeskSourceBySystem(source.id, { clearCredentials: true });
-        }
-        await db.externalSource.updateMany({
-          where: { id: { in: matching.map(source => source.id) } },
-          data: { isActive: false, credentials: '' },
+      // that still holds a token, including ones already deactivated. Nothing ties the request to
+      // a tenant, so the match runs one workspace at a time, and the work for what it finds runs
+      // as the service in that workspace.
+      const findMatching = async () => {
+        const sources = await db.externalSource.findMany({
+          where: { sourceType: ExternalSourcePlatform.FACEBOOK, NOT: { credentials: '' } },
+          select: { id: true, credentials: true, isActive: true },
         });
-        // Best-effort, as on disconnect: stop Meta delivering events for these Pages.
-        for (const { creds } of matching) {
+        return sources.flatMap(source => {
           try {
-            await facebookGraphClient.unsubscribePage(creds.pageAccessToken, creds.pageId);
-          } catch (unsubErr) {
-            if (unsubErr instanceof ContractError) throw unsubErr;
-            logger.warn(`${TAG} Failed to remove Page webhook subscription (non-fatal)`, { error: unsubErr });
+            const creds = JSON.parse(decrypt(source.credentials)) as FacebookCredentials;
+            return creds.fbUserId === payload.user_id
+              ? [{ id: source.id, creds, wasActive: source.isActive }]
+              : [];
+          } catch {
+            return [];
           }
-        }
+        });
+      };
+      const workspaceIds = await findWorkspacesWhere(
+        ['ExternalSource'],
+        'facebook data deletion: find the workspaces holding this Facebook user',
+        'facebook-data-deletion',
+        findMatching,
+      );
+      let deactivated = 0;
+      for (const matchedWorkspaceId of workspaceIds) {
+        await asService(
+          ['ExternalSource'],
+          'facebook data deletion: deactivate this Facebook user\'s sources in the workspace',
+          'facebook-data-deletion',
+          matchedWorkspaceId,
+          async () => {
+            const matching = await findMatching();
+            if (matching.length > 0) {
+              // Active ones one at a time, so only a source this request actually flipped is notified
+              // about; the update after it wipes tokens on sources that were already inactive.
+              for (const source of matching.filter(source => source.wasActive)) {
+                await disconnectDeskSourceBySystem(source.id, { clearCredentials: true });
+              }
+              await db.externalSource.updateMany({
+                where: { id: { in: matching.map(source => source.id) } },
+                data: { isActive: false, credentials: '' },
+              });
+              // Best-effort, as on disconnect: stop Meta delivering events for these Pages.
+              for (const { creds } of matching) {
+                try {
+                  await facebookGraphClient.unsubscribePage(creds.pageAccessToken, creds.pageId);
+                } catch (unsubErr) {
+                  if (unsubErr instanceof ContractError) throw unsubErr;
+                  logger.warn(`${TAG} Failed to remove Page webhook subscription (non-fatal)`, { error: unsubErr });
+                }
+              }
+            }
+            deactivated += matching.length;
+          },
+        );
       }
-      logger.info(`${TAG} Data deletion: deactivated ${matching.length} source(s)`);
+      logger.info(`${TAG} Data deletion: deactivated ${deactivated} source(s)`);
 
       const confirmationCode = `xyne-del-${Date.now()}`;
       return {

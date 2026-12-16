@@ -14,6 +14,7 @@ import {
 } from '../utils/passwordUtils';
 import { DatabaseClient } from '@/database/client';
 import { asSystem, inWorkspace } from '@/bypassAcl/base';
+import { findOrgMemberForLogin, getLoginPasswordHash, setLoginPasswordHash } from '@/bypassAcl/authServices';
 import { config } from '@/config/env';
 import {
   EMAIL_DOMAIN_NOT_ALLOWED_ERROR,
@@ -185,18 +186,10 @@ export class EmailAuthController {
 
       // 1. Look up orgMember (the source of truth for email auth)
       // Before authentication there is no workspace or org to scope by; keyed by the unique email.
-      const orgMember = await asSystem(
-        ['OrgMember'],
-        'email login: org-member lookup by the email being signed in with',
-        async () => await this.prisma.orgMember.findUnique({ where: { email: normalizedEmail } }),
-      );
+      const orgMember = await findOrgMemberForLogin(normalizedEmail);
 
       const storedHash = orgMember && !orgMember.leftAt
-        ? await asSystem(
-          ['OrgMemberCredential'],
-          'email login: password-hash lookup for the org member found by email',
-          async () => await getPasswordHash(orgMember.memberId),
-        )
+        ? await getLoginPasswordHash(orgMember.memberId)
         : null;
 
       // 2. Verify the password. With no account (or no password on it) the check runs
@@ -494,9 +487,7 @@ export class EmailAuthController {
       }
 
       // Find orgMember
-      const orgMember = await this.prisma.orgMember.findUnique({
-        where: { email: normalizedEmail },
-      });
+      const orgMember = await findOrgMemberForLogin(normalizedEmail);
 
       if (!orgMember || orgMember.leftAt) {
         return { success: true, message: PASSWORD_RESET_REQUEST_MESSAGE };
@@ -623,15 +614,13 @@ export class EmailAuthController {
       }
 
       // Get orgMember
-      const orgMember = await this.prisma.orgMember.findUnique({
-        where: { email: normalizedEmail },
-      });
+      const orgMember = await findOrgMemberForLogin(normalizedEmail);
 
       if (!orgMember || orgMember.leftAt) {
         throw new ContractError(400, { error: 'Account not found' });
       }
 
-      const existingHash = await getPasswordHash(orgMember.memberId);
+      const existingHash = await getLoginPasswordHash(orgMember.memberId);
       if (existingHash) {
         // Ensure new password is not the same as old when a password already exists.
         const isSameAsOld = await verifyEmailPassword(newPassword, existingHash);
@@ -645,7 +634,7 @@ export class EmailAuthController {
 
       // Update password
       const newHash = await hashPassword(newPassword);
-      await setPasswordHash({ memberId: orgMember.memberId, orgId: orgMember.orgId, passwordHash: newHash });
+      await setLoginPasswordHash({ memberId: orgMember.memberId, orgId: orgMember.orgId, passwordHash: newHash });
 
       // Auth sessions are org-level: one revoke covers every workspace and device.
       await authSessionService.revokeAllForOrgMember(orgMember.memberId, AuthSessionRevokeReason.PASSWORD_RESET);

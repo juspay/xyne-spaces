@@ -1,6 +1,7 @@
 import type { Response } from 'express';
 import { api } from '@xyne/spec';
 import { AppIncomingWebhookType } from '@xyne/shared';
+import { asService, type TableName } from '@/bypassAcl/base';
 import { incomingWebhookSecret, type IncomingWebhookAccess } from '@/apps/access';
 import { parseSnsEnvelope } from '@/apps/controllers/amazonSnsWebhookParser';
 import { parseGcpPayload } from '@/apps/controllers/gcpWebhookParser';
@@ -15,7 +16,7 @@ import {
   processSentinelIncoming,
   processSlackIncoming,
 } from '@/bypassAcl/appServices';
-import { controller, stream } from '@/framework/api';
+import { controller, stream, type AccessCheck } from '@/framework/api';
 import { webhookLimiter } from '@/middleware/rateLimiters';
 import { logger } from '@/utils/logger';
 
@@ -36,6 +37,21 @@ const jsonOptions = { rateLimit: webhookLimiter };
 const textOptions = { rateLimit: webhookLimiter, rawBody: { limit: '1mb' } };
 
 type Answer = (res: Response, context: WebhookContext) => Promise<void>;
+
+/** The tables an app webhook's secret check and processing read and write (the installed app's, its channel's). */
+const APP_WEBHOOK_TABLES: TableName[] = ['InstalledApps', 'AppIncomingWebhook', 'User', 'ChannelParticipant', 'Channel', 'Conversation', 'Message'];
+
+/**
+ * The URL's secret check (incomingWebhookSecret), run in the workspace the URL names: its
+ * installed-app and webhook lookups read the database.
+ */
+function scopedWebhookSecret(expectedType: AppIncomingWebhookType): AccessCheck<IncomingWebhookAccess> {
+  const check = incomingWebhookSecret(expectedType);
+  return async (input) => {
+    const { workspaceId } = input.params as { workspaceId: string };
+    return await asService(APP_WEBHOOK_TABLES, `app webhook (${expectedType}): secret check runs in the workspace named in the webhook URL`, 'app-webhook', workspaceId, async () => await check(input));
+  };
+}
 
 /**
  * Parses the body as the controller did (a Buffer or a string is JSON text; anything else is the
@@ -71,7 +87,7 @@ function answerWebhook(access: IncomingWebhookAccess, body: unknown, label: stri
         return;
       }
       const { workspaceId, appId, installedApp, channelId, webhook } = access;
-      await answer(res, { workspaceId, appId, installedApp, channelId, webhook, body: parsed });
+      await asService(APP_WEBHOOK_TABLES, `app webhook (${label}): runs in the workspace named in the webhook URL`, 'app-webhook', workspaceId, async () => await answer(res, { workspaceId, appId, installedApp, channelId, webhook, body: parsed }));
     } catch (error) {
       logger.error(`[Incoming-Webhook] Error handling ${label}`, { error });
       if (!res.headersSent) res.status(500).send('rollup_error');
@@ -88,14 +104,14 @@ function notRecognised(res: Response, context: WebhookContext, what: string): vo
 /** POST /apps/webhooks/sentinel/:workspaceId/:appId/:secret */
 export const sentinelWebhook = controller(
   api.apps.webhooks.sentinel,
-  { ...jsonOptions, checks: { webhook: incomingWebhookSecret(AppIncomingWebhookType.SENTINELONE) } },
+  { ...jsonOptions, checks: { webhook: scopedWebhookSecret(AppIncomingWebhookType.SENTINELONE) } },
   async ({ access, body }) => answerWebhook(access.webhook, body, 'SentinelOne webhook', (res, context) => processSentinelIncoming(context, res)),
 );
 
 /** POST /apps/webhooks/sns/:workspaceId/:appId/:secret: also the SubscriptionConfirmation handshake. */
 export const snsWebhook = controller(
   api.apps.webhooks.sns,
-  { ...textOptions, checks: { webhook: incomingWebhookSecret(AppIncomingWebhookType.AMAZON_SNS) } },
+  { ...textOptions, checks: { webhook: scopedWebhookSecret(AppIncomingWebhookType.AMAZON_SNS) } },
   async ({ access, rawBody }) =>
     answerWebhook(access.webhook, rawBody ?? {}, 'Amazon SNS webhook', async (res, context) => {
       const envelope = parseSnsEnvelope(context.body);
@@ -108,7 +124,7 @@ export const snsWebhook = controller(
 /** POST /apps/webhooks/pingdom/:workspaceId/:appId/:secret */
 export const pingdomWebhook = controller(
   api.apps.webhooks.pingdom,
-  { ...textOptions, checks: { webhook: incomingWebhookSecret(AppIncomingWebhookType.PINGDOM) } },
+  { ...textOptions, checks: { webhook: scopedWebhookSecret(AppIncomingWebhookType.PINGDOM) } },
   async ({ access, rawBody }) =>
     answerWebhook(access.webhook, rawBody ?? {}, 'Pingdom webhook', async (res, context) => {
       const payload = parsePingdomPayload(context.body);
@@ -120,7 +136,7 @@ export const pingdomWebhook = controller(
 /** POST /apps/webhooks/gcp/:workspaceId/:appId/:secret */
 export const gcpWebhook = controller(
   api.apps.webhooks.gcp,
-  { ...textOptions, checks: { webhook: incomingWebhookSecret(AppIncomingWebhookType.GCP) } },
+  { ...textOptions, checks: { webhook: scopedWebhookSecret(AppIncomingWebhookType.GCP) } },
   async ({ access, rawBody }) =>
     answerWebhook(access.webhook, rawBody ?? {}, 'GCP Monitoring webhook', async (res, context) => {
       const payload = parseGcpPayload(context.body);
@@ -132,7 +148,7 @@ export const gcpWebhook = controller(
 /** POST /apps/webhooks/hubspot/:workspaceId/:appId/:secret */
 export const hubspotWebhook = controller(
   api.apps.webhooks.hubspot,
-  { ...textOptions, checks: { webhook: incomingWebhookSecret(AppIncomingWebhookType.HUBSPOT) } },
+  { ...textOptions, checks: { webhook: scopedWebhookSecret(AppIncomingWebhookType.HUBSPOT) } },
   async ({ access, rawBody }) =>
     answerWebhook(access.webhook, rawBody ?? {}, 'HubSpot webhook', async (res, context) => {
       // A batch, not a single notification: one request can carry many CRM change events.
@@ -159,7 +175,7 @@ export const hubspotWebhook = controller(
 /** POST /apps/webhooks/:workspaceId/:appId/:secret: the Slack-style incoming webhook. */
 export const incomingWebhook = controller(
   api.apps.webhooks.incoming,
-  { ...jsonOptions, checks: { webhook: incomingWebhookSecret(AppIncomingWebhookType.SLACK) } },
+  { ...jsonOptions, checks: { webhook: scopedWebhookSecret(AppIncomingWebhookType.SLACK) } },
   async ({ access, body }) =>
     answerWebhook(access.webhook, body, 'incoming webhook', async (res, context) => {
       logger.info('[INCOMING-WEBHOOK] BODY', { body: context.body });

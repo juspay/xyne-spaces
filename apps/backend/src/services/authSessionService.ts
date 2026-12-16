@@ -3,6 +3,7 @@ import type { CookieWriter } from '@/framework/api';
 import type { CookieRequest } from '@/utils/publicUrls';
 import { config } from '@/config/env';
 import { db } from '@/database/client';
+import { forEachWorkspace } from '@/bypassAcl/tenantUtils';
 import {
   recordWorkspaceAccessTx,
   replaceActiveAuthSessionTx,
@@ -393,10 +394,19 @@ export class AuthSessionService {
     const [liveAccess, liveSessions] = await Promise.all([
       workspaceAccessIds.length === 0
         ? []
-        : db.authSessionWorkspaceAccess.findMany({
-            where: { id: { in: workspaceAccessIds }, status: AuthSessionStatus.ACTIVE, authSession: liveSession },
-            select: { id: true },
-          }),
+        : // The ids carry no tenant, so each workspace is asked in turn (as the service) and the live rows merged.
+          (
+            await forEachWorkspace(
+              ['AuthSessionWorkspaceAccess'],
+              'dead transit key owners: which of these workspace logins are still live',
+              'transit-key-owners',
+              async () =>
+                await db.authSessionWorkspaceAccess.findMany({
+                  where: { id: { in: workspaceAccessIds }, status: AuthSessionStatus.ACTIVE, authSession: liveSession },
+                  select: { id: true },
+                }),
+            )
+          ).flat(),
       sessionIds.length === 0
         ? []
         : db.authSession.findMany({ where: { id: { in: sessionIds }, ...liveSession }, select: { id: true } }),

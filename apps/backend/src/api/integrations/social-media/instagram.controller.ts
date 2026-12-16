@@ -22,7 +22,8 @@ import { oauthDeskStartSchema, parseOAuthPlatform, validateOAuthDeskSetup } from
 import { disconnectDeskSourceBySystem } from '@/integrations/core/deskSourceDisconnect';
 import { ContractError, type ControllerFn, controller, redirect } from '@/framework/api';
 import { html } from '@/framework/api';
-import { inWorkspace } from '@/bypassAcl/base';
+import { asService, inWorkspace } from '@/bypassAcl/base';
+import { findWorkspacesWhere } from '@/bypassAcl/tenantUtils';
 
 const TAG = '[InstagramRoutes]';
 
@@ -712,18 +713,38 @@ export const handleInstagramDataDeletion = controller(api.integrations.socialMed
 
       if (igUserId) {
         // externalIdentifier stores igUserId directly (set at channel creation) — no decryption needed.
-        const active = await db.externalSource.findMany({
-          where: {
-            sourceType: ExternalSourcePlatform.INSTAGRAM,
-            externalIdentifier: igUserId,
-            isActive: true,
-          },
-          select: { id: true },
-        });
+        // Nothing ties the request to a tenant, so the lookup runs one workspace at a time, and the
+        // work for what it finds runs as the service in that workspace.
+        const findActive = async () =>
+          await db.externalSource.findMany({
+            where: {
+              sourceType: ExternalSourcePlatform.INSTAGRAM,
+              externalIdentifier: igUserId,
+              isActive: true,
+            },
+            select: { id: true },
+          });
+        const workspaceIds = await findWorkspacesWhere(
+          ['ExternalSource'],
+          'instagram data deletion: find the workspaces holding this Instagram user',
+          'instagram-data-deletion',
+          findActive,
+        );
         // One at a time, so only a source this request actually flipped is notified about.
         let deactivated = 0;
-        for (const { id } of active) {
-          if (await disconnectDeskSourceBySystem(id, { clearCredentials: true })) deactivated++;
+        for (const matchedWorkspaceId of workspaceIds) {
+          await asService(
+            ['ExternalSource'],
+            'instagram data deletion: deactivate this Instagram user\'s sources in the workspace',
+            'instagram-data-deletion',
+            matchedWorkspaceId,
+            async () => {
+              const active = await findActive();
+              for (const { id } of active) {
+                if (await disconnectDeskSourceBySystem(id, { clearCredentials: true })) deactivated++;
+              }
+            },
+          );
         }
         logger.info(`${TAG} Deactivated ${deactivated} source(s) for igUserId=${igUserId}`);
       }
