@@ -37,8 +37,8 @@ export function encryptedRoute(contract: RequestContract, options: EncryptedRout
 export type EncryptedRouteOptions = {
   /** The route's name (`routeNames` in @xyne/spec): the encryption service picks its rule by it. */
   operation: string | undefined;
-  /** Workspace whose DEK the encrypted fields are stored under: the one the row belongs to. */
-  resolveWorkspaceId: (req: Request) => Promise<string>;
+  /** Workspace whose DEK the encrypted fields are stored under: the one the row belongs to. None for a `guest` route whose access check names none. */
+  resolveWorkspaceId: (req: Request) => Promise<string | undefined>;
   /** The route's callers are bots behind the ingress transit proxy (Xyne Apps). */
   transitProxyIngress: boolean;
   /** The framework's field check and facts, right after the transform. */
@@ -101,20 +101,13 @@ function transformRequest(contract: RequestContract, options: EncryptedRouteOpti
       recordEncTransformSkipped({ ...labels, reason: 'db_encryption_off' });
       return decryptRequestBody(req, next);
     }
+    // A caller with no transit key (another service, a guest without the proxy) cannot encrypt:
+    // its body goes on as sent, and the field check refuses ciphertext or plaintext where the
+    // contract says otherwise; only a sensitive field it sends in plaintext is stored that way.
     const caller = transitCaller(req);
     if (!hasTransitCaller(caller)) {
-      recordEncTransformRefused({ ...labels, stage: 'before', code: 'TRANSIT_KEY_REQUIRED' });
-      getCryptoOperations().add(1, {
-        operation: 'transform_request_body',
-        status: 'error',
-        reason: 'missing_client_key',
-        path: sanitizeForLog(req.path),
-      });
-      res.status(400).json({
-        error: 'Encrypted route requires the client transit key',
-        code: 'TRANSIT_KEY_REQUIRED',
-      });
-      return;
+      recordEncTransformSkipped({ ...labels, reason: 'no_transit_key' });
+      return next();
     }
     return transformRequestBody(req, res, next, options, caller, contractDerived);
   };
@@ -147,8 +140,7 @@ async function transformRequestBody(
       path: req.originalUrl,
       ...(options.operation ? { operation: options.operation } : {}),
       contractDerived,
-      entityId,
-      entityType: WORKSPACE_ENTITY_TYPE,
+      ...(entityId ? { entityId, entityType: WORKSPACE_ENTITY_TYPE } : {}),
     }));
     req.body = body;
     res.locals.encTransformRequest = labels.name;

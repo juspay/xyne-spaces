@@ -165,8 +165,9 @@ export const callLobbyService = {
    * Internal users should use callChatService instead.
    */
   async sendMessage(externalId: string, message: string): Promise<CallChatMessage> {
+    // Trimmed here: the gateway encrypts it, so the server only sees its facts.
     const response = await apiInstance.post<CallChatMessage>(`${BASE}/${externalId}/messages`, {
-      message,
+      message: message.trim(),
     });
     return response.data;
   },

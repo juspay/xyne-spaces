@@ -12,8 +12,9 @@ import { config } from '@/config/env';
  *   enc_transform_request_refused    refused by the backend: stage `before` (never called) or
  *                                     `after` (the service's answer does not match the contract)
  *   enc_transform_request_skipped    did not go through it (reason: client_encryption_off,
- *                                     db_encryption_off, transit_proxy_off, or skip_transform:
- *                                     the API's manifest rule says skipTransform)
+ *                                     db_encryption_off, transit_proxy_off, no_transit_key (the
+ *                                     caller has no key), or skip_transform: the API's manifest
+ *                                     rule says skipTransform)
  *
  * `kind` is api / mutator / gateway_answer; `name` the API's route name (`tickets.update`), the
  * mutator's name, or the gateway answer's operation.
@@ -76,7 +77,7 @@ export function recordEncTransformRefused(labels: Labels & { stage: 'before' | '
   refusedCounter().add(1, labels);
 }
 
-export type TransformSkipReason = 'client_encryption_off' | 'db_encryption_off' | 'transit_proxy_off' | 'skip_transform';
+export type TransformSkipReason = 'client_encryption_off' | 'db_encryption_off' | 'transit_proxy_off' | 'skip_transform' | 'no_transit_key';
 
 export function recordEncTransformSkipped(labels: Labels & { reason: TransformSkipReason }): void {
   skippedCounter().add(1, labels);

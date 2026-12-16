@@ -355,18 +355,23 @@ export const callLobbyController = {
   }),
 
   /** POST /api/call-lobby/:externalId/messages */
-  sendMessage: controller(api.callLobby.sendMessage, { checks: { lobby: callParticipant } }, async (input, reply) => {
+  sendMessage: controller(
+    api.callLobby.sendMessage,
+    { checks: { lobby: callParticipant }, invalidRequest: () => new ContractError(400, { error: 'message is required' }) },
+    async (input, reply) => {
     try {
       const { call, callParticipantId: participantId } = input.access.lobby;
-      const { message } = input.body as { message?: string };
+      // The message is sealed: decided on its facts (no facts = empty). The client trims it.
+      const { message } = input.body;
+      const facts = input.derived?.fields.message;
 
       if (!participantId) {
         throw new ContractError(403, { error: 'Not authenticated' });
       }
-      if (!message || typeof message !== 'string' || message.trim().length === 0) {
+      if (!facts || facts.textIsEmpty) {
         throw new ContractError(400, { error: 'message is required' });
       }
-      if (message.length > 4000) {
+      if (facts.rawLength > 4000) {
         throw new ContractError(400, { error: 'message must be 4000 characters or fewer' });
       }
 
@@ -390,7 +395,7 @@ export const callLobbyController = {
       const created = await repositories.callMessages.create({
         callId: call.callId,
         participantId,
-        message: message.trim(),
+        message,
       });
 
       reply.status(201);

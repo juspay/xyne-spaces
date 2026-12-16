@@ -42,7 +42,7 @@ import { encryptResponseBodyMiddleware, transitCaller } from '@/middleware/decry
 import type { TransitCaller } from '@/services/encryption/types';
 import { AppError, errorHandler } from '@/middleware/errorHandler';
 import multer from 'multer';
-import { authenticateApp } from '@/apps/middelware/authenticator';
+import { authenticateApp, parseTransitProxyHeader, TRANSIT_PROXY_HEADER } from '@/apps/middelware/authenticator';
 import { slackAuthenticateApp } from '@/apps/platform-adapters/slack/middleware';
 import { requireTransitProxyIngress } from '@/apps/middelware/requireTransitProxy';
 import type { AuthenticatedUser } from '@/types/express';
@@ -185,6 +185,9 @@ function applyCookies(res: Response, contract: AnyRouteContract, cookies: readon
  *   `x-service-assertion`, bound to the request's method and path (authenticateClawService,
  *   claw/serviceAuth.ts; 401 `{ error: 'Unauthorized' }`, 503 `{ error: 'Service unavailable' }`
  *   when the replay check cannot run). Sets req.clawService, no user.
+ * - `guest`: someone without an account (the call lobby's guests), through the ingress transit
+ *   proxy, which encrypts their requests and decrypts their answers as it does for bots
+ *   (guestGatewayCaller). No user: the route checks the guest itself (lobby cookie).
  * - `public`: nobody; the route checks the caller itself (webhook secret, signed state...).
  */
 /** The login a route needs (the API's auth map gives each route its own). */
@@ -196,6 +199,17 @@ export type RouteAuth = SharedRouteAuth;
  */
 type MountAuth = RouteAuth | 'claw-user';
 
+/**
+ * The `guest` login: its caller is the ingress transit proxy that relayed the guest's request
+ * (requireTransitProxyIngress runs first), whose key the answer is encrypted for. Without the proxy
+ * (TRANSIT_PROXY_ENABLED off) there is no header and the guest sends plaintext, as before.
+ */
+function guestGatewayCaller(req: Request, _res: Response, next: NextFunction): void {
+  const proxyClient = parseTransitProxyHeader(req.headers[TRANSIT_PROXY_HEADER]);
+  if (proxyClient) req.proxyClient = proxyClient;
+  next();
+}
+
 const AUTH_STEPS: Record<RouteAuth, RequestHandler[]> = {
   session: [authMiddleware.authenticate as RequestHandler],
   app: [authenticateApp as RequestHandler],
@@ -206,6 +220,7 @@ const AUTH_STEPS: Record<RouteAuth, RequestHandler[]> = {
   'sam-service': [verifySamCallback as RequestHandler],
   'ysweet-token': [requireYSweetServerToken as RequestHandler],
   'claw-service': [authenticateClawService as RequestHandler],
+  guest: [guestGatewayCaller],
   public: [] };
 
 /** A route's own answer to a request that breaks its contract, given the contract's issues. */
@@ -278,6 +293,20 @@ async function loginWorkspace(req: Request): Promise<string> {
   const workspaceId = req.user?.workspaceId;
   if (!workspaceId) throw new Error('[api] encrypted route: the login set no workspace');
   return workspaceId;
+}
+
+/**
+ * A `guest` route's workspace: a guest has no user, so it is the one the route's access check
+ * resolved (a check result's `workspaceId`, e.g. the call lobby's call session). None for a route
+ * without one: transform-request then gets no workspace, which only a field stored under the
+ * workspace DEK needs.
+ */
+async function guestWorkspace(req: Request): Promise<string | undefined> {
+  for (const result of Object.values(checked.get(req)?.access ?? {})) {
+    const workspaceId = (result as { workspaceId?: unknown } | null)?.workspaceId;
+    if (typeof workspaceId === 'string' && workspaceId) return workspaceId;
+  }
+  return undefined;
 }
 
 /**
@@ -626,15 +655,9 @@ function runAccess(checks: AccessChecks, contract: AnyRouteContract): RequestHan
   };
 }
 
-/** The refusal of an answer that must be encrypted for its caller when the request names no key to encrypt it to. */
-const TRANSIT_KEY_REQUIRED = {
-  error: 'This answer is encrypted for its caller, and the request names no transit key',
-  code: 'TRANSIT_KEY_REQUIRED',
-};
-
 /**
  * Sends a JSON body through the answer step (answerEncryption.ts): storage (DEK) ciphertext in
- * it is re-encrypted to the caller's key first, or the request is refused when it names no key.
+ * it is re-encrypted to the caller's key first (a caller with no key gets it as stored).
  * Every JSON body a typed route sends goes through here: answers and refusals alike. Throws when
  * the encryption service fails; nothing is sent then.
  */
@@ -643,11 +666,6 @@ async function sendJson(req: Request, res: Response, status: number, body: unkno
   // Always JSON: a reply header a controller set for a file answer (an upload's own MIME type,
   // e.g. text/html) must never become the type of a JSON answer or refusal that echoes input.
   res.set('Content-Type', 'application/json; charset=utf-8');
-  if (answer.kind === 'no-key') {
-    logger.warn('[api] answer holds stored ciphertext but the request names no transit key; refused', { route: req.apiContract?.key });
-    res.status(400).json(TRANSIT_KEY_REQUIRED);
-    return;
-  }
   res.status(status).json(answer.body);
 }
 
@@ -772,11 +790,16 @@ const defOf = (schema: unknown): ZodDef | undefined => (schema as { _zod?: { def
  * The client manifest tag whose REQUEST rules a route follows, as the encryption service picks it
  * for transform-request (encryption-rust api.rs `manifest_tag`): a call through the ingress transit
  * proxy, or Claw calling as a user (both name a `proxyClient`), takes `apps`; any other caller
- * `default`. The route's login decides here: `app` and `slack-app` routes are the proxy's, and the
- * manifest keeps their rules (skipTransform ones too) under `apps`.
+ * `default`. The route's login decides here: `app`, `slack-app` and `guest` routes are the proxy's,
+ * and the manifest keeps their rules (skipTransform ones too) under `apps`.
  */
 function manifestTagOf(auth: MountAuth): 'apps' | 'default' {
-  return auth === 'app' || auth === 'slack-app' || auth === 'claw-user' ? 'apps' : 'default';
+  return auth === 'app' || auth === 'slack-app' || auth === 'guest' || auth === 'claw-user' ? 'apps' : 'default';
+}
+
+/** The logins whose callers come through the ingress transit proxy: bots, and guests. */
+function viaTransitProxy(auth: MountAuth): boolean {
+  return auth === 'app' || auth === 'slack-app' || auth === 'guest';
 }
 
 /** The gate's verdict, read by every encryption step after it. */
@@ -890,8 +913,8 @@ function encryptionSteps(contract: AnyRouteContract, auth: MountAuth, name: stri
   const encryption = encryptionContractOf(contract);
   return encryptedRoute(encryption, {
     operation: name,
-    resolveWorkspaceId: loginWorkspace,
-    transitProxyIngress: auth === 'app' || auth === 'slack-app',
+    resolveWorkspaceId: auth === 'guest' ? guestWorkspace : loginWorkspace,
+    transitProxyIngress: viaTransitProxy(auth),
     afterTransform: contractFieldsAndFacts(contract, encryption),
   });
 }
@@ -1095,11 +1118,12 @@ async function sendAnswer(req: Request, res: Response, contract: AnyRouteContrac
 /**
  * Routes behind the ingress transit proxy: every Xyne Apps address (`/apps/...`), and the Claw
  * app routes (an `app` route under `/<area>/claw`; a session route there, such as the
- * dashboard's /automations/claw/agents, is not one). With the proxy deployed every call must
- * come through it (requireTransitProxyIngress), as infra routes these addresses to the proxy.
+ * dashboard's /automations/claw/agents, is not one), and every `guest` route. With the proxy
+ * deployed every call must come through it (requireTransitProxyIngress), as infra routes these
+ * addresses to the proxy.
  */
 function behindTransitProxy(path: string, auth: MountAuth): boolean {
-  return path === '/apps' || path.startsWith('/apps/') || (auth === 'app' && /^\/[^/]+\/claw(\/|$)/.test(path));
+  return path === '/apps' || path.startsWith('/apps/') || (auth === 'app' && /^\/[^/]+\/claw(\/|$)/.test(path)) || auth === 'guest';
 }
 
 /**
