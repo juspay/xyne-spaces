@@ -372,6 +372,9 @@ export const AssignmentConfigScreen = ({
     setHasChanges(false);
   }, [selectedBoardId, boardComplexityScores]);
 
+  const savedCapOverflow = (userGroup?.metadata as { capOverflowPriority?: string } | undefined)
+    ?.capOverflowPriority;
+
   // Initialize rotation settings from user group
   useEffect(() => {
     if (userGroup) {
@@ -381,17 +384,14 @@ export const AssignmentConfigScreen = ({
       const savedMaxWorkload = userGroup.maxWorkload ?? null;
       setLocalMaxWorkloadEnabled(savedMaxWorkload !== null);
       setMaxWorkloadInput(savedMaxWorkload !== null ? String(savedMaxWorkload) : '');
-      setLocalCapOverflow(
-        (userGroup.metadata as { capOverflowPriority?: string } | undefined)?.capOverflowPriority ??
-          'OFF',
-      );
+      setLocalCapOverflow(savedCapOverflow ?? 'OFF');
     }
   }, [
     userGroup?.autoRotationEnabled,
     userGroup?.rotationInterval,
     userGroup?.reassignOnUnavailable,
     userGroup?.maxWorkload,
-    userGroup?.metadata,
+    savedCapOverflow,
   ]);
 
   const boards = useMemo(() => allBoards || [], [allBoards]);

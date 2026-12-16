@@ -328,6 +328,7 @@ export const createEmailTicket = controller(
           });
           const primaryUserId = primaryUserIdOf(fullRoles);
           if (primaryUserId) {
+            queuedAssignee = primaryUserId;
             const updatedTicket = await prismaClient.ticket.update({
               where: { id: ticket.id },
               data: { assignedTo: primaryUserId },

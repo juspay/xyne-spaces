@@ -333,6 +333,7 @@ export const createTicket = controller(api.apps.ticket.createTicket, { checks: w
         });
         const primaryUserId = primaryUserIdOf(fullRoles);
         if (primaryUserId) {
+          queuedAssignee = primaryUserId;
           const updatedTicket = await prismaClient.ticket.update({
             where: { id: result.ticketId },
             data: { assignedTo: primaryUserId },
@@ -472,6 +473,12 @@ export const updateTicket = controller(api.apps.ticket.updateTicket, { checks: w
 
     // --- Resolve assignedUserGroupAlias to groupId ---
     let resolvedGroupId: string | null | undefined = groupId;
+    if (groupId && !assignedUserGroupAlias) {
+      const userGroup = await repositories.userGroups.findById(groupId);
+      if (!userGroup || userGroup.workspaceId !== user!.workspaceId) {
+        throw new ContractError(404, { error: `User group ${groupId} not found`, code: 'USER_GROUP_NOT_FOUND' });
+      }
+    }
     if (assignedUserGroupAlias) {
       const userGroup = await repositories.userGroups.findByAlias(assignedUserGroupAlias, user!.workspaceId!);
       if (!userGroup) {

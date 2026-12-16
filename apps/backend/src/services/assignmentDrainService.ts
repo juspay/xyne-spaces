@@ -253,7 +253,12 @@ export async function queueTicketAndAssignNow(params: QueueTicketParams): Promis
   } catch (error) {
     logger.error(`${TAG} Inline drain failed for group ${params.userGroupId}; ticket ${params.ticketId} stays queued`, error);
   }
-  const ticket = await prisma.ticket.findUnique({ where: { id: params.ticketId }, select: { assignedTo: true } });
+  const ticket = await prisma.ticket
+    .findUnique({ where: { id: params.ticketId }, select: { assignedTo: true } })
+    .catch(error => {
+      logger.error(`${TAG} Failed to read ticket ${params.ticketId} after the inline drain`, error);
+      return null;
+    });
   return ticket?.assignedTo || null;
 }
 
@@ -562,25 +567,19 @@ export async function drainGroupInScope(
           logger.error(`${TAG} Workload sync failed for user ${claim.userId}:`, error),
         );
 
-        try {
-          await processSideEffectJobsInWorkspace(
-            { userId: actorId, workspaceId: group.workspaceId },
-            [
-              {
-                entityType: 'tickets',
-                entityId: ticketId,
-                operation: 'update',
-                args: { id: ticketId, assignedTo: claim.userId },
-                previousValue: claim.previousValue,
-              },
-            ],
-            { userID: actorId, workspaceId: group.workspaceId, role: '', orgRole: '', memberId: '' },
-          );
-        } finally {
-          await syncUserWorkload(claim.userId, group.id, ticket.boardId, actorId).catch(error =>
-            logger.error(`${TAG} Workload sync failed for user ${claim.userId}:`, error),
-          );
-        }
+        await processSideEffectJobsInWorkspace(
+          { userId: actorId, workspaceId: group.workspaceId },
+          [
+            {
+              entityType: 'tickets',
+              entityId: ticketId,
+              operation: 'update',
+              args: { id: ticketId, assignedTo: claim.userId },
+              previousValue: claim.previousValue,
+            },
+          ],
+          { userID: actorId, workspaceId: group.workspaceId, role: '', orgRole: '', memberId: '' },
+        );
 
         const assigned = await prisma.ticket.findUnique({ where: { id: ticketId } });
         if (!assigned) continue;
