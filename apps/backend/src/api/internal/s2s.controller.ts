@@ -13,13 +13,8 @@ import { DatabaseClient } from '@/database/client';
 import { ContractError, controller } from '@/framework/api';
 import { addReactionAsUser } from '@/services/reactionService';
 import { coerceTwinReplyDraft, createTwinReplyDraft, destinationNameLookup } from '@/services/twinReplyDraftService';
-import type { BlockNoteBlock } from '@/types/blockNoteTypes';
-import { docOf, rebuildDocDiff, replaceBodyDiff } from '@/utils/canvasContentWriter';
 import { logger } from '@/utils/logger';
 import { handleWorkflowClawCallback } from '@/workflowsV2/agents/callback';
-import { getServerEditor, YSWEET_XML_FRAGMENT } from '@/utils/ysweetUtils';
-import { convertBlockNoteToMarkdown } from '@/services/canvasService';
-import { canonicalBlocks } from '@xyne/shared/crypto/canvasBlob';
 import { s2sKey } from './sdlc.controller';
 import { clawService } from './clawService';
 
@@ -134,7 +129,7 @@ export const internalContentComposeBatch = controller(api.internal.contentCompos
     }
     let built: string;
     try {
-      built = runComposeTemplate(template, inputs);
+      built = await runComposeTemplate(template, inputs);
     } catch (error) {
       // The input paths of a shape mismatch; otherwise the template refused inputs of the
       // right shape (a forward edit of content that is not a forward). Never the error's own
@@ -146,58 +141,10 @@ export const internalContentComposeBatch = controller(api.internal.contentCompos
         : `template ${template} cannot be built from these inputs`;
       throw new ContractError(400, { error: 'Bad request', message: `items[${index}]: ${message}`, index });
     }
-    const canvas = CANVAS_BUILDS[template];
-    if (canvas) {
-      try {
-        built = JSON.stringify(await canvas(JSON.parse(built)));
-      } catch {
-        throw new ContractError(400, { error: 'Bad request', message: `items[${index}]: template ${template} cannot be built from these inputs`, index });
-      }
-    }
-    results.push(template === 'canvasSealedCallSummary' ? await withSummaryUpdate(built, inputs) : built);
+    results.push(built);
   }
   return { results };
 });
-
-type CanvasInputs = { doc?: string; blocks?: BlockNoteBlock[]; markdown?: string };
-const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64');
-const stateOf = (doc: string) => new Uint8Array(Buffer.from(doc, 'base64'));
-const blocksOf = (state: Uint8Array) => getServerEditor().yDocToBlocks(docOf(state), YSWEET_XML_FRAGMENT) as BlockNoteBlock[];
-const withMarkdown = async (blocks: BlockNoteBlock[]) => ({ blocks: canonicalBlocks(blocks), markdown: await convertBlockNoteToMarkdown(blocks) });
-
-/**
- * The canvas templates: @xyne/transform passes the inputs through, the editor schema is here. A change is built on
- * the `doc` given (Yjs v1, base64), never read from y-sweet.
- */
-const CANVAS_BUILDS: Partial<Record<string, (c: CanvasInputs) => Promise<object>>> = {
-  canvasSealedYsweetDoc: ({ doc }) => withMarkdown(blocksOf(stateOf(doc!))),
-  canvasPlainBlockNote: async ({ blocks, doc }) => ({
-    ...(await withMarkdown(blocks!)),
-    ...(doc === undefined ? {} : { update: b64(replaceBodyDiff(stateOf(doc), blocks!)) }),
-  }),
-  canvasSealedMarkdown: async ({ markdown, blocks, doc }) => {
-    const body = blocks ?? ((await getServerEditor().tryParseMarkdownToBlocks(markdown!)) as BlockNoteBlock[]);
-    return { update: b64(replaceBodyDiff(stateOf(doc!), body)) };
-  },
-  canvasPlainYsweetDoc: async ({ doc, blocks }) => {
-    const state = stateOf(doc!);
-    return { ...(await withMarkdown(blocks ?? blocksOf(state))), update: b64(rebuildDocDiff(state, blocks)) };
-  },
-};
-
-/** canvasSealedCallSummary with `doc`: also the update that puts its markdown in the doc's body. A failure loses only the update. */
-async function withSummaryUpdate(built: string, inputs: unknown): Promise<string> {
-  const { doc } = inputs as { doc?: unknown };
-  if (typeof doc !== 'string') return built;
-  try {
-    const summary = JSON.parse(built) as { markdown: string };
-    const blocks = (await getServerEditor().tryParseMarkdownToBlocks(summary.markdown)) as BlockNoteBlock[];
-    return JSON.stringify({ ...summary, update: b64(replaceBodyDiff(stateOf(doc), blocks)) });
-  } catch (error) {
-    logger.warn('[compose-batch] call summary without a live doc update', { error: (error as Error | null)?.name });
-    return built;
-  }
-}
 
 /** POST /internal/getOrCreateDm: the DM channel between `userId` and `targetUserId`. */
 export const internalGetOrCreateDm = controller(api.internal.getOrCreateDm, options, async ({ body }) => {

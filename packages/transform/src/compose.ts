@@ -18,23 +18,46 @@ import { extractFlowJSONFromHtml, resolveMentionsFromHtml } from './utils/appCom
 import { RADAR_EDITOR_HTML, RADAR_THREAD_PREVIEW_CHARS, applySteps, appsStyleContent, asStored, escapeHtmlText, isStrippedControl, joinMailText, slackStyleContent, stripJoinedHtmlText, summaryReplyPoints, text } from './utils/composeHelpers.js';
 import { applyCustomEmojis, type CustomEmojiRef } from './utils/customEmoji.js';
 import { fillPriorityPrompt, formatSummaryPrompt, stripHtmlText } from './utils/llmPromptText.js';
-import { buildMailMime, textToBase64, toBase64Url } from './utils/mailMime.js';
+import { buildMailMime, bytesToBase64, textToBase64, toBase64Url } from './utils/mailMime.js';
 import { UNKNOWN_GROUP_MARKER, replaceUnknownGroupMentions } from './utils/unknownGroupMentions.js';
 import { buildCallSummary } from './utils/callSummary.js';
+import { blocksToMarkdown, docOf, getServerEditor, rebuildDocDiff, replaceBodyDiff, YSWEET_XML_FRAGMENT } from './utils/canvas.js';
+import { canonicalBlocks } from './utils/canonicalBlocks.js';
 import { buildKeywordMatches, buildNotificationPreview } from './utils/notificationPreview.js';
 import { type MessageType } from '@xyne/spec';
 import { COMPOSE_TEMPLATES, UnreadableString, isComposeTemplateName, type ComposeTemplate, type ComposeTemplateName } from '@xyne/spec';
 import type { z } from 'zod';
 
-type ComposeBuilders = { [N in ComposeTemplateName]: (inputs: z.input<(typeof COMPOSE_TEMPLATES)[N]['inputs']>) => string };
+type ComposeBuilders = { [N in ComposeTemplateName]: (inputs: z.input<(typeof COMPOSE_TEMPLATES)[N]['inputs']>) => string | Promise<string> };
+
+// Canvas templates: `doc` is a y-sweet doc and `update` a change to it, both Yjs v1, base64.
+const stateOf = (doc: string) => Uint8Array.from(atob(doc), c => c.charCodeAt(0));
+const blocksOf = (state: Uint8Array) => getServerEditor().yDocToBlocks(docOf(state), YSWEET_XML_FRAGMENT) as unknown[];
+const withMarkdown = async (blocks: unknown[]) => ({ blocks: canonicalBlocks(blocks), markdown: await blocksToMarkdown(blocks) });
+const parseMarkdown = async (markdown: string) => (await getServerEditor().tryParseMarkdownToBlocks(markdown)) as unknown[];
 
 export const COMPOSE_BUILDERS: ComposeBuilders = {
-  // The editor schema lives in the backend: these pass the inputs through and its compose-batch builds them.
-  canvasSealedYsweetDoc: inputs => JSON.stringify(inputs),
-  canvasPlainBlockNote: inputs => JSON.stringify(inputs),
-  canvasSealedMarkdown: inputs => JSON.stringify(inputs),
-  canvasPlainYsweetDoc: inputs => JSON.stringify(inputs),
-  canvasSealedCallSummary: inputs => JSON.stringify(buildCallSummary(inputs)),
+  canvasSealedYsweetDoc: async ({ doc }) => JSON.stringify(await withMarkdown(blocksOf(stateOf(doc)))),
+  canvasPlainBlockNote: async ({ blocks, doc }) => JSON.stringify({
+    ...(await withMarkdown(blocks)),
+    ...(doc === undefined ? {} : { update: bytesToBase64(replaceBodyDiff(stateOf(doc), blocks)) }),
+  }),
+  canvasSealedMarkdown: async ({ markdown, blocks, doc }) =>
+    JSON.stringify({ update: bytesToBase64(replaceBodyDiff(stateOf(doc), blocks ?? (await parseMarkdown(markdown)))) }),
+  canvasPlainYsweetDoc: async ({ doc, blocks }) => {
+    const state = stateOf(doc);
+    return JSON.stringify({ ...(await withMarkdown(blocks ?? blocksOf(state))), update: bytesToBase64(rebuildDocDiff(state, blocks)) });
+  },
+  // with `doc`, also the update that puts the markdown in its body; a failure loses only the update
+  canvasSealedCallSummary: async inputs => {
+    const summary = buildCallSummary(inputs);
+    if (inputs.doc === undefined) return JSON.stringify(summary);
+    try {
+      return JSON.stringify({ ...summary, update: bytesToBase64(replaceBodyDiff(stateOf(inputs.doc), await parseMarkdown(summary.markdown))) });
+    } catch {
+      return JSON.stringify(summary);
+    }
+  },
   // ─── compose ─────────────────────────────────────────────────────────────────────────────────
   forwardedMessage: inputs =>
     buildForwardedMessageContent({
@@ -386,14 +409,14 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
  * entry point; the backend runs it too, on the values it holds, when database encryption is off.
  * Throws on an unknown template or inputs that do not match.
  */
-export function runComposeTemplate(name: string, inputs: unknown): string {
+export async function runComposeTemplate(name: string, inputs: unknown): Promise<string> {
   if (!isComposeTemplateName(name)) throw new Error(`unknown compose template "${name}"`);
   const template: ComposeTemplate = COMPOSE_TEMPLATES[name];
   const parsed = template.inputs.parse(inputs) as Record<string, unknown>;
   const raw = inputs as Record<string, unknown>;
   const plain: Record<string, unknown> = { ...parsed };
   for (const field of template.unreadableFields) plain[field] = asArrived(parsed[field], raw[field]);
-  return (COMPOSE_BUILDERS[name] as (inputs: unknown) => string)(plain);
+  return (COMPOSE_BUILDERS[name] as (inputs: unknown) => string | Promise<string>)(plain);
 }
 
 /**

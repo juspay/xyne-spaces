@@ -58,7 +58,7 @@ export async function composeBatch(
     results =
       source === 'enc-rust'
         ? await getEncryptionProvider().compose({ items, entityId: options.workspaceId, entityType: WORKSPACE_ENTITY_TYPE })
-        : items.map(composeLocally);
+        : await Promise.all(items.map(composeLocally));
   } catch (error) {
     // Counted with the mutator inside one, with the route (or background) otherwise.
     const recordError = activeMutatorName() ? recordComposeError : recordApiComposeError;
@@ -97,7 +97,7 @@ export async function matchKeywordsSafe(
     const matches = await getEncryptionProvider().matchKeywords({ entityId: options.workspaceId, entityType: WORKSPACE_ENTITY_TYPE, ...inputs });
     return new Map(Object.entries(matches));
   }
-  const built = composeLocally({ template: keywordMatchesTemplate.name, inputs, current: null });
+  const built = await composeLocally({ template: keywordMatchesTemplate.name, inputs, current: null });
   return new Map(Object.entries(built.unchanged ? {} : (JSON.parse(built.value) as Record<string, string[]>)));
 }
 
@@ -177,12 +177,12 @@ function holdsCiphertext(value: unknown): boolean {
 }
 
 /** The template run here, on plaintext parts (client encryption off). */
-function composeLocally(item: { template: string; inputs: Record<string, unknown>; current: string | null }): ComposeItemResult {
+async function composeLocally(item: { template: string; inputs: Record<string, unknown>; current: string | null }): Promise<ComposeItemResult> {
   for (const [field, value] of Object.entries(item.inputs)) {
     if (holdsCiphertext(value)) {
       throw new Error(`compose ${item.template}: ${field} is ciphertext and client encryption is off`);
     }
   }
-  const value = runComposeTemplate(item.template, item.inputs);
+  const value = await runComposeTemplate(item.template, item.inputs);
   return item.current === value ? { unchanged: true } : { unchanged: false, value };
 }

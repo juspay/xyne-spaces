@@ -11,13 +11,12 @@ import { db } from '@/database/client';
 import { createYSweetDocKey } from '@/services/ysweetDocKeys';
 import { canvasContentRev, isCanvasContentKeyed, isCanvasMigrating } from '@xyne/shared/zero/mutators';
 import {
-  getServerEditor,
   readFromYSweet,
   readFromYSweetStrict,
-  YSWEET_XML_FRAGMENT,
   ysweetGetAsUpdate,
   ysweetUpdateDoc,
 } from '@/utils/ysweetUtils';
+import { docOf, replaceBodyDiff } from '@xyne/transform/utils/canvas';
 import type { BlockNoteBlock } from '@/types/blockNoteTypes';
 
 /**
@@ -143,58 +142,6 @@ export async function writeCanvasContentIfEmpty(canvasId: string, blocks: BlockN
     if (!isEmptyDoc(await ysweetGetAsUpdate(canvasId))) return;
     await writeCanvasContent(canvasId, blocks, { locked: true });
   });
-}
-
-export function docOf(state: Uint8Array): Y.Doc {
-  const doc = new Y.Doc();
-  if (state.length > 0) Y.applyUpdate(doc, state);
-  return doc;
-}
-
-/** The Yjs v1 change that replaces the body of `state` with `blocks`; other shared types (the applied map) stay. */
-export function replaceBodyDiff(state: Uint8Array, blocks: BlockNoteBlock[]): Uint8Array {
-  const doc = docOf(state);
-  const sv = Y.encodeStateVector(doc);
-  const fragment = doc.getXmlFragment(YSWEET_XML_FRAGMENT);
-  doc.transact(() => {
-    fragment.delete(0, fragment.length);
-    // [] would leave an empty <blockgroup>: a new canvas's doc stays empty, so the copy fill can write it.
-    if (blocks.length > 0) getServerEditor().blocksToYXmlFragment(blocks as never, fragment);
-  });
-  // a diff, so Enc remaps only this write's client ids.
-  return Y.encodeStateAsUpdate(doc, sv);
-}
-
-/** Items the state vector covers that are still alive: the pre-migration (plaintext) items. Same as the browser's. */
-export function liveItemsBelow(doc: Y.Doc, sv: Uint8Array): Y.Item[] {
-  const below = Y.decodeStateVector(sv);
-  const live: Y.Item[] = [];
-  doc.store.clients.forEach((structs, client) => {
-    const end = below.get(client) ?? 0;
-    for (const s of structs) {
-      if (s.id.clock >= end) break;
-      if (s instanceof Y.Item && !s.deleted) live.push(s);
-    }
-  });
-  return live;
-}
-
-/**
- * M1: fresh items for the whole doc `state` (a copy of its body, or `blocks`) and every older item deleted, in one
- * transaction: Yjs items are immutable, so a copy is the only way to new ones.
- */
-export function rebuildDocDiff(state: Uint8Array, blocks?: BlockNoteBlock[]): Uint8Array {
-  const doc = docOf(state);
-  const sv = Y.encodeStateVector(doc);
-  doc.transact(tr => {
-    const fragment = doc.getXmlFragment(YSWEET_XML_FRAGMENT);
-    const fresh = blocks ? null : (fragment.toArray().map(node => node.clone()) as (Y.XmlElement | Y.XmlText)[]);
-    fragment.delete(0, fragment.length);
-    if (fresh) fragment.insert(0, fresh);
-    else getServerEditor().blocksToYXmlFragment(blocks as never, fragment);
-    for (const item of liveItemsBelow(doc, sv)) item.delete(tr);
-  });
-  return Y.encodeStateAsUpdate(doc, sv);
 }
 
 async function writeOnce(

@@ -3,7 +3,8 @@ import { canvasContentRev, isCanvasMigrating } from '@xyne/shared/zero/mutators'
 import { canvasRevConflict, canvasWorkspaceId, getCanvasMigrationBackup, hasCanvasMigrationBackup, readCanvasDocIdPage, restoreCanvasMigrationVersion, restoreCanvasRow } from '@/bypassAcl/canvasMigrationServices';
 import { AppError } from '@/middleware/errorHandler';
 import type { BlockNoteBlock } from '@/types/blockNoteTypes';
-import { docOf, replaceBodyDiff, withCanvasWriteLock } from '@/utils/canvasContentWriter';
+import { withCanvasWriteLock } from '@/utils/canvasContentWriter';
+import { docOf, replaceBodyDiff } from '@xyne/transform/utils/canvas';
 import { getServerEditor, YSWEET_XML_FRAGMENT, ysweetCloseSessions, ysweetGetAsUpdate, ysweetUpdateDoc } from '@/utils/ysweetUtils';
 import { syncCanvasVersionObject } from '@/services/canvasVersions';
 import { backupPath, readCanvasRow, type CanvasRow, type M1Done, type VersionRow } from './m1';

@@ -18,7 +18,8 @@ import { writeCanvasEdit, writeCanvasRowContent } from '@/bypassAcl/ysweetServic
 import { syncCanvasVersionObject } from '@/services/canvasVersions';
 import { getEncryptionProvider, type CanvasBlobEnvelope } from '@/services/encryption';
 import { redisService } from '@/services/redisService';
-import { canvasKeyOrgId, docOf, isEmptyDoc, liveItemsBelow, withCanvasWriteLock } from '@/utils/canvasContentWriter';
+import { canvasKeyOrgId, isEmptyDoc, withCanvasWriteLock } from '@/utils/canvasContentWriter';
+import { docOf, liveItemsBelow } from '@xyne/transform/utils/canvas';
 import { logger } from '@/utils/logger';
 import { getServerEditor, YSWEET_XML_FRAGMENT, YSweetHttpError, ysweetCloseSessions, ysweetGetAsUpdate, ysweetUpdateDoc } from '@/utils/ysweetUtils';
 import { CANVAS_MIGRATION_STOP_KEY } from './m2';

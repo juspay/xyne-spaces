@@ -52,14 +52,8 @@ export const openCanvasChunk = (keys: CanvasContentKeys, canvasId: string, chunk
     data: chunk.slice(CANVAS_CHUNK_PREFIX.length),
   });
 
-/**
- * Blocks as every contentHash hashes them: sorted keys, JSON's undefined rules (an object drops the key, an array
- * holds null). The same on both sides of a JSON hop, and for blocks a doc renders.
- */
-export const canonicalBlocks = (v: unknown): unknown =>
-  v === undefined ? null : v === null || typeof v !== 'object' ? v : Array.isArray(v) ? v.map(canonicalBlocks)
-    : Object.fromEntries(Object.keys(v).sort().filter(k => (v as Record<string, unknown>)[k] !== undefined)
-      .map(k => [k, canonicalBlocks((v as Record<string, unknown>)[k])]));
+// Moved: @xyne/transform (utils/canonicalBlocks), which the compose templates also hash with.
+export { canonicalBlocks } from '@xyne/transform/utils/canonicalBlocks';
 
 export const isEncryptedBlob = (v: unknown): v is CanvasBlob =>
   typeof v === 'object' && v !== null && (v as { _enc?: unknown })._enc === 'v1';

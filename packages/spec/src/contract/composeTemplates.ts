@@ -666,8 +666,7 @@ export const unknownGroupProbeTemplate = declareComposeTemplate({
 
 /**
  * Canvas templates: the encryption service's compose canvas mode (`entityType: WORKSPACE_CANVAS`) builds only these,
- * each from one input shape; the backend builds them (it holds the editor schema). `doc` is a y-sweet doc, base64
- * Yjs v1. `update` is a Yjs v1 change to `doc`, base64, which the encryption service encrypts. The transformer never
+ * each from one input shape. `doc` is a y-sweet doc, base64 Yjs v1. `update` is a Yjs v1 change to `doc`, base64, which the encryption service encrypts. The transformer never
  * reads y-sweet: a change is built on the `doc` it is given.
  */
 
