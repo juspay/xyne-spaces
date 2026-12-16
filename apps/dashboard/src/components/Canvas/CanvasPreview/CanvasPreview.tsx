@@ -18,6 +18,7 @@ import { useCachedQuery } from '../../../hooks/useCachedQuery';
 import { usePlatform } from '../../../hooks/usePlatform';
 import { useTheme } from '../../../hooks/useTheme';
 import { useNavigate } from '../../../hooks/useWorkspaceNavigate';
+import { Skeleton } from '@/components/ui/Skeleton';
 
 interface CanvasPreviewProps {
   canvasId?: string;
@@ -113,18 +114,18 @@ export const CanvasPreview: React.FC<CanvasPreviewProps> = ({
 
     if (isLoading) {
       return (
-        <div className='relative flex flex-col bg-card rounded-2xl border border-border w-full max-w-[460px] overflow-hidden animate-pulse'>
+        <div className='relative flex flex-col bg-card rounded-2xl border border-border w-full max-w-[460px] overflow-hidden'>
           <div className='flex items-start gap-3 p-3 pr-8 border-b border-border'>
-            <div className='shrink-0 p-2 bg-muted rounded-lg'>
+            <Skeleton className='shrink-0 p-2 rounded-lg'>
               <FileText size={18} className='text-muted-foreground/30' />
-            </div>
+            </Skeleton>
             <div className='flex-1 min-w-0 space-y-2 py-1'>
-              <div className='h-4 bg-muted rounded w-3/4' />
-              <div className='h-3 bg-muted rounded w-1/4' />
+              <Skeleton className='h-4 rounded w-3/4' />
+              <Skeleton className='h-3 rounded w-1/4' />
             </div>
           </div>
           <div className='w-full bg-card p-4'>
-            <div className='h-[220px] bg-muted rounded' />
+            <Skeleton className='h-[220px] rounded' />
           </div>
         </div>
       );
