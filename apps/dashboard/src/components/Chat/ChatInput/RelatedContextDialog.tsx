@@ -320,7 +320,7 @@ function isBackdropClick(target: EventTarget | null): boolean {
     return false;
   }
   return !element.closest(
-    '[role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], [data-tippy-root], [data-sonner-toaster]',
+    '[role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], [data-tippy-root], [data-slot="toast-viewport"]',
   );
 }
 

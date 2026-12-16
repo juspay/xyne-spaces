@@ -1,5 +1,4 @@
 import '../App.css';
-import '../styles/sonner-overrides.css';
 import { lazy, Suspense, useEffect, type ReactElement } from 'react';
 import { createBrowserRouter, RouterProvider } from 'react-router-dom';
 import { QueryClientProvider } from '@tanstack/react-query';

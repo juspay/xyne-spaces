@@ -5,7 +5,6 @@ import { AnalyticsProvider } from './providers/AnalyticsProvider';
 import { RouterProvider } from 'react-router-dom';
 import { router } from './routes/AppRoot';
 import { createStableRouter, StableRouterContext } from './hooks/useStableRouter';
-import './styles/sonner-overrides.css';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { queryClient } from './services/clients/queryClient';
 import { ErrorBoundary } from './components/ErrorBoundary';

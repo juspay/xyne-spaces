@@ -1077,7 +1077,7 @@ export function SummaryTemplatesModal({
                           const target = event.target as Element | null;
                           if (
                             target?.closest?.('[data-radix-popper-content-wrapper]') ||
-                            target?.closest?.('[data-sonner-toast], [data-sonner-toaster]')
+                            target?.closest?.('[data-slot="toast"], [data-slot="toast-viewport"]')
                           ) {
                             event.preventDefault();
                           }

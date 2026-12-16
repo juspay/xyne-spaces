@@ -6202,7 +6202,7 @@ const ChannelCommandMenuContent = ({
               // overlay portaled to <body> (canvas/emoji modals). They live
               // outside this dialog's DOM subtree, so Radix would otherwise read
               // the click as "outside" and dismiss everything. Mirrors the
-              // sonner-toast guard in Dialog.tsx.
+              // toast guard in Dialog.tsx.
               const target = (event.detail?.originalEvent?.target ?? null) as Element | null;
               if (target?.closest?.('[data-overlay-portal]')) {
                 event.preventDefault();
