@@ -60,7 +60,7 @@ import { unreadableString } from '../core/unreadable-string.js';
 const clawRunApproval = z.string().min(1).max(4096).regex(/^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/);
 
 // JSON as Zero's ReadonlyJSONValue, which this package cannot import.
-type Json = string | number | boolean | null | readonly Json[] | { readonly [key: string]: Json | undefined };
+export type Json = string | number | boolean | null | readonly Json[] | { readonly [key: string]: Json | undefined };
 // a block is any JSON object: BlockNote owns its shape. Unlisted keys are kept, not checked.
 const canvasBlocks = z.array(
   z.custom<{ readonly [key: string]: Json | undefined }>(v => typeof v === 'object' && v !== null && !Array.isArray(v)),
