@@ -28,7 +28,6 @@ import {
 } from './assignment-utils';
 import {
   formatETADisplay,
-  getTicketStatusDotClass,
   isStageDeadlineOverdue,
   isTicketDueDateOverdue,
   normalizeTimestamp,
@@ -231,7 +230,6 @@ export function EditableTicketOverview({
     (ticket as { board?: { name?: string }; boardName?: string } | undefined)?.boardName ||
     projectName;
   const ticketShortId = ticket?.xyneId ?? ticketId.slice(0, 8);
-  const statusDotClass = getTicketStatusDotClass(statusLabel, ticket?.statusV2);
 
   const handleSaveTitle = (nextTitle: string): void => {
     if (!ticket?.id) return;
@@ -330,7 +328,7 @@ export function EditableTicketOverview({
         boardName={boardName}
         ticketShortId={ticketShortId}
         title={title}
-        statusDotClass={statusDotClass}
+        statusV2={ticket?.statusV2}
         statusLabel={statusLabel}
         assigneeName={assigneeDisplayName}
         assigneeId={assigneeUserId ?? ''}

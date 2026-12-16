@@ -4,15 +4,8 @@ import { ScrollView, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
 import { cssVar } from '@/src/design-system';
-import {
-  PriorityBars,
-  StatusGlyph,
-} from '@/src/features/conversation/components/cards/ticket-card';
-import {
-  ticketPriorityMark,
-  ticketStatusGlyph,
-} from '@/src/features/conversation/model/ticket-card';
 import { useCachedQuery } from '@/src/hooks/useCachedQuery';
+import { TicketPriorityIcon, TicketStatusIcon } from '@/src/ui/icons';
 import { BackHeader, OptionRow } from '@/src/ui/tray/parts';
 import { queries } from '@/src/zero/queries';
 
@@ -91,13 +84,12 @@ export function PriorityView({
         />
         {TICKET_PRIORITIES.map(option => {
           const selected = option.value === chosen;
-          const mark = ticketPriorityMark(option.value);
           return (
             <OptionRow
               key={option.value}
               label={option.label}
               highlighted={selected}
-              {...(mark ? { leading: <PriorityBars priority={mark} /> } : {})}
+              leading={<TicketPriorityIcon priority={option.value} />}
               {...(selected ? { trailing: tick } : {})}
               onPress={() => onPick(option.value)}
             />
@@ -130,7 +122,7 @@ export function StatusView({
               key={option.value}
               label={option.label}
               highlighted={selected}
-              leading={<StatusGlyph glyph={ticketStatusGlyph(option.value)} />}
+              leading={<TicketStatusIcon status={option.value} />}
               {...(selected ? { trailing: tick } : {})}
               onPress={() => onToggle(option.value)}
             />

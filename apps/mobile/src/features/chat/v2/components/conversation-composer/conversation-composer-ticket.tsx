@@ -1,13 +1,14 @@
 import { memo, type ReactElement, type ReactNode } from 'react';
 import { Pressable, Text, View, type StyleProp, type ViewStyle } from 'react-native';
-import { Ticket as TicketIcon, TriangleAlert } from 'lucide-react-native';
-import { parseTicketMd, TicketPriority, TicketStatusV2 } from '@xyne/shared';
+import { Ticket as TicketIcon } from 'lucide-react-native';
+import { parseTicketMd, TicketStatusV2 } from '@xyne/shared';
 import { useCSSVariable } from 'uniwind';
 
 import { useConversationComposer } from './conversation-composer-context';
 import { DebugBoundary } from './utils/debug-boundary';
 import Avatar from '@/src/components/ui/avatar';
 import { useUser } from '@/src/hooks/useUsers';
+import { TicketPriorityIcon, TicketStatusIcon } from '@/src/ui/icons';
 import { cn } from '@/src/utils/cn';
 import { getSenderAvatarFallbackUsers } from '@/src/features/chat/v2/paint/chatPaintAvatarFallback';
 import type { AvatarFallbackUser } from '@/src/components/ui/avatar/avatar.types';
@@ -38,64 +39,6 @@ function ticketStatusLabel(
   if (stageName?.trim()) return stageName.trim();
   if (statusV2 !== undefined) return labelForStatusV2(statusV2);
   return '—';
-}
-
-function priorityIconVar(priority: TicketPriority): string {
-  switch (priority) {
-    case TicketPriority.LOW:
-      return '--color-ticket-priority-low';
-    case TicketPriority.MEDIUM:
-      return '--color-ticket-priority-medium';
-    case TicketPriority.HIGH:
-      return '--color-ticket-priority-high';
-    case TicketPriority.CRITICAL:
-      return '--color-ticket-priority-critical';
-  }
-}
-
-const PRIORITY_BAR_HEIGHTS = [6, 10, 14] as const;
-
-function priorityActiveBars(priority: TicketPriority): number {
-  switch (priority) {
-    case TicketPriority.LOW:
-      return 1;
-    case TicketPriority.MEDIUM:
-      return 2;
-    case TicketPriority.HIGH:
-      return 3;
-    case TicketPriority.CRITICAL:
-      return 0;
-  }
-}
-
-function PriorityIndicator({
-  priority,
-  color,
-}: {
-  priority: TicketPriority;
-  color: string;
-}): ReactElement {
-  if (priority === TicketPriority.CRITICAL) {
-    return <TriangleAlert size={14} color={color} strokeWidth={2} />;
-  }
-
-  const activeBars = priorityActiveBars(priority);
-
-  return (
-    <View className='h-[14px] flex-row items-end gap-[2px]'>
-      {PRIORITY_BAR_HEIGHTS.map((height, index) => (
-        <View
-          key={index}
-          style={{
-            backgroundColor: color,
-            height,
-            opacity: index < activeBars ? 1 : 0.25,
-          }}
-          className='w-[3px] rounded-[1.5px]'
-        />
-      ))}
-    </View>
-  );
 }
 
 type TicketProps = {
@@ -178,9 +121,7 @@ const Ticket = memo(({ className }: TicketProps): ReactElement | null => {
   const ticketFromMd = parseTicketMd(item.ticket_md ?? null);
   const resolvedTicket = ticketFromMd ?? null;
   const assignee = useUser(resolvedTicket?.assignedTo ?? '');
-  const ticketPriority = resolvedTicket?.priority ?? TicketPriority.LOW;
   const idIconColor = useCSSVariable('--color-ticket-overview-title-text') as string;
-  const priorityIconColor = useCSSVariable(priorityIconVar(ticketPriority)) as string;
   const isCurrentUser = kind === 'CURRENT_USER';
   const cardBg = isCurrentUser
     ? 'bg-conversation-composer-forwarded-bg-user'
@@ -222,10 +163,10 @@ const Ticket = memo(({ className }: TicketProps): ReactElement | null => {
             </View>
 
             <View className='min-w-0 shrink flex-row items-center justify-end gap-1.5'>
-              <PriorityIndicator priority={ticketPriority} color={priorityIconColor} />
+              <TicketPriorityIcon priority={resolvedTicket.priority} size={14} />
 
               <View className='min-w-0 shrink flex-row items-center gap-1 rounded-full bg-ticket-label-blue-bg px-1.5 py-0.5'>
-                <View className='h-1 w-1 shrink-0 rounded-full bg-ticket-label-blue-text' />
+                <TicketStatusIcon status={statusV2} size={12} />
                 <Text
                   className='min-w-0 shrink text-[12px] font-medium text-ticket-label-blue-text'
                   numberOfLines={1}
@@ -277,14 +218,6 @@ const Ticket = memo(({ className }: TicketProps): ReactElement | null => {
     const ticket = paintRow.ticketPreview;
     const assigneeName = ticket.assignee?.displayName ?? null;
     const assigneeId = ticket.assignee?.senderId ?? null;
-    const paintPriority =
-      ticket.priority === 'CRITICAL'
-        ? TicketPriority.CRITICAL
-        : ticket.priority === 'HIGH'
-          ? TicketPriority.HIGH
-          : ticket.priority === 'MEDIUM'
-            ? TicketPriority.MEDIUM
-            : TicketPriority.LOW;
     return (
       <DebugBoundary>
         <TicketCardShell
@@ -312,7 +245,7 @@ const Ticket = memo(({ className }: TicketProps): ReactElement | null => {
               </Text>
             </View>
             <View className='min-w-0 shrink flex-row items-center justify-end gap-1.5'>
-              <PriorityIndicator priority={paintPriority} color={priorityIconColor} />
+              <TicketPriorityIcon priority={ticket.priority} size={14} />
               <View className='min-w-0 shrink flex-row items-center gap-1 rounded-full bg-ticket-label-blue-bg px-1.5 py-0.5'>
                 <View className='h-1 w-1 shrink-0 rounded-full bg-ticket-label-blue-text' />
                 <Text

@@ -19,12 +19,12 @@ import {
   Play,
   Smile,
   Ticket,
-  TriangleAlert,
   Video,
 } from 'lucide-react-native';
 
 import Avatar from '@/src/components/ui/avatar';
 import type { ChatPaintRow } from '@/src/features/chat/v2/paint/chatPaint.types';
+import { TicketPriorityIcon } from '@/src/ui/icons';
 import { cn } from '@/src/utils/cn';
 import {
   ATTACHMENT_GRID_GAP,
@@ -342,35 +342,6 @@ const PaintMediaPlaceholder = memo(function PaintMediaPlaceholder({
   );
 });
 
-const TicketPriorityIndicator = ({
-  priority,
-  color,
-}: {
-  priority: string | null;
-  color: string;
-}): ReactElement => {
-  const normalized = priority?.toUpperCase() ?? 'LOW';
-  if (normalized === 'CRITICAL') {
-    return <TriangleAlert size={14} color={color} strokeWidth={2} />;
-  }
-  const activeBars = normalized === 'HIGH' ? 3 : normalized === 'MEDIUM' ? 2 : 1;
-  return (
-    <View className='h-[14px] flex-row items-end gap-[2px]'>
-      {[6, 10, 14].map((height, index) => (
-        <View
-          key={height}
-          className='w-[3px] rounded-[1.5px]'
-          style={{
-            backgroundColor: color,
-            height,
-            opacity: index < activeBars ? 1 : 0.25,
-          }}
-        />
-      ))}
-    </View>
-  );
-};
-
 const ticketIdLabel = (ticketId: string): string => ticketId.trim() || 'TICKET';
 
 const TicketAssigneeRow = ({
@@ -450,13 +421,8 @@ const PaintTicketPreviewCard = memo(function PaintTicketPreviewCard({
   onPress?: (() => void) | undefined;
   onLongPress?: (() => void) | undefined;
 }): ReactElement | null {
-  const {
-    embeddedBgUser,
-    embeddedMutedUser,
-    embeddedTitleUser,
-    rootAccentUser,
-    ticketPriorityLowColor,
-  } = useChatRenderTokens();
+  const { embeddedBgUser, embeddedMutedUser, embeddedTitleUser, rootAccentUser } =
+    useChatRenderTokens();
   const { theme } = useUniwind();
   const ticket = row.ticketPreview;
   if (!ticket) return null;
@@ -525,7 +491,7 @@ const PaintTicketPreviewCard = memo(function PaintTicketPreviewCard({
           </Text>
         </View>
         <View className='min-w-0 shrink flex-row items-center justify-end gap-1.5'>
-          <TicketPriorityIndicator priority={ticket.priority} color={ticketPriorityLowColor} />
+          <TicketPriorityIcon priority={ticket.priority} size={14} />
           <View className='min-w-0 shrink flex-row items-center gap-1 rounded-full bg-ticket-label-blue-bg px-1.5 py-0.5'>
             <View className='h-1 w-1 shrink-0 rounded-full bg-ticket-label-blue-text' />
             <Text

@@ -4,18 +4,15 @@ import { useCSSVariable } from 'uniwind';
 
 import { cssVar } from '@/src/design-system';
 import { MONO_FONT } from '@/src/features/chat/v2/components/conversation-composer/utils/markdownStyle';
-import {
-  PriorityBars,
-  StatusGlyph,
-} from '@/src/features/conversation/components/cards/ticket-card';
-import {
-  ticketPriorityMark,
-  ticketStatusGlyph,
-} from '@/src/features/conversation/model/ticket-card';
 import type { SearchResults } from '@/src/features/global-search/hooks/use-search-results';
 import { formatSearchResultTimestamp } from '@/src/features/global-search/utils/format-search-timestamp';
 import type { DisplaySearchResult } from '@/src/types/search';
-import { TicketGlyph } from '@/src/ui/icons';
+import {
+  isTicketPriority,
+  TicketGlyph,
+  TicketPriorityIcon,
+  TicketStatusIcon,
+} from '@/src/ui/icons';
 
 import { useMessageLabels, type MessageLabels } from '../hooks/use-message-labels';
 import { statusLabel, TICKET_STATUSES, type TicketStatus } from '../filters';
@@ -93,7 +90,7 @@ const TicketRow = memo(function TicketRow({
   const foreground = useCSSVariable(cssVar('foreground')) as string;
   const context = result.searchContext;
   const status = (context?.ticketStatus ?? '').toUpperCase();
-  const priority = ticketPriorityMark(context?.priority);
+  const priority = isTicketPriority(context?.priority) ? context?.priority : null;
   const channel = result.metadata.channelName;
   const when = formatSearchResultTimestamp({
     createdAtTimestamp: context?.createdAtTimestamp,
@@ -119,7 +116,7 @@ const TicketRow = memo(function TicketRow({
     >
       {channel ? <LineDetail>{`#${plain(channel)}`}</LineDetail> : null}
       <View className='mt-1 flex-row items-center' style={styles.facts}>
-        <StatusGlyph glyph={ticketStatusGlyph(status)} />
+        <TicketStatusIcon status={status} />
         {context?.xyneId ? (
           <Text numberOfLines={1} className='text-[13px] text-spaces-subtle' style={styles.number}>
             {plain(context.xyneId)}
@@ -130,7 +127,7 @@ const TicketRow = memo(function TicketRow({
         </Text>
         {priority ? (
           <View className='ml-auto'>
-            <PriorityBars priority={priority} />
+            <TicketPriorityIcon priority={priority} />
           </View>
         ) : null}
       </View>

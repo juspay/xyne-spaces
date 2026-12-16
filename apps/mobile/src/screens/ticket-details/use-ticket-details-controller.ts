@@ -39,6 +39,7 @@ import {
   isTicketDueDateOverdue,
   normalizeTimestamp,
 } from './helpers';
+import { stageMarks } from '@/src/ui/icons';
 import {
   buildBoardOptions,
   buildLabelOptions,
@@ -173,6 +174,7 @@ export function useTicketDetailsController({
   });
 
   const statusOptions = useMemo(() => buildStageStatusOptions(boardStages), [boardStages]);
+  const statusMarks = useMemo(() => stageMarks(boardStages), [boardStages]);
 
   const selectedStageName =
     ticket?.stageName ?? fallbackTicket?.stageName ?? fallbackTicketMd?.stageName ?? null;
@@ -462,6 +464,8 @@ export function useTicketDetailsController({
     statusDotClass,
     ticketStatusV2,
     statusOptions,
+    /** Each stage's status and place on the board, for its progress mark. */
+    statusMarks,
     selectedStageName,
     priorityLabel,
     selectedPriority,

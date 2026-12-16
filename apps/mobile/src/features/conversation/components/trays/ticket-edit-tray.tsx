@@ -14,6 +14,7 @@ import { clampPickerSelection, startOfDraft } from '@/src/screens/ticket-details
 import { useAssigneePickerCandidates } from '@/src/screens/ticket-details/use-assignee-picker-candidates';
 import type { TicketDetailsController } from '@/src/screens/ticket-details/use-ticket-details-controller';
 import type { TicketDetailsEditors } from '@/src/screens/ticket-details/use-ticket-details-editors';
+import { TicketPriorityIcon, TicketStatusIcon } from '@/src/ui/icons';
 import { Tray } from '@/src/ui/tray';
 import { OptionRow, TrayTitle } from '@/src/ui/tray/parts';
 import { getUserDisplayName } from '@/src/utils/channel-utils';
@@ -24,7 +25,6 @@ import { ticketPriorityMark } from '../../model/ticket-card';
 import { colorOf } from '../../model/token-color';
 import { SearchPill } from '../channel-info/find-field';
 import { PersonFace } from '../person-face';
-import { PriorityBars } from '../cards/ticket-card';
 
 type EditView =
   | 'status'
@@ -129,7 +129,13 @@ export function TicketEditTray({ ticket }: TicketEditTrayProps): ReactElement {
             <ChoiceView
               key={key}
               title='Status'
-              options={ticket.statusOptions}
+              options={ticket.statusOptions.map(option => {
+                const mark = ticket.statusMarks[option.value];
+                return {
+                  ...option,
+                  leading: <TicketStatusIcon status={mark?.status} progress={mark?.progress} />,
+                };
+              })}
               selected={ticket.selectedStageName}
               emptyLabel={ticket.selectedBoardId ? 'No statuses found' : 'No board linked'}
               onSelect={value => choose(() => editors.handleSelectStatus(value))}
@@ -144,7 +150,7 @@ export function TicketEditTray({ ticket }: TicketEditTrayProps): ReactElement {
                 return {
                   value: option.value,
                   label: mark?.label ?? option.label,
-                  ...(mark ? { leading: <PriorityBars priority={mark} /> } : {}),
+                  leading: <TicketPriorityIcon priority={option.value} />,
                 };
               })}
               selected={ticket.selectedPriority}
