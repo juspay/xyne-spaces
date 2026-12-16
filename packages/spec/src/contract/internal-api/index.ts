@@ -1,4 +1,4 @@
-import { defineAuth, route } from '../../core/api-route.js';
+import { defineAuth, defineRouteNames, route } from '../../core/api-route.js';
 import { auth } from './auth/index.js';
 import { meetBot } from './meet-bot/index.js';
 import { orgMembers } from './org-members/index.js';
@@ -30,3 +30,10 @@ export const internalAuth = defineAuth(internalApi, {
   // The bot's key and the session's callback token: the controllers' access check (meetBotSession).
   meetBot: { status: 'public', livekit: 'public' },
 });
+
+/**
+ * Every internal route's name, `internalApi.` + its path in `internalApi`
+ * (`internalApi.ysweet.validate`): what its manifest rule names it by. The prefix keeps these apart
+ * from the API's own `internal.*` routes.
+ */
+export const internalRouteNames = defineRouteNames(internalApi, 'internalApi.');

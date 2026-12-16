@@ -14,6 +14,10 @@ export interface ClientManifestFieldRule {
  * A rule names its fields one of two ways. `plaintextFields` (Zero mutators): the fields sent as
  * plaintext; the client encrypts every other non-empty top-level string. `fields` (older
  * rules): each field's treatment; a field it does not name is sent as it is.
+ *
+ * `skipTransform` (REQUEST rules only; absent = false): the route does not go through the
+ * encryption service, so the client sends the body as it is and encrypts nothing, whatever
+ * `plaintextFields` / `fields` say. MUTATOR rules ignore it.
  */
 export interface ClientManifestRule {
   type: 'REQUEST' | 'MUTATOR';
@@ -21,6 +25,7 @@ export interface ClientManifestRule {
   revision: number;
   fields?: Record<string, ClientManifestFieldRule>;
   plaintextFields?: string[];
+  skipTransform?: boolean;
 }
 
 export interface ClientEncryptionManifest {

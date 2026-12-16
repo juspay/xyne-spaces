@@ -551,6 +551,9 @@ const envSchema = Joi.object({
   // How long the encrypted-fields config fetched from the encryption service is
   // cached before a background refresh; the rollout latency of a config change.
   ENCRYPTED_FIELDS_CACHE_TTL_MS: Joi.number().integer().min(1000).default(15 * 60 * 1000),
+  // How long the client manifests' REQUEST rules (which API skips transform-request) are cached
+  // before a background refresh; the rollout latency of a manifest change.
+  REQUEST_RULES_CACHE_TTL_MS: Joi.number().integer().min(1000).default(5 * 60 * 1000),
   ENC_ORG_PROVISION: Joi.boolean().default(false),
   ENC_WORKSPACE_PROVISION: Joi.boolean().default(false),
   SECRETS_VAULT_CACHE_TTL_MS: Joi.number().integer().min(0).default(5 * 60 * 1000),
@@ -1532,6 +1535,7 @@ export const config = {
     enableStorageDecryption: envVars.ENABLE_STORAGE_DECRYPTION as boolean,
     storageFileChunkSize: envVars.STORAGE_FILE_CHUNK_SIZE as number,
     encryptedFieldsCacheTtlMs: envVars.ENCRYPTED_FIELDS_CACHE_TTL_MS as number,
+    requestRulesCacheTtlMs: envVars.REQUEST_RULES_CACHE_TTL_MS as number,
     orgProvisionEnabled: envVars.ENC_ORG_PROVISION as boolean,
     workspaceProvisionEnabled: envVars.ENC_WORKSPACE_PROVISION as boolean,
   },

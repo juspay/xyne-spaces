@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 // Imports the BUILT output on purpose, like the other tests here.
-import { clientEncryptsField, encryptBodyWithRule, findRequestRule } from '../dist/crypto/manifest-encrypt.js';
+import { clientEncryptsField, encryptBodyWithRule, encryptFormDataWithRule, findRequestRule, ruleSkipsTransform } from '../dist/crypto/manifest-encrypt.js';
 
 const encrypt = async value => `CEK(${value})`;
 
@@ -40,4 +40,52 @@ test('where two routes match, the rule with the more specific one is found, what
   assert.equal(findRequestRule(manifest, 'GET', '/a/b/c').value, 'GET /a/b/:y');
   assert.equal(findRequestRule(manifest, 'GET', '/a/z/c').value, 'GET /a/:x/c');
   assert.equal(findRequestRule(manifest, 'GET', '/a/z/q').value, 'GET /a/:x/:y');
+});
+
+test('a skipTransform REQUEST rule sends the body as it is, whatever plaintextFields says', async () => {
+  const calls = [];
+  const spy = async (value, field) => { calls.push(field); return `CEK(${value})`; };
+  for (const extra of [{ plaintextFields: [] }, { plaintextFields: ['id'] }, {}]) {
+    const rule = { type: 'REQUEST', value: 'POST /skip', revision: 1, skipTransform: true, ...extra };
+    const input = { id: 'a', secret: 'b', nested: { c: 'd' } };
+    const { body, unknownKeys } = await encryptBodyWithRule(input, rule, spy);
+    assert.equal(body, input);
+    assert.deepEqual(body, { id: 'a', secret: 'b', nested: { c: 'd' } });
+    assert.deepEqual(unknownKeys, []);
+    assert.equal(clientEncryptsField(rule, 'secret'), false);
+    assert.equal(ruleSkipsTransform(rule), true);
+
+    const form = new FormData();
+    form.set('id', 'a');
+    form.set('secret', 'b');
+    const result = await encryptFormDataWithRule(form, rule, spy);
+    assert.deepEqual(result.unknownKeys, []);
+    assert.equal(form.get('secret'), 'b');
+  }
+  assert.deepEqual(calls, []);
+});
+
+test('skipTransform: false, absent, or on a MUTATOR rule leaves the normal rule behaviour', async () => {
+  for (const rule of [
+    { type: 'REQUEST', value: 'POST /x', revision: 1, plaintextFields: ['id'], skipTransform: false },
+    { type: 'REQUEST', value: 'POST /x', revision: 1, plaintextFields: ['id'] },
+    { type: 'MUTATOR', value: 'x.create', revision: 1, plaintextFields: ['id'], skipTransform: true },
+  ]) {
+    assert.equal(ruleSkipsTransform(rule), false);
+    const { body } = await encryptBodyWithRule({ id: 'a', secret: 'b' }, rule, encrypt);
+    assert.deepEqual(body, { id: 'a', secret: 'CEK(b)' });
+    const form = new FormData();
+    form.set('id', 'a');
+    form.set('secret', 'b');
+    await encryptFormDataWithRule(form, rule, encrypt);
+    assert.equal(form.get('secret'), 'CEK(b)');
+    assert.equal(form.get('id'), 'a');
+  }
+});
+
+test('a skipTransform rule is still found for its route; no rule is still undefined', () => {
+  const skip = { type: 'REQUEST', value: 'POST /uploads/:id', revision: 1, skipTransform: true, plaintextFields: [] };
+  const manifest = { schemaKey: 'default', version: 1, tag: 't', rules: [skip] };
+  assert.equal(findRequestRule(manifest, 'POST', '/api/uploads/u1'), skip);
+  assert.equal(findRequestRule(manifest, 'POST', '/other'), undefined);
 });

@@ -7,6 +7,7 @@ import {
   CLIENT_MANIFEST_STALE_CODE,
   findRequestRule,
   encryptBodyWithRule,
+  ruleSkipsTransform,
   encryptFormDataWithRule,
 } from '@xyne/shared';
 import type { ClientManifestRule } from '@xyne/shared';
@@ -86,6 +87,8 @@ async function encryptWithRule(
   config: ClientManifestRetryConfig,
   rule: ClientManifestRule,
 ): Promise<void> {
+  // A skipTransform route does not go through the encryption service: its body is sent as it is.
+  if (ruleSkipsTransform(rule)) return;
   const keyring = getEncryptionState().keyring!;
   const encrypt = (value: string, fieldName: string) => encryptField(value, keyring, fieldName);
 

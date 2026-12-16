@@ -127,6 +127,9 @@ export class DatabaseClient {
     // Warm the encrypted-fields snapshot so the first query never blocks on, or
     // fails because of, the encryption service. Fails boot loudly if it is unreachable.
     await getEncryptionProvider().getEncryptedFieldsConfig();
+    // Same for the client manifests' REQUEST rules, which gate every typed route (framework/api.ts):
+    // with API client encryption on, boot fails loudly if the encryption service is unreachable.
+    await getEncryptionProvider().getRequestRules();
 
     // DISABLED for now: the boot check that every column the encryption service encrypts, and
     // every one the Zero mutators treat as unreadable, is sealed for `db` too
