@@ -66,10 +66,22 @@ const MEET_CHAT_ANSWER_TTL_SECONDS = 12 * 60 * 60;
  * Earlier meetings on the same Meet link (a recurring meeting's occurrences) whose transcripts
  * an answer draws on, newest first: looked for among this many, since some have none.
  */
-const MEET_CHAT_EARLIER_MEETINGS = 5;
-const MEET_CHAT_EARLIER_CANDIDATES = 10;
+const MEET_CHAT_EARLIER_MEETINGS = 3;
+const MEET_CHAT_EARLIER_CANDIDATES = 6;
 /** An earlier meeting's sealed object larger than this is left out (base64 characters). */
 const MEET_CHAT_EARLIER_MAX_SEALED_CHARS = 4_000_000;
+/**
+ * A meeting's earlier meetings are found once and kept for its later questions: they cannot change
+ * while it runs. Kept this long, for this many meetings at once (in this process; ciphertext only).
+ */
+const MEET_CHAT_EARLIER_CACHE_MS = 30 * 60 * 1000;
+const MEET_CHAT_EARLIER_CACHE_MEETINGS = 50;
+const earlierMeetingsCache = new Map<string, { at: number; transcripts: SealedEarlierTranscript[] }>();
+
+/** Forgets every meeting's earlier meetings (tests). */
+export function forgetEarlierMeetings(): void {
+  earlierMeetingsCache.clear();
+}
 
 /**
  * How Xyne answers in a Meet's chat: about the meeting from the meeting (transcript and chat,
@@ -91,27 +103,57 @@ export const MEET_CHAT_ANSWER_SYSTEM_PROMPT = [
 /**
  * The sealed transcripts of up to MEET_CHAT_EARLIER_MEETINGS earlier meetings on this carrier's
  * Meet link, newest first, for the encryption service to open (each under its own call's key)
- * and fill in. Relayed as stored, never opened here; labelled by date only. Best effort: an
- * answer never fails for want of them.
+ * and fill in. Relayed as stored, never opened here; labelled by date only. Found on the
+ * meeting's first question and kept for the rest. Best effort: an answer never fails for want
+ * of them, and a failed lookup is tried again on the next question.
  */
 async function earlierMeetingTranscripts(
-  carrier: Parameters<typeof findEarlierMeetBotCarriers>[0],
+  carrier: Parameters<typeof findEarlierMeetBotCarriers>[0] & { externalId: string },
 ): Promise<SealedEarlierTranscript[]> {
+  const now = Date.now();
+  const cached = earlierMeetingsCache.get(carrier.externalId);
+  if (cached && now - cached.at < MEET_CHAT_EARLIER_CACHE_MS) return cached.transcripts;
   try {
-    const earlier = await findEarlierMeetBotCarriers(carrier, MEET_CHAT_EARLIER_CANDIDATES);
-    const found: SealedEarlierTranscript[] = [];
-    for (const call of earlier) {
-      if (found.length >= MEET_CHAT_EARLIER_MEETINGS) break;
-      if (isTranscriptUnlinked(call)) continue;
-      const sealed = await transcriptService.loadSealedTranscript(call.externalId).catch(() => null);
-      if (!sealed || sealed.sealed.length > MEET_CHAT_EARLIER_MAX_SEALED_CHARS) continue;
-      found.push({ callId: sealed.callId, sealed: sealed.sealed, label: `Meeting of ${meetingDate(call.startedAt)}` });
+    const transcripts = await findEarlierMeetingTranscripts(carrier);
+    for (const [key, entry] of earlierMeetingsCache) {
+      if (now - entry.at >= MEET_CHAT_EARLIER_CACHE_MS) earlierMeetingsCache.delete(key);
     }
-    return found;
+    if (earlierMeetingsCache.size >= MEET_CHAT_EARLIER_CACHE_MEETINGS) {
+      earlierMeetingsCache.delete(earlierMeetingsCache.keys().next().value as string);
+    }
+    earlierMeetingsCache.set(carrier.externalId, { at: now, transcripts });
+    return transcripts;
   } catch (error) {
     logger.warn('meet_chat_answer_earlier_meetings_failed', { error: error instanceof Error ? error.message : String(error) });
     return [];
   }
+}
+
+/**
+ * The lookup itself: the newest earlier meetings first, loaded in parallel a batch at a time
+ * (as many as are still missing), skipping any whose transcript was unlinked or is not there.
+ */
+async function findEarlierMeetingTranscripts(
+  carrier: Parameters<typeof findEarlierMeetBotCarriers>[0],
+): Promise<SealedEarlierTranscript[]> {
+  const candidates = (await findEarlierMeetBotCarriers(carrier, MEET_CHAT_EARLIER_CANDIDATES)).filter(
+    (call) => !isTranscriptUnlinked(call),
+  );
+  const found: SealedEarlierTranscript[] = [];
+  let next = 0;
+  while (found.length < MEET_CHAT_EARLIER_MEETINGS && next < candidates.length) {
+    const batch = candidates.slice(next, next + MEET_CHAT_EARLIER_MEETINGS - found.length);
+    next += batch.length;
+    const loaded = await Promise.all(
+      batch.map((call) => transcriptService.loadSealedTranscript(call.externalId).catch(() => null)),
+    );
+    batch.forEach((call, i) => {
+      const sealed = loaded[i];
+      if (!sealed || sealed.sealed.length > MEET_CHAT_EARLIER_MAX_SEALED_CHARS) return;
+      found.push({ callId: sealed.callId, sealed: sealed.sealed, label: `Meeting of ${meetingDate(call.startedAt)}` });
+    });
+  }
+  return found;
 }
 
 /** "Tue, 9 Dec 2026, 10:30 UTC": a meeting's start, for its heading in the prompt. */

@@ -53,7 +53,7 @@ jest.mock('@xyne/shared', () => ({
   TicketStatusV2: {},
 }));
 
-import { transcriptionAgentController } from './transcriptionAgentController';
+import { forgetEarlierMeetings, transcriptionAgentController } from './transcriptionAgentController';
 
 const session = (body: Record<string, unknown>) => transcriptionAgentController.callSessionAnswer('room-1', body);
 const body = { publicKey: 'pk', dispatchId: 'd-1', transitKeyVersion: 2 };
@@ -246,6 +246,7 @@ describe('POST /transcription-agent/:callId/meet-chat-answer', () => {
     redisIncr.mockResolvedValue(1);
     runLlmOnGatewayForAgent.mockResolvedValue('XT1.c2VhbGVk');
     findEarlierMeetBotCarriers.mockResolvedValue([]);
+    forgetEarlierMeetings();
   });
 
   it("relays the sealed ask to the gateway and the agent-sealed answer back, under the call's key", async () => {
@@ -258,7 +259,7 @@ describe('POST /transcription-agent/:callId/meet-chat-answer', () => {
     expect(task.earlierTranscripts).toEqual([]);
   });
 
-  it("relays up to 5 earlier meetings' sealed transcripts on the same Meet link, newest first, unopened", async () => {
+  it("relays up to 3 earlier meetings' sealed transcripts on the same Meet link, newest first, unopened", async () => {
     const earlier = (n: number, metadata: unknown = {}) => ({
       id: `c-e${n}`,
       externalId: `room-e${n}`,
@@ -281,9 +282,11 @@ describe('POST /transcription-agent/:callId/meet-chat-answer', () => {
     );
     expect((await answer({ questionId: 'm-1', ask })).status).toBe(200);
     const task = runLlmOnGatewayForAgent.mock.calls[0][0];
-    expect(findEarlierMeetBotCarriers).toHaveBeenCalledWith(meetBotCall, 10);
-    expect(task.earlierTranscripts.map((t: { callId: string }) => t.callId)).toEqual(['room-e1', 'room-e4', 'room-e5', 'room-e6', 'room-e7']);
+    expect(findEarlierMeetBotCarriers).toHaveBeenCalledWith(meetBotCall, 6);
+    expect(task.earlierTranscripts.map((t: { callId: string }) => t.callId)).toEqual(['room-e1', 'room-e4', 'room-e5']);
     expect(loadSealedTranscript).not.toHaveBeenCalledWith('room-e2');
+    // Loaded a batch at a time, only as many as are still missing: e1, e3, e4, then e5.
+    expect(loadSealedTranscript.mock.calls.map(([id]) => id)).toEqual(['room-e1', 'room-e3', 'room-e4', 'room-e5']);
     expect(task.earlierTranscripts[0]).toEqual({ callId: 'room-e1', sealed: 'SEALED-room-e1', label: 'Meeting of Wed, 9 Dec 2026, 10:30 UTC' });
     expect(task.userPrompt).toBe(
       'Earlier meetings of this recurring meeting, newest first:\n{{xyne:earlier_transcripts:n0nce-n0nce-n0nce}}\n\n' +
@@ -291,12 +294,25 @@ describe('POST /transcription-agent/:callId/meet-chat-answer', () => {
     );
   });
 
-  it('still answers from this meeting when the earlier ones cannot be found', async () => {
+  it("finds a meeting's earlier meetings once, on its first question", async () => {
+    findEarlierMeetBotCarriers.mockResolvedValue([{ id: 'c-e1', externalId: 'room-e1', startedAt: new Date(), metadata: {} }]);
+    loadSealedTranscript.mockResolvedValue({ callId: 'room-e1', sealed: 'SEALED', nonce: 'other', stats: {} });
+    await answer({ questionId: 'm-1', ask });
+    await answer({ questionId: 'm-2', ask });
+    expect(findEarlierMeetBotCarriers).toHaveBeenCalledTimes(1);
+    expect(loadSealedTranscript).toHaveBeenCalledTimes(1);
+    expect(runLlmOnGatewayForAgent.mock.calls[1][0].earlierTranscripts).toHaveLength(1);
+  });
+
+  it('still answers from this meeting when the earlier ones cannot be found, and looks again next time', async () => {
     findEarlierMeetBotCarriers.mockRejectedValue(new Error('db down'));
     expect((await answer({ questionId: 'm-1', ask })).status).toBe(200);
     const task = runLlmOnGatewayForAgent.mock.calls[0][0];
     expect(task.earlierTranscripts).toEqual([]);
     expect(task.userPrompt).toBe('{{xyne:transcript:n0nce-n0nce-n0nce}}');
+    findEarlierMeetBotCarriers.mockResolvedValue([]);
+    await answer({ questionId: 'm-2', ask });
+    expect(findEarlierMeetBotCarriers).toHaveBeenCalledTimes(2);
   });
 
   it('is off unless MEET_CHAT_ANSWERS_ENABLED', async () => {
