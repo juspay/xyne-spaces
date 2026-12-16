@@ -106,6 +106,10 @@ A variant changes only when the team decides that Xyne's most used look should b
 `tooltip/index.tsx` (decided 16 Dec 2026, run log D1):
 - **Positioning and look props on `TooltipContent`.** shadcn's `TooltipContent` fixes its Positioner at `isolate z-50` and forwards only `side`, `sideOffset`, `align` and `alignOffset`, so a host can neither raise a tooltip above a `z-60` dialog nor tune collisions. It now also takes `positionerClassName` (merged after `isolate z-50`, so `z-60` wins), `collisionPadding` and `collisionAvoidance` (forwarded to the Positioner), plus `showArrow` (default `true`) and `arrowClassName` for the few tooltips drawn in popover colours. Every default is shadcn's, so a bare `TooltipContent` renders as generated. The dashboard's raised dialogs (`z-60`, `z-70`, `z-110`) and its `z-200` Combobox tooltip need this; the host's wrapper owns the numbers.
 
+`kbd/index.tsx` (decided 15 Dec 2026, run log D1):
+- **`variant`** adds a choice shadcn's Kbd doesn't have. **`default`** is shadcn's muted chip plus a `border border-border`: the look of the dashboard's bordered key caps (about 40 of its 90 key sites), for keys that are the content (menus' footers, help rows, the start page). Its tooltip rules (`in-data-[slot=tooltip-content]`) are kept and also drop the border (`border-transparent`), so a hint inside a dark tooltip stays a faint chip. **`ghost`** is no box at all: `[font-family:inherit] tabular-nums opacity-60`, the dim text of today's `ShortcutHint`, for shortcut annotations in tooltips, menu rows and buttons. Which one a site gets follows its role, not its look; the batch lists in the Kbd artifact say which.
+- The variant is also written to `data-variant`, and `kbdVariants` is exported so a host can reuse the class string.
+
 ### Xyne size edits
 
 A size is added only when the team decides Xyne needs one shadcn's scale lacks. Existing sizes stay shadcn's.
