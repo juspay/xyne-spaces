@@ -33,6 +33,7 @@ import {
   ArrowLeft,
   ArrowTurnDownRight,
   MaximizeTwoArrow,
+  MinimizeTwoArrow,
   LinkHorizontal,
   ExternalLinkSquare,
   LinkSlant,
@@ -1086,6 +1087,21 @@ export const ThreadMessages = ({
     );
   };
 
+  const canToggleThreadLayout =
+    !propConversationId &&
+    !!paramChannelId &&
+    !!paramConversationId &&
+    !paramTicketId &&
+    !simpleView &&
+    !isMobile &&
+    !isStandaloneWindow();
+
+  const handleOpenFullWidth = (): void => {
+    const params = new URLSearchParams(location.search);
+    params.set('focusThread', '1');
+    void navigate(`${location.pathname}?${params.toString()}${location.hash}`);
+  };
+
   // Icon actions sit muted at rest and come up to full strength on hover —
   // matches ConversationHeader's action row.
   const actionIconClass = 'text-muted-foreground hover:text-foreground';
@@ -1536,6 +1552,24 @@ export const ThreadMessages = ({
             </DropdownMenuContent>
           </DropdownMenu>
         </>
+      )}
+
+      {canToggleThreadLayout && (
+        <Tooltip content={isFocusedThread ? 'Show beside channel' : 'Open full width'}>
+          <Button
+            variant='ghost'
+            size='sm'
+            className={cn('h-7 w-7 rounded-lg', actionIconClass)}
+            onClick={isFocusedThread ? handleOpenInChannel : handleOpenFullWidth}
+            aria-label={isFocusedThread ? 'Show thread beside channel' : 'Open thread full width'}
+            data-track-category='THREAD_PANEL'
+            data-track-name={
+              isFocusedThread ? 'SHOW_THREAD_BESIDE_CHANNEL' : 'OPEN_THREAD_FULL_WIDTH'
+            }
+          >
+            {isFocusedThread ? <MinimizeTwoArrow size={16} /> : <MaximizeTwoArrow size={16} />}
+          </Button>
+        </Tooltip>
       )}
 
       {/* Close Button */}
