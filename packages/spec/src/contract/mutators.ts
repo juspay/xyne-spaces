@@ -1271,6 +1271,8 @@ export const mutatorContracts = {
       channelId: z.string(),
       conversationId: z.string().optional(),
       timestamp: z.number(),
+      claimedAttachmentIds: z.array(z.string()).optional(),
+      messageId: z.string().optional(),
     }),
   }),
 
