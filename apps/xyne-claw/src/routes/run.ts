@@ -2811,9 +2811,9 @@ async function processBoundTask(
           // Some claw-auth-executed direct tools are catalogued under "System
           // Tools" (source custom:*), so the user selects them by slug into
           // tools.custom rather than by name into tools.direct (e.g. webfetch).
-          // Honour that selection here via the tool's selectionKey so execution
-          // can stay in claw-auth (/mcp/call) while the picker shows it as a
-          // System Tool. See mcp/adapters/webfetch.ts in xyne-claw-auth.
+          // Honour that selection here via the tool's selectionKey; the tool runs
+          // in the MCP service through the data plane while the picker shows it
+          // as a System Tool. See xyne-claw-shared mcp/webfetch-tools.ts.
           const isCustomPick = toolSelectionKey ? allowedCustom.has(toolSelectionKey) : false;
           return isDirectPick || isGatewayPick || isCustomPick;
         }

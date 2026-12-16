@@ -82,7 +82,7 @@ export function ToolPickerDialog({ open, onOpenChange, initial, onSave }: Props)
 
   // Non-write MCP server tools grouped by source. Source key is the bare
   // server type (the `/tools/available` route strips the `mcp:` prefix), so
-  // e.g. webfetch lives under `claw-builtin`, github read tools under
+  // e.g. webfetch lives under `mcp-builtin`, github read tools under
   // `github`, etc. Write tools are surfaced separately in `filteredWriteTools`
   // above; we exclude their names here to avoid duplicate pills. Custom
   // (`custom:...`) sources have their own section already, so we skip those.
@@ -217,7 +217,7 @@ export function ToolPickerDialog({ open, onOpenChange, initial, onSave }: Props)
               </CategorySection>
             )}
 
-            {/* Non-write MCP server tools (e.g. claw-builtin:webfetch, github
+            {/* Non-write MCP server tools (e.g. mcp-builtin:webfetch, github
                 read-only tools). These were dropped in earlier v3 revisions —
                 only subagents/writeTools/custom were rendered, so any tool
                 synced from an MCP server but not flagged as write-tool was

@@ -161,7 +161,7 @@ export interface ClawCitation {
    *  falls back to the keyed registry. */
   iconUrl?: string;
   // For kind="collection-item" (KB tools: kb-search / kb-read-file /
-  // kb-get-chunks / kb-search-within-doc). The backend (kb-handlers.ts)
+  // kb-get-chunks / kb-search-within-doc). The backend (xyne-claw-shared spaces-tools/knowledge-base/handlers.ts)
   // populates `url` with a deep-link to the v2 file viewer; the other
   // fields are display metadata.
   collectionItemId?: string;

@@ -1,5 +1,6 @@
-import { validateDecideQuestions, WEB_EGRESS_JEV_QUESTIONS, webEgressJevContext, webEgressJevFinding, webEgressJevItem, type DecideQuestion, type DecideType, type WebEgressJudge } from "xyne-claw-shared";
+import { validateDecideQuestions, WEB_EGRESS_JEV_QUESTIONS, webEgressJevContext, webEgressJevFinding, webEgressJevItem, type DecideQuestion, type DecideType, type WebEgressJudge, type WebEgressKind } from "xyne-claw-shared";
 import { isCachedAnswer, xor, xorEnabled, type XorAnswer, type XorAsk, type XorQuestion, type XorRequest } from "./xor.js";
+import { currentDataPlaneRun } from "./data-plane.js";
 
 export type { DecideQuestion, DecideType };
 
@@ -172,24 +173,39 @@ export async function decideBatch(input: {
 }
 
 /**
- * Jev for every web egress check: web-search and deep-research here, webfetch through claw-auth
- * (/web-egress/judge). With XYNE_COLLEAGUE_CALL_XOR_API_KEY xor is called directly with that key,
+ * Jev for web-search's and deep-research's egress checks (webfetch's is judgeWebEgressInRun).
+ * With XYNE_COLLEAGUE_CALL_XOR_API_KEY xor is called directly with that key,
  * else on the usual path. Null (fail open) when xor is off or did not answer.
  */
 export const judgeWebEgress: WebEgressJudge = async (texts, kind, timeoutMs) => {
   const apiKey = process.env["XYNE_COLLEAGUE_CALL_XOR_API_KEY"]?.trim();
   if (!apiKey && !xorEnabled()) return null;
+  return askWebEgressJev(texts, kind, timeoutMs, apiKey ? (req: XorRequest) => xor({ ...req, apiKey }) : undefined);
+};
+
+/**
+ * Jev for a webfetch URL, which is the model's argument as ⟦ref⟧ markers: only through the run's
+ * data plane (xor.ts post → decideClassifier), which fills them; never the direct xor key, which
+ * would judge the marker. Null (fail open) outside a run or when the judge did not answer.
+ */
+export const judgeWebEgressInRun: WebEgressJudge = async (texts, kind, timeoutMs) => {
+  if (!currentDataPlaneRun() || !xorEnabled()) return null;
+  return askWebEgressJev(texts, kind, timeoutMs);
+};
+
+/** The web-egress questions over `texts`, through `ask` or the usual path; null when Jev did not answer. */
+async function askWebEgressJev(texts: string[], kind: WebEgressKind, timeoutMs: number, ask?: (req: XorRequest) => ReturnType<typeof xor>) {
   const result = await decideBatch({
     items: texts.map((t, i) => ({ id: `t${i}`, text: webEgressJevItem(t, kind) })),
     questions: WEB_EGRESS_JEV_QUESTIONS,
     context: webEgressJevContext(kind),
     purpose: "web-egress",
     signal: AbortSignal.timeout(timeoutMs),
-    ...(apiKey ? { ask: (req: XorRequest) => xor({ ...req, apiKey }) } : {}),
+    ...(ask ? { ask } : {}),
   });
   if (result.unavailable > 0) return null;
   return result.items.map((it) => webEgressJevFinding(it.answers));
-};
+}
 
 export function formatDecisions(questions: DecideQuestion[], result: DecideResult, maxRows = 60): string {
   const head = `xor-decide: ${result.items.length} item(s) × ${questions.length} question(s)` + (result.unavailable ? ` — ${result.unavailable} unavailable` : "");

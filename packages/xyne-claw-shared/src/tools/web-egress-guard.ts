@@ -329,18 +329,45 @@ export async function checkWebEgress(input: {
     // A URL's query is judged as a search too: "q=rahul sharma salary 42 lakh" scored 0.5 for PII as a URL, 0.87 as a search.
     const asked: Array<[string[], WebEgressKind]> = [[toJudge, kind]];
     if (queries.length > 0) asked.push([queries, "search"]);
-    const judged = await Promise.all(asked.map(([batch, batchKind]) => judge(batch, batchKind, config.jevTimeoutMs)));
-    if (judged.some((j) => !j)) {
-      // Fail open: the patterns already passed, and a Jev outage must not take the tool down.
-      log.warn(`jev unavailable, allowing kind=${kind}${site}`);
-      return null;
-    }
-    const hit = judged.flatMap((j) => j!).find((f): f is WebEgressFinding => f !== null) ?? null;
-    if (hit && config.jevMode === "log") log.info(`jev finding not enforced (log mode) kind=${kind}${site} rule="${hit.rule}"`);
-    if (config.jevMode === "block") finding = hit;
+    finding = await jevFinding(asked, judge, config, kind, site);
   }
   if (!finding) return null;
 
   log.warn(`BLOCK kind=${kind}${site} category="${finding.category}" rule="${finding.rule}"`);
   return refusal(kind, finding);
+}
+
+/**
+ * Jev alone, for texts that hold ⟦ref⟧ markers the judge's lane fills (a webfetch URL in the
+ * runtime): the patterns can't read a marker, so they run where the URL is filled (the MCP
+ * service, mcp/webfetch.ts). The reason to refuse, or null; fails open like checkWebEgress.
+ */
+export async function judgeWebEgressOnly(input: {
+  kind: WebEgressKind;
+  texts: string[];
+  judge: WebEgressJudge;
+  config?: WebEgressConfig | undefined;
+}): Promise<string | null> {
+  const config = input.config ?? webEgressConfig();
+  const texts = input.texts.filter((t) => t.trim().length > 0);
+  if (texts.length === 0 || config.jevMode === "off") return null;
+  const hit = await jevFinding([[texts, input.kind]], input.judge, config, input.kind, "");
+  if (!hit) return null;
+  log.warn(`BLOCK kind=${input.kind} category="${hit.category}" rule="${hit.rule}"`);
+  return refusal(input.kind, hit);
+}
+
+/**
+ * Jev over each batch: the finding to enforce, or null (none, log mode, or Jev unavailable). It
+ * fails open: the patterns already passed, and a Jev outage must not take the tool down.
+ */
+async function jevFinding(asked: Array<[string[], WebEgressKind]>, judge: WebEgressJudge, config: WebEgressConfig, kind: WebEgressKind, site: string): Promise<WebEgressFinding | null> {
+  const judged = await Promise.all(asked.map(([batch, batchKind]) => judge(batch, batchKind, config.jevTimeoutMs)));
+  if (judged.some((j) => !j)) {
+    log.warn(`jev unavailable, allowing kind=${kind}${site}`);
+    return null;
+  }
+  const hit = judged.flatMap((j) => j!).find((f): f is WebEgressFinding => f !== null) ?? null;
+  if (hit && config.jevMode === "log") log.info(`jev finding not enforced (log mode) kind=${kind}${site} rule="${hit.rule}"`);
+  return config.jevMode === "block" ? hit : null;
 }

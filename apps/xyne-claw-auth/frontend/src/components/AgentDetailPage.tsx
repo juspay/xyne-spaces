@@ -2274,7 +2274,7 @@ function AgentConfigEditor({ agent, userId, onSave, readOnly = false }: { agent:
                 ))}
               </CollapsibleSection>
             )}
-            {/* Non-write MCP server tools (e.g. claw-builtin:webfetch, github
+            {/* Non-write MCP server tools (e.g. mcp-builtin:webfetch, github
                 read-only tools). The "Direct Tools" section above only renders
                 writeTools, which silently drops every read-only MCP tool from
                 the picker. Read groups computed in the outer IIFE. */}

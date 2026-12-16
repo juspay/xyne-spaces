@@ -77,7 +77,7 @@ describe("MCP agent tool allow-set matcher", () => {
   });
 
   it("allows persisted custom/System tool slugs through selectionKey", () => {
-    expect(allowed({ custom: ["webfetch"] }, "claw-builtin", "Built-in", { name: "webfetch", selectionKey: "webfetch" })).toBe(true);
+    expect(allowed({ custom: ["webfetch"] }, "mcp-builtin", "Built-in", { name: "webfetch", selectionKey: "webfetch" })).toBe(true);
   });
 
   it("matches normalized case and underscore variants", () => {

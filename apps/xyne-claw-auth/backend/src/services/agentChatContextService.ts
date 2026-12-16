@@ -555,7 +555,7 @@ async function resolveFileSection(item: AttachedContextRef): Promise<ResolvedCon
  *  ask-ai v2 picker. Same shape as resolveCollectionSection — the `id` works
  *  as a `collectionId` arg to kb-list-files/kb-search/kb-read-file exactly
  *  like a root collection id does, since folders are collection-tree nodes
- *  too. buildVespaScope (kb-handlers.ts) is what actually handles the
+ *  too. buildVespaScope (xyne-claw-shared spaces-tools/knowledge-base/handlers.ts) is what actually handles the
  *  root-vs-folder distinction when kb-search turns this into a Vespa filter
  *  — Vespa's collectionId filter only ever matches a doc's ROOT collection,
  *  so a folder id there expands to explicit docIds instead. */

@@ -1,18 +1,15 @@
 /**
  * Knowledge Base MCP tool DEFINITIONS for the claw agent runtime.
  *
- * These tools are advertised to the LLM under the `xyne-spaces` server when
- * the running agent has at least one AgentCollection grant. Handlers are NOT
- * defined here — they run inline in routes/mcp.ts's `/mcp/call` handler so
- * they have direct access to claw-auth's Prisma DB (to read the agent's KB
- * scope) and the calling user's spaces auth context (to re-verify access).
+ * claw-auth lists these under the `knowledge-base` server when the running agent has a KB
+ * scope. The handlers (handlers.ts) run in the MCP service as a Spaces server, for the data
+ * plane only (servers.ts).
  *
  * Every KB tool is read-only. Write access (uploads, deletes, sharing) lives
  * exclusively in the spaces UI; the LLM is intentionally read-only against
  * the user's KB.
  */
 
-import type { McpToolInfo } from "./types.js";
 
 export const KB_TOOL_NAMES = [
   "kb-list-resources",
@@ -25,7 +22,23 @@ export const KB_TOOL_NAMES = [
 
 export type KbToolName = (typeof KB_TOOL_NAMES)[number];
 
-export const KB_TOOLS: McpToolInfo[] = [
+/** The agent's KB scope as claw-auth names it for a call: the launch's XYNE_KB_SCOPE (launch.ts). */
+export interface KbScope {
+  kbScope: "COLLECTIONS" | "USER";
+  grants: Array<{ collectionId: string; fileId: string | null }>;
+}
+
+export function kbScopeEnv(scope: KbScope): string {
+  return JSON.stringify(scope);
+}
+
+export interface KbTool {
+  name: KbToolName;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
+export const KB_TOOLS: KbTool[] = [
   {
     name: "kb-list-resources",
     description:

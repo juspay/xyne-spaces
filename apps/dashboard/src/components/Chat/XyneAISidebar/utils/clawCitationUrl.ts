@@ -96,7 +96,7 @@ export function buildClawCitationUrl(citation: ClawCitation): string | null {
   }
 
   // KB tools attach `url` directly (built server-side via deepLinkForFile in
-  // kb-handlers.ts), so just forward it. If url is missing, the backend
+  // xyne-claw-shared spaces-tools/knowledge-base/handlers.ts), so just forward it. If url is missing, the backend
   // couldn't build a full v2 file-viewer path (e.g. workspace-scoped
   // collection without projectId/channelId) — fall through to null and the
   // chip renders without a link.

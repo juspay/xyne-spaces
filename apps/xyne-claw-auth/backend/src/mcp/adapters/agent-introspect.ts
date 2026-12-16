@@ -1,7 +1,7 @@
 /**
  * Agent-config introspection tools — read-only, claw-auth-executed (no upstream
  * connector / no credentials). Surfaced under the synthetic `claw-builtin`
- * server type alongside webfetch, and catalogued as System Tools
+ * server type with the orchestrator, and catalogued as System Tools
  * (source `custom:agent-introspect`) so an agent opts in by selecting them into
  * `config.tools.custom[]`. Execution is handled inline in /mcp/call.
  *
@@ -14,6 +14,7 @@
 import { prisma } from "../../db.js";
 import type { McpToolInfo } from "../types.js";
 import { AGENT_INTROSPECT_TOOL_DEFS } from "xyne-claw-shared";
+import { WEBFETCH_SERVER_NAME } from "xyne-claw-shared/mcp/webfetch-tools";
 
 import { createLogger } from "../../logger.js";
 import { findAgents, INDEX_KINDS, type IndexKind } from "../../services/agent-index/index.js";
@@ -25,11 +26,16 @@ const log = createLogger("agent-introspect");
 
 // Slugs MUST match the `tools` rows seeded by the add_agent_introspect_tools
 // migration AND the customGroups slug the frontend writes into tools.custom[]
-// AND the runtime selectionKey gate. Keep name === selectionKey (like webfetch).
+// AND the runtime selectionKey gate. Keep name === selectionKey.
 // Definitions live in the shared registry (single source of truth — the same
 // catalog bootstrap-tools seeds into the `tool` table so the Toolbox picker
 // can offer them). This adapter derives its wire shape from those defs and
 // owns ONLY the execution handlers below.
+/** claw-auth's own tools' server: introspection and the orchestrator (routes/mcp.ts). */
+export const BUILTIN_SERVER_TYPE = "claw-builtin";
+/** The same group webfetch is listed in, so the tools' names don't change. */
+export const BUILTIN_SERVER_NAME = WEBFETCH_SERVER_NAME;
+
 export const AGENT_INTROSPECT_TOOLS: McpToolInfo[] = AGENT_INTROSPECT_TOOL_DEFS.map((d) => ({
   name: d.slug,
   description: d.description,
