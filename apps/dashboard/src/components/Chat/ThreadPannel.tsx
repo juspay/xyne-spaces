@@ -24,6 +24,8 @@ import {
   ClipboardCheck,
   Hash,
   Lock,
+  PanelRightClose,
+  PanelRightOpen,
   // Disabled (LLM)
   // Tag as TagIcon,
   // Disabled (LLM)
@@ -59,6 +61,8 @@ import {
 import { AddToStreamMenuItem } from '../Streams/components/AddToStreamMenu/AddToStreamMenu';
 import { ChatInput } from './ChatInput';
 import { discussionTitleOf } from './ChatInput/ChatInput.utils';
+import { useThreadArtifacts } from '../../hooks/useThreadArtifacts';
+import { useThreadArtifactsPane } from '../../hooks/useThreadArtifactsPane';
 import { ThreadTitle } from './ThreadTitle/ThreadTitle';
 import { isUndecryptableMessage } from '../../utils/undecryptableMessage';
 import ThreadList from './ThreadList/ThreadList';
@@ -839,6 +843,8 @@ export const ThreadMessages = ({
     return title && !isUndecryptableMessage(title) ? title : '';
   }, [conversation?.title]);
   const canRenameThread = !!conversation && !conversation.ticketId && !isTicketThread;
+  useThreadArtifacts(conversation?.conversationId, conversation?.lastAgentActivityAt);
+  const threadArtifactsPane = useThreadArtifactsPane(conversation?.conversationId);
   const initialMessageSender = useUser(initialMessage?.senderId || '');
   // Disabled (LLM)
   // const setThreadTypes = useSetThreadTypes(derivedConversationId);
@@ -1100,6 +1106,18 @@ export const ThreadMessages = ({
     const params = new URLSearchParams(location.search);
     params.set('focusThread', '1');
     void navigate(`${location.pathname}?${params.toString()}${location.hash}`);
+  };
+
+  const showArtifactsButton = canToggleThreadLayout && threadArtifactsPane.artifactCount > 0;
+  const artifactsPaneShown = isFocusedThread && threadArtifactsPane.isOpen;
+
+  const handleArtifactsClick = (): void => {
+    if (isFocusedThread) {
+      threadArtifactsPane.toggle();
+      return;
+    }
+    threadArtifactsPane.open();
+    handleOpenFullWidth();
   };
 
   // Icon actions sit muted at rest and come up to full strength on hover —
@@ -1552,6 +1570,24 @@ export const ThreadMessages = ({
             </DropdownMenuContent>
           </DropdownMenu>
         </>
+      )}
+
+      {showArtifactsButton && (
+        <Tooltip content={artifactsPaneShown ? 'Hide artifacts' : 'Show artifacts'}>
+          <Button
+            variant='ghost'
+            size='sm'
+            className={cn('h-7 gap-1.5 rounded-lg px-2 text-xs', actionIconClass)}
+            onClick={handleArtifactsClick}
+            aria-pressed={artifactsPaneShown}
+            aria-label={`${artifactsPaneShown ? 'Hide' : 'Show'} artifacts (${threadArtifactsPane.artifactCount})`}
+            data-track-category='THREAD_PANEL'
+            data-track-name={artifactsPaneShown ? 'HIDE_THREAD_ARTIFACTS' : 'SHOW_THREAD_ARTIFACTS'}
+          >
+            {artifactsPaneShown ? <PanelRightClose size={16} /> : <PanelRightOpen size={16} />}
+            Artifacts ({threadArtifactsPane.artifactCount})
+          </Button>
+        </Tooltip>
       )}
 
       {canToggleThreadLayout && (

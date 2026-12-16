@@ -18,6 +18,11 @@ import CanvasScreen from '../../Canvas/CanvasScreen';
 // import { ChannelSummary, ThreadSummary } from '../Summary';
 import { ThreadSummary } from '../Summary';
 import { ThreadMessages } from '../ThreadPannel';
+import ThreadArtifactsPane from '../ThreadArtifactsPane/ThreadArtifactsPane';
+import {
+  setThreadArtifactsNarrowLayout,
+  useThreadArtifactsPane,
+} from '../../../hooks/useThreadArtifactsPane';
 import { useZero } from '../../../hooks/useZero';
 import { ChannelScopeType, isDeskChannelType } from '@xyne/shared';
 import { useAuthContextValues } from '../../../hooks/useAuth';
@@ -38,6 +43,10 @@ import { channelTrackingMetadata } from '../../../services/Analytics/channelTrac
 interface ChatScreenContext {
   shouldStackThread?: boolean;
 }
+
+const FOCUS_THREAD_ARTIFACTS_LAYOUT_ID = 'focus-thread-artifacts';
+const FOCUS_THREAD_PANEL_ID = 'chat-focus-thread';
+const THREAD_ARTIFACTS_PANEL_ID = 'chat-thread-artifacts';
 
 const ChatView = (): ReactElement => {
   const chatViewContainerRef = useRef<HTMLDivElement>(null);
@@ -198,6 +207,8 @@ const ChatView = (): ReactElement => {
 
   const isThreadActive = !!conversationId;
   const isFocusThread = isThreadActive && searchParams.get('focusThread') === '1';
+  const threadArtifactsPane = useThreadArtifactsPane(isFocusThread ? conversationId : null);
+  const showThreadArtifacts = isFocusThread && threadArtifactsPane.isOpen && !!conversationId;
   const isProfileActive = !!userId;
   const isThreadProfileActive = isThreadActive && isProfileActive;
   // Deactivated-user profile: reached from Cmd+K's fallback when the target
@@ -231,6 +242,12 @@ const ChatView = (): ReactElement => {
   // ConversationPanelV2 in the same PanelGroup > Panel position regardless of
   // shouldStack. The flag only controls how the *secondary* panel is shown
   // (overlay vs side-by-side).
+  useEffect(() => {
+    if (isFocusThread && isSecondaryPanelMeasured) {
+      setThreadArtifactsNarrowLayout(isNarrowView);
+    }
+  }, [isFocusThread, isSecondaryPanelMeasured, isNarrowView]);
+
   const shouldStack = isNarrowView || shouldStackThreadFromParent;
 
   // Percentages — bare numbers are read as pixels by react-resizable-panels.
@@ -238,6 +255,7 @@ const ChatView = (): ReactElement => {
   const minConversationPannelSize = '25%';
   const defaultSecondaryPanelSize = '50%';
   const minSecondaryPanelSize = '40%';
+  const minArtifactsPanelSize = '30%';
 
   if (channelId === undefined) {
     void navigate('/chat', { replace: true });
@@ -290,13 +308,57 @@ const ChatView = (): ReactElement => {
   }
 
   if (isFocusThread && !isThreadProfileActive) {
+    const showArtifactsBeside = showThreadArtifacts && !isNarrowView;
     return (
       <div
         ref={chatViewContainerRef}
         data-component='ChatView'
         className={`w-full h-full overflow-hidden relative ${isInPanelWebview ? '' : 'rounded-2xl'}`}
       >
-        <Outlet />
+        <ResizableGroup
+          orientation='horizontal'
+          className='h-full'
+          autoSaveId={FOCUS_THREAD_ARTIFACTS_LAYOUT_ID}
+          panelIds={[
+            FOCUS_THREAD_PANEL_ID,
+            ...(showArtifactsBeside ? [THREAD_ARTIFACTS_PANEL_ID] : []),
+          ]}
+        >
+          <Panel
+            id={FOCUS_THREAD_PANEL_ID}
+            defaultSize={showArtifactsBeside ? defaultConversationPannelSize : '100%'}
+            minSize={minConversationPannelSize}
+          >
+            <div className='h-full'>
+              <Outlet />
+            </div>
+          </Panel>
+          {showArtifactsBeside && conversationId && (
+            <>
+              <Separator className='w-[2px] transition-colors cursor-col-resize flex items-center justify-center group'>
+                <div className='w-[2px] h-full bg-border group-hover:bg-primary group-active:bg-primary'></div>
+              </Separator>
+              <Panel
+                id={THREAD_ARTIFACTS_PANEL_ID}
+                defaultSize={defaultSecondaryPanelSize}
+                minSize={minArtifactsPanelSize}
+              >
+                <ThreadArtifactsPane
+                  conversationId={conversationId}
+                  onCollapse={threadArtifactsPane.close}
+                />
+              </Panel>
+            </>
+          )}
+        </ResizableGroup>
+        {showThreadArtifacts && isNarrowView && conversationId && (
+          <div className='absolute inset-0 bg-background z-10 rounded-2xl animate-slide-in-from-right'>
+            <ThreadArtifactsPane
+              conversationId={conversationId}
+              onCollapse={threadArtifactsPane.close}
+            />
+          </div>
+        )}
       </div>
     );
   }
