@@ -356,6 +356,7 @@ const ChatView = (): ReactElement => {
             <ThreadArtifactsPane
               conversationId={conversationId}
               onCollapse={threadArtifactsPane.close}
+              closeOnEscape
             />
           </div>
         )}

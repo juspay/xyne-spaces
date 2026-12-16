@@ -494,6 +494,7 @@ function WorkspacePaneInner({
 
   return (
     <div
+      data-maximized={maximized || undefined}
       className={cn(
         'flex min-w-0 flex-col border-l border-border bg-background',
         maximized ? 'fixed inset-0 z-50 h-screen w-screen border-l-0' : 'h-full w-full',

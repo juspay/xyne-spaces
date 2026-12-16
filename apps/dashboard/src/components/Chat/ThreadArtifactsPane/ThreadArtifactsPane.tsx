@@ -1,6 +1,7 @@
-import { Suspense, lazy, memo, useEffect, useMemo, type ReactElement } from 'react';
+import { Suspense, lazy, memo, useEffect, useMemo, useRef, type ReactElement } from 'react';
 import type { WorkspaceOpenRequest } from '../../AIScreen/Workspace/WorkspacePane';
 import { DelayedSpinner } from '../../ui/DelayedSpinner';
+import { useShortcut } from '../../../shortcuts';
 import {
   consumeNewThreadArtifact,
   useThreadArtifactsPane,
@@ -15,10 +16,19 @@ const WorkspacePane = lazy(() =>
 
 const ARTIFACTS_OPEN_REQUEST: WorkspaceOpenRequest = { seq: 0, tab: 'artifacts' };
 
+const OVERLAY_SELECTOR =
+  '[role="dialog"],[role="menu"],[role="listbox"],[data-radix-popper-content-wrapper]';
+
+const isFocusInOverlay = (): boolean =>
+  document.activeElement instanceof HTMLElement &&
+  !!document.activeElement.closest(OVERLAY_SELECTOR);
+
 const ThreadArtifactsPane = ({
   conversationId,
   onCollapse,
+  closeOnEscape = false,
 }: ThreadArtifactsPaneProps): ReactElement => {
+  const containerRef = useRef<HTMLDivElement>(null);
   const { newArtifact } = useThreadArtifactsPane(conversationId);
   const openRequest = useMemo<WorkspaceOpenRequest>(
     () =>
@@ -38,8 +48,22 @@ const ThreadArtifactsPane = ({
     [conversationId, pendingSeq],
   );
 
+  useShortcut('escape', onCollapse, {
+    scope: 'global',
+    enabled: closeOnEscape,
+    description: 'Close artifacts',
+    when: event =>
+      !event.defaultPrevented &&
+      !isFocusInOverlay() &&
+      !containerRef.current?.querySelector('[data-maximized]'),
+  });
+
   return (
-    <div data-component='ThreadArtifactsPane' className='h-full w-full bg-background'>
+    <div
+      ref={containerRef}
+      data-component='ThreadArtifactsPane'
+      className='h-full w-full bg-background'
+    >
       <Suspense fallback={<DelayedSpinner className='flex h-full items-center justify-center' />}>
         <WorkspacePane
           conversationId={conversationId}
