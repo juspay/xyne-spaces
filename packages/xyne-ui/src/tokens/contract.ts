@@ -19,6 +19,8 @@ export const REQUIRED_TOKENS = {
   "--color-muted-foreground": "quiet text",
   "--color-accent": "highlighted rows and items",
   "--color-accent-foreground": "text on accent",
+  "--color-popover": "Toaster surface",
+  "--color-popover-foreground": "Toaster text",
   "--color-destructive": "destructive Button tint and text; invalid state",
   "--color-border": "outline Button border; default border color",
   "--color-input": "form control borders",

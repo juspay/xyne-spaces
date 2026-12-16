@@ -65,6 +65,14 @@ shadcn writes a few classes that read a token directly, like `hover:bg-[color-mi
 
 Edited in `button/index.tsx`: the `secondary` hover (`--theme(--color-secondary)`, `--theme(--color-foreground)`) and the corners of `xs`, `sm`, `icon-xs` and `icon-sm` (`--theme(--radius-md)`).
 
+Edited in `sonner/index.tsx`: shadcn passes the toast's colors and corners as an inline `style` of `var(--popover)`, `var(--popover-foreground)`, `var(--border)` and `var(--radius)`. In a host whose tokens are bare numbers, `var(--popover)` is `0 0% 100%`, which is not a color, so the toast is transparent. Those four are now classes on the Toaster, `[--normal-bg:--theme(--color-popover)]!` and so on for `--normal-text`, `--normal-border` and `--border-radius`, merged with `cn()` so a host's own `className` adds to them. The `!` is needed: Sonner's own CSS sets the same variables on `[data-sonner-toaster][data-theme]`, which is more specific than a single class, and shadcn's inline style used to win over it. The inline `style` is gone, so a host's `style` prop no longer replaces the colors.
+
+### Edit to generated files: strict TypeScript
+
+shadcn's Sonner passes `theme as ToasterProps["theme"]`. `useTheme()` returns `string | undefined` and `ToasterProps["theme"]` includes `undefined`, so under `exactOptionalPropertyTypes` (on in this package) the assignment fails with TS2375. The cast is now `NonNullable<ToasterProps["theme"]>`; `theme` already defaults to `"system"`, so it never sees `undefined` at runtime. This kind of edit changes types only and never the rendered output.
+
+`next-themes` stays a dependency of the package, as shadcn generates it. Without a `ThemeProvider` its `useTheme()` returns no theme, so the Toaster falls back to `"system"` and the host passes `theme` itself (the dashboard reads its own `<html data-theme>`).
+
 ### Xyne variant edits
 
 A variant changes only when the team decides that Xyne's most used look should be the package's own. It still reads tokens only.
