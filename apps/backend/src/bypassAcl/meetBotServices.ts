@@ -338,3 +338,35 @@ export async function findXyneAutomaticUserId(workspaceId: string): Promise<stri
   );
   return bot?.id ?? null;
 }
+
+/**
+ * The bot's earlier carrier Calls for the same Google Meet (same link: a recurring meeting's
+ * occurrences share it), newest first, for "@xyne" answers that draw on earlier meetings. Only
+ * ones that ended, in the carrier's own workspace.
+ */
+export function findEarlierMeetBotCarriers(
+  carrier: Pick<DbCall, 'id' | 'workspaceId' | 'roomLink' | 'startedAt'>,
+  take: number,
+): Promise<Pick<DbCall, 'id' | 'externalId' | 'startedAt' | 'metadata'>[]> {
+  const { workspaceId, roomLink } = carrier;
+  if (!workspaceId || !roomLink) return Promise.resolve([]);
+  return inWorkspace(
+    ['Call'],
+    "meet bot: finds the earlier meetings on the same Meet link for an @xyne answer's context",
+    botScope(workspaceId),
+    async () =>
+      await db.call.findMany({
+        where: {
+          workspaceId,
+          callOrigin: CallOrigin.MEET_BOT,
+          roomLink,
+          id: { not: carrier.id },
+          startedAt: { lt: carrier.startedAt },
+          endedAt: { not: null },
+        },
+        orderBy: { startedAt: 'desc' },
+        take,
+        select: { id: true, externalId: true, startedAt: true, metadata: true },
+      }),
+  );
+}

@@ -64,6 +64,8 @@ export interface GatewayLlmTask {
   replyCanvas?: ReplyCanvas;
   /** The answer sealed for the transcription agent (runLlmOnGatewayForAgent). */
   replyValue?: { purpose: 'meet-chat-answer' };
+  /** Earlier meetings' sealed transcripts, with `transcript` (sealedEarlierTranscriptsPlaceholder). */
+  earlierTranscripts?: Array<{ callId: string; sealed: string; label: string }>;
 }
 
 interface GatewayRun {
@@ -309,6 +311,7 @@ async function deliver(task: GatewayLlmTask, run: GatewayRun): Promise<unknown> 
       ...(task.canvasRefs ? { canvasRefs: task.canvasRefs.refs, canvasRefNonce: task.canvasRefs.nonce } : {}),
       ...(task.replyCanvas ? { replyCanvas: task.replyCanvas } : {}),
       ...(task.replyValue ? { replyValue: task.replyValue } : {}),
+      ...(task.transcript && task.earlierTranscripts?.length ? { earlierTranscripts: task.earlierTranscripts } : {}),
     }));
   } catch (error) {
     throw run.fail('seal_request', errorMessage(error), {

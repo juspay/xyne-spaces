@@ -12,6 +12,8 @@ const enqueue = jest.fn();
 const redisSet = jest.fn();
 const redisIncr = jest.fn();
 const runLlmOnGatewayForAgent = jest.fn();
+const findEarlierMeetBotCarriers = jest.fn();
+const loadSealedTranscript = jest.fn();
 
 jest.mock('@/database/client', () => ({ DatabaseClient: { getInstance: jest.fn() } }));
 jest.mock('@/database/repositories', () => ({
@@ -30,6 +32,7 @@ jest.mock('@/services/callAi/gatewayLlm', () => ({ isGatewayLlmEnabled: () => tr
 jest.mock('@/services/callLlmRetry', () => ({
   newSealedTranscriptNonce: () => 'n0nce-n0nce-n0nce',
   sealedTranscriptPlaceholder: (t: { nonce: string }) => `{{xyne:transcript:${t.nonce}}}`,
+  sealedEarlierTranscriptsPlaceholder: (t: { nonce: string }) => `{{xyne:earlier_transcripts:${t.nonce}}}`,
   resolveSummaryModel: () => 'fast-model',
 }));
 jest.mock('@/queues/warmUserRegistryQueue', () => ({ computeSttHintNames: jest.fn(), STT_HINT_NAMES_REDIS_KEY: 'k' }));
@@ -37,6 +40,8 @@ jest.mock('@/services/callEncryptionService', () => ({
   callEncryptionService: { credentialsForAgent, credentialsForVoiceAgent, sealKeyForAgent, isUsableAgentPublicKey: () => true },
 }));
 jest.mock('@/bypassAcl/callServices', () => ({ pinCallEncryptionKeyVersion: jest.fn() }));
+jest.mock('@/bypassAcl/meetBotServices', () => ({ findEarlierMeetBotCarriers }));
+jest.mock('@/services/transcriptService', () => ({ transcriptService: { loadSealedTranscript } }));
 jest.mock('./ticketController', () => ({ TicketController: jest.fn() }));
 jest.mock('@/config/env', () => ({ config: mockConfig }));
 jest.mock('@/services/encryption', () => ({ getEncryptionProvider: () => ({ sealCallStorageKey }) }));
@@ -240,6 +245,7 @@ describe('POST /transcription-agent/:callId/meet-chat-answer', () => {
     redisSet.mockResolvedValue(true);
     redisIncr.mockResolvedValue(1);
     runLlmOnGatewayForAgent.mockResolvedValue('XT1.c2VhbGVk');
+    findEarlierMeetBotCarriers.mockResolvedValue([]);
   });
 
   it("relays the sealed ask to the gateway and the agent-sealed answer back, under the call's key", async () => {
@@ -249,6 +255,48 @@ describe('POST /transcription-agent/:callId/meet-chat-answer', () => {
     expect(task.replyValue).toEqual({ purpose: 'meet-chat-answer' });
     expect(task.userPrompt).toBe('{{xyne:transcript:n0nce-n0nce-n0nce}}');
     expect(task.workspaceId).toBe('ws-1');
+    expect(task.earlierTranscripts).toEqual([]);
+  });
+
+  it("relays up to 5 earlier meetings' sealed transcripts on the same Meet link, newest first, unopened", async () => {
+    const earlier = (n: number, metadata: unknown = {}) => ({
+      id: `c-e${n}`,
+      externalId: `room-e${n}`,
+      startedAt: new Date(Date.UTC(2026, 11, 10 - n, 10, 30)),
+      metadata,
+    });
+    findEarlierMeetBotCarriers.mockResolvedValue([
+      earlier(1),
+      earlier(2, { unlinkedTranscript: { url: null, by: 'u-1', at: 'x' } }),
+      earlier(3),
+      earlier(4),
+      earlier(5),
+      earlier(6),
+      earlier(7),
+      earlier(8),
+    ]);
+    // The second's transcript was unlinked and the third has none; the rest are relayed as stored.
+    loadSealedTranscript.mockImplementation(async (id: string) =>
+      id === 'room-e3' ? null : { callId: id, sealed: `SEALED-${id}`, nonce: 'other', stats: {} },
+    );
+    expect((await answer({ questionId: 'm-1', ask })).status).toBe(200);
+    const task = runLlmOnGatewayForAgent.mock.calls[0][0];
+    expect(findEarlierMeetBotCarriers).toHaveBeenCalledWith(meetBotCall, 10);
+    expect(task.earlierTranscripts.map((t: { callId: string }) => t.callId)).toEqual(['room-e1', 'room-e4', 'room-e5', 'room-e6', 'room-e7']);
+    expect(loadSealedTranscript).not.toHaveBeenCalledWith('room-e2');
+    expect(task.earlierTranscripts[0]).toEqual({ callId: 'room-e1', sealed: 'SEALED-room-e1', label: 'Meeting of Wed, 9 Dec 2026, 10:30 UTC' });
+    expect(task.userPrompt).toBe(
+      'Earlier meetings of this recurring meeting, newest first:\n{{xyne:earlier_transcripts:n0nce-n0nce-n0nce}}\n\n' +
+        'This meeting:\n{{xyne:transcript:n0nce-n0nce-n0nce}}',
+    );
+  });
+
+  it('still answers from this meeting when the earlier ones cannot be found', async () => {
+    findEarlierMeetBotCarriers.mockRejectedValue(new Error('db down'));
+    expect((await answer({ questionId: 'm-1', ask })).status).toBe(200);
+    const task = runLlmOnGatewayForAgent.mock.calls[0][0];
+    expect(task.earlierTranscripts).toEqual([]);
+    expect(task.userPrompt).toBe('{{xyne:transcript:n0nce-n0nce-n0nce}}');
   });
 
   it('is off unless MEET_CHAT_ANSWERS_ENABLED', async () => {
