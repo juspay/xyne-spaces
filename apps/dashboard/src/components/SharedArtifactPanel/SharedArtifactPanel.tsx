@@ -16,7 +16,7 @@ import { artifactKindIcon } from '../AIScreen/Workspace/artifactKinds';
 import { isWorkspacePagePlaying } from '../AIScreen/Workspace/AiBrowserItemView';
 import { PanelHome } from './PanelHome/PanelHome';
 import { PanelBrowserTab } from './PanelBrowserTab/PanelBrowserTab';
-import { PanelArtifactTab } from './PanelArtifactTab/PanelArtifactTab';
+import { PanelArtifactActions, PanelArtifactTab } from './PanelArtifactTab/PanelArtifactTab';
 import type { PanelTab, SharedArtifactPanelProps } from './SharedArtifactPanel.types';
 
 const TRACK = 'SHARED_ARTIFACT_PANEL';
@@ -130,6 +130,9 @@ function SharedArtifactPanelInner({
     [tabs, artifactsById],
   );
 
+  const activeArtifact =
+    activeTab?.kind === 'artifact' ? (artifactsById.get(activeTab.artifactId) ?? null) : null;
+
   const renderTab = (tab: PanelTab, shown: boolean): ReactElement => {
     if (tab.kind === 'home') {
       return (
@@ -193,6 +196,7 @@ function SharedArtifactPanelInner({
             <Plus className='size-4' />
           </ToolbarButton>
         </div>
+        <PanelArtifactActions artifact={activeArtifact} />
         <ToolbarButton
           label={maximized ? 'Restore panel' : 'Expand panel'}
           onClick={() => setMaximized(value => !value)}
