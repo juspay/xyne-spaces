@@ -1,0 +1,235 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { Globe, Home, Maximize2, Minimize2, PanelRightClose, Plus } from 'lucide-react';
+import { cn } from '../../utils/classNames';
+import { hostOf } from '../../utils/browserAddress';
+import { usePageCoverage } from '../../hooks/usePageCoverage';
+import { useSharedArtifactPanelTabs } from '../../hooks/useSharedArtifactPanelTabs';
+import { TabStrip, ToolbarButton, useFirstSeenOrder, useKeptAlive } from '../InAppBrowser';
+import type { StripTab } from '../InAppBrowser';
+import { DelayedSpinner } from '../ui/DelayedSpinner';
+import type { ConversationArtifact } from '../../services/XyneAI/XyneAIArtifactsService';
+import { useConversationArtifacts } from '../AIScreen/Workspace/useConversationArtifacts';
+import { useReviewGuide } from '../AIScreen/Workspace/useReviewGuide';
+import { registerArtifactCommentStore } from '../AIScreen/Workspace/artifactCommentStore';
+import { ViewerActionsProvider } from '../AIScreen/Workspace/viewerActions';
+import { artifactKindIcon } from '../AIScreen/Workspace/artifactKinds';
+import { isWorkspacePagePlaying } from '../AIScreen/Workspace/AiBrowserItemView';
+import { PanelHome } from './PanelHome/PanelHome';
+import { PanelBrowserTab } from './PanelBrowserTab/PanelBrowserTab';
+import { PanelArtifactTab } from './PanelArtifactTab/PanelArtifactTab';
+import type { PanelTab, SharedArtifactPanelProps } from './SharedArtifactPanel.types';
+
+const TRACK = 'SHARED_ARTIFACT_PANEL';
+const TAB_ICON = 'size-3.5 shrink-0 text-muted-foreground';
+
+function isLivePage(artifact: ConversationArtifact | undefined): boolean {
+  return artifact?.kind === 'PAGE' || artifact?.kind === 'LINK';
+}
+
+export function SharedArtifactPanel(props: SharedArtifactPanelProps): ReactElement {
+  return (
+    <ViewerActionsProvider>
+      <SharedArtifactPanelInner {...props} />
+    </ViewerActionsProvider>
+  );
+}
+
+function SharedArtifactPanelInner({
+  conversationId,
+  openRequest,
+  onCollapse,
+}: SharedArtifactPanelProps): ReactElement {
+  registerArtifactCommentStore();
+  const panel = useSharedArtifactPanelTabs(conversationId);
+  const { tabs, activeTab, openArtifact, prune } = panel;
+  const { artifacts, isLoading, isError } = useConversationArtifacts(conversationId);
+  const reviewGuide = useReviewGuide(artifacts);
+  const artifactsById = useMemo(
+    () => new Map(artifacts.map(artifact => [artifact.id, artifact] as const)),
+    [artifacts],
+  );
+
+  useEffect(() => {
+    if (isLoading || isError) return;
+    prune(new Set(artifactsById.keys()));
+  }, [artifactsById, isLoading, isError, prune]);
+
+  const requestSeq = openRequest?.seq ?? null;
+  const requestArtifactId = openRequest?.artifactId ?? null;
+  useEffect(() => {
+    if (requestSeq === null || !requestArtifactId) return;
+    openArtifact(requestArtifactId);
+  }, [requestSeq, requestArtifactId, openArtifact]);
+
+  const [maximized, setMaximized] = useState(false);
+  const coverage = usePageCoverage();
+  useEffect(() => {
+    if (!maximized) return undefined;
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape' && !coverage.isCovered()) setMaximized(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return (): void => window.removeEventListener('keydown', onKey);
+  }, [maximized, coverage]);
+
+  const playingTabs = useRef(new Set<string>());
+  const isPlaying = useCallback(
+    (tabId: string): boolean => {
+      if (playingTabs.current.has(tabId)) return true;
+      const tab = tabs.find(open => open.id === tabId);
+      return tab?.kind === 'artifact' && isWorkspacePagePlaying(tab.artifactId);
+    },
+    [tabs],
+  );
+
+  const keepsAlive = useCallback(
+    (tab: PanelTab): boolean =>
+      tab.kind === 'browser' ||
+      (tab.kind === 'artifact' && isLivePage(artifactsById.get(tab.artifactId))),
+    [artifactsById],
+  );
+  const alive = useKeptAlive(
+    tabs.filter(keepsAlive).map(tab => tab.id),
+    activeTab && keepsAlive(activeTab) ? activeTab.id : null,
+    isPlaying,
+    'every',
+  );
+  const kept = useFirstSeenOrder(
+    tabs.filter(tab => alive.has(tab.id)),
+    tab => tab.id,
+  );
+
+  const stripTabs = useMemo<StripTab[]>(
+    () =>
+      tabs.map(tab => {
+        if (tab.kind === 'home') {
+          return {
+            key: tab.id,
+            name: 'New tab',
+            tooltip: 'New tab',
+            icon: <Home className={TAB_ICON} />,
+          };
+        }
+        if (tab.kind === 'browser') {
+          const name = hostOf(tab.url ?? undefined) || 'New tab';
+          return {
+            key: tab.id,
+            name,
+            tooltip: tab.url ?? 'New tab',
+            icon: <Globe className={TAB_ICON} />,
+          };
+        }
+        const artifact = artifactsById.get(tab.artifactId);
+        return {
+          key: tab.id,
+          name: artifact?.title ?? 'Loading…',
+          tooltip: artifact?.title ?? 'Loading…',
+          icon: artifact ? artifactKindIcon(artifact.kind, TAB_ICON) : null,
+        };
+      }),
+    [tabs, artifactsById],
+  );
+
+  const renderTab = (tab: PanelTab, shown: boolean): ReactElement => {
+    if (tab.kind === 'home') {
+      return (
+        <PanelHome
+          artifacts={artifacts}
+          isLoading={isLoading}
+          isError={isError}
+          onOpenArtifact={artifactId => panel.openArtifact(artifactId, tab.id)}
+          onOpenBrowser={url => panel.openBrowser(url, tab.id)}
+        />
+      );
+    }
+    if (tab.kind === 'browser') {
+      return (
+        <PanelBrowserTab
+          tabId={tab.id}
+          url={tab.url}
+          shown={shown}
+          onUrlChange={url => panel.setBrowserUrl(tab.id, url)}
+          onPlayingChange={playing => {
+            if (playing) playingTabs.current.add(tab.id);
+            else playingTabs.current.delete(tab.id);
+          }}
+        />
+      );
+    }
+    const artifact = artifactsById.get(tab.artifactId);
+    if (!artifact) {
+      return <DelayedSpinner className='flex h-full items-center justify-center' />;
+    }
+    return <PanelArtifactTab artifact={artifact} shown={shown} reviewGuide={reviewGuide} />;
+  };
+
+  return (
+    <div
+      data-component='SharedArtifactPanel'
+      data-maximized={maximized || undefined}
+      className={cn(
+        'flex min-w-0 flex-col border-l border-border bg-background',
+        maximized ? 'fixed inset-0 z-50 h-screen w-screen border-l-0' : 'h-full w-full',
+      )}
+    >
+      <div className='flex h-11 shrink-0 items-center gap-1 border-b border-border px-2'>
+        <div className='flex min-w-0 flex-1 items-center gap-1'>
+          <TabStrip
+            tabs={stripTabs}
+            activeKey={activeTab?.id ?? null}
+            onSelect={panel.activate}
+            onClose={panel.close}
+            onReorder={panel.move}
+            label='Open items'
+            trackCategory={TRACK}
+            trackNames={{ select: 'TAB_SELECT', close: 'TAB_CLOSE' }}
+          />
+          <ToolbarButton
+            label='New tab'
+            onClick={panel.openHome}
+            trackCategory={TRACK}
+            trackName='TAB_NEW'
+          >
+            <Plus className='size-4' />
+          </ToolbarButton>
+        </div>
+        <ToolbarButton
+          label={maximized ? 'Restore panel' : 'Expand panel'}
+          onClick={() => setMaximized(value => !value)}
+          trackCategory={TRACK}
+          trackName={maximized ? 'PANEL_RESTORE' : 'PANEL_EXPAND'}
+        >
+          {maximized ? <Minimize2 className='size-4' /> : <Maximize2 className='size-4' />}
+        </ToolbarButton>
+        {onCollapse && !maximized ? (
+          <ToolbarButton
+            label='Close panel'
+            onClick={onCollapse}
+            trackCategory={TRACK}
+            trackName='PANEL_COLLAPSE'
+          >
+            <PanelRightClose className='size-4' />
+          </ToolbarButton>
+        ) : null}
+      </div>
+
+      <div className='relative min-h-0 flex-1 overflow-hidden'>
+        {kept.map(tab => (
+          <div
+            key={tab.id}
+            role='tabpanel'
+            className='absolute inset-0 min-h-0 min-w-0'
+            style={tab.id === activeTab?.id ? undefined : { visibility: 'hidden' }}
+          >
+            {renderTab(tab, tab.id === activeTab?.id)}
+          </div>
+        ))}
+        {activeTab && !alive.has(activeTab.id) ? (
+          <div key={activeTab.id} role='tabpanel' className='absolute inset-0 min-h-0 min-w-0'>
+            {renderTab(activeTab, true)}
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}

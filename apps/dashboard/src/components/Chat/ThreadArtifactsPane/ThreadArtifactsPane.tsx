@@ -1,5 +1,5 @@
 import { Suspense, lazy, memo, useEffect, useMemo, useRef, type ReactElement } from 'react';
-import type { WorkspaceOpenRequest } from '../../AIScreen/Workspace/WorkspacePane';
+import type { PanelOpenRequest } from '../../SharedArtifactPanel/SharedArtifactPanel.types';
 import { DelayedSpinner } from '../../ui/DelayedSpinner';
 import { useShortcut } from '../../../shortcuts';
 import {
@@ -8,13 +8,11 @@ import {
 } from '../../../hooks/useThreadArtifactsPane';
 import type { ThreadArtifactsPaneProps } from './ThreadArtifactsPane.types';
 
-const WorkspacePane = lazy(() =>
-  import('../../AIScreen/Workspace/WorkspacePane').then(module => ({
-    default: module.WorkspacePane,
+const SharedArtifactPanel = lazy(() =>
+  import('../../SharedArtifactPanel/SharedArtifactPanel').then(module => ({
+    default: module.SharedArtifactPanel,
   })),
 );
-
-const ARTIFACTS_OPEN_REQUEST: WorkspaceOpenRequest = { seq: 0, tab: 'artifacts' };
 
 const OVERLAY_SELECTOR =
   '[role="dialog"],[role="menu"],[role="listbox"],[data-radix-popper-content-wrapper]';
@@ -30,11 +28,8 @@ const ThreadArtifactsPane = ({
 }: ThreadArtifactsPaneProps): ReactElement => {
   const containerRef = useRef<HTMLDivElement>(null);
   const { newArtifact } = useThreadArtifactsPane(conversationId);
-  const openRequest = useMemo<WorkspaceOpenRequest>(
-    () =>
-      newArtifact
-        ? { seq: newArtifact.seq, tab: newArtifact.tab, openArtifactId: newArtifact.id }
-        : ARTIFACTS_OPEN_REQUEST,
+  const openRequest = useMemo<PanelOpenRequest | null>(
+    () => (newArtifact ? { seq: newArtifact.seq, artifactId: newArtifact.id } : null),
     [newArtifact],
   );
   const pendingSeq = newArtifact?.seq ?? null;
@@ -65,9 +60,8 @@ const ThreadArtifactsPane = ({
       className='h-full w-full bg-background'
     >
       <Suspense fallback={<DelayedSpinner className='flex h-full items-center justify-center' />}>
-        <WorkspacePane
+        <SharedArtifactPanel
           conversationId={conversationId}
-          appPane={null}
           openRequest={openRequest}
           onCollapse={onCollapse}
         />

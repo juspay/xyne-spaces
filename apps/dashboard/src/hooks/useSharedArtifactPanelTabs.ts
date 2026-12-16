@@ -1,0 +1,111 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type {
+  PanelTab,
+  PanelTabsState,
+} from '../components/SharedArtifactPanel/SharedArtifactPanel.types';
+import {
+  activateTab,
+  closePanelTab,
+  homeState,
+  movePanelTab,
+  newTabId,
+  openArtifactTab,
+  openBrowserTab,
+  openHomeTab,
+  pruneArtifactTabs,
+  readPanelTabs,
+  setBrowserTabUrl,
+  writePanelTabs,
+} from '../components/SharedArtifactPanel/SharedArtifactPanel.utils';
+
+interface ScopedTabs {
+  conversationId: string;
+  state: PanelTabsState;
+}
+
+export interface SharedArtifactPanelTabs {
+  tabs: PanelTab[];
+  activeTab: PanelTab | null;
+  openHome: () => void;
+  openArtifact: (artifactId: string, inTabId?: string) => void;
+  openBrowser: (url: string | null, inTabId?: string) => void;
+  setBrowserUrl: (tabId: string, url: string) => void;
+  activate: (tabId: string) => void;
+  close: (tabId: string) => void;
+  move: (tabId: string, toTabId: string) => void;
+  prune: (knownArtifactIds: ReadonlySet<string>) => void;
+}
+
+function initialTabs(conversationId: string): ScopedTabs {
+  return { conversationId, state: readPanelTabs(conversationId) ?? homeState(newTabId()) };
+}
+
+export function useSharedArtifactPanelTabs(conversationId: string): SharedArtifactPanelTabs {
+  const [scoped, setScoped] = useState<ScopedTabs>(() => initialTabs(conversationId));
+  const current = scoped.conversationId === conversationId ? scoped : initialTabs(conversationId);
+  if (current !== scoped) setScoped(current);
+
+  useEffect(() => {
+    writePanelTabs(current.conversationId, current.state);
+  }, [current.conversationId, current.state]);
+
+  const update = useCallback(
+    (change: (state: PanelTabsState) => PanelTabsState): void => {
+      setScoped(previous => {
+        if (previous.conversationId !== conversationId) return previous;
+        const state = change(previous.state);
+        return state === previous.state ? previous : { conversationId, state };
+      });
+    },
+    [conversationId],
+  );
+
+  const openHome = useCallback(() => update(state => openHomeTab(state, newTabId())), [update]);
+  const openArtifact = useCallback(
+    (artifactId: string, inTabId?: string) =>
+      update(state => openArtifactTab(state, artifactId, newTabId(), inTabId)),
+    [update],
+  );
+  const openBrowser = useCallback(
+    (url: string | null, inTabId?: string) =>
+      update(state => openBrowserTab(state, url, newTabId(), inTabId)),
+    [update],
+  );
+  const setBrowserUrl = useCallback(
+    (tabId: string, url: string) => update(state => setBrowserTabUrl(state, tabId, url)),
+    [update],
+  );
+  const activate = useCallback(
+    (tabId: string) => update(state => activateTab(state, tabId)),
+    [update],
+  );
+  const close = useCallback(
+    (tabId: string) => update(state => closePanelTab(state, tabId, newTabId())),
+    [update],
+  );
+  const move = useCallback(
+    (tabId: string, toTabId: string) => update(state => movePanelTab(state, tabId, toTabId)),
+    [update],
+  );
+  const prune = useCallback(
+    (knownArtifactIds: ReadonlySet<string>) =>
+      update(state => pruneArtifactTabs(state, knownArtifactIds, newTabId())),
+    [update],
+  );
+
+  const { tabs, activeId } = current.state;
+  const activeTab = useMemo(() => tabs.find(tab => tab.id === activeId) ?? null, [tabs, activeId]);
+
+  return {
+    tabs,
+    activeTab,
+    openHome,
+    openArtifact,
+    openBrowser,
+    setBrowserUrl,
+    activate,
+    close,
+    move,
+    prune,
+  };
+}
