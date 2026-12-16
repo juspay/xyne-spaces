@@ -1,24 +1,20 @@
 import type { ThemeName } from 'uniwind';
 
-import { mix } from './color';
 import { black, blue, coral, green, neutral, orange, purple, red, white } from './primitives';
-import { STATE_COLORS, type BaseValues, type DerivedRole, type RoleValues } from './roles';
+import type { RoleValues } from './roles';
 import type { ShadowValues } from './shape';
 
 export type ThemeMode = 'light' | 'dark';
 
-/** One mode of a theme: its base roles, any derived role it sets by hand, and its shadows. */
+/** One mode of a theme: a value for every role, and its shadows. */
 type ModeSpec = {
-  base: BaseValues;
-  /** A derived role set by hand instead of worked out, where design picked a value the mix doesn't reach. */
-  overrides?: Partial<Record<DerivedRole, string>>;
+  roles: RoleValues;
   shadows: ShadowValues;
 };
 
 /** Another theme states only what differs from the default; everything else is inherited. */
 type ModeChanges = {
-  base?: Partial<BaseValues>;
-  overrides?: Partial<Record<DerivedRole, string>>;
+  roles?: Partial<RoleValues>;
   shadows?: Partial<ShadowValues>;
 };
 
@@ -36,7 +32,7 @@ type Palette = {
 const DEFAULT: Palette = {
   variant: { light: 'light', dark: 'dark' },
   light: {
-    base: {
+    roles: {
       background: neutral[0],
       'background-secondary': neutral[100],
       foreground: neutral[900],
@@ -51,34 +47,22 @@ const DEFAULT: Palette = {
       border: neutral[200],
       separator: black[6],
       link: coral[600],
-      'field-background': neutral[100],
-      'field-foreground': neutral[900],
-      'field-placeholder': neutral[500],
-      'field-border': 'transparent',
       accent: coral[500],
       'accent-foreground': neutral[0],
       success: green[500],
-      'success-foreground': neutral[0],
       warning: orange[300],
-      'warning-foreground': neutral[900],
       danger: red[500],
-      'danger-foreground': neutral[0],
-      info: blue[550],
-      'info-foreground': neutral[0],
+      'success-soft': green[100],
+      'success-soft-foreground': green[700],
+      'warning-soft': orange[100],
+      'warning-soft-foreground': orange[700],
+      'info-soft': blue[50],
+      'info-soft-foreground': blue[550],
       /** Figma's light syntax colours. */
       'syntax-keyword': purple[700],
       'syntax-string': green[700],
       'syntax-function': blue[550],
       'syntax-type': orange[700],
-    },
-    // Design's text colours for these read better than the mix toward the page text.
-    overrides: {
-      'success-soft': green[100],
-      'success-soft-foreground': green[700],
-      'info-soft': blue[50],
-      'info-soft-foreground': blue[550],
-      'warning-soft': orange[100],
-      'warning-soft-foreground': orange[700],
     },
     shadows: {
       surface: '0px 1px 2px 0px rgba(0, 0, 0, 0.06), 0px 1px 1px 0px rgba(0, 0, 0, 0.04)',
@@ -89,7 +73,7 @@ const DEFAULT: Palette = {
     },
   },
   dark: {
-    base: {
+    roles: {
       background: neutral[900],
       'background-secondary': neutral[950],
       foreground: neutral[0],
@@ -111,33 +95,22 @@ const DEFAULT: Palette = {
       separator: white[8],
       /** Lifted to 6:1 on the dark page; the light side's coral is only 4:1 here. */
       link: coral[400],
-      'field-background': neutral[800],
-      'field-foreground': neutral[0],
-      'field-placeholder': neutral[500],
-      'field-border': 'transparent',
       accent: coral[500],
       'accent-foreground': neutral[0],
       success: green[500],
-      'success-foreground': neutral[0],
       warning: orange[300],
-      'warning-foreground': neutral[900],
       danger: red[500],
-      'danger-foreground': neutral[0],
-      info: blue[500],
-      'info-foreground': neutral[0],
+      'success-soft': green[900],
+      'success-soft-foreground': green[300],
+      'warning-soft': orange[900],
+      'warning-soft-foreground': orange[300],
+      'info-soft': blue[900],
+      'info-soft-foreground': blue[500],
       /** Figma has no dark syntax colours; these are the light ones' twins on the dark ramp. */
       'syntax-keyword': purple[300],
       'syntax-string': green[300],
       'syntax-function': blue[300],
       'syntax-type': orange[300],
-    },
-    overrides: {
-      'success-soft': green[900],
-      'success-soft-foreground': green[300],
-      'info-soft': blue[900],
-      'info-soft-foreground': blue[500],
-      'warning-soft': orange[900],
-      'warning-soft-foreground': orange[300],
     },
     shadows: {
       // A drop shadow barely shows on a dark page; a faint light edge does the job.
@@ -152,7 +125,7 @@ const DEFAULT: Palette = {
 /**
  * A theme built on the default: it names only what it changes. A brand
  * colour of its own would be `extendDefault({ light: 'ocean-light', dark:
- * 'ocean-dark' }, { light: { base: { accent } }, dark: { base: { accent } } })`,
+ * 'ocean-dark' }, { light: { roles: { accent } }, dark: { roles: { accent } } })`,
  * with its names added to `extraThemes`.
  */
 export function extendDefault(
@@ -160,8 +133,7 @@ export function extendDefault(
   changes: Record<ThemeMode, ModeChanges>,
 ): Palette {
   const merge = (mode: ThemeMode): ModeSpec => ({
-    base: { ...DEFAULT[mode].base, ...changes[mode].base },
-    overrides: { ...DEFAULT[mode].overrides, ...changes[mode].overrides },
+    roles: { ...DEFAULT[mode].roles, ...changes[mode].roles },
     shadows: { ...DEFAULT[mode].shadows, ...changes[mode].shadows },
   });
   return { variant, light: merge('light'), dark: merge('dark') };
@@ -170,23 +142,6 @@ export function extendDefault(
 const PALETTES = {
   default: DEFAULT,
 } satisfies Record<string, Palette>;
-
-/**
- * Every role for one mode: the base roles, then each state colour's
- * `-pressed` (12% toward its foreground), `-soft` (15% of it, see-through)
- * and `-soft-foreground` (78% of it toward the page's text), unless overridden.
- */
-export function resolveRoles(spec: ModeSpec): RoleValues {
-  const { base } = spec;
-  const derived = {} as Record<DerivedRole, string>;
-  for (const color of STATE_COLORS) {
-    derived[`${color}-pressed`] = mix(base[color], 0.88, base[`${color}-foreground`]);
-    derived[`${color}-soft`] = mix(base[color], 0.15, 'transparent');
-    derived[`${color}-soft-foreground`] = mix(base[color], 0.78, base.foreground);
-  }
-  derived.focus = base.accent;
-  return { ...base, ...derived, ...spec.overrides };
-}
 
 export type ThemeId = keyof typeof PALETTES;
 
@@ -219,7 +174,7 @@ export function resolveTheme(id: ThemeId, mode: ThemeMode): Theme {
     id,
     mode,
     variant: palette.variant[mode],
-    roles: resolveRoles(spec),
+    roles: spec.roles,
     shadows: spec.shadows,
   };
 }

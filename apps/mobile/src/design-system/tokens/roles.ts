@@ -5,8 +5,11 @@
  * their own.
  */
 
-/** Set by a theme, in light and dark. */
-export const BASE_ROLES = [
+/**
+ * Every role a theme sets, in light and dark: only the ones a screen uses. A
+ * screen that needs a new one adds it here and gives it a value in each mode.
+ */
+export const SEMANTIC_ROLES = [
   /** The page behind everything. */
   'background',
   /** A page of grouped cards, such as Settings: greyer than its cards in light, darker in dark. */
@@ -35,25 +38,24 @@ export const BASE_ROLES = [
   'separator',
   /** Tappable text, such as "Read more". */
   'link',
-  'field-background',
-  'field-foreground',
-  'field-placeholder',
-  'field-border',
   /** The brand colour, and the text on it. */
   'accent',
   'accent-foreground',
   /** Done, online, ready. */
   'success',
-  'success-foreground',
-  /** Under way or needing attention; also a mention of the viewer. */
+  /** Under way or needing attention. */
   'warning',
-  'warning-foreground',
   /** Destructive, blocked or urgent. */
   'danger',
-  'danger-foreground',
+  /** A quiet tint of a status, for a chip or a badge, and the text on it. */
+  'success-soft',
+  'success-soft-foreground',
+  /** Also a mention of the viewer. */
+  'warning-soft',
+  'warning-soft-foreground',
   /** Neutral information; also a mention of someone else. */
-  'info',
-  'info-foreground',
+  'info-soft',
+  'info-soft-foreground',
   /** A code block's keywords, strings, function names and type names. Comments are `muted`. */
   'syntax-keyword',
   'syntax-string',
@@ -61,28 +63,9 @@ export const BASE_ROLES = [
   'syntax-type',
 ] as const;
 
-/** The colours with states. Each gets `-pressed`, `-soft` and `-soft-foreground`. */
-export const STATE_COLORS = ['accent', 'success', 'warning', 'danger', 'info'] as const;
-
-export type StateColor = (typeof STATE_COLORS)[number];
-
-/** Worked out from the base roles by the generator; a theme may pin any of them. */
-export const DERIVED_ROLES = [
-  ...STATE_COLORS.flatMap(
-    color => [`${color}-pressed`, `${color}-soft`, `${color}-soft-foreground`] as const,
-  ),
-  /** Keyboard and accessibility focus: the accent. */
-  'focus',
-] as const;
-
-export const SEMANTIC_ROLES = [...BASE_ROLES, ...DERIVED_ROLES] as const;
-
-export type BaseRole = (typeof BASE_ROLES)[number];
-export type DerivedRole = (typeof DERIVED_ROLES)[number];
 export type SemanticRole = (typeof SEMANTIC_ROLES)[number];
 
-/** `Record`, not `Partial`: the default theme missing a base role is a compile error. */
-export type BaseValues = Record<BaseRole, string>;
+/** `Record`, not `Partial`: a theme missing a role is a compile error. */
 export type RoleValues = Record<SemanticRole, string>;
 
 /** Namespaced so these can share Uniwind's `light` and `dark` themes with classic design without either being able to collide with the other. */
