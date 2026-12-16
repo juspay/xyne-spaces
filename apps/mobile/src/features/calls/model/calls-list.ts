@@ -183,11 +183,21 @@ export function rowDetail(call: CallDisplayData): string {
     hour: 'numeric',
     minute: '2-digit',
   });
-  let status: string | null = call.duration;
+  let status: string | null = call.durationMs > 0 ? durationLabel(call.durationMs) : null;
   if (call.isMissed) status = 'Missed';
   else if (call.didNotAnswer) status = 'No answer';
   else if (call.isScheduled) status = 'Didn’t start';
   return status ? `${time} · ${status}` : time;
+}
+
+/** How long a call lasted: "40 s", "27 min", "1 h 5 min". */
+export function durationLabel(ms: number): string {
+  if (ms < 60_000) return `${Math.max(1, Math.round(ms / 1000))} s`;
+  const minutes = Math.round(ms / 60_000);
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest === 0 ? `${hours} h` : `${hours} h ${rest} min`;
 }
 
 /** How long a live call has been going: "Just started", "12 min", "1 h 5 min". */

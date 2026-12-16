@@ -18,7 +18,7 @@ export function CallsActions({ onNewCall }: CallsActionsProps): ReactElement {
   const onAccent = useCSSVariable(cssVar('accent-foreground')) as string;
 
   return (
-    <View className='flex-row gap-2 px-4 pt-2 pb-1'>
+    <View className='flex-row gap-2 px-4 pb-1 pt-5'>
       <Pressable
         accessibilityRole='button'
         onPress={() => {

@@ -4,6 +4,7 @@ import { describe, it } from 'node:test';
 import {
   buildCallsList,
   dayLabel,
+  durationLabel,
   elapsedLabel,
   isLiveNow,
   nextCallBadge,
@@ -193,8 +194,17 @@ describe('elapsedLabel', () => {
 
 describe('rowDetail', () => {
   it('says how the call went after its time', () => {
-    assert.match(rowDetail(call('a', { duration: '12m' })), / · 12m$/);
-    assert.match(rowDetail(call('b', { isMissed: true, duration: '12m' })), / · Missed$/);
+    assert.match(rowDetail(call('a', { durationMs: 12 * MIN })), / · 12 min$/);
+    assert.match(rowDetail(call('b', { isMissed: true, durationMs: 12 * MIN })), / · Missed$/);
     assert.match(rowDetail(call('c', { didNotAnswer: true })), / · No answer$/);
+  });
+});
+
+describe('durationLabel', () => {
+  it('reads seconds under a minute, then minutes, then hours', () => {
+    assert.equal(durationLabel(40_000), '40 s');
+    assert.equal(durationLabel(27 * MIN), '27 min');
+    assert.equal(durationLabel(65 * MIN), '1 h 5 min');
+    assert.equal(durationLabel(120 * MIN), '2 h');
   });
 });
