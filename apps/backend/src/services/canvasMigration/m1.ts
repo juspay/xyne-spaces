@@ -102,12 +102,21 @@ const plainText = (v: unknown): string[] =>
   : v && typeof v === 'object' ? Object.entries(v).flatMap(([k, x]) => (k === 'text' && typeof x === 'string' ? [x] : plainText(x)))
   : [];
 const textOf = (blocks: unknown[]) => plainText(blocks).join(' ').replace(/\s+/g, ' ').trim();
+// every key=value but the text, which textOf covers (the editor merges text runs)
+const valuesOf = (v: unknown, key = ''): string[] =>
+  Array.isArray(v) ? v.flatMap(x => valuesOf(x, key))
+  : v && typeof v === 'object' ? Object.entries(v).flatMap(([k, x]) => valuesOf(x, k))
+  : key === 'text' || key === 'content' ? [] : [`${key}=${JSON.stringify(v)}`];
 
-/** The editor round trip drops what it does not know (an unknown block type), and verify would pass on both sides. */
+/** The editor round trip drops what it does not know (an unknown block type or prop), and verify would pass on both sides. */
 function checkText(blocks: unknown[], step: Step): void {
   let why = 'the editor round trip changes the text of the blocks';
   try {
-    if (textOf(blocks) === textOf(editorShape(blocks))) return;
+    const shape = editorShape(blocks);
+    const kept = new Set(valuesOf(shape));
+    const lost = [...new Set(valuesOf(blocks).filter(v => !kept.has(v)).map(v => v.slice(0, v.indexOf('='))))];
+    if (lost.length) why = `the editor round trip drops values of ${lost.join(', ')}`;
+    else if (textOf(blocks) === textOf(shape)) return;
   } catch (error) {
     why = `the editor cannot convert the blocks: ${error instanceof Error ? error.message : String(error)}`;
   }
