@@ -437,6 +437,11 @@ export type TransformRequestInput<T> = TransitCaller & {
   mutator?: string;
   /** `{ <field>: [<fact names>] }` from the contract's sourceToDerived. */
   contractDerived?: Record<string, string[]>;
+  /**
+   * The contract's plaintext list in its exact form (`requestPathsOf` in @xyne/spec): the rule must
+   * list exactly these paths, or the request is refused.
+   */
+  contractPlaintext?: string[];
   /** Owner of the row the request writes: the workspace whose DEK its fields go under. */
   entityId?: string;
   entityType?: string;

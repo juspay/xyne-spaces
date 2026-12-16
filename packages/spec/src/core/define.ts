@@ -2,7 +2,8 @@
 // (`sourceToDerived`). Mutators, API routes and gateway answers are all written with it.
 import type { z } from 'zod';
 import type { Derivable, ExtractorName, ExtractorOutput } from './extractors.js';
-import { UnreadableString, isUnreadableSchema } from './unreadable-string.js';
+import { UnreadableString } from './unreadable-string.js';
+import { mapAtPath, parseRequestPath, requestPathsOf } from './request-paths.js';
 
 declare const encryptedBrand: unique symbol;
 /** A field value the client encrypts: the handler only ever sees it as ciphertext. */
@@ -43,7 +44,10 @@ export interface RequestContract<S extends z.ZodObject = z.ZodObject, D extends 
   kind: 'REQUEST';
   schema: S;
   sourceToDerived: D;
-  /** The fields the schema marks `unreadableString()`: handlers get them as `UnreadableString`, see `makeUnreadable`. */
+  /**
+   * The fields the schema marks `unreadableString()`, at any depth, as paths (`content`, `a.b.c`,
+   * `items[].text`; see request-paths.ts): handlers get them as `UnreadableString`, see `makeUnreadable`.
+   */
   unreadableFields: readonly string[];
 }
 
@@ -51,13 +55,13 @@ export function defineRequestContract<
   S extends z.ZodObject,
   const D extends SourceToDerived<FieldName<S>> = Record<never, never>,
 >(contract: { schema: S; sourceToDerived?: D }): RequestContract<S, D> {
+  const { unreadable, problems } = requestPathsOf(contract.schema);
+  if (problems.length > 0) throw new Error(`Request contract: ${problems.join('; ')}`);
   return {
     kind: 'REQUEST',
     schema: contract.schema,
     sourceToDerived: (contract.sourceToDerived ?? {}) as D,
-    unreadableFields: Object.entries(contract.schema.shape)
-      .filter(([, field]) => isUnreadableSchema(field))
-      .map(([name]) => name),
+    unreadableFields: unreadable,
   };
 }
 
@@ -90,6 +94,41 @@ type UnreadableFieldName<S extends z.ZodObject> = {
 /** `T` as an `UnreadableString`, keeping `null` / `undefined` as they are. */
 type Unreadable<T> = UnreadableString | Extract<T, null | undefined>;
 
+/** Whether the output type `O` has an `UnreadableString` anywhere inside (objects and arrays). */
+type HoldsUnreadable<O> = IsAny<O> extends true
+  ? false
+  : [NonNullable<O>] extends [UnreadableString]
+    ? true
+    : NonNullable<O> extends readonly (infer E)[]
+      ? HoldsUnreadable<E>
+      : NonNullable<O> extends object
+        ? true extends { [K in keyof NonNullable<O>]-?: HoldsUnreadable<NonNullable<O>[K]> }[keyof NonNullable<O>]
+          ? true
+          : false
+        : false;
+
+/**
+ * The value `I` (as sent) of a field whose output type is `O`, with the `unreadableString()` fields
+ * nested in it wrapped, as `makeUnreadable` wraps them. A field with none is `I` as it is.
+ */
+type NestedUnreadable<I, O> = IsAny<O> extends true
+  ? I
+  : [NonNullable<O>] extends [UnreadableString]
+    ? Unreadable<I>
+    : HoldsUnreadable<O> extends true
+      ? NonNullable<I> extends readonly (infer IE)[]
+        ? (NonNullable<O> extends readonly (infer OE)[] ? NestedUnreadable<IE, OE>[] : NonNullable<I>) | Extract<I, null | undefined>
+        : NonNullable<I> extends object
+          ?
+              | {
+                  [K in keyof NonNullable<I>]: K extends keyof NonNullable<O>
+                    ? NestedUnreadable<NonNullable<I>[K], NonNullable<O>[K]>
+                    : NonNullable<I>[K];
+                }
+              | Extract<I, null | undefined>
+          : I
+      : I;
+
 /**
  * The body as the client sends it (the schema's input type, before transforms such as
  * `'true'` → `true`), with the `unreadableString()` fields wrapped in `UnreadableString` so a handler
@@ -103,28 +142,35 @@ export type RequestBody<C> = C extends RequestContract<infer S, infer D>
         ? Unreadable<z.input<S>[K]>
         : K extends keyof D
           ? Encrypted<z.input<S>[K]>
-          : z.input<S>[K];
+          : K extends keyof z.output<S>
+            ? NestedUnreadable<z.input<S>[K], z.output<S>[K]>
+            : z.input<S>[K];
     }
   : never;
 
 /** `B` with the contract's `unreadableString()` fields wrapped; every other field keeps `B`'s own type. */
 export type UnreadableBody<C, B> = C extends RequestContract<infer S, SourceToDerived>
-  ? { [K in keyof B]: K extends UnreadableFieldName<S> ? Unreadable<B[K]> : B[K] }
+  ? {
+      [K in keyof B]: K extends UnreadableFieldName<S>
+        ? Unreadable<B[K]>
+        : K extends keyof z.output<S>
+          ? NestedUnreadable<B[K], z.output<S>[K]>
+          : B[K];
+    }
   : never;
 
 /**
- * A copy of `body` with the contract's `unreadableString()` fields wrapped in `UnreadableString`. Run it where
+ * A copy of `body` with the contract's `unreadableString()` fields, at any depth, wrapped in `UnreadableString`. Run it where
  * the body enters handler code (the route middleware, the first line of a mutator), so the
  * handler never holds those fields as plain values. Absent and null fields stay as they are.
  */
 export function makeUnreadable<C extends RequestContract, B extends object>(contract: C, body: B): UnreadableBody<C, B> {
-  const wrapped = { ...body } as Record<string, unknown>;
+  let wrapped: unknown = { ...body };
   for (const field of contract.unreadableFields) {
-    const value = wrapped[field];
-    if (value !== undefined && value !== null && !(value instanceof UnreadableString)) {
-      // The schema says string; whatever arrived is wrapped as it is, never left readable.
-      wrapped[field] = UnreadableString.make(value as string);
-    }
+    // The schema says string; whatever arrived is wrapped as it is, never left readable.
+    wrapped = mapAtPath(wrapped, parseRequestPath(field) ?? [field], (value) =>
+      value !== undefined && value !== null && !(value instanceof UnreadableString) ? UnreadableString.make(value as string) : value,
+    );
   }
   return wrapped as UnreadableBody<C, B>;
 }

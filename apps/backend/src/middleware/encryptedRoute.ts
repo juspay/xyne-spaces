@@ -43,6 +43,12 @@ export type EncryptedRouteOptions = {
   transitProxyIngress: boolean;
   /** The framework's field check and facts, right after the transform. */
   afterTransform: RequestHandler;
+  /**
+   * The contract's plaintext list in its exact form (`requestPathsOf` in @xyne/spec): the encryption
+   * service refuses the request when the route's manifest rule lists anything else. Left out where
+   * the body is not an object, which a rule's list cannot describe.
+   */
+  contractPlaintext?: readonly string[];
 };
 
 /** Entity type of the keys the Prisma encryption extension writes rows under. */
@@ -140,6 +146,7 @@ async function transformRequestBody(
       path: req.originalUrl,
       ...(options.operation ? { operation: options.operation } : {}),
       contractDerived,
+      ...(options.contractPlaintext ? { contractPlaintext: [...options.contractPlaintext] } : {}),
       ...(entityId ? { entityId, entityType: WORKSPACE_ENTITY_TYPE } : {}),
     }));
     req.body = body;

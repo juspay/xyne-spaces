@@ -5,8 +5,14 @@ import type { DefaultContext, DefaultWrappedTransaction, MutatorDefinition, Read
 import type { z } from 'zod';
 import { deriveFactsFromPlaintext } from '@/services/encryption/facts';
 import {
+  coversPath,
   derivedFactsSchema,
   derivedNames,
+  forEachLeaf,
+  formatRequestPath,
+  mapAtPath,
+  parseRequestPath,
+  requestPathsOf,
   UnreadableString,
   isMutatorName,
   mutatorContracts,
@@ -55,14 +61,6 @@ function hasTransitCiphertext(value: unknown): boolean {
   return false;
 }
 
-/** Whether `value` is, or holds at any depth, a ciphertext string. */
-function containsCiphertext(value: unknown): boolean {
-  if (typeof value === 'string') return isCiphertextValue(value);
-  if (Array.isArray(value)) return value.some(containsCiphertext);
-  if (value && typeof value === 'object') return Object.values(value).some(containsCiphertext);
-  return false;
-}
-
 /**
  * Checks the encryption service's answer for mutator `name` against its contract. The service only
  * holds the args to the manifest rule; this is where the rule and the contract are held to agree:
@@ -76,15 +74,22 @@ function containsCiphertext(value: unknown): boolean {
  * plaintext throughout and are encrypted at rest on write. Empty strings are never encrypted.
  */
 function assertArgsMatchContract(name: MutatorName, contract: RequestContract, args: Record<string, unknown>): void {
-  for (const [field, value] of Object.entries(args)) {
-    const unreadable = contract.unreadableFields.includes(field);
+  const unreadablePaths = contract.unreadableFields.map((field) => parseRequestPath(field) ?? [field]);
+  // Every leaf, at any depth: one under an unreadableString() path is encrypted, every other one plaintext.
+  let mismatch: { field: string; unreadable: boolean; problem: string } | undefined;
+  forEachLeaf(args, (path, value) => {
+    if (mismatch) return;
+    const unreadable = unreadablePaths.some((listed) => coversPath(listed, path));
     const problem =
-      !unreadable && containsCiphertext(value)
+      !unreadable && isCiphertextValue(value)
         ? 'is plaintext in the contract but arrived encrypted: list it as plaintext in its manifest rule, or mark it unreadableString()'
         : unreadable && typeof value === 'string' && value.length > 0 && !isCiphertextValue(value)
           ? "is unreadableString() in the contract but arrived as plaintext: remove it from its manifest rule's plaintext fields"
           : undefined;
-    if (!problem) continue;
+    if (problem) mismatch = { field: formatRequestPath(path), unreadable, problem };
+  });
+  if (mismatch) {
+    const { field, unreadable, problem } = mismatch;
     logger.error('[encryptedMutation] arg does not match its type in the contract', { mutator: name, field, problem });
     getCryptoOperations().add(1, {
       operation: 'mutation_arg_form',
@@ -93,6 +98,18 @@ function assertArgsMatchContract(name: MutatorName, contract: RequestContract, a
     });
     throw new MutationEncryptionError('ENC_CONTRACT_VIOLATION', `${name}: "${field}" ${problem}`);
   }
+}
+
+/** The unreadable fields (paths) of `args` that hold an UnreadableString. */
+function wrappedFields(contract: RequestContract, args: unknown): string[] {
+  return contract.unreadableFields.filter((field) => {
+    let found = false;
+    mapAtPath(args, parseRequestPath(field) ?? [field], (value) => {
+      if (value instanceof UnreadableString) found = true;
+      return value;
+    });
+    return found;
+  });
 }
 
 /** Who is mutating, for the encryption service: the transit caller (transitCaller). */
@@ -150,7 +167,7 @@ export function defineContractMutator<N extends MutatorName>(
     recordContractApplied();
     recordUnreadableWrapped({
       side: 'args',
-      columns: contract.unreadableFields.filter(field => (args as Record<string, unknown>)[field] instanceof UnreadableString),
+      columns: wrappedFields(contract, args),
     });
     return mutator({
       tx: unreadableTransaction(tx, ctx.workspaceId),
@@ -240,6 +257,7 @@ async function transformMutationArgs(
       authToken,
       mutator: name,
       contractDerived: derivedNames(contract),
+      contractPlaintext: requestPathsOf(contract.schema).plaintext,
       entityId: workspaceId,
       entityType: 'WORKSPACE',
     }));

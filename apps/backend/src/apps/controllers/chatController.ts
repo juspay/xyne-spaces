@@ -7,7 +7,7 @@ import { config } from '@/config/env';
 import { resolveChannelId } from '../utils/channelUtils';
 import { MessageType } from '@xyne/shared';
 import { deriveFactsFromPlaintext } from '@/services/encryption/facts';
-import { api, appsChatPostMessageFields, refineAppsChatPostMessage, derivedNames, makeUnreadable, requestContractOf, type RequestContract, type RouteBody, type DerivedFacts, type FieldFacts, type appsChatPostEphemeralResponseSchema, type appsChatDeleteMessageBodySchema, type appsChatAgentProgressBodySchema, type appsChatAgentProgressResponseSchema } from '@xyne/spec';
+import { api, appsChatPostMessageFields, refineAppsChatPostMessage, copyAtPath, derivedNames, makeUnreadable, parseRequestPath, requestContractOf, type RequestContract, type RouteBody, type DerivedFacts, type FieldFacts, type appsChatPostEphemeralResponseSchema, type appsChatDeleteMessageBodySchema, type appsChatAgentProgressBodySchema, type appsChatAgentProgressResponseSchema } from '@xyne/spec';
 import { ContractError } from '@/framework/api';
 import { validateFlowDefinition, formatValidationErrors, flowFallbackLabel } from '@xyne/shared';
 import { deliverEphemeralMessage } from '../core/ephemeralDelivery';
@@ -118,9 +118,9 @@ export class ChatController {
       // As the typed route's framework does: the encrypted fields keep their value as sent (the
       // parse wrapped them), their facts are derived from it, then they are made unreadable.
       const sentBody = sent as Record<string, unknown>;
-      const checked = { ...(bodyResult.data as Record<string, unknown>) };
+      let checked = { ...(bodyResult.data as Record<string, unknown>) };
       for (const field of postMessageRequest.unreadableFields) {
-        if (field in sentBody) checked[field] = sentBody[field];
+        checked = copyAtPath(checked, sentBody, parseRequestPath(field) ?? [field]) as Record<string, unknown>;
       }
       const derived = deriveFactsFromPlaintext(checked, derivedNames(postMessageRequest));
       return await this.sendMessage({
