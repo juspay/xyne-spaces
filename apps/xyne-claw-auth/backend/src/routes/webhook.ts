@@ -1675,6 +1675,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
             wantsSse: false,
             ...(approval?.deviceSignature ? { browser: approval } : {}),
             ...(taskCommand ? { taskCommand } : {}),
+            ...(payload.messageId ? { replyToMessage: payload.messageId } : {}),
           },
         );
         body = started.ok

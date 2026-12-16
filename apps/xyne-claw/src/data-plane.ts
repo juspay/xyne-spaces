@@ -77,8 +77,8 @@ export type RefFacts = z.infer<typeof RefFactsSchema>;
 const RefSchema = z.object({ ref: z.string(), marker: z.string(), facts: RefFactsSchema });
 export type Ref = z.infer<typeof RefSchema>;
 
-/** What claw may know about the task: its reference, facts and leading `/command`. */
-const TaskMetaSchema = z.object({ ref: z.string(), facts: RefFactsSchema, command: z.string().optional() });
+/** What claw may know about the task: its reference, facts, leading `/command` and the thread message a mention run replies to. */
+const TaskMetaSchema = z.object({ ref: z.string(), facts: RefFactsSchema, command: z.string().optional(), message: z.string().optional() });
 export type TaskMeta = z.infer<typeof TaskMetaSchema>;
 
 /** claw-auth's claim ticket for this run. */

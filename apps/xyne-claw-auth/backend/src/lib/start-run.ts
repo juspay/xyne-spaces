@@ -420,6 +420,8 @@ export interface StartRunInput {
   goalTurn?: GoalTurn | undefined;
   /** The command the runtime expands for this run when the task doesn't start with it (autoGoal). */
   taskCommand?: string | undefined;
+  /** The thread message a mention run replies to: the runtime reads it before the first turn. */
+  replyToMessage?: string | undefined;
   authenticatedUserId?: string | undefined;
   headerOrgId?: string | undefined;
   resolveSpacesAuth?: ((userId: string) => Promise<SpacesAuthContext | undefined>) | undefined;
@@ -1257,6 +1259,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
         task: task.trim(),
         ...(signed && "task" in signed ? { signedTask: signed.task } : {}),
         ...(input.taskCommand ? { command: input.taskCommand } : {}),
+        ...(input.replyToMessage ? { message: input.replyToMessage } : {}),
         context: mergedContext,
         providerConfigs: effectiveProviderConfigs,
         progress: progressTargetOf({ progressUrl, conversationId, agentSlug }),

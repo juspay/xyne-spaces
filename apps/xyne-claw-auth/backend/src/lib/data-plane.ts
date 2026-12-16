@@ -86,10 +86,11 @@ const ProgressFields = z
 export const progressTargetOf = (run: unknown): ProgressTarget | undefined => ProgressFields.safeParse(run).data;
 
 /**
- * What the runtime may know about the task without its text: its reference, facts, and the
- * slash command it starts with (the runtime looks the name up in its own command table).
+ * What the runtime may know about the task without its text: its reference, facts, the
+ * slash command it starts with (the runtime looks the name up in its own command table), and
+ * the thread message a mention run replies to (the runtime reads it before the first turn).
  */
-const TaskMeta = z.object({ ref: z.string(), facts: RefFacts, command: z.string().optional() });
+const TaskMeta = z.object({ ref: z.string(), facts: RefFacts, command: z.string().optional(), message: z.string().optional() });
 type TaskMeta = z.infer<typeof TaskMeta>;
 
 /**
@@ -447,6 +448,8 @@ interface DataPlaneRunInput {
   signedTask?: string | undefined;
   /** The command the runtime expands for this run, when claw-auth names it (runStartText). */
   command?: string | undefined;
+  /** The thread message a mention run replies to (TaskMeta `message`). */
+  message?: string | undefined;
   /** What the user attached, as text (run-files.ts). */
   files?: RunFile[] | undefined;
   /** The browser request that started the run: on every audit line of the run. */
@@ -514,7 +517,8 @@ export async function prepareDataPlaneRun(input: DataPlaneRunInput): Promise<Dat
   }
   const providerConfigs = handOutProviderConfigs(input.providerConfigs, input.tokenScope.creds);
   const command = continuation || cardClick ? undefined : start.command;
-  const taskMeta: TaskMeta = { ref: task.ref, facts: task.facts, ...(command ? { command } : {}) };
+  const message = continuation || cardClick ? undefined : input.message;
+  const taskMeta: TaskMeta = { ref: task.ref, facts: task.facts, ...(command ? { command } : {}), ...(message ? { message } : {}) };
   await storeRun(input.sessionId, {
     runId,
     ...(input.progress ? { progress: input.progress } : {}),
