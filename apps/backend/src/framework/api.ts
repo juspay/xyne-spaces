@@ -7,9 +7,16 @@ import { deriveFactsFromPlaintext } from '@/services/encryption/facts';
 import { fieldsWithFacts, recordApiBodyForm, recordApiBodyWrapped, recordApiContractApplied, recordApiFactsDerived, recordApiFactsError, runWithRoute } from '@/services/otel/apiMetrics';
 import {
   UnreadableString,
+  copyAtPath,
+  coversPath,
   derivedNames,
+  forEachLeaf,
+  formatRequestPath,
   makeUnreadable,
+  mapAtPath,
+  parseRequestPath,
   requestContractOf,
+  requestPathsOf,
   routeAllowsCookie,
   type AnyRouteContract,
   type RequestContract,
@@ -559,9 +566,9 @@ function checkBody(
   const sent = (rawBody ?? {}) as Record<string, unknown>;
   const parsed = (contract.body as z.ZodType).safeParse(sent);
   if (!parsed.success) return { success: false, issues: parsed.error.issues };
-  const data = parsed.data as Record<string, unknown>;
+  let data = parsed.data as Record<string, unknown>;
   for (const field of requestContractOf(contract)?.unreadableFields ?? []) {
-    if (field in sent) data[field] = sent[field];
+    data = copyAtPath(data, sent, parseRequestPath(field) ?? [field]) as Record<string, unknown>;
   }
   return { success: true, body: data };
 }
@@ -717,6 +724,7 @@ function shapeAnswer(contract: AnyRouteContract, answer: unknown): unknown {
 function contractFieldsAndFacts(contract: AnyRouteContract, encryption: RequestContract): RequestHandler {
   const factNames = derivedNames(encryption);
   const encrypted = encryption.unreadableFields.length > 0;
+  const unreadablePaths = encryption.unreadableFields.map((field) => parseRequestPath(field) ?? [field]);
   return function contractFieldsAndFactsMiddleware(req, res, next) {
     let body: Record<string, unknown>;
     if (encrypted) {
@@ -733,21 +741,26 @@ function contractFieldsAndFacts(contract: AnyRouteContract, encryption: RequestC
       body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
     }
     const transformed = res.locals.encTransformRequest !== undefined;
-    for (const [field, value] of Object.entries(body)) {
-      const unreadable = encryption.unreadableFields.includes(field);
+    // Every leaf, at any depth, against the contract: a leaf under an unreadableString() path is encrypted, every other one plaintext.
+    let mismatch: { field: string; unreadable: boolean; problem: string } | undefined;
+    forEachLeaf(body, (path, value) => {
+      if (mismatch) return;
+      const unreadable = unreadablePaths.some((listed) => coversPath(listed, path));
       const problem =
-        !unreadable && containsCiphertext(value)
+        !unreadable && isCiphertextValue(value)
           ? 'is plaintext in the contract but arrived encrypted: list it as plaintext in its manifest rule, or mark it unreadableString()'
           : unreadable && transformed && typeof value === 'string' && value.length > 0 && !isCiphertextValue(value)
             ? 'is encrypted in the contract but arrived as plaintext'
             : undefined;
-      if (problem) {
-        recordApiBodyForm(field, unreadable ? 'plaintext_in_encrypted' : 'ciphertext_in_plain');
-        logger.error('[api] request field does not match its type in the contract', { route: contract.key, field, problem });
-        refusedAfterTransform(res, 'ENC_CONTRACT_VIOLATION');
-        res.status(400).json({ error: 'Request body does not match its contract', code: 'ENC_CONTRACT_VIOLATION', field, message: problem });
-        return;
-      }
+      if (problem) mismatch = { field: formatRequestPath(path), unreadable, problem };
+    });
+    if (mismatch) {
+      const { field, unreadable, problem } = mismatch;
+      recordApiBodyForm(field, unreadable ? 'plaintext_in_encrypted' : 'ciphertext_in_plain');
+      logger.error('[api] request field does not match its type in the contract', { route: contract.key, field, problem });
+      refusedAfterTransform(res, 'ENC_CONTRACT_VIOLATION');
+      res.status(400).json({ error: 'Request body does not match its contract', code: 'ENC_CONTRACT_VIOLATION', field, message: problem });
+      return;
     }
     if (encrypted && !req.derived) {
       let derived;
@@ -775,13 +788,16 @@ function refusedAfterTransform(res: Response, code: string): void {
   if (typeof name === 'string') recordEncTransformRefused({ kind: 'api', name, stage: 'after', code });
 }
 
-/** Whether `value` is, or holds at any depth, a ciphertext string. */
-function containsCiphertext(value: unknown): boolean {
-  if (typeof value === 'string') return isCiphertextValue(value);
-  if (Array.isArray(value)) return value.some(containsCiphertext);
-  if (value && typeof value === 'object') return Object.values(value).some(containsCiphertext);
-  return false;
+/** Whether an UnreadableString sits at the unreadable field `field` (a path, see makeUnreadable) of `body`. */
+function holdsBoxAt(body: unknown, field: string): boolean {
+  let found = false;
+  mapAtPath(body, parseRequestPath(field) ?? [field], (value) => {
+    if (value instanceof UnreadableString) found = true;
+    return value;
+  });
+  return found;
 }
+
 
 type ZodDef = { type?: string };
 const defOf = (schema: unknown): ZodDef | undefined => (schema as { _zod?: { def?: ZodDef } } | undefined)?._zod?.def;
@@ -911,11 +927,14 @@ function encryptionContractOf(contract: AnyRouteContract): RequestContract {
  */
 function encryptionSteps(contract: AnyRouteContract, auth: MountAuth, name: string | undefined): RequestHandler[] {
   const encryption = encryptionContractOf(contract);
+  // A body that is not an object (a union, an optional) has no plaintext list a rule can be checked against.
+  const listable = contract.body === undefined || defOf(contract.body)?.type === 'object';
   return encryptedRoute(encryption, {
     operation: name,
     resolveWorkspaceId: auth === 'guest' ? guestWorkspace : loginWorkspace,
     transitProxyIngress: viaTransitProxy(auth),
     afterTransform: contractFieldsAndFacts(contract, encryption),
+    ...(listable ? { contractPlaintext: requestPathsOf(encryption.schema).plaintext } : {}),
   });
 }
 
@@ -1013,7 +1032,7 @@ function respond(contract: AnyRouteContract, impl: RouteImpl): RequestHandler {
       const body = requestContract ? makeUnreadable(requestContract, req.body ?? {}) : req.body;
       if (requestContract) {
         recordApiContractApplied();
-        recordApiBodyWrapped(requestContract.unreadableFields.filter((field) => (body as Record<string, unknown>)[field] instanceof UnreadableString));
+        recordApiBodyWrapped(requestContract.unreadableFields.filter((field) => holdsBoxAt(body, field)));
       }
       // multer: `.array()` / `.fields()` fill req.files, `.single()` fills req.file.
       const files = req.files ?? (req.file ? [req.file] : undefined);

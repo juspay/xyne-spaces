@@ -4,6 +4,7 @@
 import type { z } from 'zod';
 import type { DerivedSpec, RequestContract, RequestDerived, SourceToDerived } from './define.js';
 import { isUnreadableSchema, type UnreadableString } from './unreadable-string.js';
+import { requestPathsOf } from './request-paths.js';
 
 /**
  * The methods a route contract may use. No `all`, no `head` (Express answers HEAD from the
@@ -156,10 +157,9 @@ function bodyShape(body: unknown): Record<string, unknown> | undefined {
   return shape && typeof shape === 'object' ? (shape as Record<string, unknown>) : undefined;
 }
 
-/** The body's top-level `unreadableString()` fields. */
+/** The body's `unreadableString()` fields, at any depth, as paths (request-paths.ts). */
 function unreadableFieldsOf(body: unknown): string[] {
-  const shape = bodyShape(body);
-  return shape ? Object.entries(shape).filter(([, field]) => isUnreadableSchema(field)).map(([name]) => name) : [];
+  return bodyShape(body) ? requestPathsOf(body).unreadable : [];
 }
 
 /**
@@ -257,7 +257,9 @@ export function routeSpecProblems(spec: { method: string; path: string; body?: u
   if (spec.path.length > 1 && spec.path.endsWith('/')) problems.push(`path ${spec.path} must not end with /`);
   if (/^\/api(\/|$)/.test(spec.path)) problems.push(`path ${spec.path} must not start with /api (the mount adds it)`);
   if (/[*?+()]/.test(spec.path)) problems.push(`path ${spec.path} may use only plain segments and :params`);
-  const encrypted = unreadableFieldsOf(spec.body);
+  if (bodyShape(spec.body)) problems.push(...requestPathsOf(spec.body).problems);
+  // A field nested in the body (`a.b.c`, `items[]`) gets no facts: sourceToDerived names top-level fields.
+  const encrypted = unreadableFieldsOf(spec.body).filter((field) => !/[.[]/.test(field));
   const factKeys = Object.keys((spec.sourceToDerived as object | undefined) ?? {});
   const withoutFacts = encrypted.filter((field) => !factKeys.includes(field));
   if (withoutFacts.length > 0) problems.push(`encrypted fields without a sourceToDerived entry: ${withoutFacts.join(', ')}`);
