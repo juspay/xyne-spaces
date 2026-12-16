@@ -31,15 +31,7 @@ export const CONVERSATION_HEADER_TITLE_INSET = {
 /** The title's face, 3 inside the capsule's height. */
 export const CONVERSATION_HEADER_AVATAR_SIZE = 40;
 /**
- * The conversation's chrome colour, one for the header's glass, the typing bar's card
- * and the "⋮" menu's glass, as Telegram's header and input are one: a step
- * above the dark screen, the screen's white in light. The typing bar's field
- * spells the dark one out in a class (`dark:bg-[#2a2a2b]`), as a class must
- * be written whole.
- */
-export const CONVERSATION_CHROME_COLOR = { light: white[100], dark: '#2A2A2B' } as const;
-/**
- * The chrome colour laid again over the header's glass, on top of the glass's
+ * The `glass` colour laid again over the header's glass, on top of the glass's
  * own tint (85%), so the header reads nearly solid (about 94%), as the card is.
  */
 export const CONVERSATION_HEADER_GLASS_FILL = 0.6;

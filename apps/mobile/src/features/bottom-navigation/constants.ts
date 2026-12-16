@@ -147,20 +147,23 @@ export type TabBarPalette = {
 const PALETTE_VARIABLES = [
   cssVar('glass'),
   cssVar('muted'),
+  cssVar('subtle'),
   cssVar('foreground'),
   cssVar('fill'),
   cssVar('separator'),
 ] as const;
 
 export function useTabBarPalette(): TabBarPalette {
-  const [glass, muted, foreground, fill, separator] = useCSSVariable([...PALETTE_VARIABLES]);
+  const [glass, muted, subtle, foreground, fill, separator] = useCSSVariable([
+    ...PALETTE_VARIABLES,
+  ]);
   const { theme } = useUniwind();
   // The glass shadow's colour, on the bar's own wider, softer geometry.
   const shadowColor = theme === 'dark' ? white[2] : black[12];
 
   return {
     background: String(glass),
-    icon: String(muted),
+    icon: String(subtle),
     iconActive: String(foreground),
     activeIndicator: String(fill),
     surfaceShadow: `0px 0.85px 4.1px 0px ${shadowColor}`,
