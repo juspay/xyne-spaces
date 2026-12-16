@@ -8,7 +8,7 @@ import {
   lazy,
   Suspense,
 } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Image } from 'expo-image';
 import { LegendList } from '@legendapp/list/react-native';
@@ -34,6 +34,7 @@ import { useAuthContextValues } from '@/src/contexts/AuthContext';
 import { useChatV3OnMount } from '@/src/features/chat/v3/flag';
 import { useStoredQuery } from '@/src/features/chat/v3/local/directory/queryRows';
 import { useReportListOpen } from '@/src/observability/logging/hooks/lists/useReportListOpen';
+import { awaitsAnswer } from '@/src/utils/localLists';
 
 // Loaded only when the redesign is on, so a classic start never evaluates it.
 const RedesignedFilesScreen = lazy(() =>
@@ -395,11 +396,18 @@ const FilesScreen = (): ReactElement => {
         onEndReachedThreshold={0}
         maintainVisibleContentPosition
         ListEmptyComponent={
-          <View className='items-center justify-center px-8 py-12'>
-            <Text className='text-center text-secondary-foreground'>
-              No attachments in this channel.
-            </Text>
-          </View>
+          // Chat V3: nothing stored and no answer yet (offline) is loading, not "No attachments".
+          awaitsAnswer(isV3, shown.length, details.type === 'complete') ? (
+            <View className='items-center justify-center px-8 py-12'>
+              <ActivityIndicator />
+            </View>
+          ) : (
+            <View className='items-center justify-center px-8 py-12'>
+              <Text className='text-center text-secondary-foreground'>
+                No attachments in this channel.
+              </Text>
+            </View>
+          )
         }
       />
     </View>

@@ -1,4 +1,4 @@
-import { useMemo, useSyncExternalStore } from 'react';
+import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import {
   getStatus,
   removePending,
@@ -13,6 +13,9 @@ import type { ChatPendingRetrySurface } from '@/src/observability/logging/events
 
 import { useChatDb } from '../chatDb';
 import type { ChatDb } from '../db/open';
+import { isShortcutSend, shortcutSendsForScope } from '../directory/drafts';
+import { opsVersion, subscribeOps } from '../ops/store';
+import { scopeVersion, subscribeScope } from '../scope';
 import { discardOutbox, retryOutbox } from './send';
 import {
   outboxEntry,
@@ -40,11 +43,31 @@ const useOutboxDb = (): { db: ChatDb | null; version: number } => {
   return { db: state.status === 'ready' ? state.db : null, version };
 };
 
-/** A scope's unsent messages, oldest first. */
+const noop = (): void => undefined;
+
+/**
+ * A scope's unsent messages, oldest first, with my drafts and scheduled messages sent before the
+ * server answered (`shortcutSends`) until the scope stores their server copy.
+ */
 export function useOutboxForScope(scope: string): readonly OutboxEntry[] {
   const { db, version } = useOutboxDb();
+  const ops = useSyncExternalStore(subscribeOps, opsVersion);
+  const rows = useSyncExternalStore(
+    useCallback(l => subscribeScope(scope, l), [scope]),
+    () => scopeVersion(scope),
+  );
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the version signals a change
-  return useMemo(() => (db ? outboxForScope(db, scope) : []), [db, scope, version]);
+  const outbox = useMemo(() => (db ? outboxForScope(db, scope) : []), [db, scope, version]);
+  const sends = useMemo(
+    () => (db ? shortcutSendsForScope(db, scope) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the versions signal a change
+    [db, scope, ops, rows],
+  );
+  return useMemo(
+    () =>
+      sends.length === 0 ? outbox : [...outbox, ...sends].sort((a, b) => a.timestamp - b.timestamp),
+    [outbox, sends],
+  );
 }
 
 /**
@@ -60,6 +83,10 @@ export function useUnsentMessage(messageId: string): Unsent | null {
   const entry = useSyncExternalStore(subscribeOutbox, () =>
     db && messageId ? outboxEntry(db, messageId) : null,
   );
+  const shortcutSend = useSyncExternalStore(
+    subscribeOps,
+    () => !!db && isShortcutSend(db, messageId),
+  );
   if (db && entry) {
     return {
       status: entry.state === 'queued' ? 'connecting' : entry.state === 'failed' ? 'failed' : null,
@@ -67,6 +94,11 @@ export function useUnsentMessage(messageId: string): Unsent | null {
       retry: surface => retryOutbox(zero, db, messageId, surface ?? rowSurfaceOf(entry)),
       discard: () => discardOutbox(db, messageId),
     };
+  }
+  // A sent draft or scheduled message waits for the server like an unsent message; its op is
+  // sent on its own, and is not the user's to retry or delete here.
+  if (shortcutSend) {
+    return { status: 'connecting', canDelete: false, retry: noop, discard: noop };
   }
   if (shared) {
     return {

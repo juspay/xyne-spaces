@@ -20,6 +20,8 @@ export type ConversationListProps = {
   state: OpenState;
   rows: readonly ChatRow[];
   composer: ConversationComposer;
+  /** Keep the composer usable under the skeleton (an offline thread: a reply is queued). */
+  composesOffline?: boolean;
   hasReachedStart: boolean;
   /** The rows reach the newest stored message; when not, the jump-to-latest chevron stays. */
   atNewest?: boolean;

@@ -14,6 +14,8 @@ export type ConversationWindow = {
   /** Re-plans the window at the newest rows. */
   showNewest: () => void;
   initialLoadError: string | null;
+  /** Offline, a thread's rows cannot arrive: its composer is not held under the skeleton. */
+  composesOffline?: boolean;
   loadOlder: () => void;
   loadNewer: () => void;
   retry: () => void;

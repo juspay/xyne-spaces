@@ -14,6 +14,15 @@ export const isLiveAnswer = (
 ): boolean => meta?.live ?? meta?.source === 'fresh';
 
 /**
+ * Chat V3: the rows of a `useQuery` answer that a stored list takes as the server's, or none: not
+ * before it is complete, and not the HTTP fallback's cached copy. `useQuery` serves that copy over
+ * Zero's answer while its newest row is newer than Zero's, which is just when that row has gone
+ * since (a draft sent, a scheduled message sent now), so it still holds rows the server dropped.
+ */
+export const settledRows = <T>(rows: T, complete: boolean, cachedCopy: boolean): T | undefined =>
+  complete && !cachedCopy ? rows : undefined;
+
+/**
  * Chat V3: an empty list with no live answer yet (nothing stored, offline or before the server
  * answers) is still loading, not empty. With V3 off, as before (false).
  */

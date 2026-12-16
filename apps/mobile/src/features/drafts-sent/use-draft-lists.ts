@@ -5,8 +5,9 @@ import { useChatV3OnMount } from '@/src/features/chat/v3/flag';
 import { currentChatDb } from '@/src/features/chat/v3/local/chatDb';
 import { useStoredDrafts, useStoredScheduled } from '@/src/features/chat/v3/local/directory/drafts';
 import { enqueueOp, QUIET } from '@/src/features/chat/v3/local/ops/enqueue';
-import { useQuery } from '@/src/hooks/useQuery';
+import { isCachedFallbackAnswer, useQuery } from '@/src/hooks/useQuery';
 import { useReportListOpen } from '@/src/observability/logging/hooks/lists/useReportListOpen';
+import { awaitsAnswer, settledRows } from '@/src/utils/localLists';
 import { queries } from '@/src/zero/queries';
 
 import type { DelayedMessageRow, DraftMessageRow } from './drafts-sent-utils';
@@ -44,20 +45,33 @@ export function useDraftLists(
 ): {
   rawDrafts: readonly DraftMessageRow[] | undefined;
   rawScheduled: readonly DelayedMessageRow[] | undefined;
+  /** Chat V3: nothing stored and no answer yet (offline), so loading rather than empty. */
+  draftsLoading: boolean;
+  scheduledLoading: boolean;
   local: LocalDraftActions;
 } {
   const draftsQuery = queries.userDrafts();
   const scheduledQuery = queries.userDelayedMessages();
-  const [zeroDrafts, draftsDetails] = useQuery(draftsQuery);
-  const [zeroScheduled, scheduledDetails] = useQuery(scheduledQuery);
+  const draftsResult = useQuery(draftsQuery);
+  const scheduledResult = useQuery(scheduledQuery);
+  const [zeroDrafts, draftsDetails] = draftsResult;
+  const [zeroScheduled, scheduledDetails] = scheduledResult;
   const isV3 = useChatV3OnMount();
   const owner = { userId, workspaceId };
   const drafts = useStoredDrafts(isV3, owner, draftsQuery, {
-    rows: draftsDetails.type === 'complete' ? zeroDrafts : undefined,
+    rows: settledRows(
+      zeroDrafts,
+      draftsDetails.type === 'complete',
+      isCachedFallbackAnswer(draftsResult),
+    ),
     isLive: true,
   });
   const scheduled = useStoredScheduled(isV3, owner, scheduledQuery, {
-    rows: scheduledDetails.type === 'complete' ? zeroScheduled : undefined,
+    rows: settledRows(
+      zeroScheduled,
+      scheduledDetails.type === 'complete',
+      isCachedFallbackAnswer(scheduledResult),
+    ),
     isLive: true,
   });
   const rawDrafts = (drafts?.rows ?? zeroDrafts) as readonly DraftMessageRow[] | undefined;
@@ -118,5 +132,16 @@ export function useDraftLists(
     };
   }, [dbOf]);
 
-  return { rawDrafts, rawScheduled, local };
+  // A stored list is an answer, though my pending ops may have emptied what it shows.
+  const draftsLoading = awaitsAnswer(
+    isV3 && drafts?.source !== 'local',
+    rawDrafts?.length ?? 0,
+    draftsDetails.type === 'complete',
+  );
+  const scheduledLoading = awaitsAnswer(
+    isV3 && scheduled?.source !== 'local',
+    rawScheduled?.length ?? 0,
+    scheduledDetails.type === 'complete',
+  );
+  return { rawDrafts, rawScheduled, draftsLoading, scheduledLoading, local };
 }

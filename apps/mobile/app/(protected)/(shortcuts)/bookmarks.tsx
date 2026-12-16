@@ -6,7 +6,7 @@ import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useUniwind } from 'uniwind';
 
 import { haptics } from '@/src/utils/haptics';
-import { awaitsAnswer } from '@/src/utils/localLists';
+import { awaitsAnswer, settledRows } from '@/src/utils/localLists';
 import { AppHeader } from '@/src/components/app-header';
 import { HeaderBackButton } from '@/src/components/ui/header-icon-button';
 import { Badge } from '@/src/components/ui/badge';
@@ -29,7 +29,7 @@ import {
   MessageReminderOptionsSheet,
   type MessageActionsTarget,
 } from '@/src/features/chat/v2/components/message-actions-sheet';
-import { useQuery } from '@/src/hooks/useQuery';
+import { isCachedFallbackAnswer, useQuery } from '@/src/hooks/useQuery';
 import { queries } from '@/src/zero/queries';
 import { useChatV3OnMount } from '@/src/features/chat/v3/flag';
 import { useStoredBookmarks } from '@/src/features/chat/v3/local/directory/lists';
@@ -70,7 +70,8 @@ const BookmarksScreen = (): ReactElement => {
     ? targetMessageIdParam[0]
     : targetMessageIdParam;
   const bookmarksQuery = queries.userBookmarks();
-  const [zeroBookmarks, details] = useQuery(bookmarksQuery);
+  const bookmarksResult = useQuery(bookmarksQuery);
+  const [zeroBookmarks, details] = bookmarksResult;
   // Chat V3 (read once per mount): my bookmarks stored in SQLite (Zero's settled answer is written
   // there), shown at once and offline, with my pending bookmark changes laid over them; each row's
   // message preview is stored the same way.
@@ -80,7 +81,11 @@ const BookmarksScreen = (): ReactElement => {
     [isV3, userID, workspaceId],
   );
   const stored = useStoredBookmarks(isV3, { userId: userID, workspaceId }, bookmarksQuery, {
-    rows: details.type === 'complete' ? zeroBookmarks : undefined,
+    rows: settledRows(
+      zeroBookmarks,
+      details.type === 'complete',
+      isCachedFallbackAnswer(bookmarksResult),
+    ),
     isLive: true,
   });
   const rawBookmarks = stored?.rows ?? zeroBookmarks;

@@ -47,6 +47,7 @@ import {
   readWindow,
   takeNewUnsent,
   withPending,
+  withThreadRoot,
   type Range,
 } from './windowModel';
 
@@ -239,27 +240,34 @@ export function useLocalChat(intent: OpenIntent, target: LandingTarget): Convers
     if (sent.length > 0 && !follows) setTailedKey(openKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- unsentKey stands for unsentIds
   }, [db, scope, unsentKey, follows, openKey]);
+  const threadId = intent.surface.kind === 'channel' ? '' : intent.surface.threadId;
+  const rows = useMemo(
+    () =>
+      db && isThread
+        ? withThreadRoot(db, intent.surface.channelId, threadId, page.rows)
+        : page.rows,
+    [db, isThread, intent.surface.channelId, threadId, page.rows],
+  );
   const conversations = useMemo(() => {
     const unsent: readonly PendingMessage[] = follows
       ? [...outbox, ...(isThread ? pendingThread : pendingChannel)]
       : [];
     return isThread
-      ? withPending(
-          page.rows as Conversation[],
-          unsent,
-          'messageId',
-          buildPendingThreadMessage as never,
-        )
+      ? withPending(rows as Conversation[], unsent, 'messageId', buildPendingThreadMessage as never)
       : withPending(
           page.rows as Conversation[],
           unsent,
           'initialMessageId',
           buildPendingChannelConversation as never,
         );
-  }, [isThread, page.rows, outbox, pendingChannel, pendingThread, follows]);
+  }, [isThread, rows, page.rows, outbox, pendingChannel, pendingThread, follows]);
 
+  // Offline a thread shows what is stored (its root, replies, my unsent ones), or loads while
+  // nothing is, its composer usable (a reply is queued): the failed ask for it is not a failed open.
+  const composesOffline = isThread && !online;
+  const syncError = composesOffline ? null : sync.error;
   const initialLoadError =
-    sync.error ?? (state.status === 'error' ? 'Local chat storage is unavailable' : null);
+    syncError ?? (state.status === 'error' ? 'Local chat storage is unavailable' : null);
   const isInitialLoadComplete = conversations.length > 0 || hasReachedStart || sync.latestDone;
   // A tailed window no longer lands on the boundary, so it needs no coverage of it.
   const liveBoundary = tailed ? undefined : boundaryAt;
@@ -288,6 +296,7 @@ export function useLocalChat(intent: OpenIntent, target: LandingTarget): Convers
       atNewest: follows || endsAtNewest,
       showNewest,
       initialLoadError,
+      composesOffline,
       loadOlder,
       loadNewer,
       retry: retrySync,
@@ -301,6 +310,7 @@ export function useLocalChat(intent: OpenIntent, target: LandingTarget): Convers
       endsAtNewest,
       showNewest,
       initialLoadError,
+      composesOffline,
       loadOlder,
       loadNewer,
       retrySync,

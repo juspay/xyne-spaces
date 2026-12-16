@@ -1,14 +1,16 @@
 import { useCallback, useMemo } from 'react';
 import type { QueryResultType } from '@rocicorp/zero';
+import { MessageType, parseInitialMessageMd } from '@xyne/shared';
 import { buildPendingThreadMessage } from '@xyne/shared/messages';
 
 import type { ChatDb } from '../db/open';
 import { messageEdit } from '../mutations/rowEdits';
 import { isShortcutOp, type ShortcutOpArgs } from '../ops/shortcutOps';
 import { pendingOps } from '../ops/store';
-import { outboxEntries } from '../outbox/store';
+import { outboxEntries, scopeOfEntry, type OutboxEntry } from '../outbox/store';
 import {
   pagedKeyOf,
+  queryKeyOf,
   readQueryRows,
   useStoredQuery,
   type ListAnswer,
@@ -107,12 +109,109 @@ export function withPendingScheduled(
   return shown;
 }
 
+type SendOp = Extract<ShortcutOpArgs, { kind: 'draftSend' | 'scheduledSendNow' }>;
+const isSend = (args: { kind: string }): args is SendOp =>
+  args.kind === 'draftSend' || args.kind === 'scheduledSendNow';
+// What a sent draft or scheduled message is built from (its stored list row).
+type Source = {
+  channelId: string;
+  conversationId?: string | null;
+  workspaceId?: string | null;
+  content: string;
+  senderId?: string;
+  userId?: string;
+};
+
+/**
+ * My drafts and scheduled messages sent before the server answered (send, send now), each as an
+ * unsent message built from its stored list row, so its chat and Sent show it as they show my
+ * unsent messages, until the server takes the op. Its id is the draft's or scheduled message's;
+ * the server's message gets another, so a place holding the server's copy drops it
+ * (`isServerCopy`). None for a row not stored.
+ */
+export function shortcutSends(db: ChatDb): OutboxEntry[] {
+  const sends = pendingOps(db).flatMap(({ args }) => (isSend(args) ? [args] : []));
+  if (sends.length === 0) return [];
+  // Lazy, as in `storeListOp`: the list hooks still load where Zero cannot.
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { queries } = require('@/src/zero/queries') as typeof import('@/src/zero/queries');
+  const byId = new Map<string, Source>();
+  for (const request of [queries.userDrafts(), queries.userDelayedMessages()]) {
+    for (const row of readQueryRows<Source & { id: string }>(db, queryKeyOf(request))) {
+      byId.set(row.id, row);
+    }
+  }
+  return sends.flatMap((op): OutboxEntry[] => {
+    const row = byId.get(op.id);
+    if (!row) return [];
+    const thread = !!row.conversationId;
+    return [
+      {
+        messageId: op.id,
+        conversationId: row.conversationId || op.id,
+        channelId: row.channelId,
+        workspaceId: row.workspaceId ?? null,
+        kind: thread ? 'thread' : 'channel',
+        senderId: row.senderId ?? row.userId ?? '',
+        content: row.content,
+        text: row.content,
+        timestamp: op.timestamp,
+        type: MessageType.USER,
+        sessionId: '',
+        zeroStateAtSend: 'disconnected',
+        mutatorFired: false,
+        mutatorAppError: false,
+        state: 'queued',
+        runId: '',
+      },
+    ];
+  });
+}
+
+/** Whether `id` is the draft or scheduled message of a pending send (see `shortcutSends`). */
+export const isShortcutSend = (db: ChatDb, id: string): boolean =>
+  !!id && pendingOps(db).some(({ args }) => isSend(args) && args.id === id);
+
+// The server stamps a sent scheduled message with its own clock, which may run behind mine.
+const CLOCK_SLACK_MS = 60_000;
+
+/** Whether a stored message (mine, the same text, made since the send) is the send's server copy. */
+export const isServerCopy = (
+  e: OutboxEntry,
+  row: { senderId?: unknown; content?: unknown; createdAt?: unknown },
+): boolean =>
+  row.senderId === e.senderId &&
+  Number(row.createdAt) >= e.timestamp - CLOCK_SLACK_MS &&
+  String(row.content ?? '').trim() === e.content.trim();
+
+const EMPTY_SENDS: readonly OutboxEntry[] = [];
+
+/** The scope's `shortcutSends` whose server copy is not stored in it yet. */
+export function shortcutSendsForScope(db: ChatDb, scope: string): readonly OutboxEntry[] {
+  const sends = shortcutSends(db).filter(e => scopeOfEntry(e) === scope);
+  if (sends.length === 0) return EMPTY_SENDS;
+  const since = Math.min(...sends.map(e => e.timestamp)) - CLOCK_SLACK_MS;
+  const stored = db
+    .read('SELECT json FROM items WHERE scope=? AND createdAt>=?', [scope, since])
+    .map(r => {
+      const row = JSON.parse(String(r['json'])) as Record<string, unknown>;
+      if (scope.startsWith('t:')) return row;
+      // A channel row is the conversation: its message is in `initial_message_md`.
+      const md = row['initial_message_md'];
+      const message = parseInitialMessageMd(typeof md === 'string' ? md : null);
+      return { senderId: row['createdBy'], content: message?.content, createdAt: row['createdAt'] };
+    });
+  const shown = sends.filter(e => !stored.some(row => isServerCopy(e, row)));
+  return shown.length === 0 ? EMPTY_SENDS : shown;
+}
+
 const newestFirst = (a: SentRow, b: SentRow): number =>
   b.createdAt - a.createdAt || (a.messageId < b.messageId ? 1 : a.messageId > b.messageId ? -1 : 0);
 
 /**
  * My sent messages as Zero's optimistic sends, edits and deletes show them: my unsent messages
- * on top (a failed one is not: Zero rolls it back), my pending edits applied, and my pending
+ * on top (a failed one is not: Zero rolls it back), with my sent drafts and scheduled messages
+ * (`shortcutSends`) until their server copy is stored, my pending edits applied, and my pending
  * deletes gone. The same array when nothing is laid over.
  */
 export function withPendingSent(db: ChatDb, rows: readonly SentRow[]): readonly SentRow[] {
@@ -123,7 +222,10 @@ export function withPendingSent(db: ChatDb, rows: readonly SentRow[]): readonly 
     if (args.kind === 'delete') deleted.add(args.messageId);
   }
   const has = new Set(rows.map(r => r.messageId));
-  const unsent = outboxEntries(db).filter(e => e.state !== 'failed' && !has.has(e.messageId));
+  const unsent = [
+    ...outboxEntries(db).filter(e => e.state !== 'failed' && !has.has(e.messageId)),
+    ...shortcutSends(db).filter(e => !rows.some(row => isServerCopy(e, row))),
+  ];
   if (unsent.length === 0 && edits.size === 0 && deleted.size === 0) return rows;
   const added = unsent.map(e => {
     const message = buildPendingThreadMessage(e) as unknown as SentRow;

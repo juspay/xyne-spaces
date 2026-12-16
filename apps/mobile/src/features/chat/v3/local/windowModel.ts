@@ -192,6 +192,30 @@ export const isSameRange = (a: Range | null, b: Range | null): boolean =>
     a.low.createdAt === b.low.createdAt &&
     a.high?.createdAt === b.high?.createdAt);
 
+/**
+ * A thread's rows with its root first. A thread never opened online has no rows of its own, but
+ * its root is stored with the channel's rows, so it still opens (offline too) on what is known.
+ * The thread's own copy of the root wins once stored. The same array when nothing is added.
+ */
+export function withThreadRoot(
+  db: ChatDb,
+  channelId: string,
+  threadId: string,
+  rows: readonly unknown[],
+): readonly unknown[] {
+  const found = db.read('SELECT json FROM items WHERE scope=? AND id=? LIMIT 1', [
+    `c:${channelId}`,
+    threadId,
+  ])[0];
+  if (!found) return rows;
+  const root = JSON.parse(String(found['json'])) as Record<string, unknown>;
+  const messageId = root['initialMessageId'];
+  if (typeof messageId !== 'string' || !messageId) return rows;
+  if (rows.some(r => (r as Record<string, unknown>)['messageId'] === messageId)) return rows;
+  // Keyed as a thread row (by its message), so unsent replies and cursors treat it as one.
+  return [{ ...root, messageId }, ...rows];
+}
+
 type Pending = { messageId: string; timestamp: number };
 type PendingKey = 'initialMessageId' | 'messageId';
 

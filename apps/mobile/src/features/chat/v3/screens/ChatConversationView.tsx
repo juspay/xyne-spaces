@@ -281,6 +281,7 @@ export function ChatConversationView({
                   }
                 : {}),
             }}
+            composesOffline={window.composesOffline === true}
             lateUnreadDivider={lateUnreadDivider}
             onPaginate={onPaginate}
             hasReachedStart={window.hasReachedStart}

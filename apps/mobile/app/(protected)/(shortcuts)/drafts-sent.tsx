@@ -135,7 +135,10 @@ const DraftsSentScreen = (): ReactElement => {
   }, [resolvedTab]);
 
   // Chat V3 keeps them in SQLite and its actions are queued ops (`local`); see `useDraftLists`.
-  const { rawDrafts, rawScheduled, local } = useDraftLists(userID, workspaceId);
+  const { rawDrafts, rawScheduled, draftsLoading, scheduledLoading, local } = useDraftLists(
+    userID,
+    workspaceId,
+  );
   const sentModel = useSentMessages(true);
   // Chat V3: offline the list ends at what is stored; the page loads once Zero reconnects.
   const showsMoreSent = useShowsLoadingMore(sentModel.isLoadingMore);
@@ -180,6 +183,9 @@ const DraftsSentScreen = (): ReactElement => {
       void haptics.success();
       const mode = getDraftsSentChatOpenMode(navigation.getState()?.routes, conversationUi);
       if (local.sendDraft(draft)) {
+        // Chat V3: the chat's composer would show the sent text again from its saved copy (and
+        // leaving the chat would save it back as a draft), so it goes as on delete.
+        clearDraft(composerDraftLookupId(draft.channelId, draft.conversationId));
         openChat(router, draft.channelId, draft.conversationId, mode);
         return;
       }
@@ -426,7 +432,13 @@ const DraftsSentScreen = (): ReactElement => {
               </ScrollView>
             </View>
 
-            {activeTab === 'sent' && sentModel.isLoading ? (
+            {(
+              activeTab === 'sent'
+                ? sentModel.isLoading
+                : activeTab === 'scheduled'
+                  ? scheduledLoading
+                  : draftsLoading
+            ) ? (
               <ActivityLoadingSkeleton rows={4} />
             ) : listEmpty ? (
               <ListEmptyState

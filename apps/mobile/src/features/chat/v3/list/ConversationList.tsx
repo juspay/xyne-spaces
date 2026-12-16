@@ -66,6 +66,7 @@ export function ConversationList({
   state,
   rows,
   composer,
+  composesOffline = false,
   hasReachedStart,
   atNewest = true,
   lateUnreadDivider = false,
@@ -232,7 +233,8 @@ export function ConversationList({
     listLayoutReady,
     trackUnread,
   });
-  const tapDismiss = useListHolds(freeze, frozen, showSkeleton, surface.kind !== 'channel');
+  const composerHeld = showSkeleton && !composesOffline;
+  const tapDismiss = useListHolds(freeze, frozen, composerHeld, surface.kind !== 'channel');
   return (
     <ChatRenderProvider value={renderTokens}>
       <View className='flex-1 bg-chat-screen'>
@@ -288,7 +290,7 @@ export function ConversationList({
           showJumpToLatest={showJumpToLatest && !isErrorVisible(state)}
           composerReserve={composerReserve}
           onJumpToLatest={onJumpToLatest}
-          composer={showSkeleton ? { ...composer, disabled: true } : composer}
+          composer={composerHeld ? { ...composer, disabled: true } : composer}
           composerRef={composerRef}
           onComposerLayout={onComposerLayout}
           onMeasuredSend={onMeasuredSend}
