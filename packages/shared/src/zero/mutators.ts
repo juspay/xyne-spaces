@@ -10489,6 +10489,7 @@ export const mutators = defineMutators({
             threadReplyNotificationsEnabled: true,
             channelWideMentionsEnabled: true,
             showThreadTags: false,
+            showChannelAgentThreads: true,
             ...fields,
             createdAt: timestamp,
             updatedAt: timestamp,
@@ -10526,6 +10527,7 @@ export const mutators = defineMutators({
             channelWideMentionsEnabled: true,
             notificationKeywords: '[]',
             showThreadTags: false,
+            showChannelAgentThreads: true,
             createdAt: timestamp,
             updatedAt: timestamp,
           });
@@ -10562,6 +10564,7 @@ export const mutators = defineMutators({
             channelWideMentionsEnabled: true,
             notificationKeywords: '[]',
             showThreadTags: false,
+            showChannelAgentThreads: true,
             createdAt: timestamp,
             updatedAt: timestamp,
           });
@@ -10598,6 +10601,7 @@ export const mutators = defineMutators({
             channelWideMentionsEnabled: true,
             notificationKeywords: '[]',
             showThreadTags,
+            showChannelAgentThreads: true,
             createdAt: timestamp,
             updatedAt: timestamp,
           });
@@ -10634,6 +10638,7 @@ export const mutators = defineMutators({
             channelWideMentionsEnabled: true,
             notificationKeywords: '[]',
             showThreadTags: false,
+            showChannelAgentThreads: true,
             createdAt: timestamp,
             updatedAt: timestamp,
           });
@@ -10687,6 +10692,7 @@ export const mutators = defineMutators({
             channelWideMentionsEnabled: channelWideMentionsEnabled ?? true,
             notificationKeywords: '[]',
             showThreadTags: false,
+            showChannelAgentThreads: true,
             createdAt: timestamp,
             updatedAt: timestamp,
           });
@@ -10724,6 +10730,7 @@ export const mutators = defineMutators({
             channelWideMentionsEnabled: true,
             notificationKeywords,
             showThreadTags: false,
+            showChannelAgentThreads: true,
             createdAt: timestamp,
             updatedAt: timestamp,
           });
@@ -10761,6 +10768,7 @@ export const mutators = defineMutators({
             channelWideMentionsEnabled: true,
             notificationKeywords: '[]',
             showThreadTags: false,
+            showChannelAgentThreads: true,
             recordingDefaultSummaryTemplateId,
             createdAt: timestamp,
             updatedAt: timestamp,

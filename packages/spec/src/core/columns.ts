@@ -18,7 +18,7 @@ const canvasCommentThread = ['anchorText'] as const;
 const channel = ['callSummaryPrompt'] as const;
 const channelUserStatus = ['customRecapPrompt'] as const;
 const coe = ['action'] as const;
-const conversation = ['initial_message_md', 'parent_message_md', 'ticket_md'] as const;
+const conversation = ['initial_message_md', 'parent_message_md', 'ticket_md', 'title'] as const;
 // The recap's JSON, built from the summariser's reply by compose (recapSummary).
 const recap = ['summary'] as const;
 // A nudge's title and description (model text). Its `actions` JSON still holds the model's
