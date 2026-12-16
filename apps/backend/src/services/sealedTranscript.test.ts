@@ -28,7 +28,7 @@ jest.mock('@xyne/shared/crypto/canvasBlob', () => ({
 const runLlmDirect = jest.fn();
 jest.mock('@/services/callAi/directLlm', () => ({ isDirectLlmConfigured: () => true, runLlmDirect }));
 
-import { runLlmOnGateway } from '@/services/callAi/gatewayLlm';
+import { runLlmOnGateway, runLlmOnGatewayForAgent } from '@/services/callAi/gatewayLlm';
 import {
   executeCallLlmWithRetry,
   executeStreamingLlmRequest,
@@ -51,6 +51,35 @@ beforeEach(() => {
     ok: true,
     json: async () => ({ status: 200, body: { choices: [{ message: { content: 'ENC:v1|tk-1|cek' } }] } }),
   }) as unknown as typeof fetch;
+});
+
+describe('an answer sealed for the transcription agent', () => {
+  const task = {
+    operation: 'meet_chat_answer',
+    callId: 'room-1',
+    userPrompt: TOKEN,
+    model: 'm',
+    workspaceId: 'ws-1',
+    transcript,
+    replyValue: { purpose: 'meet-chat-answer' as const },
+  };
+  const delivering = (body: unknown) =>
+    (global.fetch as jest.Mock).mockResolvedValue({ ok: true, json: async () => ({ status: 200, body }) });
+
+  it('asks the seal for replyValue and relays the sealed answer unopened', async () => {
+    delivering({ answer: 'XT1.AAAABBBBccccDDDD' });
+    expect(await runLlmOnGatewayForAgent(task)).toBe('XT1.AAAABBBBccccDDDD');
+    const input = sealEvent.mock.calls[0][0];
+    expect(input.replyValue).toEqual({ purpose: 'meet-chat-answer' });
+    expect(input.transcript).toEqual(transcript);
+  });
+
+  it('refuses anything that is not an agent-sealed value', async () => {
+    delivering({ choices: [{ message: { content: 'ENC:v1|tk-1|cek' } }] });
+    await expect(runLlmOnGatewayForAgent(task)).rejects.toThrow('not an answer sealed for the agent');
+    delivering({ answer: 'plain text answer' });
+    await expect(runLlmOnGatewayForAgent(task)).rejects.toThrow('not an answer sealed for the agent');
+  });
 });
 
 describe('gateway request with a sealed transcript', () => {

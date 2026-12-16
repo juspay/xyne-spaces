@@ -48,7 +48,7 @@ import { mapWithConcurrency } from '@/utils/concurrency';
 import type { DbCall } from '@/database/db';
 import { processCallWithSummaryTx } from '@/bypassAcl/transactions/transcriptService';
 import { recordCallSealedTranscriptEntryCount } from '@/bypassAcl/callServices';
-import { sealedTranscriptSourceId } from '@/bypassAcl/meetBotTranscriptSource';
+import { meetChatSourceId, sealedTranscriptSourceId } from '@/bypassAcl/meetBotTranscriptSource';
 import { emitCallSummaryReadyToApp } from '@/services/callSummaryAppEventService';
 
 const SPEAKER_IDENTIFICATION_CAC_KEY = 'speaker_identification_config';
@@ -691,6 +691,31 @@ export class TranscriptService {
     const path = this.sealedTranscriptPath(await sealedTranscriptSourceId(callId));
     if (!(await this.transcriptStorage.fileExists(path))) return null;
     return (await this.transcriptStorage.createReadStream(path)) as unknown as AsyncIterable<Buffer>;
+  }
+
+  /**
+   * Where the transcription agent stores a call's Meet chat (the Meet bot's carrier's): beside its
+   * transcript, sealed under the same transcript key, or plain JSON without transcript sealing.
+   */
+  meetChatPath(callId: string, sealed: boolean): string {
+    return `transcriptions/${callId}.chat.${sealed ? 'sealed' : 'json'}`;
+  }
+
+  /**
+   * A call's Meet chat object as stored (sealed: XEF1 bytes, never opened here), streamed for the
+   * viewer; null when the call has none. It is the carrier's, through the call's pointer
+   * (bypassAcl/meetBotTranscriptSource.ts); sealed when the agent sealed it.
+   */
+  async openMeetChatObject(callId: string): Promise<{ stream: AsyncIterable<Buffer>; sealed: boolean } | null> {
+    const sourceId = await meetChatSourceId(callId);
+    if (!sourceId) return null;
+    for (const sealed of [true, false]) {
+      const path = this.meetChatPath(sourceId, sealed);
+      if (await this.transcriptStorage.fileExists(path)) {
+        return { stream: (await this.transcriptStorage.createReadStream(path)) as unknown as AsyncIterable<Buffer>, sealed };
+      }
+    }
+    return null;
   }
 
   async transcriptIsSealed(callId: string): Promise<boolean> {

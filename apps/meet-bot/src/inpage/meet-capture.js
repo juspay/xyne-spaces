@@ -11,7 +11,9 @@
 //    and tags every audio chunk with that speaker so Node can route it to a LiveKit
 //    participant named after them.
 // 4. state() reads what the meeting UI currently shows, for the Node side to act on.
-// Steps 3–4 read Meet's UI (MEET below): when Meet changes its markup, fix it there.
+// 5. startChat() opens Meet's chat panel and hands each message to Node
+//    (window.__xyneChat) once: who sent it and what it says. It only reads the chat.
+// Steps 3–5 read Meet's UI (MEET and CHAT below): when Meet changes its markup, fix it there.
 (() => {
   if (window.top !== window || window.__xyneMeetBot) return;
 
@@ -295,5 +297,116 @@
     if (audioContext) await audioContext.close();
   }
 
-  window.__xyneMeetBot = { state, startCapture, stopCapture };
+  // ---- Meet's chat ----
+  // button:  the toolbar button that shows the chat panel ("Chat with everyone").
+  // message: one message in the panel; messageId(el) is Meet's id for it, stable for the call.
+  // text:    inside a message, its text (the message itself when Meet has no such element).
+  // Who sent it is the name Meet shows above a run of messages from one person: the nearest
+  // enclosing element with a name of its own outside any message (see senderOf).
+  const CHAT = {
+    button: () =>
+      document.querySelector('button[aria-label^="Chat with everyone"], [role="button"][aria-label^="Chat with everyone"]'),
+    message: '[data-message-id]',
+    messageId: (el) => el.getAttribute('data-message-id'),
+    text: '[jsname="dTKtvb"]',
+    // A time label shown beside the sender ("10:32 AM", "10:32").
+    time: /^\d{1,2}:\d{2}(\s?[ap]\.?m\.?)?$/i,
+    // Parts of a message that are controls, not what was said.
+    controls: 'button, [role="button"], [aria-hidden="true"], i, svg',
+  };
+  const CHAT_SCAN_MS = 300;
+  const CHAT_OPEN_EVERY_MS = 3000;
+  const MAX_SENDER_DEPTH = 5;
+  const chatSeen = new Set();
+  let chatObserver = null;
+  let chatScanTimer = null;
+  let chatOpenTimer = null;
+  let chatOpenClicks = 0;
+
+  function ownText(el, skip) {
+    const copy = el.cloneNode(true);
+    copy.querySelectorAll(skip).forEach((node) => node.remove());
+    return (copy.textContent || '').replace(/ /g, ' ');
+  }
+
+  function messageText(el) {
+    const textEl = el.querySelector(CHAT.text) || el;
+    return ownText(textEl, CHAT.controls).trim();
+  }
+
+  function isSenderName(text) {
+    const name = (text || '').trim();
+    return !!name && name.length <= 100 && !ICON_TEXT.test(name) && !CHAT.time.test(name);
+  }
+
+  /**
+   * The name over the run of messages this one belongs to: the last name shown before it (in the
+   * nearest enclosing element that has one), never text inside a message or a control.
+   */
+  function senderOf(el) {
+    let node = el.parentElement;
+    for (let depth = 0; node && depth < MAX_SENDER_DEPTH; depth++, node = node.parentElement) {
+      let name = null;
+      const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+      for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+        if (!(text.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)) break;
+        const parent = text.parentElement;
+        if (!parent || parent.closest(CHAT.message) || parent.closest(CHAT.controls)) continue;
+        if (isSenderName(text.textContent)) name = text.textContent.trim();
+      }
+      if (name) return name;
+    }
+    return null;
+  }
+
+  // Shows the chat panel, and shows it again if it was closed. A toggle that doesn't say
+  // whether it is pressed is clicked once only, so the bot never closes the panel itself.
+  function openChat() {
+    const button = CHAT.button();
+    if (!button) return;
+    const pressed = button.getAttribute('aria-pressed');
+    if (pressed === 'true' || (pressed === null && chatOpenClicks > 0)) return;
+    chatOpenClicks++;
+    button.click();
+  }
+
+  function scanChat() {
+    chatScanTimer = null;
+    if (typeof window.__xyneChat !== 'function') return;
+    document.querySelectorAll(CHAT.message).forEach((el) => {
+      const id = CHAT.messageId(el);
+      if (!id || chatSeen.has(id)) return;
+      const text = messageText(el);
+      // Meet can add a message before its text: read it on a later change.
+      if (!text) return;
+      chatSeen.add(id);
+      window.__xyneChat(id, senderOf(el) || '', text, Date.now());
+    });
+  }
+
+  function scheduleChatScan() {
+    if (!chatScanTimer) chatScanTimer = setTimeout(scanChat, CHAT_SCAN_MS);
+  }
+
+  function startChat() {
+    if (chatObserver) return true;
+    if (typeof window.__xyneChat !== 'function') throw new Error('chat sink is not exposed');
+    chatObserver = new MutationObserver(scheduleChatScan);
+    chatObserver.observe(document.body, { childList: true, characterData: true, subtree: true });
+    openChat();
+    chatOpenTimer = setInterval(openChat, CHAT_OPEN_EVERY_MS);
+    scheduleChatScan();
+    return true;
+  }
+
+  function stopChat() {
+    if (chatObserver) chatObserver.disconnect();
+    if (chatOpenTimer) clearInterval(chatOpenTimer);
+    if (chatScanTimer) clearTimeout(chatScanTimer);
+    chatScanTimer = null;
+    // What arrived since the last scan still goes out.
+    scanChat();
+  }
+
+  window.__xyneMeetBot = { state, startCapture, stopCapture, startChat, stopChat };
 })();

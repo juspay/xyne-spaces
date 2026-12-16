@@ -21,11 +21,13 @@ class WebhookNotifier:
         has_transcript: bool = True,
         sealed: Optional[dict] = None,
         not_stored: Optional[dict] = None,
+        meet_chat: Optional[dict] = None,
     ) -> bool:
         """`sealed` ({path, identifiedPath?, wrappedKey, stats}) says the transcript is a sealed
         object (transcription.sealed): the backend must not look for a plaintext .jsonl, and
         `stats` (counts only) is all it gets to see. `not_stored` ({reason}) says this session's
-        transcript could not be stored without overwriting what is there."""
+        transcript could not be stored without overwriting what is there. `meet_chat`
+        ({path, sealed, stats: {messageCount}}) says a Meet bot's chat is stored (counts only)."""
         if not self.backend_url or not self.api_key:
             logger.error("[WEBHOOK] API failed: backend URL or API key not configured")
             return False
@@ -40,6 +42,8 @@ class WebhookNotifier:
             payload["sealed"] = sealed
         if not_stored is not None:
             payload["notStored"] = not_stored
+        if meet_chat is not None:
+            payload["meetChat"] = meet_chat
 
         for attempt in range(self.max_retries):
             try:

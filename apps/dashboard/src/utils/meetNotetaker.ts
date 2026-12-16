@@ -90,3 +90,15 @@ export function hasSealedTranscript(metadata: unknown): boolean {
     (typeof meetBotTranscriptFrom === 'string' && meetBotTranscriptFrom.length > 0)
   );
 }
+
+/**
+ * How many Google Meet chat messages Xyne Automatic captured for a call (metadata.meetChatCount,
+ * set when the meeting's chat is delivered to it); 0 when none. The messages themselves open in
+ * the browser (GET /calls/:callId/meet-chat), never from the call's metadata.
+ */
+export function meetChatCount(metadata: unknown): number {
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return 0;
+  const { meetChatCount: count, meetChatFrom } = metadata as Record<string, unknown>;
+  if (typeof meetChatFrom !== 'string' || !meetChatFrom) return 0;
+  return typeof count === 'number' && Number.isFinite(count) && count > 0 ? count : 0;
+}

@@ -10,12 +10,15 @@ import {
   leaveMeeting,
   readState,
   startCapture,
+  startChatCapture,
+  postChatMessage,
   waitUntilInCall,
   type EndReason,
   type MeetState,
   type Speaker,
 } from "./meetPage.js";
 import { SpeakerRouter } from "./speakerRouter.js";
+import { PostedMessages, replyMessages } from "./meetChat.js";
 import { installSsoResponder, signInWithSso, SsoError } from "./sso.js";
 
 export type SessionStatus = "joining" | "waiting_room" | "in_call" | "ended" | "failed";
@@ -181,6 +184,35 @@ export class MeetSession {
     });
     const router = this.router;
     await startCapture(page, (base64Pcm, speaker) => router.push(decodePcm(base64Pcm), speaker));
+    if (this.config.captureChat) {
+      // The chat is extra: a meeting whose chat can't be read is still transcribed.
+      let messages = 0;
+      // What the bot posted (answers): read back from the chat once, as its own, never a question.
+      const posted = new PostedMessages();
+      const botName = this.config.botDisplayName || "Xyne Automatic";
+      await startChatCapture(page, (message) => {
+        const whose = posted.classify(message.text);
+        if (whose === "copy") return;
+        publisher.sendChat(whose === "own" ? { ...message, sender: botName, own: true } : message);
+        messages++;
+        // Counts only: never who wrote what.
+        log.info("meet_chat_captured", { sessionId, messages });
+      }).catch((error: unknown) => log.warn("meet_chat_unavailable", { sessionId, error: String(error) }));
+      // "@xyne" answers from the agent, posted one after another.
+      let posting: Promise<unknown> = Promise.resolve();
+      publisher.onChatReply((reply) => {
+        posting = posting.then(async () => {
+          let sent = 0;
+          for (const text of replyMessages(reply)) {
+            posted.remember(text);
+            if (!(await postChatMessage(page, text))) break;
+            sent++;
+          }
+          // Counts only, never the answer.
+          log.info(sent ? "meet_chat_answer_posted" : "meet_chat_answer_not_posted", { sessionId, parts: sent });
+        });
+      });
+    }
   }
 
   private async credentials(speaker?: Speaker): Promise<LivekitCredentials> {

@@ -589,6 +589,9 @@ const envSchema = Joi.object({
     .allow('')
     .default('')
     .when('MEET_BOT_URL', { is: Joi.string().min(1), then: Joi.string().min(32).required() }),
+  // Xyne Automatic answers "@xyne …" questions in a Meet's chat (the transcription agent asks,
+  // through the egress proxy; the backend relays only ciphertext). Off unless set.
+  MEET_CHAT_ANSWERS_ENABLED: Joi.boolean().default(false),
   VESPA_QUEUE_NAMES: Joi.string().default('vespa-ingestion,vespa-files'),
   // 8083, not 8080: y-sweet owns 8080, so docker-compose.dev.yml publishes Vespa's feed port on 8083.
   VESPA_FEED_URL: Joi.string().uri().default('http://127.0.0.1:8083'),
@@ -1542,6 +1545,8 @@ export const config = {
     enabled: !!envVars.MEET_BOT_URL,
     url: (envVars.MEET_BOT_URL as string).replace(/\/+$/, ''),
     apiKey: envVars.MEET_BOT_API_KEY as string,
+    /** It answers "@xyne" questions in the meeting's chat (MEET_CHAT_ANSWERS_ENABLED). */
+    chatAnswersEnabled: envVars.MEET_CHAT_ANSWERS_ENABLED as boolean,
   },
   email: {
     clientId: envVars.GOOGLE_CLIENT_ID as string,

@@ -121,6 +121,31 @@ class TranscriptKey:
             raise SealedTranscriptError("sealed transcript has no entries")
         return entries
 
+    # --- the call's other objects (the Meet chat), under the same key ------------------
+
+    def seal_document(self, document: Dict[str, Any]) -> bytes:
+        """Another object of this call (the Meet chat, transcription.meet_chat) as JSON, under the
+        call's transcript key: it opens wherever the transcript does, for the same viewers."""
+        plaintext = json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        try:
+            return _crypto.seal_container(self._key, self._key_id(None), plaintext)
+        except _crypto.ObjectCryptoError as e:
+            raise SealedTranscriptError(str(e)) from None
+
+    def open_document(self, blob: bytes) -> Dict[str, Any]:
+        """A JSON object seal_document sealed for this call; refused for another call or key."""
+        try:
+            plaintext = _crypto.open_container(self._key, bytes(blob), self._key_id(None))
+        except _crypto.ObjectCryptoError as e:
+            raise SealedTranscriptError(f"sealed object does not open: {e}") from None
+        try:
+            document = json.loads(plaintext)
+        except Exception:  # noqa: BLE001
+            raise SealedTranscriptError("sealed object plaintext is not JSON") from None
+        if not isinstance(document, dict):
+            raise SealedTranscriptError("sealed object is not a JSON object")
+        return document
+
     def _key_id(self, object_id: Optional[str]) -> str:
         return _crypto.transcript_key_id(object_id or self.call_id)
 

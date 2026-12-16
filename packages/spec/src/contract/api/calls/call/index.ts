@@ -244,6 +244,21 @@ export const call = route('', {
     response: z.never(),
     file: true,
   },
+  /**
+   * The Google Meet chat the Meet bot captured for a call, as a file download: the bot's carrier's
+   * chat object, which the call points at. Sealed (transcript sealing on): the agent's container
+   * re-encrypted to this session's transit key, as `sealedTranscript`; the client sends
+   * `x-file-encryption: XEF1` and decrypts the answer. Plain: the JSON as stored. The JSON is
+   * `{ messages: [{ id, sender, text, timestamp }], formatted, stats: { messageCount } }`. Same
+   * access as `sealedTranscript`; 404 when the call has no Meet chat.
+   */
+  meetChat: {
+    method: 'GET',
+    path: '/:callId/meet-chat',
+    params: callParams,
+    response: z.never(),
+    file: true,
+  },
   /** Its starter renames a recording. */
   renameRecording: {
     method: 'POST',

@@ -9,6 +9,14 @@ export interface TranscriptReadyJobData {
   callId: string;
   /** What the agent reported (transcript-ready `hasTranscript`). */
   hasTranscript: boolean;
+  /** The Meet chat the agent stored from the Meet bot (a carrier's), by count only. */
+  meetChat?: MeetChatReport;
+}
+
+/** The Meet chat object the agent stored for a call: how many messages, and whether it is sealed. */
+export interface MeetChatReport {
+  messageCount: number;
+  sealed: boolean;
 }
 
 const QUEUE_NAME = 'transcript-ready';
@@ -21,8 +29,10 @@ const JOB_TIMEOUT_MS = 15 * 60_000;
  * One job per stored transcript version (a sealed transcript's entry count): a repeated webhook
  * for the same object is dropped, while a rejoin that stored more entries gets its own job.
  */
-export function transcriptReadyJobId(callId: string, entryCount: number): string {
-  return `transcript-ready:${callId}:${entryCount}`;
+export function transcriptReadyJobId(callId: string, entryCount: number, chatMessageCount?: number): string {
+  // A Meet bot's chat counts too: more messages with the same transcript is a new version.
+  const chat = chatMessageCount ? `:chat${chatMessageCount}` : '';
+  return `transcript-ready:${callId}:${entryCount}${chat}`;
 }
 
 /**
@@ -71,7 +81,7 @@ class TranscriptReadyQueue {
       logger.info(`${TAG} enqueued | call_id=${data.callId}`);
       return true;
     }
-    const jobId = transcriptReadyJobId(data.callId, entryCount);
+    const jobId = transcriptReadyJobId(data.callId, entryCount, data.meetChat?.messageCount);
     const existing = await queue.getJob(jobId);
     if (existing) {
       if (await existing.isFailed()) {
@@ -108,13 +118,13 @@ class TranscriptReadyQueue {
 }
 
 /** Reads the call again, then runs its pipeline in the call's workspace. */
-export async function processTranscriptReady({ callId, hasTranscript }: TranscriptReadyJobData): Promise<void> {
+export async function processTranscriptReady({ callId, hasTranscript, meetChat }: TranscriptReadyJobData): Promise<void> {
   const call = await repositories.calls.findByExternalId(callId);
   if (!call) {
     logger.warn(`${TAG} skipped | call_id=${callId}, reason=call_not_found`);
     return;
   }
-  await processTranscriptReadyInCallWorkspace(call, hasTranscript);
+  await processTranscriptReadyInCallWorkspace(call, hasTranscript, meetChat);
 }
 
 export const transcriptReadyQueue = new TranscriptReadyQueue();

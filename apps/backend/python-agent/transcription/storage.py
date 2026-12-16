@@ -9,7 +9,7 @@ import queue
 import threading
 import time
 from collections import Counter
-from typing import Any, Dict, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 import aiofiles
 
@@ -361,6 +361,19 @@ class TranscriptionStorage:
         else:
             logger.info(f"storage_local_mode | mode=local, cloud_available=false")
     
+    def entries_so_far(self) -> List[dict]:
+        """This session's transcription events so far (buffered mode; empty when streaming), for
+        an answer about the meeting so far. Never logged."""
+        entries = []
+        for line in self.storage_buffer or []:
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(entry, dict):
+                entries.append(entry)
+        return entries
+
     async def write(self, event: dict):
         """
         Store transcription event to cloud storage (streaming or buffered) or local filesystem.
