@@ -2664,6 +2664,14 @@ export const mutatorContracts = {
     }),
   }),
 
+  'userPreference.setShowChannelAgentThreads': defineRequestContract({
+    schema: z.object({
+      id: z.string(),
+      showChannelAgentThreads: z.boolean(),
+      timestamp: z.number(),
+    }),
+  }),
+
   'userPreference.setSidebarGroupPreference': defineRequestContract({
     schema: z.object({
       id: z.string(),

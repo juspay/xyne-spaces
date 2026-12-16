@@ -15553,6 +15553,38 @@ export function createMutators(
           }
         },
       ),
+      setShowChannelAgentThreads: defineContractMutator('userPreference.setShowChannelAgentThreads',
+        async ({ tx, ctx, args: { id, showChannelAgentThreads, timestamp } }) => {
+          const existing = await tx.run(
+            zql.user_preferences.where('userId', ctx.userID).one(),
+          );
+          if (existing) {
+            await tx.mutate.user_preferences.update({
+              id: existing.id,
+              showChannelAgentThreads,
+              updatedAt: timestamp,
+            });
+          } else {
+            await tx.mutate.user_preferences.insert({
+              workspaceId: ctx.workspaceId,
+              id,
+              userId: ctx.userID,
+              channelSortOrder: ChannelSortOrder.RECENCY,
+              enterSendsMessage: true,
+              allowThreadBroadcastMentions: false,
+              globalDesktopNotificationLevel: NotificationLevel.MENTIONS_ONLY,
+              globalMobileNotificationLevel: NotificationLevel.MENTIONS_ONLY,
+              threadReplyNotificationsEnabled: true,
+              channelWideMentionsEnabled: true,
+              notificationKeywords: '[]',
+              showThreadTags: false,
+              showChannelAgentThreads,
+              createdAt: timestamp,
+              updatedAt: timestamp,
+            });
+          }
+        },
+      ),
       setAllowThreadBroadcastMentions: defineContractMutator('userPreference.setAllowThreadBroadcastMentions',
         async ({ tx, args: { id, allowThreadBroadcastMentions, timestamp } }) => {
           const existing = await tx.run(

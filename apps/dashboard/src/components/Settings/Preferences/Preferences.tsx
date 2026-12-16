@@ -970,6 +970,19 @@ const MessagingSection: FC<{ state: PreferencesState }> = ({ state }) => (
         onCheckedChange={state.setAllowThreadBroadcastMentions}
       />
     </div>
+    <div className='flex items-center justify-between gap-4 p-3 rounded-lg border border-border bg-muted/30'>
+      <div>
+        <p className='text-sm font-medium text-foreground'>Show agent threads in the sidebar</p>
+        <p className='text-xs text-muted-foreground mt-0.5'>
+          List your recent threads with agent activity under the channel you have open
+        </p>
+      </div>
+      <Switch
+        id='show-channel-agent-threads'
+        checked={state.showChannelAgentThreads}
+        onCheckedChange={state.setShowChannelAgentThreads}
+      />
+    </div>
     {/* Disabled (LLM) */}
     {/* <div className='flex items-center justify-between gap-4 p-3 rounded-lg border border-border bg-muted/30'>
       <div>
