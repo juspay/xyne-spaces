@@ -53,6 +53,14 @@ export interface SearchContext {
   ticketId?: string;
   xyneId?: string;
   ticketStatus?: string;
+  /** A ticket's priority (LOW … CRITICAL), who it is assigned to, and their name and its board's when the server has them. */
+  priority?: string;
+  assignedTo?: string;
+  assigneeName?: string;
+  /** Who raised a ticket, and their name when the server has it. */
+  createdBy?: string;
+  creatorName?: string;
+  boardName?: string;
   /** Postgres email id for desk mail results (scroll-to target). */
   mailId?: string;
   /** Total to+cc+bcc recipients for desk mail results. */

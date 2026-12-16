@@ -14,6 +14,8 @@ export const LIST_LINE_TEXT_INSET = PADDING_X + LIST_LINE_LEADING + GAP;
 type ListLineProps = {
   leading: ReactNode;
   title: string;
+  /** Beside the title, at the line's end: a time. It keeps its width; the title gives way. */
+  titleAside?: ReactNode;
   /** Under the title: a line of detail, or several (a link's description and address). */
   children?: ReactNode;
   /** At the row's end: a menu's trigger. */
@@ -30,6 +32,7 @@ type ListLineProps = {
 export function ListLine({
   leading,
   title,
+  titleAside,
   children,
   trailing,
   alignTop = false,
@@ -51,12 +54,18 @@ export function ListLine({
       >
         <View style={styles.leading}>{leading}</View>
         <View className='min-w-0 flex-1'>
-          <Text
-            numberOfLines={1}
-            className={cn('text-h4 text-spaces-foreground', strong && 'font-spaces-semibold')}
-          >
-            {title}
-          </Text>
+          <View className='flex-row items-center gap-2'>
+            <Text
+              numberOfLines={1}
+              className={cn(
+                'shrink text-h4 text-spaces-foreground',
+                strong && 'font-spaces-semibold',
+              )}
+            >
+              {title}
+            </Text>
+            {titleAside ? <View className='ml-auto shrink-0'>{titleAside}</View> : null}
+          </View>
           {children}
         </View>
       </Pressable>
@@ -85,5 +94,5 @@ const styles = StyleSheet.create({
   top: { alignItems: 'flex-start' },
   centre: { alignItems: 'center' },
   leading: { width: LIST_LINE_LEADING, height: LIST_LINE_LEADING },
-  trailing: { paddingRight: 4 },
+  trailing: { paddingRight: 14 },
 });

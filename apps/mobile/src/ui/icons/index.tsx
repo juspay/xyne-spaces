@@ -6,6 +6,7 @@ export {
   CanvasGlyph,
   CopyGlyph,
   FileGlyph,
+  FiltersGlyph,
   HashGlyph,
   LayersUpGlyph,
   LinkGlyph,
@@ -23,3 +24,12 @@ export {
   TicketGlyph,
 } from './glyphs';
 export type { GlyphProps } from './glyphs';
+export {
+  isTicketPriority,
+  progressSlice,
+  stageMarks,
+  stageProgress,
+  TicketPriorityIcon,
+  TicketStatusIcon,
+} from './ticket-marks';
+export type { StageMark } from './ticket-marks';

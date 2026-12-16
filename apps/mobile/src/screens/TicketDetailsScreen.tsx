@@ -70,7 +70,8 @@ export function TicketDetailsScreen({
     description,
     ticketShortId,
     statusLabel,
-    statusDotClass,
+    ticketStatusV2,
+    statusMarks,
     statusOptions,
     selectedStageName,
     priorityLabel,
@@ -217,7 +218,8 @@ export function TicketDetailsScreen({
               boardName={boardName}
               ticketShortId={ticketShortId}
               title={title}
-              statusDotClass={statusDotClass}
+              statusV2={ticketStatusV2}
+              statusProgress={statusMarks[selectedStageName ?? '']?.progress}
               statusLabel={statusLabel}
               assigneeName={assigneeDisplayName}
               assigneeId={assigneeUserId ?? ''}

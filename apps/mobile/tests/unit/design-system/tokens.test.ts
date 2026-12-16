@@ -6,7 +6,7 @@ import test from 'node:test';
 import { GENERATED_CSS_PATH, generateCss } from '../../../src/design-system/generate';
 import { allThemes, extendDefault, resolveTheme } from '../../../src/design-system/tokens/palettes';
 import { SEMANTIC_ROLES, cssVar } from '../../../src/design-system/tokens/roles';
-import { shadowVar } from '../../../src/design-system/tokens/shape';
+import { boxShadow, shadowVar } from '../../../src/design-system/tokens/shape';
 import { FONTS, TEXT_STEPS, fontVar } from '../../../src/design-system/tokens/typography';
 
 const APP_ROOT = resolve(import.meta.dirname, '..', '..', '..');
@@ -101,4 +101,15 @@ test('every text step, radius and font is in the generated theme', () => {
   }
   assert.ok(css.includes('--radius-field:'));
   assert.ok(css.includes(shadowVar('overlay')));
+});
+
+test('a shadow read back from CSS gets its units again, its colours untouched', () => {
+  // useCSSVariable strips the px, and React Native drops a boxShadow without them.
+  assert.equal(boxShadow('0 0.25 3 0 #00000026'), '0px 0.25px 3px 0px #00000026');
+  assert.equal(
+    boxShadow('0 0.33 1.5 0 rgba(255, 255, 255, 0.016)'),
+    '0px 0.33px 1.5px 0px rgba(255, 255, 255, 0.016)',
+  );
+  assert.equal(boxShadow('0px -1px 2px 0px #000'), '0px -1px 2px 0px #000');
+  assert.equal(boxShadow(undefined), '');
 });

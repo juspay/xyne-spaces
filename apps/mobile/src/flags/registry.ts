@@ -93,6 +93,20 @@ export const FLAGS = {
     // Mounts the parked-thread bubbles, which the shell reads once per mount.
     remountsShell: true,
   },
+  'ui.search': {
+    label: 'New search',
+    description: 'The redesigned search screen, in place of the classic one.',
+    default: false,
+    removeBy: '2027-03-31',
+  },
+  'search.nativeRank': {
+    label: 'Search: native ranking',
+    description:
+      'Ranks message search by text alone (default_native), for a backend whose search has no personalized ranking, such as a local one.',
+    default: false,
+    removeBy: '2027-03-31',
+    requires: 'ui.search',
+  },
 } as const satisfies Record<string, FlagDefinition>;
 
 export type FlagKey = keyof typeof FLAGS;
