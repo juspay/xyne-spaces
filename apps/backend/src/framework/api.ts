@@ -16,7 +16,6 @@ import {
   mapAtPath,
   parseRequestPath,
   requestContractOf,
-  requestPathsOf,
   routeAllowsCookie,
   type AnyRouteContract,
   type RequestContract,
@@ -927,14 +926,11 @@ function encryptionContractOf(contract: AnyRouteContract): RequestContract {
  */
 function encryptionSteps(contract: AnyRouteContract, auth: MountAuth, name: string | undefined): RequestHandler[] {
   const encryption = encryptionContractOf(contract);
-  // A body that is not an object (a union, an optional) has no plaintext list a rule can be checked against.
-  const listable = contract.body === undefined || defOf(contract.body)?.type === 'object';
   return encryptedRoute(encryption, {
     operation: name,
     resolveWorkspaceId: auth === 'guest' ? guestWorkspace : loginWorkspace,
     transitProxyIngress: viaTransitProxy(auth),
     afterTransform: contractFieldsAndFacts(contract, encryption),
-    ...(listable ? { contractPlaintext: requestPathsOf(encryption.schema).plaintext } : {}),
   });
 }
 
