@@ -7,8 +7,16 @@
  * the admin approves it with their passkey, and sends the result in the `x-claw-admin-passkey`
  * header: base64url JSON { challenge, assertion }. The data plane checks it (devices.rs
  * admin-confirm) and uses the challenge once; claw-auth only relays it.
+ *
+ * Admin routes that change the system (who is admin, credentials, connectors, LLM endpoint policy,
+ * gateways, global agents, approvals that grant something) take the `adminPasskey` middleware:
+ * action is the HTTP method, target is the path after `/api/v1` with its query and the SHA-256 of
+ * the body (adminWriteTarget), so one approval is for exactly that request. The browser computes
+ * the same (packages/xyne-claw-shared/browser/device.ts adminWriteTarget); it asks for the passkey
+ * when a route answers 403 `admin-passkey-required`, and sends the request again.
  */
-import type { Request } from "express";
+import { createHash } from "node:crypto";
+import type { NextFunction, Request, Response } from "express";
 import { z } from "zod";
 import { DataPlaneError, deviceCall } from "./data-plane.js";
 import { HttpError } from "./http.js";
@@ -39,5 +47,23 @@ export async function requireAdminPasskey(req: Request, action: string, target: 
   } catch (err) {
     if (err instanceof DataPlaneError && err.status < 500) throw new HttpError(403, err.reason ?? "admin-passkey-invalid");
     throw err;
+  }
+}
+
+/** `<path after /api/v1, with its query>#<sha256 hex of the body>`; the data plane takes up to 256 characters. */
+export function adminWriteTarget(path: string, body: Buffer | string | undefined): string {
+  return `${path}#${createHash("sha256").update(body ?? "").digest("hex")}`;
+}
+
+/** Route middleware: this request needs the admin's passkey for exactly its method, path and body. */
+export async function adminPasskey(req: Request, _res: Response, next: NextFunction): Promise<void> {
+  try {
+    const url = req.originalUrl;
+    const path = url.slice(url.indexOf("/api/v1/") + "/api/v1".length);
+    const body = (req as unknown as { rawBody?: Buffer }).rawBody;
+    await requireAdminPasskey(req, req.method, adminWriteTarget(path, body));
+    next();
+  } catch (err) {
+    next(err);
   }
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { argsHash, canonicalJson, sha256Hex } from "./device";
+import { createHash } from "node:crypto";
+import { adminWriteTarget, argsHash, isAdminPasskeyRequired, canonicalJson, sha256Hex } from "./device";
 import { aesOpen, aesSeal, openingKey, sealingKey } from "./sealed-box";
 import { enc } from "./util";
 
@@ -39,5 +40,31 @@ describe("sealed box", () => {
     expect(await open("claw-test/v1", "claw-test/v1|a")).toBe("sealed-box");
     await expect(open("claw-other/v1", "claw-test/v1|a")).rejects.toThrow();
     await expect(open("claw-test/v1", "claw-test/v1|b")).rejects.toThrow();
+  });
+});
+
+describe("adminWriteTarget", () => {
+  // claw-auth computes the same (lib/admin-passkey.ts adminWriteTarget): path after /api/v1, query, body hash.
+  const hash = (body: string) => createHash("sha256").update(body).digest("hex");
+
+  it("names the path after /api/v1 with its query, and the body's hash, whatever prefix the URL has", async () => {
+    const body = JSON.stringify({ userId: "u-2" });
+    expect(await adminWriteTarget("https://spaces.example/claw/api/v1/admin/roles?role=CLAW_ADMIN", body)).toBe(`/admin/roles?role=CLAW_ADMIN#${hash(body)}`);
+    expect(await adminWriteTarget("/api/v1/agents/ops-bot/promote")).toBe(`/agents/ops-bot/promote#${hash("")}`);
+  });
+
+  it("is undefined outside /api/v1", async () => {
+    expect(await adminWriteTarget("/api/auth/validate", "{}")).toBeUndefined();
+  });
+});
+
+describe("isAdminPasskeyRequired", () => {
+  const refusal = (status: number, message: string) => Object.assign(new Error(message), { status });
+
+  it("matches only claw-auth's 403 admin-passkey-required", () => {
+    expect(isAdminPasskeyRequired(refusal(403, "admin-passkey-required"))).toBe(true);
+    expect(isAdminPasskeyRequired(refusal(403, "not-admin"))).toBe(false);
+    expect(isAdminPasskeyRequired(refusal(400, "admin-passkey-required"))).toBe(false);
+    expect(isAdminPasskeyRequired("admin-passkey-required")).toBe(false);
   });
 });

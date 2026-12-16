@@ -6,6 +6,7 @@ import {
   credentialSignature,
   deviceClient,
   HttpError,
+  isAdminPasskeyRequired,
   sealTypedKey,
   shareSignature,
   type CredentialIntake,
@@ -109,6 +110,19 @@ export async function getPublicDesignArtifactHtml(token: string): Promise<Blob> 
 }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  try {
+    return await send<T>(url, init);
+  } catch (err) {
+    // A route that changes the system needs the admin's passkey for this exact request: ask, send again.
+    if (!isAdminPasskeyRequired(err)) throw err;
+    const headers = init?.headers as Record<string, string> | undefined;
+    const body = typeof init?.body === "string" ? init.body : "";
+    const passkey = await devices.adminRequestHeaders(currentPasskeyAccount(headers?.["x-user-id"] ?? ""), init?.method ?? "GET", url, body);
+    return send<T>(url, { ...init, headers: { ...headers, ...passkey } });
+  }
+}
+
+async function send<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     credentials: "include",
     ...init,

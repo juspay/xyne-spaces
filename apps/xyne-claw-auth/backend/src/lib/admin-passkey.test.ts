@@ -24,7 +24,7 @@ vi.mock("./data-plane.js", () => {
   };
 });
 
-const { requireAdminPasskey } = await import("./admin-passkey.js");
+const { adminPasskey, adminWriteTarget, requireAdminPasskey } = await import("./admin-passkey.js");
 
 const proof = { challenge: "Y2hhbA", assertion: { id: "aWQ", clientDataJSON: "Y2Q", authenticatorData: "YWQ", signature: "c2ln" } };
 const req = (header?: string) => ({ headers: header === undefined ? {} : { "x-claw-admin-passkey": header } }) as unknown as Request;
@@ -56,5 +56,30 @@ describe("requireAdminPasskey", () => {
   it("passes on the data plane's refusal as a 403", async () => {
     state.fail = { status: 403, reason: "challenge-wrong-action" };
     await expect(requireAdminPasskey(req(encoded), "mcp-connector-revoke", "grafana")).rejects.toMatchObject({ status: 403, message: "challenge-wrong-action" });
+  });
+});
+
+describe("adminPasskey", () => {
+  const write = (method: string, originalUrl: string, body?: string, header = encoded) =>
+    ({ method, originalUrl, headers: { "x-claw-admin-passkey": header }, ...(body ? { rawBody: Buffer.from(body) } : {}) }) as unknown as Request;
+  const run = async (r: Request) => {
+    const next = vi.fn();
+    await adminPasskey(r, {} as never, next);
+    return next.mock.calls[0]?.[0] as unknown;
+  };
+
+  it("asks for the passkey over the method, the path after /api/v1 with its query, and the body", async () => {
+    const body = JSON.stringify({ userId: "u-2", role: "CLAW_ADMIN" });
+    expect(await run(write("POST", "/claw/api/v1/admin/roles?x=1", body))).toBeUndefined();
+    expect(state.calls).toEqual([{ op: "admin-confirm", body: { ...proof, action: "POST", target: adminWriteTarget("/admin/roles?x=1", body) } }]);
+  });
+
+  it("names routes outside /admin the same way", async () => {
+    await run(write("POST", "/claw/api/v1/agents/ops-bot/promote"));
+    expect(state.calls[0]?.body.target).toBe(adminWriteTarget("/agents/ops-bot/promote", ""));
+  });
+
+  it("refuses without the passkey", async () => {
+    expect(await run(write("DELETE", "/claw/api/v1/admin/roles/u-2", undefined, ""))).toMatchObject({ status: 403, message: "admin-passkey-required" });
   });
 });

@@ -1,5 +1,4 @@
 import { CLAW_API_BASE, ClawApiError, clawApiRequest, clawRequest } from './clawRequest';
-import { clawAdminPasskeyHeaders } from './clawDevice';
 import type {
   AdminAccessFlags,
   AdminDateRange,
@@ -259,14 +258,9 @@ export async function setMcpServerEnabled(
   type: string,
   enabled: boolean,
 ): Promise<void> {
-  const headers = await clawAdminPasskeyHeaders(
-    enabled ? 'mcp-connector-on' : 'mcp-connector-off',
-    type,
-  );
   await clawApiRequest<unknown>(`/admin/mcp-servers/${encodeURIComponent(type)}/enabled`, {
     userId,
     method: 'PUT',
-    headers,
     body: JSON.stringify({ enabled }),
   });
 }
@@ -276,10 +270,9 @@ export async function setMcpServerEnabled(
  * Asks for the admin's passkey (from the click).
  */
 export async function revokeMcpServerCredentials(userId: string, type: string): Promise<void> {
-  const headers = await clawAdminPasskeyHeaders('mcp-connector-revoke', type);
   await clawApiRequest<unknown>(
     `/admin/mcp-servers/${encodeURIComponent(type)}/revoke-credentials`,
-    { userId, method: 'POST', headers },
+    { userId, method: 'POST' },
   );
 }
 
