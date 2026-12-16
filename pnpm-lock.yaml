@@ -1229,9 +1229,6 @@ importers:
       socket.io-client:
         specifier: 4.8.3
         version: 4.8.3
-      sonner:
-        specifier: 1.7.4
-        version: 1.7.4(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
       stopword:
         specifier: 3.1.5
         version: 3.1.5
@@ -2414,12 +2411,6 @@ importers:
       cn:
         specifier: 0.5.2
         version: 0.5.2
-      next-themes:
-        specifier: 0.4.6
-        version: 0.4.6(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
-      sonner:
-        specifier: 1.7.4
-        version: 1.7.4(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
     devDependencies:
       '@types/react':
         specifier: 19.2.17
