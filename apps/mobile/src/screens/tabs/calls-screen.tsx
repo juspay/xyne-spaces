@@ -20,6 +20,7 @@ import { markMissedCallsReadLocal } from '@/src/features/chat/v3/local/directory
 import { mutators } from '@/src/zero/mutators';
 import { useDeferredLiveData } from '@/src/hooks/useDeferredLiveData';
 import { useHeaderHeight } from '@/src/hooks/useHeaderHeight';
+import { useShowsLoadingMore } from '@/src/hooks/useShowsLoadingMore';
 import { useReportTabReady } from '@/src/observability/logging/hooks/navigation/useReportTabReady';
 
 type CallListRow =
@@ -380,10 +381,9 @@ const CallsScreen = (): ReactElement => {
     ),
     [callFilterTabs, activeTab, handleTabChange],
   );
-  const listFooter = useMemo(
-    () => <FooterLoader isFetchingMore={isFetchingMore} />,
-    [isFetchingMore],
-  );
+  // Chat V3: offline the list ends at what is stored; the page loads once Zero reconnects.
+  const showsMore = useShowsLoadingMore(isFetchingMore);
+  const listFooter = useMemo(() => <FooterLoader isFetchingMore={showsMore} />, [showsMore]);
   const listEmptyComponent = useMemo(
     () =>
       isLoading ? (

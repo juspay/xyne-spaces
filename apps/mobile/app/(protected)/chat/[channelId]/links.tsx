@@ -1,5 +1,5 @@
 import { ReactElement, useMemo, lazy, Suspense } from 'react';
-import { Alert, Linking, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Linking, Pressable, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { useLocalSearchParams } from 'expo-router';
 import { LegendList } from '@legendapp/list/react-native';
@@ -19,6 +19,7 @@ import { useConversationUi } from '@/src/features/conversation/flag';
 import { useChatV3OnMount } from '@/src/features/chat/v3/flag';
 import { useStoredQuery } from '@/src/features/chat/v3/local/directory/queryRows';
 import { useReportListOpen } from '@/src/observability/logging/hooks/lists/useReportListOpen';
+import { awaitsAnswer } from '@/src/utils/localLists';
 
 // Loaded only when the redesign is on, so a classic start never evaluates it.
 const RedesignedLinksScreen = lazy(() =>
@@ -192,7 +193,12 @@ const LinksScreen = (): ReactElement => {
     <View className='flex-1 bg-settings-bg'>
       <LinksHeaderV3 channelId={channelId} />
 
-      {isEmpty ? (
+      {/* Chat V3: nothing stored and no answer yet (offline) is loading, not "No links yet". */}
+      {awaitsAnswer(isV3, links?.length ?? 0, details.type === 'complete') ? (
+        <View className='flex-1 items-center justify-center'>
+          <ActivityIndicator />
+        </View>
+      ) : isEmpty ? (
         <View className='flex-1 items-center justify-center px-8'>
           <LinkIcon size={48} color={foregroundColor} opacity={0.3} />
           <Text className='mt-4 text-center text-sm font-medium text-foreground'>No links yet</Text>

@@ -5,12 +5,20 @@
 
 /**
  * Whether an answer is the server's (live) rather than a cached copy: unknown counts as cached.
- * A query without cursor paging keeps reporting `cache` once a cache exists, even after Zero's
- * answer is complete, so its `live` flag counts too.
+ * `live` (Zero's answer is complete) decides when given: a query without cursor paging keeps
+ * reporting `cache` once a cache exists, and reports `fresh` before Zero answers when there is
+ * none (offline, Zero's rows are then not the whole list).
  */
 export const isLiveAnswer = (
   meta: { source: 'cache' | 'fresh'; live?: boolean } | undefined,
-): boolean => meta?.source === 'fresh' || meta?.live === true;
+): boolean => meta?.live ?? meta?.source === 'fresh';
+
+/**
+ * Chat V3: an empty list with no live answer yet (nothing stored, offline or before the server
+ * answers) is still loading, not empty. With V3 off, as before (false).
+ */
+export const awaitsAnswer = (isV3: boolean, shown: number, isLive: boolean): boolean =>
+  isV3 && shown === 0 && !isLive;
 
 /**
  * Pages one load-more may fetch while each brings only rows already shown (the stored rows run

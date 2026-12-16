@@ -20,7 +20,8 @@ import { useOpsVersion, useOutboxVersion, useOwnerDb, useStoredRead } from './us
 
 /**
  * My Drafts, Scheduled and Sent lists as V2's optimistic mutators show them while my ops (and
- * unsent messages) are pending. Only applied when reading: never store what these return.
+ * unsent messages) are pending. Applied when reading; only an op the server took is stored
+ * (`storeListOp`), never the pending ones.
  */
 
 type Queries = (typeof import('@/src/zero/queries'))['queries'];
@@ -42,9 +43,15 @@ const takesDraft = (op: Create, row: DraftRow & { origin?: string | null }): boo
     row.messageId == null &&
     (row.origin == null || row.origin === 'user'));
 
-/** My drafts less those my pending send, delete or schedule takes away. */
-export function withPendingDrafts(db: ChatDb, rows: readonly DraftRow[]): readonly DraftRow[] {
-  const ops = myOps(db);
+/**
+ * My drafts less those my pending send, delete or schedule takes away (`ops`: my pending ones; one
+ * the server took when its effect is stored, see `storeListOp`).
+ */
+export function withPendingDrafts(
+  db: ChatDb,
+  rows: readonly DraftRow[],
+  ops: readonly ShortcutOpArgs[] = myOps(db),
+): readonly DraftRow[] {
   if (ops.length === 0) return rows;
   const gone = new Set(
     ops.flatMap(op => (op.kind === 'draftSend' || op.kind === 'draftDelete' ? [op.id] : [])),
@@ -74,18 +81,20 @@ const created = (op: Create, me: Me): ScheduledRow =>
   }) as unknown as ScheduledRow;
 
 /**
- * My pending scheduled messages with my pending ops, in the order made: one sent now or
- * cancelled leaves the list (it is no longer pending), a reschedule moves it, a new one is added.
+ * My pending scheduled messages with my pending ops (or `ops`, as `withPendingDrafts`), in the
+ * order made: one sent now or cancelled leaves the list (it is no longer pending), a reschedule
+ * moves it, a new one is added.
  */
 export function withPendingScheduled(
   db: ChatDb,
   me: Me,
   rows: readonly ScheduledRow[],
+  ops: readonly ShortcutOpArgs[] = myOps(db),
 ): readonly ScheduledRow[] {
-  const ops = myOps(db).filter(op => op.kind.startsWith('scheduled'));
-  if (ops.length === 0) return rows;
+  const mine = ops.filter(op => op.kind.startsWith('scheduled'));
+  if (mine.length === 0) return rows;
   let shown = rows;
-  for (const op of ops) {
+  for (const op of mine) {
     if (op.kind === 'scheduledCreate') {
       if (!shown.some(r => r.id === op.id)) shown = [created(op, me), ...shown];
     } else if (op.kind === 'scheduledReschedule') {

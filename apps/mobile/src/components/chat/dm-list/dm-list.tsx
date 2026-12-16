@@ -2,6 +2,7 @@ import { DmFilterTab, useDmList } from '@/src/hooks/useDmList';
 import { useDmListSwipeActions } from '@/src/hooks/useDmListSwipeActions';
 import { useDeferredLiveData } from '@/src/hooks/useDeferredLiveData';
 import { useHeaderHeight } from '@/src/hooks/useHeaderHeight';
+import { useShowsLoadingMore } from '@/src/hooks/useShowsLoadingMore';
 import { DmListItemData } from '@/src/types/dm-list-item';
 import { useSharedAuthContext } from '@xyne/shared/hooks';
 import { useAuth } from '@/src/contexts/AuthContext';
@@ -235,12 +236,14 @@ export const DmList = ({ headerTitleScrollY, onChannelSelect }: DmListProps = {}
 
   // Keep the pre-scroll skeleton for long lists (hasMore), but never under a
   // short list that cannot reach onEndReached — that left skeletons stuck.
+  // Chat V3: offline the list ends at what is stored; the page loads once Zero reconnects.
+  const showsMore = useShowsLoadingMore(hasMore);
   const listFooter = useMemo(() => {
-    if (!hasMore || items.length < DM_SKELETON_MIN_ROWS || isSearching) {
+    if (!showsMore || items.length < DM_SKELETON_MIN_ROWS || isSearching) {
       return null;
     }
     return <DmListLoadingSkeleton rows={2} />;
-  }, [hasMore, items.length, isSearching]);
+  }, [showsMore, items.length, isSearching]);
 
   const ListEmpty = useMemo(() => {
     if (isLoading && isEmpty) {

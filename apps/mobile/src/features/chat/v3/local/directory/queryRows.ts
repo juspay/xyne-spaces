@@ -46,23 +46,56 @@ export async function mirrorQueryAnswer<T>(
   isLive: boolean,
 ): Promise<void> {
   const answer = { key: `query:${queryKey}`, rows, isLive, table: 'query_rows' as const };
-  await mirrorAnswer(db, { ...answer, empty: keyIsEmpty(queryKey) }, async (exec, batch) => {
-    const keyed = rows.map((row, pos) => ({ id: `${queryKey}|${idOf(row)}`, pos, row }));
-    if (isLive) {
-      const keep = new Set(keyed.map(k => k.id));
-      const gone = (await exec('SELECT id FROM query_rows WHERE queryKey=?', [queryKey]))
-        .map(r => String(r['id']))
-        .filter(id => !keep.has(id));
-      await deleteIds(exec, 'query_rows', gone);
-      forget(batch, 'query_rows', gone);
-    }
-    await upsert(exec, db, batch, 'query_rows', keyed, {
-      shape: k => [k.pos, k.row], // a row that only moved is written too
-      merge: k => JSON.stringify(k.row),
-      columns: ['queryKey', 'pos'],
-      values: k => [queryKey, k.pos],
-    });
+  await mirrorAnswer(db, { ...answer, empty: keyIsEmpty(queryKey) }, (exec, batch) =>
+    writeQueryRows(exec, db, batch, queryKey, rows, idOf, isLive),
+  );
+}
+
+// Writes an answer under its key; a whole (live) one also deletes the stored rows it lacks.
+async function writeQueryRows<T>(
+  exec: Exec,
+  db: ChatDb,
+  batch: Batch,
+  queryKey: string,
+  rows: readonly T[],
+  idOf: (row: T) => string,
+  whole: boolean,
+): Promise<void> {
+  const keyed = rows.map((row, pos) => ({ id: `${queryKey}|${idOf(row)}`, pos, row }));
+  if (whole) {
+    const keep = new Set(keyed.map(k => k.id));
+    const gone = (await exec('SELECT id FROM query_rows WHERE queryKey=?', [queryKey]))
+      .map(r => String(r['id']))
+      .filter(id => !keep.has(id));
+    await deleteIds(exec, 'query_rows', gone);
+    forget(batch, 'query_rows', gone);
+  }
+  await upsert(exec, db, batch, 'query_rows', keyed, {
+    shape: k => [k.pos, k.row], // a row that only moved is written too
+    merge: k => JSON.stringify(k.row),
+    columns: ['queryKey', 'pos'],
+    values: k => [queryKey, k.pos],
   });
+}
+
+/**
+ * Inside a write: the answer stored under the key, changed by `patch` (an op the server took) and
+ * written back whole. A key with nothing stored is left alone: no list is made up.
+ */
+export async function patchQueryRowsIn<T>(
+  exec: Exec,
+  db: ChatDb,
+  batch: Batch,
+  queryKey: string,
+  idOf: (row: T) => string,
+  patch: (rows: readonly T[]) => readonly T[],
+): Promise<void> {
+  const rows = (
+    await exec('SELECT json FROM query_rows WHERE queryKey=? ORDER BY pos', [queryKey])
+  ).map(r => JSON.parse(String(r['json'])) as T);
+  if (rows.length === 0) return;
+  const next = patch(rows);
+  if (next !== rows) await writeQueryRows(exec, db, batch, queryKey, next, idOf, true);
 }
 
 /** A page of a paged list, fetched from `start` (null: the top); `complete`: shorter than a page. */

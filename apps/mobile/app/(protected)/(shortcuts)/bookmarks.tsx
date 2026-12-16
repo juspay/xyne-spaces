@@ -1,11 +1,12 @@
 import { LegendList } from '@legendapp/list/react-native';
 import { type ReactElement, useCallback, useMemo, useState } from 'react';
-import { View } from 'react-native';
+import { ActivityIndicator, View } from 'react-native';
 import { SafeAreaView } from '@/src/components/ui/safe-area-view';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useUniwind } from 'uniwind';
 
 import { haptics } from '@/src/utils/haptics';
+import { awaitsAnswer } from '@/src/utils/localLists';
 import { AppHeader } from '@/src/components/app-header';
 import { HeaderBackButton } from '@/src/components/ui/header-icon-button';
 import { Badge } from '@/src/components/ui/badge';
@@ -164,7 +165,12 @@ const BookmarksScreen = (): ReactElement => {
               </View>
             </View>
 
-            {visibleBookmarks.length === 0 ? (
+            {/* Chat V3: nothing stored and no answer yet (offline) is loading, not empty. */}
+            {awaitsAnswer(isV3, rawBookmarks?.length ?? 0, details.type === 'complete') ? (
+              <View className='flex-1 items-center justify-center'>
+                <ActivityIndicator />
+              </View>
+            ) : visibleBookmarks.length === 0 ? (
               <ListEmptyState
                 illustration={emptyState.illustration}
                 title={emptyState.title}

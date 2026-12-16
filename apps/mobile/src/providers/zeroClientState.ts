@@ -100,3 +100,14 @@ export const reconnectOnNetChange = (
   if (!online) return { wasOffline: true, reconnect: false };
   return { wasOffline: false, reconnect: wasOffline && connectionName === 'error' };
 };
+
+/**
+ * Chat V3: whether a list shows its "loading more" footer. A page asked for while Zero is not
+ * connected waits for the connection, so offline the list ends at what is stored, and the footer
+ * (and the page) come back once Zero reconnects. With V3 off, `loadingMore` as before.
+ */
+export const showsLoadingMore = (
+  loadingMore: boolean,
+  isV3: boolean,
+  connectionName: string,
+): boolean => loadingMore && (!isV3 || connectionName === 'connected');

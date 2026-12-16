@@ -33,7 +33,7 @@ import { useConversationUi } from '@/src/features/conversation/flag';
 import { useChatV3OnMount } from '@/src/features/chat/v3/flag';
 import { useStoredParticipants } from '@/src/features/chat/v3/local/directory/lists';
 import { useReportListOpen } from '@/src/observability/logging/hooks/lists/useReportListOpen';
-import { isLiveAnswer } from '@/src/utils/localLists';
+import { awaitsAnswer, isLiveAnswer } from '@/src/utils/localLists';
 
 // Loaded only when the redesign is on, so a classic start never evaluates it.
 const RedesignedMembersScreen = lazy(() =>
@@ -221,7 +221,10 @@ const MembersScreen = (): ReactElement => {
     return map;
   }, [allUsers]);
 
-  const isLoadingParticipants = participantsDetails.type === 'unknown' && participants.length === 0;
+  // Chat V3: nothing stored and no live answer (offline) is loading, not "No members yet".
+  const isLoadingParticipants =
+    (participantsDetails.type === 'unknown' && participants.length === 0) ||
+    awaitsAnswer(isV3, participants.length, isLiveAnswer(participantsMeta));
 
   const rows = useMemo<MemberRowData[]>(() => {
     const sorted = [...participants].sort((a, b) => {

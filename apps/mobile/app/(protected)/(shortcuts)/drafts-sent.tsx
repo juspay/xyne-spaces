@@ -52,6 +52,7 @@ import {
 import { useConversationUi } from '@/src/features/conversation/flag';
 import { getDraftsSentChatOpenMode } from '@/src/features/drafts-sent/drafts-sent-open';
 import { useTabBarHeight } from '@/src/hooks/useTabBarHeight';
+import { useShowsLoadingMore } from '@/src/hooks/useShowsLoadingMore';
 import { useZero } from '@/src/hooks/useZero';
 import {
   claimRemoteUserDraftDelete,
@@ -136,6 +137,8 @@ const DraftsSentScreen = (): ReactElement => {
   // Chat V3 keeps them in SQLite and its actions are queued ops (`local`); see `useDraftLists`.
   const { rawDrafts, rawScheduled, local } = useDraftLists(userID, workspaceId);
   const sentModel = useSentMessages(true);
+  // Chat V3: offline the list ends at what is stored; the page loads once Zero reconnects.
+  const showsMoreSent = useShowsLoadingMore(sentModel.isLoadingMore);
   const dismissedTwinDraftIds = useDismissedTwinDraftIds();
 
   const drafts = useMemo(() => sortDrafts(rawDrafts ?? []), [rawDrafts]);
@@ -481,7 +484,7 @@ const DraftsSentScreen = (): ReactElement => {
                 }}
                 onEndReachedThreshold={0.4}
                 ListFooterComponent={
-                  sentModel.isLoadingMore ? (
+                  showsMoreSent ? (
                     <View className='items-center py-4'>
                       <Text className='text-xs text-secondary-foreground'>Loading…</Text>
                     </View>

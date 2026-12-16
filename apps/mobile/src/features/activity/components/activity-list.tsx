@@ -10,6 +10,7 @@ import { ActivityLoadingSkeleton } from '@/src/components/activity';
 import { ListEmptyState } from '@/src/components/ui/empty-state';
 import { ScrollToTopButton } from '@/src/components/ui/scroll-to-top-button';
 import { useTabPageIsFocused } from '@/src/hooks/useTabPageFocus';
+import { useShowsLoadingMore } from '@/src/hooks/useShowsLoadingMore';
 import { useFabClearance } from '@/src/features/quick-actions';
 import { useScreenHeaderHeight } from '@/src/features/screen-header';
 import { useReportTabReady } from '@/src/observability/logging/hooks/navigation/useReportTabReady';
@@ -144,12 +145,14 @@ export function ActivityList(): ReactElement {
     [isEmpty, isLoading, viewportHeight],
   );
 
+  // Chat V3: offline the list ends at what is stored; the page loads once Zero reconnects.
+  const showsMore = useShowsLoadingMore(isLoadingMore);
   const footer = useMemo(
     () =>
-      isLoadingMore ? (
+      showsMore ? (
         <ActivityLoadingSkeleton rows={2} minHeight={ACTIVITY_SKELETON_ROW_HEIGHT * 2} />
       ) : null,
-    [isLoadingMore],
+    [showsMore],
   );
 
   return (

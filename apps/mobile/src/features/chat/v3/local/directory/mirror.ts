@@ -2,7 +2,16 @@ import type { ChatDb, Exec, Row as DbRow } from '../db/open';
 import { rowOf, serverRowHas, type OpArgs, type ServerRow } from '../ops/kinds';
 import { pendingOps } from '../ops/store';
 import { pendingActivityReads, withPendingUnreadDrops } from './activities';
-import { commit, deleteIds, forget, mirrorAnswer, newBatch, upsert, type RowSpec } from './known';
+import {
+  commit,
+  deleteIds,
+  forget,
+  mirrorAnswer,
+  newBatch,
+  upsert,
+  type Batch,
+  type RowSpec,
+} from './known';
 import { isStatusAnswered, markStatusAnswered } from './store';
 
 // A backend row: its primary key plus whatever columns and relations Zero sends.
@@ -287,22 +296,30 @@ export async function mirrorParticipants(
   participants: readonly Row[],
 ): Promise<void> {
   const batch = newBatch();
-  await db.write(
-    async exec => {
-      const sql = 'SELECT id FROM channel_participants WHERE channelId=?';
-      const gone = await missing(exec, sql, [channelId], participants);
-      await deleteIds(exec, 'channel_participants', gone);
-      forget(batch, 'channel_participants', gone);
-      await upsert(
-        exec,
-        db,
-        batch,
-        'channel_participants',
-        participants,
-        byChannel(() => channelId),
-      );
-    },
-    { sync: participants.length <= 1000 },
-  );
+  await db.write(exec => writeParticipantsIn(exec, db, batch, channelId, participants), {
+    sync: participants.length <= 1000,
+  });
   commit(db, batch);
+}
+
+/** Inside a write: the channel's whole set of members (a stored one it lacks is deleted). */
+export async function writeParticipantsIn(
+  exec: Exec,
+  db: ChatDb,
+  batch: Batch,
+  channelId: string,
+  participants: readonly Row[],
+): Promise<void> {
+  const sql = 'SELECT id FROM channel_participants WHERE channelId=?';
+  const gone = await missing(exec, sql, [channelId], participants);
+  await deleteIds(exec, 'channel_participants', gone);
+  forget(batch, 'channel_participants', gone);
+  await upsert(
+    exec,
+    db,
+    batch,
+    'channel_participants',
+    participants,
+    byChannel(() => channelId),
+  );
 }

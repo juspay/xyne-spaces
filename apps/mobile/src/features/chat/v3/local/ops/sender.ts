@@ -2,6 +2,7 @@ import type { Zero } from '@rocicorp/zero';
 
 import type { ChatDb } from '../db/open';
 import { storeActivityReads } from '../directory/activities';
+import { storeListOp } from '../directory/lists';
 import {
   checksServerFirst,
   hydrateFor,
@@ -35,11 +36,27 @@ const journaled = new Set<string>();
 export const markJournaled = (id: string): void => {
   journaled.add(id);
 };
-// Ops the server took whose local follow-up (storing an activity read) is still being written: they
-// stay `sending` until removed, and a reconnect meanwhile must not send them again.
+// Ops the server took whose local follow-up (storing an activity read or a list's change) is still
+// being written: they stay `sending` until removed, and a reconnect meanwhile must not send them again.
 const finishing = new Set<string>();
 const followed = (id: string): boolean =>
   inflight.has(id) || journaled.has(id) || finishing.has(id);
+
+/**
+ * The server took the op: its effect is stored first (a mark-as-read, or the change on the stored
+ * list it shows on), then it is removed, so the stored rows never show the state before it.
+ */
+export function finishOp(db: ChatDb, id: string, args: OpArgs): void {
+  const stored = storeActivityReads(db, args) ?? storeListOp(db, args);
+  if (!stored) return removeOp(db, id);
+  finishing.add(id);
+  void stored
+    .catch((e: unknown) => console.warn('[chat-ops] storing what the op changed failed:', e))
+    .finally(() => {
+      finishing.delete(id);
+      removeOp(db, id);
+    });
+}
 
 /** Zero turned the record's action away before sending it: it is the sender's to send now. */
 export function handOver(db: ChatDb, id: string): void {
@@ -160,16 +177,7 @@ function fire(
   const done = (): void => {
     release();
     unwatchOp(op.id);
-    // A mark-as-read is stored read first, so the counts never show it unread in between.
-    const stored = storeActivityReads(db, op.args);
-    if (!stored) return removeOp(db, op.id);
-    finishing.add(op.id);
-    void stored
-      .catch((e: unknown) => console.warn('[chat-ops] storing the read state failed:', e))
-      .finally(() => {
-        finishing.delete(op.id);
-        removeOp(db, op.id);
-      });
+    finishOp(db, op.id, op.args);
   };
   // Waits out a backoff that doubles with each failure, so a failing op cannot spin.
   const requeue = (patch: { clientFails?: number } = {}): void => {

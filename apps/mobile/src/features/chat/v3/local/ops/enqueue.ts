@@ -5,7 +5,15 @@ import type { ChatDb } from '../db/open';
 import { applyPlanIn } from '../mutations/patchStored';
 import { notifyScope } from '../scope';
 import { isRejection, planOf, rowOf, supersedes, type OpArgs, type OpEntry } from './kinds';
-import { dropOp, handOver, markJournaled, unwatchOp, watchOp, type OpCallbacks } from './sender';
+import {
+  dropOp,
+  finishOp,
+  handOver,
+  markJournaled,
+  unwatchOp,
+  watchOp,
+  type OpCallbacks,
+} from './sender';
 import { abortOp, beginOp, commitOp, insertOpIn, opOf, pendingOps, removeOp } from './store';
 
 /**
@@ -102,10 +110,12 @@ export function journalOp<T>(db: ChatDb | null, args: OpArgs, mutation: T): T {
       abortOp(db, entry.id);
     },
   );
-  // Answered: nothing is owed. A `zero` error is Zero's to retry, so the record stays for a later
-  // run. Turned away on the client (often a row Zero has not loaded, as when offline since the app
-  // opened): never pushed, so the sender sends it once connected, after loading those rows.
-  const answered = (): void => removeOp(db, entry.id);
+  // Answered: nothing is owed (taken: its change is stored first, as the sender does). A `zero`
+  // error is Zero's to retry, so the record stays for a later run. Turned away on the client
+  // (often a row Zero has not loaded, as when offline since the app opened): never pushed, so the
+  // sender sends it once connected, after loading those rows.
+  const answered = (taken: boolean): void =>
+    taken ? finishOp(db, entry.id, args) : removeOp(db, entry.id);
   // A client error also fails the server half with it, though nothing was pushed.
   const clientFailed = sent.client.then(
     r => r.type === 'error',
@@ -114,12 +124,12 @@ export function journalOp<T>(db: ChatDb | null, args: OpArgs, mutation: T): T {
   void clientFailed.then(failed => {
     if (failed && opOf(db, entry.id)) handOver(db, entry.id);
   });
-  const onServer = async (settled: boolean): Promise<void> => {
-    if (settled && !(await clientFailed)) answered();
+  const onServer = async (settled: boolean, taken: boolean): Promise<void> => {
+    if (settled && !(await clientFailed)) answered(taken);
   };
   sent.server.then(
-    r => onServer(r.type !== 'error' || isRejection(r.error)),
-    (error: unknown) => onServer(isRejection(error)),
+    r => onServer(r.type !== 'error' || isRejection(r.error), r.type !== 'error'),
+    (error: unknown) => onServer(isRejection(error), false),
   );
   return mutation;
 }

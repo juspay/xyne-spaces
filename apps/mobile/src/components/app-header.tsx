@@ -3,6 +3,7 @@ import {
   memo,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useState,
   type ReactElement,
@@ -17,6 +18,9 @@ import { haptics } from '@/src/utils/haptics';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { useHeaderHeight } from '@/src/hooks/useHeaderHeight';
 import { useWorkspaces } from '@/src/hooks/useWorkspaces';
+import { useChatV3OnMount } from '@/src/features/chat/v3/flag';
+import { rememberWorkspaceName, workspaceNameShown } from '@/src/services/lastWorkspaceName';
+import { cacheMmkv } from '@/src/storage/mmkv/instances';
 import { cn } from '@/src/utils/cn';
 import { useRouter } from 'expo-router';
 import { House, type LucideIcon } from 'lucide-react-native';
@@ -138,7 +142,16 @@ const WorkspaceSwitcher = memo(function AppHeaderWorkspaceSwitcher() {
     () => workspaces.find(workspace => workspace.id === user?.workspaceId),
     [user?.workspaceId, workspaces],
   );
-  const workspaceName = currentWorkspace?.name ?? 'Workspace';
+  // Chat V3: offline the list cannot load, so the name last loaded stands in.
+  const isV3 = useChatV3OnMount();
+  const workspaceId = user?.workspaceId ?? '';
+  const loadedName = currentWorkspace?.name;
+  useEffect(() => {
+    if (isV3 && workspaceId && loadedName) {
+      rememberWorkspaceName(cacheMmkv, workspaceId, loadedName);
+    }
+  }, [isV3, workspaceId, loadedName]);
+  const workspaceName = workspaceNameShown(cacheMmkv, workspaceId, loadedName, isV3);
 
   if (!user?.workspaceId) {
     return null;

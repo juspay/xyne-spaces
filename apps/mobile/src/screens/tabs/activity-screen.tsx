@@ -36,6 +36,7 @@ import { appliedActivityPreferences$ } from '@/src/features/activity/state/prefe
 import { mentionedYouColors } from '@/src/features/activity/model/mentioned-you-colors';
 import { MentionPaletteOverrideContext } from '@/src/components/conversation-composer/rich-inline-text';
 import { useHeaderHeight } from '@/src/hooks/useHeaderHeight';
+import { useShowsLoadingMore } from '@/src/hooks/useShowsLoadingMore';
 import { useRegisterTabScrollToTop } from '@/src/hooks/useRegisterTabScrollToTop';
 import { useTabHeaderScrollY } from '@/src/components/tab-pager/tab-pager-context';
 import { useTabPageIsFocused } from '@/src/hooks/useTabPageFocus';
@@ -399,9 +400,11 @@ const ActivityScreen = (): ReactElement => {
     [activeTab, initialSkeletonRows, isLoading, listViewportHeight, showUnreadOnly],
   );
 
+  // Chat V3: offline the list ends at what is stored; the page loads once Zero reconnects.
+  const showsMore = useShowsLoadingMore(isLoadingMore);
   const listFooterComponent = useMemo(
     () =>
-      !isLoading && (isLoadingMore || footerGapHeight > 0) ? (
+      !isLoading && (showsMore || footerGapHeight > 0) ? (
         <ActivityLoadingSkeleton
           rows={footerSkeletonRows}
           minHeight={Math.max(footerGapHeight + 12, SKELETON_ROW_ESTIMATED_HEIGHT)}
@@ -409,7 +412,7 @@ const ActivityScreen = (): ReactElement => {
       ) : (
         <View style={{ height: 12 }} />
       ),
-    [footerGapHeight, footerSkeletonRows, isLoading, isLoadingMore],
+    [footerGapHeight, footerSkeletonRows, isLoading, showsMore],
   );
 
   return (

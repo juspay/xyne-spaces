@@ -2,7 +2,7 @@ import { LegendList } from '@legendapp/list/react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { X, Search } from 'lucide-react-native';
 import { memo, type ReactElement, useCallback, useMemo, useState } from 'react';
-import { Keyboard, Pressable, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Keyboard, Pressable, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useCSSVariable } from 'uniwind';
 import { UserResponsibility } from '@xyne/shared';
@@ -15,6 +15,8 @@ import { useOpenUserDm } from '@/src/components/conversation-composer/utils/useO
 import { useCachedQuery } from '@/src/hooks/useCachedQuery';
 import { queries } from '@/src/zero/queries';
 import { HeaderIconButton } from '@/src/components/ui/header-icon-button';
+import { useChatV3OnMount } from '@/src/features/chat/v3/flag';
+import { awaitsAnswer, isLiveAnswer } from '@/src/utils/localLists';
 
 type MemberRow = {
   userId: string;
@@ -97,9 +99,11 @@ const GroupDetailsScreen = (): ReactElement => {
   const { openUserDm } = useOpenUserDm();
 
   const allUserGroups = useUserGroups();
-  const [mappings] = useCachedQuery(queries.getUserGroupMembers({ userGroupId: groupId ?? '' }), {
-    enabled: !!groupId,
-  });
+  const isV3 = useChatV3OnMount();
+  const [mappings, , meta] = useCachedQuery(
+    queries.getUserGroupMembers({ userGroupId: groupId ?? '' }),
+    { enabled: !!groupId, ...(isV3 && { includeMeta: true }) },
+  );
   const users = useUsers();
 
   const group = useMemo(() => allUserGroups.find(g => g.id === groupId), [allUserGroups, groupId]);
@@ -131,6 +135,9 @@ const GroupDetailsScreen = (): ReactElement => {
       return a.name.localeCompare(b.name);
     });
   }, [mappings, usersById]);
+
+  // Chat V3: no members and no live answer yet (offline) is loading, not "0 members".
+  const awaits = awaitsAnswer(isV3, rows.length, isLiveAnswer(meta));
 
   const filteredRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -164,9 +171,11 @@ const GroupDetailsScreen = (): ReactElement => {
           <Text className='text-lg font-semibold text-foreground' numberOfLines={1}>
             {group?.alias || group?.name || 'Group members'}
           </Text>
-          <Text className='text-sm text-secondary-foreground'>
-            {rows.length} {rows.length === 1 ? 'member' : 'members'}
-          </Text>
+          {awaits ? null : (
+            <Text className='text-sm text-secondary-foreground'>
+              {rows.length} {rows.length === 1 ? 'member' : 'members'}
+            </Text>
+          )}
         </View>
         <HeaderIconButton liquidGlass accessibilityLabel='Close' onPress={() => router.back()}>
           <X size={22} color={foregroundColor} />
@@ -205,7 +214,11 @@ const GroupDetailsScreen = (): ReactElement => {
         </View>
       </View>
 
-      {rows.length === 0 ? (
+      {awaits ? (
+        <View className='flex-1 items-center justify-center'>
+          <ActivityIndicator />
+        </View>
+      ) : rows.length === 0 ? (
         <View className='flex-1 items-center justify-center px-8'>
           <Text className='text-center text-secondary-foreground'>No members found</Text>
         </View>
