@@ -3,7 +3,7 @@ import { useMemo, useState, type ReactElement } from 'react';
 import { ScrollView, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
-import { cssVar } from '@/src/design-system';
+import { ICON_SIZE, cssVar } from '@/src/design-system';
 import { useCachedQuery } from '@/src/hooks/useCachedQuery';
 import { TicketPriorityIcon, TicketStatusIcon } from '@/src/ui/icons';
 import { BackHeader, OptionRow } from '@/src/ui/tray/parts';
@@ -52,7 +52,7 @@ export function BoardPicker({
           key={board.id}
           label={board.label}
           selected={chosenIds.has(board.id)}
-          leading={<SquareKanban size={20} color={foreground} strokeWidth={1.8} />}
+          leading={<SquareKanban size={ICON_SIZE.md} color={foreground} strokeWidth={1.8} />}
           onPress={() => onToggle(board)}
         />
       ))}
@@ -135,5 +135,5 @@ export function StatusView({
 
 function useTick(): ReactElement {
   const accent = useCSSVariable(cssVar('accent')) as string;
-  return <Check size={20} color={accent} strokeWidth={2.5} />;
+  return <Check size={ICON_SIZE.md} color={accent} strokeWidth={2.5} />;
 }

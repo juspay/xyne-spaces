@@ -2,8 +2,7 @@ import { memo, useCallback, type ReactElement } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
-import { cssVar } from '@/src/design-system';
-import { MONO_FONT } from '@/src/features/chat/v2/components/conversation-composer/utils/markdownStyle';
+import { ICON_SIZE, cssVar } from '@/src/design-system';
 import type { SearchResults } from '@/src/features/global-search/hooks/use-search-results';
 import { formatSearchResultTimestamp } from '@/src/features/global-search/utils/format-search-timestamp';
 import type { DisplaySearchResult } from '@/src/types/search';
@@ -107,7 +106,7 @@ const TicketRow = memo(function TicketRow({
     <SearchLine
       picture={
         <View style={[styles.tile, { backgroundColor: surface }]}>
-          <TicketGlyph size={24} color={foreground} />
+          <TicketGlyph size={ICON_SIZE.lg} color={foreground} />
         </View>
       }
       title={plain(result.title) || 'Untitled ticket'}
@@ -118,11 +117,14 @@ const TicketRow = memo(function TicketRow({
       <View className='mt-1 flex-row items-center' style={styles.facts}>
         <TicketStatusIcon status={status} />
         {context?.xyneId ? (
-          <Text numberOfLines={1} className='text-[13px] text-spaces-subtle' style={styles.number}>
+          <Text numberOfLines={1} className='font-spaces-mono text-code text-spaces-subtle'>
             {plain(context.xyneId)}
           </Text>
         ) : null}
-        <Text numberOfLines={1} className='shrink text-[14px] text-spaces-muted'>
+        <Text
+          numberOfLines={1}
+          className='shrink text-body-sm font-spaces-normal text-spaces-muted'
+        >
           {facts.join(' · ')}
         </Text>
         {priority ? (
@@ -144,5 +146,4 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   facts: { columnGap: 6 },
-  number: { fontFamily: MONO_FONT },
 });

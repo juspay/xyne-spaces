@@ -10,6 +10,7 @@ import { PersonFace } from '@/src/features/conversation/components/person-face';
 import type { SearchNavigation } from '@/src/features/global-search/hooks/use-search-navigation';
 import type { SearchPersonItem } from '@/src/features/global-search/types';
 import { HashGlyph, LockGlyph, SearchGlyph } from '@/src/ui/icons';
+import { DM_BADGE_PADDING_X, DM_BADGE_SIZE } from '@/src/features/dms/constants';
 
 import type { DeviceChannel, DeviceResults } from '../hooks/use-device-search';
 
@@ -150,10 +151,17 @@ const ChannelRow = memo(function ChannelRow({
   );
 });
 
+/** The DM list's unread badge, so a channel's count reads the same here. */
+const BADGE_STYLE = {
+  minWidth: DM_BADGE_SIZE,
+  height: DM_BADGE_SIZE,
+  paddingHorizontal: DM_BADGE_PADDING_X,
+} as const;
+
 function UnreadBadge({ count }: { count: number }): ReactElement {
   return (
-    <View className='min-w-[22px] items-center rounded-full bg-spaces-accent px-1.5 py-0.5'>
-      <Text className='text-[12px] font-semibold text-spaces-accent-foreground'>
+    <View className='items-center justify-center rounded-full bg-spaces-accent' style={BADGE_STYLE}>
+      <Text className='text-body-xs font-spaces-semibold text-spaces-accent-foreground'>
         {count > 99 ? '99+' : count}
       </Text>
     </View>

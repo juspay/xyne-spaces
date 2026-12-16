@@ -10,7 +10,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useCSSVariable } from 'uniwind';
 
-import { cssVar } from '@/src/design-system';
+import { DURATION, ICON_SIZE, OPACITY, cssVar } from '@/src/design-system';
 import { useUsers } from '@/src/hooks/useUsers';
 import { Switch } from '@/src/ui/switch';
 import { Tray } from '@/src/ui/tray';
@@ -54,7 +54,7 @@ const FOOTER_BUTTON_HEIGHT = 48;
 const FOOTER_PADDING_X = 20;
 const FOOTER_GAP = 12;
 /** Reset making way for Search, and back. */
-const FOOTER_TIMING = { duration: 260, easing: Easing.out(Easing.cubic) };
+const FOOTER_TIMING = { duration: DURATION.normal, easing: Easing.out(Easing.cubic) };
 
 type FiltersTrayProps = {
   open: boolean;
@@ -281,7 +281,7 @@ function FiltersView({
   return (
     <View className='px-5 pt-5'>
       <View className='flex-row items-center justify-between pb-4'>
-        <Text className='text-[18px] font-semibold text-spaces-foreground'>Filters</Text>
+        <Text className='text-h3 font-spaces-semibold text-spaces-foreground'>Filters</Text>
         <Pressable
           accessibilityRole='button'
           accessibilityLabel='Close'
@@ -291,10 +291,10 @@ function FiltersView({
             onClose();
           }}
         >
-          <X size={22} color={foreground} strokeWidth={2} />
+          <X size={ICON_SIZE.lg} color={foreground} strokeWidth={2} />
         </Pressable>
       </View>
-      <View className='h-px bg-spaces-outline' />
+      <View className='h-px bg-spaces-separator' />
       <View className='pt-1'>
         <FilterRow
           label='From'
@@ -356,7 +356,7 @@ function FiltersView({
           />
         ) : null}
       </View>
-      <View className='my-1 h-px bg-spaces-outline' />
+      <View className='my-1 h-px bg-spaces-separator' />
       <ToggleRow
         label='Only my channels'
         value={filters.onlyMyChannels}
@@ -396,7 +396,7 @@ function ToggleRow({
 }): ReactElement {
   return (
     <View className='flex-row items-center justify-between' style={{ height: TRAY_ROW_HEIGHT }}>
-      <Text className='text-[17px] text-spaces-foreground'>{label}</Text>
+      <Text className='text-h4 font-spaces-medium text-spaces-foreground'>{label}</Text>
       <Switch value={value} onValueChange={onValueChange} accessibilityLabel={label} />
     </View>
   );
@@ -421,14 +421,17 @@ function FilterRow({
         void haptics.buttonTap();
         onPress();
       }}
-      className='flex-row items-center gap-3 active:opacity-60'
+      className='flex-row items-center gap-3 active:opacity-pressed'
       style={{ height: TRAY_ROW_HEIGHT }}
     >
-      <Text className='text-[17px] text-spaces-foreground'>{label}</Text>
-      <Text numberOfLines={1} className='ml-auto shrink text-[16px] text-spaces-muted'>
+      <Text className='text-h4 font-spaces-medium text-spaces-foreground'>{label}</Text>
+      <Text
+        numberOfLines={1}
+        className='ml-auto shrink text-body-sm font-spaces-normal text-spaces-muted'
+      >
         {value}
       </Text>
-      <ChevronRight size={18} color={muted} strokeWidth={2} />
+      <ChevronRight size={ICON_SIZE.sm} color={muted} strokeWidth={2} />
     </Pressable>
   );
 }
@@ -485,7 +488,7 @@ function FiltersFooter({
           className='bg-spaces-surface'
           style={[styles.button, !canReset && styles.dim]}
         >
-          <Text numberOfLines={1} className='text-[16px] font-semibold text-spaces-foreground'>
+          <Text numberOfLines={1} className='text-body font-spaces-semibold text-spaces-foreground'>
             Reset
           </Text>
         </Pressable>
@@ -495,7 +498,7 @@ function FiltersFooter({
         onPress={onSearch}
         style={[styles.button, styles.search, { backgroundColor: accent }]}
       >
-        <Text className='text-[16px] font-semibold text-spaces-accent-foreground'>Search</Text>
+        <Text className='text-body font-spaces-semibold text-spaces-accent-foreground'>Search</Text>
       </Pressable>
     </View>
   );
@@ -516,5 +519,5 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   search: { flex: 1 },
-  dim: { opacity: 0.5 },
+  dim: { opacity: OPACITY.disabled },
 });

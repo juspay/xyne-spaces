@@ -4,7 +4,7 @@ import { useState, type ReactElement } from 'react';
 import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
-import { cssVar } from '@/src/design-system';
+import { ICON_SIZE, cssVar } from '@/src/design-system';
 import { DATE_RANGE_OPTIONS } from '@/src/features/global-search/utils/filter-model';
 import { BackHeader, OptionRow } from '@/src/ui/tray/parts';
 import { cn } from '@/src/utils/cn';
@@ -76,7 +76,7 @@ export function DateView({
 }): ReactElement {
   const accent = useCSSVariable(cssVar('accent')) as string;
   const muted = useCSSVariable(cssVar('muted')) as string;
-  const tick = <Check size={20} color={accent} strokeWidth={2.5} />;
+  const tick = <Check size={ICON_SIZE.md} color={accent} strokeWidth={2.5} />;
   const chosenPreset =
     chosen.kind === 'preset' ? chosen.keyword : chosen.kind === 'any' ? '' : null;
   const chosenMode = dayModeOf(chosen);
@@ -100,7 +100,9 @@ export function DateView({
             />
           );
         })}
-        <Text className='px-3 pb-1 pt-3 text-[13px] text-spaces-muted'>Choose days</Text>
+        <Text className='px-3 pb-1 pt-3 text-body-sm font-spaces-normal text-spaces-muted'>
+          Choose days
+        </Text>
         {DAY_MODES.map(({ mode, label }) => {
           const selected = mode === chosenMode;
           return (
@@ -108,7 +110,9 @@ export function DateView({
               key={mode}
               label={label}
               highlighted={selected}
-              trailing={selected ? tick : <ChevronRight size={18} color={muted} strokeWidth={2} />}
+              trailing={
+                selected ? tick : <ChevronRight size={ICON_SIZE.sm} color={muted} strokeWidth={2} />
+              }
               onPress={() => onDayMode(mode)}
             />
           );
@@ -192,11 +196,11 @@ export function DayView({
             }}
             className={cn(
               'rounded-2xl px-4 py-3',
-              editing === field.key ? 'bg-spaces-surface' : 'border border-spaces-outline',
+              editing === field.key ? 'bg-spaces-surface' : 'border border-spaces-border',
             )}
           >
-            <Text className='text-[13px] text-spaces-muted'>{field.label}</Text>
-            <Text className='mt-0.5 text-[17px] text-spaces-foreground'>
+            <Text className='text-body-xs font-spaces-normal text-spaces-muted'>{field.label}</Text>
+            <Text className='mt-0.5 text-body font-spaces-normal text-spaces-foreground'>
               {field.value ? dayLabel(field.value) : 'Choose a day'}
             </Text>
           </Pressable>

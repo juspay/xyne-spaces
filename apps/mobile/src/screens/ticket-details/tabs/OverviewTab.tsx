@@ -6,6 +6,7 @@ import { useCSSVariable } from 'uniwind';
 
 import Avatar from '@/src/components/ui/avatar';
 import { CopyableValue } from '@/src/components/ui/copyable-value';
+import { ICON_SIZE } from '@/src/design-system/tokens';
 import { TicketStatusIcon } from '@/src/ui/icons';
 import { useBubbleAccent } from '@/src/theme/useBubbleAccent';
 import type { MetaRow } from '../types';
@@ -143,7 +144,7 @@ export function OverviewTab({
 
         <View className='flex-row items-center gap-2 pt-4 border-t border-ticket-overview-divider'>
           <View className='flex-row items-center gap-1.5'>
-            <TicketStatusIcon status={statusV2} progress={statusProgress} size={14} />
+            <TicketStatusIcon status={statusV2} progress={statusProgress} size={ICON_SIZE.sm} />
             <Text className='text-sm font-medium text-ticket-overview-meta-text'>
               {statusLabel}
             </Text>

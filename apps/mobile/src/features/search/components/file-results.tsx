@@ -6,7 +6,7 @@ import { useCSSVariable } from 'uniwind';
 import { resolveAttachmentMimeType } from '@/src/components/attachments-viewer/utils/file-viewer';
 import { openAttachmentsViewer } from '@/src/components/attachments-viewer/utils/openAttachmentsViewer';
 import { formatFileSize } from '@/src/components/chat/message/message-attachments.utils';
-import { cssVar } from '@/src/design-system';
+import { ICON_SIZE, RADIUS, cssVar } from '@/src/design-system';
 import type { SearchResults } from '@/src/features/global-search/hooks/use-search-results';
 import { formatSearchResultTimestamp } from '@/src/features/global-search/utils/format-search-timestamp';
 import type { AttachmentsViewerItem } from '@/src/machines/attachmentsMachine';
@@ -124,7 +124,7 @@ const FileRow = memo(function FileRow({
     <SearchLine
       picture={
         <View style={[styles.tile, { backgroundColor: surface }]}>
-          <FileGlyph size={24} color={foreground} />
+          <FileGlyph size={ICON_SIZE.lg} color={foreground} />
         </View>
       }
       title={name}
@@ -146,7 +146,7 @@ const styles = StyleSheet.create({
   tile: {
     width: TILE_SIZE,
     height: TILE_SIZE,
-    borderRadius: 14,
+    borderRadius: RADIUS.xl,
     alignItems: 'center',
     justifyContent: 'center',
   },

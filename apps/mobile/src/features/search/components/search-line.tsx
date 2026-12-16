@@ -1,6 +1,7 @@
 import type { ReactElement, ReactNode } from 'react';
 import { Pressable, Text, View } from 'react-native';
 
+import { TEXT_STEPS } from '@/src/design-system/tokens';
 import { haptics } from '@/src/utils/haptics';
 
 /**
@@ -22,10 +23,13 @@ export const SEARCH_LINE = {
 } as const;
 
 /** The text under a row's name: a message, an excerpt, a person's email. */
-export const LINE_TEXT = 'mt-0.5 text-[15.5px] leading-[21px] text-spaces-muted';
+export const LINE_TEXT = 'mt-0.5 text-body-sm font-spaces-normal text-spaces-muted';
+
+/** As tall as the title's first line, so the date sits beside it. */
+const DATE_BOX_STYLE = { height: TEXT_STEPS.h4.lineHeight } as const;
 
 /** A row's date, beside its name. */
-export const LINE_DATE = 'text-[12px] text-spaces-subtle';
+export const LINE_DATE = 'text-body-xs font-spaces-normal text-spaces-subtle';
 
 type SearchLineProps = {
   picture: ReactNode;
@@ -64,7 +68,7 @@ export function SearchLine({
           void haptics.buttonTap();
           onPress();
         }}
-        className='min-w-0 flex-1 flex-row active:opacity-60'
+        className='min-w-0 flex-1 flex-row active:opacity-pressed'
         style={{
           minHeight: metrics.minHeight,
           paddingLeft: metrics.start,
@@ -79,16 +83,18 @@ export function SearchLine({
           <View className='flex-row items-start gap-2'>
             <Text
               numberOfLines={titleLines}
-              className='shrink text-[16.5px] font-medium leading-[21px] text-spaces-foreground'
+              className='shrink text-h4 font-spaces-medium text-spaces-foreground'
             >
               {title}
               {titleDetail ? (
-                <Text className='text-[14px] font-normal text-spaces-subtle'>{` · ${titleDetail}`}</Text>
+                <Text className='text-body-sm font-spaces-normal text-spaces-subtle'>{` · ${titleDetail}`}</Text>
               ) : null}
             </Text>
             {/* As tall as the title's first line, so the date sits beside it. */}
             {titleAside ? (
-              <View className='ml-auto h-[21px] shrink-0 justify-center'>{titleAside}</View>
+              <View className='ml-auto shrink-0 justify-center' style={DATE_BOX_STYLE}>
+                {titleAside}
+              </View>
             ) : null}
           </View>
           {children}

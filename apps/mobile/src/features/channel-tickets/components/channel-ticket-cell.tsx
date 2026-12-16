@@ -6,6 +6,7 @@ import Avatar from '@/src/components/ui/avatar';
 // Deep import, not the barrel: the barrel also exports the priority sheet, which
 // would drag @gorhom/bottom-sheet and Reanimated into every cell render.
 import { TicketsPriorityIcon } from '@/src/features/xyne-desks/tickets/components/tickets-priority-filter/tickets-priority-icon';
+import { ICON_SIZE } from '@/src/design-system/tokens';
 import { TicketStatusIcon } from '@/src/ui/icons';
 
 import { CHANNEL_TICKETS_CELL_PADDING_X } from '../constants';
@@ -86,7 +87,7 @@ function renderCell(
           className='flex-row items-center gap-1 self-start rounded-md px-1.5 py-0.5'
           style={{ backgroundColor }}
         >
-          <TicketStatusIcon status={row.statusV2} size={12} />
+          <TicketStatusIcon status={row.statusV2} size={ICON_SIZE.xs} />
           <Text className='text-[12px] font-semibold' style={{ color }} numberOfLines={1}>
             {style.label}
           </Text>

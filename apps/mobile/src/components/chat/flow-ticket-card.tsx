@@ -16,6 +16,7 @@ import Avatar from '@/src/components/ui/avatar';
 import { TicketCard } from '@/src/features/chat/v3/rows/parts/TicketCard';
 import { useRecyclingState } from '@/src/features/chat/v3/rows/useRecyclingState';
 import { useUser } from '@/src/hooks/useUsers';
+import { ICON_SIZE } from '@/src/design-system/tokens';
 import { TicketPriorityIcon, TicketStatusIcon } from '@/src/ui/icons';
 import type { FlowActionButton } from '@/src/utils/flowAction';
 import type { FlowComponentLike } from '@/src/utils/flowJsonMarkdown';
@@ -185,11 +186,11 @@ const DraftTicketCard = ({
           </View>
           <View className='flex-row items-center gap-3'>
             <View className='flex-row items-center gap-1.5'>
-              <TicketStatusIcon status={viewModel.status} size={14} />
+              <TicketStatusIcon status={viewModel.status} size={ICON_SIZE.sm} />
               <Text className='text-sm text-foreground'>{viewModel.statusLabel}</Text>
             </View>
             <View className='flex-row items-center gap-1.5'>
-              <TicketPriorityIcon priority={viewModel.priority} size={14} />
+              <TicketPriorityIcon priority={viewModel.priority} size={ICON_SIZE.sm} />
               <Text className='text-sm text-foreground'>{viewModel.priorityLabel}</Text>
             </View>
           </View>

@@ -24,6 +24,7 @@ import {
 
 import Avatar from '@/src/components/ui/avatar';
 import type { ChatPaintRow } from '@/src/features/chat/v2/paint/chatPaint.types';
+import { ICON_SIZE } from '@/src/design-system/tokens';
 import { TicketPriorityIcon } from '@/src/ui/icons';
 import { cn } from '@/src/utils/cn';
 import {
@@ -491,7 +492,7 @@ const PaintTicketPreviewCard = memo(function PaintTicketPreviewCard({
           </Text>
         </View>
         <View className='min-w-0 shrink flex-row items-center justify-end gap-1.5'>
-          <TicketPriorityIcon priority={ticket.priority} size={14} />
+          <TicketPriorityIcon priority={ticket.priority} size={ICON_SIZE.sm} />
           <View className='min-w-0 shrink flex-row items-center gap-1 rounded-full bg-ticket-label-blue-bg px-1.5 py-0.5'>
             <View className='h-1 w-1 shrink-0 rounded-full bg-ticket-label-blue-text' />
             <Text

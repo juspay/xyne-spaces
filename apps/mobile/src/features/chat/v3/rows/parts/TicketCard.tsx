@@ -4,6 +4,7 @@ import { Text, View } from 'react-native';
 
 import Avatar from '@/src/components/ui/avatar';
 import { useUser } from '@/src/hooks/useUsers';
+import { ICON_SIZE } from '@/src/design-system/tokens';
 import { TicketPriorityIcon } from '@/src/ui/icons';
 
 import type { TicketPreview } from '../../model/chatRow.types';
@@ -60,7 +61,7 @@ export function TicketCard({
         </View>
 
         <View className='min-w-0 shrink flex-row items-center justify-end gap-1.5'>
-          <TicketPriorityIcon priority={ticket.priority} size={14} />
+          <TicketPriorityIcon priority={ticket.priority} size={ICON_SIZE.sm} />
           <View className='min-w-0 shrink flex-row items-center gap-1 rounded-full bg-ticket-label-blue-bg px-1.5 py-0.5'>
             <View className='h-1 w-1 shrink-0 rounded-full bg-ticket-label-blue-text' />
             <Text

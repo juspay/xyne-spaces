@@ -25,12 +25,11 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated';
 
+import { ANIMATION_CONFIG } from '@/src/design-system/tokens';
 import { haptics } from '@/src/utils/haptics';
 
 /** The segmented control's spring, so the two move alike. */
-const SPRING = { duration: 260, dampingRatio: 0.85 } as const satisfies Parameters<
-  typeof withSpring
->[1];
+const SPRING = ANIMATION_CONFIG.snappy;
 
 /** Where a tab sits in the list's content, from its own layout. */
 type TabLayout = { x: number; width: number };

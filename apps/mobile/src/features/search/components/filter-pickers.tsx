@@ -3,7 +3,7 @@ import { useMemo, useState, type ReactElement, type ReactNode } from 'react';
 import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
-import { cssVar } from '@/src/design-system';
+import { ICON_SIZE, cssVar } from '@/src/design-system';
 import { PersonFace } from '@/src/features/conversation/components/person-face';
 import { usePeopleSearch } from '@/src/features/global-search/hooks/use-directory-search';
 import { useUserGroups } from '@/src/hooks/useUserGroups';
@@ -41,8 +41,8 @@ export function PickerFrame({
   return (
     <View className='px-3 pb-3 pt-4' style={{ flexShrink: 1 }}>
       <BackHeader title={title} onBack={onBack} />
-      <View className='h-11 flex-row items-center rounded-full bg-spaces-surface px-4'>
-        <Search size={18} color={muted} strokeWidth={2} />
+      <View className='h-11 flex-row items-center rounded-field bg-spaces-surface px-4'>
+        <Search size={ICON_SIZE.sm} color={muted} strokeWidth={2} />
         <TextInput
           value={query}
           onChangeText={onQueryChange}
@@ -52,7 +52,7 @@ export function PickerFrame({
           autoCorrect={false}
           returnKeyType='search'
           accessibilityLabel={placeholder}
-          className='ml-2 flex-1 text-[16px] text-spaces-foreground'
+          className='ml-2 flex-1 text-body font-spaces-normal text-spaces-foreground'
         />
       </View>
       <ScrollView
@@ -96,23 +96,31 @@ export function PickRow({
       <Text
         numberOfLines={1}
         className={cn(
-          'ml-3 flex-1 text-[16px] font-medium',
+          'ml-3 flex-1 text-h4 font-spaces-medium',
           selected ? 'text-spaces-accent' : 'text-spaces-foreground',
         )}
       >
         {label}
       </Text>
-      {selected ? <Check size={20} color={accent} strokeWidth={2.5} /> : null}
+      {selected ? <Check size={ICON_SIZE.md} color={accent} strokeWidth={2.5} /> : null}
     </Pressable>
   );
 }
 
 function SectionLabel({ children }: { children: string }): ReactElement {
-  return <Text className='px-3 pb-1 pt-3 text-[13px] text-spaces-muted'>{children}</Text>;
+  return (
+    <Text className='px-3 pb-1 pt-3 text-body-sm font-spaces-normal text-spaces-muted'>
+      {children}
+    </Text>
+  );
 }
 
 export function NoMatches(): ReactElement {
-  return <Text className='px-3 py-6 text-center text-[15px] text-spaces-muted'>No matches</Text>;
+  return (
+    <Text className='px-3 py-6 text-center text-body-sm font-spaces-normal text-spaces-muted'>
+      No matches
+    </Text>
+  );
 }
 
 /** The chosen first, so their ticks stay in view; then what matches, less them. */
@@ -145,7 +153,7 @@ function useChannels(query: string, limit: number): FilterChannel[] {
 function ChannelGlyph({ channel }: { channel: FilterChannel }): ReactElement {
   const foreground = useCSSVariable(cssVar('foreground')) as string;
   const Glyph = channel.isPrivate ? LockGlyph : HashGlyph;
-  return <Glyph size={20} color={foreground} />;
+  return <Glyph size={ICON_SIZE.md} color={foreground} />;
 }
 
 /** Several people: From and With. */
@@ -301,7 +309,7 @@ export function MentionsPicker({
           key={`g:${group.id}`}
           label={group.label}
           selected={picked.has(`g:${group.id}`)}
-          leading={<PeopleGlyph size={20} color={foreground} />}
+          leading={<PeopleGlyph size={ICON_SIZE.md} color={foreground} />}
           onPress={() => onToggleGroup(group)}
         />
       ))}

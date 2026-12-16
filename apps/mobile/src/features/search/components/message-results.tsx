@@ -2,7 +2,7 @@ import { memo, useCallback, type ReactElement } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
-import { cssVar } from '@/src/design-system';
+import { ICON_SIZE, cssVar } from '@/src/design-system';
 import { PersonFace } from '@/src/features/conversation/components/person-face';
 import type { SearchResults } from '@/src/features/global-search/hooks/use-search-results';
 import { formatSearchResultTimestamp } from '@/src/features/global-search/utils/format-search-timestamp';
@@ -87,7 +87,7 @@ const MessageRow = memo(function MessageRow({
           <PersonFace userId={context.senderId} size={FACE_SIZE} radius={FACE_SIZE / 2} />
         ) : (
           <View style={[styles.tile, { backgroundColor: surface }]}>
-            <HashGlyph size={24} color={foreground} />
+            <HashGlyph size={ICON_SIZE.lg} color={foreground} />
           </View>
         )
       }

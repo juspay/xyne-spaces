@@ -69,7 +69,7 @@ export function ServerResults({
           <ListEmpty icon={SearchGlyph} title='Search failed' body={error?.message ?? ''} />
           {error?.retryable ? (
             <Pressable accessibilityRole='button' onPress={retry} hitSlop={8} style={styles.retry}>
-              <Text className='text-[15px] text-spaces-read-more'>Try again</Text>
+              <Text className='text-body-sm font-spaces-medium text-spaces-link'>Try again</Text>
             </Pressable>
           ) : null}
         </EmptyRoom>
@@ -150,7 +150,7 @@ export function Highlighted({
       {segments.map((segment, index) => (
         <Text
           key={index}
-          {...(segment.highlighted ? { className: 'font-medium text-spaces-read-more' } : {})}
+          {...(segment.highlighted ? { className: 'font-spaces-medium text-spaces-accent' } : {})}
         >
           {segment.text}
         </Text>

@@ -7,10 +7,10 @@ import { withAlpha } from '@/src/utils/color';
 
 import { SEARCH_FIELD_HEIGHT, SEARCH_HEADER_HEIGHT, SEARCH_TABS_HEIGHT } from '../constants';
 
-/** Telegram's search fade: the screen's colour at 70%, then clear over 54. */
+/** The fade under the chrome: the screen's colour at 70%, then clear over 54. */
 const FADE_ALPHA = 0.7;
 const FADE_LENGTH = 54;
-/** The same ease-in-out as Telegram's, sampled at 8 stops so it shows no bands. */
+/** An ease-in-out, sampled at 8 stops so it shows no bands. */
 const FADE_STOPS = 8;
 
 function easeInOut(t: number): number {

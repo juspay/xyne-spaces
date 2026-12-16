@@ -8,6 +8,7 @@ import { useConversationComposer } from './conversation-composer-context';
 import { DebugBoundary } from './utils/debug-boundary';
 import Avatar from '@/src/components/ui/avatar';
 import { useUser } from '@/src/hooks/useUsers';
+import { ICON_SIZE } from '@/src/design-system/tokens';
 import { TicketPriorityIcon, TicketStatusIcon } from '@/src/ui/icons';
 import { cn } from '@/src/utils/cn';
 import { getSenderAvatarFallbackUsers } from '@/src/features/chat/v2/paint/chatPaintAvatarFallback';
@@ -163,10 +164,10 @@ const Ticket = memo(({ className }: TicketProps): ReactElement | null => {
             </View>
 
             <View className='min-w-0 shrink flex-row items-center justify-end gap-1.5'>
-              <TicketPriorityIcon priority={resolvedTicket.priority} size={14} />
+              <TicketPriorityIcon priority={resolvedTicket.priority} size={ICON_SIZE.sm} />
 
               <View className='min-w-0 shrink flex-row items-center gap-1 rounded-full bg-ticket-label-blue-bg px-1.5 py-0.5'>
-                <TicketStatusIcon status={statusV2} size={12} />
+                <TicketStatusIcon status={statusV2} size={ICON_SIZE.xs} />
                 <Text
                   className='min-w-0 shrink text-[12px] font-medium text-ticket-label-blue-text'
                   numberOfLines={1}
@@ -245,7 +246,7 @@ const Ticket = memo(({ className }: TicketProps): ReactElement | null => {
               </Text>
             </View>
             <View className='min-w-0 shrink flex-row items-center justify-end gap-1.5'>
-              <TicketPriorityIcon priority={ticket.priority} size={14} />
+              <TicketPriorityIcon priority={ticket.priority} size={ICON_SIZE.sm} />
               <View className='min-w-0 shrink flex-row items-center gap-1 rounded-full bg-ticket-label-blue-bg px-1.5 py-0.5'>
                 <View className='h-1 w-1 shrink-0 rounded-full bg-ticket-label-blue-text' />
                 <Text

@@ -1,13 +1,11 @@
 import type { ReactElement } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { useCSSVariable } from 'uniwind';
 
-import { cssVar } from '@/src/design-system';
+import { useGlassColors } from '@/src/ui/glass-button';
 import { ChromeBlur } from '@/src/ui/chrome-blur';
 import { GlassRim } from '@/src/ui/glass-rim';
 import { Tabs } from '@/src/ui/tabs';
 import { cn } from '@/src/utils/cn';
-import { withAlpha } from '@/src/utils/color';
 
 import {
   SEARCH_HEADER_INSET_X,
@@ -15,11 +13,6 @@ import {
   SEARCH_TABS_GAP_BELOW,
   SEARCH_TABS_PILL_HEIGHT,
 } from '../constants';
-import {
-  SEARCH_GLASS_RIM_BOTTOM,
-  SEARCH_GLASS_RIM_TOP,
-  useSearchGlass,
-} from '../hooks/use-search-glass';
 
 export type SearchTab = 'messages' | 'channels' | 'people' | 'files' | 'tickets';
 
@@ -34,14 +27,12 @@ const TABS: readonly { value: SearchTab; label: string }[] = [
 const CAPSULE_RADIUS = SEARCH_TABS_PILL_HEIGHT / 2;
 /**
  * The chosen tab's pill: 4 in from the capsule's top and bottom, and 14
- * either side of its label, Telegram's proportions at this height.
+ * either side of its label.
  */
 const PILL_HEIGHT = SEARCH_TABS_PILL_HEIGHT - 8;
 const PILL_PAD_X = 14;
 /** Labels sit 32 apart: the pills' padding either side, and this between. */
 const TAB_GAP = 32 - PILL_PAD_X * 2;
-/** The accent at Telegram's indicator alpha, 31 of 255. */
-const PILL_ALPHA = 31 / 255;
 
 type SearchTabsProps = {
   value: SearchTab;
@@ -50,41 +41,32 @@ type SearchTabsProps = {
 
 /**
  * What to search, on a glass capsule like the field's: the labels scroll
- * inside it, the chosen one in the accent on a faint accent pill that slides
- * between them.
+ * inside it, the chosen one on a pill that slides between them, as the tab
+ * bar marks its chosen tab.
  */
 export function SearchTabs({ value, onValueChange }: SearchTabsProps): ReactElement {
-  const accent = useCSSVariable(cssVar('accent')) as string;
-  const glass = useSearchGlass();
+  const glass = useGlassColors();
   return (
     <View style={styles.row}>
       <View style={[styles.capsule, { boxShadow: glass.shadow }]}>
         <View pointerEvents='none' style={[StyleSheet.absoluteFill, styles.clip]}>
-          <ChromeBlur variant='bar' color={glass.fill} cornerRadius={CAPSULE_RADIUS} />
+          <ChromeBlur variant='bar' color={glass.surface} cornerRadius={CAPSULE_RADIUS} />
         </View>
-        <GlassRim
-          radius={CAPSULE_RADIUS}
-          topShift={SEARCH_GLASS_RIM_TOP}
-          bottomShift={SEARCH_GLASS_RIM_BOTTOM}
-          topColor={glass.rimTop}
-          bottomColor={glass.rimBottom}
-        />
+        <GlassRim radius={CAPSULE_RADIUS} />
         <Tabs.Root value={value} onValueChange={next => onValueChange(next as SearchTab)}>
           <Tabs.List
             accessibilityLabel='What to search'
             style={styles.list}
             contentContainerStyle={styles.content}
           >
-            <Tabs.Indicator
-              style={[styles.pill, { backgroundColor: withAlpha(accent, PILL_ALPHA) }]}
-            />
+            <Tabs.Indicator style={[styles.pill, { backgroundColor: glass.highlight }]} />
             {TABS.map(tab => (
               <Tabs.Trigger key={tab.value} value={tab.value} style={styles.trigger}>
                 {({ selected }) => (
                   <Text
                     className={cn(
-                      'text-[14px] font-medium',
-                      selected ? 'text-spaces-read-more' : 'text-spaces-muted',
+                      'text-body-sm font-spaces-medium',
+                      selected ? 'text-spaces-foreground' : 'text-spaces-muted',
                     )}
                   >
                     {tab.label}

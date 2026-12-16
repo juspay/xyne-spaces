@@ -2,11 +2,13 @@ import { memo, type ReactElement } from 'react';
 import Svg, { Circle, G, Path } from 'react-native-svg';
 import { useCSSVariable } from 'uniwind';
 
+import { ICON_SIZE, cssVar, type SemanticRole } from '@/src/design-system/tokens';
+
 /* Signal, alert, status and progress icons by Hugeicons (MIT); the check by
  * Health Icons (resolvetosavelives/healthicons, MIT); the cancel by Material
  * Symbols (Google, Apache 2.0). */
 
-const SIZE = 16;
+const SIZE = ICON_SIZE.sm;
 
 /** Each signal bar's outline, as the Hugeicons signal icons draw it, shortest first. */
 const SIGNAL_BARS = [
@@ -21,11 +23,12 @@ const ALERT =
   'M13.925 21h-3.85c-4.63 0-6.945 0-7.799-1.506c-.853-1.506.331-3.503 2.7-7.495L6.9 8.753C9.176 4.918 10.313 3 12 3s2.824 1.918 5.1 5.753L19.023 12c2.369 3.992 3.553 5.989 2.7 7.495C20.87 21 18.555 21 13.924 21M12 9v4';
 const ALERT_DOT = 'M12.125 16.75H12m.25 0a.25.25 0 1 1-.5 0a.25.25 0 0 1 .5 0';
 
-const PRIORITY: Readonly<Record<string, { lit: number; color: string }>> = {
-  LOW: { lit: 1, color: '--color-ticket-priority-low' },
-  MEDIUM: { lit: 2, color: '--color-ticket-priority-medium' },
-  HIGH: { lit: 3, color: '--color-ticket-priority-high' },
-  CRITICAL: { lit: 0, color: '--color-ticket-priority-critical' },
+/** High and critical share the danger colour; critical's alert sets it apart. */
+const PRIORITY: Readonly<Record<string, { lit: number; role: SemanticRole }>> = {
+  LOW: { lit: 1, role: 'success' },
+  MEDIUM: { lit: 2, role: 'warning' },
+  HIGH: { lit: 3, role: 'danger' },
+  CRITICAL: { lit: 0, role: 'danger' },
 };
 
 /** Whether a priority has an icon: one of the four, in any case. */
@@ -46,7 +49,7 @@ export const TicketPriorityIcon = memo(function TicketPriorityIcon({
   size?: number;
 }): ReactElement | null {
   const spec = PRIORITY[(priority ?? '').toUpperCase()];
-  const color = useCSSVariable(spec?.color ?? '--color-ticket-priority-low') as string;
+  const color = useCSSVariable(cssVar(spec?.role ?? 'success')) as string;
   if (!spec) return null;
 
   if (spec.lit === 0) {
@@ -94,12 +97,13 @@ const CANCEL =
 
 type Status = 'TODO' | 'STARTED' | 'PAUSED' | 'COMPLETED' | 'CANCELLED';
 
-const STATUS_COLOR: Readonly<Record<Status, string>> = {
-  TODO: '--color-ticket-status-todo',
-  STARTED: '--color-ticket-status-started',
-  PAUSED: '--color-ticket-status-paused',
-  COMPLETED: '--color-ticket-status-completed',
-  CANCELLED: '--color-ticket-status-cancelled',
+/** Paused is muted: stopped, its ring still showing how far it got. */
+const STATUS_ROLE: Readonly<Record<Status, SemanticRole>> = {
+  TODO: 'subtle',
+  STARTED: 'warning',
+  PAUSED: 'muted',
+  COMPLETED: 'success',
+  CANCELLED: 'danger',
 };
 /** How far a started or paused ticket reads when its place on the board is not known. */
 const DEFAULT_PROGRESS: Readonly<Record<'STARTED' | 'PAUSED', number>> = {
@@ -109,7 +113,7 @@ const DEFAULT_PROGRESS: Readonly<Record<'STARTED' | 'PAUSED', number>> = {
 
 function statusOf(status: string | null | undefined): Status {
   const value = (status ?? '').toUpperCase();
-  return value in STATUS_COLOR ? (value as Status) : 'TODO';
+  return value in STATUS_ROLE ? (value as Status) : 'TODO';
 }
 
 /** Which slice a share of the way through the board shows: a quarter, a half or three quarters. */
@@ -174,7 +178,7 @@ export const TicketStatusIcon = memo(function TicketStatusIcon({
   size?: number;
 }): ReactElement {
   const value = statusOf(status);
-  const color = useCSSVariable(STATUS_COLOR[value]) as string;
+  const color = useCSSVariable(cssVar(STATUS_ROLE[value])) as string;
 
   if (value === 'COMPLETED') {
     return (

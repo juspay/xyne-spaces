@@ -1,7 +1,4 @@
-/*
- * Sizes from Telegram Android 13.1.1's chats search (FragmentSearchField,
- * SearchTabsAndFiltersLayout and ViewPagerFixed's bubble tabs).
- */
+/* The search screen's chrome: the top row with its field, and the tabs under it. */
 
 /** The top row: the field, the filters button and Cancel. */
 export const SEARCH_HEADER_HEIGHT = 48;

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
-import { cssVar } from '@/src/design-system';
+import { ICON_SIZE, OPACITY, RADIUS as RADII, cssVar } from '@/src/design-system';
 import { ChromeBlur } from '@/src/ui/chrome-blur';
 import { useGlassColors } from '@/src/ui/glass-button';
 import { GlassRim } from '@/src/ui/glass-rim';
@@ -12,15 +12,8 @@ import { FiltersGlyph } from '@/src/ui/icons';
 import { haptics } from '@/src/utils/haptics';
 
 import { SEARCH_FIELD_HEIGHT, SEARCH_HEADER_HEIGHT, SEARCH_HEADER_INSET_X } from '../constants';
-import {
-  SEARCH_GLASS_RIM_BOTTOM,
-  SEARCH_GLASS_RIM_TOP,
-  useSearchGlass,
-} from '../hooks/use-search-glass';
 
 const RADIUS = SEARCH_FIELD_HEIGHT / 2;
-const ICON_SIZE = 20;
-const CLEAR_SIZE = 18;
 
 /** Only the push-transition event the header listens to. */
 type TransitionNavigation = {
@@ -55,7 +48,6 @@ export function SearchHeader({
 }: SearchHeaderProps): ReactElement {
   const navigation = useNavigation<TransitionNavigation>();
   const glass = useGlassColors();
-  const searchGlass = useSearchGlass();
   const muted = useCSSVariable(cssVar('muted')) as string;
   const accent = useCSSVariable(cssVar('accent')) as string;
   const inputRef = useRef<TextInput>(null);
@@ -81,18 +73,12 @@ export function SearchHeader({
 
   return (
     <View style={styles.row}>
-      <View style={[styles.field, { boxShadow: searchGlass.shadow }]}>
+      <View style={[styles.field, { boxShadow: glass.shadow }]}>
         <View pointerEvents='none' style={[StyleSheet.absoluteFill, styles.clip]}>
-          <ChromeBlur variant='bar' color={searchGlass.fill} cornerRadius={RADIUS} />
+          <ChromeBlur variant='bar' color={glass.surface} cornerRadius={RADIUS} />
         </View>
-        <GlassRim
-          radius={RADIUS}
-          topShift={SEARCH_GLASS_RIM_TOP}
-          bottomShift={SEARCH_GLASS_RIM_BOTTOM}
-          topColor={searchGlass.rimTop}
-          bottomColor={searchGlass.rimBottom}
-        />
-        <Search size={ICON_SIZE} color={muted} strokeWidth={2} style={styles.searchIcon} />
+        <GlassRim radius={RADIUS} />
+        <Search size={ICON_SIZE.md} color={muted} strokeWidth={2} style={styles.searchIcon} />
         <TextInput
           ref={inputRef}
           value={query}
@@ -103,7 +89,7 @@ export function SearchHeader({
           autoCapitalize='none'
           returnKeyType='search'
           accessibilityLabel='Search'
-          className='text-[15px] text-spaces-foreground'
+          className='text-body font-spaces-normal text-spaces-foreground'
           style={styles.input}
         />
         {query.length > 0 ? (
@@ -117,7 +103,7 @@ export function SearchHeader({
             hitSlop={8}
             style={styles.clear}
           >
-            <X size={CLEAR_SIZE} color={muted} strokeWidth={2.2} />
+            <X size={ICON_SIZE.sm} color={muted} strokeWidth={2.2} />
           </Pressable>
         ) : null}
       </View>
@@ -134,10 +120,10 @@ export function SearchHeader({
         hitSlop={4}
         style={[styles.filters, !onOpenFilters && styles.disabled]}
       >
-        <FiltersGlyph size={ICON_SIZE + 2} color={filterCount > 0 ? accent : glass.foreground} />
+        <FiltersGlyph size={ICON_SIZE.lg} color={filterCount > 0 ? accent : glass.foreground} />
         {filterCount > 0 ? (
           <View style={[styles.badge, { backgroundColor: accent }]}>
-            <Text className='text-[11px] font-semibold text-spaces-accent-foreground'>
+            <Text className='text-body-2xs font-spaces-semibold text-spaces-accent-foreground'>
               {filterCount}
             </Text>
           </View>
@@ -173,14 +159,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  disabled: { opacity: 0.35 },
+  disabled: { opacity: OPACITY.disabled },
   badge: {
     position: 'absolute',
     top: 4,
     right: 2,
     minWidth: 16,
     height: 16,
-    borderRadius: 8,
+    borderRadius: RADII.lg,
     paddingHorizontal: 4,
     alignItems: 'center',
     justifyContent: 'center',
