@@ -1,4 +1,6 @@
-/** Floating trays: the tray card and rows, thread tool trays, scrim, tray shadow, nav bar gap. */
+/** Floating trays: the tray card and rows, thread tool trays, scrim, nav bar gap. */
+
+import { DURATION, ICON_SIZE, RADIUS } from '@/src/design-system/tokens';
 
 /**
  * The "+" tray (Figma "Plus tray"): a card floating over the screen and the
@@ -11,7 +13,7 @@
  * concentric with the tray's). A row is at least 54 tall, pads 16 / 11 and
  * puts 14 between a 20 icon, the words (2 apart) and a 16 chevron.
  */
-export const TRAY_RADIUS = 36;
+export const TRAY_RADIUS = RADIUS['4xl'];
 export const TRAY_SIDE_INSET = 8;
 /** Above the screen bottom (Android keeps clear of its navigation bar). */
 export const TRAY_BOTTOM_GAP = 22;
@@ -24,23 +26,23 @@ export const TRAY_HEADER_PADDING_LEFT = 24;
 export const TRAY_HEADER_PADDING_RIGHT = 16;
 export const TRAY_HEADER_GAP = 8;
 export const TRAY_CLOSE_SIZE = 36;
-export const TRAY_CLOSE_ICON_SIZE = 16;
+export const TRAY_CLOSE_ICON_SIZE = ICON_SIZE.sm;
 export const TRAY_HEADER_HEIGHT =
   TRAY_HEADER_PADDING_TOP + TRAY_CLOSE_SIZE + TRAY_HEADER_PADDING_BOTTOM;
 export const TRAY_BODY_PADDING_TOP = 10;
 export const TRAY_BODY_PADDING_X = 8;
 export const TRAY_SECTION_GAP = 10;
-export const TRAY_SECTION_RADIUS = 16;
+export const TRAY_SECTION_RADIUS = RADIUS['2xl'];
 export const TRAY_LAST_SECTION_RADIUS = TRAY_RADIUS - TRAY_PADDING_BOTTOM;
 export const TRAY_ROW_MIN_HEIGHT = 54;
 export const TRAY_ROW_PADDING_X = 16;
 export const TRAY_ROW_PADDING_Y = 11;
 export const TRAY_ROW_GAP = 14;
 export const TRAY_ROW_WORDS_GAP = 2;
-export const TRAY_ICON_SIZE = 20;
-export const TRAY_CHEVRON_SIZE = 16;
+export const TRAY_ICON_SIZE = ICON_SIZE.md;
+export const TRAY_CHEVRON_SIZE = ICON_SIZE.sm;
 /** The card slides up as the scrim fades in, and back. */
-export const TRAY_MOTION_MS = 220;
+export const TRAY_MOTION_MS = DURATION.normal;
 /** A drag down past this distance, or flung faster than this (pt/s), closes the tray. */
 export const TRAY_DISMISS_DISTANCE = 96;
 export const TRAY_DISMISS_VELOCITY = 900;
@@ -57,7 +59,7 @@ export const TRAY_ROW_AVATAR_SIZE = 32;
 export const TRAY_PILL_HEIGHT = 28;
 export const TRAY_PILL_PADDING_X = 12;
 export const TRAY_PILL_GAP = 8;
-export const TRAY_PILL_ICON_SIZE = 12;
+export const TRAY_PILL_ICON_SIZE = ICON_SIZE.xs;
 export const TRAY_NOTE_PADDING_X = 8;
 export const TRAY_LIST_LIMIT = 100;
 /** A tray's text field grows with its words to about four lines, then scrolls. */
@@ -68,17 +70,3 @@ export const TRAY_TEXT_FIELD_MAX_HEIGHT = 112;
  * navigation bar takes taps, so there it ends at least this far above it.
  */
 export const FLOATING_CARD_NAV_BAR_GAP = 8;
-
-/** The 20% black behind the "+" tray and other trays. */
-export const SCRIM_COLOR = 'rgba(0, 0, 0, 0.2)';
-/**
- * Figma "Shadow / Tray": #12141C at 26%, 0 / 18, blur 50. The
- * "+" tray, the hold menu's reaction bar and its action card all float on it.
- */
-export const TRAY_SHADOW = {
-  shadowColor: '#12141C',
-  shadowOpacity: 0.26,
-  shadowOffset: { width: 0, height: 18 },
-  shadowRadius: 50,
-  elevation: 24,
-} as const;

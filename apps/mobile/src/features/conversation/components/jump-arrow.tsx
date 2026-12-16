@@ -12,7 +12,6 @@ import {
   JUMP_ARROW_EXIT_MS,
   JUMP_ARROW_GAP,
   JUMP_ARROW_ICON_SIZE,
-  JUMP_ARROW_SHADOW,
   JUMP_ARROW_SIZE,
 } from '../constants/conversation';
 import { fadeScaleTransition } from './fade-scale-transition';
@@ -54,6 +53,7 @@ export function JumpArrow({
           entering={entering}
           exiting={exiting}
           pointerEvents='box-none'
+          className='shadow-spaces-surface'
           style={styles.arrow}
         >
           <IconButton
@@ -83,6 +83,5 @@ const styles = StyleSheet.create({
     width: JUMP_ARROW_SIZE,
     height: JUMP_ARROW_SIZE,
     borderRadius: JUMP_ARROW_SIZE / 2,
-    boxShadow: JUMP_ARROW_SHADOW,
   },
 });

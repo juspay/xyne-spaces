@@ -15,14 +15,13 @@ import {
   CHANNEL_FILTER_OPTIONS,
   CHANNEL_SORT_OPTIONS,
 } from '@/src/components/chat/channel-list/channel-group-preferences';
+import { ICON_SIZE } from '@/src/design-system';
 import { useTray } from '@/src/ui/tray';
 
 import { useGroupPreference } from '../hooks/use-group-preference';
 import { channelSections$ } from '../state/rows-store';
 import { sectionPicker$ } from '../state/section-picker-store';
 import { OptionRow, TrayTitle } from './section-tray-parts';
-
-const ICON_SIZE = 22;
 
 export const SECTION_OPTIONS_VIEW = 'section-options';
 export const RENAME_SECTION_VIEW = 'rename-section';
@@ -48,10 +47,10 @@ function CurrentChoice({ label }: { label: string }): ReactElement {
 
   return (
     <View className='flex-row items-center gap-1'>
-      <Text numberOfLines={1} className='text-[15px] text-spaces-muted'>
+      <Text numberOfLines={1} className='text-body-sm font-spaces-normal text-spaces-muted'>
         {label}
       </Text>
-      <ChevronRight size={18} color={muted} strokeWidth={2} />
+      <ChevronRight size={ICON_SIZE.md} color={muted} strokeWidth={2} />
     </View>
   );
 }
@@ -84,12 +83,12 @@ export function SectionOptionsView(): ReactElement {
         <>
           <OptionRow
             label='Rename section'
-            leading={<Pencil size={ICON_SIZE} color={foreground} strokeWidth={1.8} />}
+            leading={<Pencil size={ICON_SIZE.lg} color={foreground} strokeWidth={1.8} />}
             onPress={() => setView(RENAME_SECTION_VIEW)}
           />
           <OptionRow
             label='Manage channels'
-            leading={<ListChecks size={ICON_SIZE} color={foreground} strokeWidth={1.8} />}
+            leading={<ListChecks size={ICON_SIZE.lg} color={foreground} strokeWidth={1.8} />}
             onPress={() => setView(MANAGE_CHANNELS_VIEW)}
           />
           <View className='mx-3 my-2 h-px bg-spaces-surface' />
@@ -99,13 +98,13 @@ export function SectionOptionsView(): ReactElement {
       <TrayTitle>Section settings</TrayTitle>
       <OptionRow
         label='Filter'
-        leading={<Filter size={ICON_SIZE} color={foreground} strokeWidth={1.8} />}
+        leading={<Filter size={ICON_SIZE.lg} color={foreground} strokeWidth={1.8} />}
         trailing={<CurrentChoice label={filterLabel} />}
         onPress={() => setView(SECTION_FILTER_VIEW)}
       />
       <OptionRow
         label='Sort'
-        leading={<ChevronsUpDown size={ICON_SIZE} color={foreground} strokeWidth={1.8} />}
+        leading={<ChevronsUpDown size={ICON_SIZE.lg} color={foreground} strokeWidth={1.8} />}
         trailing={<CurrentChoice label={sortLabel} />}
         onPress={() => setView(SECTION_SORT_VIEW)}
       />
@@ -116,7 +115,7 @@ export function SectionOptionsView(): ReactElement {
           <OptionRow
             label='Delete section'
             emphasis
-            leading={<Trash2 size={ICON_SIZE} color={accent} strokeWidth={1.8} />}
+            leading={<Trash2 size={ICON_SIZE.lg} color={accent} strokeWidth={1.8} />}
             onPress={() => setView(DELETE_SECTION_VIEW)}
           />
         </>

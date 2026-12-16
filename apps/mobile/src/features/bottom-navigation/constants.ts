@@ -1,6 +1,8 @@
 import { Dimensions, ViewStyle } from 'react-native';
 import { Easing, interpolate } from 'react-native-reanimated';
-import { useUniwind } from 'uniwind';
+import { useCSSVariable } from 'uniwind';
+
+import { cssVar, DURATION, ICON_SIZE, RADIUS } from '@/src/design-system';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
@@ -14,16 +16,15 @@ export const TAB_BAR_GAP = 18;
 export const PILL_HEIGHT = 56;
 export const PILL_BORDER_RADIUS = PILL_HEIGHT / 2;
 
-export const ICON_SIZE = 26;
+export const TAB_ICON_SIZE = ICON_SIZE.xl;
 
 /** Unread badge, pinned to the icon's top-right corner. */
 export const BADGE_HEIGHT = 16;
-export const BADGE_FONT_SIZE = 10;
 export const BADGE_PADDING_HORIZONTAL = 4;
 /**
  * How far the badge hangs past the icon box. The tab it sits in clips its
- * children, and on the narrowest phone the zone leaves only ~10pt either side
- * of the 26pt icon, so this has to stay under that.
+ * children, and on the narrowest phone the zone leaves only ~9pt either side
+ * of the 28pt icon, so this has to stay under that.
  */
 export const BADGE_OFFSET_RIGHT = -6;
 export const BADGE_OFFSET_TOP = -4;
@@ -67,7 +68,7 @@ export const TAB_BAR_FADE_HEIGHT = 60;
 export const TAB_BAR_FADE_ALPHAS = [0, 0.337, 0.618, 0.814] as const;
 
 export const MENU_WIDTH = TOTAL_WIDTH;
-export const MENU_BORDER_RADIUS = 38;
+export const MENU_BORDER_RADIUS = RADIUS['4xl'];
 export const MENU_ITEM_HEIGHT = 48;
 export const MENU_PADDING_TOP = 12;
 export const MENU_PADDING_HORIZONTAL = 12;
@@ -126,63 +127,50 @@ export function tabCenterX(index: number): number {
   return TAB_CENTER_XS[index] ?? TABS_START + TAB_ZONE_WIDTH * 0.5;
 }
 
-/** Two Figma drop shadows: 0 6 18 #12141C 10%, then 0 1 3 #12141C 7%. */
-export const TAB_BAR_SHADOW =
-  '0px 6px 18px 0px rgba(18, 20, 28, 0.10), 0px 1px 3px 0px rgba(18, 20, 28, 0.07)';
-
-export const ACTIVE_TAB_INDICATOR = '#0000000D';
-
 export type TabBarPalette = {
   background: string;
   icon: string;
   iconActive: string;
   activeIndicator: string;
-  /**
-   * The shadow under the glass: a 2.667dp shadow layer, 0.85dp down.
-   * Android's layer radius is a blur sigma of 0.577 × radius + 0.5; CSS blur is
-   * twice the sigma, hence about 4.1.
-   */
-  surfaceShadow: string;
   textPrimary: string;
   textSecondary: string;
   divider: string;
   menuHighlight: string;
 };
 
+const PALETTE_VARIABLES = [
+  cssVar('glass'),
+  cssVar('muted'),
+  cssVar('subtle'),
+  cssVar('foreground'),
+  cssVar('fill'),
+  cssVar('separator'),
+] as const;
+
 export function useTabBarPalette(): TabBarPalette {
-  const { theme } = useUniwind();
-  if (theme === 'dark') {
-    return {
-      // A step lighter than the screen (#181819), so the bar reads as raised glass over it.
-      background: '#202020',
-      icon: '#8A8B8D',
-      iconActive: '#F4F4F5',
-      activeIndicator: '#FFFFFF14',
-      surfaceShadow: '0px 0.85px 4.1px 0px rgba(255, 255, 255, 0.016)',
-      textPrimary: 'rgba(255, 255, 255, 0.92)',
-      textSecondary: 'rgba(255, 255, 255, 0.45)',
-      divider: 'rgba(255, 255, 255, 0.12)',
-      menuHighlight: '#FFFFFF14',
-    };
-  }
+  const [glass, muted, subtle, foreground, fill, separator] = useCSSVariable([
+    ...PALETTE_VARIABLES,
+  ]);
 
   return {
-    background: '#FFFFFF',
-    icon: '#A2A3A4',
-    iconActive: '#17181C',
-    activeIndicator: ACTIVE_TAB_INDICATOR,
-    surfaceShadow: '0px 0.85px 4.1px 0px rgba(0, 0, 0, 0.125)',
-    textPrimary: '#111111',
-    textSecondary: '#8E8E93',
-    divider: 'rgba(18, 20, 28, 0.08)',
-    menuHighlight: ACTIVE_TAB_INDICATOR,
+    background: String(glass),
+    icon: String(subtle),
+    iconActive: String(foreground),
+    activeIndicator: String(fill),
+    textPrimary: String(foreground),
+    textSecondary: String(muted),
+    divider: String(separator),
+    menuHighlight: String(fill),
   };
 }
 
 /** Cross-fade when the active highlight moves from one tab to another. */
-export const INDICATOR_FADE = { duration: 180, easing: Easing.out(Easing.cubic) } as const;
+export const INDICATOR_FADE = {
+  duration: DURATION.fast,
+  easing: Easing.out(Easing.cubic),
+} as const;
 /** Press feedback lands faster than the active highlight settles. */
-export const HOVER_FADE = { duration: 90, easing: Easing.out(Easing.quad) } as const;
+export const HOVER_FADE = { duration: DURATION.instant, easing: Easing.out(Easing.quad) } as const;
 
 export const SPRING = { damping: 24, stiffness: 170, mass: 1 } as const;
 export const SPRING_BOUNCY = { damping: 22, stiffness: 250, mass: 0.6 } as const;

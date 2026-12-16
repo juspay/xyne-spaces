@@ -7,9 +7,11 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated';
 import { Plus } from 'lucide-react-native';
+import { useCSSVariable } from 'uniwind';
 
+import { DURATION, cssVar } from '@/src/design-system';
 import {
-  ICON_SIZE,
+  TAB_ICON_SIZE,
   ACTION_BUTTON_RADIUS,
   ACTION_BUTTON_SIZE,
   TAB_BAR_HORIZONTAL_PADDING,
@@ -29,12 +31,13 @@ const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
  */
 export function FabButton({ isOpen }: { isOpen: SharedValue<boolean> }): ReactElement {
   const barHeight = useSpacesTabBarHeight();
+  const onAccent = useCSSVariable(cssVar('accent-foreground')) as string;
 
   const iconStyle = useAnimatedStyle(() => ({
     transform: [
       {
         rotate: isOpen.get()
-          ? withTiming('45deg')
+          ? withTiming('45deg', { duration: DURATION.slow })
           : withSpring('0deg', { damping: 70, stiffness: 1600 }),
       },
     ],
@@ -58,7 +61,7 @@ export function FabButton({ isOpen }: { isOpen: SharedValue<boolean> }): ReactEl
       }}
     >
       <Animated.View style={iconStyle}>
-        <Plus size={ICON_SIZE} color='#FFFFFF' strokeWidth={2} />
+        <Plus size={TAB_ICON_SIZE} color={onAccent} strokeWidth={2} />
       </Animated.View>
     </AnimatedPressable>
   );

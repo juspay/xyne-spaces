@@ -1,12 +1,14 @@
 /** Parked thread bubbles: bubble, list, edge tab, close target, answer toast. */
 
+import { DURATION, ICON_SIZE, RADIUS, blue, orange, purple } from '@/src/design-system/tokens';
+
 /**
- * Parked threads (Figma "Bubbles · park a thread"): a 58 bubble, radius 20,
+ * Parked threads (Figma "Bubbles · park a thread"): a 58 bubble, radius 24,
  * landing 14 from the right edge and 120 from the top; letting go snaps it 14
  * from the nearer side.
  */
 export const BUBBLE_SIZE = 58;
-export const BUBBLE_RADIUS = 20;
+export const BUBBLE_RADIUS = RADIUS['3xl'];
 export const BUBBLE_EDGE_INSET = 14;
 /** Where a first bubble lands: below the screen headers and Activity's filter chips. */
 export const BUBBLE_LAND_TOP = 200;
@@ -14,9 +16,6 @@ export const BUBBLE_LAND_TOP = 200;
 export const BUBBLE_BOTTOM_CLEARANCE = 112;
 /** With the keyboard up, the bubble keeps this far above it, clear of the composer. */
 export const BUBBLE_KEYBOARD_CLEARANCE = 72;
-/** Figma "Shadow / Float": 0 / 1 blur 3 at 7% and 0 / 6 blur 18 at 10%, #12141C. */
-export const BUBBLE_SHADOW =
-  '0px 1px 3px 0px rgba(18, 20, 28, 0.07), 0px 6px 18px 0px rgba(18, 20, 28, 0.1)';
 /** Its settle and its snap to a side. */
 export const BUBBLE_SPRING = { damping: 24, stiffness: 260 } as const;
 /** A fling adds this many seconds of its speed before the nearer side is picked. */
@@ -48,7 +47,7 @@ export const BUBBLE_TRAIL_FOLLOW = 0.35;
 /** The bubble moved less than this since the last frame: it is at rest, and the trail may stop. */
 export const BUBBLE_HEAD_STILL = 0.05;
 /** Cards behind fade out and back as a drag starts and ends. */
-export const BUBBLE_FOLD_MS = 180;
+export const BUBBLE_FOLD_MS = DURATION.fast;
 /** "Working": a 29 x 20 plate, radius 10, on the bottom-left corner; three 3 dots, 2 apart, stepping. */
 export const BUBBLE_WORKING_LEFT = -4;
 export const BUBBLE_WORKING_TOP = 42;
@@ -58,9 +57,6 @@ export const BUBBLE_WORKING_PADDING_Y = 8.5;
 export const BUBBLE_WORKING_DOT = 3;
 export const BUBBLE_WORKING_DOT_GAP = 2;
 export const BUBBLE_WORKING_STEP_MS = 300;
-/** The plate's shadow: 0 / 2 blur 6 at 4% and 0 / 1 blur 2 at 6%, #12141C. */
-export const BUBBLE_WORKING_SHADOW =
-  '0px 2px 6px 0px rgba(18, 20, 28, 0.04), 0px 1px 2px 0px rgba(18, 20, 28, 0.06)';
 /** A dimmed dot's opacity between its steps. */
 export const BUBBLE_WORKING_DIM = 0.35;
 /** "Answered": a 14 dot with a 1.5 ring in the background colour, top right. */
@@ -82,7 +78,7 @@ export const BUBBLE_LIST_ROW_PADDING_RIGHT = 10;
 export const BUBBLE_LIST_ROW_GAP = 12;
 export const BUBBLE_LIST_TILE_SIZE = 34;
 export const BUBBLE_LIST_REMOVE_SIZE = 26;
-export const BUBBLE_LIST_ICON_SIZE = 16;
+export const BUBBLE_LIST_ICON_SIZE = ICON_SIZE.sm;
 export const BUBBLE_LIST_GAP = 8;
 export const BUBBLE_CLEAR_ALL_HEIGHT = 40;
 export const BUBBLE_CLEAR_ALL_PADDING_X = 16;
@@ -91,16 +87,16 @@ export const BUBBLE_CLEAR_ALL_PADDING_X = 16;
  * which the scroll view would otherwise clip.
  */
 export const BUBBLE_LIST_SHADOW_ROOM = 24;
-export const BUBBLE_LIST_ENTER_MS = 180;
-export const BUBBLE_LIST_EXIT_MS = 120;
+export const BUBBLE_LIST_ENTER_MS = DURATION.fast;
+export const BUBBLE_LIST_EXIT_MS = DURATION.fast;
 export const BUBBLE_LIST_ENTER_SCALE = 0.96;
 /** A newly parked bubble pops in from this scale where it lands. */
 export const BUBBLE_POP_SCALE = 0.6;
 /** The edge tab (Figma "Bubble / Edge tab"): 22 x 64 glass, outer corners 12, a 16 chevron. */
 export const BUBBLE_TAB_WIDTH = 22;
 export const BUBBLE_TAB_HEIGHT = 64;
-export const BUBBLE_TAB_RADIUS = 12;
-export const BUBBLE_TAB_ICON_SIZE = 16;
+export const BUBBLE_TAB_RADIUS = RADIUS.xl;
+export const BUBBLE_TAB_ICON_SIZE = ICON_SIZE.sm;
 export const BUBBLE_TAB_GLASS_OPACITY = 0.36;
 /** Pulled this far off its edge, the tab lets the bubble back out. */
 export const BUBBLE_TAB_PULL_DISTANCE = 24;
@@ -112,7 +108,7 @@ export const BUBBLE_TAB_PULL_DISTANCE = 24;
 export const BUBBLE_CLOSE_HEIGHT = 40;
 export const BUBBLE_CLOSE_PADDING_X = 18;
 export const BUBBLE_CLOSE_GAP = 6;
-export const BUBBLE_CLOSE_ICON_SIZE = 16;
+export const BUBBLE_CLOSE_ICON_SIZE = ICON_SIZE.sm;
 export const BUBBLE_CLOSE_BOTTOM = 34;
 export const BUBBLE_CLOSE_SLOP = 24;
 /**
@@ -138,13 +134,13 @@ export const BUBBLE_TOAST_TOP_GAP = 4;
 export const BUBBLE_TOAST_FACE_SIZE = 28;
 export const BUBBLE_TOAST_FACE_OVERLAP = 9;
 export const BUBBLE_TOAST_OPEN_SIZE = 36;
-export const BUBBLE_TOAST_ICON_SIZE = 16;
+export const BUBBLE_TOAST_ICON_SIZE = ICON_SIZE.sm;
 export const BUBBLE_TOAST_LINGER_MS = 6000;
-export const BUBBLE_TOAST_ENTER_MS = 220;
-export const BUBBLE_TOAST_EXIT_MS = 160;
+export const BUBBLE_TOAST_ENTER_MS = DURATION.normal;
+export const BUBBLE_TOAST_EXIT_MS = DURATION.fast;
 export const BUBBLE_TOAST_ENTER_OFFSET = -16;
 /** The glow behind the toast, agents only: three blurred ellipses at 35% (Figma "Glow · agents only"). */
-export const BUBBLE_TOAST_GLOW_COLORS = ['#673D9E', '#1A73E8', '#C2610C'] as const;
+export const BUBBLE_TOAST_GLOW_COLORS = [purple[700], blue[550], orange[700]] as const;
 export const BUBBLE_TOAST_GLOW_OPACITY = 0.35;
 /** The glow spreads this far past the toast's sides and below it. */
 export const BUBBLE_TOAST_GLOW_SPREAD = 14;

@@ -1,38 +1,40 @@
 /** Typing bar and what opens from it: the "+" tray, schedule tray and pill, mentions card. */
 
+import { DURATION, ICON_SIZE, RADIUS, TEXT_STEPS } from '@/src/design-system/tokens';
+
 import { CONVERSATION_HEADER_RIM } from './conversation';
 
 /**
  * Typing bar: one card 16 from the sides, so its edges line up with the
  * messages', with 8 above (a thread's reply bar has 16 above and below).
  * Unfocused it is one line: "+", the field and mic / Send. The field pads 10
- * above and below a 16 / 22 line; focused it pads 16 left, 3 right and grows
+ * above and below a `body` line; focused it pads 16 left, 3 right and grows
  * to six lines over the tool row.
  */
 export const TYPING_BAR_PADDING_TOP = 8;
-export const TYPING_BAR_LINE_HEIGHT = 22;
+export const TYPING_BAR_LINE_HEIGHT = TEXT_STEPS.body.lineHeight;
 export const TYPING_BAR_MAX_LINES = 6;
 export const TYPING_BAR_FIELD_PADDING_Y = 10;
 export const TYPING_BAR_FIELD_PADDING_LEFT = 16;
 export const TYPING_BAR_FIELD_PADDING_RIGHT = 6;
 const TYPING_BAR_FIELD_HEIGHT = TYPING_BAR_FIELD_PADDING_Y * 2 + TYPING_BAR_LINE_HEIGHT;
-export const TYPING_BAR_ICON_SIZE = 20;
+export const TYPING_BAR_ICON_SIZE = ICON_SIZE.md;
 /**
  * The card's hairline edge, the header glass's rim, drawn inside its frame:
  * the card is the field plus this on each side.
  */
 export const TYPING_BAR_CARD_BORDER = CONVERSATION_HEADER_RIM.width;
 export const TYPING_BAR_CARD_HEIGHT = TYPING_BAR_FIELD_HEIGHT + TYPING_BAR_CARD_BORDER * 2;
-export const TYPING_BAR_CARD_RADIUS = 20;
+export const TYPING_BAR_CARD_RADIUS = RADIUS['3xl'];
 /** The card opens and closes on focus with a linear layout transition. */
-export const TYPING_BAR_CARD_MORPH_MS = 180;
+export const TYPING_BAR_CARD_MORPH_MS = DURATION.fast;
 /** Unfocused, "+" is a 36 tool sitting 6 inside the card's left edge, as mic / Send on the right. */
 export const TYPING_BAR_PLUS_INSET = TYPING_BAR_FIELD_PADDING_RIGHT;
 /** The mic and Send are 32 circles, 6 inside the field's right edge, so the card's edge shows around them. */
 export const TYPING_BAR_MIC_SIZE = 32;
 export const TYPING_BAR_SEND_SIZE = 32;
-export const TYPING_BAR_SEND_ICON_SIZE = 19.2;
-export const TYPING_BAR_STOP_ICON_SIZE = 14;
+export const TYPING_BAR_SEND_ICON_SIZE = ICON_SIZE.md;
+export const TYPING_BAR_STOP_ICON_SIZE = ICON_SIZE.xs;
 export const TYPING_BAR_DICTATING_WIDTH = 128;
 /**
  * The 32 controls sit on the field's last line, centred on it: on one line
@@ -43,7 +45,7 @@ export const TYPING_BAR_TRAILING_DROP = (TYPING_BAR_SEND_SIZE - TYPING_BAR_LINE_
 /** Space the text keeps from the trailing control. */
 export const TYPING_BAR_TRAILING_GUTTER = 4;
 /** The mic / Send swap: the incoming control grows from 60% as it fades in. */
-export const TYPING_BAR_MORPH_MS = 150;
+export const TYPING_BAR_MORPH_MS = DURATION.fast;
 export const TYPING_BAR_MORPH_SCALE = 0.6;
 
 /*
@@ -72,7 +74,7 @@ export const TYPING_BAR_FORMAT_DIVIDER_HEIGHT = 20;
 /** The strip fades out over its last 16 before mic / Send; its end scrolls clear of the fade. */
 export const TYPING_BAR_FORMAT_FADE_WIDTH = 16;
 /** Tools ⇄ formatting: the incoming row grows from 96% as it fades in. */
-export const TYPING_BAR_TOOLS_SWAP_MS = 150;
+export const TYPING_BAR_TOOLS_SWAP_MS = DURATION.fast;
 /**
  * Longest the emoji tool waits for the keyboard to go before opening the
  * sheet: the wait can miss the hide and never settle, which would leave the
@@ -83,7 +85,7 @@ export const TYPING_BAR_TOOLS_SWAP_SCALE = 0.96;
 
 /**
  * How long the typing bar takes to settle after it grows or shrinks (its
- * height eases over 160ms), before the list scrolls its newest message above it.
+ * height eases), before the list scrolls its newest message above it.
  */
 export const TYPING_BAR_SETTLE_MS = 220;
 
@@ -94,38 +96,38 @@ export const TYPING_BAR_SETTLE_MS = 220;
  */
 /** The "Editing message" strip and the "Also send" row: 32 tall, a 16 icon or 18 check 8 from the words. */
 export const TYPING_BAR_STRIP_HEIGHT = 32;
-export const TYPING_BAR_STRIP_ICON_SIZE = 16;
+export const TYPING_BAR_STRIP_ICON_SIZE = ICON_SIZE.sm;
 export const TYPING_BAR_STRIP_GAP = 8;
 /** Stretches a 32 row's touch area to 44. */
 export const TYPING_BAR_STRIP_HIT_SLOP = (44 - TYPING_BAR_STRIP_HEIGHT) / 2;
-/** The edit strip grows in from 96% as it fades, and goes a little quicker. */
-export const TYPING_BAR_STRIP_ENTER_MS = 150;
-export const TYPING_BAR_STRIP_EXIT_MS = 120;
+/** The edit strip grows in from 96% as it fades. */
+export const TYPING_BAR_STRIP_ENTER_MS = DURATION.fast;
+export const TYPING_BAR_STRIP_EXIT_MS = DURATION.fast;
 export const TYPING_BAR_STRIP_SCALE = 0.96;
 /** Attachment tiles: 56 square, radius 12, 8 apart, 10 below the field's top and 16 from its sides. */
 export const TYPING_BAR_ATTACHMENT_SIZE = 56;
-export const TYPING_BAR_ATTACHMENT_RADIUS = 12;
+export const TYPING_BAR_ATTACHMENT_RADIUS = RADIUS.xl;
 export const TYPING_BAR_ATTACHMENT_GAP = 8;
 export const TYPING_BAR_ATTACHMENT_PADDING_TOP = 10;
-/** A video tile's play badge: a 20 circle, 6 in from the bottom left, with a 10 triangle. */
+/** A video tile's play badge: a 20 circle, 6 in from the bottom left, with a 12 triangle. */
 export const TYPING_BAR_ATTACHMENT_PLAY_SIZE = 20;
-export const TYPING_BAR_ATTACHMENT_PLAY_ICON_SIZE = 10;
+export const TYPING_BAR_ATTACHMENT_PLAY_ICON_SIZE = ICON_SIZE.xs;
 export const TYPING_BAR_ATTACHMENT_PLAY_INSET = 6;
 /** A file chip: 56 tall, 8 / 12 padding, a 20 icon 8 from a name of at most 168. */
 export const TYPING_BAR_FILE_CHIP_PADDING_Y = 8;
 export const TYPING_BAR_FILE_CHIP_PADDING_X = 12;
-export const TYPING_BAR_FILE_CHIP_ICON_SIZE = 20;
+export const TYPING_BAR_FILE_CHIP_ICON_SIZE = ICON_SIZE.md;
 export const TYPING_BAR_FILE_CHIP_GAP = 8;
 export const TYPING_BAR_FILE_CHIP_NAME_MAX_WIDTH = 168;
 /** Remove: a 20 circle hanging 6 past the top right corner, a 12 cross, a 2 ring in the field's colour. */
 export const TYPING_BAR_ATTACHMENT_REMOVE_SIZE = 20;
 export const TYPING_BAR_ATTACHMENT_REMOVE_OFFSET = 6;
-export const TYPING_BAR_ATTACHMENT_REMOVE_ICON_SIZE = 12;
+export const TYPING_BAR_ATTACHMENT_REMOVE_ICON_SIZE = ICON_SIZE.xs;
 export const TYPING_BAR_ATTACHMENT_REMOVE_RING = 2;
 export const TYPING_BAR_ATTACHMENT_REMOVE_HIT_SLOP = (44 - TYPING_BAR_ATTACHMENT_REMOVE_SIZE) / 2;
-/** Retry on a failed upload: a 24 circle with a 14 arrow. */
+/** Retry on a failed upload: a 24 circle with a 12 arrow. */
 export const TYPING_BAR_ATTACHMENT_RETRY_SIZE = 24;
-export const TYPING_BAR_ATTACHMENT_RETRY_ICON_SIZE = 14;
+export const TYPING_BAR_ATTACHMENT_RETRY_ICON_SIZE = ICON_SIZE.xs;
 export const TYPING_BAR_ATTACHMENT_RETRY_HIT_SLOP = (44 - TYPING_BAR_ATTACHMENT_RETRY_SIZE) / 2;
 /** An uploading or failed tile shows through at half strength. */
 export const TYPING_BAR_ATTACHMENT_PENDING_OPACITY = 0.5;
@@ -142,7 +144,7 @@ export const SCHEDULE_TRAY_SUMMARY_PADDING_Y = 16;
 export const TRAY_ACTION_BUTTON_HEIGHT = 48;
 export const SCHEDULE_TRAY_ACTIONS_GAP = 4;
 /** The steps swap by fading and growing in, from a little smaller. */
-export const SCHEDULE_TRAY_STEP_MS = 180;
+export const SCHEDULE_TRAY_STEP_MS = DURATION.fast;
 export const SCHEDULE_TRAY_STEP_SCALE = 0.97;
 /**
  * Where "Custom…" starts: the next quarter hour at least 15 minutes away, so
@@ -153,7 +155,7 @@ export const SCHEDULE_TRAY_CUSTOM_STEP_MINUTES = 15;
 export const SCHEDULED_PILL_HEIGHT = 32;
 export const SCHEDULED_PILL_PADDING_X = 12;
 export const SCHEDULED_PILL_GAP = 6;
-export const SCHEDULED_PILL_ICON_SIZE = 14;
+export const SCHEDULED_PILL_ICON_SIZE = ICON_SIZE.xs;
 /** Pulls the pill 4 into the typing bar's 8 column gap, so it sits 4 above the card. */
 export const SCHEDULED_PILL_MARGIN_BOTTOM = -4;
 
@@ -170,18 +172,18 @@ export const SCHEDULED_PILL_MARGIN_BOTTOM = -4;
 export const MENTIONS_CARD_ANNOUNCE_DELAY_MS = 600;
 export const MENTIONS_CARD_GAP = 8;
 export const MENTIONS_CARD_SIDE_INSET = 16;
-export const MENTIONS_CARD_RADIUS = 24;
+export const MENTIONS_CARD_RADIUS = RADIUS['3xl'];
 export const MENTIONS_CARD_PADDING = 6;
 export const MENTIONS_CARD_ROW_HEIGHT = 54;
 export const MENTIONS_CARD_ROW_RADIUS = MENTIONS_CARD_RADIUS - MENTIONS_CARD_PADDING;
 export const MENTIONS_CARD_ROW_PADDING_X = 10;
 export const MENTIONS_CARD_ROW_GAP = 12;
 export const MENTIONS_CARD_LEADING_SIZE = 32;
-export const MENTIONS_CARD_ICON_SIZE = 16;
+export const MENTIONS_CARD_ICON_SIZE = ICON_SIZE.sm;
 export const MENTIONS_CARD_MAX_ROWS = 4.5;
 export const MENTIONS_CARD_MAX_SHARE = 0.3;
-/** It rises 8 and grows from 98% as it fades in, and goes quicker than it came. */
-export const MENTIONS_CARD_ENTER_MS = 180;
-export const MENTIONS_CARD_EXIT_MS = 120;
+/** It rises 8 and grows from 98% as it fades in. */
+export const MENTIONS_CARD_ENTER_MS = DURATION.fast;
+export const MENTIONS_CARD_EXIT_MS = DURATION.fast;
 export const MENTIONS_CARD_ENTER_OFFSET = 8;
 export const MENTIONS_CARD_ENTER_SCALE = 0.98;

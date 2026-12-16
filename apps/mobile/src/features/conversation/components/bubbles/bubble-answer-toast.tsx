@@ -13,7 +13,6 @@ import { ChevronRight } from 'lucide-react-native';
 import { useCSSVariable } from 'uniwind';
 
 import {
-  BUBBLE_SHADOW,
   BUBBLE_TOAST_ENTER_MS,
   BUBBLE_TOAST_ENTER_OFFSET,
   BUBBLE_TOAST_EXIT_MS,
@@ -130,12 +129,15 @@ export const BubbleAnswerToast = memo(function BubbleAnswerToast({
       style={[styles.toast, { top, width }]}
     >
       <AgentGlow width={width} />
-      <View className='flex-row items-center bg-spaces-overlay' style={styles.pill}>
+      <View
+        className='flex-row items-center bg-spaces-overlay shadow-spaces-overlay'
+        style={styles.pill}
+      >
         <Pressable
           accessibilityRole='button'
           accessibilityLabel={`${who}. ${title}. Open thread`}
           onPress={() => onOpen(threadId)}
-          className='min-w-0 flex-1 flex-row items-center active:opacity-60'
+          className='min-w-0 flex-1 flex-row items-center active:opacity-pressed'
           style={styles.body}
         >
           <OverlappingAvatars
@@ -146,12 +148,12 @@ export const BubbleAnswerToast = memo(function BubbleAnswerToast({
           />
           <View className='min-w-0 flex-1'>
             <Text
-              className='text-[14px] font-medium leading-[18px] tracking-[-0.14px] text-spaces-foreground'
+              className='text-body-sm font-spaces-medium text-spaces-foreground'
               numberOfLines={1}
             >
               {who}
             </Text>
-            <Text className='text-[12px] leading-4 text-spaces-muted' numberOfLines={1}>
+            <Text className='text-body-xs font-spaces-normal text-spaces-muted' numberOfLines={1}>
               {title}
             </Text>
           </View>
@@ -184,7 +186,6 @@ const styles = StyleSheet.create({
     borderRadius: BUBBLE_TOAST_HEIGHT / 2,
     paddingHorizontal: BUBBLE_TOAST_PADDING_X,
     columnGap: BUBBLE_TOAST_GAP,
-    boxShadow: BUBBLE_SHADOW,
   },
   body: { columnGap: BUBBLE_TOAST_GAP, alignSelf: 'stretch' },
 });

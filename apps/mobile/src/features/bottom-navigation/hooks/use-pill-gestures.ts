@@ -9,6 +9,7 @@ import {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
+import { DURATION } from '@/src/design-system';
 import { haptics } from '@/src/utils/haptics';
 
 import {
@@ -72,8 +73,8 @@ export function usePillGestures(
     const settle = (): void => {
       'worklet';
       menuTriggeredByDrag.set(false);
-      pillPressed.set(withTiming(0, { duration: 150 }));
-      glowProgress.set(withTiming(2, { duration: 300 }));
+      pillPressed.set(withTiming(0, { duration: DURATION.fast }));
+      glowProgress.set(withTiming(2, { duration: DURATION.slow }));
       overflowX.set(withSpring(0, SPRING_BOUNCY));
       overflowY.set(withSpring(0, SPRING_BOUNCY));
       releaseHover();
@@ -90,7 +91,7 @@ export function usePillGestures(
         cancelAnimation(glowProgress);
         touchX.set(event.x);
         touchY.set(event.y);
-        pillPressed.set(withTiming(1, { duration: 80 }));
+        pillPressed.set(withTiming(1, { duration: DURATION.instant }));
         glowProgress.set(1);
         hoveredTab.set(detectAnyTab(event.x));
       })
@@ -104,7 +105,7 @@ export function usePillGestures(
         cancelAnimation(glowProgress);
         touchX.set(event.x);
         touchY.set(event.y);
-        pillPressed.set(withTiming(1, { duration: 80 }));
+        pillPressed.set(withTiming(1, { duration: DURATION.instant }));
         glowProgress.set(1);
       })
       .onUpdate(event => {
@@ -129,7 +130,7 @@ export function usePillGestures(
           scheduleOnRN(triggerHaptic);
           overflowX.set(withSpring(0, SPRING_BOUNCY));
           overflowY.set(withSpring(0, SPRING_BOUNCY));
-          pillPressed.set(withTiming(0, { duration: 150 }));
+          pillPressed.set(withTiming(0, { duration: DURATION.fast }));
           return;
         }
 

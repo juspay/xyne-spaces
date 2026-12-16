@@ -12,7 +12,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useCSSVariable } from 'uniwind';
 
-import { cssVar } from '@/src/design-system';
+import { DURATION, ICON_SIZE, cssVar } from '@/src/design-system';
 import { useUser } from '@/src/hooks/useUsers';
 import { AvatarFace } from '@/src/ui/avatar';
 import { haptics } from '@/src/utils/haptics';
@@ -27,12 +27,12 @@ const NAME_MAX_WIDTH = 140;
 
 // Module constants: an inline builder is a new object on every render, which
 // Reanimated would send to native again each time.
-const CHIP_ENTER = ZoomIn.duration(150);
-const CHIP_EXIT = ZoomOut.duration(150);
+const CHIP_ENTER = ZoomIn.duration(DURATION.fast);
+const CHIP_EXIT = ZoomOut.duration(DURATION.fast);
 /** The chips after one that comes or goes glide to their new places. */
-const CHIP_LAYOUT = LinearTransition.duration(150);
+const CHIP_LAYOUT = LinearTransition.duration(DURATION.fast);
 
-const ARM_TIMING = { duration: 120 } satisfies WithTimingConfig;
+const ARM_TIMING = { duration: DURATION.fast } satisfies WithTimingConfig;
 
 /**
  * Someone picked, in the header. A first tap arms it: the whole chip turns
@@ -85,12 +85,12 @@ export function SelectedChip({
             pointerEvents='none'
             style={[styles.avatar, styles.remove, removeAnimatedStyle]}
           >
-            <X size={18} color={onAccent} strokeWidth={2.4} />
+            <X size={ICON_SIZE.md} color={onAccent} strokeWidth={2.4} />
           </Animated.View>
           <Text
             numberOfLines={1}
             style={[styles.name, armed ? { color: onAccent } : null]}
-            className='text-[14px] text-spaces-foreground'
+            className='text-body-sm font-spaces-normal text-spaces-foreground'
           >
             {name}
           </Text>

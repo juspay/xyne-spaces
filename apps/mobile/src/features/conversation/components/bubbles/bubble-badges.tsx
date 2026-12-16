@@ -23,7 +23,6 @@ import {
   BUBBLE_WORKING_PADDING_X,
   BUBBLE_WORKING_PADDING_Y,
   BUBBLE_WORKING_RADIUS,
-  BUBBLE_WORKING_SHADOW,
   BUBBLE_WORKING_STEP_MS,
   BUBBLE_WORKING_TOP,
 } from '../../constants/bubbles';
@@ -77,7 +76,10 @@ export const BubbleWorkingBadge = memo(function BubbleWorkingBadge(): ReactEleme
   }, [still, tick]);
 
   return (
-    <View className='absolute flex-row bg-spaces-overlay' style={styles.working}>
+    <View
+      className='absolute flex-row bg-spaces-overlay shadow-spaces-surface'
+      style={styles.working}
+    >
       {DOTS.map(index => (
         <WorkingDot key={index} index={index} tick={tick} still={still} />
       ))}
@@ -100,7 +102,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: BUBBLE_WORKING_PADDING_X,
     paddingVertical: BUBBLE_WORKING_PADDING_Y,
     columnGap: BUBBLE_WORKING_DOT_GAP,
-    boxShadow: BUBBLE_WORKING_SHADOW,
   },
   ready: {
     left: BUBBLE_READY_LEFT - BUBBLE_READY_RING,

@@ -33,11 +33,11 @@ export function ChannelInfoDetail({
     <>
       <View className='min-w-0 flex-1'>
         {typeof value === 'string' ? (
-          <Text className='text-[16px] leading-[22px] text-spaces-foreground'>{value}</Text>
+          <Text className='text-body font-spaces-normal text-spaces-foreground'>{value}</Text>
         ) : (
           value
         )}
-        <Text numberOfLines={1} className='text-[13px] leading-[18px] text-spaces-subtle'>
+        <Text numberOfLines={1} className='text-body-xs font-spaces-normal text-spaces-subtle'>
           {caption}
         </Text>
       </View>
@@ -61,7 +61,7 @@ export function ChannelInfoDetail({
         void haptics.buttonTap();
         onPress();
       }}
-      className='flex-row items-center active:opacity-60'
+      className='flex-row items-center active:opacity-pressed'
       style={styles.line}
     >
       {content}

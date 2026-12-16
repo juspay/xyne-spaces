@@ -1,28 +1,29 @@
 import { useEffect, useRef } from 'react';
 import { AccessibilityInfo } from 'react-native';
-import { useCSSVariable, useUniwind } from 'uniwind';
+import { useCSSVariable } from 'uniwind';
 
 import { XyneToast } from '@/modules/xyne-toast';
+import { cssVar } from '@/src/design-system';
 
 import { setToastPalette, setToastScreenReaderEnabled } from './toast';
-
-/** The card: slate over the light theme, near-black over the dark one. */
-const BACKGROUND = { light: 'rgba(39, 47, 56, 0.92)', dark: 'rgba(24, 24, 24, 0.96)' } as const;
 
 /**
  * Keeps toasts in step with the app: the theme's colours, and whether a
  * screen reader is on. Renders nothing; mount it once, near the root.
  */
 export function ToastHost(): null {
-  const { theme } = useUniwind();
-  const accent = useCSSVariable('--color-spaces-accent') as string | undefined;
+  const accent = useCSSVariable(cssVar('accent')) as string | undefined;
+  // The card is the theme inverted: dark over the light theme, light over the dark one.
+  const card = useCSSVariable(cssVar('foreground')) as string | undefined;
+  const ink = useCSSVariable(cssVar('background')) as string | undefined;
 
   useEffect(() => {
     setToastPalette({
-      background: BACKGROUND[theme === 'dark' ? 'dark' : 'light'],
+      ...(card ? { background: card } : null),
+      ...(ink ? { title: ink, description: ink, icon: ink } : null),
       ...(accent ? { action: accent } : null),
     });
-  }, [theme, accent]);
+  }, [card, ink, accent]);
 
   useEffect(() => {
     let active = true;

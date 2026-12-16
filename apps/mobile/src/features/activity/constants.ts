@@ -1,3 +1,5 @@
+import { ICON_SIZE } from '@/src/design-system/tokens';
+
 /**
  * Row metrics.
  *
@@ -16,19 +18,14 @@ export const ACTIVITY_AVATAR_GAP = 14;
 
 /** The action badge overlapping the avatar's bottom-right corner. */
 export const ACTIVITY_BADGE_SIZE = 22;
-export const ACTIVITY_BADGE_ICON_SIZE = 12;
+export const ACTIVITY_BADGE_ICON_SIZE = ICON_SIZE.xs;
+/** A reaction's emoji in the badge, sized to fill it as the icon does. */
+export const ACTIVITY_BADGE_EMOJI_SIZE = 12;
 export const ACTIVITY_BADGE_OFFSET = -6;
 
-export const ACTIVITY_ACTOR_SIZE = 16;
-export const ACTIVITY_ACTOR_LINE_HEIGHT = 22;
-export const ACTIVITY_TIME_SIZE = 13;
-
-export const ACTIVITY_SUMMARY_SIZE = 15;
+/** The verb-and-pill line's height; the pill sits inside it. */
 export const ACTIVITY_SUMMARY_LINE_HEIGHT = 24;
-export const ACTIVITY_CHIP_SIZE = 14;
 
-export const ACTIVITY_BODY_SIZE = 16;
-export const ACTIVITY_BODY_LINE_HEIGHT = 24;
 export const ACTIVITY_BODY_LINES = 2;
 export const ACTIVITY_BODY_GAP = 4;
 

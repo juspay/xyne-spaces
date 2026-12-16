@@ -6,7 +6,16 @@ import { StyleSheet, Text, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
 import { openAttachmentsViewer } from '@/src/components/attachments-viewer/utils/openAttachmentsViewer';
-import { cssVar } from '@/src/design-system';
+import {
+  ICON_SIZE,
+  OPACITY,
+  RADIUS,
+  black,
+  cssVar,
+  tileGradient,
+  white,
+} from '@/src/design-system';
+import { withAlpha } from '@/src/utils/color';
 import { useMtlsImage } from '@/src/hooks/useMtlsImage';
 import { useMtlsThumbnail } from '@/src/hooks/useMtlsThumbnail';
 import { useQuery } from '@/src/hooks/useQuery';
@@ -154,19 +163,24 @@ function extensionOf(file: Attachment): string {
   return subtype && subtype.length <= 5 ? subtype.toLowerCase() : 'file';
 }
 
-/** A colour per kind of file, so a list of them can be told apart at a glance. */
+/**
+ * A colour per kind of file, so a list of them can be told apart at a glance:
+ * the deeper stop of a tile gradient, as a solid tile takes it.
+ */
 function tileColourOf(extension: string): string {
   if (['jpg', 'jpeg', 'png', 'gif', 'webp', 'heic', 'pdf', 'svg'].includes(extension)) {
-    return '#E8685E';
+    return tileGradient.red[1];
   }
   if (['mp4', 'mov', 'webm', 'mkv', 'avi', 'xls', 'xlsx', 'csv', 'numbers'].includes(extension)) {
-    return '#5BB46A';
+    return tileGradient.green[1];
   }
   if (['zip', 'rar', '7z', 'tar', 'gz', 'ppt', 'pptx', 'key'].includes(extension)) {
-    return '#EE9A4C';
+    return tileGradient.orange[1];
   }
-  if (['mp3', 'm4a', 'wav', 'ogg', 'aac', 'flac'].includes(extension)) return '#A57BDB';
-  return '#4F95E0';
+  if (['mp3', 'm4a', 'wav', 'ogg', 'aac', 'flac'].includes(extension)) {
+    return tileGradient.purple[1];
+  }
+  return tileGradient.blue[1];
 }
 
 /** A file with no picture: a coloured tile with a folded corner, named by its extension. */
@@ -177,7 +191,7 @@ function TypeTile({ file }: { file: Attachment }): ReactElement {
   return (
     <View style={[styles.typeTile, { backgroundColor: tileColourOf(extension) }]}>
       <View style={[styles.fold, { borderTopColor: card }]} />
-      <Text numberOfLines={1} className='font-semibold text-white' style={styles.extension}>
+      <Text numberOfLines={1} className='text-body-xs font-spaces-semibold text-white'>
         {extension}
       </Text>
     </View>
@@ -203,13 +217,17 @@ function ImageThumb({ file }: { file: Attachment }): ReactElement {
 
 function VideoThumb({ file }: { file: Attachment }): ReactElement {
   const { uri } = useMtlsThumbnail(file.id);
+  const backdrop = useCSSVariable(cssVar('backdrop')) as string | undefined;
   if (!uri) return <TypeTile file={file} />;
   return (
     <View>
       <Picture uri={uri} id={file.id} />
       <View className='absolute inset-0 items-center justify-center'>
-        <View className='size-6 items-center justify-center rounded-full bg-black/55'>
-          <Play size={11} color='#fff' fill='#fff' />
+        <View
+          className='size-6 items-center justify-center rounded-full'
+          style={{ backgroundColor: withAlpha(backdrop, OPACITY['scrim-strong']) }}
+        >
+          <Play size={ICON_SIZE.xs} color={white[100]} fill={white[100]} />
         </View>
       </View>
     </View>
@@ -219,16 +237,16 @@ function VideoThumb({ file }: { file: Attachment }): ReactElement {
 const FOLD = 12;
 
 const styles = StyleSheet.create({
-  thumb: { width: LIST_LINE_LEADING, height: LIST_LINE_LEADING, borderRadius: 6 },
+  thumb: { width: LIST_LINE_LEADING, height: LIST_LINE_LEADING, borderRadius: RADIUS.md },
   typeTile: {
     width: LIST_LINE_LEADING,
     height: LIST_LINE_LEADING,
-    borderRadius: 6,
+    borderRadius: RADIUS.md,
     overflow: 'hidden',
     justifyContent: 'flex-end',
     padding: 6,
   },
-  // The folded corner: a lighter triangle in the tile's top right.
+  // The folded corner: the card showing through the tile's top right, over a shaded underside.
   fold: {
     position: 'absolute',
     top: 0,
@@ -237,7 +255,6 @@ const styles = StyleSheet.create({
     height: 0,
     borderTopWidth: FOLD,
     borderLeftWidth: FOLD,
-    borderLeftColor: 'rgba(0,0,0,0.18)',
+    borderLeftColor: black[12],
   },
-  extension: { fontSize: 13, lineHeight: 16 },
 });

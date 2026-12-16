@@ -16,7 +16,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { User } from '@xyne/shared/machines';
 import { useCSSVariable, useUniwind } from 'uniwind';
 
-import { cssVar, tileGlyph, tileGradient, type TileGradient } from '@/src/design-system';
+import { ICON_SIZE, cssVar, tileGlyph, tileGradient, type TileGradient } from '@/src/design-system';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { openCreateChannelScreen } from '@/src/features/create-channel';
 import {
@@ -38,7 +38,6 @@ import { useOpenDm } from '../hooks/use-open-dm';
 const LIST_TOP_GAP = 4;
 const ROW_INSET = 16;
 const TILE_SIZE = 46;
-const TILE_GLYPH = 22;
 const SECTION_HEIGHT = 40;
 
 const keyExtractor = (person: User): string => person.id;
@@ -160,7 +159,7 @@ function StartRows({
         <Text
           accessibilityRole='header'
           style={styles.section}
-          className='text-[13px] font-semibold text-spaces-muted'
+          className='text-body-xs font-spaces-semibold text-spaces-muted'
         >
           Suggested
         </Text>
@@ -191,12 +190,12 @@ function StartRow({ icon, color, title, onPress }: StartRowProps): ReactElement 
       style={({ pressed }) => [styles.row, pressed ? { backgroundColor: highlight } : null]}
     >
       <LinearGradient colors={[top, bottom]} style={styles.tile}>
-        <Icon size={TILE_GLYPH} color={tileGlyph} strokeWidth={2.2} />
+        <Icon size={ICON_SIZE.lg} color={tileGlyph} strokeWidth={2.2} />
       </LinearGradient>
       <Text
         numberOfLines={1}
         style={styles.rowTitle}
-        className='text-[16px] font-medium text-spaces-foreground'
+        className='text-h4 font-spaces-medium text-spaces-foreground'
       >
         {title}
       </Text>
@@ -234,8 +233,10 @@ const ContactRow = memo(function ContactRow({
 function NoOneFound(): ReactElement {
   return (
     <View className='flex-1 items-center px-8 pt-16'>
-      <Text className='mb-1 text-base font-medium text-spaces-foreground'>No one found</Text>
-      <Text className='text-center text-sm text-spaces-muted'>Try another name or email.</Text>
+      <Text className='mb-1 text-h4 font-spaces-medium text-spaces-foreground'>No one found</Text>
+      <Text className='text-center text-body-sm font-spaces-normal text-spaces-muted'>
+        Try another name or email.
+      </Text>
     </View>
   );
 }

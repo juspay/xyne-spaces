@@ -1,6 +1,8 @@
 import * as React from 'react';
 import Svg, { Path, type SvgProps } from 'react-native-svg';
 
+import { ICON_SIZE } from '@/src/design-system';
+
 export type HashIconProps = SvgProps & {
   /** Shorthand for width and height, so it fits where a lucide icon does. */
   size?: number;
@@ -8,7 +10,7 @@ export type HashIconProps = SvgProps & {
 
 /** The channel mark. */
 function HashIcon({
-  size = 20,
+  size = ICON_SIZE.md,
   width = size,
   height = size,
   color = '#232229',

@@ -1,10 +1,12 @@
 import type { ReactElement, ReactNode } from 'react';
 import Svg, { Circle, Defs, G, Mask, Path, Rect, type PathProps } from 'react-native-svg';
 
+import { ICON_SIZE } from '@/src/design-system';
+
 /** Drawn like a lucide icon: a square of `size`, in `color`. */
 export type GlyphProps = { size?: number; color?: string };
 
-const SIZE = 24;
+const SIZE = ICON_SIZE.lg;
 const COLOR = '#232229';
 
 /* Kubai Two-tone by Kubai087,

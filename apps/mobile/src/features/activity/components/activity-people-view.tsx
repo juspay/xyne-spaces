@@ -6,6 +6,7 @@ import { useCSSVariable } from 'uniwind';
 
 import { useActiveUsers } from '@xyne/shared/hooks';
 
+import { ICON_SIZE } from '@/src/design-system';
 import { Avatar } from '@/src/ui';
 import { useTray } from '@/src/ui/tray';
 import { BackHeader, TRAY_ROW_HEIGHT } from '@/src/ui/tray/parts';
@@ -73,13 +74,13 @@ function PersonRow({
       <Text
         numberOfLines={1}
         className={cn(
-          'ml-3 flex-1 text-[16px] font-medium',
+          'ml-3 flex-1 text-h4 font-spaces-medium',
           selected ? 'text-spaces-accent' : 'text-spaces-foreground',
         )}
       >
         {label}
       </Text>
-      {selected ? <Check size={20} color={accent} strokeWidth={2.5} /> : null}
+      {selected ? <Check size={ICON_SIZE.md} color={accent} strokeWidth={2.5} /> : null}
     </Pressable>
   );
 }
@@ -149,8 +150,8 @@ export function ActivityPeopleView(): ReactElement {
     <View className='px-3 pt-4 pb-3' style={{ flexShrink: 1 }}>
       <BackHeader title={title} onBack={goBack} />
 
-      <View className='h-11 flex-row items-center rounded-full bg-spaces-surface px-4'>
-        <Search size={18} color={muted} strokeWidth={2} />
+      <View className='h-11 flex-row items-center rounded-field bg-spaces-surface px-4'>
+        <Search size={ICON_SIZE.md} color={muted} strokeWidth={2} />
         <TextInput
           value={query}
           onChangeText={setQuery}
@@ -160,7 +161,7 @@ export function ActivityPeopleView(): ReactElement {
           autoCorrect={false}
           returnKeyType='search'
           accessibilityLabel={placeholder}
-          className='ml-2 flex-1 text-[16px] text-spaces-foreground'
+          className='ml-2 flex-1 text-body font-spaces-normal text-spaces-foreground'
         />
       </View>
 
@@ -178,7 +179,7 @@ export function ActivityPeopleView(): ReactElement {
               className='items-center justify-center rounded-full border border-dashed border-spaces-muted'
               style={{ width: AVATAR_SIZE, height: AVATAR_SIZE }}
             >
-              <Icon size={18} color={muted} strokeWidth={2} />
+              <Icon size={ICON_SIZE.md} color={muted} strokeWidth={2} />
             </View>
           }
           onPress={() => choose(null)}
@@ -195,7 +196,9 @@ export function ActivityPeopleView(): ReactElement {
         ))}
 
         {query.trim() !== '' && visible.length === 0 ? (
-          <Text className='px-3 py-6 text-center text-[15px] text-spaces-muted'>No results</Text>
+          <Text className='px-3 py-6 text-center text-body-sm font-spaces-normal text-spaces-muted'>
+            No results
+          </Text>
         ) : null}
       </ScrollView>
     </View>

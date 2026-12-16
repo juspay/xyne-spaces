@@ -6,7 +6,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useCSSVariable, useUniwind } from 'uniwind';
 
-import { cssVar } from '@/src/design-system';
+import { ICON_SIZE, RADIUS, cssVar } from '@/src/design-system';
 import type { MemberActionId } from '@/src/features/chat/channel-members/channel-member-actions';
 import { RemoveMemberSheet } from '@/src/features/chat/channel-members/remove-member-sheet';
 import { BlurTarget } from '@/src/ui/chrome-blur';
@@ -15,7 +15,6 @@ import { useGlassHeaderHeight, useGlassHeaderReveal } from '@/src/ui/glass-heade
 
 import {
   CHANNEL_INFO_CARD_INSET_X,
-  CHANNEL_INFO_CARD_RADIUS,
   CHANNEL_INFO_GROUP_TITLE_GAP,
   CHANNEL_INFO_GROUP_TITLE_INSET_X,
   CHANNEL_INFO_PADDING_BOTTOM,
@@ -110,7 +109,7 @@ export function MembersScreen(): ReactElement {
             shown.length === 0 ? null : (
               <Text
                 accessibilityRole='header'
-                className='text-[14px] font-medium leading-[18px] tracking-[-0.14px] text-spaces-muted'
+                className='text-body-sm font-spaces-medium text-spaces-muted'
                 style={styles.count}
               >
                 {filtering
@@ -202,7 +201,7 @@ const MemberRow = memo(function MemberRow({
                 glass={false}
                 width={MENU_TRIGGER_WIDTH}
               >
-                <EllipsisVertical size={20} color={subtle} />
+                <EllipsisVertical size={ICON_SIZE.md} color={subtle} />
               </DropdownMenu.Trigger>
               <DropdownMenu.Content>
                 {member.actions.map(action => (
@@ -235,12 +234,12 @@ const styles = StyleSheet.create({
   },
   slice: { height: ROW_HEIGHT, marginHorizontal: CHANNEL_INFO_CARD_INSET_X, overflow: 'hidden' },
   sliceFirst: {
-    borderTopLeftRadius: CHANNEL_INFO_CARD_RADIUS,
-    borderTopRightRadius: CHANNEL_INFO_CARD_RADIUS,
+    borderTopLeftRadius: RADIUS['2xl'],
+    borderTopRightRadius: RADIUS['2xl'],
   },
   sliceLast: {
-    borderBottomLeftRadius: CHANNEL_INFO_CARD_RADIUS,
-    borderBottomRightRadius: CHANNEL_INFO_CARD_RADIUS,
+    borderBottomLeftRadius: RADIUS['2xl'],
+    borderBottomRightRadius: RADIUS['2xl'],
   },
   divider: {
     position: 'absolute',

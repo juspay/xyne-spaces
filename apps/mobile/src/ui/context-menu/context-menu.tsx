@@ -19,7 +19,7 @@ import {
 import { useCSSVariable } from 'uniwind';
 import { ChevronRight } from 'lucide-react-native';
 
-import { useIsDark } from '@/src/design-system';
+import { FONTS, OPACITY, TEXT_STYLE, cssVar } from '@/src/design-system';
 import Animated, { Easing, FadeInUp } from 'react-native-reanimated';
 
 import { useCloseOnScreenBlur } from '@/src/hooks/useCloseOnScreenBlur';
@@ -34,7 +34,6 @@ import {
   MENU_ITEM_PADDING_X,
   MENU_ITEM_SLIDE,
   MENU_ITEM_STAGGER_MS,
-  MENU_ITEM_TEXT_SIZE,
 } from './constants';
 import { ContextMenuCard } from './context-menu-card';
 import { ContextMenuProvider, useContextMenuState } from './context';
@@ -69,12 +68,9 @@ function Root({ children }: { children: ReactNode }): ReactElement {
   return <ContextMenuProvider value={value}>{children}</ContextMenuProvider>;
 }
 
-const RIPPLE_LIGHT = 'rgba(18, 20, 28, 0.08)';
-const RIPPLE_DARK = 'rgba(255, 255, 255, 0.10)';
-
 export type ContextMenuTriggerProps = {
   onPress?: (() => void) | undefined;
-  /** Held this long before the menu opens. Telegram's own default is 250ms. */
+  /** Held this long before the menu opens. */
   longPressDelay?: number;
   disabled?: boolean;
   style?: StyleProp<ViewStyle>;
@@ -100,9 +96,8 @@ function Trigger({
   const { open, isOpen } = useContextMenuState('ContextMenu.Trigger');
   const ref = useRef<View>(null);
 
-  const isDark = useIsDark();
-  const highlight = useCSSVariable('--color-spaces-surface') as string;
-  const ripple = isDark ? RIPPLE_DARK : RIPPLE_LIGHT;
+  const highlight = useCSSVariable(cssVar('surface')) as string;
+  const ripple = useCSSVariable(cssVar('fill')) as string;
 
   const handleLongPress = useCallback(() => {
     ref.current?.measureInWindow((x, y, width, height) => {
@@ -195,9 +190,8 @@ function Item({
   disabled = false,
 }: ContextMenuItemProps): ReactElement {
   const { close } = useContextMenuState('ContextMenu.Item');
-  const isDark = useIsDark();
-  const ripple = isDark ? RIPPLE_DARK : RIPPLE_LIGHT;
-  const chevronColor = useCSSVariable('--color-spaces-muted') as string;
+  const ripple = useCSSVariable(cssVar('fill')) as string;
+  const chevronColor = useCSSVariable(cssVar('muted')) as string;
 
   return (
     <Pressable
@@ -269,7 +263,8 @@ const styles = StyleSheet.create({
     maxWidth: 140,
     marginLeft: 'auto',
     paddingLeft: 12,
-    fontSize: MENU_ITEM_TEXT_SIZE - 1,
+    ...TEXT_STYLE['body-sm'],
+    fontFamily: FONTS.normal,
   },
   chevron: {
     marginLeft: 6,
@@ -280,11 +275,11 @@ const styles = StyleSheet.create({
   // the part that got truncated.
   itemLabel: {
     flexShrink: 1,
-    fontSize: MENU_ITEM_TEXT_SIZE,
-    fontWeight: '500',
+    ...TEXT_STYLE.h4,
+    fontFamily: FONTS.medium,
   },
   disabled: {
-    opacity: 0.4,
+    opacity: OPACITY.disabled,
   },
   separator: {
     height: StyleSheet.hairlineWidth,

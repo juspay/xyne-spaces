@@ -270,11 +270,7 @@ function AskAILabel({ color }: { color: string }): ReactElement {
   return (
     <>
       <SparkIcon color={color} />
-      <Text
-        className='text-[14px] font-medium leading-[18px] tracking-[-0.07px]'
-        style={{ color }}
-        numberOfLines={1}
-      >
+      <Text className='text-body-sm font-spaces-medium' style={{ color }} numberOfLines={1}>
         Ask AI
       </Text>
     </>

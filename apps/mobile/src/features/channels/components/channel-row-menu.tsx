@@ -3,7 +3,7 @@ import { type ReactElement } from 'react';
 import { useCSSVariable } from 'uniwind';
 
 import { LayersIcon } from '@/src/features/bottom-navigation/icons';
-import { StarIcon, STAR_COLOR } from '@/src/features/dms/icons';
+import { StarIcon } from '@/src/features/dms/icons';
 import { ContextMenu } from '@/src/ui/context-menu';
 import { MENU_ICON_SIZE } from '@/src/ui/context-menu/constants';
 
@@ -36,7 +36,7 @@ export function ChannelRowMenu({ id }: { id: string }): ReactElement {
     <ContextMenu.Content label={`#${name ?? ''}`}>
       <ContextMenu.Item
         label={isStarred ? 'Unstar' : 'Star'}
-        icon={<StarIcon width={MENU_ICON_SIZE} height={MENU_ICON_SIZE} color={STAR_COLOR} />}
+        icon={<StarIcon width={MENU_ICON_SIZE} height={MENU_ICON_SIZE} />}
         onSelect={() => toggleStar(id)}
       />
       <ContextMenu.Item

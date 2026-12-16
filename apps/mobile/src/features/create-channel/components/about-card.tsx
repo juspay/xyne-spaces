@@ -10,7 +10,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useCSSVariable } from 'uniwind';
 
-import { cssVar } from '@/src/design-system';
+import { DURATION, ICON_SIZE, cssVar, FONTS, TEXT_STYLE } from '@/src/design-system';
 import { SettingsCard, SettingsTextField } from '@/src/features/settings/settings-list';
 import { SETTINGS_TEXT_INSET } from '@/src/features/settings/constants';
 import { haptics } from '@/src/utils/haptics';
@@ -24,9 +24,9 @@ const TAG_HEIGHT = 28;
 /** Typing one of these ends a tag, as Enter does. */
 const TAG_SEPARATOR = /[,\s]$/;
 
-const TAG_ENTER = ZoomIn.duration(150);
-const TAG_EXIT = ZoomOut.duration(150);
-const TAG_LAYOUT = LinearTransition.duration(150);
+const TAG_ENTER = ZoomIn.duration(DURATION.fast);
+const TAG_EXIT = ZoomOut.duration(DURATION.fast);
+const TAG_LAYOUT = LinearTransition.duration(DURATION.fast);
 
 type AboutCardProps = {
   descriptionRef: Ref<TextInput>;
@@ -92,8 +92,8 @@ function TagsField(): ReactElement {
               className='flex-row items-center rounded-full bg-spaces-surface'
               style={styles.tag}
             >
-              <Text className='text-[13px] text-spaces-foreground'>{tag}</Text>
-              <X size={12} color={muted} strokeWidth={2.4} />
+              <Text className='text-body-xs font-spaces-normal text-spaces-foreground'>{tag}</Text>
+              <X size={ICON_SIZE.xs} color={muted} strokeWidth={2.4} />
             </Pressable>
           </Animated.View>
         ))}
@@ -147,7 +147,8 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     minWidth: 120,
     height: TAG_HEIGHT,
-    fontSize: 16,
+    ...TEXT_STYLE.body,
+    fontFamily: FONTS.normal,
     paddingVertical: 0,
   },
 });

@@ -3,6 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import Svg, { Defs, LinearGradient, Path, Stop } from 'react-native-svg';
 import { useUniwind } from 'uniwind';
 
+import { coral, neutral } from '@/src/design-system';
 import type { GlyphProps } from '@/src/ui/icons';
 
 /** Drawn at 148 × 116.3; shown a little larger. */
@@ -34,25 +35,28 @@ type Palette = {
   lip: string;
 };
 
-/** Light as drawn; dark keeps the same steps of shade, a little lighter than the screen. */
+/**
+ * Greys off the neutral ramp. Dark keeps the same steps of shade, a little
+ * lighter than the screen; the glow is the accent coral in both.
+ */
 const PALETTE: Readonly<Record<'light' | 'dark', Palette>> = {
   light: {
-    paper: '#FCFCFB',
-    shade: '#E4E4E4',
-    line: '#BBB9BB',
-    bar: '#F5F3F5',
-    outline: '#CECECF',
-    glow: '#FD836B',
-    lip: '#F4F4F4',
+    paper: neutral[0],
+    shade: neutral[200],
+    line: neutral[300],
+    bar: neutral[100],
+    outline: neutral[300],
+    glow: coral[500],
+    lip: neutral[100],
   },
   dark: {
-    paper: '#252527',
-    shade: '#1A1A1C',
-    line: '#5C5B60',
-    bar: '#303033',
-    outline: '#3C3C3F',
-    glow: '#FD836B',
-    lip: '#1F1F21',
+    paper: neutral[800],
+    shade: neutral[900],
+    line: neutral[600],
+    bar: neutral[700],
+    outline: neutral[700],
+    glow: coral[500],
+    lip: neutral[900],
   },
 };
 

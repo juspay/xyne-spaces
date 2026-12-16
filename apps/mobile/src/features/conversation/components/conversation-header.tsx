@@ -6,7 +6,7 @@ import { Stack } from 'expo-router';
 import { ArrowLeft, EllipsisVertical, Phone, type LucideIcon } from 'lucide-react-native';
 import { useCSSVariable } from 'uniwind';
 
-import { useIsDark } from '@/src/design-system';
+import { OPACITY, cssVar } from '@/src/design-system';
 import { DropdownMenu } from '@/src/ui/dropdown-menu';
 import { CLOSE_DURATION } from '@/src/ui/dropdown-menu/motion';
 import { TAB_BAR_FADE_ALPHAS } from '@/src/features/bottom-navigation/constants';
@@ -19,7 +19,6 @@ import { haptics } from '@/src/utils/haptics';
 
 import { FIXED_ROW_MAX_FONT_SCALE } from '../constants/interaction';
 import {
-  CONVERSATION_CHROME_COLOR,
   CONVERSATION_HEADER_BACK_SIZE,
   CONVERSATION_HEADER_FADE_HEIGHT,
   CONVERSATION_HEADER_FADE_PAST_BAR,
@@ -27,7 +26,6 @@ import {
   CONVERSATION_HEADER_GLASS_FILL,
   CONVERSATION_HEADER_GLYPH_SIZE,
   CONVERSATION_HEADER_MORPH_MS,
-  CONVERSATION_HEADER_RIM,
   CONVERSATION_HEADER_TITLE_INSET,
 } from '../constants/conversation';
 
@@ -64,19 +62,18 @@ type HeaderGlassProps = {
 };
 
 /**
- * The header's glass, as Telegram's chat header: the bar's glass (Liquid Glass
- * where the device draws it, frost elsewhere) 46 tall with round ends, lit by
- * Telegram's rim along its top and bottom and lifted by its shadow. It is the
- * conversation's chrome colour, nearly solid, as the typing bar's card is.
+ * The header's glass: the bar's glass (Liquid Glass where the device draws
+ * it, frost elsewhere) 46 tall with round ends, lit by a rim along its top
+ * and bottom and lifted by its shadow. It is the `glass` colour, nearly
+ * solid, as the typing bar's card is.
  */
 export function HeaderGlass({
   width = GLASS_BUTTON_SIZE,
   style,
   children,
 }: HeaderGlassProps): ReactElement {
-  const rim = CONVERSATION_HEADER_RIM[useIsDark() ? 'dark' : 'light'];
   return (
-    <View collapsable={false} style={[styles.glass, { width, boxShadow: rim.shadow }]}>
+    <View collapsable={false} className='shadow-spaces-glass' style={[styles.glass, { width }]}>
       <ChromeGlass radius={RADIUS} />
       <View style={[styles.glassContent, style]}>{children}</View>
     </View>
@@ -89,8 +86,7 @@ export function HeaderGlass({
  * (thinning to nothing round the ends). The surface draws the shadow.
  */
 export function ChromeGlass({ radius }: { radius: number }): ReactElement {
-  const scheme = useIsDark() ? 'dark' : 'light';
-  const surface = CONVERSATION_CHROME_COLOR[scheme];
+  const surface = useCSSVariable(cssVar('glass')) as string;
   return (
     <View pointerEvents='none' style={[styles.glassFill, { borderRadius: radius }]}>
       <ChromeBlur variant='bar' color={surface} cornerRadius={radius} />
@@ -118,9 +114,9 @@ type ConversationHeaderProps = {
 /**
  * The conversation and thread headers, on Settings' `GlassHeader`: a glass back
  * button, a glass capsule holding the title (or the find field, which widens
- * into the actions' place), and a capsule of actions, over Telegram's chat
- * fade: the messages fade out under it into the screen's colour, never quite
- * gone, and only the glass blurs them, so the list pads its content by
+ * into the actions' place), and a capsule of actions, over the chat fade: the
+ * messages fade out under it into the screen's colour, never quite gone, and
+ * only the glass blurs them, so the list pads its content by
  * `useGlassHeaderHeight()`. On Android the glass shows only what sits in a
  * `BlurTarget`: the list sits in one, this header outside it.
  */
@@ -134,7 +130,7 @@ function ConversationHeaderRoot({
   const background = useCSSVariable('--color-spaces-background') as string;
   // The bar's own backdrop stays out: the fade below stands in for it.
   const hidden = useSharedValue(0);
-  // Telegram's fade zone: the status bar and the bar, and 1 past it.
+  // The fade zone: the status bar and the bar, and 1 past it.
   const height = useGlassHeaderHeight() + CONVERSATION_HEADER_FADE_PAST_BAR;
   return (
     // Holds the header's own height so its buttons take touches on Android.
@@ -175,7 +171,7 @@ function ConversationHeaderRoot({
 type GradientColors = readonly [string, string, ...string[]];
 
 /**
- * Telegram's chat fade (`ChatActivityFadeView`, over a plain background),
+ * The chat fade, over a plain background,
  * filling what it sits in: the screen's colour, clear at the edge facing the
  * messages and building over `CONVERSATION_HEADER_FADE_HEIGHT` through its alphas
  * (the navigation bar's, which came from it), then holding the strongest to
@@ -216,7 +212,7 @@ type ConversationHeaderTitleProps = {
 };
 
 /**
- * The title's capsule, Telegram's in glass mode: a button that opens what the
+ * The title's capsule: a button that opens what the
  * conversation is about, filling the room between back and the actions.
  */
 function ConversationHeaderTitle({
@@ -245,7 +241,7 @@ function ConversationHeaderTitle({
                   {avatar ?? leading}
                   <View className='min-w-0 shrink'>
                     <Text
-                      className='text-[17.5px] font-medium leading-[22px] text-spaces-foreground'
+                      className='text-h3 font-spaces-medium text-spaces-foreground'
                       numberOfLines={1}
                       maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
                     >
@@ -253,7 +249,7 @@ function ConversationHeaderTitle({
                     </Text>
                     {subtitle ? (
                       <Text
-                        className='text-[13.5px] leading-[18px] text-spaces-subtle'
+                        className='text-body-sm font-spaces-normal text-spaces-subtle'
                         numberOfLines={1}
                         maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
                       >
@@ -294,7 +290,7 @@ function ConversationHeaderActions({
   menuLabel,
 }: ConversationHeaderActionsProps): ReactElement {
   const foreground = useCSSVariable('--color-spaces-foreground') as string;
-  const isDark = useIsDark();
+  const glass = useCSSVariable(cssVar('glass')) as string;
   const call: ConversationHeaderMenuItem = {
     id: 'call',
     label: 'Call',
@@ -322,7 +318,7 @@ function ConversationHeaderActions({
         </DropdownMenu.Trigger>
         <DropdownMenu.Content
           tint={{
-            color: CONVERSATION_CHROME_COLOR[isDark ? 'dark' : 'light'],
+            color: glass,
             alpha: CONVERSATION_HEADER_GLASS_FILL,
           }}
         >
@@ -361,5 +357,5 @@ const styles = StyleSheet.create({
   middle: { flex: 1, minWidth: 0, marginLeft: CONVERSATION_HEADER_GAP },
   end: { marginLeft: CONVERSATION_HEADER_GAP },
   titleRow: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center' },
-  pressed: { opacity: 0.6 },
+  pressed: { opacity: OPACITY.pressed },
 });

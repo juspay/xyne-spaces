@@ -1,5 +1,7 @@
+import { ICON_SIZE, RADIUS } from '@/src/design-system/tokens';
+
 /** Corner radius of the open menu. It starts as the trigger's own, a circle. */
-export const MENU_RADIUS = 22;
+export const MENU_RADIUS = RADIUS['3xl'];
 
 export const MENU_MIN_WIDTH = 196;
 export const MENU_PADDING_Y = 5;
@@ -11,10 +13,9 @@ export const MENU_BOTTOM_MARGIN = 16;
 
 export const MENU_ITEM_HEIGHT = 48;
 export const MENU_ITEM_PADDING_X = 18;
-export const MENU_ITEM_ICON_SIZE = 24;
+export const MENU_ITEM_ICON_SIZE = ICON_SIZE.lg;
 /** Icon to label: the label starts 43dp into the row's content. */
 export const MENU_ITEM_ICON_GAP = 19;
-export const MENU_ITEM_TEXT_SIZE = 16;
 export const MENU_SEPARATOR_HEIGHT = 8;
 
 /** The dim over the screen behind an open menu, at its strongest. */
@@ -45,7 +46,18 @@ export const CLOSE_WOBBLE = { amplitude: 0.07, decay: 0.11, period: 0.17, settle
 /** The trigger's icon fades and shrinks this much of the way in; out more slowly, so it returns last. */
 export const ICON_FADE_OPEN = 0.3;
 export const ICON_FADE_CLOSE = 0.7;
+/** It shrinks by this much over the first `ICON_FADE_OPEN` of the morph, either way. */
 export const ICON_SHRINK = 0.15;
+/** Over a trigger with no glass of its own, the menu's glass fades in over this much of the morph. */
+export const GLASS_FADE_IN = 0.25;
+/**
+ * A new blur draws flat for its first frame or two. The real trigger stays
+ * under the menu this long (seconds) on an open from rest, until the menu's
+ * glass has drawn, so the hand-over never shows a flat frame.
+ */
+export const GLASS_HANDOFF = 0.034;
+/** The settle's squash stretches the width by this share of what it takes off the height. */
+export const WOBBLE_WIDTH_SHARE = 0.5;
 
 /** The rows fade in over this part of the morph, and out over the second. */
 export const CONTENT_FADE_OPEN = [0.25, 0.75] as const;

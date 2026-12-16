@@ -17,7 +17,11 @@ import { useCSSVariable } from 'uniwind';
 
 import { ReactionEmojiDisplay } from '@/src/components/chat/message/reactions/reaction-emoji-display';
 
-import { ACTIVITY_BADGE_ICON_SIZE, ACTIVITY_BADGE_SIZE } from '../constants';
+import {
+  ACTIVITY_BADGE_EMOJI_SIZE,
+  ACTIVITY_BADGE_ICON_SIZE,
+  ACTIVITY_BADGE_SIZE,
+} from '../constants';
 import type { ActivityBadgeKind } from '../model/row';
 
 type Tone = { readonly Icon: LucideIcon; readonly bg: string; readonly fg: string };
@@ -99,7 +103,7 @@ export const ActivityBadge = memo(function ActivityBadge({
       }}
     >
       {kind === 'reaction' && reactionEmoji ? (
-        <ReactionEmojiDisplay emojiName={reactionEmoji} size={ACTIVITY_BADGE_ICON_SIZE} />
+        <ReactionEmojiDisplay emojiName={reactionEmoji} size={ACTIVITY_BADGE_EMOJI_SIZE} />
       ) : (
         <tone.Icon size={ACTIVITY_BADGE_ICON_SIZE} color={foreground} strokeWidth={2.4} />
       )}

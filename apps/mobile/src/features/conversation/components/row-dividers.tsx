@@ -17,7 +17,7 @@ import {
   FLOATING_DATE_PADDING_Y,
   THREAD_LIST_INSET,
 } from '../constants/conversation';
-import { FIXED_ROW_MAX_FONT_SCALE, ROW_SHADOW } from '../constants/interaction';
+import { FIXED_ROW_MAX_FONT_SCALE } from '../constants/interaction';
 
 const DIVIDER_STYLE = {
   height: DIVIDER_HEIGHT,
@@ -29,7 +29,6 @@ const FLOATING_DATE_ROW_STYLE = { paddingTop: FLOATING_DATE_INSET_TOP } as const
 const FLOATING_DATE_STYLE = {
   paddingHorizontal: FLOATING_DATE_PADDING_X,
   paddingVertical: FLOATING_DATE_PADDING_Y,
-  boxShadow: ROW_SHADOW,
 } as const;
 
 const REPLY_RULE_STYLE = {
@@ -43,7 +42,7 @@ export function UnreadDivider(): ReactElement {
   return (
     <View className='items-center' style={DIVIDER_STYLE}>
       <Text
-        className='text-[14px] font-medium leading-[18px] tracking-[-0.14px] text-spaces-accent'
+        className='text-body-sm font-spaces-medium text-spaces-accent'
         maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
       >
         New
@@ -55,7 +54,7 @@ export function UnreadDivider(): ReactElement {
 function DateLabel({ dateText }: { dateText: string }): ReactElement {
   return (
     <Text
-      className='text-[14px] font-medium leading-[18px] tracking-[-0.14px] text-spaces-subtle'
+      className='text-body-sm font-spaces-medium text-spaces-subtle'
       maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
     >
       {dateText}
@@ -99,7 +98,7 @@ export const FloatingDate = memo(function FloatingDate({
     <View className='items-center' style={FLOATING_DATE_ROW_STYLE}>
       <View
         collapsable={false}
-        className='rounded-full border border-spaces-border bg-spaces-background'
+        className='rounded-full border border-spaces-border bg-spaces-background shadow-spaces-surface'
         style={FLOATING_DATE_STYLE}
         onLayout={handleLayout}
       >

@@ -138,16 +138,16 @@ export function ForwardTray({ target, onClose }: ForwardTrayProps): ReactElement
       </TrayCardSection>
       <TrayCardSection last={false}>
         <View style={styles.preview}>
-          <Text numberOfLines={1} className='text-[14px] leading-[20px] text-spaces-muted'>
+          <Text numberOfLines={1} className='text-body-sm font-spaces-normal text-spaces-muted'>
             {vm.sender?.name ?? 'User'}
           </Text>
           {vm.previewText ? (
-            <Text numberOfLines={3} className='text-[16px] leading-[22px] text-spaces-foreground'>
+            <Text numberOfLines={3} className='text-body font-spaces-normal text-spaces-foreground'>
               {vm.previewText}
             </Text>
           ) : null}
           {vm.previewAttachments.length ? (
-            <Text className='text-[14px] leading-[20px] text-spaces-muted'>
+            <Text className='text-body-sm font-spaces-normal text-spaces-muted'>
               {vm.previewAttachmentViewerItems.length} attachments will be forwarded
             </Text>
           ) : null}

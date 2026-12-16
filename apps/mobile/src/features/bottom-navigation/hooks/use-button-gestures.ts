@@ -9,6 +9,7 @@ import {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
+import { DURATION } from '@/src/design-system';
 import { haptics } from '@/src/utils/haptics';
 
 import { PILL_HEIGHT, ACTION_BUTTON_SIZE, SPRING_BOUNCY } from '../constants';
@@ -40,13 +41,13 @@ export function useButtonGestures(onPress: () => void): {
         .onBegin(() => {
           touchX.set(ACTION_BUTTON_SIZE / 2);
           touchY.set(PILL_HEIGHT / 2);
-          pressed.set(withTiming(1, { duration: 80 }));
+          pressed.set(withTiming(1, { duration: DURATION.instant }));
           cancelAnimation(glowProgress);
           glowProgress.set(1);
         })
         .onFinalize(() => {
-          pressed.set(withTiming(0, { duration: 150 }));
-          glowProgress.set(withTiming(2, { duration: 300 }));
+          pressed.set(withTiming(0, { duration: DURATION.fast }));
+          glowProgress.set(withTiming(2, { duration: DURATION.slow }));
         })
         .onEnd(() => {
           scheduleOnRN(triggerHaptic);
@@ -65,7 +66,7 @@ export function useButtonGestures(onPress: () => void): {
           cancelAnimation(glowProgress);
           touchX.set(event.x);
           touchY.set(event.y);
-          pressed.set(withTiming(1, { duration: 80 }));
+          pressed.set(withTiming(1, { duration: DURATION.instant }));
           glowProgress.set(1);
         })
         .onUpdate(event => {
@@ -79,8 +80,8 @@ export function useButtonGestures(onPress: () => void): {
           overflowY.set(nextOverflowY);
         })
         .onEnd(() => {
-          pressed.set(withTiming(0, { duration: 150 }));
-          glowProgress.set(withTiming(2, { duration: 300 }));
+          pressed.set(withTiming(0, { duration: DURATION.fast }));
+          glowProgress.set(withTiming(2, { duration: DURATION.slow }));
           overflowX.set(withSpring(0, SPRING_BOUNCY));
           overflowY.set(withSpring(0, SPRING_BOUNCY));
         }),

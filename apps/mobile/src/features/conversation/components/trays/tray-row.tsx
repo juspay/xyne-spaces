@@ -13,11 +13,10 @@ import {
 } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
+import { ICON_SIZE } from '@/src/design-system';
 import { cn } from '@/src/utils/cn';
 
 import {
-  TRAY_CHEVRON_SIZE,
-  TRAY_ICON_SIZE,
   TRAY_NOTE_PADDING_X,
   TRAY_ROW_GAP,
   TRAY_ROW_MIN_HEIGHT,
@@ -70,11 +69,11 @@ export function TrayRowButton<Id extends string>({
       accessibilityState={{ disabled: row.disabled, ...accessibilityState }}
       disabled={row.disabled}
       onPress={() => onPress(row.id)}
-      className='flex-row items-center active:opacity-60'
+      className='flex-row items-center active:opacity-pressed'
       style={styles.row}
     >
       {Icon ? (
-        <Icon size={TRAY_ICON_SIZE} color={row.disabled ? lowestColor : colorOf(foregroundToken)} />
+        <Icon size={ICON_SIZE.md} color={row.disabled ? lowestColor : colorOf(foregroundToken)} />
       ) : (
         leading
       )}
@@ -82,7 +81,7 @@ export function TrayRowButton<Id extends string>({
         <Text
           numberOfLines={1}
           className={cn(
-            'text-[16px] font-medium leading-[20px]',
+            'text-h4 font-spaces-medium',
             row.disabled ? 'text-spaces-subtle' : 'text-spaces-foreground',
           )}
         >
@@ -92,7 +91,7 @@ export function TrayRowButton<Id extends string>({
           <Text
             numberOfLines={1}
             className={cn(
-              'text-[14px] leading-[20px]',
+              'text-body-sm font-spaces-normal',
               row.disabled ? 'text-spaces-subtle' : 'text-spaces-muted',
             )}
           >
@@ -100,7 +99,7 @@ export function TrayRowButton<Id extends string>({
           </Text>
         )}
       </View>
-      {trailing ?? <ChevronRight size={TRAY_CHEVRON_SIZE} color={lowestColor} />}
+      {trailing ?? <ChevronRight size={ICON_SIZE.sm} color={lowestColor} />}
     </Pressable>
   );
 }
@@ -108,7 +107,7 @@ export function TrayRowButton<Id extends string>({
 /** A line of the tray's own words (counts, empty notes), off the cards. */
 export function TrayNote({ children }: { children: ReactNode }): ReactElement {
   return (
-    <Text className='text-[14px] leading-[20px] text-spaces-muted' style={styles.note}>
+    <Text className='text-body-sm font-spaces-normal text-spaces-muted' style={styles.note}>
       {children}
     </Text>
   );
@@ -134,7 +133,7 @@ export function TrayTextField({ label, inputRef, ...props }: TrayTextFieldProps)
       accessibilityLabel={label}
       placeholderTextColor={colorOf(subtle)}
       selectionColor={colorOf(accent)}
-      className='text-[16px] leading-[20px]'
+      className='text-body font-spaces-normal'
       style={[styles.field, { color: colorOf(foreground) }]}
     />
   );

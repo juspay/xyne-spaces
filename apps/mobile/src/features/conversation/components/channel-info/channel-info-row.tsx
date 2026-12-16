@@ -3,11 +3,11 @@ import type { ReactElement, ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
+import { ICON_SIZE, cssVar } from '@/src/design-system';
 import { cn } from '@/src/utils/cn';
 import { haptics } from '@/src/utils/haptics';
 
 import {
-  CHANNEL_INFO_ROW_CHEVRON_SIZE,
   CHANNEL_INFO_ROW_GAP,
   CHANNEL_INFO_ROW_HEIGHT,
   CHANNEL_INFO_ROW_PADDING_X,
@@ -48,7 +48,7 @@ export function ChannelInfoRow({
   destructive = false,
   accessibilityLabel,
 }: ChannelInfoRowProps): ReactElement {
-  const chevronColor = colorOf(useCSSVariable('--color-spaces-subtle'));
+  const chevronColor = colorOf(useCSSVariable(cssVar('subtle')));
   const content = (
     <>
       {leading}
@@ -56,22 +56,23 @@ export function ChannelInfoRow({
         numberOfLines={1}
         className={cn(
           'min-w-0 flex-1',
-          caption
-            ? 'text-[12px] leading-4 text-spaces-muted'
-            : 'text-[16px] font-medium leading-5 tracking-[-0.24px]',
+          caption ? 'text-body-xs text-spaces-muted' : 'text-h4 font-spaces-medium',
           !caption && (destructive ? 'text-spaces-danger' : 'text-spaces-foreground'),
         )}
       >
         {label}
       </Text>
       {value === null ? null : (
-        <Text numberOfLines={1} className='shrink text-[12px] leading-4 text-spaces-subtle'>
+        <Text
+          numberOfLines={1}
+          className='shrink text-body-xs font-spaces-normal text-spaces-subtle'
+        >
           {value}
         </Text>
       )}
       {trailing}
       {onPress && chevron && trailing === undefined ? (
-        <ChevronRight size={CHANNEL_INFO_ROW_CHEVRON_SIZE} color={chevronColor} />
+        <ChevronRight size={ICON_SIZE.sm} color={chevronColor} />
       ) : null}
     </>
   );
@@ -92,7 +93,7 @@ export function ChannelInfoRow({
         void (destructive ? haptics.warning() : haptics.buttonTap());
         onPress();
       }}
-      className='flex-row items-center active:opacity-60'
+      className='flex-row items-center active:opacity-pressed'
       style={styles.row}
     >
       {content}

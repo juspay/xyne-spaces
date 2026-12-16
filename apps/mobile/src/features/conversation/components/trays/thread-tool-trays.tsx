@@ -59,7 +59,7 @@ function TrayLimitNote({ total }: { total: number }): ReactElement | null {
 /** A note that retries what failed when tapped. */
 function TrayRetryNote({ label, onPress }: { label: string; onPress: () => void }): ReactElement {
   return (
-    <Pressable accessibilityRole='button' onPress={onPress} className='active:opacity-60'>
+    <Pressable accessibilityRole='button' onPress={onPress} className='active:opacity-pressed'>
       <TrayNote>{label}</TrayNote>
     </Pressable>
   );
@@ -191,7 +191,7 @@ export function ThreadContextTray({
               accessibilityState={{ selected: isOn }}
               onPress={() => picker.setTab(category)}
               className={cn(
-                'justify-center rounded-full active:opacity-60',
+                'justify-center rounded-full active:opacity-pressed',
                 isOn ? 'bg-spaces-accent' : 'bg-spaces-surface',
               )}
               style={styles.pill}
@@ -199,8 +199,10 @@ export function ThreadContextTray({
               <Text
                 maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
                 className={cn(
-                  'text-[14px] leading-[18px]',
-                  isOn ? 'font-medium text-spaces-accent-foreground' : 'text-spaces-foreground',
+                  'text-body-sm font-spaces-normal',
+                  isOn
+                    ? 'font-spaces-medium text-spaces-accent-foreground'
+                    : 'text-spaces-foreground',
                 )}
               >
                 {threadContextCategoryLabels[category]}
@@ -217,10 +219,10 @@ export function ThreadContextTray({
             disabled={sending}
             onPress={picker.clear}
             hitSlop={8}
-            className='active:opacity-60'
+            className='active:opacity-pressed'
             style={styles.note}
           >
-            <Text className='text-[14px] leading-[20px] text-spaces-link'>Clear</Text>
+            <Text className='text-body-sm font-spaces-normal text-spaces-link'>Clear</Text>
           </Pressable>
         ) : null}
       </View>
@@ -239,13 +241,13 @@ export function ThreadContextTray({
               accessibilityRole='button'
               accessibilityLabel={`Remove ${item.title}`}
               onPress={() => picker.remove(item.id)}
-              className='max-w-52 flex-row items-center rounded-full bg-spaces-surface active:opacity-60'
+              className='max-w-52 flex-row items-center rounded-full bg-spaces-surface active:opacity-pressed'
               style={[styles.pill, styles.chip]}
             >
               <Text
                 numberOfLines={1}
                 maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
-                className='shrink text-[14px] leading-[18px] text-spaces-foreground'
+                className='shrink text-body-sm font-spaces-normal text-spaces-foreground'
               >
                 {item.title}
               </Text>

@@ -6,8 +6,8 @@ import { Pressable, Share, StyleSheet, Text, View } from 'react-native';
 import { useConversationComposer } from '@/src/features/chat/v2/components/conversation-composer';
 import { MessageType } from '@xyne/shared';
 
+import { FONTS, TEXT_STYLE } from '@/src/design-system';
 import { ConversationComposerMarkdownBody } from '@/src/features/chat/v2/components/conversation-composer/conversation-composer-markdown-body';
-import { MONO_FONT } from '@/src/features/chat/v2/components/conversation-composer/utils/markdownStyle';
 import { withAlpha } from '@/src/utils/color';
 import { Event, logger } from '@/src/utils/logger';
 import { showMessageToast } from '@/src/utils/toast';
@@ -17,21 +17,17 @@ import {
   CODE_FADE_LOCATIONS,
   CODE_FOLD_ROWS,
   CODE_FOLD_STYLE,
-  CODE_FRAME_FONT_SIZE,
   CODE_FRAME_STYLE,
   CODE_HEADER_BUTTON_SIZE,
   CODE_HEADER_STYLE,
   CODE_LINE_HEIGHT,
-  CODE_NAME_TEXT_STYLE,
   CODE_NUMBER_GAP,
   CODE_PANEL_PADDING_RIGHT,
   CODE_PANEL_PADDING_Y,
   CODE_PANEL_RADIUS,
   CODE_SHOW_MORE_STYLE,
-  CODE_SHOW_MORE_TEXT_STYLE,
   FACE_HIT_SLOP,
 } from '../../constants/message-rows';
-import { ROW_SHADOW } from '../../constants/interaction';
 import { runEndsWithGuardLine } from '../../model/body-end-guard';
 import {
   bodyPartsOf,
@@ -164,8 +160,7 @@ const CodeFrame = memo(function CodeFrame({
     >
       <View className='flex-row items-center' style={CODE_HEADER_STYLE}>
         <Text
-          className='min-w-0 flex-1 font-medium text-spaces-foreground'
-          style={CODE_NAME_TEXT_STYLE}
+          className='min-w-0 flex-1 text-body-sm font-spaces-medium text-spaces-foreground'
           numberOfLines={1}
         >
           {language ?? 'Code'}
@@ -253,14 +248,11 @@ const CodeFrame = memo(function CodeFrame({
               accessibilityLabel='Show more'
               hitSlop={FACE_HIT_SLOP}
               onPress={() => setExpanded(true)}
-              className='flex-row items-center bg-spaces-background active:opacity-60'
+              className='flex-row items-center bg-spaces-background shadow-spaces-surface active:opacity-pressed'
               style={styles.showMore}
             >
               <ChevronBigDownIcon color={muted} />
-              <Text
-                className='font-medium text-spaces-foreground'
-                style={CODE_SHOW_MORE_TEXT_STYLE}
-              >
+              <Text className='text-body-xs font-spaces-medium text-spaces-foreground'>
                 Show more
               </Text>
             </Pressable>
@@ -271,11 +263,7 @@ const CodeFrame = memo(function CodeFrame({
   );
 });
 
-const mono = {
-  fontFamily: MONO_FONT,
-  fontSize: CODE_FRAME_FONT_SIZE,
-  lineHeight: CODE_LINE_HEIGHT,
-};
+const mono = { ...TEXT_STYLE.code, fontFamily: FONTS.mono };
 
 const styles = StyleSheet.create({
   panel: { borderRadius: CODE_PANEL_RADIUS },
@@ -283,5 +271,5 @@ const styles = StyleSheet.create({
   row: { height: CODE_LINE_HEIGHT, paddingRight: CODE_PANEL_PADDING_RIGHT },
   number: { ...mono, paddingRight: CODE_NUMBER_GAP, textAlign: 'right' },
   code: { ...mono, flex: 1 },
-  showMore: { ...CODE_SHOW_MORE_STYLE, boxShadow: ROW_SHADOW },
+  showMore: CODE_SHOW_MORE_STYLE,
 });

@@ -38,11 +38,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 import { useCSSVariable } from 'uniwind';
 
+import { ICON_SIZE, RADIUS, cssVar } from '@/src/design-system';
+
 import {
   TRAY_BODY_PADDING_TOP,
   TRAY_BODY_PADDING_X,
   TRAY_BOTTOM_GAP,
-  TRAY_CLOSE_ICON_SIZE,
   TRAY_CLOSE_SIZE,
   TRAY_DRAG_ACTIVATION,
   TRAY_HEADER_GAP,
@@ -56,8 +57,6 @@ import {
   TRAY_PADDING_BOTTOM,
   TRAY_RADIUS,
   TRAY_SECTION_GAP,
-  TRAY_SECTION_RADIUS,
-  TRAY_SHADOW,
   TRAY_SIDE_INSET,
   TRAY_TOP_GAP,
 } from '../../constants/trays';
@@ -317,7 +316,7 @@ export function TrayCard({
         <View style={frameStyle} pointerEvents='box-none'>
           <GestureDetector gesture={gestures.drag}>
             <Animated.View
-              className='bg-spaces-overlay'
+              className='bg-spaces-overlay shadow-spaces-overlay'
               style={[styles.card, cardFrameStyle, cardStyle]}
               onLayout={handleCardLayout}
               accessibilityViewIsModal
@@ -361,7 +360,7 @@ type TrayHeaderProps = {
 
 /** Figma "Filter / Tray header": the title and a close plate, no divider. */
 function TrayHeader({ title, titleRef, onClose }: TrayHeaderProps): ReactElement {
-  const foreground = colorOf(useCSSVariable('--color-spaces-foreground'));
+  const foreground = colorOf(useCSSVariable(cssVar('foreground')));
 
   return (
     <View className='flex-row items-center' style={styles.header}>
@@ -369,7 +368,7 @@ function TrayHeader({ title, titleRef, onClose }: TrayHeaderProps): ReactElement
         ref={titleRef}
         accessibilityRole='header'
         numberOfLines={1}
-        className='min-w-0 flex-1 text-[16px] font-medium leading-[20px] text-spaces-foreground'
+        className='min-w-0 flex-1 text-h4 font-spaces-medium text-spaces-foreground'
       >
         {title}
       </Text>
@@ -379,7 +378,7 @@ function TrayHeader({ title, titleRef, onClose }: TrayHeaderProps): ReactElement
         onPress={onClose}
         className='bg-spaces-surface'
       >
-        <X size={TRAY_CLOSE_ICON_SIZE} color={foreground} />
+        <X size={ICON_SIZE.sm} color={foreground} />
       </IconButton>
     </View>
   );
@@ -405,7 +404,7 @@ export function TrayCardSection({ last, children }: TrayCardSectionProps): React
 
 const styles = StyleSheet.create({
   frame: { ...StyleSheet.absoluteFill, justifyContent: 'flex-end' },
-  card: { flexShrink: 1, ...TRAY_SHADOW },
+  card: { flexShrink: 1 },
   clip: { flexShrink: 1, overflow: 'hidden' },
   header: {
     minHeight: TRAY_HEADER_HEIGHT,
@@ -417,10 +416,10 @@ const styles = StyleSheet.create({
   },
   body: { flexGrow: 0, flexShrink: 1 },
   footer: { paddingTop: TRAY_SECTION_GAP, paddingHorizontal: TRAY_BODY_PADDING_X },
-  section: { borderRadius: TRAY_SECTION_RADIUS },
+  section: { borderRadius: RADIUS['2xl'] },
   lastSection: {
-    borderTopLeftRadius: TRAY_SECTION_RADIUS,
-    borderTopRightRadius: TRAY_SECTION_RADIUS,
+    borderTopLeftRadius: RADIUS['2xl'],
+    borderTopRightRadius: RADIUS['2xl'],
     borderBottomLeftRadius: TRAY_LAST_SECTION_RADIUS,
     borderBottomRightRadius: TRAY_LAST_SECTION_RADIUS,
   },
