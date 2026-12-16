@@ -104,7 +104,7 @@ import {
 import { useSlashCommandArtifactSideEffects } from '../SlashCommandArtifactSideEffects';
 import { useRelatedContext } from '../../../hooks/useRelatedContext';
 import { useDiscussionTitleOffer } from '../../../hooks/useDiscussionTitleOffer';
-import { ShortcutHint } from '../../ui/ShortcutHint';
+import { ShortcutHint, ariaKeyShortcuts } from '../../ui/ShortcutHint';
 import { Heading } from '@xyne/icons';
 import { useUserPreference } from '../../../machines/userPreferencesMachine';
 import { RelatedContextStrip } from './RelatedContextStrip';
@@ -1420,6 +1420,7 @@ const ChatInputInner = forwardRef<InputBoxHandle, ChatInputProps>(
               titleOffered ? 'ACCEPT_DISCUSSION_TITLE_OFFER' : 'TOGGLE_DISCUSSION_TITLE'
             }
             aria-label={titleDraft.open ? 'Remove title' : 'Add title'}
+            aria-keyshortcuts={ariaKeyShortcuts('composer.discussionTitle')}
             aria-pressed={titleDraft.open}
             className={`xyne-title-offer flex items-center rounded p-1.5 transition-[background-color,color,box-shadow] duration-200 ease-in-out ${
               titleOffered

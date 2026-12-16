@@ -2,6 +2,7 @@ import { ReactElement } from 'react';
 import { ChevronUp, ChevronDown } from '@xyne/icons';
 import { useBoardTicketNav } from '../../hooks/useBoardTicketNav';
 import Tooltip from '../ui/Tooltip';
+import { Kbd } from '@xyne/ui/components/kbd';
 
 interface BoardTicketNavProps {
   ticketId: string;
@@ -13,7 +14,7 @@ const NAV_BUTTON =
 const ShortcutHint = ({ label, shortcut }: { label: string; shortcut: string }): ReactElement => (
   <span className='flex items-center gap-2'>
     {label}
-    <kbd className='font-mono text-[11px] opacity-60'>{shortcut}</kbd>
+    <Kbd variant='ghost'>{shortcut}</Kbd>
   </span>
 );
 

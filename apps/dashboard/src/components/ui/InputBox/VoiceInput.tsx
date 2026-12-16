@@ -21,7 +21,7 @@ import type { Editor } from '@tiptap/react';
 import { Loader2 } from 'lucide-react';
 import { MicOn } from '@xyne/icons';
 import Tooltip from '../Tooltip/Tooltip';
-import { ShortcutHint } from '../ShortcutHint';
+import { ShortcutHint, ariaKeyShortcuts } from '../ShortcutHint';
 import type { MentionResult } from '@xyne/shared';
 import { useUtterance } from '../../../services/VoiceInput/useUtterance';
 import { useStopWhenCovered } from '../../../hooks/usePageCoverage';
@@ -550,6 +550,7 @@ export const VoiceInput = forwardRef<VoiceInputHandle, VoiceInputProps>(
               : 'hover:bg-accent text-muted-foreground'
           }`}
           aria-label={isVoiceRecording ? 'Stop voice input' : 'Start voice input'}
+          aria-keyshortcuts={ariaKeyShortcuts('composer.voiceInput')}
           disabled={disabled || isSending || isVoiceTranscribing}
           data-track-category='CHAT_INPUT'
           data-track-name={isVoiceRecording ? 'STOP_VOICE_INPUT' : 'START_VOICE_INPUT'}

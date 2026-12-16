@@ -90,8 +90,7 @@ export const OverlaysAndWidgetsSection = (_props: { state?: unknown }): ReactEle
             One app drawn over the whole window, like seasonal decorations. Clicks pass straight
             through it. A new overlay runs as a {OVERLAY_CONFIRM_SECONDS}-second preview and reverts
             unless you keep it. Press{' '}
-            <ShortcutHint shortcut='global.toggleOverlays' className='opacity-100' /> to hide or
-            show it.
+            <ShortcutHint shortcut='global.toggleOverlays' variant='default' /> to hide or show it.
           </p>
         </div>
         <div className='rounded-lg border border-border'>

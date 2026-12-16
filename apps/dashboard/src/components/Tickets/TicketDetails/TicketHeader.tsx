@@ -24,6 +24,7 @@ import { useBoardTicketNav } from '../../../hooks/useBoardTicketNav';
 import { AddToStreamMenuItem } from '../../Streams/components/AddToStreamMenu/AddToStreamMenu';
 import { useAddToStream } from '../../Streams/hooks/useAddToStream';
 import type { ColumnSource } from '../../Streams/components/Streams/Streams.types';
+import { Kbd } from '@xyne/ui/components/kbd';
 
 interface HeaderStage {
   name: string;
@@ -543,9 +544,9 @@ const renderMenuItem = (item: TicketMenuItem): React.ReactElement => (
       </span>
       <span className='flex-1'>{item.label}</span>
       {item.shortcut && (
-        <kbd className='font-mono text-[11px] font-medium text-muted-foreground/70'>
+        <Kbd variant='ghost' className='text-xs'>
           {item.shortcut}
-        </kbd>
+        </Kbd>
       )}
     </DropdownMenuItem>
   </React.Fragment>

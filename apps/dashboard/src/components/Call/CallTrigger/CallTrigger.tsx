@@ -4,7 +4,7 @@ import { PhoneDefault, PhoneCancel } from '@xyne/icons';
 import { useCallActions } from '../../../hooks/useCallActions';
 import { cn } from '../../../utils/classNames';
 import Tooltip from '../../ui/Tooltip';
-import { ShortcutHint } from '../../ui/ShortcutHint';
+import { ShortcutHint, ariaKeyShortcuts } from '../../ui/ShortcutHint';
 import { ChannelScopeType } from '@xyne/shared';
 import { CallConfirmationModal } from '../CallConfirmationModal';
 import { useCallConfirmation } from '../../../hooks/useCallConfirmation';
@@ -131,6 +131,7 @@ export const CallTrigger: React.FC<CallTriggerProps> = ({
           onClick={handleButtonClick}
           disabled={isAlone || isNotMember}
           aria-label={tooltipContent}
+          aria-keyshortcuts={isAlone || isNotMember ? undefined : ariaKeyShortcuts('huddle.toggle')}
           data-testid='start-call-button'
           data-track-category='CALLS'
           data-track-name='Call_Trigger'

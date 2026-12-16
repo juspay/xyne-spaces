@@ -12,6 +12,7 @@ import { editorView } from '../canvasEditorView';
 import { toSafeAppUrl } from '../../../utils/safeNavUrl';
 import { findLinkRange, insertEmbedBlock, replaceLinkWithEmbed } from '../canvasEmbedActions';
 import { CANVAS_LINK_ACTION_EVENT, LINK_SHORTCUTS, linkUnderMenu } from '../canvasLinkShortcuts';
+import { Kbd } from '@xyne/ui/components/kbd';
 
 /** Every button in the menu, in the order they are rendered. */
 const ROW_SELECTOR = '.canvas-link-menu button';
@@ -29,7 +30,9 @@ const Row = ({
     {icon}
     {label}
     {shortcut !== null && (
-      <kbd className='canvas-link-menu-key'>{formatKeyboardShortcut(shortcut)}</kbd>
+      <Kbd variant='ghost' className='ml-auto text-xs'>
+        {formatKeyboardShortcut(shortcut)}
+      </Kbd>
     )}
   </span>
 );

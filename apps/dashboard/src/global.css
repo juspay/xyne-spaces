@@ -3058,19 +3058,6 @@
     line-height: 1.2;
   }
 
-  /* Shortcut badge, sat against the right edge like the slash menu's. */
-  .canvas-link-menu-key {
-    margin-left: auto;
-    padding: 0.05rem 0.3rem;
-    border-radius: 0.25rem;
-    background-color: hsl(var(--muted));
-    color: hsl(var(--muted-foreground));
-    font-family: inherit;
-    font-size: 0.7rem;
-    letter-spacing: 0.02em;
-    white-space: nowrap;
-  }
-
   /* Portalled out of the editor, so it carries its own stacking and placement. */
   .canvas-pasted-link-toolbar {
     position: fixed;

@@ -1,10 +1,11 @@
 import type { ReactElement } from 'react';
-import { CommandCmd, Spinner } from '@xyne/icons';
+import { Spinner } from '@xyne/icons';
 import { AudioLines } from 'lucide-react';
 import { motion, useReducedMotion } from 'framer-motion';
+import { Kbd } from '@xyne/ui/components/kbd';
 import { usePlatform } from '../../../hooks/usePlatform';
+import { formatShortcut } from '../../../shortcuts';
 import type { RecordingState } from '../../../stores/recordingStore';
-import { cn } from '../../../utils/classNames';
 
 export interface RecordingControlsOverlayProps {
   status: RecordingState['status'];
@@ -61,33 +62,13 @@ const RecordingControlsOverlay = ({
             <span className='whitespace-nowrap text-sm font-semibold tracking-tight'>
               Start recording
             </span>
-            <span className='ml-1 hidden items-center gap-1 sm:flex' aria-hidden='true'>
-              <kbd
-                className={cn(
-                  'flex h-5 items-center justify-center rounded-md border border-primary-foreground/20 bg-primary-foreground/10 text-primary-foreground/80 ',
-                  isApplePlatform ? 'w-5' : 'min-w-8 px-1 font-sans text-[9px] font-semibold',
-                )}
-              >
-                {isApplePlatform ? <CommandCmd size={12} strokeWidth={1.8} /> : 'Ctrl'}
-              </kbd>
-              <kbd
-                className={cn(
-                  'flex h-5 items-center justify-center rounded-md border border-primary-foreground/20 bg-primary-foreground/10 text-primary-foreground/80 ',
-                  isApplePlatform ? 'w-5' : 'min-w-8 px-1 font-sans text-[9px] font-semibold',
-                )}
-              >
-                {isApplePlatform ? (
-                  <span aria-label='Option' className='text-[9px]'>
-                    ⌥
-                  </span>
-                ) : (
-                  'Alt'
-                )}
-              </kbd>
-              <kbd className='flex size-5 items-center justify-center rounded-md border border-primary-foreground/20 bg-primary-foreground/10 font-mono text-[10px] font-semibold text-primary-foreground/80'>
-                X
-              </kbd>
-            </span>
+            <Kbd
+              variant='ghost'
+              aria-hidden='true'
+              className='ml-1 hidden text-xs text-primary-foreground sm:inline-flex'
+            >
+              {formatShortcut('mod+alt+x', isApplePlatform)}
+            </Kbd>
           </button>
         )}
       </div>
