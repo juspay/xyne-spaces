@@ -65,7 +65,7 @@ import { initStorage } from '@/services/storage';
 import { GenericFieldRegistry } from '@/services/queryService/genericFieldRegistry';
 import { createApp } from '@/framework/createApp';
 import { checkNoExpressRoutes } from '@/framework/legacyRoutes';
-import { mountApi, mountInternalApi } from '@/framework/api';
+import { checkRequestRules, mountApi, mountInternalApi } from '@/framework/api';
 import { routes } from '@/api/routes';
 import { internalRoutes } from '@/api/internal-routes';
 // Disabled (Claw)
@@ -110,6 +110,9 @@ export class App {
   public async initializeDatabase(): Promise<void> {
     try {
       await DatabaseClient.connect();
+      // Every mounted typed route has its client manifest rule (loaded by connect): fails boot with
+      // the list of routes the manifest misses, rather than a 400 on every call to them.
+      await checkRequestRules();
       const isCommonDatabaseConnected = await CommonDatabaseClient.connect();
       logger.info('Database initialization completed', {
         mainDatabase: 'connected',

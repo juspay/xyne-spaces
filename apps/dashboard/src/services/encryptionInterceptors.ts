@@ -87,14 +87,15 @@ async function encryptWithRule(
   config: ClientManifestRetryConfig,
   rule: ClientManifestRule,
 ): Promise<void> {
+  // Before the skip below: a stale-manifest retry re-encrypts from this, should the server's rule
+  // for the route no longer skip.
+  if (config._encOriginalData === undefined) {
+    config._encOriginalData = config.data;
+  }
   // A skipTransform route does not go through the encryption service: its body is sent as it is.
   if (ruleSkipsTransform(rule)) return;
   const keyring = getEncryptionState().keyring!;
   const encrypt = (value: string, fieldName: string) => encryptField(value, keyring, fieldName);
-
-  if (config._encOriginalData === undefined) {
-    config._encOriginalData = config.data;
-  }
 
   if (config.data instanceof FormData) {
     const formData = cloneFormData(config.data);
