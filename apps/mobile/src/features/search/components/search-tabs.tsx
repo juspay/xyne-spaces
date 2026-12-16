@@ -45,14 +45,14 @@ type SearchTabsProps = {
  * bar marks its chosen tab.
  */
 export function SearchTabs({ value, onValueChange }: SearchTabsProps): ReactElement {
-  const glass = useGlassColors();
+  const glass = useGlassColors('raised');
   return (
     <View style={styles.row}>
       <View style={[styles.capsule, { boxShadow: glass.shadow }]}>
         <View pointerEvents='none' style={[StyleSheet.absoluteFill, styles.clip]}>
           <ChromeBlur variant='bar' color={glass.surface} cornerRadius={CAPSULE_RADIUS} />
         </View>
-        <GlassRim radius={CAPSULE_RADIUS} />
+        <GlassRim radius={CAPSULE_RADIUS} kind='raised' />
         <Tabs.Root value={value} onValueChange={next => onValueChange(next as SearchTab)}>
           <Tabs.List
             accessibilityLabel='What to search'

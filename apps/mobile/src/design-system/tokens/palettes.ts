@@ -70,6 +70,8 @@ const DEFAULT: Palette = {
       field: '0px 1px 2px 0px rgba(0, 0, 0, 0.05)',
       // Tight, a third of a point down: an edge more than a lift.
       glass: `0px 0.33px 1.5px 0px ${black[12]}`,
+      // Softer and wider, so a white bar stands off a white page.
+      'glass-raised': `0px 0.25px 3px 0px ${black[15]}`,
     },
   },
   dark: {
@@ -118,6 +120,7 @@ const DEFAULT: Palette = {
       overlay: '0px 0px 0px 1px rgba(255, 255, 255, 0.08), 0px 12px 32px 0px rgba(0, 0, 0, 0.55)',
       field: '0px 0px 0px 1px rgba(255, 255, 255, 0.06)',
       glass: `0px 0.33px 1.5px 0px ${white[2]}`,
+      'glass-raised': `0px 0.25px 3px 0px ${white[2]}`,
     },
   },
 };

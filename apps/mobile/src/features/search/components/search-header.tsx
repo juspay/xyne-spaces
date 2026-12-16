@@ -47,7 +47,7 @@ export function SearchHeader({
   filterCount = 0,
 }: SearchHeaderProps): ReactElement {
   const navigation = useNavigation<TransitionNavigation>();
-  const glass = useGlassColors();
+  const glass = useGlassColors('raised');
   const muted = useCSSVariable(cssVar('muted')) as string;
   const accent = useCSSVariable(cssVar('accent')) as string;
   const inputRef = useRef<TextInput>(null);
@@ -77,7 +77,7 @@ export function SearchHeader({
         <View pointerEvents='none' style={[StyleSheet.absoluteFill, styles.clip]}>
           <ChromeBlur variant='bar' color={glass.surface} cornerRadius={RADIUS} />
         </View>
-        <GlassRim radius={RADIUS} />
+        <GlassRim radius={RADIUS} kind='raised' />
         <Search size={ICON_SIZE.md} color={muted} strokeWidth={2} style={styles.searchIcon} />
         <TextInput
           ref={inputRef}

@@ -6,12 +6,15 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated';
 
-import { useGlassColors } from '@/src/ui/glass-button/glass-colors';
+import { useGlassColors, type GlassKind } from '@/src/ui/glass-button/glass-colors';
 
 /** How far the light shifts the lit copy: the top crescent's thickness. */
 const TOP_SHIFT = 0.75;
 /** And the opposite one, at the bottom. */
 const BOTTOM_SHIFT = 1 / 3;
+/** Raised glass's hairlines are finer, a touch finer still along the bottom. */
+const RAISED_TOP_SHIFT = 0.4;
+const RAISED_BOTTOM_SHIFT = 0.1;
 /** The copies' borders: wider than either shift, so they cover all that the shift uncovers. */
 const BAND = 1;
 /**
@@ -28,6 +31,8 @@ type GlassRimProps = {
   topShift?: number;
   /** The opposite crescent's. */
   bottomShift?: number;
+  /** Which glass it edges; raised glass on a light page takes dark hairlines. */
+  kind?: GlassKind;
 };
 
 /**
@@ -45,10 +50,11 @@ type GlassRimProps = {
  */
 export function GlassRim({
   radius,
-  topShift = TOP_SHIFT,
-  bottomShift = BOTTOM_SHIFT,
+  kind = 'floating',
+  topShift = kind === 'raised' ? RAISED_TOP_SHIFT : TOP_SHIFT,
+  bottomShift = kind === 'raised' ? RAISED_BOTTOM_SHIFT : BOTTOM_SHIFT,
 }: GlassRimProps): ReactElement {
-  const { rimTop, rimBottom } = useGlassColors();
+  const { rimTop, rimBottom } = useGlassColors(kind);
   const shapeAnimatedStyle = useAnimatedStyle(() => ({
     borderRadius: isSharedValue<number>(radius) ? radius.get() : radius,
   }));
