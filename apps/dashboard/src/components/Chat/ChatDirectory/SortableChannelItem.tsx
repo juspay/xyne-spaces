@@ -3,6 +3,7 @@ import { useDraggable } from '@dnd-kit/core';
 import type { ChannelSection } from '@xyne/shared';
 import type { VisibleChannel } from '../../../machines/stateMachine';
 import ChannelItemV2 from './ChannelItemV2';
+import { ChannelAgentThreads } from '../ChannelAgentThreads/ChannelAgentThreads';
 
 interface SortableChannelItemProps {
   channel: VisibleChannel;
@@ -29,15 +30,18 @@ const SortableChannelItem = memo(
     };
 
     return (
-      <div ref={setNodeRef} style={style} {...attributes} {...listeners}>
-        <ChannelItemV2
-          channel={channel}
-          unreadCount={unreadCount}
-          isActive={isActive}
-          {...(sections !== undefined && { sections })}
-          {...(onMoveToSection !== undefined && { onMoveToSection })}
-        />
-      </div>
+      <>
+        <div ref={setNodeRef} style={style} {...attributes} {...listeners}>
+          <ChannelItemV2
+            channel={channel}
+            unreadCount={unreadCount}
+            isActive={isActive}
+            {...(sections !== undefined && { sections })}
+            {...(onMoveToSection !== undefined && { onMoveToSection })}
+          />
+        </div>
+        {isActive && !isDragging && <ChannelAgentThreads channelId={channel.id} />}
+      </>
     );
   },
 );
