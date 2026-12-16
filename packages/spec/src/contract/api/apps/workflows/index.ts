@@ -57,8 +57,8 @@ export const turnReply = z.object({
 });
 
 const turnEventVariants = [
-  z.object({ type: z.literal('tapped'), optionId: z.string(), label: z.string() }),
-  z.object({ type: z.literal('typed'), text: z.string() }),
+  z.object({ type: z.literal('tapped'), optionId: z.string(), label: z.string(), purpose: z.string().optional() }),
+  z.object({ type: z.literal('typed'), text: z.string(), purpose: z.string().optional() }),
   z.object({
     type: z.literal('routed'),
     to: z.string().optional(),
@@ -74,7 +74,7 @@ const turnEventVariants = [
     /** `value` is what the person gave the workflow's field: its type is the field's. */
     fields: z.array(z.object({ name: z.string(), label: z.string().optional(), value: z.unknown() })),
   }),
-  z.object({ type: z.literal('handed_back'), to: z.string(), title: z.string().optional() }),
+  z.object({ type: z.literal('handed_back'), to: z.string(), title: z.string().optional(), purpose: z.string().optional() }),
 ] as const;
 
 /** What happened since the last reply: what they tapped or typed, how it was routed. */
