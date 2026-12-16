@@ -84,6 +84,6 @@ export function showCanvasCommentMentionAccessToast(
         ),
       );
     },
-    { closeButton: false, duration: Infinity, style: { borderRadius: '8px' } },
+    { closeButton: false, duration: Infinity },
   );
 }

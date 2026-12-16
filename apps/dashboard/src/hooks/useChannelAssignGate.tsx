@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactElement } from 'react';
 import { toast } from 'sonner';
 import { X } from 'lucide-react';
+import { Button } from '@xyne/ui/components/button';
 import { v4 as uuidv4 } from 'uuid';
 import { useZero } from './useZero';
 import { mutators } from '../zero/mutators';
@@ -42,40 +43,41 @@ function GateToast({
         type='button'
         aria-label='Close'
         onClick={() => toast.dismiss(toastId)}
-        className='absolute right-0 top-0 rounded p-0.5 text-zinc-400 hover:text-white'
+        className='absolute right-0 top-0 rounded p-0.5 text-muted-foreground hover:text-foreground'
         data-track-category='Tickets'
         data-track-name='CloseAssignGateToast'
       >
         <X className='h-3.5 w-3.5' />
       </button>
-      <div className='pr-6 text-sm text-white'>
+      <div className='pr-6 text-sm text-popover-foreground'>
         <span className='font-semibold'>{userName}</span> isn&apos;t in {channelLabel}
       </div>
-      <div className='text-xs text-white/80'>
+      <div className='text-xs text-popover-foreground/80'>
         {canAdd
           ? 'Add them to the channel to assign this ticket.'
           : `You need to be a member of ${channelLabel} to add them.`}
       </div>
       <div className='mt-1 flex items-center justify-end gap-2'>
-        <button
+        <Button
           type='button'
+          variant='ghost'
+          size='xs'
           onClick={() => toast.dismiss(toastId)}
-          className='rounded-md px-2.5 py-1 text-xs font-medium text-zinc-300 hover:text-white'
           data-track-category='Tickets'
           data-track-name='DismissAssignGate'
         >
           Dismiss
-        </button>
+        </Button>
         {canAdd && (
-          <button
+          <Button
             type='button'
+            size='xs'
             onClick={onAddAssign}
-            className='rounded-md bg-white px-2.5 py-1 text-xs font-medium text-black hover:bg-zinc-200'
             data-track-category='Tickets'
             data-track-name='AddToChannelAndAssign'
           >
             Add &amp; assign
-          </button>
+          </Button>
         )}
       </div>
     </div>
@@ -138,7 +140,7 @@ export function useChannelAssignGate(channelId: string | undefined): ChannelAssi
         />
       ),
 
-      { duration: Infinity, style: { borderRadius: '0.75rem' } },
+      { duration: Infinity },
     );
   };
 
