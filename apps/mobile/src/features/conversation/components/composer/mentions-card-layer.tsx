@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState, type ReactElement } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, View, type ViewInstance } from 'react-native';
 import { useKeyboardState } from 'react-native-keyboard-controller';
 
 import { useBarAnchorRect, type BarAnchor } from '../../hooks/use-bar-anchor';
@@ -21,7 +21,7 @@ type MentionsCardLayerProps = {
 export function MentionsCardLayer({ anchor, children }: MentionsCardLayerProps): ReactElement {
   const bar = useBarAnchorRect(anchor);
   const keyboardHeight = useKeyboardState(state => state.height);
-  const layerRef = useRef<View>(null);
+  const layerRef = useRef<ViewInstance>(null);
   const [layer, setLayer] = useState<WindowRect | null>(null);
 
   const handleLayerLayout = useCallback((): void => {

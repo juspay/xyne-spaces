@@ -10,6 +10,7 @@ import {
   type AccessibilityRole,
   type AccessibilityState,
   type TextInputProps,
+  type TextInputInstance,
 } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
@@ -116,7 +117,7 @@ export function TrayNote({ children }: { children: ReactNode }): ReactElement {
 type TrayTextFieldProps = Omit<TextInputProps, 'style' | 'accessibilityLabel'> & {
   /** What screen readers call the field. */
   label: string;
-  inputRef?: Ref<TextInput> | undefined;
+  inputRef?: Ref<TextInputInstance> | undefined;
 };
 
 /** A text field as a row of a tray's section card, a row's padding around its words. */

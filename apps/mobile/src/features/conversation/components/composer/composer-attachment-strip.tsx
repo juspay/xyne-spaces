@@ -1,5 +1,5 @@
 import { memo, useCallback, useRef, type ReactElement } from 'react';
-import { ScrollView } from 'react-native';
+import { ScrollView, type ScrollViewInstance } from 'react-native';
 
 import { useChatInputComposerState } from '@/src/components/input-composer';
 
@@ -36,7 +36,7 @@ const CONTENT_STYLE = {
 function ComposerAttachmentStripComponent(): ReactElement | null {
   const { attachments } = useChatInputComposerState();
   const { remove, retry } = useComposerAttachmentActions();
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
   const widthRef = useRef(0);
   // A new tile lands at the end, so the row follows it there; one going away leaves the scroll be.
   const handleContentSizeChange = useCallback((width: number): void => {

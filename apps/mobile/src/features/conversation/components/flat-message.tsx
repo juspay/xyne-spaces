@@ -16,6 +16,7 @@ import {
   type AccessibilityActionInfo,
   type GestureResponderEvent,
   type PressableStateCallbackType,
+  type ViewInstance,
 } from 'react-native';
 import { BookmarkEntityType, ChannelScopeType, MessageType, type User } from '@xyne/shared';
 import { getStatus, type PendingMessage } from '@xyne/shared/messages';
@@ -213,7 +214,7 @@ type FlatMessageProps = {
   /** Closer rows, as the thread sits its messages (see `getDenseRowStyle`). */
   isDense?: boolean | undefined;
   /** The row's pressable, so the hold menu can measure where to lift it from. */
-  rowRef?: Ref<View> | undefined;
+  rowRef?: Ref<ViewInstance> | undefined;
   /** Screen-reader stand-ins for gestures the row offers (its swipes). */
   accessibilityActions?: readonly AccessibilityActionInfo[] | undefined;
   onAccessibilityAction?: ((event: AccessibilityActionEvent) => void) | undefined;

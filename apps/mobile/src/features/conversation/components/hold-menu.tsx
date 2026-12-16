@@ -12,6 +12,7 @@ import {
   View,
   useWindowDimensions,
   type LayoutChangeEvent,
+  type ViewInstance,
 } from 'react-native';
 import Animated, {
   Easing,
@@ -132,13 +133,13 @@ export function HoldMenu({
   const foreground = colorOf(foregroundToken);
   const danger = colorOf(dangerToken);
 
-  const rootRef = useRef<View>(null);
+  const rootRef = useRef<ViewInstance>(null);
   const [rect, setRect] = useState<WindowRect | null>(null);
   const [ready, setReady] = useState(false);
   const [source] = useState(() => getHoldSource(target.message.messageId));
   // The lifted copy is re-laid at the card's width, so its height is its own, not the row's.
   const [copyHeight, setCopyHeight] = useState<number | null>(null);
-  const firstItemRef = useRef<View>(null);
+  const firstItemRef = useRef<ViewInstance>(null);
   const measureToken = useRef(0);
 
   const progress = useSharedValue(0);
