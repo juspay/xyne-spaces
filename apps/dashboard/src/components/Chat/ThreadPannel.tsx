@@ -1133,7 +1133,7 @@ export const ThreadMessages = ({
         aria-label={`Open ${channelDisplayName}`}
         data-track-category='THREAD_PANEL'
         data-track-name='OPEN_IN_CHANNEL_FROM_FOCUS'
-        className='group/chan flex shrink-0 items-center gap-1 max-w-[180px] rounded-md px-1.5 py-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
+        className='group/chan flex min-w-0 shrink-[4] items-center gap-1 max-w-[180px] rounded-md px-1.5 py-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
         style={APP_NO_DRAG_STYLE}
       >
         {!isDmThread &&
@@ -1573,19 +1573,35 @@ export const ThreadMessages = ({
       )}
 
       {showArtifactsButton && (
-        <Tooltip content={artifactsPaneShown ? 'Hide artifacts' : 'Show artifacts'}>
+        <Tooltip
+          content={
+            artifactsPaneShown
+              ? `Hide artifacts (${threadArtifactsPane.artifactCount})`
+              : 'Show artifacts'
+          }
+        >
           <Button
             variant='ghost'
             size='sm'
-            className={cn('h-7 gap-1.5 rounded-lg px-2 text-xs', actionIconClass)}
+            className={cn(
+              'h-7 gap-1.5 rounded-lg text-xs',
+              artifactsPaneShown ? 'w-7 px-0' : 'px-2',
+              actionIconClass,
+            )}
             onClick={handleArtifactsClick}
             aria-pressed={artifactsPaneShown}
             aria-label={`${artifactsPaneShown ? 'Hide' : 'Show'} artifacts (${threadArtifactsPane.artifactCount})`}
             data-track-category='THREAD_PANEL'
             data-track-name={artifactsPaneShown ? 'HIDE_THREAD_ARTIFACTS' : 'SHOW_THREAD_ARTIFACTS'}
           >
-            {artifactsPaneShown ? <PanelRightClose size={16} /> : <PanelRightOpen size={16} />}
-            Artifacts ({threadArtifactsPane.artifactCount})
+            {artifactsPaneShown ? (
+              <PanelRightClose size={16} />
+            ) : (
+              <>
+                <PanelRightOpen size={16} />
+                Artifacts ({threadArtifactsPane.artifactCount})
+              </>
+            )}
           </Button>
         </Tooltip>
       )}
