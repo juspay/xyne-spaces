@@ -2,7 +2,7 @@ import express, { type Application, type CookieOptions, type NextFunction, type 
 import type { IncomingHttpHeaders } from 'node:http';
 import { Readable, pipeline } from 'node:stream';
 import { z } from 'zod';
-import { isCiphertextValue, isTransitCiphertextValue } from '@xyne/shared';
+import { isCiphertextValue } from '@xyne/shared';
 import { deriveFactsFromPlaintext } from '@/services/encryption/facts';
 import { fieldsWithFacts, recordApiBodyForm, recordApiBodyWrapped, recordApiContractApplied, recordApiFactsDerived, recordApiFactsError, runWithRoute } from '@/services/otel/apiMetrics';
 import {
@@ -765,20 +765,8 @@ function containsCiphertext(value: unknown): boolean {
   return false;
 }
 
-type ZodDef = { type?: string; innerType?: unknown; options?: unknown[] };
+type ZodDef = { type?: string };
 const defOf = (schema: unknown): ZodDef | undefined => (schema as { _zod?: { def?: ZodDef } } | undefined)?._zod?.def;
-
-/**
- * Whether a body's fields are known: an object, an object that may be absent (`.optional()`), or
- * one of several objects (a union). A `record`, `unknown` or transformed body has no field list.
- */
-function hasTypedFields(body: unknown): boolean {
-  const def = defOf(body);
-  if (def?.type === 'object') return true;
-  if (def?.type === 'optional') return defOf(def.innerType)?.type === 'object';
-  if (def?.type === 'union') return (def.options ?? []).every((option) => defOf(option)?.type === 'object');
-  return false;
-}
 
 /**
  * The client manifest tag whose REQUEST rules a route follows, as the encryption service picks it
@@ -804,10 +792,9 @@ const gatedRoutes: GatedRoute[] = [];
  * service serves each tag's REQUEST rules, cached by the provider): per request, the route's rule
  * (by tag and name) decides whether its encryption steps (the same for every route:
  * encryptionSteps) run.
- *   - a `skipTransform` rule: no step runs, the handler gets the request as sent. A typed body
- *     holding transit ciphertext is refused (its client encrypted for a rule that does not skip:
- *     the handler would take ciphertext for text); an untyped one (Zero's push, a webhook) may
- *     carry ciphertext by design.
+ *   - a `skipTransform` rule: no step runs, the handler gets the request as sent. Its body may
+ *     hold `ENC:v1|tk-…` values by design (transit.register's `pop`, registerVerify's
+ *     `sealedCode`, Zero's push): they are the handler's to open, not this gate's to refuse.
  *   - any other rule: the steps run (transform-request, then the field check).
  *   - no rule: refused, 400 ENC_NO_MANIFEST_RULE, before the handler (fail closed, as the
  *     encryption service refuses it).
@@ -846,10 +833,6 @@ function requestRuleGate(contract: AnyRouteContract, auth: MountAuth, name: stri
           logger.error('[api] a skipTransform rule on a route with encrypted fields', { route: contract.key, tag, name });
           return refuse(res, 'ENC_SKIP_TRANSFORM_ENCRYPTED', 'The route has encrypted fields: its manifest rule cannot skip transform-request');
         }
-        if (hasTypedFields(contract.body) && containsTransitCiphertext(req.body)) {
-          logger.error('[api] transit ciphertext in the body of a skipTransform route', { route: contract.key, tag, name });
-          return refuse(res, 'ENC_SKIP_TRANSFORM_CIPHERTEXT', 'This route takes its body as sent: encrypted fields are not accepted');
-        }
         recordEncTransformSkipped({ kind: 'api', name, reason: 'skip_transform' });
         return next();
       }
@@ -885,14 +868,6 @@ export async function checkRequestRules(): Promise<void> {
     return;
   }
   logger.info('[api] every typed route has its client manifest rule', { routes: gatedRoutes.length, versions });
-}
-
-/** Whether `value` is, or holds at any depth, ciphertext under a client's transit key (`ENC:v1|tk-…`). */
-function containsTransitCiphertext(value: unknown): boolean {
-  if (typeof value === 'string') return isTransitCiphertextValue(value);
-  if (Array.isArray(value)) return value.some(containsTransitCiphertext);
-  if (value && typeof value === 'object') return Object.values(value).some(containsTransitCiphertext);
-  return false;
 }
 
 /**
