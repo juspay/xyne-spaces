@@ -5,6 +5,7 @@ import { format } from 'date-fns';
 import { Calendar, Clock, Plus, User, Users } from 'lucide-react-native';
 import { useCSSVariable } from 'uniwind';
 
+import { ICON_SIZE } from '@/src/design-system';
 import { PillButton } from '@/src/features/channels/components/section-tray-parts';
 import { Checkbox } from '@/src/ui/checkbox';
 import { Radio } from '@/src/ui/radio';
@@ -17,7 +18,6 @@ import { Tray } from '@/src/ui/tray';
 import { OptionRow, TrayTitle } from '@/src/ui/tray/parts';
 import { getUserDisplayName } from '@/src/utils/channel-utils';
 
-import { CHANNEL_INFO_ROW_ICON_SIZE } from '../../constants/channel-info';
 import { TICKET_PAGE_FACE_RADIUS, TICKET_PAGE_FACE_SIZE } from '../../constants/ticket-page';
 import { clockLabel } from '../../model/message-time';
 import { ticketPriorityMark } from '../../model/ticket-card';
@@ -191,7 +191,7 @@ export function TicketEditTray({ ticket }: TicketEditTrayProps): ReactElement {
               title='User group'
               options={ticket.userGroupOptions.map(option => ({
                 ...option,
-                leading: <Users size={CHANNEL_INFO_ROW_ICON_SIZE} color={subtle} />,
+                leading: <Users size={ICON_SIZE.md} color={subtle} />,
               }))}
               selected={ticket.ticketUserGroupId}
               searchPlaceholder='Search groups'
@@ -245,7 +245,9 @@ function TrayList({
     <View className='px-3 pt-5 pb-3' style={styles.shrink}>
       <TrayTitle>{title}</TrayTitle>
       {note ? (
-        <Text className='px-3 pb-3 text-[15px] leading-5 text-spaces-foreground'>{note}</Text>
+        <Text className='px-3 pb-3 text-body-sm font-spaces-normal text-spaces-foreground'>
+          {note}
+        </Text>
       ) : null}
       {header}
       <ScrollView
@@ -271,7 +273,11 @@ function matching(options: readonly Choice[], query: string): readonly Choice[] 
 
 /** The line a list shows when nothing is in it. */
 function EmptyLine({ children }: { children: string }): ReactElement {
-  return <Text className='px-3 py-6 text-center text-[15px] text-spaces-muted'>{children}</Text>;
+  return (
+    <Text className='px-3 py-6 text-center text-body-sm font-spaces-normal text-spaces-muted'>
+      {children}
+    </Text>
+  );
 }
 
 /** One of a list of values, saved on tap; a search above it when `searchPlaceholder` is set. */
@@ -352,7 +358,7 @@ function AssigneeView({ ticket, choose }: ViewProps): ReactElement {
       <OptionRow
         label='Unassigned'
         highlighted={isUnassigned}
-        leading={<User size={CHANNEL_INFO_ROW_ICON_SIZE} color={muted} />}
+        leading={<User size={ICON_SIZE.md} color={muted} />}
         trailing={<Radio checked={isUnassigned} />}
         onPress={() => select(null)}
       />
@@ -456,13 +462,13 @@ function DateView({
         <>
           <OptionRow
             label={format(draft, 'd MMM yyyy')}
-            leading={<Calendar size={CHANNEL_INFO_ROW_ICON_SIZE} color={muted} />}
+            leading={<Calendar size={ICON_SIZE.md} color={muted} />}
             onPress={() => openAndroid('date')}
           />
           {mode === 'datetime' ? (
             <OptionRow
               label={clockLabel(draft)}
-              leading={<Clock size={CHANNEL_INFO_ROW_ICON_SIZE} color={muted} />}
+              leading={<Clock size={ICON_SIZE.md} color={muted} />}
               onPress={() => openAndroid('time')}
             />
           ) : null}
@@ -534,7 +540,7 @@ function ChecksView({
         <OptionRow
           label={`Create "${query.trim()}"`}
           emphasis
-          leading={<Plus size={CHANNEL_INFO_ROW_ICON_SIZE} color={muted} />}
+          leading={<Plus size={ICON_SIZE.md} color={muted} />}
           onPress={() => {
             toggle(query.trim());
             setQuery('');
@@ -743,7 +749,7 @@ function TextView({
         accessibilityLabel={edit.title}
         multiline={!edit.numeric}
         keyboardType={edit.numeric ? 'numeric' : 'default'}
-        className='rounded-2xl bg-spaces-surface px-4 py-3 text-[16px] leading-[22px] text-spaces-foreground'
+        className='rounded-field bg-spaces-surface px-4 py-3 text-body font-spaces-normal text-spaces-foreground'
         style={styles.textInput}
       />
     </TrayList>

@@ -2,6 +2,7 @@ import { type ComponentProps, type ReactElement, type ReactNode } from 'react';
 import { Pressable, StyleSheet } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 
+import { OPACITY, PRESSED_SCALE } from '@/src/design-system';
 import { ChromeBlur } from '@/src/ui/chrome-blur';
 import { GlassRim } from '@/src/ui/glass-rim';
 import { haptics } from '@/src/utils/haptics';
@@ -11,7 +12,6 @@ import { useGlassColors } from './glass-colors';
 /** A floating glass button is a 46dp circle. */
 export const GLASS_BUTTON_SIZE = 46;
 
-const PRESS_SCALE = 0.92;
 const PRESS_SPRING = { damping: 18, stiffness: 320, mass: 0.6 } as const;
 
 type GlassButtonSurfaceProps = {
@@ -58,7 +58,7 @@ export function GlassIconButton({
   const pressed = useSharedValue(0);
 
   const pressAnimatedStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: 1 - (1 - PRESS_SCALE) * pressed.get() }],
+    transform: [{ scale: 1 - (1 - PRESSED_SCALE) * pressed.get() }],
   }));
 
   return (
@@ -96,6 +96,6 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   disabled: {
-    opacity: 0.45,
+    opacity: OPACITY.disabled,
   },
 });

@@ -2,10 +2,12 @@ import * as React from 'react';
 import { NAV_ICON_STROKE_WIDTH } from '../constants';
 import Svg, { G, Path, type SvgProps } from 'react-native-svg';
 
+import { ICON_SIZE, neutral } from '@/src/design-system';
+
 function HomeIcon({
-  width = 24,
-  height = 24,
-  color = '#17181C',
+  width = ICON_SIZE.lg,
+  height = ICON_SIZE.lg,
+  color = neutral[900],
   strokeWidth = NAV_ICON_STROKE_WIDTH,
   ...props
 }: SvgProps): React.ReactElement {

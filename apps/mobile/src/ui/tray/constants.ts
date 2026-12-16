@@ -1,3 +1,5 @@
+import { RADIUS } from '@/src/design-system/tokens';
+
 /**
  * Morphlet's own frame defaults, restated.
  *
@@ -7,7 +9,7 @@
  * rather than left to the default, so a library upgrade that changes one
  * cannot silently desynchronise the two.
  */
-export const TRAY_CORNER_RADIUS = 32;
+export const TRAY_CORNER_RADIUS = RADIUS['4xl'];
 export const TRAY_TOP_INSET = 12;
 export const TRAY_BOTTOM_OFFSET = 16;
 export const TRAY_HORIZONTAL_INSET = 16;

@@ -9,6 +9,7 @@ import { AppHeader } from '@/src/components/app-header';
 import Avatar from '@/src/components/ui/avatar';
 import { PresenceDot } from '@/src/components/ui/presence-dot';
 import { useAuth } from '@/src/contexts/AuthContext';
+import { ICON_SIZE } from '@/src/design-system';
 import type { GlobalSearchTab } from '@/src/features/global-search';
 import { ChromeBlur } from '@/src/ui/chrome-blur';
 import { haptics } from '@/src/utils/haptics';
@@ -30,7 +31,6 @@ export function useScreenHeaderHeight(): number {
 }
 
 const AVATAR_SIZE = 32;
-const SEARCH_ICON_SIZE = 22;
 
 type ScreenHeaderProps = {
   title: string;
@@ -67,7 +67,7 @@ export function ScreenHeader({ title, searchTab }: ScreenHeaderProps): ReactElem
           <AppHeader.WorkspaceSwitcher />
           <Text
             numberOfLines={1}
-            className='shrink text-[28px] font-semibold text-spaces-foreground'
+            className='shrink text-h1 font-spaces-semibold text-spaces-foreground'
           >
             {title}
           </Text>
@@ -92,7 +92,7 @@ function SearchButton({ tab }: { tab: GlobalSearchTab }): ReactElement {
       accessibilityRole='button'
       accessibilityLabel='Search'
       hitSlop={8}
-      className='items-center justify-center active:opacity-60'
+      className='items-center justify-center active:opacity-pressed'
       onPress={() => {
         void haptics.buttonTap();
         router.push({
@@ -101,7 +101,7 @@ function SearchButton({ tab }: { tab: GlobalSearchTab }): ReactElement {
         } as unknown as Href);
       }}
     >
-      <Search size={SEARCH_ICON_SIZE} color={foreground} strokeWidth={1.8} />
+      <Search size={ICON_SIZE.lg} color={foreground} strokeWidth={1.8} />
     </Pressable>
   );
 }

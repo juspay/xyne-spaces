@@ -42,7 +42,7 @@ import { useEditComposerSession } from '@/src/components/input-composer/hooks/us
 import { getConversationInputComposerKey } from '@/src/components/input-composer/utils/conversation-input.utils';
 import { getChatComposerBottomPadding } from '@/src/features/chat/v2/chatKeyboardConfig';
 import { getEditComposerInitialContent } from '@/src/utils/prepareEditComposerContent';
-import { useIsDark } from '@/src/design-system';
+import { cssVar, useIsDark } from '@/src/design-system';
 
 import {
   TYPING_BAR_CARD_BORDER,
@@ -62,7 +62,7 @@ import {
   TYPING_BAR_TOOLS_SWAP_MS,
   TYPING_BAR_TRAILING_GUTTER,
 } from '../../constants/composer';
-import { CONVERSATION_CHROME_COLOR, CONVERSATION_HEADER_RIM } from '../../constants/conversation';
+import { CONVERSATION_HEADER_RIM } from '../../constants/conversation';
 import { useBarAnchor } from '../../hooks/use-bar-anchor';
 import {
   ComposerDictationProvider,
@@ -120,9 +120,8 @@ const PILL_CLASS = CARD_IS_GLASS ? 'shadow-none bg-transparent dark:bg-transpare
  * The field is filled with the card's own colour, not left clear: the same
  * class backs the blurred draft's one-line preview, which has to hide the
  * native text under it or both show, a pixel apart, and the draft reads bold.
- * The dark one is `CONVERSATION_CHROME_COLOR.dark`, spelt out as a class must be.
  */
-const FIELD_SURFACE_CLASS = 'bg-spaces-background dark:bg-[#2a2a2b]';
+const FIELD_SURFACE_CLASS = 'bg-spaces-glass';
 const FIELD_HOST_CLASS = 'bg-transparent shadow-none';
 /**
  * The card is the header glass in the typing bar: the conversation's chrome colour,
@@ -136,11 +135,10 @@ const CARD_STYLE_BY_SCHEME = {
 } as const;
 function cardStyle(scheme: 'light' | 'dark'): ViewStyle {
   const rim = CONVERSATION_HEADER_RIM[scheme];
-  const shape = { borderRadius: TYPING_BAR_CARD_RADIUS, boxShadow: rim.shadow };
+  const shape = { borderRadius: TYPING_BAR_CARD_RADIUS };
   if (CARD_IS_GLASS) return { ...shape, padding: TYPING_BAR_CARD_BORDER };
   return {
     ...shape,
-    backgroundColor: CONVERSATION_CHROME_COLOR[scheme],
     borderWidth: TYPING_BAR_CARD_BORDER,
     borderTopColor: rim.top,
     borderBottomColor: rim.bottom,
@@ -397,6 +395,7 @@ function ComposerCard({
   const { isInputFocused: hasFocus } = useChatInputPanelState();
   const { tray, open, handleClosed } = usePlusTray();
   const isDark = useIsDark();
+  const glass = useCSSVariable(cssVar('glass')) as string;
   const isOpen = hasFocus && !tray.open;
   const plus = useMemo(
     () => (isEditing ? null : <PlusButton expanded={tray.open} onPress={open} />),
@@ -422,7 +421,11 @@ function ComposerCard({
         >
           <Animated.View
             layout={CARD_LAYOUT}
-            style={CARD_STYLE_BY_SCHEME[isDark ? 'dark' : 'light']}
+            className='shadow-spaces-glass'
+            style={[
+              CARD_STYLE_BY_SCHEME[isDark ? 'dark' : 'light'],
+              CARD_IS_GLASS ? null : { backgroundColor: glass },
+            ]}
           >
             {CARD_IS_GLASS ? <ChromeGlass radius={TYPING_BAR_CARD_RADIUS} /> : null}
             <View className='w-full flex-row items-end'>

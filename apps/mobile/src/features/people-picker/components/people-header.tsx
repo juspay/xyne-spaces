@@ -22,7 +22,7 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useCSSVariable } from 'uniwind';
 
-import { cssVar } from '@/src/design-system';
+import { DURATION, ICON_SIZE, cssVar, FONTS, TEXT_STYLE } from '@/src/design-system';
 import { SCREEN_HEADER_BAR_HEIGHT } from '@/src/features/screen-header';
 import { ChromeBlur } from '@/src/ui/chrome-blur';
 import { RollingCount } from '@/src/ui/rolling-count';
@@ -31,7 +31,6 @@ import { haptics } from '@/src/utils/haptics';
 import type { PeopleSelection } from '../state/people-selection';
 import { CHIP_HEIGHT, SelectedChip } from './selected-chip';
 
-const SUBTITLE_SIZE = 13;
 const SEARCH_HEIGHT = 40;
 const SEARCH_BOTTOM = 12;
 const CHIP_GAP = 8;
@@ -43,7 +42,7 @@ export const CHIPS_MAX_HEIGHT = CHIP_HEIGHT * 3 + CHIP_GAP * 2 + CHIPS_TOP + CHI
 
 /** The header's growth as chips come and go: quick off the mark, settling softly. */
 const HEADER_TIMING = {
-  duration: 350,
+  duration: DURATION.slow,
   easing: Easing.out(Easing.poly(5)),
 } satisfies WithTimingConfig;
 
@@ -122,8 +121,8 @@ export function PeopleHeader({
   const backdropAnimatedStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: chipsHeight.get() - CHIPS_MAX_HEIGHT }],
   }));
-  // Laid out, not translated: these two take touches. One view each, for the
-  // 350ms the header moves.
+  // Laid out, not translated: these two take touches. One view each, for as
+  // long as the header moves.
   const rootAnimatedStyle = useAnimatedStyle(() => ({
     height: baseHeight + chipsHeight.get(),
   }));
@@ -152,15 +151,15 @@ export function PeopleHeader({
             void haptics.buttonTap();
             router.back();
           }}
-          className='h-10 w-10 items-center justify-center active:opacity-60'
+          className='h-10 w-10 items-center justify-center active:opacity-pressed'
         >
-          <ChevronLeft size={26} color={foreground} strokeWidth={2.2} />
+          <ChevronLeft size={ICON_SIZE.xl} color={foreground} strokeWidth={2.2} />
         </Pressable>
         <View style={styles.titles}>
           <Text
             accessibilityRole='header'
             numberOfLines={1}
-            className='text-[20px] font-semibold text-spaces-foreground'
+            className='text-h2 font-spaces-semibold text-spaces-foreground'
           >
             {title}
           </Text>
@@ -251,7 +250,7 @@ function SearchField({
 
   return (
     <View style={[styles.search, { backgroundColor: highlight }]}>
-      <Search size={18} color={muted} strokeWidth={2} />
+      <Search size={ICON_SIZE.md} color={muted} strokeWidth={2} />
       <TextInput
         value={query}
         onChangeText={onChangeQuery}
@@ -279,7 +278,7 @@ function SearchField({
           hitSlop={8}
           onPress={() => onChangeQuery('')}
         >
-          <X size={18} color={muted} strokeWidth={2} />
+          <X size={ICON_SIZE.md} color={muted} strokeWidth={2} />
         </Pressable>
       ) : null}
     </View>
@@ -317,7 +316,8 @@ const styles = StyleSheet.create({
     marginLeft: 8,
   },
   subtitle: {
-    fontSize: SUBTITLE_SIZE,
+    ...TEXT_STYLE['body-xs'],
+    fontFamily: FONTS.normal,
   },
   selectedLine: {
     flexDirection: 'row',
@@ -352,7 +352,8 @@ const styles = StyleSheet.create({
   },
   searchInput: {
     flex: 1,
-    fontSize: 16,
+    ...TEXT_STYLE.body,
+    fontFamily: FONTS.normal,
     paddingVertical: 0,
   },
 });

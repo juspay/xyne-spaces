@@ -7,6 +7,7 @@ import {
   type NativeToastEvent,
   type NativeToastPayload,
 } from '@/modules/xyne-toast';
+import { coral, neutral } from '@/src/design-system/tokens';
 import { triggerHaptic, type HapticScenario } from '@/src/utils/haptics';
 
 import { resolveToastIcon, type ToastIcon, type ToastIconName } from './icons';
@@ -147,15 +148,16 @@ export type ToastHandle = {
 type Palette = Required<{ [K in keyof ToastColors]: ColorValue }>;
 
 /**
- * The card's resting colours: a near-black that reads over either theme,
- * white text, and the accent for the action.
+ * The card's resting colours, the light theme's inverted: the foreground for
+ * the card, the background for its text and icon, and the accent for the
+ * action. `ToastHost` swaps in the current theme's.
  */
 const DEFAULT_PALETTE: Palette = {
-  background: 'rgba(24, 24, 24, 0.96)',
-  title: '#FFFFFF',
-  description: '#FFFFFF',
-  action: '#F0716A',
-  icon: '#FFFFFF',
+  background: neutral[900],
+  title: neutral[0],
+  description: neutral[0],
+  action: coral[500],
+  icon: neutral[0],
 };
 
 const TONE_ICON: Record<ToastTone, ToastIcon | null> = {

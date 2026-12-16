@@ -166,7 +166,7 @@ export function ChannelHeader({
             avatar={
               header.dmUserId ? (
                 <View className='relative'>
-                  {/* Round, inside the capsule's round end, as Telegram's. */}
+                  {/* Round, inside the capsule's round end. */}
                   <PersonFace
                     userId={header.dmUserId}
                     size={CONVERSATION_HEADER_AVATAR_SIZE}

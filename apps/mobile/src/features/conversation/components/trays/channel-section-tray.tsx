@@ -3,12 +3,12 @@ import { type ReactElement } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
+import { ICON_SIZE } from '@/src/design-system';
 import { LayersIcon } from '@/src/features/bottom-navigation/icons';
 import { Radio } from '@/src/ui/radio';
 import { Tray } from '@/src/ui/tray';
 import { OptionRow, TrayTitle } from '@/src/ui/tray/parts';
 
-import { CHANNEL_INFO_ROW_ICON_SIZE } from '../../constants/channel-info';
 import { colorOf } from '../../model/token-color';
 
 const SECTIONS_VIEW = 'sections';
@@ -72,11 +72,7 @@ export function ChannelSectionTray({
                     label={section.name}
                     highlighted={section.id === currentSectionId}
                     leading={
-                      <LayersIcon
-                        width={CHANNEL_INFO_ROW_ICON_SIZE}
-                        height={CHANNEL_INFO_ROW_ICON_SIZE}
-                        color={muted}
-                      />
+                      <LayersIcon width={ICON_SIZE.md} height={ICON_SIZE.md} color={muted} />
                     }
                     trailing={<Radio checked={section.id === currentSectionId} />}
                     onPress={() => choose(section.id)}
@@ -85,7 +81,7 @@ export function ChannelSectionTray({
                 <OptionRow
                   label='No section'
                   highlighted={currentSectionId === null}
-                  leading={<X size={CHANNEL_INFO_ROW_ICON_SIZE} color={foreground} />}
+                  leading={<X size={ICON_SIZE.md} color={foreground} />}
                   trailing={<Radio checked={currentSectionId === null} />}
                   onPress={() => choose(null)}
                 />

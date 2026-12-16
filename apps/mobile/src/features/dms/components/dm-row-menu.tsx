@@ -4,7 +4,7 @@ import { type ReactElement } from 'react';
 import { useDmListSwipeActions } from '@/src/hooks/useDmListSwipeActions';
 import { ContextMenu, useContextMenuState } from '@/src/ui/context-menu';
 
-import { StarIcon, STAR_COLOR } from '../icons';
+import { StarIcon } from '../icons';
 import { MENU_ICON_SIZE } from '@/src/ui/context-menu/constants';
 import { dmRow$ } from '../state/rows-store';
 
@@ -38,7 +38,7 @@ function DmRowMenuContent({ id }: { id: string }): ReactElement {
     <ContextMenu.Content label={title ?? ''}>
       <ContextMenu.Item
         label={isStarred ? 'Unstar' : 'Star'}
-        icon={<StarIcon width={MENU_ICON_SIZE} height={MENU_ICON_SIZE} color={STAR_COLOR} />}
+        icon={<StarIcon width={MENU_ICON_SIZE} height={MENU_ICON_SIZE} />}
         onSelect={() => toggleStar(id)}
       />
       {hasUnread ? <ContextMenu.Item label='Mark as read' onSelect={() => markAsRead(id)} /> : null}

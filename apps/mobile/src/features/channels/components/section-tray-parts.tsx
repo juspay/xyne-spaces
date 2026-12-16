@@ -5,6 +5,7 @@ import { Pressable, Text, TextInput, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
 import { SECTION_NAME_MAX_LENGTH } from '@/src/components/chat/channel-list/section-sheet-parts';
+import { ICON_SIZE } from '@/src/design-system';
 import { Checkbox } from '@/src/ui/checkbox';
 import { HashIcon } from '@/src/ui/icons';
 import { BackHeader, OptionRow, TrayTitle, TRAY_ROW_HEIGHT } from '@/src/ui/tray/parts';
@@ -13,7 +14,6 @@ import { haptics } from '@/src/utils/haptics';
 
 import { channelAllIds$, channelRow$ } from '../state/rows-store';
 
-const CHANNEL_GLYPH_SIZE = 20;
 const BUTTON_HEIGHT = 48;
 
 // Shared with the other trays; re-exported so this feature's imports stay put.
@@ -29,7 +29,7 @@ type NameInputProps = {
   focusOnArrive?: boolean;
 };
 
-/** The pill-shaped text field the section views share. */
+/** The text field the section views share. */
 export function NameInput({
   value,
   onChangeText,
@@ -63,10 +63,12 @@ export function NameInput({
         returnKeyType='done'
         onSubmitEditing={onSubmitEditing}
         accessibilityLabel={placeholder}
-        className='h-11 rounded-full bg-spaces-surface px-4 text-[16px] text-spaces-foreground'
+        className='h-11 rounded-field bg-spaces-surface px-4 text-body font-spaces-normal text-spaces-foreground'
       />
       {error !== null ? (
-        <Text className='px-4 pt-2 text-[13px] text-spaces-accent'>{error}</Text>
+        <Text className='px-4 pt-2 text-body-xs font-spaces-normal text-spaces-accent'>
+          {error}
+        </Text>
       ) : null}
     </View>
   );
@@ -105,7 +107,7 @@ export function PillButton({
     >
       <Text
         className={cn(
-          'text-[16px] font-semibold',
+          'text-h4 font-spaces-semibold',
           !isAccent && (disabled ? 'text-spaces-muted' : 'text-spaces-foreground'),
         )}
         style={isAccent ? { color: onAccent } : undefined}
@@ -134,9 +136,9 @@ export function ChannelOption({ id, checked, onToggle }: ChannelOptionProps): Re
       highlighted={checked}
       leading={
         isPrivate ? (
-          <Lock size={CHANNEL_GLYPH_SIZE} color={muted} strokeWidth={2} />
+          <Lock size={ICON_SIZE.md} color={muted} strokeWidth={2} />
         ) : (
-          <HashIcon size={CHANNEL_GLYPH_SIZE} color={muted} />
+          <HashIcon size={ICON_SIZE.md} color={muted} />
         )
       }
       trailing={<Checkbox checked={checked} />}

@@ -8,11 +8,10 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated';
 
+import { DURATION, ICON_SIZE } from '@/src/design-system';
 import {
-  ICON_SIZE,
   ACTION_BUTTON_SIZE,
   TAB_BAR_HORIZONTAL_PADDING,
-  TAB_BAR_SHADOW,
 } from '@/src/features/bottom-navigation/constants';
 import { useSpacesTabBarHeight } from '@/src/features/bottom-navigation';
 import { useCSSVariable } from 'uniwind';
@@ -81,11 +80,10 @@ function ActionPill({ label, icon, onPress }: PillProps): ReactElement {
       accessibilityRole='button'
       accessibilityLabel={label}
       onPress={onPress}
-      className='flex-row items-center gap-3 rounded-full bg-spaces-background px-5 py-3.5'
-      style={styles.pill}
+      className='flex-row items-center gap-3 rounded-full bg-spaces-background px-5 py-3.5 shadow-spaces-overlay'
     >
       {icon}
-      <Text className='text-[17px] font-medium text-spaces-foreground'>{label}</Text>
+      <Text className='text-h3 font-spaces-medium text-spaces-foreground'>{label}</Text>
     </Pressable>
   );
 }
@@ -112,7 +110,7 @@ export function FabActions({ isOpen, actions, onSelect }: FabActionsProps): Reac
   const containerHeight = useSharedValue(0);
 
   const containerStyle = useAnimatedStyle(() => ({
-    opacity: withTiming(isOpen.get() ? 1 : 0),
+    opacity: withTiming(isOpen.get() ? 1 : 0, { duration: DURATION.slow }),
     pointerEvents: isOpen.get() ? 'box-none' : 'none',
   }));
 
@@ -142,7 +140,7 @@ export function FabActions({ isOpen, actions, onSelect }: FabActionsProps): Reac
           >
             <ActionPill
               label={action.label}
-              icon={<Icon size={ICON_SIZE - 4} color={iconColor} strokeWidth={1.8} />}
+              icon={<Icon size={ICON_SIZE.lg} color={iconColor} strokeWidth={1.8} />}
               onPress={() => {
                 void haptics.buttonTap();
                 isOpen.set(false);
@@ -160,5 +158,4 @@ const styles = StyleSheet.create({
   // Transforms grow from the edge the pills are aligned to, so a row that is
   // still folded does not drift sideways as it arrives.
   row: { transformOrigin: 'right' },
-  pill: { boxShadow: TAB_BAR_SHADOW },
 });

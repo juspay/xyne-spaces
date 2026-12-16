@@ -213,9 +213,9 @@ describe('callCardLine', () => {
 
 describe('callCardHeight', () => {
   it('sizes a going call as one row', () => {
-    // 10 padding around the 18 + 16 lines, which stand taller than the 32 tile and button.
-    assert.equal(callCardHeight('live'), 54);
-    assert.equal(callCardHeight('in'), 54);
+    // 10 padding around the 20 + 16 lines, which stand taller than the 32 tile and button.
+    assert.equal(callCardHeight('live'), 56);
+    assert.equal(callCardHeight('in'), 56);
   });
 
   it('sizes an ended call as its head over the panel', () => {
@@ -226,7 +226,7 @@ describe('callCardHeight', () => {
 
   it("adds the starter's header once the call is known", () => {
     // The 20 name line, its 2, and 2 more above a card.
-    assert.equal(callCardHeight('live', true), 78);
+    assert.equal(callCardHeight('live', true), 80);
     assert.equal(callCardHeight('ended', true), 176);
   });
 });

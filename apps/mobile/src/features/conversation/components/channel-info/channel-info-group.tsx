@@ -2,11 +2,10 @@ import { Children, Fragment, isValidElement, type ReactElement, type ReactNode }
 import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
-import { cssVar } from '@/src/design-system';
+import { RADIUS, cssVar } from '@/src/design-system';
 
 import {
   CHANNEL_INFO_CARD_GAP,
-  CHANNEL_INFO_CARD_RADIUS,
   CHANNEL_INFO_GROUP_GAP,
   CHANNEL_INFO_GROUP_TITLE_GAP,
   CHANNEL_INFO_GROUP_TITLE_INSET_X,
@@ -63,7 +62,7 @@ export function ChannelInfoGroup({
       <Text
         accessibilityRole='header'
         numberOfLines={1}
-        className='text-[14px] font-medium leading-[18px] tracking-[-0.14px] text-spaces-muted'
+        className='text-body-sm font-spaces-medium text-spaces-muted'
         style={styles.title}
       >
         {title}
@@ -74,7 +73,7 @@ export function ChannelInfoGroup({
 }
 
 const styles = StyleSheet.create({
-  card: { marginTop: CHANNEL_INFO_CARD_GAP, borderRadius: CHANNEL_INFO_CARD_RADIUS },
+  card: { marginTop: CHANNEL_INFO_CARD_GAP, borderRadius: RADIUS['2xl'] },
   titledCard: { marginTop: CHANNEL_INFO_GROUP_TITLE_GAP },
   group: { paddingTop: CHANNEL_INFO_GROUP_GAP },
   title: { paddingHorizontal: CHANNEL_INFO_GROUP_TITLE_INSET_X },

@@ -1,3 +1,5 @@
+import { DURATION, TEXT_STEPS } from '@/src/design-system/tokens';
+
 /*
  * A wheel shows five rows. The middle one is the value, marked by two accent
  * lines; the others roll away toward the edges as if printed on a drum:
@@ -7,7 +9,7 @@
 
 export const WHEEL_VISIBLE_ROWS = 5;
 export const WHEEL_HEIGHT = 42 * WHEEL_VISIBLE_ROWS;
-export const WHEEL_TEXT_SIZE = 18;
+export const WHEEL_TEXT_SIZE = TEXT_STEPS.h3.size;
 /** A row's pitch: the column fits five rows' text and the gaps between them. */
 export const WHEEL_ROW_HEIGHT = (WHEEL_HEIGHT + WHEEL_TEXT_SIZE) / WHEEL_VISIBLE_ROWS;
 export const WHEEL_LINE_WIDTH = 2;
@@ -86,7 +88,7 @@ export function rowCentreY(index: number, offset: number): number {
 const FLING_REACH = 0.3;
 /** Below this (px/s), letting go is not a fling: the wheel just settles on the nearest row. */
 const FLING_MIN_SPEED = 60;
-const SETTLE_DURATION = 300;
+const SETTLE_DURATION = DURATION.slow;
 const FLING_MIN_DURATION = 250;
 const FLING_MAX_DURATION = 1400;
 /** The fling's curve, an ease-out of power 4, sets off at four times its average speed. */

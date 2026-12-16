@@ -130,10 +130,10 @@ export function PeoplePickerScreen({
 function NoPeople({ searching }: { searching: boolean }): ReactElement {
   return (
     <View className='flex-1 items-center px-8 pt-16'>
-      <Text className='mb-1 text-base font-medium text-spaces-foreground'>
+      <Text className='mb-1 text-h4 font-spaces-medium text-spaces-foreground'>
         {searching ? 'No one found' : 'No one to add yet'}
       </Text>
-      <Text className='text-center text-sm text-spaces-muted'>
+      <Text className='text-center text-body-sm font-spaces-normal text-spaces-muted'>
         {searching ? 'Try another name or email.' : 'People in your workspace will show up here.'}
       </Text>
     </View>

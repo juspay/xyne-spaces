@@ -3,6 +3,8 @@ import { StyleSheet } from 'react-native';
 import Animated, { interpolate, useAnimatedStyle, type SharedValue } from 'react-native-reanimated';
 import Svg, { Defs, RadialGradient, Rect, Stop } from 'react-native-svg';
 
+import { white } from '@/src/design-system';
+
 export type GlowOverlayProps = {
   size: number;
   id: string;
@@ -45,8 +47,8 @@ export function GlowOverlay({
       <Svg width={size} height={size}>
         <Defs>
           <RadialGradient id={id} cx='50%' cy='50%' r='50%'>
-            <Stop offset='0%' stopColor='#fff' stopOpacity={1} />
-            <Stop offset='100%' stopColor='#fff' stopOpacity={0} />
+            <Stop offset='0%' stopColor={white[100]} stopOpacity={1} />
+            <Stop offset='100%' stopColor={white[100]} stopOpacity={0} />
           </RadialGradient>
         </Defs>
         <Rect width={size} height={size} fill={`url(#${id})`} />

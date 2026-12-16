@@ -8,7 +8,9 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated';
 
-const ROLL_TIMING = { duration: 150, easing: Easing.inOut(Easing.sin) };
+import { DURATION } from '@/src/design-system';
+
+const ROLL_TIMING = { duration: DURATION.fast, easing: Easing.inOut(Easing.sin) };
 
 type Direction = 1 | -1;
 
@@ -37,7 +39,7 @@ export function formatRollingCount(count: number, max?: number): string {
  *
  * Going up, a changed digit drops out downwards as its replacement drops in
  * from above; going down, they rise. Digits that stay the same don't move.
- * 150ms, easing in and out, on the UI thread. The count appears without
+ * `DURATION.fast`, easing in and out, on the UI thread. The count appears without
  * rolling, and with Reduce Motion on, it changes in place.
  *
  * Laid out from its start, so a digit keeps its place while those after it

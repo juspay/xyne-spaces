@@ -13,8 +13,6 @@ import {
   PULL_REQUEST_INNER_GAP,
   PULL_REQUEST_INNER_PADDING,
   PULL_REQUEST_INNER_RADIUS,
-  PULL_REQUEST_META_LINE_HEIGHT,
-  PULL_REQUEST_TITLE_LINE_HEIGHT,
   PULL_REQUEST_TITLE_MAX_LINES,
 } from '../../constants/message-rows';
 import { pullRequestCardModel, type PullRequestRef } from '../../model/pull-request';
@@ -64,17 +62,12 @@ export const PullRequestCard = memo(function PullRequestCard({
       accessibilityLabel={`Pull request ${model.subtitle}, ${model.title}`}
     >
       <Text
-        className='text-[16px] font-medium tracking-[-0.24px] text-spaces-foreground'
-        style={{ lineHeight: PULL_REQUEST_TITLE_LINE_HEIGHT }}
+        className='text-h4 font-spaces-medium text-spaces-foreground'
         numberOfLines={PULL_REQUEST_TITLE_MAX_LINES}
       >
         {model.title}
       </Text>
-      <Text
-        className='text-[12px] text-spaces-subtle'
-        style={{ lineHeight: PULL_REQUEST_META_LINE_HEIGHT }}
-        numberOfLines={1}
-      >
+      <Text className='text-body-xs font-spaces-normal text-spaces-subtle' numberOfLines={1}>
         {model.subtitle}
       </Text>
     </MessageCardFrame>

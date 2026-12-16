@@ -1,6 +1,7 @@
 import type { ReactElement, ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { cn } from '@/src/utils/cn';
 import { haptics } from '@/src/utils/haptics';
 
 /** The picture at a row's start: a thumbnail, a face, a letter or a file's tile. */
@@ -45,14 +46,14 @@ export function ListLine({
           void haptics.buttonTap();
           onPress();
         }}
-        className='min-w-0 flex-1 flex-row active:opacity-60'
+        className='min-w-0 flex-1 flex-row active:opacity-pressed'
         style={[styles.line, alignTop ? styles.top : styles.centre]}
       >
         <View style={styles.leading}>{leading}</View>
         <View className='min-w-0 flex-1'>
           <Text
             numberOfLines={1}
-            className={`text-[16px] leading-[22px] text-spaces-foreground ${strong ? 'font-semibold' : ''}`}
+            className={cn('text-h4 text-spaces-foreground', strong && 'font-spaces-semibold')}
           >
             {title}
           </Text>
@@ -73,7 +74,7 @@ export function ListLineDetail({
   lines?: number;
 }): ReactElement {
   return (
-    <Text numberOfLines={lines} className='text-[14px] leading-5 text-spaces-subtle'>
+    <Text numberOfLines={lines} className='text-body-sm font-spaces-normal text-spaces-subtle'>
       {children}
     </Text>
   );

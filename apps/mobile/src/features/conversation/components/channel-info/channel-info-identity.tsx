@@ -19,7 +19,6 @@ import { haptics } from '@/src/utils/haptics';
 import {
   CHANNEL_INFO_DESCRIPTION_GAP,
   CHANNEL_INFO_DESCRIPTION_INSET_X,
-  CHANNEL_INFO_DESCRIPTION_LINE_HEIGHT,
   CHANNEL_INFO_DESCRIPTION_MAX_LINES,
   CHANNEL_INFO_FACE_SIZE,
   CHANNEL_INFO_NAME_INSET_X,
@@ -154,7 +153,7 @@ export function ChannelInfoIdentity({
           void haptics.buttonTap();
           onOpenAvatar();
         }}
-        className='active:opacity-80'
+        className='active:opacity-pressed'
       >
         <PersonFace
           userId={dmUserId}
@@ -193,7 +192,7 @@ export function ChannelInfoIdentity({
         <Text
           accessibilityRole='header'
           numberOfLines={1}
-          className='text-[20px] font-bold tracking-[-0.3px] text-spaces-foreground'
+          className='text-h2 font-spaces-bold text-spaces-foreground'
           style={styles.name}
         >
           {name}
@@ -209,7 +208,7 @@ export function ChannelInfoIdentity({
             entering={SUBTITLE_IN}
             exiting={SUBTITLE_OUT}
             numberOfLines={1}
-            className='text-[14px] text-spaces-muted'
+            className='text-body-sm font-spaces-normal text-spaces-muted'
             style={styles.subtitle}
           >
             {subtitle}
@@ -233,8 +232,7 @@ export function ChannelInfoIdentity({
         >
           <Text
             numberOfLines={CHANNEL_INFO_DESCRIPTION_MAX_LINES}
-            className='text-[15px] text-spaces-foreground'
-            style={styles.descriptionText}
+            className='text-center text-body-sm font-spaces-normal text-spaces-foreground'
           >
             {description}
           </Text>
@@ -285,6 +283,7 @@ const styles = StyleSheet.create({
     right: CHANNEL_INFO_NAME_INSET_X,
     alignItems: 'center',
   },
+  // The name and the line under it keep the boxes the fold's positions are worked out for.
   name: { lineHeight: CHANNEL_INFO_NAME_LINE_HEIGHT },
   subtitleLine: { height: CHANNEL_INFO_SUBTITLE_LINE_HEIGHT },
   description: {
@@ -292,7 +291,6 @@ const styles = StyleSheet.create({
     left: CHANNEL_INFO_DESCRIPTION_INSET_X,
     right: CHANNEL_INFO_DESCRIPTION_INSET_X,
   },
-  descriptionText: { textAlign: 'center', lineHeight: CHANNEL_INFO_DESCRIPTION_LINE_HEIGHT },
   // Laid over each other, so the old line leaves as the new one arrives.
   subtitle: {
     position: 'absolute',

@@ -12,7 +12,6 @@ import {
   SECTION_CHEVRON_SIZE,
   SECTION_MORE_ICON_SIZE,
   SECTION_HEADER_HEIGHT,
-  SECTION_TITLE_SIZE,
   SECTION_TOGGLE_MS,
 } from '../constants';
 import { useChannelActions } from '../hooks/use-channel-actions';
@@ -58,11 +57,7 @@ function Header({ group }: { group: ChannelGroup }): ReactElement {
   }));
 
   const title = (
-    <Text
-      numberOfLines={1}
-      style={{ fontSize: SECTION_TITLE_SIZE, fontWeight: '500' }}
-      className='shrink text-spaces-muted'
-    >
+    <Text numberOfLines={1} className='shrink text-body-sm font-spaces-medium text-spaces-muted'>
       {group.title}
     </Text>
   );

@@ -4,7 +4,7 @@ import type { ReactElement } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
-import { cssVar } from '@/src/design-system';
+import { ICON_SIZE, RADIUS, cssVar } from '@/src/design-system';
 
 import { LIST_LINE_LEADING } from './list-line';
 
@@ -36,18 +36,15 @@ export function LetterTile({
           contentFit='contain'
         />
       ) : Icon ? (
-        <Icon size={22} color={subtle} strokeWidth={1.75} />
+        <Icon size={ICON_SIZE.lg} color={subtle} strokeWidth={1.75} />
       ) : (
-        <Text className='text-spaces-subtle' style={styles.letter}>
-          {letter}
-        </Text>
+        <Text className='text-h1 font-spaces-normal text-spaces-subtle'>{letter}</Text>
       )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  tile: { width: LIST_LINE_LEADING, height: LIST_LINE_LEADING, borderRadius: 8 },
+  tile: { width: LIST_LINE_LEADING, height: LIST_LINE_LEADING, borderRadius: RADIUS.lg },
   image: { width: 24, height: 24 },
-  letter: { fontSize: 26, lineHeight: 30, fontWeight: '300' },
 });

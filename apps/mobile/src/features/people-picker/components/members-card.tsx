@@ -4,7 +4,7 @@ import { useMemo, type ReactElement } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
-import { cssVar } from '@/src/design-system';
+import { ICON_SIZE, cssVar } from '@/src/design-system';
 import {
   SettingsCard,
   SettingsIconTile,
@@ -63,11 +63,14 @@ function MemberRow({ id, onRemove }: { id: string; onRemove: (id: string) => voi
     <View style={styles.row}>
       <Avatar userIds={userIds} size={AVATAR_SIZE} />
       <View style={styles.text}>
-        <Text numberOfLines={1} className='text-[16px] text-spaces-foreground'>
+        <Text numberOfLines={1} className='text-h4 font-spaces-normal text-spaces-foreground'>
           {name}
         </Text>
         {person?.email ? (
-          <Text numberOfLines={1} className='mt-0.5 text-[13px] text-spaces-muted'>
+          <Text
+            numberOfLines={1}
+            className='mt-0.5 text-body-xs font-spaces-normal text-spaces-muted'
+          >
             {person.email}
           </Text>
         ) : null}
@@ -80,9 +83,9 @@ function MemberRow({ id, onRemove }: { id: string; onRemove: (id: string) => voi
           void haptics.selection();
           onRemove(id);
         }}
-        className='h-8 w-8 items-center justify-center rounded-full active:opacity-60'
+        className='h-8 w-8 items-center justify-center rounded-full active:opacity-pressed'
       >
-        <X size={18} color={muted} strokeWidth={2.2} />
+        <X size={ICON_SIZE.md} color={muted} strokeWidth={2.2} />
       </Pressable>
     </View>
   );

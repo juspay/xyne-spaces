@@ -14,7 +14,7 @@ import {
   THREAD_STRIP_PADDING,
   THREAD_STRIP_RADIUS,
 } from '../constants/conversation';
-import { FIXED_ROW_MAX_FONT_SCALE, ROW_SHADOW } from '../constants/interaction';
+import { FIXED_ROW_MAX_FONT_SCALE } from '../constants/interaction';
 import { useNow } from '../hooks/use-now';
 import { useSelfFace } from '../hooks/use-self-face';
 import { formatShortRelative } from '../model/message-time';
@@ -23,7 +23,6 @@ import { useConversationPalette } from './conversation-palette';
 import { OverlappingAvatars } from './overlapping-avatars';
 
 const STRIP_STYLE = {
-  boxShadow: ROW_SHADOW,
   height: THREAD_STRIP_HEIGHT,
   borderRadius: THREAD_STRIP_RADIUS,
   paddingHorizontal: THREAD_STRIP_PADDING,
@@ -60,7 +59,7 @@ export const ThreadStrip = memo(function ThreadStrip({
       accessibilityRole='button'
       accessibilityLabel={`Open thread, ${replyCountLabel(count)}`}
       onPress={onPress}
-      className='flex-row items-center border border-spaces-border bg-spaces-background'
+      className='flex-row items-center border border-spaces-border bg-spaces-background shadow-spaces-surface'
       style={STRIP_STYLE}
     >
       {repliers.length > 0 ? (
@@ -73,7 +72,7 @@ export const ThreadStrip = memo(function ThreadStrip({
       ) : null}
       {/* The row estimates and the thread hook count on the strip's height, so its words grow only so far. */}
       <Text
-        className='flex-1 text-[14px] leading-5 tracking-[-0.14px] text-spaces-muted'
+        className='flex-1 text-body-sm font-spaces-normal text-spaces-muted'
         numberOfLines={1}
         maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
       >
@@ -81,7 +80,7 @@ export const ThreadStrip = memo(function ThreadStrip({
       </Text>
       {time ? (
         <Text
-          className='text-[14px] leading-5 tracking-[-0.14px] text-spaces-subtle'
+          className='text-body-sm font-spaces-normal text-spaces-subtle'
           maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
         >
           {time}

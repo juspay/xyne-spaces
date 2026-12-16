@@ -65,8 +65,8 @@ export function IconButton({
       onPressIn={() => void haptics.buttonTap()}
       onPress={onPress}
       className={cn(
-        'items-center justify-center rounded-full active:opacity-60',
-        disabled && 'opacity-40',
+        'items-center justify-center rounded-full active:opacity-pressed',
+        disabled && 'opacity-disabled',
         className,
       )}
       style={style}

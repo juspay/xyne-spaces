@@ -2,6 +2,7 @@ import { Image } from 'expo-image';
 import { memo, useCallback, useState, type ReactElement } from 'react';
 import { Platform, Text, View, type ViewStyle } from 'react-native';
 
+import { FONTS, white } from '@/src/design-system';
 import { getAvatarAccentColor, useUserSnapshot } from '@/src/components/ui/avatar/avatar.utils';
 import { forgetProfilePictureUri, useProfilePictureUri } from '@/src/hooks/useProfilePictureUri';
 
@@ -85,9 +86,9 @@ export const AvatarFace = memo(function AvatarFace({
       ) : hasDisplayName ? (
         <Text
           style={{
-            color: '#ffffff',
+            color: white[100],
             fontSize: Math.max(10, Math.round(size * 0.36)),
-            fontWeight: '600',
+            fontFamily: FONTS.semibold,
             letterSpacing: 0.2,
           }}
         >

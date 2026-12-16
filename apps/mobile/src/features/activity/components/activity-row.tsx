@@ -20,19 +20,12 @@ import { haptics } from '@/src/utils/haptics';
 import { mutators } from '@/src/zero/mutators';
 
 import {
-  ACTIVITY_ACTOR_LINE_HEIGHT,
-  ACTIVITY_ACTOR_SIZE,
   ACTIVITY_AVATAR_SIZE,
   ACTIVITY_BADGE_OFFSET,
   ACTIVITY_BODY_GAP,
-  ACTIVITY_BODY_LINE_HEIGHT,
-  ACTIVITY_BODY_SIZE,
-  ACTIVITY_CHIP_SIZE,
   ACTIVITY_ROW_PADDING_X,
   ACTIVITY_ROW_PADDING_Y,
   ACTIVITY_SUMMARY_LINE_HEIGHT,
-  ACTIVITY_SUMMARY_SIZE,
-  ACTIVITY_TIME_SIZE,
 } from '../constants';
 import type { ActivityRowData } from '../model/row';
 import { openActivityTarget } from '../presentation/openActivityTarget';
@@ -93,8 +86,10 @@ function Actor(): ReactElement {
   return (
     <Text
       numberOfLines={1}
-      style={{ fontSize: ACTIVITY_ACTOR_SIZE, lineHeight: ACTIVITY_ACTOR_LINE_HEIGHT }}
-      className={cn('flex-1 text-spaces-foreground', isUnread ? 'font-semibold' : 'font-medium')}
+      className={cn(
+        'flex-1 text-h4 text-spaces-foreground',
+        isUnread ? 'font-spaces-semibold' : 'font-spaces-medium',
+      )}
     >
       {name ?? ''}
     </Text>
@@ -112,7 +107,7 @@ function Time(): ReactElement {
   const todayStart = useValue(todayStart$);
 
   return (
-    <Text style={{ fontSize: ACTIVITY_TIME_SIZE }} className='text-spaces-muted'>
+    <Text className='text-body-xs font-spaces-normal text-spaces-muted'>
       {formatDmTimestamp(timeMs ?? 0, todayStart)}
     </Text>
   );
@@ -136,11 +131,7 @@ function Summary(): ReactElement {
       className='flex-row items-center gap-1.5'
       style={{ height: ACTIVITY_SUMMARY_LINE_HEIGHT }}
     >
-      <Text
-        numberOfLines={1}
-        style={{ fontSize: ACTIVITY_SUMMARY_SIZE }}
-        className='shrink text-spaces-muted'
-      >
+      <Text numberOfLines={1} className='shrink text-body-sm font-spaces-normal text-spaces-muted'>
         {verb ?? ''}
       </Text>
       {label !== null ? (
@@ -150,11 +141,7 @@ function Summary(): ReactElement {
             isUnread ? 'bg-spaces-accent/14' : 'bg-spaces-surface',
           )}
         >
-          <Text
-            numberOfLines={1}
-            style={{ fontSize: ACTIVITY_CHIP_SIZE, lineHeight: ACTIVITY_SUMMARY_LINE_HEIGHT - 4 }}
-            className='text-spaces-muted'
-          >
+          <Text numberOfLines={1} className='text-body-sm font-spaces-normal text-spaces-muted'>
             {label}
           </Text>
         </View>
@@ -187,8 +174,7 @@ function Body(): ReactElement | null {
         <Text
           numberOfLines={2}
           ellipsizeMode='tail'
-          style={{ fontSize: ACTIVITY_BODY_SIZE, lineHeight: ACTIVITY_BODY_LINE_HEIGHT }}
-          className='text-spaces-foreground'
+          className='text-body font-spaces-normal text-spaces-foreground'
         >
           {body.text}
         </Text>

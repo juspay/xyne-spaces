@@ -10,14 +10,12 @@ import {
   FILE_CARD_MIN_HEIGHT,
   FILE_CARD_PADDING,
   FILE_CARD_RADIUS,
-  FILE_CARD_SHADOW,
   FILE_CARD_TEXT_GAP,
 } from '../../constants/message-rows';
 import { fileCardSubtitle } from '../../model/composer-attachments';
 import { useConversationPalette } from '../conversation-palette';
 
 const CARD_STYLE = {
-  boxShadow: FILE_CARD_SHADOW,
   minHeight: FILE_CARD_MIN_HEIGHT,
   borderRadius: FILE_CARD_RADIUS,
   padding: FILE_CARD_PADDING,
@@ -54,23 +52,23 @@ export const FileCard = memo(function FileCard({
       accessibilityRole='button'
       accessibilityLabel={`Open ${fileName}`}
       onPress={handlePress}
-      className='flex-row items-center border border-spaces-border bg-spaces-background'
+      className='flex-row items-center border border-spaces-border bg-spaces-background shadow-spaces-surface'
       style={CARD_STYLE}
     >
       <File size={FILE_CARD_ICON_SIZE} color={muted} />
       <View className='min-w-0 flex-1' style={TEXT_STYLE}>
         <Text
-          className='text-[14px] font-medium leading-[18px] tracking-[-0.14px] text-spaces-foreground'
+          className='text-body-sm font-spaces-medium text-spaces-foreground'
           numberOfLines={1}
           ellipsizeMode='middle'
         >
           {fileName}
         </Text>
-        <Text className='text-[12px] leading-4 text-spaces-subtle' numberOfLines={1}>
+        <Text className='text-body-xs font-spaces-normal text-spaces-subtle' numberOfLines={1}>
           {fileCardSubtitle(typeLabel, sizeBytes, senderName)}
         </Text>
       </View>
-      <Text className='text-[12px] leading-4 text-spaces-subtle'>{timeLabel}</Text>
+      <Text className='text-body-xs font-spaces-normal text-spaces-subtle'>{timeLabel}</Text>
       <ChevronRight size={FILE_CARD_CHEVRON_SIZE} color={subtle} />
     </Pressable>
   );

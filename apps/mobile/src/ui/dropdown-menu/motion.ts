@@ -1,4 +1,5 @@
 import {
+  GLASS_HANDOFF,
   CLOSE_HEIGHT,
   CLOSE_WIDTH,
   CLOSE_WOBBLE,
@@ -72,6 +73,16 @@ export function settleWobbleAt(t: number, opening: boolean, from: number): numbe
     Math.exp(-since / CLOSE_WOBBLE.decay) *
     Math.sin((2 * Math.PI * since) / CLOSE_WOBBLE.period)
   );
+}
+
+/**
+ * Whether the menu has taken over from the real trigger: at once when it
+ * closes or reopens mid-way, and on an open from rest once its glass has had
+ * time to draw.
+ */
+export function glassHandedOver(t: number, opening: boolean, from: number): boolean {
+  'worklet';
+  return !opening || from > 0 || t >= GLASS_HANDOFF;
 }
 
 /** How long the clock runs for an open, and for a close including the settle. */

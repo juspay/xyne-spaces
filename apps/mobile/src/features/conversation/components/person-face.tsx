@@ -93,7 +93,7 @@ export function InitialsTile({
       {/* Someone without a name is the bare colour; you without one read "?". */}
       {!color || name.trim().length > 0 ? (
         <Text
-          className={`font-semibold ${color ? 'text-white' : 'text-spaces-accent-foreground'}`}
+          className={`font-spaces-semibold ${color ? 'text-white' : 'text-spaces-accent-foreground'}`}
           style={{ fontSize, ...(letterSpacing === undefined ? {} : { letterSpacing }) }}
         >
           {initialsOf(name)}

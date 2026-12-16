@@ -30,14 +30,15 @@ export function DeleteSectionView(): ReactElement {
       <BackHeader title='Delete section' onBack={goBack} />
 
       <View className='px-1'>
-        <Text className='pb-3 text-[20px] font-semibold text-spaces-foreground'>
+        <Text className='pb-3 text-h2 font-spaces-semibold text-spaces-foreground'>
           Delete this section?
         </Text>
-        <Text className='pb-3 text-[15px] leading-[22px] text-spaces-foreground'>
-          Any channels you added to <Text className='font-semibold'>{section?.name ?? ''}</Text>{' '}
-          will move back to the Channels list.
+        <Text className='pb-3 text-body font-spaces-normal text-spaces-foreground'>
+          Any channels you added to{' '}
+          <Text className='font-spaces-semibold'>{section?.name ?? ''}</Text> will move back to the
+          Channels list.
         </Text>
-        <Text className='text-[15px] leading-[22px] text-spaces-muted'>
+        <Text className='text-body font-spaces-normal text-spaces-muted'>
           Don&apos;t worry — deleting this section won&apos;t remove you from any channels.
         </Text>
       </View>

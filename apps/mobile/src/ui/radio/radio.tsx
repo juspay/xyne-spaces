@@ -8,14 +8,15 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import Svg, { Circle } from 'react-native-svg';
-import { useCSSVariable, useUniwind } from 'uniwind';
+import { useCSSVariable } from 'uniwind';
+
+import { DURATION, cssVar } from '@/src/design-system';
 
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
 const DEFAULT_SIZE = 20;
-const RESTING_COLOR = { light: '#B3B3B3', dark: '#606060' } as const;
 
-const SELECT_TIMING = { duration: 200, easing: Easing.inOut(Easing.sin) };
+const SELECT_TIMING = { duration: DURATION.normal, easing: Easing.inOut(Easing.sin) };
 
 const RING_WIDTH = 2;
 /** How far in the ring's centre line sits from the edge, at rest; it draws in one more as it fills. */
@@ -25,7 +26,7 @@ export type RadioProps = {
   checked: boolean;
   /** The ring's outer diameter. Default 20. */
   size?: number;
-  /** The ring, and the fill while unchecked. */
+  /** The ring, and the fill while unchecked. Default: the theme's subtle colour. */
   color?: string;
   /** The ring and the dot once checked. Default: the theme accent. */
   checkedColor?: string;
@@ -35,7 +36,7 @@ export type RadioProps = {
 /**
  * A radio's circle: a ring, with a dot inside once chosen.
  *
- * One progress runs 0 → 1 over 200ms, easing in and out, on the UI thread. In
+ * One progress runs 0 → 1 over `DURATION.normal`, easing in and out, on the UI thread. In
  * its first half the ring fills in from its edge until it is a solid disc; in
  * its second the disc hollows back out to a dot while it turns the checked
  * colour. Unchecking plays it backwards, and a change part way turns round
@@ -52,9 +53,9 @@ export function Radio({
   checkedColor,
   style,
 }: RadioProps): ReactElement {
-  const { theme } = useUniwind();
   const accent = useCSSVariable('--color-spaces-accent') as string;
-  const resting = color ?? RESTING_COLOR[theme === 'dark' ? 'dark' : 'light'];
+  const subtle = useCSSVariable(cssVar('subtle')) as string;
+  const resting = color ?? subtle;
   const chosen = checkedColor ?? accent;
 
   const progress = useSharedValue(checked ? 1 : 0);

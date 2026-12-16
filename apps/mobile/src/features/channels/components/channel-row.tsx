@@ -19,16 +19,13 @@ import {
   CHANNEL_BADGE_GAP,
   CHANNEL_BADGE_PADDING_X,
   CHANNEL_BADGE_SIZE,
-  CHANNEL_BADGE_TEXT_SIZE,
   CHANNEL_ICON_GAP,
   CHANNEL_ICON_GLYPH,
   CHANNEL_ICON_SLOT,
   CHANNEL_META_ICON_SIZE,
   CHANNEL_META_TOP,
-  CHANNEL_NAME_SIZE,
   CHANNEL_ROW_HEIGHT,
   CHANNEL_ROW_PADDING_X,
-  CHANNEL_TIMESTAMP_SIZE,
 } from '../constants';
 import { channelRow$ } from '../state/rows-store';
 import { ChannelRowMenu } from './channel-row-menu';
@@ -61,11 +58,11 @@ function Name({ id }: { id: string }): ReactElement {
   return (
     <Text
       numberOfLines={1}
-      style={{ fontSize: CHANNEL_NAME_SIZE }}
       className={cn(
+        'text-h4',
         hasUnread === true
-          ? 'font-semibold text-spaces-foreground'
-          : 'font-medium text-spaces-muted',
+          ? 'font-spaces-semibold text-spaces-foreground'
+          : 'font-spaces-medium text-spaces-muted',
       )}
     >
       {name ?? ''}
@@ -86,8 +83,10 @@ function Timestamp({ id }: { id: string }): ReactElement {
 
   return (
     <Text
-      style={{ fontSize: CHANNEL_TIMESTAMP_SIZE }}
-      className={cn(isUnread ? 'font-semibold text-spaces-accent' : 'text-spaces-muted')}
+      className={cn(
+        'text-body-xs font-spaces-normal',
+        isUnread ? 'font-spaces-semibold text-spaces-accent' : 'text-spaces-muted',
+      )}
     >
       {formatDmTimestamp(activityAt ?? 0, todayStart)}
     </Text>
@@ -120,10 +119,7 @@ function UnreadBadge({ id }: { id: string }): ReactElement | null {
         paddingHorizontal: CHANNEL_BADGE_PADDING_X,
       }}
     >
-      <Text
-        style={{ fontSize: CHANNEL_BADGE_TEXT_SIZE }}
-        className='font-semibold text-spaces-accent-foreground'
-      >
+      <Text className='text-body-xs font-spaces-semibold text-spaces-accent-foreground'>
         {formatCountLabel(count)}
       </Text>
     </View>

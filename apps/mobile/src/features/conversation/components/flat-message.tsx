@@ -491,7 +491,7 @@ function FlatMessageLayout({
             {hasAttachments ? <MessageAttachments /> : null}
             {paintRow.allAttachmentsDeleted ? (
               <Text
-                className='text-[16px] italic leading-5 text-spaces-subtle'
+                className='text-body font-spaces-normal italic text-spaces-subtle'
                 style={EXTRAS_GAP_STYLE}
               >
                 {DELETED_ATTACHMENT_PLACEHOLDER}
