@@ -14,10 +14,13 @@ import type { XyneCtx } from '@/workflowsV2/types';
 import { channelOptions, noOptions, optionsQuery } from '../options';
 import { actorOf, workflowIdOf, workspaceOf } from '../context';
 import { channelIssues } from '../validation';
+import { sealedText, sealedTextField } from '../../../encryption/sealedInput';
 import type { Checked, ConfigIssue } from '../validation';
 
 const CreateCanvasConfigSchema = z.object({
-  title: variableRef(z.string().min(1)),
+  // Canvas.title is sealed, so the worker stores it without reading it. The body is not sealed yet:
+  // building canvas blocks from sealed markdown needs the encryption service (canvas keys, live doc).
+  title: sealedTextField(),
   content: variableRef(z.string()).describe('The canvas body, in markdown'),
   channelId: withOptions(variableRef(z.string())).optional().describe('Channel the canvas belongs to'),
 });
@@ -26,7 +29,8 @@ type CreateCanvasConfig = z.infer<typeof CreateCanvasConfigSchema>;
 const CreateCanvasOutputSchema = z.object({
   canvasId: z.string(),
   canvasUrl: z.string(),
-  title: z.string(),
+  /** The title when it is plain text; left out when it is sealed (the worker cannot read it). */
+  title: z.string().optional(),
 });
 type CreateCanvasOutput = z.infer<typeof CreateCanvasOutputSchema>;
 
@@ -52,7 +56,8 @@ export class CreateCanvasStep extends BaseActionStep<typeof CreateCanvasConfigSc
   async execute(config: CreateCanvasConfig, ctx: StepExecutionContext): Promise<CreateCanvasOutput> {
     const workspaceId = workspaceOf(ctx, this.type);
     const createdBy = await actorOf(ctx, this.type);
-    const title = (config.title as string).trim();
+    const held = await sealedText(config.title, { workspaceId, field: 'title' });
+    const title = typeof held === 'string' ? held.trim() : held;
     const markdown = String(config.content ?? '');
     const channelId = typeof config.channelId === 'string' && config.channelId.trim() ? config.channelId.trim() : null;
 
@@ -100,6 +105,10 @@ export class CreateCanvasStep extends BaseActionStep<typeof CreateCanvasConfigSc
       .addJob({ schema: fileSchema, docId: canvasId, jobType: 'feed', userId: createdBy, app: SubApp.CANVAS, workspaceId })
       .catch((err) => logger.error(`[CREATE_CANVAS] Queuing search indexing for canvas ${canvasId} failed:`, err));
 
-    return { canvasId, canvasUrl: buildWorkspaceCanvasUrl(workspaceId, canvasId), title };
+    return {
+      canvasId,
+      canvasUrl: buildWorkspaceCanvasUrl(workspaceId, canvasId),
+      ...(typeof title === 'string' ? { title } : {}),
+    };
   }
 }

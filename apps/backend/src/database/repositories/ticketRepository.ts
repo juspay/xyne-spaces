@@ -1,7 +1,7 @@
 import { emitDomainEvent } from '@/events/emitDomainEvent';
 import { Prisma } from '@prisma/client';
 import { extractEmailAddress } from '@/utils/email';
-import { CreateTicketRequest, ActivitySource } from '../../types/ticket';
+import { ActivitySource, type CreateTicketData } from '../../types/ticket';
 import { websocketService } from '@/services/websocketService';
 import { buildKanbanCountsSnapshot } from '@/services/tickets/kanbanCountsSnapshotService';
 import { recordTicketTimelineEvent } from '@/services/ticketTimelineEventService';
@@ -60,7 +60,7 @@ async function upsertTicketDescription(
   ticketId: string,
   workspaceId: string,
   channelId: string,
-  description: string,
+  description: string | UnreadableString,
   createdAt: Date,
 ): Promise<void> {
   await db.ticketDescription.upsert({
@@ -165,7 +165,7 @@ export class TicketRepository {
    * @param tx - Optional transaction client for atomic operations
    */
   async createTicket(
-    data: CreateTicketRequest & {
+    data: CreateTicketData & {
       xyneId: string;
       createdBy: string;
       updatedBy: string;

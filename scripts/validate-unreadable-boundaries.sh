@@ -8,6 +8,7 @@ set -euo pipefail
 #   CEK -> DEK + facts   encryption provider transformRequest  zero/encryptedMutation.ts (mutators),
 #                                                                middleware/encryptedRoute.ts (REST),
 #                                                                services/callAi/gatewayLlm.ts (call-AI reply)
+#                                                                workflowsV2/encryption/workflowTransit.ts (workflow run writes)
 #   DEK -> facts         encryption provider deriveFacts        zero/unreadableTransaction.ts (tx.read)
 #   DEK -> new DEK       encryption provider compose            services/encryption/sealedBuilder.ts (composeBatch)
 #   UnreadableString ->  one of five doors, exported by @xyne/spec (core/unreadable-string.ts; reveal()
@@ -61,7 +62,7 @@ apps/backend/src|reveal|word||Decide on facts: the mutator's `facts`, or tx.read
 apps/backend/src|openForZeroWrite|name|zero/unreadableTransaction.ts:1|Door 1, a Zero write: write the value through tx.mutate, which opens it.
 apps/backend/src|openForPrismaWrite|name|database/unreadableLayer.ts:1|Door 2, a Prisma write: write the UnreadableString through db, which opens it.
 apps/backend/src|openForClient|name|framework/unreadableResponse.ts:2,services/websocketService.ts:1,notification-service/channels/mobilePush.ts:1|Door 3, the answer to the client: mark the response field unreadableString() in its contract, or send a socket event through openForSocket.
-apps/backend/src|openForEncryptionService|name|services/encryption/sealedBuilder.ts:3,services/encryption/facts.ts:1|Door 4, the encryption service: build the value with composeSafe(), or ask for facts with tx.read / readFacts.
+apps/backend/src|openForEncryptionService|name|services/encryption/sealedBuilder.ts:3,services/encryption/facts.ts:1,workflowsV2/encryption/workflowTransit.ts:1|Door 4, the encryption service: build the value with composeSafe(), or ask for facts with tx.read / readFacts.
 apps/backend/src|openForEgress|name|services/encryption/egress.ts:2,vespa/indexText.ts:1|Door 5, a request to another service: send it with sendExternal() (services/encryption/egress.ts); a search document field through textForIndex.
 apps/backend/src|unwrapColumns|name|zero/unreadableTransaction.ts:2,database/unreadableLayer.ts:1|Opens a row at a database write door: write through tx.mutate or db instead.
 apps/backend/src|unwrapForWrite|name|zero/unreadableTransaction.ts:2,api/ysweet/ysweet.controller.ts:1|Opens a row at the Zero write door: write through tx.mutate instead. (ysweet.controller.ts: canvas/open stores the title it opens here; to move to a db write of the UnreadableString.)
@@ -70,7 +71,11 @@ apps/backend/src|openEventField|name|framework/unreadableResponse.ts:1,controlle
 apps/backend/src|openMarkedFields|name|framework/unreadableResponse.ts:2,framework/unreadableEvent.ts:1|Opens the fields a schema marks at door 3, for an answer or an event. Publish an event through eventForWire (framework/unreadableEvent.ts) with its contract from @xyne/spec.
 apps/backend/src|textForIndex|name|vespa/indexText.ts:3,zero/vespa-injection/core/mapper.ts:17|Opens a search document field at door 5. Only the Vespa mapper builds search documents.
 apps/backend/src|encryptedSummaries|name|vespa/src/client/vespaClient.ts:2,api/vespa-search/claw/claw.controller.ts:1|Asks the encryption gateway for a search's hits as workspace-key ciphertext (X-Vespa-Summaries: encrypted). Only the Claw routes read Vespa hits as they are and re-encrypt them for Claw; every other search keeps hashed values and refills from Postgres.
-apps/backend/src|transformRequest|member|zero/encryptedMutation.ts:1,middleware/encryptedRoute.ts:1,services/callAi/gatewayLlm.ts:2|A mutator gets its args transformed by defineContractMutator (encryptedMutation.ts); a REST route by encryptedRoute().
+apps/backend/src|transformRequest|member|zero/encryptedMutation.ts:1,middleware/encryptedRoute.ts:1,services/callAi/gatewayLlm.ts:2,workflowsV2/encryption/workflowTransit.ts:1|A mutator gets its args transformed by defineContractMutator (encryptedMutation.ts); a REST route by encryptedRoute().
+apps/backend/src/workflowsV2|openFor[A-Z][A-Za-z]*|name|encryption/workflowTransit.ts:3|The workflow worker never opens content: a step carries it sealed (encryption/sealedInput.ts) and hands text work to the encryption service (compose, facts). workflowTransit.ts holds the secrets vault's opening only.
+apps/backend/src/workflowsV2|transformResponse|member|encryption/workflowTransit.ts:1|The workflow worker never opens content: a step carries it sealed (encryption/sealedInput.ts). Only the secrets vault opens a value (openStoredValue).
+apps/backend/src/workflowsV2|decryptBatch|member||The workflow worker never decrypts: a step carries content sealed (encryption/sealedInput.ts).
+apps/backend/src|openStoredValue|name|workflowsV2/encryption/workflowTransit.ts:1,services/secretsVault/genericEncryptionAdapter.ts:1|Opens a value on the workflow worker's lane: only the secrets vault may (a secret is a credential, not content). Steps carry content sealed (workflowsV2/encryption/sealedInput.ts).
 apps/backend/src|deriveFacts|member|services/encryption/facts.ts:1|Ask for the facts with tx.read(query, { <column>: { <fact>: derive.<fact> } }).
 apps/backend/src|compose|member|services/encryption/sealedBuilder.ts:1|Build the value with composeSafe() from services/encryption/sealedBuilder.ts.
 apps/backend/src|matchKeywords|member|services/encryption/sealedBuilder.ts:1|Match a sealed message's keywords with matchKeywordsSafe() from services/encryption/sealedBuilder.ts.

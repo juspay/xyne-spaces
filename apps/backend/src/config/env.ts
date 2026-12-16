@@ -370,6 +370,13 @@ const envSchema = Joi.object({
   WORKFLOWS_WORKER_CONCURRENCY: Joi.number().integer().min(1).default(3),
   WORKFLOWS_LOCK_DURATION_MS: Joi.number().integer().min(60_000).default(15 * 60 * 1000),
   WORKFLOWS_BASE_URL: Joi.string().allow('').default(''),
+  // The workflow worker's pinned P-256 key in the encryption service (PROXY_WORKFLOW_CLIENT_KEYS
+  // there holds its public half): "<version>:<hex private scalar>". Its writes are sealed with it,
+  // and a secrets-vault value comes back encrypted to it; workspace content is never opened.
+  WORKFLOW_TRANSIT_CLIENT_KEY: Joi.string().allow('').default(''),
+  // The encryption service's proxy lane server public keys (PROXY_TRANSIT_SERVER_KEYS there):
+  // "<version>:<base64 uncompressed P-256 point>", comma separated.
+  WORKFLOW_PROXY_SERVER_KEYS: Joi.string().allow('').default(''),
   // Code execution for workflows (CODE step, run_code): each run in a fresh Kata sandbox via
   // xyne-claw-auth → xyne-claw (XYNE_CLAW_AUTH_URL / INTERNAL_S2S_KEY). Set it on the process that
   // runs workflow steps (the workflows worker). Off: CODE steps fail closed.
@@ -1406,6 +1413,8 @@ export const config = {
     workerConcurrency: envVars.WORKFLOWS_WORKER_CONCURRENCY as number,
     lockDurationMs: envVars.WORKFLOWS_LOCK_DURATION_MS as number,
     baseUrl: (envVars.WORKFLOWS_BASE_URL || envVars.BACKEND_URL) as string,
+    transitClientKey: envVars.WORKFLOW_TRANSIT_CLIENT_KEY as string,
+    proxyServerKeys: envVars.WORKFLOW_PROXY_SERVER_KEYS as string,
     sandboxEnabled: envVars.ENABLE_WORKFLOWS_SANDBOX as boolean,
     conversationalFlow: {
       workerEnabled: envVars.ENABLE_CONVERSATIONAL_FLOW_WORKER as boolean,

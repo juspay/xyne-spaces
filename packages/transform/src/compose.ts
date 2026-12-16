@@ -24,6 +24,7 @@ import { buildCallSummary } from './utils/callSummary.js';
 import { blocksToMarkdown, docOf, getServerEditor, rebuildDocDiff, replaceBodyDiff, YSWEET_XML_FRAGMENT } from './utils/canvas.js';
 import { canonicalBlocks } from './utils/canonicalBlocks.js';
 import { buildKeywordMatches, buildNotificationPreview } from './utils/notificationPreview.js';
+import { fillWorkflowText } from './utils/workflowText.js';
 import { type MessageType } from '@xyne/spec';
 import { COMPOSE_TEMPLATES, UnreadableString, isComposeTemplateName, type ComposeTemplate, type ComposeTemplateName } from '@xyne/spec';
 import type { z } from 'zod';
@@ -283,6 +284,7 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
     const clipped = text.length > inputs.max ? `${text.slice(0, inputs.max)}…` : text;
     return inputs.form === 'clip' ? clipped : clipped.replace(/"{3,}/g, '"').replace(/`/g, "'");
   },
+  workflowText: inputs => fillWorkflowText(inputs.template as unknown as string, inputs.values as unknown as { name: string; value: string | null }[]),
   promptText: inputs => {
     let text = inputs.text as unknown as string;
     if (inputs.trim) text = text.trim();

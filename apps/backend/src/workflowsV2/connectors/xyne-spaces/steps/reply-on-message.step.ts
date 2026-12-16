@@ -10,11 +10,13 @@ import { buildUserQueryContext } from '@/utils/queryContext';
 import { repositories } from '@/database/repositories';
 import { workspaceOf } from '../context';
 import { conversationIssues } from '../validation';
+import { sealedText, sealedTextField } from '../../../encryption/sealedInput';
 import type { Checked, ConfigIssue } from '../validation';
 
 const ReplyOnMessageConfigSchema = z.object({
   conversationId: variableRef(z.string().min(1)),
-  content: variableRef(z.string().min(1)),
+  // The reply's text: sealed in the definition, so the worker posts it without reading it.
+  content: sealedTextField(),
 });
 
 const ReplyOnMessageOutputSchema = z.object({
@@ -54,11 +56,14 @@ export class ReplyOnMessageStep extends BaseActionStep<
     const conversation = await repositories.conversations.findByIdAndWorkspace(config.conversationId as string, workspaceId);
     if (!conversation) throw new Error(`Conversation ${String(config.conversationId)} not found`);
     const senderId = await getAutomationsBotUserId(workspaceOf(ctx, this.type));
+    // Sealed text goes in as an UnreadableString: conversationService stores it as it is and
+    // takes mentions and emojis from its facts (encryption service), never from the text.
+    const content = await sealedText(config.content, { workspaceId, field: 'content' });
 
     const result = await conversationService.addMessageToConversation({
       conversationId: config.conversationId as string,
       userId: senderId,
-      content: config.content as string,
+      content,
       msgType: MessageType.BOT,
       isBot: true,
       metadata: { contentFormat: 'markdown' },

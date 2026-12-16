@@ -27,6 +27,7 @@ import {
 import { initWorkflows, persistence } from '@/workflowsV2/runtime';
 import { BullSchedulerAdapter } from '@/workflowsV2/adapters/scheduler';
 import { DEFAULT_CRON_TIMEZONE } from '@/workflowsV2/constants';
+import { assertWorkflowTransitConfigured, runAsWorkflowJob } from '@/workflowsV2/encryption/workflowTransit';
 
 const CONCURRENCY = config.workflows.workerConcurrency;
 
@@ -43,6 +44,9 @@ class WorkflowsWorker {
 
   async start(): Promise<void> {
     if (this.isStarted) return;
+
+    // A worker that cannot open what it reads must not take jobs.
+    assertWorkflowTransitConfigured();
 
     await initWorkflows();
 
@@ -107,7 +111,10 @@ class WorkflowsWorker {
       );
     }
 
-    const result = await runExecutionUnderServiceActor(executionId, workspaceId);
+    // On the worker's own lane (workflowTransit.ts): stored data reaches the run as ciphertext and is
+    // never decrypted (only a secrets-vault value opens); writes are sealed on the lane. No
+    // plaintext to or from batch-decrypt/batch-encrypt.
+    const result = await runAsWorkflowJob(() => runExecutionUnderServiceActor(executionId, workspaceId));
     logger.info(
       `[WORKFLOWS-WORKER] execution ${executionId} → ${result.status}` +
         ('reason' in result && result.reason ? ` (${result.reason})` : ''),
@@ -129,7 +136,7 @@ class WorkflowsWorker {
       return;
     }
 
-    const executionId = await runCronTickUnderServiceActor(workflowId, workspaceId);
+    const executionId = await runAsWorkflowJob(() => runCronTickUnderServiceActor(workflowId, workspaceId));
     if (executionId) {
       logger.info(`[WORKFLOWS-WORKER] cron tick for ${workflowId} started ${executionId}`);
     }

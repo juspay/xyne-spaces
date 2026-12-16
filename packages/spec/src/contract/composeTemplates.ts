@@ -717,6 +717,22 @@ export const canvasSealedCallSummaryTemplate = declareComposeTemplate({
   }),
 });
 
+/**
+ * A workflow step's text as its author wrote it, with the run's values put in: `template` is the
+ * author's text (sealed in the workflow definition, so the workflow worker never reads it) and
+ * `values` the run's value for each `{{name}}` in it, sealed or plain, as the engine resolved them
+ * (a list, not a record: the unreadable-input check follows arrays and objects). A name with no
+ * value becomes empty text; when a name is listed twice, the first wins. The result is sealed, like
+ * every compose result.
+ */
+export const workflowTextTemplate = declareComposeTemplate({
+  name: 'workflowText',
+  inputs: z.object({
+    template: unreadableString(),
+    values: z.array(z.object({ name: z.string().min(1), value: z.union([unreadableString(), z.string(), z.null()]) })),
+  }),
+});
+
 /** Every compose template, by name: the names the encryption service and the transformer accept. */
 export const COMPOSE_TEMPLATES = {
   canvasSealedYsweetDoc: canvasSealedYsweetDocTemplate,
@@ -763,6 +779,7 @@ export const COMPOSE_TEMPLATES = {
   callInvitationHtml: callInvitationHtmlTemplate,
   callInvitationIcs: callInvitationIcsTemplate,
   mailMime: mailMimeTemplate,
+  workflowText: workflowTextTemplate,
 } as const;
 
 export type ComposeTemplateName = keyof typeof COMPOSE_TEMPLATES;
