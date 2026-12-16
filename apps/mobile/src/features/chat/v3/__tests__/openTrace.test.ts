@@ -13,16 +13,9 @@ import {
   recordInbound,
   recordOutcome,
   recordTransition,
-  recordWarmDecision,
   shouldSampleOpenTrace,
   summarizeOpenTrace,
 } from '../observability/openTrace';
-import {
-  EMPTY_WARM_TELEMETRY,
-  recordLiveSupersede,
-  recordStoreBytes,
-  recordWarmRead,
-} from '../observability/warmTelemetry';
 
 describe('shouldSampleOpenTrace', (): void => {
   it('always samples dev and beta, and only a small production slice otherwise', (): void => {
@@ -55,13 +48,7 @@ describe('openTrace', (): void => {
       raw: { channelId: 'ch-1', threadId: 'th-1', messageId: 'm-9' },
       sampled: true,
     });
-    trace = recordWarmDecision(trace, {
-      containsTarget: false,
-      fingerprint: '',
-      ageMs: 0,
-      at: 10,
-    });
-    trace = recordTransition(trace, 'resolving', 'loading', 'warmWindowRead', 11);
+    trace = recordTransition(trace, 'resolving', 'loading', 'surfaceResolved', 11);
     trace = recordInbound(trace, 'zero-disconnect', 12);
     trace = recordOutcome(trace, 'error', 6011, { reason: 'timeout', stage: 'loading' });
     const summary = summarizeOpenTrace(trace);
@@ -69,8 +56,7 @@ describe('openTrace', (): void => {
     assert.equal(/entry=notification/.test(summary), true);
     assert.equal(/cold=true/.test(summary), true);
     assert.equal(/m-9/.test(summary), true);
-    assert.equal(/containsTarget=false/.test(summary), true);
-    assert.equal(/resolving->loading\(warmWindowRead\)/.test(summary), true);
+    assert.equal(/resolving->loading\(surfaceResolved\)/.test(summary), true);
     assert.equal(/timeout/.test(summary), true);
     assert.equal(
       trace.events.some(event => event.kind === 'inbound'),
@@ -86,7 +72,7 @@ describe('openTrace', (): void => {
       raw: {},
       sampled: false,
     });
-    const next = recordTransition(quiet, 'resolving', 'placing', 'warmWindowRead', 1);
+    const next = recordTransition(quiet, 'resolving', 'placing', 'surfaceResolved', 1);
     assert.equal(next.events.length, 0);
   });
 });
@@ -109,21 +95,5 @@ describe('heightViolation', (): void => {
     recordHeightViolation(heightViolationFor('row-1', 90, visible, previous));
     assert.deepEqual(takeHeightViolation(), { itemId: 'row-1', previousSize: 72, nextSize: 90 });
     assert.equal(takeHeightViolation(), null);
-  });
-});
-
-describe('warmTelemetry', (): void => {
-  it('counts hits, stale hits, misses, live supersedes, and store size', (): void => {
-    let stats = recordWarmRead(EMPTY_WARM_TELEMETRY, { containsTarget: true, ageMs: 1_000 });
-    stats = recordWarmRead(stats, { containsTarget: true, ageMs: 40_000 });
-    stats = recordWarmRead(stats, { containsTarget: false, ageMs: 0 });
-    stats = recordLiveSupersede(stats);
-    stats = recordStoreBytes(stats, 12_000);
-    assert.equal(stats.reads, 3);
-    assert.equal(stats.hits, 2);
-    assert.equal(stats.staleHits, 1);
-    assert.equal(stats.misses, 1);
-    assert.equal(stats.liveSupersedes, 1);
-    assert.equal(stats.lastStoreBytes, 12_000);
   });
 });

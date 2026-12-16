@@ -12,8 +12,8 @@ export type OpenPathCase = {
 
 /**
  * Every way into a chat. Hint-only `classifyOpen` landing.
- * Resolve still records a frozen unread divider hint; landing is always tail
- * unless the open names a message.
+ * An unread list tap lands `unread` (decided once: divider or newest); every other open
+ * is tail unless it names a message.
  *
  * Open the chat:  tap / share / restore
  * Open a message: notification / activity / deeplink / search / forward / call
@@ -57,7 +57,7 @@ export const OPEN_PATH_CATALOG: readonly OpenPathCase[] = [
     expectedColdStart: true,
   },
 
-  // --- Open the chat: unread (frozen at tap; stale drops later in resolve) ---
+  // --- Open the chat: unread (frozen at tap; a stale cursor drops to tail) ---
   {
     id: 'tap-unread',
     params: {
@@ -69,7 +69,7 @@ export const OPEN_PATH_CATALOG: readonly OpenPathCase[] = [
       unreadLastViewedConversationId: 'conversation-9',
     },
     expectedEntry: 'tap',
-    expectedLandingKind: 'tail',
+    expectedLandingKind: 'unread',
   },
   {
     id: 'tap-unread-without-conversation-id',
@@ -81,7 +81,7 @@ export const OPEN_PATH_CATALOG: readonly OpenPathCase[] = [
       unreadLastViewedAt: '1700000000000',
     },
     expectedEntry: 'tap',
-    expectedLandingKind: 'tail',
+    expectedLandingKind: 'unread',
   },
 
   // --- Open a message: notification ---

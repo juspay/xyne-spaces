@@ -97,14 +97,20 @@ const buildResolvedLocation = ({
 /**
  * Use persisted chat data only when it contains the exact linked message.
  * Cache data is an optimistic display source; the Zero lookup remains the
- * authority whenever this check misses.
+ * authority whenever this check misses. A notification thread already carries
+ * its final identity and never consults the cache.
  */
 export const resolveChatLinkFromCache = (
   intent: ChatLinkOpenIntent,
   cachedThreadConversation: ResolvableConversation | null | undefined,
   cachedChannelConversation?: ResolvableConversation | null | undefined,
 ): ResolvedChatLocation | null => {
-  if (intent.kind !== 'link' || intent.source !== 'deeplink') return null;
+  if (
+    intent.kind !== 'link' ||
+    (intent.source !== 'deeplink' && (intent.source !== 'notification' || !!intent.hint.threadId))
+  ) {
+    return null;
+  }
 
   const hintedConversationId = intent.hint.threadId ?? intent.hint.conversationId;
   if (!hintedConversationId) return null;
@@ -138,6 +144,18 @@ export const resolveChatLinkFromCache = (
   }
 
   return null;
+};
+
+/** Fill a notification's missing cursor from the cached conversation so it opens without the resolver. */
+export const withCachedNotificationCursor = <T extends ChatLinkOpenIntent>(
+  intent: T,
+  cachedChannelConversation: ResolvableConversation | null | undefined,
+): T => {
+  if (intent.source !== 'notification' || intent.hint.createdAt !== undefined) return intent;
+  const location = resolveChatLinkFromCache(intent, null, cachedChannelConversation);
+  return location?.destination === 'main'
+    ? { ...intent, hint: { ...intent.hint, createdAt: location.createdAt } }
+    : intent;
 };
 
 export const resolveChatLink = async (

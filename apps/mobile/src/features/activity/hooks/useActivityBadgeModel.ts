@@ -1,10 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { useCachedQuery } from '@/src/hooks/useCachedQuery';
+import { useQuery } from '@/src/hooks/useQuery';
+import { useChatV3OnMount } from '@/src/features/chat/v3/flag';
+import {
+  storeUnreadActivities,
+  unreadAnswersSoFar,
+  useStoredActivities,
+} from '@/src/features/chat/v3/local/directory/useActivities';
 import { useDeferredLiveData } from '@/src/hooks/useDeferredLiveData';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { useZero } from '@/src/hooks/useZero';
-import { getString } from '@/src/services/localStorage';
+import { getString, USER_ID_KEY } from '@/src/services/localStorage';
 import { queries } from '@/src/zero/queries';
 import {
   getUnreadActivitySignature,
@@ -14,8 +21,6 @@ import {
 import type { ActivityLike } from '@/src/features/activity/domain/activityTypes';
 import { reconcileUnreadActivities } from '@/src/features/activity/sync/activitySyncReconciler';
 import { useActivitySyncState } from '@/src/features/activity/sync/useActivitySyncState';
-
-const LOTUS_USER_ID_STORAGE_KEY = '@lotus_user_id';
 
 type ReconciledUnreadActivities = {
   activities: readonly ActivityLike[];
@@ -32,7 +37,7 @@ export const useActivityBadgeModel = (): ActivityBadgeModel => {
   const { user } = useAuth();
   const zero = useZero();
   const syncState = useActivitySyncState();
-  const [cachedUserId] = useState(() => getString(LOTUS_USER_ID_STORAGE_KEY) ?? '');
+  const [cachedUserId] = useState(() => getString(USER_ID_KEY) ?? '');
   const userId = user?.user_id ?? cachedUserId;
   const workspaceId = user?.workspaceId ?? zero.context.workspaceId ?? '';
   const liveDataEnabled = useDeferredLiveData({
@@ -57,6 +62,27 @@ export const useActivityBadgeModel = (): ActivityBadgeModel => {
   const [reconciledUnreadActivities, setReconciledUnreadActivities] =
     useState<ReconciledUnreadActivities | null>(null);
 
+  // Chat V3 (read once per mount): the unread set is the one stored in SQLite, once whole, with my
+  // pending mark-as-reads shown. Zero's answers are written there; a live one (Zero's own view,
+  // not the cache that trails it by a render) is the whole set.
+  const isV3 = useChatV3OnMount();
+  const stored = useStoredActivities(isV3, userId, workspaceId);
+  const [liveUnread, liveUnreadDetails] = useQuery(queries.userUnreadActivities(), {
+    enabled: isV3 && liveDataEnabled,
+  });
+  useEffect(() => {
+    if (!isV3 || !userId || !workspaceId) return;
+    if (liveUnreadDetails.type === 'complete') {
+      storeUnreadActivities({ userId, workspaceId }, liveUnread, true);
+    } else if (rawUnreadActivities && rawUnreadActivities.length > 0) {
+      storeUnreadActivities({ userId, workspaceId }, rawUnreadActivities, false);
+    }
+  }, [isV3, liveUnread, liveUnreadDetails.type, rawUnreadActivities, userId, workspaceId]);
+  const storedUnread = useMemo(
+    () => (stored?.unread ? selectActivitiesForWorkspace(stored.unread, workspaceId) : null),
+    [stored?.unread, workspaceId],
+  );
+
   const hasLiveSource = unreadActivitiesDetails.type === 'complete';
   const liveUnreadActivities = useMemo(
     () => selectActivitiesForWorkspace(rawUnreadActivities, workspaceId),
@@ -70,11 +96,14 @@ export const useActivityBadgeModel = (): ActivityBadgeModel => {
   liveSignatureRef.current = liveSignature;
   const zeroRef = useRef(zero);
   zeroRef.current = zero;
-  const unreadActivities = reconciledUnreadActivities?.activities ?? liveUnreadActivities;
+  const unreadActivities =
+    storedUnread ?? reconciledUnreadActivities?.activities ?? liveUnreadActivities;
   const count = useMemo(
     () =>
-      hasLiveSource || reconciledUnreadActivities ? selectActivityBadgeCount(unreadActivities) : 0,
-    [hasLiveSource, reconciledUnreadActivities, unreadActivities],
+      storedUnread || hasLiveSource || reconciledUnreadActivities
+        ? selectActivityBadgeCount(unreadActivities)
+        : 0,
+    [hasLiveSource, reconciledUnreadActivities, storedUnread, unreadActivities],
   );
 
   useEffect(() => {
@@ -90,6 +119,7 @@ export const useActivityBadgeModel = (): ActivityBadgeModel => {
 
     let cancelled = false;
     const liveSignatureAtStart = liveSignatureRef.current;
+    const storedAnswersAtStart = isV3 ? unreadAnswersSoFar() : 0;
     void reconcileUnreadActivities({
       zero: zeroRef.current,
       currentUserId: userId,
@@ -101,6 +131,9 @@ export const useActivityBadgeModel = (): ActivityBadgeModel => {
           return;
         }
 
+        // Chat V3: stored only if no newer live set came meanwhile (see `storeUnreadActivities`).
+        if (isV3)
+          storeUnreadActivities({ userId, workspaceId }, result, true, storedAnswersAtStart);
         setReconciledUnreadActivities({
           activities: result,
           liveSignatureAtStart,
@@ -115,7 +148,7 @@ export const useActivityBadgeModel = (): ActivityBadgeModel => {
     return (): void => {
       cancelled = true;
     };
-  }, [liveDataEnabled, syncState.refreshNonce, syncState.urgency, userId, workspaceId]);
+  }, [isV3, liveDataEnabled, syncState.refreshNonce, syncState.urgency, userId, workspaceId]);
 
   useEffect(() => {
     if (reconciledUnreadActivities === null || !hasLiveSource) {
@@ -133,7 +166,7 @@ export const useActivityBadgeModel = (): ActivityBadgeModel => {
 
   return {
     count,
-    hasLiveSource,
+    hasLiveSource: hasLiveSource || storedUnread !== null,
     unreadActivities,
   };
 };

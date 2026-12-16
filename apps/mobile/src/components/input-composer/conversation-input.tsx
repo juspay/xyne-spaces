@@ -46,6 +46,10 @@ export type ConversationInputProps = {
   onFocus?: (e: FocusEvent) => void;
   onBlur?: (e: BlurEvent) => void;
   includeBottomSafeArea?: boolean;
+  /** Offline sends and edits are queued and sent on reconnect; the offline banner says so. */
+  sendsOnReconnect?: boolean;
+  /** A thread reply's "Also send to …" choice; the row's own default when unset. */
+  alsoSendLabel?: string;
 };
 
 function ConversationInputComponent({
@@ -60,6 +64,8 @@ function ConversationInputComponent({
   onFocus,
   onBlur,
   includeBottomSafeArea = true,
+  sendsOnReconnect = false,
+  alsoSendLabel,
 }: ConversationInputProps): ReactElement {
   chatOpenProfiler.count('conversation_input_render');
   const insets = useSafeAreaInsets();
@@ -99,7 +105,10 @@ function ConversationInputComponent({
       >
         <ChatInput.KeyboardLifecycle />
 
-        <ChatInput.AlsoSendToChannel className='px-4 pb-2' />
+        <ChatInput.AlsoSendToChannel
+          className='px-4 pb-2'
+          {...(alsoSendLabel ? { label: alsoSendLabel } : {})}
+        />
         <ChatInput.AttachmentsSheet />
         <ChatInput.EmojiPicker />
         <ChatInput.LinkModal />
@@ -110,7 +119,7 @@ function ConversationInputComponent({
             channelId={conversationId}
           />
         ) : null}
-        <OfflineComposerBanner isEditing={isEditing} />
+        <OfflineComposerBanner isEditing={isEditing} sendsOnReconnect={sendsOnReconnect} />
 
         <View className='w-full flex-col gap-2 px-3'>
           <ChatInput.EditingBanner />

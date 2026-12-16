@@ -43,7 +43,15 @@ import {
   setCommunityLandingChannelId,
 } from '../services/communityIntent';
 import { requestMicrosoftAuthorizationCode } from '../services/microsoftOAuth';
-import { deleteKeys, getJson, getString, setJson, setString } from '../services/localStorage';
+import {
+  deleteKeys,
+  getJson,
+  getString,
+  setJson,
+  setString,
+  USER_ID_KEY,
+} from '../services/localStorage';
+import { clearTransitReplays } from '../services/encryption/transitPlatform';
 import {
   decodeAuthJwtClaims,
   deleteStoredAuthToken,
@@ -54,6 +62,7 @@ import {
   persistAuthToken,
 } from '../services/authToken';
 import { useSessionTokenKeepAlive } from '../hooks/useSessionTokenKeepAlive';
+import { dropAllChatDbs } from '../features/chat/v3/local/chatDb';
 import { mmkvStorageAdapter } from '../services/mmkvStorageAdapter';
 import { clearCustomEmojiCache } from '../services/customEmojiCache';
 import { clearDismissedTwinDrafts } from '../features/drafts-sent/twin-draft-dismissed';
@@ -97,7 +106,7 @@ import { unregisterDeviceWithBackend } from '../notifications/backend/deviceRegi
 import { ShareTargetNative } from '../features/share-target/nativeShareTarget';
 
 // Storage keys
-const USER_ID_KEY = '@lotus_user_id';
+export { USER_ID_KEY };
 const USER_CACHE_KEY = '@lotus_user_cache';
 const PROTECTED_NATIVE_AUTH_CONTEXT_VERSION = 2;
 const CLEAR_PENDING_SHARE_TIMEOUT_MS = 1000;
@@ -499,12 +508,20 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
               // sign-out must remove every workspace-scoped database, not only the
               // last active workspace identity stored in local auth.
               await mmkvStorageAdapter.dropAllUserDatabases();
+              // Chat V3's local cache is per workspace too; a workspace switch keeps it.
+              await dropAllChatDbs().catch(error => {
+                console.warn('[chat-local] could not drop chat databases:', error);
+              });
             }
           },
         },
         {
           stage: 'delete_mmkv_user_id',
           run: (): void => deleteKeys([USER_ID_KEY, ATTACHMENT_CACHE_NONCE_KEY]),
+        },
+        {
+          stage: 'clear_transit_replays',
+          run: clearTransitReplays,
         },
         {
           stage: 'delete_mmkv_user_cache',

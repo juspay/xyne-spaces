@@ -3,6 +3,9 @@ import { lotusStorage } from '@/src/storage/mmkv';
 export { lotusStorage };
 export { withMmkvCaller, importSharedMmkvCache } from '@/src/storage/mmkv';
 
+/** The signed-in user's id, written by AuthContext (which re-exports this) and removed on sign-out. */
+export const USER_ID_KEY = '@lotus_user_id';
+
 export function getString(key: string): string | null {
   return lotusStorage.getString(key) ?? null;
 }

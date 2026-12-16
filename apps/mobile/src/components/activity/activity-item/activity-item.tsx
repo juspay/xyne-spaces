@@ -19,7 +19,10 @@ import { useChannelById, useChannelDisplayName } from '@/src/hooks/useChannels';
 import { useUser } from '@/src/hooks/useUsers';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { useZero } from '@/src/hooks/useZero';
-import { mutators } from '@/src/zero/mutators';
+import {
+  markActivityAsRead,
+  useActivityReadDb,
+} from '@/src/features/activity/actions/markActivityAsRead';
 import {
   htmlToMD,
   MENTION_USER_SCHEME,
@@ -43,6 +46,7 @@ const openMentionedChannel = (channelId: string): void => {
 
 const ActivityItem = ({ activity }: ActivityItemProps) => {
   const zero = useZero();
+  const readDb = useActivityReadDb();
   const { user } = useAuth();
   const actorUser = useUser(activity.actorId);
   const channel = useChannelById(activity.channelId ?? '');
@@ -91,7 +95,7 @@ const ActivityItem = ({ activity }: ActivityItemProps) => {
 
   const handlePress = () => {
     if (!activity.isRead) {
-      void zero.mutate(mutators.activities.markAsRead({ activityId: activity.id }));
+      markActivityAsRead(zero, activity.id, readDb());
     }
 
     const message = activity.message;

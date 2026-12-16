@@ -23,8 +23,12 @@ export type ScrollViewport = {
 export const distanceFromBottom = (viewport: ScrollViewport): number =>
   Math.max(0, viewport.contentLength - (viewport.scroll + viewport.scrollLength));
 
-export const shouldReturnToFollowTail = (mode: ScrollMode, isAtEnd: boolean): boolean =>
-  mode === 'user-owned' && isAtEnd;
+/** Returns to the tail only after the viewport left it, so a drag that starts at the bottom stays user-owned. */
+export const shouldReturnToFollowTail = (
+  mode: ScrollMode,
+  isAtEnd: boolean,
+  wasAway: boolean,
+): boolean => mode === 'user-owned' && isAtEnd && wasAway;
 
 export const initialScrollMode = (target: LandingTarget): ScrollMode =>
   target.kind === 'tail' ? 'follow-tail' : 'anchored';
@@ -52,15 +56,21 @@ export const shouldRestorePosition = ({
   mode,
   status,
   rowId,
+  isDateRow,
   lockedRowId,
   distanceFromBottomPx,
 }: {
   mode: ScrollMode;
   status: OpenState['status'];
   rowId: string;
+  isDateRow: boolean;
   lockedRowId: string | null;
   distanceFromBottomPx: number;
 }): boolean => {
+  // A day's separator moves to the top of its day when older rows of that day are prepended, so it can't hold the user's place.
+  if (isDateRow) {
+    return false;
+  }
   if (status === 'idle' || status === 'error') {
     return false;
   }

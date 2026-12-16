@@ -61,6 +61,7 @@ export const openIntentParamsSchema = z.object({
   unreadCount: optionalCreatedAt,
   unreadLastViewedAt: optionalCreatedAt,
   unreadLastViewedConversationId: optionalParam,
+  unreadLastActivityAt: optionalCreatedAt,
   isColdStart: z.union([z.boolean(), z.string(), z.array(z.string())]).optional(),
 });
 

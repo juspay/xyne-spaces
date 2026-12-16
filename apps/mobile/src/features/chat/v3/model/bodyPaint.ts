@@ -7,7 +7,7 @@ export type BodyPaint = 'jumbo' | 'inline-rich' | 'segments' | 'markdown';
 export const showMessageBody = (
   model: Pick<
     MessageRowModel,
-    'body' | 'mediaPreview' | 'rowKind' | 'ticketPreview' | 'isFlowJson'
+    'body' | 'mediaPreview' | 'rowKind' | 'ticketPreview' | 'isFlowJson' | 'forwarded'
   >,
 ): boolean => {
   if (model.rowKind === 'TICKET' || model.ticketPreview) {
@@ -18,6 +18,10 @@ export const showMessageBody = (
   }
   if (!model.body.isVisibleToCurrentUser) {
     return true;
+  }
+  // A forward's body is its note; v2 paints nothing when there is none.
+  if (model.forwarded) {
+    return model.body.plainText.trim().length > 0;
   }
   return model.body.plainText.trim().length > 0 || !model.mediaPreview;
 };

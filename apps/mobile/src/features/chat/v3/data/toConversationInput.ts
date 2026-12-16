@@ -20,7 +20,7 @@ import {
   hasSoftDeletedAttachmentsOnly,
 } from '@/src/utils/activeAttachments';
 
-import type { Conversation } from './normalizeConversationWindow';
+import type { Conversation } from './conversationWindow';
 import { toThreadConversation } from './toThreadConversation';
 import { stripHtmlTags } from '@/src/utils/htmlText';
 
@@ -256,3 +256,42 @@ export const toConversationInput = (
     isFlowJson: metadata?.['isFlowJson'] === true || isFlowJsonHtml(html),
   };
 };
+
+/** Inputs by row object, valid for one `stamp` of what they are built from. */
+export type InputCache = {
+  stamp: readonly unknown[];
+  byRow: WeakMap<object, { first: boolean; input: ConversationInput | null }>;
+};
+export const newInputCache = (): InputCache => ({ stamp: [], byRow: new WeakMap() });
+
+/**
+ * `toConversationInput` for a window, rebuilding only rows that are new objects: the SQLite
+ * read keeps unchanged rows as the same objects, so one reaction rebuilds one row. `stamp`
+ * lists what `ctx` closes over (here the bookmark lookup); when it changes every row rebuilds.
+ */
+export function toConversationInputs(
+  cache: InputCache,
+  rows: readonly Conversation[],
+  ctx: Omit<ConversationInputContext, 'threadIndex'>,
+  ...stamp: unknown[]
+): ConversationInput[] {
+  const key = [ctx.channelId, ctx.currentUserId, ctx.threadId, ...stamp];
+  if (cache.stamp.length !== key.length || cache.stamp.some((v, i) => v !== key[i])) {
+    cache.stamp = key;
+    cache.byRow = new WeakMap();
+  }
+  const { byRow } = cache;
+  return rows.flatMap((row, index) => {
+    // Only the first thread row differs by position (it keeps the parent's reply count).
+    const first = index === 0;
+    let hit = byRow.get(row);
+    if (!hit || hit.first !== first) {
+      hit = {
+        first,
+        input: toConversationInput(row, ctx.threadId ? { ...ctx, threadIndex: index } : ctx),
+      };
+      byRow.set(row, hit);
+    }
+    return hit.input ? [hit.input] : [];
+  });
+}

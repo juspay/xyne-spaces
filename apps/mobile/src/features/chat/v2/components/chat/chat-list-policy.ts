@@ -9,6 +9,7 @@ import type {
 import type { ConversationItem } from '@/src/features/chat/v2/components/conversation-composer';
 import type { ChatPaintRow } from '@/src/features/chat/v2/paint/chatPaint.types';
 import { parseInitialMessageMdCached } from '@/src/features/chat/v2/paint/initialMessageCache';
+import type { ChatUnreadPlacement } from '@/src/features/chat/unread/unreadPlacement';
 
 export type ChatOpenPhase = 'paintOnly' | 'liveHydrating' | 'liveFresh';
 export type ChatOpenCase = 'seeded-target' | 'seeded-tail' | 'empty';
@@ -44,7 +45,6 @@ export const deriveConversationOpenState = ({
 };
 
 export type ChatInitialScrollMode = 'tail' | 'target' | 'unread';
-export type ChatUnreadPlacement = 'pending' | 'divider' | 'none';
 
 /**
  * Direct opens keep the latest tail as viewport owner while cached and live
@@ -484,6 +484,7 @@ export const resolveChatInitialScrollMode = ({
   targetIsAtTail,
   shouldAnchorToUnreadBoundary,
   unreadPlacement,
+  shouldFallbackToTail = false,
 }: {
   hasRows: boolean;
   hasRouteAnchor: boolean;
@@ -491,6 +492,7 @@ export const resolveChatInitialScrollMode = ({
   targetIsAtTail: boolean;
   shouldAnchorToUnreadBoundary: boolean;
   unreadPlacement: ChatUnreadPlacement;
+  shouldFallbackToTail?: boolean;
 }): ChatInitialScrollMode | null => {
   if (!hasRows) return null;
   if (shouldAnchorToUnreadBoundary) {
@@ -498,44 +500,47 @@ export const resolveChatInitialScrollMode = ({
     return unreadPlacement === 'divider' ? 'unread' : 'tail';
   }
   if (!hasRouteAnchor) return 'tail';
-  if (!hasTarget) return null;
+  if (!hasTarget) return shouldFallbackToTail ? 'tail' : null;
   return targetIsAtTail ? 'tail' : 'target';
 };
 
-export const resolveUnreadPlacement = ({
-  shouldAnchorToUnreadBoundary,
-  isInitialLoadComplete,
-  isLiveFresh,
-  hasDivider,
-  hasBoundaryCoverage,
-  isCacheCurrent,
-  hasInitialLoadError,
+/**
+ * A notification names a message that is almost always the newest. When the
+ * window on hand predates it, keep the list withheld for a short bound instead
+ * of revealing the old window with no placement; past the bound the open lands
+ * at the tail, never at the top of that window.
+ */
+export const shouldHoldNotificationOpenForTarget = ({
+  isNotificationOpen,
+  hasRouteAnchor,
+  hasTarget,
+  didUserScroll,
   hasHoldExpired,
 }: {
-  shouldAnchorToUnreadBoundary: boolean;
-  isInitialLoadComplete: boolean;
-  isLiveFresh: boolean;
-  hasDivider: boolean;
-  hasBoundaryCoverage: boolean;
-  isCacheCurrent: boolean;
-  hasInitialLoadError: boolean;
+  isNotificationOpen: boolean;
+  hasRouteAnchor: boolean;
+  hasTarget: boolean;
+  didUserScroll: boolean;
   hasHoldExpired: boolean;
-}): ChatUnreadPlacement => {
-  if (!shouldAnchorToUnreadBoundary) return 'pending';
-  const isLiveWindow = isInitialLoadComplete && isLiveFresh;
-  // Rows on both sides of the boundary fix the divider's position, so a revisit
-  // with a warm cache lands without waiting for the network.
-  if (hasDivider) {
-    return isLiveWindow || hasBoundaryCoverage || hasInitialLoadError || hasHoldExpired
-      ? 'divider'
-      : 'pending';
-  }
-  // No divider is final once the rows reach the channel's last activity:
-  // nothing new is missing from them, so there is nothing to wait for.
-  return isLiveWindow || isCacheCurrent || hasInitialLoadError || hasHoldExpired
-    ? 'none'
-    : 'pending';
-};
+}): boolean =>
+  isNotificationOpen && hasRouteAnchor && !hasTarget && !didUserScroll && !hasHoldExpired;
+
+/**
+ * A notification list that already loaded keeps its cursor when one resolves
+ * late, so the landing and any scroll survive. A list stranded on the missing
+ * anchor notice takes the cursor instead, which remounts it onto the target.
+ */
+export const shouldKeepPlacedNotificationList = ({
+  isSameOpen,
+  isNotificationOpen,
+  isListLoaded,
+  isAnchorUnavailable,
+}: {
+  isSameOpen: boolean;
+  isNotificationOpen: boolean;
+  isListLoaded: boolean;
+  isAnchorUnavailable: boolean;
+}): boolean => isSameOpen && isNotificationOpen && isListLoaded && !isAnchorUnavailable;
 
 export type UnreadOpenOutcome =
   | 'divider_shown'
@@ -578,9 +583,8 @@ export const CHAT_OPEN_STABLE_WINDOW_MS = 500;
 // Empty opens get a short terminal boundary; once rows exist, the list stays
 // visible and exact-target sync continues without covering it with a loader.
 export const CHAT_OPEN_SYNC_TIMEOUT_MS = 2_000;
-// A revisit lands on the divider in about 0.8-1.0 s on device. Past this, an
-// unread open lands with the rows it has instead of keeping the shimmer up.
-export const UNREAD_OPEN_MAX_HOLD_MS = 3_000;
+/** How long a notification open waits for its message before landing at the tail. */
+export const NOTIFICATION_TARGET_HOLD_MS = 1_500;
 export const MAX_REASONABLE_ROUTE_OPEN_LATENCY_MS = 30_000;
 export const OPEN_PLACEHOLDER_ROW_COUNT = 4;
 export const OPEN_PLACEHOLDER_ROW_KEYS = Array.from(
@@ -591,9 +595,6 @@ export const ROW_PROMOTION_NEAR_VISIBLE_BUFFER = 3;
 export const FALLBACK_ROW_PROMOTION_BOTTOM_WINDOW = 12;
 export const ANCHOR_TOP_GAP = 12;
 export const ANCHOR_MESSAGE_VIEW_POSITION = 0.5;
-// The divider lands just below the floating date pill (8 pt margin + 25 pt pill),
-// so the pill never covers it and message heights cannot move it.
-export const UNREAD_DIVIDER_TOP_OFFSET = 40;
 export const CONTENT_EXPANSION_ANCHOR_RELEASE_MS = 220;
 export const MAX_ROUTE_ANCHOR_EXPANSION_PASSES = 4;
 export const ANCHOR_LANDING_CONFIRMATION_PASSES = 8;

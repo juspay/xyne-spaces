@@ -7,7 +7,11 @@ import {
   type ReactNode,
 } from 'react';
 
+import { useChatV3OnMount } from '@/src/features/chat/v3/flag';
+import { currentChatDb } from '@/src/features/chat/v3/local/chatDb';
+import { toggleStarLocal } from '@/src/features/chat/v3/local/ops/enqueue';
 import { useChannelSections } from '@/src/hooks/useChannelSections';
+import { stateMachineActor } from '@/src/machines/appStateMachine';
 import { toggleChannelGroupCollapse } from '@/src/hooks/useChannelGroupCollapse';
 import { useZero } from '@/src/hooks/useZero';
 import { mutators } from '@/src/zero/mutators';
@@ -56,12 +60,23 @@ export function ChannelActionsProvider({ children }: { children: ReactNode }): R
     deleteSection: deleteSectionRow,
   } = useChannelSections();
 
+  // Chat V3 (read once per mount): a star is a queued op, shown at once and sent when connected.
+  const isV3 = useChatV3OnMount();
   const toggleStar = useCallback(
     (channelId: string) => {
       void haptics.toggleOn();
+      const db = isV3 ? currentChatDb() : null;
+      if (db) {
+        // The second of two quick taps undoes the first, whatever the store shows yet.
+        const status = stateMachineActor
+          .getSnapshot()
+          .context.userChannelStatuses.find(s => s.channelId === channelId);
+        toggleStarLocal(db, channelId, status?.isStarred === true);
+        return;
+      }
       void zero.mutate(mutators.channel.toggleStarred({ channelId, updatedAt: Date.now() }));
     },
-    [zero],
+    [isV3, zero],
   );
 
   const toggleGroup = useCallback(

@@ -10,6 +10,7 @@ import {
   executeChatOpenIntent,
   reanchorOpenConversation,
 } from '@/src/features/chat/navigation/chatOpenIntent';
+import { getNotificationUnreadOpen } from '@/src/notifications/navigation/notificationUnreadOpen';
 import { getChatOpenAttemptId, releaseChatOpen, tryBeginChatOpen } from '@/src/utils/chatOpenGuard';
 import { setRouteSnapshot } from '@/src/features/chat/navigation/routeSnapshot';
 
@@ -33,8 +34,43 @@ describe('chat open intent', (): void => {
         source: 'deeplink',
         from: 'deeplink',
         openStartedAtMs: '99',
+        unreadOpen: '0',
       },
     });
+  });
+
+  it('opens a notification at the unread divider with the params a list tap builds', (): void => {
+    const unread = getNotificationUnreadOpen(1_500, {
+      lastViewedAt: 1_000,
+      unreadCount: 0,
+      lastViewedConversationId: 'conversation-7',
+    });
+    assert.ok(unread);
+    assert.deepEqual(
+      buildChatOpenRoute({
+        kind: 'direct',
+        channelId: 'channel-1',
+        source: 'notification',
+        surface: 'dms',
+        openStartedAtMs: 5,
+        unread,
+      }),
+      {
+        pathname: '/chat/[channelId]',
+        params: {
+          channelId: 'channel-1',
+          surface: 'dms',
+          source: 'notification',
+          from: 'notification',
+          openStartedAtMs: '5',
+          unreadOpen: '1',
+          unreadCount: '0',
+          unreadLastViewedAt: '1000',
+          unreadLastViewedConversationId: 'conversation-7',
+          unreadLastActivityAt: '1500',
+        },
+      },
+    );
   });
 
   it('executes direct opens with the singular base-chat policy', (): void => {
@@ -576,7 +612,7 @@ describe('chat open intent', (): void => {
     setRouteSnapshot(null);
   });
 
-  it('does not re-anchor a notification message without a cursor', (): void => {
+  it('re-anchors a notification without a cursor inside the current chat', (): void => {
     setRouteSnapshot('/chat/channel-1');
     let received: Record<string, string | undefined> | null = null;
     const intent = createChatOpenIntent(
@@ -598,10 +634,55 @@ describe('chat open intent', (): void => {
         },
         intent!,
       ),
-      false,
+      true,
     );
-    assert.equal(received, null);
+    assert.deepEqual(received, {
+      conversationId: 'conversation-2',
+      messageId: 'message-2',
+      createdAt: undefined,
+      landing: 'exact',
+      resolving: undefined,
+      source: 'notification',
+      from: 'notification',
+      openStartedAtMs: '105',
+    });
     setRouteSnapshot(null);
+  });
+
+  it('does not re-anchor a cursorless notification for another chat', (): void => {
+    setRouteSnapshot('/chat/channel-9');
+    const intent = createChatOpenIntent(
+      { channelId: 'channel-1', origin: 'conversation-2', messageId: 'message-2' },
+      'notification',
+    );
+
+    assert.equal(reanchorOpenConversation({ setParams: (): void => undefined }, intent!), false);
+    setRouteSnapshot(null);
+  });
+
+  it('adds unread-open params to a direct notification route', (): void => {
+    const intent = createChatOpenIntent(
+      { channelId: 'channel-1', openStartedAtMs: 7 },
+      'notification',
+    );
+    assert.equal(intent?.kind, 'direct');
+    const route = buildChatOpenRoute({
+      ...(intent as Extract<typeof intent, { kind: 'direct' }>),
+      unread: { lastViewedAt: 50, lastActivityAt: 60 },
+    });
+    assert.deepEqual(route, {
+      pathname: '/chat/[channelId]',
+      params: {
+        channelId: 'channel-1',
+        source: 'notification',
+        from: 'notification',
+        openStartedAtMs: '7',
+        unreadOpen: '1',
+        unreadCount: '0',
+        unreadLastViewedAt: '50',
+        unreadLastActivityAt: '60',
+      },
+    });
   });
 
   it('re-anchors a newer notification inside the current thread', (): void => {

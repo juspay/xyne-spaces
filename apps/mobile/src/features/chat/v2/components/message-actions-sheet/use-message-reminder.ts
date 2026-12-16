@@ -11,6 +11,9 @@ import { Alert, Keyboard, Platform } from 'react-native';
 import { v4 as uuidv4 } from 'uuid';
 import { BookmarkEntityType } from '@xyne/shared';
 
+import { useChatV3OnMount } from '@/src/features/chat/v3/flag';
+import { currentChatDb } from '@/src/features/chat/v3/local/chatDb';
+import { journalOp } from '@/src/features/chat/v3/local/ops/enqueue';
 import { useUserBookmarks } from '@/src/hooks/useUserBookmarks';
 import { useUser } from '@/src/hooks/useUsers';
 import { useZero } from '@/src/hooks/useZero';
@@ -79,6 +82,9 @@ export function useMessageReminder({
   onClose,
 }: UseMessageReminderArgs): MessageReminder {
   const zero = useZero();
+  // Chat V3 (read once per mount; this sheet opens from the Bookmarks list): the change is
+  // recorded until the server answers, so one made offline survives a restart.
+  const isV3 = useChatV3OnMount();
   const { getBookmarkByEntity } = useUserBookmarks({ enabled: isOpen });
   const sender = useUser(target?.message.senderId ?? '');
 
@@ -143,24 +149,21 @@ export function useMessageReminder({
       );
 
       try {
+        const db = isV3 ? currentChatDb() : null;
+        const timestamp = Date.now();
+        const entity = { entityId: messageId, entityType: BookmarkEntityType.MESSAGE };
         if (activeBookmark) {
-          void zero.mutate(
-            mutators.bookmark.updateMetadata({
-              entityId: messageId,
-              entityType: BookmarkEntityType.MESSAGE,
-              metadata,
-              timestamp: Date.now(),
-            }),
+          void journalOp(
+            db,
+            { kind: 'bookmark', messageId, mode: 'update', timestamp, metadata },
+            zero.mutate(mutators.bookmark.updateMetadata({ ...entity, metadata, timestamp })),
           );
         } else {
-          void zero.mutate(
-            mutators.bookmark.add({
-              entityId: messageId,
-              entityType: BookmarkEntityType.MESSAGE,
-              bookmarkId: uuidv4(),
-              timestamp: Date.now(),
-              metadata,
-            }),
+          const bookmarkId = uuidv4();
+          void journalOp(
+            db,
+            { kind: 'bookmark', messageId, mode: 'add', bookmarkId, timestamp, metadata },
+            zero.mutate(mutators.bookmark.add({ ...entity, bookmarkId, timestamp, metadata })),
           );
         }
         void haptics.success();
@@ -169,7 +172,7 @@ export function useMessageReminder({
         Alert.alert('Reminder failed', 'Please try again.');
       }
     },
-    [close, getBookmarkByEntity, reminderContext, target?.message.messageId, zero],
+    [close, getBookmarkByEntity, isV3, reminderContext, target?.message.messageId, zero],
   );
 
   const handlePresetPress = useCallback(

@@ -1,13 +1,8 @@
-import {
-  firePendingMutator,
-  usePendingByMessageId,
-  usePendingStatusByMessageId,
-} from '@xyne/shared/messages';
 import { memo, useCallback, type ReactElement } from 'react';
 import { Pressable, View, type GestureResponderEvent, type LayoutChangeEvent } from 'react-native';
 
-import { useZero } from '@/src/hooks/useZero';
 import type { ChatMessageRow } from '../model/chatRow.types';
+import { useUnsentMessage } from '../local/outbox/useUnsent';
 import { rowPressIntent } from '../overlays/actionVisibility';
 import { showMessageBody } from '../model/bodyPaint';
 import { hasBlockMarkdown } from '../model/text/parseInlineRich';
@@ -27,6 +22,9 @@ import { DeletedMessageBody } from './parts/DeletedMessageBody';
 import { useChatRenderTokens } from '../theme/ChatRenderProvider';
 import { useRecyclingState } from './useRecyclingState';
 
+// v2 `chat-thread` and `chat-paint-render-pieces`; the RN default is 500.
+const LONG_PRESS_DELAY_MS = 300;
+
 type MessageRowProps = {
   row: ChatMessageRow;
   hideReplyChrome?: boolean;
@@ -42,7 +40,7 @@ type MessageRowProps = {
  *
  *   Pressable[py-1 flex-row items-end gap-2 · justify]
  *     ├─ MessageRowAvatar          sibling of the bubble, bottom-aligned, 24px
- *     └─ View[maxWidth=inlineContentMaxWidth · fixedBubbleStyle]
+ *     └─ View[max-w-[78%] · fixedBubbleStyle]
  *          ├─ View[rounded-xl px-2 py-1.5 · bubbleBg]
  *          │    ├─ SenderNameLabel        inside the bubble, not above it
  *          │    ├─ forwarded / parent preview / body / ticket / media / link
@@ -63,9 +61,8 @@ export const MessageRow = memo(function MessageRow({
 }: MessageRowProps): ReactElement {
   const model = row.model;
   const tokens = useChatRenderTokens();
-  const zero = useZero();
-  const pending = usePendingByMessageId(model.messageId ?? '');
-  const pendingStatus = usePendingStatusByMessageId(model.messageId ?? '');
+  const unsent = useUnsentMessage(model.messageId ?? '');
+  const pendingStatus = unsent?.status ?? null;
 
   const mine = model.rowKind === 'CURRENT_USER';
   const isDm = model.isDm;
@@ -102,11 +99,9 @@ export const MessageRow = memo(function MessageRow({
   );
 
   const handlePress = (): void => {
-    const intent = rowPressIntent(pending !== undefined && pending !== null, pendingStatus ?? null);
+    const intent = rowPressIntent(unsent !== null, pendingStatus);
     if (intent === 'retry') {
-      if (pending) {
-        firePendingMutator(zero, pending);
-      }
+      unsent?.retry();
       return;
     }
     if (intent === 'actions') {
@@ -124,6 +119,7 @@ export const MessageRow = memo(function MessageRow({
           className={`py-1 flex-row items-end gap-2 ${mine ? 'justify-end' : 'justify-start'}`}
           onPress={handlePress}
           onLongPress={(): void => onLongPress(row)}
+          delayLongPress={LONG_PRESS_DELAY_MS}
         >
           {showAvatarSlot ? (
             <MessageRowAvatar
@@ -133,7 +129,7 @@ export const MessageRow = memo(function MessageRow({
             />
           ) : null}
 
-          <View style={[{ maxWidth: tokens.inlineContentMaxWidth }, fixedBubbleStyle]}>
+          <View className='max-w-[78%]' style={fixedBubbleStyle}>
             <View
               onLayout={handleBubbleLayout}
               className={`rounded-xl px-2 py-1.5 ${
@@ -186,7 +182,7 @@ export const MessageRow = memo(function MessageRow({
 
               <MessageRowMeta
                 model={model}
-                pendingStatus={pendingStatus ?? null}
+                pendingStatus={pendingStatus}
                 replyCount={replyCount}
                 showReplyBorder={replyCount > 0 && !isTicketRow && !model.mediaPreview}
               />

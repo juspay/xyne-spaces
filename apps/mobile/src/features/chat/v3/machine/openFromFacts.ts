@@ -1,6 +1,6 @@
 import type { OpenIntent } from '../intent/openIntent.types';
 import type { OpenFailure } from '../types/openFailure';
-import type { DataFacts, LandingTarget, OpenSource, OpenState } from './openState';
+import type { DataFacts, LandingTarget, OpenState } from './openState';
 
 export const asError = (intent: OpenIntent | null, failure: OpenFailure): OpenState => ({
   status: 'error',
@@ -8,30 +8,15 @@ export const asError = (intent: OpenIntent | null, failure: OpenFailure): OpenSt
   failure,
 });
 
-export const nextSource = (current: OpenSource | null, facts: DataFacts): OpenSource => {
-  if (!facts.liveIsAuthoritative) {
-    return current === 'live' ? 'live' : 'warm';
-  }
-  if (current === 'warm') {
-    return 'warm+live';
-  }
-  return 'live';
-};
-
 export const placingOf = (
   intent: OpenIntent,
   target: LandingTarget,
   previous: OpenState,
-  facts: DataFacts,
   now: number,
 ): OpenState => ({
   status: 'placing',
   intent,
   target,
-  source: nextSource(
-    previous.status === 'placing' || previous.status === 'ready' ? previous.source : null,
-    facts,
-  ),
   startedAt: previous.status === 'placing' ? previous.startedAt : now,
 });
 
@@ -47,25 +32,30 @@ export const loadingOf = (
   startedAt: previous.status === 'loading' ? previous.startedAt : now,
 });
 
-const readyOf = (
-  intent: OpenIntent,
-  target: LandingTarget,
-  previous: OpenState,
-  facts: DataFacts,
-): OpenState => ({
+const readyOf = (intent: OpenIntent, target: LandingTarget): OpenState => ({
   status: 'ready',
   intent,
   target,
-  source: nextSource(
-    previous.status === 'placing' || previous.status === 'ready' ? previous.source : null,
-    facts,
-  ),
 });
 
 const lockedTarget = (state: OpenState, fallback: LandingTarget): LandingTarget =>
   state.status === 'loading' || state.status === 'placing' || state.status === 'ready'
     ? state.target
     : fallback;
+
+/** A pending unread target takes its decision once; a decided one never changes. */
+const settledTarget = (target: LandingTarget, facts: DataFacts): LandingTarget => {
+  if (
+    target.kind !== 'unread' ||
+    target.placement !== 'pending' ||
+    facts.unreadPlacement === 'pending'
+  ) {
+    return target;
+  }
+  return facts.unreadPlacement === 'divider'
+    ? { ...target, placement: 'divider' }
+    : { kind: 'tail' };
+};
 
 export const fromFacts = (
   intent: OpenIntent,
@@ -74,7 +64,10 @@ export const fromFacts = (
   previous: OpenState,
   fallback: LandingTarget,
 ): OpenState => {
-  const target = lockedTarget(previous, fallback);
+  const target = settledTarget(lockedTarget(previous, fallback), facts);
+  if (target.kind === 'unread' && target.placement === 'pending') {
+    return loadingOf(intent, target, previous, now);
+  }
   if (facts.liveLoadFailed) {
     const canLand = facts.hasPaintableRows && (target.kind !== 'anchor' || facts.containsTarget);
     if (!canLand) {
@@ -95,11 +88,11 @@ export const fromFacts = (
   }
   if (!facts.hasPaintableRows) {
     if (facts.isInitialLoadComplete) {
-      return readyOf(intent, target, previous, facts);
+      return readyOf(intent, target);
     }
     return loadingOf(intent, target, previous, now);
   }
-  return placingOf(intent, target, previous, facts, now);
+  return placingOf(intent, target, previous, now);
 };
 
 export const hunt = (intent: OpenIntent, target: LandingTarget, now: number): OpenState => ({

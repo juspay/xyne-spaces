@@ -1,5 +1,7 @@
 import type { Zero } from '@rocicorp/zero';
-import { sendMessage, type ConversationRef } from '@xyne/shared/messages';
+import { type ConversationRef, type sendMessage } from '@xyne/shared/messages';
+
+import { sendFromOutbox } from '../local/outbox/send';
 
 export type OnSendPayload = {
   text: string;
@@ -42,7 +44,7 @@ export const onSend = (
     return null;
   }
 
-  const send = deps.sendMessage ?? sendMessage;
+  const send = deps.sendMessage ?? sendFromOutbox;
   const isThread = deps.ref.kind === 'thread';
   return send(deps.zero, deps.ref, {
     content,

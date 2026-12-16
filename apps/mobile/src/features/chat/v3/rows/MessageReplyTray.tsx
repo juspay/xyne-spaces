@@ -2,7 +2,7 @@ import { ChevronRight } from 'lucide-react-native';
 import { memo, type ReactElement } from 'react';
 import { Text, View } from 'react-native';
 
-import Avatar from '@/src/components/ui/avatar';
+import { LocalAvatar } from './LocalAvatar';
 
 const AVATAR_SIZE = 18;
 const AVATAR_OVERLAP = -4;
@@ -53,7 +53,7 @@ export const MessageReplyTray = memo(function MessageReplyTray({
               }}
             >
               {userId ? (
-                <Avatar userIds={[userId]} size={AVATAR_SIZE} />
+                <LocalAvatar userIds={[userId]} size={AVATAR_SIZE} />
               ) : (
                 <View
                   style={{

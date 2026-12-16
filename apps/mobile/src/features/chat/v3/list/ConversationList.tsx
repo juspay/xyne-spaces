@@ -1,11 +1,4 @@
-import {
-  useCallback,
-  useLayoutEffect,
-  useMemo,
-  useReducer,
-  useRef,
-  type ReactElement,
-} from 'react';
+import { useCallback, useMemo, useRef, type ReactElement } from 'react';
 import { useWindowDimensions, View } from 'react-native';
 import type { LegendListRef } from '@legendapp/list/react-native';
 import { KeyboardAwareLegendList, useKeyboardScrollToEnd } from '@legendapp/list/keyboard';
@@ -22,13 +15,11 @@ import {
   getChatKeyboardGeometry,
 } from '../composer/chatKeyboardConfig';
 import { useComposerReserve } from '../composer/useComposerReserve';
+import { useListHolds } from '../composer/useListHolds';
 import { useSendAndFollowTail } from '../composer/useSendAndFollowTail';
 import { isErrorVisible } from '../machine/selectors';
-import type { ListMetrics } from '../machine/openState';
-import type { ChatRow } from '../model/chatRow.types';
 import { keyExtractor } from '../model/rowType';
 import { ChatRenderProvider } from '../theme/ChatRenderProvider';
-import { initialScrollMode, reduceScrollMode, shouldRestorePosition } from './anchoring';
 import { FloatingDateHeader } from './FloatingDateHeader';
 import { listChromeFor } from './listChrome';
 import { useViewportTracking } from './useViewportTracking';
@@ -36,20 +27,24 @@ import { useFloatingDate } from './useFloatingDate';
 import {
   canMountConversationList,
   jumpHighlightConversationId,
-  lockedRowIdFor,
-  targetFromState,
-  visibleRowForReadCursor,
+  placedTargetFromState,
 } from './landing';
 import { intentKeyFrom, legendListProps } from './legendListProps';
 import { useHeightViolation } from './useHeightViolation';
 import { useLandingMetrics } from './useLandingMetrics';
 import { useListLayoutReadiness } from './useListLayoutReadiness';
+import { useRestorePosition } from './useRestorePosition';
+import { useScrollMode } from './useScrollMode';
+import { useOpenListTelemetry, useUnreadOutcome } from '../observability/useOpenListTelemetry';
 import { usePlacement } from './usePlacement';
 import { useRowPresentation } from './useRowPresentation';
-import { LIST_STYLE, dateFromVisibleRow, listShellClass } from './conversationListHelpers';
+import { LIST_STYLE, listShellClass } from './conversationListHelpers';
 import { ConversationListError } from './ConversationListError';
 import { ConversationListCover, ConversationListDock } from './ConversationListChrome';
+import { useListItemEvents } from './useListItemEvents';
 import { useConversationListRenderItem } from './useConversationListRenderItem';
+import { useLateUnreadDivider } from './useLateUnreadDivider';
+import { useReportVisible } from './useReportVisible';
 import { useOlderPageShimmer } from './useOlderPageShimmer';
 import type { ConversationListProps } from './conversationList.types';
 
@@ -60,6 +55,11 @@ export type {
   RowEventKind,
 } from './conversationList.types';
 
+type ConversationListViewProps = ConversationListProps & {
+  /** Hold the rows still while a sheet covers the list (v2 freezes under the actions sheet). */
+  frozen?: boolean;
+};
+
 /** One list engine (design §6.1); channel and thread differ through data, not components. */
 export function ConversationList({
   surface,
@@ -67,13 +67,16 @@ export function ConversationList({
   rows,
   composer,
   hasReachedStart,
+  atNewest = true,
+  lateUnreadDivider = false,
   onPaginate,
   onRowEvent,
   onListEvent,
-}: ConversationListProps): ReactElement {
+  frozen = false,
+}: ConversationListViewProps): ReactElement {
   const { width: windowWidth } = useWindowDimensions();
   const renderTokens = useResolvedChatRenderTokens(windowWidth);
-  const target = targetFromState(state);
+  const target = placedTargetFromState(state);
   const listRef = useRef<LegendListRef>(null);
   const composerRef = useRef<View>(null);
   const insets = useSafeAreaInsets();
@@ -83,25 +86,7 @@ export function ConversationList({
     composerRef,
   );
   const { freeze, scrollMessageToEnd } = useKeyboardScrollToEnd({ listRef });
-  const [mode, dispatchMode] = useReducer(
-    reduceScrollMode,
-    target ?? { kind: 'tail' as const },
-    initialScrollMode,
-  );
-  const targetKind = target?.kind ?? 'tail';
-  const lastKindRef = useRef(targetKind);
-  useLayoutEffect(() => {
-    if (lastKindRef.current === targetKind) {
-      return;
-    }
-    lastKindRef.current = targetKind;
-    dispatchMode({ type: 'retarget', targetKind });
-  }, [targetKind]);
-
-  const modeRef = useRef(mode);
-  modeRef.current = mode;
-  const statusRef = useRef(state.status);
-  statusRef.current = state.status;
+  const { modeRef, dispatchMode } = useScrollMode(target);
   const { floatingDate, rememberDate, onUserScroll, onViewportScroll } = useFloatingDate(
     surface,
     intentKeyFrom(state, surface),
@@ -113,9 +98,6 @@ export function ConversationList({
     dataKey,
     highlightedConversationId,
   );
-  const lockedRowId = target ? lockedRowIdFor(presentedRows, target) : null;
-  const lockedRef = useRef(lockedRowId);
-  lockedRef.current = lockedRowId;
   usePlacement({
     listRef,
     rows: presentedRows,
@@ -125,23 +107,24 @@ export function ConversationList({
     packAtEnd: target?.kind === 'tail' && surface.kind === 'channel',
   });
 
+  const onOpenLatest = useCallback((): void => onListEvent({ type: 'openLatest' }), [onListEvent]);
   const recordItemSizeChanged = useHeightViolation(listRef, dataKey);
   const isEditing = composer.editingMessage !== null && composer.editingMessage !== undefined;
 
-  const onLandingMetrics = useCallback(
-    (metrics: ListMetrics): void => {
-      onListEvent({ type: 'landingConfirmed', metrics });
-    },
-    [onListEvent],
-  );
-
+  const { track: trackUnread, reportSeen } = useUnreadOutcome({
+    surface,
+    rows: presentedRows,
+    isError: isErrorVisible(state),
+    listRef,
+  });
   const reportLandingMetrics = useLandingMetrics({
     listRef,
     rows: presentedRows,
     target,
     status: state.status,
     dataKey,
-    onMetrics: onLandingMetrics,
+    onListEvent,
+    onReport: reportSeen,
   });
 
   const { distanceRef, showJumpToLatest, syncViewport, onJumpToLatest } = useViewportTracking({
@@ -150,47 +133,24 @@ export function ConversationList({
     dispatchMode,
     onViewportScroll,
     reportLandingMetrics,
+    atNewest,
+    onOpenLatest,
   });
 
-  const onMeasuredSend = useSendAndFollowTail({
-    onSend: composer.onSend,
-    isEditing,
-    isAtTail: !showJumpToLatest,
-    scrollToEnd: scrollMessageToEnd,
+  const restore = useRestorePosition({
+    modeRef,
+    distanceRef,
+    status: state.status,
+    rows: presentedRows,
+    target,
   });
 
-  const restore = useCallback(
-    (item: ChatRow): boolean =>
-      shouldRestorePosition({
-        mode: modeRef.current,
-        status: statusRef.current,
-        rowId: keyExtractor(item),
-        lockedRowId: lockedRef.current,
-        distanceFromBottomPx: distanceRef.current,
-      }),
-    [distanceRef],
-  );
-
-  const presentedRowsRef = useRef(presentedRows);
-  presentedRowsRef.current = presentedRows;
-  const reportVisible = useCallback(
-    (item: ChatRow | null = null): void => {
-      const atEnd = listRef.current?.getState()?.isAtEnd === true;
-      onListEvent({
-        type: 'visible',
-        row: visibleRowForReadCursor(item, presentedRowsRef.current, atEnd),
-        atEnd,
-      });
-    },
-    [onListEvent],
-  );
-  const syncViewportAndRead = useCallback((): boolean => {
-    const ok = syncViewport();
-    if (ok) {
-      reportVisible();
-    }
-    return ok;
-  }, [reportVisible, syncViewport]);
+  const { reportVisible, syncViewportAndRead } = useReportVisible({
+    listRef,
+    rows: presentedRows,
+    onListEvent,
+    syncViewport,
+  });
 
   const oldestRowId = presentedRows[0] ? keyExtractor(presentedRows[0]) : null;
   const { showShimmer: showOlderShimmer, noteOlderRequested } = useOlderPageShimmer(
@@ -209,29 +169,33 @@ export function ConversationList({
     syncViewport: syncViewportAndRead,
   });
 
-  const onScrollBeginDrag = useCallback((): void => {
-    dispatchMode({ type: 'userDrag' });
-    onUserScroll();
-    onListEvent({ type: 'userTookOwnership' });
-  }, [onListEvent, onUserScroll]);
+  const { onSend: onTrackedSend, isTailReleased } = useLateUnreadDivider({
+    listRef,
+    rows: presentedRows,
+    enabled: lateUnreadDivider,
+    listLayoutReady,
+    modeRef,
+    dispatchMode,
+    dataKey,
+    onSend: composer.onSend,
+  });
+  const onMeasuredSend = useSendAndFollowTail({
+    onSend: onTrackedSend,
+    isEditing,
+    isAtTail: !showJumpToLatest,
+    scrollToEnd: scrollMessageToEnd,
+  });
 
-  const onFirstVisibleItemChanged = useCallback(
-    ({ item }: { item: ChatRow }): void => {
-      markListLayoutReady();
-      rememberDate(dateFromVisibleRow(item));
-      reportLandingMetrics();
-      reportVisible(item);
-    },
-    [markListLayoutReady, rememberDate, reportLandingMetrics, reportVisible],
-  );
-
-  const onItemSizeChanged = useCallback(
-    (info: { size: number; itemKey: string }): void => {
-      recordItemSizeChanged(info);
-      reportLandingMetrics();
-    },
-    [recordItemSizeChanged, reportLandingMetrics],
-  );
+  const { onScrollBeginDrag, onFirstVisibleItemChanged, onItemSizeChanged } = useListItemEvents({
+    dispatchMode,
+    onUserScroll,
+    onListEvent,
+    markListLayoutReady,
+    rememberDate,
+    reportLandingMetrics,
+    reportVisible,
+    recordItemSizeChanged,
+  });
 
   const renderItem = useConversationListRenderItem({
     surface,
@@ -248,8 +212,9 @@ export function ConversationList({
         target,
         rows: presentedRows,
         shouldRestorePosition: restore,
+        isTailReleased,
       }),
-    [state, surface, target, presentedRows, restore],
+    [state, surface, target, presentedRows, restore, isTailReleased],
   );
   const listReadyToMount = canMountConversationList(target, state.status, presentedRows);
 
@@ -258,59 +223,72 @@ export function ConversationList({
     presentedRows.length,
     listLayoutReady,
   );
-  if (isErrorVisible(state)) {
-    return (
-      <ConversationListError
-        failure={state.failure}
-        onRetry={(): void => onListEvent({ type: 'retry' })}
-        onOpenLatest={(): void => onListEvent({ type: 'openLatest' })}
-      />
-    );
-  }
-
+  useOpenListTelemetry({
+    surface,
+    rows: presentedRows,
+    target,
+    dataKey,
+    showSkeleton,
+    listLayoutReady,
+    trackUnread,
+  });
+  const tapDismiss = useListHolds(freeze, frozen, showSkeleton, surface.kind !== 'channel');
   return (
     <ChatRenderProvider value={renderTokens}>
       <View className='flex-1 bg-chat-screen'>
         <FloatingDateHeader date={floatingDate} />
         <View className={listShellClass(surface.kind)}>
-          <KeyboardGestureArea
-            interpolator={CHAT_KEYBOARD_GESTURE_INTERPOLATOR}
-            offset={CHAT_KEYBOARD_GESTURE_OFFSET}
-            style={LIST_STYLE}
-          >
-            {listReadyToMount ? (
-              <KeyboardAwareLegendList
-                ref={listRef}
-                {...listProps}
-                renderItem={renderItem}
-                keyboardShouldPersistTaps={CHAT_KEYBOARD_SHOULD_PERSIST_TAPS}
-                keyboardOffset={keyboardGeometry.listOffset}
-                freeze={freeze}
-                onStartReached={onStartReached}
-                onEndReached={(): void => onPaginate('newer')}
-                onScroll={syncViewportAndRead}
-                onScrollBeginDrag={onScrollBeginDrag}
-                onLoad={onListLoad}
-                onFirstVisibleItemChanged={onFirstVisibleItemChanged}
-                contentInsetEndAdjustment={composerReserve}
-                onItemSizeChanged={onItemSizeChanged}
-                {...(showOlderShimmer ? { ListHeaderComponent: ConversationSkeleton } : {})}
+          {/* v2 keeps the composer under an open error; only the list gives way. */}
+          {isErrorVisible(state) ? (
+            <ConversationListError
+              failure={state.failure}
+              onRetry={(): void => onListEvent({ type: 'retry' })}
+              onOpenLatest={onOpenLatest}
+              composerReserve={composerReserve}
+            />
+          ) : (
+            <>
+              <KeyboardGestureArea
+                interpolator={CHAT_KEYBOARD_GESTURE_INTERPOLATOR}
+                offset={CHAT_KEYBOARD_GESTURE_OFFSET}
                 style={LIST_STYLE}
+              >
+                {listReadyToMount ? (
+                  <KeyboardAwareLegendList
+                    ref={listRef}
+                    {...listProps}
+                    renderItem={renderItem}
+                    keyboardShouldPersistTaps={CHAT_KEYBOARD_SHOULD_PERSIST_TAPS}
+                    keyboardOffset={keyboardGeometry.listOffset}
+                    freeze={freeze}
+                    {...tapDismiss}
+                    onStartReached={onStartReached}
+                    onEndReached={(): void => onPaginate('newer')}
+                    onScroll={syncViewportAndRead}
+                    onScrollBeginDrag={onScrollBeginDrag}
+                    onLoad={onListLoad}
+                    onFirstVisibleItemChanged={onFirstVisibleItemChanged}
+                    contentInsetEndAdjustment={composerReserve}
+                    onItemSizeChanged={onItemSizeChanged}
+                    {...(showOlderShimmer ? { ListHeaderComponent: ConversationSkeleton } : {})}
+                    style={LIST_STYLE}
+                  />
+                ) : null}
+              </KeyboardGestureArea>
+              <ConversationListCover
+                showSkeleton={showSkeleton}
+                showEmpty={showEmpty}
+                skeletonCount={surface.kind === 'channel' ? 4 : 5}
+                composerReserve={composerReserve}
               />
-            ) : null}
-          </KeyboardGestureArea>
-          <ConversationListCover
-            showSkeleton={showSkeleton}
-            showEmpty={showEmpty}
-            skeletonCount={surface.kind === 'channel' ? 4 : 5}
-            composerReserve={composerReserve}
-          />
+            </>
+          )}
         </View>
         <ConversationListDock
-          showJumpToLatest={showJumpToLatest}
+          showJumpToLatest={showJumpToLatest && !isErrorVisible(state)}
           composerReserve={composerReserve}
           onJumpToLatest={onJumpToLatest}
-          composer={composer}
+          composer={showSkeleton ? { ...composer, disabled: true } : composer}
           composerRef={composerRef}
           onComposerLayout={onComposerLayout}
           onMeasuredSend={onMeasuredSend}

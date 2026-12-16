@@ -3,6 +3,15 @@ import { render, screen } from '@testing-library/react-native';
 import type { ReactElement, ReactNode } from 'react';
 
 jest.mock('uuid', () => ({ v7: (): string => 'test-session-id' }));
+// The open telemetry reaches V2's policy helpers, which pull in the Zero schema that jest cannot
+// parse; these tests open no cycle, and the telemetry is tested in the node suite.
+jest.mock('@/src/features/chat/v3/observability/useOpenListTelemetry', () => ({
+  useUnreadOutcome: (): { track: () => void; reportSeen: () => void } => ({
+    track: (): void => undefined,
+    reportSeen: (): void => undefined,
+  }),
+  useOpenListTelemetry: (): void => undefined,
+}));
 
 import { ConversationList } from '@/src/features/chat/v3/list/ConversationList';
 import { ListEmpty } from '@/src/features/chat/v3/list/ListEmpty';
@@ -60,6 +69,7 @@ jest.mock('react-native-keyboard-controller', () => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { View } = require('react-native') as typeof import('react-native');
   return {
+    KeyboardController: { isVisible: (): boolean => false, dismiss: jest.fn() },
     KeyboardGestureArea: ({ children }: { children: ReactNode }) =>
       React.createElement(View, null, children),
   };
@@ -204,7 +214,6 @@ describe('v3 list chrome', () => {
       status: 'ready',
       intent,
       target: { kind: 'tail' },
-      source: 'live',
     };
     const { unmount: unmountEmpty } = render(
       <ConversationList {...listProps} state={readyEmpty} />,
@@ -218,7 +227,6 @@ describe('v3 list chrome', () => {
       status: 'placing',
       intent,
       target: { kind: 'tail' },
-      source: 'warm',
       startedAt: 1,
     };
     const rows: ChatRow[] = [{ type: 'date', id: 'd1', date: 1 }];

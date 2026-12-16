@@ -1,9 +1,15 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 
+import { getChannelById } from '@/src/hooks/useChannels';
+import {
+  isDeskActivityChannel,
+  openDeskRoute,
+} from '@/src/features/xyne-desks/navigation/openDeskRoute';
 import { TICKET_ROUTE } from '@/src/notifications/config';
 
 import { firstParam } from '../intent/openIntentSchema';
+import { useLocalChannel } from '../local/directory/useDirectory';
 import { recordFromSearchParams } from './searchParams';
 import { useOpenIntent } from './useOpenIntent';
 import { useRememberLastOpenChannel } from './useRememberLastOpenChannel';
@@ -29,7 +35,6 @@ export const useThreadSurfaceGate = (): {
   const channelId = firstParam(params['channelId']);
   const threadId = firstParam(params['threadId']);
   const isTranscript = firstParam(params['isTranscript']) === 'true';
-  const isResolverHost = firstParam(params['resolving']) === '1';
   const redirected = useRef<string | null>(null);
   const messageId = firstParam(params['messageId']);
   const from = firstParam(params['from']);
@@ -39,14 +44,31 @@ export const useThreadSurfaceGate = (): {
     location?.ok && location.value.surface.kind === 'ticket-thread'
       ? location.value.surface.ticketId
       : null;
+  // V3 resolves in place, so a deeplink host has no resolver to wait for once it is going to the ticket.
+  const isResolverHost = firstParam(params['resolving']) === '1' && !ticketId;
   const openKey = `${channelId}:${threadId}:${messageId}:${ticketId ?? ''}`;
   useRememberLastOpenChannel(channelId);
+  // SQLite first: on a cold start the app store may not hold the channel yet.
+  const channelType = useLocalChannel(channelId)?.type ?? getChannelById(channelId)?.type;
 
   useEffect(() => {
-    if (isResolverHost || !ticketId || redirected.current === openKey) {
+    if (!ticketId || redirected.current === openKey) {
       return;
     }
     redirected.current = openKey;
+    if (isDeskActivityChannel(channelType)) {
+      openDeskRoute(
+        {
+          channelId,
+          ticketId,
+          tab: 'messages',
+          ...(threadId ? { conversationId: threadId } : {}),
+          ...(messageId ? { messageId } : {}),
+        },
+        'replace',
+      );
+      return;
+    }
     const jumpFromReplies = from === 'channel_thread';
     router.replace({
       pathname: TICKET_ROUTE,
@@ -63,9 +85,9 @@ export const useThreadSurfaceGate = (): {
     });
   }, [
     channelId,
+    channelType,
     createdAt,
     from,
-    isResolverHost,
     messageId,
     openKey,
     router,

@@ -179,6 +179,24 @@ function readNumber(value: unknown): number | undefined {
   return Number.isFinite(n) && n > 0 ? n : undefined;
 }
 
+/** The time the payload itself says the message was sent; no clock fallback. */
+function resolveSentAt(
+  data: Record<string, string>,
+  metadata: Record<string, unknown>,
+): number | undefined {
+  return (
+    readNumber(metadata['timestamp']) ??
+    readNumber(data['timestamp']) ??
+    readNumber(metadata['createdAt'])
+  );
+}
+
+// Tap sources disagree on units: iOS reports seconds, Android milliseconds.
+function normalizeSentTime(value: unknown): number | undefined {
+  const time = readNumber(value);
+  return time !== undefined && time < 1e11 ? time * 1000 : time;
+}
+
 function resolveTimestamp(data: Record<string, string>, metadata: Record<string, unknown>): number {
   const conversation = metadata['conversation'];
   const convTs =
@@ -187,13 +205,7 @@ function resolveTimestamp(data: Record<string, string>, metadata: Record<string,
         readNumber((conversation as Record<string, unknown>)['createdAt']))
       : undefined;
 
-  return (
-    readNumber(metadata['timestamp']) ??
-    readNumber(data['timestamp']) ??
-    readNumber(metadata['createdAt']) ??
-    convTs ??
-    Date.now()
-  );
+  return resolveSentAt(data, metadata) ?? convTs ?? Date.now();
 }
 
 function resolveConversationCreatedAt(metadata: Record<string, unknown>): number | undefined {
@@ -292,7 +304,10 @@ export function prepareTrayDataForEvent(
  * Returns null for non-chat payloads (calls, control signals, unknown types) so
  * callers can simply `if (!parsed) return;`.
  */
-export function extractMessageContext(data: Record<string, string>): ParsedMessage | null {
+export function extractMessageContext(
+  data: Record<string, string>,
+  options: { sentAt?: number | string | undefined } = {},
+): ParsedMessage | null {
   const type = readNonEmptyString(data['type']) ?? '';
   if (!type) return null;
   if (CALL_NOTIFICATION_TYPES.has(type)) return null;
@@ -363,6 +378,7 @@ export function extractMessageContext(data: Record<string, string>): ParsedMessa
   const body = formatBodyWithSender(rawBody, scopeType, senderName);
   if (!title && !body) return null;
   const conversationCreatedAt = resolveConversationCreatedAt(metadata);
+  const sentAt = resolveSentAt(data, metadata) ?? normalizeSentTime(options.sentAt);
 
   return {
     type,
@@ -381,6 +397,7 @@ export function extractMessageContext(data: Record<string, string>): ParsedMessa
     ...(senderPicture ? { senderPicture } : {}),
     timestamp: resolveTimestamp(data, metadata),
     ...(conversationCreatedAt ? { conversationCreatedAt } : {}),
+    ...(sentAt ? { sentAt } : {}),
     notificationId,
     storeKey,
     rawData: data,
@@ -508,6 +525,16 @@ export function resolveTicketId(data: Record<string, string>): string | undefine
     relatedEntityId ??
     undefined
   );
+}
+
+/**
+ * The ticket a thread push's conversation belongs to. Only meaningful for
+ * thread pushes: on a main-chat push the slim conversation is the message itself.
+ */
+export function resolveThreadConversationTicketId(
+  data: Record<string, string>,
+): string | undefined {
+  return readNonEmptyString(readConversationRecord(parseMetadata(data))?.['ticketId']) ?? undefined;
 }
 
 export function readNotificationType(data: Record<string, unknown>): string {

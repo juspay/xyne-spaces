@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import { injectParentTicket } from '../data/injectParentTicket';
-import type { Conversation } from '../data/normalizeConversationWindow';
+import type { Conversation } from '../data/conversationWindow';
 import { threadReplyChrome } from '../model/threadReplyChrome';
 import type { ChatRow } from '../model/chatRow.types';
 

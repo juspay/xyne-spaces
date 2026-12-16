@@ -6,7 +6,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { JoinChannelCard } from '@/src/components/chat/join-channel-card';
 import { ConversationInput, type ChatInputSendHandler } from '@/src/components/input-composer';
 import type { ChatInputEditingMessage } from '@/src/components/input-composer/input-composer.types';
+import {
+  alsoSendLabel,
+  conversationKindOf,
+} from '@/src/features/conversation/model/conversation-title';
 
+import { useLocalChannel } from '../local/directory/useDirectory';
 import { getChatKeyboardGeometry } from './chatKeyboardConfig';
 
 export type ChatComposerDockProps = {
@@ -19,7 +24,11 @@ export type ChatComposerDockProps = {
   composerRef?: RefObject<View | null>;
   onComposerLayout?: (event: LayoutChangeEvent) => void;
   joinChannel?: { channelId: string; channelTitle?: string };
+  placeholder?: string;
 };
+
+// Held composer stays laid out (the list reserves its height) but unseen, as v2.
+const HELD = { opacity: 0 } as const;
 
 const DOCK = {
   position: 'absolute',
@@ -45,11 +54,15 @@ export function ChatComposerDock({
   composerRef,
   onComposerLayout,
   joinChannel,
+  placeholder,
 }: ChatComposerDockProps): ReactElement {
   const insets = useSafeAreaInsets();
   const geometry = useMemo(() => getChatKeyboardGeometry(insets.bottom), [insets.bottom]);
   const isKeyboardVisible = useKeyboardState(state => state.isVisible);
   const blockInput = disabled && joinChannel === undefined;
+  // v2's thread composer names where the reply also goes; a DM or group reads "conversation".
+  const channel = useLocalChannel(conversationId);
+  const alsoSendTo = alsoSendLabel(channel?.name ?? '', conversationKindOf(channel?.scopeType));
 
   return (
     <KeyboardStickyView
@@ -58,7 +71,14 @@ export function ChatComposerDock({
       pointerEvents={blockInput ? 'none' : 'box-none'}
       style={DOCK}
     >
-      <View ref={composerRef} collapsable={false} onLayout={onComposerLayout}>
+      <View
+        ref={composerRef}
+        collapsable={false}
+        onLayout={onComposerLayout}
+        accessibilityElementsHidden={blockInput}
+        importantForAccessibility={blockInput ? 'no-hide-descendants' : 'auto'}
+        style={blockInput ? HELD : undefined}
+      >
         {joinChannel ? (
           <JoinChannelCard
             channelId={joinChannel.channelId}
@@ -72,8 +92,14 @@ export function ChatComposerDock({
             onSend={onSend}
             disabled={disabled}
             editingMessage={editingMessage}
-            {...(threadId ? { placeholder: 'Reply to thread' } : {})}
+            sendsOnReconnect
+            {...(placeholder
+              ? { placeholder }
+              : threadId
+                ? { placeholder: 'Reply to thread' }
+                : {})}
             {...(onCancelEdit ? { onCancelEdit } : {})}
+            {...(threadId ? { alsoSendLabel: alsoSendTo } : {})}
           />
         )}
       </View>

@@ -9,7 +9,7 @@ import {
   type InitialMessageSummary,
 } from '@xyne/shared';
 
-import type { Conversation } from '../data/normalizeConversationWindow';
+import type { Conversation } from '../data/conversationWindow';
 import { toConversationInput } from '../data/toConversationInput';
 
 const summary = (over: Partial<InitialMessageSummary> = {}): InitialMessageSummary => ({

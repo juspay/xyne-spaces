@@ -201,8 +201,12 @@ function ChatDeeplinkV2(): ReactElement {
   // it, so it never consults the cache or the resolver.
   const hasStableNotificationThread =
     intent?.kind === 'link' && intent.source === 'notification' && !!intent.hint.threadId;
+  const usesLinkCache =
+    intent?.kind === 'link' &&
+    (intent.source === 'deeplink' ||
+      (intent.source === 'notification' && !hasStableNotificationThread));
   const threadCacheRef = useMemo(() => {
-    if (!intent || intent.kind !== 'link' || intent.source !== 'deeplink') return null;
+    if (!intent || intent.kind !== 'link' || !usesLinkCache) return null;
     const conversationId = intent.hint.threadId ?? intent.hint.conversationId;
     if (!conversationId) return null;
     return {
@@ -211,9 +215,9 @@ function ChatDeeplinkV2(): ReactElement {
       conversationId,
       isMember: true,
     };
-  }, [intent]);
+  }, [intent, usesLinkCache]);
   const channelCacheRef = useMemo(() => {
-    if (!intent || intent.kind !== 'link' || intent.source !== 'deeplink') return null;
+    if (!intent || intent.kind !== 'link' || !usesLinkCache) return null;
     const conversationId = intent.hint.threadId ?? intent.hint.conversationId;
     if (!conversationId) return null;
     return {
@@ -221,7 +225,7 @@ function ChatDeeplinkV2(): ReactElement {
       channelId: intent.hint.channelId,
       isMember: true,
     };
-  }, [intent]);
+  }, [intent, usesLinkCache]);
   const [, setCacheRevision] = useState(0);
 
   useEffect(() => {

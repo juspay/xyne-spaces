@@ -1,9 +1,10 @@
 import { useRef } from 'react';
 
+import type { ChatUnreadPlacement } from '@/src/features/chat/unread/unreadPlacement';
+
 import type { DataFacts, LandingTarget } from '../machine/openState';
 import { deriveDataFacts, isSameDataFacts } from './deriveDataFacts';
-import type { ConversationWindow } from './normalizeConversationWindow';
-import type { WarmWindow } from '../warm/warmWindow.types';
+import type { ConversationWindow } from './conversationWindow';
 
 /**
  * Machine data inputs, derived during render. Never stored in React state.
@@ -13,9 +14,9 @@ import type { WarmWindow } from '../warm/warmWindow.types';
 export const useDataFacts = (
   window: ConversationWindow,
   target: LandingTarget,
-  warm: WarmWindow | null = null,
+  unreadPlacement: ChatUnreadPlacement,
 ): DataFacts => {
-  const next = deriveDataFacts(window, target, warm);
+  const next = deriveDataFacts(window, target, unreadPlacement);
   const prevRef = useRef(next);
   if (!isSameDataFacts(prevRef.current, next)) {
     prevRef.current = next;

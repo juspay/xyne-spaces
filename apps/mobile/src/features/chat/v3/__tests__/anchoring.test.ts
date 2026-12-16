@@ -67,6 +67,7 @@ describe('shouldRestorePosition', (): void => {
           mode,
           status,
           rowId: 'row-1',
+          isDateRow: false,
           lockedRowId: 'row-1',
           distanceFromBottomPx: 80,
         });
@@ -87,12 +88,35 @@ describe('shouldRestorePosition', (): void => {
     }
   }
 
+  it('never restores a date row, even where a message row would be restored', (): void => {
+    for (const mode of modes) {
+      for (const status of statuses) {
+        const base = {
+          mode,
+          status,
+          lockedRowId: null,
+          distanceFromBottomPx: 500,
+        };
+        assert.equal(shouldRestorePosition({ ...base, rowId: 'date:2026-10-23', isDateRow: true }), false);
+      }
+    }
+    const state = {
+      mode: 'user-owned' as const,
+      status: 'ready' as const,
+      lockedRowId: null,
+      distanceFromBottomPx: 500,
+    };
+    assert.equal(shouldRestorePosition({ ...state, rowId: 'msg-1', isDateRow: false }), true);
+    assert.equal(shouldRestorePosition({ ...state, rowId: 'date:2026-10-23', isDateRow: true }), false);
+  });
+
   it('anchored mode only restores the locked row when a lock exists', (): void => {
     assert.equal(
       shouldRestorePosition({
         mode: 'anchored',
         status: 'placing',
         rowId: 'other',
+        isDateRow: false,
         lockedRowId: 'target',
         distanceFromBottomPx: 0,
       }),
@@ -103,6 +127,7 @@ describe('shouldRestorePosition', (): void => {
         mode: 'anchored',
         status: 'placing',
         rowId: 'target',
+        isDateRow: false,
         lockedRowId: 'target',
         distanceFromBottomPx: 0,
       }),
@@ -116,6 +141,7 @@ describe('shouldRestorePosition', (): void => {
         mode: 'user-owned',
         status: 'ready',
         rowId: 'row-1',
+        isDateRow: false,
         lockedRowId: null,
         distanceFromBottomPx: 0,
       }),
@@ -138,10 +164,14 @@ describe('distanceFromBottom', (): void => {
 });
 
 describe('shouldReturnToFollowTail', (): void => {
-  it('only leaves user-owned when the viewport is at the end', (): void => {
-    assert.equal(shouldReturnToFollowTail('user-owned', true), true);
-    assert.equal(shouldReturnToFollowTail('user-owned', false), false);
-    assert.equal(shouldReturnToFollowTail('follow-tail', true), false);
-    assert.equal(shouldReturnToFollowTail('anchored', true), false);
+  it('only leaves user-owned when the viewport returns to the end after being away', (): void => {
+    assert.equal(shouldReturnToFollowTail('user-owned', true, true), true);
+    assert.equal(shouldReturnToFollowTail('user-owned', false, true), false);
+    assert.equal(shouldReturnToFollowTail('follow-tail', true, true), false);
+    assert.equal(shouldReturnToFollowTail('anchored', true, true), false);
+  });
+
+  it('stays user-owned when a drag starts at the bottom', (): void => {
+    assert.equal(shouldReturnToFollowTail('user-owned', true, false), false);
   });
 });

@@ -5,7 +5,10 @@ import { ListRowPressable } from '@/src/components/ui/list-row-pressable';
 import Avatar from '@/src/components/ui/avatar';
 import { cn } from '@/src/utils/cn';
 import { useZero } from '@/src/hooks/useZero';
-import { mutators } from '@/src/zero/mutators';
+import {
+  markActivityAsRead,
+  useActivityReadDb,
+} from '@/src/features/activity/actions/markActivityAsRead';
 import { useActivityRenderContext } from '@/src/components/activity/activity-v2/activity-render-context';
 import {
   navigateToActivityTarget,
@@ -51,6 +54,7 @@ const ActivityV2CardInner = ({
   hideChannel = false,
 }: ActivityV2CardProps): ReactElement => {
   const zero = useZero();
+  const readDb = useActivityReadDb();
   const renderContext = useActivityRenderContext();
   const resolvedRowVm = rowVm ?? renderContext.rowVm;
   const resolvedActorId = actorId || resolvedRowVm.actorId || '';
@@ -64,7 +68,7 @@ const ActivityV2CardInner = ({
   const handlePress = (): void => {
     // No tap haptic here — ListRowPressable already fires one on press-in.
     if (resolvedRowVm.isUnread) {
-      void zero.mutate(mutators.activities.markAsRead({ activityId: resolvedRowVm.id }));
+      markActivityAsRead(zero, resolvedRowVm.id, readDb());
     }
     if (onPress) {
       onPress();

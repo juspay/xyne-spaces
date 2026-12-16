@@ -9,6 +9,7 @@ import { useCachedQuery } from '@/src/hooks/useCachedQuery';
 import { queries } from '@/src/zero/queries';
 import { logger, Event } from '@/src/utils/logger';
 import { buildListSyncPayload } from '@/src/utils/listSyncTelemetry';
+import { isLiveAnswer, walksOn } from '@/src/utils/localLists';
 import { useForegroundListSyncProbe } from '@/src/hooks/useForegroundListSyncProbe';
 import { useListLiveUpdateProbe } from './useListLiveUpdateProbe';
 
@@ -35,6 +36,10 @@ interface UseDmsPaginatedMessagesOptions {
   liveDataEnabled?: boolean;
   filterTab?: DmListTelemetryFilterTab;
   unreadCounts?: DmUnreadCounts;
+  /** Chat V3: the stored DM list, shown in place of Zero's rows once it holds any. */
+  localRows?: readonly DmStatsPageResult[number][] | null | undefined;
+  /** Chat V3: where every page Zero gives this hook goes (`isLive`: not a cached copy). */
+  onPage?: ((rows: DmStatsPageResult, isLive: boolean) => void) | undefined;
 }
 
 interface UseDmsPaginatedMessagesReturn {
@@ -47,6 +52,8 @@ interface UseDmsPaginatedMessagesReturn {
   isLiveReady: boolean;
   hadQueryCache: boolean;
   initialSyncStatus: 'idle' | 'running' | 'complete' | 'error';
+  /** Where the rows shown come from: SQLite (Chat V3) or Zero's pages (and their cache). */
+  rowsSource: 'local' | 'zero';
 }
 
 const sortDesc = (rows: DmStatsPageResult): DmStatsPageResult =>
@@ -91,7 +98,7 @@ const getDmQueryCacheKey = (
 ): string => `${userId}:${schemaVersion}:${getDmWorkspaceKey(workspaceId)}`;
 
 const filterDmRowsForWorkspace = (
-  rows: DmStatsPageResult | undefined,
+  rows: readonly DmStatsPageResult[number][] | undefined,
   workspaceId: string | null | undefined,
 ): DmStatsPageResult => {
   if (!rows || !workspaceId) {
@@ -154,9 +161,19 @@ export function useDmsPaginatedMessages(
     liveDataEnabled = true,
     filterTab = 'all',
     unreadCounts = {},
+    localRows,
+    onPage,
   } = options;
   const zero = useZero();
   const schemaVersion = zero.schemaVersion;
+  // Chat V3: the rows shown are the stored DM list, painted at once (offline too); every page Zero
+  // gives this hook goes to `onPage`, which stores it.
+  const storedWorkspaceRows = useMemo(
+    () => filterDmRowsForWorkspace(localRows ?? undefined, workspaceId),
+    [localRows, workspaceId],
+  );
+  const storedRowsRef = useRef(storedWorkspaceRows);
+  storedRowsRef.current = storedWorkspaceRows;
   const hadInitialQueryCacheRef = useRef<boolean>(false);
   const [serverVerifiedPageKey, setServerVerifiedPageKey] = useState<string | null>(null);
 
@@ -611,6 +628,12 @@ export function useDmsPaginatedMessages(
     rawPage1,
   ]);
 
+  useEffect(() => {
+    if (!onPage || page1DetailsType !== 'complete') return;
+    // The server's page (fetched when the cache had none) is live too.
+    onPage(page1, shouldUseServerPage1 || isLiveAnswer(page1Meta));
+  }, [onPage, page1, page1DetailsType, page1Meta, shouldUseServerPage1]);
+
   const isLiveReady =
     liveDataEnabled &&
     isWorkspaceReady &&
@@ -620,6 +643,7 @@ export function useDmsPaginatedMessages(
   // Stay in loading until rows exist when page1 already has data (covers cached startup → effect gap).
   const isLoading =
     rows.length === 0 &&
+    storedWorkspaceRows.length === 0 &&
     initialSyncStatus !== 'complete' &&
     (liveDataEnabled
       ? !isWorkspaceReady || page1Details.type !== 'complete' || page1.length > 0
@@ -804,12 +828,15 @@ export function useDmsPaginatedMessages(
         let nextCursor = cursor;
         let rawPage: DmStatsPageResult | undefined;
         let page: DmStatsPageResult = [];
+        let fetched = 0;
 
         do {
           rawPage = await fetchPage(nextCursor, 'forward');
+          fetched += 1;
           if (!rawPage || rawPage.length === 0) {
             break;
           }
+          onPage?.(filterDmRowsForWorkspace(rawPage, workspaceId), true);
 
           const lastRawRow = rawPage.at(-1);
           if (lastRawRow) {
@@ -821,11 +848,21 @@ export function useDmsPaginatedMessages(
             didPaginateForwardRef.current = true;
           }
 
-          const existingIds = new Set(rowsRef.current.map(row => row.channelId));
+          // Under Chat V3 the stored rows are on screen too: walk on until a page brings a new one.
+          const existingIds = new Set(
+            [...rowsRef.current, ...storedRowsRef.current].map(row => row.channelId),
+          );
           page = filterDmRowsForWorkspace(rawPage, workspaceId).filter(
             row => !existingIds.has(row.channelId),
           );
-        } while (page.length === 0 && rawPage.length === PAGE_SIZE);
+        } while (
+          walksOn({
+            fetched,
+            broughtNew: page.length > 0,
+            atEnd: rawPage.length < PAGE_SIZE,
+            capped: storedRowsRef.current.length > 0,
+          })
+        );
 
         const latencyCompletedAtMs = performance.now();
         if (!rawPage || rawPage.length === 0) {
@@ -942,6 +979,7 @@ export function useDmsPaginatedMessages(
     })();
   }, [
     isWorkspaceReady,
+    onPage,
     fetchPage,
     commitHasMore,
     commitRows,
@@ -952,9 +990,14 @@ export function useDmsPaginatedMessages(
 
   loadMoreRef.current = loadMore;
 
+  // Chat V3 shows the stored list once it holds rows; before that (a first run, or the database not
+  // open) Zero's rows, as with V3 off.
+  const fromLocal = storedWorkspaceRows.length > 0;
+  const shownRows = fromLocal ? storedWorkspaceRows : rows;
+
   const channels = useMemo<DmChannel[]>(
     () =>
-      rows
+      shownRows
         .filter(s => s.channel !== null)
         .map(s => ({
           ...s.channel!,
@@ -963,17 +1006,17 @@ export function useDmsPaginatedMessages(
             participantCount: s.participantCount,
           },
         })),
-    [rows],
+    [shownRows],
   );
 
   const messagesMap = useMemo(() => {
     const map = new Map<string, DmConversation>();
-    for (const { channelId, channel } of rows) {
+    for (const { channelId, channel } of shownRows) {
       const first = channel?.conversations?.[0];
       if (first) map.set(channelId, first);
     }
     return map;
-  }, [rows]);
+  }, [shownRows]);
 
   return {
     messagesMap,
@@ -985,6 +1028,7 @@ export function useDmsPaginatedMessages(
     isLiveReady,
     hadQueryCache: hadInitialQueryCacheRef.current,
     initialSyncStatus,
+    rowsSource: fromLocal ? 'local' : 'zero',
   };
 }
 

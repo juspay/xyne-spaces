@@ -17,7 +17,6 @@ import {
   type FlowTextNormalizationOptions,
 } from '@/src/utils/flowJsonMarkdown';
 
-import { renderFlowActionButton } from './FlowActionButtonRenderer';
 import { FlowAgentCard } from './FlowAgentCard';
 import { FlowCallScheduleCard } from './FlowCallScheduleCard';
 import { FlowChartCard } from './FlowChartCard';
@@ -167,14 +166,13 @@ export const renderFlowSpecializedComponent = (
       <View key={componentKey} style={[CARD_WRAPPER_STYLE, renderStyle]}>
         <FlowAgentCard
           viewModel={viewModel}
-          titleStyle={{
-            fontSize: markdownStyle.paragraph?.fontSize,
-            lineHeight: markdownStyle.paragraph?.lineHeight,
-          }}
+          titleStyle={markdownStyle.paragraph ?? {}}
           containerStyle={inheritedContainerStyle}
           buttons={buttons}
+          actions={context}
+          recyclingKey={`${model.conversationId}:${componentKey}`}
           renderMarkdown={(markdown, childKey) => renderMarkdown(markdown, childKey)}
-          renderButton={button => renderFlowActionButton(button, context)}
+          updateFieldValue={updateFieldValue}
         />
       </View>
     );

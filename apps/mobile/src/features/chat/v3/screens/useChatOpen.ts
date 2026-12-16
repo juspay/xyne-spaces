@@ -1,62 +1,57 @@
-import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useReducer, useRef } from 'react';
 
+import { markOpenTransition, useOpenDebug } from '../observability/openDebug';
 import { conversationRefFor } from '../data/conversationRef';
-import type { ConversationWindow } from '../data/normalizeConversationWindow';
-import { useConversationWindow } from '../data/useConversationWindow';
+import type { ConversationWindow } from '../data/conversationWindow';
 import { useDataFacts } from '../data/useDataFacts';
 import type { OpenIntent } from '../intent/openIntent.types';
 import type { ResolvedLocation } from '../intent/resolvedLocation';
 import { landingKeyForLocation } from '../intent/resolvedLocation';
 import { useExpandTowardTarget } from '../list/useExpandTowardTarget';
-import { targetFromState } from '../list/landing';
+import { reanchorTargetFor, targetFromState } from '../list/landing';
 import {
   classifyOpen,
-  isWeakerLanding,
-  landingTargetFrom,
+  locationFailureEndsOpen,
   resolvedLocationForOpen,
 } from '../machine/revealPolicy';
 import type { OpenAction } from '../machine/openActions';
 import { openReducer } from '../machine/openReducer';
 import { initFromIntent, type OpenState } from '../machine/openState';
+import { isSkeletonVisible } from '../machine/selectors';
 import { budgetFor } from '../machine/timeouts';
+import { beginOpenCycle, endOpenCycle, type OpenCycle } from '../observability/openCycle';
+import { openSink } from '../observability/openSink';
+import { reportFailedOpen } from '../observability/openReveal';
+import { useOpenWindowTelemetry } from '../observability/useOpenWindowTelemetry';
 import {
   createOpenTrace,
   recordOutcome,
   recordTransition,
-  recordWarmDecision,
   shouldSampleOpenTrace,
   type OpenTrace,
 } from '../observability/openTrace';
+import { noteUserOwnership } from './openOwnership';
+import { bumpResolveEpoch } from './resolveRetry';
 import { CHAT_OPEN_DEFERRAL_MS, acquireDeferral } from '../scheduling/deferral';
-import { hydratePersistedWindow } from '../warm/hydratePersistedWindow';
-import { productionWarmDeps } from '../warm/productionWarm';
-import { readWarmWindow, warmWindowAction } from '../warm/readWarmWindow';
-import type { WarmWindow } from '../warm/warmWindow.types';
+import { startOpen } from '../local/perf/timeline';
+import { useLocalChat } from '../local/useLocalChat';
+import type { ChatRow } from '../model/chatRow.types';
+import { useChatRows } from './useChatRows';
+import { useUnreadPlacement } from './useUnreadPlacement';
 import type { Result } from '../intent/openIntent.types';
 import type { OpenFailure } from '../types/openFailure';
 
-const startTrace = (intent: OpenIntent, warmWindow: WarmWindow | null): OpenTrace => {
-  const at = Date.now();
-  let trace = createOpenTrace({
+const startTrace = (intent: OpenIntent): OpenTrace =>
+  createOpenTrace({
     intentKey: intent.intentKey,
     entry: intent.entry,
     isColdStart: intent.isColdStart,
     raw: intent.raw,
     sampled: shouldSampleOpenTrace({ isDev: __DEV__, isBetaUser: false }),
   });
-  if (warmWindow) {
-    trace = recordWarmDecision(trace, {
-      containsTarget: warmWindow.containsTarget,
-      fingerprint: warmWindow.fingerprint,
-      ageMs: Math.max(0, at - warmWindow.readAt),
-      at,
-    });
-  }
-  return trace;
-};
 
 /**
- * One open: resolve location, then warm snapshot, reducer.
+ * One open: resolve location, then the reducer.
  * Effects only for the machine, one stage timeout, and a teardown token (C4).
  * List subscribe is `useChatOpenWindow`, mounted after `aroundCursorFor` is known.
  */
@@ -67,26 +62,38 @@ export const useChatOpen = (
   state: OpenState;
   dispatch: (action: OpenAction) => void;
   ref: ReturnType<typeof conversationRefFor>;
-  warmWindow: WarmWindow | null;
   target: ReturnType<typeof classifyOpen>;
 } => {
-  const [warmWindow] = useState<WarmWindow | null>(() => {
-    hydratePersistedWindow(intent);
-    return readWarmWindow(intent, productionWarmDeps());
-  });
+  const started = useRef(false);
+  if (!started.current) {
+    started.current = true;
+    if (__DEV__) startOpen(intent.intentKey, { entry: intent.entry });
+  }
   const [state, rawDispatch] = useReducer(openReducer, intent, (initialIntent): OpenState =>
     initFromIntent(initialIntent, Date.now()),
   );
   const locationKeySeen = useRef<string | null>(null);
+  const failureShown = useRef<Result<ResolvedLocation, OpenFailure> | null>(null);
   const stateRef = useRef(state);
   stateRef.current = state;
   const traceRef = useRef<OpenTrace | null>(null);
   if (traceRef.current === null) {
-    traceRef.current = startTrace(intent, warmWindow);
+    traceRef.current = startTrace(intent);
+  }
+  // One cycle per screen: its telemetry events share an id and a clock, and each fires once.
+  const cycleRef = useRef<OpenCycle | null>(null);
+  if (cycleRef.current === null) {
+    cycleRef.current = beginOpenCycle(intent, openSink);
   }
 
   const dispatch = useCallback((action: OpenAction): void => {
     const previous = stateRef.current;
+    if (action.type === 'retry') {
+      bumpResolveEpoch(action.intentKey);
+    }
+    if (action.type === 'userTookOwnership') {
+      noteUserOwnership(action.intentKey);
+    }
     const next = openReducer(previous, action);
     stateRef.current = next;
     const at = Date.now();
@@ -102,7 +109,12 @@ export const useChatOpen = (
         );
       }
       traceRef.current = trace;
+      if (next.status === 'error' && previous.status !== 'error' && cycleRef.current) {
+        reportFailedOpen(cycleRef.current, trace);
+      }
     }
+    const openId = 'intentKey' in action ? action.intentKey : 'unknown';
+    markOpenTransition(openId, previous.status, next.status, action.type);
     rawDispatch(action);
   }, []);
 
@@ -113,7 +125,12 @@ export const useChatOpen = (
       dispatch({ type: 'open', intent, now: Date.now(), intentKey: intent.intentKey });
       return;
     }
-    if (location !== null && !location.ok) {
+    if (
+      location !== null &&
+      !location.ok &&
+      locationFailureEndsOpen(state.status, location.error, failureShown.current === location)
+    ) {
+      failureShown.current = location;
       dispatch({ type: 'fail', failure: location.error, intentKey: intent.intentKey });
       return;
     }
@@ -129,18 +146,14 @@ export const useChatOpen = (
         now: Date.now(),
         intentKey: intent.intentKey,
       });
-      if (warmWindow) {
-        dispatch(warmWindowAction(intent, warmWindow, Date.now()));
-      }
       return;
     }
     if (location?.ok === true) {
       const locationKey = landingKeyForLocation(location.value);
       if (locationKeySeen.current !== locationKey && state.status !== 'error') {
         locationKeySeen.current = locationKey;
-        const nextTarget = landingTargetFrom(location.value);
-        const currentTarget = targetFromState(state);
-        if (!currentTarget || !isWeakerLanding(currentTarget, nextTarget)) {
+        const nextTarget = reanchorTargetFor(location.value, targetFromState(state));
+        if (nextTarget) {
           dispatch({
             type: 'reanchor',
             target: nextTarget,
@@ -150,7 +163,7 @@ export const useChatOpen = (
         }
       }
     }
-  }, [dispatch, intent, location, state.status, warmWindow]);
+  }, [dispatch, intent, location, state.status]);
 
   const status = state.status;
   const startedAt =
@@ -174,8 +187,10 @@ export const useChatOpen = (
   useEffect(() => {
     const token = acquireDeferral('chat-open', CHAT_OPEN_DEFERRAL_MS);
     const intentKey = intent.intentKey;
+    const cycle = cycleRef.current;
     return (): void => {
       token.release();
+      if (cycle) endOpenCycle(cycle);
       dispatch({ type: 'teardown', intentKey });
     };
   }, [dispatch, intent.intentKey]);
@@ -184,23 +199,40 @@ export const useChatOpen = (
     state,
     dispatch,
     ref: conversationRefFor(intent),
-    warmWindow,
     target,
   };
 };
 
 export type ChatOpenSession = ReturnType<typeof useChatOpen>;
 
-/** List query + facts. Mounted only when `aroundCursorFor` is known for anchors. */
+/**
+ * SQLite window, its rows and facts. Mounted only when the anchor's position is known for
+ * channels. An unread open's divider-or-newest decision is made here, from the built rows.
+ */
 export const useChatOpenWindow = (
   intent: OpenIntent,
   target: ReturnType<typeof classifyOpen>,
   state: OpenState,
   dispatch: (action: OpenAction) => void,
-  warmWindow: WarmWindow | null,
-): ConversationWindow => {
-  const window = useConversationWindow(intent, target);
-  const facts = useDataFacts(window, target, warmWindow);
+  parentTicket: { md: string | null; id: string | null },
+): { window: ConversationWindow; rows: ChatRow[]; lateUnreadDivider: boolean } => {
+  const window = useLocalChat(intent, target);
+  const rows = useChatRows(intent, window, parentTicket.md, parentTicket.id);
+  const { placement, lateDivider } = useUnreadPlacement({
+    intent,
+    target,
+    status: state.status,
+    rows,
+    window,
+  });
+  useOpenDebug(intent.intentKey, 'window', {
+    rows: window.conversations.length,
+    complete: window.isInitialLoadComplete ? 1 : 0,
+    reachedStart: window.hasReachedStart ? 1 : 0,
+    error: window.initialLoadError ? 1 : 0,
+  });
+  const facts = useDataFacts(window, target, placement);
+  useOpenWindowTelemetry(intent.surface, window, rows, isSkeletonVisible(state, facts));
   const factsSeen = useRef<ReturnType<typeof useDataFacts> | null>(null);
 
   useExpandTowardTarget({
@@ -234,5 +266,5 @@ export const useChatOpenWindow = (
     });
   }, [dispatch, facts, intent.intentKey, state.status]);
 
-  return window;
+  return { window, rows, lateUnreadDivider: lateDivider };
 };

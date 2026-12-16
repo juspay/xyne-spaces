@@ -64,7 +64,6 @@ const placing = (
   status: 'placing',
   intent,
   target: classifyOpen(intent),
-  source: 'warm',
   startedAt: 0,
   ...over,
 });
@@ -79,24 +78,26 @@ const loading = (intent: OpenIntent): OpenState => ({
 const rows = facts({
   hasPaintableRows: true,
   containsTarget: true,
-  hasWarmWindow: true,
-  warmContainsTarget: true,
 });
 
 const seededTail = facts({
   hasPaintableRows: true,
   containsTarget: false,
-  hasWarmWindow: true,
-  warmContainsTarget: false,
 });
 
-const warmRead = (
+// What the stored rows tell the machine right after the location resolves.
+const storedRead = (
   state: OpenState,
   containsTarget: boolean,
   hasRows: boolean,
   now = 5,
 ): OpenState =>
-  openReducer(state, { type: 'warmWindowRead', containsTarget, hasRows, now, intentKey: KEY });
+  openReducer(state, {
+    type: 'dataFactsChanged',
+    facts: facts({ hasPaintableRows: hasRows, containsTarget }),
+    now,
+    intentKey: KEY,
+  });
 
 const factsChanged = (state: OpenState, next: DataFacts, now = 10): OpenState =>
   openReducer(state, { type: 'dataFactsChanged', facts: next, now, intentKey: KEY });
@@ -134,14 +135,14 @@ const resolved = (openIntent: OpenIntent): OpenState =>
 describe('chat open reveal policy', (): void => {
   it('classifies the three opening cases from one local snapshot', (): void => {
     // empty: nothing cached, still hunting.
-    assert.equal(warmRead(resolved(anchoredIntent()), false, false).status, 'loading');
+    assert.equal(storedRead(resolved(anchoredIntent()), false, false).status, 'loading');
     // seeded-target: the cached window holds the requested anchor.
-    const seededTargetState = warmRead(resolved(anchoredIntent()), true, true);
+    const seededTargetState = storedRead(resolved(anchoredIntent()), true, true);
     assert.equal(seededTargetState.status, 'placing');
     // cached rows exist but not the requested anchor — stay loading, never seed the tail.
-    assert.equal(warmRead(resolved(anchoredIntent()), false, true).status, 'loading');
+    assert.equal(storedRead(resolved(anchoredIntent()), false, true).status, 'loading');
     // no requested anchor: any cached rows are the target window.
-    assert.equal(warmRead(resolved(channelIntent()), false, true).status, 'placing');
+    assert.equal(storedRead(resolved(channelIntent()), false, true).status, 'placing');
   });
 
   it('never reveals an empty window', (): void => {
@@ -333,20 +334,17 @@ describe('chat open reveal policy', (): void => {
   });
 
   it('treats a thread without a requested target as already cached', (): void => {
-    const next = warmRead(resolved(channelIntent()), false, true);
+    const next = storedRead(resolved(channelIntent()), false, true);
     assert.equal(next.status, 'placing');
-    if (next.status === 'placing') {
-      assert.equal(next.source, 'warm');
-    }
   });
 
   it('enters placing for a visited thread even when the notified message is missing', (): void => {
-    assert.equal(warmRead(resolved(anchoredIntent()), false, true).status, 'loading');
-    assert.equal(warmRead(resolved(anchoredIntent()), true, true).status, 'placing');
+    assert.equal(storedRead(resolved(anchoredIntent()), false, true).status, 'loading');
+    assert.equal(storedRead(resolved(anchoredIntent()), true, true).status, 'placing');
   });
 
   it('falls back to the live result when the opening window never had the target', (): void => {
-    const missed = warmRead(resolved(anchoredIntent()), false, true);
+    const missed = storedRead(resolved(anchoredIntent()), false, true);
     assert.equal(missed.status, 'loading');
     const live = factsChanged(
       missed,
@@ -361,18 +359,14 @@ describe('chat open reveal policy', (): void => {
       facts({ hasPaintableRows: true, liveIsAuthoritative: true }),
     );
     assert.equal(live.status, 'placing');
-    if (live.status === 'placing') {
-      assert.equal(live.source, 'live');
-    }
   });
 });
 
 describe('notification open with a restored warm window', (): void => {
   it('classifies the restored window as a seeded target', (): void => {
-    const next = warmRead(resolved(anchoredIntent()), true, true);
+    const next = storedRead(resolved(anchoredIntent()), true, true);
     assert.equal(next.status, 'placing');
     if (next.status === 'placing') {
-      assert.equal(next.source, 'warm');
       assert.equal(next.target.kind, 'anchor');
     }
   });
@@ -385,7 +379,7 @@ describe('notification open with a restored warm window', (): void => {
   });
 
   it('still shows the skeleton when there genuinely is no warm data', (): void => {
-    const next = warmRead(resolved(anchoredIntent()), false, false);
+    const next = storedRead(resolved(anchoredIntent()), false, false);
     assert.equal(next.status, 'loading');
     assert.equal(isSkeletonVisible(next, EMPTY_FACTS), true);
     assert.equal(isSurfaceVisible(next, EMPTY_FACTS), false);
@@ -394,18 +388,15 @@ describe('notification open with a restored warm window', (): void => {
 
 describe('notification open into a previously visited thread', (): void => {
   it('paints the visited window while the notification target is still loading', (): void => {
-    const next = warmRead(resolved(anchoredIntent()), false, true);
+    const next = storedRead(resolved(anchoredIntent()), false, true);
     assert.equal(next.status, 'loading');
     assert.equal(isSurfaceVisible(next, seededTail), false);
     assert.equal(isSkeletonVisible(next, seededTail), true);
   });
 
   it('paints immediately when the visited window already holds the target', (): void => {
-    const next = warmRead(resolved(anchoredIntent()), true, true);
+    const next = storedRead(resolved(anchoredIntent()), true, true);
     assert.equal(next.status, 'placing');
-    if (next.status === 'placing') {
-      assert.equal(next.source, 'warm');
-    }
     assert.equal(isSurfaceVisible(next, rows), true);
     assert.equal(isSkeletonVisible(next, rows), false);
   });
@@ -414,15 +405,10 @@ describe('notification open into a previously visited thread', (): void => {
     const settled = facts({
       hasPaintableRows: true,
       containsTarget: true,
-      hasWarmWindow: true,
-      warmContainsTarget: true,
       liveIsAuthoritative: true,
     });
-    const next = factsChanged(placing(anchoredIntent(), { source: 'warm' }), settled);
+    const next = factsChanged(placing(anchoredIntent(), {}), settled);
     assert.equal(next.status, 'placing');
-    if (next.status === 'placing') {
-      assert.equal(next.source, 'warm+live');
-    }
     assert.equal(isSurfaceVisible(next, settled), true);
     assert.equal(isSkeletonVisible(next, settled), false);
   });
@@ -467,10 +453,22 @@ describe('notification open into a previously visited channel', (): void => {
 });
 
 describe('open-path landing classification', (): void => {
-  it('lands an unread-open on the last message; the divider is row chrome', (): void => {
+  it('lands an unread-open pending: the data decides divider or newest', (): void => {
     const intent = channelIntent();
     intent.hint.unreadBoundaryAt = 50;
     intent.hint.unreadBoundaryConversationId = 'c-unread';
+    assert.deepEqual(classifyOpen(intent), {
+      kind: 'unread',
+      boundaryAt: 50,
+      placement: 'pending',
+    });
+    assert.equal(landingKeyFor(intent), 'unread:50');
+  });
+
+  it('lands a stale unread cursor on the tail when the tap carried the channel activity', (): void => {
+    const intent = channelIntent();
+    intent.hint.unreadBoundaryAt = 50;
+    intent.hint.unreadLastActivityAt = 50;
     assert.deepEqual(classifyOpen(intent), { kind: 'tail' });
     assert.equal(landingKeyFor(intent), 'tail');
   });

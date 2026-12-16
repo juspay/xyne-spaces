@@ -3,9 +3,9 @@ import { Pressable, Text, View, type GestureResponderEvent } from 'react-native'
 import { ChannelScopeType, ChannelVisibility, type ForwardedMessageData } from '@xyne/shared';
 import { CornerUpRight, Hash, Lock, MessageSquare } from 'lucide-react-native';
 
-import { useChannel } from '@/src/hooks/useChannels';
 import { useForwardedMessageNavigation } from '@/src/hooks/useForwardedMessageNavigation';
 
+import { useLocalChannel } from '../../local/directory/useDirectory';
 import type { ForwardedPreview, MessageRowModel } from '../../model/chatRow.types';
 import { useChatRenderTokens } from '../../theme/ChatRenderProvider';
 import { useSenderColor } from '../useSenderColor';
@@ -29,7 +29,7 @@ export function ForwardedBanner({
 }): ReactElement {
   const tokens = useChatRenderTokens();
   const nameColor = useSenderColor(forwarded.colorIndex);
-  const originalChannel = useChannel(forwarded.originalChannelId ?? '');
+  const originalChannel = useLocalChannel(forwarded.originalChannelId ?? '');
   const openForwardedSource = useForwardedMessageNavigation();
   const accent = forwarded.originalSenderId ? nameColor : tokens.foreground;
   const timestamp = forwarded.originalCreatedAt ? formatTime(forwarded.originalCreatedAt) : null;

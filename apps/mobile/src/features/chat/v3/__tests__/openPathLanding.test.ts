@@ -103,7 +103,6 @@ describe('open-path landing wiring (P4)', (): void => {
       status: 'placing',
       intent,
       target: classifyOpen(intent),
-      source: 'live',
       startedAt: 1,
     });
 
@@ -128,23 +127,42 @@ describe('open-path landing wiring (P4)', (): void => {
       unreadLastViewedConversationId: 'conversation-1',
     });
     const unreadState = placing(unreadIntent);
-    const unreadProps = legendListProps({
+    const unreadAt = rows.findIndex(row => row.type === 'unread-divider');
+    assert.ok(unreadAt >= 0);
+    assert.equal(unreadState.target.kind, 'unread');
+    // Decided on the divider: it sits at a fixed offset and the tail does not reclaim the viewport.
+    const dividerProps = legendListProps({
       state: unreadState,
       surface: unreadIntent.surface,
-      target: unreadState.target,
+      target: { kind: 'unread', boundaryAt: DAY + 1000, placement: 'divider' },
       rows,
       shouldRestorePosition: restore,
     });
-    const unreadAt = rows.findIndex(row => row.type === 'unread-divider');
-    assert.ok(unreadAt >= 0);
-    assert.equal(unreadState.target.kind, 'tail');
-    assert.equal(unreadProps.initialScrollAtEnd, tailProps.initialScrollAtEnd);
-    assert.equal(unreadProps.initialScrollIndex, tailProps.initialScrollIndex);
-    assert.equal(unreadProps.alignItemsAtEnd, tailProps.alignItemsAtEnd);
-    assert.equal(
-      unreadProps.maintainScrollAtEnd.on.dataChange,
-      tailProps.maintainScrollAtEnd.on.dataChange,
-    );
+    assert.deepEqual(dividerProps.initialScrollIndex, { index: unreadAt, viewOffset: 40 });
+    assert.equal(dividerProps.initialScrollAtEnd, false);
+    // A short chat sits by the composer, not under the header.
+    assert.equal(dividerProps.alignItemsAtEnd, true);
+    // After the late move to a divider the tail stops owning the viewport.
+    const releasedProps = legendListProps({
+      state: unreadState,
+      surface: unreadIntent.surface,
+      target: { kind: 'tail' },
+      rows,
+      shouldRestorePosition: restore,
+      isTailReleased: true,
+    });
+    assert.equal(releasedProps.maintainScrollAtEnd.on.dataChange, false);
+    assert.equal(releasedProps.alignItemsAtEnd, true);
+    // Decided on the newest message, the machine's target is a plain tail.
+    const newestProps = legendListProps({
+      state: unreadState,
+      surface: unreadIntent.surface,
+      target: { kind: 'tail' },
+      rows,
+      shouldRestorePosition: restore,
+    });
+    assert.equal(newestProps.initialScrollAtEnd, tailProps.initialScrollAtEnd);
+    assert.equal(newestProps.initialScrollIndex, tailProps.initialScrollIndex);
 
     const anchorIntent = mustParse({
       channelId: 'channel-1',

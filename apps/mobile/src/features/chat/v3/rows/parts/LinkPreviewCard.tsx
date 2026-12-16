@@ -99,11 +99,12 @@ function LinkPreviewCardView({
           </Text>
         ) : null}
       </View>
-      <View
-        className='m-2 shrink-0 overflow-hidden rounded-md bg-muted'
-        style={{ width: 64, height: 48 }}
-      >
-        {thumbnailUri ? (
+      {/* A link without an image gets no empty grey box; the text takes the width. */}
+      {thumbnailUri ? (
+        <View
+          className='m-2 shrink-0 overflow-hidden rounded-md bg-muted'
+          style={{ width: 64, height: 48 }}
+        >
           <Image
             source={{ uri: thumbnailUri }}
             style={{ width: 64, height: 48 }}
@@ -111,15 +112,15 @@ function LinkPreviewCardView({
             contentFit='cover'
             recyclingKey={thumbnailUri}
           />
-        ) : null}
-        {youtubeVideoId ? (
-          <View className='absolute inset-0 items-center justify-center bg-black/10'>
-            <View className='h-6 w-6 items-center justify-center rounded-full bg-black/60'>
-              <Play size={11} color='#fff' fill='#fff' />
+          {youtubeVideoId ? (
+            <View className='absolute inset-0 items-center justify-center bg-black/10'>
+              <View className='h-6 w-6 items-center justify-center rounded-full bg-black/60'>
+                <Play size={11} color='#fff' fill='#fff' />
+              </View>
             </View>
-          </View>
-        ) : null}
-      </View>
+          ) : null}
+        </View>
+      ) : null}
     </Pressable>
   );
 }

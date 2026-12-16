@@ -25,7 +25,7 @@ import { TRAY_ROW_HEIGHT } from '@/src/ui/tray/parts';
 import { getUserDisplayName } from '@/src/utils/channel-utils';
 import { haptics } from '@/src/utils/haptics';
 
-import { markTabAsRead } from '../actions/markTabAsRead';
+import { markTabAsReadVia, useActivityReadDb } from '../actions/markActivityAsRead';
 import type { ActivityActorKind, ActivityViewMode } from '../model/preferences';
 import { closeActivityTray, setActivityTrayView } from '../state/filter-tray-store';
 import { activityFilter$ } from '../state/filter-store';
@@ -211,6 +211,7 @@ function PersonRow(): ReactElement {
 /** The tray's first view: every control the feed has, top to bottom. */
 export function ActivityFiltersView(): ReactElement {
   const zero = useZero();
+  const readDb = useActivityReadDb();
   const foreground = useIconColor();
   const unreadOnly = useValue(activityPreferences$.unreadOnly);
   const actorKind = useValue(activityPreferences$.actorKind);
@@ -223,7 +224,7 @@ export function ActivityFiltersView(): ReactElement {
         label='Mark as read'
         icon={<CheckCheck size={ICON_SIZE.md} color={foreground} strokeWidth={2} />}
         onPress={() => {
-          markTabAsRead(zero, activityFilter$.peek());
+          markTabAsReadVia(zero, activityFilter$.peek(), readDb());
           void haptics.success();
           closeActivityTray();
         }}

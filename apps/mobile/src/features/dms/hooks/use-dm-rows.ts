@@ -3,6 +3,7 @@ import { useLayoutEffect } from 'react';
 
 import { useAuth } from '@/src/contexts/AuthContext';
 import { useDmList } from '@/src/hooks/useDmList';
+import { useReportListOpen } from '@/src/observability/logging/hooks/lists/useReportListOpen';
 
 import { dmFilter$, setDmFilterCounts } from '../state/filter-store';
 import { syncDmRows } from '../state/rows-store';
@@ -51,11 +52,13 @@ export function useDmRows(): DmListMeta {
     isFiltering,
     unreadDmCount,
     filterCounts,
+    rowsSource,
   } = useDmList({ filterTab });
 
   useLayoutEffect(() => {
     syncDmRows(items, workspaceId);
   }, [items, workspaceId]);
+  useReportListOpen('dms', rowsSource, items.length);
 
   // Alongside the rows rather than inside `syncDmRows`: the counts are
   // derived from the unfiltered list, so they are not a property of the rows

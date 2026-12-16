@@ -6,6 +6,7 @@ import { useZero } from '@/src/hooks/useZero';
 import { reactionsMdToRawReactions } from '@/src/utils/conversationMessageHelpers';
 
 import type { ReactionsTarget } from './ReactionsHost';
+import { reactFailed } from './reactFailed';
 import { toggleReaction } from './toggleReaction';
 
 export type EmojiPickerHostProps = {
@@ -44,6 +45,7 @@ export function EmojiPickerHost({
       emojiName,
       hasReacted,
       createId: uuidv4,
+      onFail: reactFailed,
     });
     onOpenChange(false);
   };

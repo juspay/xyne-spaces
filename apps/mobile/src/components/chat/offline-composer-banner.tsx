@@ -19,13 +19,19 @@ type OfflineComposerBannerProps = {
   isEditing?: boolean;
   /** Draws the banner instead of the amber / green pill; the fade in and out stay. */
   View?: ComponentType<OfflineBannerViewProps> | undefined;
+  /** Messages and edits made offline are kept and sent on reconnect (chat v3), not drafted. */
+  sendsOnReconnect?: boolean;
 };
 
 /** The offline copy, for drafts or for an edit in progress. */
-const offlineBannerMessage = (isEditing: boolean): string =>
-  isEditing
-    ? "You're offline. Edits can't be saved until you reconnect."
-    : "You're offline. Messages will be saved as drafts until you reconnect.";
+const offlineBannerMessage = (isEditing: boolean, sendsOnReconnect: boolean): string =>
+  sendsOnReconnect
+    ? isEditing
+      ? "You're offline. Your edit will be saved when you reconnect."
+      : "You're offline. Messages will be sent when you reconnect."
+    : isEditing
+      ? "You're offline. Edits can't be saved until you reconnect."
+      : "You're offline. Messages will be saved as drafts until you reconnect.";
 
 // Tailwind amber/green palette — mirrors dashboard's ChatInput banner.
 const OFFLINE_COLORS = {
@@ -71,6 +77,7 @@ const RECONNECTED_COLORS = {
  */
 export const OfflineComposerBanner = ({
   isEditing = false,
+  sendsOnReconnect = false,
   ...props
 }: OfflineComposerBannerProps): ReactElement | null => {
   const BannerView = props.View;
@@ -84,7 +91,7 @@ export const OfflineComposerBanner = ({
       <Animated.View entering={FadeIn.duration(180)} exiting={FadeOut.duration(180)}>
         <BannerView
           status={showOfflineBanner ? 'offline' : 'reconnected'}
-          message={offlineBannerMessage(isEditing)}
+          message={offlineBannerMessage(isEditing, sendsOnReconnect)}
           isReconnecting={isReconnecting}
           onReconnect={refreshConnection}
         />
@@ -106,7 +113,7 @@ export const OfflineComposerBanner = ({
             numberOfLines={2}
             style={{ color: c.text, fontSize: 11, lineHeight: 14, flexShrink: 1 }}
           >
-            {offlineBannerMessage(isEditing)}
+            {offlineBannerMessage(isEditing, sendsOnReconnect)}
           </Text>
           <Pressable
             onPress={refreshConnection}

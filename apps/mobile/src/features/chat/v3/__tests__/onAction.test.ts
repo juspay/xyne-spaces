@@ -29,6 +29,9 @@ const deps = (over: Partial<OnActionDeps> = {}): OnActionDeps => ({
   startCall: (): void => undefined,
   confirmDelete: (onConfirm: () => void): void => onConfirm(),
   fail: (): void => undefined,
+  deleteSent: (): void => undefined,
+  deleteFailed: (): void => undefined,
+  db: null,
   ...over,
 });
 
@@ -282,15 +285,15 @@ describe('onAction', (): void => {
             throw new Error('mutation failed');
           },
         } as never,
-        fail: title => {
-          failures.push(title);
+        deleteFailed: (): void => {
+          failures.push('delete');
         },
       }),
       'delete',
       target,
       false,
     );
-    assert.deepEqual(failures, ['Failed to delete message']);
+    assert.deepEqual(failures, ['delete']);
   });
 });
 

@@ -15,9 +15,12 @@ import { useTabPageFocusEffect, useTabPageIsFocused } from '@/src/hooks/useTabPa
 import { CallsFab } from '@/src/components/call/calls-fab';
 import { InstantCallSheet } from '@/src/components/call/instant-call-sheet';
 import { useZero } from '@/src/hooks/useZero';
+import { useActivityReadDb } from '@/src/features/activity/actions/markActivityAsRead';
+import { markMissedCallsReadLocal } from '@/src/features/chat/v3/local/directory/useActivities';
 import { mutators } from '@/src/zero/mutators';
 import { useDeferredLiveData } from '@/src/hooks/useDeferredLiveData';
 import { useHeaderHeight } from '@/src/hooks/useHeaderHeight';
+import { useShowsLoadingMore } from '@/src/hooks/useShowsLoadingMore';
 import { useReportTabReady } from '@/src/observability/logging/hooks/navigation/useReportTabReady';
 
 type CallListRow =
@@ -251,6 +254,10 @@ const CallsScreen = (): ReactElement => {
     setHasFirstLayout(true);
   }, []);
 
+  // Chat V3 (read once per mount): a queued op, shown read at once (offline too) and sent when
+  // connected, after a restart too.
+  const activityReadDb = useActivityReadDb();
+
   // Keep this mutation off cold start and the tab-press frame.
   useEffect(() => {
     if (!isFocused || !liveDataEnabled) {
@@ -258,11 +265,13 @@ const CallsScreen = (): ReactElement => {
     }
 
     const task = InteractionManager.runAfterInteractions(() => {
-      void zero.mutate(mutators.activities.markMissedCallsAsRead({}));
+      const db = activityReadDb();
+      if (db) markMissedCallsReadLocal(db, Date.now());
+      else void zero.mutate(mutators.activities.markMissedCallsAsRead({}));
     });
 
     return (): void => task.cancel();
-  }, [isFocused, liveDataEnabled, zero]);
+  }, [activityReadDb, isFocused, liveDataEnabled, zero]);
 
   useEffect(() => {
     if (!isFocused || (shouldMountCallSheets && shouldLoadRemoteAvatars)) {
@@ -372,10 +381,9 @@ const CallsScreen = (): ReactElement => {
     ),
     [callFilterTabs, activeTab, handleTabChange],
   );
-  const listFooter = useMemo(
-    () => <FooterLoader isFetchingMore={isFetchingMore} />,
-    [isFetchingMore],
-  );
+  // Chat V3: offline the list ends at what is stored; the page loads once Zero reconnects.
+  const showsMore = useShowsLoadingMore(isFetchingMore);
+  const listFooter = useMemo(() => <FooterLoader isFetchingMore={showsMore} />, [showsMore]);
   const listEmptyComponent = useMemo(
     () =>
       isLoading ? (

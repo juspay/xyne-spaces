@@ -30,6 +30,8 @@ export type ParsedMessage = {
   timestamp: number; // display timestamp
   /** Parent conversation cursor; distinct from the notification/message timestamp. */
   conversationCreatedAt?: number;
+  /** When the message was sent: the payload's own time, else the tap source's (ms). */
+  sentAt?: number;
   notificationId: string; // notifee tray id = grouping slot (threadId or channelId)
   storeKey: string; // MMKV grouping key (notif_thread_* or notif_channel_*)
   rawData: Record<string, string>; // original FCM data (re-attached to the tray)
@@ -66,6 +68,8 @@ export type ChatRouteTarget = {
   conversationId?: string;
   messageId?: string;
   createdAt?: string;
+  /** When the message was sent: the payload's own time, else the tap source's (ms). */
+  sentAt?: string;
   scopeType?: string;
   ticketId?: string; // standalone TICKET_* taps and chat overlays open /ticket/[ticketId]
   /** Dashboard `/support/` link, or a chat push on a desk channel. */

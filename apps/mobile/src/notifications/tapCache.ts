@@ -1,7 +1,7 @@
 /** Notification route helpers kept independent from navigation lifecycle state. */
 import { getCachedThreadTicketId } from '@/src/features/chat/navigation/threadTicketSurface';
 
-import { resolveTicketId } from './message/messageContext';
+import { resolveThreadConversationTicketId, resolveTicketId } from './message/messageContext';
 import type { ChatRouteTarget, ParsedMessage } from './types';
 
 export const LOTUS_USER_ID_STORAGE_KEY = '@lotus_user_id';
@@ -37,6 +37,10 @@ const ticketIdForMessage = (message: ParsedMessage, threadId?: string): string |
   if (!threadId) {
     return undefined;
   }
+  const fromConversation = resolveThreadConversationTicketId(message.rawData);
+  if (fromConversation) {
+    return fromConversation;
+  }
   return getCachedThreadTicketId({ channelId: message.channelId, threadId }) ?? undefined;
 };
 
@@ -50,6 +54,7 @@ export function toRouteTargetFromMessage(message: ParsedMessage): ChatRouteTarge
     ...(threadId ? { threadId } : {}),
     ...(!threadId && message.conversationId ? { conversationId: message.conversationId } : {}),
     ...(message.conversationCreatedAt ? { createdAt: String(message.conversationCreatedAt) } : {}),
+    ...(message.sentAt ? { sentAt: String(message.sentAt) } : {}),
     ...(message.messageId ? { messageId: message.messageId } : {}),
     ...(message.scopeType ? { scopeType: message.scopeType } : {}),
     ...fcmLogFieldsFromMessage(message),

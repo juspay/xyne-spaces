@@ -53,7 +53,10 @@ import {
   includesChatComposerBottomSafeArea,
   type ChatComposerInsetMode,
 } from '@/src/features/chat/v2/chatKeyboardConfig';
-import { shouldHoldChatComposer } from '@/src/features/chat/v2/components/chat/chat-list-policy';
+import {
+  shouldHoldChatComposer,
+  shouldKeepPlacedNotificationList,
+} from '@/src/features/chat/v2/components/chat/chat-list-policy';
 import type {
   ChatChannelMessageActionsControllerHandle,
   ScrollToBottomButtonControllerHandle,
@@ -86,6 +89,8 @@ type ChatChannelController = {
   conversationId: string | undefined;
   messageId: string | undefined;
   createdAt: string | undefined;
+  listCreatedAt: string | undefined;
+  setIsListAnchorUnavailable: (isUnavailable: boolean) => void;
   postPaintReady: boolean;
   richHydrationReady: boolean;
   handleBackNavigation: () => void;
@@ -333,7 +338,7 @@ export function useChatChannelController(
   // restarting the screen for every render.
   const requestedNotificationTarget = messageId ?? conversationId ?? '';
   const screenOpenIdentityKey = isNotificationOpen
-    ? `${channelId ?? ''}:notification:${requestedNotificationTarget}`
+    ? `${channelId ?? ''}:notification:${requestedNotificationTarget || openStartedAtMs}`
     : `${routeOpenFallbackKey}:${
         shouldUseStableActivityOpenIdentity ? 'activity-target' : openStartedAtMs
       }`;
@@ -341,6 +346,25 @@ export function useChatChannelController(
   const routeMountedChannelIdRef = useRef<string | null>(null);
   const [loadedListIdentityKey, setLoadedListIdentityKey] = useState<string | null>(null);
   const listInitialLoadComplete = loadedListIdentityKey === screenOpenIdentityKey;
+  // A notification cursor that resolves after its list has loaded must not
+  // remount it: the list is already placed, or being read, and a remount
+  // discards that. Any other change of target or cursor still remounts, as
+  // does a list stranded on its missing-anchor notice.
+  const [isListAnchorUnavailable, setIsListAnchorUnavailable] = useState(false);
+  const listCursorRef = useRef({ channelId, identityKey: screenOpenIdentityKey, createdAt });
+  const listCursor = listCursorRef.current;
+  if (
+    !shouldKeepPlacedNotificationList({
+      isSameOpen:
+        listCursor.channelId === channelId && listCursor.identityKey === screenOpenIdentityKey,
+      isNotificationOpen,
+      isListLoaded: listInitialLoadComplete,
+      isAnchorUnavailable: isListAnchorUnavailable,
+    })
+  ) {
+    listCursorRef.current = { channelId, identityKey: screenOpenIdentityKey, createdAt };
+  }
+  const listCreatedAt = listCursorRef.current.createdAt;
 
   useLayoutEffect(() => {
     if (!channelId || routeMountedIdentityRef.current === screenOpenIdentityKey) return;
@@ -861,6 +885,8 @@ export function useChatChannelController(
     conversationId,
     messageId,
     createdAt,
+    listCreatedAt,
+    setIsListAnchorUnavailable,
     postPaintReady,
     richHydrationReady,
     handleBackNavigation,

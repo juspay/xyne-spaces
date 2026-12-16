@@ -9,7 +9,6 @@ export type OpenAction =
   | ({ type: 'open'; intent: OpenIntent; now: number } & Keyed)
   | ({ type: 'reanchor'; target: LandingTarget; now: number } & Keyed)
   | ({ type: 'surfaceResolved'; location: ResolvedLocation; now: number } & Keyed)
-  | ({ type: 'warmWindowRead'; containsTarget: boolean; hasRows: boolean; now: number } & Keyed)
   | ({ type: 'dataFactsChanged'; facts: DataFacts; now: number } & Keyed)
   | ({ type: 'landingConfirmed'; metrics: ListMetrics } & Keyed)
   | ({ type: 'userTookOwnership' } & Keyed)
@@ -22,7 +21,6 @@ export const OPEN_ACTION_TYPES = [
   'open',
   'reanchor',
   'surfaceResolved',
-  'warmWindowRead',
   'dataFactsChanged',
   'landingConfirmed',
   'userTookOwnership',

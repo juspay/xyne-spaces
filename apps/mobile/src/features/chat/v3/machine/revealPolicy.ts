@@ -1,7 +1,8 @@
 import type { OpenIntent } from '../intent/openIntent.types';
 import type { ResolvedLocation } from '../intent/resolvedLocation';
-import { landingKeyForLocation } from '../intent/resolvedLocation';
-import type { LandingTarget, ListMetrics } from './openState';
+import { hasUnreadBoundary, landingKeyForLocation } from '../intent/resolvedLocation';
+import type { OpenFailure } from '../types/openFailure';
+import type { LandingTarget, ListMetrics, OpenState } from './openState';
 
 export const landingTargetFrom = (location: ResolvedLocation): LandingTarget => {
   if (location.anchor) {
@@ -11,6 +12,9 @@ export const landingTargetFrom = (location: ResolvedLocation): LandingTarget => 
       messageId: location.anchor.messageId,
       createdAt: location.anchor.createdAt,
     };
+  }
+  if (location.unreadBoundary && location.surface.kind === 'channel') {
+    return { kind: 'unread', boundaryAt: location.unreadBoundary.at, placement: 'pending' };
   }
   return { kind: 'tail' };
 };
@@ -36,7 +40,7 @@ export const locationFromHint = (intent: OpenIntent): ResolvedLocation => {
         }
       : null,
     unreadBoundary:
-      unreadAt === undefined
+      unreadAt === undefined || !hasUnreadBoundary(intent.hint)
         ? null
         : {
             at: unreadAt,
@@ -65,10 +69,11 @@ export const resolvedLocationForOpen = (
 };
 
 /**
- * A named message must not become a tail pack.
+ * A named message must not become a tail pack, and a stale unread cursor must not undo an
+ * unread landing the hint already chose.
  */
 export const isWeakerLanding = (current: LandingTarget, next: LandingTarget): boolean =>
-  current.kind === 'anchor' && next.kind === 'tail';
+  (current.kind === 'anchor' || current.kind === 'unread') && next.kind === 'tail';
 
 export const landingKeyFor = (intent: OpenIntent, location?: ResolvedLocation | null): string => {
   if (location) {
@@ -82,3 +87,15 @@ export const landingKeyFor = (intent: OpenIntent, location?: ResolvedLocation | 
 
 export const isLandingConfirmed = (_target: LandingTarget, metrics: ListMetrics): boolean =>
   metrics.targetPlaced;
+
+/**
+ * Whether the location's failure ends the open. A re-anchor that finds nothing keeps the chat on
+ * screen; a resolving timeout only ends an open still resolving; and a failure already shown does
+ * not end the open again once Open latest moved past it.
+ */
+export const locationFailureEndsOpen = (
+  status: OpenState['status'],
+  failure: OpenFailure,
+  alreadyShown: boolean,
+): boolean =>
+  !alreadyShown && status !== 'ready' && (failure.reason !== 'timeout' || status === 'resolving');

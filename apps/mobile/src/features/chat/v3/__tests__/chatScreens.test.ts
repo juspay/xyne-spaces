@@ -57,7 +57,8 @@ describe('v3 screens (Phase 9)', (): void => {
     assert.equal(/acquireDeferral/.test(open), true);
     assert.equal(/token\.release\(\)/.test(open), true);
     assert.equal(/interactionCriticalWindow/.test(open), false);
-    assert.equal(/warmWindowAction/.test(open), true);
+    assert.equal(/useLocalChat/.test(open), true);
+    assert.equal(/warm/i.test(open), false);
     assert.equal(/dataFactsChanged/.test(open), true);
     assert.equal(/useChatOpenWindow/.test(open), true);
     assert.equal(/status === 'error'/.test(open), true);
@@ -120,11 +121,16 @@ describe('open-path wiring after review', (): void => {
     assert.equal(/onRowEvent/.test(host), true);
     assert.equal(/onLoad=\{onListLoad\}/.test(list), true);
     assert.equal(/useListLayoutReadiness/.test(list), true);
-    assert.equal(/target \?/.test(list), true);
+    assert.equal(/placedTargetFromState\(state\)/.test(list), true);
     assert.equal(/canMountConversationList/.test(list), true);
     assert.equal(/listReadyToMount/.test(list), true);
     assert.equal(/target\?\.kind === 'tail' && surface\.kind === 'channel'/.test(list), true);
-    assert.equal(/aroundCursorFor/.test(host), true);
+    assert.equal(/localMessageCreatedAt/.test(host), true);
+    // The location resolves from SQLite, never from the in-memory message cache.
+    assert.equal(
+      /getChannelSnapshot|getThreadSnapshot/.test(read('../screens/useResolveLocation.ts')),
+      false,
+    );
     assert.equal(
       /surface\.kind === 'channel' &&\s*session\.target\.kind === 'anchor' &&\s*aroundCursor <= 0/.test(
         host,
@@ -166,27 +172,22 @@ describe('open-path wiring after review', (): void => {
     assert.equal(/useOpenIntent/.test(pane), true);
   });
 
-  it('hydrates the persisted window and records warm/live telemetry from the open session', (): void => {
+  it('drives the machine from the open session without a warm path', (): void => {
     const open = read('../screens/useChatOpen.ts');
     const trace = read('../observability/openTrace.ts');
-    const warm = read('../observability/warmTelemetry.ts');
-    assert.equal(/hydratePersistedWindow/.test(open), true);
+    assert.equal(/hydratePersistedWindow/.test(open), false);
     assert.equal(/landingKeyForLocation/.test(open), true);
     assert.equal(/reanchor/.test(open), true);
     assert.equal(/status === 'idle'/.test(open), true);
     assert.equal(/status === 'resolving'/.test(open), true);
     assert.equal(/classifyOpen/.test(open), true);
     assert.equal(/resolvedLocationForOpen/.test(open), true);
-    assert.equal(/isWeakerLanding/.test(open), true);
+    assert.equal(/reanchorTargetFor/.test(open), true);
     assert.equal(/dataFactsChanged/.test(open), true);
     assert.equal(/recordTransition/.test(open), true);
-    assert.equal(/recordWarmDecision/.test(open), true);
     assert.equal(/useOpenTrace/.test(open), false);
     assert.equal((open.match(/\buseEffect\(/g) ?? []).length, 4);
-    assert.equal(/recordWarmDecision/.test(trace), true);
     assert.equal(/recordInbound/.test(trace), true);
-    assert.equal(/recordLiveSupersede/.test(warm), true);
-    assert.equal(/recordStoreBytes/.test(warm), true);
   });
 
   it('ConversationList keeps the eight-prop contract', (): void => {

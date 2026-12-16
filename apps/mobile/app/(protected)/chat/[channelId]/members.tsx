@@ -30,6 +30,10 @@ import { getActiveUserStatus } from '@/src/utils/channel-utils';
 import { getActiveUserStatusEmoji } from '@/src/utils/statusUtils';
 import { queries } from '@/src/zero/queries';
 import { useConversationUi } from '@/src/features/conversation/flag';
+import { useChatV3OnMount } from '@/src/features/chat/v3/flag';
+import { useStoredParticipants } from '@/src/features/chat/v3/local/directory/lists';
+import { useReportListOpen } from '@/src/observability/logging/hooks/lists/useReportListOpen';
+import { awaitsAnswer, isLiveAnswer } from '@/src/utils/localLists';
 
 // Loaded only when the redesign is on, so a classic start never evaluates it.
 const RedesignedMembersScreen = lazy(() =>
@@ -157,7 +161,7 @@ const MembersScreen = (): ReactElement => {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const mutedForegroundColor = useCSSVariable('--color-secondary-foreground') as string;
-  const { userID: currentUserId } = useAuthContextValues();
+  const { userID: currentUserId, workspaceId } = useAuthContextValues();
   const allUsers = useUsers();
 
   const channel = useVisibleChannelById(channelId ?? '');
@@ -183,10 +187,21 @@ const MembersScreen = (): ReactElement => {
   // that hook runs on the info screen this one is opened from), so the rows are
   // already synced locally — paging added a second subscription plus cursor
   // bookkeeping without saving any work. LegendList virtualises the rows.
-  const [participants, participantsDetails] = useCachedQuery(
+  const isV3 = useChatV3OnMount();
+  const [zeroParticipants, participantsDetails, participantsMeta] = useCachedQuery(
     queries.channelParticipants({ channelId: channelId ?? '' }),
-    { enabled: !!channelId },
+    { enabled: !!channelId, ...(isV3 && { includeMeta: true }) },
   );
+  // Chat V3 (read once per mount): the members stored in SQLite (Zero's live answer is written
+  // there), shown at once and offline, with my pending role changes and removals laid over them.
+  const stored = useStoredParticipants(
+    isV3,
+    { userId: currentUserId, workspaceId },
+    channelId ?? '',
+    { rows: zeroParticipants, isLive: isLiveAnswer(participantsMeta) },
+  );
+  const participants = stored?.rows ?? zeroParticipants;
+  useReportListOpen('members', stored?.source ?? 'zero', participants.length);
 
   const currentUserIsAdmin = useMemo(
     () => participants.some(p => p.userId === currentUserId && p.role === ChannelRole.ADMIN),
@@ -206,7 +221,10 @@ const MembersScreen = (): ReactElement => {
     return map;
   }, [allUsers]);
 
-  const isLoadingParticipants = participantsDetails.type === 'unknown' && participants.length === 0;
+  // Chat V3: nothing stored and no live answer (offline) is loading, not "No members yet".
+  const isLoadingParticipants =
+    (participantsDetails.type === 'unknown' && participants.length === 0) ||
+    awaitsAnswer(isV3, participants.length, isLiveAnswer(participantsMeta));
 
   const rows = useMemo<MemberRowData[]>(() => {
     const sorted = [...participants].sort((a, b) => {

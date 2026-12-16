@@ -4,6 +4,7 @@ export type TargetableRow = {
   conversationId?: string;
   initialMessageId?: string | null;
   messageId?: string | null;
+  createdAt?: number;
 };
 
 export const windowContainsTarget = (
@@ -13,7 +14,7 @@ export const windowContainsTarget = (
   if (rows.length === 0) {
     return false;
   }
-  if (target.kind === 'tail') {
+  if (target.kind !== 'anchor') {
     return true;
   }
   if (target.messageId) {

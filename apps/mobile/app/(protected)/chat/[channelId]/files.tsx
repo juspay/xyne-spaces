@@ -30,6 +30,10 @@ import { useMtlsThumbnail } from '@/src/hooks/useMtlsThumbnail';
 import { openAttachmentsViewer } from '@/src/components/attachments-viewer/utils/openAttachmentsViewer';
 import type { AttachmentsViewerItem } from '@/src/machines/attachmentsMachine';
 import { useConversationUi } from '@/src/features/conversation/flag';
+import { useAuthContextValues } from '@/src/contexts/AuthContext';
+import { useChatV3OnMount } from '@/src/features/chat/v3/flag';
+import { useStoredQuery } from '@/src/features/chat/v3/local/directory/queryRows';
+import { useReportListOpen } from '@/src/observability/logging/hooks/lists/useReportListOpen';
 
 // Loaded only when the redesign is on, so a classic start never evaluates it.
 const RedesignedFilesScreen = lazy(() =>
@@ -59,6 +63,7 @@ type Anchor = {
 };
 
 const LATEST_ANCHOR: Anchor = { row: null, direction: 'forward' };
+const attachmentId = (row: { id: string }): string => row.id;
 
 const formatBytes = (bytes?: number | null): string => {
   if (!bytes || bytes <= 0) return '';
@@ -230,15 +235,13 @@ const FilesScreen = (): ReactElement => {
   const mutedForeground = useCSSVariable('--color-muted-foreground') as string;
 
   const [anchor, setAnchor] = useState<Anchor>(LATEST_ANCHOR);
-  const [response, details] = useQuery(
-    queries.getConversationAttachementsV2({
-      channelId,
-      limit: PAGE_SIZE,
-      start: anchor.row,
-      direction: anchor.direction,
-    }),
-    { enabled: !!channelId },
-  );
+  const filesQuery = queries.getConversationAttachementsV2({
+    channelId,
+    limit: PAGE_SIZE,
+    start: anchor.row,
+    direction: anchor.direction,
+  });
+  const [response, details] = useQuery(filesQuery, { enabled: !!channelId });
 
   const [items, setItems] = useState<Attachment[]>([]);
 
@@ -247,6 +250,31 @@ const FilesScreen = (): ReactElement => {
     const ordered = anchor.direction === 'backward' ? [...response].reverse() : [...response];
     setItems(ordered.filter(a => !a.isDeleted) as Attachment[]);
   }, [response, details?.type, anchor.direction]);
+
+  // Chat V3 (read once per mount): the newest page, the one the screen opens on, is stored in
+  // SQLite and shown at once, offline too; other pages are Zero's, as with V3 off.
+  const { userID, workspaceId } = useAuthContextValues();
+  const isV3 = useChatV3OnMount();
+  const atLatest = anchor.row === null;
+  const storedLatest = useStoredQuery(
+    isV3,
+    { userId: userID, workspaceId },
+    filesQuery,
+    { rows: atLatest && details.type === 'complete' ? response : undefined, isLive: true },
+    attachmentId,
+  );
+  const storedItems = useMemo(
+    () =>
+      storedLatest?.source === 'local'
+        ? (storedLatest.rows.filter(a => !a.isDeleted) as Attachment[])
+        : null,
+    [storedLatest],
+  );
+  useEffect(() => {
+    if (atLatest && storedItems) setItems(storedItems);
+  }, [atLatest, storedItems]);
+  const shown = (atLatest && storedItems) || items;
+  useReportListOpen('files', storedItems ? 'local' : 'zero', shown.length);
 
   const visibleRange = useRef<{ first: number; last: number } | null>(null);
 
@@ -261,41 +289,41 @@ const FilesScreen = (): ReactElement => {
   );
 
   const onEndReached = useCallback(() => {
-    if (!visibleRange.current || items.length === 0) return;
+    if (!visibleRange.current || shown.length === 0) return;
     const idx = Math.max(0, visibleRange.current.first - 2);
-    const anchorItem = items[idx];
+    const anchorItem = shown[idx];
     if (!anchorItem) return;
     setAnchor({
       row: { attachementId: anchorItem.id, createdAt: anchorItem.createdAt },
       direction: 'forward',
     });
-  }, [items]);
+  }, [shown]);
 
   const onStartReached = useCallback(() => {
-    if (!visibleRange.current || items.length === 0) return;
+    if (!visibleRange.current || shown.length === 0) return;
     if (!anchor.row) return;
-    if (items.length < PAGE_SIZE) {
+    if (shown.length < PAGE_SIZE) {
       setAnchor(LATEST_ANCHOR);
       return;
     }
-    const idx = Math.min(items.length - 1, visibleRange.current.last + 2);
-    const anchorItem = items[idx];
+    const idx = Math.min(shown.length - 1, visibleRange.current.last + 2);
+    const anchorItem = shown[idx];
     if (!anchorItem) return;
     setAnchor({
       row: { attachementId: anchorItem.id, createdAt: anchorItem.createdAt },
       direction: 'backward',
     });
-  }, [items, anchor.row]);
+  }, [shown, anchor.row]);
 
   const viewerItems = useMemo<AttachmentsViewerItem[]>(
     () =>
-      items.map(a => ({
+      shown.map(a => ({
         id: a.id,
         mimetype: a.mimetype,
         originalFilename: a.originalFilename ?? undefined,
         size: a.size ?? undefined,
       })),
-    [items],
+    [shown],
   );
 
   const handlePress = useCallback(
@@ -352,7 +380,7 @@ const FilesScreen = (): ReactElement => {
       <FilesHeaderV3 channelId={channelId} />
 
       <LegendList
-        data={items}
+        data={shown}
         keyExtractor={item => item.id}
         renderItem={renderItem}
         estimatedItemSize={ROW_HEIGHT}

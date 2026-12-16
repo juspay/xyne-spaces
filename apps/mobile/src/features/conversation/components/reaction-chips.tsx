@@ -87,6 +87,8 @@ export const ReactionChips = memo(function ReactionChips({
         emojiName,
         hasReacted: mine.has(emojiName),
         createId: uuidv4,
+        // Chat V2: straight to Zero, even while Chat V3's database is open to send what V3 left.
+        db: null,
       });
     },
     [currentUserId, mine, reactableMessageId, zeroRef],

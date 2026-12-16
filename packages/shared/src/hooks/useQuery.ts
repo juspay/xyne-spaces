@@ -223,6 +223,20 @@ function maxFreshnessTimestamp(data: unknown): number {
   return max;
 }
 
+// Results whose rows were swapped for an earlier, fully decrypted snapshot while some
+// ciphertext is still decrypting, each with its current rows.
+const substitutedRows = new WeakMap<object, unknown>();
+
+/**
+ * The current rows of `result` (as returned by `useQuery` or `useRawQuery`). While decryption
+ * is pending these hooks return an earlier fully decrypted snapshot (of other args too) with the
+ * current details; this gives the rows the details describe instead, with any field not yet
+ * decrypted still ciphertext. Otherwise the result's own rows.
+ */
+export function currentRowsOf<T>(result: readonly [T, unknown]): T {
+  return substitutedRows.has(result) ? (substitutedRows.get(result) as T) : result[0];
+}
+
 /**
  * Internal: routes query through Zero or fallback based on config.
  */
@@ -399,7 +413,9 @@ export function useQuery<
   const outputData =
     hasPending && stableDecryptedRef.current !== null ? stableDecryptedRef.current : decryptedData;
 
-  return [outputData, details] as unknown as QueryResult<TReturn>;
+  const output = [outputData, details] as unknown as QueryResult<TReturn>;
+  if (outputData !== decryptedData) substitutedRows.set(output, decryptedData);
+  return output;
 }
 
 /**
@@ -495,5 +511,7 @@ export function useRawQuery<
   const outputData =
     hasPending && stableDecryptedRef.current !== null ? stableDecryptedRef.current : decryptedData;
 
-  return [outputData, details] as unknown as QueryResult<TReturn>;
+  const output = [outputData, details] as unknown as QueryResult<TReturn>;
+  if (outputData !== decryptedData) substitutedRows.set(output, decryptedData);
+  return output;
 }

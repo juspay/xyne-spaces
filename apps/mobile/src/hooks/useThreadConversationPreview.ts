@@ -6,6 +6,13 @@ import {
   htmlToMD,
   normalizeActivityPreviewMarkdown,
 } from '@/src/components/conversation-composer/utils/htmlToMD';
+import { useChatV3OnMount } from '@/src/features/chat/v3/flag';
+import {
+  MAX_SHOWN_REPLIES,
+  TAIL_REPLIES_TO_SHOW,
+  useStoredThreadPreview,
+} from '@/src/features/chat/v3/local/directory/threads';
+import { isLiveAnswer } from '@/src/utils/localLists';
 import { useCachedQuery } from './useCachedQuery';
 
 type UserLike = { id: string; name: string; displayName?: string | null };
@@ -39,9 +46,6 @@ export type ThreadConversationPreview = {
   conversationId: string;
   isLoading: boolean;
 };
-
-const MAX_SHOWN_REPLIES = 3;
-const TAIL_REPLIES_TO_SHOW = 2;
 
 function ordinal(n: number): string {
   const v = n % 100;
@@ -107,6 +111,7 @@ export function useThreadConversationPreview(
   conversationId: string,
   channelId: string | undefined,
   currentUserId: string,
+  workspaceId?: string | null,
 ): ThreadConversationPreview {
   // Channel comes from the state machine — no extra query needed
   const channel = useChannel(channelId ?? '');
@@ -116,14 +121,28 @@ export function useThreadConversationPreview(
   const users = useUsers();
   const usersById = useMemo(() => new Map(users.map(u => [u.id, u])), [users]);
 
-  const [conversation] = useCachedQuery(
+  const isV3 = useChatV3OnMount();
+  const [zeroConversation, details, meta] = useCachedQuery(
     queries.threadConversationV2({
       conversationId,
       channelId,
       isMember: true,
     }),
-    { enabled: !!conversationId },
+    { enabled: !!conversationId, ...(isV3 && { includeMeta: true }) },
   );
+  // Chat V3 (read once per mount): the preview stored in SQLite (Zero's answer is written there),
+  // painted at once, offline too; Zero's until one is stored.
+  const stored = useStoredThreadPreview(
+    isV3,
+    { userId: currentUserId, workspaceId },
+    conversationId,
+    {
+      row: zeroConversation ?? null,
+      complete: details.type === 'complete',
+      isLive: isLiveAnswer(meta),
+    },
+  );
+  const conversation = stored ?? zeroConversation;
 
   return useMemo(() => {
     const empty: ThreadConversationPreview = {

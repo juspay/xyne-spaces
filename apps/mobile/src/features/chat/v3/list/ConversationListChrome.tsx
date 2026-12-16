@@ -7,7 +7,7 @@ import type { ConversationComposer } from './conversationList.types';
 import { ListEmpty } from './ListEmpty';
 import { ListSkeleton } from './ListSkeleton';
 
-const composerInsetPx = (reserve: number | { value: number }): number =>
+export const composerInsetPx = (reserve: number | { value: number }): number =>
   typeof reserve === 'number' ? reserve : reserve.value;
 
 export function ConversationListCover({

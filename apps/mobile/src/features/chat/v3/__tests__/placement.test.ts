@@ -85,6 +85,7 @@ describe('placementPlan', (): void => {
     const plan = placementPlan(rows, target, true, false, true);
     assert.equal(plan.mode, 'declarative');
     if (plan.mode === 'declarative' && 'initialScrollIndex' in plan) {
+      assert.ok('viewPosition' in plan.initialScrollIndex);
       assert.equal(plan.initialScrollIndex.viewPosition, 0.35);
     }
   });

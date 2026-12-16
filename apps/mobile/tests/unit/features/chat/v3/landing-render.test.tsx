@@ -102,6 +102,7 @@ jest.mock('react-native-keyboard-controller', () => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { View } = require('react-native') as typeof import('react-native');
   return {
+    KeyboardController: { isVisible: (): boolean => false, dismiss: jest.fn() },
     KeyboardGestureArea: ({ children }: { children: ReactNode }) =>
       React.createElement(View, null, children),
   };
@@ -240,7 +241,6 @@ describe('v3 list landing props (P4 render)', () => {
       status: 'placing',
       intent: baseIntent,
       target: { kind: 'tail' },
-      source: 'live',
       startedAt: 1,
     };
     render(<ConversationList {...listProps} state={state} />);
@@ -255,7 +255,6 @@ describe('v3 list landing props (P4 render)', () => {
       status: 'placing',
       intent: baseIntent,
       target: { kind: 'tail' },
-      source: 'warm',
       startedAt: 1,
     };
     render(<ConversationList {...listProps} state={state} onListEvent={onListEvent} />);
@@ -288,7 +287,6 @@ describe('v3 list landing props (P4 render)', () => {
       status: 'ready',
       intent: baseIntent,
       target: { kind: 'tail' },
-      source: 'warm',
     };
     render(<ConversationList {...listProps} state={state} />);
     expect(screen.getByLabelText('Loading messages')).toBeTruthy();
@@ -328,7 +326,6 @@ describe('v3 list landing props (P4 render)', () => {
         },
       },
       target: { kind: 'tail' },
-      source: 'live',
       startedAt: 1,
     };
     render(<ConversationList {...listProps} state={state} />);
@@ -358,7 +355,6 @@ describe('v3 list landing props (P4 render)', () => {
         },
       },
       target,
-      source: 'live',
       startedAt: 1,
     };
     render(<ConversationList {...listProps} state={state} />);
@@ -388,7 +384,6 @@ describe('v3 list landing props (P4 render)', () => {
         },
       },
       target,
-      source: 'live',
       startedAt: 1,
     };
     render(<ConversationList {...listProps} state={state} />);

@@ -10,6 +10,8 @@ import {
   type PersistedChatWindowTarget,
 } from './restorePersistedChatWindow';
 import { getChannelById } from '@/src/hooks/useChannels';
+import { storedChannelType } from '@/src/features/chat/v3/local/lookup';
+import { getUnreadOpenParams } from '@/src/features/chat/unread/unreadOpenParams';
 import { isDeskActivityChannel } from '@/src/features/xyne-desks/navigation/deskActivityTarget';
 import {
   getChatOpenAttemptId,
@@ -28,6 +30,13 @@ export type ChatDirectOpenIntent = {
   surface?: 'channels' | 'dms';
   scopeType?: string;
   openStartedAtMs?: number;
+  /** Open at the first unread, as a tap on the chat list does. */
+  unread?: {
+    lastViewedAt: number;
+    lastActivityAt: number;
+    lastViewedConversationId?: string;
+    count?: number;
+  };
 };
 
 export type ChatLinkOpenIntent = {
@@ -123,8 +132,9 @@ export const reanchorOpenConversation = (
     intent.source === 'notification' &&
     ((!!intent.hint.conversationId &&
       !intent.hint.threadId &&
-      isCurrentMainConversation(intent.hint.channelId) &&
-      (!intent.hint.messageId || intent.hint.createdAt !== undefined)) ||
+      // Already in this chat: re-anchor even without a cursor rather than
+      // stacking a second copy; the mounted list finds the message itself.
+      isCurrentMainConversation(intent.hint.channelId)) ||
       (!!intent.hint.threadId && isCurrentChatTarget(intent.hint.channelId, intent.hint.threadId)));
   if (
     intent.kind !== 'link' ||
@@ -258,6 +268,18 @@ export const buildChatOpenRoute = (intent: ChatOpenIntent, chatOpenAttemptId?: s
         ? { openStartedAtMs: String(intent.openStartedAtMs) }
         : {}),
       ...(chatOpenAttemptId ? { chatOpenAttemptId } : {}),
+      // A singular push reuses the mounted screen with these params only: a plain open states
+      // `unreadOpen: '0'` outright, so an earlier unread open is never read from leftovers.
+      ...getUnreadOpenParams(
+        intent.unread
+          ? {
+              unreadCount: intent.unread.count,
+              unreadLastViewedAt: intent.unread.lastViewedAt,
+              unreadLastActivityAt: intent.unread.lastActivityAt,
+              unreadLastViewedConversationId: intent.unread.lastViewedConversationId,
+            }
+          : {},
+      ),
     },
   };
 };
@@ -374,7 +396,11 @@ export const buildResolvedChatRoute = (
   };
 
   if (location.destination === 'ticketThread' && location.ticketId && location.threadId) {
-    if (isDeskActivityChannel(getChannelById(location.channelId)?.type)) {
+    if (
+      isDeskActivityChannel(
+        storedChannelType(location.channelId) ?? getChannelById(location.channelId)?.type,
+      )
+    ) {
       return {
         pathname: '/xyne-desks/[channelId]/[ticketId]',
         params: {

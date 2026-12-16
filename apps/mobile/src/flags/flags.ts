@@ -20,6 +20,7 @@ import { getBoolean, lotusStorage, setBoolean } from '@/src/services/localStorag
 import {
   FLAGS,
   FLAG_KEYS,
+  overridingFlag,
   parentFlag,
   remountsShell,
   type FlagKey,
@@ -32,7 +33,7 @@ function storageKey(key: FlagKey): string {
   return `${STORAGE_PREFIX}${key}`;
 }
 
-/** What storage holds, ignoring the `requires` rule. The Beta screen's switch position. */
+/** What storage holds, ignoring the `requires` and `overriddenBy` rules. The Beta screen's switch position. */
 export function storedFlag(key: FlagKey): boolean {
   return getBoolean(storageKey(key)) ?? FLAGS[key].default;
 }
@@ -51,6 +52,15 @@ function buildSnapshot(): ResolvedFlags {
   for (const key of FLAG_KEYS) {
     const parent = parentFlag(key);
     if (parent !== undefined && values[parent] !== true) {
+      values[key] = false;
+    }
+  }
+
+  // A flag another one takes the place of is off while that one is on: Chat v3 has its own
+  // screens, so the redesigned conversation screens never show over it.
+  for (const key of FLAG_KEYS) {
+    const overrider = overridingFlag(key);
+    if (overrider !== undefined && values[overrider] === true) {
       values[key] = false;
     }
   }

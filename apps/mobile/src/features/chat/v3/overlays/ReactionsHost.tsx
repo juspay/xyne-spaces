@@ -2,18 +2,20 @@ import { BottomSheetScrollView } from '@gorhom/bottom-sheet';
 import { useMemo, useState, type ReactElement } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
+import { v4 as uuidv4 } from 'uuid';
 
 import { ReactionEmojiDisplay } from '@/src/components/chat/message/reactions/reaction-emoji-display';
 import { groupReactionsForPill } from '@/src/components/chat/message/reactions/reaction-pill.utils';
-import Avatar from '@/src/components/ui/avatar';
+import { LocalAvatar } from '../rows/LocalAvatar';
 import { AppBottomSheet } from '@/src/components/ui/app-bottom-sheet';
-import { useUsers } from '@/src/hooks/useUsers';
 import { useZero } from '@/src/hooks/useZero';
 import { useBubbleAccent } from '@/src/theme/useBubbleAccent';
 import { reactionsMdToRawReactions } from '@/src/utils/conversationMessageHelpers';
 import { cn } from '@/src/utils/cn';
-import { mutators } from '@/src/zero/mutators';
+import { useLocalUsers } from '../local/directory/useDirectory';
 import { reactionRowsFor } from './reactionRows';
+import { reactFailed } from './reactFailed';
+import { toggleReaction } from './toggleReaction';
 
 export type ReactionsTarget = {
   messageId: string;
@@ -33,7 +35,6 @@ export function ReactionsHost({
   onOpenChange,
   currentUserId,
 }: ReactionsHostProps): ReactElement | null {
-  const users = useUsers();
   const zero = useZero();
   const mutedForeground = useCSSVariable('--color-muted-foreground') as string;
   const { accentSoft, accentText } = useBubbleAccent();
@@ -44,12 +45,14 @@ export function ReactionsHost({
     [target],
   );
   const groups = useMemo(() => groupReactionsForPill(raw), [raw]);
+  const reactors = useMemo(() => [...new Set(raw.map(item => item.userId))], [raw]);
+  const users = useLocalUsers(reactors);
   const rows = useMemo(
     () =>
       reactionRowsFor(
         raw,
         (userId: string) => {
-          const user = users.find(item => item.id === userId);
+          const user = users.get(userId);
           return user ? { name: user.name, picture: user.picture ?? '' } : undefined;
         },
         currentUserId,
@@ -174,20 +177,19 @@ export function ReactionsHost({
               onPress={
                 row.isSelf
                   ? (): void => {
-                      void zero.mutate(
-                        mutators.messages.react({
-                          messageId: target.messageId,
-                          emojiName: row.emojiName,
-                          action: 'remove',
-                          timestamp: Date.now(),
-                        }),
-                      );
+                      toggleReaction(zero, {
+                        messageId: target.messageId,
+                        emojiName: row.emojiName,
+                        hasReacted: true,
+                        createId: uuidv4,
+                        onFail: reactFailed,
+                      });
                       onOpenChange(false);
                     }
                   : undefined
               }
             >
-              <Avatar userIds={[row.userId]} size={32} />
+              <LocalAvatar userIds={[row.userId]} size={32} />
               <Text className='flex-1 text-base text-foreground' numberOfLines={1}>
                 {row.name}
               </Text>

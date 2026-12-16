@@ -86,7 +86,6 @@ const placing = (
   status: 'placing',
   intent: i,
   target,
-  source: 'warm',
   startedAt,
 });
 
@@ -97,7 +96,6 @@ const ready = (
   status: 'ready',
   intent: i,
   target,
-  source: 'warm',
 });
 
 const errored = (i: OpenIntent | null = intent()): Extract<OpenState, { status: 'error' }> => ({
@@ -110,7 +108,6 @@ const sampleActions = (key: string, i: OpenIntent): OpenAction[] => [
   { type: 'open', intent: i, now: 1, intentKey: key },
   { type: 'reanchor', target: anchor, now: 1, intentKey: key },
   { type: 'surfaceResolved', location: tailLocation(), now: 1, intentKey: key },
-  { type: 'warmWindowRead', containsTarget: true, hasRows: true, now: 1, intentKey: key },
   { type: 'dataFactsChanged', facts: EMPTY_FACTS, now: 1, intentKey: key },
   { type: 'landingConfirmed', metrics: metrics(), intentKey: key },
   { type: 'userTookOwnership', intentKey: key },
@@ -163,9 +160,9 @@ describe('I1–I4 visibility', (): void => {
     }
   });
 
-  it('warm placing shows the rows with no skeleton over them', (): void => {
+  it('placing shows the rows with no skeleton over them', (): void => {
     const state = placing();
-    const f = facts({ hasPaintableRows: true, hasWarmWindow: true, warmContainsTarget: true });
+    const f = facts({ hasPaintableRows: true, containsTarget: true });
     assert.equal(isSurfaceVisible(state, f), true);
     assert.equal(isSkeletonVisible(state, f), false);
     assert.equal(isErrorVisible(state), false);
@@ -175,8 +172,6 @@ describe('I1–I4 visibility', (): void => {
     const state = loading(0, anchored, anchor);
     const f = facts({
       hasPaintableRows: true,
-      hasWarmWindow: true,
-      warmContainsTarget: false,
       containsTarget: false,
     });
     assert.equal(isSurfaceVisible(state, f), false);
@@ -306,40 +301,6 @@ describe('I7 placing confirmation', (): void => {
   });
 });
 
-describe('I8 warm vs live', (): void => {
-  it('a partial live window cannot supersede a warm window containing the target', (): void => {
-    const seeded = openReducer(resolve(resolving(), anchorLocation()), {
-      type: 'warmWindowRead',
-      containsTarget: true,
-      hasRows: true,
-      now: 5,
-      intentKey: KEY,
-    });
-    assert.equal(seeded.status, 'placing');
-    if (seeded.status !== 'placing') {
-      throw new Error('expected placing');
-    }
-    assert.equal(seeded.source, 'warm');
-
-    const partial = openReducer(seeded, {
-      type: 'dataFactsChanged',
-      facts: facts({
-        hasPaintableRows: true,
-        containsTarget: true,
-        hasWarmWindow: true,
-        warmContainsTarget: true,
-        liveIsAuthoritative: false,
-      }),
-      now: 15,
-      intentKey: KEY,
-    });
-    assert.equal(partial.status, 'placing');
-    if (partial.status === 'placing') {
-      assert.equal(partial.source, 'warm');
-    }
-  });
-});
-
 describe('I9 duplicate open', (): void => {
   it('duplicate open with the same intentKey while non-terminal is a no-op', (): void => {
     const state = resolving(0);
@@ -439,39 +400,27 @@ describe('initFromIntent', (): void => {
     );
   });
 
-  it('warm window that contains the target skips to placing after resolve', (): void => {
+  it('stored rows that contain the target skip to placing after resolve', (): void => {
     const next = openReducer(resolve(resolving(), anchorLocation()), {
-      type: 'warmWindowRead',
-      containsTarget: true,
-      hasRows: true,
+      type: 'dataFactsChanged',
+      facts: facts({ hasPaintableRows: true, containsTarget: true }),
       now: 5,
       intentKey: KEY,
     });
     assert.equal(next.status, 'placing');
   });
 
-  it('warm miss with an anchored intent stays loading', (): void => {
+  it('stored rows without the target keep an anchored intent loading', (): void => {
     const next = openReducer(resolve(resolving(0, anchored), anchorLocation()), {
-      type: 'warmWindowRead',
-      containsTarget: false,
-      hasRows: true,
+      type: 'dataFactsChanged',
+      facts: facts({ hasPaintableRows: true, containsTarget: false }),
       now: 5,
       intentKey: KEY,
     });
     assert.equal(next.status, 'loading');
   });
 
-  it('warm and facts are ignored while still resolving', (): void => {
-    assert.equal(
-      openReducer(resolving(), {
-        type: 'warmWindowRead',
-        containsTarget: true,
-        hasRows: true,
-        now: 5,
-        intentKey: KEY,
-      }).status,
-      'resolving',
-    );
+  it('facts are ignored while still resolving', (): void => {
     assert.equal(
       openReducer(resolving(), {
         type: 'dataFactsChanged',

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { Alert, AppState } from 'react-native';
+import NetInfo from '@react-native-community/netinfo';
 import { useConnectionState } from '@rocicorp/zero/react';
 
 import { stateMachineActor } from '@/src/machines/appStateMachine';
@@ -19,15 +20,14 @@ import {
   getAuthSessionGeneration,
   isAuthScopeCurrent,
 } from '@/src/services/authSessionLifecycle';
-import { getRetryDelay } from './initialStateLoaderUtils';
+import { useChatV3Enabled } from '@/src/features/chat/v3/flag';
 import {
   isFatalZeroClientResetReason,
+  nextZeroRetry,
+  reconnectOnNetChange,
   requestZeroClientRefresh,
   shouldRequestZeroConnect,
 } from './zeroClientState';
-
-const MODAL_DELAY_MS = 60_000;
-const MAX_RETRIES = 4;
 
 type UseStartupZeroConnectionArgs = {
   activeWorkspaceId: string | null;
@@ -72,6 +72,10 @@ export function useStartupZeroConnection({
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const modalTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const authRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Chat V3 keeps retrying (and reconnects when the network returns) instead of giving up.
+  const keepTrying = useChatV3Enabled();
+  const keepTryingRef = useRef(keepTrying);
+  keepTryingRef.current = keepTrying;
 
   useEffect(() => {
     zeroRef.current = zero;
@@ -240,9 +244,11 @@ export function useStartupZeroConnection({
           }
           break;
         }
-        if (retryCountRef.current < MAX_RETRIES) {
+        // Quick retries first; then Chat V3 retries slowly (the offline banner tells the user
+        // meanwhile) and V2 gives up with an alert.
+        const next = nextZeroRetry(retryCountRef.current, keepTryingRef.current);
+        if ('retryInMs' in next) {
           retryCountRef.current += 1;
-          const delayMs = getRetryDelay(retryCountRef.current - 1);
           clearTimer(reconnectTimerRef);
           reconnectTimerRef.current = setTimeout(() => {
             reconnectTimerRef.current = null;
@@ -250,7 +256,7 @@ export function useStartupZeroConnection({
               return;
             }
             void zeroRef.current.connection.connect();
-          }, delayMs);
+          }, next.retryInMs);
         } else if (!modalTimerRef.current) {
           modalTimerRef.current = setTimeout(() => {
             Alert.alert(
@@ -258,7 +264,7 @@ export function useStartupZeroConnection({
               'Live sync could not be restored after several attempts. Check your connection and try opening the app again.',
             );
             modalTimerRef.current = null;
-          }, MODAL_DELAY_MS);
+          }, next.alertInMs);
         }
         break;
       }
@@ -324,6 +330,20 @@ export function useStartupZeroConnection({
     });
     return (): void => subscription.remove();
   }, []);
+
+  // Chat V3: when the network comes back, reconnect at once rather than wait out a retry delay.
+  useEffect(() => {
+    if (!keepTrying) return;
+    let wasOffline = false;
+    return NetInfo.addEventListener(net => {
+      const step = reconnectOnNetChange(wasOffline, net, connectionNameRef.current);
+      wasOffline = step.wasOffline;
+      if (!step.reconnect) return;
+      retryCountRef.current = 0;
+      clearTimer(reconnectTimerRef);
+      void zeroRef.current.connection.connect();
+    });
+  }, [keepTrying]);
 
   useEffect(() => {
     isActiveRef.current = true;

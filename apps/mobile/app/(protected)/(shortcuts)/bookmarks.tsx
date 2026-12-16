@@ -1,11 +1,12 @@
 import { LegendList } from '@legendapp/list/react-native';
 import { type ReactElement, useCallback, useMemo, useState } from 'react';
-import { View } from 'react-native';
+import { ActivityIndicator, View } from 'react-native';
 import { SafeAreaView } from '@/src/components/ui/safe-area-view';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useUniwind } from 'uniwind';
 
 import { haptics } from '@/src/utils/haptics';
+import { awaitsAnswer } from '@/src/utils/localLists';
 import { AppHeader } from '@/src/components/app-header';
 import { HeaderBackButton } from '@/src/components/ui/header-icon-button';
 import { Badge } from '@/src/components/ui/badge';
@@ -30,6 +31,9 @@ import {
 } from '@/src/features/chat/v2/components/message-actions-sheet';
 import { useQuery } from '@/src/hooks/useQuery';
 import { queries } from '@/src/zero/queries';
+import { useChatV3OnMount } from '@/src/features/chat/v3/flag';
+import { useStoredBookmarks } from '@/src/features/chat/v3/local/directory/lists';
+import { useReportListOpen } from '@/src/observability/logging/hooks/lists/useReportListOpen';
 
 const SHEET_TOP_RADIUS = 28;
 const DEFAULT_BOOKMARK_TAB_LABEL = 'Bookmarks';
@@ -57,7 +61,7 @@ const BOOKMARK_EMPTY_STATE: Record<
 const BookmarksScreen = (): ReactElement => {
   const router = useRouter();
   const { theme } = useUniwind();
-  const { userID } = useAuthContextValues();
+  const { userID, workspaceId } = useAuthContextValues();
   const [activeTab, setActiveTab] = useState<BookmarkTab>('all');
   const [reminderTarget, setReminderTarget] = useState<MessageActionsTarget | null>(null);
   const [isReminderSheetOpen, setIsReminderSheetOpen] = useState(false);
@@ -65,7 +69,21 @@ const BookmarksScreen = (): ReactElement => {
   const targetMessageId = Array.isArray(targetMessageIdParam)
     ? targetMessageIdParam[0]
     : targetMessageIdParam;
-  const [rawBookmarks] = useQuery(queries.userBookmarks());
+  const bookmarksQuery = queries.userBookmarks();
+  const [zeroBookmarks, details] = useQuery(bookmarksQuery);
+  // Chat V3 (read once per mount): my bookmarks stored in SQLite (Zero's settled answer is written
+  // there), shown at once and offline, with my pending bookmark changes laid over them; each row's
+  // message preview is stored the same way.
+  const isV3 = useChatV3OnMount();
+  const localOwner = useMemo(
+    () => (isV3 ? { userId: userID, workspaceId } : undefined),
+    [isV3, userID, workspaceId],
+  );
+  const stored = useStoredBookmarks(isV3, { userId: userID, workspaceId }, bookmarksQuery, {
+    rows: details.type === 'complete' ? zeroBookmarks : undefined,
+    isLive: true,
+  });
+  const rawBookmarks = stored?.rows ?? zeroBookmarks;
 
   const { allBookmarks, reminderBookmarks, completedBookmarks, visibleBookmarks } = useMemo(() => {
     const partitioned = partitionMessageBookmarks(rawBookmarks ?? []);
@@ -76,6 +94,7 @@ const BookmarksScreen = (): ReactElement => {
       visibleBookmarks: partitioned[activeTab],
     };
   }, [activeTab, rawBookmarks]);
+  useReportListOpen('bookmarks', stored?.source ?? 'zero', allBookmarks.length);
   const activeTabLabel =
     BOOKMARK_TABS.find(tab => tab.id === activeTab)?.label ?? DEFAULT_BOOKMARK_TAB_LABEL;
   const emptyState = BOOKMARK_EMPTY_STATE[activeTab];
@@ -146,7 +165,12 @@ const BookmarksScreen = (): ReactElement => {
               </View>
             </View>
 
-            {visibleBookmarks.length === 0 ? (
+            {/* Chat V3: nothing stored and no answer yet (offline) is loading, not empty. */}
+            {awaitsAnswer(isV3, rawBookmarks?.length ?? 0, details.type === 'complete') ? (
+              <View className='flex-1 items-center justify-center'>
+                <ActivityIndicator />
+              </View>
+            ) : visibleBookmarks.length === 0 ? (
               <ListEmptyState
                 illustration={emptyState.illustration}
                 title={emptyState.title}
@@ -163,6 +187,7 @@ const BookmarksScreen = (): ReactElement => {
                     bookmark={item}
                     currentUserId={userID}
                     isTarget={item.entityId === targetMessageId}
+                    localOwner={localOwner}
                     onRemind={handleRemind}
                   />
                 )}

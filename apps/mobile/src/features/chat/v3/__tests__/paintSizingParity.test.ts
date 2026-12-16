@@ -71,8 +71,7 @@ describe('v3 paint sizing vs v2 (P2 characterisation)', (): void => {
     const avatar = read('../rows/MessageRowAvatar.tsx');
     assert.equal(/flex-row items-end gap-2/.test(row), true);
     assert.equal(/className={`py-1 flex-row items-end gap-2/.test(row), true);
-    assert.equal(/maxWidth: tokens\.inlineContentMaxWidth/.test(row), true);
-    assert.equal(/max-w-\[78%\]/.test(row), false);
+    assert.equal(/className='max-w-\[78%\]' style=\{fixedBubbleStyle\}/.test(row), true);
     assert.equal(/SenderNameLabel/.test(row), true);
     assert.equal(/MessageRowHeader/.test(row), false);
     assert.equal(/AVATAR_SIZE = 24/.test(avatar), true);

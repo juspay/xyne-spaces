@@ -38,6 +38,16 @@ import {
 import { buildListSyncPayload } from '@/src/utils/listSyncTelemetry';
 import { useForegroundListSyncProbe } from './useForegroundListSyncProbe';
 import { useListLiveUpdateProbe } from './useListLiveUpdateProbe';
+import { useChatV3OnMount } from '@/src/features/chat/v3/flag';
+import {
+  pagedKeyOf,
+  storeQueryPage,
+  useStoredPages,
+  useStoredQuery,
+  type PagedSpec,
+} from '@/src/features/chat/v3/local/directory/queryRows';
+import { useReportListOpen } from '@/src/observability/logging/hooks/lists/useReportListOpen';
+import { isLiveAnswer, walksOn } from '@/src/utils/localLists';
 
 // ─── Enums / types ──────────────────────────────────────────────────────────
 
@@ -71,6 +81,10 @@ const mergeCallPage = (existing: RawCall[], page: ReadonlyArray<RawCall>): RawCa
     (a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0) || b.id.localeCompare(a.id),
   );
 };
+
+type CallCursor = { id: string; startedAt: number };
+const CALL_SPEC: PagedSpec<RawCall> = { idOf: c => c.id, atOf: c => c.startedAt ?? 0 };
+const callId = (c: { id: string }): string => c.id;
 
 const getCallDisplayTimestamp = (call: CallDisplayData): number =>
   call.startedAt ?? call.startsAt ?? call.createdAt;
@@ -156,23 +170,81 @@ export const useCalls = (options: UseCallsOptions = {}) => {
   const hasAcceptedNonEmptyLiveCallsRef = useRef(false);
 
   // ── Zero subscriptions ─────────────────────────────────────────────────────
-  const [page1, page1Details] = useCachedQuery(
-    queries.userCallHistoryParticipantOnly({ limit: PAGE_SIZE, start: null }),
-    { enabled: liveDataEnabled },
+  // Chat V3 (read once per mount): the lists stored in SQLite (every answer Zero gives them is
+  // written there), shown at once and offline. With V3 off, V2's queries as they were.
+  const isV3 = useChatV3OnMount();
+  const v3 = isV3 && liveDataEnabled;
+  const withMeta = isV3 ? { includeMeta: true } : {};
+  const owner = { userId: currentUserId, workspaceId: user?.workspaceId };
+  const historyQuery = queries.userCallHistoryParticipantOnly({ limit: PAGE_SIZE, start: null });
+  const [page1, page1Details, page1Meta] = useCachedQuery(historyQuery, {
+    enabled: liveDataEnabled,
+    ...withMeta,
+  });
+  const historyKey = pagedKeyOf(historyQuery);
+  const storedHistory = useStoredPages<RawCall>(v3, owner, historyKey);
+  const storedHistoryRef = useRef(storedHistory);
+  storedHistoryRef.current = storedHistory;
+  const storePage = useCallback(
+    (page: readonly RawCall[], start: CallCursor | null, isLive: boolean): void => {
+      const { userId, workspaceId } = owner;
+      if (!v3 || !userId || !workspaceId) return;
+      const from = start && { at: start.startedAt, id: start.id };
+      const info = { isLive, start: from, complete: page.length < PAGE_SIZE };
+      storeQueryPage({ userId, workspaceId }, historyKey, page, CALL_SPEC, info);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the owner's ids name it
+    [v3, historyKey, owner.userId, owner.workspaceId],
   );
 
-  const [allCallsForSearch] = useCachedQuery(
-    queries.userCallHistory({ limit: 9999, start: null }),
-    { enabled: liveDataEnabled && isSearching },
+  const searchCallsQuery = queries.userCallHistory({ limit: 9999, start: null });
+  const [zeroCallsForSearch, , searchMeta] = useCachedQuery(searchCallsQuery, {
+    enabled: liveDataEnabled && isSearching,
+    ...withMeta,
+  });
+  const storedSearch = useStoredQuery(
+    v3 && isSearching,
+    owner,
+    searchCallsQuery,
+    { rows: zeroCallsForSearch, isLive: isLiveAnswer(searchMeta) },
+    callId,
   );
+  const allCallsForSearch = storedSearch?.rows ?? zeroCallsForSearch;
 
-  const [allScheduledCalls] = useCachedQuery(queries.userScheduledCalls(), {
+  const scheduledQuery = queries.userScheduledCalls();
+  const [zeroScheduledCalls, , scheduledMeta] = useCachedQuery(scheduledQuery, {
     enabled: liveDataEnabled,
+    ...withMeta,
   });
+  const storedScheduled = useStoredQuery(
+    v3,
+    owner,
+    scheduledQuery,
+    { rows: zeroScheduledCalls, isLive: isLiveAnswer(scheduledMeta) },
+    callId,
+  );
+  const allScheduledCalls = storedScheduled?.rows ?? zeroScheduledCalls;
 
-  const [activeCalls] = useCachedQuery(queries.userActiveCalls(), {
+  const activeQuery = queries.userActiveCalls();
+  const [zeroActiveCalls, , activeMeta] = useCachedQuery(activeQuery, {
     enabled: liveDataEnabled,
+    ...withMeta,
   });
+  const storedActive = useStoredQuery(
+    v3,
+    owner,
+    activeQuery,
+    { rows: zeroActiveCalls, isLive: isLiveAnswer(activeMeta) },
+    callId,
+  );
+  const activeCalls = storedActive?.rows ?? zeroActiveCalls;
+
+  // Chat V3: every settled first page is stored, even while a load-more runs.
+  const page1IsServer = isLiveAnswer(page1Meta);
+  useEffect(() => {
+    if (!v3 || !page1 || page1Details.type !== 'complete') return;
+    storePage(page1, null, page1IsServer);
+  }, [v3, page1, page1Details.type, page1IsServer, storePage]);
 
   useEffect(() => {
     if (!liveDataEnabled || didLogInitialSyncRef.current) {
@@ -294,12 +366,31 @@ export const useCalls = (options: UseCallsOptions = {}) => {
 
     void (async () => {
       try {
-        const page = await zero.run(
-          queries.userCallHistoryParticipantOnly({ limit: PAGE_SIZE, start: cursor }),
-          {
-            type: 'complete',
-          },
-        );
+        const fetchPage = async (start: CallCursor): Promise<RawCall[]> => {
+          const query = queries.userCallHistoryParticipantOnly({ limit: PAGE_SIZE, start });
+          const fetched = await zero.run(query, { type: 'complete' });
+          storePage(fetched ?? [], start, true);
+          return fetched ?? [];
+        };
+        // Chat V3, with the stored rows on screen, walks on until a page brings one not shown, a
+        // few pages at most.
+        let lastPage = await fetchPage(cursor);
+        let page = lastPage;
+        const onScreen = v3 ? [...rowsRef.current, ...(storedHistoryRef.current ?? [])] : null;
+        const shown = onScreen && new Set(onScreen.map(c => c.id));
+        for (let fetched = 1; shown; fetched += 1) {
+          const tail = lastPage.at(-1);
+          const walk = {
+            fetched,
+            broughtNew: lastPage.some(c => !shown.has(c.id)),
+            atEnd: lastPage.length < PAGE_SIZE,
+            capped: (storedHistoryRef.current?.length ?? 0) > 0,
+          };
+          if (!tail || tail.startedAt === null || !walksOn(walk)) break;
+          lastPage = await fetchPage({ id: tail.id, startedAt: tail.startedAt });
+          page = [...page, ...lastPage];
+        }
+        const pageIsFull = lastPage.length === PAGE_SIZE;
         const completedAtMs = performance.now();
         if (!page || page.length === 0) {
           logger.info(
@@ -352,7 +443,7 @@ export const useCalls = (options: UseCallsOptions = {}) => {
               visibleRowCount,
               queryRowCount: page.length,
               newRows: newRows.length,
-              hasMore: page.length === PAGE_SIZE,
+              hasMore: pageIsFull,
               filterTab: activeTab,
               queryName: 'userCallHistory',
             }),
@@ -375,13 +466,13 @@ export const useCalls = (options: UseCallsOptions = {}) => {
               ),
               queryRowCount: page.length,
               newRows: 0,
-              hasMore: page.length === PAGE_SIZE,
+              hasMore: pageIsFull,
               filterTab: activeTab,
               queryName: 'userCallHistory',
             }),
           );
         }
-        setHasMore(page.length === PAGE_SIZE);
+        setHasMore(pageIsFull);
       } catch (error) {
         const completedAtMs = performance.now();
         logger.warn(
@@ -418,8 +509,15 @@ export const useCalls = (options: UseCallsOptions = {}) => {
     commitRows,
     getVisibleTelemetryRowCount,
     hasMore,
+    storePage,
+    v3,
     zero,
   ]);
+
+  // Chat V3 shows the stored history once it holds rows; before that (a first run, or the database
+  // not open) Zero's rows, as with V3 off.
+  const fromLocal = !!storedHistory && storedHistory.length > 0;
+  const shownRows = fromLocal ? (storedHistory as RawCall[]) : rows;
 
   // ── Scheduled calls — future only (same filter as dashboard) ──────────────
   const scheduledCalls = useMemo((): ScheduledRawCall[] => {
@@ -428,14 +526,14 @@ export const useCalls = (options: UseCallsOptions = {}) => {
 
   // ── Recent calls: history + started-scheduled, stale-ACTIVE filtered ──────
   const recentCalls = useMemo((): RawCall[] => {
-    const baseCalls = isSearching ? (allCallsForSearch ?? []) : rows;
+    const baseCalls = isSearching ? (allCallsForSearch ?? []) : shownRows;
     return getRecentCallsForDisplay(
       baseCalls,
       allScheduledCalls ?? [],
       activeCalls ?? [],
       currentUserId,
     );
-  }, [rows, allCallsForSearch, isSearching, activeCalls, allScheduledCalls, currentUserId]);
+  }, [shownRows, allCallsForSearch, isSearching, activeCalls, allScheduledCalls, currentUserId]);
 
   // ── Map to display data ────────────────────────────────────────────────────
   const recentCallsDisplay = useMemo(
@@ -649,7 +747,8 @@ export const useCalls = (options: UseCallsOptions = {}) => {
 
   const visibleCalls = calls;
   const visibleUpcomingCalls = scheduledCallsDisplay;
-  const isLoading = !hasLiveCallData;
+  const isLoading = !hasLiveCallData && !fromLocal;
+  useReportListOpen('calls', fromLocal ? 'local' : 'zero', visibleCalls.length);
 
   // ── Navigation helpers ─────────────────────────────────────────────────────
   const joinCallByExternalId = useCallback((externalId: string, callType: string) => {

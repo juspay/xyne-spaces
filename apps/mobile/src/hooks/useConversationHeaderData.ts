@@ -12,6 +12,10 @@ import {
 } from '@xyne/shared';
 
 import { useAuthContextValues } from '@/src/contexts/AuthContext';
+import { isChatV3Enabled } from '@/src/features/chat/v3/flag';
+import { currentChatDb } from '@/src/features/chat/v3/local/chatDb';
+import { toggleStarLocal } from '@/src/features/chat/v3/local/ops/enqueue';
+import { useLocalHeaderSources } from '@/src/features/chat/v3/local/directory/useDirectory';
 import { resolveChannelMemberCount } from '@/src/features/chat/channel-members/channel-member-actions';
 import { canPromoteConversationToChannel } from '@/src/features/chat/promoteToChannelPolicy';
 import { useChannelDisplayName, useVisibleChannel } from '@/src/hooks/useChannels';
@@ -52,6 +56,49 @@ const getOtherUserIdFromDM = (
   return ids.find(id => id !== currentUserId) ?? null;
 };
 
+/** Chat V3 reads what its header shows from its SQLite store. */
+const useV3HeaderSources = (channelId: string, currentUserId: string, enabled: boolean) => {
+  const local = useLocalHeaderSources(channelId, currentUserId, enabled);
+  const otherUserId = getOtherUserIdFromDM(local.channel, currentUserId);
+  return {
+    channel: local.channel,
+    displayName: local.displayName,
+    usersById: local.usersById,
+    visibleChannelsReady: local.channelsLive,
+    usersReady: local.usersLive,
+    otherUser: local.usersById.get(otherUserId ?? ''),
+    selfUser: local.usersById.get(currentUserId),
+    participants: local.participants,
+    channelStatus: local.status,
+  };
+};
+
+/** Chat V2 reads the app store and Zero. */
+const useStoreHeaderSources = (channelId: string, currentUserId: string, enabled: boolean) => {
+  const { isVisibleChannelsReady, isUserDirectoryReady } = useStartupPhase();
+  const channel = useVisibleChannel(channelId);
+  const displayName = useChannelDisplayName(channel, currentUserId);
+  const users = useSelector(stateMachineActor, state => state.context.users);
+  const userChannelStatuses = useSelector(
+    stateMachineActor,
+    state => state.context.userChannelStatuses,
+  );
+  const otherUser = useUser(getOtherUserIdFromDM(channel, currentUserId) ?? '');
+  const selfUser = useSelf();
+  const [participants] = useQuery(queries.channelParticipants({ channelId }), { enabled });
+  return {
+    channel,
+    displayName,
+    usersById: getChannelNameUsersMap(users),
+    visibleChannelsReady: isVisibleChannelsReady,
+    usersReady: isUserDirectoryReady,
+    otherUser,
+    selfUser,
+    participants,
+    channelStatus: userChannelStatuses.find(status => status.channelId === channelId),
+  };
+};
+
 export type UseConversationHeaderDataOptions = {
   /** Gate the participants query (mirrors chat-header-v3's postPaintReady deferral). Defaults to true. */
   enabled?: boolean;
@@ -73,11 +120,20 @@ export const useConversationHeaderData = (
   const currentCallChannelId = useRoomSelector(state => state.channelId);
   const currentConversationId = useRoomSelector(currentCallConversation);
 
-  const { isVisibleChannelsReady, isUserDirectoryReady } = useStartupPhase();
-  const channel = useVisibleChannel(channelId);
-  const displayName = useChannelDisplayName(channel, currentUserId);
-  const users = useSelector(stateMachineActor, state => state.context.users);
-  const usersById = getChannelNameUsersMap(users);
+  // The source is fixed for the mount, so V2 never subscribes to the SQLite store.
+  const [v3] = useState(isChatV3Enabled);
+  const useSources = v3 ? useV3HeaderSources : useStoreHeaderSources;
+  const {
+    channel,
+    displayName,
+    usersById,
+    visibleChannelsReady,
+    usersReady,
+    otherUser,
+    selfUser,
+    participants,
+    channelStatus,
+  } = useSources(channelId, currentUserId, enabled);
   const notificationHeaderChannelId = useSyncExternalStore(
     subscribeNotificationHeaderResolveSnapshot,
     getNotificationHeaderResolveChannelId,
@@ -87,8 +143,8 @@ export const useConversationHeaderData = (
     channel,
     currentUserId,
     usersById,
-    visibleChannelsReady: isVisibleChannelsReady,
-    usersReady: isUserDirectoryReady,
+    visibleChannelsReady,
+    usersReady,
     holdAbsentChannel: notificationHeaderChannelId === channelId && channel == null,
   });
   const isTitlePending = titleStatus === 'pending';
@@ -106,24 +162,21 @@ export const useConversationHeaderData = (
       channelId,
       headerStatus: titleStatus,
       channelPresentInVisibleChannels,
-      visibleChannelListPublished: isVisibleChannelsReady,
-      userDirectoryPublished: isUserDirectoryReady,
+      visibleChannelListPublished: visibleChannelsReady,
+      userDirectoryPublished: usersReady,
       scopeType: headerScopeType,
     });
   }, [
     channelId,
     channelPresentInVisibleChannels,
     headerScopeType,
-    isUserDirectoryReady,
-    isVisibleChannelsReady,
     notificationOpenJourneyId,
     titleStatus,
+    usersReady,
+    visibleChannelsReady,
   ]);
 
   const otherUserId = getOtherUserIdFromDM(channel, currentUserId);
-  const otherUser = useUser(otherUserId ?? '');
-  const selfUser = useSelf();
-  const [participants] = useQuery(queries.channelParticipants({ channelId }), { enabled });
 
   const isSelfDm =
     channel?.scopeType === ChannelScopeType.DM &&
@@ -145,11 +198,6 @@ export const useConversationHeaderData = (
   const dmStatusContent = getActiveUserStatusContent(dmAvatarUser);
   const { isOnline } = useUserPresence(isDM && dmProfileUserId ? dmProfileUserId : '');
 
-  const userChannelStatuses = useSelector(
-    stateMachineActor,
-    state => state.context.userChannelStatuses,
-  );
-  const channelStatus = userChannelStatuses.find(s => s.channelId === channelId);
   const isStarred = channelStatus?.isStarred ?? false;
 
   const memberCount = resolveChannelMemberCount({
@@ -181,8 +229,11 @@ export const useConversationHeaderData = (
 
   const handleStarToggle = useCallback(() => {
     if (!canUseMemberActions) return;
+    // Chat V3: a queued op, shown at once and sent when connected (as on the channel list).
+    const db = v3 ? currentChatDb() : null;
+    if (db) return toggleStarLocal(db, channelId, isStarred);
     zero.mutate(mutators.channel.toggleStarred({ channelId, updatedAt: Date.now() }));
-  }, [canUseMemberActions, zero, channelId]);
+  }, [canUseMemberActions, zero, channelId, v3, isStarred]);
 
   const callPromptOpen = useRef(false);
   const [isCallConfirmationOpen, setIsCallConfirmationOpen] = useState(false);

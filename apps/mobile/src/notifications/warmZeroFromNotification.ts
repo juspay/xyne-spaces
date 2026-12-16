@@ -10,6 +10,12 @@ import { lotusStorage } from '@/src/services/localStorage';
 import { containsNotificationTarget, mmkvStorageAdapter } from '@/src/services/mmkvStorageAdapter';
 import { executeFallbackQueries } from '@/src/services/zeroFallbackClient';
 import { ZERO_CONNECTED_AT_KEY } from '@/src/utils/zeroConnectedHeartbeat';
+import { isZeroUnverified } from '@/src/utils/zeroLiveness';
+import { isChatV3Enabled } from '@/src/features/chat/v3/flag';
+import { storedMessageAt } from '@/src/features/chat/v3/local/lookup';
+import { normalizeFetchedMessage } from '@/src/features/chat/v3/local/pendingMessageLookup';
+import { persistFetched, type FetchedChat } from '@/src/features/chat/v3/local/sync/persistFetched';
+import { PAGE_LIMIT } from '@/src/features/chat/v3/local/sync/spans';
 
 const ZERO_CONNECTED_FRESHNESS_MS = 15_000;
 const DEFAULT_WARM_BUDGET_MS = 22_000;
@@ -19,6 +25,11 @@ export type NotificationWarmScope = 'full' | 'chat';
 export type NotificationWarmOptions = {
   budgetMs?: number;
   scope?: NotificationWarmScope;
+  /**
+   * Also fetch the notified message in the same request. It is handed to this callback as soon as
+   * the response arrives, before anything is stored, and is not stored itself.
+   */
+  onMessage?: (message: Record<string, unknown> | null) => void;
 };
 
 async function readShadowLocal<T>(
@@ -60,6 +71,8 @@ export type WarmTarget = {
   messageId?: string;
   conversationId?: string;
   threadId?: string;
+  /** When the notified conversation was created (ms); locates the page that holds it. */
+  createdAt?: number;
 };
 
 /**
@@ -74,6 +87,10 @@ const hasCachedNotificationTarget = (target: WarmTarget): boolean => {
   const kind = target.isThread ? 'thread' : 'channel';
   const id = target.isThread ? (target.threadId ?? target.conversationId) : target.channelId;
   if (!id) return false;
+  if (isChatV3Enabled()) {
+    const scope = target.isThread ? `t:${target.channelId}:${id}` : `c:${target.channelId}`;
+    return storedMessageAt(scope, messageId) > 0;
+  }
 
   return containsNotificationTarget(
     kind,
@@ -102,6 +119,8 @@ type PreloadOutcome = {
   ms: number;
   rowCount?: number;
   error?: string;
+  /** The message lookup: its result went to the caller, nothing was stored. */
+  isLookup?: boolean;
 };
 
 // MUST match features/activity/hooks/useActivityScreenModel.ts's PAGE_SIZE
@@ -131,10 +150,15 @@ type WarmJob = {
    *   'channelConversationEntity' — writes one workspace-scoped channel entity,
    *      keyed by channelId. `channelId` MUST be set. It is consumed by
    *      useChannelMessages; no shadow reader exists for this query on Lotus.
+   *   'channelPageV3' — chat V3 only: the older page below `pageFrom`, written to SQLite.
    */
-  persistTarget?: 'shadow' | 'threadConversationEntity' | 'channelConversationEntity';
+  persistTarget?:
+    'shadow' | 'threadConversationEntity' | 'channelConversationEntity' | 'channelPageV3';
+  pageFrom?: number;
   threadConversationId?: string;
   channelId?: string;
+  /** The result goes back to the caller; nothing is persisted. */
+  isMessageLookup?: boolean;
 };
 
 function extractMaxUpdatedAt(rows: unknown): number {
@@ -159,7 +183,11 @@ async function persistJobResult(
   workspaceId: string,
   job: WarmJob,
   rows: unknown,
+  fetchedAt: number,
 ): Promise<PreloadOutcome> {
+  if (job.persistTarget && job.persistTarget !== 'shadow' && isChatV3Enabled()) {
+    return persistChatJobLocal({ userId: userID, workspaceId }, job, rows, fetchedAt);
+  }
   if (job.persistTarget === 'threadConversationEntity') {
     return persistThreadConversationEntityJob(userID, workspaceId, job, rows);
   }
@@ -190,6 +218,40 @@ async function persistJobResult(
       lastUpdatedAt: finalWatermark,
     });
     return { name: job.name, ok: true, ms: Date.now() - t0, rowCount };
+  } catch (error) {
+    const err = error instanceof Error ? error.message : String(error);
+    return { name: job.name, ok: false, ms: Date.now() - t0, error: err };
+  }
+}
+
+/** Chat V3 reads only SQLite: the notified chat is written there instead of MMKV. */
+async function persistChatJobLocal(
+  owner: { userId: string; workspaceId: string },
+  job: WarmJob,
+  rows: unknown,
+  fetchedAt: number,
+): Promise<PreloadOutcome> {
+  const t0 = Date.now();
+  const chat: FetchedChat =
+    job.persistTarget === 'threadConversationEntity'
+      ? {
+          kind: 'thread',
+          channelId: job.channelId ?? '',
+          threadId: job.threadConversationId ?? '',
+        }
+      : job.persistTarget === 'channelPageV3'
+        ? {
+            kind: 'page',
+            channelId: job.channelId ?? '',
+            from: job.pageFrom ?? 0,
+            limit: PAGE_LIMIT,
+          }
+        : { kind: 'channel', channelId: job.channelId ?? '', limit: CHANNEL_LATEST_LIMIT };
+  try {
+    const stored = await persistFetched(owner, chat, rows, fetchedAt);
+    return stored === null
+      ? { name: job.name, ok: false, ms: Date.now() - t0, error: 'chat database unavailable' }
+      : { name: job.name, ok: true, ms: Date.now() - t0, rowCount: stored };
   } catch (error) {
     const err = error instanceof Error ? error.message : String(error);
     return { name: job.name, ok: false, ms: Date.now() - t0, error: err };
@@ -338,13 +400,15 @@ export async function warmZeroFromNotification(
   const scope = options.scope ?? 'full';
 
   // Skip if the main app is currently connected to Zero — the app is receiving
-  // live updates over the websocket, so warming would just duplicate work.
+  // live updates over the websocket, so warming would just duplicate work. Not while Zero
+  // is suspect, or a tap arrives before the resume's `active`: its `connected` may be a dead socket.
   try {
     const stamp = lotusStorage.getString(ZERO_CONNECTED_AT_KEY);
     const connectedAt = stamp ? Number(stamp) : 0;
     const ageMs = connectedAt ? Date.now() - connectedAt : Number.POSITIVE_INFINITY;
     if (
       connectedAt &&
+      !isZeroUnverified() &&
       ageMs < ZERO_CONNECTED_FRESHNESS_MS &&
       (!target.messageId || hasCachedNotificationTarget(target))
     ) {
@@ -449,6 +513,28 @@ export async function warmZeroFromNotification(
     });
   }
 
+  // V3 pages by time, so the page holding the notified conversation may be older than the
+  // latest one; fetch it too, or the open waits on Zero for it.
+  if (isChatV3Enabled() && !target.isThread && target.createdAt) {
+    const from = target.createdAt + 1;
+    const request = queries.channelConversationsPaginatedV3({
+      channelId: target.channelId,
+      isMember: true,
+      limit: PAGE_LIMIT,
+      start: { createdAt: from },
+      direction: 'forward',
+    });
+    jobs.push({
+      name: `channelConversationsPaginatedV3:${target.channelId}@${from}`,
+      queryName: request.query.queryName,
+      shadowArgs: request.args,
+      fallbackArgs: request.args,
+      persistTarget: 'channelPageV3',
+      channelId: target.channelId,
+      pageFrom: from,
+    });
+  }
+
   // Thread reply notification → hydrate the thread reader.
   // Uses `threadConversationV2({conversationId})` — the same query
   // `useMessages({kind:'thread', ...})` subscribes to. Result is written to
@@ -467,6 +553,19 @@ export async function warmZeroFromNotification(
       fallbackArgs: request.args,
       persistTarget: 'threadConversationEntity',
       threadConversationId: threadKey,
+      channelId: target.channelId,
+    });
+  }
+
+  // Where the notified message sits; the open resolves its landing from it.
+  if (options.onMessage && target.messageId) {
+    const request = queries.getMessageForActivityV2({ messageId: target.messageId });
+    jobs.push({
+      name: `getMessageForActivityV2:${target.messageId}`,
+      queryName: request.query.queryName,
+      shadowArgs: request.args,
+      fallbackArgs: request.args,
+      isMessageLookup: true,
     });
   }
 
@@ -499,18 +598,23 @@ export async function warmZeroFromNotification(
     return { totalMs, outcomes, budgetMs };
   }
 
+  // Positional first; fall back to by-name.
+  const rowsOf = (i: number): unknown => {
+    const job = jobs[i]!;
+    const posMatch = fallbackResults[i];
+    return posMatch?.name === job.queryName
+      ? posMatch.data
+      : fallbackResults.find(r => r.name === job.queryName)?.data;
+  };
+  const lookupAt = jobs.findIndex(j => j.isMessageLookup);
+  if (lookupAt >= 0) {
+    options.onMessage?.(normalizeFetchedMessage(rowsOf(lookupAt)));
+  }
+
   const outcomes: PreloadOutcome[] = [];
   for (let i = 0; i < jobs.length; i++) {
     const job = jobs[i]!;
-    // Positional first; fall back to by-name.
-    const posMatch = fallbackResults[i];
-    let rows: unknown;
-    if (posMatch?.name === job.queryName) {
-      rows = posMatch.data;
-    } else {
-      const byName = fallbackResults.find(r => r.name === job.queryName);
-      rows = byName?.data;
-    }
+    const rows = rowsOf(i);
     if (rows === undefined) {
       outcomes.push({
         name: job.name,
@@ -520,7 +624,11 @@ export async function warmZeroFromNotification(
       });
       continue;
     }
-    const outcome = await persistJobResult(ctx.userID, ctx.workspaceId, job, rows);
+    if (job.isMessageLookup) {
+      outcomes.push({ name: job.name, ok: true, ms: fetchMs, isLookup: true });
+      continue;
+    }
+    const outcome = await persistJobResult(ctx.userID, ctx.workspaceId, job, rows, fetchStart);
     outcome.ms += fetchMs;
     outcomes.push(outcome);
   }

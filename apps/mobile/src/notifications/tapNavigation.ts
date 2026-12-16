@@ -3,6 +3,7 @@ import * as Notifications from 'expo-notifications';
 import notifee from 'react-native-notify-kit';
 import { NativeModules } from 'react-native';
 import { router } from 'expo-router';
+import { getChannelSnapshot } from '@xyne/shared/messages';
 
 import { deleteKeys, getJson, getString, setJson } from '@/src/services/localStorage';
 import { triggerActivitySync } from '@/src/features/activity/sync/activitySyncCoordinator';
@@ -10,12 +11,29 @@ import { restorePersistedChatWindow } from '@/src/features/chat/navigation/resto
 import {
   createChatOpenIntent,
   executeChatOpenIntent,
+  type ChatOpenIntent,
 } from '@/src/features/chat/navigation/chatOpenIntent';
+import { withCachedNotificationCursor } from '@/src/features/chat/navigation/resolveChatLink';
+import { isCurrentMainConversation } from '@/src/features/chat/navigation/routeSnapshot';
+import { isChatV3Enabled } from '@/src/features/chat/v3/flag';
+import { channelRow$ } from '@/src/features/channels/state/rows-store';
+import { dmRow$ } from '@/src/features/dms/state/rows-store';
 
 import { notificationService } from './NotificationService';
 import { TICKET_ROUTE } from './config';
 import { resolveBaseConversationSurface } from '@/src/features/chat/baseConversationSurface';
 import { warmZeroFromNotification, type WarmTarget } from './warmZeroFromNotification';
+import {
+  currentChatDb,
+  isChatDbOpening,
+  subscribeChatDb,
+} from '@/src/features/chat/v3/local/chatDb';
+import {
+  storedChannelStatus,
+  storedChannelType,
+  storedConversation,
+} from '@/src/features/chat/v3/local/lookup';
+import { registerPendingMessageLookup } from '@/src/features/chat/v3/local/pendingMessageLookup';
 import {
   extractMessageContext,
   extractTicketRouteTarget,
@@ -27,6 +45,11 @@ import {
 } from './message/messageContext';
 import { launchIntentExtrasToNavData } from './launchIntentNav';
 import { matchesChatRouteTarget } from './navigation/navReadiness';
+import { waitUntil } from './navigation/waitUntil';
+import {
+  resolveNotificationUnreadOpen,
+  type NotificationUnreadOpen,
+} from './navigation/notificationUnreadOpen';
 import { getChannelById } from '@/src/hooks/useChannels';
 import {
   isDeskActivityChannel,
@@ -206,6 +229,105 @@ type NavigateOptions = {
   mode?: 'push' | 'replace';
 };
 
+type TapWarm = {
+  key: string;
+  startedAt: number;
+  /** The notified message once fetched; null when none came. */
+  message: Promise<unknown>;
+  /** Whether any of the chat was stored. */
+  stored: Promise<boolean>;
+};
+
+// A warm started when the tap was queued, for the open to join. The open waits on the app being
+// active, the shell and (V3) the chat database; on a cold start that is seconds the fetch can use.
+let tapWarm: TapWarm | null = null;
+const TAP_WARM_REUSE_MS = 20_000;
+
+const tapWarmKey = (channelId: string, target: ChatRouteTarget): string =>
+  [channelId, target.threadId ?? '', target.messageId ?? ''].join('|');
+
+// Fetches only the destination chat. The background receive path still performs the full startup
+// warm, but repeating that large users/channels/activity batch here can delay the target chat
+// reaching the mounted screen and leave it behind the open shimmer.
+function startTapWarm(channelId: string, target: ChatRouteTarget): TapWarm | null {
+  const ctx = notificationService.readWarmUserContext();
+  if (!ctx) return null;
+  const warmTarget: WarmTarget = {
+    channelId,
+    isThread: !!target.threadId,
+    isDm: target.scopeType === 'DM' || target.scopeType === 'GROUP_DM',
+    ...(target.messageId ? { messageId: target.messageId } : {}),
+    ...(target.conversationId ? { conversationId: target.conversationId } : {}),
+    ...(target.threadId ? { threadId: target.threadId } : {}),
+    ...(target.createdAt && Number.isFinite(Number(target.createdAt))
+      ? { createdAt: Number(target.createdAt) }
+      : {}),
+  };
+  let settle: (message: unknown) => void = () => undefined;
+  const message = new Promise<unknown>(resolve => {
+    settle = resolve;
+  });
+  const stored = warmZeroFromNotification(ctx, warmTarget, {
+    scope: 'chat',
+    // Handed over as soon as the response arrives, before the chat is stored.
+    ...(target.messageId ? { onMessage: settle } : {}),
+  })
+    .then(summary => summary.outcomes.some(o => o.ok && !o.isLookup))
+    .catch(() => false)
+    .finally(() => settle(null));
+  return { key: tapWarmKey(channelId, target), startedAt: Date.now(), message, stored };
+}
+
+/** Starts the destination chat's fetch as soon as a chat tap is queued. */
+function prewarmTapTarget(target: ChatRouteTarget): void {
+  const channelId = target.channelId?.trim() ?? '';
+  if (!channelId || target.desk || target.ticketId) return;
+  try {
+    tapWarm = startTapWarm(channelId, target);
+  } catch {
+    tapWarm = null;
+  }
+}
+
+// Fire-and-forget so the target chat lands in local storage, joining the warm the queued tap
+// started. When it stored anything, drain it into the queryCacheActor so a mounted V2 chat screen
+// picks it up via its subscribeMessages listener.
+function warmNotificationTarget(
+  channelId: string,
+  target: ChatRouteTarget,
+  settleMessageLookup: ((message: unknown) => void) | null = null,
+): void {
+  const key = tapWarmKey(channelId, target);
+  const queued =
+    tapWarm?.key === key && Date.now() - tapWarm.startedAt < TAP_WARM_REUSE_MS ? tapWarm : null;
+  tapWarm = null;
+  let warm: TapWarm | null = queued;
+  try {
+    warm ??= startTapWarm(channelId, target);
+  } catch {
+    // Safety-net warm failed; navigation still proceeds.
+  }
+  if (!warm) {
+    settleMessageLookup?.(null);
+    return;
+  }
+  if (settleMessageLookup) void warm.message.then(settleMessageLookup);
+  void warm.stored.then(stored => {
+    if (!stored) return;
+    restorePersistedChatWindow({
+      channelId,
+      ...(target.threadId
+        ? { threadId: target.threadId, kind: 'thread' as const }
+        : { kind: 'channel' as const }),
+      ...(target.messageId ? { messageId: target.messageId } : {}),
+    });
+  });
+}
+
+// A tap waits briefly for a database nobody is opening yet, longer for one already opening.
+const CHAT_DB_WAIT_MS = 300;
+const CHAT_DB_OPENING_WAIT_MS = 1_500;
+
 export function performChatNavigation(
   target: ChatRouteTarget,
   options: NavigateOptions = {},
@@ -224,7 +346,10 @@ export function performChatNavigation(
 
   if (target.ticketId) {
     const channelId = target.channelId?.trim() ?? '';
-    if (channelId && isDeskActivityChannel(getChannelById(channelId)?.type)) {
+    if (
+      channelId &&
+      isDeskActivityChannel(storedChannelType(channelId) ?? getChannelById(channelId)?.type)
+    ) {
       openDeskRoute({
         channelId,
         ticketId: target.ticketId,
@@ -237,6 +362,7 @@ export function performChatNavigation(
       return;
     }
     if (channelId) {
+      if (target.threadId) warmNotificationTarget(channelId, target);
       restorePersistedChatWindow({
         channelId,
         ...(target.threadId ? { threadId: target.threadId } : {}),
@@ -279,43 +405,90 @@ export function performChatNavigation(
     'notification',
   );
   if (!chatIntent) return;
-  executeChatOpenIntent(router, chatIntent, options.mode ? { mode: options.mode } : {});
 
-  // Safety-net warm: fire-and-forget so the target message lands in MMKV.
-  // After warm completes, drain fresh MMKV data into the queryCacheActor so
-  // the mounted chat screen picks it up via its subscribeMessages listener.
-  void (async () => {
-    try {
-      const ctx = notificationService.readWarmUserContext();
-      if (!ctx) {
-        return;
-      }
-      const warmTarget: WarmTarget = {
-        channelId,
-        isThread: !!target.threadId,
-        isDm: target.scopeType === 'DM' || target.scopeType === 'GROUP_DM',
-        ...(target.messageId ? { messageId: target.messageId } : {}),
-        ...(target.conversationId ? { conversationId: target.conversationId } : {}),
-        ...(target.threadId ? { threadId: target.threadId } : {}),
-      };
-      // The tap path only needs the destination chat. The background receive
-      // path still performs the full startup warm, but repeating that large
-      // users/channels/activity batch here can delay the target chat entity
-      // reaching the mounted screen and leave it behind the open shimmer.
-      const summary = await warmZeroFromNotification(ctx, warmTarget, { scope: 'chat' });
-      if (summary.outcomes.some(o => o.ok)) {
-        restorePersistedChatWindow({
-          channelId,
-          ...(target.threadId
-            ? { threadId: target.threadId, kind: 'thread' as const }
-            : { kind: 'channel' as const }),
-          ...(target.messageId ? { messageId: target.messageId } : {}),
-        });
-      }
-    } catch {
-      // Safety-net warm failed; navigation still proceeds.
+  // A cold-start tap can be consumed before the chat database has opened; V3 reads both the
+  // unread decision and the cursor from it. V2 never waits.
+  if (
+    isChatV3Enabled() &&
+    chatIntent.kind === 'link' &&
+    !chatIntent.hint.threadId &&
+    !currentChatDb()
+  ) {
+    // An open starts by closing the previous database, so only an open one ends the wait early.
+    void waitUntil(
+      () => currentChatDb() !== null,
+      subscribeChatDb,
+      isChatDbOpening() ? CHAT_DB_OPENING_WAIT_MS : CHAT_DB_WAIT_MS,
+    )
+      .then(() => openChatTarget(target, channelId, surface, chatIntent, options))
+      .catch(() => {
+        // The caller's catch cannot see a failure after the wait: hand the tap back.
+        resetNavDedup();
+        persistNavIntent(target);
+      });
+    return;
+  }
+  openChatTarget(target, channelId, surface, chatIntent, options);
+}
+
+function openChatTarget(
+  target: ChatRouteTarget,
+  channelId: string,
+  surface: ReturnType<typeof resolveBaseConversationSurface>,
+  initialIntent: ChatOpenIntent,
+  options: NavigateOptions,
+): void {
+  let chatIntent = initialIntent;
+  const isV3 = isChatV3Enabled();
+  let unread: NotificationUnreadOpen | null = null;
+  if (chatIntent.kind === 'link' && !chatIntent.hint.threadId) {
+    const { conversationId } = chatIntent.hint;
+    // Chat V3 reads only SQLite; V2's channel cache is not filled under it.
+    const cachedConversation = !conversationId
+      ? undefined
+      : isV3
+        ? storedConversation(channelId, conversationId)
+        : getChannelSnapshot({ kind: 'channel', channelId, isMember: true }).find(
+            conversation => conversation.conversationId === conversationId,
+          );
+    chatIntent = withCachedNotificationCursor(
+      chatIntent,
+      cachedConversation as Parameters<typeof withCachedNotificationCursor>[1],
+    );
+
+    const sentAt = Number(target.sentAt);
+    unread = resolveNotificationUnreadOpen({
+      isCurrentChat: isCurrentMainConversation(channelId),
+      scopeType: target.scopeType ?? getChannelById(channelId)?.scopeType,
+      createdAt: chatIntent.hint.createdAt,
+      sentAt: Number.isFinite(sentAt) ? sentAt : undefined,
+      ...(isV3 ? { storedStatus: storedChannelStatus(channelId) } : {}),
+      channelRow: channelRow$(channelId).peek(),
+      dmRow: dmRow$(channelId).peek(),
+    });
+    const directIntent = unread
+      ? createChatOpenIntent(
+          {
+            channelId,
+            surface,
+            openStartedAtMs: Date.now(),
+            ...(target.scopeType ? { scopeType: target.scopeType } : {}),
+          },
+          'notification',
+        )
+      : null;
+    if (unread && directIntent?.kind === 'direct') {
+      chatIntent = { ...directIntent, unread };
+    } else {
+      unread = null;
     }
-  })();
+  }
+
+  // Chat V3 resolves where the notified message sits while it opens; the warm fetches it.
+  const settleMessageLookup =
+    isV3 && !unread && target.messageId ? registerPendingMessageLookup(target.messageId) : null;
+  warmNotificationTarget(channelId, target, settleMessageLookup);
+  executeChatOpenIntent(router, chatIntent, options.mode ? { mode: options.mode } : {});
 }
 
 export function performBookmarkNavigation(
@@ -433,7 +606,8 @@ export function routeTargetFromParsedMessage(message: ParsedMessage): ChatRouteT
 
   const channelId = (target?.channelId ?? deskLink?.channelId ?? '').trim();
   const channelIsDesk =
-    channelId.length > 0 && isDeskActivityChannel(getChannelById(channelId)?.type);
+    channelId.length > 0 &&
+    isDeskActivityChannel(storedChannelType(channelId) ?? getChannelById(channelId)?.type);
   if (!channelId || (!deskLink && !channelIsDesk)) return target;
 
   const conversationId = deskLink?.conversationId ?? target?.threadId ?? target?.conversationId;
@@ -463,6 +637,7 @@ export async function queueTapNavigation(message: ParsedMessage): Promise<void> 
   }
 
   tapQueuedThisBoot = true;
+  prewarmTapTarget(target);
   persistNavIntent(target);
   rememberConsumedLaunchData(message.rawData);
 }
@@ -473,10 +648,11 @@ const RECOVERY_RETRY_COOLDOWN_MS = 1200;
 
 async function queueChatOrTicketFromNotificationData(
   data: Record<string, string>,
+  sentAt?: number,
 ): Promise<boolean> {
   if (wasLaunchAlreadyConsumed(data)) return false;
 
-  const message = extractMessageContext(data);
+  const message = extractMessageContext(data, { sentAt });
   if (message) {
     await queueTapNavigation(message);
     return true;
@@ -492,7 +668,7 @@ async function recoverTapFromSystemNotificationApis(): Promise<boolean> {
   if (fcm) {
     const data = normalizeData(fcm.data);
     if (queueBookmarkNotificationNavigationFromData(data)) return true;
-    if (await queueChatOrTicketFromNotificationData(data)) return true;
+    if (await queueChatOrTicketFromNotificationData(data, fcm.sentTime)) return true;
   }
 
   if (tapQueuedThisBoot) return false;
@@ -507,7 +683,9 @@ async function recoverTapFromSystemNotificationApis(): Promise<boolean> {
     expoResponse?.notification.request.content.data as Record<string, unknown> | undefined,
   );
   if (queueBookmarkNotificationNavigationFromData(expoData)) return true;
-  if (await queueChatOrTicketFromNotificationData(expoData)) return true;
+  if (await queueChatOrTicketFromNotificationData(expoData, expoResponse?.notification.date)) {
+    return true;
+  }
 
   return false;
 }

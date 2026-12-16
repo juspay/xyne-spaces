@@ -104,11 +104,14 @@ const MediaCell = memo(function MediaCell({ attachment, overflowCount, onPress }
 type Props = {
   attachments: readonly MessageAttachment[];
   conversationId: string;
+  /** Outer margins; chat v3 passes v2's bubble spacing. */
+  className?: string;
 };
 
 export const MessageAttachmentsGrid = memo(function MessageAttachmentsGrid({
   attachments,
   conversationId,
+  className = 'mt-1.5 mb-1',
 }: Props) {
   const router = useRouter();
   const { width: windowWidth } = useWindowDimensions();
@@ -258,7 +261,7 @@ export const MessageAttachmentsGrid = memo(function MessageAttachmentsGrid({
   }
 
   return (
-    <View className='mt-1.5 mb-1'>
+    <View className={className}>
       {mediaBlock}
       {filesBlock}
     </View>

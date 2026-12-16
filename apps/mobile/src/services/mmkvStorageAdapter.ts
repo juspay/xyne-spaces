@@ -10,6 +10,7 @@ import {
 import { lotusStorage } from './localStorage';
 import { getActiveWorkspaceId } from '@/src/utils/activeWorkspace';
 import { registerPersistedChatWindowReader } from '@/src/features/chat/navigation/restorePersistedChatWindow';
+import { isChatV3Enabled } from '@/src/features/chat/v3/flag';
 import { containsChatWindowTarget } from '@/src/features/chat/navigation/chatWindowContainment';
 
 const DB_PREFIX = 'xyne-state-machine';
@@ -878,6 +879,20 @@ class MmkvStorageService implements StorageAdapter {
     this.updateChatCacheIndex(kind, id, fingerprint, serialized.length);
   }
 
+  /**
+   * Deletes every stored chat window of the current workspace (and the legacy blobs). Chat V3
+   * keeps messages in its SQLite store only, so these are dead weight once it is on.
+   */
+  clearChatEntities(): void {
+    if (!this.initialized) return;
+    for (const entry of this.readChatCacheIndex()) {
+      this.removeQueryCacheValue(this.chatEntityKey(entry.kind, entry.id));
+    }
+    this.removeQueryCacheValue(this.scopedKey(CHAT_CACHE_INDEX_KEY));
+    lotusStorage.remove(this.scopedKey(CHANNEL_CONVERSATIONS_KEY));
+    lotusStorage.remove(this.scopedKey(THREAD_CONVERSATIONS_KEY));
+  }
+
   removeChatEntity(kind: ChatCacheEntityKind, id: string): void {
     this.removeQueryCacheValue(this.chatEntityKey(kind, id));
     this.writeChatCacheIndex(
@@ -944,6 +959,9 @@ class MmkvStorageService implements StorageAdapter {
 
 export const mmkvStorageAdapter = new MmkvStorageService();
 
+// Chat V3 reads only its SQLite store; restoring an MMKV window for it is wasted work.
 registerPersistedChatWindowReader((kind, id, targetMessageId) =>
-  mmkvStorageAdapter.readNotificationChatEntitySync(kind, id, targetMessageId),
+  isChatV3Enabled()
+    ? null
+    : mmkvStorageAdapter.readNotificationChatEntitySync(kind, id, targetMessageId),
 );

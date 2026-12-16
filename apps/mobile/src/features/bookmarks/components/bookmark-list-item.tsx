@@ -31,6 +31,9 @@ import {
   getPendingReminderFromMetadata,
   getReminderDueInLabel,
 } from '@/src/features/chat/v3/model/reminder';
+import { currentChatDb } from '@/src/features/chat/v3/local/chatDb';
+import { useStoredQuery, type Owner } from '@/src/features/chat/v3/local/directory/queryRows';
+import { journalOp } from '@/src/features/chat/v3/local/ops/enqueue';
 import { getChannelDisplayName } from '@/src/hooks/useChannels';
 import { useQuery } from '@/src/hooks/useQuery';
 import { useZero } from '@/src/hooks/useZero';
@@ -61,7 +64,12 @@ type BookmarkListItemProps = {
   currentUserId: string;
   isTarget: boolean;
   onRemind?: ((target: MessageActionsTarget) => void) | undefined;
+  /** With Chat V3 on: whose stored message previews to read and write. */
+  localOwner?: Owner | undefined;
 };
+
+const NO_OWNER: Owner = { userId: undefined, workspaceId: undefined };
+const messageIdOf = (message: { messageId: string }): string => message.messageId;
 
 export const BookmarkListItem = ({
   activeTab,
@@ -69,6 +77,7 @@ export const BookmarkListItem = ({
   currentUserId,
   isTarget,
   onRemind,
+  localOwner,
 }: BookmarkListItemProps): ReactElement => {
   const router = useRouter();
   const { accentSoft } = useBubbleAccent();
@@ -77,12 +86,24 @@ export const BookmarkListItem = ({
   const users = useSelector(stateMachineActor, state => state.context.users);
   const channels = useSelector(stateMachineActor, state => state.context.allChannels);
   const visibleChannels = useSelector(stateMachineActor, state => state.context.visibleChannels);
-  const [liveMessage] = useQuery(
-    queries.getMessageForActivityV2({ messageId: bookmark.entityId }),
-    {
-      enabled: bookmark.entityType === BookmarkEntityType.MESSAGE,
-    },
+  const messageQuery = queries.getMessageForActivityV2({ messageId: bookmark.entityId });
+  const [zeroMessage, messageDetails] = useQuery(messageQuery, {
+    enabled: bookmark.entityType === BookmarkEntityType.MESSAGE,
+  });
+  // Chat V3: the message as stored in SQLite (Zero's settled answer, none when it is gone).
+  const settled = messageDetails.type === 'complete';
+  const answered = useMemo(
+    () => (zeroMessage ? [zeroMessage] : settled ? [] : undefined),
+    [zeroMessage, settled],
   );
+  const storedMessage = useStoredQuery(
+    !!localOwner,
+    localOwner ?? NO_OWNER,
+    messageQuery,
+    { rows: answered, isLive: settled },
+    messageIdOf,
+  );
+  const liveMessage = storedMessage?.source === 'local' ? storedMessage.rows[0] : zeroMessage;
 
   const hydratedMessage = liveMessage as HydratedBookmarkMessage | null | undefined;
   const reminder = readReminderRecord(bookmark.metadata);
@@ -191,16 +212,28 @@ export const BookmarkListItem = ({
     (event: GestureResponderEvent): void => {
       event.stopPropagation();
       void haptics.success();
-      void zero.mutate(
-        mutators.bookmark.remove({
-          entityId: bookmark.entityId,
-          entityType: BookmarkEntityType.MESSAGE,
-          timestamp: Date.now(),
+      const timestamp = Date.now();
+      // Chat V3: recorded until the server answers, so one made offline survives a restart.
+      void journalOp(
+        localOwner ? currentChatDb() : null,
+        {
+          kind: 'bookmark',
+          messageId: bookmark.entityId,
+          mode: 'remove',
+          timestamp,
           markAsDone: true,
-        }),
+        },
+        zero.mutate(
+          mutators.bookmark.remove({
+            entityId: bookmark.entityId,
+            entityType: BookmarkEntityType.MESSAGE,
+            timestamp,
+            markAsDone: true,
+          }),
+        ),
       );
     },
-    [bookmark.entityId, zero],
+    [bookmark.entityId, localOwner, zero],
   );
 
   const handleRemind = useCallback(

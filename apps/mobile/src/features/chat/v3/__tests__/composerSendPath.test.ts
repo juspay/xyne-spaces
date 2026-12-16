@@ -79,7 +79,7 @@ describe('v3 composer send path (C14, B4)', (): void => {
     );
     assert.equal(/overlays\.editing/.test(host), true);
     assert.equal(/mutators\.messages\.update/.test(host), true);
-    assert.equal(/subscribeMutationRestore/.test(host), true);
+    assert.equal(/mutateLocalFirst/.test(host), true);
     assert.equal(/type: 'cancelEdit'/.test(host), true);
     const followTail = readFileSync(
       join(fileURLToPath(new URL('../composer/useSendAndFollowTail.ts', import.meta.url))),

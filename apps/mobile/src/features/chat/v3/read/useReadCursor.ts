@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useReducer, useRef } from 'react';
+import { stateMachineActor } from '@xyne/shared/machines';
+import { useCallback, useEffect, useRef } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -7,25 +8,68 @@ import {
   findZeroDraftForComposer,
 } from '@/src/components/input-composer/utils/drafts';
 import { getZeroDraftFlushContent } from '@/src/components/input-composer/utils/flushComposerDraft';
+import { composerDraftLookupId } from '@/src/features/drafts-sent/drafts-sent-utils';
 import { useQuery } from '@/src/hooks/useQuery';
 import { useZero } from '@/src/hooks/useZero';
 import { mutators } from '@/src/zero/mutators';
 import { queries } from '@/src/zero/queries';
 
-import { advanceReadCursor, flushDecision, type ReadCursor, type VisibleRow } from './readCursor';
+import { currentChatDb } from '../local/chatDb';
+import { journalOp } from '../local/ops/enqueue';
+import { mirrorViewed } from '../local/directory/mirror';
+import { useLocalChannelUserStatus } from '../local/directory/useDirectory';
+import {
+  advanceHeldCursor,
+  cursorOfChannel,
+  flushDecision,
+  type HeldCursor,
+  type VisibleRow,
+} from './readCursor';
 
 const deferredByChannel = new Map<string, { timestamp: number; conversationId: string }>();
 
 const VIEWING_DEBOUNCE_MS = 1_000;
 
-type CursorState = { cursor: ReadCursor };
+/**
+ * Marks the channel read through Zero, with its draft as today. The read position is also recorded
+ * until the server has it, so one set offline still reaches it after the app closes.
+ */
+export const sendViewed = (
+  zero: ReturnType<typeof useZero>,
+  channelId: string,
+  timestamp: number,
+  conversationId: string,
+  draftMessage: string,
+): void => {
+  const at = { channelId, timestamp, ...(conversationId ? { conversationId } : {}) };
+  journalOp(
+    currentChatDb(),
+    { kind: 'read', ...at },
+    zero.mutate(
+      mutators.channel.markChannelAsViewed({ ...at, draftMessageId: uuidv4(), draftMessage }),
+    ),
+  );
+};
 
-const reduceCursor = (
-  state: CursorState,
-  action: { type: 'advance'; row: VisibleRow | null; atEnd: boolean },
-): CursorState => {
-  const cursor = advanceReadCursor(state.cursor, action.row, action.atEnd);
-  return cursor === state.cursor ? state : { cursor };
+// The list and the next open read the channel as read now, not when Zero's write comes back.
+export const showChannelRead = (
+  channelId: string,
+  lastViewedAt: number,
+  conversationId: string,
+): void => {
+  stateMachineActor.send({
+    type: 'UPDATE_USER_CHANNEL_STATUS',
+    channelId,
+    updates: { lastViewedAt, unreadCount: 0 },
+  });
+  const db = currentChatDb();
+  if (!db) {
+    return;
+  }
+  mirrorViewed(db, channelId, {
+    lastViewedAt,
+    ...(conversationId ? { lastViewedConversationId: conversationId } : {}),
+  }).catch(() => undefined); // The server's row follows.
 };
 
 /**
@@ -40,28 +84,31 @@ export const useReadCursor = (
 } => {
   const zero = useZero();
   const [zeroDrafts] = useQuery(queries.userDrafts());
-  const [status] = useQuery(queries.getChannelUserStatus({ channelId: channelId || '' }), {
-    enabled: Boolean(channelId),
-  });
-  const [{ cursor }, dispatch] = useReducer(reduceCursor, { cursor: null });
-  const cursorRef = useRef(cursor);
-  cursorRef.current = cursor;
+  // Kept in SQLite by the open chat (`useLocalJoinableChannel`).
+  const status = useLocalChannelUserStatus(channelId);
+  const cursorRef = useRef<HeldCursor>({ channelId, cursor: null });
   const draftRef = useRef('');
   const statusKnownRef = useRef(false);
   const skipRef = useRef(false);
   const viewingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  draftRef.current =
-    findZeroDraftForComposer(zeroDrafts ?? [], channelId, undefined)?.content ?? '';
-  statusKnownRef.current = canMarkChannelAsViewed(status);
+  const draft = findZeroDraftForComposer(zeroDrafts ?? [], channelId, undefined)?.content ?? '';
+  const statusKnown = canMarkChannelAsViewed(status);
+  // Set after commit, not in render: the leave flush of the channel a reused screen is leaving
+  // runs before this and must still see that channel's draft and status.
+  useEffect(() => {
+    draftRef.current = draft;
+    statusKnownRef.current = statusKnown;
+  });
 
   const flush = useCallback(
     (reason: 'leave' | 'background' | 'viewing'): void => {
       if (!channelId) {
         return;
       }
+      const cursor = cursorOfChannel(cursorRef.current, channelId);
       const decision = flushDecision(
         reason,
-        cursorRef.current,
+        cursor,
         statusKnownRef.current,
         skipRef.current,
         Date.now(),
@@ -72,20 +119,21 @@ export const useReadCursor = (
       if (decision.kind === 'defer') {
         deferredByChannel.set(channelId, {
           timestamp: Date.now(),
-          conversationId: cursorRef.current?.conversationId ?? '',
+          conversationId: cursor?.conversationId ?? '',
         });
         return;
       }
       deferredByChannel.delete(channelId);
-      zero.mutate(
-        mutators.channel.markChannelAsViewed({
-          channelId,
-          timestamp: decision.timestamp,
-          ...(decision.conversationId ? { conversationId: decision.conversationId } : {}),
-          draftMessageId: uuidv4(),
-          draftMessage: getZeroDraftFlushContent(channelId, draftRef.current),
-        }),
+      sendViewed(
+        zero,
+        channelId,
+        decision.timestamp,
+        decision.conversationId,
+        getZeroDraftFlushContent(channelId, draftRef.current),
       );
+      if (reason === 'leave') {
+        showChannelRead(channelId, decision.timestamp, decision.conversationId);
+      }
     },
     [channelId, zero],
   );
@@ -99,8 +147,7 @@ export const useReadCursor = (
 
   const noteVisible = useCallback(
     (row: VisibleRow | null, atEnd: boolean): void => {
-      cursorRef.current = advanceReadCursor(cursorRef.current, row, atEnd);
-      dispatch({ type: 'advance', row, atEnd });
+      cursorRef.current = advanceHeldCursor(cursorRef.current, channelId, row, atEnd);
       if (!atEnd || !row) {
         return;
       }
@@ -111,7 +158,7 @@ export const useReadCursor = (
         flush('viewing');
       }, VIEWING_DEBOUNCE_MS);
     },
-    [flush],
+    [channelId, flush],
   );
 
   useEffect(() => {
@@ -126,19 +173,20 @@ export const useReadCursor = (
     if (skipRef.current) {
       return;
     }
-    zero.mutate(
-      mutators.channel.markChannelAsViewed({
-        channelId,
-        timestamp: Math.max(deferred.timestamp, Date.now()),
-        ...(deferred.conversationId ? { conversationId: deferred.conversationId } : {}),
-        draftMessageId: uuidv4(),
-        draftMessage: getZeroDraftFlushContent(channelId, draftRef.current),
-      }),
+    sendViewed(
+      zero,
+      channelId,
+      Math.max(deferred.timestamp, Date.now()),
+      deferred.conversationId,
+      getZeroDraftFlushContent(channelId, draftRef.current),
     );
   }, [channelId, status, zero]);
 
+  // Like the draft: the previous channel's flush must still be current when its leave cleanup runs.
   const flushRef = useRef(flush);
-  flushRef.current = flush;
+  useEffect(() => {
+    flushRef.current = flush;
+  });
 
   useEffect(() => {
     const onAppState = (next: AppStateStatus): void => {
@@ -167,4 +215,37 @@ export const useReadCursor = (
   }, [channelId]);
 
   return { onBeforeMarkUnread, onMarkUnreadFailure, noteVisible };
+};
+
+/** v2 `chat-thread`: leaving a thread marks its activities read, with its draft. */
+export const useMarkThreadReadOnLeave = (channelId: string, threadId: string | undefined): void => {
+  const zero = useZero();
+  const [zeroDrafts] = useQuery(queries.userDrafts());
+  const draft = findZeroDraftForComposer(zeroDrafts ?? [], channelId, threadId)?.content ?? '';
+  const zeroRef = useRef(zero);
+  const draftRef = useRef(draft);
+  useEffect(() => {
+    zeroRef.current = zero;
+    draftRef.current = draft;
+  });
+
+  useEffect(() => {
+    if (!channelId || !threadId) {
+      return;
+    }
+    return (): void => {
+      void zeroRef.current.mutate(
+        mutators.activities.markThreadActivitiesAsReadV2({
+          conversationId: threadId,
+          timestamp: Date.now(),
+          draftMessageId: uuidv4(),
+          draftMessage: getZeroDraftFlushContent(
+            composerDraftLookupId(channelId, threadId),
+            draftRef.current,
+          ),
+          participantId: uuidv4(),
+        }),
+      );
+    };
+  }, [channelId, threadId]);
 };

@@ -8,6 +8,7 @@ import { betaFlags } from '@/src/features/beta-flags';
 import {
   FLAGS,
   applyFlagChanges,
+  overridingFlag,
   parentFlag,
   setFlag,
   storedFlag,
@@ -62,7 +63,9 @@ export default function BetaSettingsScreen(): ReactElement {
           {flags.map((flag, index) => {
             const key = flag.key;
             const parent = parentFlag(key);
-            const isBlocked = parent !== undefined && !switchPosition(parent);
+            const overrider = overridingFlag(key);
+            const isOverridden = overrider !== undefined && switchPosition(overrider);
+            const isBlocked = (parent !== undefined && !switchPosition(parent)) || isOverridden;
             const isOn = switchPosition(key);
 
             return (
@@ -88,7 +91,11 @@ export default function BetaSettingsScreen(): ReactElement {
                         {flag.label}
                       </Text>
                       <Text className='mt-0.5 text-[13px]' style={{ color: description }}>
-                        {isBlocked ? `Needs ${FLAGS[parent].label}` : flag.description}
+                        {isOverridden
+                          ? `Not used while ${FLAGS[overrider].label} is on`
+                          : isBlocked && parent !== undefined
+                            ? `Needs ${FLAGS[parent].label}`
+                            : flag.description}
                       </Text>
                     </View>
                     <Switch

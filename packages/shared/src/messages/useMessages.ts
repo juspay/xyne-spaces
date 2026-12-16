@@ -150,7 +150,8 @@ function useChannelMessagesImpl(
       setConversations(prev => {
         const resolved = next(prev);
         conversationsRef.current = resolved;
-        if (enabled && channelId) primeChannelCache(ref, resolved);
+        // An unchanged `prev` can predate rows the cache actor took since mount.
+        if (resolved !== prev && enabled && channelId) primeChannelCache(ref, resolved);
         return resolved;
       });
     },

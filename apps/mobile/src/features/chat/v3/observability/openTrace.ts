@@ -23,13 +23,6 @@ export type OpenTraceEvent =
       to: OpenState['status'];
       action: OpenActionType;
     }
-  | {
-      kind: 'warm';
-      at: number;
-      containsTarget: boolean;
-      fingerprint: string;
-      ageMs: number;
-    }
   | { kind: 'inbound'; at: number; name: OpenTraceInbound }
   | {
       kind: 'outcome';
@@ -96,18 +89,6 @@ export const recordTransition = (
   return append(trace, { kind: 'transition', at, from, to, action });
 };
 
-export const recordWarmDecision = (
-  trace: OpenTrace,
-  input: { containsTarget: boolean; fingerprint: string; ageMs: number; at: number },
-): OpenTrace =>
-  append(trace, {
-    kind: 'warm',
-    at: input.at,
-    containsTarget: input.containsTarget,
-    fingerprint: input.fingerprint,
-    ageMs: input.ageMs,
-  });
-
 export const recordInbound = (trace: OpenTrace, name: OpenTraceInbound, at: number): OpenTrace =>
   append(trace, { kind: 'inbound', at, name });
 
@@ -124,7 +105,6 @@ export const recordOutcome = (
 
 /** One string that answers "why was this blank?" without a repro. */
 export const summarizeOpenTrace = (trace: OpenTrace): string => {
-  const warm = [...trace.events].reverse().find(event => event.kind === 'warm');
   const outcome = [...trace.events].reverse().find(event => event.kind === 'outcome');
   const transitions = trace.events
     .filter(event => event.kind === 'transition')
@@ -132,10 +112,6 @@ export const summarizeOpenTrace = (trace: OpenTrace): string => {
       event.kind === 'transition' ? `${event.from}->${event.to}(${event.action})` : '',
     )
     .join(' ');
-  const warmBit =
-    warm && warm.kind === 'warm'
-      ? `warm containsTarget=${warm.containsTarget} ageMs=${warm.ageMs} fingerprint=${warm.fingerprint}`
-      : 'warm none';
   const outcomeBit =
     outcome && outcome.kind === 'outcome'
       ? `outcome ${outcome.status}${outcome.failure ? ` ${JSON.stringify(outcome.failure)}` : ''}`
@@ -145,7 +121,6 @@ export const summarizeOpenTrace = (trace: OpenTrace): string => {
     `entry=${trace.entry}`,
     `cold=${trace.isColdStart}`,
     `raw=${JSON.stringify(trace.raw)}`,
-    warmBit,
     transitions || 'transitions none',
     outcomeBit,
   ].join(' | ');

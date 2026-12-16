@@ -83,7 +83,6 @@ const placing = (target: LandingTarget): OpenState => ({
   status: 'placing',
   intent,
   target,
-  source: 'live',
   startedAt: 1,
 });
 
@@ -91,7 +90,6 @@ const ready = (target: LandingTarget): OpenState => ({
   status: 'ready',
   intent,
   target,
-  source: 'live',
 });
 
 const restore = (): boolean => true;

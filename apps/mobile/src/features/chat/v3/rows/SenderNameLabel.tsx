@@ -2,9 +2,9 @@ import { type ReactElement } from 'react';
 import { Pressable, Text, View, type GestureResponderEvent } from 'react-native';
 
 import { ReactionEmojiDisplay } from '@/src/components/chat/message/reactions/reaction-emoji-display';
-import { useUser } from '@/src/hooks/useUsers';
 import { getActiveUserStatusEmoji } from '@/src/utils/statusUtils';
 
+import { useLocalUser } from '../local/directory/useDirectory';
 import type { MessageRowModel } from '../model/chatRow.types';
 import { useSenderColor } from './useSenderColor';
 
@@ -20,7 +20,7 @@ export function SenderNameLabel({
   onPress: (event: GestureResponderEvent) => void;
 }): ReactElement {
   const nameColor = useSenderColor(model.sender.colorIndex);
-  const user = useUser(model.sender.senderId);
+  const user = useLocalUser(model.sender.senderId);
   const displayName = user?.name ?? model.sender.displayName;
   const statusEmoji = getActiveUserStatusEmoji(user);
 

@@ -10,6 +10,7 @@ import { ScrollToTopButton } from '@/src/components/ui/scroll-to-top-button';
 
 import { useFabClearance } from '@/src/features/quick-actions';
 import { useScreenHeaderHeight } from '@/src/features/screen-header';
+import { useShowsLoadingMore } from '@/src/hooks/useShowsLoadingMore';
 import { useReportTabReady } from '@/src/observability/logging/hooks/navigation/useReportTabReady';
 
 import {
@@ -170,9 +171,11 @@ e
    * there is nothing left to load, a quiet note pointing at the new-DM button
    * instead of the list just stopping.
    */
+  // Chat V3: offline the list ends at what is stored; the page loads once Zero reconnects.
+  const showsMore = useShowsLoadingMore(isLoadingMore);
   const footer = useMemo(() => {
     if (order.length === 0) return null;
-    if (isLoadingMore) {
+    if (showsMore) {
       return (
         <DmListSkeleton
           rows={LOAD_MORE_SKELETON_ROWS}
@@ -195,7 +198,7 @@ e
         </Text>
       </View>
     );
-  }, [hasMore, isLoadingMore, order.length]);
+  }, [hasMore, showsMore, order.length]);
 
   return (
     <View className='flex-1'>

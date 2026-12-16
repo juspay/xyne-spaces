@@ -5,7 +5,7 @@ import { getRowType, keyExtractor } from '../model/rowType';
 import type { LandingTarget, OpenState } from '../machine/openState';
 import { stateIntentKey } from '../machine/openState';
 import { intentKeyFor, type OpenSurface } from '../intent/openIntent.types';
-import { placementPlan } from './placement';
+import { placementPlan, type ScrollPlace } from './placement';
 
 /**
  * LegendList caps the initial visible-first allocation to 50 px internally,
@@ -25,8 +25,10 @@ const MAINTAIN_SCROLL_AT_END_CHANNEL = {
   on: { dataChange: true, itemLayout: true, layout: true },
 } as const;
 
+// Instant, as v2's thread: an animated follow defers a short thread's end alignment when the
+// composer grows (the "Also send" row) and holds the root message behind it.
 const MAINTAIN_SCROLL_AT_END_THREAD = {
-  animated: true,
+  animated: false,
   on: { dataChange: false, itemLayout: true, layout: true },
 } as const;
 
@@ -57,13 +59,13 @@ export type LegendListConfig = {
   estimatedItemSize: number;
   drawDistance: number;
   initialScrollAtEnd: boolean;
-  initialScrollIndex?: { index: number; viewPosition: number };
+  initialScrollIndex?: ScrollPlace;
   keyExtractor: (item: ChatRow) => string;
   getItemType: (item: ChatRow) => string;
   getFixedItemSize: (item: ChatRow) => number | undefined;
   itemsAreEqual: (previous: ChatRow, next: ChatRow) => boolean;
   maintainScrollAtEnd: {
-    animated: true;
+    animated: boolean;
     on: { dataChange: boolean; itemLayout: true; layout: true };
   };
   maintainScrollAtEndThreshold: number;
@@ -82,22 +84,27 @@ export const legendListProps = ({
   target,
   rows,
   shouldRestorePosition,
+  isTailReleased = false,
 }: {
   state: OpenState;
   surface: OpenSurface;
   target: LandingTarget | null;
   rows: readonly ChatRow[];
   shouldRestorePosition: (item: ChatRow, index: number, data: readonly ChatRow[]) => boolean;
+  /** An unread open that moved to its late divider: the tail no longer owns the viewport. */
+  isTailReleased?: boolean;
 }): LegendListConfig => {
   const isThreadSurface = surface.kind !== 'channel';
-  const followTail = target?.kind === 'tail';
+  const followTail = target?.kind === 'tail' && !isTailReleased;
   const plan = placementPlan(rows, target, true, false, followTail && !isThreadSurface);
   const initialScrollAtEnd = plan.mode === 'declarative' && 'initialScrollAtEnd' in plan;
   const dataKey = intentKeyFrom(state, surface);
   return {
     data: rows,
     dataKey,
-    alignItemsAtEnd: followTail && !isThreadSurface,
+    // A short chat or thread sits at the bottom, by the composer, as in V2, whether it lands on the
+    // newest or the divider.
+    alignItemsAtEnd: target?.kind === 'tail' || target?.kind === 'unread',
     recycleItems: true,
     estimatedItemSize: ESTIMATED_ROW_HEIGHT,
     drawDistance: DRAW_DISTANCE,

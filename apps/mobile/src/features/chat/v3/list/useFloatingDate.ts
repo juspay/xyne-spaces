@@ -37,8 +37,17 @@ export const useFloatingDate = (
     didUserScroll: () => userScrolledRef.current,
   });
 
+  /** The top row's date; null while a date separator is the top row, which shows it already. */
   const rememberDate = useCallback((next: number | null): void => {
     latestRef.current = next;
+    if (next !== null) {
+      return;
+    }
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    setFloatingDate(null);
   }, []);
 
   const show = useCallback((): void => {

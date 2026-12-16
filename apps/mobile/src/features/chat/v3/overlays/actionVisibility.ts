@@ -12,6 +12,7 @@ export const QUICK_REACTIONS = ['👍', '😂', '✅', '🙌', '🎉', '❤️']
 export type MessageActionId =
   | 'pending-retry'
   | 'pending-delete'
+  | 'ask-ai'
   | 'reply-in-thread'
   | 'send-to-channel'
   | 'edit-in-chat'
@@ -30,6 +31,7 @@ export type MessageActionId =
 export const ACTION_ORDER: readonly MessageActionId[] = [
   'pending-retry',
   'pending-delete',
+  'ask-ai',
   'reply-in-thread',
   'send-to-channel',
   'edit-in-chat',
@@ -118,6 +120,13 @@ export const actionVisibility = (flags: ActionFlags): ReadonlySet<MessageActionI
     return visible;
   }
 
+  add(
+    visible,
+    'ask-ai',
+    (!flags.isThread || flags.isFirstInThread || flags.isCallMessage) &&
+      (!flags.isSystemMessage || flags.isCallMessage) &&
+      !flags.isMessageDeleted,
+  );
   const pinOrBookmark = !flags.isSystemMessage || flags.isTicketCreationMessage;
   add(
     visible,
