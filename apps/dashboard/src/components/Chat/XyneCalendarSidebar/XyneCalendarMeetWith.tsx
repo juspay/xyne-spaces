@@ -7,6 +7,7 @@ import { searchUsers, useActiveUsers } from '../../../hooks/useUsers';
 import Avatar from '../../ui/Avatar/Avatar';
 import { cn } from '../../../utils/classNames';
 import { getUserDisplayName } from '../../../utils/userDisplayName';
+import { Kbd } from '@xyne/ui/components/kbd';
 
 const MAX_SUGGESTIONS = 6;
 const PENDING_COLOR = '#94a3b8';
@@ -248,11 +249,7 @@ export const XyneCalendarMeetWith = memo(
                           </span>
                         )}
                       </span>
-                      {isActive && (
-                        <kbd className='shrink-0 rounded border border-border bg-background px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground'>
-                          ↵
-                        </kbd>
-                      )}
+                      {isActive && <Kbd className='shrink-0 bg-background'>↵</Kbd>}
                     </button>
                   );
                 })}

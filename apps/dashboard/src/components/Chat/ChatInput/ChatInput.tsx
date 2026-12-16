@@ -112,6 +112,7 @@ import { lazyComponent } from '../../../utils/lazyComponent';
 import { openSearchResult } from '../../../utils/searchNavigation';
 import { isElectronApp } from '../../../utils/electronApp';
 import type { RelatedItem } from '../../../types/search';
+import { Kbd } from '@xyne/ui/components/kbd';
 
 const RelatedContextDialog = lazyComponent(async () => ({
   default: (await import('./RelatedContextDialog')).RelatedContextDialog,
@@ -1611,9 +1612,7 @@ const ChatInputInner = forwardRef<InputBoxHandle, ChatInputProps>(
                         />
                         {liftableLine && !discussionTitle && (
                           <span className='flex shrink-0 items-center gap-1.5 pr-3 pt-2.5 text-xs text-muted-foreground'>
-                            <kbd className='rounded border border-border px-1 font-sans text-[11px] leading-4'>
-                              Tab
-                            </kbd>
+                            <Kbd>Tab</Kbd>
                             use first line
                           </span>
                         )}

@@ -7,6 +7,7 @@ import {
   type CompletionResult,
 } from '@codemirror/autocomplete';
 import { Button } from '../../../ui/Button/Button';
+import { Kbd } from '@xyne/ui/components/kbd';
 
 export const FIELD_TYPES = ['string', 'number', 'boolean', 'object', 'array'] as const;
 export type FieldType = (typeof FIELD_TYPES)[number];
@@ -109,8 +110,8 @@ export function SchemaJsonEditor({
           ) : (
             <span className='text-muted-foreground'>
               Valid. Leaf types: {allowedTypes.join(', ')}.
-              {allowSecret ? ' Use "secret" to mark a header sensitive.' : ''} Press <kbd>Ctrl</kbd>
-              +<kbd>Space</kbd> after a <code>:</code> to pick a type.
+              {allowSecret ? ' Use "secret" to mark a header sensitive.' : ''} Press <Kbd>Ctrl</Kbd>
+              +<Kbd>Space</Kbd> after a <code>:</code> to pick a type.
             </span>
           )}
         </div>

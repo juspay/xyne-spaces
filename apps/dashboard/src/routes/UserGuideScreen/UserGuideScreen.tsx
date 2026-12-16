@@ -4,6 +4,7 @@ import { GUIDE_CATEGORIES, USER_GUIDE_FEATURES } from './features';
 import { CategorySection } from '../../components/UserGuide/CategorySection';
 import { TableOfContents } from '../../components/UserGuide/TableOfContents';
 import { usePlatform } from '../../hooks/usePlatform';
+import { Kbd } from '@xyne/ui/components/kbd';
 
 const UserGuideScreen = (): ReactElement => {
   const [query, setQuery] = useState('');
@@ -118,9 +119,7 @@ const UserGuideScreen = (): ReactElement => {
           <div className='mt-4 inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-border bg-muted/60 text-sm text-muted-foreground'>
             <BookOpen size={13} className='shrink-0 text-foreground/50' />
             <span>Keyboard Shortcuts</span>
-            <kbd className='inline-flex items-center px-1.5 py-0.5 rounded border border-border bg-background font-mono text-[12px] text-foreground font-semibold shadow-xs'>
-              {shortcutLabel}
-            </kbd>
+            <Kbd>{shortcutLabel}</Kbd>
           </div>
 
           <label className='mt-5 block'>

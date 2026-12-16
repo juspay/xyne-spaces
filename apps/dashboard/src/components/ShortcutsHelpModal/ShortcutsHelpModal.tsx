@@ -4,6 +4,7 @@ import { getShortcutsByCategory, formatShortcut } from '../../shortcuts';
 import { X, Keyboard } from 'lucide-react';
 import { usePlatform } from '../../hooks/usePlatform';
 import { isElectronApp } from '../../utils/electronApp';
+import { Kbd } from '@xyne/ui/components/kbd';
 
 // Category order for consistent display
 const CATEGORY_ORDER = ['Navigation', 'Messages', 'Composer', 'Canvas', 'Huddle', 'Sidebar'];
@@ -108,12 +109,7 @@ export const ShortcutsHelpModal = ({ isOpen, onClose }: ShortcutsHelpModalProps)
                         </span>
                         <div className='flex items-center gap-1.5 shrink-0 flex-wrap justify-end'>
                           {keyList.map((key, idx) => (
-                            <kbd
-                              key={idx}
-                              className='inline-flex items-center justify-center px-2 py-1 text-xs font-medium font-mono bg-background dark:bg-gray-700 text-foreground dark:text-gray-200 rounded-md border border-border dark:border-gray-600 shadow-xs min-w-[28px]'
-                            >
-                              {formatShortcut(key, isMac)}
-                            </kbd>
+                            <Kbd key={idx}>{formatShortcut(key, isMac)}</Kbd>
                           ))}
                         </div>
                       </div>
@@ -129,9 +125,7 @@ export const ShortcutsHelpModal = ({ isOpen, onClose }: ShortcutsHelpModalProps)
         <div className='px-6 py-3 border-t border-border dark:border-gray-700 bg-muted dark:bg-gray-800/50 rounded-b-lg'>
           <div className='flex items-center justify-center gap-2 text-xs text-muted-foreground dark:text-muted-foreground'>
             <span>Press</span>
-            <kbd className='inline-flex items-center justify-center px-2 py-0.5 font-mono font-medium bg-background dark:bg-gray-700 text-muted-foreground dark:text-muted rounded border border-border dark:border-gray-600 shadow-xs'>
-              Esc
-            </kbd>
+            <Kbd>Esc</Kbd>
             <span>to close</span>
           </div>
         </div>

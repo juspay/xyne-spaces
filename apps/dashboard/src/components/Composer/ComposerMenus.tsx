@@ -57,6 +57,7 @@ import type { PickedContext } from './Composer.types';
 import { pickFromChannel, pickFromResult, refKey } from './Composer.utils';
 import { useArtifactAppOptions } from './useArtifactAppOptions';
 import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
+import { Kbd } from '@xyne/ui/components/kbd';
 
 /** Lets the editor drive a menu it doesn't own focus for. */
 export interface ComposerMenuHandle {
@@ -515,10 +516,7 @@ export const MentionPicker = forwardRef<
         <span>Pick as many as you need</span>
       )}
       <span className='shrink-0'>
-        <kbd className='rounded border border-border/80 bg-muted px-1 font-sans text-[11px]'>
-          Esc
-        </kbd>{' '}
-        to finish
+        <Kbd>Esc</Kbd> to finish
       </span>
     </div>
   );

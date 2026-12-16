@@ -5,6 +5,7 @@ import type { CommandItem, CommandSelectorProps } from './Selectors.types';
 import { detectCommandTrigger, createVirtualAnchor } from './Selectors.utils';
 import { commandPluginKey } from '../TipTapExtensions';
 import { BasePopoverSelector } from './BasePopoverSelector';
+import { Kbd } from '@xyne/ui/components/kbd';
 
 export const CommandSelector: React.FC<CommandSelectorProps> = ({
   editor,
@@ -120,9 +121,7 @@ export const CommandSelector: React.FC<CommandSelectorProps> = ({
             Commands{' '}
             <span className='ml-1 font-normal normal-case'>{filteredCommands.length} matches</span>
           </span>
-          <kbd className='rounded border border-border bg-muted px-1.5 py-0.5 font-sans text-[10px]'>
-            /
-          </kbd>
+          <Kbd>/</Kbd>
         </div>
       }
       footer={
