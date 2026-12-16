@@ -58,6 +58,8 @@ import {
 import { AddToStreamMenuItem } from '../Streams/components/AddToStreamMenu/AddToStreamMenu';
 import { ChatInput } from './ChatInput';
 import { discussionTitleOf } from './ChatInput/ChatInput.utils';
+import { ThreadTitle } from './ThreadTitle/ThreadTitle';
+import { isUndecryptableMessage } from '../../utils/undecryptableMessage';
 import ThreadList from './ThreadList/ThreadList';
 import { useDragAndDropAreaRef } from '../../hooks/useDragAndDropAreaRef';
 import { DragAndDropOverlay } from './DragAndDropOverlay';
@@ -831,6 +833,11 @@ export const ThreadMessages = ({
     () => discussionTitleOf(initialMessageContent),
     [initialMessageContent],
   );
+  const customTitle = useMemo(() => {
+    const title = conversation?.title?.trim() ?? '';
+    return title && !isUndecryptableMessage(title) ? title : '';
+  }, [conversation?.title]);
+  const canRenameThread = !!conversation && !conversation.ticketId && !isTicketThread;
   const initialMessageSender = useUser(initialMessage?.senderId || '');
   // Disabled (LLM)
   // const setThreadTypes = useSetThreadTypes(derivedConversationId);
@@ -1552,6 +1559,7 @@ export const ThreadMessages = ({
   );
 
   const headerShowsTitle =
+    !customTitle &&
     !!discussionTitle &&
     !(isTicketThread && ticket) &&
     (showHeader || (!simpleView && !derivedTicketId && !tabbedView && !hideHeader && !deskView));
@@ -1574,17 +1582,19 @@ export const ThreadMessages = ({
           <div className='flex gap-2 items-center justify-between w-full pl-2 pr-3 pt-3'>
             <div className='flex gap-2 items-center min-w-0 px-0.5'>
               <ArrowTurnDownRight size={16} className='shrink-0' />
-              <h3
-                className={cn(
-                  'text-[17px] font-semibold overflow-hidden min-w-0',
-                  headerShowsTitle
-                    ? 'line-clamp-3 wrap-break-word'
-                    : 'whitespace-nowrap text-ellipsis',
-                )}
-                {...(headerShowsTitle && { title: discussionTitle })}
-              >
-                {isTicketThread && ticket ? ticket.title : discussionTitle || 'Thread message'}
-              </h3>
+              <ThreadTitle
+                conversationId={derivedConversationId}
+                text={
+                  isTicketThread && ticket
+                    ? (ticket.title ?? '')
+                    : customTitle || discussionTitle || 'Thread message'
+                }
+                customTitle={customTitle}
+                placeholder={discussionTitle || 'Thread message'}
+                multiline={headerShowsTitle || (!!customTitle && !isTicketThread)}
+                editable={canRenameThread && !!derivedConversationId}
+                className='text-[17px] font-semibold overflow-hidden min-w-0'
+              />
             </div>
 
             {derivedConversationId && (
@@ -2064,21 +2074,23 @@ export const ThreadMessages = ({
                       className='text-muted-foreground shrink-0 first:ml-1.5'
                     />
                   )}
-                  <h3
-                    className={cn(
-                      'text-[17px] font-semibold overflow-hidden min-w-0 text-foreground first:ml-1.5',
-                      headerShowsTitle
-                        ? 'line-clamp-3 wrap-break-word'
-                        : 'whitespace-nowrap text-ellipsis',
-                    )}
-                    {...(headerShowsTitle && { title: discussionTitle })}
-                  >
-                    {simpleView
-                      ? 'Thread'
-                      : isTicketThread && ticket
-                        ? ticket.title
-                        : discussionTitle || 'Thread message'}
-                  </h3>
+                  <ThreadTitle
+                    conversationId={derivedConversationId}
+                    text={
+                      simpleView
+                        ? 'Thread'
+                        : isTicketThread && ticket
+                          ? (ticket.title ?? '')
+                          : customTitle || discussionTitle || 'Thread message'
+                    }
+                    customTitle={customTitle}
+                    placeholder={discussionTitle || 'Thread message'}
+                    multiline={
+                      !simpleView && (headerShowsTitle || (!!customTitle && !isTicketThread))
+                    }
+                    editable={canRenameThread && !simpleView && !!derivedConversationId}
+                    className='text-[17px] font-semibold overflow-hidden min-w-0 text-foreground first:ml-1.5'
+                  />
                   {/* Disabled (LLM) */}
                   {
                     // {/* Classifies the whole thread, so it belongs beside the title rather
