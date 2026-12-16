@@ -217,7 +217,6 @@ class Pending:
     instruct: bool = False   # text is a whole hidden instruction
     must: bool = True        # said again when it was dropped before any of it was heard
     expires: float = math.inf
-    valid: Optional[Callable[[], bool]] = None   # checked again right before it is said
     unheard: int = 0
     since: float = field(default_factory=time.monotonic)   # when it was ready, for the timing logs
     answers_turn: bool = False   # the answer to the controller's own request: waits for the floor, not for a pause
@@ -244,7 +243,6 @@ class Conductor:
                  on_status: Callable[[dict], None]):
         self._backend = backend
         self._on_status = on_status
-        self._activity = ""                             # what the run in hand is doing, for the tile
         self._ming = (ming_url, ming_model, ming_voice, play)
         self.context = CallContext(call_id, memory)
         self.gen = 0
@@ -275,6 +273,7 @@ class Conductor:
             while True:
                 await asyncio.sleep(TICK)
                 self._tick()
+                self._publish()   # whatever changed since; the tile can be this late
         self._ticker = asyncio.create_task(tick())
 
     async def close(self) -> None:
@@ -317,8 +316,8 @@ class Conductor:
 
     def status(self) -> dict:
         """What its tile shows: work in hand and what it is doing, and a result waiting for someone to take control."""
-        working = self.agent.running
-        return {"working": working, "activity": self._activity if working else "",
+        run = self.agent.run if self.agent.running else None
+        return {"working": bool(run), "activity": run.label if run else "",
                 "ready": self.controller is None and self._result_waiting()}
 
     def _publish(self) -> None:
@@ -450,15 +449,12 @@ class Conductor:
             self.asked = None
             self.context.work("asked", text)
             self.agent.turn(text, line.who, state.recent, intent.label)
-            self._activity = ""
-            self._publish()
         elif intent.intent == "stop":
             stopping = asyncio.ensure_future(self.agent.stop())
             # Only the answer to this turn is left, and nothing cut off before it is said again.
             self._slots, self._inflight = {"ack": self._slots.get("ack")}, {}
             self.voice.hush()   # nothing queued before the stop is said after it
             was, ok = await stopping
-            self._publish()
             if was:
                 self.context.work("stopped")
             if was and not ok:
@@ -485,7 +481,6 @@ class Conductor:
             if was:   # reset() stops the work first, so that part did happen
                 self.context.work("stopped")
             self._ack(prompts.CLEAR_FAILED_STOPPED if was else prompts.CLEAR_FAILED, 8.0)
-            self._publish()
             return
         self.gen += 1
         self.agent.dispose()
@@ -498,7 +493,6 @@ class Conductor:
         self._controller_since = time.time()
         self.agent = self._new_agent()
         logger.info("colleague_cleared")
-        self._publish()
         await self.voice.prepare()
         await self._refresh()
         self.voice.say(prompts.CLEARED, instruct=True)
@@ -510,8 +504,7 @@ class Conductor:
         self.context.work("found", text)
 
     def activity(self, label: str, run: Run) -> None:
-        """Never said: shown on the tile."""
-        self._activity = label
+        """Never said: shown on the tile (the run's label), at once."""
         self._publish()
 
     def _moot_started(self) -> None:
@@ -526,23 +519,21 @@ class Conductor:
         self.asked = (spoken, time.monotonic()) if spoken.endswith("?") else None
         self.voice.tell(f"What your background work found, in full, for follow-up questions (say only what is asked): {full}")
         self.line("say", spoken, exact=True, answers_turn=True)
-        self._publish()
 
     def failure(self, reason: str) -> None:
         self._moot_started()
         self.line("failure", prompts.failed(plain_reason(reason)))
-        self._publish()
 
     # ── Speaking ───────────────────────────────────────────────────────────────
 
     def line(self, key: str, text: str, *, exact: bool = False, instruct: bool = False, must: bool = True,
-             ttl: Optional[float] = None, valid: Optional[Callable[[], bool]] = None, answers_turn: bool = False) -> None:
+             ttl: Optional[float] = None, answers_turn: bool = False) -> None:
         """A line to say when the floor is free. A second line of the same kind joins the first (not an ack: each
         answers its own turn)."""
         old = None if key == "ack" else self._slots.get(key)
         if not instruct and old:
             text = f"{old.text} {text}"[-MERGED_CHARS:]
-        self._slots[key] = Pending(text, exact, instruct, must, time.monotonic() + ttl if ttl else math.inf, valid,
+        self._slots[key] = Pending(text, exact, instruct, must, time.monotonic() + ttl if ttl else math.inf,
                                    answers_turn=answers_turn)
         self._tick()
 
@@ -563,7 +554,7 @@ class Conductor:
         ready: List[Tuple[str, Pending]] = []
         for key in ORDER:
             line = self._slots.get(key)
-            if line and (now > line.expires or (line.valid and not line.valid())):
+            if line and now > line.expires:
                 self._slots[key] = line = None
             if line:
                 ready.append((key, line))
@@ -609,4 +600,3 @@ class Conductor:
             merged = f"{line.text} {queued.text}" if queued else line.text
             self._slots[key] = replace(queued or line, text=merged, unheard=line.unheard + 1)
             logger.info(f"colleague_line_unheard | {key}, saying it again")
-        self._publish()   # cut off by a release before any of it was heard: it waits again

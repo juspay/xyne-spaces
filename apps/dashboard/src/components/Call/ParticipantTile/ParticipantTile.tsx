@@ -13,7 +13,7 @@ import { getAvatarColors } from '../ParticipantAvatar/avatarColors';
 import { cn } from '../../../utils/classNames';
 import { useProfilePictureUrl } from '../../../hooks/useProfilePicture';
 import { isScreenShareActive } from '../../../utils/livekitScreenShare';
-import { isTranscriptionAgentIdentity } from '../../../utils/livekitAgent';
+import { isTranscriptionAgentIdentity, isVoiceAgentIdentity } from '../../../utils/livekitAgent';
 import { VoiceAgentTileStatus } from './VoiceAgentTileStatus';
 import CompactActionsMenu from '../../ui/CompactActionsMenu';
 import { SlashedBot } from '../CallPrivacyIndicator/CallPrivacyIndicator';
@@ -577,7 +577,7 @@ export function ParticipantTile({
         </div>
       )}
 
-      {!isAIAgent && !isScreenShare && (
+      {isVoiceAgentIdentity(participant.identity) && !isScreenShare && (
         <VoiceAgentTileStatus identity={participant.identity} compact={compact} />
       )}
 

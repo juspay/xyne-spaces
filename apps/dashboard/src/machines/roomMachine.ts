@@ -231,6 +231,18 @@ export interface VoiceAgentStatus {
   ready: boolean;
 }
 
+/** The voice agents' states with one agent's changed; an agent not seen yet starts with nobody in control. */
+function patchVoiceAgent(
+  voiceAgents: Record<string, VoiceAgentControlState>,
+  agent: string,
+  patch: Partial<VoiceAgentControlState>,
+): Record<string, VoiceAgentControlState> {
+  return {
+    ...voiceAgents,
+    [agent]: { controller: null, request: null, ...voiceAgents[agent], ...patch },
+  };
+}
+
 export interface RoomContext {
   room: Room | null;
   token: string | null;
@@ -2731,39 +2743,23 @@ export const roomMachine = setup({
         },
         VOICE_AGENT_CONTROLLER: {
           actions: assign({
-            voiceAgents: ({ context, event }) => ({
-              ...context.voiceAgents,
-              [event.agent]: {
-                ...context.voiceAgents[event.agent],
+            voiceAgents: ({ context, event }) =>
+              patchVoiceAgent(context.voiceAgents, event.agent, {
                 controller: event.controller,
                 request: null,
-              },
-            }),
+              }),
           }),
         },
         VOICE_AGENT_STATUS: {
           actions: assign({
-            voiceAgents: ({ context, event }) => ({
-              ...context.voiceAgents,
-              [event.agent]: {
-                controller: null,
-                request: null,
-                ...context.voiceAgents[event.agent],
-                status: event.status,
-              },
-            }),
+            voiceAgents: ({ context, event }) =>
+              patchVoiceAgent(context.voiceAgents, event.agent, { status: event.status }),
           }),
         },
         VOICE_AGENT_REQUEST: {
           actions: assign({
-            voiceAgents: ({ context, event }) => ({
-              ...context.voiceAgents,
-              [event.agent]: {
-                ...context.voiceAgents[event.agent],
-                controller: context.voiceAgents[event.agent]?.controller ?? null,
-                request: event.request,
-              },
-            }),
+            voiceAgents: ({ context, event }) =>
+              patchVoiceAgent(context.voiceAgents, event.agent, { request: event.request }),
           }),
         },
         // Sends Xyne AI's control messages, naming the voice agent they're for.
@@ -2808,18 +2804,14 @@ export const roomMachine = setup({
             assign({
               voiceAgents: ({ context, event }) => {
                 const me = context.room?.localParticipant;
-                const current = context.voiceAgents[event.agent] ?? {
-                  controller: null,
-                  request: null,
-                };
                 // Senders don't receive their own data: mirror the request locally.
                 const request =
                   event.command === 'ask' && me
                     ? { requesterId: me.identity, requesterName: me.name || me.identity }
                     : event.command === 'approve' || event.command === 'deny'
                       ? null
-                      : current.request;
-                return { ...context.voiceAgents, [event.agent]: { ...current, request } };
+                      : (context.voiceAgents[event.agent]?.request ?? null);
+                return patchVoiceAgent(context.voiceAgents, event.agent, { request });
               },
             }),
           ],

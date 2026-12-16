@@ -131,12 +131,15 @@ class ColleagueSession:
                            "controller": self.controller.identity if self.controller else None,
                            "controllerName": self.controller.name if self.controller else None})
         self._publish(body, to)
-        self._publish(json.dumps({"type": "colleague_status", **self.status}), to)
+        self._send_status(to)
 
     def _on_status(self, status: dict) -> None:
         if status != self.status:
             self.status = status
-            self._publish(json.dumps({"type": "colleague_status", **status}))
+            self._send_status()
+
+    def _send_status(self, to: Optional[List[str]] = None) -> None:
+        self._publish(json.dumps({"type": "colleague_status", **self.status}), to)
 
     def _publish(self, body: str, to: Optional[List[str]] = None) -> None:
         asyncio.ensure_future(self.room.local_participant.publish_data(
