@@ -4,7 +4,7 @@ import { CollectionChild } from '../../../services/Knowledge/collectionService';
 import { StatusBadgeV2 } from './StatusBadgeV2';
 import { IngestStatusV2 } from './IngestStatusV2';
 import { Folder, Pencil, Share2, Trash2 } from 'lucide-react';
-import { useInlineEdit } from './useInlineEdit';
+import { useInlineEdit } from '../../../hooks/useInlineEdit';
 import { XyneAIStar } from '../../icons/xyne-ai';
 import { CollectionStatusBadgeV2 } from './CollectionStatusBadgeV2';
 import { FileFailedBadgeV2 } from './FileFailedBadgeV2';
