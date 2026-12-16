@@ -141,6 +141,7 @@ import {
 import type { ChannelPublishedTab } from './schema.js';
 import { DEFAULT_ROLE_NAME_TO_ENUM } from '../utils/roleFrameworkUtils.js';
 import { SUMMARY_PROMPT_MAX_LENGTH } from '../templates/callSummary.js';
+import { CONVERSATION_TITLE_MAX_LENGTH } from './agentThreads.js';
 import { z } from 'zod';
 import { SDLC_HUB_KNOWLEDGE_FOLDER, sdlcTrackStatusSchema } from '../sdlc.js';
 import type { CallParticipantMetadata } from '../types/call.js';
@@ -2255,6 +2256,31 @@ export const mutators = defineMutators({
         await tx.mutate.conversations.update({
           conversationId,
           pinned: !conversation.pinned,
+        });
+      },
+    ),
+    updateTitle: defineMutator(
+      z.object({
+        conversationId: z.string(),
+        title: z
+          .string()
+          .max(CONVERSATION_TITLE_MAX_LENGTH, `Thread title must be ${CONVERSATION_TITLE_MAX_LENGTH} characters or less`)
+          .nullable(),
+      }),
+      async ({ tx, args: { conversationId, title } }) => {
+        const conversation = await tx.run(
+          zql.conversations.where('conversationId', conversationId).one(),
+        );
+        if (!conversation) {
+          throw new Error("Conversation doesn't exist");
+        }
+        if (conversation.ticketId) {
+          throw new Error('Ticket threads keep their ticket title');
+        }
+
+        await tx.mutate.conversations.update({
+          conversationId,
+          title: title?.trim() ? title.trim() : null,
         });
       },
     ),

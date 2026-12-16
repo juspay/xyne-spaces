@@ -78,6 +78,7 @@ import {
   ReleaseTrackingMode,
   type CallParticipantMetadata,
   SUMMARY_PROMPT_MAX_LENGTH,
+  CONVERSATION_TITLE_MAX_LENGTH,
   normalizeNotificationKeywords,
   isDeskChannelType,
   deskTypeForChannelType,
@@ -3124,6 +3125,27 @@ export function createMutators(
           await tx.mutate.conversations.update({
             conversationId,
             pinned: !conversation.pinned,
+          });
+        },
+      ),
+      updateTitle: defineContractMutator('conversations.updateTitle',
+        async ({ tx, args: { conversationId, title }, facts: { title: facts } }) => {
+          if ((facts?.rawLength ?? 0) > CONVERSATION_TITLE_MAX_LENGTH) {
+            throw new Error(`Thread title must be ${CONVERSATION_TITLE_MAX_LENGTH} characters or less`);
+          }
+          const conversation = await tx.run(
+            zql.conversations.where('conversationId', conversationId).one(),
+          );
+          if (!conversation) {
+            throw new Error("Conversation doesn't exist");
+          }
+          if (conversation.ticketId) {
+            throw new Error('Ticket threads keep their ticket title');
+          }
+
+          await tx.mutate.conversations.update({
+            conversationId,
+            title: facts?.textIsEmpty === false ? title : null,
           });
         },
       ),

@@ -1240,6 +1240,14 @@ export const mutatorContracts = {
     schema: z.object({ conversationId: z.string() }),
   }),
 
+  'conversations.updateTitle': defineRequestContract({
+    sourceToDerived: { title: { textIsEmpty: derive.textIsEmpty, rawLength: derive.rawLength } },
+    schema: z.object({
+      conversationId: z.string(),
+      title: unreadableString().nullable(),
+    }),
+  }),
+
   'conversations.unsubscribeFromConversation': defineRequestContract({
     schema: z.object({
       conversationId: z.string(),
