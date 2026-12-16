@@ -41,7 +41,7 @@ import { SdlcRegisterRepositoryForm } from '../SdlcScreen/SdlcRegisterRepository
 import { queries } from '../../zero/queries';
 import { mutators } from '../../zero/mutators';
 import { useZero } from '../../hooks/useZero';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { useCachedQuery } from '../../hooks/useCachedQuery';
 import { cn } from '../../utils/classNames';
 import { ProjectRepositoriesSection } from './ProjectRepositoriesSection';

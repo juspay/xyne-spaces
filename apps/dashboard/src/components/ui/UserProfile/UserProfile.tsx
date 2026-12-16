@@ -33,7 +33,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { channelService } from '../../../services/Chat/channelService';
 import { useCallActions } from '../../../hooks/useCallActions';
 import { useAuth } from '../../../hooks/useAuth';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { copyTextToClipboard } from '../../../utils/clipboardUtils';
 import { useZero } from '../../../hooks/useZero';
 import SearchUser from '../SearchUser/SearchUser';

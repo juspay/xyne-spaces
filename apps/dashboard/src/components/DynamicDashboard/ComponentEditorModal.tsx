@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { QueryVisualizationType, type DashboardToolCall } from '@xyne/shared';
 import { AlertTriangle, Database, Loader2 } from 'lucide-react';
 import { ReactElement, useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { v4 as uuidv4 } from 'uuid';
 import { ComponentDataError } from '../../services/DynamicDashboard/componentDataService';
 import { fetchDataSourceSchema } from '../../services/DynamicDashboard/dataSourceSchemaService';

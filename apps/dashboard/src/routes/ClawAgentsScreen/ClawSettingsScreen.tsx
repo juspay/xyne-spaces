@@ -1,7 +1,7 @@
 import { ReactElement, useEffect, useId, useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import {
   AlertCircle,
   CheckCircle2,

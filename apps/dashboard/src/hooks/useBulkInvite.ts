@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Invitation, UserStatus, WorkspaceRole } from '@xyne/shared';
 import { useUsers } from './useUsers';
 import { useCachedQuery } from './useCachedQuery';

@@ -34,7 +34,7 @@ import {
   DropdownMenuTrigger,
 } from '../../components/ui/dropdown-menu';
 import { SegmentedToggle } from '../../components/ui/SegmentedToggle/SegmentedToggle';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { cn } from '../../utils/classNames';
 import { getApiErrorMessage } from '../../utils/apiError';
 import { v4 as uuidv4 } from 'uuid';

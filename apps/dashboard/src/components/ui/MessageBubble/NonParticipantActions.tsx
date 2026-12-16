@@ -9,7 +9,7 @@ import { RenderMessageWithHTML } from '../../Chat/RenderMessageWithHTML/RenderMe
 import { useMutation } from '@tanstack/react-query';
 import { channelService } from '../../../services/Chat/channelService';
 import { buildHistoryScope } from '../../Chat/AddPeopleForm/AddPeopleForm.utils';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 
 interface MentionedUser {
   userId: string;

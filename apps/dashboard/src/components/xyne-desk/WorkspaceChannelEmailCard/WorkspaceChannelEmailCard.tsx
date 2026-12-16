@@ -2,7 +2,7 @@ import { ReactElement } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Loader2, Mail } from 'lucide-react';
 import { useLocation } from 'react-router-dom';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Button } from '../../ui/Button/Button';
 import { useAuthContextValues } from '../../../hooks/useAuth';
 import { API_BASE_URL } from '../../../config';

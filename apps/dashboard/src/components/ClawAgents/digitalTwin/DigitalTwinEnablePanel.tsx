@@ -1,6 +1,6 @@
 import { ReactElement } from 'react';
 import { ArrowRight, Brain, Loader2, MessageSquare, ShieldCheck } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Button } from '@/components/ui/Button';
 import { cn } from '@/utils/classNames';
 import { useEnableDigitalTwin } from '@/hooks/useClawDigitalTwin';

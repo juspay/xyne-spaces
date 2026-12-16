@@ -2,7 +2,7 @@ import { ReleaseStageOption } from '@/components/Release/ReleaseStagePicker';
 import { mutators } from '@/zero/mutators';
 import { useZero } from '@xyne/shared/hooks';
 import { useState } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 
 export interface FailureDialogState {
   isOpen: boolean;

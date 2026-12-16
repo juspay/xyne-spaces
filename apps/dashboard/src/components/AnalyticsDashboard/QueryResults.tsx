@@ -13,7 +13,7 @@ import { cn } from '../../utils/classNames';
 import { useZero } from '../../hooks/useZero';
 import { mutators } from '../../zero/mutators';
 import { Dialog } from '../ui/Dialog/Dialog';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import {
   GRID_COLS,
   MIN_TILE_H,

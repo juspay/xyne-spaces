@@ -1,6 +1,6 @@
 import { ReactElement, useState } from 'react';
 import { ChevronDown, ChevronRight, RotateCcw } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Skeleton } from '@/components/ui/Skeleton';

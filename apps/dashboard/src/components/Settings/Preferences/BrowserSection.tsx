@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, useSyncExternalStore, type ReactElement } from 'react';
 import { ChevronDown, RefreshCw } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Button } from '../../ui/Button/Button';
 import {
   DropdownMenu,

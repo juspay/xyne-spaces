@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { invokeShortcut } from '../../shortcuts';
 import { useSearchMode } from '../../hooks/useSearchMode';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { hasAnySearchState } from '../../hooks/useSearchResultsScreen';
 import { Tooltip } from '../ui/Tooltip';
 import GlobalCommandMenu from '../GlobalCommandMenu/GlobalCommandMenu';

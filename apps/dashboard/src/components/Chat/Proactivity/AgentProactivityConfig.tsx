@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { AgentProactivityMode } from '@xyne/shared';
 import { useZero } from '../../../hooks/useZero';
 import { mutators } from '../../../zero/mutators';

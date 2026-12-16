@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Monitor, AppWindow, X } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { cn } from '../../utils/classNames';
 
 import { MACOS_PRIVACY_URLS } from '../../constants/permissions';

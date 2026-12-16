@@ -1,6 +1,6 @@
 import { useState, type ReactElement } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { DeleteDustbin01, KeySlant } from '@xyne/icons';
 import { Pill } from '../shared/primitives/Pill';
 import { Button } from '@/components/ui/Button';

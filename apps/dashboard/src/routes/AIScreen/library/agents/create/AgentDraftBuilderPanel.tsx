@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef, type ReactElement } from 'react';
 import type { AgentDraftProps, FlowDefinition } from '@xyne/shared';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { FollowUpSuggestions } from '@/components/AIScreen/FollowUpSuggestions';
 import XyneAISidebar from '@/components/Chat/XyneAISidebar/XyneAISidebar';
 import { XyneAIStar } from '@/components/icons/xyne-ai';

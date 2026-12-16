@@ -1,7 +1,7 @@
 import React, { useMemo, useState, useEffect } from 'react';
 import { ChevronRight, Eye, X } from 'lucide-react';
 import { useZero } from '../../../hooks/useZero';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Button } from '../../ui/Button/Button';
 import { cn } from '../../../utils/classNames';
 import { TicketPriority, NudgeState, NudgeKind, type SurfaceNudge } from '@xyne/shared';

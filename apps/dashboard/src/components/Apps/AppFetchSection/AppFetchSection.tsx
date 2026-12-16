@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactElement } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Button } from '../../ui/Button/Button';
 import { WebhookStepForm } from '../../Automation/AutomationBuilder/StepCard/WebhookStepForm';
 import { appsService } from '../../../services/Apps/appsService';

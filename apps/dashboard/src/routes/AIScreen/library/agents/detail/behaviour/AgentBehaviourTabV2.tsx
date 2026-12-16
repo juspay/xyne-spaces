@@ -1,6 +1,6 @@
 import { useState, type ReactElement } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/Button/index';
 import { MultiSelect } from '@/components/ui/MultiSelect';

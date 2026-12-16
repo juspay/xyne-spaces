@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { cn } from '../../../utils/classNames';
 import { Button } from '../../ui/Button/Button';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import {
   uploadVoiceSignature,
   deleteVoiceSignature,

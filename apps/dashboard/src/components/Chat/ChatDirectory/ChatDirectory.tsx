@@ -76,7 +76,7 @@ import { useCachedQuery } from '../../../hooks/useCachedQuery';
 import { queries } from '../../../zero/queries';
 import { mutators } from '../../../zero/mutators';
 import { settleMutation, surfaceMutationError } from '../../../utils/zeroMutationToast';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import {
   useChannelSort,
   type SidebarGroup,

@@ -1,7 +1,7 @@
 import { ReactElement, useCallback, useMemo, useState } from 'react';
 import { ArrowLeft, X } from 'lucide-react';
 import { BoardType, FormContextType, FormEntityType, PRStatusEvent } from '@xyne/shared';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { mutators } from '../../../zero/mutators';
 import { queries } from '../../../zero/queries';
 import { useZero } from '../../../hooks/useZero';

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { UserPlus } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { UserGroupSelector } from '../../../Tickets/CreateTicketModal/UserGroupSelector';
 import { useUserGroups } from '../../../../hooks/useUserGroup';
 import { useConfirmDialog } from '../../../../hooks/useConfirmDialog';

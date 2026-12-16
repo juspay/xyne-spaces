@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { Plus } from 'lucide-react';
 import { v4 as uuidv4 } from 'uuid';
 import { FormFieldType, parseFieldOptions } from '@xyne/shared';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Button } from '../../ui/Button/Button';
 import type { GlobalFieldSuggestion } from '../../Board/GlobalFieldNameAutocomplete';
 import { getApiErrorMessage } from '../../../utils/apiError';

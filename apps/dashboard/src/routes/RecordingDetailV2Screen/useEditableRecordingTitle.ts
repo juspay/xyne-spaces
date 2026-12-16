@@ -1,5 +1,5 @@
 import { useEffect, useState, type KeyboardEvent } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { recordingService } from '../../services/Recording/recordingService';
 import { logRecordingError, resolveRecordingTitle } from '../../utils/recordingUtils';
 

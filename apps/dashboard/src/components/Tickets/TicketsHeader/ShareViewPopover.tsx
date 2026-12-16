@@ -1,7 +1,7 @@
 import { ReactElement, useMemo, useState } from 'react';
 import * as PopoverPrimitive from '@radix-ui/react-popover';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { v4 as uuidv4 } from 'uuid';
 import { Hash, Lock } from 'lucide-react';
 import {

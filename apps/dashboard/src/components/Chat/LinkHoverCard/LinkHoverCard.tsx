@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { CopyCopied, CopyDefault, ExternalLink, LinkSlant } from '@xyne/icons';
 import { HoverCard } from '../../ui/HoverCard/HoverCard';
 import { Tooltip } from '../../ui/Tooltip';

@@ -49,7 +49,7 @@ import { mutators } from '../../../zero/mutators';
 import { InputBox } from '../../ui/InputBox';
 import type { InputBoxHandle } from '../../../hooks/useDragAndDropAreaRef';
 import { ForwardMessageFormProps, ForwardTarget, SelectionMode } from './ForwardMessageModal.types';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { subscribeSendLifecycle } from '@xyne/shared/messages';
 import {
   getDMParticipantIdsToFetch,

@@ -1,6 +1,6 @@
 import { setup, createActor, assign } from 'xstate';
 import { RefObject } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { isElectronApp } from '../utils/electronApp';
 
 // Available webview states

@@ -40,7 +40,7 @@ import { useUser } from '../../hooks/useUsers';
 import { useAllVisibleChannels } from '../../hooks/useChannels';
 import { useCachedQuery } from '../../hooks/useCachedQuery';
 import { callService } from '../../services/Call/callService';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { cn } from '../../utils/classNames';
 import { formatRelativeTime, formatTimeAmPm, formatTimeUntil } from '../../utils/dateUtils';
 import {

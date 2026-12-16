@@ -1,6 +1,6 @@
 import { useState, useSyncExternalStore } from 'react';
 import { v4 as uuidv4 } from 'uuid';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 
 import { useTheme } from './useTheme';
 import { useAiLaunchPreference } from './useAiLaunchPreference';

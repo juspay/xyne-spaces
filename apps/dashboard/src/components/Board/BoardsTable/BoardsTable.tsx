@@ -12,7 +12,7 @@ import {
 } from '../../ui/dropdown-menu';
 import { copyTextToClipboard } from '../../../utils/clipboardUtils';
 import { formatDateNumeric } from '../../../utils/dateUtils';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { getBoardEditLabel } from '../BoardCard';
 import type { BoardWithStages } from '../BoardCard';
 

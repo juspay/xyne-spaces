@@ -51,7 +51,7 @@ import {
   type StreamStatus,
   type StreamChunk,
 } from './XyneAIStreamStorage';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import XyneAIStreamWorker from './xyneAIStream.worker?worker';
 import type {
   WorkerIncomingMessage,

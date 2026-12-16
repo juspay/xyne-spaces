@@ -9,7 +9,7 @@ import {
   type ReactElement,
 } from 'react';
 import { useParams } from 'react-router-dom';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { AlertTriangle, GripHorizontal, MoreHorizontal } from 'lucide-react';
 import { ReactArtifactView } from '../AIScreen/ReactArtifact/LazyReactArtifactView';
 import type { XyneAppContext } from '../AIScreen/ReactArtifact';

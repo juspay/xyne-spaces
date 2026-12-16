@@ -1,6 +1,6 @@
 /* eslint-disable local-rules/require-tracking-on-click */
 import { ReactElement, useEffect, useMemo, useState } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { apiInstance } from '../../../services/clients/apiClient';
 import { Dialog } from '../../ui/Dialog/Dialog';
 import { Button } from '../../ui/Button';

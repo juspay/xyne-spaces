@@ -3,7 +3,7 @@ import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { X, ChevronLeft } from 'lucide-react';
 import { FlowRenderer } from './FlowRenderer';
 import type { FlowDefinition, AppActionResponse, FlowState } from '@xyne/shared';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import type { FlowMessageContext } from './FlowContext';
 import { dismissEphemeralMessage } from '../../hooks/useEphemeralMessages';
 

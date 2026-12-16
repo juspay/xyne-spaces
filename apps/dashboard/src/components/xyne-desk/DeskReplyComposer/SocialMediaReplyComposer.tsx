@@ -1,6 +1,6 @@
 import { ReactElement, useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowUp, Loader2 } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { apiInstance } from '../../../services/clients/apiClient';
 import { getApiErrorMessage } from '../../../utils/apiError';
 import { useEmailDraftOperations, type EmailDraftRecord } from '../../../hooks/useEmailDraft';

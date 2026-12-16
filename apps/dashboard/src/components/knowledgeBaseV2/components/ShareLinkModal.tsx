@@ -1,5 +1,5 @@
 import { ReactElement } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Globe, Link2, X } from 'lucide-react';
 import Dialog from '../../ui/Dialog';
 import { Button } from '../../ui/Button/Button';

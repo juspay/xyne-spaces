@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { xyneAIStreamManager } from '../../../services/XyneAI/XyneAIStreamManager';
 import { usePollWhenShown } from '../../../hooks/usePageCoverage';
 import {

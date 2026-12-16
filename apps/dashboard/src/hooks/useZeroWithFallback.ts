@@ -8,7 +8,7 @@ import type {
   PromiseWithServerResult,
 } from '@rocicorp/zero';
 import { useQueryClient } from '@tanstack/react-query';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { useZero } from './useZero';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

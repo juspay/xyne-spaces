@@ -2,7 +2,7 @@ import { ReactElement, useState, useEffect, useMemo } from 'react';
 import { useZero } from '../../../hooks/useZero';
 import { useAuthContextValues } from '../../../hooks/useAuth';
 import { useNavigate } from 'react-router-dom';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { ArrowLeft, PauseCircle, Settings02 } from '@xyne/icons';
 import { Button } from '../../ui/Button/Button';
 import Avatar from '../../ui/Avatar/Avatar';

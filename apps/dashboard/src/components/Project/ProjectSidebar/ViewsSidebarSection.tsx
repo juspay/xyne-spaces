@@ -10,7 +10,7 @@ import {
 } from '@xyne/icons';
 import { PanelsTopLeft } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { SavedConfigEntityName, SavedConfigVisibility } from '@xyne/shared';
 import { useAuth } from '../../../hooks/useAuth';
 import { useZero } from '../../../hooks/useZero';

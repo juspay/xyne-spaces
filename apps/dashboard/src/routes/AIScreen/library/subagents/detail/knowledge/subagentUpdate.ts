@@ -1,4 +1,4 @@
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { useUpdateClawSubagent } from '@/hooks/useClawSubagents';
 import { clawErrorText } from '@/services/claw/clawRequest';
 import type { SubagentDef, SubagentInputBody } from '@/services/claw/clawSubagentsTypes';

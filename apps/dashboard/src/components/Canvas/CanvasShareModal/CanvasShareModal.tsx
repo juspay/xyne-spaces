@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { CanvasVisibility, CanvasRole, ChannelScopeType } from '@xyne/shared';
 import type { Canvas, CanvasParticipant } from '../Canvas.types';
 import type { User } from '@xyne/shared';

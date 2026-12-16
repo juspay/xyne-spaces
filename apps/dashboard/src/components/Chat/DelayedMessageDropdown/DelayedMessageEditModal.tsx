@@ -1,7 +1,7 @@
 import { useState, useCallback, useRef } from 'react';
 import { format } from 'date-fns';
 import { Clock, Loader2 } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import type { DelayedMessage } from '@xyne/shared';
 import { Dialog } from '../../ui/Dialog/Dialog';
 import { InputBox } from '../../ui/InputBox';

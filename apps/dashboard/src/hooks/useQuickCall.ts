@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { CallType, CallOrigin, type Call } from '@xyne/shared';
 import { channelService } from '../services/Chat/channelService';
 import { mutators } from '../zero/mutators';

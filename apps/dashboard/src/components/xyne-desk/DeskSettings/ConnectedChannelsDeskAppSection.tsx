@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Hash, Plus, Waypoints, X } from 'lucide-react';
 import { SearchableMultiSelect } from '../../ui/SearchableMultiSelect/SearchableMultiSelect';
 import { DisconnectConfirmDialog } from '../DisconnectConfirmDialog';

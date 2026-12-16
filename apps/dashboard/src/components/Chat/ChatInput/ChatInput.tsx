@@ -11,7 +11,7 @@ import React, {
 } from 'react';
 import { withProfilerRef } from '../../../utils/withProfiler';
 import { useZeroWithFallback as useZero } from '../../../hooks/useZeroWithFallback';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { useSummaryCache } from '../../../hooks/useSummaryQuery';
 
 import { InputBox } from '../../ui/InputBox';

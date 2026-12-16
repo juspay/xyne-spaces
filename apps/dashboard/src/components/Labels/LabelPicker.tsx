@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactElement } from 'react';
 import { CheckTickSingle, MultipleCrossCancelDefault, PlusDefault } from '@xyne/icons';
 import { TagMethod } from '@xyne/shared';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { SearchableMultiSelect } from '../ui/SearchableMultiSelect/SearchableMultiSelect';
 import type { SearchableMultiSelectOption } from '../ui/SearchableMultiSelect/SearchableMultiSelect.types';
 import { Button } from '../ui/Button/Button';

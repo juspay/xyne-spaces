@@ -7,7 +7,7 @@ import {
   Refresh as RefreshCw,
 } from '@xyne/icons';
 import { useNavigate, useParams } from 'react-router-dom';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Button } from '../../components/ui/Button';
 import { apiInstance } from '../../services/clients/apiClient';
 

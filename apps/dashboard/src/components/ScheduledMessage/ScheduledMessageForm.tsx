@@ -10,7 +10,7 @@ import { ChannelVisibility } from '@xyne/shared';
 import { useCachedQuery } from '../../hooks/useCachedQuery';
 import { queries } from '../../zero/queries';
 import { useBrowsableChannels, useChannel, useChannelMentionSearch } from '../../hooks/useChannels';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { InputBox } from '../ui/InputBox';
 import type { InputBoxHandle } from '../../hooks/useDragAndDropAreaRef';
 import { useMentionSearch } from '../../hooks/useMentionSearch';

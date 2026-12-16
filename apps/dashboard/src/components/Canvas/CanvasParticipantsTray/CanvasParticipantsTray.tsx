@@ -8,7 +8,7 @@ import { Button } from '../../ui/Button';
 import { Dialog } from '../../ui/Dialog';
 import { useZero } from '../../../hooks/useZero';
 import { mutators } from '../../../zero/mutators';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { usePlatform } from '../../../hooks/usePlatform';
 
 export interface ParticipantItem {

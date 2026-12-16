@@ -77,7 +77,7 @@ import { BotBubble } from './BotBubble';
 // Disabled (LLM)
 // import { useShowThreadTags } from '../../hooks/useShowThreadTags';
 import { useAskAIAvailable } from '../../contexts/AskAIAvailabilityContext';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { TicketDetails } from '../Tickets/TicketDetails/TicketDetails';
 import { FileBubble } from '../ui/FileBubble/FileBubble';
 import {

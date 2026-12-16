@@ -45,7 +45,7 @@ import { queries } from '../../../zero/queries';
 import { useAuthContext } from '../../../providers/AuthProvider';
 import { usePlatform } from '../../../hooks/usePlatform';
 import { useWindowWidth } from '../../../hooks/useWindowWidth';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { useZero } from '../../../hooks/useZero';
 import { mutators } from '../../../zero/mutators';
 import { DownloadButton } from './DownloadButton';

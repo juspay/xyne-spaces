@@ -40,7 +40,9 @@ vi.mock('../liveConversationStream', () => ({
 vi.mock('../XyneAISessionsV2Service', () => ({
   fetchV2ConversationMessages: vi.fn(() => Promise.resolve([])),
 }));
-vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }) }));
+vi.mock('@/utils/toast', () => ({
+  toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }),
+}));
 vi.mock('../../../utils/logger', () => ({
   logger: { error: vi.fn(), info: vi.fn(), warn: vi.fn(), debug: vi.fn() },
   Event: new Proxy({}, { get: (_t, k): string => String(k) }),

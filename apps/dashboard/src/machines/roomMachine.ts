@@ -44,7 +44,7 @@ import { openLink } from '../utils/openLink';
 import { CallType } from '@xyne/shared';
 import { playAudio, AUDIO_PATHS } from '../utils/audioPlayer';
 import { isCallUrlApiAllowed, type CallUrlOverrides } from '../utils/callUrlOverrides';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import {
   type BackgroundEffect,
   NO_BACKGROUND_EFFECT,

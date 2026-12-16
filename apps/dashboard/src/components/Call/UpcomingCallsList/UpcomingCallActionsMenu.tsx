@@ -1,5 +1,5 @@
 import { Copy, Pencil, Trash2 } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { copyTextToClipboard } from '../../../utils/clipboardUtils';
 import { buildCallInviteText } from '../../../utils/callControls';
 import { useUser } from '../../../hooks/useUsers';

@@ -6,7 +6,7 @@ import {
   type UseMutationResult,
   type UseQueryResult,
 } from '@tanstack/react-query';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { useAuth } from './useAuth';
 import { clawErrorText } from '@/services/claw/clawRequest';
 import {

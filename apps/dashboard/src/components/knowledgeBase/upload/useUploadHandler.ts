@@ -1,5 +1,5 @@
 import { useRef, useCallback } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { useUploadProgress } from '../../../store/useUploadProgressStore';
 import { createBatches } from '../../../services/Knowledge/collectionService';
 

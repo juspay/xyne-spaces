@@ -1,7 +1,7 @@
 import { STREAM_PRESS_ROW } from '../Streams/Streams.types';
 import { ReactElement, useCallback, useMemo, useState } from 'react';
 import { SparkleAi } from '../../../icons/SparkleAi';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import GlobalCommandMenu from '../../../GlobalCommandMenu/GlobalCommandMenu';
 import { TabType } from '../../../Chat/ChatDirectory/ChannelCommandMenu.types';
 import type { ContextItem } from '../../../Chat/ThreadContextPanel/ThreadContextPanel.types';

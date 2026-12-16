@@ -1,6 +1,6 @@
 import axios from 'axios';
 import { useCallback } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { useParams } from 'react-router-dom-actual';
 import type { NavigateFunction } from 'react-router-dom-actual';
 

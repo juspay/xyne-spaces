@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { callService } from '../../services/Call/callService';
 import type { DetailedSummaryStatus } from '../../services/Recording/recordingService';
 import { type Call } from '../CallHistoryScreen/callHistoryItem.utils';

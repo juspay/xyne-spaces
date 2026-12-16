@@ -9,7 +9,7 @@ import { NavigateFunction } from 'react-router-dom';
 import { DisplaySearchResult } from '../types/search';
 import { channelService } from '../services/Chat/channelService';
 import { ChannelScopeType, ChannelType, isDeskChannelType } from '@xyne/shared';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { browserPanelActor } from '../machines/browserPanelMachine';
 import { xyneAIActor } from '../machines/xyneAIMachine';
 import { isXyneOrigin } from './browserPanelPartition';

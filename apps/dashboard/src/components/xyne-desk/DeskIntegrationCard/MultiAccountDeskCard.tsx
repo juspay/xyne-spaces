@@ -1,6 +1,6 @@
 import { ReactElement, ReactNode, useState } from 'react';
 import { Plug, Plus, Unplug } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import type { DeskAppIntegration } from '../../../hooks/useChannelConnectedEmail';
 import { globalClickTracker } from '../../../services/Analytics/globalClickTracker';
 import { getApiErrorMessage } from '../../../utils/apiError';

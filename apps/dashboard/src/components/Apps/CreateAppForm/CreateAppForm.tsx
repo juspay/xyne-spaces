@@ -5,7 +5,7 @@ import { Button } from '../../ui/Button/Button';
 import Input from '../../ui/Input/Input';
 import Textarea from '../../ui/Textarea/Textarea';
 import { appsService, type CreateAppRequest } from '../../../services/Apps/appsService';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 
 interface CreateAppFormData {
   name: string;

@@ -1,6 +1,6 @@
 import { useState, type ReactElement } from 'react';
 import { Check, Download, Loader2, X } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Dialog } from '../ui/Dialog/Dialog';
 import { cn } from '../../utils/classNames';
 import {

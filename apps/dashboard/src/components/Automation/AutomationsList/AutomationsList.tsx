@@ -25,7 +25,7 @@ import {
   TicketToken,
   Webhook,
 } from '@xyne/icons';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { cn } from '../../../utils/classNames';
 import { Button } from '../../ui/Button/Button';
 import { Dialog } from '../../ui/Dialog/Dialog';

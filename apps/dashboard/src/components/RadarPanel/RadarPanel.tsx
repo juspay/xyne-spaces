@@ -10,7 +10,7 @@ import {
 } from 'react';
 import { Outlet, useNavigate, useParams } from 'react-router-dom';
 import { formatDistanceToNow } from 'date-fns';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import {
   BellOff,
   Bug,

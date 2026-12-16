@@ -8,7 +8,7 @@ import {
 import type { ReadonlyJSONValue } from '@rocicorp/zero';
 import { CanvasRole, CanvasVisibility } from '@xyne/shared';
 import { diffWordsWithSpace, type Change } from 'diff';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { v4 as uuidv4 } from 'uuid';
 import { useZero } from '../hooks/useZero';
 import { mutators } from '../zero/mutators';

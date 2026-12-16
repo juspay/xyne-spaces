@@ -3,7 +3,7 @@ import { useParams, useSearchParams } from 'react-router-dom';
 import type { UseQueryResult } from '@tanstack/react-query';
 import { serializeCsv, type CsvCell } from '@xyne/shared';
 import { AlertTriangle, CopyDefault, InformationCircle, Refresh, WalletDefault } from '@xyne/icons';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Button } from '@/components/ui/Button';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { Tooltip } from '@/components/ui/Tooltip';

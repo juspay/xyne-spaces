@@ -9,7 +9,7 @@ import {
   type ArtifactAppSummary,
 } from '@/services/claw/artifactAppsService';
 import { Archive, ArchiveRestore, Pin, Share2 } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { copyTextToClipboard } from '@/utils/clipboardUtils';
 import { AppIcon } from '@/components/AppIcon/AppIcon';
 import UserAvatar, { AvatarShape, AvatarSize } from '@/components/UserAvatar/UserAvatar';

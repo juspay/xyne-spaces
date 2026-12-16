@@ -1,7 +1,7 @@
 import { logger, Event as LogEvent } from '../../../utils/logger';
 import React, { useMemo, useState, useRef, useEffect, useCallback, useContext } from 'react';
 import { useZero } from '../../../hooks/useZero';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { v4 as uuidv4 } from 'uuid';
 import { Archive } from 'lucide-react';
 import { KanbanBoard as SquareKanban } from '@xyne/icons';

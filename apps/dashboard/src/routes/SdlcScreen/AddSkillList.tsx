@@ -1,7 +1,7 @@
 import { useState, type ReactElement } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, ExternalLink, Search, Wrench } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Button, buttonVariants } from '../../components/ui/Button';
 import Input from '../../components/ui/Input';
 import { Skeleton } from '../../components/ui/Skeleton';

@@ -1,6 +1,6 @@
 import { useState, type ReactElement } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { ChevronDown, PencilEditLine } from '@xyne/icons';
 import { Loader2 } from 'lucide-react';
 import {

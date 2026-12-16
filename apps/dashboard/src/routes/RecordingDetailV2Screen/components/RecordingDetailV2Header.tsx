@@ -6,7 +6,7 @@ import {
   useState,
 } from 'react';
 import { format } from 'date-fns';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { MinimizeLineArrow, Spinner } from '@xyne/icons';
 import { Button } from '../../../components/ui/Button/Button';
 import { Tooltip } from '../../../components/ui/Tooltip';

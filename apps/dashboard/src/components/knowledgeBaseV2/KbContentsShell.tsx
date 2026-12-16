@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { CollectionTreeDataSync } from '../../components/knowledgeBase/hooks/CollectionTreeDataSync';
 import { useProjectCollections } from '../../components/knowledgeBase/hooks/useProjectCollections';
 import { useCachedQuery } from '../../hooks/useCachedQuery';

@@ -1,7 +1,7 @@
 import type { KeyboardEvent, ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Plus, Search, X } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import Input from '../ui/Input';
 import { Popover } from '../ui/Popover';
 import { cn } from '../../utils/classNames';

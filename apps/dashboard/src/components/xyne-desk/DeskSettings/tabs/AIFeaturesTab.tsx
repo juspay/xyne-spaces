@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Pencil, CircleHelp, Sparkles, Loader2 } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Switch } from '../../../ui/Switch';
 import Tooltip from '../../../ui/Tooltip';
 import { AIClassificationConfig } from '../AIClassificationConfig';

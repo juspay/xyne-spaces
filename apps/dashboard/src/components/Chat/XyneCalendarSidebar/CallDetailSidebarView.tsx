@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useSelector } from '@xstate/react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import {
   ChevronLeft,
   CopyDefault,

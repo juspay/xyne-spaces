@@ -6,7 +6,7 @@ import type { ColumnDef } from '../../ui/Table/Table.types';
 import type { InstalledApps } from '@xyne/shared';
 import { Download, Pencil, Copy, RefreshCw, Globe } from 'lucide-react';
 import { copyTextToClipboard } from '../../../utils/clipboardUtils';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Dialog } from '../../ui/Dialog/Dialog';
 import EditAppForm from '../EditAppForm/EditAppForm';
 import { useUser } from '../../../hooks/useUsers';

@@ -5,7 +5,7 @@ import {
   MinimizeTwoArrow as Minimize2,
 } from '@xyne/icons';
 import { RCAStatus } from '@xyne/shared';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Button } from '../../ui/Button';
 import { Dialog } from '../../ui/Dialog';
 import { queries } from '../../../zero/queries';

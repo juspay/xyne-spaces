@@ -4,7 +4,7 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import CodeMirror from '@uiw/react-codemirror';
 import { json } from '@codemirror/lang-json';
 import { ArrowDown, ArrowUp, Plus, RotateCcw, Trash2 } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import type { SandboxProfileConfig, SandboxSetupStep, SdlcEnvironmentRow } from '@xyne/shared';
 import { Button } from '@/components/ui/Button';
 import Input from '@/components/ui/Input';

@@ -22,7 +22,7 @@ import {
   RefreshCw,
   RotateCcw,
 } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { cn } from '../../../../utils/classNames';
 import { fetchFile } from '../../../../services/clients/fileFetchService';
 import type { ConversationArtifact } from '../../../../services/XyneAI/XyneAIArtifactsService';

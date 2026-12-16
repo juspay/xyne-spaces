@@ -1,7 +1,7 @@
 import { ReactElement, useState } from 'react';
 import { ANDROID_PACKAGE_NAME_PATTERN, SOCIAL_MEDIA_SOURCE_TYPE } from '@xyne/shared';
 import { KeyRound, Plug, Plus, Trash2, Unplug } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import {
   addGooglePlayApps,
   disconnectGooglePlayApp,

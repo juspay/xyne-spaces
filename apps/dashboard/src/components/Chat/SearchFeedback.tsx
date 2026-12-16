@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactElement, type ReactNode } from '
 import * as Popover from '@radix-ui/react-popover';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, Loader2, X } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { WorkspaceRole } from '@xyne/shared';
 import { cn } from '../../utils/classNames';
 import { logger, Event as LogEvent } from '../../utils/logger';

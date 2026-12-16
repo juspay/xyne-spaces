@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactElement } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { DashboardRole, DashboardVisibility } from '@xyne/shared';
 import type { User } from '@xyne/shared';
 import * as Select from '@radix-ui/react-select';

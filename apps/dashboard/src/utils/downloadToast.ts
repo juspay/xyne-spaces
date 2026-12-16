@@ -1,4 +1,4 @@
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 
 export function showDownloadCompleteToast(fileName: string): void {
   const electronAPI =

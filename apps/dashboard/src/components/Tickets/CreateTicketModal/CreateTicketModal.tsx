@@ -45,7 +45,7 @@ import {
 } from '@xyne/icons';
 import React, { DragEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { v4 as uuidv4 } from 'uuid';
 import { useAuth } from '../../../hooks/useAuth';
 import { EntityLinkContext, type EntityLinkScope } from '../../../contexts/EntityLinkContext';

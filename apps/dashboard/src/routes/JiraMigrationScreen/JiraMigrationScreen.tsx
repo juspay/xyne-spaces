@@ -21,7 +21,7 @@ import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 import { Button } from '../../components/ui/Button/Button';
 import Input from '../../components/ui/Input/Input';
 import Dialog from '../../components/ui/Dialog';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { EntitySelector } from '../../components/ui/EntitySelector/EntitySelector';
 import { EntityMultiSelector } from '../../components/ui/EntitySelector/EntityMultiSelector';
 import { cn } from '../../utils/classNames';

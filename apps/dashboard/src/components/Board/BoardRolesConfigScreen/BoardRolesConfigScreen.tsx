@@ -9,7 +9,7 @@ import { Badge } from '../../../components/ui/Badge/Badge';
 import { Switch } from '../../../components/ui/Switch';
 import { EntitySelector } from '../../ui/EntitySelector/EntitySelector';
 import type { SelectorOption } from '../../ui/EntitySelector/EntitySelector.types';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { cn } from '../../../utils/classNames';
 import { BoardType, parseBoardEtaManagement } from '@xyne/shared';
 

@@ -7,7 +7,7 @@ import {
   Target,
   UserRound,
 } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Button } from '../../../components/ui/Button';
 import { AttachmentPreview } from '../../../components/ui/files/AttachmentPreview';
 import { MediaViewer } from '../../../components/ui/files';

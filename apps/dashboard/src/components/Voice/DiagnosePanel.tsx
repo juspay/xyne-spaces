@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { cn } from '../../utils/classNames';
 import { Button } from '../ui/Button';
 import {

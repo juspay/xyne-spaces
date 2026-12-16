@@ -39,7 +39,7 @@ import {
   ReenterMode,
   VisitSlaMode,
 } from '@xyne/shared';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import type { ApproverEntry } from '../ApproverSelector/ApproverSelector.types';
 import type { StageNode as Stage, StageCondition } from './BoardStageConfigScreen.types';
 import { ConditionBuilder } from '../../../components/Board/ConditionBuilder/ConditionBuilder';

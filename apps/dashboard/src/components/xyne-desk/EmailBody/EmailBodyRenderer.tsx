@@ -1,7 +1,7 @@
 import DOMPurify, { type DOMPurify as DOMPurifyInstance } from 'dompurify';
 import { Image as ImageIcon } from 'lucide-react';
 import { JSX, useEffect, useMemo, useRef, useState } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import {
   attachmentViewerActor,
   type AttachmentRef,

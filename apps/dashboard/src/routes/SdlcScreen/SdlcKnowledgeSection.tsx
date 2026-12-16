@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import type { SdlcHubKnowledgeLinks, SdlcHubPin } from '@xyne/shared';
 import { isAxiosError } from 'axios';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Button } from '../../components/ui/Button';
 import { Checkbox } from '../../components/ui/Checkbox/Checkbox';
 import { Dialog } from '../../components/ui/Dialog/Dialog';

@@ -18,7 +18,7 @@ import type {
 } from '@xyne/shared';
 import { validateFlowDefinition, formatValidationErrors } from '@xyne/shared';
 import { flowActionService } from '@/services/flowActionService';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import {
   presentFlowActionError,
   presentThrownFlowActionError,

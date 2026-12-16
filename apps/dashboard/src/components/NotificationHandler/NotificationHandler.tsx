@@ -5,7 +5,7 @@ import axios from 'axios';
 import { websocketService } from '../../services/clients/socketClient';
 import { hydrateDynamicHeaders } from '../../services/clients/dynamicHeaders';
 import { useDeferredClientCommand, type ClientCommand } from '../../hooks/useDeferredClientCommand';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { useAuthContext } from '../../providers/AuthProvider';
 import { useNavigate, useParams } from 'react-router-dom';
 import { API_BASE_URL } from '../../config';

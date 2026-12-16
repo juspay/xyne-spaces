@@ -9,7 +9,7 @@ import {
 } from 'react';
 import { useLocation } from 'react-router-dom';
 import { WorkspaceRole } from '@xyne/shared';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import Dialog from '../ui/Dialog';
 import { Checkbox } from '../ui/Checkbox/Checkbox';
 import { SegmentedToggle } from '../ui/SegmentedToggle/SegmentedToggle';

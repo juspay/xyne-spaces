@@ -11,7 +11,7 @@ import {
   type ReactNode,
 } from 'react';
 import { Loader2 } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { logger, Logger } from '../../utils/logger';
 
 /**

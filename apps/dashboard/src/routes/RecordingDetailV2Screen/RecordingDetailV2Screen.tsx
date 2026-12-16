@@ -18,7 +18,7 @@ import {
   // RefreshCw,
   StickyNote,
 } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import {
   logRecordingError,
   NO_TRANSCRIPT_AFTER_MS,

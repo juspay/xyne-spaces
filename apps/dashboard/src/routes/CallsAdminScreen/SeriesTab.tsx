@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactElement } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { RecurringCallSeriesStatus } from '@xyne/shared';
 import { CalendarCancel, CheckTickCircle } from '@xyne/icons';
 import { Badge } from '@/components/ui/Badge';

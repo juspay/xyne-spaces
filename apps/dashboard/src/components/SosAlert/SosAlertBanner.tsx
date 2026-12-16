@@ -2,7 +2,7 @@ import { logger, Event as LogEvent } from '../../utils/logger';
 import { toSafeAppUrl } from '../../utils/safeNavUrl';
 import React, { useCallback, useEffect, useRef } from 'react';
 import axios from 'axios';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useAuthContext } from '../../providers/AuthProvider';
 import { API_BASE_URL } from '../../config';

@@ -4,7 +4,7 @@ import { Button } from '../../ui/Button';
 import { CopyDefault as Copy, CheckTickSingle as Check } from '@xyne/icons';
 import { copyTextToClipboard } from '../../../utils/clipboardUtils';
 import { formatDateNumeric } from '../../../utils/dateUtils';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import type { Project } from '@xyne/shared';
 
 interface ProjectCardProps {

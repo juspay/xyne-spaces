@@ -1,5 +1,5 @@
 import { apiInstance } from '../clients/apiClient';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 
 /**
  * Upload a profile picture for the current user

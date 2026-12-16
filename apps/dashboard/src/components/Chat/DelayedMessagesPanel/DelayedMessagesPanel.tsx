@@ -9,7 +9,7 @@ import { DelayedMessageStatus } from '@xyne/shared';
 import { usePlatform } from '../../../hooks/usePlatform';
 import { saveDraft } from '../../../hooks/useDraft';
 import { format, formatDistanceToNow, isToday, isTomorrow } from 'date-fns';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Dialog } from '../../ui/Dialog/Dialog';
 import { DelayedMessageDropdown } from '../DelayedMessageDropdown';
 import { DelayedMessageEditModal } from '../DelayedMessageDropdown/DelayedMessageEditModal';

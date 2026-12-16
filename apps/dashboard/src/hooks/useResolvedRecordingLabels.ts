@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { TagMethod } from '@xyne/shared';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { tagsApi } from '../api/tagsApi';
 import { recordingService } from '../services/Recording/recordingService';
 import { logRecordingError } from '../utils/recordingUtils';

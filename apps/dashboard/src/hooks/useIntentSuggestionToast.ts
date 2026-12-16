@@ -15,7 +15,7 @@
  * See docs/ON_DEVICE_INTENT.md
  */
 import { useCallback, useEffect, useRef } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 
 import { intentClassifier, type IntentDetection } from '../services/onDeviceIntent';
 import { globalClickTracker } from '../services/Analytics/globalClickTracker';

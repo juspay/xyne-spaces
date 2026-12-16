@@ -9,7 +9,7 @@ import { queries } from '../../zero/queries';
 import { mutators } from '../../zero/mutators';
 import { EntitySelector } from '../../components/ui/EntitySelector/EntitySelector';
 import Dialog from '../../components/ui/Dialog';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { cn } from '../../utils/classNames';
 import { v4 as uuidv4 } from 'uuid';
 

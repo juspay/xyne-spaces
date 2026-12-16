@@ -10,7 +10,7 @@ import {
   UserCheck,
   Users,
 } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Button } from '../../components/ui/Button/Button';
 import Dialog from '../../components/ui/Dialog';
 import Input from '../../components/ui/Input/Input';

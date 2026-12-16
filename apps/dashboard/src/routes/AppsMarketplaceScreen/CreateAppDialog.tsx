@@ -1,7 +1,7 @@
 import { useState, type ReactElement } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Check, Copy, X } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Dialog } from '@/components/ui/Dialog';
 import { Button } from '@/components/ui/Button/index';
 import { IconPopoverPicker } from '@/components/AppIcon/IconPopoverPicker';

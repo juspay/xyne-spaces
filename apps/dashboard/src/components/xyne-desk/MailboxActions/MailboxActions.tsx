@@ -1,7 +1,7 @@
 import { ReactElement } from 'react';
 import { v4 as uuidv4 } from 'uuid';
 import { Star, Ban, Inbox as InboxIcon, X } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { MailboxState } from '@xyne/shared';
 import { mutators } from '../../../zero/mutators';
 import { useZero } from '../../../hooks/useZero';

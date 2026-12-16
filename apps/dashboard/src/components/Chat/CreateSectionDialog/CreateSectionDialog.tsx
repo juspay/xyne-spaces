@@ -1,7 +1,7 @@
 import { useMemo, useState, type ChangeEvent, type FormEvent, type ReactElement } from 'react';
 import { Hash, Lock, MessageCircle, Search, X } from 'lucide-react';
 import { FolderAi } from '@xyne/icons';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { ChannelVisibility } from '@xyne/shared';
 import { Button } from '../../ui/Button';
 import { Checkbox } from '../../ui/Checkbox/Checkbox';

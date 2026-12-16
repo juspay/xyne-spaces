@@ -12,7 +12,7 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import type { Ticket, TicketTag } from '@xyne/shared';
 import { isDeskChannelType } from '@xyne/shared';
 import { useCachedQuery } from '@xyne/shared/hooks';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { queries } from '../../../zero/queries';
 import { useUserGroups } from '../../../hooks/useUserGroup';
 import { TicketListRow, TicketListRowLine } from './TicketListRow';

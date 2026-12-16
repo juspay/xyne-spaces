@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import { ChevronRight, Loader2 } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { cn } from '@/utils/classNames';
 import { computeLineDiff, lineDiffStats } from '@/utils/lineDiff';
 import { Skeleton } from '@/components/ui/Skeleton';

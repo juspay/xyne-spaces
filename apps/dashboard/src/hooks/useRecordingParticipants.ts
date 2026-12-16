@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import type { User } from '@xyne/shared/machines';
 import { useUsersById, useSelf } from './useUsers';
 import { useRankedActivePeople } from './useRankedPeopleSearch';

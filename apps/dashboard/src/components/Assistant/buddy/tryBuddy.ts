@@ -1,4 +1,4 @@
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { VOICE_DEBUG_ENABLED } from '../../../services/VoiceInput/voiceDebug';
 import { buddy } from './index';
 

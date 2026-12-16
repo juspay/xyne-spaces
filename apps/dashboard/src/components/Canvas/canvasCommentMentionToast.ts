@@ -1,6 +1,6 @@
 import { createElement } from 'react';
 import { ShieldAlert, X } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 
 export function showCanvasCommentMentionAccessToast(
   name: string | undefined,

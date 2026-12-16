@@ -4,7 +4,7 @@ import type { CanvasChannel, CanvasFolder, CanvasProject } from '../Canvas.types
 import { useZero } from '../../../hooks/useZero';
 import { mutators } from '../../../zero/mutators';
 import { v4 as uuidv4 } from 'uuid';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import Input from '../../ui/Input';
 
 import { Dialog } from '../../ui/Dialog';

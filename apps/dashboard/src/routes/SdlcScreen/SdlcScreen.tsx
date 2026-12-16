@@ -73,7 +73,7 @@ import {
   useUserPreference,
   userPreferencesSnapshot,
 } from '../../machines/userPreferencesMachine';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import AppNavigator from '../../components/AppNavigator/AppNavigator';
 import { Button } from '../../components/ui/Button';
 import { XyneAIStar } from '../../components/icons/xyne-ai';

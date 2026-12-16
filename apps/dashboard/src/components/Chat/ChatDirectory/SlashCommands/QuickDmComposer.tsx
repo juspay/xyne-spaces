@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { X } from 'lucide-react';
 import { Hashtag, UserTwo } from '@xyne/icons';
 import { ChannelVisibility, type User, type Channel } from '@xyne/shared';

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import { Check, Copy, KeyRound, Plus, Trash2, X } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Button } from '@/components/ui/Button';
 import Input from '@/components/ui/Input';
 import { ConfirmDialog } from '@/components/ClawAgents/ConfirmDialog';

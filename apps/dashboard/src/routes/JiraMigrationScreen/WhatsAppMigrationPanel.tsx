@@ -9,7 +9,7 @@ import Input from '../../components/ui/Input/Input';
 import Textarea from '../../components/ui/Textarea/Textarea';
 import { EntitySelector } from '../../components/ui/EntitySelector/EntitySelector';
 import { Hash, User, Users, FileArchive } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { ChannelScopeType } from '@xyne/shared';
 import { getDMParticipantIdsToFetch } from '../../components/Chat/ChatDirectory/ChatDirectory.utils';
 import { getUserDisplayName } from '../../utils/userDisplayName';

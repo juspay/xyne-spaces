@@ -1,6 +1,6 @@
 import { ReactElement, useEffect, useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Loader2, Search } from 'lucide-react';
 import { cn } from '@/utils/classNames';
 import { Badge } from '@/components/ui/Badge';

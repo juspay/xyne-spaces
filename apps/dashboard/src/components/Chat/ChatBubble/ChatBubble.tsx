@@ -22,7 +22,7 @@ import { useAuthContext } from '../../../providers/AuthProvider';
 import { ChatInput } from '../ChatInput';
 import { usePin } from '../../../hooks/usePin';
 import { useMessageEdit } from '../../../providers/EditProvider';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { useRouterSelector, useStableNavigate } from '../../../hooks/useStableRouter';
 import {
   MessageType,

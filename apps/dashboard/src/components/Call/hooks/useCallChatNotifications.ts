@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import type { Room, RemoteParticipant } from 'livekit-client';
 import { RoomEvent } from 'livekit-client';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 
 /**
  * Subscribes to LiveKit DataReceived events for call-chat messages

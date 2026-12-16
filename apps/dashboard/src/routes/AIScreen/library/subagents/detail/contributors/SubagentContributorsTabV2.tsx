@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type ReactElement } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Loader2 } from 'lucide-react';
 import { MultipleCrossCancelDefault, PlusDefault, SearchDefault } from '@xyne/icons';
 import { useClawSubagentShares } from '@/hooks/useClawSubagents';

@@ -1,7 +1,7 @@
 import { useState, useCallback, memo } from 'react';
 import { Download, Loader2 } from 'lucide-react';
 import { downloadAttachment } from './utils';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { cn } from '../../../utils/classNames';
 
 type DownloadButtonVariant = 'default' | 'overlay';

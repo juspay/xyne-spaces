@@ -1,7 +1,7 @@
 import { type ChangeEvent, ReactElement, useEffect, useMemo, useState } from 'react';
 import { FolderKanban, FileText, FolderOpen, AlertTriangle, UserRound, Hash } from 'lucide-react';
 import { ChannelScopeType } from '@xyne/shared';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { queries } from '../../zero/queries';
 import { useCachedQuery } from '../../hooks/useCachedQuery';
 import { Button } from '../../components/ui/Button/Button';

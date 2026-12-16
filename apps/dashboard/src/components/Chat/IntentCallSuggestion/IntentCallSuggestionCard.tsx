@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSelector } from '@xstate/react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { CalendarDefault, PhoneDefault, SparkleAi01 } from '@xyne/icons';
 import { X } from 'lucide-react';
 import { Button } from '../../ui/Button';

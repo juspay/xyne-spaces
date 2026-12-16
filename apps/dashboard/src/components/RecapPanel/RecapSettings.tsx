@@ -1,7 +1,7 @@
 import { ReactElement, useState, useEffect, useMemo, useCallback } from 'react';
 import { Button } from '../ui/Button/Button';
 import Input from '../ui/Input/Input';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { useZero } from '../../hooks/useZero';
 import { mutators } from '../../zero/mutators';
 import { Check, Search, Lock, Hash, X, Sparkles, Clock, Inbox, Pencil } from 'lucide-react';

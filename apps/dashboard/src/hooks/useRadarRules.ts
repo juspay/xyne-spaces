@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import type { RadarRule, RadarRuleCondition } from '@xyne/shared';
 import {
   createRadarRule,

@@ -1,7 +1,7 @@
 import { JSX, useMemo, useState, useRef, useEffect } from 'react';
 import { v4 as uuidv4 } from 'uuid';
 import { Check, Plus, Tag as TagIcon, X } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { useZero } from '../../../hooks/useZero';
 import { useCachedQuery } from '../../../hooks/useCachedQuery';
 import { queries } from '../../../zero/queries';

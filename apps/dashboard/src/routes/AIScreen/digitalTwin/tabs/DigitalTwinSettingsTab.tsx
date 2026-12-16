@@ -1,5 +1,5 @@
 import { ReactElement, useEffect, useState } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { DeleteDustbin02, PencilEdit, ShieldCheck, SparkleAi01 } from '@xyne/icons';
 import { Button } from '@/components/ui/Button';
 import { Switch } from '@/components/ui/Switch';

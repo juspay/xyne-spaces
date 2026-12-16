@@ -12,7 +12,7 @@ import {
   SavedConfigVisibility,
 } from '@xyne/shared';
 import React, { ReactElement, useMemo, useState, useEffect, useCallback, useRef } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import {
   useLocation,
   useNavigate,
@@ -313,6 +313,7 @@ import {
 import { getSoftphone, TELEPHONY_QUERY_KEYS } from '../../services/clients/telephonyApi';
 import { AddThreadToCanvasDialog } from '../../components/xyne-desk/AddThreadToCanvasDialog';
 import { DeskCanvasesPanel } from '../../components/xyne-desk/DeskCanvasesPanel';
+import { Kbd } from '@xyne/ui/components/kbd';
 
 // Unified type for tickets from the supportTicketsFiltered query
 type SupportTicket = QueryResultType<typeof queries.supportTicketsFilteredV4>[number];
@@ -6173,9 +6174,7 @@ export const SupportTicketDetail = ({
                         content={
                           <span className='flex items-center gap-2'>
                             Previous ticket
-                            <kbd className='px-1 py-px rounded bg-background/15 border border-background/20 text-[10px] font-mono uppercase'>
-                              K
-                            </kbd>
+                            <Kbd variant='ghost'>K</Kbd>
                           </span>
                         }
                       >
@@ -6200,9 +6199,7 @@ export const SupportTicketDetail = ({
                         content={
                           <span className='flex items-center gap-2'>
                             Next ticket
-                            <kbd className='px-1 py-px rounded bg-background/15 border border-background/20 text-[10px] font-mono uppercase'>
-                              J
-                            </kbd>
+                            <Kbd variant='ghost'>J</Kbd>
                           </span>
                         }
                       >

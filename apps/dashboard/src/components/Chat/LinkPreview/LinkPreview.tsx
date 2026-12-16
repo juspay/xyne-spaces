@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { ExternalLink, X, Copy } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { getYoutubeEmbedUrl, getYoutubeVideoId, isYoutubeUrl } from './youtubeUtils';
 import { usePlatform } from '../../../hooks/usePlatform';
 import { YouTubeThumbnail } from './YouTubeThumbnail';

@@ -34,7 +34,7 @@ import { useAttachmentColumns } from './hooks/useAttachmentColumns';
 import { IDLE, type ColumnActivity } from './hooks/useColumnActivity';
 import { DEV_DEFAULTS } from './components/StreamsDev/StreamsDev';
 import { surfaceFor } from './components/Surfaces/Surfaces';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import ColumnResizeHandle from './components/ColumnResizeHandle/ColumnResizeHandle';
 import {
   activeStream,

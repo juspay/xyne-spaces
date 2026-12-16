@@ -12,7 +12,7 @@ import {
 } from 'react';
 import { ChatDefault, File02Text, FileText, Globe } from '@xyne/icons';
 import { Activity } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { commandsForSurface } from '@xyne/shared/commands';
 import Avatar from '../../../ui/Avatar/Avatar';
 import { RecordingTranscriptModal } from './RecordingTranscriptModal';

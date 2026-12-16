@@ -2,7 +2,7 @@ import { ReactElement, useEffect, useMemo, useState } from 'react';
 import { v4 as uuidv4 } from 'uuid';
 import { PencilEditBox, MultipleCrossCancelDefault } from '@xyne/icons';
 import { Form, FormContextType, FormEntityType, type Project } from '@xyne/shared';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { CircleHelp } from 'lucide-react';
 import { Tooltip } from '../../ui/Tooltip/Tooltip';
 import { Dialog } from '../../ui/Dialog/Dialog';

@@ -1,6 +1,6 @@
 import { useCallback } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { apiInstance } from '../services/clients/apiClient';
 import { fetchSocialMediaReviews } from '../services/clients/socialMediaDeskApi';
 

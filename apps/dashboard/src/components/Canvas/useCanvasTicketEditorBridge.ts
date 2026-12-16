@@ -9,7 +9,7 @@ import { TextSelection, type EditorState, type Transaction } from '@tiptap/pm/st
 import { CellSelection } from '@tiptap/pm/tables';
 import { useCallback, useEffect, useState, type RefObject } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 
 import { useChannel } from '../../hooks/useChannels';
 import { useRouteContext } from '../../hooks/useRouteContext';

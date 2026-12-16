@@ -3,7 +3,7 @@ import GridLayout, { type Layout, type LayoutItem, type ResizeHandleAxis } from 
 import 'react-grid-layout/css/styles.css';
 import 'react-resizable/css/styles.css';
 import { Plus } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { getApiErrorMessage } from '../../../utils/apiError';
 import { useComponentMutations } from '../../../hooks/useDashboards';
 import ComponentTile, { type ComponentTileData } from './ComponentTile';

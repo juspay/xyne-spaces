@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState, type ReactElement } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { CalendarClock, Loader2, Workflow } from 'lucide-react';
 import { PlusDefault, Refresh, SearchDefault } from '@xyne/icons';
 import { useAuth } from '@/hooks/useAuth';

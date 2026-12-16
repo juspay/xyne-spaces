@@ -13,7 +13,7 @@ import {
   Spinner,
   Translate,
 } from '@xyne/icons';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { ORIGINAL_TRANSCRIPT_LANGUAGE, SUPPORTED_TRANSCRIPT_LANGUAGES } from '@xyne/shared';
 import { Button } from '../../ui/Button/Button';
 import { Tooltip } from '../../ui/Tooltip';

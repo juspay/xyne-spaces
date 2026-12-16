@@ -7,7 +7,7 @@ import { mutators } from '../../zero/mutators';
 import { roomActor } from '../../machines/roomMachine';
 import { CallType, CallStatus, ChannelScopeType, MeetingStatus } from '@xyne/shared';
 import { useSelector } from '@xstate/react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { usePlatform } from '../../hooks/usePlatform';
 import { type User } from '../../machines/stateMachine';
 import {

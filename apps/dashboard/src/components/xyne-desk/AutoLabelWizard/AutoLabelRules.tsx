@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { FileText, History, Loader2, Mail, Power, RefreshCw, Tag, Trash2 } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import {
   archiveAutomation,
   fetchDeskLabelRuleBackfill,

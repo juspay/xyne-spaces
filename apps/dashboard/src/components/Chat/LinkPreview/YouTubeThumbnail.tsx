@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useStopWhenCovered } from '../../../hooks/usePageCoverage';
 import { ExternalLink, Play, X, Copy } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { SiYoutube } from 'react-icons/si';
 
 const YOUTUBE_HOME = 'https://www.youtube.com';

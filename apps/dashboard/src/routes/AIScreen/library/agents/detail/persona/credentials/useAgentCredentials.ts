@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { clawErrorText } from '@/services/claw/clawRequest';
 import {
   type AgentProviderCredentialStatus,

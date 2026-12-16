@@ -7,7 +7,7 @@ import { cn } from '../../../utils/classNames';
 import { RangeCalendar } from './RangeCalendar';
 import { useOAuthProviders } from '../../../hooks/useOAuthProviders';
 import { apiInstance } from '../../../services/clients/apiClient';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { isAxiosError } from 'axios';
 
 type Mode = 'last-30d' | 'last-3mo' | 'last-6mo' | 'custom';

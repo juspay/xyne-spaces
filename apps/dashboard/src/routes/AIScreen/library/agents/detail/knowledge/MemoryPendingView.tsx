@@ -1,6 +1,6 @@
 import { useState, type ReactElement, type ReactNode } from 'react';
 import { useQueryClient, type QueryKey, type UseQueryResult } from '@tanstack/react-query';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { CheckTickCircle, MultipleCrossCancelDefault } from '@xyne/icons';
 import { ConfirmDialog } from '@/components/ClawAgents/ConfirmDialog';
 import { Button } from '@/components/ui/Button/index';

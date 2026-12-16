@@ -19,7 +19,7 @@ import {
   type KeyboardEvent,
   type MouseEvent,
 } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { useComponentData } from '../../../hooks/useComponentData';
 import { useResolvedComponentData } from '../../../hooks/useResolvedComponentData';
 import type {

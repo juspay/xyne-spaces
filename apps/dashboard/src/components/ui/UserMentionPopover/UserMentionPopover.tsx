@@ -6,7 +6,7 @@ import { Button } from '../Button/Button';
 import { UserHoverWrapperProps } from './types';
 import { useAuth } from '../../../hooks/useAuth';
 import { channelService } from '../../../services/Chat/channelService';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { useUser } from '../../../hooks/useUsers';
 import { useTypingState } from '../../../contexts/TypingStateContext';
 import { resolveUserStatus } from '../../../utils/statusUtils';

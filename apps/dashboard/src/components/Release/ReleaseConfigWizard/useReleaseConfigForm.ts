@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { useChannelsByProjectId } from '@xyne/shared/hooks';
 import { v4 as uuidv4 } from 'uuid';
 import {

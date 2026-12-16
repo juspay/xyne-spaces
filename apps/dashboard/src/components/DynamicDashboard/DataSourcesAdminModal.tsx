@@ -10,7 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { ReactElement, useCallback, useEffect, useState } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 import {
   createDataSource,

@@ -1,5 +1,5 @@
 import { ReactElement, useCallback, useEffect, useState } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Dialog } from '../../components/ui/Dialog/Dialog';
 import { Button } from '../../components/ui/Button';
 import { Switch } from '../../components/ui/Switch';

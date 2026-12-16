@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { v4 as uuidv4 } from 'uuid';
 import { BoardType } from '@xyne/shared';
 import type { TicketPriority, TicketStatusV2 } from '@xyne/shared';

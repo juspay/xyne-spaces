@@ -1,7 +1,7 @@
 import { ReactElement, useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowUpRight, ChevronLeft, ChevronRight, Loader2, RefreshCw, Search } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Button } from '../../components/ui/Button/Button';
 import Input from '../../components/ui/Input';
 import {

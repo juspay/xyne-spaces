@@ -2,7 +2,7 @@ import { ReactElement, useCallback, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Check, Copy, Globe, Lock } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Button } from '../ui/Button/index';
 import { ArtifactAppSettings } from '../AIScreen/ReactArtifact/ArtifactAppSettings';
 import { ReactArtifactView } from '../AIScreen/ReactArtifact/LazyReactArtifactView';

@@ -1,6 +1,6 @@
 import { useZero } from '../../../hooks/useZero';
 import { useForm } from '@tanstack/react-form';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import {
   User,
   ChannelVisibility,

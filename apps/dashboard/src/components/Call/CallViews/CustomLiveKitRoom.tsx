@@ -2,7 +2,7 @@ import { useEffect, useCallback, useMemo, useState, useRef } from 'react';
 import { useSelector } from '@xstate/react';
 import type { Zero } from '@rocicorp/zero';
 import { CallType, InvitationResponse, type CallEncryptionCredentials } from '@xyne/shared';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { roomActor } from '../../../machines/roomMachine';
 import { MiniCallView } from './MiniCallView';
 import { FullCallView } from './FullCallView';

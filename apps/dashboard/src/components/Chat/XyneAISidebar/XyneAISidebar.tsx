@@ -12,7 +12,7 @@ import {
   useMemo,
   type MouseEvent as ReactMouseEvent,
 } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { useSelector } from '@xstate/react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';

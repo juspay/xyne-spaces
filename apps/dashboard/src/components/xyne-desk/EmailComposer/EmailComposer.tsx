@@ -31,7 +31,7 @@ import {
   X,
 } from 'lucide-react';
 import { motion } from 'framer-motion';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { useNavigate, useParams } from 'react-router-dom';
 
 import {

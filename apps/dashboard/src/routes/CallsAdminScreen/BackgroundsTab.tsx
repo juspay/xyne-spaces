@@ -1,6 +1,6 @@
 import { useRef, useState, type ReactElement } from 'react';
 import { useMutation } from '@tanstack/react-query';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { useCopyButton } from '@/hooks/useCopyButton';

@@ -1,5 +1,5 @@
 import { ReactElement, useRef, useState } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { MultipleCrossCancelCircle, UploadUp } from '@xyne/icons';
 import { Button } from '@/components/ui/Button';
 import Tooltip from '@/components/ui/Tooltip';

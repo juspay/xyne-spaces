@@ -1,6 +1,6 @@
 import { ReactElement, useState, useEffect, useRef } from 'react';
 import { apiInstance } from '../../../../services/clients/apiClient';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Edit2, Trash2, Plus, Eye, X } from 'lucide-react';
 import { usePlatform } from '../../../../hooks/usePlatform';
 import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';

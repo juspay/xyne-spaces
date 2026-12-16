@@ -36,7 +36,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '../../ui/dropdown-menu';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 
 const REMINDER_TRACK_NAME_BY_OPTION: Record<ReminderMenuOption, string> = {
   '20mins': 'Reminder_Bookmark_20_Mins',

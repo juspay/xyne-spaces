@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Save } from 'lucide-react';
 import {
   CheckTickCircle as CircleCheck,

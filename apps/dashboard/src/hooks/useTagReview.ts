@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import type { ThreadTypeEntry } from '@xyne/shared';
 import {
   threadTypeVocabularyApi,

@@ -177,7 +177,7 @@ import { hasExactSearchQuotes } from '../../../utils/exactSearch';
 import { apiInstance } from '../../../services/clients/apiClient';
 import { MergeTicketsDialog } from '../../Tickets/MergeTicketsDialog/MergeTicketsDialog';
 import { CmdkFeedbackView, useCanPostSearchFeedback } from '../SearchFeedback';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import Button from '../../ui/Button';
 import { AiAnswerCard } from './AiAnswerCard';
 

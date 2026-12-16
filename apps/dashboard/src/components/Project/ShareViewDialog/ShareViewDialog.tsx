@@ -1,6 +1,6 @@
 import { ReactElement, useMemo, useState } from 'react';
 import { Search, Check, Share2 } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { v4 as uuidv4 } from 'uuid';
 import { Dialog } from '../../ui/Dialog';
 import Button from '../../ui/Button';

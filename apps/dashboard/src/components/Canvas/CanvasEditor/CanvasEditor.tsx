@@ -62,7 +62,7 @@ import {
   exportCanvasAsPDF,
   type CanvasExportEditor,
 } from '../../../utils/canvasExport';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { TableOfContents, TocHeading } from '../TableOfContents';
 import { CanvasSearch } from '../CanvasSearch/CanvasSearch';
 import { CanvasCodeCopyButton } from '../CanvasCodeCopyButton';

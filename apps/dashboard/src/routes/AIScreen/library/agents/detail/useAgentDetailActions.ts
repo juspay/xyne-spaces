@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { useAuth } from '@/hooks/useAuth';
 import { useClawUserId, useIsClawAdmin } from '@/hooks/useIsClawAdmin';
 import { clawAgentDetailKey, useClawAgentShares } from '@/hooks/useClawAgentDetail';

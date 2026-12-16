@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { WorkflowApp, WorkflowUIProvider } from '@xyne/workflow-ui';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { workflowClient } from '../../lib/workflowClient';
 import { queryClient } from '../../services/clients/queryClient';
 import { useWorkflowRouting } from './useWorkflowRouting';

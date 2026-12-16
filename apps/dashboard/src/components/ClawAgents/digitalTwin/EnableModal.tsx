@@ -1,6 +1,6 @@
 import { ReactElement, useState } from 'react';
 import { ArrowRight, Brain } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Button } from '@/components/ui/Button';
 import { useEnableDigitalTwin } from '@/hooks/useClawDigitalTwin';
 import { DigitalTwinModal } from './DigitalTwinModal';

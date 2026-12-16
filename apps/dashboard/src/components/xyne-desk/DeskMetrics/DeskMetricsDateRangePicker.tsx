@@ -1,7 +1,7 @@
 import React, { useState, useRef } from 'react';
 import * as Popover from '@radix-ui/react-popover';
 import { ChevronDown } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { cn } from '../../../utils/classNames';
 import { CalendarView, type DateRangeValue } from '../../ui/DateRangeFilter';
 

@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { canOpenOn } from '../ArtifactApp/appSurfaces';
 import type { ReactArtifactRef } from '../AIScreen/ReactArtifact/ReactArtifact.types';
 import { removeWidget, turnOffOverlayFor } from './surfacesStore';

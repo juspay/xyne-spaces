@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Crown, Loader2, ShieldCheck, UserRound } from 'lucide-react';
 import { DeleteDustbin01, PlusDefault, BuildingApartmentTwo } from '@xyne/icons';
 import Avatar from '@/components/ui/Avatar/Avatar';

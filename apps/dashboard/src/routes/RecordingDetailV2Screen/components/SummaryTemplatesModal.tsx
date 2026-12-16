@@ -31,7 +31,7 @@ import {
   ThreeDotsMenuHorizontal,
   UploadUp,
 } from '@xyne/icons';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { DefaultOutlet } from '@xyne/shared';
 import { XyneAIStar } from '../../../components/icons/xyne-ai';
 import Avatar from '../../../components/ui/Avatar/Avatar';

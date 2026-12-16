@@ -25,7 +25,7 @@ import {
   ScrollText,
 } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useCachedQuery } from '../../hooks/useCachedQuery';

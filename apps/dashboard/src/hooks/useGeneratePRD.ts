@@ -1,5 +1,5 @@
 import { useState, useCallback } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { apiInstance } from '../services/clients/apiClient';
 
 interface GeneratePRDResult {

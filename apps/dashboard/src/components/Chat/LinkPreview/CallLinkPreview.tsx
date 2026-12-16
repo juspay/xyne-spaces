@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useSelector } from '@xstate/react';
 import { ChevronRight } from '@xyne/icons';
 import { Copy, Phone, X } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { format } from 'date-fns';
 import { CallStatus, type CallPreviewData } from '@xyne/shared';
 

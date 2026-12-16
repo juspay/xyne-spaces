@@ -1,4 +1,4 @@
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { dailyBriefApi } from '../api/dailyBriefApi';
 
 export interface DailyBriefEnabledState {

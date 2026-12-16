@@ -1,6 +1,6 @@
 import { ReactElement, ReactNode, useState } from 'react';
 import { ChevronRight, Pencil, Play } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { proactivityApi } from '../../api/proactivityApi';
 import type {
   MessageTraceResponse,

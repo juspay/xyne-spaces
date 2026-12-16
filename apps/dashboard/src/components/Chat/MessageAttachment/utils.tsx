@@ -286,7 +286,7 @@ export const downloadAttachment = async (attachmentId: string, fileName: string)
     await downloadFile(attachmentId, fileName);
     showDownloadCompleteToast(fileName);
   } catch (error) {
-    const { toast } = await import('sonner');
+    const { toast } = await import('@/utils/toast');
     toast.error('Download failed', {
       description: error instanceof Error ? error.message : 'Failed to download file',
       duration: 5000,

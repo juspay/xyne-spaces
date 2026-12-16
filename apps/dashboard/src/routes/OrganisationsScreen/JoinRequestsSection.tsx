@@ -1,6 +1,6 @@
 import { ReactElement, useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, Loader2, Mail, RefreshCw, UserCheck, UserX } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import {
   WorkspaceJoinRequestAction,
   type WorkspaceJoinRequestAction as WorkspaceJoinRequestActionType,

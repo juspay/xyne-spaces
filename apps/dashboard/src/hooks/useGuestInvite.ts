@@ -1,5 +1,5 @@
 import { useState, useCallback } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { useSelf } from './useUsers';
 import { apiInstance } from '../services/clients/apiClient';
 

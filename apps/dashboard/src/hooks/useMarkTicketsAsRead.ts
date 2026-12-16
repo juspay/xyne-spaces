@@ -1,6 +1,6 @@
 import { useCallback } from 'react';
 import { v4 as uuidv4 } from 'uuid';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { useZero } from './useZero';
 import { useAuthContextValues } from './useAuth';
 import { mutators } from '../zero/mutators';

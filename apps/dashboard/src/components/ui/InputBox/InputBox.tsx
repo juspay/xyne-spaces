@@ -41,7 +41,7 @@ import {
   DropdownMenuTrigger,
 } from '../dropdown-menu';
 
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { EditorToolbar } from '../EditorToolbar';
 import { EmojiPickerButton } from '../EditorToolbar';
 import { LinkPopover } from '../EditorToolbar';

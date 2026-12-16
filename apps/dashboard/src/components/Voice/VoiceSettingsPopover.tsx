@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Settings } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { pickVoice, ttsService, ttsVoicesQuery } from '../../services/VoiceInput/ttsService';
 import { Popover } from '../ui/Popover';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/Select';

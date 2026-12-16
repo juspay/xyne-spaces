@@ -1,5 +1,5 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import {
   micErrorMessage,
   startUtterance,

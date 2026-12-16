@@ -4,7 +4,7 @@ import { useSelector } from '@xstate/react';
 import { LinkChainSlant, ThreeDotsMenuHorizontal, CheckTickDouble } from '@xyne/icons';
 import { Pencil, Trash2 } from 'lucide-react';
 import { CallStatus, InvitationResponse, type User } from '@xyne/shared';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { roomActor } from '../../../machines/roomMachine';
 import { xyneCalendarActor } from '../../../machines/xyneCalendarMachine';
 import { cn } from '../../../utils/classNames';

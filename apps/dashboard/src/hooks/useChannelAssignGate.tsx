@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactElement } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { X } from 'lucide-react';
 import { Button } from '@xyne/ui/components/button';
 import { v4 as uuidv4 } from 'uuid';

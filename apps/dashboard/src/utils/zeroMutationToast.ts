@@ -1,4 +1,4 @@
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 
 /**
  * The shape `zero.mutate(...)` returns. Zero applies the mutation optimistically

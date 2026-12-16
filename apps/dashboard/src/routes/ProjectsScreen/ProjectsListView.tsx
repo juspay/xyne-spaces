@@ -1,7 +1,7 @@
 import { ReactElement, useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useZero } from '../../hooks/useZero';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Button } from '../../components/ui/Button';
 import { Dialog } from '../../components/ui/Dialog';
 import { ProjectForm, ProjectCard } from '../../components/Project';

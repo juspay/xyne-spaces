@@ -13,7 +13,7 @@ import { useVespaAppSearch } from '../../hooks/useVespaAppSearch';
 import { useMutation } from '@tanstack/react-query';
 import { appsService } from '../../services/Apps/appsService';
 import { mutators } from '../../zero/mutators';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import {
   Plus,
   AppWindow,

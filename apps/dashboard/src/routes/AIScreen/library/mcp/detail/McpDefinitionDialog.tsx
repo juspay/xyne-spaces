@@ -1,5 +1,5 @@
 import { type ReactElement, useEffect, useState } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { useQueryClient } from '@tanstack/react-query';
 import { PlusDefault } from '@xyne/icons';
 import { Button } from '@/components/ui/Button/Button';

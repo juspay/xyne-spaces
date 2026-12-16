@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactElement } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Loader2 } from 'lucide-react';
 import { PlusDefault } from '@xyne/icons';
 import { useClawKnowledgeBaseTree } from '@/hooks/useClawKnowledgeBaseTree';

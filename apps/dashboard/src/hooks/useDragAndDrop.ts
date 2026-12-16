@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
 import { DragEndEvent, DragStartEvent } from '@dnd-kit/core';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import type { Ticket, TicketStatusV2 } from '@xyne/shared';
 import { TicketStageRequestStatus, type TicketStageRequest, ApproverType } from '@xyne/shared';
 import type { Zero } from '@rocicorp/zero';

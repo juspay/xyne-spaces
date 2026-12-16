@@ -40,7 +40,7 @@ import {
   matchParticipants,
   looksLikeBulkEntry,
 } from '../../../utils/participantUtils';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Checkbox } from '../../ui/Checkbox/Checkbox';
 import { Tooltip } from '../../ui/Tooltip/Tooltip';

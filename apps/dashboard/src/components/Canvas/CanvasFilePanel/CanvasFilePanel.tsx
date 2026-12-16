@@ -2,7 +2,7 @@ import { type FilePanelProps, useBlockNoteEditor } from '@blocknote/react';
 import { NodeSelection, Selection } from '@tiptap/pm/state';
 import { classifyMediaKind } from '@xyne/shared';
 import { type FC, useEffect, useRef } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { editorView } from '../canvasEditorView';
 
 const ACCEPT_BY_BLOCK: Readonly<Record<string, string>> = {

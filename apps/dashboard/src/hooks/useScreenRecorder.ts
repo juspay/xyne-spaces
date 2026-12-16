@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import type { ScreenSource } from '../types/electron';
 
 export type ScreenRecorderState = 'idle' | 'recording';

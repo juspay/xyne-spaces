@@ -425,7 +425,7 @@ export function attachedContextToSelections(items: AttachedContextItem[]): Reusa
   return result;
 }
 import { saveRecents } from '../../../../utils/contextPickerRecents';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 

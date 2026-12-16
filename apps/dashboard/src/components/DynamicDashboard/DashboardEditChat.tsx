@@ -1,6 +1,6 @@
 import { ReactElement, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { LayoutDashboard } from 'lucide-react';
 import { getApiErrorMessage } from '../../utils/apiError';
 import { QueryVisualizationType, type DashboardPlan, type DraftComponent } from '@xyne/shared';

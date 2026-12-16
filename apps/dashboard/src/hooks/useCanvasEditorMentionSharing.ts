@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from 'react';
 import type { Zero } from '@rocicorp/zero';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { v4 as uuidv4 } from 'uuid';
 import { CanvasRole } from '@xyne/shared';
 import { useCachedQuery } from '@xyne/shared/hooks';

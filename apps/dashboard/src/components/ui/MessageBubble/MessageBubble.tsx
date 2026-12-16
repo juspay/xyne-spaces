@@ -112,7 +112,7 @@ import AddReactionDrawerMobile from '../../Chat/AddReactionDrawerMobile/AddReact
 import { AttachmentRef, attachmentViewerActor } from '../../../machines/attachmentViewerMachine';
 import { useZero } from '../../../hooks/useZero';
 import { mutators } from '../../../zero/mutators';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { isPreviewableDocument } from '../../../services/documentThumbnailService';
 import { ChannelEmailCard } from './ChannelEmailCard';
 import { AudioPlayer } from '../AudioPlayer/AudioPlayer';

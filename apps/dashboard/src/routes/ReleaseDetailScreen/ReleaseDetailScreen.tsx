@@ -19,7 +19,7 @@ import {
   readFormEntityValue,
   type VCSProviderType,
 } from '@xyne/shared';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 
 import { useCachedQuery } from '../../hooks/useCachedQuery';
 import { useZero } from '../../hooks/useZero';

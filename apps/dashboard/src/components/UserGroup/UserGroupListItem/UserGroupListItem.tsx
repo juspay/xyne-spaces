@@ -9,7 +9,7 @@ import { useUsers } from '../../../hooks/useUsers';
 import { useNavigate } from 'react-router-dom';
 import { CopyCopied, CopyDefault, PauseCircle, PencilEditBox, PlayCircle } from '@xyne/icons';
 import { copyTextToClipboard } from '../../../utils/clipboardUtils';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { cn } from '../../../utils/classNames';
 
 const VISIBLE_AVATARS = 3;

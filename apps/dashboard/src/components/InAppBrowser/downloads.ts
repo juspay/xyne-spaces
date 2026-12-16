@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 
 /** A file one of the in-app browsers downloads, as the desktop app reports it. */
 export interface BrowserDownload {

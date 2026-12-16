@@ -23,7 +23,7 @@ import {
 import { recordingService } from '../../../services/Recording/recordingService';
 import { SaveTitleModal } from '../../../routes/RecordingsScreen/components/SaveTitleModal';
 import Button from '../../../components/ui/Button';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { cn } from '../../../utils/classNames';
 import { useDraggableOverlay } from '../../../hooks/useDraggableOverlay';
 

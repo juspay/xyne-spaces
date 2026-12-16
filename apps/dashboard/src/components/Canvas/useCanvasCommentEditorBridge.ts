@@ -6,7 +6,7 @@ import type {
 } from '@blocknote/core';
 import { NodeSelection } from '@tiptap/pm/state';
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 
 import { scrollToHeading } from '../../utils/canvasUtils';
 import type { CanvasCommentAnchor } from './CanvasCommentsPanel/CanvasCommentsPanel';

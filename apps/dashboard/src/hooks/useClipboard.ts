@@ -1,5 +1,5 @@
 import { useState, useCallback } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { copyImageToClipboard, type ImageClipboardSource } from '../utils/clipboardUtils';
 import { logger, Event as LogEvent } from '../utils/logger';
 

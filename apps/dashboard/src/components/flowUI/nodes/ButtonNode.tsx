@@ -1,7 +1,7 @@
 import React from 'react';
 import { useFlow } from '../FlowContext';
 import { Button } from '../../ui/Button/Button';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import type { FlowComponent } from '@xyne/shared';
 
 interface ButtonNodeProps {

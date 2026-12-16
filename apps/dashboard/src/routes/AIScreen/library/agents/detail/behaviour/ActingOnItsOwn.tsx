@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactElement, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { ChevronDown, Refresh } from '@xyne/icons';
 import { Button } from '@/components/ui/Button/index';
 import { MultiSelect } from '@/components/ui/MultiSelect';

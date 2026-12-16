@@ -4,7 +4,7 @@ import type { Awareness } from 'y-protocols/awareness';
 import { createYjsProvider, EVENT_CONNECTION_STATUS, EVENT_LOCAL_CHANGES } from '@y-sweet/client';
 import { DYNAMIC_HEADERS_CHANGED_EVENT } from '../services/clients/dynamicHeaders';
 import type { YSweetProvider } from '@y-sweet/client';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { useQuery } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
 import { canvasService, fetchTicketPerAttempt } from '../services/Canvas/canvasService';

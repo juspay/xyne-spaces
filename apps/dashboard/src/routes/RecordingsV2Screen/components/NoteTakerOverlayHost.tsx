@@ -2,7 +2,7 @@ import { useCallback, useEffect, type ReactElement } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useZeroOfflineState } from '@xyne/shared/hooks';
 import { AnimatePresence } from 'framer-motion';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { useStopRecording } from '../../../hooks/useStopRecording';
 import { useMarkMoment } from '../../../hooks/useMarkMoment';
 import { useRecordingPillSettings } from '../../../hooks/useRecordingPillSettings';

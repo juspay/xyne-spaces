@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { roomActor } from '../../../machines/roomMachine';
 
 const CONFIRM_TIMEOUT_MS = 6000;

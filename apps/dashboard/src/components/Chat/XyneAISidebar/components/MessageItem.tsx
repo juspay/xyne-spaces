@@ -905,7 +905,7 @@ export const AttachmentPreview = ({
 
       // Otherwise, fetch from API using the real attachment ID
       if (!attachmentId || attachmentId.startsWith('temp-')) {
-        const { toast } = await import('sonner');
+        const { toast } = await import('@/utils/toast');
         toast.error('Attachment not available for download yet');
         return;
       }
@@ -938,7 +938,7 @@ export const AttachmentPreview = ({
         message: String('[AttachmentPreview] Download failed:'),
         error: error,
       });
-      const { toast } = await import('sonner');
+      const { toast } = await import('@/utils/toast');
       toast.error('Download failed', {
         description: error instanceof Error ? error.message : 'Failed to download file',
       });

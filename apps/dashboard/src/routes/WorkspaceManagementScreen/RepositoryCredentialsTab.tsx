@@ -1,7 +1,7 @@
 import { ReactElement, useCallback, useEffect, useId, useState } from 'react';
 import { CheckCircle2, GitBranch, Github, KeyRound, Plus, ShieldAlert, Trash2 } from 'lucide-react';
 import { WorkspaceRole } from '@xyne/shared';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Button } from '../../components/ui/Button/Button';
 import Input from '../../components/ui/Input/Input';
 import { SegmentedToggle } from '../../components/ui/SegmentedToggle';

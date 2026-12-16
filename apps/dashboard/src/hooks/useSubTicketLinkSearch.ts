@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { searchService } from '../services/searchService';
 import { useDebouncedValue } from './useDebouncedValue';
 import { stripHighlightMarkup } from './useVespaTicketSearch';

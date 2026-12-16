@@ -61,7 +61,7 @@ import { StatusBadgeV2 } from '../../components/knowledgeBaseV2/components/Statu
 import { CrumbsV2 } from '../../components/knowledgeBaseV2/components/CrumbsV2';
 import { resolveKbBasePath } from './utils/kbRoutePaths';
 import { NameDialogV2 } from '../../components/knowledgeBaseV2/components/NameDialogV2';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { useGlobalCollections } from './hooks/useGlobalCollections';
 import { xyneAIActor } from '../../machines/xyneAIMachine';
 import { XyneAIStar } from '../../components/icons/xyne-ai';

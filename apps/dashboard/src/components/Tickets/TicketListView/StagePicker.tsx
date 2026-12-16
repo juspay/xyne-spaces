@@ -1,6 +1,6 @@
 import { ReactElement, useMemo, useRef, useState } from 'react';
 import { ChevronDown } from '@xyne/icons';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { v4 as uuidv4 } from 'uuid';
 import { Popover } from '../../ui/Popover/Popover';
 import { Tooltip } from '../../ui/Tooltip';

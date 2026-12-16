@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useZero } from '../../../../src/hooks/useZero';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { v4 as uuidv4 } from 'uuid';
 import { MultipleCrossCancelDefault as X } from '@xyne/icons';
 import { Dialog } from '../../ui/Dialog';

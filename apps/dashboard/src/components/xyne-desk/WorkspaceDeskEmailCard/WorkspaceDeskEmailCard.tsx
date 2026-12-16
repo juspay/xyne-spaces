@@ -7,7 +7,7 @@
 
 import { ReactElement, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Mail, Plug, Loader2, Unplug, AlertTriangle } from 'lucide-react';
 import { Button } from '../../ui/Button/Button';
 import { Dialog } from '../../ui/Dialog';

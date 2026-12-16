@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { useAuth } from '@/hooks/useAuth';
 import { useIsClawAdmin } from '@/hooks/useIsClawAdmin';
 import { useToggleClawSubagent } from '@/hooks/useClawSubagents';

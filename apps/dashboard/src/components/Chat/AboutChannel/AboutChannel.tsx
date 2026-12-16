@@ -18,7 +18,7 @@ import { useAuthContextValues } from '../../../hooks/useAuth';
 import { getUserDisplayName } from '../../../utils/userDisplayName';
 import { v4 as uuidv4 } from 'uuid';
 import { channelService } from '../../../services/Chat/channelService';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useRouteContext } from '../../../hooks/useRouteContext';
 

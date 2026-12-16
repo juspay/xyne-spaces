@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Globe, Link2, Lock } from 'lucide-react';
 import {
   CallVisibility,

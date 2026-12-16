@@ -1,6 +1,6 @@
 import { ReactElement, useCallback, useEffect, useState } from 'react';
 import { Box, Code2, Laptop, RefreshCw, Sparkles } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { cn } from '@/utils/classNames';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';

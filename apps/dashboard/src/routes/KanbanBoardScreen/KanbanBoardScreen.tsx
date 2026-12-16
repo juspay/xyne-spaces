@@ -8,7 +8,7 @@ import {
   useNavigationType,
 } from 'react-router-dom';
 import type { QueryResultType } from '@rocicorp/zero';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { useQuery } from '@tanstack/react-query';
 import { logger, Event } from '../../utils/logger';
 import { useAuth } from '../../hooks/useAuth';

@@ -10,7 +10,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 // Disabled (LLM)
-// import { toast } from 'sonner';
+// import { toast } from '@/utils/toast';
 import { Button } from '../../../components/ui/Button';
 import { getAvatarColorClassNames } from '../../../components/ui/Avatar/Avatar';
 import { Skeleton } from '../../../components/ui/Skeleton';

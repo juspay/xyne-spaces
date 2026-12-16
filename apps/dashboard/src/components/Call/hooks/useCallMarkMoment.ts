@@ -6,7 +6,7 @@
  */
 
 import { useCallback } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { useZero } from '../../../hooks/useZero';
 import { mutators } from '../../../zero/mutators';
 import { logRecordingError } from '../../../utils/recordingUtils';

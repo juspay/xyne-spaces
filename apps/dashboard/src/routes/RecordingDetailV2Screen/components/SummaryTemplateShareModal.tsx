@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import { CheckTickSingle, ClockDefault, Globe } from '@xyne/icons';
 import { EntityUserAccess } from '@xyne/shared';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Button } from '../../../components/ui/Button/Button';
 import {
   EntityShareModal,

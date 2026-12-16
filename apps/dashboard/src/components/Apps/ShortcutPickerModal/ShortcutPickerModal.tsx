@@ -2,7 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { Zap, Search, X } from 'lucide-react';
 import Button from '../../ui/Button';
 import { appsService, type AppShortcutWithApp } from '../../../services/Apps/appsService';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 
 interface ShortcutPickerModalProps {
   open: boolean;

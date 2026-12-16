@@ -3,7 +3,7 @@ import { Check, RotateCcw, X } from 'lucide-react';
 import { useUserGroupSearch } from '@xyne/shared/hooks';
 import { CanvasCommentThreadStatus } from '@xyne/shared';
 import { v4 as uuidv4 } from 'uuid';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 
 import { useAuth } from '../../../hooks/useAuth';
 import { useCachedQuery } from '../../../hooks/useCachedQuery';

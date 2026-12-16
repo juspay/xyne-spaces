@@ -28,7 +28,7 @@ import {
 import { Tooltip } from '../../ui/Tooltip/Tooltip';
 import Input from '../../ui/Input';
 import { v4 as uuidv4 } from 'uuid';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import type { ReadonlyJSONValue } from '@rocicorp/zero';
 import {
   ResizableGroup,

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import type { AppAction, ActionedItem } from '../../../utils/markdownAppActions';
 import { conversationService } from '../../../services/Chat/conversationService';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 
 interface AppActionsProps {
   appActions: AppAction[];

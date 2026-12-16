@@ -3,7 +3,7 @@ import { MailPlus, Send, CheckCircle, UserPlus, Loader2 } from 'lucide-react';
 import { Button } from '../../components/ui/Button/Button';
 import { useSelf, useUsers } from '../../hooks/useUsers';
 import { Invitation } from '@xyne/shared';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { cn } from '../../utils/classNames';
 import { useCachedQuery } from '../../hooks/useCachedQuery';
 import { queries } from '../../zero/queries';

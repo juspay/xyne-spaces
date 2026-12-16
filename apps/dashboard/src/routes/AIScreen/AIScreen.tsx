@@ -10,7 +10,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { useNavigate, useParams, useLocation, useNavigationType } from 'react-router-dom';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Upload } from 'lucide-react';
 import { SidebarLeftOpen } from '@xyne/icons';
 import { AIShell, type WorkspacePanelControls } from '../../components/AIScreen/AIShell';

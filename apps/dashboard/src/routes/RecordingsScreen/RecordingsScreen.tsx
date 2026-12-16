@@ -42,7 +42,7 @@ import { RecordingCanvasPane } from './components/RecordingCanvasPane';
 import { MinimizedTranscriptView } from './components/MinimizedTranscriptView';
 import { SaveTitleModal } from './components/SaveTitleModal';
 import { AudioPlayer } from '../../components/ui/AudioPlayer/AudioPlayer';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import {
   formatRecordingDuration,
   generateRecordingTitle,

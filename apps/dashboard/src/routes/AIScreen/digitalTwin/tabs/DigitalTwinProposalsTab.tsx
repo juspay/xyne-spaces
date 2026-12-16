@@ -1,5 +1,5 @@
 import { ReactElement, useMemo, useState } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { CheckTickCircle, FilterFunnel } from '@xyne/icons';
 import { AdminSearchField } from '@/routes/AIScreen/library/admin/components/AdminSearchField';
 import { TabMessage } from '@/routes/AIScreen/library/admin/components/TabMessage';

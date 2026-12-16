@@ -31,7 +31,7 @@ import NotificationsTab from '../AboutChannel/NotificationsTab';
 import ScheduledMessagesTab from '../AboutChannel/ScheduledMessagesTab';
 import { AddChannelForm } from '../AddChannelForm/AddChannelForm';
 import { PromoteGroupDmRequest } from '../../../services/Chat/channelService';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 
 import {
   Search,

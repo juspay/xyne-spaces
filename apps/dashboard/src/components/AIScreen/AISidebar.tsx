@@ -33,7 +33,7 @@ import { usePlatform } from '../../hooks/usePlatform';
 import { useClawAdminAccessQuery } from '../../hooks/useClawAdminAccess';
 import { useAuth } from '../../hooks/useAuth';
 import { useDailyBriefEnabled } from '../../hooks/useDailyBriefEnabled';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import {
   useV2SessionsList,
   useV2SessionInvalidator,

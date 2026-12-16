@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactElement } from 'react';
 import { AlertCircle, ChevronRight, Sparkles, Users, X } from 'lucide-react';
 // Disabled (LLM)
-// import { toast } from 'sonner';
+// import { toast } from '@/utils/toast';
 import { Button } from '../../../components/ui/Button';
 import { EntitySelector } from '../../../components/ui/EntitySelector/EntitySelector';
 import type { SelectorOption } from '../../../components/ui/EntitySelector/EntitySelector.types';

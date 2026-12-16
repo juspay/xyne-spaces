@@ -20,7 +20,7 @@ import {
   ThreeDotsMenuHorizontal,
 } from '@xyne/icons';
 import { AudioLines, LogOut } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Button } from '../../../components/ui/Button/Button';
 import Avatar from '../../../components/ui/Avatar/Avatar';
 import {

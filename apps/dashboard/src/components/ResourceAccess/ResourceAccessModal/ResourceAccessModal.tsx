@@ -1,7 +1,7 @@
 import { ReactElement, useEffect, useState, useMemo } from 'react';
 import { useZero } from '../../../hooks/useZero';
 import { v4 as uuidv4 } from 'uuid';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Shield, X, Search, ChevronDown, Check, UserCheck, UserX } from 'lucide-react';
 import { Button } from '../../ui/Button/Button';
 import Input from '../../ui/Input/Input';

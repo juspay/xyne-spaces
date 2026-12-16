@@ -1,6 +1,6 @@
 import { ReactElement } from 'react';
 import { Brain, Loader2, MessageSquare, RefreshCw, ShieldCheck } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Button } from '@/components/ui/Button';
 import { SegmentedToggle } from '@/components/ui/SegmentedToggle';
 import { DetailSectionHeading } from '@/routes/AIScreen/library/shared/primitives/DetailPrimitives';

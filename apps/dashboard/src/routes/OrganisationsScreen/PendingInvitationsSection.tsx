@@ -1,6 +1,6 @@
 import { ReactElement, useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, Clock, Loader2, Mail, RefreshCw, UserCheck, UserX } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Button } from '../../components/ui/Button/Button';
 import { apiInstance } from '../../services/clients/apiClient';
 import { cn } from '../../utils/classNames';

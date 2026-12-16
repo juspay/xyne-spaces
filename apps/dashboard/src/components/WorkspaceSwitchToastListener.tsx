@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { consumeWorkspaceSwitchToast } from '../utils/workspaceSwitchToast';
 
 export function WorkspaceSwitchToastListener(): null {

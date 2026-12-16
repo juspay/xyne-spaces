@@ -1,7 +1,7 @@
 import { useState, useCallback } from 'react';
 import { useSelector } from '@xstate/react';
 import { Mic, Video, MonitorUp } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { roomActor } from '../../../machines/roomMachine';
 import { callService } from '../../../services/Call/callService';
 import { getApiErrorMessage } from '../../../utils/apiError';

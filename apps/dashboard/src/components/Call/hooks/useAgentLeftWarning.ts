@@ -1,5 +1,5 @@
 import { useCallback, useEffect } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { roomActor } from '../../../machines/roomMachine';
 
 export function useAgentLeftWarning(transcriptionAgentLeft: boolean): void {

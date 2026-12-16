@@ -7,7 +7,7 @@ import {
   KnowledgeDocument,
 } from '../../services/Knowledge/knowledgeService';
 import { SingleSelect } from '@juspay/blend-design-system';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import {
   FileText,
   Trash2,

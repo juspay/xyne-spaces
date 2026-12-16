@@ -132,7 +132,7 @@ import { FullPageSnackbar } from '../ChatDirectory/FullPageSnackbar';
 import { ChannelCategory } from '../ChatDirectory/ChatDirectory.types';
 import { Channel, ChannelVisibility } from '@xyne/shared';
 import { resolveOrCreateDmChannelId } from '../../../utils/searchNavigation';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import Avatar from '../../ui/Avatar/Avatar';
 import { AnimatePresence, motion } from 'framer-motion';
 import { cn } from '../../../utils/classNames';

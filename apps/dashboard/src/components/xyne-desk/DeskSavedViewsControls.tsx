@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, type ReactElement, type CSSProperties } from 'react';
 import * as Popover from '@radix-ui/react-popover';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { SavedConfigVisibility } from '@xyne/shared';
 import {
   BookmarkDefault as Bookmark,

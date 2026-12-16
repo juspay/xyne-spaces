@@ -2,7 +2,7 @@ import { ReactElement, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { SOCIAL_MEDIA_SOURCE_TYPE } from '@xyne/shared';
 import { KeyRound, Lock, LockOpen } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import {
   addXAccount,
   disableXChat,

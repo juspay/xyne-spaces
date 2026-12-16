@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { EntityShareModal, type EntityShareEntry } from '../../components/Share/EntityShareModal';
 import { useCachedQuery } from '../../hooks/useCachedQuery';
 import { useUsersById } from '../../hooks/useUsers';

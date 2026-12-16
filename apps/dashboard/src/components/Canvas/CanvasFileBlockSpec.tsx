@@ -12,7 +12,7 @@ import {
 import axios from 'axios';
 import { Download, FileText, Loader2 } from 'lucide-react';
 import type { ComponentProps, ReactElement } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 
 const fileConfig = defaultBlockSpecs.file.config;
 

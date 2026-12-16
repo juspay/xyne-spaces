@@ -14,7 +14,7 @@ import type {
 import { useAuth } from '../../../hooks/useAuth';
 import { useRouteContext } from '../../../hooks/useRouteContext';
 import { canvasService } from '../../../services/Canvas/canvasService';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Button } from '../../ui/Button';
 import { Dialog } from '../../ui/Dialog';
 import { Tooltip } from '../../ui/Tooltip/Tooltip';

@@ -2,7 +2,7 @@ import { type ReactElement, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { FileEdit, Trash2, Send, Clock, Pencil, X } from 'lucide-react';
 import { Virtuoso } from 'react-virtuoso';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { mutators } from '../../../zero/mutators';
 import { useZeroWithFallback as useZero } from '../../../hooks/useZeroWithFallback';
 import { useSelector } from '@xstate/react';

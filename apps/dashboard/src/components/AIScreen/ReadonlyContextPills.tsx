@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Activity, AppWindow, BookOpen, FileText, FolderGit2, Paperclip } from 'lucide-react';
 import {
   ChatDefault,

@@ -75,7 +75,7 @@ import {
 import { useKeyboard } from '../../contexts/KeyboardContext';
 import { cn } from '../../utils/classNames';
 import { APP_DRAG_STYLE, isElectronApp, openInAppWindow } from '../../utils/electronApp';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { ErrorReportModal } from '../ErrorReportModal/ErrorReportModal';
 import { isDMChannel } from '../Chat/ChatDirectory/ChatDirectory.utils';
 import { SupportRail } from './SupportRail';

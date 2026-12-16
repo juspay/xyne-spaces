@@ -2,7 +2,7 @@ import { KeyboardEvent, ReactElement, useMemo, useState } from 'react';
 import { ArrowRight } from '@xyne/icons';
 import { Check, Loader2, Search } from 'lucide-react';
 import { WorkspaceRole } from '@xyne/shared';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { apiInstance } from '../../services/clients/apiClient';
 import type { UserContact, UserContactsProvider } from '../../services/clients/userContactsApi';
 import { Checkbox } from '../../components/ui/Checkbox/Checkbox';

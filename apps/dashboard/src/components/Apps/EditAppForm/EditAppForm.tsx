@@ -30,7 +30,7 @@ import {
   DownloadCloud,
 } from 'lucide-react';
 import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { copyTextToClipboard } from '../../../utils/clipboardUtils';
 import {
   appsService,

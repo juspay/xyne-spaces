@@ -5,7 +5,7 @@ import {
   type UseMutationResult,
 } from '@tanstack/react-query';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { apiInstance } from '@/services/clients/apiClient';
 import { useAuth } from './useAuth';
 import { clawAgentDetailKey } from './useClawAgentDetail';

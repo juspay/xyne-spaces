@@ -10,7 +10,7 @@ import {
 import type { DateRangeValue } from '../../ui/DateRangeFilter';
 import { DeskMetricsDateRangePicker } from '../DeskMetrics/DeskMetricsDateRangePicker';
 import { useNavigate } from 'react-router-dom';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { ChevronLeft, ChevronRight, MultipleCrossCancelDefault } from '@xyne/icons';
 import { DeskInsightsShell } from '../DeskInsights/DeskInsightsPanel';
 import { cn } from '../../../utils/classNames';

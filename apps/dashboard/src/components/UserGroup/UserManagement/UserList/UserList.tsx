@@ -1,6 +1,6 @@
 import { ReactElement, useState, useMemo, useRef } from 'react';
 import { useZero } from '../../../../hooks/useZero';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Button } from '../../../ui/Button/Button';
 import Avatar from '../../../ui/Avatar/Avatar';
 import Input from '../../../ui/Input/Input';

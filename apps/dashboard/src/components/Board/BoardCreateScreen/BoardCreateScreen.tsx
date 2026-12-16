@@ -9,7 +9,7 @@ import { TicketPreviewPanel } from '../TicketPreviewPanel/TicketPreviewPanel';
 import { TicketPreviewContent, CreateTicketModal } from '../TicketPreviewViews/TicketPreviewViews';
 import { BoardTableRow } from '../BoardTableRow';
 import type { BoardRow, User, FormMapping, FormContextMapping } from './BoardCreateScreen.types';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { FormContextType, TicketStatusV2, TicketPriority } from '@xyne/shared';
 import { Button } from '../../ui/Button';
 import { getUserDisplayName } from '../../../utils/userDisplayName';

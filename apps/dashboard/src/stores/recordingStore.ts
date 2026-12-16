@@ -18,7 +18,7 @@ import {
   createRoomEncryptionOptions,
 } from '../utils/callEncryption';
 import { getLocalVideoState, setLocalVideoMuted } from '../utils/recordingMedia';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { logger, Event } from '../utils/logger';
 import { formatDuration, normalizeTimestamp } from '../utils/dateUtils';
 import { calculateRecordingElapsedMs } from '../utils/recordingUtils';

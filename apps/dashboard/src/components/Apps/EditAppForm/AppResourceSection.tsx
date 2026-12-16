@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactElement } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Button } from '../../ui/Button/Button';
 import { EntityMultiSelector } from '../../ui/EntitySelector/EntityMultiSelector';
 import type { SelectorOption } from '../../ui/EntitySelector/EntitySelector.types';

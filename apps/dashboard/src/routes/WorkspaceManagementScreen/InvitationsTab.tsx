@@ -24,7 +24,7 @@ import { useZero } from '../../hooks/useZero';
 import { useAllChannels } from '../../hooks/useChannels';
 import { WorkspaceRole, Invitation, ChannelScopeType } from '@xyne/shared';
 import { EntitySelector } from '../../components/ui/EntitySelector/EntitySelector';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { cn } from '../../utils/classNames';
 import { useCachedQuery } from '../../hooks/useCachedQuery';
 import { queries } from '../../zero/queries';

@@ -5,7 +5,7 @@ import { CreateTicketModal } from '../../Tickets/CreateTicketModal/CreateTicketM
 import { TicketSuggestion, TicketCreatedInfo } from '../../../utils/markdownTicketSuggestions.ts';
 import { useChannel } from '../../../hooks/useChannels';
 import { conversationService } from '../../../services/Chat/conversationService';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { globalClickTracker } from '../../../services/Analytics/globalClickTracker';
 
 interface TicketSuggestionsProps {

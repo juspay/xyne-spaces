@@ -1,7 +1,7 @@
 import { logger, Event as LogEvent } from '../../../utils/logger';
 import { type CSSProperties, type ReactElement, useCallback, useEffect } from 'react';
 import { Square } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { useAgentProgress } from '../../../hooks/useAgentProgress';
 import { useAuth } from '../../../hooks/useAuth';
 import { apiInstance } from '../../../services/clients/apiClient';

@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { useSelector } from '@xstate/react';
 import { useQuery } from '@tanstack/react-query';
 import { Ban, Loader2, Plus, Sparkles, X } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { callBackgroundsApi } from '../../../api/callBackgroundsApi';
 import { roomActor } from '../../../machines/roomMachine';
 import { supportsBackgroundEffects } from '../../../utils/backgroundEffects';

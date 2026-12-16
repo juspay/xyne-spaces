@@ -1,7 +1,7 @@
 import { createReactBlockSpec } from '@blocknote/react';
 import { Copy, ExternalLink, Link2, Trash2, Unlink } from 'lucide-react';
 import type { ReactElement } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { useClipboard } from '../../hooks/useClipboard';
 import { UnmountWhenCovered } from '../../hooks/usePageCoverage';
 import { resolveVideoEmbed } from './videoEmbedUrl';

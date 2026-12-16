@@ -1,6 +1,6 @@
 import { JSX, useCallback, useEffect, useMemo, type KeyboardEvent, type MouseEvent } from 'react';
 import { X } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { parseAppliedTags, visibleTags, type AppliedTag, type ThreadTypeEntry } from '@xyne/shared';
 import { useZero } from '../../hooks/useZero';
 import { useUser } from '../../hooks/useUsers';

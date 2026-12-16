@@ -7,7 +7,7 @@ import { calculateRecordingElapsedMs } from '../utils/recordingUtils';
 import { formatDuration } from '../utils/dateUtils';
 import { setWorkspaceSwitchToast } from '../utils/workspaceSwitchToast';
 import { Track } from 'livekit-client';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { logger, Event } from '../utils/logger';
 import {
   isLocalVideoEnabled,

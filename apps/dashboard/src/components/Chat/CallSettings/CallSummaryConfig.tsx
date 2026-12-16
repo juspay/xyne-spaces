@@ -1,6 +1,6 @@
 import { ArrowLeft, Loader2, Pencil, SendHorizontal, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { DEFAULT_SUMMARY_FIELDS, SUMMARY_PROMPT_MAX_LENGTH } from '@xyne/shared';
 import { useZero } from '../../../hooks/useZero';
 import { mutators } from '../../../zero/mutators';

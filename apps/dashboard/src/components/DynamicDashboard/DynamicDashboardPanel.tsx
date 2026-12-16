@@ -12,7 +12,7 @@ import {
   Bell,
   Loader2,
 } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '../../hooks/useAuth';
 import { useDashboardList, useDashboardMutations } from '../../hooks/useDashboards';

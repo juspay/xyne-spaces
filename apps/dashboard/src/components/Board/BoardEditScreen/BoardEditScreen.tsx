@@ -24,7 +24,7 @@ import {
   type TicketFormConfig,
   type FieldEnumOption,
 } from '@xyne/shared';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { formService } from '../../../services/Form/formService';
 import { apiInstance } from '../../../services/clients/apiClient';
 import type { TicketField, Stage } from './BoardEditScreen.types';

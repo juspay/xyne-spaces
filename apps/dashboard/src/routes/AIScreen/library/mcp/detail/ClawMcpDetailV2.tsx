@@ -1,7 +1,7 @@
 import { type ReactElement, type ReactNode, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { format, formatDistanceToNow } from 'date-fns';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { ChevronBigLeft, DeleteDustbin01, Refresh, Share01, Tools } from '@xyne/icons';
 import { cn } from '@/utils/classNames';
 import { Skeleton } from '@/components/ui/Skeleton';

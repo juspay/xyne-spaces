@@ -1,7 +1,7 @@
 import { ReactElement, useMemo, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Search } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { v4 as uuidv4 } from 'uuid';
 import { useZero } from '@/hooks/useZero';
 import { mutators } from '@/zero/mutators';

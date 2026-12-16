@@ -1,5 +1,5 @@
 import { ReactElement, useRef, useState } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Button } from '@/components/ui/Button';
 import { useUploadDigitalTwinMd } from '@/hooks/useClawDigitalTwin';
 import { DigitalTwinModal } from './DigitalTwinModal';

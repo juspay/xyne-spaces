@@ -12,7 +12,7 @@ import { useZero } from '../../../hooks/useZero';
 import { mutators } from '../../../zero/mutators';
 import { useRecordingStore, sendRecordingEvent } from '../../../hooks/useRecordingStore';
 import { logger, Event as LoggerEvent } from '../../../utils/logger';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { cn } from '../../../utils/classNames';
 import { DEFAULT_NOTES_TITLE } from '../../../stores/recordingStore';
 

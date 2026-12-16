@@ -4,7 +4,7 @@ import { CanvasCommentThreadStatus } from '@xyne/shared';
 import { useUserGroupSearch } from '@xyne/shared/hooks';
 import { motion } from 'framer-motion';
 import { v4 as uuidv4 } from 'uuid';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 
 import { useAuth } from '../../../hooks/useAuth';
 import { useCachedQuery } from '../../../hooks/useCachedQuery';

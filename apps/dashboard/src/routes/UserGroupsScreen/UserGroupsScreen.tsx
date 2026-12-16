@@ -1,7 +1,7 @@
 import { ReactElement, useState, useMemo, useRef, useEffect } from 'react';
 import { useZero } from '../../hooks/useZero';
 import { useMutation } from '@tanstack/react-query';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { PlusDefault, SearchBig, UserThree } from '@xyne/icons';
 import { Button } from '../../components/ui/Button/Button';
 import { Dialog } from '../../components/ui/Dialog/Dialog';

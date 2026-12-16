@@ -123,7 +123,7 @@ import { SettingsSearchResults, settingsSearchOptionId } from './SettingsSearchR
 import type { PreferenceSection, PreferencesProps, NavItem } from '.';
 import { disconnectCalendar } from '../../../services/clients/calendarApi';
 import { useMeetTranscripts } from '../../../hooks/useMeetTranscripts';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 
 // ─── Constants ──────────────────────────────────────────────────────────────
 const NAV_ITEMS: NavItem[] = [

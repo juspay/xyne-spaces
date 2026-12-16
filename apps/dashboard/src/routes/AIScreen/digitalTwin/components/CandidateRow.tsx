@@ -6,7 +6,7 @@ import {
   PencilEdit,
   Spinner,
 } from '@xyne/icons';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Button } from '@/components/ui/Button/index';
 import { Tooltip } from '@/components/ui/Tooltip/Tooltip';
 import { TruncatedTooltip } from '@/components/ui/Tooltip/TruncatedTooltip';

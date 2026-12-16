@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState, type ReactElement } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { ChevronDown, ListAiGenerated, PencilEditLine } from '@xyne/icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { cn } from '@/utils/classNames';

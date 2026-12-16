@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Loader2 } from 'lucide-react';
 import { CheckTickCircle, MultipleCrossCancelCircle } from '@xyne/icons';
 import { Tooltip } from '@/components/ui/Tooltip/Tooltip';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Button } from '@/components/ui/Button';
 import { useAuth } from '@/hooks/useAuth';
 import { clawErrorText } from '@/services/claw/clawRequest';

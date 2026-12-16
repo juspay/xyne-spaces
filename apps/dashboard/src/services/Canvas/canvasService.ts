@@ -1,5 +1,5 @@
 import { apiInstance } from '../clients/apiClient';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { getFileDimensions } from '../../components/ui/utils/files';
 import { QueryClient } from '@tanstack/react-query';
 import { logger, Event } from '../../utils/logger';

@@ -58,7 +58,7 @@ import { useCanvasPrefetch } from '../../../hooks/useCanvasPrefetch';
 import { useCachedQuery } from '@xyne/shared/hooks';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 import { useShortcut } from '../../../shortcuts';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import {
   filterArchivedCanvases,
   filterExcludedCallGeneratedCanvases,

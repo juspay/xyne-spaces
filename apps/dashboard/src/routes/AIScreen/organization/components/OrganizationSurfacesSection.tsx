@@ -1,6 +1,6 @@
 import { useState, type ReactElement } from 'react';
 import { Slack } from 'lucide-react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Button } from '@/components/ui/Button/index';
 import Tooltip from '@/components/ui/Tooltip';
 import Input from '@/components/ui/Input';

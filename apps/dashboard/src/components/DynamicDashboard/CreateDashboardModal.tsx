@@ -1,6 +1,6 @@
 import { ReactElement, useCallback, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { Loader2, Plus } from 'lucide-react';
 import { DashboardVisibility } from '@xyne/shared';
 import { useAuth } from '../../hooks/useAuth';

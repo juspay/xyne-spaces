@@ -7,7 +7,7 @@
  */
 
 import { useCallback } from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/utils/toast';
 import { useRecordingStore, sendRecordingEvent } from './useRecordingStore';
 import { useZero } from './useZero';
 import { calculateRecordingElapsedMs, logRecordingError } from '../utils/recordingUtils';
