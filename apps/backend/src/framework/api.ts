@@ -35,8 +35,7 @@ import { verifyTranscriptionAgent } from '@/middleware/transcriptionAgentAuth';
 import { validateS2SKey } from '@/middleware/validateS2SKey';
 import { authenticateClawService } from '@/claw/serviceAuth';
 import { inWorkspaceRoute } from '@/bypassAcl/base';
-import { encryptedAnswer, encryptedRoute } from '@/middleware/encryptedRoute';
-import { isDekPassthrough } from '@/services/encryption/dekPassthrough';
+import { encryptedRoute } from '@/middleware/encryptedRoute';
 import { getEncryptionProvider } from '@/services/encryption';
 import { recordEncTransformRefused, recordEncTransformSkipped } from '@/services/otel/transformRequestMetrics';
 import { encryptResponseBodyMiddleware, leaveBodyForRoute, transitCaller } from '@/middleware/decryptionMiddleware';
@@ -48,7 +47,7 @@ import { slackAuthenticateApp } from '@/apps/platform-adapters/slack/middleware'
 import { requireTransitProxyIngress } from '@/apps/middelware/requireTransitProxy';
 import type { AuthenticatedUser } from '@/types/express';
 import { logger } from '@/utils/logger';
-import { clawAppAddress, clawUserLogin, clawUserPath } from './clawUser';
+import { clawUserLogin, clawUserPath } from './clawUser';
 import { API_PREFIX, INTERNAL_API_PREFIX, ROUTER_OPTIONS, registerContract } from './contractGate';
 import { isAllowedRedirect } from './redirectTargets';
 import { openResponseFields, UnreadableResponseError } from './unreadableResponse';
@@ -398,9 +397,8 @@ export type ControllerOptions<_C, A extends AccessChecks> = {
   workspaceScoped?: boolean;
   invalidRequest?: InvalidRequest;
   /**
-   * The answer carries stored content (rows, search hits) but the request has no encrypted field:
-   * a call through the ingress transit proxy runs with DEK passthrough and gets its answer
-   * re-encrypted for the proxy (encryptedAnswer). Other calls are answered as before.
+   * The answer carries stored content (rows, search hits) but the request has no encrypted field.
+   * The answer step converts any DEK ciphertext in it to the caller's key, as for every route.
    * `seal` lists answer fields that hold stored-encrypted content as plaintext under a name the
    * encryption service does not know (search hits' `context`, a transcript): for those calls they
    * are encrypted under the workspace DEK first, so the re-encryption covers them too.
@@ -687,47 +685,53 @@ function shapeAnswer(contract: AnyRouteContract, answer: unknown): unknown {
  * - Contract: the body the service answered is checked as the request was (checkBody) and is
  *   the body from here on. It cannot fail for a valid request unless the service changed it.
  *
+ * - Contract: only a body with encrypted fields; validate left it as sent, every other body is
+ *   validate's checked copy already. An answer that does not fit is the service's doing: a server
+ *   error, logged with the issues.
  * - Form: a field the contract keeps plain must not hold ciphertext, at any depth; an
  *   `unreadableString()` field must be ciphertext once the encryption service transformed the
- *   body (DEK passthrough). Without the transform (no gateway, encryption off) everything is
+ *   body. Without the transform (client encryption off, a bot without the proxy) everything is
  *   plaintext and is encrypted at rest on write.
- * - Facts: when the encryption service extracted none (it did not run, or the body was plain),
- *   they are computed here from the plaintext with the same shared extractors, so a handler
+ * - Facts: only from encrypted fields. When the encryption service extracted none (it did not
+ *   run), they are computed here from the plaintext with the same shared extractors, so a handler
  *   always decides on `derived` and never reads the text.
  */
 function contractFieldsAndFacts(contract: AnyRouteContract, encryption: RequestContract): RequestHandler {
   const factNames = derivedNames(encryption);
+  const encrypted = encryption.unreadableFields.length > 0;
   return function contractFieldsAndFactsMiddleware(req, res, next) {
-    // The encryption service's answer (or, where it did not run, the body as sent) against the
-    // contract. The body as sent already passed the same check (validate), so an answer that
-    // does not fit is the service's doing: a server error, logged with the issues.
-    const checkedBody = checkBody(contract, req.body);
-    if (!checkedBody.success) {
-      logger.error('[api] the encryption service\'s request body does not match the contract', { route: contract.key, issues: checkedBody.issues });
-      refusedAfterTransform(res, 'ENC_TRANSFORM_CONTRACT_VIOLATION');
-      res.status(500).json({ error: 'Internal server error', code: 'ENC_TRANSFORM_CONTRACT_VIOLATION' });
-      return;
+    let body: Record<string, unknown>;
+    if (encrypted) {
+      const checkedBody = checkBody(contract, req.body);
+      if (!checkedBody.success) {
+        logger.error('[api] the encryption service\'s request body does not match the contract', { route: contract.key, issues: checkedBody.issues });
+        refusedAfterTransform(res, 'ENC_TRANSFORM_CONTRACT_VIOLATION');
+        res.status(500).json({ error: 'Internal server error', code: 'ENC_TRANSFORM_CONTRACT_VIOLATION' });
+        return;
+      }
+      body = checkedBody.body;
+      req.body = body;
+    } else {
+      body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
     }
-    const body = checkedBody.body;
-    req.body = body;
-    const transformed = isDekPassthrough();
+    const transformed = res.locals.encTransformRequest !== undefined;
     for (const [field, value] of Object.entries(body)) {
       const unreadable = encryption.unreadableFields.includes(field);
       const problem =
         !unreadable && containsCiphertext(value)
-          ? 'is plaintext in the contract but arrived encrypted'
+          ? 'is plaintext in the contract but arrived encrypted: list it as plaintext in its manifest rule, or mark it unreadableString()'
           : unreadable && transformed && typeof value === 'string' && value.length > 0 && !isCiphertextValue(value)
             ? 'is encrypted in the contract but arrived as plaintext'
             : undefined;
       if (problem) {
         recordApiBodyForm(field, unreadable ? 'plaintext_in_encrypted' : 'ciphertext_in_plain');
-        logger.error('[api] request field does not match its type in the contract', { field, problem, path: req.path });
+        logger.error('[api] request field does not match its type in the contract', { route: contract.key, field, problem });
         refusedAfterTransform(res, 'ENC_CONTRACT_VIOLATION');
         res.status(400).json({ error: 'Request body does not match its contract', code: 'ENC_CONTRACT_VIOLATION', field, message: problem });
         return;
       }
     }
-    if (!req.derived) {
+    if (encrypted && !req.derived) {
       let derived;
       try {
         derived = deriveFactsFromPlaintext(body, factNames);
@@ -753,14 +757,6 @@ function refusedAfterTransform(res: Response, code: string): void {
   if (typeof name === 'string') recordEncTransformRefused({ kind: 'api', name, stage: 'after', code });
 }
 
-/** Where the ingress transit proxy is not deployed, a bot route's body does not go through transform-request. */
-function skippedWithoutProxy(contract: AnyRouteContract, name: string | undefined): RequestHandler {
-  return (_req, _res, next) => {
-    recordEncTransformSkipped({ kind: 'api', name: name ?? contract.key, reason: 'transit_proxy_off' });
-    next();
-  };
-}
-
 /** Whether `value` is, or holds at any depth, a ciphertext string. */
 function containsCiphertext(value: unknown): boolean {
   if (typeof value === 'string') return isCiphertextValue(value);
@@ -782,15 +778,6 @@ function hasTypedFields(body: unknown): boolean {
   if (def?.type === 'optional') return defOf(def.innerType)?.type === 'object';
   if (def?.type === 'union') return (def.options ?? []).every((option) => defOf(option)?.type === 'object');
   return false;
-}
-
-/**
- * Whether transform-request can take the route's body: one with named fields, or none at all (every
- * GET goes through its rule too, an empty plaintext list, so a field added later without a rule is
- * refused). An upload with no body type still has untyped form fields.
- */
-function transformableBody(contract: AnyRouteContract, upload: boolean): boolean {
-  return hasTypedFields(contract.body) || (contract.body === undefined && !upload);
 }
 
 /**
@@ -826,33 +813,42 @@ async function requestRuleOf(req: Request, tag: string, name: string): Promise<R
   return lookup;
 }
 
+/**
+ * Whether the route's encryption steps run for this request: its rule is there and does not skip
+ * transform-request; with no rules loaded (API client encryption off, the public build), only for
+ * a route with encrypted fields (the steps then only derive facts and wrap them locally).
+ */
+function runsEncryptionSteps(lookup: RuleLookup, encrypted: boolean): boolean {
+  return lookup.loaded ? lookup.rule !== undefined && !lookup.rule.skipTransform : encrypted;
+}
+
 /** Every gated route, for the boot check (checkRequestRules). */
-type GatedRoute = { route: string; tag: 'apps' | 'default'; name: string; encrypted: boolean; transformable: boolean };
+type GatedRoute = { route: string; tag: 'apps' | 'default'; name: string; encrypted: boolean };
 const gatedRoutes: GatedRoute[] = [];
 
 /**
  * Every API through its client manifest rule (private apps/encryption/manifest.json; the encryption
  * service serves each tag's REQUEST rules, cached by the provider): per request, the route's rule
- * (by tag and name) decides whether its encryption steps run.
- *   - no rules loaded (API client encryption off, the public build): the steps run as built; they
- *     do nothing but wrap and derive facts locally with encryption off.
+ * (by tag and name) decides whether its encryption steps (the same for every route:
+ * encryptionSteps) run.
  *   - a `skipTransform` rule: no step runs, the handler gets the request as sent. A typed body
  *     holding transit ciphertext is refused (its client encrypted for a rule that does not skip:
- *     the handler would take ciphertext for text).
- *   - any other rule: the steps run (transform-request, then the checks).
+ *     the handler would take ciphertext for text); an untyped one (Zero's push, a webhook) may
+ *     carry ciphertext by design.
+ *   - any other rule: the steps run (transform-request, then the field check).
  *   - no rule: refused, 400 ENC_NO_MANIFEST_RULE, before the handler (fail closed, as the
  *     encryption service refuses it).
- * A rule that is not skipTransform on a body transform-request cannot take (untyped), or a
- * skipTransform rule on a contract with encrypted fields (its handler expects UnreadableString), is
- * the manifest's error: refused too. Boot checks all three for every route (checkRequestRules).
+ *   - no rules loaded: runsEncryptionSteps.
+ * A skipTransform rule on a contract with encrypted fields (its handler expects UnreadableString)
+ * is the manifest's error: refused too. Boot checks every route (checkRequestRules).
  * `name` is the route's name (`routeNames` / `internalRouteNames`); a route with none (only a test's
- * own contract) keeps its steps as built.
+ * own contract) is treated as one with no rules loaded.
  */
-function requestRuleGate(contract: AnyRouteContract, auth: MountAuth, name: string | undefined, steps: RequestHandler[] | undefined): RequestHandler[] {
-  if (name === undefined) return steps ?? [];
-  const tag = manifestTagOf(auth);
+function requestRuleGate(contract: AnyRouteContract, auth: MountAuth, name: string | undefined, steps: RequestHandler[]): RequestHandler[] {
   const encrypted = requestContractOf(contract) !== undefined;
-  gatedRoutes.push({ route: contract.key, tag, name, encrypted, transformable: steps !== undefined });
+  if (name === undefined) return encrypted ? steps : [];
+  const tag = manifestTagOf(auth);
+  gatedRoutes.push({ route: contract.key, tag, name, encrypted });
   const refuse = (res: Response, code: string, message: string): void => {
     recordEncTransformRefused({ kind: 'api', name, stage: 'before', code });
     res.status(400).json({ error: 'Bad request', code, message });
@@ -861,7 +857,7 @@ function requestRuleGate(contract: AnyRouteContract, auth: MountAuth, name: stri
     try {
       const lookup = await requestRuleOf(req, tag, name);
       if (!lookup.loaded) {
-        (req as GatedRequest)[RUN_ENCRYPTION_STEPS] = true;
+        (req as GatedRequest)[RUN_ENCRYPTION_STEPS] = runsEncryptionSteps(lookup, encrypted);
         return next();
       }
       const { rule } = lookup;
@@ -874,17 +870,12 @@ function requestRuleGate(contract: AnyRouteContract, auth: MountAuth, name: stri
           logger.error('[api] a skipTransform rule on a route with encrypted fields', { route: contract.key, tag, name });
           return refuse(res, 'ENC_SKIP_TRANSFORM_ENCRYPTED', 'The route has encrypted fields: its manifest rule cannot skip transform-request');
         }
-        // Only a typed body: an untyped one (Zero's push, a webhook) may carry ciphertext by design.
-        if (steps !== undefined && containsTransitCiphertext(req.body)) {
+        if (hasTypedFields(contract.body) && containsTransitCiphertext(req.body)) {
           logger.error('[api] transit ciphertext in the body of a skipTransform route', { route: contract.key, tag, name });
           return refuse(res, 'ENC_SKIP_TRANSFORM_CIPHERTEXT', 'This route takes its body as sent: encrypted fields are not accepted');
         }
         recordEncTransformSkipped({ kind: 'api', name, reason: 'skip_transform' });
         return next();
-      }
-      if (!steps) {
-        logger.error('[api] a transform-request rule on a route with an untyped body', { route: contract.key, tag, name });
-        return refuse(res, 'ENC_UNTYPED_BODY', 'The route\'s body has no field list: its manifest rule must be skipTransform');
       }
       (req as GatedRequest)[RUN_ENCRYPTION_STEPS] = true;
       next();
@@ -892,12 +883,12 @@ function requestRuleGate(contract: AnyRouteContract, auth: MountAuth, name: stri
       next(error);
     }
   };
-  const gated = (steps ?? []).map((step): RequestHandler => (req, res, next) => ((req as GatedRequest)[RUN_ENCRYPTION_STEPS] ? step(req, res, next) : next()));
+  const gated = steps.map((step): RequestHandler => (req, res, next) => ((req as GatedRequest)[RUN_ENCRYPTION_STEPS] ? step(req, res, next) : next()));
   return [gate, ...gated];
 }
 
 /**
- * Boot: every mounted route against the loaded rules, the three ways the gate would refuse it.
+ * Boot: every mounted route against the loaded rules, the two ways the gate would refuse it.
  * A route the manifest misses (a new API without its rule, an encryption service on an older
  * manifest version, a tag it does not serve) fails boot with the whole list, instead of a 400 on
  * every call. Nothing to check without rules (API client encryption off, the public build).
@@ -906,11 +897,10 @@ export async function checkRequestRules(): Promise<void> {
   const rules = await getEncryptionProvider().getRequestRules();
   if (!rules) return;
   const problems: string[] = [];
-  for (const { route, tag, name, encrypted, transformable } of gatedRoutes) {
+  for (const { route, tag, name, encrypted } of gatedRoutes) {
     const rule = rules.get(tag)?.rules.get(name);
     if (!rule) problems.push(`${tag} ${name} (${route}): no REQUEST rule`);
     else if (rule.skipTransform && encrypted) problems.push(`${tag} ${name} (${route}): skipTransform on a route with encrypted fields`);
-    else if (!rule.skipTransform && !transformable) problems.push(`${tag} ${name} (${route}): untyped body, its rule must be skipTransform`);
   }
   if (problems.length > 0) {
     const versions = [...rules].map(([tag, { version }]) => `${tag} v${version}`).join(', ');
@@ -926,19 +916,18 @@ const leaveBodyStep: RequestHandler = (req, _res, next) => {
 
 /**
  * The login leaves the body as sent (deferBodyDecrypt) only for a request whose route runs
- * transform-request itself: a route with steps and, where rules are loaded, a rule that does not
- * skip it. Any other request keeps the login's decrypt (TEMPORARY, decryptRequestBodyMiddleware).
- * The rule read here is the one the gate uses (requestRuleOf).
+ * transform-request itself (runsEncryptionSteps, as the gate decides it). Any other request keeps
+ * the login's decrypt (TEMPORARY, decryptRequestBodyMiddleware). The rule read here is the one the
+ * gate uses (requestRuleOf).
  */
-function deferBodyDecrypt(auth: MountAuth, name: string | undefined, hasSteps: boolean): RequestHandler[] {
-  if (auth !== 'session' || !hasSteps) return [];
-  if (name === undefined) return [leaveBodyStep];
+function deferBodyDecrypt(auth: MountAuth, name: string | undefined, encrypted: boolean): RequestHandler[] {
+  if (auth !== 'session') return [];
+  if (name === undefined) return encrypted ? [leaveBodyStep] : [];
   const tag = manifestTagOf(auth);
   return [
     async function deferBodyDecryptMiddleware(req, _res, next) {
       try {
-        const lookup = await requestRuleOf(req, tag, name);
-        if (!lookup.loaded || (lookup.rule && !lookup.rule.skipTransform)) leaveBodyForRoute(req);
+        if (runsEncryptionSteps(await requestRuleOf(req, tag, name), encrypted)) leaveBodyForRoute(req);
         next();
       } catch (error) {
         next(error);
@@ -956,75 +945,41 @@ function containsTransitCiphertext(value: unknown): boolean {
 }
 
 /**
- * The encryption pipeline (encryptedRoute) with the field check and facts step after its
- * transform; where the pipeline does not run (an `app` route without the ingress proxy), the
- * check and facts step alone, so the handler gets the same `derived` and wrapped fields.
+ * The route's encryption contract: its encrypted fields and facts (requestContractOf), or, for a
+ * route with none, an empty one, so every route goes through the same steps. Its schema is the
+ * shape transformRequest checks: the body's, or any object for an optional, union or untyped body.
  */
-function encryptionSteps(contract: AnyRouteContract, auth: MountAuth, upload: boolean, name: string | undefined): RequestHandler[] | undefined {
-  const requestContract = requestContractOf(contract);
-  if (!requestContract) return transformableBody(contract, upload) ? plainBodySteps(contract, auth, name) : undefined;
-  const fieldsAndFacts = contractFieldsAndFacts(contract, requestContract);
-  const steps = encryptedRoute(requestContract, {
-    resolveWorkspaceId: loginWorkspace,
-    transitProxyIngress: auth === 'app' || auth === 'slack-app',
-    afterTransform: fieldsAndFacts,
-    operation: name,
-    // The answer step (sendJson) re-encrypts the answer as it is sent.
-    transformAnswer: false,
-    // A Claw user call is encrypted like the proxy's calls to the Claw app route; the rules name that route.
-    ...(auth === 'claw-user' ? { ruleAddress: (req: Request) => clawAppAddress(req.originalUrl) } : {}) });
-  return steps.length > 0 ? steps : [skippedWithoutProxy(contract, name), fieldsAndFacts];
-}
-
-/**
- * The encryption service's answer for a body with no encrypted field must hold no ciphertext: one
- * there means the route's rule does not list that field as plaintext (the contract and the rule
- * disagree), and the handler would take ciphertext for text. Only when the encryption service
- * transformed the body; with client encryption off the body is the client's plaintext.
- */
-function plainFieldsOnly(contract: AnyRouteContract): RequestHandler {
-  return function plainFieldsOnlyMiddleware(req, res, next) {
-    if (!config.enc.apiClientEncryptionEnabled || !config.enc.enableDbEncryption) return next();
-    const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
-    const field = Object.keys(body).find((key) => containsCiphertext(body[key]));
-    if (field === undefined) return next();
-    const problem = 'is plaintext in the contract but arrived encrypted: list it as plaintext in its manifest rule, or mark it unreadableString()';
-    recordApiBodyForm(field, 'ciphertext_in_plain');
-    logger.error('[api] request field does not match its type in the contract', { route: contract.key, field, problem });
-    refusedAfterTransform(res, 'ENC_CONTRACT_VIOLATION');
-    res.status(400).json({ error: 'Request body does not match its contract', code: 'ENC_CONTRACT_VIOLATION', field, message: problem });
+function encryptionContractOf(contract: AnyRouteContract): RequestContract {
+  return requestContractOf(contract) ?? {
+    kind: 'REQUEST',
+    schema: defOf(contract.body)?.type === 'object' ? (contract.body as z.ZodObject) : z.object({}),
+    sourceToDerived: {},
+    unreadableFields: [],
   };
 }
 
 /**
- * A body with no encrypted field: the encryption service checks it
- * against its REQUEST rule (no rule, or a body made with another manifest, is refused there) and
- * hands it back. No DEK passthrough: the handler reads rows as before.
+ * The steps a request runs when its manifest rule does not skip transform-request, the same for
+ * every route (requestRuleGate decides whether they run): the encryption service's
+ * transform-request (CEK → DEK), the field check and facts, then the encrypted fields wrapped as
+ * UnreadableString.
  */
-function plainBodySteps(contract: AnyRouteContract, auth: MountAuth, name: string | undefined): RequestHandler[] {
-  // The typed framework has already checked the body against its contract; this is the shape check
-  // encryptedRoute repeats (any object, for an optional or union body).
-  const schema = defOf(contract.body)?.type === 'object' ? (contract.body as z.ZodObject) : z.object({});
-  const plain: RequestContract = { kind: 'REQUEST', schema, sourceToDerived: {}, unreadableFields: [] };
-  const steps = encryptedRoute(plain, {
+function encryptionSteps(contract: AnyRouteContract, auth: MountAuth, name: string | undefined): RequestHandler[] {
+  const encryption = encryptionContractOf(contract);
+  return encryptedRoute(encryption, {
+    operation: name,
     resolveWorkspaceId: loginWorkspace,
     transitProxyIngress: auth === 'app' || auth === 'slack-app',
-    afterTransform: plainFieldsOnly(contract),
-    transformAnswer: false,
-    dekPassthrough: false,
-    operation: name,
-    ...(auth === 'claw-user' ? { ruleAddress: (req: Request) => clawAppAddress(req.originalUrl) } : {}) });
-  return steps.length > 0 ? steps : [skippedWithoutProxy(contract, name)];
+    afterTransform: contractFieldsAndFacts(contract, encryption),
+  });
 }
 
 /**
- * encryptAnswer: the call runs with DEK passthrough and its answer is re-encrypted for its
- * caller's pinned key. On an `app` route that is the ingress transit proxy: where the proxy is not
- * deployed (TRANSIT_PROXY_ENABLED off) bots call directly and the answer is sent as before, as
- * encryptedRoute does for requests, except a Claw-lane call (an agent token asking for Claw's
- * lane), which is answered for Claw's key; with it on, the proxy check refuses any call that
- * skipped it. On a Claw user route (`claw-user`) it is Claw's own key, always; a `session` route's
- * Claw user copy has the steps and its own callers are answered as before.
+ * encryptAnswer: the answer step converts any DEK ciphertext in the answer to the caller's key, as
+ * for every route. `seal` first encrypts the listed plaintext fields under the workspace DEK, so the
+ * conversion covers them too: for the ingress transit proxy (where it is not deployed, only for a
+ * Claw-lane call, which is answered for Claw's key), and for Claw's own user routes. A `session`
+ * route's Claw user copy has the steps; its own callers are answered as before.
  */
 function answerSteps(contract: AnyRouteContract, auth: MountAuth, seal: readonly SealPath[]): RequestHandler[] {
   if (requestContractOf(contract)) {
@@ -1034,12 +989,7 @@ function answerSteps(contract: AnyRouteContract, auth: MountAuth, seal: readonly
   if (auth !== 'app' && auth !== 'claw-user') {
     throw new Error(`[api] ${contract.key}: encryptAnswer is for \`app\` routes (their callers come through the ingress transit proxy)`);
   }
-  // Without `seal`: DEK passthrough, then re-encryption (rows keep their stored ciphertext). With
-  // it: no passthrough (the handler may need plaintext, e.g. search highlighting refilled hits),
-  // the listed fields sealed and the whole answer re-encrypted for the proxy.
-  // Without `seal`, only the passthrough here: the answer step (sendJson) re-encrypts the answer as
-  // it is sent, as it does for every answer under passthrough.
-  const steps: RequestHandler[] = seal.length > 0 ? [sealAnswerFields(seal)] : encryptedAnswer({ transformAnswer: false });
+  const steps: RequestHandler[] = seal.length > 0 ? [sealAnswerFields(seal)] : [];
   if (auth !== 'app' || config.internal.transitProxyEnabled) return steps;
   return steps.map((step): RequestHandler => (req, res, next) => (req.proxyClient?.role === 'claw' ? step(req, res, next) : next()));
 }
@@ -1242,7 +1192,7 @@ function behindTransitProxy(path: string, auth: MountAuth): boolean {
  */
 function build<C extends AnyRouteContract>(contract: C, impl: RouteImpl, ruleName: string | undefined = nameOf(contract)): MountedRoute<C> {
   const auth = impl.auth;
-  const steps = encryptionSteps(contract, auth, impl.upload !== undefined, ruleName);
+  const steps = encryptionSteps(contract, auth, ruleName);
   if (impl.keepRawBody && (impl.rawBody || impl.bodyLimit)) {
     throw new Error(`[api] ${contract.key}: keepRawBody parses the body itself; it cannot be combined with rawBody or bodyLimit`);
   }
@@ -1258,11 +1208,10 @@ function build<C extends AnyRouteContract>(contract: C, impl: RouteImpl, ruleNam
         : impl.bodyLimit
         ? [express.json({ limit: impl.bodyLimit }), express.urlencoded({ extended: true, limit: impl.bodyLimit })]
         : parseBody),
-    // Before encryptedRoute's transformResponse, as it was before every route in app.ts.
     encryptResponseBodyMiddleware as RequestHandler,
     // The login leaves the body as sent when the route's own encryption step sends it to the
     // encryption service (its manifest rule does not skip transform-request).
-    ...deferBodyDecrypt(auth, ruleName, steps !== undefined && steps.length > 0),
+    ...deferBodyDecrypt(auth, ruleName, requestContractOf(contract) !== undefined),
     ...(auth === 'claw-user' ? [clawUserLogin(requestContractOf(contract)?.unreadableFields ?? [])] : AUTH_STEPS[auth]),
     ...(impl.rateLimit ? [impl.rateLimit] : []),
     ...(impl.workspaceScoped ? [inWorkspaceRoute(`typed route ${contract.key} declared workspaceScoped`)] : []),

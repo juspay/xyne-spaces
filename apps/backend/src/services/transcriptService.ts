@@ -33,7 +33,6 @@ import {
 } from './callLlmRetry';
 import { isGatewayLlmEnabled } from '@/services/callAi/gatewayLlm';
 import { boundSealedTranscriptStats, type SealedTranscriptStats } from '@/services/sealedTranscriptStats';
-import { runWithDekPassthrough } from '@/services/encryption';
 import { callRecordingService } from '@/services/callRecordingService';
 import { callLabelService } from '@/services/callLabelService';
 import { TagMethod } from '@xyne/shared';
@@ -1652,7 +1651,7 @@ export class TranscriptService {
       logger.error(`[${callId}] ai_summary_skipped`, { reason: 'generation_failed', path: 'live_call' });
     } else {
       try {
-        await runWithDekPassthrough(() => repositories.calls.update(call.id, data));
+        await repositories.calls.update(call.id, data);
         logger.info(`[${callId}] call_record_updated`, {
           fields_updated: Object.keys(data).join(','),
           path: 'live_call',
@@ -1667,10 +1666,9 @@ export class TranscriptService {
       }
     }
 
-    // Writes keep ciphertext as it is; passthrough keeps the messages it reads back encrypted.
     if (aiSummary) {
       try {
-        await runWithDekPassthrough(() => this.postSummaryAsReply(conversationId, callId, aiSummary));
+        await this.postSummaryAsReply(conversationId, callId, aiSummary);
       } catch (error) {
         logger.error(`[${callId}] post_summary_reply_failed`, { stage: 'post_summary_reply', path: 'live_call', error });
       }

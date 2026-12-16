@@ -2,7 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import { AppError } from '@/middleware/errorHandler';
 import { getCryptoOperations } from '@/services/otel/cryptoMetrics';
 import { logger } from '@/utils/logger';
-import { getEncryptionProvider, isDekPassthrough } from '@/services/encryption';
+import { getEncryptionProvider } from '@/services/encryption';
 import type { TransitCaller } from '@/services/encryption/types';
 import { sdkMutatorNameFor } from '@/api/sdk/operations';
 
@@ -184,8 +184,7 @@ export function markAnswerTransformed(req: Request): void {
  * runs after the route's auth middleware, so `req.user` is already resolved. The encryption
  * service decides whether the body has fields to encrypt; when it has and the caller
  * presented no key, the response is `400 TRANSIT_KEY_REQUIRED` rather than plaintext.
- * Routes mounted with encryptedRoute re-encrypt their own response from the DEK; under DEK
- * passthrough this passes that body through.
+ * An answer the answer step already converted (answerEncryption.ts) passes through.
  */
 export function encryptResponseBodyMiddleware(
   req: Request,
@@ -195,7 +194,7 @@ export function encryptResponseBodyMiddleware(
   const originalJson = res.json.bind(res);
 
   res.json = ((body?: unknown): Response => {
-    if (!req.user?.sid || !body || typeof body !== 'object' || isDekPassthrough() || transformedAnswers.has(req)) {
+    if (!req.user?.sid || !body || typeof body !== 'object' || transformedAnswers.has(req)) {
       return originalJson(body);
     }
 

@@ -39,14 +39,6 @@ export function clawUserPath(path: string): string | undefined {
   return match ? `${CLAW_USER_PREFIX}/${match[1]}${match[2] ?? ''}` : undefined;
 }
 
-/**
- * The app route's address of a Claw user call (`/internal/claw/user/messages?x` → `/api/messages/claw?x`):
- * the encryption service's rules name the Claw routes by it.
- */
-export function clawAppAddress(originalUrl: string): string {
-  return originalUrl.replace(/^\/internal\/claw\/user\/([^/?]+)/, '/api/$1/claw');
-}
-
 function refuse(res: Response, reason: string, req: Request): void {
   logger.warn('[claw-user] call refused', { reason, method: req.method, path: req.path });
   res.status(401).json({ error: 'Unauthorized', message: 'Authentication failed' });
