@@ -52,6 +52,7 @@ import { Tooltip } from '../../ui/Tooltip';
 import { usePlatform } from '../../../hooks/usePlatform';
 import type { Theme } from '../../../hooks/useTheme';
 
+import { Kbd, KbdGroup } from '@xyne/ui/components/kbd';
 import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 import { cn } from '../../../utils/classNames';
 import { isElectronApp } from '../../../utils/electronApp';
@@ -181,12 +182,6 @@ const SectionHeader: FC<{ title: string; subtitle: string }> = ({ title, subtitl
     <p className='text-base font-semibold text-foreground'>{title}</p>
     <p className='text-sm text-muted-foreground mt-0.5'>{subtitle}</p>
   </div>
-);
-
-const KeyCap: FC<{ children: ReactNode }> = ({ children }) => (
-  <kbd className='inline-flex items-center rounded border border-border bg-background px-1.5 py-0.5 text-[11px] font-medium leading-none text-foreground align-middle'>
-    {children}
-  </kbd>
 );
 
 const QualitySelect: FC<{
@@ -916,7 +911,7 @@ const MessagingSection: FC<{ state: PreferencesState }> = ({ state }) => (
     <SectionHeader title='Messaging' subtitle='Configure message composition and link behavior' />
     <div className='p-3 rounded-lg border border-border bg-muted/30 space-y-3'>
       <p className='text-sm font-medium text-foreground'>
-        When writing a message, press <KeyCap>Enter</KeyCap> to&hellip;
+        When writing a message, press <Kbd>Enter</Kbd> to&hellip;
       </p>
       <RadioGroup
         value={state.enterSendsMessage ? 'send' : 'newline'}
@@ -924,8 +919,7 @@ const MessagingSection: FC<{ state: PreferencesState }> = ({ state }) => (
       >
         <Radio value='send'>Send the message</Radio>
         <Radio value='newline'>
-          Start a new line (use <KeyCap>Shift</KeyCap> / <KeyCap>⌘</KeyCap> + <KeyCap>Enter</KeyCap>{' '}
-          to send)
+          Start a new line (use <Kbd>Shift</Kbd> / <Kbd>⌘</Kbd> + <Kbd>Enter</Kbd> to send)
         </Radio>
       </RadioGroup>
     </div>
@@ -1944,12 +1938,14 @@ const Preferences = ({ open, onClose, initialSection }: PreferencesProps): React
                       </span>
                     </span>
                     <span className='flex items-center gap-1 shrink-0'>
-                      <KeyCap>↑</KeyCap>
-                      <KeyCap>↓</KeyCap>
+                      <KbdGroup>
+                        <Kbd>↑</Kbd>
+                        <Kbd>↓</Kbd>
+                      </KbdGroup>
                       <span className='mr-2'>to move</span>
-                      <KeyCap>↵</KeyCap>
+                      <Kbd>↵</Kbd>
                       <span className='mr-2'>to open</span>
-                      <KeyCap>esc</KeyCap>
+                      <Kbd>esc</Kbd>
                       <span>to go back</span>
                     </span>
                   </div>

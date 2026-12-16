@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactElement, type ReactNode } from 'react';
+import { Kbd } from '@xyne/ui/components/kbd';
 import { hostOf } from '../../utils/browserAddress';
 import { AddressBar, type OpenTabSuggestion } from './AddressBar';
 import type { BrowserHistoryPage, HistorySource } from './history';
@@ -111,17 +112,6 @@ export function StartSection(props: { title: string; children: ReactNode }): Rea
   );
 }
 
-function StartKey(props: { keys: string; label: string }): ReactElement {
-  return (
-    <span className='flex items-center gap-1.5'>
-      <kbd className='rounded border border-border bg-muted px-1.5 py-px font-sans text-[11px] text-muted-foreground'>
-        {props.keys}
-      </kbd>
-      {props.label}
-    </span>
-  );
-}
-
 /**
  * A browser's new tab: one box to search or type an address — offering the history
  * and open tabs as it is typed in — then whatever the browser shows beneath it, and
@@ -171,7 +161,10 @@ export function StartPage(props: {
         <div className='mt-auto pt-12'>{props.footer}</div>
         <div className='flex flex-wrap items-center justify-center gap-x-5 gap-y-2 pt-4 text-[11.5px] text-muted-foreground'>
           {props.keys.map(key => (
-            <StartKey key={key.keys} keys={key.keys} label={key.label} />
+            <span key={key.keys} className='flex items-center gap-1.5'>
+              <Kbd>{key.keys}</Kbd>
+              {key.label}
+            </span>
           ))}
         </div>
       </div>

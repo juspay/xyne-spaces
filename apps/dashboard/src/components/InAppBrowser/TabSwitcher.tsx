@@ -7,6 +7,7 @@
 import type { ReactElement, ReactNode } from 'react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { Command } from 'cmdk';
+import { Kbd, KbdGroup } from '@xyne/ui/components/kbd';
 import { Check, Save, Search, X } from 'lucide-react';
 import { cn } from '../../utils/classNames';
 
@@ -27,14 +28,6 @@ export interface TabSwitcherEntry {
 
 const ITEM_CLASS =
   'group flex h-12 cursor-pointer select-none items-center gap-3 rounded-lg px-3 text-foreground aria-selected:bg-accent';
-
-function Key(props: { children: string }): ReactElement {
-  return (
-    <kbd className='rounded border border-border bg-muted px-1.5 py-px font-sans text-[11px] text-muted-foreground'>
-      {props.children}
-    </kbd>
-  );
-}
 
 /** A row's own action: shown on the row under the pointer or the keyboard, else hidden. */
 function RowAction(props: {
@@ -176,7 +169,7 @@ export function TabSwitcher(props: {
               <span className='shrink-0 text-xs tabular-nums text-muted-foreground'>
                 {props.entries.length} open
               </span>
-              <Key>esc</Key>
+              <Kbd>esc</Kbd>
             </div>
             {/* One fixed height: more tabs scroll here, and searching never resizes it. */}
             <Command.List className='h-[360px] overflow-y-auto p-2'>
@@ -195,16 +188,18 @@ export function TabSwitcher(props: {
             </Command.List>
             <div className='flex items-center gap-4 border-t border-border px-4 py-2 text-xs text-muted-foreground'>
               <span className='flex items-center gap-1.5'>
-                <Key>↑</Key>
-                <Key>↓</Key>
+                <KbdGroup>
+                  <Kbd>↑</Kbd>
+                  <Kbd>↓</Kbd>
+                </KbdGroup>
                 to move
               </span>
               <span className='flex items-center gap-1.5'>
-                <Key>↵</Key>
+                <Kbd>↵</Kbd>
                 to open
               </span>
               <span className='flex items-center gap-1.5'>
-                <Key>⌘P</Key>
+                <Kbd>⌘P</Kbd>
                 {props.where}
               </span>
               <button

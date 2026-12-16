@@ -35,6 +35,7 @@ import {
 import { useCachedQuery } from '../../hooks/useCachedQuery';
 import { queries } from '../../zero/queries';
 import { cn } from '../../utils/classNames';
+import { Kbd, KbdGroup } from '@xyne/ui/components/kbd';
 import { Popover } from '../../components/ui/Popover';
 import {
   DropdownMenu,
@@ -838,11 +839,7 @@ const LANDING_ITEMS = 6;
 function ExplorerKey(props: { shortcut: ShortcutId; isMac: boolean }): ReactElement | null {
   const keys = resolveShortcutKeys(props.shortcut);
   if (keys === undefined) return null;
-  return (
-    <kbd className='inline-flex h-5 min-w-5 items-center justify-center rounded border border-border bg-muted/50 px-1 font-sans text-[11px] text-muted-foreground'>
-      {formatShortcut(keys, props.isMac)}
-    </kbd>
-  );
+  return <Kbd>{formatShortcut(keys, props.isMac)}</Kbd>;
 }
 
 /**
@@ -972,8 +969,10 @@ function FolderLanding(props: {
       {!isMobile && (
         <div className='mt-8 flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-xs text-muted-foreground'>
           <span className='flex items-center gap-1.5'>
-            <ExplorerKey shortcut='explorer.up' isMac={isMac} />
-            <ExplorerKey shortcut='explorer.down' isMac={isMac} />
+            <KbdGroup>
+              <ExplorerKey shortcut='explorer.up' isMac={isMac} />
+              <ExplorerKey shortcut='explorer.down' isMac={isMac} />
+            </KbdGroup>
             Move
           </span>
           <span className='flex items-center gap-1.5'>

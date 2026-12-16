@@ -6,19 +6,12 @@
 import type { ReactElement } from 'react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { Command } from 'cmdk';
+import { Kbd, KbdGroup } from '@xyne/ui/components/kbd';
 import { Check, Hash, Lock, Plus, Search } from 'lucide-react';
 import type { SdlcHubOption } from './SdlcHubSidebar';
 
 const ITEM_CLASS =
   'flex h-10 cursor-pointer select-none items-center gap-3 rounded-lg px-3 text-foreground aria-selected:bg-accent';
-
-function Key(props: { children: string }): ReactElement {
-  return (
-    <kbd className='rounded border border-border bg-muted px-1.5 py-px font-sans text-[11px] text-muted-foreground'>
-      {props.children}
-    </kbd>
-  );
-}
 
 export function SdlcHubSwitcher(props: {
   open: boolean;
@@ -73,7 +66,7 @@ export function SdlcHubSwitcher(props: {
               >
                 <Plus className='size-4' />
               </button>
-              <Key>esc</Key>
+              <Kbd>esc</Kbd>
             </div>
             {/* One fixed height: more hubs scroll here, and searching never resizes the dialog. */}
             <Command.List className='h-[320px] overflow-y-auto p-2'>
@@ -115,16 +108,18 @@ export function SdlcHubSwitcher(props: {
             </Command.List>
             <div className='flex items-center gap-4 border-t border-border px-4 py-2 text-xs text-muted-foreground'>
               <span className='flex items-center gap-1.5'>
-                <Key>↑</Key>
-                <Key>↓</Key>
+                <KbdGroup>
+                  <Kbd>↑</Kbd>
+                  <Kbd>↓</Kbd>
+                </KbdGroup>
                 to move
               </span>
               <span className='flex items-center gap-1.5'>
-                <Key>↵</Key>
+                <Kbd>↵</Kbd>
                 to open
               </span>
               <span className='ml-auto flex items-center gap-1.5'>
-                <Key>⌘J</Key>
+                <Kbd>⌘J</Kbd>
                 anywhere in SDLC
               </span>
             </div>

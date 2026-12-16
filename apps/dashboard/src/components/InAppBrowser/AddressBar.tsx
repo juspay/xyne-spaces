@@ -10,6 +10,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { AppWindow, Globe, History, Search } from 'lucide-react';
+import { Kbd } from '@xyne/ui/components/kbd';
 import { addressFor, hostOf } from '../../utils/browserAddress';
 import { cn } from '../../utils/classNames';
 import type { HistorySource } from './history';
@@ -324,11 +325,7 @@ export function AddressBar(props: {
         data-track-name={props.trackName}
       />
       {props.variant === 'bar' && props.trailing}
-      {props.variant === 'hero' && (
-        <kbd className='hidden shrink-0 rounded border border-border bg-muted px-1.5 py-px font-sans text-[11px] text-muted-foreground sm:block'>
-          ↵
-        </kbd>
-      )}
+      {props.variant === 'hero' && <Kbd className='hidden shrink-0 sm:inline-flex'>↵</Kbd>}
       {open &&
         place &&
         createPortal(
