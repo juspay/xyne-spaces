@@ -191,8 +191,8 @@ const HALF_FILL_STYLE = { width: TICKET_STATUS_FILL / 2, height: TICKET_STATUS_F
 const RING_CLASS: Readonly<Record<TicketStatusGlyph, string>> = {
   todo: 'border-spaces-subtle',
   inProgress: 'border-spaces-warning',
-  done: 'border-spaces-positive',
-  blocked: 'border-spaces-negative',
+  done: 'border-spaces-success-soft-foreground',
+  blocked: 'border-spaces-danger',
 };
 
 /** Figma "Ticket / Status": a 14 ring, its fill showing how far the ticket has got. */
@@ -202,7 +202,9 @@ export function StatusGlyph({ glyph }: { glyph: TicketStatusGlyph }): ReactEleme
       className={`items-center justify-center ${RING_CLASS[glyph]}`}
       style={glyph === 'todo' ? DASHED_RING_STYLE : RING_STYLE}
     >
-      {glyph === 'done' ? <View className='bg-spaces-positive' style={FILL_STYLE} /> : null}
+      {glyph === 'done' ? (
+        <View className='bg-spaces-success-soft-foreground' style={FILL_STYLE} />
+      ) : null}
       {glyph === 'inProgress' ? (
         <View className='flex-row overflow-hidden' style={FILL_STYLE}>
           <View style={HALF_FILL_STYLE} />
@@ -222,13 +224,13 @@ const BAR_STYLES = TICKET_PRIORITY_BAR_HEIGHTS.map(height => ({
 
 /** Figma "Ticket / Priority": three rising bars, as many lit as the priority is high. */
 export function PriorityBars({ priority }: { priority: TicketPriorityMark }): ReactElement {
-  const litClass = priority.isUrgent ? 'bg-spaces-negative' : 'bg-spaces-foreground';
+  const litClass = priority.isUrgent ? 'bg-spaces-danger' : 'bg-spaces-foreground';
   return (
     <View className='flex-row items-end' style={BARS_STYLE}>
       {BAR_STYLES.map((style, index) => (
         <View
           key={style.height}
-          className={index < priority.lit ? litClass : 'bg-spaces-outline'}
+          className={index < priority.lit ? litClass : 'bg-spaces-border'}
           style={style}
         />
       ))}

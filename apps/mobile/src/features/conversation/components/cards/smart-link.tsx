@@ -148,7 +148,7 @@ function PullRequestChip({
   onPress: () => void;
 }): ReactElement {
   const { paintRow } = useConversationComposer();
-  const positive = colorOf(useCSSVariable('--color-spaces-positive'));
+  const positive = colorOf(useCSSVariable('--color-spaces-success-soft-foreground'));
   const preview = paintRow?.linkPreview?.url === link.url ? paintRow.linkPreview : null;
   const resolved = useResolvedLinkPreview(preview);
   return (

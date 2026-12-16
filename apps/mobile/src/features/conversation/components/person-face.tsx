@@ -1,6 +1,7 @@
 import { memo, type ReactElement } from 'react';
 import { Text, View } from 'react-native';
 
+import { indigo } from '@/src/design-system';
 import { getAvatarAccentColor, useUserSnapshot } from '@/src/components/ui/avatar/avatar.utils';
 import { AvatarFace, initialsOf, type AvatarFallbackUser } from '@/src/ui/avatar';
 import { avatarRadius } from '@/src/ui/avatar/avatar.geometry';
@@ -80,12 +81,13 @@ export function InitialsTile({
 }: InitialsTileProps): ReactElement {
   return (
     <View
-      className={`items-center justify-center overflow-hidden ${color ? '' : 'bg-spaces-identity-self'}`}
+      className='items-center justify-center overflow-hidden'
       style={{
         width: size,
         height: size,
         borderRadius: radius ?? avatarRadius(size),
-        ...(color ? { backgroundColor: color } : {}),
+        // The viewer's own tile: the same indigo in light and dark.
+        backgroundColor: color ?? indigo[500],
       }}
     >
       {/* Someone without a name is the bare colour; you without one read "?". */}

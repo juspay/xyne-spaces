@@ -54,7 +54,7 @@ export const FileCard = memo(function FileCard({
       accessibilityRole='button'
       accessibilityLabel={`Open ${fileName}`}
       onPress={handlePress}
-      className='flex-row items-center border border-spaces-outline bg-spaces-background'
+      className='flex-row items-center border border-spaces-border bg-spaces-background'
       style={CARD_STYLE}
     >
       <File size={FILE_CARD_ICON_SIZE} color={muted} />

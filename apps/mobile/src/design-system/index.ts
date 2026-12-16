@@ -8,6 +8,5 @@ export {
   type ThemeId,
   type ThemeMode,
 } from './tokens/palettes';
-export { SEMANTIC_ROLES, cssVar, type SemanticRole } from './tokens/roles';
 export { useIsDark, useResolvedMode, useTheme, useThemeId, useThemeMode } from './react';
-export { tileGlyph, tileGradient, type TileGradient } from './tokens/primitives';
+export * from './tokens';

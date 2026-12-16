@@ -176,7 +176,7 @@ export function ChannelHeader({
                   <View
                     className={cn(
                       'absolute bottom-px right-px size-2.5 rounded-full border border-spaces-background',
-                      header.isOnline ? 'bg-spaces-indicator-positive' : 'bg-spaces-subtle',
+                      header.isOnline ? 'bg-spaces-success' : 'bg-spaces-subtle',
                     )}
                   />
                 </View>

@@ -1,9 +1,22 @@
 import type { ThemeName } from 'uniwind';
 
-import { black, blue, coral, green, indigo, neutral, orange, purple, red, white } from './primitives';
+import { black, blue, coral, green, neutral, orange, purple, red, white } from './primitives';
 import type { RoleValues } from './roles';
+import type { ShadowValues } from './shape';
 
 export type ThemeMode = 'light' | 'dark';
+
+/** One mode of a theme: a value for every role, and its shadows. */
+type ModeSpec = {
+  roles: RoleValues;
+  shadows: ShadowValues;
+};
+
+/** Another theme states only what differs from the default; everything else is inherited. */
+type ModeChanges = {
+  roles?: Partial<RoleValues>;
+  shadows?: Partial<ShadowValues>;
+};
 
 type Palette = {
   /**
@@ -12,93 +25,122 @@ type Palette = {
    * The default identity claims `light`/`dark` deliberately: those are the only names Uniwind wires to `prefers-color-scheme`, so it follows the OS for free. A second identity needs its own names registered as `extraThemes`.
    */
   variant: Record<ThemeMode, ThemeName>;
-  light: RoleValues;
-  dark: RoleValues;
+  light: ModeSpec;
+  dark: ModeSpec;
 };
 
-const PALETTES = {
-  default: {
-    variant: { light: 'light', dark: 'dark' },
-    light: {
-      /**
-       * Off-white, not white, so a floating surface can be whiter than the
-       * page it floats over. Elevation in a light theme is carried by the
-       * card being brighter than its background; with a white page there is
-       * nowhere brighter to go and a menu can only be told apart by its
-       * shadow.
-       */
+const DEFAULT: Palette = {
+  variant: { light: 'light', dark: 'dark' },
+  light: {
+    roles: {
       background: neutral[0],
+      'background-secondary': neutral[100],
       foreground: neutral[900],
       muted: neutral[600],
       subtle: neutral[500],
-      outline: neutral[200],
-      mention: blue[550],
-      'mention-surface': blue[50],
-      'mention-self': orange[700],
-      'mention-self-surface': orange[100],
-      'identity-self': indigo[500],
       surface: neutral[100],
-      'surface-raised': neutral[0],
+      'surface-secondary': neutral[200],
+      overlay: neutral[0],
+      backdrop: black[100],
+      glass: neutral[0],
+      fill: black[6],
+      border: neutral[200],
+      separator: black[6],
+      link: coral[600],
       accent: coral[500],
       'accent-foreground': neutral[0],
-      glass: neutral[0],
-      'glass-shadow': black[12],
-      highlight: black[6],
-      scrim: black[100],
-      'grouped-background': neutral[100],
-      'grouped-surface': neutral[0],
-      'read-more': coral[600],
-      positive: green[700],
-      'positive-surface': green[100],
-      'indicator-positive': green[500],
-      'code-keyword': purple[700],
-      'code-string': green[700],
-      'code-function': blue[550],
-      'code-type': orange[700],
+      success: green[500],
       warning: orange[300],
-      negative: red[500],
+      danger: red[500],
+      'success-soft': green[100],
+      'success-soft-foreground': green[700],
+      'warning-soft': orange[100],
+      'warning-soft-foreground': orange[700],
+      'info-soft': blue[50],
+      'info-soft-foreground': blue[550],
+      /** Figma's light syntax colours. */
+      'syntax-keyword': purple[700],
+      'syntax-string': green[700],
+      'syntax-function': blue[550],
+      'syntax-type': orange[700],
     },
-    dark: {
+    shadows: {
+      surface: '0px 1px 2px 0px rgba(0, 0, 0, 0.06), 0px 1px 1px 0px rgba(0, 0, 0, 0.04)',
+      overlay: '0px 10px 28px 0px rgba(0, 0, 0, 0.12), 0px 2px 6px 0px rgba(0, 0, 0, 0.08)',
+      field: '0px 1px 2px 0px rgba(0, 0, 0, 0.05)',
+      // Tight, a third of a point down: an edge more than a lift.
+      glass: `0px 0.33px 1.5px 0px ${black[12]}`,
+    },
+  },
+  dark: {
+    roles: {
       background: neutral[900],
+      'background-secondary': neutral[950],
       foreground: neutral[0],
       muted: neutral[400],
       subtle: neutral[500],
-      outline: neutral[700],
-      mention: blue[500],
-      'mention-surface': blue[900],
-      'mention-self': orange[300],
-      'mention-self-surface': orange[900],
-      'identity-self': indigo[500],
       surface: neutral[800],
+      'surface-secondary': neutral[700],
       /**
        * Lighter than both the page and `surface`, which is the dark-theme
        * elevation model: the further from the page a thing floats, the
-       * lighter it gets. A chip sits in the page; a menu hovers over it.
+       * lighter it gets.
        */
-      'surface-raised': neutral[700],
+      overlay: neutral[700],
+      backdrop: black[100],
+      /** A step above the page, so the bar, the header and the typing bar read as raised glass. */
+      glass: neutral[800],
+      fill: white[8],
+      border: neutral[700],
+      separator: white[8],
+      /** Lifted to 6:1 on the dark page; the light side's coral is only 4:1 here. */
+      link: coral[400],
       accent: coral[500],
       'accent-foreground': neutral[0],
-      glass: neutral[900],
-      /** Barely there: in the dark, a lighter edge does what a shadow can't. */
-      'glass-shadow': white[2],
-      highlight: white[8],
-      scrim: black[100],
-      'grouped-background': neutral[950],
-      'grouped-surface': neutral[900],
-      /** Lifted to 6:1 on the dark page; the light side's coral is only 4:1 here. */
-      'read-more': coral[400],
-      positive: green[300],
-      'positive-surface': green[900],
-      'indicator-positive': green[500],
-      /** Figma has no dark syntax colours; these are the light ones' twins on the dark ramp. */
-      'code-keyword': purple[300],
-      'code-string': green[300],
-      'code-function': blue[300],
-      'code-type': orange[300],
+      success: green[500],
       warning: orange[300],
-      negative: red[500],
+      danger: red[500],
+      'success-soft': green[900],
+      'success-soft-foreground': green[300],
+      'warning-soft': orange[900],
+      'warning-soft-foreground': orange[300],
+      'info-soft': blue[900],
+      'info-soft-foreground': blue[500],
+      /** Figma has no dark syntax colours; these are the light ones' twins on the dark ramp. */
+      'syntax-keyword': purple[300],
+      'syntax-string': green[300],
+      'syntax-function': blue[300],
+      'syntax-type': orange[300],
+    },
+    shadows: {
+      // A drop shadow barely shows on a dark page; a faint light edge does the job.
+      surface: '0px 0px 0px 1px rgba(255, 255, 255, 0.06)',
+      overlay: '0px 0px 0px 1px rgba(255, 255, 255, 0.08), 0px 12px 32px 0px rgba(0, 0, 0, 0.55)',
+      field: '0px 0px 0px 1px rgba(255, 255, 255, 0.06)',
+      glass: `0px 0.33px 1.5px 0px ${white[2]}`,
     },
   },
+};
+
+/**
+ * A theme built on the default: it names only what it changes. A brand
+ * colour of its own would be `extendDefault({ light: 'ocean-light', dark:
+ * 'ocean-dark' }, { light: { roles: { accent } }, dark: { roles: { accent } } })`,
+ * with its names added to `extraThemes`.
+ */
+export function extendDefault(
+  variant: Record<ThemeMode, ThemeName>,
+  changes: Record<ThemeMode, ModeChanges>,
+): Palette {
+  const merge = (mode: ThemeMode): ModeSpec => ({
+    roles: { ...DEFAULT[mode].roles, ...changes[mode].roles },
+    shadows: { ...DEFAULT[mode].shadows, ...changes[mode].shadows },
+  });
+  return { variant, light: merge('light'), dark: merge('dark') };
+}
+
+const PALETTES = {
+  default: DEFAULT,
 } satisfies Record<string, Palette>;
 
 export type ThemeId = keyof typeof PALETTES;
@@ -116,6 +158,7 @@ export type Theme = {
   mode: ThemeMode;
   variant: ThemeName;
   roles: RoleValues;
+  shadows: ShadowValues;
 };
 
 /**
@@ -125,12 +168,14 @@ export type Theme = {
  */
 export function resolveTheme(id: ThemeId, mode: ThemeMode): Theme {
   const palette = PALETTES[id] ?? PALETTES[DEFAULT_THEME_ID];
+  const spec = palette[mode];
 
   return {
     id,
     mode,
     variant: palette.variant[mode],
-    roles: palette[mode],
+    roles: spec.roles,
+    shadows: spec.shadows,
   };
 }
 

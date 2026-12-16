@@ -130,7 +130,7 @@ export const BubbleAnswerToast = memo(function BubbleAnswerToast({
       style={[styles.toast, { top, width }]}
     >
       <AgentGlow width={width} />
-      <View className='flex-row items-center bg-spaces-surface-raised' style={styles.pill}>
+      <View className='flex-row items-center bg-spaces-overlay' style={styles.pill}>
         <Pressable
           accessibilityRole='button'
           accessibilityLabel={`${who}. ${title}. Open thread`}

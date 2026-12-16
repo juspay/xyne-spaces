@@ -21,7 +21,7 @@ export function LetterTile({
   imageUri?: string | null;
   recyclingKey?: string;
 }): ReactElement {
-  const tile = useCSSVariable(cssVar('grouped-background')) as string;
+  const tile = useCSSVariable(cssVar('background-secondary')) as string;
   const subtle = useCSSVariable(cssVar('subtle')) as string;
   const Icon = icon;
   const letter = text.trim().charAt(0).toUpperCase() || '·';

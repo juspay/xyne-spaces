@@ -21,7 +21,7 @@ export const BubbleThread = memo(function BubbleThread({
   agent,
 }: BubbleThreadProps): ReactElement {
   return (
-    <View className='bg-spaces-surface-raised' style={styles.tile}>
+    <View className='bg-spaces-overlay' style={styles.tile}>
       <BubbleFaces faceIds={faceIds} tile='bubble' />
       {agent.kind === 'working' ? <BubbleWorkingBadge /> : null}
       {agent.kind === 'answered' ? <BubbleReadyDot /> : null}

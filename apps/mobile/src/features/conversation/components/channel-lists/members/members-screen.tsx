@@ -59,7 +59,7 @@ export function MembersScreen(): ReactElement {
   const { channelId = '' } = useLocalSearchParams<{ channelId: string }>();
   const insets = useSafeAreaInsets();
   const { theme } = useUniwind();
-  const background = useCSSVariable(cssVar('grouped-background')) as string;
+  const background = useCSSVariable(cssVar('background-secondary')) as string;
   const headerHeight = useGlassHeaderHeight();
   const { reveal, onScroll } = useGlassHeaderReveal(0);
   const { members, onAction, channel, channelName, memberActions } = useMemberList(channelId);
@@ -173,8 +173,8 @@ const MemberRow = memo(function MemberRow({
   onAction,
 }: MemberRowProps): ReactElement {
   const router = useRouter();
-  const surface = useCSSVariable(cssVar('grouped-surface')) as string;
-  const hairline = useCSSVariable(cssVar('highlight')) as string;
+  const surface = useCSSVariable(cssVar('background')) as string;
+  const hairline = useCSSVariable(cssVar('fill')) as string;
   const subtle = useCSSVariable(cssVar('subtle')) as string;
   const name = member.name || member.userId;
   return (

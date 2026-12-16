@@ -102,6 +102,9 @@ export const black = {
 export const white = {
   2: 'rgba(255, 255, 255, 0.016)',
   8: 'rgba(255, 255, 255, 0.08)',
+  12: 'rgba(255, 255, 255, 0.125)',
+  16: 'rgba(255, 255, 255, 0.157)',
+  100: '#ffffff',
 } as const;
 
 /**

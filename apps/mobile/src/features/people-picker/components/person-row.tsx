@@ -101,7 +101,7 @@ export function PersonRowFrame({
   badge,
   trailing,
 }: PersonRowFrameProps): ReactElement {
-  const highlight = useCSSVariable(cssVar('highlight')) as string;
+  const highlight = useCSSVariable(cssVar('fill')) as string;
   const userIds = useMemo(() => [person.id], [person.id]);
 
   return (

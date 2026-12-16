@@ -128,7 +128,7 @@ export function HoldMenu({
   const reduceMotion = useReducedMotion();
   const [foregroundToken, dangerToken] = useCSSVariable([
     '--color-spaces-foreground',
-    '--color-spaces-negative',
+    '--color-spaces-danger',
   ]);
   const foreground = colorOf(foregroundToken);
   const danger = colorOf(dangerToken);
@@ -380,7 +380,7 @@ export function HoldMenu({
                 ]}
               >
                 {/* The shadow sits outside the clip, which would otherwise cut it off on iOS. */}
-                <View className='bg-spaces-surface-raised' style={styles.cardShadow}>
+                <View className='bg-spaces-overlay' style={styles.cardShadow}>
                   <View style={styles.cardFill}>
                     {/* Unconstrained, so it reports the copy's own height; the card clips a tall one. */}
                     <View style={styles.copy} onLayout={handleCopyLayout}>
@@ -401,10 +401,7 @@ export function HoldMenu({
                   railStyle,
                 ]}
               >
-                <View
-                  className='flex-row items-center bg-spaces-surface-raised'
-                  style={styles.rail}
-                >
+                <View className='flex-row items-center bg-spaces-overlay' style={styles.rail}>
                   {/* Figma "Room / Reactions bar": six equal columns, then the 36 "more" plate. */}
                   {HOLD_QUICK_REACTIONS.map((emoji, index) => (
                     <Pressable
@@ -443,7 +440,7 @@ export function HoldMenu({
                 ]}
               >
                 <View
-                  className='bg-spaces-surface-raised'
+                  className='bg-spaces-overlay'
                   style={[styles.menuShadow, { height: layout.menuHeight }]}
                 >
                   <View className='flex-1 overflow-hidden' style={styles.menuClip}>

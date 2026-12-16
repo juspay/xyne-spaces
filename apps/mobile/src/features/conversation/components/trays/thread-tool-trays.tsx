@@ -220,7 +220,7 @@ export function ThreadContextTray({
             className='active:opacity-60'
             style={styles.note}
           >
-            <Text className='text-[14px] leading-[20px] text-spaces-read-more'>Clear</Text>
+            <Text className='text-[14px] leading-[20px] text-spaces-link'>Clear</Text>
           </Pressable>
         ) : null}
       </View>
