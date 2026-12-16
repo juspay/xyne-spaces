@@ -124,7 +124,8 @@ export class LiveKitWebhookController {
 
     // The call the room names lives in one workspace; its events are handled in that workspace only.
     // No such call (or no room): nothing is handled, answered as a handled event always is.
-    const roomName = event.room?.name;
+    // Egress events leave `room` empty and name the room in egressInfo.
+    const roomName = event.egressInfo?.roomName || event.room?.name;
     const workspaceId = roomName ? await resolveWorkspaceIdFromModel(db, 'call', { externalId: roomName }).catch(() => null) : null;
     if (!workspaceId) {
       logger.warn('[LiveKit Webhook] No call for the room; event not handled', { event: event.event, room: roomName ?? 'none' });

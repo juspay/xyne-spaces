@@ -73,12 +73,14 @@ export async function forEachWorkspace<T>(
   reason: string,
   actorId: string,
   fn: (workspaceId: string) => Promise<T>,
+  onError: 'skip' | 'throw' = 'skip',
 ): Promise<T[]> {
   const results: T[] = [];
   for (const workspaceId of await listWorkspaceIds()) {
     try {
       results.push(await asService(tables, reason, actorId, workspaceId, () => fn(workspaceId)));
     } catch (error) {
+      if (onError === 'throw') throw error;
       logger.error(`[forEachWorkspace] ${reason}: workspace ${workspaceId} failed`, error);
     }
   }

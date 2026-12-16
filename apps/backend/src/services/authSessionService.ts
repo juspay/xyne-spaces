@@ -405,6 +405,7 @@ export class AuthSessionService {
                   where: { id: { in: workspaceAccessIds }, status: AuthSessionStatus.ACTIVE, authSession: liveSession },
                   select: { id: true },
                 }),
+              'throw',
             )
           ).flat(),
       sessionIds.length === 0
