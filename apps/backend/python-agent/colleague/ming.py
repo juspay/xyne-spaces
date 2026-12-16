@@ -127,6 +127,7 @@ class Reply:
     text: str = ""       # say: its hidden instruction
     pcm: bytes = b""     # turn: its audio, asked again in a fresh session if this one is lost
     gate: str = ""       # turn: 'held' until its verdict ('released' | 'dropped'), '' once it is over
+    released: bool = False   # turn: its verdict (or its timer) let it play
     timer: Optional[asyncio.TimerHandle] = None   # turn: plays anyway when its verdict is late
     at: float = 0.0      # when it was asked for (monotonic), for the timing logs
     sounded: bool = False
@@ -217,8 +218,16 @@ class MingVoice:
         self._pump()
         return reply
 
-    def tell(self, note: str) -> None:
-        """Silent background for the voice: no reply."""
+    @property
+    def remaining(self) -> float:
+        """Seconds of audio made but still to play."""
+        return max(0.0, self._speaking_until - asyncio.get_running_loop().time())
+
+    def tell(self, note: str, carried: bool = False) -> None:
+        """Silent background for the voice: no reply. `carried`: the handoff has it too, so with no session open it
+        is not kept for the next one as well."""
+        if carried and not self._ready:
+            return
         self._send(_hidden(NOTE + note))
 
     def release(self, turn: Reply) -> bool:
@@ -240,8 +249,8 @@ class MingVoice:
                 self.drop(turn, reason)
 
     def drop_turns(self, reason: str) -> None:
-        """Whoever spoke them has gone: no reply to a turn is started any more, not one whose verdict released it
-        either. The reply being made is interrupt()'s."""
+        """Whoever spoke them no longer has control: no reply to a turn is started any more, not one whose verdict
+        released it either. The reply being made is interrupt()'s."""
         self.drop_held(reason)
         self._wants = [w for w in self._wants if w.kind != "turn"]
         self._replay, self._last_turn = [], None
@@ -284,7 +293,7 @@ class MingVoice:
     def _settle(self, turn: Reply, state: str) -> bool:
         if turn.gate != "held":
             return False
-        turn.gate = state
+        turn.gate, turn.released = state, state == "released"
         if turn.timer:
             turn.timer.cancel()
         if turn is not self._current:

@@ -133,10 +133,10 @@ class CallContext:
         """A turn the colleague heard, in the transcript from when it ended; its text is filled in once transcribed."""
         return self._add(Line(time.time(), "talk", "", who))
 
-    def said(self, text: str, interrupted: bool) -> None:
+    def said(self, text: str, interrupted: bool) -> Optional[Line]:
         # A reply cut off is never said again (see _said): it stays here, marked, for the next reply to come back to.
         if text:
-            self._add(Line(time.time(), "talk", f"{text} (they talked over this, so not all of it was heard)" if interrupted else text, COLLEAGUE))
+            return self._add(Line(time.time(), "talk", f"{text} (they talked over this, so not all of it was heard)" if interrupted else text, COLLEAGUE))
 
     def work(self, kind: str, text: str = "") -> None:
         self._add(Line(time.time(), kind, " ".join(text.split())[:TEXT_CHARS]))
@@ -256,6 +256,8 @@ class Conductor:
         self._last_human = -math.inf                    # when someone last started or stopped talking
         self._slots: Dict[str, Optional[Pending]] = {}  # lines to say, one per kind
         self._inflight: Dict[Reply, List[Tuple[str, Pending]]] = {}
+        # The results last said, their line in the transcript, and until when their audio plays.
+        self._sounding: Tuple[List[Tuple[str, Pending]], Optional[Line], float] = ([], None, 0.0)
         self._spec: Optional["asyncio.Task[str]"] = None
         self._last_spec: Tuple[Optional["asyncio.Task[str]"], float] = (None, 0.0)
         self._chain: Optional[asyncio.Future] = None
@@ -294,11 +296,14 @@ class Conductor:
         # too) is not the next one's to hear or to say yes to.
         self._slots = {key: self._slots.get(key) for key in RESULTS}
         self._confirm_clear = None
-        # Decided now: the ticker may have said the waiting result by the time the greeting would be.
-        hears_result = person is not None and self._result_waiting()
+        if previous:
+            self.voice.drop_turns("control changed")
+        # A result that waited for someone to take control is what they took it to hear; one only waiting for the
+        # floor is not. Decided now: the ticker may have said it by the time the greeting would be.
+        hears_result = person is not None and previous is None and self._result_waiting()
         # And told now, in the order it happened: before anything is said to them.
         if person is None:
-            self.voice.drop_turns("nobody in control")
+            self._keep_cut()
             if previous:
                 self.voice.tell(f"{previous.name} stopped talking with you. Nobody is talking with you now.")
         elif hears_result:
@@ -316,6 +321,20 @@ class Conductor:
             self._tick()
         else:
             self.voice.say(prompts.greeting(person.name, previous.name if previous else None), instruct=True)
+
+    def _keep_cut(self) -> None:
+        """Control was let go while a result was being said: it was not heard out, so it waits for whoever takes
+        control next, like one that came in with nobody there."""
+        cut = [pair for batch in self._inflight.values() for pair in batch]
+        results, line, until = self._sounding
+        if time.monotonic() < until:
+            cut += results
+            if line:
+                line.text += " (cut off when they stopped talking with you, so not all of it was heard)"
+        self._inflight, self._sounding = {}, ([], None, 0.0)
+        for key, pending in cut:
+            if key in RESULTS:
+                self._again(key, pending)
 
     def _result_waiting(self) -> bool:
         return any(self._slots.get(key) for key in RESULTS)
@@ -337,12 +356,17 @@ class Conductor:
         """New lines of the call's transcript; what others said reaches the voice as a note."""
         new = await self.context.refresh(self.controller.identity if self.controller else None, self._controller_since)
         if new:
-            self.voice.tell("From the call's transcript, what others said:\n" + "\n".join(l.talk() for l in new[-OTHERS_TOLD:]))
+            self.voice.tell("From the call's transcript, what others said:\n" + "\n".join(l.talk() for l in new[-OTHERS_TOLD:]),
+                            carried=True)
 
     def handoff(self) -> str:
-        """What a fresh voice session carries: the call so far, the work in it and the work in hand."""
+        """What a fresh voice session carries: the call so far, the work in it, the work in hand and who has control."""
         working = f'\nYou are working on this now: "{self.agent.request}".' if self.agent.running else ""
-        return self.context.for_voice() + working
+        carried = self.context.for_voice() + working
+        if not carried:
+            return ""
+        return carried + (f"\n{self.controller.name} is talking with you now." if self.controller
+                          else "\nNobody is talking with you now.")
 
     # ── Turns ──────────────────────────────────────────────────────────────────
 
@@ -408,17 +432,17 @@ class Conductor:
         """The voice's own reply was made before anything happened, so it plays only for a turn answered by talking.
         A turn that starts work gets a line that knows it; a stop or a clear says itself once it took effect.
         Whether the voice's own reply played."""
-        if not await heard:
-            return not voice.drop(reply, "heard nothing")
-        decided = await intent
-        if gen != self.gen:
-            return not voice.drop(reply, "cleared")
-        if not decided or decided.intent == "none":
+        text = await heard
+        decided = await intent if text else None
+        theirs = gen == self.gen and self.controller == who   # not cleared since, and still theirs to be answered
+        if text and theirs and (not decided or decided.intent == "none"):
             voice.release(reply)
-            return True
-        if not voice.drop(reply, f"intent {decided.intent}"):
+            return reply.released   # not when it was dropped meanwhile: they went on talking, or let go of control
+        voice.drop(reply, "heard nothing" if not text else "cleared" if gen != self.gen else
+                   "control changed" if not theirs else f"intent {decided.intent}")
+        if reply.released:
             return True   # the hold ran out and it has played
-        if decided.intent == "agent" and self.controller == who:
+        if decided and decided.intent == "agent" and theirs:
             self.line("ack", prompts.started(decided.label), instruct=True, must=False, ttl=4.0)
         return False
 
@@ -464,7 +488,8 @@ class Conductor:
             self.context.work("asked", text)
             self.agent.turn(text, line.who, state.recent, intent.label)
             # Known even when the line that says so is never said (control changed, or the floor stayed taken).
-            self.voice.tell(f'Your background agent has started on this for {line.who}: "{intent.label}". Nothing has come back yet.')
+            self.voice.tell(f'Your background agent has started on this for {line.who}: "{intent.label}". Nothing has come back yet.',
+                            carried=True)
         elif intent.intent == "stop":
             stopping = asyncio.ensure_future(self.agent.stop())
             # Only the answer to this turn is left, and nothing cut off before it is said again.
@@ -521,7 +546,8 @@ class Conductor:
     def finding(self, text: str) -> None:
         """Never said: kept for follow-up questions."""
         self.context.work("found", text)
-        self.voice.tell(f"What your background work has found so far, for when you are asked how it is going: {text}")
+        self.voice.tell(f"What your background work has found so far, for when you are asked how it is going: {text}",
+                        carried=True)
 
     def activity(self) -> None:
         """What the run is doing now (its label) is never said: it is shown on the tile, at once."""
@@ -537,7 +563,8 @@ class Conductor:
         self._moot_started()
         self.context.work("found", full)
         self.asked = (spoken, time.monotonic()) if spoken.endswith("?") else None
-        self.voice.tell(f"What your background work found, in full, for follow-up questions (say only what is asked): {full}")
+        self.voice.tell(f"What your background work found, in full, for follow-up questions (say only what is asked): {full}",
+                        carried=True)
         self.line("say", spoken, exact=True, answers_turn=True)
 
     def failure(self, reason: str) -> None:
@@ -609,16 +636,21 @@ class Conductor:
     def _said(self, reply: Reply, text: str, interrupted: bool) -> None:
         """The voice finished a reply. One cut off after it was partly heard is never said again (the transcript
         keeps it, marked). One dropped before any audio (a cough, a failed response) goes out again, a few times."""
-        self.context.said(text, interrupted)
+        line = self.context.said(text, interrupted)
         sent = self._inflight.pop(reply, None)
+        if sent and text and not interrupted:   # made in full, but heard only once its audio has played: _keep_cut
+            self._sounding = ([pair for pair in sent if pair[0] in RESULTS], line, time.monotonic() + self.voice.remaining)
         if not sent or not interrupted or text:
             return
         for key, line in sent:
             if not line.must or line.unheard >= MAX_UNHEARD:
                 continue
-            queued = self._slots.get(key)
-            if queued and (queued.instruct or line.instruct):
-                continue   # two instructions don't join into one: the newer one goes
-            merged = f"{line.text} {queued.text}" if queued else line.text
-            self._slots[key] = replace(queued or line, text=merged, unheard=line.unheard + 1)
+            self._again(key, replace(line, unheard=line.unheard + 1))
             logger.info(f"colleague_line_unheard | {key}, saying it again")
+
+    def _again(self, key: str, line: Pending) -> None:
+        """Back in its slot, ahead of a newer line of its kind waiting there."""
+        queued = self._slots.get(key)
+        if queued and (queued.instruct or line.instruct):
+            return   # two instructions don't join into one: the newer one goes
+        self._slots[key] = replace(line, text=f"{line.text} {queued.text}") if queued else line

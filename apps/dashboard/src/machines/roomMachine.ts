@@ -454,6 +454,7 @@ export type RoomMachineEvent =
     }
   | { type: 'VOICE_AGENT_REQUEST'; agent: string; request: VoiceAgentControlState['request'] }
   | { type: 'VOICE_AGENT_STATUS'; agent: string; status: VoiceAgentStatus }
+  | { type: 'VOICE_AGENT_LEFT'; agent: string }
   | {
       type: 'VOICE_AGENT_COMMAND';
       agent: string;
@@ -746,6 +747,9 @@ export const roomMachine = setup({
           updateParticipants();
           if (isTranscriptionAgentIdentity(participant.identity)) {
             confirmAgentLeft();
+          }
+          if (isVoiceAgentIdentity(participant.identity)) {
+            sendBack({ type: 'VOICE_AGENT_LEFT', agent: participant.identity });
           }
           playAudio(AUDIO_PATHS.CALL_EXIT);
         });
@@ -2754,6 +2758,15 @@ export const roomMachine = setup({
           actions: assign({
             voiceAgents: ({ context, event }) =>
               patchVoiceAgent(context.voiceAgents, event.agent, { status: event.status }),
+          }),
+        },
+        // What it showed (who had control, its work) went with it: one that joins again announces its own.
+        VOICE_AGENT_LEFT: {
+          actions: assign({
+            voiceAgents: ({ context, event }) => {
+              const { [event.agent]: _left, ...rest } = context.voiceAgents;
+              return rest;
+            },
           }),
         },
         VOICE_AGENT_REQUEST: {

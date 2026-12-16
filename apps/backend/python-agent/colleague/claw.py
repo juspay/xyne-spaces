@@ -145,7 +145,7 @@ class Run:
     note: Optional[Tuple[str, int]] = None   # a NOTE held until it is clear what follows it
     found: str = ""           # the last NOTE shared
     label: str = ""           # what it is doing now, for the tile: "" between tools and for a tool with no words
-    tools: int = 0            # tool calls still running
+    tools: List[str] = field(default_factory=list)   # the tool calls still running, by name
     note_timer: Optional[asyncio.TimerHandle] = None
 
 
@@ -272,10 +272,10 @@ class ClawAgent:
                     run.note = (note, run.scanned)
             self._share_note(run)
             run.text, run.scanned, run.shared = "", 0, -1
-            run.tools += 1
+            run.tools.append(str(data.get("name") or ""))
             self._doing(run, activity_of(str(data.get("name") or "")))
-        elif event == "tool":
-            run.tools = max(0, run.tools - 1)
+        elif event == "tool" and str(data.get("name") or "") in run.tools:   # the end of one that began, once
+            run.tools.remove(str(data.get("name") or ""))
             if not run.tools:
                 run.label = ""   # that step is over; the tile says so by its next tick, unless another has begun
         elif event == "done":
