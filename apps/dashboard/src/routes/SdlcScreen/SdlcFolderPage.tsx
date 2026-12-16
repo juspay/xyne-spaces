@@ -55,6 +55,7 @@ import { resolveShortcutKeys } from '../../components/ui/ShortcutHint';
 import { usePlatform } from '../../hooks/usePlatform';
 import { FilePreview } from '../../components/FilePreview';
 import { Tooltip } from '../../components/ui/Tooltip';
+import { Skeleton } from '../../components/ui/Skeleton';
 import { openLink } from '../../utils/openLink';
 import { isElectronApp } from '../../utils/electronApp';
 import { homePageFor, hostOf } from '../../utils/browserAddress';
@@ -2511,8 +2512,8 @@ function BrowserStartPage(props: {
           <div className='grid grid-cols-2 gap-1 sm:grid-cols-4' aria-hidden='true'>
             {Array.from({ length: 4 }, (_, index) => (
               <div key={index} className='flex flex-col items-center gap-2 px-2 py-3'>
-                <span className='size-12 animate-pulse rounded-xl bg-muted motion-reduce:animate-none' />
-                <span className='h-3 w-16 animate-pulse rounded bg-muted motion-reduce:animate-none' />
+                <Skeleton className='size-12 rounded-xl' />
+                <Skeleton className='h-3 w-16 rounded' />
               </div>
             ))}
           </div>
