@@ -32,10 +32,18 @@ export default [
           ],
         },
       ],
+      // The same clients loaded at run time: `await import("undici")`.
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "ImportExpression[source.value=/^(undici|node-fetch|axios|(node:)?https?)$/]",
+          message: SSRF_SAFE_FETCH_MESSAGE,
+        },
+      ],
     },
   },
   {
-    files: ["src/**/*.ts"],
+    files: ["src/**/*.ts", "scripts/**/*.ts"],
     languageOptions,
     rules: {
       // SSRF: every outbound HTTP call goes through src/safe-fetch.ts, which names what it
