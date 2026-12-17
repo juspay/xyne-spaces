@@ -1,5 +1,4 @@
 import { useValue } from '@legendapp/state/react';
-import { X } from 'lucide-react-native';
 import { type ReactElement } from 'react';
 import { Pressable, StyleSheet, Text } from 'react-native';
 import Animated, {
@@ -14,6 +13,7 @@ import { useCSSVariable } from 'uniwind';
 import { DURATION, ICON_SIZE, cssVar } from '@/src/design-system';
 import { useUser } from '@/src/hooks/useUsers';
 import { AvatarFace } from '@/src/ui/avatar';
+import { CloseGlyph } from '@/src/ui/icons';
 import { haptics } from '@/src/utils/haptics';
 
 import type { PeopleSelection } from '../state/people-selection';
@@ -86,7 +86,7 @@ export function SelectedChip({
             pointerEvents='none'
             style={[styles.avatar, styles.remove, removeAnimatedStyle]}
           >
-            <X size={ICON_SIZE.md} color={onAccent} strokeWidth={2.4} />
+            <CloseGlyph size={ICON_SIZE.md} color={onAccent} />
           </Animated.View>
           <Text
             numberOfLines={1}

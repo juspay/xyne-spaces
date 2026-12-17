@@ -1,5 +1,5 @@
 import { useValue } from '@legendapp/state/react';
-import { UserPlus, X } from 'lucide-react-native';
+import { UserPlus } from 'lucide-react-native';
 import { useMemo, type ReactElement } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
@@ -14,6 +14,7 @@ import {
 import { SETTINGS_ROW_HEIGHT, SETTINGS_ROW_INSET } from '@/src/features/settings/constants';
 import { useUser } from '@/src/hooks/useUsers';
 import { Avatar } from '@/src/ui';
+import { CloseGlyph } from '@/src/ui/icons';
 import { haptics } from '@/src/utils/haptics';
 
 import type { PeopleSelection } from '../state/people-selection';
@@ -85,7 +86,7 @@ function MemberRow({ id, onRemove }: { id: string; onRemove: (id: string) => voi
         }}
         className='h-8 w-8 items-center justify-center rounded-full active:opacity-pressed'
       >
-        <X size={ICON_SIZE.md} color={muted} strokeWidth={2.2} />
+        <CloseGlyph size={ICON_SIZE.md} color={muted} />
       </Pressable>
     </View>
   );

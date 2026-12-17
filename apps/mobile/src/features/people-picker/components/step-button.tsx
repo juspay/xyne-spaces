@@ -1,4 +1,4 @@
-import { ArrowRight, Check, Phone } from 'lucide-react-native';
+import { ArrowRight, Check } from 'lucide-react-native';
 import { type ReactElement } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet } from 'react-native';
 import { KeyboardStickyView } from 'react-native-keyboard-controller';
@@ -19,6 +19,7 @@ import {
   TAB_ICON_SIZE,
   TAB_BAR_HORIZONTAL_PADDING,
 } from '@/src/features/bottom-navigation/constants';
+import { PhoneGlyph } from '@/src/ui/icons';
 import { haptics } from '@/src/utils/haptics';
 
 /** Above the home indicator, and above the keyboard while it is up. */
@@ -61,8 +62,6 @@ export function StepButton({
     transform: [{ scale: 1 - (1 - PRESSED_SCALE) * pressed.get() }],
   }));
 
-  const Icon = icon === 'next' ? ArrowRight : icon === 'call' ? Phone : Check;
-
   return (
     <KeyboardStickyView
       // Its resting place already clears the home indicator; over the keyboard
@@ -94,7 +93,13 @@ export function StepButton({
               </Animated.View>
             ) : (
               <Animated.View key={icon} entering={ICON_ENTER}>
-                <Icon size={TAB_ICON_SIZE} color={onAccent} strokeWidth={2.2} />
+                {icon === 'call' ? (
+                  <PhoneGlyph size={TAB_ICON_SIZE} color={onAccent} />
+                ) : icon === 'next' ? (
+                  <ArrowRight size={TAB_ICON_SIZE} color={onAccent} strokeWidth={2.2} />
+                ) : (
+                  <Check size={TAB_ICON_SIZE} color={onAccent} strokeWidth={2.2} />
+                )}
               </Animated.View>
             )}
           </LayoutAnimationConfig>
