@@ -594,7 +594,8 @@ export const openCanvasVersion = async <
     `/canvas/${version.canvasId}/versions/${version.id}/content`,
   );
   // a sealed version comes as the blob's JSON, which the answer interceptor opened with the session's transit key.
-  const content = typeof data.content === 'string' ? (JSON.parse(data.content) as unknown) : data.content;
+  const content =
+    typeof data.content === 'string' ? (JSON.parse(data.content) as unknown) : data.content;
   return { ...version, content: await readCanvasBlocks(version.canvasId, content) };
 };
 
