@@ -14,7 +14,7 @@ import { redisService } from '@/services/redisService';
 import { requestGroupDrain } from '@/queues/assignmentDrainQueue';
 import { currentWorkspaceId } from '@/database/tenant/context';
 import { processSideEffectJobsInWorkspace } from '@/bypassAcl/workspace/zero';
-import { claimQueuedTicket, drainGroupInWorkspace } from '@/bypassAcl/assignmentDrainServices';
+import { claimQueuedTicket, drainGroupInWorkspace, findGroupWorkspaceId } from '@/bypassAcl/assignmentDrainServices';
 import { forEachWorkspace, listWorkspaceIds } from '@/bypassAcl/tenantUtils';
 import { acquireLeadership, releaseLock } from '@/utils/distributedLock';
 
@@ -359,6 +359,13 @@ export async function drainGroupInScope(
     select: { id: true, workspaceId: true, isActive: true, maxWorkload: true, metadata: true },
   });
   if (!group) {
+    const realWorkspaceId = await findGroupWorkspaceId(userGroupId);
+    if (realWorkspaceId) {
+      await redisService.getClient().hset(GROUPS_KEY, userGroupId, realWorkspaceId);
+      requestGroupDrain(userGroupId, realWorkspaceId, 'workspace corrected');
+      logger.warn(`${TAG} Group ${userGroupId} is not in this workspace; draining it in ${realWorkspaceId}`);
+      return { claimed: [], remaining: 0 };
+    }
     await dropGroupQueue(userGroupId);
     logger.warn(`${TAG} Group ${userGroupId} not found; dropped its queue`);
     return { claimed: [], remaining: 0 };

@@ -1,5 +1,5 @@
 import { db } from '@/database/client';
-import { inWorkspace, rawQuery, transaction } from './base';
+import { asSystem, inWorkspace, rawQuery, transaction } from './base';
 import { advisoryXactLock } from './lockServices';
 import {
   claimLockedTicket,
@@ -21,6 +21,15 @@ export function drainGroupInWorkspace(
     { userId: 'assignment-drain', workspaceId, auditUserId: null },
     () => drainGroupInScope(userGroupId, opts),
   );
+}
+
+export async function findGroupWorkspaceId(userGroupId: string): Promise<string | null> {
+  const group = await asSystem(
+    ['UserGroup'],
+    "auto-assign drain: a queued group was not found in the drain's workspace, so read which workspace it really belongs to",
+    () => db.userGroup.findUnique({ where: { id: userGroupId }, select: { workspaceId: true } }),
+  );
+  return group?.workspaceId ?? null;
 }
 
 export function claimQueuedTicket(

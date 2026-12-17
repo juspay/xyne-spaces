@@ -11175,7 +11175,7 @@ export function createMutators(
 
           // Validate user group exists
           const userGroup = await tx.run(zql.user_groups.where('id', userGroupId).one());
-          if (!userGroup) {
+          if (!userGroup || userGroup.workspaceId !== authData.workspaceId) {
             throw new Error('User group not found');
           }
 
