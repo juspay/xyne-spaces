@@ -56,10 +56,12 @@ export function toAgentThreadRow(source: AgentThreadSource): AgentThreadRow | nu
   const participant = source.participants[0];
   const lastReplyAt = participant?.lastReplyAt ?? null;
   const title = source.title?.trim();
+  const customTitle = title && !isUndecryptableMessage(title) ? title : '';
 
   return {
     conversationId: source.conversationId,
-    text: title && !isUndecryptableMessage(title) ? title : rootMessageText(source, summary),
+    text: customTitle || rootMessageText(source, summary),
+    customTitle,
     avatarUserIds: [...new Set([source.createdBy, latestReplierId].filter(isPresent))],
     lastActivityAt: source.lastActivityAt,
     isUnread: lastReplyAt !== null && lastReplyAt > (participant?.lastReadAt ?? 0),

@@ -16,6 +16,7 @@ export interface AgentThreadSource {
 export interface AgentThreadRow {
   conversationId: string;
   text: string;
+  customTitle: string;
   avatarUserIds: string[];
   lastActivityAt: number;
   isUnread: boolean;
@@ -25,4 +26,9 @@ export interface AgentThreadItemProps {
   row: AgentThreadRow;
   channelId: string;
   isActive: boolean;
+}
+
+export interface AgentThreadRenameInputProps {
+  row: AgentThreadRow;
+  onDone: () => void;
 }
