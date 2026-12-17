@@ -538,11 +538,6 @@ export interface EncryptionProvider {
   getRequestRules(): Promise<RequestRules | null>;
   /** The encryption service's public keys; the client derives its transit keys from them. */
   getTransitServerKeys(): Promise<TransitServerKeys>;
-  /**
-   * Keeps the client's transit public key for its workspace login (the encryption service
-   * stores it, for pushes that carry no key) and returns the service's public keys.
-   */
-  registerTransitClientKey(owner: TransitKeyOwner, clientKey: string): Promise<TransitServerKeys>;
   /** Registration with proof of possession; a key not yet the workspace login's needs an emailed code. */
   registerTransitKey(input: RegisterTransitKeyInput): Promise<RegisterTransitKeyResult>;
   /** The code for a challenge, sealed by the client with the key being verified. */
