@@ -14,6 +14,7 @@ import { uploadConfig } from '@/middleware/upload';
 import { UserManagementService } from '@/services/userManagementService';
 import { updateAppActionStatus } from '@/utils/appActionMarkdownUtils';
 import { safeWebhookFetch } from '@/utils/ssrfGuard';
+import { isEgressGatewayOn, sendExternal } from '@/services/encryption/egress';
 import { isPrCheckActionableUrl, runPrCheckAction } from '../../apps/core/prCheckAction';
 import { configureWebhook, getSigningSecret, installApp, regenerateJwt } from '../../apps/core/appUtils';
 import { internal } from './dashboard.helpers';
@@ -293,6 +294,18 @@ async function runChatAction(action: {
   try {
     if (isPrCheckActionableUrl(actionableUrl)) {
       await runPrCheckAction({ context: context as Record<string, unknown>, callerUserId });
+    } else if (isEgressGatewayOn() && new URL(actionableUrl).protocol === 'https:') {
+      // Through the egress gateway: only the status is read (the answer comes back encrypted).
+      // An http URL, which the gateway never calls, stays direct below.
+      const delivered = await sendExternal({
+        direct: { url: actionableUrl, method: 'POST' },
+        body: { actionId, context, messageId, conversationId, callerUserId },
+        timeoutMs: 30_000,
+        operation: 'app-actionable-url',
+      });
+      if (delivered.status < 200 || delivered.status >= 300) {
+        logger.error(`[dispatchAction] Callback failed ${delivered.status}`);
+      }
     } else {
       const callbackRes = await safeWebhookFetch(actionableUrl, {
         method: 'POST',
