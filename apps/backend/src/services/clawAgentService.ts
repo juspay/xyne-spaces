@@ -794,6 +794,12 @@ export async function runClawAgentStream(
     if (typeof (res as any).flush === 'function') (res as any).flush();
   }
 
+  // The conversation id goes out before claw-auth is called: a turn that fails before claw's
+  // `run` event (claw-auth refusal, data plane down) would otherwise leave the dashboard
+  // without it, and its retry would land in a conversation claw-auth has never seen.
+  res.write(`data: ${JSON.stringify({ type: 'start', sessionId: clawConversationId })}\n\n`);
+  if (typeof (res as any).flush === 'function') (res as any).flush();
+
   // Transit: deltas and tool cards then pass through here as ciphertext and markers.
   const transitHeader = browserRunHeaders(req.headers);
   const transitKey = transitHeader[CLAW_TRANSIT_KEY_HEADER];
