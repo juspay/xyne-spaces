@@ -93,11 +93,7 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
     if (md === null) throw new Error('parentMessageMd: no messageId');
     return md;
   },
-  repliesMdAddReplier: inputs => {
-    const md = serializeRepliesMd(addReplyToData(parseRepliesMd(inputs.repliesMd), inputs.replierId));
-    if (md === null) throw new Error('repliesMdAddReplier: no repliers');
-    return md;
-  },
+
   botMessageContent: inputs => {
     const mentions = inputs.mentions as SlackMentionTargets;
     const text = inputs.text ?? undefined;

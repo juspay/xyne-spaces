@@ -1,7 +1,7 @@
 import { RecordingSharingService, RecordingSharingActor, asMetadata, RecordingSharingError, RecordingShareTarget, RECORDING_SHARE_INTENT, asSharePost, targetData, targetWhere, canvasRoleFor } from '@/services/recordingSharingService';
 import { shareEntityTypeFor } from '@/utils/callTypeUtils';
-import { EntityUserAccess, MessageType, ConversationParticipation, CallVisibility, CanvasRole, CanvasVisibility, type GrantableEntityUserAccess } from '@xyne/shared';
-import { initialMessageMdTemplate, joinTextTemplate, repliesMdAddReplierTemplate } from '@xyne/spec';
+import { EntityUserAccess, MessageType, ConversationParticipation, CallVisibility, CanvasRole, CanvasVisibility, type GrantableEntityUserAccess, addReplyToData, parseRepliesMd, serializeRepliesMd } from '@xyne/shared';
+import { initialMessageMdTemplate, joinTextTemplate } from '@xyne/spec';
 import { type UnreadableString } from '@xyne/spec';
 import { randomUUID } from 'node:crypto';
 import { Prisma, EntityAccess } from '@prisma/client';
@@ -257,17 +257,13 @@ export function linkTicketTx(self: RecordingSharingService, callId: string, acto
       },
     });
 
-    // replies_md is sealed: the replier is added by compose.
-    const repliesMd = await composeSafe(
-      { template: repliesMdAddReplierTemplate, inputs: { repliesMd: conversation.replies_md, replierId: actor.userId }, current: conversation.replies_md },
-      { workspaceId: actor.workspaceId },
-    );
+    const repliesMd = serializeRepliesMd(addReplyToData(parseRepliesMd(conversation.replies_md), actor.userId));
     await tx.conversation.update({
       where: { conversationId: ticket.conversationId },
       data: {
         lastActivityAt: now,
         replyCount: { increment: 1 },
-        ...(repliesMd.unchanged ? {} : { replies_md: repliesMd.value }),
+        ...(repliesMd !== conversation.replies_md && { replies_md: repliesMd }),
       },
     });
     await tx.conversationParticipant.updateMany({

@@ -113,9 +113,9 @@ import {
   readSlashCommandArtifactClosed,
   withSlashCommandArtifactClosedMetadata,
 } from '@xyne/shared';
-import { ConnectEntityType } from '@xyne/shared';
+import { ConnectEntityType, addReplyToData, parseRepliesMd, serializeRepliesMd } from '@xyne/shared';
 import type { ExtractorOutput } from '@xyne/spec';
-import { forwardedMessageEditTemplate, forwardedMessageTemplate, repliesMdAddReplierTemplate } from '@xyne/spec';
+import { forwardedMessageEditTemplate, forwardedMessageTemplate } from '@xyne/spec';
 import { derive } from '@xyne/spec';
 import { isSdlcTreeItemType, refileSdlcFolderEdges } from '@xyne/shared';
 import {
@@ -3734,21 +3734,13 @@ export function createMutators(
             }
           }
 
-          // replies_md is unreadable: the encryption service adds the replier (repliesMdAddReplierTemplate).
-          const replies = await composeSafe(
-            {
-              template: repliesMdAddReplierTemplate,
-              inputs: { repliesMd: conversation.replies_md ?? null, replierId: authData.sub },
-              current: conversation.replies_md ?? null,
-            },
-            { workspaceId: authData.workspaceId },
-          );
+          const repliesMd = serializeRepliesMd(addReplyToData(parseRepliesMd(conversation.replies_md), authData.sub));
 
           await tx.mutate.conversations.update({
             conversationId,
             replyCount: conversation.replyCount + 1,
             lastActivityAt: timestamp,
-            ...(!replies.unchanged && { replies_md: replies.value }),
+            ...(repliesMd !== conversation.replies_md && { replies_md: repliesMd }),
           });
 
           if (showInChannel) {

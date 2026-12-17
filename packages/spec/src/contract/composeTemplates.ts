@@ -164,15 +164,6 @@ export const parentMessageMdTemplate = declareComposeTemplate({
   }),
 });
 
-/** `conversations.replies_md` with `replierId` added as the latest replier, as `addReplyToData` does. */
-export const repliesMdAddReplierTemplate = declareComposeTemplate({
-  name: 'repliesMdAddReplier',
-  inputs: z.object({
-    repliesMd: unreadableString().nullable(),
-    replierId: z.string().min(1),
-  }),
-});
-
 /**
  * A bot's message content (HTML) from Slack-format input (`text` in mrkdwn, `attachments`,
  * `blocks`), built here so the encryption service can build it from `text` it holds encrypted:
@@ -810,7 +801,6 @@ export const COMPOSE_TEMPLATES = {
   forwardedMessageEdit: forwardedMessageEditTemplate,
   initialMessageMd: initialMessageMdTemplate,
   parentMessageMd: parentMessageMdTemplate,
-  repliesMdAddReplier: repliesMdAddReplierTemplate,
   botMessageContent: botMessageContentTemplate,
   markdownContent: markdownContentTemplate,
   joinText: joinTextTemplate,

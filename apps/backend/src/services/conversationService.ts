@@ -976,10 +976,9 @@ export class ConversationService {
     const replyAppliedAt = new Date();
     await this.conversationRepository.applyThreadReply({
       conversationId,
-      repliesMd: await messageMetadataService.buildRepliesMdAfterReply(
+      repliesMd: messageMetadataService.buildRepliesMdAfterReply(
         await this.conversationRepository.findRepliesMd(conversationId),
         userId,
-        message.workspaceId,
       ),
       lastActivityAt: lastActivityAt ?? replyAppliedAt,
       replyCreatedAt: createdAt === undefined ? replyAppliedAt : message.createdAt,
