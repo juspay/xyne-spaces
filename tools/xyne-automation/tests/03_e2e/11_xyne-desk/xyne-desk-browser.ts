@@ -159,6 +159,37 @@ function getSupportPage(): Locator {
   return testContext.activePage.locator("[data-testid='support-page']");
 }
 
+/**
+ * Reconnects a disconnected email Desk the way a user does: Desk settings, Connect, then the
+ * Google sign-in page (the Desk mock server's, pre-filled with the desk's address), Allow. The
+ * backend's real callback restores the source and sends the browser back to the channel.
+ */
+export async function reconnectDeskMailboxInBrowser(
+  channelAlias: string,
+  userAlias: string
+): Promise<void> {
+  const channelId = getStoredChannelId(channelAlias, userAlias);
+  const user = getStoredUser(userAlias);
+  const page = testContext.activePage;
+
+  await ensureBrowserAuthenticatedForDesk(userAlias);
+  const workspacePrefix = user.workspaceId ? `/${user.workspaceId}` : '';
+  await gotoDeskUrl(
+    `${config.dashboard.baseUrl}${workspacePrefix}/support/${channelId}?settings=open`
+  );
+
+  await clickWhenVisible(
+    page.locator('[data-ph-capture-attribute-track-id="desk_integration_reconnect"]')
+  );
+  await clickWhenVisible(page.locator('[data-testid="desk-mock-oauth-allow"]'));
+  await page.waitForURL(
+    (url) => url.searchParams.has('emailReconnected') || url.searchParams.has('emailError'),
+    { timeout: DESK_UI_TIMEOUT_MS }
+  );
+  const error = new URL(page.url()).searchParams.get('emailError');
+  assert.ok(!error, `Desk mailbox reconnect for "${channelAlias}" failed: ${error}`);
+}
+
 /** Opens a stored Desk channel, falling back to fresh auth and the channel list. */
 export async function openStoredDeskChannelUrl(
   channelAlias: string,

@@ -100,16 +100,16 @@ export function buildComposedMail(
 }
 
 /**
- * Deterministic Gmail Pub/Sub messages for `batchAlias`. The returned `mail`
+ * Deterministic Gmail messages for `batchAlias`. The returned `mail`
  * mirrors the first message so mail-level steps can reference the batch.
  */
 export function buildPubSubBatch(
   total: number,
   batchAlias: string
 ): { batch: PubSubBatch; messages: PubSubMessage[]; mail: MockDeskMailFixture } {
-  const historyId = String(Date.now());
+  const runId = buildRandomSuffix();
   const messages = Array.from({ length: total }, (_, index) => ({
-    messageId: `mock-pubsub-${batchAlias}-${historyId}-${index}`,
+    messageId: `mock-pubsub-${batchAlias}-${runId}-${index}`,
     threadId: `mock-pubsub-thread-${batchAlias}-${index}`,
     from: `bulk-customer-${index}@example.test`,
     // Batch alias in the subject keeps batches distinguishable across channels.
@@ -118,7 +118,7 @@ export function buildPubSubBatch(
   }));
   const firstMessage = messages[0];
   return {
-    batch: { messageIds: messages.map((message) => message.messageId), historyId },
+    batch: { messageIds: messages.map((message) => message.messageId) },
     messages,
     mail: buildMockMail(batchAlias, {
       subject: firstMessage.subject,

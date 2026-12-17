@@ -858,6 +858,9 @@ const envSchema = Joi.object({
   // Gmail API root for Desk mailboxes. Empty means Google's own (https://gmail.googleapis.com/).
   // The test stack points it at the Desk mock server (tools/xyne-automation/mock-server).
   GMAIL_API_BASE_URL: Joi.string().uri().allow('').default(''),
+  // Google OAuth (sign-in page, token, revoke) for Desk mailbox connects. Empty means Google's
+  // own (accounts.google.com, oauth2.googleapis.com). The test stack points it at the Desk mock server.
+  GOOGLE_OAUTH_BASE_URL: Joi.string().uri().allow('').default(''),
   // Notion OAuth app for "Import my Notion" (Migrations → Notion). Unset: that button reports
   // "not set up"; the integration-token import works without it.
   NOTION_CLIENT_ID: Joi.string().allow('').default(''),
@@ -1777,6 +1780,7 @@ export const config = {
     pubsubMaxDeliveryAttempts: envVars.GOOGLE_PUBSUB_MAX_DELIVERY_ATTEMPTS as number,
     pubsubPullMaxMessages: envVars.GOOGLE_PUBSUB_PULL_MAX_MESSAGES as number,
     gmailApiBaseUrl: envVars.GMAIL_API_BASE_URL as string,
+    oauthBaseUrl: envVars.GOOGLE_OAUTH_BASE_URL as string,
   },
   notion: {
     clientId: envVars.NOTION_CLIENT_ID as string,

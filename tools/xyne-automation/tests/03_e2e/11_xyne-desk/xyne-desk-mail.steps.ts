@@ -6,10 +6,13 @@ import {
   assertConversationId,
   assertFixture,
   assertStatus,
+  deliverMail,
   extractConversationId,
   fetchAndStoreDeskTicketDetails,
   fetchChannelTickets,
+  getChannelInbox,
   getStoredChannelId,
+  waitForIngestedConversation,
   withDevAuthenticatedApiContext,
 } from '@/tests/03_e2e/11_xyne-desk/xyne-desk-api';
 import { escapeRegExp } from '@/tests/03_e2e/11_xyne-desk/xyne-desk-browser';
@@ -30,7 +33,7 @@ import {
   assertValidUserAlias,
 } from '@/tests/shared/support/literal-validation';
 
-/** Posts a mock inbound event, then stores its conversation and ticket ids on the mail. */
+/** Posts a mock inbound Slack event, then stores its conversation and ticket ids on the mail. */
 async function injectMockDeskEvent(
   mailAlias: string,
   userAlias: string,
@@ -104,26 +107,23 @@ export default class XyneDeskMailSteps {
     mail.to = dlEmail;
     mail.channelAlias = channelAlias;
 
-    await injectMockDeskEvent(
-      mailAlias,
-      userAlias,
-      '/api/test/desk/incoming-email',
+    // The mail arrives in the desk's mailbox on the fake Gmail; the backend's poller reads
+    // it from there and ingests it like any other Gmail message.
+    await deliverMail(getChannelInbox(channelAlias), [
       {
-        channelId,
+        id: mail.messageId,
+        threadId: mail.threadId,
         from: mail.from,
         to: [dlEmail],
         cc: mail.cc ?? [],
-        bcc: mail.bcc ?? [],
         replyTo: mail.replyTo ?? [],
         subject: mail.subject,
         body: mail.body,
-        threadId: mail.threadId,
-        messageId: mail.messageId,
         attachments: mail.attachments ?? [],
       },
-      'Mock incoming Desk email injection',
-      'Expected incoming mail response to include conversationId.'
-    );
+    ]);
+    mail.conversationId = await waitForIngestedConversation(userAlias, channelId, mail);
+    await fetchAndStoreDeskTicketDetails(mailAlias);
   }
 
   @Step(

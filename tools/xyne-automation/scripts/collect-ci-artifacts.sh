@@ -38,6 +38,7 @@ SERVICES=(
   ysweet
   superposition
   backend
+  backend-worker
   dashboard
   xyne-automation
   transcription-agent
