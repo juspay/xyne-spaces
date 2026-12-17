@@ -43,6 +43,7 @@ const ChatScreen = ({ shouldStackThread = false }: ChatScreenProps): ReactElemen
     pathnameWithoutWorkspace.startsWith('/chat/bookmarks/') ||
     (pathnameWithoutWorkspace.startsWith('/chat/canvas') &&
       !pathnameWithoutWorkspace.startsWith('/chat/dir/canvas')) ||
+    pathnameWithoutWorkspace.startsWith('/chat/sheets') ||
     pathnameWithoutWorkspace.startsWith('/chat/dm');
   const { isWideScreen: measuredWideScreen, containerRef } = useResizablePanel({
     isMobile,
@@ -187,6 +188,7 @@ const ChatScreen = ({ shouldStackThread = false }: ChatScreenProps): ReactElemen
                   !pathnameWithoutWorkspace.startsWith('/chat/dm') &&
                     !pathnameWithoutWorkspace.startsWith('/chat/bookmarks') &&
                     !pathnameWithoutWorkspace.startsWith('/chat/canvas') &&
+                    !pathnameWithoutWorkspace.startsWith('/chat/sheets') &&
                     !pathnameWithoutWorkspace.startsWith('/chat/activity') &&
                     'border border-border bg-background',
                 )}

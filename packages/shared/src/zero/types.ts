@@ -552,6 +552,7 @@ export enum DashboardRole {
 export enum DocType {
   Canvas = 'Canvas',
   Quarto = 'Quarto',
+  Sheet = 'Sheet',
 }
 
 // @ts-ignore TS1294

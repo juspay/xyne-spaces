@@ -1,3 +1,9 @@
+# The sheets calculation engine: Rust compiled to WebAssembly. The crate has no dependencies.
+FROM rust:1.97.1-slim AS sheets-wasm
+RUN rustup target add wasm32-unknown-unknown
+COPY sheets/crates/engine /engine
+RUN cargo build --release --target wasm32-unknown-unknown --manifest-path /engine/Cargo.toml
+
 FROM node:22.23.4-slim AS builder
 
 RUN corepack enable && corepack prepare pnpm@10.15.0 --activate
@@ -50,6 +56,9 @@ COPY packages/xyne-claw-shared/src/text-refs.ts packages/xyne-claw-shared/src/te
 # and FlowRenderer.
 COPY packages/xyne-claw-shared/src/flow/card-runs.ts packages/xyne-claw-shared/src/flow/card-runs.ts
 COPY packages/xyne-claw-shared/src/flow/job-approval.ts packages/xyne-claw-shared/src/flow/job-approval.ts
+
+COPY sheets sheets/
+COPY --from=sheets-wasm /engine/target/wasm32-unknown-unknown/release/xyne_sheets_engine.wasm sheets/packages/engine-wasm/pkg/
 
 # Copy source code LAST to maximize caching
 COPY apps/dashboard apps/dashboard

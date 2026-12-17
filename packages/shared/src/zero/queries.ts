@@ -3531,9 +3531,9 @@ export const queries = defineQueries({
         .where('projectId', projectId)
         .where('channelId', 'IS', null);
 
-      if (!includeQuartoDocs) {
-        query = query.where('docType', DocType.Canvas);
-      }
+      query = includeQuartoDocs
+        ? query.where('docType', '!=', DocType.Sheet)
+        : query.where('docType', DocType.Canvas);
 
       query = applyArchiveFilter(query, { includeArchived, onlyArchived });
 
@@ -3562,9 +3562,9 @@ export const queries = defineQueries({
         ),
       );
 
-      if (!includeQuartoDocs) {
-        query = query.where('docType', DocType.Canvas);
-      }
+      query = includeQuartoDocs
+        ? query.where('docType', '!=', DocType.Sheet)
+        : query.where('docType', DocType.Canvas);
 
       query = applyArchiveFilter(query, { includeArchived, onlyArchived });
 
@@ -3845,9 +3845,9 @@ export const queries = defineQueries({
               )
           : zql.canvases.where('channelId', channelId as string);
 
-      if (!includeQuartoDocs) {
-        query = query.where('docType', DocType.Canvas);
-      }
+      query = includeQuartoDocs
+        ? query.where('docType', '!=', DocType.Sheet)
+        : query.where('docType', DocType.Canvas);
 
       query = applyArchiveFilter(query, { includeArchived, onlyArchived });
 
@@ -3966,6 +3966,8 @@ export const queries = defineQueries({
       limit: z.number(),
       start: z.object({ id: z.string(), updatedAt: z.number() }).nullable(),
       includeQuartoDocs: z.boolean().optional(),
+      // `Sheet`: the viewer's sheets instead of canvases.
+      docType: z.enum([DocType.Canvas, DocType.Sheet]).optional(),
       includeArchived: z.boolean().optional(),
       onlyArchived: z.boolean().optional(),
       direction: z.enum(['forward', 'backward']).optional(),
@@ -3991,9 +3993,12 @@ export const queries = defineQueries({
 
       query = applyCanvasCreatorFilter(query, ctx.userID, args);
 
-      if (!args.includeQuartoDocs) {
-        query = query.where('docType', DocType.Canvas);
-      }
+      query =
+        args.docType === DocType.Sheet
+          ? query.where('docType', DocType.Sheet)
+          : args.includeQuartoDocs
+            ? query.where('docType', '!=', DocType.Sheet)
+            : query.where('docType', DocType.Canvas);
 
       query = applyArchiveFilter(query, args);
 

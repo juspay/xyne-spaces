@@ -16,6 +16,7 @@ import { deleteCreatedCanvas, isCanvasRevConflict, writeCanvasRowContent } from 
 import { canvasContentRev, isCanvasMigrating } from '@xyne/shared/zero/mutators';
 import { DatabaseClient } from '@/database/client';
 import { validateYSweetAccess, validateYSweetAccessForNamedUser } from '@/bypassAcl/apiRouteServices';
+import { DocType } from '@xyne/shared';
 
 
 /**
@@ -57,7 +58,7 @@ function addYSweetPathIfNeeded(url: string): string {
   }
 }
 
-function processClientTokenUrls(
+export function processClientTokenUrls(
   clientToken: { baseUrl?: string; url?: string },
   req: UrlRequest
 ): void {
@@ -125,7 +126,7 @@ function processClientTokenUrls(
   }
 }
 
-type CanvasCaller = UrlRequest & { user: AuthenticatedUser | undefined; cookies: Readonly<Record<string, string | undefined>> };
+export type CanvasCaller = UrlRequest & { user: AuthenticatedUser | undefined; cookies: Readonly<Record<string, string | undefined>> };
 
 /**
  * Whether a canvas is keyed (encrypted, or migrating), by JSON path filters so only a migrating
@@ -204,6 +205,8 @@ async function openCanvas(body: OpenBody, caller: CanvasCaller) {
         error: 'Forbidden',
         message: 'Access denied'
       });
+    } else if (authResult.canvas.docType === DocType.Sheet) {
+      throw docTypeMismatch();
     }
 
     let migrating = migrate === true;
@@ -273,10 +276,16 @@ async function readCanvasContentKey(docId: string, caller: CanvasCaller): Promis
     if (!auth.canvas || !auth.hasAccess) {
       throw new ContractError(403, { error: 'Forbidden', message: 'Access denied' });
     }
+    if (auth.canvas.docType === DocType.Sheet) throw docTypeMismatch();
     return { canvasContentKey: await openKey(auth.canvas.id, false) };
   } catch (error) {
     throw keyError(error, 'canvasContentKey');
   }
+}
+
+/** A sheet opens only through /api/sheets/open, a canvas never through it. */
+export function docTypeMismatch(): ContractError {
+  return new ContractError(400, { error: 'Bad request', message: 'docType does not match the document', code: 'DOC_TYPE_MISMATCH' });
 }
 
 /**
@@ -321,7 +330,7 @@ async function pinLegacySv(canvasId: string, marker: CanvasMigratingMarker): Pro
   await writeCanvasRowContent(canvasId, { ...marker, legacySv, rev: rev + 1 }, rev);
 }
 
-function keyError(error: unknown, op: string): ContractError {
+export function keyError(error: unknown, op: string): ContractError {
   if (error instanceof ContractError) return error;
   logger.error(`[YSweet] ${op} failed:`, error);
   // Enc 503 TRANSIT_KEY_REQUIRED: this session registered no transit key.
