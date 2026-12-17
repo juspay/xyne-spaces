@@ -3,6 +3,7 @@ import { FormFieldType, sameFormEntityValue } from '@xyne/shared';
 import { UnreadableString } from '@xyne/spec';
 import { customFieldActivityRows } from '@/utils/customFieldActivity';
 import { asSealed, sameSealedText } from '@/utils/descriptionActivity';
+import { logger } from '@/utils/logger';
 
 const prisma = DatabaseClient.getInstance();
 
@@ -29,7 +30,7 @@ const formatCustomFieldValue = (value: unknown): string | null => {
   return serialized && serialized !== '{}' ? serialized : null;
 };
 
-export async function createTicketCustomFieldActivity(params: {
+type TicketCustomFieldActivityParams = {
   ticketId: string;
   fieldName: string;
   fieldType: FormFieldType;
@@ -38,7 +39,22 @@ export async function createTicketCustomFieldActivity(params: {
   updatedBy: string;
   timestamp?: Date;
   contextName?: string;
-}): Promise<void> {
+};
+
+/** Records a change that is already saved, so a failure is logged and the caller's other follow-ups still run. */
+export async function createTicketCustomFieldActivity(params: TicketCustomFieldActivityParams): Promise<void> {
+  try {
+    await writeTicketCustomFieldActivity(params);
+  } catch (error) {
+    logger.error('[TicketCustomFieldActivity] Custom field activity not recorded', {
+      ticketId: params.ticketId,
+      fieldName: params.fieldName,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
+async function writeTicketCustomFieldActivity(params: TicketCustomFieldActivityParams): Promise<void> {
   const { ticketId, fieldName, fieldType, oldValue, newValue, updatedBy, timestamp, contextName } = params;
   const before = oldValue instanceof UnreadableString ? oldValue : formatCustomFieldValue(oldValue);
   const after = newValue instanceof UnreadableString ? newValue : formatCustomFieldValue(newValue);

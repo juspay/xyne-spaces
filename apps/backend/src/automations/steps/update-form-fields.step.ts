@@ -70,19 +70,27 @@ export class UpdateFormFieldsStep extends BaseActionStep<
     if (updatedFields.length > 0) {
       const fieldValueMap = new Map(fieldPairs.map(f => [f.fieldName, f.value]));
       const workspaceId = context.automation.workspaceId;
-      const rows = await customFieldActivityRows(
-        [...fieldTypes].map(([fieldName, fieldType]) => ({
-          fieldName,
-          fieldType,
-          oldValue: null,
-          newValue: fieldValueMap.get(fieldName) ?? null,
-          isAutomation: true,
-        })),
-        workspaceId,
-      );
-      await prisma.ticketActivity.createMany({
-        data: rows.map(row => ({ ticketId, updatedBy: context.automation.createdById, workspaceId, ...row })),
-      });
+      // The fields are already saved: a failure here must not fail the step.
+      try {
+        const rows = await customFieldActivityRows(
+          [...fieldTypes].map(([fieldName, fieldType]) => ({
+            fieldName,
+            fieldType,
+            oldValue: null,
+            newValue: fieldValueMap.get(fieldName) ?? null,
+            isAutomation: true,
+          })),
+          workspaceId,
+        );
+        await prisma.ticketActivity.createMany({
+          data: rows.map(row => ({ ticketId, updatedBy: context.automation.createdById, workspaceId, ...row })),
+        });
+      } catch (error) {
+        logger.warn('[automations] UPDATE_FORM_FIELDS — activity not recorded', {
+          ticketId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
     }
 
     logger.info('[automations] UPDATE_FORM_FIELDS completed', {

@@ -45,7 +45,7 @@ for (const name of ['formEntityValue.upsertMany', 'nonLinear.transition']) {
 }
 
 test('upsertMany still refuses a value that appears twice', () => {
-  const value = { op: 'update', formEntityValueId: 'v1', newValue: [] };
+  const value = { op: 'update', formEntityValueId: 'v1' };
   const { schema } = mutatorContracts['formEntityValue.upsertMany'];
   const save = { entityId: 't1', entityType: 'TICKET', formId: 'form1', timestamp: 1, textValues: '{"v1":"Pune"}' };
   assert.ok(schema.parse({ ...save, values: [value] }).textValues instanceof UnreadableString);

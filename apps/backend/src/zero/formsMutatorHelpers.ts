@@ -447,10 +447,12 @@ export async function upsertManyFormEntityValues(
   textHashes: Readonly<Record<string, string>> = {},
 ): Promise<FormEntityValueWrite[]> {
   const { entityId, entityType, formId, timestamp, contextId, version, values, textValues } = args;
-  // A text that was cleared has no hash: its empty newValue clears the row.
   const textIds = Object.keys(textHashes);
   const sealed = textValues ? await splitJsonTexts(textValues, textIds, workspaceId) : [];
   const texts = new Map(sealed.map((textValue, i) => [textIds[i], { textValue, textHash: textHashes[textIds[i]] }]));
+  // Without a newValue the entry is a text one; one with no hash was cleared.
+  const valueOf = (id: string, newValue: string[] | undefined): { newValue: string[]; text?: FormEntityText } =>
+    newValue ? { newValue } : { newValue: [], text: texts.get(id) ?? { textValue: null, textHash: null } };
   const scope: FormEntityValueBatchScope = { entityId, entityType, formId, contextId };
 
   const writes: FormEntityValueWrite[] = [];
@@ -464,8 +466,7 @@ export async function upsertManyFormEntityValues(
         entityType,
         fieldId: value.fieldId,
         formId,
-        newValue: value.newValue,
-        text: texts.get(value.id),
+        ...valueOf(value.id, value.newValue),
         timestamp,
         contextId,
         version,
@@ -474,8 +475,7 @@ export async function upsertManyFormEntityValues(
         tx,
         {
           formEntityValueId: value.formEntityValueId,
-          newValue: value.newValue,
-          text: texts.get(value.formEntityValueId),
+          ...valueOf(value.formEntityValueId, value.newValue),
           updatedAt: timestamp,
           expectedValueUpdatedAt: value.expectedValueUpdatedAt,
         },

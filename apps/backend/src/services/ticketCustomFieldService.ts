@@ -728,11 +728,7 @@ export const syncCustomFieldValues = async (
     submitted: CustomFieldWritePayload['fieldValues'][number],
   ): boolean =>
     (stored.value as unknown) instanceof UnreadableString
-      ? sameStoredValue(
-          stored,
-          assertFormFieldType(definitions.get(submitted.fieldId)?.fieldType, submitted.fieldId),
-          submitted.value,
-        )
+      ? sameStoredValue(stored, submitted.value)
       : customFieldValuesEqual(stored.value, submitted.value);
 
   const changedFields: ChangedCustomField[] = customFieldValues.fieldValues.map(fieldValue => {

@@ -1,4 +1,4 @@
-import { FormFieldType, sameFormEntityValue, type FormEntityValueRead } from '@xyne/shared';
+import { sameFormEntityValue, type FormEntityValueRead } from '@xyne/shared';
 import { UnreadableString } from '@xyne/spec';
 import { setTextHashKey, textHash } from '@xyne/transform';
 import { config as appConfig } from '@/config/env';
@@ -27,12 +27,11 @@ export const textHashOrNull = (value: unknown): string | null => {
   return text.trim() === '' ? null : textHash(text);
 };
 
-/** Whether `value` is what is already stored. Text is compared by its hash, which ignores case. */
+/** Whether `value` is what is already stored. Sealed text is compared by its hash, which ignores case. */
 export const sameStoredValue = (
-  stored: { value: FormEntityValueRead; textHash: string | null },
-  fieldType: FormFieldType,
+  stored: { value: FormEntityValueRead | UnreadableString; textHash: string | null },
   value: unknown,
 ): boolean =>
-  fieldType === FormFieldType.STRING
+  stored.value instanceof UnreadableString
     ? stored.textHash === textHashOrNull(value)
     : sameFormEntityValue(stored.value, value);

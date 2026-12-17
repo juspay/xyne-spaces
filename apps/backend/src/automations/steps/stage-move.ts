@@ -469,7 +469,7 @@ function changedFields(
   );
   return values.flatMap((entry): ChangedCustomField[] => {
     const previous = previousByFieldId.get(entry.field.id);
-    if (previous && sameStoredValue(previous, entry.field.fieldType, entry.value)) return [];
+    if (previous && sameStoredValue(previous, entry.value)) return [];
     return [
       {
         fieldId: entry.field.id,

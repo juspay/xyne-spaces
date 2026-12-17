@@ -864,7 +864,7 @@ export const updateFormField = controller(api.apps.ticket.updateFormField, { che
       const newNorm = toTicketChangeValue(newValue);
       const isUnchanged =
         existing && (existing.value as unknown) instanceof UnreadableString
-          ? sameStoredValue(existing, field.fieldType, newValue)
+          ? sameStoredValue(existing, newValue)
           : prevNorm === newNorm;
       if (isUnchanged) {
         return { success: true as const, fieldName, ticketId };

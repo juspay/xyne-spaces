@@ -1,6 +1,7 @@
 jest.mock('@/config/env', () => ({ config: { formFieldTextHashKey: 'ab'.repeat(32) } }));
 
 import { FormFieldType } from '@xyne/shared';
+import { UnreadableString } from '@xyne/spec';
 import { formEntityValueTextHash, initTextHashKey, sameStoredValue } from '@/utils/formEntityValueHash';
 import { formValuesEqual, hashSubmittedText } from '../visitVersioning';
 
@@ -26,11 +27,17 @@ describe('comparing a submitted form with what is stored', () => {
     expect(formValuesEqual(hashSubmittedText({ Reason: '  ' }, types), {})).toBe(true);
   });
 
-  it('never reads stored text', () => {
-    const text = { value: 'not read', textHash: formEntityValueTextHash('Refund') };
-    expect(sameStoredValue(text, FormFieldType.STRING, 'REFUND')).toBe(true);
-    expect(sameStoredValue(text, FormFieldType.STRING, 'Delay')).toBe(false);
-    expect(sameStoredValue(text, FormFieldType.STRING, null)).toBe(false);
-    expect(sameStoredValue({ value: 5, textHash: null }, FormFieldType.NUMBER, 5)).toBe(true);
+  it('compares sealed text by its hash, without reading it', () => {
+    const text = { value: UnreadableString.make('ENC:v1|dek|x'), textHash: formEntityValueTextHash('Refund') };
+    expect(sameStoredValue(text, 'REFUND')).toBe(true);
+    expect(sameStoredValue(text, 'Delay')).toBe(false);
+    expect(sameStoredValue(text, null)).toBe(false);
+  });
+
+  it('sees a change of case only while the text is readable', () => {
+    const text = { value: 'Refund', textHash: formEntityValueTextHash('Refund') };
+    expect(sameStoredValue(text, 'Refund')).toBe(true);
+    expect(sameStoredValue(text, 'REFUND')).toBe(false);
+    expect(sameStoredValue({ value: 5, textHash: null }, 5)).toBe(true);
   });
 });

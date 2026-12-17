@@ -101,12 +101,12 @@ export const upsertManyFormEntityValuesBase = z
             op: z.literal('create'),
             id: z.string(),
             fieldId: z.string(),
-            newValue: z.array(z.string()),
+            newValue: z.array(z.string()).optional(),
           }),
           z.object({
             op: z.literal('update'),
             formEntityValueId: z.string(),
-            newValue: z.array(z.string()),
+            newValue: z.array(z.string()).optional(),
             expectedValueUpdatedAt: z.number().nullable().optional(),
           }),
         ]),
@@ -1639,7 +1639,8 @@ export const mutatorContracts = {
 
   /**
    * STRING fields' text is encrypted, so it is in textValues: one JSON object, row id to text ('' clears it).
-   * Every other type is in newValue.
+   * Every other type is in newValue, which a text entry leaves out: a server that doesn't know textValues
+   * then refuses the save instead of clearing the text.
    */
   'formEntityValue.upsertMany': defineRequestContract({
     sourceToDerived: { textValues: { textHashes: derive.textHashes } },

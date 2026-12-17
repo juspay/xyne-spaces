@@ -1,5 +1,6 @@
 import type { UnreadableString } from '@xyne/spec';
 import { matchKeywordsSafe } from '@/services/encryption/sealedBuilder';
+import { logger } from '@/utils/logger';
 import type { FormFieldChanges, FormFieldCondition, TicketChange } from './ticket-updated-schema';
 
 export type FormFieldTexts = Record<string, UnreadableString>;
@@ -36,7 +37,19 @@ export async function projectFormFieldTexts(
   });
   if (checks.length === 0) return rest;
   const matches = await Promise.all(
-    checks.map(({ fieldId, text, word }) => matchKeywordsSafe(text, new Map([[fieldId, [word]]]), { workspaceId })),
+    checks.map(async ({ fieldId, text, word }) => {
+      try {
+        return (await matchKeywordsSafe(text, new Map([[fieldId, [word]]]), { workspaceId })).size > 0;
+      } catch (error) {
+        // Not matched: the automation's other conditions still decide.
+        logger.warn('[automations] "contains" check on a text field failed', {
+          workspaceId,
+          fieldId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        return false;
+      }
+    }),
   );
-  return { ...rest, formFieldTextMatched: matches.some(match => match.size > 0) };
+  return { ...rest, formFieldTextMatched: matches.includes(true) };
 }

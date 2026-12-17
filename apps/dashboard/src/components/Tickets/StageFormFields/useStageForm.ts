@@ -34,11 +34,11 @@ export type PersistMode = 'save' | 'submit' | 'move' | 'review';
 
 /** One entry of a formEntityValue.upsertMany batch. */
 type FormEntityValueUpsert =
-  | { op: 'create'; id: string; fieldId: string; newValue: string[] }
+  | { op: 'create'; id: string; fieldId: string; newValue?: string[] }
   | {
       op: 'update';
       formEntityValueId: string;
-      newValue: string[];
+      newValue?: string[];
       expectedValueUpdatedAt: number | null;
     };
 
@@ -572,7 +572,7 @@ export const useStageForm = ({
             valueWrites.push({
               op: 'update',
               formEntityValueId: existingValueId,
-              newValue: isText ? [] : fieldValue,
+              ...(!isText && { newValue: fieldValue }),
               expectedValueUpdatedAt: values.find(v => v.id === existingValueId)?.updatedAt ?? null,
             });
           } else {
@@ -592,7 +592,7 @@ export const useStageForm = ({
               valueWrites.push({
                 op: 'update',
                 formEntityValueId: existingAtVersion.id,
-                newValue: isText ? [] : fieldValue,
+                ...(!isText && { newValue: fieldValue }),
                 expectedValueUpdatedAt: existingAtVersion.updatedAt ?? null,
               });
             } else {
@@ -603,7 +603,7 @@ export const useStageForm = ({
                 op: 'create',
                 id: formEntityValueId,
                 fieldId: field.id,
-                newValue: isText ? [] : fieldValue,
+                ...(!isText && { newValue: fieldValue }),
               });
             }
           }

@@ -436,7 +436,7 @@ export async function upsertManyFormEntityValues(
         entityType,
         fieldId: value.fieldId,
         formId,
-        newValue: newValueOf({ newValue: value.newValue, textValue: texts[value.id] }),
+        newValue: newValueOf({ newValue: value.newValue ?? [], textValue: texts[value.id] }),
         timestamp,
         contextId,
         version,
@@ -445,7 +445,7 @@ export async function upsertManyFormEntityValues(
         tx,
         {
           formEntityValueId: value.formEntityValueId,
-          newValue: newValueOf({ newValue: value.newValue, textValue: texts[value.formEntityValueId] }),
+          newValue: newValueOf({ newValue: value.newValue ?? [], textValue: texts[value.formEntityValueId] }),
           updatedAt: timestamp,
           expectedValueUpdatedAt: value.expectedValueUpdatedAt,
         },

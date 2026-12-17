@@ -46,6 +46,14 @@ describe.each([
     expect(fired).toBe(matched);
   });
 
+  it('a failed check only makes its own condition not match', async () => {
+    matchKeywordsSafe.mockRejectedValue(new Error('service down'));
+    expect((await run(contains('reason', 'refund'))).fired).toBe(false);
+    const { formFieldConditions } = contains('reason', 'refund');
+    const changed = { fieldId: 'amount', match: 'changed' };
+    expect((await run({ formFieldConditions: [...formFieldConditions, changed] })).fired).toBe(true);
+  });
+
   it('matches any other field as before, without the encryption service', async () => {
     expect((await run(contains('amount', '50'))).fired).toBe(true);
     expect((await run(contains('amount', '7'))).fired).toBe(false);
