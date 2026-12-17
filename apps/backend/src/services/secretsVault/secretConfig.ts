@@ -10,9 +10,8 @@ import { githubToken, type SecretHandler } from '@xyne/secrets-vault';
  * the candidate value) live in the package itself and get imported
  * ready-to-use here — see packages/secrets-vault/src/handlers/. Only a
  * handler that has to call something private to this backend (e.g. an
- * internal singleton, like the encryption provider glue in
- * services/secretsVault/genericEncryptionAdapter.ts) would need its own file
- * in this app instead — none of the current entries need that.
+ * internal singleton) would need its own file in this app instead — none of
+ * the current entries need that.
  */
 export const secretConfig: Record<string, SecretHandler> = {
   'github-token': githubToken,

@@ -10,8 +10,11 @@ export interface VaultLogger {
 
 export interface SecretsVaultDeps {
   prisma: VaultPrismaClient;
-  encryptionAdapters: Record<EncryptionImpl, EncryptionAdapter>;
-  isGenericEncryptionEnabled: () => boolean;
+  /**
+   * Per implementation, its adapter. New versions are written with `custom`; `generic` (the
+   * encryption service) is gone, and a version stored with it no longer decrypts.
+   */
+  encryptionAdapters: Partial<Record<EncryptionImpl, EncryptionAdapter>>;
   cacheTtlMs?: number;
   /** Max distinct secret names held in the in-memory cache at once (LRU-evicted beyond this). Defaults to 100 — comfortably above any realistic secret count. */
   cacheMaxEntries?: number;
@@ -50,7 +53,7 @@ export function createSecretsVault(deps: SecretsVaultDeps) {
   const logger = deps.logger ?? console;
 
   function activeEncryptionImpl(): EncryptionImpl {
-    return deps.isGenericEncryptionEnabled() ? EncryptionImpl.GENERIC : EncryptionImpl.CUSTOM;
+    return EncryptionImpl.CUSTOM;
   }
 
   function adapterFor(impl: EncryptionImpl): EncryptionAdapter {

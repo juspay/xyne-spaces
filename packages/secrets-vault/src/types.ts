@@ -15,6 +15,7 @@
  * needed yet here since nothing external sets these three fields directly.
  */
 export enum EncryptionImpl {
+  /** The encryption service: no longer written or read (no adapter); kept as the value old rows hold. */
   GENERIC = 'generic',
   CUSTOM = 'custom',
 }
