@@ -14,7 +14,8 @@
 // option at the same path, so its fields are named as an object's are; a field unreadable in one
 // option and plaintext in another is a problem. An unreadableString() inside a record, any other
 // union, lazy or other type the list cannot name without "*" is a contract problem
-// (requestPathsOf's `problems`).
+// (requestPathsOf's `problems`), as is a field the list must name whose key is not a name
+// (letters, digits, _), such as "a.b" or "x-y". Keys under a field listed whole are never named.
 import { isUnreadableSchema } from './unreadable-string.js';
 
 /** A path as segments: names, and `[]` for every element of an array. */
@@ -111,6 +112,12 @@ export type RequestPaths = {
 };
 
 function walk(schema: unknown, path: string[], out: RequestPaths): void {
+  const key = path[path.length - 1]!;
+  if (key !== ARRAY && !NAME.test(key)) {
+    const parent = formatRequestPath(path.slice(0, -1));
+    out.problems.push(`${parent === '' ? '' : `${parent}: `}field "${key}" cannot be named in a manifest rule; use letters, digits and _`);
+    return;
+  }
   if (isUnreadableSchema(schema)) {
     out.unreadable.push(formatRequestPath(path));
     return;
