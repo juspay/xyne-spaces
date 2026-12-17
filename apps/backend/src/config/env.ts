@@ -855,6 +855,9 @@ const envSchema = Joi.object({
   GOOGLE_PUBSUB_MAX_DELIVERY_ATTEMPTS: Joi.number().integer().min(5).max(100).default(10),
   // Messages one subscriber holds unacked at a time.
   GOOGLE_PUBSUB_PULL_MAX_MESSAGES: Joi.number().integer().min(1).max(1000).default(16),
+  // Gmail API root for Desk mailboxes. Empty means Google's own (https://gmail.googleapis.com/).
+  // The test stack points it at the Desk mock server (tools/xyne-automation/mock-server).
+  GMAIL_API_BASE_URL: Joi.string().uri().allow('').default(''),
   // Notion OAuth app for "Import my Notion" (Migrations → Notion). Unset: that button reports
   // "not set up"; the integration-token import works without it.
   NOTION_CLIENT_ID: Joi.string().allow('').default(''),
@@ -1773,6 +1776,7 @@ export const config = {
     pubsubDeadLetterTopic: envVars.GOOGLE_PUBSUB_DEAD_LETTER_TOPIC as string,
     pubsubMaxDeliveryAttempts: envVars.GOOGLE_PUBSUB_MAX_DELIVERY_ATTEMPTS as number,
     pubsubPullMaxMessages: envVars.GOOGLE_PUBSUB_PULL_MAX_MESSAGES as number,
+    gmailApiBaseUrl: envVars.GMAIL_API_BASE_URL as string,
   },
   notion: {
     clientId: envVars.NOTION_CLIENT_ID as string,

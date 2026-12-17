@@ -1,0 +1,6 @@
+{
+  "name": "@xyne/desk-mock-server",
+  "private": true,
+  "description": "Fake mail provider APIs for the Xyne Desk automation suite. Runs as its own container in docker-compose.test.yml.",
+  "type": "module"
+}

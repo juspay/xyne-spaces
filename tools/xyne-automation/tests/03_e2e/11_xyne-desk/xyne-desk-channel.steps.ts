@@ -4,6 +4,7 @@ import { getStoredUser } from '@/fixtures/fixture-helpers';
 import {
   assertStatus,
   buildDeskMailboxEmail,
+  clearSentMailsFrom,
   connectMockDeskChannelSource,
   createDeskChannelViaApi,
   disconnectDeskChannelSource,
@@ -77,12 +78,9 @@ export default class XyneDeskChannelSteps {
   public async clearMockDeskSentMails(channelAlias: string, userAlias: string): Promise<void> {
     assertValidChannelAlias(channelAlias);
     assertValidUserAlias(userAlias);
-    const channelId = getStoredChannelId(channelAlias, userAlias);
-
-    const response = await withDevAuthenticatedApiContext(userAlias, (apiContext) =>
-      apiContext.delete(`/api/test/desk/sent-mails?channelId=${encodeURIComponent(channelId)}`)
-    );
-    await assertStatus(response, 'Mock Desk sent-mail reset');
+    const mailboxEmail = deskChannelDlEmails.get(channelAlias);
+    assert.ok(mailboxEmail, `Expected Desk channel "${channelAlias}" to have a mailbox address.`);
+    await clearSentMailsFrom(mailboxEmail);
   }
 
   @Step('setting Desk auto-merge <enabled> for channel <channelAlias> user <userAlias>')

@@ -137,6 +137,15 @@ interface NewEmailParams {
 
 // ─── Service ────────────────────────────────────────────────────────────────
 
+/**
+ * The Gmail API root when GMAIL_API_BASE_URL sets one (the test stack's Desk mock
+ * server); otherwise nothing, and googleapis uses Google's own.
+ */
+function gmailRootUrlOption(): { rootUrl?: string } {
+  const base = appConfig.google.gmailApiBaseUrl;
+  return base ? { rootUrl: base.endsWith('/') ? base : `${base}/` } : {};
+}
+
 export class GoogleService {
   private readonly oauth2Client: OAuth2Client;
   private readonly gmail: gmail_v1.Gmail;
@@ -162,7 +171,7 @@ export class GoogleService {
       });
     }
 
-    this.gmail = google.gmail({ version: 'v1', auth: this.oauth2Client as any });
+    this.gmail = google.gmail({ version: 'v1', auth: this.oauth2Client as any, ...gmailRootUrlOption() });
   }
 
   static fromEncryptedCredentials(encryptedCredentials: string, sourceId: string): GoogleService {
@@ -1155,7 +1164,7 @@ export class GoogleService {
       }
     });
 
-    const gmail = google.gmail({ version: 'v1', auth: oauth2Client as any });
+    const gmail = google.gmail({ version: 'v1', auth: oauth2Client as any, ...gmailRootUrlOption() });
 
     /** Sends a built `raw`: a plain one through the Gmail client, a sealed one as one whole value through the gateway. */
     const sendRaw = async (raw: string | UnreadableString, threadId?: string): Promise<{ id: string; threadId: string }> => {

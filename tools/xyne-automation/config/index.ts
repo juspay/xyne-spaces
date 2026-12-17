@@ -12,6 +12,8 @@ export interface ServiceConfig {
 export interface DeskConfig {
   mockDlEmail: string;
   mockSharedMailbox: string;
+  // The Desk mock server (mock-server/): the fake Gmail API the backend sends Desk mail to.
+  mockServerUrl: string;
 }
 
 export interface Config {
@@ -170,6 +172,10 @@ function getDeskConfig(): DeskConfig {
   return {
     mockDlEmail: process.env.DESK_MOCK_DL_EMAIL || 'support-dl@desk-mock.xyne.test',
     mockSharedMailbox: process.env.DESK_MOCK_SHARED_MAILBOX || 'support@desk-mock.xyne.test',
+    mockServerUrl: (process.env.DESK_MOCK_SERVER_URL || 'http://desk-mock-server:4010').replace(
+      /\/+$/,
+      ''
+    ),
   };
 }
 

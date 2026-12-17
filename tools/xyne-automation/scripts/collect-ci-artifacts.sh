@@ -32,6 +32,7 @@ SERVICES=(
   redis
   livekit
   fake-gcs
+  desk-mock-server
   sync-init
   sync-engine
   ysweet

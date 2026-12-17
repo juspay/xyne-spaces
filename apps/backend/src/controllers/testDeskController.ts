@@ -15,7 +15,7 @@ import { config } from '@/config/env';
 import { ContractError, controller } from '@/framework/api';
 import { encrypt } from '@/services/encryptionService';
 import { emailService } from '@/services/emailService';
-import { mockDeskMailService, type SentMailFilter } from '@/services/mockDeskMailService';
+import { mockDeskMailService } from '@/services/mockDeskMailService';
 import { externalSourceCore } from '@/integrations/core/core';
 import { ExternalSourcePlatform } from '@/integrations/core/types';
 import {
@@ -101,17 +101,6 @@ function requireWorkspaceUser(
   const userId = user?.id;
   if (!workspaceId || !userId) throw refuse(401, message);
   return { workspaceId, userId };
-}
-
-function getStringQueryParam(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
-}
-
-function getSentMailFilterFromQuery(query: { channelId?: unknown; conversationId?: unknown }): SentMailFilter {
-  return {
-    channelId: getStringQueryParam(query.channelId),
-    conversationId: getStringQueryParam(query.conversationId),
-  };
 }
 
 function asStringArray(value: unknown): string[] {
@@ -1091,37 +1080,6 @@ export const updateTicket = controller(api.test.desk.updateTicket, async ({ para
   return { success: true as const, ticket: updated };
 });
 
-export const sentMails = controller(api.test.desk.sentMails, async ({ query, user }) => {
-  requireMockDeskEnabled();
-  await requireWorkspaceDeskManager(user);
-
-  const filter = getSentMailFilterFromQuery(query);
-  const mails = mockDeskMailService.listSentMails(filter);
-  logger.info('[TestDesk] Mock sent mails listed', {
-    count: mails.length,
-    channelId: filter.channelId,
-    conversationId: filter.conversationId,
-  });
-  return { sentMails: mails };
-});
-
-export const resetSentMails = controller(api.test.desk.resetSentMails, async ({ query, user }) => {
-  requireMockDeskEnabled();
-  await requireWorkspaceDeskManager(user);
-
-  const filter = getSentMailFilterFromQuery(query);
-  if (!filter.channelId && !filter.conversationId) {
-    throw refuse(400, 'channelId or conversationId query parameter is required to reset mock Desk sent mails');
-  }
-
-  mockDeskMailService.reset(filter);
-  logger.info('[TestDesk] Mock sent mails reset', {
-    channelId: filter.channelId,
-    conversationId: filter.conversationId,
-  });
-  return { success: true as const };
-});
-
 export const resetMockDl = controller(api.test.desk.resetMockDl, async ({ user }) => {
   requireMockDeskEnabled();
   await requireWorkspaceDeskManager(user);
@@ -1220,8 +1178,6 @@ export const testDeskControllers = {
   bulkGmail,
   ticket,
   updateTicket,
-  sentMails,
-  resetSentMails,
   resetMockDl,
   createMockDl,
   addMockDlMember,
