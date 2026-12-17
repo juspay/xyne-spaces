@@ -1,5 +1,6 @@
 import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
+import { unreadableString } from '../../../core/unreadable-string.js';
 
 // ─── AI helpers (/ai/...): dashboard login. ─────────────────────────────────────────────
 // One LLM call each on the org's LiteLLM account. A broken body answers 400 `{ error }` with
@@ -27,6 +28,7 @@ export const ai = route('/ai', {
     body: z.object({
       query: z.string({ message: 'query is required and must be a string' }).trim().min(1, 'query cannot be empty'),
     }),
-    response: z.object({ rewrittenText: z.string() }),
+    // Sealed: the backend never reads the rewrite; it goes out re-encrypted for the caller.
+    response: z.object({ rewrittenText: unreadableString() }),
   },
 });

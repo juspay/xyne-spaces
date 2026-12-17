@@ -22,8 +22,11 @@ export const generateTicketTitle = controller(api.ai.generateTitle, { invalidReq
 
 /** POST /ai/rewrite-email: the desk composer's rewrite of a draft. */
 export const rewriteEmail = controller(api.ai.rewriteEmail, { invalidRequest }, async ({ body, user }) => {
+  // The rewrite is sealed under the login's workspace; the answer step re-encrypts it for the caller.
+  const workspaceId = user?.workspaceId;
+  if (!workspaceId) throw new ContractError(401, { error: 'User not authenticated' });
   try {
-    return await rewriteEmailText({ query: body.query }, { userId: user?.id });
+    return await rewriteEmailText({ query: body.query }, { userId: user.id, workspaceId });
   } catch (error) {
     logger.error('[AI] rewrite-email failed', { error: error instanceof Error ? error.message : error });
     throw new ContractError(500, { error: 'Failed to rewrite email', message: 'An unexpected error occurred. Please try again later.' });
