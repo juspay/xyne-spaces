@@ -593,7 +593,9 @@ export const openCanvasVersion = async <
   const { data } = await apiInstance.get<{ content: unknown }>(
     `/canvas/${version.canvasId}/versions/${version.id}/content`,
   );
-  return { ...version, content: await readCanvasBlocks(version.canvasId, data.content) };
+  // a sealed version comes as the blob's JSON, which the answer interceptor opened with the session's transit key.
+  const content = typeof data.content === 'string' ? (JSON.parse(data.content) as unknown) : data.content;
+  return { ...version, content: await readCanvasBlocks(version.canvasId, content) };
 };
 
 let headlessEditor: BlockNoteEditor | null = null;

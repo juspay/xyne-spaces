@@ -11,7 +11,7 @@ import { agentRequestRepository } from "../repositories/index.js";
 import { writeAuditLog } from "./audit.js";
 import { serviceAuthHeaders, serviceSigningConfigured } from "./service-assertion.js";
 import { isEncryptedBlob, type CanvasStoredContent } from "@xyne/shared/crypto/canvasBlob";
-import { decryptCanvasBlob } from "../services/canvasContent.js";
+import { clawLaneHeaders, decryptCanvasBlob, openLaneField, openSealedCanvasContent } from "../services/canvasContent.js";
 
 const log = createLogger("sdlc-repository-context");
 
@@ -141,8 +141,8 @@ function spacesServiceAuth(): { serviceSigner: (method: string, path: string) =>
   return { serviceSigner: (method, path) => serviceAuthHeaders("xyne-spaces", method, path), baseUrl: CONFIG.spacesInternalUrl };
 }
 
-/** Document: legacy markdown, or a content blob of a keyed canvas. */
-interface HubKnowledgeDocument { title: string; canvasId?: string; workspaceId?: string; markdown?: string; content?: CanvasStoredContent | null }
+/** Document: legacy markdown, or a content blob of a keyed canvas (live: as JSON, sealed to claw-auth's lane). */
+interface HubKnowledgeDocument { title: string; canvasId?: string; workspaceId?: string; markdown?: string; content?: CanvasStoredContent | string | null }
 
 export interface SdlcHubKnowledge {
   /** Pinned Knowledge Files, in full. */
@@ -159,7 +159,7 @@ export async function loadSdlcHubKnowledge(channelId: string, userId: string): P
   const response = (await spacesFetch(
     "/api/internal/sdlc/agent/hub-knowledge",
     // Runs at every SDLC run start, which the 30 s default would stall.
-    { method: "POST", body: JSON.stringify({ channelId, actorUserId: userId }), signal: AbortSignal.timeout(5_000) },
+    { method: "POST", headers: clawLaneHeaders(), body: JSON.stringify({ channelId, actorUserId: userId }), signal: AbortSignal.timeout(5_000) },
     auth,
   )) as Omit<Partial<SdlcHubKnowledge>, "documents"> & { documents?: HubKnowledgeDocument[] };
   return {
@@ -174,10 +174,12 @@ export async function loadSdlcHubKnowledge(channelId: string, userId: string): P
 async function openHubDocuments(documents: HubKnowledgeDocument[]): Promise<Array<{ title: string; markdown: string }>> {
   const opened = await Promise.all(
     documents.map(async (d) => {
-      if (!isEncryptedBlob(d.content)) return { title: d.title, markdown: d.markdown ?? "" };
-      if (!d.canvasId || !d.workspaceId) return null;
       try {
-        return { title: d.title, markdown: (await decryptCanvasBlob(d.workspaceId, d.canvasId, d.content)).markdown };
+        const title = openLaneField(d.title) as string;
+        const content = openSealedCanvasContent(d.content);
+        if (!isEncryptedBlob(content)) return { title, markdown: d.markdown ?? "" };
+        if (!d.canvasId || !d.workspaceId) return null;
+        return { title, markdown: (await decryptCanvasBlob(d.workspaceId, d.canvasId, content)).markdown };
       } catch (err) {
         log.warn("[sdlc-hub-knowledge] document decrypt failed", { canvasId: d.canvasId, error: errMsg(err) });
         return null;

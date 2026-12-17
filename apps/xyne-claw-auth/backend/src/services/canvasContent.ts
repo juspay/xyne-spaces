@@ -106,6 +106,47 @@ export async function getCanvasContentKey(workspaceId: string, canvasId: string)
   return openCanvasContentKeys(JSON.stringify({ canvasId, key }), canvasId);
 }
 
+/** Spaces' transit field: `ENC:v1|tk-<server key version>|base64(iv || ct || tag)`. */
+const TRANSIT_FIELD = /^ENC:v1\|tk-(\d{1,9})\|([A-Za-z0-9+/]+={0,2})$/;
+
+/** The header that asks Spaces to seal an answer to claw-auth's pinned key: the `claw` lane of its version. */
+export function clawLaneHeaders(): Record<string, string> {
+  const pin = pinnedKey();
+  return pin ? { "x-claw-transit-lane": String(pin.version) } : {};
+}
+
+/**
+ * A field Spaces sealed to claw-auth's lane, opened: key = HKDF-SHA256(ECDH, salt clientPoint‖serverPoint,
+ * info "transit/v1"), as encryption-rust's transit keys. Anything else comes back as it is.
+ */
+export function openLaneField(value: unknown): unknown {
+  const m = typeof value === "string" ? TRANSIT_FIELD.exec(value) : null;
+  const pin = pinnedKey();
+  if (!m || !pin) return value;
+  const serverPoint = pin.servers.get(Number(m[1]));
+  if (!serverPoint) throw new HttpError(502, `Encryption service key ${m[1]} is not pinned`);
+  const ecdh = createECDH("prime256v1");
+  ecdh.setPrivateKey(pin.privateKey);
+  const shared = ecdh.computeSecret(serverPoint);
+  const key = Buffer.from(hkdfSync("sha256", shared, Buffer.concat([pin.point, serverPoint]), Buffer.from("transit/v1"), 32));
+  shared.fill(0);
+  const raw = Buffer.from(m[2]!, "base64");
+  try {
+    const d = createDecipheriv("aes-256-gcm", key, raw.subarray(0, 12));
+    d.setAuthTag(raw.subarray(raw.length - 16));
+    return Buffer.concat([d.update(raw.subarray(12, raw.length - 16)), d.final()]).toString("utf8");
+  } finally {
+    key.fill(0);
+  }
+}
+
+/** A keyed canvas's content as Spaces answers a reader: the blob as JSON sealed to claw-auth's lane, `rev` beside it. */
+export function openSealedCanvasContent(content: unknown, rev?: number): CanvasBlob | null {
+  if (typeof content !== "string") return (content ?? null) as CanvasBlob | null;
+  const blob = JSON.parse(openLaneField(content) as string) as CanvasBlob;
+  return typeof rev === "number" ? { ...blob, rev } : blob;
+}
+
 const noKey = (): HttpError => new HttpError(409, "Canvas is encrypted but no key is available", "CANVAS_KEY_NOT_FOUND");
 
 export async function decryptCanvasBlob(
@@ -182,13 +223,15 @@ interface BackendCanvas {
   title: string;
   url: string;
   content: CanvasBlob | null;
+  /** Beside a sealed `content` (a string on the wire): a write's baseRev. */
+  rev?: number;
   /** Legacy plaintext only. */
   markdown?: string;
   /** forEdit: base64 Y-Sweet as-update, letter cipher when keyed. */
   state?: string;
 }
 
-async function backend<T>(path: string, actor: Actor, init: { method: "GET" | "POST"; body?: unknown } = { method: "GET" }): Promise<T> {
+async function backend<T>(path: string, actor: Actor, init: { method: "GET" | "POST"; body?: unknown; lane?: boolean } = { method: "GET" }): Promise<T> {
   const url = new URL(path, `${CONFIG.spacesInternalUrl.replace(/\/+$/, "")}/`);
   if (actor === null) url.searchParams.set("as", "creator");
   const res = await internalFetch(
@@ -199,6 +242,7 @@ async function backend<T>(path: string, actor: Actor, init: { method: "GET" | "P
         "Content-Type": "application/json",
         ...serviceAuthHeaders("xyne-spaces", init.method, url.pathname),
         ...(actor ? { "x-user-id": actor } : {}),
+        ...(init.lane ? clawLaneHeaders() : {}),
       },
       ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
     },
@@ -209,6 +253,12 @@ async function backend<T>(path: string, actor: Actor, init: { method: "GET" | "P
     throw new HttpError(res.status < 500 ? res.status : 502, body.error ?? `Spaces ${path.split("?")[0]} answered ${res.status}`, body.code);
   }
   return (await res.json()) as T;
+}
+
+/** The content route, sealed to claw-auth's lane: `title` and `content` opened, the blob carrying its `rev` again. */
+async function readContent(path: string, actor: Actor): Promise<BackendCanvas> {
+  const c = await backend<BackendCanvas>(path, actor, { method: "GET", lane: true });
+  return { ...c, title: openLaneField(c.title) as string, content: openSealedCanvasContent(c.content, c.rev) };
 }
 
 function contentPath(canvasId: string, q: { versionId?: string | undefined; forEdit?: boolean; sdlc?: SdlcScope | undefined }): string {
@@ -230,7 +280,7 @@ function contentPath(canvasId: string, q: { versionId?: string | undefined; forE
 export interface CanvasMarkdown { id: string; title: string; markdown: string; url: string }
 
 export async function readCanvasMarkdown(canvasId: string, userId: string, versionId?: string): Promise<CanvasMarkdown> {
-  const c = await backend<BackendCanvas>(contentPath(canvasId, { versionId }), userId);
+  const c = await readContent(contentPath(canvasId, { versionId }), userId);
   // the blob's own markdown is the browser's lossy export: the edit parses blocksToMarkdown's form.
   let markdown = c.markdown ?? "";
   if (isEncryptedBlob(c.content)) {
@@ -285,7 +335,7 @@ async function editCanvasOnce(
   next: (live: LiveCanvas) => Promise<string | null>,
   opts: EditOptions,
 ): Promise<EditResult> {
-  const c = await backend<BackendCanvas>(contentPath(canvasId, { forEdit: true, sdlc: opts.sdlc }), actor);
+  const c = await readContent(contentPath(canvasId, { forEdit: true, sdlc: opts.sdlc }), actor);
   // Asked even for a plaintext row: a keyed doc must never get a plaintext update.
   const keys = await getCanvasContentKey(c.workspaceId, c.id);
   if (!keys && isEncryptedBlob(c.content)) throw noKey();

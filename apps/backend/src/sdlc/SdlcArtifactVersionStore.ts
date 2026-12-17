@@ -10,7 +10,6 @@ import { DatabaseClient } from '@/database/client';
 import { AppError } from '@/middleware/errorHandler';
 import { isEncryptedBlob } from '@xyne/shared/crypto/canvasBlob';
 import { readCanvasContent } from '@/utils/canvasContentWriter';
-import { readCanvasVersionContent } from '@/services/canvasVersions';
 import { convertBlockNoteToMarkdown } from '@/services/canvasService';
 import type { BlockNoteBlock } from '@/types/blockNoteTypes';
 import { requireSdlcHubReader } from './sdlcChannelMembership';
@@ -133,9 +132,11 @@ export class SdlcArtifactVersionStore {
       select: { content: true },
     });
     if (!canvas) throw new AppError('SDLC artifact not found', 404);
-    // a keyed canvas goes out as its blob, with no hash of its plaintext.
+    // a keyed canvas: no content and no hash of its plaintext; Claw reads it through claw-auth, sealed to its own key.
+    const keyed = { artifact, markdown: null, content: null, encrypted: true };
+    if (isEncryptedBlob(canvas.content)) return keyed;
     const content = await readCanvasContent({ id: artifact.canvasId, content: canvas.content });
-    if (content.encrypted) return { artifact, markdown: null, content: content.blob };
+    if (content.encrypted) return keyed;
     const markdown = await convertBlockNoteToMarkdown(content.blocks);
     return {
       artifact,
@@ -191,10 +192,9 @@ export class SdlcArtifactVersionStore {
     });
     if (!version) throw new AppError('SDLC artifact version not found', 404);
     if (isEncryptedBlob(version.content)) {
-      version.content = (await readCanvasVersionContent(input.workspaceId, artifact.canvasId, version.id)) as typeof version.content;
       const summary: Partial<ReturnType<typeof versionSummary>> = versionSummary(version);
       delete summary.contentHash;
-      return { artifact, version: { ...summary, markdown: null, content: version.content } };
+      return { artifact, version: { ...summary, markdown: null, content: null, encrypted: true } };
     }
     const blocks = Array.isArray(version.content)
       ? version.content as unknown as BlockNoteBlock[]

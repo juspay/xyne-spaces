@@ -113,7 +113,21 @@ export function transitCaller(req: Request): TransitCaller {
   if (req.proxyClient) {
     return { proxyClient: req.proxyClient };
   }
-  return req.authToken ? { authToken: req.authToken } : {};
+  if (req.authToken) return { authToken: req.authToken };
+  // a service call with no session (claw-auth on the internal routes) may name Claw's lane: the answer is sealed to that key.
+  const lane = clawTransitLane(req);
+  return lane ? { proxyClient: lane } : {};
+}
+
+const CLAW_TRANSIT_LANE_HEADER = 'x-claw-transit-lane';
+
+/**
+ * A Claw lane a request asks for (`x-claw-transit-lane: <version>`): its answer is encrypted to that pinned Claw key
+ * (encryption-rust `proxyClient: { role: "claw" }`). An agent's request names the data plane's, claw-auth its own.
+ */
+export function clawTransitLane(req: Request): Request['proxyClient'] {
+  const lane = req.headers[CLAW_TRANSIT_LANE_HEADER];
+  return typeof lane === 'string' && /^\d{1,9}$/.test(lane) ? { role: 'claw', version: Number(lane) } : undefined;
 }
 
 // DISABLED: route removed (/api/sdk); kept for reference. Re-enable by uncommenting.

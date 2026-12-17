@@ -197,16 +197,26 @@ async function writeOnce(
 }
 
 export type CanvasContent = { encrypted: true; blob: CanvasBlob } | { encrypted: false; blocks: BlockNoteBlock[] };
+/**
+ * For an answer to a reader (`forReader`): a live read is the blob as JSON under the canvas's store key, which the
+ * answer step seals to that reader, and `rev` comes beside it. A fallback (the row's blob, a markdown reply) is the blob.
+ */
+export type ReaderCanvasContent = { encrypted: true; blob: CanvasBlob | string; rev?: number } | { encrypted: false; blocks: BlockNoteBlock[] };
+type ReadableCanvas = { id: string; workspaceId?: string | null; content: CanvasStoredContent | ReadonlyJSONValue; isCollaborative?: boolean | null };
+type ReadOptions = { strict?: boolean; forReader?: boolean };
 
 /**
  * reader, never keyed plaintext. A keyed canvas is its live doc sealed by Enc (a markdown reply the browser has not
  * applied yet is newer than the doc). `_migrating` → its legacy blocks. A legacy collaborative canvas (no key yet)
  * reads Y-Sweet, its DB JSON can be stale: there is no bulk refresh, it is migrated when an editor opens it.
  */
-export async function readCanvasContent(
-  canvas: { id: string; workspaceId?: string | null; content: CanvasStoredContent | ReadonlyJSONValue; isCollaborative?: boolean | null },
-  opts: { strict?: boolean } = {},
-): Promise<CanvasContent> {
+export async function readCanvasContent(canvas: ReadableCanvas, opts: { strict?: boolean; forReader: true }): Promise<ReaderCanvasContent>;
+export async function readCanvasContent(canvas: ReadableCanvas, opts?: { strict?: boolean }): Promise<CanvasContent>;
+export async function readCanvasContent(canvas: ReadableCanvas, opts: ReadOptions = {}): Promise<ReaderCanvasContent> {
+  return readContent(canvas, opts);
+}
+
+async function readContent(canvas: ReadableCanvas, opts: ReadOptions): Promise<ReaderCanvasContent> {
   const c = canvas.content;
   if (isEncryptedBlob(c)) return c.apply === 'markdown' ? { encrypted: true, blob: c } : readLiveDoc(canvas, c, opts);
   const dbBlocks = (Array.isArray(c) ? c : isCanvasMigrating(c) ? c.legacy ?? [] : []) as unknown as BlockNoteBlock[];
@@ -218,7 +228,7 @@ export async function readCanvasContent(
     // an editor may have started migrating it meanwhile: then the doc can hold cipher letters.
     const now = config.ysweet.contentEncryption ? await readCanvasRowForWrite(canvas.id) : null;
     if (now && isCanvasContentKeyed(now)) {
-      return readCanvasContent({ ...canvas, content: now.content }, opts);
+      return readContent({ ...canvas, content: now.content }, opts);
     }
     return { encrypted: false, blocks: live.length > 0 ? live : dbBlocks };
   }
@@ -226,13 +236,18 @@ export async function readCanvasContent(
 }
 
 /** Not strict: the row's last blob when Y-Sweet or Enc fails, as a legacy read falls back to the DB JSON. */
-async function readLiveDoc(canvas: { id: string; workspaceId?: string | null }, stored: CanvasBlob, opts: { strict?: boolean }): Promise<CanvasContent> {
+async function readLiveDoc(canvas: { id: string; workspaceId?: string | null }, stored: CanvasBlob, opts: ReadOptions): Promise<ReaderCanvasContent> {
   try {
     const workspaceId = canvas.workspaceId ?? (await resolveYSweetDocWorkspaceId(canvas.id));
     if (!workspaceId) throw new Error(`Canvas ${canvas.id} has no workspace`);
     const doc = Buffer.from(await ysweetGetAsUpdate(canvas.id)).toString('base64');
-    const { content } = await getEncryptionProvider().composeCanvas({ workspaceId, canvasId: canvas.id, template: 'canvasSealedYsweetDoc', inputs: { doc } });
+    const enc = getEncryptionProvider();
     // the row's rev: a writer sends it back as baseRev.
+    if (opts.forReader) {
+      const { content } = await enc.composeCanvas({ workspaceId, canvasId: canvas.id, template: 'canvasSealedYsweetDoc', answer: 'store', inputs: { doc } });
+      return { encrypted: true, blob: content, rev: stored.rev };
+    }
+    const { content } = await enc.composeCanvas({ workspaceId, canvasId: canvas.id, template: 'canvasSealedYsweetDoc', inputs: { doc } });
     return { encrypted: true, blob: { ...(content as CanvasBlob), rev: stored.rev } };
   } catch (error) {
     if (opts.strict) throw error;

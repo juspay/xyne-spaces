@@ -127,7 +127,10 @@ function contentError(error: unknown, op: string): ContractError {
   return new ContractError(500, { error: `Failed to ${op} canvas` });
 }
 
-/** GET /internal/canvas/:canvasId/content: the DB JSON as ciphertext (keyed) or markdown (legacy); `forEdit` adds the Y-Sweet state. */
+/**
+ * GET /internal/canvas/:canvasId/content: a keyed canvas's blob (as JSON under its store key, sealed to claw-auth's
+ * lane by the answer step) or markdown (legacy); `forEdit` adds the Y-Sweet state.
+ */
 export const internalCanvasContent = controller(api.internal.canvas.content, clawOptions, async ({ params, query, headers }) => 
   inCanvasWorkspace(params.canvasId, headers['x-user-id'], async () => {
   try {
@@ -140,7 +143,8 @@ export const internalCanvasContent = controller(api.internal.canvas.content, cla
       workspaceId: string;
       title: UnreadableString;
       url: string;
-      content: CanvasBlob | null;
+      content: CanvasBlob | string | null;
+      rev?: number;
       markdown?: string;
       state?: string;
     } = {
@@ -154,11 +158,11 @@ export const internalCanvasContent = controller(api.internal.canvas.content, cla
     if (versionId) {
       const content = await readCanvasVersionContent(canvas.workspaceId, canvas.id, versionId);
       if (content === null) throw new AppError('Canvas version not found', 404);
-      if (isEncryptedBlob(content)) reply.content = content;
+      if (typeof content === 'string' || isEncryptedBlob(content)) reply.content = content;
       else reply.markdown = await convertBlockNoteToMarkdown(Array.isArray(content) ? content : []);
     } else {
-      const content = await readCanvasContent(canvas, { strict: forEdit });
-      if (content.encrypted) reply.content = content.blob;
+      const content = await readCanvasContent(canvas, { strict: forEdit, forReader: true });
+      if (content.encrypted) Object.assign(reply, { content: content.blob, rev: content.rev });
       else reply.markdown = await convertBlockNoteToMarkdown(content.blocks);
     }
     if (forEdit) reply.state = Buffer.from(await ysweetGetAsUpdate(canvas.id)).toString('base64');

@@ -83,8 +83,8 @@ export const canvasMarkdownUpdate = controller(api.canvas.updateMarkdown, async 
 /** A canvas read or update's answer: the canvas (200), or a refusal's status and error. */
 export type CanvasAnswer<T> = { status: 200; body: T } | { status: 400 | 403 | 404 | 409 | 500 | 503; body: { error: string; code?: string } };
 
-/** A keyed canvas for a transit session: the SDK opens `canvasContentKey` and the blob itself. */
-type SealedCanvas = { id: string; title: UnreadableString; url: string; content: CanvasBlob; canvasContentKey: string };
+/** A keyed canvas for a transit session: the SDK opens `canvasContentKey` and the blob (JSON when read live) itself. */
+type SealedCanvas = { id: string; title: UnreadableString; url: string; content: CanvasBlob | string; rev?: number; canvasContentKey: string };
 
 /** Who acts on the canvas: the session user, or the internal route's `x-user-id`. */
 type CanvasActor = { id?: string; workspaceId?: string } | undefined;
@@ -126,13 +126,13 @@ export async function readCanvasAs(
     }
 
     if (isCanvasMigrating(canvas.content)) return { status: 409, body: CANVAS_MIGRATING };
-    const content = await readCanvasContent(canvas);
+    const content = await readCanvasContent(canvas, { forReader: true });
     if (content.encrypted && authToken) {
       const { wrappedKey } = await getEncryptionProvider().openCanvasContentKey({ workspaceId: canvas.workspaceId, canvasId: canvas.id, create: false, authToken });
       if (!wrappedKey) return { status: 409, body: CANVAS_ENCRYPTED };
       return {
         status: 200,
-        body: { id: canvas.id, title: canvas.title, url: getCanvasUrl(canvas.id, user?.workspaceId), content: content.blob, canvasContentKey: wrappedKey },
+        body: { id: canvas.id, title: canvas.title, url: getCanvasUrl(canvas.id, user?.workspaceId), content: content.blob, rev: content.rev, canvasContentKey: wrappedKey },
       };
     }
     if (content.encrypted || isCanvasContentKeyed(canvas)) {

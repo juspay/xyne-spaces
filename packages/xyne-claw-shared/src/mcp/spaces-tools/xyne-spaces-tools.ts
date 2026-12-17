@@ -4553,10 +4553,10 @@ const spacesSdlcReadArtifact = sdlcTool({
     const data = (await sdlcInternalFetch("/api/internal/sdlc/artifact-versions/current/read", {
       ...sdlcActor(args),
       ...pick(args, ["canvasId", "versionId"]),
-    }, ctx)) as { markdown?: string | null; content?: CanvasStoredContent | null; version?: { markdown?: string | null; content?: CanvasStoredContent | null } };
-    // A keyed canvas comes back as a blob; claw-auth re-reads it by id and decrypts.
+    }, ctx)) as { markdown?: string | null; content?: CanvasStoredContent | null; encrypted?: boolean; version?: { markdown?: string | null; content?: CanvasStoredContent | null; encrypted?: boolean } };
+    // A keyed canvas comes back `encrypted` (from an older backend, as a blob); claw-auth re-reads it by id and decrypts.
     const target = data.version ?? data;
-    if (isEncryptedBlob(target.content)) {
+    if (target.encrypted || isEncryptedBlob(target.content)) {
       const read = await clawAuthCanvas<{ markdown: string }>("read", {
         canvasId: args["canvasId"],
         userId: ctx.userId,
@@ -4564,6 +4564,7 @@ const spacesSdlcReadArtifact = sdlcTool({
       });
       target.markdown = read.markdown;
       delete target.content;
+      delete target.encrypted;
     }
     return ok(JSON.stringify(data));
   }),

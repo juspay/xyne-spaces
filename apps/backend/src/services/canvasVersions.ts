@@ -64,7 +64,10 @@ export async function syncCanvasVersionObject(workspaceId: string, canvasId: str
   }
 }
 
-/** A version's content (sealed blob, or plain blocks), or null when the version is not on this canvas. */
+/**
+ * A version's content for an answer to a reader: its GCS object as stored (a string the answer step seals to the
+ * reader), else the row (sealed blob, or plain blocks); null when the version is not on this canvas.
+ */
 export async function readCanvasVersionContent(workspaceId: string, canvasId: string, versionId: string): Promise<unknown> {
   const row = await DatabaseClient.getInstance().canvasVersion.findFirst({
     where: { id: versionId, canvasId },

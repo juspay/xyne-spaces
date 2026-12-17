@@ -15,7 +15,6 @@
  * Normal apps are unchanged.
  */
 import { randomUUID } from 'crypto';
-import type { Request } from 'express';
 import { z } from 'zod';
 import { UserStatus, UserType } from '@xyne/shared';
 import { db } from '@/database/client';
@@ -111,16 +110,3 @@ export async function verifyAgentAppToken(token: string): Promise<AgentInstall |
   return install && install.installedAppId === iid ? install : null;
 }
 
-/** claw-auth's Spaces connectors ask for Claw's data plane's transit lane with this header. */
-const CLAW_TRANSIT_LANE_HEADER = 'x-claw-transit-lane';
-const TransitLane = z.string().regex(/^\d{1,9}$/).transform(Number);
-
-/**
- * An agent's request may ask for the data plane's lane: the reply is encrypted to the data plane's
- * pinned key (encryption-rust `proxyClient: { role: "claw" }`), and claw-auth, which relays it,
- * can't read it. Only an agent app token can ask.
- */
-export function clawTransitLane(req: Request): Request['proxyClient'] {
-  const lane = TransitLane.safeParse(req.headers[CLAW_TRANSIT_LANE_HEADER]);
-  return lane.success ? { role: 'claw', version: lane.data } : undefined;
-}
