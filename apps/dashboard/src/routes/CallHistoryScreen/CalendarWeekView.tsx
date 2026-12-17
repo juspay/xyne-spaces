@@ -710,8 +710,6 @@ const CalendarWeekView = ({
                               delayDuration={300}
                               side='top'
                               sideOffset={6}
-                              avoidCollisions
-                              collisionPadding={8}
                               content={
                                 <div className='flex flex-col gap-0.5'>
                                   <span className='font-medium'>{title ?? 'Busy'}</span>

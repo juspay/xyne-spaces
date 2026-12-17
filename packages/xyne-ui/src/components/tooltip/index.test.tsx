@@ -5,10 +5,10 @@ import { describe, expect, it } from "vitest"
 import { Tooltip, TooltipProvider, TooltipTrigger } from "."
 
 // tooltip/index.tsx is shadcn's generated file with one Xyne edit (decided
-// 16 Dec 2026): TooltipContent also takes `positionerClassName`,
-// `collisionPadding`, `collisionAvoidance`, `showArrow` and `arrowClassName`,
-// so a host can raise a tooltip above a raised dialog and draw the few
-// popover-coloured ones. Every default is shadcn's. The popup only mounts in a
+// 16 Dec 2026): TooltipContent also takes `positionerClassName` and
+// `showArrow`, so a host can raise a tooltip above its raised popups and draw
+// the one popover-coloured tooltip without an arrow. Both are temporary (see
+// the README). Every default is shadcn's. The popup only mounts in a
 // browser (it sits in a portal), so these tests read the file for the classes
 // the dashboard depends on and render the trigger on the server.
 
@@ -69,10 +69,10 @@ describe("Tooltip (shadcn base-nova)", () => {
     expect(source).toContain('cn("isolate z-50", positionerClassName)')
   })
 
-  it("forwards collision props to the Positioner and arrowClassName to the arrow", () => {
-    expect(source).toContain("collisionPadding={collisionPadding}")
-    expect(source).toContain("collisionAvoidance={collisionAvoidance}")
-    expect(source).toContain("arrowClassName)")
+  it("takes no collision or arrow-class props: shadcn's positioning defaults apply", () => {
+    expect(source).not.toContain("collisionPadding")
+    expect(source).not.toContain("collisionAvoidance")
+    expect(source).not.toContain("arrowClassName")
   })
 
   it("reads no token through var()", () => {

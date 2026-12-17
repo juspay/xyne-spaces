@@ -129,7 +129,6 @@ export function ControlButton({
       content={tooltip ?? label}
       side='top'
       sideOffset={10}
-      collisionPadding={8}
       className={cn(
         'whitespace-normal text-center leading-snug',
         sizing.isFullView ? 'max-w-64' : 'max-w-44',

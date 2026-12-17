@@ -9,12 +9,11 @@ import { useOverlayZIndex } from '../../../contexts/OverlayZIndexContext';
 import { cn } from '../../../utils/classNames';
 
 /**
- * The stock tooltip sits 4px from its trigger; the Radix one this wrapper replaced
- * sat about 10px away (Radix adds the arrow's height to `sideOffset`). Every call
- * site's `sideOffset` is on top of that, so the swap changes nothing on screen.
- * Set it to 0 to take the package's spacing.
+ * The package's own gap between trigger and tooltip (shadcn's `sideOffset` default).
+ * Call sites wrote `sideOffset` as extra space on top of the default gap, so it is
+ * added here rather than replacing it.
  */
-const TOOLTIP_GAP = 10;
+const STOCK_GAP = 4;
 
 /** Above the dashboard's `z-50` dialogs and drawers, like the Radix tooltip it replaced. */
 const DEFAULT_Z_INDEX_CLASS = 'z-60';
@@ -37,16 +36,13 @@ export interface TooltipProps {
   providerProps?: unknown;
   side?: ContentProps['side'];
   align?: ContentProps['align'];
+  /** Extra space beyond the stock 4px gap. */
   sideOffset?: number;
   alignOffset?: number;
-  /** `false` lets the tooltip sit over its trigger instead of flipping or sliding. */
-  avoidCollisions?: boolean;
-  collisionPadding?: ContentProps['collisionPadding'];
+  /** Draw the arrow. Temporary: only the reaction chip turns it off, until it moves to a hover card. */
   showArrow?: boolean;
   /** Classes for the tooltip bubble, merged after the wrapper's `flex max-w-none text-balance`. */
   className?: string;
-  /** Classes for the arrow, for a bubble drawn in other colours. */
-  arrowClassName?: string;
   /**
    * Tailwind z-index class for the tooltip. Defaults to the enclosing
    * `OverlayZIndexContext` (Cmd+K raises it), then `z-60`.
@@ -105,11 +101,8 @@ export const Tooltip = ({
   align = 'center',
   sideOffset = 0,
   alignOffset,
-  avoidCollisions = true,
-  collisionPadding,
   showArrow = true,
   className,
-  arrowClassName,
   zIndexClassName,
   open,
   defaultOpen,
@@ -151,15 +144,10 @@ export const Tooltip = ({
       <TooltipContent
         {...(side !== undefined && { side })}
         align={align}
-        sideOffset={sideOffset + TOOLTIP_GAP}
+        sideOffset={sideOffset + STOCK_GAP}
         {...(alignOffset !== undefined && { alignOffset })}
-        {...(collisionPadding !== undefined && { collisionPadding })}
-        {...(!avoidCollisions && {
-          collisionAvoidance: { side: 'none', align: 'none', fallbackAxisSide: 'none' },
-        })}
         positionerClassName={zIndexClassName ?? overlayZIndex ?? DEFAULT_Z_INDEX_CLASS}
         showArrow={showArrow}
-        {...(arrowClassName !== undefined && { arrowClassName })}
         className={cn('flex max-w-none text-balance', className)}
       >
         {content}
