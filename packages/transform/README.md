@@ -33,7 +33,7 @@ Nothing else lives at the top of `src/`.
 | Stored md formats | `activityMetadataParser.ts` (reactions, replies, anchors), `linkPreviewParser.ts`, `messageFrontmatter.ts` |
 | Flow cards (FlowJSON) | `flowUI.ts` (types), `flowSchema.ts` (zod), `flowCardLabel.ts`, `slashCommandArtifact.ts`, `appCommandMessage.ts` |
 | Slack messages | `slack/`: Block Kit → HTML, Block Kit → flow card, mrkdwn, mentions. Used by the bot message builds; the backend imports it as `@xyne/transform/slack`. |
-| Email and calls | `mailMime.ts`, `callInvitation.ts`, `callInvitationIcs.ts` |
+| Email and calls | `mailMime.ts`, `callInvitation.ts`, `callInvitationIcs.ts`, `meetTranscript.ts` |
 | AI prompts | `llmPromptText.ts` |
 | Small helpers | `heic.ts`, `sdlc.ts`, `formEntityValueColumns.ts`, `json.ts` |
 | Compose only | `composeHelpers.ts` (pieces several builds share) |
