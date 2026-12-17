@@ -785,19 +785,6 @@ export async function runTools(sessionId: string, entries: RunToolsEntry[]): Pro
 }
 
 /**
- * Re-seal stored rows for another owner in the same org (an agent's self-clone): the vault
- * opens each under the transfer token's source and seals it for its target, inside the data
- * plane (paths under creds/mcp/ only). Returns the new ciphertext, or the vault's error, by path.
- */
-export async function resealCredentials(
-  transferToken: string,
-  items: Array<{ path: string; ciphertext: string }>,
-): Promise<Array<{ path: string; ciphertext: string } | { path: string; error: string }>> {
-  const Item = z.union([z.object({ path: z.string(), ciphertext: z.string().min(1) }), z.object({ path: z.string(), error: z.string() })]);
-  return (await call("/v1/credentials/reseal", { items }, z.object({ items: z.array(Item) }), { "x-claw-transfer-token": transferToken })).items;
-}
-
-/**
  * A Gmail API request with the person's Google connection (POST /v1/connections/proxy): the data
  * plane adds the bearer token. Only the Gmail inbox worker, under the person's delegation.
  */
