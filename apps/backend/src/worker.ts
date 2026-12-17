@@ -420,7 +420,8 @@ class WorkerService {
           void emitTagGenerated({
             sourceId: result.sourceId,
             sourceType: result.sourceType,
-            tags: result.tags.map(t => ({ category: t.tagCategory, tag: t.tag, reason: t.reason ?? null })),
+            // Tag.reason is sealed: not carried in the automation event (ids and names only).
+            tags: result.tags.map(t => ({ category: t.tagCategory, tag: t.tag, reason: null })),
           });
         });
       }

@@ -1,7 +1,7 @@
 // Every extractor: plaintext -> facts. runExtractors runs the ones a request names; the fact names
 // and output types are in @xyne/spec (core/extractors.ts). Helpers shared with compose and the
 // clients are in utils/.
-import { type ExtractorGroups, EXTRACTORS, type DerivedFacts, type ExtractorName, type ExtractorOutput, type FieldFacts, parseRequestPath } from '@xyne/spec';
+import { type ExtractorGroups, EXTRACTORS, TAG_FORMAT_REGEX, type DerivedFacts, type ExtractorName, type ExtractorOutput, type FieldFacts, parseRequestPath } from '@xyne/spec';
 import { bytesToHex, utf8ToBytes, hexToBytes } from '@noble/hashes/utils';
 import { isHeicAttachment } from './utils/heic.js';
 import { parseForwardedMessageXml } from './utils/forwardedMessage.js';
@@ -112,6 +112,7 @@ const EXTRACTOR_FNS: { [K in ExtractorName]: (g: Groups) => ExtractorOutput[K] }
   blockKitGroupIds: g => collectAllSlackGroupIds(blockKitPart(g.raw)),
   flowErrors: g => flowErrorsOf(g.raw),
   chosenId: g => extractChosenId(g.raw),
+  tagPicks: g => extractTagPicks(g.raw),
 };
 
 /**
@@ -757,6 +758,39 @@ export type DuplicateVerdict = { isDuplicate: boolean; duplicateTicketId: string
 export function extractChosenId(raw: string): string | null {
   const parsed = outermostJsonObject(raw);
   return parsed ? idShaped(parsed.id) : null;
+}
+
+/** One tag a tagging reply picked: where it is in `tags`, its names, and whether it gave a reason. */
+export type TagPick = { index: number; category: string; tag: string; hasReason: boolean };
+
+/** At most this many entries of a tagging reply are read. */
+const MAX_TAG_PICKS = 100;
+/** A longer category or tag name is not one. */
+const MAX_TAG_NAME_LENGTH = 100;
+
+/**
+ * A tagging reply (`{ tags: [{ category, tag, reason }] }`): per entry whose category and tag are
+ * tag names (lowercase, hyphen-separated, as the tag pipeline stores them), its index in `tags`,
+ * the two names and whether it has a reason. Null when there is no `tags` list. The backend
+ * keeps only the categories and tags its config allows.
+ */
+export function extractTagPicks(raw: string): TagPick[] | null {
+  const parsed = outermostJsonObject(raw);
+  if (!parsed || !Array.isArray(parsed.tags)) return null;
+  const tagName = (value: unknown): string | null => {
+    const name = typeof value === 'string' ? value.trim().toLowerCase() : '';
+    return name.length <= MAX_TAG_NAME_LENGTH && TAG_FORMAT_REGEX.test(name) ? name : null;
+  };
+  const picks: TagPick[] = [];
+  parsed.tags.slice(0, MAX_TAG_PICKS).forEach((entry: unknown, index) => {
+    if (!entry || typeof entry !== 'object') return;
+    const { category, tag, reason } = entry as Record<string, unknown>;
+    const categoryName = tagName(category);
+    const tagValue = tagName(tag);
+    if (!categoryName || !tagValue) return;
+    picks.push({ index, category: categoryName, tag: tagValue, hasReason: typeof reason === 'string' && reason.length > 0 });
+  });
+  return picks;
 }
 
 export function extractDuplicateVerdict(raw: string): DuplicateVerdict | null {

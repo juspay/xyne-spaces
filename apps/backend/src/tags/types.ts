@@ -17,7 +17,8 @@ export type CategoryConfig = z.infer<typeof CategoryConfigSchema>;
 
 export type TagsConfigShape = z.infer<typeof TagsConfigShapeSchema>;
 
-export type GeneratedTag = z.infer<typeof GeneratedTagSchema>;
+/** A generated tag. Its reason is plain text the backend wrote (Jev) or sealed (the LLM generator). */
+export type GeneratedTag = Omit<z.infer<typeof GeneratedTagSchema>, 'reason'> & { reason?: string | UnreadableString };
 
 export type GeneratorFn = (
   context: string | UnreadableString,

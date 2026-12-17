@@ -33,7 +33,8 @@ interface InsertTagRowData {
   tagCategory: string;
   tag: string;
   method: TagMethod;
-  reason?: string | null;
+  /** Tag.reason is sealed: plain text the backend wrote, or a sealed value written as it is. */
+  reason?: string | UnreadableString | null;
   createdBy?: string | null;
   updatedBy?: string | null;
 }

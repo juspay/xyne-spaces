@@ -111,6 +111,8 @@ export const GATEWAY_ANSWERS = {
   ticketDuplicate: aiAnswer('/internal/gateway-answers/ticket-duplicate', { duplicateVerdict: derive.duplicateVerdict }),
   /** Ticket board suggestion: the chosen board's id, one of the candidates sent. */
   ticketBoard: aiAnswer('/internal/gateway-answers/ticket-board', { chosenId: derive.chosenId }),
+  /** AI tag generation: the picked category and tag names; each reason is stored sealed (compose replyJsonText). */
+  tags: aiAnswer('/internal/gateway-answers/tags', { tagPicks: derive.tagPicks }),
 } as const;
 
 export type GatewayAnswerName = keyof typeof GATEWAY_ANSWERS;

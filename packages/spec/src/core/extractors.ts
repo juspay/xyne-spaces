@@ -69,6 +69,7 @@ export const EXTRACTORS = [
   'blockKitGroupIds',
   'flowErrors',
   'chosenId',
+  'tagPicks',
 ] as const;
 export type ExtractorName = (typeof EXTRACTORS)[number];
 
@@ -244,6 +245,12 @@ export interface ExtractorOutput {
   flowErrors: string[] | null;
   /** A model's pick among candidates the backend sent (`{ "id": … }`): the id when id-shaped, else null. */
   chosenId: string | null;
+  /**
+   * A tagging reply (`{ tags: [{ category, tag, reason }] }`): per well-formed entry, its place in
+   * `tags`, the category and tag names (lowercase, hyphen-separated), and whether it gave a reason.
+   * The reason itself stays sealed (compose `replyJsonText`).
+   */
+  tagPicks: { index: number; category: string; tag: string; hasReason: boolean }[] | null;
 }
 
 /** A ticket priority as an email subject's keywords give it. */
@@ -398,6 +405,7 @@ export const fieldFactsSchema: z.ZodType<FieldFacts> = z.object({
   blockKitGroupIds: z.array(z.string()).optional(),
   flowErrors: z.array(z.string()).nullable().optional(),
   chosenId: z.string().nullable().optional(),
+  tagPicks: z.array(z.object({ index: z.number(), category: z.string(), tag: z.string(), hasReason: z.boolean() })).nullable().optional(),
 });
 
 export const derivedFactsSchema: z.ZodType<DerivedFacts> = z.object({

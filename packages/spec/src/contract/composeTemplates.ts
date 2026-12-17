@@ -814,6 +814,19 @@ export const canvasSealedCallSummaryTemplate = declareComposeTemplate({
   }),
 });
 
+/**
+ * One text field of a model's JSON reply (its outermost JSON object), picked by `path`, e.g.
+ * `['tags', 2, 'reason']`: '' when the path is missing or not text. For a reply the backend holds
+ * sealed (chatCompletionUnreadable) and stores a part of, without reading it.
+ */
+export const replyJsonTextTemplate = declareComposeTemplate({
+  name: 'replyJsonText',
+  inputs: z.object({
+    reply: unreadableString(),
+    path: z.array(z.union([z.string(), z.number().int().nonnegative()])).min(1).max(8),
+  }),
+});
+
 /** Every compose template, by name: the names the encryption service and the transformer accept. */
 export const COMPOSE_TEMPLATES = {
   canvasSealedYsweetDoc: canvasSealedYsweetDocTemplate,
@@ -859,6 +872,7 @@ export const COMPOSE_TEMPLATES = {
   proactivityText: proactivityTextTemplate,
   promptText: promptTextTemplate,
   recapSummary: recapSummaryTemplate,
+  replyJsonText: replyJsonTextTemplate,
   summaryOutput: summaryOutputTemplate,
   unknownGroupMentions: unknownGroupMentionsTemplate,
   unknownGroupProbe: unknownGroupProbeTemplate,
