@@ -7,7 +7,6 @@ import { useSharedValue } from 'react-native-reanimated';
 import { useUniwind } from 'uniwind';
 
 import { CallDetailsSheet } from '@/src/components/call-log';
-import { InstantCallSheet } from '@/src/components/call/instant-call-sheet';
 import { ListEmptyState } from '@/src/components/ui/empty-state';
 import { ScrollToTopButton } from '@/src/components/ui/scroll-to-top-button';
 import { useFabClearance } from '@/src/features/quick-actions';
@@ -22,6 +21,7 @@ import { cn } from '@/src/utils/cn';
 import { mutators } from '@/src/zero/mutators';
 
 import { useCallsSurface } from '../hooks/use-calls-surface';
+import { openNewCallScreen } from '../open-new-call';
 import { useNow } from '../hooks/use-now';
 import { buildCallsList, type CallsFilter, type CallsListItem } from '../model/calls-list';
 import { CallRow } from './call-row';
@@ -99,13 +99,9 @@ export function CallsListView(): ReactElement {
 
   const [selectedCall, setSelectedCall] = useState<CallDisplayData | null>(null);
   const [isDetailsOpen, setIsDetailsOpen] = useState(false);
-  const [isNewCallOpen, setIsNewCallOpen] = useState(false);
-  // The tray mounts on first open, not with the tab.
-  const [hasOpenedNewCall, setHasOpenedNewCall] = useState(false);
   const openNewCall = useCallback(() => {
-    setHasOpenedNewCall(true);
-    setIsNewCallOpen(true);
-  }, []);
+    openNewCallScreen(router);
+  }, [router]);
 
   // A finished call opens its detail screen (summary, transcript, recording);
   // a live or scheduled one opens the sheet with Join and its link.
@@ -233,10 +229,6 @@ export function CallsListView(): ReactElement {
         contentContainerStyle={{ paddingTop: headerHeight, paddingBottom: bottomInset }}
       />
       <ScrollToTopButton offset={scrollOffset} onPress={scrollToTop} topInset={headerHeight} />
-
-      {hasOpenedNewCall ? (
-        <InstantCallSheet isOpen={isNewCallOpen} onClose={() => setIsNewCallOpen(false)} />
-      ) : null}
 
       {selectedCall ? (
         <CallDetailsSheet

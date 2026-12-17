@@ -1,4 +1,4 @@
-import { ArrowRight, Check } from 'lucide-react-native';
+import { ArrowRight, Check, Phone } from 'lucide-react-native';
 import { type ReactElement } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet } from 'react-native';
 import { KeyboardStickyView } from 'react-native-keyboard-controller';
@@ -31,8 +31,8 @@ const PRESS_SPRING = { damping: 18, stiffness: 320, mass: 0.6 } satisfies WithSp
 const ICON_ENTER = FadeIn.duration(DURATION.fast);
 
 type StepButtonProps = {
-  /** `next` moves on through the flow; `done` finishes it. */
-  icon: 'next' | 'done';
+  /** `next` moves on through the flow; `done` finishes it; `call` finishes it by ringing. */
+  icon: 'next' | 'done' | 'call';
   accessibilityLabel: string;
   onPress: () => void;
   /** Working: a spinner in place of the icon, and presses ignored. */
@@ -61,7 +61,7 @@ export function StepButton({
     transform: [{ scale: 1 - (1 - PRESSED_SCALE) * pressed.get() }],
   }));
 
-  const Icon = icon === 'next' ? ArrowRight : Check;
+  const Icon = icon === 'next' ? ArrowRight : icon === 'call' ? Phone : Check;
 
   return (
     <KeyboardStickyView
