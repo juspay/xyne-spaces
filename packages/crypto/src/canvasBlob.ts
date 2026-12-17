@@ -1,16 +1,15 @@
 import * as Y from 'yjs';
 import type { ReadonlyJSONObject } from '@rocicorp/zero';
 import type { CanvasContentKeys } from './canvasKeys.js';
-import { fromBase64, toBase64 } from './keyring.js';
+import { unavailable } from './unavailable.js';
 
-/** envelope. `stateHash`, `contentHash` and `apply` sit outside the AES-GCM data. */
+/** An encrypted canvas content envelope. Never produced in this build. */
 export type CanvasBlob = {
   _enc: 'v1';
-  /** @deprecated always 1 and never read: a canvas key has no versions. Kept because stored blobs carry it. */
+  /** @deprecated always 1 and never read. Kept because stored blobs carry it. */
   keyVersion?: number;
   data: string;
   stateHash?: string;
-  /** keyed HMAC of the blocks alone (`JSON.stringify(blocks)`): browser and server markdown differ. */
   contentHash?: string;
   apply?: 'markdown';
   /** bumped by every DB write; a write sends the rev it read as `baseRev`. */
@@ -34,25 +33,17 @@ export type CanvasStoredContent = CanvasBlob | CanvasMigratingMarker | CanvasBlo
 export const canvasContentAad = (canvasId: string): string => `canvas-content/v1|${canvasId}`;
 export const canvasAnchorAad = (canvasId: string, threadId: string): string =>
   `canvas-anchor/v1|${canvasId}|${threadId}`;
-/** `id` is the item's index in Enc's call-summary compose answer, stored on the item. */
-export const canvasMarkedAad = (canvasId: string, id: number): string =>
-  `canvas-marked/v1|${canvasId}|${id}`;
-
-/** A search chunk carries no position (hits return a selection of chunks), so the AAD binds the canvas only. */
+export const canvasMarkedAad = (canvasId: string, id: number): string => `canvas-marked/v1|${canvasId}|${id}`;
 export const canvasChunkAad = (canvasId: string): string => `canvas-chunk/v1|${canvasId}`;
-/** A canvas search chunk as the vespa gateway stores it: `CC:v1|` + blob data. */
+/** Prefix of an encrypted canvas search chunk. */
 export const CANVAS_CHUNK_PREFIX = 'CC:v1|';
 
 export const isCanvasChunk = (v: unknown): v is string =>
   typeof v === 'string' && v.startsWith(CANVAS_CHUNK_PREFIX);
 
-export const openCanvasChunk = (keys: CanvasContentKeys, canvasId: string, chunk: string): Promise<string> =>
-  openBlob(keys, canvasChunkAad(canvasId), {
-    _enc: 'v1',
-    data: chunk.slice(CANVAS_CHUNK_PREFIX.length),
-  });
+export const openCanvasChunk = async (_keys: CanvasContentKeys, _canvasId: string, _chunk: string): Promise<string> =>
+  unavailable('openCanvasChunk');
 
-// Moved: @xyne/transform (utils/canonicalBlocks), which the compose templates also hash with.
 export { canonicalBlocks } from '@xyne/transform/utils/canonicalBlocks';
 
 export const isEncryptedBlob = (v: unknown): v is CanvasBlob =>
@@ -61,79 +52,44 @@ export const isEncryptedBlob = (v: unknown): v is CanvasBlob =>
 const hex = (b: ArrayBuffer): string =>
   Array.from(new Uint8Array(b), x => x.toString(16).padStart(2, '0')).join('');
 
-export async function sealBlob(
-  keys: CanvasContentKeys,
-  aad: string,
-  plaintext: string,
-): Promise<CanvasBlob> {
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ct = new Uint8Array(
-    await crypto.subtle.encrypt(
-      { name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(aad) },
-      keys.gcm,
-      new TextEncoder().encode(plaintext),
-    ),
-  );
-  const data = new Uint8Array(12 + ct.length);
-  data.set(iv, 0);
-  data.set(ct, 12);
-  return { _enc: 'v1', data: toBase64(data) };
+export async function sealBlob(_keys: CanvasContentKeys, _aad: string, _plaintext: string): Promise<CanvasBlob> {
+  return unavailable('sealBlob');
 }
 
-export async function openBlob(keys: CanvasContentKeys, aad: string, blob: CanvasBlob): Promise<string> {
-  if (!isEncryptedBlob(blob)) throw new Error('Canvas blob is not encrypted');
-  const b = fromBase64(blob.data);
-  const pt = await crypto.subtle.decrypt(
-    {
-      name: 'AES-GCM',
-      iv: b.slice(0, 12),
-      additionalData: new TextEncoder().encode(aad),
-    },
-    keys.gcm,
-    b.slice(12),
-  );
-  return new TextDecoder().decode(pt);
+export async function openBlob(_keys: CanvasContentKeys, _aad: string, _blob: CanvasBlob): Promise<string> {
+  return unavailable('openBlob');
 }
 
-/** hex HMAC-SHA256 under HKDF(CanvasContentKey, "canvas-hash/v1"). */
-export async function contentHash(keys: CanvasContentKeys, json: string): Promise<string> {
-  return hex(await crypto.subtle.sign('HMAC', keys.hmac, new TextEncoder().encode(json)));
+export async function contentHash(_keys: CanvasContentKeys, _json: string): Promise<string> {
+  return unavailable('contentHash');
 }
 
-/** a state vector alone misses delete-only edits, a snapshot does not. */
+/** SHA-256 of the doc's snapshot: a state vector alone misses delete-only edits, a snapshot does not. */
 export async function stateHash(doc: Y.Doc): Promise<string> {
   return hex(await crypto.subtle.digest('SHA-256', Y.encodeSnapshot(Y.snapshot(doc)).slice()));
 }
 
-/** plaintext of a canvas blob, the head and every version. `blocks` is null in a markdown reply (`apply: "markdown"`). */
+/** plaintext of a canvas blob. `blocks` is null in a markdown reply (`apply: "markdown"`). */
 export interface CanvasDbContent {
   v: 1;
   blocks: unknown[] | null;
   markdown: string;
 }
 
-const plaintextOf = (blocks: unknown[], markdown: string): string =>
-  JSON.stringify({ v: 1, blocks, markdown } satisfies CanvasDbContent);
-
 export async function sealCanvasContent(
-  keys: CanvasContentKeys,
-  canvasId: string,
-  blocks: unknown[],
-  markdown: string,
-  stateHash?: string,
+  _keys: CanvasContentKeys,
+  _canvasId: string,
+  _blocks: unknown[],
+  _markdown: string,
+  _stateHash?: string,
 ): Promise<CanvasBlob> {
-  const [blob, hash] = await Promise.all([
-    sealBlob(keys, canvasContentAad(canvasId), plaintextOf(blocks, markdown)),
-    contentHash(keys, JSON.stringify(blocks)),
-  ]);
-  return { ...blob, contentHash: hash, ...(stateHash ? { stateHash } : {}) };
+  return unavailable('sealCanvasContent');
 }
 
 export async function openCanvasContent(
-  keys: CanvasContentKeys,
-  canvasId: string,
-  blob: CanvasBlob,
+  _keys: CanvasContentKeys,
+  _canvasId: string,
+  _blob: CanvasBlob,
 ): Promise<CanvasDbContent> {
-  return JSON.parse(await openBlob(keys, canvasContentAad(canvasId), blob)) as CanvasDbContent;
+  return unavailable('openCanvasContent');
 }
-
