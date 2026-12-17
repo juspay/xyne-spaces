@@ -50,7 +50,7 @@ import { TextStrategy } from '../strategies/TextStrategy';
 import { getStorageService } from '@/services/storage';
 import { SafeStorageService } from '@/services/storage/safeStorageService';
 import { getEncryptionProvider } from '@/services/encryption/provider';
-import type { ExtractFileInput } from '@/services/encryption/types';
+import type { CanvasIndexChunksResult, ExtractFileInput } from '@/services/encryption/types';
 import { indexesBehindEncryption } from '@/services/encryption/transformForRecipient';
 import { composeIndexValues } from '@/services/encryption/sealedBuilder';
 import type { ProcessingResult } from '@/services/fileProcessor/types';
@@ -1080,6 +1080,23 @@ export const computeRecordingLabels = async (tagIds: readonly string[]): Promise
   return Array.from(new Set(tags.map(t => t.tag)));
 };
 
+/**
+ * A keyed canvas's chunks, behind encryption: the encryption service opens the content with the canvas key, has the
+ * transformer chunk it, and returns the chunks sealed to the Vespa gateway (hashed and embedded there) and under the
+ * canvas key (its chunks_enc). Neither the indexer nor the gateway needs the canvas key.
+ */
+async function keyedCanvasChunks(canvasId: string, content: CanvasBlob, workspaceId: string | undefined): Promise<CanvasIndexChunksResult> {
+  const version = config.vespa.gatewayTransitKeyVersion;
+  if (!version) {
+    throw new Error('VESPA_GATEWAY_TRANSIT_KEY_VERSION is not set, so a keyed canvas cannot be indexed');
+  }
+  if (!workspaceId) {
+    throw new Error(`canvas ${canvasId}: no workspace to open its content under`);
+  }
+  const input = { workspaceId, canvasId, content, proxyClient: { role: 'vespa-gateway' as const, version } };
+  return getEncryptionProvider().canvasIndexChunks(input);
+}
+
 export const mapCanvas = async (args: InsertValue<CanvasesSchema>, workspaceId?: string, orgId?: string): Promise<VespaFileDocument> => {
   // Get channel info if channelId exists
   let channelRef: string | undefined;
@@ -1124,6 +1141,15 @@ export const mapCanvas = async (args: InsertValue<CanvasesSchema>, workspaceId?:
     orgId
   );
 
+  // Behind encryption a keyed canvas goes as its chunks, sealed by the encryption service, not as its blob.
+  let canvasChunksSealed: string[] | undefined;
+  if (canvasContent && indexesBehindEncryption()) {
+    const sealed = await keyedCanvasChunks(args.id, canvasContent, effectiveWorkspaceId);
+    chunks = sealed.chunks;
+    canvasChunksSealed = sealed.sealedChunks;
+    canvasContent = undefined;
+  }
+
   return {
     docId: args.id,
     docType: VespaDocType.FILE,
@@ -1138,7 +1164,7 @@ export const mapCanvas = async (args: InsertValue<CanvasesSchema>, workspaceId?:
       lastEditedBy: args.lastEditedBy,
       lastEditedAt: args.lastEditedAt,
       docType: args.docType,
-      contentIndexed: chunks.length > 0 || Boolean(canvasContent)
+      contentIndexed: chunks.length > 0 || Boolean(canvasContent) || canvasChunksSealed !== undefined
     }),
     createdBy: args.createdBy,
     createdAt: toTimestamp(args.createdAt),
@@ -1157,6 +1183,7 @@ export const mapCanvas = async (args: InsertValue<CanvasesSchema>, workspaceId?:
     workspaceId: effectiveWorkspaceId,
     orgId: effectiveOrgId,
     ...(canvasContent ? { canvasContent } : {}),
+    ...(canvasChunksSealed ? { canvasChunksSealed } : {}),
   };
 };
 
