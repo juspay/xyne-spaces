@@ -7,6 +7,7 @@
  * and the SnackbarProvider for user feedback.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import {
   ShieldIcon,
   TrashIcon,
@@ -38,12 +39,11 @@ import { Dialog } from "./ui/Dialog";
 import { ConfirmDialog } from "./ui/ConfirmDialog";
 import { Menu, MenuItem } from "./ui/Menu";
 import { useSnackbar } from "./ui/Snackbar";
-import { SandboxReposTab } from "./SandboxReposTab";
-import { XyneColleagueTab } from "./XyneColleagueTab";
 import { extensionAdminTabs } from "./extensionAdminTabs";
 
 import {
   listAdminRoles,
+  checkIsOrgAdmin,
   grantAdmin,
   revokeAdmin,
   listAuditLogsPaged,
@@ -62,20 +62,12 @@ import {
   listAdminScheduledJobs,
   deleteScheduledJob,
   listMcpPublishRequests,
-  listGatewayRequests,
-  approveGatewayRequest,
-  rejectGatewayRequest,
   approveServerPublish,
   rejectServerPublish,
-  listMcpEditRequests,
-  approveServerEdit,
-  rejectServerEdit,
-  type McpEditRequest,
   listAdminMcpServers,
   getAdminMcpGlobalCreds,
   setAdminMcpGlobalCreds,
   deleteAdminMcpGlobalCreds,
-  setAdminMcpFallbackFlag,
   getCredentialFields,
   createSlackAgentApp,
   syncSlackAgentApp,
@@ -96,14 +88,13 @@ import {
   type AdminMcpGlobalCredsDetail,
   type SlackAgentStatus,
 } from "../../lib/api";
-import type { Agent, AgentLight, McpServer, CredentialField, GatewayServiceRequest } from "../../lib/types";
+import type { Agent, AgentLight, McpServer, CredentialField } from "../../lib/types";
 
 /* ── Types ─────────────────────────────────────────────────────────── */
 
 type TabKey =
   | "requests"
   | "connectors"
-  | "gatewayreqs"
   | "workflowreqs"
   | "agents"
   | "admins"
@@ -111,8 +102,6 @@ type TabKey =
   | "usage"
   | "scheduled"
   | "globalmcp"
-  | "sandboxrepos"
-  | "xynecolleague"
   | `ext:${string}`;
 
 interface Props {
@@ -132,6 +121,13 @@ export function AdminPageV3({ userId }: Props) {
   const { show: showSnackbar } = useSnackbar();
 
   const [tab, setTab] = useState<TabKey>("requests");
+  // Org admins also see the trust tabs (connector reviews, org connector credentials, admins); agent admins don't.
+  const [orgAdmin, setOrgAdmin] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    void checkIsOrgAdmin(userId).then((v) => { if (!cancelled) setOrgAdmin(v); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [userId]);
   const [allOrgs, setAllOrgs] = useState(false);
   const adminOrgScope: AdminOrgScope = allOrgs ? "all" : "org";
 
@@ -141,7 +137,6 @@ export function AdminPageV3({ userId }: Props) {
   const [searchEvalUsers, setSearchEvalUsers] = useState<AdminRole[]>([]);
   const [requests, setRequests] = useState<AgentRequestItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [newAdminId, setNewAdminId] = useState("");
   const [newSearchEvalUserId, setNewSearchEvalUserId] = useState("");
 
   /* MCP publish requests */
@@ -153,10 +148,6 @@ export function AdminPageV3({ userId }: Props) {
   const [workflowRejectNote, setWorkflowRejectNote] = useState("");
   const [mcpRejectingId, setMcpRejectingId] = useState<string | null>(null);
   const [mcpRejectNote, setMcpRejectNote] = useState("");
-  const [mcpEditRequests, setMcpEditRequests] = useState<McpEditRequest[]>([]);
-  const [mcpEditRequestsLoading, setMcpEditRequestsLoading] = useState(false);
-  const [mcpEditRejectingId, setMcpEditRejectingId] = useState<string | null>(null);
-  const [mcpEditRejectNote, setMcpEditRejectNote] = useState("");
 
   /* Audit logs */
   const AUDIT_PAGE_SIZE = 50;
@@ -197,7 +188,6 @@ export function AdminPageV3({ userId }: Props) {
   const [viewingLoading, setViewingLoading] = useState(false);
 
   /* Confirm dialogs */
-  const [revokeTarget, setRevokeTarget] = useState<AdminRole | null>(null);
   const [revokeSearchEvalTarget, setRevokeSearchEvalTarget] = useState<AdminRole | null>(null);
   const [promoteTarget, setPromoteTarget] = useState<AgentLight | null>(null);
   const [demoteTarget, setDemoteTarget] = useState<AgentLight | null>(null);
@@ -253,16 +243,12 @@ export function AdminPageV3({ userId }: Props) {
       .then((ids) => setSpacesRegistered(new Set(ids)))
       .catch((err) => console.warn("[admin] spaces registrations load error:", err));
     try {
-      const [a, r, sr, reqs] = await Promise.all([
+      const [a, reqs] = await Promise.all([
         // Admin panel: the full roster across all users (server enforces admin).
         listAgents(userId, true, adminOrgScope),
-        listAdminRoles(userId, adminOrgScope).catch(() => []),
-        listAdminRoles(userId, adminOrgScope, "SEARCH_EVAL_ACCESS").catch(() => []),
         listPendingRequests(userId, adminOrgScope).catch(() => []),
       ]);
       setAgents(a);
-      setAdmins(r);
-      setSearchEvalUsers(sr);
       setRequests(reqs);
     } catch (err) {
       console.error("[admin] load error:", err);
@@ -273,6 +259,23 @@ export function AdminPageV3({ userId }: Props) {
   }, [userId, adminOrgScope, showSnackbar]);
 
   useEffect(() => { load(); }, [load]);
+
+  // Admin roles are org-admin only (the server answers 403 to agent admins).
+  const loadRoles = useCallback(async () => {
+    if (!orgAdmin) {
+      setAdmins([]);
+      setSearchEvalUsers([]);
+      return;
+    }
+    const [r, sr] = await Promise.all([
+      listAdminRoles(userId, adminOrgScope, "CLAW_ADMIN").catch(() => []),
+      listAdminRoles(userId, adminOrgScope, "SEARCH_EVAL_ACCESS").catch(() => []),
+    ]);
+    setAdmins(r);
+    setSearchEvalUsers(sr);
+  }, [userId, adminOrgScope, orgAdmin]);
+
+  useEffect(() => { void loadRoles(); }, [loadRoles]);
 
   const loadSlackAgentStatuses = useCallback(async () => {
     setSlackStatusesReady(false);
@@ -355,71 +358,11 @@ export function AdminPageV3({ userId }: Props) {
     }
   }, [userId, showSnackbar]);
 
-  const loadMcpEditRequests = useCallback(async () => {
-    setMcpEditRequestsLoading(true);
-    try {
-      const rows = await listMcpEditRequests(userId);
-      setMcpEditRequests(rows);
-    } catch (err) {
-      console.error("[admin] mcp edit-requests load error:", err);
-      showSnackbar({ variant: "error", title: "Failed to load MCP edit requests" });
-    } finally {
-      setMcpEditRequestsLoading(false);
-    }
-  }, [userId, showSnackbar]);
-
   useEffect(() => {
     if (tab === "connectors") {
       loadMcpRequests();
-      loadMcpEditRequests();
     }
-  }, [tab, loadMcpRequests, loadMcpEditRequests]);
-
-  /* MCP Gateway registration requests */
-  const [gatewayRequests, setGatewayRequests] = useState<GatewayServiceRequest[]>([]);
-  const [gatewayRequestsLoading, setGatewayRequestsLoading] = useState(false);
-  const [gatewayActioningId, setGatewayActioningId] = useState<string | null>(null);
-
-  const loadGatewayRequests = useCallback(async () => {
-    setGatewayRequestsLoading(true);
-    try {
-      setGatewayRequests(await listGatewayRequests());
-    } catch (err) {
-      console.error("[admin] gateway registry requests load error:", err);
-      showSnackbar({ variant: "error", title: "Failed to load gateway requests" });
-    } finally {
-      setGatewayRequestsLoading(false);
-    }
-  }, [showSnackbar]);
-  // Load once on mount so the "Gateway Registry (n)" tab shows its count upfront
-  // (not only after the tab is clicked), plus refresh when the tab is opened.
-  useEffect(() => { void loadGatewayRequests(); }, [loadGatewayRequests]);
-  useEffect(() => { if (tab === "gatewayreqs") loadGatewayRequests(); }, [tab, loadGatewayRequests]);
-
-  const handleApproveGateway = async (id: string) => {
-    setGatewayActioningId(id);
-    try {
-      await approveGatewayRequest(id);
-      showSnackbar({ variant: "success", title: "Approved — service is now live" });
-      await loadGatewayRequests();
-    } catch (err) {
-      showSnackbar({ variant: "error", title: "Approve failed", description: err instanceof Error ? err.message : String(err) });
-    } finally {
-      setGatewayActioningId(null);
-    }
-  };
-  const handleRejectGateway = async (id: string) => {
-    setGatewayActioningId(id);
-    try {
-      await rejectGatewayRequest(id);
-      showSnackbar({ variant: "success", title: "Request rejected" });
-      await loadGatewayRequests();
-    } catch (err) {
-      showSnackbar({ variant: "error", title: "Reject failed", description: err instanceof Error ? err.message : String(err) });
-    } finally {
-      setGatewayActioningId(null);
-    }
-  };
+  }, [tab, loadMcpRequests]);
 
   const loadWorkflowRequests = useCallback(async () => {
     setWorkflowRequestsLoading(true);
@@ -519,7 +462,8 @@ export function AdminPageV3({ userId }: Props) {
 
   const handleApproveMcp = async (id: string) => {
     try {
-      await approveServerPublish(id, userId);
+      // The version on screen is the one reviewed; an edit since then makes the server refuse.
+      await approveServerPublish(id, userId, mcpRequests.find((s) => s.id === id)?.definitionUpdatedAt);
       showSnackbar({ variant: "success", title: "MCP connector approved" });
       loadMcpRequests();
     } catch (err) {
@@ -545,47 +489,7 @@ export function AdminPageV3({ userId }: Props) {
     }
   };
 
-  const handleApproveMcpEdit = async (id: string) => {
-    try {
-      await approveServerEdit(id, userId);
-      showSnackbar({ variant: "success", title: "MCP edit approved" });
-      loadMcpEditRequests();
-    } catch (err) {
-      showSnackbar({
-        variant: "error",
-        title: err instanceof Error ? err.message : "Failed to approve",
-      });
-    }
-  };
-
-  const handleRejectMcpEdit = async (id: string) => {
-    try {
-      await rejectServerEdit(id, userId, mcpEditRejectNote.trim() || undefined);
-      setMcpEditRejectingId(null);
-      setMcpEditRejectNote("");
-      showSnackbar({ variant: "success", title: "MCP edit rejected" });
-      loadMcpEditRequests();
-    } catch (err) {
-      showSnackbar({
-        variant: "error",
-        title: err instanceof Error ? err.message : "Failed to reject",
-      });
-    }
-  };
-
   /* ── Global MCP credentials handlers ───────────────────────────── */
-
-  const handleToggleFallback = async (server: AdminMcpServerSummary, allow: boolean) => {
-    try {
-      await setAdminMcpFallbackFlag(userId, server.type, allow);
-      loadGlobalMcpServers();
-    } catch (err) {
-      showSnackbar({
-        variant: "error",
-        title: err instanceof Error ? err.message : "Failed to update fallback setting",
-      });
-    }
-  };
 
   const handleOpenForm = useCallback(
     async (server: AdminMcpServerSummary) => {
@@ -713,44 +617,13 @@ export function AdminPageV3({ userId }: Props) {
 
   /* ── Admin role handlers ───────────────────────────────────────── */
 
-  const handleGrant = async () => {
-    if (!newAdminId.trim()) return;
-    try {
-      await grantAdmin(userId, newAdminId.trim());
-      showSnackbar({ variant: "success", title: "Admin granted" });
-      setNewAdminId("");
-      load();
-    } catch (err) {
-      showSnackbar({
-        variant: "error",
-        title: err instanceof Error ? err.message : "Failed to grant admin",
-      });
-    }
-  };
-
-  const confirmRevoke = async () => {
-    if (!revokeTarget) return;
-    try {
-      await revokeAdmin(userId, revokeTarget.userId);
-      showSnackbar({ variant: "success", title: "Admin revoked" });
-      load();
-    } catch (err) {
-      showSnackbar({
-        variant: "error",
-        title: err instanceof Error ? err.message : "Failed to revoke",
-      });
-    } finally {
-      setRevokeTarget(null);
-    }
-  };
-
   const handleGrantSearchEval = async () => {
     if (!newSearchEvalUserId.trim()) return;
     try {
       await grantAdmin(userId, newSearchEvalUserId.trim(), "SEARCH_EVAL_ACCESS");
       showSnackbar({ variant: "success", title: "Search Eval access granted" });
       setNewSearchEvalUserId("");
-      load();
+      void loadRoles();
     } catch (err) {
       showSnackbar({
         variant: "error",
@@ -764,7 +637,7 @@ export function AdminPageV3({ userId }: Props) {
     try {
       await revokeAdmin(userId, revokeSearchEvalTarget.userId, "SEARCH_EVAL_ACCESS");
       showSnackbar({ variant: "success", title: "Search Eval access revoked" });
-      load();
+      void loadRoles();
     } catch (err) {
       showSnackbar({
         variant: "error",
@@ -1174,20 +1047,17 @@ export function AdminPageV3({ userId }: Props) {
   const tabItems: TabItem<TabKey>[] = useMemo(
     () => [
       { id: "requests", label: requests.length > 0 ? `Requests (${requests.length})` : "Requests" },
-      { id: "connectors", label: (mcpRequests.length + mcpEditRequests.length) > 0 ? `MCP Publish (${mcpRequests.length + mcpEditRequests.length})` : "MCP Publish" },
-      { id: "gatewayreqs", label: gatewayRequests.length > 0 ? `Gateway Registry (${gatewayRequests.length})` : "Gateway Registry" },
+      ...(orgAdmin ? [{ id: "connectors" as const, label: mcpRequests.length > 0 ? `MCP Publish (${mcpRequests.length})` : "MCP Publish" }] : []),
       { id: "workflowreqs", label: workflowRequests.length > 0 ? `Workflow Requests (${workflowRequests.length})` : "Workflow Requests" },
       { id: "agents", label: `Agents (${agents.length})` },
-      { id: "admins", label: `Admins (${admins.length})` },
+      ...(orgAdmin ? [{ id: "admins" as const, label: `Admins (${admins.length})` }] : []),
       { id: "audit", label: auditTotal > 0 ? `Audit (${auditTotal})` : "Audit" },
       { id: "usage", label: "Usage" },
       { id: "scheduled", label: scheduledTotal > 0 ? `Scheduled (${scheduledTotal})` : "Scheduled" },
-      { id: "globalmcp", label: "Global MCP" },
-      { id: "sandboxrepos", label: "Sandbox Repos" },
-      { id: "xynecolleague", label: "Xyne Colleague" },
+      ...(orgAdmin ? [{ id: "globalmcp" as const, label: "Global MCP" }] : []),
       ...extensionAdminTabs.map((extensionTab): TabItem<TabKey> => ({ id: `ext:${extensionTab.id}`, label: extensionTab.label })),
     ],
-    [requests.length, mcpRequests.length, mcpEditRequests.length, gatewayRequests.length, workflowRequests.length, agents.length, admins.length, auditTotal, scheduledTotal],
+    [orgAdmin, requests.length, mcpRequests.length, workflowRequests.length, agents.length, admins.length, auditTotal, scheduledTotal],
   );
 
   /* ── Render ───────────────────────────────────────────────────── */
@@ -1295,56 +1165,7 @@ export function AdminPageV3({ userId }: Props) {
                     }}
                     onApprove={handleApproveMcp}
                     onConfirmReject={handleRejectMcp}
-                    editLoading={mcpEditRequestsLoading}
-                    editRequests={mcpEditRequests}
-                    editRejectingId={mcpEditRejectingId}
-                    editRejectNote={mcpEditRejectNote}
-                    onEditRejectNoteChange={setMcpEditRejectNote}
-                    onEditStartReject={(id) => {
-                      setMcpEditRejectingId(id);
-                      setMcpEditRejectNote("");
-                    }}
-                    onEditCancelReject={() => {
-                      setMcpEditRejectingId(null);
-                      setMcpEditRejectNote("");
-                    }}
-                    onEditApprove={handleApproveMcpEdit}
-                    onEditConfirmReject={handleRejectMcpEdit}
                   />
-                )}
-
-                {tab === "gatewayreqs" && (
-                  <div className="mx-auto w-full max-w-3xl px-[24px] py-4">
-                    {gatewayRequestsLoading ? (
-                      <p className="text-[13px] text-xyne-fg-secondary">Loading…</p>
-                    ) : gatewayRequests.length === 0 ? (
-                      <p className="text-[13px] text-xyne-fg-secondary">No pending gateway registration requests.</p>
-                    ) : (
-                      <div className="flex flex-col gap-2">
-                        {gatewayRequests.map((r) => (
-                          <div key={r.id} className="flex items-center justify-between rounded-lg border border-xyne-border bg-xyne-surface px-4 py-3">
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-2">
-                                <span className="truncate text-[14px] font-medium text-xyne-fg-primary">{r.serviceName}</span>
-                                <Badge label={`${r.toolCount} tool${r.toolCount === 1 ? "" : "s"}`} />
-                              </div>
-                              <p className="truncate text-[12px] text-xyne-fg-secondary">
-                                {r.backendId} · {r.backendUrl} · token {r.tokenEndpointUrl ?? "—"} · by {r.requestedByUserId}
-                              </p>
-                            </div>
-                            <div className="flex shrink-0 items-center gap-1">
-                              <Button variant="primary" size="sm" disabled={gatewayActioningId === r.id} onClick={() => void handleApproveGateway(r.id)}>
-                                {gatewayActioningId === r.id ? "…" : "Approve"}
-                              </Button>
-                              <Button variant="ghost" size="sm" disabled={gatewayActioningId === r.id} onClick={() => void handleRejectGateway(r.id)}>
-                                Reject
-                              </Button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
                 )}
 
                 {tab === "workflowreqs" && (
@@ -1391,14 +1212,10 @@ export function AdminPageV3({ userId }: Props) {
                   />
                 )}
 
-                {tab === "admins" && (
+                {tab === "admins" && orgAdmin && (
                   <AdminsTab
                     admins={admins}
                     currentUserId={userId}
-                    newAdminId={newAdminId}
-                    onNewAdminIdChange={setNewAdminId}
-                    onGrant={handleGrant}
-                    onRevoke={setRevokeTarget}
                     searchEvalUsers={searchEvalUsers}
                     newSearchEvalUserId={newSearchEvalUserId}
                     onNewSearchEvalUserIdChange={setNewSearchEvalUserId}
@@ -1480,8 +1297,6 @@ export function AdminPageV3({ userId }: Props) {
                   />
                 )}
 
-                {tab === "sandboxrepos" && <SandboxReposTab userId={userId} />}
-                {tab === "xynecolleague" && <XyneColleagueTab userId={userId} />}
                 {extensionAdminTabs.map((extensionTab) =>
                   tab === `ext:${extensionTab.id}` ? <extensionTab.Component key={extensionTab.id} userId={userId} /> : null,
                 )}
@@ -1495,7 +1310,6 @@ export function AdminPageV3({ userId }: Props) {
                     existingKeys={globalMcpExistingKeys}
                     formErrors={globalMcpFormErrors}
                     saving={globalMcpSaving}
-                    onToggleFallback={handleToggleFallback}
                     onOpenForm={handleOpenForm}
                     onCloseForm={handleCloseForm}
                     onFormChange={handleFormChange}
@@ -1652,19 +1466,6 @@ export function AdminPageV3({ userId }: Props) {
       </Dialog>
 
       {/* Confirms */}
-      <ConfirmDialog
-        open={Boolean(revokeTarget)}
-        onOpenChange={(open) => { if (!open) setRevokeTarget(null); }}
-        title="Revoke admin"
-        description={
-          revokeTarget
-            ? `Revoke CLAW_ADMIN from ${revokeTarget.user.name} (${revokeTarget.user.email})?`
-            : ""
-        }
-        confirmLabel="Revoke"
-        danger
-        onConfirm={confirmRevoke}
-      />
       <ConfirmDialog
         open={Boolean(revokeSearchEvalTarget)}
         onOpenChange={(open) => { if (!open) setRevokeSearchEvalTarget(null); }}
@@ -2116,15 +1917,6 @@ function ConnectorsTab({
   onCancelReject,
   onApprove,
   onConfirmReject,
-  editLoading,
-  editRequests,
-  editRejectingId,
-  editRejectNote,
-  onEditRejectNoteChange,
-  onEditStartReject,
-  onEditCancelReject,
-  onEditApprove,
-  onEditConfirmReject,
 }: {
   loading: boolean;
   mcpRequests: McpServer[];
@@ -2135,91 +1927,12 @@ function ConnectorsTab({
   onCancelReject: () => void;
   onApprove: (id: string) => void | Promise<void>;
   onConfirmReject: (id: string) => void | Promise<void>;
-  editLoading: boolean;
-  editRequests: McpEditRequest[];
-  editRejectingId: string | null;
-  editRejectNote: string;
-  onEditRejectNoteChange: (v: string) => void;
-  onEditStartReject: (id: string) => void;
-  onEditCancelReject: () => void;
-  onEditApprove: (id: string) => void | Promise<void>;
-  onEditConfirmReject: (id: string) => void | Promise<void>;
 }) {
-  if (loading || editLoading) return <Loading text="Loading…" />;
-  if (mcpRequests.length === 0 && editRequests.length === 0)
-    return <EmptyHint>No pending MCP connector publish or edit requests.</EmptyHint>;
+  if (loading) return <Loading text="Loading…" />;
+  if (mcpRequests.length === 0) return <EmptyHint>No custom connectors are waiting for review.</EmptyHint>;
 
   return (
     <div className="space-y-3 pt-4">
-      {editRequests.map((r) => (
-        <div
-          key={r.id}
-          className="rounded-xl border border-xyne-border bg-xyne-surface px-4 py-3"
-        >
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[13px] font-medium text-xyne-fg-primary">
-                  {r.mcpServer.name}
-                </span>
-                <Badge as="span" size="sm" label={r.mcpServer.type} />
-                <Badge as="span" size="sm" label="edit" />
-              </div>
-              <p className="mt-1 text-[11px] text-xyne-fg-tertiary">
-                Proposed by <span className="text-xyne-fg-secondary">{r.proposedByUserId}</span>
-                {r.proposedAt && (
-                  <> · {new Date(r.proposedAt).toLocaleString()}</>
-                )}
-              </p>
-            </div>
-            <div className="flex shrink-0 items-center gap-2">
-              <Button size="sm" variant="primary" onClick={() => onEditApprove(r.id)}>
-                Approve
-              </Button>
-              <Button
-                size="sm"
-                variant="destructive"
-                onClick={() => onEditStartReject(r.id)}
-              >
-                Reject
-              </Button>
-            </div>
-          </div>
-
-          {editRejectingId === r.id && (
-            <div className="mt-3 rounded-lg border border-xyne-border bg-xyne-surface-subtle p-3">
-              <TextField
-                multiline
-                rows={3}
-                placeholder="Reason for rejection (shown to the requester)…"
-                value={editRejectNote}
-                onChange={(e) => onEditRejectNoteChange(e.target.value)}
-              />
-              <div className="mt-2 flex items-center justify-end gap-2">
-                <Button size="sm" variant="ghost" onClick={onEditCancelReject}>
-                  Cancel
-                </Button>
-                <Button
-                  size="sm"
-                  variant="destructive"
-                  onClick={() => onEditConfirmReject(r.id)}
-                >
-                  Confirm Reject
-                </Button>
-              </div>
-            </div>
-          )}
-
-          <details className="mt-3">
-            <summary className="cursor-pointer text-[11px] text-xyne-fg-muted hover:text-xyne-fg-primary">
-              View proposed changes
-            </summary>
-            <pre className="mt-2 max-h-72 overflow-auto rounded-lg border border-xyne-border bg-xyne-surface-subtle p-2 text-[11px] text-xyne-fg-secondary">
-{JSON.stringify(r.proposedFields, null, 2)}
-            </pre>
-          </details>
-        </div>
-      ))}
       {mcpRequests.map((s) => {
         const meta = (s.connectorMeta ?? {}) as {
           ownerUserId?: string;
@@ -2669,10 +2382,6 @@ function AgentsTab({
 function AdminsTab({
   admins,
   currentUserId,
-  newAdminId,
-  onNewAdminIdChange,
-  onGrant,
-  onRevoke,
   searchEvalUsers,
   newSearchEvalUserId,
   onNewSearchEvalUserIdChange,
@@ -2682,10 +2391,6 @@ function AdminsTab({
 }: {
   admins: AdminRole[];
   currentUserId: string;
-  newAdminId: string;
-  onNewAdminIdChange: (v: string) => void;
-  onGrant: () => void | Promise<void>;
-  onRevoke: (a: AdminRole) => void;
   searchEvalUsers: AdminRole[];
   newSearchEvalUserId: string;
   onNewSearchEvalUserIdChange: (v: string) => void;
@@ -2695,19 +2400,23 @@ function AdminsTab({
 }) {
   return (
     <div className="space-y-8 pt-4">
-      <RoleAccessSection
-        heading="Admins"
-        grantLabel="Grant admin"
-        grantButtonLabel="Grant admin"
-        revokeLabel="Revoke admin"
-        entries={admins}
-        currentUserId={currentUserId}
-        newUserId={newAdminId}
-        onNewUserIdChange={onNewAdminIdChange}
-        onGrant={onGrant}
-        onRevoke={onRevoke}
-        showOrgLabels={showOrgLabels}
-      />
+      <div className="space-y-4">
+        <div>
+          <h3 className="text-[13px] font-medium text-xyne-fg-primary">Admins</h3>
+          <p className="mt-1 text-[12px] text-xyne-fg-tertiary">
+            Your organization's admins. Add or remove them on the{" "}
+            <Link to="/v3/organizations" className="underline">Organization page</Link>, with your passkey.
+          </p>
+        </div>
+        <div className="space-y-2">
+          {admins.map((r) => (
+            <div key={r.id} className="rounded-xl border border-xyne-border bg-xyne-surface px-4 py-3">
+              <span className="text-[13px] font-medium text-xyne-fg-primary">{r.user.name}</span>
+              <span className="ml-2 text-[12px] text-xyne-fg-tertiary">{r.user.email}</span>
+            </div>
+          ))}
+        </div>
+      </div>
       <RoleAccessSection
         heading="Search Eval access"
         description="Lets someone use Search Evals (including its ACL-bypassing “without permission” mode) without granting full admin."
@@ -3347,7 +3056,6 @@ function GlobalMcpTab({
   existingKeys,
   formErrors,
   saving,
-  onToggleFallback,
   onOpenForm,
   onCloseForm,
   onFormChange,
@@ -3361,7 +3069,6 @@ function GlobalMcpTab({
   existingKeys: Record<string, string[]>;
   formErrors: Record<string, string>;
   saving: string | null;
-  onToggleFallback: (s: AdminMcpServerSummary, allow: boolean) => void | Promise<void>;
   onOpenForm: (s: AdminMcpServerSummary) => void | Promise<void>;
   onCloseForm: (type: string) => void;
   onFormChange: (type: string, fieldName: string, value: string) => void;
@@ -3375,9 +3082,9 @@ function GlobalMcpTab({
   return (
     <div className="space-y-3 pt-4">
       <p className="text-[11px] text-xyne-fg-muted">
-        Admin-managed fallback credentials for MCP servers. At call time the
-        user's personal connection is preferred; if absent, these are used.
-        Disable "Allow fallback" for servers where each user MUST have their own auth.
+        Your organization's credentials for each connector. At call time a
+        person's own connection is preferred; if they haven't connected one,
+        these are used — except for connectors where each person signs in with OAuth.
       </p>
 
       <div className="space-y-2">
@@ -3418,22 +3125,12 @@ function GlobalMcpTab({
                   {s.description && (
                     <p className="mt-1 text-[11px] text-xyne-fg-muted">{s.description}</p>
                   )}
+                  {s.hasGlobalCredentials && (
+                    <p className="mt-1 text-[11px] text-xyne-fg-muted">
+                      Used when someone hasn't connected their own
+                    </p>
+                  )}
                 </div>
-                <label className="inline-flex shrink-0 cursor-pointer items-center gap-2">
-                  <Switch
-                    checked={s.allowGlobalFallback}
-                    onChange={(v) => onToggleFallback(s, v)}
-                  />
-                  <span
-                    className={`text-[11px] ${
-                      s.allowGlobalFallback
-                        ? "text-xyne-success-fg"
-                        : "text-xyne-fg-muted"
-                    }`}
-                  >
-                    Allow fallback
-                  </span>
-                </label>
                 <Button
                   size="sm"
                   variant="primary"

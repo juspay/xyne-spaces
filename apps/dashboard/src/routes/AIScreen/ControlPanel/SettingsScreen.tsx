@@ -763,9 +763,7 @@ const ControlPanelSettingsScreen = (): ReactElement => {
       ) : (
         <div className='flex flex-col gap-5'>
           {prices.data && !canEdit && (
-            <Banner tone='info'>
-              Prices apply to every organization, so only claw admins can change them.
-            </Banner>
+            <Banner tone='info'>Prices come from the platform and can’t be changed here.</Banner>
           )}
           {(prices.data === undefined || unpricedRows.length > 0) && (
             <MetricsCard

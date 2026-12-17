@@ -1972,39 +1972,6 @@ export function CoverageBanner({
   );
 }
 
-export interface BackfillState {
-  running: boolean;
-  error: string | null;
-  remaining: number | null;
-}
-
-export interface BackfillProps {
-  isAdmin: boolean;
-  state: BackfillState;
-  onRun: () => void;
-}
-
-/** The admin remedy for an incomplete toolStats window. */
-export function BackfillAction({ isAdmin, state, onRun }: BackfillProps): ReactElement {
-  if (!isAdmin) return <span className="text-[12px] opacity-90">An admin can run the backfill to close the gap.</span>;
-  const left = state.remaining ? `${fmtInt(state.remaining)} left` : null;
-  return (
-    <span className="flex items-center gap-2">
-      {state.error && <span className="text-[12px] text-xyne-error-fg">Backfill failed: {state.error}</span>}
-      {!state.running && !state.error && left && <span className="text-[12px] opacity-90">Stopped with {left}</span>}
-      <button
-        type="button"
-        onClick={onRun}
-        disabled={state.running}
-        className="inline-flex h-7 items-center gap-1.5 rounded-full bg-xyne-fg-primary px-3 text-[12px] font-medium text-xyne-fg-inverse hover:opacity-90 disabled:cursor-progress disabled:opacity-60"
-      >
-        <RefreshCw size={12} className={cn(state.running && "animate-spin")} aria-hidden />
-        {state.running ? (left ? `Backfilling… ${left}` : "Backfilling…") : "Run backfill"}
-      </button>
-    </span>
-  );
-}
-
 /** Empty state — always says what would populate it. */
 export function PanelMessage({ title, detail }: { title: string; detail?: ReactNode }): ReactElement {
   return (
@@ -2683,7 +2650,7 @@ export interface SessionsListProps {
   /** Offered as "Widen to 30 days" in the empty state when the range is shorter. */
   onWiden?: () => void;
   backfill?: ReactNode;
-  /** Owner names on each row (admin, cross-user scope). Defaults to scope.isAdmin. */
+  /** Owner names on each row (admin, cross-user scope). Defaults to scope.isAgentAdmin. */
   showOwner?: boolean;
   enabled?: boolean;
 }
@@ -2742,7 +2709,7 @@ export function SessionsList({
     if (top < viewTop) caption.scrollIntoView({ block: "start" });
   }, [pager.page]);
 
-  const owner = showOwner ?? scope.isAdmin;
+  const owner = showOwner ?? scope.isAgentAdmin;
   const header = (rows: number): ReactNode => {
     const start = (pager.page - 1) * limit + 1;
     const end = start + rows - 1;

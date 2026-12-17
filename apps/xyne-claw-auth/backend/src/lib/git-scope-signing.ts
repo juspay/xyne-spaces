@@ -4,23 +4,23 @@
  *
  * parseGitScopeRequest    -> checks the runtime's request body: profile, claim name, namespace, template, end time
  * gitScopeSigningKey      -> claw-auth's git-scope private key from its settings (null if not set)
- * resolveGitScopeRunScope -> which workspace the run belongs to, from claw-auth's own records
+ * resolveGitScopeRunScope -> which org and workspace the run belongs to, from claw-auth's own records
  * decideGitScope          -> may this run have this profile? if yes, sign the profile's repos for that claim
  *
  * Why this is required : claw-auth is the one place that knows which profiles a run may use and holds
  * the signing key. The runtime only says "profile X, for claim Y"; claw-auth decides and signs.
  *
- * Rule used : the same profiles the runtime offers a run today: built-ins plus its own workspace's.
+ * Rule used : built-ins as the run's org has them, plus its own workspace's profiles.
  */
 /**
  * claw-auth as the git-scope signer: one signed repo list per sandbox claim
  * (format: xyne-claw-shared/git-scope). The runtime asks once, when it creates a
  * claim for a profile; the git-gateway verifies with this key's public half.
  *
- * Which profiles a run may have signed is the same set the runtime offers it today:
- * built-ins plus the run's workspace's own (loadEffectiveRepoConfigs). The workspace
- * comes from claw-auth's own records for the session token's user, never from the
- * request body.
+ * Which profiles a run may have signed: built-ins as the run's org has them (its
+ * edits and switched-off ones) plus the run's workspace's own (loadEffectiveRepoConfigs).
+ * The org and the workspace come from claw-auth's own records for the session token's
+ * run and user, never from the request body.
  *
  * No memory: claw-auth keeps no record of what it signed, so it signs again for
  * any request that passes these rules (the same claim twice, or a claim the
@@ -39,6 +39,7 @@ import {
   type RepoConfigMap,
 } from "xyne-claw-shared";
 import { CONFIG } from "../config.js";
+import { prisma } from "../db.js";
 import { getWorkspaceIdForUser } from "./spaces-db.js";
 
 
@@ -110,10 +111,13 @@ export function gitScopeSigningKey(): GitScopeSigningKey | null {
 /** What claw-auth's records say about the run. */
 export interface GitScopeRunScope {
   workspaceId: string | null;
+  /** The run's org, whose sandbox profiles apply; null = the code's built-ins only. */
+  orgId: string | null;
 }
 
 export interface GitScopeSession {
   userId: string;
+  sessionId?: string | undefined;
   agentSlug?: string | undefined;
   spacesAppId?: string | undefined;
 }
@@ -126,7 +130,24 @@ export async function resolveGitScopeRunScope(session: GitScopeSession): Promise
   // the user comes from the session token claw-auth issued at run start, never from the request body.
   // same lookup start-run uses; if Spaces cannot answer, null = built-ins only
   const workspaceId = await getWorkspaceIdForUser(session.userId, "git-scope").catch(() => null);
-  return { workspaceId };
+  return { workspaceId, orgId: await resolveGitScopeRunOrgId(session) };
+}
+
+/**
+ * The run's org: the org its run row was started in (the agent's), else the Spaces app agent's org,
+ * else the session user's org, the order routes/mcp.ts resolves a session's agent org in.
+ */
+async function resolveGitScopeRunOrgId(session: GitScopeSession): Promise<string | null> {
+  if (session.sessionId) {
+    const run = await prisma.agentRun.findUnique({ where: { sessionId: session.sessionId }, select: { orgId: true } });
+    if (run) return run.orgId;
+  }
+  if (session.spacesAppId) {
+    const agent = await prisma.agent.findUnique({ where: { spacesAppId: session.spacesAppId }, select: { orgId: true } });
+    return agent?.orgId ?? null;
+  }
+  const user = await prisma.user.findUnique({ where: { id: session.userId }, select: { orgId: true } });
+  return user?.orgId ?? null;
 }
 
 export type GitScopeDecision =
@@ -134,8 +155,8 @@ export type GitScopeDecision =
   | { ok: false; status: 400 | 403 | 404 | 500; error: string };
 
 /**
- * Sign or refuse. `configs` must be the run workspace's effective profiles
- * (loadEffectiveRepoConfigs(workspaceId)): built-ins plus that workspace's own,
+ * Sign or refuse. `configs` must be the run's effective profiles
+ * (loadEffectiveRepoConfigs(orgId, workspaceId)): its org's built-ins plus that workspace's own,
  * without disabled ones. A key missing there is refused, "sbx-git" included.
  */
 export function decideGitScope(input: {
@@ -144,7 +165,7 @@ export function decideGitScope(input: {
   configs: RepoConfigMap;
   key: GitScopeSigningKey;
   now: number;
-  /** What each template's disk holds: templateDiskRecord(), loaded by the caller once for the request. */
+  /** What each template's disk holds: templateDiskRecord(orgId), loaded by the caller once for the request. */
   diskRecord: RepoConfigMap;
 }): GitScopeDecision {
   const { request, configs, key, now } = input;

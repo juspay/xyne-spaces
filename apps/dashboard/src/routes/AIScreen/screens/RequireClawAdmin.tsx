@@ -12,11 +12,11 @@ export function RequireClawAdmin({
   orSdlcAdmin?: boolean;
 }): ReactElement | null {
   const { user } = useAuth();
-  const { isAdmin, isLoading } = useClawAdminAccessQuery(user?.id);
+  const { isAgentAdmin, isLoading } = useClawAdminAccessQuery(user?.id);
   const isSdlcAdmin = useHasResourceAccess('SDLC');
 
   if (orSdlcAdmin && isSdlcAdmin) return <>{children}</>;
   if (isLoading) return null;
-  if (!isAdmin) return <Navigate to='../chat/new' replace />;
+  if (!isAgentAdmin) return <Navigate to='../chat/new' replace />;
   return <>{children}</>;
 }

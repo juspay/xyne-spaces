@@ -3,10 +3,9 @@
  * previous data kept while a new key loads) plus one hook per endpoint, all `(scope, params, { enabled })`.
  */
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ApiError,
-  backfillToolStats,
   fetchMetricSessions,
   fetchMetricsActiveAgents,
   fetchMetricsAgentsTop,
@@ -51,7 +50,7 @@ export interface MetricsScopeParams {
   orgScope: AdminOrgScope;
   agentSlugs: string[];
   tz: string;
-  isAdmin: boolean;
+  isAgentAdmin: boolean;
 }
 
 export interface MetricsHookOptions {
@@ -478,57 +477,4 @@ export function useLlmCalls(
 ): MetricState<LlmCallsResponse> {
   const url = metricsUrl("/llm-calls", scope, { includeSubagents: params.includeSubagents });
   return v2Hook(scope, url, opts.enabled ?? true, (signal) => fetchMetricsLlmCalls(scope, params, signal));
-}
-
-export interface ToolStatsBackfill {
-  running: boolean;
-  error: string | null;
-  remaining: number | null;
-  run: () => void;
-}
-
-/** Runs per request, to stay under gateway timeouts. */
-const BACKFILL_SLICE = 5000;
-
-// One backfill per page, shared by every panel that shows the button.
-let backfillState: Omit<ToolStatsBackfill, "run"> = { running: false, error: null, remaining: null };
-const backfillListeners = new Set<() => void>();
-
-function setBackfill(next: Partial<Omit<ToolStatsBackfill, "run">>): void {
-  backfillState = { ...backfillState, ...next };
-  backfillListeners.forEach((listener) => listener());
-}
-
-async function runBackfill(userId: string): Promise<void> {
-  setBackfill({ running: true, error: null });
-  try {
-    let previous = Number.POSITIVE_INFINITY;
-    for (;;) {
-      const report = await backfillToolStats(userId, { maxRows: BACKFILL_SLICE });
-      const remaining = report.remaining ?? 0;
-      setBackfill({ remaining });
-      // Stop when done, or when a slice made no progress (its runs keep failing).
-      if (remaining === 0 || report.scanned === 0 || remaining >= previous) break;
-      previous = remaining;
-    }
-  } catch (err) {
-    setBackfill({ error: err instanceof Error ? err.message : String(err) });
-  } finally {
-    setBackfill({ running: false });
-    invalidateMetrics();
-  }
-}
-
-function subscribeBackfill(listener: () => void): () => void {
-  backfillListeners.add(listener);
-  return () => backfillListeners.delete(listener);
-}
-
-/** Admin action behind `BackfillAction`: slices until no run is left, then refetches every card. */
-export function useToolStatsBackfill(userId: string): ToolStatsBackfill {
-  const state = useSyncExternalStore(subscribeBackfill, () => backfillState);
-  const run = useCallback(() => {
-    if (userId && !backfillState.running) void runBackfill(userId);
-  }, [userId]);
-  return { ...state, run };
 }

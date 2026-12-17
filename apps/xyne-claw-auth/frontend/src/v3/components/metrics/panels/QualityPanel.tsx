@@ -14,9 +14,8 @@ import {
   type ToolSignal,
   type ToolSortKey,
 } from "../../../../lib/api";
-import { loadTools, useCitations, useToolStatsBackfill, useTools } from "../../../hooks/useDeepMetrics";
+import { loadTools, useCitations, useTools } from "../../../hooks/useDeepMetrics";
 import {
-  BackfillAction,
   Chip,
   CoverageBanner,
   DataTable,
@@ -111,7 +110,6 @@ function QualityPanelContent({ scope }: PanelProps): ReactElement {
   const exactUsable = exactWanted && exactAllowed && exact.error === null;
   const plain = useCitations(scope, {}, { enabled: !exactUsable });
   const cites = exactUsable ? exact : plain;
-  const backfill = useToolStatsBackfill(scope.userId);
   const sameWindow = useSameWindow(scope, tools);
   const openTool = useOpenTool();
   const [selectedTool] = useMetricsParam("tool");
@@ -183,7 +181,6 @@ function QualityPanelContent({ scope }: PanelProps): ReactElement {
       covered={cov.runsSummarised}
       total={cov.runsInWindow}
       verb="have tool stats"
-      action={<BackfillAction isAdmin={scope.isAdmin} state={backfill} onRun={backfill.run} />}
     />
   );
 

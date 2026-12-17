@@ -2,11 +2,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const findMany = vi.fn();
 const findUnique = vi.fn();
-const isClawAdmin = vi.fn();
+const isAgentAdmin = vi.fn();
 
 vi.mock("../../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 vi.mock("../../db.js", () => ({ prisma: { agentRun: { findMany }, agent: { findUnique } } }));
-vi.mock("../../middleware/agent-acl.js", () => ({ isClawAdmin }));
+vi.mock("../../middleware/agent-acl.js", () => ({ isAgentAdmin }));
 
 const { accumulateInvocations, buildAgentDiagnostics, classify, handleGetAgentDiagnostics } = await import("./agent-diagnostics.js");
 type Run = import("./agent-diagnostics.js").DiagRun;
@@ -81,6 +81,7 @@ describe("buildAgentDiagnostics", () => {
     const bb = d.tools.failing[0];
     expect(bb).toMatchObject({ tool: "Bitbucket__get_file_content", calls: 3, errors: 2, errorPct: 66.7 });
     expect(bb.errorKinds.map((k: { category: string }) => k.category).sort()).toEqual(["permissions", "wrong-path"]);
+    expect(JSON.stringify(d)).not.toContain("a.hs");
     expect(d.causeTotals[0]).toEqual({ category: "session-lock", count: 2 });
     expect(d.ratings.comments).toEqual([{ rating: "down", comment: "wrong repo", sessionId: "g" }]);
     expect(d.heaviestContextSessions[0].sessionId).toBe("b");
@@ -92,13 +93,13 @@ describe("handleGetAgentDiagnostics", () => {
   beforeEach(() => {
     findMany.mockReset();
     findUnique.mockReset();
-    isClawAdmin.mockReset();
+    isAgentAdmin.mockReset();
   });
 
   it("is admin-only, needs a slug and an existing agent", async () => {
-    isClawAdmin.mockResolvedValue(false);
-    expect(JSON.parse(await handleGetAgentDiagnostics({ agentSlug: "x" }, "org", "u")).error).toMatch(/claw admins/);
-    isClawAdmin.mockResolvedValue(true);
+    isAgentAdmin.mockResolvedValue(false);
+    expect(JSON.parse(await handleGetAgentDiagnostics({ agentSlug: "x" }, "org", "u")).error).toMatch(/admins of this org/);
+    isAgentAdmin.mockResolvedValue(true);
     expect(JSON.parse(await handleGetAgentDiagnostics({}, "org", "u")).error).toMatch(/agentSlug/);
     findUnique.mockResolvedValue(null);
     expect(JSON.parse(await handleGetAgentDiagnostics({ agentSlug: "x" }, "org", "u")).error).toMatch(/No agent/);
@@ -106,7 +107,7 @@ describe("handleGetAgentDiagnostics", () => {
   });
 
   it("scopes to org+agent, clamps the window and pages the tool sample", async () => {
-    isClawAdmin.mockResolvedValue(true);
+    isAgentAdmin.mockResolvedValue(true);
     findUnique.mockResolvedValue({ slug: "doctor" });
     findMany
       .mockResolvedValueOnce([run({ sessionId: "a" })])

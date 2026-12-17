@@ -22,7 +22,6 @@ vi.mock("../logger.js", () => ({
 }));
 
 const { adminXyneColleagueRouter, internalXyneColleagueRouter } = await import("./xyne-colleague-config.js");
-const { requireClawAdmin } = await import("../middleware/agent-acl.js");
 const { errorMiddleware } = await import("../lib/http.js");
 
 let server: Server;
@@ -31,8 +30,13 @@ let base = "";
 beforeAll(async () => {
   const app = express();
   app.use(express.json({ limit: "1mb" }));
-  // same guards as http/routes.ts, minus the session/service auth in front of them
-  app.use("/admin/xyne-colleague", requireClawAdmin, adminXyneColleagueRouter);
+  // The admin mount is disabled in http/routes.ts (one config for every org: not org-scoped); this
+  // stand-in admin gate keeps the router's own behaviour under test until it comes back.
+  const adminOnly: express.RequestHandler = (req, res, next) => {
+    if (req.headers["x-user-id"] === "admin-1") next();
+    else res.status(403).json({ success: false, error: "admin required" });
+  };
+  app.use("/admin/xyne-colleague", adminOnly, adminXyneColleagueRouter);
   app.use("/internal/xyne-colleague", internalXyneColleagueRouter);
   app.use(errorMiddleware);
   server = app.listen(0);

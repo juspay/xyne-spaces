@@ -11,7 +11,7 @@ import { internalRunRouter, runRouter } from "../routes/run.js";
 import { runStreamRouter, runStreamInternalRouter } from "../routes/run-stream.js";
 import { usersRouter } from "../routes/users.js";
 import { spacesSyncRouter } from "../routes/spaces-sync.js";
-import { gatewaysRouter } from "../routes/gateways.js";
+// import { gatewaysRouter } from "../routes/gateways.js"; // disabled below: not org-scoped
 import { webhookRouter } from "../routes/webhook.js";
 import { agentFlowActionRouter, flowActionRouter } from "../routes/flow-action.js";
 import { twinDraftInternalRouter } from "../routes/twin-draft-internal.js";
@@ -36,8 +36,9 @@ import sandboxAccessRouter from "../routes/sandbox-access.js";
 import { adminRouter } from "../routes/admin.js";
 import { extension } from "./extension.js";
 import { adminDigitalTwinRouter } from "../routes/admin-digital-twin.js";
-import { adminSandboxReposRouter } from "../routes/admin-sandbox-repos.js";
-import { adminXyneColleagueRouter, internalXyneColleagueRouter } from "../routes/xyne-colleague-config.js";
+// import { adminSandboxReposRouter } from "../routes/admin-sandbox-repos.js"; // disabled below: not org-scoped
+import { internalXyneColleagueRouter } from "../routes/xyne-colleague-config.js";
+// import { adminXyneColleagueRouter } from "../routes/xyne-colleague-config.js"; // disabled below: not org-scoped
 import { sandboxReposInternalRouter } from "../routes/sandbox-repos-internal.js";
 import { sandboxProfilesInternalRouter } from "../routes/sandbox-profiles-internal.js";
 import { organizationsRouter } from "../routes/organizations.js";
@@ -102,14 +103,14 @@ import { agentIndexRouter } from "../routes/agent-index.js";
 import { toolIndexRouter } from "../routes/tool-index.js";
 import { digitalTwinRouter } from "../routes/digital-twin.js";
 import { controlCenterRouter } from "../routes/control-center.js";
-import { evalsRouter } from "../routes/evals/index.js";
+// import { evalsRouter } from "../routes/evals/index.js"; // disabled below: not org-scoped
 import { searchEvalsRouter } from "../routes/search-evals/index.js";
-import { entityExtractionRouter } from "../routes/entity-extraction.js";
+// import { entityExtractionRouter } from "../routes/entity-extraction.js"; // disabled below: not org-scoped
 import { slackRouter } from "../surfaces/slack/routes/index.js";
 // gateway: off until its JWT key and service URLs move behind the data plane.
 // import { mcpGatewayRouter } from "../mcpgateway/index.js";
 import { requireAuth, requireUserAuth } from "../middleware/require-auth.js";
-import { requireClawAdmin, requireSearchEvalAccess } from "../middleware/agent-acl.js";
+import { requireOrgAdmin, requireSearchEvalAccess } from "../middleware/agent-acl.js";
 import { apiLimiter, sampleClientIp, isUnlimitedSpacesCall } from "../middleware/rate-limiters.js";
 import { requireAnyService, requireRuntime, requireSpacesService } from "../lib/service-assertion.js";
 
@@ -172,7 +173,8 @@ function mountCoreApi(app: Express): void {
   // session token is the credential, not a user identity. Add guards inside the router.
   app.use(`${BASE}/sessions`, mcpRouter);
   app.use(`${BASE}/sessions`, gitScopeRouter); // sandbox git scope signer: runtime proof + session token, inside the router
-  app.use(`${BASE}/gateways`, requireAuth, requireClawAdmin, gatewaysRouter);
+  // Disabled: not org-scoped (one gateway registry, no org column, shared by every org). Re-enable per org or for platform operators.
+  // app.use(`${BASE}/gateways`, requireAuth, requireOrgAdmin, gatewaysRouter);
   app.use(`${BASE}/agents`, requireAuth, agentsRouter);
   // Public Slack ingress; authenticates itself with the per-install HMAC secret.
   app.use(`${BASE}/surfaces/slack`, slackRouter);
@@ -195,9 +197,11 @@ function mountCoreApi(app: Express): void {
   app.use(`${BASE}/sandbox-access`, requireUserAuth, sandboxAccessRouter); // sandbox-router → may this Spaces session open /claw-preview|code|term/<sandboxId>?
   app.use(`${BASE}/sandbox`, requireAuth, sandboxRouter);
   app.use(`${BASE}/organizations`, requireAuth, organizationsRouter);
-  app.use(`${BASE}/admin/digital-twin`, requireAuth, requireClawAdmin, adminDigitalTwinRouter);
-  app.use(`${BASE}/admin/sandbox-repos`, requireAuth, requireClawAdmin, adminSandboxReposRouter);
-  app.use(`${BASE}/admin/xyne-colleague`, requireAuth, requireClawAdmin, adminXyneColleagueRouter);
+  app.use(`${BASE}/admin/digital-twin`, requireAuth, requireOrgAdmin, adminDigitalTwinRouter);
+  // Disabled: not org-scoped (sandbox repo configs keyed globally by key, shared by every org). Re-enable per org or for platform operators.
+  // app.use(`${BASE}/admin/sandbox-repos`, requireAuth, requireOrgAdmin, adminSandboxReposRouter);
+  // Disabled: not org-scoped (one Xyne Colleague prompt config, shared by every org). Re-enable per org or for platform operators.
+  // app.use(`${BASE}/admin/xyne-colleague`, requireAuth, requireOrgAdmin, adminXyneColleagueRouter);
   app.use(`${BASE}/admin`, requireAuth, adminRouter);
   extension?.mount(app, { base: BASE, requireAuth });
   app.use(`${BASE}/admin`, requireAuth, adminBackfillDesignSystemsRouter);
@@ -353,7 +357,7 @@ function mountWorkspace(app: Express): void {
   app.use(`${BASE}/metrics`, requireAuth, metricsRouter, metricsToolsRouter);
   app.use(`${BASE}/usage`, requireAuth, usageRouter);
   // Mount-level baseline auth (defense-in-depth): every memory route also has
-  // stricter per-route middleware (requireUserAuth / requireClawAdmin), but a
+  // stricter per-route middleware (requireUserAuth / requireOrgAdmin), but a
   // future route that forgets it must still fail closed at the mount. The
   // runtime's memory calls are under /internal/memory (requireAgentRun).
   // The per-request memoization in require-auth.ts makes the second layer free.
@@ -363,10 +367,12 @@ function mountWorkspace(app: Express): void {
   app.use(`${BASE}/digital-twin`, requireUserAuth, digitalTwinRouter);
   app.use(`${BASE}/control-center`, requireAuth, controlCenterRouter);
   app.use(`${BASE}/research-agent`, requireAuth, researchAgentRouter);
-  app.use(`${BASE}/evals`, requireAuth, requireClawAdmin, evalsRouter);
+  // Disabled: not org-scoped (eval folders, conversations and judges have no org column, shared by every org). Re-enable per org or for platform operators.
+  // app.use(`${BASE}/evals`, requireAuth, requireOrgAdmin, evalsRouter);
   app.use(`${BASE}/search-evals`, requireAuth, requireSearchEvalAccess, searchEvalsRouter);
   // A run reads a whole channel with no per-user ACL guard — operator action only.
-  app.use(`${BASE}/entity-extraction`, requireAuth, requireClawAdmin, entityExtractionRouter);
+  // Disabled: not org-scoped (runs and entity types keyed by a request-named Spaces workspace, not an org, shared by every org). Re-enable per org or for platform operators.
+  // app.use(`${BASE}/entity-extraction`, requireAuth, requireOrgAdmin, entityExtractionRouter);
 }
 
 function mountGatewayAndErrors(app: Express): void {

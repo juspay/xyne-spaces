@@ -55,7 +55,7 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
 interface SkillSlideOverProps {
   skill: Skill | null;
   userId: string;
-  isAdmin?: boolean;
+  isAgentAdmin?: boolean;
   onClose: () => void;
   onUpdated: () => void;
   onDeleted: () => void;
@@ -65,7 +65,7 @@ interface SkillSlideOverProps {
 export function SkillSlideOver({
   skill,
   userId,
-  isAdmin = false,
+  isAgentAdmin = false,
   onClose,
   onUpdated,
   onDeleted: _onDeleted,
@@ -118,7 +118,7 @@ export function SkillSlideOver({
   if (!skill) return null;
 
   const canEdit =
-    (isCurrentUser(skill.ownerUserId) || (isAdmin && skill.scope === "global")) &&
+    (isCurrentUser(skill.ownerUserId) || (isAgentAdmin && skill.scope === "global")) &&
     skill.source !== "seeded";
   const isSeeded = skill.source === "seeded";
 

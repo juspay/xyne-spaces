@@ -59,33 +59,17 @@ function defaultCallbackUri(): string {
   return `${process.env["AUTH_SERVICE_URL"] ?? "http://localhost:3003"}/claw/api/v1/docusign/callback`;
 }
 
-/** Ensures a "docusign" McpServer row exists and is up-to-date. */
+/** Ensures a "docusign" McpServer row exists (its definition is the code adapter). */
 export async function ensureDocuSignServer() {
-  const writeToolPolicy = {
-    mode: "allowlist",
-    tools: [
-      "createEnvelope",
-      "updateEnvelope",
-      "triggerWorkflow",
-      "cancelWorkflowInstance",
-      "pauseNewWorkflowInstances",
-      "resumeWorkflow",
-      "installDVApps",
-    ],
-  };
-  const healthcheckSpec = { name: "getUserInfo", params: {} };
   return prisma.mcpServer.upsert({
     where: { type: "docusign" },
-    update: { writeToolPolicy, healthcheckSpec, transport: "http", isOauth: true },
+    update: { transport: "http", isOauth: true },
     create: {
       type: "docusign",
       name: "DocuSign",
       url: "",
       description: "DocuSign eSignature integration — send, sign, and manage documents and envelopes.",
       transport: "http",
-      writeToolPolicy,
-      healthcheckSpec,
-      connectorMeta: { scope: "global", mode: "self-serve" },
       isOauth: true,
     },
   });

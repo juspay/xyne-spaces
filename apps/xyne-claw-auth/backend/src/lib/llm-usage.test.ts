@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { Prisma, type LlmModelPrice } from "@prisma/client";
 
 vi.mock("../db.js", () => ({ prisma: {} }));
-vi.mock("../middleware/agent-acl.js", () => ({ isClawAdmin: vi.fn() }));
+vi.mock("../middleware/agent-acl.js", () => ({ isAgentAdmin: vi.fn() }));
 vi.mock("./metrics-sql.js", () => ({ runAnalytics: vi.fn() }));
 vi.mock("./metrics-core.js", () => ({ parseTz: () => "UTC" }));
 

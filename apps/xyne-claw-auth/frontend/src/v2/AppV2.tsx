@@ -18,7 +18,7 @@ import {
   ChevronsUpDown,
 } from "lucide-react";
 import { useAuth } from "../hooks/useAuth";
-import { checkIsAdmin } from "../lib/api";
+import { checkIsAgentAdmin } from "../lib/api";
 import { DashboardPageV2 } from "./components/DashboardPageV2";
 import { AgentDetailPageV2 } from "./components/AgentDetailPageV2";
 import { AgentChatV2 } from "./components/AgentChatV2";
@@ -105,11 +105,11 @@ function Sidebar({ userName }: { userName: string }) {
 // ── AppV2 ─────────────────────────────────────────────────────────────
 export function AppV2() {
   const auth = useAuth();
-  const [isAdmin, setIsAdmin] = useState(false);
+  const [isAgentAdmin, setIsAgentAdmin] = useState(false);
 
   useEffect(() => {
     if (auth.status === "authenticated") {
-      checkIsAdmin(auth.user.id).then(setIsAdmin).catch(() => {});
+      checkIsAgentAdmin(auth.user.id).then(setIsAgentAdmin).catch(() => {});
     }
   }, [auth.status, auth.status === "authenticated" ? auth.user.id : ""]);
 
@@ -148,16 +148,16 @@ export function AppV2() {
       <div className="flex flex-1 flex-col overflow-hidden">
         <div className="flex-1 overflow-y-auto p-6">
           <Routes>
-            <Route path="/v2" element={<DashboardPageV2 userId={userId} isAdmin={isAdmin} />} />
-            <Route path="/v2/agents/:slug" element={<AgentDetailPageV2 userId={userId} isAdmin={isAdmin} />} />
+            <Route path="/v2" element={<DashboardPageV2 userId={userId} isAgentAdmin={isAgentAdmin} />} />
+            <Route path="/v2/agents/:slug" element={<AgentDetailPageV2 userId={userId} isAgentAdmin={isAgentAdmin} />} />
             <Route path="/v2/chat" element={<AgentChatV2 userId={userId} />} />
-            <Route path="/v2/skills" element={<SkillsPageV2 userId={userId} isAdmin={isAdmin} />} />
+            <Route path="/v2/skills" element={<SkillsPageV2 userId={userId} isAgentAdmin={isAgentAdmin} />} />
             <Route path="/v2/gateways" element={<GatewaysPageV2 userId={userId} />} />
             <Route path="/v2/mcp" element={<MCPPageV2 userId={userId} />} />
             <Route path="/v2/analytics" element={<PlaceholderPage title="Analytics" />} />
             <Route path="/v2/approvals" element={<PlaceholderPage title="Approvals" />} />
             <Route path="/v2/settings" element={<SettingsPageV2 userId={userId} />} />
-            {isAdmin && <Route path="/v2/admin" element={<AdminPageV2 userId={userId} />} />}
+            {isAgentAdmin && <Route path="/v2/admin" element={<AdminPageV2 userId={userId} />} />}
           </Routes>
         </div>
       </div>

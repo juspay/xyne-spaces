@@ -78,12 +78,12 @@ interface SkillsPageV3Props {
   /**
    * When true, admin users can manage (toggle/edit/delete) any
    * **global-scope** skill they don't own — matches V1 DashboardPage's
-   * `canManage = isOwner || isAdmin` on global skill cards.
+   * `canManage = isOwner || isAgentAdmin` on global skill cards.
    */
-  isAdmin?: boolean;
+  isAgentAdmin?: boolean;
 }
 
-export function SkillsPageV3({ isAdmin = false }: SkillsPageV3Props = {}) {
+export function SkillsPageV3({ isAgentAdmin = false }: SkillsPageV3Props = {}) {
   const auth = useAuth();
   const userId =
     auth.status === "authenticated" ? auth.user.id : "";
@@ -223,11 +223,11 @@ export function SkillsPageV3({ isAdmin = false }: SkillsPageV3Props = {}) {
   /**
    * Whether the current user can manage (toggle/edit/delete) this skill.
    * Owners always can; admins additionally can on **global-scope** skills.
-   * Mirrors V1 DashboardPage's `canManage = isOwner || isAdmin` rule, which
+   * Mirrors V1 DashboardPage's `canManage = isOwner || isAgentAdmin` rule, which
    * V1 only applied to the Global Skills section.
    */
   const canManage = (skill: Skill): boolean =>
-    isCurrentUser(skill.ownerUserId) || (isAdmin && skill.scope === "global");
+    isCurrentUser(skill.ownerUserId) || (isAgentAdmin && skill.scope === "global");
 
   const mySkills = skills
     .filter(
@@ -463,7 +463,7 @@ export function SkillsPageV3({ isAdmin = false }: SkillsPageV3Props = {}) {
         <SkillSlideOver
           skill={selectedSkill}
           userId={userId}
-          isAdmin={isAdmin}
+          isAgentAdmin={isAgentAdmin}
           onClose={() => setSelectedSlug(null)}
           onUpdated={() => {
             reload();

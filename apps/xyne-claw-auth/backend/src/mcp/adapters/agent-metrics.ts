@@ -7,8 +7,8 @@
  * sample floors are null with `lowSample`; `caveats[]` is generated from the data; the JSON stays
  * under OUTPUT_BUDGET_BYTES so claw does not spill it to a file.
  *
- * ACL: buildScopedWindow is the single scope rule (org-wide only for a CLAW_ADMIN of contextOrgId,
- * else own runs). Session text follows the stricter agent rule (strictText).
+ * ACL: buildScopedWindow is the single scope rule (org-wide only for an agent admin of contextOrgId,
+ * else own runs). Session text (task, error, samples) is the run's own person's only.
  */
 
 import { AGENT_INTROSPECT_TOOL_DEFS } from "xyne-claw-shared";
@@ -129,8 +129,6 @@ const VIEW_TO_TAB: Record<MetricsView, string> = {
   llm: "llm",
   coverage: "coverage",
 };
-
-const SYSTEM_TRIGGERS = new Set(["scheduled", "automation"]);
 
 export function clampLimit(raw: unknown, fallback: number): number {
   const n = Number(raw);
@@ -270,7 +268,7 @@ function windowBlock(ctx: Ctx): Record<string, unknown> {
 
 function scopeCaveats(ctx: Ctx): string[] {
   return ctx.scope.level === "own"
-    ? ["Scope is your own runs only; org-wide figures need a claw admin of this organization."]
+    ? ["Scope is your own runs only; org-wide figures need an agent admin of this organization."]
     : [];
 }
 
@@ -672,7 +670,7 @@ export async function handleGetAgentMetrics(
       const caveats = [...scopeCaveats(ctx), ...toolCoverageCaveats(cov)];
       if (classes.total > shaped.length) caveats.push(`Showing the top ${shaped.length} of ${fmt(classes.total)} failure classes.`);
       if (!withSamples && shaped.length > 0) {
-        caveats.push("Raw error samples are omitted at org scope (they can quote other users' data); find_metric_sessions shows samples from runs you may read.");
+        caveats.push("Raw error samples are omitted at org scope (they can quote other users' data); find_metric_sessions shows samples from your own runs.");
       }
       if (row.errors > classes.occurrences) {
         caveats.push(`${fmt(row.errors - classes.occurrences)} errored calls have no class row (dropped results or runs not yet re-summarised).`);
@@ -761,10 +759,10 @@ export async function handleGetAgentMetrics(
   }
 }
 
-/** One session row, compact, with the agent-tool text rule applied on top of the lib's redaction. */
+/** One session row, compact. Run text is the run's own person's only (the lib already withholds it; this re-checks). */
 export function shapeSession(r: MetricSessionRow, aliases: string[]): Record<string, unknown> {
   const byYou = aliases.includes(r.userId);
-  const textAllowed = !r.restricted && (byYou || SYSTEM_TRIGGERS.has(r.triggerSource));
+  const textAllowed = byYou;
   const row: Record<string, unknown> = {
     sessionId: r.sessionId,
     agent: r.agentSlug,
@@ -824,7 +822,7 @@ export async function handleFindMetricSessions(
         ...(cursor ? { cursor } : {}),
         count: !cursor,
       },
-      { requesterAliases: aliases, isAdmin: ctx.scope.isAdmin, strictText: true },
+      { requesterAliases: aliases, isAdmin: ctx.scope.isAdmin },
     );
     const sessions = result.rows.map((r) => shapeSession(r, aliases));
 
@@ -839,8 +837,8 @@ export async function handleFindMetricSessions(
     if (kind === "run_slow") caveats.push("Ordered by end-to-end time (completed runs only), slowest first.");
     const restricted = sessions.filter((s) => s["restricted"] === true).length;
     if (restricted > 0) caveats.push(`${restricted} session(s) on this page ran under another user's personal token; only figures are shown.`);
-    const withheld = sessions.filter((s) => s["restricted"] !== true && s["byYou"] !== true && !SYSTEM_TRIGGERS.has(String(s["trigger"]))).length;
-    if (withheld > 0) caveats.push(`Task and error text withheld for ${withheld} session(s) other users started; it is shown only for your own and scheduled or automation runs.`);
+    const withheld = sessions.filter((s) => s["restricted"] !== true && s["byYou"] !== true).length;
+    if (withheld > 0) caveats.push(`Task and error text withheld for ${withheld} session(s) other users started; it is shown only for your own runs.`);
     if (result.total?.capped) caveats.push(`More than ${fmt(result.total.value)} sessions match; the total is capped.`);
 
     const drill: Record<string, string> = { ...KIND_TO_DRILL[kind] };

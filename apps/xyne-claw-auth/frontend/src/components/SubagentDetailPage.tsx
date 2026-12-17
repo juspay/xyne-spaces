@@ -102,11 +102,11 @@ function draftToBody(draft: DraftState): SubagentInputBody {
 
 interface Props {
   userId: string;
-  isAdmin: boolean;
+  isAgentAdmin: boolean;
   mode: "create" | "edit";
 }
 
-export function SubagentDetailPage({ userId, isAdmin, mode }: Props) {
+export function SubagentDetailPage({ userId, isAgentAdmin, mode }: Props) {
   const navigate = useNavigate();
   const params = useParams<{ name?: string }>();
   const routeName = params.name ?? "";
@@ -147,7 +147,7 @@ export function SubagentDetailPage({ userId, isAdmin, mode }: Props) {
   const canEdit = mode === "create"
     ? true
     : !isBuiltin && (
-        isAdmin
+        isAgentAdmin
         || isCurrentUser(row?.createdByUserId)
         || (row?.shares ?? []).some((s) => isCurrentUser(s.userId) && s.role === "EDITOR")
       );

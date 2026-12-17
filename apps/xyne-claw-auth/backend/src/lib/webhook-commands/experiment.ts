@@ -2,7 +2,7 @@ import { errMsg } from "../errors.js";
 import { loopCommandFor } from "xyne-claw-shared";
 import { findCommand, renderCommandHelp } from "@xyne/shared/commands";
 import { experimentRepository } from "../../repositories/index.js";
-import { isClawAdmin } from "../../middleware/agent-acl.js";
+import { isAgentAdmin } from "../../middleware/agent-acl.js";
 import {
   type CustomCommandMatch,
   type ExperimentCommand,
@@ -73,9 +73,9 @@ const handlers: ExperimentHandlers = {
       await ctx.reply(stoppedSequences > 0 ? "Stopped the sequence (it was between steps)." : "No active /experiment to stop.", REPLY_LABEL);
       return;
     }
-    const allowed = run.userId === payload.userId || await isClawAdmin(payload.userId);
+    const allowed = run.userId === payload.userId || await isAgentAdmin(payload.userId, run.orgId);
     if (!allowed) {
-      await ctx.reply("Only the requester or a claw admin can stop this /experiment.", REPLY_LABEL);
+      await ctx.reply("Only the requester or an agent admin can stop this /experiment.", REPLY_LABEL);
       return;
     }
     await experimentRepository.update(run.id, { status: "aborted", lastEpochEndedAt: new Date() });
@@ -151,7 +151,7 @@ const handlers: ExperimentHandlers = {
         : "No /experiment has run in this thread.", REPLY_LABEL);
       return;
     }
-    if (experimentCommand.id && run.userId !== payload.userId && !(await isClawAdmin(payload.userId))) {
+    if (experimentCommand.id && run.userId !== payload.userId && !(await isAgentAdmin(payload.userId, run.orgId))) {
       await ctx.reply("Not your experiment.", REPLY_LABEL);
       return;
     }

@@ -14,7 +14,9 @@ import type { SealedMcpCredential } from "../lib/mcp-credential-vault.js";
 import { recordServerTools } from "../tool-sync.js";
 import { agentRunRepository } from "../repositories/index.js";
 import type { McpToolInfo, McpServerTools } from "../mcp/types.js";
-import { hasConnectorDefinition, resolveConnectorDefinition, isWriteTool } from "../mcp/connector-definitions.js";
+import { resolveConnectorDefinitionForUser, isWriteTool } from "../mcp/connector-definitions.js";
+import { orgCredentialsFallBack } from "../lib/connector-availability.js";
+import { userOrgId } from "../lib/connector-visibility.js";
 import { BITBUCKET_CUSTOM_TOOLS } from "xyne-claw-shared/mcp/connector-tools/bitbucket";
 import { GITHUB_CUSTOM_TOOLS } from "xyne-claw-shared/mcp/connector-tools/github";
 import { GITHUB_INSIGHTS_TOOLS } from "xyne-claw-shared/mcp/connector-tools/github-insights";
@@ -74,7 +76,7 @@ import { buildAgentCallProposalFlow, isEmptyToolsSelection, parseToolsConfig, re
 import { findUnresolvedConfiguredServers, visibleConnectors, type UnresolvedConfiguredServer } from "../lib/connector-access.js";
 import { visibleAgentWhereForRunningUser } from "../lib/callable-agent-resolver.js";
 import { loadKnownMcpTools } from "../lib/mcp-tool-name-index.js";
-import { isClawAdmin } from "../middleware/agent-acl.js";
+import { isAgentAdmin } from "../middleware/agent-acl.js";
 import { checkProactivityCall, isProactivityRun, SPACES_SERVERS as SPACES_SERVER_TYPES } from "../agent-proactivity/tool-policy.js";
 import {
   buildSubagentToolRefs,
@@ -570,7 +572,7 @@ async function postAgentCallProposal(
       orgId: context.orgId,
       slug: targetSlug,
       enabled: true,
-      ...visibleAgentWhereForRunningUser(context.userId, await isClawAdmin(context.userId)),
+      ...visibleAgentWhereForRunningUser(context.userId, await isAgentAdmin(context.userId, context.orgId)),
     },
     select: { slug: true, name: true },
   });
@@ -1193,16 +1195,14 @@ async function buildMcpResolutionEntries(args: {
   });
   const userServerIds = new Set(userConnections.map((c) => c.mcpServerId));
 
-  const globalServers = await prisma.mcpServer.findMany({
-    where: {
-      allowGlobalFallback: true,
-      // Org-scoped global creds: ANY row (org override or NULL-org default)
-      // makes the server listable; the loader picks the right row at call
-      // time (org override first, default second).
-      globalCredentials: { some: {} },
-      id: { notIn: Array.from(userServerIds) },
-    },
-  });
+  // The org's own credentials for a connector are its fallback (lib/connector-availability.ts
+  // orgCredentialsFallBack), never for per-person OAuth connectors; another org's never count.
+  const userOrg = await userOrgId(userId);
+  const globalServers = userOrg
+    ? (await prisma.mcpServer.findMany({
+        where: { globalCredentials: { some: { orgId: userOrg } }, id: { notIn: Array.from(userServerIds) } },
+      })).filter((s) => orgCredentialsFallBack(s.type, s.isOauth))
+    : [];
 
   const entries: ListEntry[] = [
     ...userConnections.map((c) => ({
@@ -1473,7 +1473,7 @@ async function listContextMcpServers({ userId, sessionId, agentSlug, spacesAppId
   const serverMs: Array<[string, number]> = [];
   const subagentResultsPromise = Promise.allSettled(
     subagentListingEntries.map(async (entry) => {
-      if (!(await hasConnectorDefinition(entry.serverType))) return null;
+      if (!(await resolveConnectorDefinitionForUser(entry.serverType, userId))) return null;
       const serverTools = await listStoredForRun(sessionId, userId, entry.serverType, entry.serverName, entry.sealed, agentSlug, `subagent:${entry.instanceSlug}`);
       return {
         ...serverTools,
@@ -1492,7 +1492,7 @@ async function listContextMcpServers({ userId, sessionId, agentSlug, spacesAppId
     }),
   );
   async function listEntryTools(entry: ListEntry) {
-    if (!(await hasConnectorDefinition(entry.serverType))) return null;
+    if (!(await resolveConnectorDefinitionForUser(entry.serverType, userId))) return null;
     const effective = entry.serverType === "slack"
       ? await loadEffectiveCredentialsWithSpacesFallback(
           userId,
@@ -1920,7 +1920,7 @@ router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, 
     if (isProactivityRun(proactivityCtx?.triggerSource)) {
       const definitions = await Promise.all(
         [serverType, ...(serverType === "xyne-spaces-app-tools" ? ["xyne-spaces"] : [])].map((type) =>
-          resolveConnectorDefinition(type).catch(() => undefined),
+          resolveConnectorDefinitionForUser(type, userId).catch(() => undefined),
         ),
       );
       const writes = definitions.some((definition) => isWriteTool(definition, tool));
@@ -1966,7 +1966,7 @@ router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, 
         parseGatewayServerType,
         // Connector is the source of record for write tools, so the call gate's
         // open-palette check matches what the listing already showed.
-        isWriteTool(await resolveConnectorDefinition(serverType).catch(() => undefined), tool),
+        isWriteTool(await resolveConnectorDefinitionForUser(serverType, userId).catch(() => undefined), tool),
       ) &&
       // Under the app-mode swap the listing keeps a tool granted under app-tools' own name
       // (enforceMcpToolsListing), so the call gate honours that grant too.
@@ -2196,7 +2196,7 @@ router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, 
     // runs against the server that serves it (app-tools for xyne-spaces under the swap).
     serverType = await backingServerType(serverType, userId, req.params.sessionId, spacesAppId);
 
-    if (!(await hasConnectorDefinition(serverType))) {
+    if (!(await resolveConnectorDefinitionForUser(serverType, userId))) {
       res.status(400).json({ success: false, error: `No adapter for server type: ${serverType}` });
       return;
     }
@@ -2262,7 +2262,7 @@ router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, 
     let effectiveParams = injectAttachedContextDefaults(serverType, tool, callParams, attachedItems);
 
     // Write tools always require approval — cannot be overridden by agent config
-    const definition = await resolveConnectorDefinition(serverType);
+    const definition = await resolveConnectorDefinitionForUser(serverType, userId);
     const writes = isWriteTool(definition, tool);
     const effectivePermission = writes ? "ask" : (permission ?? "allow");
 
@@ -2564,12 +2564,12 @@ router.post("/:sessionId/actions/sign", async (req: Request<{ sessionId: string 
         // swap): approved-write runs it by the signed type, with that server's credentials.
         serverType = await backingServerType(serverType, userId, req.params.sessionId, spacesAppId);
         // Revalidate non-gateway actions before issuing a signature.
-        if (!(await hasConnectorDefinition(serverType))) {
+        if (!(await resolveConnectorDefinitionForUser(serverType, userId))) {
           res.status(400).json({ success: false, error: `No adapter for server type: ${serverType}` });
           return;
         }
 
-        const definition = await resolveConnectorDefinition(serverType);
+        const definition = await resolveConnectorDefinitionForUser(serverType, userId);
         if (!isWriteTool(definition, tool)) {
           res.status(400).json({ success: false, error: "Only write actions can be signed" });
           return;

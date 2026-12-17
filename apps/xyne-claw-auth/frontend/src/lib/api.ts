@@ -209,16 +209,8 @@ export async function listServers(userId?: string): Promise<McpServer[]> {
   return data.data;
 }
 
-/**
- * Outcome of POST /api/v1/servers.
- *  - "saved":       a personal connector was created/updated in place.
- *  - "editRequest": a shared (scope=global) connector edit was queued for
- *                   admin approval; the live definition is unchanged and there
- *                   is nothing to reconnect. Callers MUST branch on `kind`.
- */
-export type CreateServerResult =
-  | { kind: "saved"; server: McpServer }
-  | { kind: "editRequest"; editRequestId: string; message: string };
+/** Outcome of POST /api/v1/servers: the connector was created/updated in place. */
+export type CreateServerResult = { kind: "saved"; server: McpServer };
 
 export async function createServer(
   payload: {
@@ -240,25 +232,7 @@ export async function createServer(
     `${AUTH_API_URL}/api/v1/servers`,
     { method: "POST", headers: { "x-user-id": userId }, body: JSON.stringify(payload) },
   );
-  const payloadData = data.data;
-  // A scope=global connector definition is never edited in place. The backend
-  // queues an McpConnectorEditRequest (HTTP 202) for admin review and returns
-  // { editRequest, message } instead of a server row. Detect that shape so
-  // callers can show an approval toast instead of silently reverting the form.
-  if (
-    payloadData &&
-    typeof payloadData === "object" &&
-    "editRequest" in payloadData &&
-    (payloadData as { editRequest?: unknown }).editRequest
-  ) {
-    const queued = payloadData as { editRequest: { id: string }; message?: string };
-    return {
-      kind: "editRequest",
-      editRequestId: queued.editRequest.id,
-      message: queued.message ?? "Change submitted for admin review.",
-    };
-  }
-  return { kind: "saved", server: payloadData as McpServer };
+  return { kind: "saved", server: data.data as McpServer };
 }
 
 export async function requestServerPublish(serverId: string, userId: string): Promise<void> {
@@ -276,64 +250,21 @@ export async function listMcpPublishRequests(userId: string): Promise<McpServer[
   return data.data;
 }
 
-export async function approveServerPublish(serverId: string, userId: string): Promise<void> {
+/** Approves the version the admin reviewed: `definitionUpdatedAt` from that catalog row (a later edit is a conflict). */
+export async function approveServerPublish(
+  serverId: string,
+  userId: string,
+  definitionUpdatedAt: string | undefined,
+): Promise<void> {
   await request<{ success: boolean }>(
     `${AUTH_API_URL}/api/v1/servers/publish-requests/${serverId}/approve`,
-    { method: "POST", headers: { "x-user-id": userId } },
+    { method: "POST", headers: { "x-user-id": userId }, body: JSON.stringify({ definitionUpdatedAt }) },
   );
 }
 
 export async function rejectServerPublish(serverId: string, userId: string, note?: string): Promise<void> {
   await request<{ success: boolean }>(
     `${AUTH_API_URL}/api/v1/servers/publish-requests/${serverId}/reject`,
-    {
-      method: "POST",
-      headers: { "x-user-id": userId, "Content-Type": "application/json" },
-      body: JSON.stringify(note ? { note } : {}),
-    },
-  );
-}
-
-/**
- * Edit-request queue (separate from publish-request).
- *
- * Direct edits to scope=global connectors are forbidden — the form-save
- * flow creates an `McpConnectorEditRequest` row in `pending` state instead.
- * A CLAW_ADMIN reviews via this endpoint set and either approves (proposed
- * fields are copied onto the live McpServer row) or rejects (request closed,
- * live row untouched).
- *
- * Until the UI exposed these endpoints, the only way to clear the queue was
- * via direct SQL or a hand-rolled curl — see `routes/servers.ts:524-700`.
- */
-export interface McpEditRequest {
-  id: string;
-  mcpServerId: string;
-  mcpServer: { id: string; type: string; name: string };
-  proposedByUserId: string;
-  proposedAt: string;
-  proposedFields: Record<string, unknown>;
-  status: "pending" | "approved" | "rejected" | "superseded" | "cancelled";
-}
-
-export async function listMcpEditRequests(userId: string): Promise<McpEditRequest[]> {
-  const data = await request<{ success: boolean; data: McpEditRequest[] }>(
-    `${AUTH_API_URL}/api/v1/servers/edit-requests`,
-    { headers: { "x-user-id": userId } },
-  );
-  return data.data;
-}
-
-export async function approveServerEdit(requestId: string, userId: string): Promise<void> {
-  await request<{ success: boolean }>(
-    `${AUTH_API_URL}/api/v1/servers/edit-requests/${requestId}/approve`,
-    { method: "POST", headers: { "x-user-id": userId } },
-  );
-}
-
-export async function rejectServerEdit(requestId: string, userId: string, note?: string): Promise<void> {
-  await request<{ success: boolean }>(
-    `${AUTH_API_URL}/api/v1/servers/edit-requests/${requestId}/reject`,
     {
       method: "POST",
       headers: { "x-user-id": userId, "Content-Type": "application/json" },
@@ -858,7 +789,8 @@ export interface AgentRunHealth {
     sessionId: string;
     state: InflightState;
     source: RunSource;
-    task: string;
+    /** Null unless the run is the viewer's own. */
+    task: string | null;
     startedAt: string;
     ageMs: number;
     idleMs: number;
@@ -883,7 +815,7 @@ export interface AgentRunHealth {
     startedAt: string;
     durationMs: number | null;
     model: string | null;
-    task: string;
+    task: string | null;
   }>;
   thresholds: { liveIdleMs: number; lostIdleMs: number };
 }
@@ -894,7 +826,8 @@ export interface AgentRunDetail {
     agentSlug: string;
     status: string;
     triggerSource: string;
-    task: string;
+    /** Null (with `result`) unless the run is the viewer's own. */
+    task: string | null;
     result: string | null;
     error: string | null;
     provider: string | null;
@@ -917,7 +850,7 @@ export interface AgentRunDetail {
   source: RunSource;
   inflight: { state: InflightState; idleMs: number; owned: boolean } | null;
   requester: { id: string; name: string | null; email: string | null } | null;
-  children: Array<{ sessionId: string; agentSlug: string; status: string; startedAt: string; durationMs: number | null; task: string }>;
+  children: Array<{ sessionId: string; agentSlug: string; status: string; startedAt: string; durationMs: number | null; task: string | null }>;
 }
 
 export async function getAgentRunDetail(slug: string, sessionId: string): Promise<AgentRunDetail> {
@@ -2119,24 +2052,37 @@ export interface AuditLogEntry {
   orgName?: string | null;
 }
 
-export async function checkIsAdmin(userId: string): Promise<boolean> {
-  const data = await request<{ success: boolean; data: { isAdmin: boolean } }>(
+/** Whether the user is an admin of their org (trust: members, connectors, org credentials). */
+export async function checkIsOrgAdmin(userId: string): Promise<boolean> {
+  const data = await request<{ success: boolean; data: { isOrgAdmin?: boolean } }>(
     `${AUTH_API_URL}/api/v1/admin/roles/check/${userId}`,
     { headers: { "x-user-id": userId } },
   );
-  return data.data.isAdmin;
+  return data.data.isOrgAdmin === true;
 }
 
-/** Combined self-check — one round trip for both the blanket CLAW_ADMIN flag
- *  and the narrower Search Evals grant (CLAW_ADMIN or SEARCH_EVAL_ACCESS). */
+/** Whether the user may open the admin pages (an agent admin; org admins are too). */
+export async function checkIsAgentAdmin(userId: string): Promise<boolean> {
+  const data = await request<{ success: boolean; data: { isAgentAdmin?: boolean } }>(
+    `${AUTH_API_URL}/api/v1/admin/roles/check/${userId}`,
+    { headers: { "x-user-id": userId } },
+  );
+  return data.data.isAgentAdmin === true;
+}
+
+/** Combined self-check: the admin pages (agent admin), and the narrower Search Evals grant. */
 export async function checkAccess(
   userId: string,
-): Promise<{ isAdmin: boolean; hasSearchEvalAccess: boolean }> {
+): Promise<{ isAgentAdmin: boolean; isOrgAdmin: boolean; hasSearchEvalAccess: boolean }> {
   const data = await request<{
     success: boolean;
-    data: { isAdmin: boolean; hasSearchEvalAccess: boolean };
+    data: { isAgentAdmin?: boolean; isOrgAdmin?: boolean; hasSearchEvalAccess?: boolean };
   }>(`${AUTH_API_URL}/api/v1/admin/roles/check/${userId}`, { headers: { "x-user-id": userId } });
-  return data.data;
+  return {
+    isAgentAdmin: data.data.isAgentAdmin === true,
+    isOrgAdmin: data.data.isOrgAdmin === true,
+    hasSearchEvalAccess: data.data.hasSearchEvalAccess === true,
+  };
 }
 
 // ── Organizations (phase 1, org-only) ──────────────────────────────────────
@@ -2156,6 +2102,8 @@ export interface OrgMemberRow {
   email: string;
   name: string;
   role: OrgRole;
+  /** Runs all the org's agents without being an org admin (set by an org admin). */
+  agentAdmin: boolean;
   joinedAt: string;
 }
 
@@ -2292,26 +2240,48 @@ export async function listSlackAgentStatuses(orgId?: string): Promise<SlackAgent
   return response.data;
 }
 
+/** Adds a member; returns their Claw user id. */
 export async function addOrgMember(
   userId: string,
   orgId: string,
   userIdOrEmail: string,
   role: "ADMIN" | "MEMBER",
-): Promise<void> {
-  await request(`${AUTH_API_URL}/api/v1/organizations/${orgId}/members`, {
+): Promise<string> {
+  const res = await request<{ success: boolean; data: { userId: string } }>(`${AUTH_API_URL}/api/v1/organizations/${orgId}/members`, {
     method: "POST",
     headers: { "x-user-id": userId },
     body: JSON.stringify({ userIdOrEmail, role }),
   });
+  return res.data.userId;
 }
 
+/**
+ * Make `targetUserId` an admin of `orgId`, or stop them being one, on the data plane's list: the
+ * only list that makes someone an admin. Needs the user's passkey (Touch ID) and that they are an
+ * admin there. Done before claw-auth's own role change, which follows it.
+ */
+export async function setOrgAdmin(userId: string, orgId: string, targetUserId: string, admin: boolean): Promise<void> {
+  await devices.changeOrgAdmin(currentPasskeyAccount(userId), orgId, admin ? "add" : "remove", targetUserId);
+}
+
+/** Make a member an agent admin, or stop them being one (org admins only). */
+export async function setOrgAgentAdmin(userId: string, orgId: string, targetUserId: string, agentAdmin: boolean): Promise<void> {
+  await request(`${AUTH_API_URL}/api/v1/organizations/${orgId}/members/${targetUserId}/agent-admin`, {
+    method: "PUT",
+    headers: { "x-user-id": userId },
+    body: JSON.stringify({ agentAdmin }),
+  });
+}
+
+/** `check`: only ask whether claw-auth would allow it (before the passkey changes the admin list). */
 export async function updateOrgMemberRole(
   userId: string,
   orgId: string,
   targetUserId: string,
   role: OrgRole,
+  check = false,
 ): Promise<void> {
-  await request(`${AUTH_API_URL}/api/v1/organizations/${orgId}/members/${targetUserId}`, {
+  await request(`${AUTH_API_URL}/api/v1/organizations/${orgId}/members/${targetUserId}${check ? "?check=1" : ""}`, {
     method: "PATCH",
     headers: { "x-user-id": userId },
     body: JSON.stringify({ role }),
@@ -2322,8 +2292,9 @@ export async function removeOrgMember(
   userId: string,
   orgId: string,
   targetUserId: string,
+  check = false,
 ): Promise<void> {
-  await request(`${AUTH_API_URL}/api/v1/organizations/${orgId}/members/${targetUserId}`, {
+  await request(`${AUTH_API_URL}/api/v1/organizations/${orgId}/members/${targetUserId}${check ? "?check=1" : ""}`, {
     method: "DELETE",
     headers: { "x-user-id": userId },
   });
@@ -2512,17 +2483,6 @@ export async function deleteAdminMcpGlobalCreds(userId: string, type: string): P
   );
 }
 
-export async function setAdminMcpFallbackFlag(
-  userId: string,
-  type: string,
-  allow: boolean,
-): Promise<void> {
-  await request<{ success: boolean }>(
-    `${AUTH_API_URL}/api/v1/admin/mcp-servers/${encodeURIComponent(type)}/global-fallback`,
-    { method: "PUT", headers: { "x-user-id": userId }, body: JSON.stringify({ allow }) },
-  );
-}
-
 // ── Agent Requests ──────────────────────────────────────────────────
 
 export interface AgentRequestItem {
@@ -2639,7 +2599,8 @@ export interface Approval {
   agentSlug: string;
   agentName: string;
   sessionId: string;
-  action: string;
+  /** Null unless the run is the viewer's own (or the agent's own, e.g. scheduled). */
+  action: string | null;
   targetSystem: string;
   status: "pending" | "approved" | "rejected";
   createdAt: string;
@@ -2661,7 +2622,8 @@ export interface ControlCenterAgent {
   avatarBg: string;
   avatarText: string;
   agentSlug: string;
-  task: string;
+  /** Null unless the run is the viewer's own. */
+  task: string | null;
   status: "running" | "waiting" | "blocked" | "completed" | "failed";
   integration: string;
   startedAt: string;
@@ -2675,7 +2637,8 @@ export interface ControlCenterFailure {
   sessionId: string;
   agentSlug: string;
   agentName: string;
-  task: string;
+  /** Null unless the run is the viewer's own. */
+  task: string | null;
   error: { message: string; recoveryActions: string[] };
   failedAt: string;
   deepLink?: string;
@@ -3704,6 +3667,8 @@ export async function approveThisBrowser(userId: string): Promise<void> {
  * The data plane runs each fire only if they still match, so editing the task needs a new one.
  */
 export async function approveScheduledJob(userId: string, agentId: string, job: ScheduledJob): Promise<void> {
+  // Only the job's owner gets its task back, and only the owner approves it.
+  if (job.task === null) throw new Error("Only the job's owner can approve it");
   const context = job.context?.trim();
   await devices.delegate(
     currentPasskeyAccount(userId),
@@ -4646,7 +4611,8 @@ export interface AgentRun {
   triggerSource: "spaces" | "scheduled" | "chat" | "api" | "automation" | "delegation";
   status: "running" | "completed" | "failed" | "cancelled";
   currentToolLabel: string | null;
-  task: string;
+  /** Null (with `result`) for anyone but the run's own person: run text is theirs. */
+  task: string | null;
   conversationId: string | null;
   scheduledJobId: string | null;
   channelId: string | null;
@@ -6531,7 +6497,8 @@ export interface MemoryBatch {
 
 export interface MemoryBatchSession {
   sessionId: string;
-  task: string;
+  /** Null unless the session is the viewer's own. */
+  task: string | null;
   toolsUsed: string[];
   tokensIn: number;
   tokensOut: number;
@@ -6898,24 +6865,6 @@ export async function dismissImprovement(userId: string, id: string, reason?: st
       method: "POST",
       headers: { "x-user-id": userId, "Content-Type": "application/json" },
       ...(reason ? { body: JSON.stringify({ reason }) } : {}),
-    },
-  );
-}
-
-/**
- * Admin-only. Summarises historical runs so the tool panels stop under-reporting.
- * `force` re-summarises rows written by an older summariser version.
- */
-export async function backfillToolStats(
-  userId: string,
-  body?: { batchSize?: number; maxRows?: number; sinceDays?: number; force?: boolean },
-): Promise<ToolStatsBackfillReport> {
-  return request<ToolStatsBackfillReport>(
-    `${AUTH_API_URL}/api/v1/metrics/tools/backfill`,
-    {
-      method: "POST",
-      headers: { "x-user-id": userId },
-      body: JSON.stringify(body ?? {}),
     },
   );
 }
@@ -7496,25 +7445,6 @@ export interface MetricSessionsResponse {
   /** Distinct sessions, capped at 1000 (capped = true → "1,000+"). Null unless count was asked for. */
   total: { value: number; capped: boolean } | null;
   coverage: { runsInWindow: number; runsSummarised: number };
-}
-
-/* Backfill */
-
-export interface ToolStatsBackfillReport {
-  scanned: number;
-  summarised: number;
-  /** Runs scanned that had no tool calls to summarise. */
-  emptied: number;
-  /** agent_run_tool_stats rows written (one per tool per run). */
-  toolRows?: number;
-  /** Errored tool calls recorded in those rows. */
-  errorRows?: number;
-  /** Runs left without a row for the next call to retry: their write failed for a reason a retry can fix. */
-  failed?: number;
-  batches: number;
-  durationMs: number;
-  /** Finished runs still without tool stats after this call. */
-  remaining?: number;
 }
 
 /* Fetchers */

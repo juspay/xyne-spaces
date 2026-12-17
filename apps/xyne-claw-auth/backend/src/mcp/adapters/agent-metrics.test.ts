@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 type Fns<A extends unknown[] = []> = A["length"] extends 13 ? A : Fns<[...A, ReturnType<typeof vi.fn>]>;
-const [agentFindUnique, agentFindMany, userFindUnique, isClawAdmin, fetchRunSummary, fetchAgentLeaderboard, fetchToolRollup, fetchToolStatsCoverage, fetchErrorClasses, fetchUnusedGrants, fetchLlmCalls, fetchMetricSessions, userIdAliasesFor] = Array.from({ length: 13 }, () => vi.fn()) as unknown as Fns;
+const [agentFindUnique, agentFindMany, userFindUnique, onAdminList, fetchRunSummary, fetchAgentLeaderboard, fetchToolRollup, fetchToolStatsCoverage, fetchErrorClasses, fetchUnusedGrants, fetchLlmCalls, fetchMetricSessions, userIdAliasesFor] = Array.from({ length: 13 }, () => vi.fn()) as unknown as Fns;
 
 vi.mock("../../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 vi.mock("../../db.js", () => ({
@@ -12,7 +12,13 @@ vi.mock("../../db.js", () => ({
     agentRun: { findMany: vi.fn() },
   },
 }));
-vi.mock("../../middleware/agent-acl.js", () => ({ isClawAdmin, getOrgId: () => undefined, getRequesterId: () => undefined }));
+// isAgentAdmin here = on the org's admin list (onAdminList) and a member of that org (User.orgId).
+vi.mock("../../middleware/agent-acl.js", () => ({
+  isAgentAdmin: async (userId: string, orgId: string) =>
+    Boolean(await onAdminList(userId)) && (await userFindUnique({ where: { id: userId } }))?.orgId === orgId,
+  getOrgId: () => undefined,
+  getRequesterId: () => undefined,
+}));
 vi.mock("../../redis.js", () => ({ redisService: { getConnection: () => ({ status: "wait" }) } }));
 vi.mock("../../config.js", () => ({ CONFIG: { frontendUrl: "https://claw.example/claw/" } }));
 vi.mock("../../lib/run-analytics.js", () => ({ fetchRunSummary, fetchAgentLeaderboard }));
@@ -92,7 +98,7 @@ const analyticsCalls = () =>
 beforeEach(async () => {
   vi.clearAllMocks();
   await invalidateMetricsCache();
-  isClawAdmin.mockResolvedValue(false);
+  onAdminList.mockResolvedValue(false);
   userFindUnique.mockResolvedValue({ orgId: ORG });
   agentFindUnique.mockImplementation(async ({ where }: { where: { orgId_slug: { slug: string } } }) => (where.orgId_slug.slug === "xyne" ? { slug: "xyne" } : null));
   agentFindMany.mockResolvedValue([{ slug: "xyne" }, { slug: "orchestrator" }, { slug: "daily-brief" }]);
@@ -112,7 +118,7 @@ describe("refusals and validation (fail closed, before any query)", () => {
       expect(parse(await handler({ kind: "run_failed" }, org, user))["error"]).toMatch(/unavailable/);
     }
     expect(analyticsCalls()).toBe(0);
-    expect(isClawAdmin).not.toHaveBeenCalled();
+    expect(onAdminList).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -142,18 +148,18 @@ describe("scope", () => {
     const out = await metrics();
     expect(lastWindow(fetchRunSummary)).toMatchObject({ orgId: ORG, userId: ME, allOrgs: false });
     expect(out["scope"]).toMatchObject({ level: "own", note: "your own runs only" });
-    expect(out["caveats"]).toContain("Scope is your own runs only; org-wide figures need a claw admin of this organization.");
+    expect(out["caveats"]).toContain("Scope is your own runs only; org-wide figures need an agent admin of this organization.");
   });
 
   it("admin of the context org gets the whole org", async () => {
-    isClawAdmin.mockResolvedValue(true);
+    onAdminList.mockResolvedValue(true);
     const out = await metrics();
     expect(lastWindow(fetchRunSummary).userId).toBeUndefined();
     expect(out["scope"]["level"]).toBe("org");
   });
 
   it("an admin of ANOTHER org running this org's agent is downgraded to own runs", async () => {
-    isClawAdmin.mockResolvedValue(true);
+    onAdminList.mockResolvedValue(true);
     userFindUnique.mockResolvedValue({ orgId: "org_b" });
     const out = await metrics();
     expect(lastWindow(fetchRunSummary)).toMatchObject({ orgId: ORG, userId: ME });
@@ -190,7 +196,7 @@ describe("views", () => {
   });
 
   it("overview: envelope, previous window, worst tools, top agents and next calls", async () => {
-    isClawAdmin.mockResolvedValue(true);
+    onAdminList.mockResolvedValue(true);
     fetchAgentLeaderboard.mockResolvedValue([
       { agentSlug: "xyne", orgId: ORG, runs: 300, failed: 10, successRate: 0.96, wall: pct(290), agent: { n: 1, avgLlmMs: null, avgToolMs: null }, tokens: { n: 1, promptPerRun: 1, outputPerRun: 1 }, toolCalls: 1_000, toolErrorRate: 0.02 },
     ]);
@@ -211,7 +217,7 @@ describe("views", () => {
   });
 
   it("tool_failures: org scope returns classes without raw samples", async () => {
-    isClawAdmin.mockResolvedValue(true);
+    onAdminList.mockResolvedValue(true);
     fetchErrorClasses.mockResolvedValue({
       rows: [{ tool: "webfetch", errorClass: "http <n> from <url>", occurrences: 8, runs: 6, sample: "HTTP 429 from https://x.example/a", lastSeen: null, notFound: false }],
       total: 1, occurrences: 8,
@@ -250,8 +256,8 @@ describe("views", () => {
 });
 
 describe("find_metric_sessions", () => {
-  it("returns compact rows: no names or emails, text only for own or system runs", async () => {
-    isClawAdmin.mockResolvedValue(true);
+  it("returns compact rows: no names or emails, text only for own runs, scheduled ones too", async () => {
+    onAdminList.mockResolvedValue(true);
     fetchMetricSessions.mockResolvedValue(pageOf([
       sessionRow(0),
       sessionRow(1, { userId: "someone_else" }),
@@ -264,9 +270,9 @@ describe("find_metric_sessions", () => {
     expect(out["sessions"][0]).toMatchObject({ sessionId: "sess_0", byYou: true, task: "summarise the release notes", errorSample: "HTTP 429 from upstream", tool: { calls: 3, errors: 2, recovered: 1 }, durationS: 20 });
     expect(out["sessions"][1]).toMatchObject({ byYou: false });
     expect(out["sessions"][1]).not.toHaveProperty("task");
-    expect(out["sessions"][2]).toHaveProperty("task");
+    expect(out["sessions"][2]).not.toHaveProperty("task");
     expect(out["sessions"][3]).toMatchObject({ restricted: true });
-    expect(out["caveats"].join(" ")).toMatch(/text withheld for 1 session/);
+    expect(out["caveats"].join(" ")).toMatch(/text withheld for 2 session/);
     expect(out["links"]["dashboard"]).toBe("https://claw.example/claw/v3/metrics?range=30&tab=tools&agent=xyne&dfilter=errors&tool=webfetch");
   });
 

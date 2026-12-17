@@ -116,7 +116,7 @@ interface AgentDetailHeaderProps {
    *  admin-derived "owner" role for gating Publish vs Promote/Demote. */
   userId?: string;
   /** Admin flag — gates the Promote / Demote moderation actions. */
-  isAdmin?: boolean;
+  isAgentAdmin?: boolean;
   /** Open the admin-promote confirm dialog. */
   onAdminPromote?: () => void;
   /** Open the admin-demote confirm dialog. */
@@ -146,7 +146,7 @@ export function AgentDetailHeader({
   onPublish,
   publishing = false,
   userId,
-  isAdmin = false,
+  isAgentAdmin = false,
   onAdminPromote,
   onAdminDemote,
   adminBusy = null,
@@ -161,7 +161,7 @@ export function AgentDetailHeader({
   // Promote/Demote moderation actions below.
   const isActualOwner = !!userId && isCurrentUser(agent.ownerUserId);
   const canPublish = isActualOwner && agent.scope !== "global" && !!onPublish;
-  const canModerate = isAdmin && !isActualOwner;
+  const canModerate = isAgentAdmin && !isActualOwner;
   const canPromote = canModerate && agent.scope !== "global" && !!onAdminPromote;
   const canDemote = canModerate && agent.scope === "global" && !!onAdminDemote;
 

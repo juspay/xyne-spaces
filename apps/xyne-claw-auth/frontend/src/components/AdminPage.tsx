@@ -2,19 +2,17 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { Shield, Trash2, UserPlus, ArrowUpCircle, ArrowDownCircle, ChevronLeft, CheckCircle, XCircle, Loader2, Plug, Image as ImageIcon, Key, Save, ChevronDown, ChevronRight, Eye } from "lucide-react";
 import {
-  listAdminRoles, grantAdmin, revokeAdmin, listAuditLogsPaged, listAgents,
+  listAdminRoles, checkIsOrgAdmin, listAuditLogsPaged, listAgents,
   promoteAgent, demoteAgent, deleteAgent,
   listPendingRequests, approveRequest, rejectRequest,
   registerAgentInSpaces, listSpacesRegistrations, uploadAgentPicture, getAgentDetail,
   listAgentUsageStats,
   listAdminScheduledJobs, deleteScheduledJob,
   listMcpPublishRequests, approveServerPublish, rejectServerPublish,
-  listMcpEditRequests, approveServerEdit, rejectServerEdit,
-  type McpEditRequest,
   listWorkflowGlobalRequests, approveWorkflowGlobalRequest, rejectWorkflowGlobalRequest,
   type WorkflowGlobalRequest,
   listAdminMcpServers, getAdminMcpGlobalCreds, setAdminMcpGlobalCreds,
-  deleteAdminMcpGlobalCreds, setAdminMcpFallbackFlag,
+  deleteAdminMcpGlobalCreds,
   getCredentialFields,
   type AdminRole, type AuditLogEntry, type AgentRequestItem,
   type AdminOrgScope,
@@ -38,18 +36,20 @@ function OrgBadge({ orgName, orgId }: { orgName?: string | null; orgId?: string 
 
 export function AdminPage({ userId }: Props) {
   const navigate = useNavigate();
-  const [tab, setTab] = useState<"requests" | "connectors" | "mcpedits" | "workflowreqs" | "agents" | "admins" | "audit" | "usage" | "scheduled" | "globalmcp">("requests");
+  const [tab, setTab] = useState<"requests" | "connectors" | "workflowreqs" | "agents" | "admins" | "audit" | "usage" | "scheduled" | "globalmcp">("requests");
+  // Connector reviews, org connector credentials and the admins list are org-admin only.
+  const [orgAdmin, setOrgAdmin] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    void checkIsOrgAdmin(userId).then((v) => { if (!cancelled) setOrgAdmin(v); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [userId]);
   const [allOrgs, setAllOrgs] = useState(false);
   const adminOrgScope: AdminOrgScope = allOrgs ? "all" : "org";
   const [mcpRequests, setMcpRequests] = useState<McpServer[]>([]);
   const [mcpRequestsLoading, setMcpRequestsLoading] = useState(false);
   const [mcpRejectingId, setMcpRejectingId] = useState<string | null>(null);
   const [mcpRejectNote, setMcpRejectNote] = useState("");
-  const [mcpEditRequests, setMcpEditRequests] = useState<McpEditRequest[]>([]);
-  const [mcpEditRequestsLoading, setMcpEditRequestsLoading] = useState(false);
-  const [mcpEditRejectingId, setMcpEditRejectingId] = useState<string | null>(null);
-  const [mcpEditRejectNote, setMcpEditRejectNote] = useState("");
-  const [mcpEditExpandedId, setMcpEditExpandedId] = useState<string | null>(null);
   const [workflowRequests, setWorkflowRequests] = useState<WorkflowGlobalRequest[]>([]);
   const [workflowRequestsLoading, setWorkflowRequestsLoading] = useState(false);
   const [workflowRejectingId, setWorkflowRejectingId] = useState<string | null>(null);
@@ -72,7 +72,6 @@ export function AdminPage({ userId }: Props) {
   const AUDIT_PAGE_SIZE = 50;
   const [requests, setRequests] = useState<AgentRequestItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [newAdminId, setNewAdminId] = useState("");
   // View-agent modal (for inspecting an agent attached to a pending request)
   const [viewingAgentSlug, setViewingAgentSlug] = useState<string | null>(null);
   const [viewingAgent, setViewingAgent] = useState<Agent | null>(null);
@@ -90,7 +89,7 @@ export function AdminPage({ userId }: Props) {
       const [a, r, reqs] = await Promise.all([
         // Admin panel: the full roster across all users (server enforces admin).
         listAgents(userId, true, adminOrgScope),
-        listAdminRoles(userId, adminOrgScope).catch(() => []),
+        listAdminRoles(userId, adminOrgScope, "CLAW_ADMIN").catch(() => []),
         listPendingRequests(userId, adminOrgScope).catch(() => []),
       ]);
       setAgents(a);
@@ -150,7 +149,7 @@ export function AdminPage({ userId }: Props) {
 
   const handleApproveMcp = async (id: string) => {
     try {
-      await approveServerPublish(id, userId);
+      await approveServerPublish(id, userId, mcpRequests.find((s) => s.id === id)?.definitionUpdatedAt);
       loadMcpRequests();
     } catch (err) {
       console.error("[admin] approve mcp publish error:", err);
@@ -172,44 +171,6 @@ export function AdminPage({ userId }: Props) {
 
   // Edit-request queue — distinct from the publish queue above. Loaded on
   // tab switch so we don't poll until the admin actually opens this view.
-  const loadMcpEditRequests = useCallback(async () => {
-    setMcpEditRequestsLoading(true);
-    try {
-      const rows = await listMcpEditRequests(userId);
-      setMcpEditRequests(rows);
-    } catch (err) {
-      console.error("[admin] mcp edit-requests load error:", err);
-    } finally {
-      setMcpEditRequestsLoading(false);
-    }
-  }, [userId]);
-
-  useEffect(() => {
-    if (tab === "mcpedits") loadMcpEditRequests();
-  }, [tab, loadMcpEditRequests]);
-
-  const handleApproveMcpEdit = async (id: string) => {
-    try {
-      await approveServerEdit(id, userId);
-      loadMcpEditRequests();
-    } catch (err) {
-      console.error("[admin] approve mcp edit error:", err);
-      alert(err instanceof Error ? err.message : "Failed to approve");
-    }
-  };
-
-  const handleRejectMcpEdit = async (id: string) => {
-    try {
-      await rejectServerEdit(id, userId, mcpEditRejectNote.trim() || undefined);
-      setMcpEditRejectingId(null);
-      setMcpEditRejectNote("");
-      loadMcpEditRequests();
-    } catch (err) {
-      console.error("[admin] reject mcp edit error:", err);
-      alert(err instanceof Error ? err.message : "Failed to reject");
-    }
-  };
-
   // "Push to Global" workflow promotion queue.
   const loadWorkflowRequests = useCallback(async () => {
     setWorkflowRequestsLoading(true);
@@ -305,16 +266,6 @@ export function AdminPage({ userId }: Props) {
   useEffect(() => {
     if (tab === "globalmcp") loadGlobalMcpServers();
   }, [tab, loadGlobalMcpServers]);
-
-  const handleToggleFallback = async (server: AdminMcpServerSummary, allow: boolean) => {
-    try {
-      await setAdminMcpFallbackFlag(userId, server.type, allow);
-      loadGlobalMcpServers();
-    } catch (err) {
-      console.error("[admin] toggle fallback error:", err);
-      alert(err instanceof Error ? err.message : "Failed to update fallback setting");
-    }
-  };
 
   const handleOpenForm = useCallback(async (server: AdminMcpServerSummary) => {
     const fields = globalMcpFields[server.type] ?? [];
@@ -413,26 +364,6 @@ export function AdminPage({ userId }: Props) {
       console.error("[admin] scheduled-jobs cancel error:", err);
       alert(err instanceof Error ? err.message : "Failed to cancel");
     }
-  };
-
-  const handleGrant = async () => {
-    if (!newAdminId.trim()) return;
-    try {
-      await grantAdmin(userId, newAdminId.trim());
-      setNewAdminId("");
-      load();
-    } catch (err) {
-      console.error("[admin] grant error:", err);
-      // Surface the backend's error to the user — previously this was
-      // swallowed to console, which is why typing "mudit" + clicking Grant
-      // appeared to do nothing.
-      alert(err instanceof Error ? err.message : "Failed to grant admin");
-    }
-  };
-
-  const handleRevoke = async (targetId: string) => {
-    if (!confirm("Revoke CLAW_ADMIN from this user?")) return;
-    try { await revokeAdmin(userId, targetId); load(); } catch (err) { console.error("[admin] revoke error:", err); }
   };
 
   const handlePromote = async (slug: string) => {
@@ -590,12 +521,13 @@ export function AdminPage({ userId }: Props) {
 
       {/* Tabs */}
       <div className="mb-6 flex gap-1 border-b border-zinc-800">
-        {(["requests", "connectors", "mcpedits", "workflowreqs", "agents", "admins", "audit", "usage", "scheduled", "globalmcp"] as const).map((t) => (
+        {(["requests", "connectors", "workflowreqs", "agents", "admins", "audit", "usage", "scheduled", "globalmcp"] as const)
+          .filter((t) => orgAdmin || (t !== "connectors" && t !== "admins" && t !== "globalmcp"))
+          .map((t) => (
           <button key={t} onClick={() => setTab(t)}
             className={`px-4 py-2 text-sm font-medium transition ${tab === t ? "border-b-2 border-zinc-100 text-zinc-100" : "text-zinc-400 hover:text-zinc-200"}`}>
             {t === "requests" ? `Requests${requests.length > 0 ? ` (${requests.length})` : ""}`
               : t === "connectors" ? `MCP Publish${mcpRequests.length > 0 ? ` (${mcpRequests.length})` : ""}`
-              : t === "mcpedits" ? `MCP Edits${mcpEditRequests.length > 0 ? ` (${mcpEditRequests.length})` : ""}`
               : t === "workflowreqs" ? `Workflow Requests${workflowRequests.length > 0 ? ` (${workflowRequests.length})` : ""}`
               : t === "agents" ? `All Agents (${agents.length})`
               : t === "admins" ? `Admins (${admins.length})`
@@ -743,7 +675,7 @@ export function AdminPage({ userId }: Props) {
       )}
 
       {/* ── MCP Connector Publish Requests Tab ── */}
-      {tab === "connectors" && (
+      {tab === "connectors" && orgAdmin && (
         <div className="space-y-3">
           {mcpRequestsLoading ? (
             <p className="text-sm text-zinc-500">Loading…</p>
@@ -831,97 +763,6 @@ export function AdminPage({ userId }: Props) {
 }, null, 2)}
                     </pre>
                   </details>
-                </div>
-              );
-            })
-          )}
-        </div>
-      )}
-
-      {/* ── MCP Connector Edit Requests Tab ── */}
-      {/* Global connectors can't be edited directly — every form-save queues
-       *  an `McpConnectorEditRequest` in `pending` state. This tab lists them
-       *  with a diff-style snapshot and Approve/Reject actions. Until this
-       *  panel existed, clearing the queue required hand-rolled curl or SQL. */}
-      {tab === "mcpedits" && (
-        <div className="space-y-3">
-          {mcpEditRequestsLoading ? (
-            <p className="text-sm text-zinc-500">Loading…</p>
-          ) : mcpEditRequests.length === 0 ? (
-            <p className="text-sm text-zinc-500">No pending MCP connector edit requests.</p>
-          ) : (
-            mcpEditRequests.map((req) => {
-              const proposed = req.proposedFields ?? {};
-              const expanded = mcpEditExpandedId === req.id;
-              return (
-                <div key={req.id} className="rounded-lg border border-zinc-800 bg-zinc-900 px-4 py-3">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-medium text-zinc-100">{req.mcpServer.name}</span>
-                        <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-xs text-zinc-400">{req.mcpServer.type}</span>
-                        <span className="rounded bg-amber-900/40 px-1.5 py-0.5 text-xs text-amber-300">edit</span>
-                      </div>
-                      <p className="mt-1 text-xs text-zinc-500">
-                        Proposed by <span className="text-zinc-400">{req.proposedByUserId}</span>
-                        {" · "}
-                        {new Date(req.proposedAt).toLocaleString()}
-                      </p>
-                      <p className="mt-1 text-xs text-zinc-600 font-mono">{req.id}</p>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-2">
-                      <button
-                        onClick={() => setMcpEditExpandedId(expanded ? null : req.id)}
-                        className="rounded-md px-3 py-1.5 text-sm text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-200"
-                      >
-                        {expanded ? "Hide" : "View"}
-                      </button>
-                      <button
-                        onClick={() => handleApproveMcpEdit(req.id)}
-                        className="rounded-md bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white transition hover:bg-emerald-500"
-                      >
-                        Approve
-                      </button>
-                      <button
-                        onClick={() => { setMcpEditRejectingId(req.id); setMcpEditRejectNote(""); }}
-                        className="rounded-md px-3 py-1.5 text-sm text-red-400 transition hover:bg-red-950 hover:text-red-300"
-                      >
-                        Reject
-                      </button>
-                    </div>
-                  </div>
-
-                  {mcpEditRejectingId === req.id && (
-                    <div className="mt-3 rounded-md border border-zinc-800 bg-zinc-950 p-3">
-                      <textarea
-                        value={mcpEditRejectNote}
-                        onChange={(e) => setMcpEditRejectNote(e.target.value)}
-                        rows={3}
-                        placeholder="Reason for rejection (shown in audit log)…"
-                        className="w-full rounded border border-zinc-700 bg-zinc-900 p-2 text-sm text-zinc-200 placeholder-zinc-600 focus:border-red-500 focus:outline-none"
-                      />
-                      <div className="mt-2 flex items-center justify-end gap-2">
-                        <button
-                          onClick={() => { setMcpEditRejectingId(null); setMcpEditRejectNote(""); }}
-                          className="rounded px-3 py-1 text-sm text-zinc-400 transition hover:text-zinc-200"
-                        >
-                          Cancel
-                        </button>
-                        <button
-                          onClick={() => handleRejectMcpEdit(req.id)}
-                          className="rounded bg-red-600 px-3 py-1 text-sm font-medium text-white transition hover:bg-red-500"
-                        >
-                          Confirm Reject
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {expanded && (
-                    <pre className="mt-3 max-h-96 overflow-auto rounded border border-zinc-800 bg-zinc-950 p-2 text-xs text-zinc-300">
-{JSON.stringify(proposed, null, 2)}
-                    </pre>
-                  )}
                 </div>
               );
             })
@@ -1166,19 +1007,9 @@ export function AdminPage({ userId }: Props) {
       )}
 
       {/* ── Admins Tab ── */}
-      {tab === "admins" && (
+      {tab === "admins" && orgAdmin && (
         <div className="space-y-4">
-          <div className="flex gap-2">
-            <input value={newAdminId} onChange={(e) => setNewAdminId(e.target.value)}
-              placeholder="User ID or email (e.g. jone.doe@gmail.com) to grant CLAW_ADMIN"
-              className="flex-1 rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm text-zinc-200 placeholder-zinc-600 focus:border-purple-500 focus:outline-none"
-              onKeyDown={(e) => { if (e.key === "Enter") handleGrant(); }} />
-            <button onClick={handleGrant} disabled={!newAdminId.trim()}
-              className="flex items-center gap-1.5 rounded-lg bg-purple-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-purple-500 disabled:opacity-50">
-              <UserPlus size={14} /> Grant Admin
-            </button>
-          </div>
-
+          <p className="text-sm text-zinc-500">Your organization's admins. Add or remove them on the Organization page, with your passkey.</p>
           <div className="space-y-2">
             {admins.map((r) => (
               <div key={r.id} className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-900 px-4 py-3">
@@ -1186,14 +1017,7 @@ export function AdminPage({ userId }: Props) {
                   <span className="font-medium">{r.user.name}</span>
                   <span className="ml-2 text-sm text-zinc-500">{r.user.email}</span>
                   {allOrgs && <span className="ml-2"><OrgBadge orgName={r.user.orgName} orgId={r.user.orgId} /></span>}
-                  <span className="ml-2 text-xs text-zinc-600">granted {new Date(r.createdAt).toLocaleDateString()}</span>
                 </div>
-                <button onClick={() => handleRevoke(r.userId)}
-                  disabled={isCurrentUser(r.userId)}
-                  className="rounded p-1.5 text-zinc-600 transition hover:bg-red-950 hover:text-red-400 disabled:cursor-not-allowed disabled:opacity-30"
-                  title={isCurrentUser(r.userId) ? "Cannot revoke yourself" : "Revoke admin"}>
-                  <Trash2 size={14} />
-                </button>
               </div>
             ))}
           </div>
@@ -1469,10 +1293,10 @@ export function AdminPage({ userId }: Props) {
       )}
 
       {/* ── Global MCP Credentials Tab ── */}
-      {tab === "globalmcp" && (
+      {tab === "globalmcp" && orgAdmin && (
         <div className="space-y-3">
           <p className="text-xs text-zinc-500">
-            Admin-managed fallback credentials for MCP servers. At call time the user's personal connection is preferred; if absent, these are used. Disable "Allow fallback" for servers where each user MUST have their own auth (e.g. Google, Microsoft, Xyne Spaces).
+            Your organization's credentials for each connector. At call time a person's own connection is preferred; if they haven't connected one, these are used — except for connectors where each person signs in with OAuth.
           </p>
 
           {globalMcpLoading ? (
@@ -1506,18 +1330,10 @@ export function AdminPage({ userId }: Props) {
                         {s.description && (
                           <p className="mt-1 text-xs text-zinc-500">{s.description}</p>
                         )}
+                        {s.hasGlobalCredentials && (
+                          <p className="mt-1 text-xs text-zinc-500">Used when someone hasn't connected their own</p>
+                        )}
                       </div>
-                      <label className="inline-flex shrink-0 cursor-pointer items-center gap-2">
-                        <input
-                          type="checkbox"
-                          checked={s.allowGlobalFallback}
-                          onChange={(e) => handleToggleFallback(s, e.target.checked)}
-                          className="h-4 w-4 cursor-pointer accent-purple-500"
-                        />
-                        <span className={`text-xs ${s.allowGlobalFallback ? "text-green-400" : "text-zinc-500"}`}>
-                          Allow fallback
-                        </span>
-                      </label>
                       <button
                         onClick={() => (formOpen ? handleCloseForm(s.type) : handleOpenForm(s))}
                         className="flex shrink-0 items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-blue-500"

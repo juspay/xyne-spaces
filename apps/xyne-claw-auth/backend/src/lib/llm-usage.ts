@@ -7,7 +7,7 @@
 import type { Request } from "express";
 import { Prisma, type LlmModelPrice } from "@prisma/client";
 import { prisma } from "../db.js";
-import { isClawAdmin } from "../middleware/agent-acl.js";
+import { isAgentAdmin } from "../middleware/agent-acl.js";
 import { runAnalytics } from "./metrics-sql.js";
 import { writeAuditLog } from "./audit.js";
 import { parseTz } from "./metrics-core.js";
@@ -433,15 +433,14 @@ export function parseRange(q: Request["query"], tz: string, now = new Date()): {
   return { from, to };
 }
 
-/** Admins (claw admin, or org owner/admin) see their whole org; everyone else only their own calls. */
+/** Agent admins of the requester's org see their whole org; everyone else only their own calls. */
 export async function resolveUsageQuery(req: Request): Promise<UsageQuery> {
   const requesterId = String(req.headers["x-user-id"] ?? "");
   if (!requesterId) throw new UsageError(401, "x-user-id header is required");
   const user = await prisma.user.findUnique({ where: { id: requesterId }, select: { orgId: true } });
   if (!user?.orgId) throw new UsageError(400, "orgId is required");
   const orgId = user.orgId;
-  const isAdmin = (await isClawAdmin(requesterId))
-    || !!(await prisma.orgMember.findFirst({ where: { userId: requesterId, orgId, leftAt: null, role: { in: ["OWNER", "ADMIN"] } }, select: { id: true } }));
+  const isAdmin = await isAgentAdmin(requesterId, orgId);
   const tz = parseTz(req);
   const range = parseRange(req.query, tz);
   if ("error" in range) throw new UsageError(400, range.error);

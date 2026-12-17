@@ -5,15 +5,18 @@ interface ValidationResult {
   readonly error?: string;
 }
 
-export async function isValidServerType(type: string): Promise<boolean> {
-  return (await resolveConnectorDefinition(type)) !== undefined;
+/** A connector usable in `orgId` (built-in, or that org's approved custom one). */
+export async function isValidServerType(type: string, orgId: string | null): Promise<boolean> {
+  return (await resolveConnectorDefinition(type, orgId)) !== undefined;
 }
 
+/** `credentials` fit the form of `serverType` as usable in `orgId` (unknown there: invalid). */
 export async function validateCredentials(
   serverType: string,
+  orgId: string | null,
   credentials: Record<string, unknown>,
 ): Promise<ValidationResult> {
-  const definition = await resolveConnectorDefinition(serverType);
+  const definition = await resolveConnectorDefinition(serverType, orgId);
   if (!definition) {
     return { valid: false, error: `Unknown server type: ${serverType}` };
   }

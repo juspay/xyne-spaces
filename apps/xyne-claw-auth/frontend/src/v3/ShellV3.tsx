@@ -20,17 +20,14 @@ import {
   PlugsConnectedIcon,
   WrenchIcon,
   TreeStructureIcon, ArrowsClockwiseIcon,
-  ShareNetworkIcon,
   GitBranchIcon,
   GearSixIcon,
   SparkleIcon,
   PaintBrushIcon,
   ChartBarIcon,
   BrainIcon,
-  FlaskIcon,
   MagnifyingGlassIcon,
   PulseIcon,
-  TagIcon,
   ShieldCheckIcon,
   BuildingsIcon,
   SignOutIcon,
@@ -53,9 +50,11 @@ import { Badge } from "./components/ui/Badge";
 export interface ShellV3Props {
   children: React.ReactNode;
   /** When true, the Admin nav item is appended to the sidebar. */
-  isAdmin?: boolean;
-  /** CLAW_ADMIN or the narrower SEARCH_EVAL_ACCESS role — gates the Search Evals nav item independently of Evals/Admin. */
+  isAgentAdmin?: boolean;
+  /** CLAW_ADMIN or the narrower SEARCH_EVAL_ACCESS role — gates the Search Evals nav item independently of Admin. */
   hasSearchEvalAccess?: boolean;
+  /** Org admin (trust level) — gates Error Pipeline and Digital Twin Users. */
+  isOrgAdmin?: boolean;
 }
 
 type PhosphorWeight = "thin" | "light" | "regular" | "bold" | "fill" | "duotone";
@@ -119,7 +118,6 @@ const SIDEBAR_GROUPS: SidebarGroupConfig[] = [
       { label: "Skills",       path: "/v3/skills",    icon: WrenchIcon },
       { label: "Subagents",  path: "/v3/subagents", icon: TreeStructureIcon },
       { label: "Loop commands", path: "/v3/loop-commands", icon: ArrowsClockwiseIcon },
-      { label: "Channels",     path: "/v3/gateways",  icon: ShareNetworkIcon },
       { label: "Workflows", path: "/v3/workflows", icon: GitBranchIcon },
     ],
   },
@@ -130,10 +128,8 @@ const SIDEBAR_GROUPS: SidebarGroupConfig[] = [
       // can act on (their own sessions), so it reads before the aggregate views.
       { label: "Runs", path: "/v3/runs", icon: ClockCounterClockwiseIcon },
       { label: "Metrics", path: "/v3/metrics", icon: ChartBarIcon },
-      { label: "Evals", path: "/v3/evals", icon: FlaskIcon },
       { label: "Search Evals", path: "/v3/search-evals", icon: MagnifyingGlassIcon },
       { label: "Error Pipeline", path: "/v3/error-pipeline", icon: PulseIcon },
-      { label: "Entity Types", path: "/v3/entity-types", icon: TagIcon },
     ],
   },
   {
@@ -307,22 +303,20 @@ function SidebarFlyout({
 
 /* ── ShellV3 ───────────────────────────────────────────────────────── */
 
-export function ShellV3({ children, isAdmin = false, hasSearchEvalAccess = false }: ShellV3Props) {
-  // Admin section appended only for users with CLAW_ADMIN. Evals stays
-  // CLAW_ADMIN-only; Search Evals additionally opens up to the narrower
-  // SEARCH_EVAL_ACCESS grant (isAdmin implies hasSearchEvalAccess too).
-  const sidebarGroups: SidebarGroupConfig[] = (isAdmin
-    ? [...SIDEBAR_GROUPS, ADMIN_GROUP]
-    : SIDEBAR_GROUPS.map((g) => ({
-        ...g,
-        items: g.items.filter((i) => {
-          if (i.path === "/v3/search-evals") return hasSearchEvalAccess;
-          return i.path !== "/v3/evals"
-            && i.path !== "/v3/entity-types"
-            && i.path !== "/v3/configurations/digital-twin";
-        }),
-      }))
-  ).filter((g) => g.items.length > 0);
+export function ShellV3({ children, isAgentAdmin = false, hasSearchEvalAccess = false, isOrgAdmin = false }: ShellV3Props) {
+  // Admin section appended only for agent admins. Search Evals opens up to the
+  // narrower SEARCH_EVAL_ACCESS grant (isAgentAdmin implies hasSearchEvalAccess too).
+  // Error Pipeline and Digital Twin Users are org-admin only.
+  const sidebarGroups: SidebarGroupConfig[] = (isAgentAdmin ? [...SIDEBAR_GROUPS, ADMIN_GROUP] : SIDEBAR_GROUPS)
+    .map((g) => ({
+      ...g,
+      items: g.items.filter((i) => {
+        if (i.path === "/v3/search-evals") return isAgentAdmin || hasSearchEvalAccess;
+        if (i.path === "/v3/error-pipeline" || i.path === "/v3/configurations/digital-twin") return isOrgAdmin;
+        return true;
+      }),
+    }))
+    .filter((g) => g.items.length > 0);
   const auth = useAuth();
   const location = useLocation();
   const navigate = useNavigate();

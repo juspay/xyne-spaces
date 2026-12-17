@@ -39,13 +39,14 @@ import { extractClaudeBearer } from "../lib/claude-creds.js";
 import { resolveClaudeModelsCredential } from "../lib/claude-models-credential.js";
 import { redisService } from "../redis.js";
 import {
-  requireClawAdmin,
+  requireAgentAdmin,
   requireAgentOwnerOrAdmin,
   requireAgentOwnerContributorOrAdmin,
   getAgentEditAccess,
   getRequesterId,
   getOrgId,
-  isClawAdmin,
+  isRequestAgentAdmin,
+  isAgentAdmin,
   isOrgAdmin,
   requireRequester,
 } from "../middleware/agent-acl.js";
@@ -436,7 +437,7 @@ router.get("/", asyncHandler(async (req: Request, res: Response) => {
   // trust the query string for that decision.
   const scopeUserId = (req.query["userId"] as string | undefined)?.trim() || undefined;
   const authedUserId = String(req.headers["x-user-id"] ?? "");
-  const admin = authedUserId ? await isClawAdmin(authedUserId) : false;
+  const admin = authedUserId ? await isRequestAgentAdmin(req) : false;
 
   // Dashboard auth exposes the workspace-scoped Spaces user ID, while
   // Agent.ownerUserId stores the canonical Claw User ID. Resolve an explicit
@@ -454,6 +455,10 @@ router.get("/", asyncHandler(async (req: Request, res: Response) => {
     if (!matchesAuthenticatedUserId(req, scopeUserId)) {
       throw notFound("User not found");
     }
+  }
+  // An agent admin may scope to another user of their own org only.
+  if (scopedUser && !matchesAuthenticatedUserId(req, scopedUser.id) && scopedUser.orgId !== getOrgId(req)) {
+    throw notFound("User not found");
   }
   const canonicalScopeUserId = (scopedUser?.id ?? authedUserId) || undefined;
 
@@ -682,7 +687,7 @@ router.get("/:slug", asyncHandler(async (req: Request<{ slug: string }>, res: Re
   let canEdit = isS2S;
   if (!canEdit && viewerId) {
     const access = await getAgentEditAccess(viewerId, req.params.slug, getOrgId(req)).catch(() => null);
-    canEdit = Boolean(access?.canEdit) || (await isClawAdmin(viewerId));
+    canEdit = Boolean(access?.canEdit) || (await isAgentAdmin(viewerId, agent.orgId));
   }
   // The slug is caller-supplied, so org scope alone is tenant isolation, not
   // authorization: a same-org user must not read another user's private agent
@@ -738,7 +743,7 @@ router.post("/", asyncHandler(async (req: Request, res: Response) => {
 
   // Determine scope: only admins can create global agents
   const requesterId = getRequesterId(req);
-  const admin = requesterId ? await isClawAdmin(requesterId) : false;
+  const admin = requesterId ? await isRequestAgentAdmin(req) : false;
   const effectiveScope = scope === "global" && admin ? "global" : "personal";
 
   // The auth boundary retains both representations of the caller, so accept
@@ -768,6 +773,12 @@ router.post("/", asyncHandler(async (req: Request, res: Response) => {
   if (!createOrgId) {
     log.warn(`[agents/create] orgId is required requesterId=${requesterId ?? "none"} ownerUserId=${ownerUserId ?? "none"} slug=${slug.trim()} scope=${scope ?? "none"}`);
     throw badRequest("orgId is required");
+  }
+
+  // An agent admin may name another owner only from their own org.
+  if (effectiveOwner && effectiveOwner !== requesterId) {
+    const owner = await prisma.user.findUnique({ where: { id: effectiveOwner }, select: { orgId: true } });
+    if (owner?.orgId !== createOrgId) throw notFound("Owner not found");
   }
 
   const slugCollision = await agentRepository.findBySlug(slug.trim(), createOrgId);
@@ -844,7 +855,7 @@ router.patch("/:slug/design-system", asyncHandler(async (req: Request<{ slug: st
     throw notFound("Agent not found");
   }
 
-  const admin = await isClawAdmin(requesterId);
+  const admin = await isAgentAdmin(requesterId, existing.orgId);
   const isOwner = existing.ownerUserId === requesterId;
   const share = await agentShareRepository.findByAgentAndUser(existing.id, requesterId);
   const isContributor = share?.role === "EDITOR" || share?.role === "CONTRIBUTOR";
@@ -947,7 +958,7 @@ router.put("/:slug", async (req: Request<{ slug: string }>, res: Response) => {
     // ACL: check edit permissions based on scope
     const requesterId = getRequesterId(req);
     if (requesterId) {
-      const admin = await isClawAdmin(requesterId);
+      const admin = await isAgentAdmin(requesterId, existing.orgId);
       const isOwner = existing.ownerUserId === requesterId;
       const share = await agentShareRepository.findByAgentAndUser(existing.id, requesterId);
       const isContributor = share?.role === "EDITOR" || share?.role === "CONTRIBUTOR";
@@ -1043,9 +1054,9 @@ router.put("/:slug", async (req: Request<{ slug: string }>, res: Response) => {
         res.status(400).json({ success: false, error: "delegationTier must be 'standard' or 'orchestrator'" });
         return;
       }
-      const requesterIsAdmin = requesterId ? await isClawAdmin(requesterId) : false;
+      const requesterIsAdmin = requesterId ? await isAgentAdmin(requesterId, existing.orgId) : false;
       if (!requesterIsAdmin) {
-        res.status(403).json({ success: false, error: "Only claw admins can change delegationTier" });
+        res.status(403).json({ success: false, error: "Only agent admins can change delegationTier" });
         return;
       }
       data.delegationTier = delegationTier;
@@ -1480,7 +1491,7 @@ router.post(
       // the callee owner's approval. Deliberately NO admin bypass (owner
       // decision 2026-07-14): delegation exercises the callee's provider
       // credentials/quota, so the callee owner is always consulted, even for
-      // grants created by claw admins.
+      // grants created by org admins.
       const autoApprove = !!caller.ownerUserId && caller.ownerUserId === callee.ownerUserId;
       if (!autoApprove && reason.length < 3) {
         res.status(400).json({ success: false, error: "requestReason is required when delegating to an agent owned by someone else" });
@@ -1574,7 +1585,7 @@ router.get(
   asyncHandler(async (req: Request<{ slug: string }>, res: Response) => {
     const agent = req.agentContext!.agent;
     const days = Math.min(Math.max(Math.trunc(Number(req.query["days"]) || 7), 1), 90);
-    ok(res, await agentRunHealth(agent.slug, agent.orgId, days));
+    ok(res, await agentRunHealth(agent.slug, agent.orgId, days, new Set(getRequesterAliases(req))));
   }),
 );
 
@@ -1583,7 +1594,7 @@ router.get(
   requireAgentOwnerOrAdmin,
   asyncHandler(async (req: Request<{ slug: string; sessionId: string }>, res: Response) => {
     const agent = req.agentContext!.agent;
-    const detail = await agentRunDetail(agent.slug, agent.orgId, req.params.sessionId);
+    const detail = await agentRunDetail(agent.slug, agent.orgId, req.params.sessionId, new Set(getRequesterAliases(req)));
     if (!detail) throw notFound("Run not found for this agent");
     ok(res, detail);
   }),
@@ -1882,7 +1893,7 @@ router.post("/:slug/request", async (req: Request<{ slug: string }>, res: Respon
 });
 
 // GET /agents/requests/pending — admin lists pending requests
-router.get("/requests/pending", requireClawAdmin, async (req: Request, res: Response) => {
+router.get("/requests/pending", requireAgentAdmin, async (req: Request, res: Response) => {
   try {
     const scope = getAdminOrgScope(req, "/agents/requests/pending");
     const requests = await agentRequestRepository.listPending(scope.orgId);
@@ -1930,12 +1941,23 @@ router.get("/requests/pending", requireClawAdmin, async (req: Request, res: Resp
   }
 });
 
+/** Whether a request's agent/skill is in `orgId`; a request of another org reads as not found. */
+async function requestInOrg(
+  request: { agentId: string | null; skillId: string | null },
+  orgId: string | undefined,
+): Promise<boolean> {
+  if (!orgId) return false;
+  if (request.skillId) return (await skillRepository.findById(request.skillId))?.orgId === orgId;
+  if (request.agentId) return (await agentRepository.findById(request.agentId))?.orgId === orgId;
+  return false;
+}
+
 // POST /agents/requests/:requestId/approve — admin approves
-router.post("/requests/:requestId/approve", requireClawAdmin, async (req: Request<{ requestId: string }>, res: Response) => {
+router.post("/requests/:requestId/approve", requireAgentAdmin, async (req: Request<{ requestId: string }>, res: Response) => {
   try {
     const reviewerId = getRequesterId(req)!;
     const request = await agentRequestRepository.findById(req.params.requestId);
-    if (!request || request.status !== "pending") {
+    if (!request || request.status !== "pending" || !(await requestInOrg(request, getOrgId(req)))) {
       res.status(404).json({ success: false, error: "Request not found or already processed" });
       return;
     }
@@ -1983,13 +2005,13 @@ router.post("/requests/:requestId/approve", requireClawAdmin, async (req: Reques
 });
 
 // POST /agents/requests/:requestId/reject — admin rejects
-router.post("/requests/:requestId/reject", requireClawAdmin, async (req: Request<{ requestId: string }>, res: Response) => {
+router.post("/requests/:requestId/reject", requireAgentAdmin, async (req: Request<{ requestId: string }>, res: Response) => {
   try {
     const reviewerId = getRequesterId(req)!;
     const { note } = req.body as { note?: string };
 
     const request = await agentRequestRepository.findById(req.params.requestId);
-    if (!request || request.status !== "pending") {
+    if (!request || request.status !== "pending" || !(await requestInOrg(request, getOrgId(req)))) {
       res.status(404).json({ success: false, error: "Request not found or already processed" });
       return;
     }
@@ -2103,9 +2125,9 @@ async function notifyOwnerOfCloneRequestInSpaces(args: {
  * Resolve the caller's relationship to an agent: owner (real ownership, not
  * admin-derived), contributor (EDITOR/CONTRIBUTOR share), or admin.
  */
-async function resolveCloneRelation(agent: { id: string; ownerUserId: string | null }, requesterId: string) {
+async function resolveCloneRelation(agent: { id: string; ownerUserId: string | null; orgId: string | null }, requesterId: string) {
   const isOwner = agent.ownerUserId === requesterId;
-  const admin = await isClawAdmin(requesterId);
+  const admin = await isAgentAdmin(requesterId, agent.orgId);
   let isContributor = false;
   if (!isOwner && !admin) {
     const share = await agentShareRepository.findByAgentAndUser(agent.id, requesterId);
@@ -2192,12 +2214,13 @@ router.post("/:slug/clone", async (req: Request<{ slug: string }>, res: Response
 });
 
 // GET /agents/clone-requests/incoming — clone requests awaiting MY approval
-// (agents I own). Admins see all pending clone requests.
+// (agents I own). Agent admins see all pending clone requests of their org's agents.
 router.get("/clone-requests/incoming", async (req: Request, res: Response) => {
   try {
     const requesterId = getRequesterId(req);
     if (!requesterId) { res.status(401).json({ success: false, error: "x-user-id required" }); return; }
-    const admin = await isClawAdmin(requesterId);
+    const admin = await isRequestAgentAdmin(req);
+    const orgId = getOrgId(req);
 
     const requests = await agentRequestRepository.listPendingClones();
     const agentIds = [...new Set(requests.map((r) => r.agentId).filter((id): id is string => !!id))];
@@ -2211,7 +2234,7 @@ router.get("/clone-requests/incoming", async (req: Request, res: Response) => {
 
     const mine = requests.filter((r) => {
       const a = r.agentId ? agentMap.get(r.agentId) : undefined;
-      return a && (admin || a.ownerUserId === requesterId);
+      return a && ((admin && a.orgId === orgId) || a.ownerUserId === requesterId);
     });
 
     const enriched = mine.map((r) => {
@@ -2265,7 +2288,7 @@ export async function resolveCloneRequest(
   const agent = request.agentId ? await agentRepository.findById(request.agentId) : null;
   if (!agent) return { ok: false, code: 404, error: "Source agent not found" };
 
-  const admin = await isClawAdmin(reviewerId);
+  const admin = await isAgentAdmin(reviewerId, agent.orgId);
   if (agent.ownerUserId !== reviewerId && !admin) {
     return { ok: false, code: 403, error: "Only the agent owner or an admin can resolve this request" };
   }
@@ -2374,7 +2397,7 @@ router.post("/clone-requests/:requestId/reject", async (req: Request<{ requestId
 // ── Promote / Demote (Admin only) ─────────────────────────────────────────────
 
 // POST /agents/:slug/promote — move agent from personal → global
-router.post("/:slug/promote", requireClawAdmin, async (req: Request<{ slug: string }>, res: Response) => {
+router.post("/:slug/promote", requireAgentAdmin, async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const requesterId = getRequesterId(req)!;
     const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
@@ -2407,7 +2430,7 @@ router.post("/:slug/promote", requireClawAdmin, async (req: Request<{ slug: stri
 });
 
 // POST /agents/:slug/demote — move agent from global → personal (back to owner)
-router.post("/:slug/demote", requireClawAdmin, async (req: Request<{ slug: string }>, res: Response) => {
+router.post("/:slug/demote", requireAgentAdmin, async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const requesterId = getRequesterId(req)!;
     const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
@@ -2570,7 +2593,7 @@ router.get("/:slug/shares", requireAgentOwnerContributorOrAdmin, async (req: Req
 // POST /agents/:slug/transfer-ownership — move `ownerUserId` to another user.
 //
 // Immediate and unilateral: there is deliberately NO acceptance step, so the
-// transfer lands the moment the owner confirms. Owner (or CLAW_ADMIN) only,
+// transfer lands the moment the owner confirms. Owner (or org admin) only,
 // same-org target only — the same cross-org guard POST /:slug/shares applies.
 //
 // Why a transfer and not a clone: `cloneAgentForUser` intentionally does NOT
@@ -3330,6 +3353,10 @@ router.post("/:slug/skills", requireAgentOwnerOrAdmin, async (req: Request<{ slu
       return;
     }
     const agentSkill = await agentRepository.upsertSkill(agent.id, skillId);
+    if (!agentSkill) {
+      res.status(404).json({ success: false, error: "Skill not found" });
+      return;
+    }
     res.status(201).json({ success: true, data: agentSkill });
   } catch (err) {
     log.error("[agents] attach skill error:", err);
@@ -3438,7 +3465,7 @@ router.post("/:slug/mcp/connections", requireAgentOwnerContributorOrAdmin, async
       return;
     }
 
-    const shape = await validateCredentials(server.type, credentials as Record<string, unknown>);
+    const shape = await validateCredentials(server.type, agent.orgId, credentials as Record<string, unknown>);
     if (!shape.valid) {
       res.status(400).json({ success: false, error: shape.error });
       return;
@@ -3448,6 +3475,7 @@ router.post("/:slug/mcp/connections", requireAgentOwnerContributorOrAdmin, async
     const verification = await verifyMcpCredentials({
       sessionKey: verifySessionKey,
       serverType: server.type,
+      orgId: agent.orgId,
       serverName: server.name,
       credentials: credentials as Record<string, unknown>,
     });
@@ -4158,7 +4186,7 @@ router.get(
 // fix for per-agent token copies of one ChatGPT account invalidating each
 // other on every re-auth. Re-calling on an already-shared credential just
 // binds the additional agents. Target agents must be owned by the requester
-// (or requester is CLAW_ADMIN).
+// (or requester is an admin of the agent's org).
 router.post(
   "/:slug/provider-credentials/:provider/share",
   requireAgentOwnerOrAdmin,
@@ -4183,7 +4211,7 @@ router.post(
         res.status(400).json({ success: false, error: "A shared credential belongs to one org" });
         return;
       }
-      const admin = await isClawAdmin(requesterId);
+      const admin = await isOrgAdmin(requesterId, agent.orgId);
 
       // RAW row (not materialized) — sharing an existing binding reuses its
       // shared credential instead of duplicating the bundle.

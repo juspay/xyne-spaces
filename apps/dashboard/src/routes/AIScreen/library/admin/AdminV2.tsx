@@ -24,6 +24,7 @@ import type { AdminOrgScope } from '@/services/claw/clawAdminTypes';
 import { AgentsTab } from './AgentsTab';
 import { AuditTab } from './AuditTab';
 import { GlobalMcpTab } from './GlobalMcpTab';
+import { useClawAdminAccessQuery } from '@/hooks/useClawAdminAccess';
 import { RequestsTab } from './RequestsTab';
 import { AdminFooterSlotProvider, AdminToolbarSlotProvider } from './components/AdminToolbarSlot';
 import { ScheduledTab } from './ScheduledTab';
@@ -157,10 +158,13 @@ export default function AdminV2(): ReactElement {
         ? 'All orgs'
         : (orgOptions.find(option => option.value === orgFilter)?.label ?? 'Organization');
 
+  // Connector reviews, org connector credentials and people are an org admin's, not an agent admin's.
+  const { isOrgAdmin } = useClawAdminAccessQuery(userId || undefined);
+
   useQuery({
     queryKey: mcpPublishKey(),
     queryFn: () => listMcpPublishRequests(userId),
-    enabled: Boolean(userId),
+    enabled: Boolean(userId) && isOrgAdmin,
   });
 
   useQuery({
@@ -176,11 +180,11 @@ export default function AdminV2(): ReactElement {
       { id: 'audit', label: 'Audit' },
       { id: 'usage', label: 'Usage' },
       { id: 'scheduled', label: 'Scheduled' },
-      { id: 'global-mcp', label: 'Global MCP' },
+      ...(isOrgAdmin ? [{ id: 'global-mcp', label: 'Global MCP' }] : []),
       { id: 'sandbox', label: 'Sandbox' },
-      { id: 'people', label: 'People' },
+      ...(isOrgAdmin ? [{ id: 'people', label: 'People' }] : []),
     ],
-    [],
+    [isOrgAdmin],
   );
 
   return (
@@ -264,13 +268,13 @@ export default function AdminV2(): ReactElement {
               registration={registration}
             />
           )}
-          {tab === 'global-mcp' && <GlobalMcpTab userId={userId} />}
+          {tab === 'global-mcp' && isOrgAdmin && <GlobalMcpTab userId={userId} />}
           {tab === 'sandbox' && (
             <div className='min-h-0 flex-1'>
               <EnvironmentsView inAdmin />
             </div>
           )}
-          {tab === 'people' && (
+          {tab === 'people' && isOrgAdmin && (
             <Suspense fallback={null}>
               <PeopleTab userId={userId} />
             </Suspense>

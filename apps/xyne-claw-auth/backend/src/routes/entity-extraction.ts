@@ -5,7 +5,7 @@
  * this process. `workspaceId` is always taken from the authenticated session
  * and never from the request, so one workspace can't touch another's entities.
  *
- * Mounted behind requireAuth + requireClawAdmin in main.ts: a run reads a whole
+ * Mount disabled (http/routes.ts: not org-scoped). It sat behind requireAuth + an admin check: a run reads a whole
  * channel's history with no per-user ACL guard, so triggering one is an
  * operator action, not a user action.
  */

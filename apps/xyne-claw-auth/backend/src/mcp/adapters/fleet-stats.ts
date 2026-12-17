@@ -1,5 +1,5 @@
 import { prisma } from "../../db.js";
-import { isClawAdmin } from "../../middleware/agent-acl.js";
+import { isAgentAdmin } from "../../middleware/agent-acl.js";
 import { createLogger } from "../../logger.js";
 
 const log = createLogger("fleet-stats");
@@ -80,7 +80,11 @@ function changePct(current: number | null, base: number | null): number | null {
   return Math.round(((current - base) / base) * 1000) / 10;
 }
 
+/** A run's final answer sometimes lands in `error`; that text is the run's person's, not an error class. */
+const ANSWER_SHAPED = /^(I'll|I've|I will|I can|Here is|Here's|Verification passed|Done|#{1,3} )/;
+
 export function normalizeError(raw: string): string {
+  if (ANSWER_SHAPED.test(raw.trimStart())) return "<run output recorded as error>";
   return raw
     .split("\n")[0]!
     .replace(/https?:\/\/\S+/g, "<url>")
@@ -340,9 +344,9 @@ export async function handleGetFleetStats(
   requestingUserId?: string,
 ): Promise<string> {
   if (!contextOrgId) return JSON.stringify({ error: "contextOrgId is required" });
-  if (!requestingUserId || !(await isClawAdmin(requestingUserId))) {
+  if (!requestingUserId || !(await isAgentAdmin(requestingUserId, contextOrgId))) {
     log.warn(`[fleet-stats] refused non-admin requester=${requestingUserId ?? "none"} orgId=${contextOrgId}`);
-    return JSON.stringify({ error: "get_fleet_stats is restricted to claw admins (CLAW_ADMIN role)." });
+    return JSON.stringify({ error: "get_fleet_stats is restricted to agent admins of this org." });
   }
 
   const hours = clampInt(params["hours"], 24, 1, 168);

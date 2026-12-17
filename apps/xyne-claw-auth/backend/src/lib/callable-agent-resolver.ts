@@ -23,6 +23,7 @@ import { parseToolsConfig, stripPlatformConfigKeys } from "xyne-claw-shared";
 import { resolveAgentProviderConfigs, type ProviderConfig } from "./agent-provider-config.js";
 import { resolveCustomSubagentsForRun, type CustomSubagentSpec } from "./subagent-resolver.js";
 import { createLogger } from "../logger.js";
+import { isOrgAdmin } from "../middleware/agent-acl.js";
 
 const log = createLogger("callable-agent-resolver");
 
@@ -295,7 +296,8 @@ export async function resolveCallableAgentSpecForOrchestratorCall(
 ): Promise<{ spec: CallableAgentSpec; callerOrgId: string } | { error: string; status: number }> {
   const user = await prisma.user.findUnique({ where: { id: args.userId }, select: { orgId: true } });
   if (!user?.orgId) return { error: "Running user is not associated with an organization", status: 403 };
-  const admin = await prisma.userRole.findUnique({ where: { userId_role: { userId: args.userId, role: "CLAW_ADMIN" } } }).then(Boolean);
+  // An admin of the user's own org, by the data plane's list (agent-acl.ts).
+  const admin = await isOrgAdmin(args.userId, user.orgId);
   const caller = await prisma.agent.findUnique({
     where: { orgId_slug: { orgId: user.orgId, slug: args.callerSlug } },
     select: { id: true, orgId: true, delegationTier: true, enabled: true },

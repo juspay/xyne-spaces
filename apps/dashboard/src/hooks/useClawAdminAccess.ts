@@ -19,9 +19,11 @@ export function useClawAdminAccessQuery(userId: string | undefined): ClawAdminAc
     staleTime: 5 * 60 * 1000,
   });
 
-  if (!userId) return { isAdmin: false, hasSearchEvalAccess: false, isLoading: false };
+  if (!userId)
+    return { isAgentAdmin: false, isOrgAdmin: false, hasSearchEvalAccess: false, isLoading: false };
   return {
-    isAdmin: data?.isAdmin ?? false,
+    isAgentAdmin: data?.isAgentAdmin ?? false,
+    isOrgAdmin: data?.isOrgAdmin ?? false,
     hasSearchEvalAccess: data?.hasSearchEvalAccess ?? false,
     isLoading: isPending,
   };

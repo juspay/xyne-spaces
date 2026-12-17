@@ -39,7 +39,7 @@ vi.mock("./mcp-connection-relay.js", () => ({
   NoConnectionError,
   agentOrgIdForSpacesApp: async (id: string | undefined) => (id ? "org-of-app" : undefined),
 }));
-vi.mock("../mcp/connector-definitions.js", () => ({ hasConnectorDefinition: async () => true }));
+vi.mock("../mcp/connector-definitions.js", () => ({ resolveConnectorDefinitionForUser: async () => ({}) }));
 
 const { executeApprovedWrite } = await import("./approved-write.js");
 

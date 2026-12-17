@@ -1,6 +1,6 @@
 import { Router, type Request, type Response } from "express";
 import { asyncHandler, ok, unauthorized } from "../lib/http.js";
-import { getRequesterId } from "../middleware/agent-acl.js";
+import { getOrgId, getRequesterId } from "../middleware/agent-acl.js";
 import { agentRunRepository, agentRepository } from "../repositories/index.js";
 import { windowFromDays } from "../lib/time-window.js";
 
@@ -29,8 +29,8 @@ router.get("/", asyncHandler(async (req: Request, res: Response) => {
       agentRepository.listPersonalAgentsByOwners([userId]),
     ]);
 
-  // Fetch ALL agent metadata (to include global agents regardless of run history)
-  const allAgentMeta = await agentRepository.listForDashboard();
+  // The org's agent metadata (to include its global agents regardless of run history)
+  const allAgentMeta = await agentRepository.listForDashboard(getOrgId(req) ?? "-");
   const metaBySlug = new Map(allAgentMeta.map((a) => [a.slug, a]));
 
   const runSlugs = new Set(runStats.map((r) => r.agentSlug));

@@ -11,7 +11,7 @@
 import type { Request } from "express";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../db.js";
-import { isClawAdmin } from "../middleware/agent-acl.js";
+import { isAgentAdmin } from "../middleware/agent-acl.js";
 import { getAdminOrgScope } from "./admin-org-scope.js";
 import { redisService } from "../redis.js";
 import { MESSAGING_CHANNEL_KEYS } from "../surfaces/messaging/plugin.js";
@@ -221,7 +221,7 @@ function buildWindow(input: {
   };
 }
 
-/** Dashboard scope: admins see their org (or all orgs via getAdminOrgScope); others their own runs. */
+/** Dashboard scope: agent admins of the session org see that org; others their own runs. */
 export async function resolveRequestWindow(req: Request, endpoint: string): Promise<{
   window: AnalyticsWindow;
   scope: MetricsScope;
@@ -230,8 +230,8 @@ export async function resolveRequestWindow(req: Request, endpoint: string): Prom
 }> {
   const requesterId = String(req.headers["x-user-id"] ?? "");
   if (!requesterId) throw new Error("x-user-id header is required");
-  const admin = await isClawAdmin(requesterId);
-  const adminScope = getAdminOrgScope(req, endpoint, admin);
+  const adminScope = getAdminOrgScope(req, endpoint);
+  const admin = await isAgentAdmin(requesterId, adminScope.orgId);
   const orgId = adminScope.orgId
     ?? (adminScope.allOrgs
       ? undefined
@@ -251,8 +251,8 @@ export async function resolveRequestWindow(req: Request, endpoint: string): Prom
 }
 
 /**
- * Agent-tool scope: pinned to the run's org, fails closed. CLAW_ADMIN is global,
- * so admin breadth also requires the requester to belong to contextOrgId.
+ * Agent-tool scope: pinned to the run's org, fails closed. Admin breadth only
+ * for an agent admin of contextOrgId.
  */
 export async function buildScopedWindow(input: {
   contextOrgId: string | undefined;
@@ -264,11 +264,7 @@ export async function buildScopedWindow(input: {
   if (!contextOrgId) return { error: "metrics are unavailable: this run has no organisation context" };
   if (!requesterId) return { error: "metrics are unavailable: this run has no requesting user" };
 
-  let admin = false;
-  if (await isClawAdmin(requesterId)) {
-    const user = await prisma.user.findUnique({ where: { id: requesterId }, select: { orgId: true } });
-    admin = user?.orgId === contextOrgId;
-  }
+  const admin = await isAgentAdmin(requesterId, contextOrgId);
   const window = buildWindow({
     days: snapDays(input.days),
     agentSlugs: normaliseSlugs(input.agentSlugs ?? []),

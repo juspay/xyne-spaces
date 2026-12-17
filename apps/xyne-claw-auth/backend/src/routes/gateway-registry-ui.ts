@@ -14,12 +14,10 @@
 import { Router, type Request, type Response } from "express";
 import { Prisma } from "@prisma/client";
 import { asyncHandler, ok, badRequest, notFound } from "../lib/http.js";
-import { requireRequester, requireClawAdmin, getOrgId } from "../middleware/agent-acl.js";
+import { requireRequester, getOrgId } from "../middleware/agent-acl.js";
 import {
-  registerService,
   listServices,
   getService,
-  deregisterService,
 } from "../mcpgateway/services/registration.js";
 import { SECURITY } from "../mcpgateway/config/index.js";
 import type { ServiceRegistration, Tool } from "../mcpgateway/types/index.js";
@@ -188,62 +186,65 @@ router.get("/my-requests", asyncHandler(async (req: Request, res: Response) => {
 }));
 
 // ── GET /requests — pending queue (admin only) ────────────────────────────────
-router.get("/requests", requireClawAdmin, asyncHandler(async (_req: Request, res: Response) => {
-  const tenant = resolveTenant();
-  const requests = await prisma.gatewayServiceRequest.findMany({
-    where: { tenantUniqueId: tenant, status: "pending" },
-    orderBy: { createdAt: "desc" },
-  });
-  ok(res, requests.map(serializeRequest));
-}));
+// Disabled: not org-scoped (the one gateway tenant's review queue, shared by every org). Re-enable per org or for platform operators.
+// router.get("/requests", requireOrgAdmin, asyncHandler(async (_req: Request, res: Response) => {
+//   const tenant = resolveTenant();
+//   const requests = await prisma.gatewayServiceRequest.findMany({
+//     where: { tenantUniqueId: tenant, status: "pending" },
+//     orderBy: { createdAt: "desc" },
+//   });
+//   ok(res, requests.map(serializeRequest));
+// }));
 
 // ── POST /requests/:id/approve — admin: write it live ─────────────────────────
-router.post("/requests/:id/approve", requireClawAdmin, asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
-  const reviewerId = requireRequester(req);
-  const tenant = resolveTenant();
-  const request = await prisma.gatewayServiceRequest.findUnique({ where: { id: req.params.id } });
-  if (!request || request.tenantUniqueId !== tenant) throw notFound("Request not found");
-  if (request.status !== "pending") throw badRequest(`Request is ${request.status}, not pending`);
-
-  const registration: ServiceRegistration = {
-    serviceName: request.serviceName,
-    backendId: request.backendId,
-    backendUrl: request.backendUrl,
-    tools: request.tools as unknown as Tool[],
-    ...(request.tokenEndpointUrl ? { tokenEndpointUrl: request.tokenEndpointUrl } : {}),
-    ...(request.xAuthHeaderName ? { xAuthHeaderName: request.xAuthHeaderName } : {}),
-  };
-
-  let result;
-  try {
-    result = await registerService(tenant, registration); // runs url/SSRF validation
-  } catch (err) {
-    throw badRequest(err instanceof Error ? err.message : "Registration failed");
-  }
-
-  await prisma.gatewayServiceRequest.update({
-    where: { id: request.id },
-    data: { status: "approved", reviewedByUserId: reviewerId, reviewedAt: new Date() },
-  });
-  log.info(`[approve] admin=${reviewerId} service=${request.serviceName} backend=${request.backendId}`);
-  ok(res, { approved: true, message: result.message });
-}));
+// Disabled: not org-scoped (registers into the one gateway tenant, shared by every org). Re-enable per org or for platform operators.
+// router.post("/requests/:id/approve", requireOrgAdmin, asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+//   const reviewerId = requireRequester(req);
+//   const tenant = resolveTenant();
+//   const request = await prisma.gatewayServiceRequest.findUnique({ where: { id: req.params.id } });
+//   if (!request || request.tenantUniqueId !== tenant) throw notFound("Request not found");
+//   if (request.status !== "pending") throw badRequest(`Request is ${request.status}, not pending`);
+//
+//   const registration: ServiceRegistration = {
+//     serviceName: request.serviceName,
+//     backendId: request.backendId,
+//     backendUrl: request.backendUrl,
+//     tools: request.tools as unknown as Tool[],
+//     ...(request.tokenEndpointUrl ? { tokenEndpointUrl: request.tokenEndpointUrl } : {}),
+//     ...(request.xAuthHeaderName ? { xAuthHeaderName: request.xAuthHeaderName } : {}),
+//   };
+//
+//   let result;
+//   try {
+//     result = await registerService(tenant, registration); // runs url/SSRF validation
+//   } catch (err) {
+//     throw badRequest(err instanceof Error ? err.message : "Registration failed");
+//   }
+//
+//   await prisma.gatewayServiceRequest.update({
+//     where: { id: request.id },
+//     data: { status: "approved", reviewedByUserId: reviewerId, reviewedAt: new Date() },
+//   });
+//   log.info(`[approve] admin=${reviewerId} service=${request.serviceName} backend=${request.backendId}`);
+//   ok(res, { approved: true, message: result.message });
+// }));
 
 // ── POST /requests/:id/reject — admin ─────────────────────────────────────────
-router.post("/requests/:id/reject", requireClawAdmin, asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
-  const reviewerId = requireRequester(req);
-  const tenant = resolveTenant();
-  const request = await prisma.gatewayServiceRequest.findUnique({ where: { id: req.params.id } });
-  if (!request || request.tenantUniqueId !== tenant) throw notFound("Request not found");
-  if (request.status !== "pending") throw badRequest(`Request is ${request.status}, not pending`);
-
-  await prisma.gatewayServiceRequest.update({
-    where: { id: request.id },
-    data: { status: "rejected", reviewedByUserId: reviewerId, reviewedAt: new Date() },
-  });
-  log.info(`[reject] admin=${reviewerId} service=${request.serviceName} backend=${request.backendId}`);
-  ok(res, { rejected: true });
-}));
+// Disabled: not org-scoped (the one gateway tenant's review queue, shared by every org). Re-enable per org or for platform operators.
+// router.post("/requests/:id/reject", requireOrgAdmin, asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+//   const reviewerId = requireRequester(req);
+//   const tenant = resolveTenant();
+//   const request = await prisma.gatewayServiceRequest.findUnique({ where: { id: req.params.id } });
+//   if (!request || request.tenantUniqueId !== tenant) throw notFound("Request not found");
+//   if (request.status !== "pending") throw badRequest(`Request is ${request.status}, not pending`);
+//
+//   await prisma.gatewayServiceRequest.update({
+//     where: { id: request.id },
+//     data: { status: "rejected", reviewedByUserId: reviewerId, reviewedAt: new Date() },
+//   });
+//   log.info(`[reject] admin=${reviewerId} service=${request.serviceName} backend=${request.backendId}`);
+//   ok(res, { rejected: true });
+// }));
 
 // ── GET /:serviceName — full record for the Edit flow ─────────────────────────
 router.get("/:serviceName", asyncHandler(async (req: Request<{ serviceName: string }>, res: Response) => {
@@ -264,13 +265,14 @@ router.get("/:serviceName", asyncHandler(async (req: Request<{ serviceName: stri
 }));
 
 // ── DELETE /:serviceName — deregister a live service (admin only) ─────────────
-router.delete("/:serviceName", requireClawAdmin, asyncHandler(async (req: Request<{ serviceName: string }>, res: Response) => {
-  const userId = requireRequester(req);
-  const tenant = resolveTenant();
-  const serviceName = requireNonEmptyString(req.params.serviceName, "serviceName");
-  const result = await deregisterService(tenant, serviceName);
-  log.info(`[deregister] admin=${userId} tenant=${tenant} service=${serviceName}`);
-  ok(res, result);
-}));
+// Disabled: not org-scoped (deregisters from the one gateway tenant, shared by every org). Re-enable per org or for platform operators.
+// router.delete("/:serviceName", requireOrgAdmin, asyncHandler(async (req: Request<{ serviceName: string }>, res: Response) => {
+//   const userId = requireRequester(req);
+//   const tenant = resolveTenant();
+//   const serviceName = requireNonEmptyString(req.params.serviceName, "serviceName");
+//   const result = await deregisterService(tenant, serviceName);
+//   log.info(`[deregister] admin=${userId} tenant=${tenant} service=${serviceName}`);
+//   ok(res, result);
+// }));
 
 export { router as gatewayRegistryUiRouter };

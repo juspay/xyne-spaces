@@ -384,7 +384,8 @@ router.post("/user", asyncHandler(async (req: Request, res: Response) => {
     ?? optionalString(body, "orgMemberId");
   const email = normalizeEmail(stringField(body, "email"));
   const name = stringField(body, "name");
-  const grantClawAdmin = optionalBoolean(body, "grantClawAdmin");
+  // `grantClawAdmin` (Spaces' first member of an org) is ignored: admins are the data plane's
+  // per-org list (middleware/agent-acl.ts orgAdmins), and its first admin is added by ops.
   const result = await prisma.$transaction(async (tx) => {
     const workspace = await ensureWorkspaceMapping(tx, {
       spacesWorkspaceId,
@@ -415,9 +416,6 @@ router.post("/user", asyncHandler(async (req: Request, res: Response) => {
             email,
             name,
             orgId: workspace.orgId,
-            ...(grantClawAdmin
-              ? { roles: { create: { role: "CLAW_ADMIN", grantedBy: "spaces-sync" } } }
-              : {}),
           },
           select: { id: true },
         });
@@ -426,17 +424,6 @@ router.post("/user", asyncHandler(async (req: Request, res: Response) => {
       await tx.user.update({
         where: { id: canonicalUser.id },
         data: { email, name },
-      });
-    }
-
-    // Provisioning is idempotent: a person may already exist in Claw before
-    // Spaces identifies them as an org admin. Preserve existing roles, and
-    // add CLAW_ADMIN when this trusted provisioning request explicitly asks.
-    if (grantClawAdmin) {
-      await tx.userRole.upsert({
-        where: { userId_role: { userId: canonicalUser.id, role: "CLAW_ADMIN" } },
-        create: { userId: canonicalUser.id, role: "CLAW_ADMIN", grantedBy: "spaces-sync" },
-        update: {},
       });
     }
 

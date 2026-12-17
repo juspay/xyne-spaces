@@ -4,7 +4,8 @@ export interface ScheduledJob {
   readonly id: string;
   readonly userId: string | null;
   readonly agentSlug: string;
-  readonly task: string;
+  /** Null (with `context`) for anyone but the job's owner: run text is the person's own. */
+  readonly task: string | null;
   readonly context: string | null;
   readonly channelId: string | null;
   readonly conversationId: string | null;
@@ -35,7 +36,7 @@ export interface ScheduledJobRun {
   readonly createdAt: string;
   readonly scheduledJob?: {
     readonly label: string | null;
-    readonly task: string;
+    readonly task: string | null;
     readonly cronExpression: string | null;
   };
 }

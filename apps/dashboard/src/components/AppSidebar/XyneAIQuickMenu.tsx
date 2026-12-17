@@ -16,9 +16,9 @@ export const XyneAIQuickMenu = ({
   onDismiss?: () => void;
 }): ReactElement => {
   const { user } = useAuth();
-  const { isAdmin } = useClawAdminAccessQuery(user?.id);
+  const { isAgentAdmin } = useClawAdminAccessQuery(user?.id);
 
-  const items = NAV_ITEMS.filter(item => !item.adminOnly || isAdmin);
+  const items = NAV_ITEMS.filter(item => !item.adminOnly || isAgentAdmin);
 
   const handleClick = (label: string): void => {
     onNavigate?.(label);

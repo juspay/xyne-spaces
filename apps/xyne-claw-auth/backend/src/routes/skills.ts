@@ -2,7 +2,7 @@ import { Router, type Request, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
 import { Prisma } from "@prisma/client";
 import { skillRepository, agentRequestRepository, userRepository } from "../repositories/index.js";
-import { getRequesterId, getOrgId, isClawAdmin, requireClawAdmin, getAgentEditAccess , requireRequester} from "../middleware/agent-acl.js";
+import { getRequesterId, getOrgId, isAgentAdmin, isRequestAgentAdmin, requireAgentAdmin, getAgentEditAccess, requireRequester } from "../middleware/agent-acl.js";
 import { callerService } from "../lib/service-assertion.js";
 import { requireAgentRun } from "../middleware/require-auth.js";
 import { writeAuditLog } from "../lib/audit.js";
@@ -35,6 +35,7 @@ import {
   topSkillsSh,
 } from "../lib/skill-import.js";
 import { asyncHandler, ok, badRequest, forbidden, notFound, conflict, HttpError } from "../lib/http.js";
+import { matchesAuthenticatedUserId } from "../middleware/pin-user-id-param.js";
 
 import { createLogger } from "../logger.js";
 import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
@@ -52,7 +53,7 @@ const internalRouter = Router();
  * resolves to 404 — never 403 — so the slug is not confirmed to someone probing.
  */
 async function assertSkillReadable(
-  skill: { slug: string; scope: string; ownerUserId: string | null },
+  skill: { slug: string; scope: string; ownerUserId: string | null; orgId: string | null },
   req: Request,
 ): Promise<void> {
   if (skill.scope === "global") return;
@@ -62,7 +63,7 @@ async function assertSkillReadable(
   const service = callerService(req);
   if (service && !requesterId && (service === "xyne-claw" || service === "xyne-claw-auth")) return;
   if (requesterId && skill.ownerUserId === requesterId) return;
-  if (requesterId && (await isClawAdmin(requesterId))) return;
+  if (requesterId && (await isAgentAdmin(requesterId, skill.orgId))) return;
   log.warn(`[skills] private-skill read blocked slug=${skill.slug} owner=${skill.ownerUserId ?? "none"} viewer=${requesterId ?? "none"}`);
   throw notFound("Skill not found");
 }
@@ -85,14 +86,18 @@ export function canProposerPostAsAgent<T extends { canEdit: boolean; agent: { sc
 router.get("/", asyncHandler(async (req: Request, res: Response) => {
   const scopeUserId = (req.query["userId"] as string | undefined) ?? undefined;
   const authedUserId = String(req.headers["x-user-id"] ?? "");
-  const admin = authedUserId ? await isClawAdmin(authedUserId) : false;
+  const admin = authedUserId ? await isRequestAgentAdmin(req) : false;
   // Gate the admin "see ALL (incl. others' private)" bypass behind ?scope=all,
   // mirroring GET /agents. Without this an admin's normal skill list leaks
   // every user's private skills (the same regression agents.ts already fixed).
   const wantAllSkills = req.query["scope"] === "all";
   const listOrgId = getOrgId(req);
-  // The scope may be the raw Spaces id, while Skill.ownerUserId holds the canonical Claw id.
+  // The scope may be the raw Spaces id, while Skill.ownerUserId holds the canonical Claw id. It names
+  // the requester themself: another person's private skills aren't anyone else's to list.
   const scopedUser = scopeUserId ? await findUserByAnyId(scopeUserId) : null;
+  if (scopeUserId && !matchesAuthenticatedUserId(req, scopeUserId) && !(scopedUser && matchesAuthenticatedUserId(req, scopedUser.id))) {
+    throw forbidden("You can only list your own skills");
+  }
   const skills = await skillRepository.listVisible({
     ...(scopeUserId ? { userId: scopedUser ? [scopeUserId, scopedUser.id] : scopeUserId } : {}),
     ...(listOrgId ? { orgId: listOrgId } : {}),
@@ -258,7 +263,7 @@ router.post("/", asyncHandler(async (req: Request, res: Response) => {
   }
 
   const requesterId = getRequesterId(req);
-  // Note: removed the `isClawAdmin` lookup here. It was only used to
+  // Note: no admin lookup here. It was only used to
   // decide create-time scope ("admin → global, everyone else →
   // personal"). Now everyone gets `personal` at create; admins who
   // want global can call POST /skills/:slug/promote separately. Saves
@@ -301,7 +306,7 @@ router.put("/:slug", asyncHandler(async (req: Request<{ slug: string }>, res: Re
 
   const requesterId = getRequesterId(req);
   if (requesterId) {
-    const admin = await isClawAdmin(requesterId);
+    const admin = await isAgentAdmin(requesterId, existing.orgId);
     const isOwner = existing.ownerUserId === requesterId;
     if (!admin && !isOwner) {
       throw forbidden("Only the owner or admins can edit this skill");
@@ -337,7 +342,7 @@ router.delete("/:slug", async (req: Request<{ slug: string }>, res: Response) =>
 
     const requesterId = getRequesterId(req);
     if (requesterId) {
-      const admin = await isClawAdmin(requesterId);
+      const admin = await isAgentAdmin(requesterId, existing.orgId);
       const isOwner = existing.ownerUserId === requesterId;
       if (!admin && !isOwner) {
         res.status(403).json({ success: false, error: "Only the owner or admins can delete this skill" });
@@ -368,7 +373,7 @@ router.delete("/:slug", async (req: Request<{ slug: string }>, res: Response) =>
 });
 
 // Promote skill to global (admin only)
-router.post("/:slug/promote", requireClawAdmin, asyncHandler(async (req: Request<{ slug: string }>, res: Response) => {
+router.post("/:slug/promote", requireAgentAdmin, asyncHandler(async (req: Request<{ slug: string }>, res: Response) => {
   const requesterId = getRequesterId(req)!;
   const skill = await skillRepository.findBySlug(req.params.slug, getOrgId(req));
   if (!skill) {
@@ -390,7 +395,7 @@ router.post("/:slug/promote", requireClawAdmin, asyncHandler(async (req: Request
 }));
 
 // Demote skill to personal (admin only)
-router.post("/:slug/demote", requireClawAdmin, asyncHandler(async (req: Request<{ slug: string }>, res: Response) => {
+router.post("/:slug/demote", requireAgentAdmin, asyncHandler(async (req: Request<{ slug: string }>, res: Response) => {
   const requesterId = getRequesterId(req)!;
   const skill = await skillRepository.findBySlug(req.params.slug, getOrgId(req));
   if (!skill) {
@@ -520,11 +525,11 @@ router.put("/:slug/files", asyncHandler(async (req: Request<{ slug: string }>, r
     log.warn(`[skills/upsert-files] skill org-scoped miss slug=${req.params.slug} orgId=${getOrgId(req) ?? "none"} userId=${requesterId}`);
     throw notFound("Skill not found");
   }
-  // ACL: the skill's own owner (personal OR global), OR a CLAW_ADMIN.
+  // ACL: the skill's own owner (personal OR global), OR an agent admin of the skill's org.
   const authz = authorizeSkillFileUpdate({
     ownerUserId: skill.ownerUserId,
     callerUserId: requesterId,
-    callerIsAdmin: await isClawAdmin(requesterId),
+    callerIsAdmin: await isAgentAdmin(requesterId, skill.orgId),
   });
   if (!authz.ok) {
     throw new HttpError(authz.code, authz.reason);
@@ -845,7 +850,8 @@ export async function resolveSkillUpdateRequest(
     approverUserId: approver.approverUserId,
     requiresAdmin: approver.requiresAdmin,
     callerUserId,
-    callerIsAdmin: await isClawAdmin(callerUserId),
+    // Agent admin of the skill's own org only.
+    callerIsAdmin: await isAgentAdmin(callerUserId, skill.orgId),
     currentContentHash: hashSkillContent(skill.content),
     baseContentHash: request.baseContentHash ?? "",
   });
@@ -906,7 +912,5 @@ router.post("/skill-update-requests/:requestId/reject", asyncHandler(async (req:
   if (!result.ok) throw new HttpError(result.code, result.error);
   ok(res, { alreadyResolved: result.alreadyResolved ?? false });
 }));
-
-void requireClawAdmin;
 
 export { router as skillsRouter, internalRouter as skillsInternalRouter };

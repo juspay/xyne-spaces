@@ -3,6 +3,7 @@ import type { NextFunction, Request, Response } from "express";
 
 const mocks = vi.hoisted(() => ({
   userFindMany: vi.fn(),
+  userFindFirst: vi.fn(),
   userCount: vi.fn(),
   organizationFindMany: vi.fn(),
   enable: vi.fn(),
@@ -12,20 +13,21 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("../db.js", () => ({
   prisma: {
-    user: { findMany: mocks.userFindMany, count: mocks.userCount },
+    user: { findMany: mocks.userFindMany, findFirst: mocks.userFindFirst, count: mocks.userCount },
     organization: { findMany: mocks.organizationFindMany },
   },
 }));
 
 vi.mock("../middleware/agent-acl.js", () => ({
-  requireClawAdmin: (req: Request, res: Response, next: NextFunction) => {
-    if (req.headers["x-test-role"] !== "claw-admin") {
-      res.status(403).json({ success: false, error: "CLAW_ADMIN required" });
+  requireOrgAdmin: (req: Request, res: Response, next: NextFunction) => {
+    if (req.headers["x-test-role"] !== "org-admin") {
+      res.status(403).json({ success: false, error: "Organization admin required" });
       return;
     }
     next();
   },
   getRequesterId: (req: Request) => req.headers["x-user-id"] as string | undefined,
+  getOrgId: (req: Request) => req.headers["x-org-id"] as string | undefined,
 }));
 
 vi.mock("../services/adminDigitalTwinControl.js", () => ({
@@ -46,6 +48,9 @@ describe("admin Digital Twin router security", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.userFindMany.mockResolvedValue([]);
+    // Users "user-1" and "user-2" are in org-1; anyone else is in another org.
+    mocks.userFindFirst.mockImplementation(async ({ where }: { where: { id: string; orgId: string } }) =>
+      where.orgId === "org-1" && ["user-1", "user-2"].includes(where.id) ? { id: where.id } : null);
     mocks.userCount.mockResolvedValue(0);
     mocks.organizationFindMany.mockResolvedValue([]);
     mocks.enable.mockResolvedValue({ enabledAt: new Date("2026-08-15T00:00:00.000Z"), backfillJobIds: [] });
@@ -68,7 +73,7 @@ describe("admin Digital Twin router security", () => {
     return { response, status, json };
   }
 
-  it("places the CLAW_ADMIN guard before every list and mutation route", () => {
+  it("places the org admin guard before every list and mutation route", () => {
     expect(layers[0]?.route).toBeUndefined();
     expect(layers.slice(1).every((layer) => Boolean(layer.route))).toBe(true);
 
@@ -94,7 +99,7 @@ describe("admin Digital Twin router security", () => {
     await handler!(
       {
         params: { userId: "user-1" },
-        headers: { "x-test-role": "claw-admin", "x-user-id": "admin-1" },
+        headers: { "x-test-role": "org-admin", "x-user-id": "admin-1", "x-org-id": "org-1" },
         body: { name: "Changed name", email: "changed@example.com", role: "CLAW_ADMIN" },
       } as unknown as Request,
       response,
@@ -116,7 +121,7 @@ describe("admin Digital Twin router security", () => {
     await handler!(
       {
         params: { userId: "user-2" },
-        headers: { "x-test-role": "claw-admin", "x-user-id": "admin-1" },
+        headers: { "x-test-role": "org-admin", "x-user-id": "admin-1", "x-org-id": "org-1" },
         body: {
           backfill: null,
           name: "Changed name",
@@ -155,14 +160,17 @@ describe("admin Digital Twin router security", () => {
     const { response, json } = responseProbe();
     await handler!(
       {
-        query: { limit: "25", offset: "25", status: "enabled", search: "Ada", sort: "name_asc" },
-        headers: { "x-test-role": "claw-admin" },
+        query: { limit: "25", offset: "25", status: "enabled", search: "Ada", sort: "name_asc", orgId: "org-2" },
+        headers: { "x-test-role": "org-admin", "x-org-id": "org-1" },
       } as unknown as Request,
       response,
       vi.fn(),
     );
 
     expect(mocks.userFindMany).toHaveBeenCalledWith(expect.objectContaining({ skip: 25, take: 25 }));
+    // The admin's own org, never the one the query names.
+    expect(mocks.userFindMany.mock.calls[0]?.[0]).toMatchObject({ where: { orgId: "org-1" } });
+    expect(mocks.organizationFindMany.mock.calls[0]?.[0]).toMatchObject({ where: { id: "org-1" } });
     const payload = json.mock.calls[0]?.[0] as { data: { rows: Array<Record<string, unknown>>; total: number } };
     expect(payload.data.total).toBe(1);
     expect(payload.data.rows[0]).toEqual({
@@ -176,5 +184,23 @@ describe("admin Digital Twin router security", () => {
       backfill: { status: "not_started" },
     });
     expect(payload.data.rows[0]).not.toHaveProperty("digitalTwinBackfillState");
+  });
+
+  it("refuses a user in another org (admins are per org)", async () => {
+    const layer = layers.find((candidate) => candidate.route?.path === "/users/:userId/disable");
+    const handler = layer?.route?.stack.at(-1)?.handle;
+    const { response, status } = responseProbe();
+    await handler!(
+      {
+        params: { userId: "user-elsewhere" },
+        headers: { "x-test-role": "org-admin", "x-user-id": "admin-1", "x-org-id": "org-1" },
+        body: {},
+      } as unknown as Request,
+      response,
+      vi.fn(),
+    );
+
+    expect(mocks.disable).not.toHaveBeenCalled();
+    expect(status).toHaveBeenCalled();
   });
 });

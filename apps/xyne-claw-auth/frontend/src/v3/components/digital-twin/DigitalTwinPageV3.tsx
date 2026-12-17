@@ -24,7 +24,7 @@ import { SettingsModal } from "./SettingsModal";
 import { MemoryApprovalCard } from "./MemoryApprovalCard";
 import { UploadModal } from "./UploadModal";
 import { Tooltip } from "../ui/Tooltip";
-import { pauseDigitalTwinBackfill, resumeDigitalTwinBackfill, checkIsAdmin } from "../../../lib/api";
+import { pauseDigitalTwinBackfill, resumeDigitalTwinBackfill, checkIsOrgAdmin } from "../../../lib/api";
 
 interface DigitalTwinPageV3Props {
   userId: string;
@@ -35,7 +35,7 @@ export function DigitalTwinPageV3({ userId }: DigitalTwinPageV3Props) {
 
   const [showMetrics,       setShowMetrics]       = useState(false);
   const [showReplyMetrics,  setShowReplyMetrics]  = useState(false);
-  const [isAdmin,           setIsAdmin]           = useState(false);
+  const [isOrgAdmin,           setIsOrgAdmin]           = useState(false);
   const [showPersona,       setShowPersona]       = useState(false);
   const [showPipeline,      setShowPipeline]      = useState(false);
   /** Event to auto-expand when opening the pipeline (deep-link from a memory's
@@ -48,12 +48,11 @@ export function DigitalTwinPageV3({ userId }: DigitalTwinPageV3Props) {
   const [showUpload,        setShowUpload]        = useState(false);
   const [reviewRefreshKey,  setReviewRefreshKey]  = useState(0);
 
-  // Reply-activity metrics are an admin cross-user surface (control-center);
-  // gate the entry point on the claw-admin role.
+  // Reply-activity metrics are a per-person rollup across the org (control-center): org admins only.
   useEffect(() => {
     let cancelled = false;
-    void checkIsAdmin(userId)
-      .then((v) => { if (!cancelled) setIsAdmin(v); })
+    void checkIsOrgAdmin(userId)
+      .then((v) => { if (!cancelled) setIsOrgAdmin(v); })
       .catch(() => { /* non-admin / check failed → button stays hidden */ });
     return () => { cancelled = true; };
   }, [userId]);
@@ -172,7 +171,7 @@ export function DigitalTwinPageV3({ userId }: DigitalTwinPageV3Props) {
                 </button>
               </Tooltip>
 
-              {isAdmin && (
+              {isOrgAdmin && (
                 <Tooltip content="Reply activity — draft approvals/edits/declines/ignored, response time, and the respond gate (admin, cross-user)" side="bottom">
                   <button
                     onClick={() => setShowReplyMetrics(true)}
@@ -273,7 +272,7 @@ export function DigitalTwinPageV3({ userId }: DigitalTwinPageV3Props) {
         <div className="min-h-0 flex-1 overflow-hidden">
           <DigitalTwinReplyActivityPageV3
             userId={userId}
-            isAdmin={isAdmin}
+            isOrgAdmin={isOrgAdmin}
             onBack={() => setShowReplyMetrics(false)}
           />
         </div>

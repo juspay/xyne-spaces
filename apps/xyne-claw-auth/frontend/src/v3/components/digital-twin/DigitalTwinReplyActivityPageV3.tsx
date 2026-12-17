@@ -11,7 +11,7 @@ import { getTwinReplyMetrics, type TwinReplyMetrics, type TwinWeeklyReplyPoint, 
 
 interface Props {
   userId: string;
-  isAdmin?: boolean;
+  isOrgAdmin?: boolean;
   onBack?: () => void;
 }
 
@@ -135,7 +135,7 @@ function StatBar({ label, value, total, color }: { label: string; value: number;
 
 // ── Page ─────────────────────────────────────────────────────────────────────
 
-export function DigitalTwinReplyActivityPageV3({ userId, isAdmin = false, onBack }: Props) {
+export function DigitalTwinReplyActivityPageV3({ userId, isOrgAdmin = false, onBack }: Props) {
   const [metrics, setMetrics] = useState<TwinReplyMetrics | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -150,7 +150,7 @@ export function DigitalTwinReplyActivityPageV3({ userId, isAdmin = false, onBack
     setLoading(true);
     setError(null);
     try {
-      const orgScope: AdminOrgScope = isAdmin && allOrgs ? "all" : "org";
+      const orgScope: AdminOrgScope = isOrgAdmin && allOrgs ? "all" : "org";
       const data = await getTwinReplyMetrics(userId, {
         days: useCustom ? null : days,
         from: useCustom ? `${from}T00:00:00.000Z` : null,
@@ -163,7 +163,7 @@ export function DigitalTwinReplyActivityPageV3({ userId, isAdmin = false, onBack
     } finally {
       setLoading(false);
     }
-  }, [userId, isAdmin, allOrgs, useCustom, days, from, to]);
+  }, [userId, isOrgAdmin, allOrgs, useCustom, days, from, to]);
 
   useEffect(() => {
     void load();
@@ -197,7 +197,7 @@ export function DigitalTwinReplyActivityPageV3({ userId, isAdmin = false, onBack
                 Overview
               </button>
             )}
-            {isAdmin && (
+            {isOrgAdmin && (
               <button
                 onClick={() => setAllOrgs((v) => !v)}
                 className={`mr-[8px] rounded-md px-[10px] py-[4px] text-[12px] font-medium transition ${

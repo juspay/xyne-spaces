@@ -12,11 +12,6 @@ const { router, callbackRouter, provider } = createMcpOAuthProvider({
     url: "https://mcp.customer.io/mcp",
     description:
       "Customer.io — generate segments, inspect customer profiles, search your workspace, and analyze campaigns using real data.",
-    writeToolPolicy: {
-      mode: "allowlist",
-      tools: ["cio_write_api", "cio_delete_api"],
-    },
-    healthcheckSpec: { name: "__list_tools__", params: {} },
   },
 });
 

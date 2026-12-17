@@ -168,8 +168,6 @@ export function HomePageV3({ userId }: HomePageV3Props) {
               inBuiltSkills={data.inBuiltSkills}
               mcps={data.servers.length}
               connectedMcps={data.connectedMcps}
-              gateways={data.gateways.length}
-              enabledGateways={data.enabledGateways}
               newSinceLastVisit={data.newSinceLastVisit}
               isLoading={data.isLoading}
             />

@@ -2,7 +2,7 @@ import { Prisma } from "@prisma/client";
 import { errMsg } from "../lib/errors.js";
 import { Router, type Request, type Response } from "express";
 import { agentChainWorkflowRepository, agentRepository } from "../repositories/index.js";
-import { getRequesterId, getOrgId, isClawAdmin , requireRequester} from "../middleware/agent-acl.js";
+import { getRequesterId, getOrgId, isAgentAdmin, isRequestAgentAdmin, requireRequester } from "../middleware/agent-acl.js";
 import { requireService } from "../lib/service-assertion.js";
 import { runFor } from "../lib/run-control.js";
 import { CONFIG } from "../config.js";
@@ -92,9 +92,14 @@ function parseTriggers(raw: unknown): WorkflowTrigger[] {
     }));
 }
 
+async function userOrgId(userId: string): Promise<string | null> {
+  return (await prisma.user.findUnique({ where: { id: userId }, select: { orgId: true } }))?.orgId ?? null;
+}
+
+/** The creator, or an agent admin of the creator's org (workflows carry no orgId of their own). */
 async function canAccessWorkflow(requesterId: string, createdByUserId: string): Promise<boolean> {
   if (requesterId === createdByUserId) return true;
-  return isClawAdmin(requesterId);
+  return isAgentAdmin(requesterId, await userOrgId(createdByUserId));
 }
 
 /* ------------------------------------------------------------------ */
@@ -457,10 +462,18 @@ router.get("/", asyncHandler(async (req: Request, res: Response) => {
   const channelId = typeof req.query["channelId"] === "string" ? req.query["channelId"] : undefined;
   if (channelId) {
     const rows = await agentChainWorkflowRepository.listByChannel(channelId);
-    const admin = await isClawAdmin(requesterId);
-    const visible = admin
-      ? rows
-      : rows.filter((row) => row.createdByUserId === requesterId || row.workflow.createdByUserId === requesterId);
+    // An agent admin sees the bindings of workflows created in their org.
+    const orgId = getOrgId(req);
+    const orgCreators = orgId && (await isRequestAgentAdmin(req))
+      ? new Set((await prisma.user.findMany({
+          where: { id: { in: [...new Set(rows.map((r) => r.workflow.createdByUserId))] }, orgId },
+          select: { id: true },
+        })).map((u) => u.id))
+      : new Set<string>();
+    const visible = rows.filter((row) =>
+      row.createdByUserId === requesterId
+      || row.workflow.createdByUserId === requesterId
+      || orgCreators.has(row.workflow.createdByUserId));
     ok(res, visible);
     return;
   }
@@ -561,8 +574,8 @@ router.put("/bindings/upsert", async (req: Request, res: Response) => {
       workflowId?: string;
       enabled?: boolean;
       // User this binding applies to. Omit to bind for yourself (the default,
-      // per-user). Pass the reserved sentinel "*" to bind for any user.
-      // Anything else must be a real user id.
+      // per-user). Pass the reserved sentinel "*" to bind for any user (agent
+      // admin). Nobody binds for another specific user.
       userId?: string;
     };
 
@@ -581,13 +594,20 @@ router.put("/bindings/upsert", async (req: Request, res: Response) => {
       return;
     }
 
-    // Default to the requester so a binding is per-user unless explicitly
-    // scoped (e.g. an admin binding for another user, or "*" for any user).
+    // Default to the requester so a binding is per-user unless "*" (any user).
     const targetUserId = userId?.trim() || requesterId;
 
-    if (targetUserId !== requesterId && !(await isClawAdmin(requesterId))) {
-      res.status(403).json({ success: false, error: "Only an admin can bind a workflow for another user" });
-      return;
+    // A binding for one other person would choose what runs as them: nobody may. "*" names no one
+    // (each run stays its sender's), so an agent admin of the session org may set it.
+    if (targetUserId !== requesterId) {
+      if (targetUserId !== "*") {
+        res.status(403).json({ success: false, error: "A workflow can't be bound for another user" });
+        return;
+      }
+      if (!(await isRequestAgentAdmin(req))) {
+        res.status(403).json({ success: false, error: "Only an agent admin can bind a workflow for any user" });
+        return;
+      }
     }
 
     const workflow = await agentChainWorkflowRepository.findWorkflowById(workflowId.trim());
@@ -675,8 +695,7 @@ router.get("/bindings/resolve", asyncHandler(async (req: Request, res: Response)
     return;
   }
 
-  const admin = await isClawAdmin(requesterId);
-  if (!admin && row.createdByUserId !== requesterId && row.workflow.createdByUserId !== requesterId) {
+  if (row.createdByUserId !== requesterId && !(await canAccessWorkflow(requesterId, row.workflow.createdByUserId))) {
     throw forbidden("Not allowed to read this binding");
   }
 
@@ -712,10 +731,16 @@ router.post("/:id/request-global", asyncHandler(async (req: Request<{ id: string
   ok(res, request);
 }));
 
+/** Whether a global request was raised by a user of `orgId` (the requests carry no orgId). */
+async function globalRequestInOrg(id: string, orgId: string | undefined): Promise<boolean> {
+  const row = await agentChainWorkflowRepository.findGlobalRequestById(id);
+  return !!row && !!orgId && (await userOrgId(row.requestedByUserId)) === orgId;
+}
+
 router.get("/global-requests", asyncHandler(async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req);
-  if (!requesterId || !(await isClawAdmin(requesterId))) {
-    throw forbidden("Admin access required");
+  if (!requesterId || !(await isRequestAgentAdmin(req))) {
+    throw forbidden("Agent admin access required");
   }
   const scope = getAdminOrgScope(req, "/chain-workflows/global-requests");
   // TODO(admin-org-scope): workflow_global_requests has no orgId; scope through requestedByUserId.
@@ -745,8 +770,11 @@ router.get("/global-requests", asyncHandler(async (req: Request, res: Response) 
 
 router.post("/global-requests/:id/approve", asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
   const requesterId = getRequesterId(req);
-  if (!requesterId || !(await isClawAdmin(requesterId))) {
-    throw forbidden("Admin access required");
+  if (!requesterId || !(await isRequestAgentAdmin(req))) {
+    throw forbidden("Agent admin access required");
+  }
+  if (!(await globalRequestInOrg(req.params.id, getOrgId(req)))) {
+    throw new HttpError(409, "Request not found or no longer pending");
   }
   const result = await agentChainWorkflowRepository.approveGlobalRequest(req.params.id, requesterId);
   if (!result) {
@@ -757,8 +785,11 @@ router.post("/global-requests/:id/approve", asyncHandler(async (req: Request<{ i
 
 router.post("/global-requests/:id/reject", asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
   const requesterId = getRequesterId(req);
-  if (!requesterId || !(await isClawAdmin(requesterId))) {
-    throw forbidden("Admin access required");
+  if (!requesterId || !(await isRequestAgentAdmin(req))) {
+    throw forbidden("Agent admin access required");
+  }
+  if (!(await globalRequestInOrg(req.params.id, getOrgId(req)))) {
+    throw notFound("Request not found");
   }
   const note = typeof (req.body as { note?: unknown })?.note === "string" ? (req.body as { note: string }).note : undefined;
   const result = await agentChainWorkflowRepository.rejectGlobalRequest(req.params.id, requesterId, note);
@@ -774,8 +805,7 @@ router.post("/global-requests/:id/cancel", asyncHandler(async (req: Request<{ id
   if (!reqRow) {
     throw notFound("Request not found");
   }
-  const isAdmin = await isClawAdmin(requesterId);
-  if (!isAdmin && reqRow.requestedByUserId !== requesterId) {
+  if (reqRow.requestedByUserId !== requesterId && !(await isAgentAdmin(requesterId, await userOrgId(reqRow.requestedByUserId)))) {
     throw forbidden("Not allowed to cancel this request");
   }
   const result = await agentChainWorkflowRepository.cancelGlobalRequest(req.params.id);

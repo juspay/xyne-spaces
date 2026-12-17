@@ -1,51 +1,66 @@
 /**
- * Who can see a connector (an McpServer row).
+ * Who can see and use a connector (an McpServer row).
  *
- * `GET /servers` is the reference: a global connector is visible to everyone, a
- * personal one only to its owner. Lives here rather than in routes/servers.ts
- * so other surfaces (the Slack/webhook picker, the app-connectors bridge) apply
- * the same rule without importing a router module.
+ *   built-in  a type with a code adapter (mcp/static-adapters.ts): every org's, defined by code.
+ *   custom    a CustomConnector row: one org's only. Seen by that org's members; used only once an
+ *             admin of that org approved it (`status` "approved"). A null or empty org never matches.
+ *
+ * Whether a connector is built-in is decided by the code adapter, never by a missing row or org.
+ * Lives here rather than in routes/servers.ts so every surface (the Slack/webhook picker, the
+ * app-connectors bridge, runs) applies the same rule.
  */
+import { prisma } from "../db.js";
+import { STATIC_ADAPTERS } from "../mcp/static-adapters.js";
 
-export type ConnectorScope = "personal" | "global";
-export type PublishStatus = "draft" | "pending" | "approved" | "rejected";
+export type CustomStatus = "pending" | "approved" | "rejected";
 
-export type ConnectorMeta = {
-  ownerType?: string;
-  ownerUserId?: string;
-  scope?: ConnectorScope;
-  publishStatus?: PublishStatus;
-  publishRequestedAt?: string;
-  publishReviewedAt?: string;
-  publishReviewedBy?: string;
-  publishReviewNote?: string;
-  mode?: string;
+/** What these rules read from a row: select it with `connectorAccessSelect`. */
+export type ConnectorAccessRow = {
+  type: string;
+  enabled: boolean;
+  custom: { orgId: string; status: string } | null;
 };
 
-export function parseConnectorMeta(value: unknown): ConnectorMeta {
-  return !!value && typeof value === "object" && !Array.isArray(value) ? (value as ConnectorMeta) : {};
+export const connectorAccessSelect = {
+  type: true,
+  enabled: true,
+  custom: { select: { orgId: true, status: true } },
+} as const;
+
+export function isBuiltInConnector(type: string): boolean {
+  return Object.hasOwn(STATIC_ADAPTERS, type);
 }
 
-export function isVisibleToUser(meta: ConnectorMeta, requesterId?: string): boolean {
-  const scope = meta.scope ?? "global";
-  if (scope === "global") return true;
-  return Boolean(requesterId && meta.ownerUserId === requesterId);
+/** A custom connector of `orgId` (both set and equal). */
+function inOrg(row: ConnectorAccessRow, orgId: string | null | undefined): boolean {
+  return !!row.custom && !!row.custom.orgId && !!orgId && row.custom.orgId === orgId;
+}
+
+/** Listed to members of `orgId`: every built-in; a custom connector of that org, in any status. */
+export function isVisibleInOrg(row: ConnectorAccessRow, orgId: string | null | undefined): boolean {
+  return isBuiltInConnector(row.type) || inOrg(row, orgId);
+}
+
+/** Usable in `orgId`: switched on, and a built-in or that org's approved custom connector. */
+export function isUsableInOrg(row: ConnectorAccessRow, orgId: string | null | undefined): boolean {
+  if (!row.enabled) return false;
+  return isBuiltInConnector(row.type) || (inOrg(row, orgId) && row.custom!.status === "approved");
 }
 
 /**
- * A connector a user registered (it has an owner) runs only once a Claw admin
- * approved it, for everyone including its author. Rows with no owner are the
- * platform's own (seeded, OAuth and code-defined connectors).
+ * The org a connection's session acts in, for the rules above: a user's own org (User.orgId), or,
+ * for the session keys an agent's or subagent's own connection is checked under
+ * (`agent:<id>:<instance>`, `subagent:<id>:<instance>`), that agent's or subagent's org.
  */
-export function isApprovedConnector(meta: ConnectorMeta): boolean {
-  return !meta.ownerUserId || meta.publishStatus === "approved";
-}
-
-/** Visible to `userId`, switched on and approved — what a caller may actually use. */
-export function isUsableByUser(
-  server: { enabled: boolean; connectorMeta: unknown },
-  userId: string,
-): boolean {
-  const meta = parseConnectorMeta(server.connectorMeta);
-  return server.enabled && isApprovedConnector(meta) && isVisibleToUser(meta, userId);
+export async function userOrgId(userId: string): Promise<string | null> {
+  if (!userId) return null;
+  const [kind, id] = userId.split(":");
+  if (kind === "agent" && id) {
+    return (await prisma.agent.findUnique({ where: { id }, select: { orgId: true } }))?.orgId ?? null;
+  }
+  if (kind === "subagent" && id) {
+    return (await prisma.subagentDefinition.findUnique({ where: { id }, select: { orgId: true } }))?.orgId ?? null;
+  }
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { orgId: true } });
+  return user?.orgId ?? null;
 }

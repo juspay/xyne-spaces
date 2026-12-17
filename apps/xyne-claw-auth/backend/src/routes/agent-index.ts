@@ -1,5 +1,5 @@
 import { Router, type Request, type Response } from "express";
-import { getOrgId, getRequesterId, isClawAdmin } from "../middleware/agent-acl.js";
+import { getOrgId, getRequesterId, isRequestAgentAdmin } from "../middleware/agent-acl.js";
 import { errMsg } from "../lib/errors.js";
 import { createLogger } from "../logger.js";
 import {
@@ -21,7 +21,7 @@ import {
   writeUsagePatternFile,
   type ActiveAgent,
 } from "../services/usage-patterns/index.js";
-import { enqueueUsagePatternSync, usagePatternQueueStats } from "../queue/usage-pattern-queue.js";
+import { enqueueUsagePatternSync } from "../queue/usage-pattern-queue.js";
 import { CONFIG } from "../config.js";
 
 const log = createLogger("agent-index-routes");
@@ -46,9 +46,8 @@ function requireOrg(req: Request, res: Response): string | null {
 }
 
 async function requireAdmin(req: Request, res: Response): Promise<boolean> {
-  const requesterId = getRequesterId(req);
-  if (requesterId && (await isClawAdmin(requesterId))) return true;
-  res.status(403).json({ success: false, error: "Admin access required" });
+  if (await isRequestAgentAdmin(req)) return true;
+  res.status(403).json({ success: false, error: "Agent admin access required" });
   return false;
 }
 
@@ -292,7 +291,7 @@ agentIndexRouter.post("/usage-patterns/sync-all", async (req, res) => {
         failed,
         callerRunsScanned,
         callerScanTruncated,
-        queue: await usagePatternQueueStats(),
+        // No queue depth here: the usage-pattern queue is shared by every org.
       },
     });
   } catch (err) {
@@ -300,28 +299,29 @@ agentIndexRouter.post("/usage-patterns/sync-all", async (req, res) => {
   }
 });
 
-/**
- * Progress for a bulk trigger. Queue depth is fleet-wide rather than per-org,
- * which is honest about what BullMQ knows: the counts are the drain rate, and
- * the per-agent GET below is where an individual result is read.
- */
-agentIndexRouter.get("/usage-patterns/sync-all", async (req, res) => {
-  const orgId = requireOrg(req, res);
-  if (!orgId) return;
-  if (!(await requireAdmin(req, res))) return;
-  try {
-    res.json({
-      success: true,
-      data: {
-        bucket: weekBucket(new Date()),
-        windowDays: CONFIG.usagePatternWindowDays,
-        queue: await usagePatternQueueStats(),
-      },
-    });
-  } catch (err) {
-    fail(res, err, "usage-patterns queue stats");
-  }
-});
+// Disabled: not org-scoped (usage-pattern queue depth, shared by every org). Re-enable per org or for platform operators.
+// /**
+//  * Progress for a bulk trigger. Queue depth is fleet-wide rather than per-org,
+//  * which is honest about what BullMQ knows: the counts are the drain rate, and
+//  * the per-agent GET below is where an individual result is read.
+//  */
+// agentIndexRouter.get("/usage-patterns/sync-all", async (req, res) => {
+//   const orgId = requireOrg(req, res);
+//   if (!orgId) return;
+//   if (!(await requireAdmin(req, res))) return;
+//   try {
+//     res.json({
+//       success: true,
+//       data: {
+//         bucket: weekBucket(new Date()),
+//         windowDays: CONFIG.usagePatternWindowDays,
+//         queue: await usagePatternQueueStats(),
+//       },
+//     });
+//   } catch (err) {
+//     fail(res, err, "usage-patterns queue stats");
+//   }
+// });
 
 /** Manual synthesis trigger. Does LLM work, so it can take tens of seconds. */
 agentIndexRouter.post("/agents/:slug/usage-patterns", async (req: Request<{ slug: string }>, res) => {

@@ -7,7 +7,6 @@
  */
 
 import { Router, type Request, type Response } from "express";
-import { isClawAdmin } from "../middleware/agent-acl.js";
 import { getRequesterAliases } from "../middleware/pin-user-id-param.js";
 import {
   METRIC_TTL,
@@ -21,7 +20,6 @@ import {
   MetricsBadRequestError,
   TOOL_SORT_KEYS,
   assertExactCitationsAllowed,
-  backfillToolStats,
   fetchCitations,
   fetchErrorClasses,
   fetchToolRollup,
@@ -191,24 +189,25 @@ metricsToolsRouter.get("/sessions", async (req: Request, res: Response) => {
   }
 });
 
-/** POST /tools/backfill (CLAW_ADMIN) — writes agent_run_stats rows for runs lacking one; resumable. Body: { batchSize, maxRows, pauseMs, sinceDays, force } */
-metricsToolsRouter.post("/tools/backfill", async (req: Request, res: Response) => {
-  try {
-    const userId = String(req.headers["x-user-id"] ?? "");
-    if (!userId) { res.status(401).json({ error: "x-user-id header is required" }); return; }
-    if (!(await isClawAdmin(userId))) { res.status(403).json({ error: "Admin required" }); return; }
-
-    const body = (req.body ?? {}) as { batchSize?: unknown; maxRows?: unknown; pauseMs?: unknown; sinceDays?: unknown; force?: unknown };
-    const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
-    const report = await backfillToolStats({
-      ...(finite(body.batchSize) ? { batchSize: Math.min(Math.max(Math.trunc(body.batchSize), 1), 1000) } : {}),
-      ...(finite(body.maxRows) ? { maxRows: Math.max(Math.trunc(body.maxRows), 0) } : {}),
-      ...(finite(body.pauseMs) ? { pauseMs: Math.min(Math.max(body.pauseMs, 0), 5000) } : {}),
-      ...(finite(body.sinceDays) && body.sinceDays > 0 ? { since: new Date(Date.now() - body.sinceDays * 24 * 60 * 60 * 1000) } : {}),
-      ...(body.force === true ? { force: true } : {}),
-    });
-    res.json(report);
-  } catch (err) {
-    sendError(res, "/tools/backfill", err);
-  }
-});
+// Disabled: not org-scoped (tool-stats backfill over every org's runs, shared by every org). Re-enable per org or for platform operators.
+// /** POST /tools/backfill (admin) — writes agent_run_stats rows for runs lacking one; resumable. Body: { batchSize, maxRows, pauseMs, sinceDays, force } */
+// metricsToolsRouter.post("/tools/backfill", async (req: Request, res: Response) => {
+//   try {
+//     const userId = String(req.headers["x-user-id"] ?? "");
+//     if (!userId) { res.status(401).json({ error: "x-user-id header is required" }); return; }
+//     if (!(await isOrgAdmin(userId, getOrgId(req)))) { res.status(403).json({ error: "Admin required" }); return; }
+//
+//     const body = (req.body ?? {}) as { batchSize?: unknown; maxRows?: unknown; pauseMs?: unknown; sinceDays?: unknown; force?: unknown };
+//     const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+//     const report = await backfillToolStats({
+//       ...(finite(body.batchSize) ? { batchSize: Math.min(Math.max(Math.trunc(body.batchSize), 1), 1000) } : {}),
+//       ...(finite(body.maxRows) ? { maxRows: Math.max(Math.trunc(body.maxRows), 0) } : {}),
+//       ...(finite(body.pauseMs) ? { pauseMs: Math.min(Math.max(body.pauseMs, 0), 5000) } : {}),
+//       ...(finite(body.sinceDays) && body.sinceDays > 0 ? { since: new Date(Date.now() - body.sinceDays * 24 * 60 * 60 * 1000) } : {}),
+//       ...(body.force === true ? { force: true } : {}),
+//     });
+//     res.json(report);
+//   } catch (err) {
+//     sendError(res, "/tools/backfill", err);
+//   }
+// });

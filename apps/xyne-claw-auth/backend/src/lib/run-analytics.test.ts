@@ -11,7 +11,7 @@ const persistRunStats = vi.fn(async (..._args: unknown[]) => {
 
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 vi.mock("../redis.js", () => ({ redisService: { getConnection: () => ({ status: "wait" }) } }));
-vi.mock("../middleware/agent-acl.js", () => ({ isClawAdmin: vi.fn(), getOrgId: vi.fn(), getRequesterId: vi.fn() }));
+vi.mock("../middleware/agent-acl.js", () => ({ isOrgAdmin: vi.fn(), isRequestOrgAdmin: vi.fn(), isAgentAdmin: vi.fn(), isRequestAgentAdmin: vi.fn(), getOrgId: vi.fn(), getRequesterId: vi.fn() }));
 vi.mock("./admin-org-scope.js", () => ({ getAdminOrgScope: vi.fn(), getOrgNameMap: vi.fn(async () => new Map([["org-1", "Org One"]])) }));
 vi.mock("../db.js", () => {
   const agentRun = {

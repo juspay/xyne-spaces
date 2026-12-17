@@ -113,16 +113,16 @@ export function getSkillShareRequest(
 }
 
 /**
- * Whether the given user is a claw admin. Resolves to `false` on any error so a
- * failed check degrades to the least-privileged state.
+ * Whether the given user is an agent admin (runs the org's agents). Resolves to `false`
+ * on any error so a failed check degrades to the least-privileged state.
  */
-export async function checkIsClawAdmin(userId: string): Promise<boolean> {
+export async function checkIsAgentAdmin(userId: string): Promise<boolean> {
   try {
-    const data = await clawApiRequest<{ isAdmin: boolean }>(
+    const data = await clawApiRequest<{ isAgentAdmin?: boolean }>(
       `/admin/roles/check/${encodeURIComponent(userId)}`,
       { userId },
     );
-    return data.isAdmin;
+    return data.isAgentAdmin === true;
   } catch {
     return false;
   }

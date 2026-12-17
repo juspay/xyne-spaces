@@ -2,7 +2,7 @@ import { useQuery, type UseQueryResult } from '@tanstack/react-query';
 import { useAuth } from './useAuth';
 import { listSkills, listSkillFiles } from '../services/claw/clawSkillsService';
 import type { Skill, SkillFileMeta } from '../services/claw/clawSkillsTypes';
-import { useIsClawAdmin } from './useIsClawAdmin';
+import { useIsAgentAdmin } from './useIsAgentAdmin';
 
 /**
  * Fetches the skill catalog (the user's own + global skills) from the claw-auth
@@ -35,8 +35,8 @@ export const useClawSkillFiles = (
   });
 
 /**
- * Whether the current user is a claw admin — gates editing of global skills they
+ * Whether the current user is an agent admin — gates editing of global skills they
  * don't own (see the skill detail screen's `canEdit`). Gated on the user id like
  * the other claw hooks; defaults to `false` while loading / on error.
  */
-export const useClawAdminStatus = useIsClawAdmin;
+export const useAgentAdminStatus = useIsAgentAdmin;

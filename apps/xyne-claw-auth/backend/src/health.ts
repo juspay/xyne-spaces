@@ -1,5 +1,5 @@
 import { callTool, evictSession, listToolsForUser } from "./mcp/runner.js";
-import { resolveConnectorDefinition } from "./mcp/connector-definitions.js";
+import { resolveConnectorDefinitionForUser } from "./mcp/connector-definitions.js";
 import { classifyToolResult, verdictBlocksConnection } from "./lib/mcp-tool-result.js";
 import { createLogger } from "./logger.js";
 
@@ -50,7 +50,7 @@ export async function checkHealth(
   try {
     await evictSession(userId, serverType);
 
-    const definition = await resolveConnectorDefinition(serverType);
+    const definition = await resolveConnectorDefinitionForUser(serverType, userId);
     if (!definition) {
       return { healthy: false, message: `No adapter for: ${serverType}`, latencyMs: 0 };
     }

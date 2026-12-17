@@ -2,16 +2,16 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { Request } from "express";
 
 // Mock the ACL middleware so the auth decision can be tested in isolation
-// without a database. getRequesterId reads the x-user-id header; isClawAdmin
-// treats a fixed set of ids as admins.
+// without a database. getRequesterId reads the x-user-id header; isAgentAdmin
+// treats a fixed set of ids as admins of org-1 only.
 const ADMIN_IDS = new Set(["admin-1"]);
 vi.mock("../middleware/agent-acl.js", () => ({
   getRequesterId: (req: Request): string | undefined => {
     const v = (req.headers?.["x-user-id"] as string | undefined) ?? undefined;
     return v && v.length > 0 ? v : undefined;
   },
-  isClawAdmin: async (userId: string): Promise<boolean> =>
-    ADMIN_IDS.has(userId),
+  isAgentAdmin: async (userId: string, orgId: string): Promise<boolean> =>
+    ADMIN_IDS.has(userId) && orgId === "org-1",
 }));
 
 import { assertCanControlScheduledJob } from "./scheduled-jobs-auth.js";
@@ -32,7 +32,7 @@ function makeReq(opts: {
   } as unknown as Request;
 }
 
-const ROW = { id: "job-1", userId: "user-1", agentSlug: "doctor-agent" };
+const ROW = { id: "job-1", userId: "user-1", agentSlug: "doctor-agent", orgId: "org-1" };
 
 describe("assertCanControlScheduledJob", () => {
   beforeEach(() => vi.clearAllMocks());
@@ -50,10 +50,28 @@ describe("assertCanControlScheduledJob", () => {
       expect(res).toEqual({ ok: false, status: 404, error: "Not found" });
     });
 
-    it("allows a claw admin even if not the owner", async () => {
+    it("allows an admin of the job's org even if not the owner", async () => {
       const req = makeReq({ headers: { "x-user-id": "admin-1" } });
       const res = await assertCanControlScheduledJob(req, ROW);
       expect(res).toEqual({ ok: true, actorUserId: "admin-1" });
+    });
+
+    it("treats a job in another org as not found for an admin", async () => {
+      const req = makeReq({ headers: { "x-user-id": "admin-1" } });
+      const res = await assertCanControlScheduledJob(req, { ...ROW, orgId: "org-2" });
+      expect(res).toEqual({ ok: false, status: 404, error: "Not found" });
+    });
+
+    it("ownerOnly: blocks an agent admin who is not the owner", async () => {
+      const req = makeReq({ headers: { "x-user-id": "admin-1" } });
+      const res = await assertCanControlScheduledJob(req, ROW, { ownerOnly: true });
+      expect(res).toEqual({ ok: false, status: 404, error: "Not found" });
+    });
+
+    it("ownerOnly: still allows the owner", async () => {
+      const req = makeReq({ headers: { "x-user-id": "user-1" } });
+      const res = await assertCanControlScheduledJob(req, ROW, { ownerOnly: true });
+      expect(res).toEqual({ ok: true, actorUserId: "user-1" });
     });
   });
 

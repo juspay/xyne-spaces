@@ -368,7 +368,7 @@ function InventoryTable({ agents }: { agents: AgentIndexStatus[] }) {
 }
 
 export function AgentIndexDashboard() {
-  const { isAdmin } = useAdminStatus();
+  const { isAgentAdmin } = useAdminStatus();
   const [overview, setOverview] = useState<AgentIndexOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -433,7 +433,7 @@ export function AgentIndexDashboard() {
           >
             Refresh
           </Button>
-          {isAdmin && (
+          {isAgentAdmin && (
             <Button
               variant="secondary"
               size="sm"

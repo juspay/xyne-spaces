@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { useAuth } from '@/hooks/useAuth';
-import { useClawUserId, useIsClawAdmin } from '@/hooks/useIsClawAdmin';
+import { useClawUserId, useIsAgentAdmin } from '@/hooks/useIsAgentAdmin';
 import { clawAgentDetailKey, useClawAgentShares } from '@/hooks/useClawAgentDetail';
 import { getAgentPermissions, type AgentPermissions } from '@/services/claw/agentPermissions';
 import {
@@ -22,7 +22,7 @@ export type ModerationAction = 'promote' | 'demote';
 
 export interface AgentDetailActions {
   permissions: AgentPermissions | null;
-  isAdmin: boolean;
+  isAgentAdmin: boolean;
   /** True ownership — an admin is NOT an owner for Publish-vs-Promote gating. */
   isOwner: boolean;
   busy: {
@@ -47,7 +47,7 @@ export function useAgentDetailActions(agent: Agent | undefined): AgentDetailActi
   const userId = user?.id;
   const clawUserId = useClawUserId();
 
-  const { data: isAdmin = false } = useIsClawAdmin();
+  const { data: isAgentAdmin = false } = useIsAgentAdmin();
   const { data: shares } = useClawAgentShares(agent?.slug);
 
   const [toggling, setToggling] = useState(false);
@@ -58,8 +58,8 @@ export function useAgentDetailActions(agent: Agent | undefined): AgentDetailActi
   const [moderating, setModerating] = useState<ModerationAction | null>(null);
 
   const permissions = useMemo(
-    () => (agent ? getAgentPermissions(agent, clawUserId ?? '', shares ?? [], isAdmin) : null),
-    [agent, clawUserId, shares, isAdmin],
+    () => (agent ? getAgentPermissions(agent, clawUserId ?? '', shares ?? [], isAgentAdmin) : null),
+    [agent, clawUserId, shares, isAgentAdmin],
   );
 
   const isOwner = Boolean(agent && clawUserId && agent.ownerUserId === clawUserId);
@@ -188,7 +188,7 @@ export function useAgentDetailActions(agent: Agent | undefined): AgentDetailActi
 
   return {
     permissions,
-    isAdmin,
+    isAgentAdmin,
     isOwner,
     busy: { toggling, deleting, cloning, publishing, moderating, renaming },
     toggleEnabled,
