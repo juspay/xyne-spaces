@@ -1,6 +1,5 @@
 import { useValue } from '@legendapp/state/react';
 import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
-import { Mail, Plus } from 'lucide-react-native';
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { ChannelScopeType, ChannelVisibility } from '@xyne/shared';
@@ -14,6 +13,7 @@ import { useAllVisibleChannels } from '@/src/hooks/useChannels';
 import { useQuery } from '@/src/hooks/useQuery';
 import { callService } from '@/src/services/Call/callService';
 import { Avatar } from '@/src/ui';
+import { MailGlyph, PlusGlyph } from '@/src/ui/icons';
 import { SegmentedControl } from '@/src/ui/segmented-control';
 import { toast } from '@/src/ui/toast';
 import { WheelPicker } from '@/src/ui/wheel-picker';
@@ -542,13 +542,13 @@ function ScheduleForm({ edit }: { edit?: EditSetup }): ReactElement {
           // Rows above it draw the line between.
           className='min-h-[52px] flex-row items-center gap-3 px-4 active:bg-spaces-fill'
         >
-          <Plus size={ICON_SIZE.md} color={accent} strokeWidth={2.2} />
+          <PlusGlyph size={ICON_SIZE.md} color={accent} />
           <Text className='text-body font-spaces-medium text-spaces-link'>
             Add people or a channel
           </Text>
         </Pressable>
         <View className='min-h-[52px] flex-row items-center gap-3 border-t border-spaces-separator px-4'>
-          <Mail size={ICON_SIZE.md} color={muted} strokeWidth={2} />
+          <MailGlyph size={ICON_SIZE.md} color={muted} />
           <TextInput
             accessibilityLabel='Guest emails'
             value={guestText}
@@ -639,7 +639,7 @@ function GuestTile(): ReactElement {
       className='items-center justify-center rounded-full bg-spaces-surface-secondary'
       style={{ width: ROW_FACE, height: ROW_FACE }}
     >
-      <Mail size={ICON_SIZE.sm} color={foreground} strokeWidth={2} />
+      <MailGlyph size={ICON_SIZE.sm} color={foreground} />
     </View>
   );
 }

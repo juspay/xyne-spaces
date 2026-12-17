@@ -1,4 +1,3 @@
-import { ArrowDownLeft, ArrowUpRight, FileText, Hash, Lock, Phone } from 'lucide-react-native';
 import { memo, useMemo, type ReactElement } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
@@ -6,6 +5,14 @@ import { useCSSVariable } from 'uniwind';
 import Avatar from '@/src/components/ui/avatar';
 import { ICON_SIZE, cssVar } from '@/src/design-system';
 import type { CallDisplayData } from '@/src/types/calls';
+import {
+  ArrowDownLeftGlyph,
+  ArrowUpRightGlyph,
+  FileTextGlyph,
+  HashIcon,
+  LockGlyph,
+  PhoneGlyph,
+} from '@/src/ui/icons';
 import { cn } from '@/src/utils/cn';
 import { haptics } from '@/src/utils/haptics';
 
@@ -29,13 +36,13 @@ export function CallLeading({
   );
 
   if (call.isChannelCall) {
-    const Glyph = call.channelVisibility === 'PRIVATE' ? Lock : Hash;
+    const Glyph = call.channelVisibility === 'PRIVATE' ? LockGlyph : HashIcon;
     return (
       <View
         className='items-center justify-center rounded-xl bg-spaces-surface-secondary'
         style={{ width: size, height: size }}
       >
-        <Glyph size={ICON_SIZE.md} color={foreground} strokeWidth={2} />
+        <Glyph size={ICON_SIZE.md} color={foreground} />
       </View>
     );
   }
@@ -70,7 +77,7 @@ export const CallRow = memo(function CallRow({
   const foreground = useCSSVariable(cssVar('foreground')) as string;
   const accentSoftForeground = useCSSVariable(cssVar('accent-soft-foreground')) as string;
 
-  const Direction = call.isOutgoing ? ArrowUpRight : ArrowDownLeft;
+  const Direction = call.isOutgoing ? ArrowUpRightGlyph : ArrowDownLeftGlyph;
   const directionLabel = call.isMissed ? 'Missed' : call.isOutgoing ? 'Outgoing' : 'Incoming';
   const detail = rowDetail(call);
 
@@ -109,12 +116,7 @@ export const CallRow = memo(function CallRow({
             {call.displayTitle}
           </Text>
           <View className='flex-row items-center gap-1'>
-            <Direction
-              size={14}
-              color={call.isMissed ? danger : muted}
-              strokeWidth={2.2}
-              accessibilityElementsHidden
-            />
+            <Direction size={14} color={call.isMissed ? danger : muted} />
             <Text numberOfLines={1} className='shrink text-body-sm text-spaces-muted'>
               {detail}
             </Text>
@@ -128,7 +130,7 @@ export const CallRow = memo(function CallRow({
                 accessibilityLabel='Has notes'
                 className='h-[26px] flex-row items-center gap-1 rounded-full bg-spaces-surface-secondary px-2'
               >
-                <FileText size={ICON_SIZE.xs} color={foreground} strokeWidth={2.2} />
+                <FileTextGlyph size={ICON_SIZE.xs} color={foreground} />
                 <Text className='text-body-xs font-spaces-medium text-spaces-foreground'>
                   Notes
                 </Text>
@@ -156,7 +158,7 @@ export const CallRow = memo(function CallRow({
             }}
             className='size-11 items-center justify-center rounded-full bg-spaces-accent-soft active:opacity-pressed'
           >
-            <Phone size={18} color={accentSoftForeground} strokeWidth={2} />
+            <PhoneGlyph size={18} color={accentSoftForeground} />
           </Pressable>
         ) : null}
       </Pressable>

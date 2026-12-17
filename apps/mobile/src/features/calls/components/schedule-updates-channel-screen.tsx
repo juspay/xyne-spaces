@@ -1,6 +1,5 @@
 import { useValue } from '@legendapp/state/react';
 import { useRouter } from 'expo-router';
-import { Search } from 'lucide-react-native';
 import { useDeferredValue, useMemo, useState, type ReactElement } from 'react';
 import { Pressable, Text, TextInput, View } from 'react-native';
 import { ChannelScopeType, ChannelVisibility, isDeskChannelType } from '@xyne/shared';
@@ -8,6 +7,7 @@ import { useCSSVariable } from 'uniwind';
 
 import { ICON_SIZE, TEXT_STYLE, cssVar } from '@/src/design-system';
 import { searchChannels, useAllVisibleChannels } from '@/src/hooks/useChannels';
+import { SearchGlyph } from '@/src/ui/icons';
 import { Radio } from '@/src/ui/radio';
 import { cn } from '@/src/utils/cn';
 import { haptics } from '@/src/utils/haptics';
@@ -57,7 +57,7 @@ export function ScheduleUpdatesChannelScreen(): ReactElement {
   return (
     <SchedulePage title='Call updates'>
       <View className='mx-4 mb-3 h-11 flex-row items-center gap-2 rounded-full bg-spaces-fill px-4'>
-        <Search size={ICON_SIZE.md} color={muted} strokeWidth={2} />
+        <SearchGlyph size={ICON_SIZE.md} color={muted} />
         <TextInput
           accessibilityLabel='Search channels'
           value={query}

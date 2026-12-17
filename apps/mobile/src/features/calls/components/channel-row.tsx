@@ -1,4 +1,3 @@
-import { Hash, Lock } from 'lucide-react-native';
 import { memo, type ReactElement } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
@@ -6,6 +5,7 @@ import { useCSSVariable } from 'uniwind';
 import { ICON_SIZE, cssVar } from '@/src/design-system';
 import { PERSON_ROW_HEIGHT } from '@/src/features/people-picker';
 import { Checkbox } from '@/src/ui/checkbox';
+import { HashIcon, LockGlyph } from '@/src/ui/icons';
 import { haptics } from '@/src/utils/haptics';
 
 const TILE_SIZE = 46;
@@ -25,13 +25,13 @@ export function ChannelTile({
   size?: number;
 }): ReactElement {
   const foreground = useCSSVariable(cssVar('foreground')) as string;
-  const Glyph = channel.private ? Lock : Hash;
+  const Glyph = channel.private ? LockGlyph : HashIcon;
   return (
     <View
       className='items-center justify-center rounded-xl bg-spaces-surface-secondary'
       style={{ width: size, height: size }}
     >
-      <Glyph size={ICON_SIZE.md} color={foreground} strokeWidth={2} />
+      <Glyph size={ICON_SIZE.md} color={foreground} />
     </View>
   );
 }

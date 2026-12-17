@@ -1,10 +1,10 @@
-import { ChevronDown, ChevronUp } from 'lucide-react-native';
 import { memo, useState, type ReactElement } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
 import { ICON_SIZE, cssVar } from '@/src/design-system';
 import type { CallDisplayData } from '@/src/types/calls';
+import { ChevronDownGlyph, ChevronUpGlyph } from '@/src/ui/icons';
 import { cn } from '@/src/utils/cn';
 import { haptics } from '@/src/utils/haptics';
 
@@ -48,7 +48,7 @@ export const NextCallCard = memo(function NextCallCard({
 
   const badge = nextCallBadge(next.startsAt, now);
   const rest = calls.slice(1);
-  const Chevron = expanded ? ChevronUp : ChevronDown;
+  const Chevron = expanded ? ChevronUpGlyph : ChevronDownGlyph;
 
   return (
     <View className={cn('mx-4 overflow-hidden rounded-2xl', card)}>
@@ -106,7 +106,7 @@ export const NextCallCard = memo(function NextCallCard({
                     .map(c => c.displayTitle)
                     .join(', ')}`}
             </Text>
-            <Chevron size={ICON_SIZE.sm} color={muted} strokeWidth={2} />
+            <Chevron size={ICON_SIZE.sm} color={muted} />
           </Pressable>
           {expanded
             ? rest.map(call => (

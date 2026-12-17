@@ -1,9 +1,9 @@
-import { CalendarPlus, Phone } from 'lucide-react-native';
 import type { ReactElement } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
 import { ICON_SIZE, cssVar } from '@/src/design-system';
+import { CalendarPlusGlyph, PhoneGlyph } from '@/src/ui/icons';
 import { cn } from '@/src/utils/cn';
 import { haptics } from '@/src/utils/haptics';
 
@@ -33,7 +33,7 @@ export function CallsActions({ onNewCall, onSchedule }: CallsActionsProps): Reac
         }}
         className='h-[68px] flex-1 items-center justify-center gap-1.5 rounded-2xl bg-spaces-accent active:opacity-pressed'
       >
-        <Phone size={ICON_SIZE.md} color={onAccent} strokeWidth={2} />
+        <PhoneGlyph size={ICON_SIZE.md} color={onAccent} />
         <Text className='text-body-xs font-spaces-semibold text-spaces-accent-foreground'>
           New call
         </Text>
@@ -49,7 +49,7 @@ export function CallsActions({ onNewCall, onSchedule }: CallsActionsProps): Reac
           card,
         )}
       >
-        <CalendarPlus size={ICON_SIZE.md} color={foreground} strokeWidth={2} />
+        <CalendarPlusGlyph size={ICON_SIZE.md} color={foreground} />
         <Text className='text-body-xs font-spaces-semibold text-spaces-foreground'>Schedule</Text>
       </Pressable>
     </View>

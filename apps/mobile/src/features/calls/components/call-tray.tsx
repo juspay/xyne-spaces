@@ -1,17 +1,6 @@
 import * as Clipboard from 'expo-clipboard';
 import { useRouter, type Href } from 'expo-router';
-import {
-  ChevronLeft,
-  Link2,
-  Mail,
-  MessageCircle,
-  Pencil,
-  Phone,
-  Repeat,
-  Trash2,
-  type LucideIcon,
-} from 'lucide-react-native';
-import { useMemo, useState, type ReactElement, type ReactNode } from 'react';
+import { useMemo, useState, type ComponentType, type ReactElement, type ReactNode } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
@@ -23,6 +12,17 @@ import { useUser } from '@/src/hooks/useUsers';
 import { callService } from '@/src/services/Call/callService';
 import type { CallDisplayData } from '@/src/types/calls';
 import { Avatar } from '@/src/ui';
+import {
+  ChevronLeftGlyph,
+  LinkGlyph,
+  MailGlyph,
+  MessageGlyph,
+  PencilGlyph,
+  PhoneGlyph,
+  RepeatGlyph,
+  TrashGlyph,
+  type GlyphProps,
+} from '@/src/ui/icons';
 import { Radio } from '@/src/ui/radio';
 import { Switch } from '@/src/ui/switch';
 import { toast } from '@/src/ui/toast';
@@ -219,19 +219,19 @@ function DetailsView({
       </View>
 
       <View className='mt-4 flex-row gap-2'>
-        {joinable ? <ActionTile icon={Phone} label='Join' primary onPress={join} /> : null}
+        {joinable ? <ActionTile icon={PhoneGlyph} label='Join' primary onPress={join} /> : null}
         {call.channelId ? (
-          <ActionTile icon={MessageCircle} label='Message' onPress={message} />
+          <ActionTile icon={MessageGlyph} label='Message' onPress={message} />
         ) : null}
         {call.roomLink ? (
-          <ActionTile icon={Link2} label='Copy link' onPress={() => void copyLink()} />
+          <ActionTile icon={LinkGlyph} label='Copy link' onPress={() => void copyLink()} />
         ) : null}
-        {manageable ? <ActionTile icon={Pencil} label='Edit' onPress={edit} /> : null}
+        {manageable ? <ActionTile icon={PencilGlyph} label='Edit' onPress={edit} /> : null}
       </View>
 
       {repeatText ? (
         <View className={cn('mt-3.5 overflow-hidden rounded-2xl', card)}>
-          <InfoRow icon={Repeat} text={repeatText} />
+          <InfoRow icon={RepeatGlyph} text={repeatText} />
         </View>
       ) : null}
 
@@ -276,7 +276,7 @@ function DetailsView({
             }}
             className='min-h-[48px] flex-row items-center gap-3 px-3.5 active:bg-spaces-fill'
           >
-            <Trash2 size={ICON_SIZE.md} color={danger} strokeWidth={2} />
+            <TrashGlyph size={ICON_SIZE.md} color={danger} />
             <Text className='text-body font-spaces-normal text-spaces-danger'>Cancel call</Text>
           </Pressable>
         </View>
@@ -339,7 +339,7 @@ function CancelView({
           onPress={goBack}
           className='h-9 w-9 items-center justify-center rounded-full bg-spaces-fill active:opacity-pressed'
         >
-          <ChevronLeft size={ICON_SIZE.md} color={foreground} strokeWidth={2.2} />
+          <ChevronLeftGlyph size={ICON_SIZE.md} color={foreground} />
         </Pressable>
       </View>
 
@@ -400,7 +400,7 @@ function CancelView({
 }
 
 function ActionTile(props: {
-  icon: LucideIcon;
+  icon: ComponentType<GlyphProps>;
   label: string;
   primary?: boolean;
   onPress: () => void;
@@ -422,7 +422,7 @@ function ActionTile(props: {
         primary ? 'bg-spaces-accent' : card,
       )}
     >
-      <Icon size={ICON_SIZE.md} color={primary ? onAccent : foreground} strokeWidth={2} />
+      <Icon size={ICON_SIZE.md} color={primary ? onAccent : foreground} />
       <Text
         className={cn(
           'text-body-xs',
@@ -437,7 +437,11 @@ function ActionTile(props: {
   );
 }
 
-function InfoRow(props: { icon: LucideIcon; text: string; divided?: boolean }): ReactElement {
+function InfoRow(props: {
+  icon: ComponentType<GlyphProps>;
+  text: string;
+  divided?: boolean;
+}): ReactElement {
   const { icon: Icon, text, divided = false } = props;
   const muted = useCSSVariable(cssVar('muted')) as string;
   return (
@@ -447,7 +451,7 @@ function InfoRow(props: { icon: LucideIcon; text: string; divided?: boolean }): 
         divided ? 'border-t border-spaces-separator' : null,
       )}
     >
-      <Icon size={ICON_SIZE.sm} color={muted} strokeWidth={2} />
+      <Icon size={ICON_SIZE.sm} color={muted} />
       <Text className='flex-1 text-body font-spaces-normal text-spaces-foreground'>{text}</Text>
     </View>
   );
@@ -519,7 +523,7 @@ function CallTile(): ReactElement {
       className='items-center justify-center rounded-full bg-spaces-surface-secondary'
       style={{ width: 52, height: 52 }}
     >
-      <Phone size={ICON_SIZE.lg} color={foreground} strokeWidth={2} />
+      <PhoneGlyph size={ICON_SIZE.lg} color={foreground} />
     </View>
   );
 }
@@ -531,7 +535,7 @@ function GuestFace(): ReactElement {
       className='items-center justify-center rounded-full bg-spaces-surface-secondary'
       style={{ width: FACE, height: FACE }}
     >
-      <Mail size={ICON_SIZE.sm} color={foreground} strokeWidth={2} />
+      <MailGlyph size={ICON_SIZE.sm} color={foreground} />
     </View>
   );
 }

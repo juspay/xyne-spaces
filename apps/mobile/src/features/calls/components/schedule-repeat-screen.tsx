@@ -1,10 +1,10 @@
 import { useValue } from '@legendapp/state/react';
 import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
-import { ChevronRight } from 'lucide-react-native';
 import { useMemo, type ReactElement } from 'react';
 import { useCSSVariable } from 'uniwind';
 
 import { ICON_SIZE, cssVar } from '@/src/design-system';
+import { ChevronRightGlyph } from '@/src/ui/icons';
 
 import { presetOf, presetRecurrence, repeatLabel, type RepeatPreset } from '../model/recurrence';
 import { scheduleDraft } from '../state/schedule-draft';
@@ -56,7 +56,7 @@ export function ScheduleRepeatScreen(): ReactElement {
           label='Custom…'
           detail={current === 'custom' ? repeatLabel(repeat, start) : undefined}
           checked={current === 'custom'}
-          trailing={<ChevronRight size={ICON_SIZE.md} color={muted} strokeWidth={2} />}
+          trailing={<ChevronRightGlyph size={ICON_SIZE.md} color={muted} />}
           onPress={() =>
             router.push(`/schedule-call/repeat-custom?start=${start.getTime()}` as Href, {
               dangerouslySingular: true,

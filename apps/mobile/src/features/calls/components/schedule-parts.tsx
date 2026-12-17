@@ -1,5 +1,4 @@
 import { useRouter } from 'expo-router';
-import { ChevronLeft, ChevronRight, Minus, Plus, X } from 'lucide-react-native';
 import type { ReactElement, ReactNode } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import Animated from 'react-native-reanimated';
@@ -11,6 +10,13 @@ import { STEP_BUTTON_CLEARANCE } from '@/src/features/people-picker';
 import { BlurTarget } from '@/src/ui/chrome-blur';
 import { GlassIconButton, useGlassColors } from '@/src/ui/glass-button';
 import { GlassHeader, useGlassHeaderHeight, useGlassHeaderReveal } from '@/src/ui/glass-header';
+import {
+  ChevronLeftGlyph,
+  ChevronRightGlyph,
+  CloseGlyph,
+  MinusGlyph,
+  PlusGlyph,
+} from '@/src/ui/icons';
 import { Radio } from '@/src/ui/radio';
 import { Switch } from '@/src/ui/switch';
 import { cn } from '@/src/utils/cn';
@@ -63,7 +69,7 @@ export function SchedulePage({
       <GlassHeader reveal={reveal} backgroundColor={pageColor}>
         <GlassHeader.Leading>
           <GlassIconButton accessibilityLabel='Back' onPress={() => router.back()}>
-            <ChevronLeft size={24} color={glass.foreground} strokeWidth={2.2} />
+            <ChevronLeftGlyph size={24} color={glass.foreground} />
           </GlassIconButton>
         </GlassHeader.Leading>
         <GlassHeader.Title alwaysVisible>{title}</GlassHeader.Title>
@@ -163,7 +169,7 @@ export function InviteeRow({
         }}
         className='h-11 w-11 items-center justify-center active:opacity-pressed'
       >
-        <X size={ICON_SIZE.md} color={muted} strokeWidth={2} />
+        <CloseGlyph size={ICON_SIZE.md} color={muted} />
       </Pressable>
     </View>
   );
@@ -244,7 +250,7 @@ export function NavRow({
       >
         {value}
       </Text>
-      <ChevronRight size={ICON_SIZE.md} color={muted} strokeWidth={2} />
+      <ChevronRightGlyph size={ICON_SIZE.md} color={muted} />
     </Pressable>
   );
 }
@@ -329,7 +335,7 @@ export function Stepper({
         hitSlop={6}
         className='h-9 w-9 items-center justify-center active:opacity-pressed'
       >
-        <Minus size={ICON_SIZE.sm} color={value <= min ? muted : foreground} strokeWidth={2.2} />
+        <MinusGlyph size={ICON_SIZE.sm} color={value <= min ? muted : foreground} />
       </Pressable>
       <Text className='min-w-[28px] text-center text-body font-spaces-semibold text-spaces-foreground'>
         {value}
@@ -340,7 +346,7 @@ export function Stepper({
         hitSlop={6}
         className='h-9 w-9 items-center justify-center active:opacity-pressed'
       >
-        <Plus size={ICON_SIZE.sm} color={value >= max ? muted : foreground} strokeWidth={2.2} />
+        <PlusGlyph size={ICON_SIZE.sm} color={value >= max ? muted : foreground} />
       </Pressable>
     </View>
   );
