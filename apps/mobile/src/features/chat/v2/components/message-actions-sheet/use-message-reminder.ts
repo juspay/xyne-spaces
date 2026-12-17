@@ -9,7 +9,7 @@ import {
 } from 'react';
 import { Alert, Keyboard, Platform } from 'react-native';
 import { v4 as uuidv4 } from 'uuid';
-import { BookmarkEntityType } from '@xyne/shared';
+import { BookmarkEntityType, type Bookmark } from '@xyne/shared';
 
 import { useUserBookmarks } from '@/src/hooks/useUserBookmarks';
 import { useUser } from '@/src/hooks/useUsers';
@@ -52,6 +52,14 @@ type UseMessageReminderArgs = {
   currentUserId?: string | undefined;
   /** Puts the picker away once a reminder is set, or on close. */
   onClose: () => void;
+  /** Told the time once a reminder is set. Only Bookmarks passes it, for its toast. */
+  onSet?: ((remindAt: number) => void) | undefined;
+  /**
+   * The message's bookmark as the caller already holds it, used until the live
+   * query has loaded: without it an active row would be "added", which changes
+   * nothing. Only Bookmarks passes it.
+   */
+  bookmark?: Bookmark | undefined;
 };
 
 export type MessageReminder = {
@@ -77,6 +85,8 @@ export function useMessageReminder({
   isOpen,
   currentUserId,
   onClose,
+  onSet,
+  bookmark,
 }: UseMessageReminderArgs): MessageReminder {
   const zero = useZero();
   const { getBookmarkByEntity } = useUserBookmarks({ enabled: isOpen });
@@ -131,7 +141,8 @@ export function useMessageReminder({
       const messageId = target?.message.messageId;
       if (!messageId || !reminderContext) return;
 
-      const existingBookmark = getBookmarkByEntity(messageId, BookmarkEntityType.MESSAGE);
+      const existingBookmark =
+        getBookmarkByEntity(messageId, BookmarkEntityType.MESSAGE) ?? bookmark;
       const activeBookmark =
         existingBookmark && !existingBookmark.isDeleted && !existingBookmark.isCompleted
           ? existingBookmark
@@ -164,12 +175,13 @@ export function useMessageReminder({
           );
         }
         void haptics.success();
+        onSet?.(remindAtMs);
         close();
       } catch {
         Alert.alert('Reminder failed', 'Please try again.');
       }
     },
-    [close, getBookmarkByEntity, reminderContext, target?.message.messageId, zero],
+    [bookmark, close, getBookmarkByEntity, onSet, reminderContext, target?.message.messageId, zero],
   );
 
   const handlePresetPress = useCallback(
