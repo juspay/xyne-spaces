@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
-import { CustomObjectsApi, KubeConfig } from "@kubernetes/client-node";
+import { CustomObjectsApi, KubeConfig, PatchStrategy, setHeaderOptions } from "@kubernetes/client-node";
 import { Session } from "./session.js";
-import type { CreateSessionOptions, ExecResult, KataClientOptions } from "./types.js";
+import type { CreateSessionOptions, ExecResult, GitScopeClaim, KataClientOptions } from "./types.js";
 
 const GROUP = "extensions.agents.x-k8s.io";
 const SANDBOXES_GROUP = "agents.x-k8s.io";
@@ -18,8 +18,19 @@ const ONE_SHOT_SESSION_TIMEOUT_MS = 60 * 1000;
 // throttles per-source-snapshot CreateVolume ops, so bursts trip a
 // self-sustaining retry loop. 10s spacing keeps callers under the budget.
 const DEFAULT_MIN_CREATE_SPACING_MS = 10_000;
-/** Claim annotation that carries the signed list of repositories the sandbox may use through the git-gateway. */
-export const GIT_SCOPE_ANNOTATION = "xyne.ai/git-scope";
+/**
+ * Claim annotation that carries the claim's signed bundle: the list of repositories the sandbox may use through the
+ * git gateway, signed by the vault for this one claim (its name and uid). The only list the gateway reads; a claim
+ * without it gets no git. It is signed, not encrypted ("sealed" in the names is from before): nothing here reads it,
+ * and a changed or copied one fails at the gateway. It is added after the claim is created, by a merge patch of this
+ * one annotation, before the sandbox is waited for.
+ */
+export const SEALED_BUNDLE_ANNOTATION = "xyne.ai/sealed-credentials";
+/** The gateway's limit on the annotation: the base64 of a bundle the vault keeps under 32 KiB. */
+const SEALED_BUNDLE_MAX_LENGTH = 64 * 1024;
+const SEALED_BUNDLE_RE = /^[A-Za-z0-9+/]+={0,2}$/;
+/** A Kubernetes object uid as the API server makes it: lowercase 8-4-4-4-12 hex (the form the vault takes). */
+const KUBERNETES_UID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 function sleep(delayMs: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, delayMs));
@@ -116,25 +127,12 @@ export class KataClient {
 
     await this.claimCreateSlot();
 
-    // The claim's end time is worked out the same way with or without a list.
-    // A claim without a list keeps exactly the body it always had.
     const endTime = new Date(Date.now() + timeoutMs);
     const shutdownTime = endTime.toISOString();
-    let annotations: Record<string, string> | undefined;
-    if (options.gitScope) {
-      // ask for the signed list now, before the claim exists. if this throws,
-      // we stop here and no claim is created.
-      const token = await options.gitScope({ claimName, namespace, template, endTime });
-      // an empty answer is a failure too: never create the claim without its list
-      if (typeof token !== "string" || token.length === 0) {
-        throw new Error(`No git scope was returned for SandboxClaim ${claimName}; the claim was not created.`);
-      }
-      // the list goes on the claim as the xyne.ai/git-scope annotation, in this
-      // same create call, so the claim never exists without it
-      annotations = { [GIT_SCOPE_ANNOTATION]: token };
-    }
 
-    await this.k8sClient.createNamespacedCustomObject({
+    // The claim is created the same way with or without git: no annotation, and never
+    // spec.additionalPodMetadata or spec.env. A bundle is added after, once the claim's uid is known.
+    const created: unknown = await this.k8sClient.createNamespacedCustomObject({
       group: GROUP,
       version: VERSION,
       namespace,
@@ -145,8 +143,6 @@ export class KataClient {
         metadata: {
           name: claimName,
           namespace,
-          // only a claim with a list gets the annotation
-          ...(annotations ? { annotations } : {}),
         },
         spec: {
           sandboxTemplateRef: {
@@ -162,6 +158,10 @@ export class KataClient {
 
     let sandboxName: string;
     try {
+      // the bundle before anything is waited for: any failure here deletes the claim below
+      if (options.sealedBundle) {
+        await this.addSealedBundle(options.sealedBundle, created, { claimName, namespace, template, endTime });
+      }
       sandboxName = await this.waitForSandboxAssignment(claimName, namespace, readyTimeoutMs);
       await this.waitForSandboxRunning(sandboxName, namespace, readyTimeoutMs);
     } catch (err) {
@@ -190,6 +190,42 @@ export class KataClient {
       return await session.commands.run(cmd, options.timeoutMs ?? ONE_SHOT_SESSION_TIMEOUT_MS);
     } finally {
       await session.destroy();
+    }
+  }
+
+  /**
+   * Puts the signed bundle on a claim just created: it is asked for the uid the create returned, checked, and added
+   * by a JSON merge patch of that one annotation (the runtime may change nothing else on a claim). The patch's answer
+   * must be the same claim carrying exactly that bundle. Throws on any failure; the caller deletes the claim.
+   */
+  private async addSealedBundle(
+    sealedBundle: NonNullable<CreateSessionOptions["sealedBundle"]>,
+    created: unknown,
+    claim: Omit<GitScopeClaim, "claimUid">,
+  ): Promise<void> {
+    const { claimName, namespace } = claim;
+    const claimUid = getNestedString(created, ["metadata", "uid"]);
+    if (getNestedString(created, ["metadata", "name"]) !== claimName || !claimUid || !KUBERNETES_UID_RE.test(claimUid)) {
+      throw new Error(`SandboxClaim ${claimName} was created without a usable metadata.uid; it is deleted and no sandbox is used.`);
+    }
+    const sealed = await sealedBundle({ ...claim, claimUid });
+    // an empty or odd answer is a failure too: never a claim without its bundle
+    if (typeof sealed !== "string" || sealed.length === 0 || sealed.length > SEALED_BUNDLE_MAX_LENGTH || !SEALED_BUNDLE_RE.test(sealed)) {
+      throw new Error(`No usable sealed bundle was returned for SandboxClaim ${claimName}; it is deleted and no sandbox is used.`);
+    }
+    const patched: unknown = await this.k8sClient.patchNamespacedCustomObject(
+      {
+        group: GROUP,
+        version: VERSION,
+        namespace,
+        plural: SANDBOX_CLAIMS_PLURAL,
+        name: claimName,
+        body: { metadata: { annotations: { [SEALED_BUNDLE_ANNOTATION]: sealed } } },
+      },
+      setHeaderOptions("Content-Type", PatchStrategy.MergePatch),
+    );
+    if (getNestedString(patched, ["metadata", "uid"]) !== claimUid || getNestedString(patched, ["metadata", "annotations", SEALED_BUNDLE_ANNOTATION]) !== sealed) {
+      throw new Error(`SandboxClaim ${claimName} does not carry its sealed bundle after the patch; it is deleted and no sandbox is used.`);
     }
   }
 

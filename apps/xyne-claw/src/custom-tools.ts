@@ -18,6 +18,7 @@ import { CREATE_AGENT_TOOL, checkCreateAgent, createAgentDroppedToolsNote, creat
 import { clawAuthHeaders } from "./run-credentials.js";
 import { signerFor } from "./service-assertion.js";
 import { judgeWebEgress } from "./xor-decide.js";
+import { sealSandboxClaim } from "./data-plane.js";
 const log = createLogger("custom-tools");
 
 interface Attachment {
@@ -314,6 +315,8 @@ export function loadCustomTools(
       serviceAuth: signerFor(sessionToken),
       ...(sessionToken ? { sessionToken } : {}),
       judgeWebEgress,
+      // A sandbox claim's signed bundle, from the data plane for the current run (data-plane.ts).
+      sealForClaim: sealSandboxClaim,
     };
 
     return {

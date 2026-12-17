@@ -22,6 +22,10 @@
  *   args   MCP tools register their free-text argument fields (sealArgsFor, mcp.ts); every
  *          model call of the run sends them as `sealArgs`, and the data plane seals what the
  *          model writes there. Those arguments reach claw as markers; `tool` fills them.
+ *   sign   right after a sandbox claim is created, the vault signs its git list for that one
+ *          claim, by name and uid (sealSandboxClaim, sandbox/seal-for-claim). The runtime sends
+ *          no list and adds the answer to the claim as it is. The list is signed, not encrypted
+ *          (repository names only, no key); a changed one fails at the git gateway.
  */
 
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -863,6 +867,34 @@ export function grepFiles(
   const body = targets === "all" ? { all: true, ...params } : { refs: targets, ...params };
   const named = targets === "all" ? "" : targets.map((t) => t.file).join(", ");
   return op(run, "/v1/grep", body, GrepReply, { timeoutMs: LONG_CALL_TIMEOUT_MS, learn: (o) => [o.output], refused: notSaved(named) });
+}
+
+/**
+ * What sandbox/seal-for-claim takes (contract v9): the claim by name and uid (a Kubernetes uid: lowercase 8-4-4-4-12
+ * hex), no list for any profile (the vault reads the repos itself), no creds.
+ */
+const SealForClaimBody = z.strictObject({
+  profileKey: z.string(),
+  ns: z.string(),
+  claim: z.string(),
+  claimUid: z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/),
+  tpl: z.string(),
+  exp: z.number().int(),
+});
+
+/**
+ * A sandbox claim's signed bundle (sandbox/seal-for-claim), for the current run, with its proof: the vault checks
+ * the profile (its own copy for a built-in, else its row: switched on, in the run's workspace `ws`, for this
+ * template), reads its repos and signs the list for this one claim (name and uid).
+ * Rejects when there is no run here, or the data plane refuses; kata-sdk then deletes the claim. Only the reply's
+ * `sealed` goes back, checked by the caller.
+ */
+export async function sealSandboxClaim(body: unknown): Promise<unknown> {
+  const run = currentDataPlaneRun();
+  if (!run) throw new Error("not in a data plane run");
+  // exactly the contract's members: anything else (creds included) is never sent
+  const sent = SealForClaimBody.parse(body);
+  return op(run, "/v1/sandbox/seal-for-claim", sent, z.object({ sealed: z.string() }).transform(({ sealed }) => ({ sealed })));
 }
 
 /** A result split into items (sift): references for each item, the head and the tail. */

@@ -1,6 +1,7 @@
 /**
  * The shared read-only sandboxes through the REAL tools: the real kata-sdk client against a
- * stand-in Kubernetes API and sandbox router, and a stand-in claw-auth that signs real lists.
+ * stand-in Kubernetes API and sandbox router, a stand-in claw-auth that answers the lists, and a TEST ONLY
+ * stand-in for the data plane's seal-for-claim (base64 of plain JSON, with no signature).
  * Each test loads the tools afresh, so no shared sandbox is left over from the test before.
  */
 import { execFileSync, spawnSync } from "node:child_process";
@@ -8,12 +9,12 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { verifyGitScope } from "../../git-scope/token.js";
 import type { ToolExecutionContext } from "../types.js";
 import type { RepoSetupConfig } from "./tools.js";
-import { startFakeK8s, startFakeRouter, startFakeSigner, type ClaimBody, type FakeK8s, type FakeRouter, type FakeSigner } from "./__tests__/fakes.js";
+import { standInBundleOf, startFakeK8s, startFakeRouter, startFakeSigner, type ClaimBody, type FakeK8s, type FakeRouter, type FakeSigner } from "./__tests__/fakes.js";
 
-const ANNOTATION = "xyne.ai/git-scope";
+/** The only annotation the gateway reads: the claim's signed bundle. */
+const ANNOTATION = "xyne.ai/sealed-credentials";
 // made-up hosts and names
 const PRIV_URL = "ssh://git@ssh.git.example.test/pay/billing.git";
 const PRIV2_URL = "ssh://git@ssh.git.example.test/pay/ledger.git";
@@ -58,7 +59,8 @@ beforeEach(() => {
     "sbx-git": PRIVATE_LIST.map((repo) => ({ repo, access: "r" as const })),
     "sbx-git-public": PUBLIC_LIST.map((repo) => ({ repo, access: "r" as const })),
   };
-  signer.mode = "sign";
+  signer.mode = "allow";
+  signer.sealMode = "seal";
   router.refuseFetch = null;
   router.sharedRepoState = null;
   router.sharedRepoFailReason = "";
@@ -83,6 +85,7 @@ function chat(meta: Record<string, string> = {}): ToolExecutionContext {
     sessionId: `routing-run-${conversation}`,
     sessionToken: `session-token-${conversation}`,
     serviceAuth: (method: string, url: string) => ({ "x-service-assertion": `proof ${method} ${new URL(url).pathname}` }),
+    sealForClaim: signer.sealForClaim,
   };
 }
 
@@ -91,16 +94,11 @@ const sandboxOf = (claim: ClaimBody): string => `sbx-${claim.metadata.name}`;
 const cloneJobs = (sandbox?: string) => router.jobs.filter((j) => j.command.includes("clone-repos.sh") && (sandbox === undefined || j.sandbox === sandbox));
 const sessionIdIn = (text: string): string => /sessionId: (\S+)/.exec(text)?.[1] ?? "";
 
-/** The claim's list was signed for `profileKey`, for exactly this claim and template, and holds exactly `repos`. */
+/** The claim's bundle was signed for `profileKey`, for exactly this claim and template, and holds exactly `repos`. */
 function expectList(claim: ClaimBody, profileKey: string, repos: string[]) {
-  const result = verifyGitScope(claim.metadata.annotations?.[ANNOTATION], {
-    keys: { [signer.kid]: signer.publicKeyPem },
-    expected: { claim: claim.metadata.name, namespace: claim.metadata.namespace, template: claim.spec.sandboxTemplateRef.name },
-  });
-  expect(result.ok).toBe(true);
-  if (!result.ok) return;
-  expect(result.scope.profile).toBe(profileKey);
-  expect(result.scope.repos.map((r) => r.repo).sort()).toEqual([...repos].sort());
+  const bundle = standInBundleOf(claim.metadata.annotations?.[ANNOTATION]);
+  expect(bundle).toMatchObject({ profile: profileKey, claim: claim.metadata.name, ns: claim.metadata.namespace, tpl: claim.spec.sandboxTemplateRef.name });
+  expect(bundle!.repos.map((r) => r.repo).sort()).toEqual([...repos].sort());
 }
 
 describe("a read-only run is sent to the shared sandbox that holds its repository", () => {
