@@ -17,6 +17,7 @@ import {
   TicketStatusV2,
   UNCLASSIFIED_AI_CATEGORY,
 } from '@xyne/shared';
+import { UnreadableString } from '@xyne/spec';
 import { logger } from '@/utils/logger';
 import {
   buildDeskMetricsSql,
@@ -140,7 +141,7 @@ export class DeskMetricsRepository {
   /**
    * Dashboard payload — every metric, every cohort ticket row.
    */
-  async getMetrics(params: DeskMetricsQueryParams): Promise<DeskMetricsResponse> {
+  async getMetrics(params: DeskMetricsQueryParams): Promise<DeskMetricsResponse<UnreadableString>> {
     const ctx = await this.buildContext(params);
     const { db, channelId, gte, lte, sql } = ctx;
 
@@ -186,7 +187,7 @@ export class DeskMetricsRepository {
       includeTickets?: number;
       customFieldBreakdown?: string[];
     }
-  ): Promise<DeskMetricsPartial> {
+  ): Promise<DeskMetricsPartial<UnreadableString>> {
     const ctx = await this.buildContext(params);
     const { db, channelId, gte, lte, sql } = ctx;
 
@@ -230,7 +231,7 @@ export class DeskMetricsRepository {
       fieldValues && breakdownFields.length > 0 ? this.customFieldBreakdown(fieldValues, breakdownFields) : null,
     ]);
 
-    const result: DeskMetricsPartial = {
+    const result: DeskMetricsPartial<UnreadableString> = {
       range: { from: gte.toISOString(), to: lte.toISOString() },
     };
 
@@ -315,17 +316,18 @@ export class DeskMetricsRepository {
   }
 
   /**
-   * Text of the given form_entity_values rows, read through Prisma on the primary, whose client
-   * decrypts it; the replica's does not. A row missing here is left out by the caller, never
-   * replaced by the raw column, which may be ciphertext.
+   * The sealed text of the given form_entity_values rows. A row missing here is left out by the
+   * caller.
    */
-  private async textValuesById(ids: string[]): Promise<Map<string, string>> {
-    const out = new Map<string, string>();
+  private async textValuesById(ids: string[]): Promise<Map<string, UnreadableString>> {
+    const out = new Map<string, UnreadableString>();
     if (ids.length === 0) return out;
     const db = DatabaseClient.getInstance();
     for (let i = 0; i < ids.length; i += PRISMA_IN_CHUNK) {
       const rows = await findFormEntityValueTexts(db, ids.slice(i, i + PRISMA_IN_CHUNK));
-      for (const r of rows) if (r.textValue !== null) out.set(r.id, r.textValue);
+      for (const { id, text } of rows) {
+        if (text !== null) out.set(id, typeof text === 'string' ? UnreadableString.make(text) : text);
+      }
     }
     return out;
   }
@@ -371,7 +373,7 @@ export class DeskMetricsRepository {
         .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
         .map((i) => i.item);
       const fieldValue =
-        v.textValue ??
+        (v.textValue !== null ? (v.textHash ?? '') : null) ??
         v.plainValue ??
         (v.numberValue !== null ? String(v.numberValue) : null) ??
         (v.boolValue !== null ? String(v.boolValue) : null) ??
@@ -394,7 +396,7 @@ export class DeskMetricsRepository {
   private async customFieldBreakdown(
     fieldValues: DedupedFieldValue[],
     fields: string[]
-  ): Promise<DeskMetricsCustomFieldBreakdown[]> {
+  ): Promise<DeskMetricsCustomFieldBreakdown<UnreadableString>[]> {
     if (fields.length === 0) return [];
     const wanted = new Set(fields);
     const groups = new Map<string, { field: string; multiValue: boolean; value: string; valueKey: string; textValueId: string | null; tickets: Set<string> }>();
@@ -421,15 +423,15 @@ export class DeskMetricsRepository {
       );
 
     const texts = await this.textValuesById(rows.flatMap(r => (r.textValueId ? [r.textValueId] : [])));
-    const byField = new Map<string, DeskMetricsCustomFieldBreakdown>();
+    const byField = new Map<string, DeskMetricsCustomFieldBreakdown<UnreadableString>>();
     for (const r of rows) {
-      const entry: DeskMetricsCustomFieldBreakdown = byField.get(r.field) ?? {
+      const entry: DeskMetricsCustomFieldBreakdown<UnreadableString> = byField.get(r.field) ?? {
         field: r.field,
         multiValue: r.multiValue,
         values: [],
       };
       entry.multiValue = entry.multiValue || r.multiValue;
-      const value = r.textValueId ? texts.get(r.textValueId) : r.value;
+      const value = r.textValueId ? texts.get(r.textValueId) : UnreadableString.make(r.value);
       if (value !== undefined) entry.values.push({ value, key: r.valueKey, tickets: r.tickets.size });
       byField.set(r.field, entry);
     }
@@ -493,7 +495,7 @@ export class DeskMetricsRepository {
     ctx: MetricsContext,
     tickets: DeskTicket[],
     options: { limit?: number; withStageMoves: boolean; tagsByTicket?: Map<string, TicketTag[]> }
-  ): Promise<DeskMetricsTicketRow[]> {
+  ): Promise<DeskMetricsTicketRow<UnreadableString>[]> {
     if (tickets.length === 0) return [];
     const { sql, gte } = ctx;
 
@@ -568,17 +570,21 @@ export class DeskMetricsRepository {
     for (const f of fieldValues) fieldsByTicket.set(f.ticketId, [...(fieldsByTicket.get(f.ticketId) ?? []), f]);
     const textIds = fieldValues.filter((f) => f.fieldName !== null && f.isText).map((f) => f.valueId);
     const texts = await this.textValuesById(textIds);
-    const customFieldsOf = (ticketId: string): Record<string, string> | null => {
+    const customFieldsOf = (ticketId: string): Pick<DeskMetricsTicketRow<UnreadableString>, 'customFields' | 'customFieldTexts'> => {
       const own = [...(fieldsByTicket.get(ticketId) ?? [])].filter((f) => f.fieldName !== null);
       own.sort((a, b) => jsonbKeyOrder(a.fieldName as string, b.fieldName as string));
       const fields: Record<string, string> = {};
+      const customFieldTexts: Array<{ field: string; value: UnreadableString }> = [];
       for (const f of own) if (!f.isText && f.fieldValue !== null) fields[f.fieldName as string] = f.fieldValue;
       for (const f of own) {
         if (!f.isText) continue;
         const text = texts.get(f.valueId);
-        if (text !== undefined) fields[f.fieldName as string] = text;
+        if (text !== undefined) customFieldTexts.push({ field: f.fieldName as string, value: text });
       }
-      return Object.keys(fields).length > 0 ? fields : null;
+      return {
+        customFields: Object.keys(fields).length > 0 ? fields : null,
+        ...(customFieldTexts.length > 0 ? { customFieldTexts } : {}),
+      };
     };
 
     return rows.map((r) => {
@@ -628,7 +634,7 @@ export class DeskMetricsRepository {
           })) ?? null,
         csatScore: typeof score === 'number' && Number.isFinite(score) ? score : null,
         csatRating: csatValue?.rating ?? null,
-        customFields: customFieldsOf(t.id),
+        ...customFieldsOf(t.id),
         tags: tagsByTicket.get(t.id) ?? null,
         hasMergedTickets: mergedTargets.has(t.id),
       };
@@ -857,7 +863,7 @@ interface DedupedFieldValue {
   multiValue: boolean;
   textHash: string | null;
   isText: boolean;
-  /** COALESCE(text, plain, number, bool, date, joined items), as the SQL wrote it. */
+  /** COALESCE(text hash, plain, number, bool, date, joined items); '' for a blank text. */
   fieldValue: string | null;
   items: string[];
 }

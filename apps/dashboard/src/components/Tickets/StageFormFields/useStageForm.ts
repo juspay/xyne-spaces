@@ -34,11 +34,11 @@ export type PersistMode = 'save' | 'submit' | 'move' | 'review';
 
 /** One entry of a formEntityValue.upsertMany batch. */
 type FormEntityValueUpsert =
-  | { op: 'create'; id: string; fieldId: string; newValue: string[] }
+  | { op: 'create'; id: string; fieldId: string; newValue?: string[] }
   | {
       op: 'update';
       formEntityValueId: string;
-      newValue: string[];
+      newValue?: string[];
       expectedValueUpdatedAt: number | null;
     };
 
@@ -549,6 +549,7 @@ export const useStageForm = ({
         // branch fields are validated against their parent's new value regardless of field
         // order, and a failure leaves no partially saved form behind.
         const valueWrites: FormEntityValueUpsert[] = [];
+        const textValues: Record<string, string> = {};
         // Row ids this save writes, adopted into draftValueIdsRef only once the server accepts
         // the batch. A rejected batch rolls back every create, so remembering their ids would
         // turn the next save into updates of rows that don't exist.
@@ -556,6 +557,7 @@ export const useStageForm = ({
         fields.forEach(field => {
           if (!isFieldActive(field, fields, getFieldEffectiveValue)) return;
           const fieldValue = effectiveFormData[field.id] ?? [];
+          const isText = field.fieldType === FormFieldType.STRING;
           const uploadPlan = docUploadsByField.get(field.id);
           const existingValueId = uploadPlan?.existingValueId ?? resolveExistingValueId(field.id);
           const previousFieldValue = lastPersistedFormDataRef.current[field.id] ?? [];
@@ -570,7 +572,7 @@ export const useStageForm = ({
             valueWrites.push({
               op: 'update',
               formEntityValueId: existingValueId,
-              newValue: fieldValue,
+              ...(!isText && { newValue: fieldValue }),
               expectedValueUpdatedAt: values.find(v => v.id === existingValueId)?.updatedAt ?? null,
             });
           } else {
@@ -590,7 +592,7 @@ export const useStageForm = ({
               valueWrites.push({
                 op: 'update',
                 formEntityValueId: existingAtVersion.id,
-                newValue: fieldValue,
+                ...(!isText && { newValue: fieldValue }),
                 expectedValueUpdatedAt: existingAtVersion.updatedAt ?? null,
               });
             } else {
@@ -601,10 +603,12 @@ export const useStageForm = ({
                 op: 'create',
                 id: formEntityValueId,
                 fieldId: field.id,
-                newValue: fieldValue,
+                ...(!isText && { newValue: fieldValue }),
               });
             }
           }
+          const valueId = pendingDraftValueIds.get(field.id);
+          if (isText && valueId) textValues[valueId] = fieldValue[0] ?? '';
         });
 
         if (valueWrites.length > 0) {
@@ -617,6 +621,9 @@ export const useStageForm = ({
               contextId: targetStage.id,
               version: draftVersionRef.current,
               values: valueWrites,
+              ...(Object.keys(textValues).length > 0 && {
+                textValues: JSON.stringify(textValues),
+              }),
             }),
           ).server;
           // Don't submit the stage request for a form whose values were rejected.
@@ -717,9 +724,13 @@ export const useStageForm = ({
       if (isNonLinearBoard) {
         const source = effectiveFormData ?? formData;
         const formValuesByName: Record<string, unknown> = {};
+        const textValues: Record<string, string> = {};
         fields.forEach(field => {
           const value = source[field.id];
-          if (value !== undefined) {
+          if (value === undefined) return;
+          if (field.fieldType === FormFieldType.STRING) {
+            textValues[field.fieldName] = value[0] ?? '';
+          } else {
             formValuesByName[field.fieldName] = value.length === 1 ? value[0] : value;
           }
         });
@@ -729,6 +740,9 @@ export const useStageForm = ({
             toStageName: targetStage.name,
             now: timestamp,
             formValuesJson: JSON.stringify(formValuesByName),
+            ...(Object.keys(textValues).length > 0 && {
+              textValues: JSON.stringify(textValues),
+            }),
           }),
         );
         await mutationResult.client;

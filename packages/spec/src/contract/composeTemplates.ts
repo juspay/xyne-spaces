@@ -256,7 +256,7 @@ export const ticketMdTemplate = declareComposeTemplate({
 /**
  * A ticket's DESCRIPTION activity value: `{ field: 'description', oldValue, newValue }` as one
  * JSON text, built from the sealed descriptions and encrypted once as a whole (TicketActivity.value
- * on DESCRIPTION rows is sealed; every other activity row is plain JSON).
+ * on DESCRIPTION rows is sealed).
  */
 export const descriptionActivityTemplate = declareComposeTemplate({
   name: 'descriptionActivity',
@@ -264,6 +264,25 @@ export const descriptionActivityTemplate = declareComposeTemplate({
     oldValue: unreadableString().nullable(),
     newValue: unreadableString().nullable(),
   }),
+});
+
+/** A text custom field's CUSTOM_FIELD activity value, as descriptionActivity, with the plain facts of the change. */
+export const customFieldActivityTemplate = declareComposeTemplate({
+  name: 'customFieldActivity',
+  inputs: z.object({
+    fieldName: z.string(),
+    oldValue: unreadableString().nullable(),
+    newValue: unreadableString().nullable(),
+    contextName: z.string().optional(),
+    isAutomation: z.boolean().optional(),
+    isAiClassification: z.boolean().optional(),
+  }),
+});
+
+/** The text under one key of a sealed JSON object of texts; '' when the key is absent. */
+export const jsonTextTemplate = declareComposeTemplate({
+  name: 'jsonText',
+  inputs: z.object({ json: unreadableString(), key: z.string() }),
 });
 
 /**
@@ -734,6 +753,8 @@ export const COMPOSE_TEMPLATES = {
   joinText: joinTextTemplate,
   ticketMd: ticketMdTemplate,
   descriptionActivity: descriptionActivityTemplate,
+  customFieldActivity: customFieldActivityTemplate,
+  jsonText: jsonTextTemplate,
   slashArtifactEndedCall: slashArtifactEndedCallTemplate,
   slashArtifactPreview: slashArtifactPreviewTemplate,
   messagePreviewMd: messagePreviewMdTemplate,

@@ -1,6 +1,6 @@
 import type { BoardMetadata } from '@xyne/shared';
 import { TicketStatusV2, resolveParentOption } from '@xyne/shared';
-import { api } from '@xyne/spec';
+import { UnreadableString, api } from '@xyne/spec';
 import { appPermission, botChannel } from '@/apps/access';
 import { emitTicketUpdated } from '@/automations/triggers/ticket-updated.trigger';
 import { transferTicketToBoardTx } from '@/bypassAcl/transactions/controllersTicketController';
@@ -18,6 +18,8 @@ import {
   buildCustomFieldWritePayload,
   resolveSavedParentValues,
   syncCustomFieldValues,
+  toFormFieldChange,
+  toTicketChangeValue,
   validateUserCustomFieldReferences,
   type CustomFieldWritePayload,
 } from '@/services/ticketCustomFieldService';
@@ -26,6 +28,8 @@ import { ticketService } from '@/services/ticketService';
 import { evaluateAssignmentRule } from '@/utils/assignmentEngine';
 import { getTicketBotActorId } from '@/utils/etaNotificationUtils';
 import { resolveFormFieldDefinitionsForForm } from '@/utils/fieldDefinition';
+import { sameStoredValue } from '@/utils/formEntityValueHash';
+import { toEventFieldValue } from '@/utils/formEntityValueText';
 import { logger } from '@/utils/logger';
 import { syncConversationTicketMdFromPrismaTicket } from '@/utils/ticketMd';
 import { syncWorkloadForTicket } from '@/utils/workloadUtils';
@@ -801,13 +805,14 @@ export const updateFormField = controller(api.apps.ticket.updateFormField, { che
     await createTicketCustomFieldActivity({
       ticketId,
       fieldName: field.fieldName,
+      fieldType: field.fieldType,
       oldValue: existingValue,
       newValue: normalizedFieldValue.value,
       updatedBy: userId,
       timestamp,
     });
 
-    logger.info(`[TicketController] Form field "${fieldName}" updated to "${stringValue}" on ticket ${ticketId}`);
+    logger.info(`[TicketController] Form field "${fieldName}" updated on ticket ${ticketId}`);
 
     // Emit ADDITIONAL_FORM_FIELD_UPDATED event to the apps in the ticket's channel
     // Apps (like Genius) filter by fieldName and boardName to handle specific cases
@@ -833,7 +838,7 @@ export const updateFormField = controller(api.apps.ticket.updateFormField, { che
           boardName: board.name,
           fieldName,
           fieldValue: stringValue,
-          previousValue: (Array.isArray(existingValue) ? existingValue.join(',') : existingValue?.toString()) || undefined,
+          previousValue: toEventFieldValue(existingValue) || undefined,
           updatedBy: userId,
           workspaceId,
         };
@@ -855,20 +860,16 @@ export const updateFormField = controller(api.apps.ticket.updateFormField, { che
       // either the ID or the name resolve correctly.
       const prevValue = existingValue ?? null;
       const newValue = normalizedFieldValue.value ?? stringValue;
-      const toChangeValue = (v: unknown): string | number | null => {
-        if (typeof v === 'string' || typeof v === 'number') return v;
-        if (v == null) return null;
-        return String(v);
-      };
-      const prevNorm = toChangeValue(prevValue);
-      const newNorm = toChangeValue(newValue);
-      if (prevNorm === newNorm) {
+      const prevNorm = toTicketChangeValue(prevValue);
+      const newNorm = toTicketChangeValue(newValue);
+      const isUnchanged =
+        existing && (existing.value as unknown) instanceof UnreadableString
+          ? sameStoredValue(existing, newValue)
+          : prevNorm === newNorm;
+      if (isUnchanged) {
         return { success: true as const, fieldName, ticketId };
       }
-      const changeEntry = {
-        previousValue: prevNorm,
-        newValue: newNorm,
-      };
+      const changeEntry = toFormFieldChange(field.fieldType, prevValue, newValue);
       void emitTicketUpdated({
         ticket: { ...ticket, channelId: ticket.channelId ?? '', projectId: ticket.projectId ?? '', createdBy: ticket.createdBy ?? '' },
         changes: {},

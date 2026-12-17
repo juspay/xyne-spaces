@@ -22,6 +22,7 @@ import {
   TILE_MARGIN_PX,
 } from '../Charts/gridConstants';
 import { buildAnalyticsGridLayout } from './analyticsGridUtils';
+import { withTexts, type QueryOrder, type QueryText } from './queryRows';
 import { useReferenceLabels } from '../../hooks/useReferenceLabels';
 import { formatReferenceDisplayValue } from '../../utils/referenceLabelUtils';
 
@@ -183,14 +184,20 @@ const QueryResults: React.FC<QueryResultsProps> = ({
         const response = await apiInstance.post<{
           success: boolean;
           data?: Record<string, unknown>[];
+          texts?: QueryText[];
           error?: { message: string };
         }>('/analytics-query', queryJson as Record<string, unknown>);
+        const { orderBy } = queryJson as { orderBy?: QueryOrder[] };
 
         setResults(prev =>
           prev.map(r =>
             r.queryId === queryId
               ? response.data.success && response.data.data
-                ? { ...r, isLoading: false, data: response.data.data }
+                ? {
+                    ...r,
+                    isLoading: false,
+                    data: withTexts(response.data.data, response.data.texts, orderBy),
+                  }
                 : {
                     ...r,
                     isLoading: false,

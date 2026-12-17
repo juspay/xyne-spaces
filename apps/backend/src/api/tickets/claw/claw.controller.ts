@@ -1,5 +1,5 @@
 import type { Prisma } from '@prisma/client';
-import { AccessType, FormEntityType, type FormEntityValueRead } from '@xyne/shared';
+import { AccessType, FormEntityType } from '@xyne/shared';
 import { api, type UnreadableString } from '@xyne/spec';
 import type { z } from 'zod';
 import { clawReader, readEach, type ClawReader } from '@/api/clawReader';
@@ -18,6 +18,7 @@ import { AppError } from '@/middleware/errorHandler';
 import { uploadMultiple } from '@/middleware/upload';
 import { backlogFlowGroup, skipFlowGroup } from '@/services/flowCascadeService';
 import { getKanbanCounts } from '@/services/tickets/kanbanCountsService';
+import { sealedFieldText } from '@/utils/formEntityValueText';
 import { logger } from '@/utils/logger';
 
 // ─── Tickets for the Claw MCP (/tickets/claw/...) ───────────────────────────────
@@ -248,13 +249,10 @@ const ticketColumns = {
 
 type TicketRow = DbTicket<{ select: typeof ticketColumns }> & { description?: UnreadableString };
 
-type CustomFieldValue = { fieldId: string; fieldName: string | null; fieldType: string | null; value: string };
+type CustomFieldValue = { fieldId: string; fieldName: string | null; fieldType: string | null; value: UnreadableString };
 
 /** Custom-field values read per 100 tickets at most. */
 const FIELD_VALUES_MAX = 5000;
-
-/** A value as the answer carries it: lists (MULTI_SELECT, USER) joined, numbers, booleans and dates as text. */
-const fieldText = (value: FormEntityValueRead): string | null => (value === null ? null : Array.isArray(value) ? value.join(', ') : String(value));
 
 /** The tickets' custom-field values, each with its field's name and type (global_fields, else a legacy form_fields row). */
 async function ticketFieldValues(reader: ClawReader, ticketIds: string[]): Promise<Map<string, CustomFieldValue[]>> {
@@ -287,7 +285,7 @@ async function ticketFieldValues(reader: ClawReader, ticketIds: string[]): Promi
   );
   const fields = new Map([...legacy, ...globals].map((field) => [field.id, field]));
   for (const row of values) {
-    const value = fieldText(row.value);
+    const value = sealedFieldText(row.value);
     if (value === null) continue;
     const field = fields.get(row.fieldId);
     const list = byTicket.get(row.entityId) ?? [];

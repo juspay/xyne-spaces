@@ -8,15 +8,16 @@ import {
   FormContextType,
   FormEntityType,
   FormFieldType,
-  type FormEntityValueRead,
   assertFormFieldType,
 } from '@xyne/shared';
+import { UnreadableString } from '@xyne/spec';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { normalizeCustomFieldValue } from '@/apps/controllers/ticketController.helpers';
 import {
   createFormEntityValues,
   findFormEntityValues,
+  type FormEntityValueRecord,
   upsertFormEntityValue,
 } from '@/database/repositories/formEntityValueRepository';
 import { resolveFormFieldDefinitionsForForm, type ResolvedFormFieldDefinition } from '@/utils/fieldDefinition';
@@ -116,7 +117,8 @@ export async function writeChannelFields(
 // An option value must be one of its field's own options, which another field may not have; so these only copy onto the same definition.
 const OPTION_TYPES = new Set<string>([FormFieldType.SINGLE_SELECT, FormFieldType.MULTI_SELECT]);
 
-function isEmptyValue(value: FormEntityValueRead): boolean {
+function isEmptyValue({ value, textHash }: FormEntityValueRecord): boolean {
+  if (value instanceof UnreadableString) return textHash === null;
   return value === null || value === '' || (Array.isArray(value) && value.length === 0);
 }
 
@@ -150,8 +152,7 @@ export async function copyChannelFieldsToTicket(
   const skipped: string[] = [];
   const copied = new Set<string>();
   const rows = values.flatMap((value) => {
-    const current = value.value;
-    if (current === null || isEmptyValue(current)) return [];
+    if (isEmptyValue(value)) return [];
     // Only the current channel form's fields; values left from a replaced form aren't the channel's any more.
     const source = channelFieldOf.get(value.fieldId);
     if (!source) return [];
@@ -169,7 +170,8 @@ export async function copyChannelFieldsToTicket(
     return [
       {
         fieldType: target.fieldType,
-        value: current,
+        value: value.value,
+        textHash: value.textHash,
         workspaceId: args.workspaceId,
         entityType: FormEntityType.TICKET,
         entityId: args.ticketId,

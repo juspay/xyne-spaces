@@ -21,11 +21,11 @@ import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
 import { chatCompletion } from '@/services/llm/llmTransport';
 import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { readRowFacts } from '@/database/readFacts';
+import { customFieldActivityRows, type CustomFieldChange } from '@/utils/customFieldActivity';
 import { ticketDuplicateService } from '@/services/ticketDuplicateService';
 import { decide } from '@/services/decision/decide';
 import type { DecisionEngine, DecisionTask, TaskFeature, TaskInput } from '@/services/decision/types';
 import {
-  ActivityType,
   TicketPriority,
   FormContextType,
   FormEntityType,
@@ -36,8 +36,10 @@ import { priorityPromptTemplate } from '@xyne/spec';
 import { UnreadableString, derive } from '@xyne/spec';
 import {
   findFormEntityValues,
+  type StoredFormValue,
   upsertFormEntityValue,
 } from '@/database/repositories/formEntityValueRepository';
+import { textHashOrNull } from '@/utils/formEntityValueHash';
 
 const AGENT_NAME = 'EmailClassification';
 const PRIORITY_AGENT_NAME = 'EmailPriorityClassification';
@@ -476,15 +478,10 @@ export class EmailClassificationService {
     const currentVersion = existingValues.reduce((max, v) => Math.max(max, v.version ?? 1), 1);
 
     // Prior values at the version we are about to write, so the activity log can show from → to.
-    const previousValueByFieldId = new Map(
-      existingValues
-        .filter(v => (v.version ?? 1) === currentVersion)
-        .map(v => {
-          const value = v.value;
-          return [v.fieldId, Array.isArray(value) ? value.join(',') : value === null ? '' : String(value)];
-        }),
+    const previousByFieldId = new Map<string, { value: StoredFormValue; textHash: string | null }>(
+      existingValues.filter(v => (v.version ?? 1) === currentVersion).map(v => [v.fieldId, v]),
     );
-    const changes: { fieldName: string; oldValue: string | null; newValue: string }[] = [];
+    const changes: CustomFieldChange[] = [];
     const writtenFieldIds: string[] = [];
 
     for (const field of writableFields) {
@@ -494,8 +491,17 @@ export class EmailClassificationService {
       const valueStr = String(aiValue).trim();
       if (!valueStr) continue;
 
-      const previousValue = previousValueByFieldId.get(field.id) ?? null;
-      if (previousValue === valueStr) continue; // no-op — don't rewrite or log
+      const previous = previousByFieldId.get(field.id);
+      const stored = previous?.value ?? (previous ? '' : null);
+      const previousValue =
+        stored === null || stored instanceof UnreadableString
+          ? stored
+          : Array.isArray(stored) ? stored.join(',') : String(stored);
+      const isUnchanged =
+        previousValue instanceof UnreadableString
+          ? previous?.textHash === textHashOrNull(valueStr)
+          : previousValue === valueStr;
+      if (isUnchanged) continue; // no-op — don't rewrite or log
 
       const isMulti = field.fieldType === FormFieldType.MULTI_SELECT || field.fieldType === FormFieldType.USER;
       try {
@@ -512,7 +518,7 @@ export class EmailClassificationService {
           createdAt: now,
           updatedAt: now,
         });
-        changes.push({ fieldName: field.fieldName, oldValue: previousValue, newValue: valueStr });
+        changes.push({ fieldName: field.fieldName, fieldType: field.fieldType, oldValue: previousValue, newValue: valueStr, isAiClassification: true });
         writtenFieldIds.push(field.id);
       } catch (err) {
         logger.warn('[Classification] Failed to upsert form field value', {
@@ -528,20 +534,9 @@ export class EmailClassificationService {
     // has overwritten it. Mirrors the shape used by the UPDATE_FORM_FIELDS automation step.
     if (changes.length > 0 && opts.actorId) {
       try {
+        const rows = await customFieldActivityRows(changes, ticket.workspaceId);
         await db.ticketActivity.createMany({
-          data: changes.map(change => ({
-            ticketId,
-            workspaceId: ticket.workspaceId,
-            updatedBy: opts.actorId as string,
-            activityType: ActivityType.METADATA,
-            value: {
-              field: 'customField',
-              fieldName: change.fieldName,
-              oldValue: change.oldValue,
-              newValue: change.newValue,
-              isAiClassification: true,
-            },
-          })),
+          data: rows.map(row => ({ ticketId, workspaceId: ticket.workspaceId, updatedBy: opts.actorId as string, ...row })),
         });
       } catch (err) {
         logger.warn('[Classification] Failed to log form field activity', {

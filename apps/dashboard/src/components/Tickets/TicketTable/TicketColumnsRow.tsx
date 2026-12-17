@@ -292,6 +292,8 @@ const TicketColumnsRowBase: React.FC<TicketColumnsRowProps> = ({
       data-testid={`ticket-row-${ticket.id}`}
       data-track-category='Tickets'
       data-track-name='TicketTableRow'
+      // Fixed: the tracker would otherwise record the text shown here.
+      data-track-label='Open ticket'
     >
       <span
         style={{ width: SELECT_COLUMN_WIDTH }}
@@ -312,6 +314,7 @@ const TicketColumnsRowBase: React.FC<TicketColumnsRowProps> = ({
           }}
           data-track-category='Tickets'
           data-track-name={isSelected ? 'DeselectRow' : 'SelectRow'}
+          data-track-label={isSelected ? 'Deselect ticket' : 'Select ticket'}
         >
           {isSelected && <Check className='h-3 w-3 text-primary-foreground' strokeWidth={3} />}
         </button>

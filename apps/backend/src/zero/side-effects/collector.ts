@@ -1,4 +1,4 @@
-import { readFormEntityValue, type Schema } from '@xyne/shared';
+import { isCiphertextValue, readFormEntityValue, type Schema } from '@xyne/shared';
 import type { TableName } from '../acl/core/types';
 import {
   SIDE_EFFECT_OPERATION_CONFIG,
@@ -6,7 +6,7 @@ import {
   type SideEffectOperation,
 } from './types';
 import { DeleteID, Transaction } from '@rocicorp/zero';
-import { derive } from '@xyne/spec';
+import { UnreadableString, derive } from '@xyne/spec';
 import { zql } from '../queries';
 import { unreadableTransaction } from '../unreadableTransaction';
 import {logger} from '@/utils/logger';
@@ -166,11 +166,13 @@ export async function collectSideEffectJobs(
   if ((operation === 'update' || operation === 'delete') && table === 'form_entity_values') {
     const entity = await tx.run(zql.form_entity_values.where('id', entityId).related('items').one());
     if (entity) {
+      const value = readFormEntityValue(entity);
       previousValue = {
         entityId: entity.entityId,
         fieldId: entity.fieldId,
         entityType: entity.entityType,
-        value: readFormEntityValue(entity),
+        value: typeof value === 'string' && isCiphertextValue(value) ? UnreadableString.make(value) : value,
+        textHash: entity.textHash ?? null,
       };
     }
   }

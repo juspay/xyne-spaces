@@ -9,6 +9,7 @@ import {
 import {
   AccessType,
   applyTypedDynamicFieldFilter,
+  applyUntypedDynamicFieldFilter,
   BaseTicketType,
   BoardType,
   CallType,
@@ -212,12 +213,6 @@ const supportDynamicFieldFiltersSchema = z
 
 type SupportDynamicFieldFilters = z.infer<typeof supportDynamicFieldFiltersSchema>;
 
-// Requests without a fieldType match on actualFieldValue, which writes still fill except createV3 / updateV2 text.
-const toActualFieldValueQueryValue = (
-  value: string | number | boolean,
-): string | number | boolean =>
-  typeof value === 'string' ? JSON.stringify(value) : value;
-
 const applySupportDynamicFieldFilters = (
   query: any,
   dynamicFieldFilters: SupportDynamicFieldFilters,
@@ -231,13 +226,7 @@ const applySupportDynamicFieldFilters = (
         return applyTypedDynamicFieldFilter(fevQuery, { ...fieldFilter, fieldType }, formEntityValueTextHash);
       }
       if (!values || values.length === 0) return fevQuery;
-      return fevQuery.where((helpers: any) =>
-        helpers.or(
-          ...values.map((value: string | number | boolean) =>
-            helpers.cmp('actualFieldValue', '=', toActualFieldValueQueryValue(value)),
-          ),
-        ),
-      );
+      return applyUntypedDynamicFieldFilter(fevQuery, values, formEntityValueTextHash);
     });
   }
   return query;
@@ -618,13 +607,7 @@ const applyKanbanTicketPageConditions = (
             formEntityValueTextHash,
           );
         }
-        return fevQuery.where((helpers: any) =>
-          helpers.or(
-            ...dynamicFieldFilter.values.map((value: string | number | boolean) =>
-              helpers.cmp('actualFieldValue', '=', toActualFieldValueQueryValue(value)),
-            ),
-          ),
-        );
+        return applyUntypedDynamicFieldFilter(fevQuery, dynamicFieldFilter.values, formEntityValueTextHash);
       });
     }
   }
@@ -651,7 +634,7 @@ const applyKanbanTicketPageConditions = (
     query = query.whereExists('formEntityValues', (formEntityValue: any) => {
       const fevQuery = formEntityValue.where('entityType', 'TICKET').where('fieldId', groupBy.fieldId);
       if (!groupBy.fieldType) {
-        return fevQuery.where('actualFieldValue', '=', toActualFieldValueQueryValue(formFieldValue));
+        return applyUntypedDynamicFieldFilter(fevQuery, [formFieldValue], formEntityValueTextHash);
       }
       return applyTypedDynamicFieldFilter(fevQuery, { fieldType: groupBy.fieldType, values: [formFieldValue] }, formEntityValueTextHash);
     });

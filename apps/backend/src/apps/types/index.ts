@@ -1,4 +1,4 @@
-import type { TicketCustomFormData } from '@/database/repositories/formsRepository';
+import type { TicketCustomFormData, TicketCustomFormFieldValue } from '@/database/repositories/formsRepository';
 import type { UnreadableString } from '@xyne/spec';
 
 /**
@@ -158,8 +158,9 @@ export interface AdditionalFormFieldUpdatedPayload {
     boardId: string;
     boardName: string;
     fieldName: string;
-    fieldValue: string;
-    previousValue?: string;
+    /** Sealed when a text field's value was read sealed: it leaves only through the app-webhook egress. */
+    fieldValue: string | UnreadableString;
+    previousValue?: string | UnreadableString;
     updatedBy: string;
     workspaceId: string;
     orgId?: string;
@@ -434,6 +435,11 @@ export interface EmailRepliesRequest extends PaginationRequest {
 export interface EmailRepliesResponse extends PaginatedResponse<EmailRepliesItem> {}
 
 /** Ticket row returned by list-by-merchant-sender apps API */
+/** Custom form data as apps get it: every field's value is text, whatever its type. */
+export type AppCustomFormData = Omit<TicketCustomFormData, 'fields'> & {
+  fields: (Omit<TicketCustomFormFieldValue, 'value'> & { value: UnreadableString | null })[];
+};
+
 export interface MerchantTicketListItem {
   ticketId: string;
   xyneId: string;
@@ -450,7 +456,7 @@ export interface MerchantTicketListItem {
   merchantId?: string | null;
   senderEmail?: string;
   senderName?: string;
-  customFormData?: TicketCustomFormData | null;
+  customFormData?: AppCustomFormData | null;
   assignedTo?: string | null;
   assignedToUser?: TicketUserInfo | null;
   createdBy?: string;

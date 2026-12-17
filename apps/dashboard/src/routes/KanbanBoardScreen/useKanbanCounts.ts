@@ -19,6 +19,7 @@ import {
 } from '@xyne/shared';
 import { parseAssigneeFilter } from '../../zero/queries';
 import { websocketService } from '../../services/clients/socketClient';
+import { decryptSocketPayload } from '../../services/encryptionInterceptors';
 import type { TicketFilters } from '../../components/Tickets/TicketFilters/types';
 import { usePollWhenShown } from '../../hooks/usePageCoverage';
 
@@ -688,23 +689,36 @@ export const useKanbanCounts = (options: UseKanbanCountsOptions): UseKanbanCount
     if (ticketCountsRooms.length === 0) return;
 
     let cancelled = false;
-    const handleCountsUpdate = (event: TicketCountsUpdateEvent): void => {
+    const refetchCounts = (): void => {
+      void queryClient.invalidateQueries({
+        queryKey,
+        refetchType: shown() ? 'active' : 'none',
+      });
+    };
+    const applyCountsUpdate = (event: TicketCountsUpdateEvent): void => {
       if (cancelled) return;
 
       // Live count snapshots do not carry rootId. Refetch aggregate-board
       // counts so materialized flow steps cannot leak into the total. Nor do they
       // say which track a ticket is in, so a track's counts are refetched too.
       if (request.excludeFlowSteps || hasUnmatchableDeskFilter(request.deskFilters) || track) {
-        void queryClient.invalidateQueries({
-          queryKey,
-          refetchType: shown() ? 'active' : 'none',
-        });
+        refetchCounts();
         return;
       }
 
       queryClient.setQueryData<{ groups: KanbanCountGroup[] }>(queryKey, current =>
         applyTicketCountsUpdate(current, request, event, options.currentUserId),
       );
+    };
+    // A text field's value arrives encrypted for this tab. Events apply one at a time, in order.
+    let pending: Promise<void> = Promise.resolve();
+    const handleCountsUpdate = (event: TicketCountsUpdateEvent): void => {
+      pending = pending
+        .then(() => decryptSocketPayload(event))
+        .then(applyCountsUpdate)
+        .catch(() => {
+          if (!cancelled) refetchCounts();
+        });
     };
     const handleSocketConnect = (): void => {
       if (cancelled) return;

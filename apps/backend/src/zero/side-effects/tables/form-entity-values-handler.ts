@@ -4,15 +4,16 @@ import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { emitEventToChannelApps } from '@/apps/core/eventSubscriptionUtils';
 import { AppEventType, AdditionalFormFieldUpdatedPayload, BaseAppEvent } from '@/apps/types';
-import { buildKanbanCountsSnapshot } from '@/services/tickets/kanbanCountsSnapshotService';
-import type { KanbanCountsSnapshot } from '@/services/tickets/kanbanCountsSnapshotService';
+import { buildKanbanCountsSnapshot, withFormFieldValues } from '@/services/tickets/kanbanCountsSnapshotService';
 import { websocketService } from '@/services/websocketService';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { mailSchema, ticketSchema } from '@/vespa/src/types';
-import { normalizeVespaFieldValue } from '@/zero/vespa-injection/core/form-fields';
+import { comparableFormValue } from '@/utils/formEntityValueHash';
+import { toEventFieldValue } from '@/utils/formEntityValueText';
 import { createTicketCustomFieldActivity } from '@/services/ticketCustomFieldActivityService';
+import { toFormFieldChange } from '@/services/ticketCustomFieldService';
 import { emitTicketUpdated } from '@/automations/triggers/ticket-updated.trigger';
-import { FormFieldType, ActivityType, sameFormEntityValue } from '@xyne/shared';
+import { FormFieldType, ActivityType, assertFormFieldType, sameFormEntityValue } from '@xyne/shared';
 import { stringFromFormValue } from '@xyne/shared/zero';
 import { resolveFieldDefinitionById } from '@/utils/fieldDefinition';
 import {
@@ -86,11 +87,9 @@ export class FormEntityValuesSideEffectHandler extends BaseSideEffectHandler {
     const currentSnapshot = await buildKanbanCountsSnapshot(ticketId);
     if (!currentSnapshot) return;
 
-    const previousSnapshot = this.buildPreviousCountsSnapshot(
+    const previousSnapshot = withFormFieldValues(
       currentSnapshot,
-      fieldId,
-      operation === 'insert' ? undefined : getPreviousFormEntityValue(previousValue),
-      operation,
+      new Map([[fieldId, operation === 'insert' ? undefined : (getPreviousFormEntityValue(previousValue) ?? null)]]),
     );
 
     websocketService.broadcastTicketCountsUpdate({
@@ -137,26 +136,6 @@ export class FormEntityValuesSideEffectHandler extends BaseSideEffectHandler {
     }
   }
 
-  private buildPreviousCountsSnapshot(
-    currentSnapshot: KanbanCountsSnapshot,
-    fieldId: string,
-    previousFieldValue: unknown,
-    operation: 'insert' | 'update' | 'delete',
-  ): KanbanCountsSnapshot {
-    const previousFormFieldValues = { ...currentSnapshot.formFieldValues };
-
-    if (operation === 'insert') {
-      delete previousFormFieldValues[fieldId];
-    } else {
-      previousFormFieldValues[fieldId] = previousFieldValue;
-    }
-
-    return {
-      ...currentSnapshot,
-      formFieldValues: previousFormFieldValues,
-    };
-  }
-
   private async emitFormFieldEvent(job: SideEffectJobConfig, operation: 'insert' | 'update'): Promise<void> {
     const { entityId } = job;
     const previousValue = job.previousValue as FormEntityValuePreviousValue | undefined;
@@ -177,8 +156,8 @@ export class FormEntityValuesSideEffectHandler extends BaseSideEffectHandler {
 
       // fieldId is globalField.id for new-style fields, formFields.id for legacy fields
       const [globalField, legacyFormField] = await Promise.all([
-        db.globalField.findUnique({ where: { id: formEntityValue.fieldId }, select: { fieldName: true } }),
-        db.formFields.findUnique({ where: { id: formEntityValue.fieldId }, select: { fieldName: true } }),
+        db.globalField.findUnique({ where: { id: formEntityValue.fieldId }, select: { fieldName: true, fieldType: true } }),
+        db.formFields.findUnique({ where: { id: formEntityValue.fieldId }, select: { fieldName: true, fieldType: true } }),
       ]);
 
       const ticketId = formEntityValue.entityId;
@@ -243,9 +222,9 @@ export class FormEntityValuesSideEffectHandler extends BaseSideEffectHandler {
         boardId: ticket.boardId,
         boardName: board?.name || '',
         fieldName,
-        fieldValue: normalizeVespaFieldValue(fieldValue as any) || '',
+        fieldValue: toEventFieldValue(fieldValue) || '',
         previousValue: operation === 'update' && previousValue
-          ? normalizeVespaFieldValue(getPreviousFormEntityValue(previousValue) as any) || ''
+          ? toEventFieldValue(getPreviousFormEntityValue(previousValue)) || ''
           : undefined,
         updatedBy: this.ctx.userID,
         workspaceId: ticket.workspaceId,
@@ -268,16 +247,10 @@ export class FormEntityValuesSideEffectHandler extends BaseSideEffectHandler {
         : null;
 
       // Skip emit if value didn't actually change (no-op re-save)
-      if (operation === 'update' && sameFormEntityValue(prevFormValue, fieldValue)) return;
-      const toTicketChangeValue = (v: unknown): string | number | null => {
-        if (typeof v === 'string' || typeof v === 'number') return v;
-        if (v === null || v === undefined) return null;
-        return String(v);
-      };
-      const changeEntry = {
-        previousValue: toTicketChangeValue(prevFormValue),
-        newValue: toTicketChangeValue(fieldValue),
-      };
+      const comparablePrevious = operation === 'update' && previousValue ? comparableFormValue(previousValue) : null;
+      if (operation === 'update' && sameFormEntityValue(comparablePrevious, comparableFormValue(formEntityValue))) return;
+      const fieldType = assertFormFieldType(globalField?.fieldType ?? legacyFormField?.fieldType, formEntityValue.fieldId);
+      const changeEntry = toFormFieldChange(fieldType, prevFormValue, fieldValue);
       void emitTicketUpdated({
         ticket,
         changes: {},
@@ -348,6 +321,7 @@ export class FormEntityValuesSideEffectHandler extends BaseSideEffectHandler {
       await createTicketCustomFieldActivity({
         ticketId: formEntityValue.entityId,
         fieldName: fieldDefinition.fieldName,
+        fieldType: fieldDefinition.fieldType,
         oldValue: previousRawValue,
         newValue: currentValue,
         updatedBy: this.ctx.userID,

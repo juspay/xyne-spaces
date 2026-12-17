@@ -31,7 +31,7 @@ export const tickets = route('/tickets', {
     method: 'POST',
     path: '',
     body: ticketCreateBody,
-    sourceToDerived: { description: {} },
+    sourceToDerived: { description: {}, textFields: {} },
     response: ticketCreateAnswer,
   },
   /** A ticket's update (TicketController.applyTicketUpdate): the names of the fields it changed. */
