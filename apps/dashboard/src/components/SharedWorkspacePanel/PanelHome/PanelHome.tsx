@@ -23,7 +23,7 @@ const MENU_ICON = 'size-4 shrink-0 text-muted-foreground';
 const MENU_ROW =
   'flex h-10 w-full min-w-0 items-center gap-3 rounded-lg px-3 text-left outline-hidden transition-colors hover:bg-muted focus-visible:bg-muted';
 
-const CARD_GRID = 'grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-x-3 gap-y-4';
+const CARD_GRID = 'grid grid-cols-1 gap-x-3 gap-y-4 @sm:grid-cols-2 @xl:grid-cols-3';
 const CARD =
   'group flex min-w-0 flex-col gap-2 rounded-lg text-left outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background';
 const CARD_TILE =
@@ -212,7 +212,7 @@ function EntryView({
         ) : null}
       </div>
 
-      <div className='flex-1 p-4'>
+      <div className='@container flex-1 p-4'>
         {!hasItems ? (
           isLoading ? (
             <DelayedSpinner className='flex justify-center py-12' />
