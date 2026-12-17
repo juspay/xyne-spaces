@@ -68,6 +68,7 @@ export const EXTRACTORS = [
   'blockKitUserIds',
   'blockKitGroupIds',
   'flowErrors',
+  'chosenId',
 ] as const;
 export type ExtractorName = (typeof EXTRACTORS)[number];
 
@@ -241,6 +242,8 @@ export interface ExtractorOutput {
    * else what is wrong with it (formatValidationErrors), for the app's 400.
    */
   flowErrors: string[] | null;
+  /** A model's pick among candidates the backend sent (`{ "id": … }`): the id when id-shaped, else null. */
+  chosenId: string | null;
 }
 
 /** A ticket priority as an email subject's keywords give it. */
@@ -394,6 +397,7 @@ export const fieldFactsSchema: z.ZodType<FieldFacts> = z.object({
   blockKitUserIds: z.array(z.string()).optional(),
   blockKitGroupIds: z.array(z.string()).optional(),
   flowErrors: z.array(z.string()).nullable().optional(),
+  chosenId: z.string().nullable().optional(),
 });
 
 export const derivedFactsSchema: z.ZodType<DerivedFacts> = z.object({

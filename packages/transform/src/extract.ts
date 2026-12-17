@@ -111,6 +111,7 @@ const EXTRACTOR_FNS: { [K in ExtractorName]: (g: Groups) => ExtractorOutput[K] }
   blockKitUserIds: g => collectAllSlackUserIds(blockKitPart(g.raw)),
   blockKitGroupIds: g => collectAllSlackGroupIds(blockKitPart(g.raw)),
   flowErrors: g => flowErrorsOf(g.raw),
+  chosenId: g => extractChosenId(g.raw),
 };
 
 /**
@@ -749,6 +750,15 @@ export type DuplicateVerdict = { isDuplicate: boolean; duplicateTicketId: string
  * A duplicate analysis reply (`{ isDuplicate, duplicateTicketId, confidence, reason }`): the verdict
  * without the model's reason. Null when the reply does not hold a valid verdict.
  */
+/**
+ * A model's pick among candidates the backend sent (`{ "id": "<candidate id>" | null }`): the id when
+ * id-shaped, else null. The backend checks it is one of the ids it sent.
+ */
+export function extractChosenId(raw: string): string | null {
+  const parsed = outermostJsonObject(raw);
+  return parsed ? idShaped(parsed.id) : null;
+}
+
 export function extractDuplicateVerdict(raw: string): DuplicateVerdict | null {
   const parsed = outermostJsonObject(raw);
   if (!parsed || typeof parsed.isDuplicate !== 'boolean') return null;

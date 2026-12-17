@@ -109,6 +109,8 @@ export const GATEWAY_ANSWERS = {
   ticketDescription: aiAnswer('/internal/gateway-answers/ticket-description', {}),
   /** Duplicate ticket analysis: the verdict, without the model's reason. */
   ticketDuplicate: aiAnswer('/internal/gateway-answers/ticket-duplicate', { duplicateVerdict: derive.duplicateVerdict }),
+  /** Ticket board suggestion: the chosen board's id, one of the candidates sent. */
+  ticketBoard: aiAnswer('/internal/gateway-answers/ticket-board', { chosenId: derive.chosenId }),
 } as const;
 
 export type GatewayAnswerName = keyof typeof GATEWAY_ANSWERS;
