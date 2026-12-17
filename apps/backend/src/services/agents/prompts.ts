@@ -150,22 +150,7 @@ Output: {"description": "No description available."}
 `;
 }
 
-/**
- * Build user prompt for description generation
- *
- * @param rawContext - Raw source text (email body, chat, note)
- * @param title - Optional title to bias the description
- * @param maxLength - Max length of the description (default: 1500)
- */
-export function buildDescriptionGeneratorUserPrompt(
-  rawContext: string,
-  title?: string,
-  maxLength: number = 1500,
-): string {
-  return buildDescriptionGeneratorUserPromptParts(rawContext, title, maxLength).join('');
-}
-
-/** buildDescriptionGeneratorUserPrompt with sealed context / title kept as parts (opened only at egress). */
+/** The description generator's user prompt; sealed context / title stay parts (opened only at egress). */
 export function buildDescriptionGeneratorUserPromptParts(
   rawContext: UnreadablePart,
   title?: UnreadablePart,

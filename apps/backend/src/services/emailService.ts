@@ -82,7 +82,7 @@ import { processMeetLinksFromEmail } from './meetLinkService';
 import { repositories } from '@/database/repositories';
 import { notificationService } from '@/services/notificationService';
 import { syncConversationTicketMdFromPrismaTicket } from '@/utils/ticketMd';
-import { generateDescription, generateDescriptionUnreadable } from './agents/description-generator';
+import { generateDescriptionUnreadable } from './agents/description-generator';
 import { dispatchEmailEventForEmailId } from '@/apps/core/emailUtils';
 import { normalizeRfcMessageId } from '@/utils/emailRfcMessageId';
 import { TICKET_CREATED_EVENT } from '@/automations/triggers/ticket-created.trigger';
@@ -600,16 +600,8 @@ export class EmailService {
     const { ticketId, emailBody, emailSubject, userId, channelId, workspaceId } = params;
     let updatedTicket;
     try {
-      let description: string | UnreadableString | null;
-      if (emailBody instanceof UnreadableString) {
-        description = await generateDescriptionUnreadable({ rawContext: emailBody, title: emailSubject }, { userId, channelId, workspaceId });
-      } else {
-        const result = await generateDescription(
-          { rawContext: emailBody, title: typeof emailSubject === 'string' ? emailSubject : undefined },
-          { userId, channelId },
-        );
-        description = result.description?.trim() ? result.description : null;
-      }
+      // Through the egress gateway, plain or sealed context alike; the description comes back sealed.
+      const description = await generateDescriptionUnreadable({ rawContext: emailBody, title: emailSubject }, { userId, channelId, workspaceId });
       if (!description) return;
 
       updatedTicket = await this.prisma.ticket.update({
