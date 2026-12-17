@@ -1,126 +1,26 @@
-import { decryptField } from './field-decrypt.js';
 import type { TransitKeyring } from './keyring.js';
-import { CryptoEvent as Event, getCryptoLogger } from './crypto-logger.js';
 
-const MAX_ENTRIES = 10_000;
-
-/**
- * LRU cache for decrypted field values.
- *
- * - .get(ciphertext) -> plaintext | undefined (sync read)
- * - .set(ciphertext, plaintext) -> void (with LRU eviction)
- * - .prefetch(ciphertext, keyring) -> Promise<void> (async decrypt + cache)
- * - .clear() -> void (on key change or disconnect)
- * - .subscribe(cb) -> unsubscribe fn (notified on new cache entries)
- * - .size -> number
- */
+/** Ciphertext → plaintext, filled by prefetch. Nothing is decrypted in this build, so prefetch adds nothing. */
 class DecryptionCache {
   private cache = new Map<string, string>();
   private subscribers = new Set<() => void>();
 
-  /**
-   * Sync read from cache. Returns undefined on miss.
-   */
   get(ciphertext: string): string | undefined {
-    const logger = getCryptoLogger();
-    const value = this.cache.get(ciphertext);
-    if (value !== undefined) {
-      // Move to end for LRU (delete + re-insert)
-      this.cache.delete(ciphertext);
-      this.cache.set(ciphertext, value);
-      logger.debug(Event.ENCRYPTION_CACHE_HIT, {
-        message: '[encryptionlog] Cache get - hit',
-        cacheSize: this.cache.size,
-      });
-    } else {
-      logger.debug(Event.ENCRYPTION_CACHE_MISS, {
-        message: '[encryptionlog] Cache get - miss',
-        cacheSize: this.cache.size,
-      });
-    }
-    return value;
+    return this.cache.get(ciphertext);
   }
 
-  /**
-   * Store a decrypted value in the cache with LRU eviction.
-   */
   set(ciphertext: string, plaintext: string): void {
-    const logger = getCryptoLogger();
-    const format = ciphertext.split('|')[0] || 'unknown';
-
-    // If already present, delete first so re-insert goes to end
-    if (this.cache.has(ciphertext)) {
-      this.cache.delete(ciphertext);
-    }
-
-    // Evict oldest entry if at capacity
-    if (this.cache.size >= MAX_ENTRIES) {
-      const oldestKey = this.cache.keys().next().value;
-      if (oldestKey !== undefined) {
-        this.cache.delete(oldestKey);
-        logger.debug(Event.ENCRYPTION_CACHE_HIT, {
-          message: '[encryptionlog] Cache eviction - LRU removed',
-          cacheSize: this.cache.size,
-        });
-      }
-    }
-
     this.cache.set(ciphertext, plaintext);
-    logger.info(Event.ENCRYPTION_CACHE_HIT, {
-      message: '[encryptionlog] Cache set - decrypted value stored',
-      format,
-      cacheSize: this.cache.size,
-    });
     this.notifySubscribers();
   }
 
-  /**
-   * Async decrypt + cache. Used to warm the cache for a ciphertext.
-   */
-  async prefetch(ciphertext: string, keyring: TransitKeyring): Promise<void> {
-    const logger = getCryptoLogger();
-    if (this.cache.has(ciphertext)) {
-      return;
-    }
+  async prefetch(_ciphertext: string, _keyring: TransitKeyring): Promise<void> {}
 
-    const format = ciphertext.split('|')[0] || 'unknown';
-
-    try {
-      const plaintext = await decryptField(ciphertext, keyring);
-      this.set(ciphertext, plaintext);
-      logger.info(Event.ENCRYPTION_FIELD_DECRYPT, {
-        message: '[encryptionlog] Decryption successful',
-        format,
-        status: 'success',
-      });
-    } catch (error) {
-      logger.error(Event.ENCRYPTION_FIELD_DECRYPT, {
-        message: '[encryptionlog] Decryption failed',
-        format,
-        status: 'failure',
-        error: error instanceof Error ? error.message : 'Unknown error',
-      });
-      // Decryption failed — skip caching, value will pass through
-    }
-  }
-
-  /**
-   * Clear all cached entries. Call on key change or WS disconnect.
-   */
   clear(): void {
-    const logger = getCryptoLogger();
-    const previousSize = this.cache.size;
     this.cache.clear();
-    logger.info(Event.ENCRYPTION_CACHE_HIT, {
-      message: '[encryptionlog] Cache cleared',
-      previousSize,
-    });
+    this.notifySubscribers();
   }
 
-  /**
-   * Subscribe to cache changes. Callback fires when a new entry is added.
-   * Returns an unsubscribe function.
-   */
   subscribe(cb: () => void): () => void {
     this.subscribers.add(cb);
     return () => {
@@ -128,23 +28,13 @@ class DecryptionCache {
     };
   }
 
-  /**
-   * Number of entries currently cached.
-   */
   get size(): number {
     return this.cache.size;
   }
 
   private notifySubscribers(): void {
-    for (const cb of this.subscribers) {
-      try {
-        cb();
-      } catch {
-        /* ignore subscriber errors */
-      }
-    }
+    for (const cb of this.subscribers) cb();
   }
 }
 
-/** Singleton cache instance shared across the app */
 export const decryptionCache = new DecryptionCache();
