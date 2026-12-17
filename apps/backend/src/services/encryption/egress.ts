@@ -225,7 +225,7 @@ export interface CredentialRequest {
   /**
    * What the request is made for (e.g. a desk's external source, a workflow execution and its
    * step). The credential's own access rule decides, from the backend's data, whether it may use
-   * the credential (outboundAccessRules).
+   * the credential (`src/outbound-access`).
    */
   resource: OutboundResource;
   /** For logs and metrics only. */

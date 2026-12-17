@@ -1,12 +1,12 @@
 import { api } from '@xyne/spec';
 import { controller } from '@/framework/api';
 import { encS2sKey } from '@/api/internal/encS2sKey';
-import { decideOutboundAccess } from '@/services/encryption/outboundAccessRules';
+import { decideOutboundAccess } from '@/outbound-access';
 import { logger } from '@/utils/logger';
 
 /**
  * POST /internal/outbound/verify: the encryption service's access check before it prepares a
- * request with an outbound credential. The backend's rule for `accessRule` (outboundAccessRules)
+ * request with an outbound credential. The backend's rule for `accessRule` (`src/outbound-access`)
  * decides, from the backend's own data, whether `resource` may use the credential tied to
  * `accessRef`. Both come from the credential's row in the encryption service, never from a caller.
  * An unknown rule, a refusal or any error is `{ allowed: false }`.
