@@ -1,5 +1,5 @@
 import { observable, type Observable } from '@legendapp/state';
-import { useObservable, useValue } from '@legendapp/state/react';
+import { useObservable } from '@legendapp/state/react';
 import { AnimatedLegendList } from '@legendapp/list/reanimated';
 import type { Bookmark as BookmarkRow } from '@xyne/shared';
 import { addDays } from 'date-fns';
@@ -68,24 +68,18 @@ const setBookmarkView = (view: BookmarkView): void => bookmarkView$.set(view);
 
 const VIEWS: readonly BookmarkView[] = ['saved', 'reminders', 'completed'];
 
-const TABS: Record<
-  BookmarkView,
-  { label: string; icon: ComponentType<GlyphProps>; caption: string }
-> = {
+const TABS: Record<BookmarkView, { label: string; icon: ComponentType<GlyphProps> }> = {
   saved: {
     label: 'Saved',
     icon: Bookmark,
-    caption: 'Messages you bookmarked. No time attached.',
   },
   reminders: {
     label: 'Reminders',
     icon: Clock,
-    caption: 'Reminders stay here until you mark them done.',
   },
   completed: {
     label: 'Completed',
     icon: Check,
-    caption: 'Finished reminders. Kept for your record.',
   },
 };
 
@@ -232,7 +226,7 @@ export function BookmarksScreen(): ReactElement {
   );
 }
 
-/** The chips, with a dot on Reminders while any is overdue, and the open tab's one-line caption. */
+/** The chips, with a dot on Reminders while any is overdue. */
 function BookmarksTabs({
   counts$,
   hasOverdue,
@@ -240,7 +234,6 @@ function BookmarksTabs({
   counts$: Observable<Record<BookmarkView, number>>;
   hasOverdue: boolean;
 }): ReactElement {
-  const view = useValue(bookmarkView$);
   const options = useMemo<readonly FilterBarOption<BookmarkView>[]>(
     () =>
       VIEWS.map(id => ({
@@ -262,9 +255,6 @@ function BookmarksTabs({
         counts$={counts$}
         onSelect={setBookmarkView}
       />
-      <Text numberOfLines={1} className='px-4 text-body-sm font-spaces-normal text-spaces-muted'>
-        {TABS[view].caption}
-      </Text>
     </View>
   );
 }
