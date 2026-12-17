@@ -108,11 +108,31 @@ export interface KanbanCountsResponse {
   groups: KanbanCountGroup[];
 }
 
+/**
+ * A text field's groups come keyed by the text as typed, which the server can't read: folded here
+ * into the key the board groups by (groupTicketsByFormField), and sorted by name.
+ */
+const withTextGroupKeys = (
+  counts: KanbanCountsResponse,
+  groupBy: KanbanCountsGroupBy | undefined,
+): KanbanCountsResponse => {
+  if (typeof groupBy !== 'object' || groupBy.fieldType !== FormFieldType.STRING) return counts;
+  return {
+    groups: counts.groups
+      .map(group =>
+        group.groupKey === 'No Value'
+          ? group
+          : { ...group, groupKey: group.groupKey.toLowerCase() },
+      )
+      .sort((left, right) => left.displayName.localeCompare(right.displayName)),
+  };
+};
+
 export const getKanbanCounts = async (
   payload: KanbanCountsRequest,
 ): Promise<KanbanCountsResponse> => {
   const response = await apiInstance.post<KanbanCountsResponse>('/tickets/kanban/counts', payload);
-  return response.data;
+  return withTextGroupKeys(response.data, payload.groupBy);
 };
 
 /** The same counts over one SDLC track's tickets, across every board they are on. */
@@ -131,7 +151,7 @@ export const getTrackKanbanCounts = async (
     '/tickets/kanban/track-counts',
     payload,
   );
-  return response.data;
+  return withTextGroupKeys(response.data, payload.groupBy);
 };
 
 export interface Merchant {

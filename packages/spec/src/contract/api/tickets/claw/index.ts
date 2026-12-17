@@ -79,12 +79,12 @@ const kanbanCountsBodyObject = z.object({
   showOverdueOnly: z.boolean().optional(),
 });
 
-/** Ticket counts per column, one entry per group. */
+/** Ticket counts per column, one entry per group. A group may be named by a form field's text, so both names are sealed. */
 const kanbanCountsAnswer = z.object({
   groups: z.array(
     z.object({
-      groupKey: z.string(),
-      displayName: z.string(),
+      groupKey: unreadableString(),
+      displayName: unreadableString(),
       totalCount: z.number(),
       stages: z.record(z.string(), z.number()),
       statuses: z.record(z.string(), z.number()),

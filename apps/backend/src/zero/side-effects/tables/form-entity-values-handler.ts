@@ -4,8 +4,7 @@ import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { emitEventToChannelApps } from '@/apps/core/eventSubscriptionUtils';
 import { AppEventType, AdditionalFormFieldUpdatedPayload, BaseAppEvent } from '@/apps/types';
-import { buildKanbanCountsSnapshot } from '@/services/tickets/kanbanCountsSnapshotService';
-import type { KanbanCountsSnapshot } from '@/services/tickets/kanbanCountsSnapshotService';
+import { buildKanbanCountsSnapshot, withFormFieldValues } from '@/services/tickets/kanbanCountsSnapshotService';
 import { websocketService } from '@/services/websocketService';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { mailSchema, ticketSchema } from '@/vespa/src/types';
@@ -86,11 +85,9 @@ export class FormEntityValuesSideEffectHandler extends BaseSideEffectHandler {
     const currentSnapshot = await buildKanbanCountsSnapshot(ticketId);
     if (!currentSnapshot) return;
 
-    const previousSnapshot = this.buildPreviousCountsSnapshot(
+    const previousSnapshot = withFormFieldValues(
       currentSnapshot,
-      fieldId,
-      operation === 'insert' ? undefined : getPreviousFormEntityValue(previousValue),
-      operation,
+      new Map([[fieldId, operation === 'insert' ? undefined : (getPreviousFormEntityValue(previousValue) ?? null)]]),
     );
 
     websocketService.broadcastTicketCountsUpdate({
@@ -135,26 +132,6 @@ export class FormEntityValuesSideEffectHandler extends BaseSideEffectHandler {
         error: error,
       });
     }
-  }
-
-  private buildPreviousCountsSnapshot(
-    currentSnapshot: KanbanCountsSnapshot,
-    fieldId: string,
-    previousFieldValue: unknown,
-    operation: 'insert' | 'update' | 'delete',
-  ): KanbanCountsSnapshot {
-    const previousFormFieldValues = { ...currentSnapshot.formFieldValues };
-
-    if (operation === 'insert') {
-      delete previousFormFieldValues[fieldId];
-    } else {
-      previousFormFieldValues[fieldId] = previousFieldValue;
-    }
-
-    return {
-      ...currentSnapshot,
-      formFieldValues: previousFormFieldValues,
-    };
   }
 
   private async emitFormFieldEvent(job: SideEffectJobConfig, operation: 'insert' | 'update'): Promise<void> {

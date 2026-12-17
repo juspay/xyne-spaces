@@ -20,10 +20,7 @@ import { normalizeCustomFieldValue } from '@/apps/controllers/ticketController.h
 import { logger } from '@/utils/logger';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { mailSchema, ticketSchema } from '@/vespa/src/types';
-import {
-  buildKanbanCountsSnapshot,
-  type KanbanCountsSnapshot,
-} from '@/services/tickets/kanbanCountsSnapshotService';
+import { buildKanbanCountsSnapshot, withFormFieldValues } from '@/services/tickets/kanbanCountsSnapshotService';
 import { websocketService } from '@/services/websocketService';
 import { emitEventToChannelApps } from '@/apps/core/eventSubscriptionUtils';
 import { AppEventType, type AdditionalFormFieldUpdatedPayload, type BaseAppEvent } from '@/apps/types';
@@ -532,20 +529,10 @@ export const emitCustomFieldWriteSideEffects = async (
   try {
     const currentSnapshot = await buildKanbanCountsSnapshot(ticketId);
     if (currentSnapshot) {
-      const previousFormFieldValues: KanbanCountsSnapshot['formFieldValues'] = {
-        ...currentSnapshot.formFieldValues,
-      };
-      for (const field of changedFields) {
-        if (field.hadPreviousValue) {
-          previousFormFieldValues[field.fieldId] = field.previousValue ?? null;
-        } else {
-          delete previousFormFieldValues[field.fieldId];
-        }
-      }
-      const previousSnapshot: KanbanCountsSnapshot = {
-        ...currentSnapshot,
-        formFieldValues: previousFormFieldValues,
-      };
+      const previousSnapshot = withFormFieldValues(
+        currentSnapshot,
+        new Map(changedFields.map(field => [field.fieldId, field.hadPreviousValue ? (field.previousValue ?? null) : undefined])),
+      );
       websocketService.broadcastTicketCountsUpdate({
         operation: 'update',
         ticket: currentSnapshot,

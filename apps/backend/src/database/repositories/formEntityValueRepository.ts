@@ -17,6 +17,7 @@ import {
   readFormEntityValue,
   toTypedFormEntityValue,
 } from '@xyne/shared';
+import type { UnreadableString } from '@xyne/spec';
 import { formEntityValueTextHash } from '@/utils/formEntityValueHash';
 import type { DbTx } from '@/database/db';
 
@@ -40,6 +41,9 @@ export type NewFormEntityValue = FormEntityValueKey & {
   updatedAt?: Date;
 };
 
+/** A value as a reader that also takes sealed text holds it; compare it with comparableFormValue. */
+export type StoredFormValue = FormEntityValueRead | UnreadableString;
+
 /** A stored value: its row's scalar columns plus the value in the shape callers work with. */
 export type FormEntityValueRecord = {
   id: string;
@@ -53,6 +57,8 @@ export type FormEntityValueRecord = {
   createdAt: Date;
   updatedAt: Date;
   value: FormEntityValueRead;
+  /** Set for a STRING value with text, null for every other. */
+  textHash: string | null;
 };
 
 const RECORD_SELECT = {
@@ -67,6 +73,7 @@ const RECORD_SELECT = {
   createdAt: true,
   updatedAt: true,
   textValue: true,
+  textHash: true,
   numberValue: true,
   dateValue: true,
   boolValue: true,
@@ -77,7 +84,7 @@ const RECORD_SELECT = {
 type SelectedRow = Prisma.FormEntityValuesGetPayload<{ select: typeof RECORD_SELECT }>;
 
 /** A row's scalar columns without its value. */
-export type FormEntityValueKeyRecord = Omit<FormEntityValueRecord, 'value'>;
+export type FormEntityValueKeyRecord = Omit<FormEntityValueRecord, 'value' | 'textHash'>;
 
 const KEY_SELECT = {
   id: true,
@@ -104,6 +111,7 @@ const toRecord = (row: SelectedRow): FormEntityValueRecord => ({
   createdAt: row.createdAt,
   updatedAt: row.updatedAt,
   value: readFormEntityValue(row),
+  textHash: row.textHash,
 });
 
 function storedColumns(fieldType: FormFieldType, value: unknown, fieldId: string) {
