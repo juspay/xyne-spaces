@@ -4,7 +4,7 @@ import { ConditionOperator } from '../types/operators';
 import { extractRefPath, isPureRef } from '../util/variable-ref';
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
-import { matchTextSafe } from '@/services/encryption/sealedBuilder';
+import { matchTextSafe } from '@/services/encryption/unreadableBuilder';
 
 const FORBIDDEN_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
 

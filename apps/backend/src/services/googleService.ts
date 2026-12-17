@@ -25,7 +25,7 @@ import { ExternalSourcePlatform } from '@/integrations/core/types';
 import { config as appConfig } from '@/config/env';
 import { gmailGatewayAdapter } from './gmailGateway';
 import type { OutgoingAttachment } from '@/integrations/core/baseMailReplySender';
-import { buildGmailRaw, plainMailText, sendSealedGmailRaw, workspaceIdOfSource, type MailText } from '@/services/email/sealedMail';
+import { buildGmailRaw, plainMailText, sendUnreadableGmailRaw, workspaceIdOfSource, type MailText } from '@/services/email/unreadableMail';
 
 // ─── Constants ──────────────────────────────────────────────────────────────
 
@@ -1148,7 +1148,7 @@ export class GoogleService {
       if (!token) throw new Error('Gmail access token unavailable');
       const workspaceId = await workspaceIdOfSource(sourceId);
       if (!workspaceId) throw new Error(`External source ${sourceId} not found`);
-      return sendSealedGmailRaw({ raw, accessToken: token, workspaceId, ...(threadId && { threadId }) });
+      return sendUnreadableGmailRaw({ raw, accessToken: token, workspaceId, ...(threadId && { threadId }) });
     };
     const newEmailMime = (params: NewEmailParams): Promise<Buffer> =>
       buildMimeMessage({

@@ -21,7 +21,7 @@ jest.mock('@/zero/zeroMetrics', () => ({ activeMutatorName: () => undefined, rec
 jest.mock('@/services/otel/apiMetrics', () => ({ recordApiComposeError: jest.fn(), recordApiComposed: jest.fn() }));
 
 import { composeNotificationPreview } from './notificationPreview';
-import { matchKeywordsSafe, previewForLogin, previewForWorkspaceLogin } from './sealedBuilder';
+import { matchKeywordsSafe, previewForLogin, previewForWorkspaceLogin } from './unreadableBuilder';
 
 const STORED = 'ENC:v1|dek-1|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const PREVIEW = 'ENC:v1|dek-1|bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';

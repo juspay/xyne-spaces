@@ -4,7 +4,7 @@ export {};
 // import { isRelatedDraftWorthLookingUp, normalizeRelatedDraft } from '@xyne/shared';
 // import { quotedCandidateQuestionTemplate } from '@xyne/spec';
 // import { type UnreadableString } from '@xyne/spec';
-// import { composeSafe } from '@/services/encryption/sealedBuilder';
+// import { composeSafe } from '@/services/encryption/unreadableBuilder';
 // import { logger } from '@/utils/logger';
 // import { superpositionClient } from '@/services/superpositionClient';
 // import type { TransformedSearchResult } from '@/services/vespaSearch/resultTransform';

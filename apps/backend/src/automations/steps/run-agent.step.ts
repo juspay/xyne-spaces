@@ -1,6 +1,6 @@
 import type { UnreadableString } from '@xyne/spec';
-import { sealedTextValue } from '@/services/llm/sealedPrompt';
-import type { SealedText } from '@/services/encryption/egress';
+import { unreadableTextValue } from '@/services/llm/unreadablePrompt';
+import type { UnreadableText } from '@/services/encryption/egress';
 import { z } from 'zod';
 import { BaseActionStep } from './base-step';
 import { StepCategory } from '../types/categories';
@@ -177,7 +177,7 @@ export class RunAgentStep extends BaseActionStep<typeof RunAgentConfigSchema, Ru
     const agentSlug = cfg.agentSlug as string;
     const originalPrompt = cfg.prompt as string | UnreadableString;
     const workspaceId = context.automation.workspaceId;
-    const retryPrompt = await sealedTextValue(
+    const retryPrompt = await unreadableTextValue(
       buildRetryPrompt(originalPrompt, validationError, cfg.outputSchema ?? {}),
       { workspaceId },
     );
@@ -251,7 +251,7 @@ function buildRetryPrompt(
   originalPrompt: string | UnreadableString,
   validationError: string,
   declaredSchema: Record<string, unknown>,
-): SealedText {
+): UnreadableText {
   const schemaPreview = JSON.stringify(declaredSchema, null, 2);
   return [
     originalPrompt,

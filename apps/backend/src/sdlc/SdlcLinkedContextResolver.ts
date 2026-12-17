@@ -1,6 +1,6 @@
 import { convertBlockNoteToMarkdown } from '@/services/canvasService';
 import type { Db } from '@/database/db';
-import type { SealedPart, SealedText } from '@/services/encryption/egress';
+import type { UnreadablePart, UnreadableText } from '@/services/encryption/egress';
 import { readCanvasContent } from '@/utils/canvasContentWriter';
 
 export interface SdlcContextLinkTarget {
@@ -13,8 +13,8 @@ export async function resolveAuthorizedSdlcLinkedContext(
   links: SdlcContextLinkTarget[],
   userId: string,
   workspaceId: string
-): Promise<SealedText[]> {
-  // Each entry is a SealedText (plain parts and sealed values, kept apart): sealed columns stay
+): Promise<UnreadableText[]> {
+  // Each entry is a UnreadableText (plain parts and sealed values, kept apart): sealed columns stay
   // boxes until the LLM call sends them.
   const values = await Promise.all(
     links.map(async (link) => {
@@ -33,7 +33,7 @@ export async function resolveAuthorizedSdlcLinkedContext(
             include: { messages: { orderBy: { createdAt: 'asc' }, take: 200 } },
           });
           if (!value) return null;
-          const lines: SealedPart[] = value.messages.flatMap((item, index) => (index === 0 ? [item.content] : ['\n', item.content]));
+          const lines: UnreadablePart[] = value.messages.flatMap((item, index) => (index === 0 ? [item.content] : ['\n', item.content]));
           return [`Conversation ${value.conversationId}:\n`, ...lines];
         }
         case 'EMAIL': {
@@ -86,7 +86,7 @@ export async function resolveAuthorizedSdlcLinkedContext(
     })
   );
 
-  return values.filter((value): value is SealedPart[] => value !== null);
+  return values.filter((value): value is UnreadablePart[] => value !== null);
 }
 
 async function canAccessLinkedEntity(

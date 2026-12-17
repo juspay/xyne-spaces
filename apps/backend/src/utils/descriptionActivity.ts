@@ -9,11 +9,11 @@ import { readFacts } from '@/database/readFacts';
 /** A text as a caller has it: sealed (read through db, or from a contract) or request text. */
 type Text = UnreadableString | string | null | undefined;
 
-export const asSealed = (value: Text): UnreadableString | null =>
+export const asUnreadable = (value: Text): UnreadableString | null =>
   value === null || value === undefined ? null : value instanceof UnreadableString ? value : UnreadableString.make(value);
 
 /** Whether two texts are the same, by their digests. */
-export async function sameSealedText(before: UnreadableString | null, after: UnreadableString | null, workspaceId: string): Promise<boolean> {
+export async function sameUnreadableText(before: UnreadableString | null, after: UnreadableString | null, workspaceId: string): Promise<boolean> {
   if (before === null || after === null) return before === after;
   const [a, b] = await readFacts('Ticket', [{ description: before }, { description: after }], { description: { textDigest: derive.textDigest } }, workspaceId);
   return a.description?.textDigest === b.description?.textDigest;
@@ -28,6 +28,6 @@ export async function descriptionActivityValue(
   next: Text,
   workspaceId: string,
 ): Promise<{ field: 'description' } | null> {
-  if (await sameSealedText(asSealed(previous), asSealed(next), workspaceId)) return null;
+  if (await sameUnreadableText(asUnreadable(previous), asUnreadable(next), workspaceId)) return null;
   return { field: 'description' };
 }

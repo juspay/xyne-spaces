@@ -2,7 +2,7 @@ import { appActionActionedTemplate } from '@xyne/spec';
 import { db } from '@/database/client';
 import { messageMetadataService } from '@/services/messageMetadataService';
 import { rewriteAppActionMessageContent } from '@/bypassAcl/workspace/utils';
-import { composeSafe } from '@/services/encryption/sealedBuilder';
+import { composeSafe } from '@/services/encryption/unreadableBuilder';
 
 /**
  * Move an app action from appActions[] to actioned[] in message frontmatter.

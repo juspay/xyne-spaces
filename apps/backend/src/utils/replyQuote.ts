@@ -1,7 +1,7 @@
 import { derive, replyQuoteTemplate, type UnreadableString } from '@xyne/spec';
 import { hasExistingQuote } from '@xyne/transform';
 import { readRowFacts } from '@/database/readFacts';
-import { composeSafe } from '@/services/encryption/sealedBuilder';
+import { composeSafe } from '@/services/encryption/unreadableBuilder';
 
 interface PrevEmail {
   from: string;

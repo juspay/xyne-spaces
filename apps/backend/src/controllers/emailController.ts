@@ -19,7 +19,7 @@ import { Prisma } from '@prisma/client';
 import { EmailType, MessageDirection, ExternalEntityType, AttachmentEntityType, ActivityType } from '@xyne/shared';
 import { api, joinTextTemplate, type UnreadableString } from '@xyne/spec';
 import { imgCids } from '@xyne/transform';
-import { composeSafe } from '@/services/encryption/sealedBuilder';
+import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import { db } from '@/database/client';
 import { websocketService } from '@/services/websocketService';
 import { advanceLastEmailAt } from '@/database/ticketLastEmailAt';

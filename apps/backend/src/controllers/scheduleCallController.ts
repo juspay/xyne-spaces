@@ -9,7 +9,7 @@ import { CallOrigin, CallStatus, ChannelScopeType } from '@xyne/shared';
 import { extractTextDigest } from '@xyne/transform';
 import { api, derive, type RouteBody, type RouteQuery, type RouteResponse } from '@xyne/spec';
 import { readRowFacts } from '@/database/readFacts';
-import { concatMailText, type MailText } from '@/services/email/sealedMail';
+import { concatMailText, type MailText } from '@/services/email/unreadableMail';
 import { z } from 'zod';
 import { scheduledCallNotificationService } from '@/services/scheduledCallNotificationService';
 import { recurringCallService } from '@/services/recurringCallService';

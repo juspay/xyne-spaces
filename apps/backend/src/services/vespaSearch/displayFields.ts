@@ -1,6 +1,6 @@
 import { AttachmentEntityType, ChannelScopeType } from '@xyne/shared';
 import { UnreadableString, derive, joinTextTemplate } from '@xyne/spec';
-import { composeBatch } from '@/services/encryption/sealedBuilder';
+import { composeBatch } from '@/services/encryption/unreadableBuilder';
 
 import { db } from '@/database/client';
 import { readFacts } from '@/database/readFacts';

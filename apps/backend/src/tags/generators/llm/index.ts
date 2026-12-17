@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { UnreadableString } from '@xyne/spec';
 import { chatCompletion } from '@/services/llm/llmTransport';
-import { sealedText, type SealedText } from '@/services/encryption/egress';
+import { unreadableText, type UnreadableText } from '@/services/encryption/egress';
 
 import { AgentsConfig } from '../../../agents/config.js';
 import { logLLMCallStart, logLLMError } from '../../../agents/agentLogger.js';
@@ -69,8 +69,8 @@ Only use category names listed above. Every category must have a tag in the outp
 }
 
 /** The context as the user message; a sealed context stays one whole part, opened only at the egress gateway. */
-function buildUserPrompt(context: string | UnreadableString): SealedText {
-  return sealedText`--- CONTEXT ---
+function buildUserPrompt(context: string | UnreadableString): UnreadableText {
+  return unreadableText`--- CONTEXT ---
 ${context}
 --- END OF CONTEXT ---`;
 }

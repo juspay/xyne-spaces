@@ -9,7 +9,7 @@
  * knows who it is drafting on behalf of and signs the reply accordingly.
  */
 
-import { sealedText, type SealedPart, type SealedText } from '@/services/encryption/egress';
+import { unreadableText, type UnreadablePart, type UnreadableText } from '@/services/encryption/egress';
 import type { UserInfo } from '../tools/types.js';
 
 /**
@@ -109,15 +109,15 @@ export function buildDraftEmailClawTask(params: {
   userInfo?: UserInfo;
   hasDeskSignature?: boolean;
   /** Plain incoming text, or a stored email's sealed subject / body (kept apart in the task). */
-  emailSubject: SealedPart;
-  emailBody: SealedPart;
+  emailSubject: UnreadablePart;
+  emailBody: UnreadablePart;
   conversationId: string;
-}): SealedText {
+}): UnreadableText {
   const { userInfo, hasDeskSignature = false, emailSubject, emailBody, conversationId } = params;
   const rawName = userInfo?.userName?.trim() || 'the support specialist';
   const name = titleCaseName(rawName);
 
-  return sealedText`Draft a customer support email reply on behalf of ${name}.
+  return unreadableText`Draft a customer support email reply on behalf of ${name}.
 
 Latest inbound email to reply to:
 Subject: ${emailSubject}
@@ -143,15 +143,15 @@ PS: You can use conversationId="${conversationId}" with your tools to read the p
 export function buildOpeningDraftEmailClawTask(params: {
   userInfo?: UserInfo;
   hasDeskSignature?: boolean;
-  ticketTitle: SealedPart;
-  ticketDescription: SealedPart;
+  ticketTitle: UnreadablePart;
+  ticketDescription: UnreadablePart;
   conversationId: string;
-}): SealedText {
+}): UnreadableText {
   const { userInfo, hasDeskSignature = false, ticketTitle, ticketDescription, conversationId } = params;
   const rawName = userInfo?.userName?.trim() || 'the support specialist';
   const name = titleCaseName(rawName);
 
-  return sealedText`Draft the FIRST customer email on a support ticket, on behalf of ${name}.
+  return unreadableText`Draft the FIRST customer email on a support ticket, on behalf of ${name}.
 
 Nobody has written to the customer yet — this email opens the correspondence, so do not write it as a reply and do not refer to "your email" or "your message".
 

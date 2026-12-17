@@ -3,7 +3,7 @@
  *
  * Message bodies are sealed: the user message is built by the summaryPrompt compose
  * template (HTML stripped next to the plaintext) and goes out as one sealed part through
- * chatCompletion. A user's custom focus (a sealed recap prompt) is a SealedText part of the system
+ * chatCompletion. A user's custom focus (a sealed recap prompt) is a UnreadableText part of the system
  * prompt. chatCompletion does not stream: the stream yields the whole answer once.
  */
 
@@ -19,9 +19,9 @@ import { getPromptFromLangfuse, PROMPT_NAMES } from '../xyne-ai/langfuse/index.j
 import { logger } from '../../utils/logger.js';
 import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
 import { OrgLLMServiceAccountPurpose } from '@xyne/shared';
-import { composeSafe } from '@/services/encryption/sealedBuilder';
-import { sealedText, type SealedText } from '@/services/encryption/egress';
-import { chatCompletionSealed, type ChatCompletionRequest } from '@/services/llm/llmTransport';
+import { composeSafe } from '@/services/encryption/unreadableBuilder';
+import { unreadableText, type UnreadableText } from '@/services/encryption/egress';
+import { chatCompletionUnreadable, type ChatCompletionRequest } from '@/services/llm/llmTransport';
 
 // Import and re-export shared types from helpers
 import type { EnhancedEntityMetadata } from '../xyne-ai/tools/helpers.js';
@@ -174,7 +174,7 @@ const SUMMARIZATION_TYPE_TO_PROMPT: Record<string, string> = {
 async function resolveSummarizerPrompt(
   summarizationType: SummarizerContext['summarizationType'],
   customPrompt?: string | UnreadableString
-): Promise<SealedText> {
+): Promise<UnreadableText> {
   const promptName = summarizationType && SUMMARIZATION_TYPE_TO_PROMPT[summarizationType]
     ? SUMMARIZATION_TYPE_TO_PROMPT[summarizationType]
     : PROMPT_NAMES.FETCH_THREAD_MESSAGES;
@@ -189,7 +189,7 @@ async function resolveSummarizerPrompt(
 
   // A sealed custom prompt is a part of its own (its callers only pass one that is set).
   if (customPrompt instanceof UnreadableString) {
-    return sealedText`${prompt}\n\nAdditional focus area requested by the user: ${customPrompt}`;
+    return unreadableText`${prompt}\n\nAdditional focus area requested by the user: ${customPrompt}`;
   }
   if (customPrompt && customPrompt.trim()) {
     return [`${prompt}\n\nAdditional focus area requested by the user: ${customPrompt.trim()}`];
@@ -291,7 +291,7 @@ export async function summarizeThreadSealed(
   context: SummarizerContext,
 ): Promise<{ reply: UnreadableString; messageCount: number; targets: Record<string, CitationTarget> }> {
   const { messageCount } = calculateCounts(input.messages);
-  const { reply } = await chatCompletionSealed(await summarizerRequest(input, context, 'thread'), 'summary');
+  const { reply } = await chatCompletionUnreadable(await summarizerRequest(input, context, 'thread'), 'summary');
   logger.info('[Summariser] Success (sealed reply)');
   return { reply, messageCount, targets: citationTargets(input.messageIdMapping, input.entityMapping) };
 }
@@ -365,7 +365,7 @@ export async function* summarizeStream(
 
   try {
     const request = await summarizerRequest(input, context, context.summarizationType || 'thread', context.searchQuery);
-    const { reply } = await chatCompletionSealed(request, 'summary');
+    const { reply } = await chatCompletionUnreadable(request, 'summary');
     logger.info('[Summariser] Success (sealed reply)');
     const targets = isSearchMessage ? {} : citationTargets(undefined, input.entityMapping);
     const messageIds = isSearchMessage ? {} : Object.fromEntries([...(input.messageIdMapping ?? [])].map(([n, id]) => [String(n), id]));

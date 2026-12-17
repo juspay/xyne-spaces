@@ -1,5 +1,5 @@
 import { jsonTextTemplate, type UnreadableString } from '@xyne/spec';
-import { composeBatch } from '@/services/encryption/sealedBuilder';
+import { composeBatch } from '@/services/encryption/unreadableBuilder';
 
 /** The texts under `keys` of a sealed JSON object of texts, each sealed on its own, in order. */
 export const splitJsonTexts = async (

@@ -1,5 +1,5 @@
 const matchKeywordsSafe = jest.fn();
-jest.mock('@/services/encryption/sealedBuilder', () => ({ matchKeywordsSafe }));
+jest.mock('@/services/encryption/unreadableBuilder', () => ({ matchKeywordsSafe }));
 jest.mock('@/utils/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() } }));
 jest.mock('@/events/emitDomainEvent', () => ({ emitDomainEvent: jest.fn() }));
 jest.mock('../ticket-context', () => ({

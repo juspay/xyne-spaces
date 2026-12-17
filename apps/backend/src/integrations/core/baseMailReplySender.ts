@@ -5,7 +5,7 @@
  * uses the *initial* one) so callers stay provider-agnostic.
  */
 
-import type { MailAttachmentContent, MailText } from '@/services/email/sealedMail';
+import type { MailAttachmentContent, MailText } from '@/services/email/unreadableMail';
 
 /** A file sent with a mail. Its name and a text content may hold sealed parts (see sealedMail). */
 export interface OutgoingAttachment {

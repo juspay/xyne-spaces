@@ -1,7 +1,7 @@
 import { Request, Response } from 'express';
 import { AttachmentEntityType } from '@xyne/shared';
 import { derive, joinTextTemplate } from '@xyne/spec';
-import { composeSafe } from '@/services/encryption/sealedBuilder';
+import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import { readFacts } from '@/database/readFacts';
 import {
   summarizeStream,

@@ -26,8 +26,8 @@ import { logger } from '@/utils/logger';
 import { botStreamTextTemplate, joinTextTemplate } from '@xyne/spec';
 import { UnreadableString } from '@xyne/spec';
 import { type ExternalResponse, externalBody, isEgressGatewayOn, sendExternal } from '@/services/encryption/egress';
-import { gatewayAnswerSealed } from '@/services/callAi/gatewayLlm';
-import { composeSafe } from '@/services/encryption/sealedBuilder';
+import { gatewayAnswerUnreadable } from '@/services/callAi/gatewayLlm';
+import { composeSafe } from '@/services/encryption/unreadableBuilder';
 
 /**
  * External Bot Runtime
@@ -131,14 +131,14 @@ class ExternalBotRuntime {
     const body = delivered.body;
     if (definition.externalApi.responseType === 'streaming' || typeof body === 'string') {
       // An SSE stream (or any non-JSON answer, a JSON string too) comes back as one string.
-      const { sealed } = await gatewayAnswerSealed('botStreamReply', { ...delivered, body: { content: body } }, workspaceId);
+      const { sealed } = await gatewayAnswerUnreadable('botStreamReply', { ...delivered, body: { content: body } }, workspaceId);
       if (!sealed.content) throw new Error('External bot reply: no content');
       if (definition.externalApi.responseType !== 'streaming') return sealed.content;
       const built = await composeSafe({ template: botStreamTextTemplate, inputs: { reply: sealed.content } }, { workspaceId });
       if (built.unchanged) throw new Error('External bot reply: botStreamText compose returned unchanged');
       return built.value;
     }
-    const { sealed } = await gatewayAnswerSealed('botJsonReply', delivered, workspaceId);
+    const { sealed } = await gatewayAnswerUnreadable('botJsonReply', delivered, workspaceId);
     const content = sealed.content ?? sealed.message ?? sealed.response ?? sealed.text;
     if (!content) throw new Error('External bot reply: no content, message, response or text field');
     return content;

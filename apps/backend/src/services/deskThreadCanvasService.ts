@@ -9,7 +9,7 @@ import { newConnectId } from '@/database/connectGroup';
 import { createCanvasWithConnectGroupTx } from '@/bypassAcl/transactions/connectGroupEntities';
 import type { BlockNoteBlock } from '@/types/blockNoteTypes';
 import type { DbCanvas, DbTicket } from '@/database/db';
-import type { SealedPart, SealedText } from '@/services/encryption/egress';
+import type { UnreadablePart, UnreadableText } from '@/services/encryption/egress';
 
 // Seeded with the spaces-emails tool (seed.ts) — slug behind a constant so a
 // future desk-canvas-specific agent swaps in without touching the dispatch.
@@ -127,12 +127,12 @@ async function resolveConversationIds(ticket: DbTicket, includeMerged: boolean):
 
 /** Inlined into the prompt because no MCP tool covers Message rows. `visibleTo
  *  IS NULL` only — the canvas is seen by more people than a private side-note. */
-/** `items` with `separator` between them, as one SealedText (message bodies stay sealed parts). */
-function joinSealed(items: readonly (SealedPart | SealedText)[], separator: string): SealedText {
-  return items.flatMap((item, index) => [...(index > 0 ? [separator] : []), ...(Array.isArray(item) ? item : [item as SealedPart])]);
+/** `items` with `separator` between them, as one UnreadableText (message bodies stay sealed parts). */
+function joinSealed(items: readonly (UnreadablePart | UnreadableText)[], separator: string): UnreadableText {
+  return items.flatMap((item, index) => [...(index > 0 ? [separator] : []), ...(Array.isArray(item) ? item : [item as UnreadablePart])]);
 }
 
-async function fetchChatTranscript(conversationIds: string[]): Promise<SealedText> {
+async function fetchChatTranscript(conversationIds: string[]): Promise<UnreadableText> {
   const messages = await db.message.findMany({
     where: { conversationId: { in: conversationIds }, visibleTo: null, isDeleted: false },
     include: { sender: { select: { name: true, displayName: true, email: true } } },
@@ -145,7 +145,7 @@ async function fetchChatTranscript(conversationIds: string[]): Promise<SealedTex
       const who = msg.sender?.displayName || msg.sender?.name || msg.sender?.email || msg.senderId;
       const at = msg.createdAt.toISOString();
       // Parts, not a template: the body stays a sealed part.
-      const parts: SealedText = [`[${at}] ${who}:\n`, msg.content];
+      const parts: UnreadableText = [`[${at}] ${who}:\n`, msg.content];
       return parts;
     }),
     '\n\n',
@@ -159,12 +159,12 @@ function buildTask(args: {
   ticket: DbTicket;
   scope: DeskThreadCanvasScope;
   conversationIds: string[];
-  chatTranscript: SealedText | null;
-}): SealedText {
+  chatTranscript: UnreadableText | null;
+}): UnreadableText {
   const { ticket, scope, conversationIds, chatTranscript } = args;
-  // The chat transcript holds sealed message bodies: the task stays a SealedText, opened only
+  // The chat transcript holds sealed message bodies: the task stays a UnreadableText, opened only
   // where it leaves the backend.
-  const lines: (string | SealedText)[] = [
+  const lines: (string | UnreadableText)[] = [
     `You are producing a canvas that summarises a support-desk ticket thread so any agent can get up to speed quickly.`,
     ``,
     `Ticket xyneId: ${ticket.xyneId}`,

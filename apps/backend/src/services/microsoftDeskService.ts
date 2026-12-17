@@ -24,7 +24,7 @@ import {
   plainContentBytes,
   workspaceIdOfSource,
   type MailText,
-} from './email/sealedMail';
+} from './email/unreadableMail';
 import { CHANNEL_EMAIL_SOURCE_TYPES } from './channelEmailAliasService';
 import { createChannelAndSourceTx } from '@/bypassAcl/transactions/microsoftDeskService';
 

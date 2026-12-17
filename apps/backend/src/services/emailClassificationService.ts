@@ -19,10 +19,10 @@ import type {
 } from '../types/classification.js';
 import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
 import { chatCompletion } from '@/services/llm/llmTransport';
-import { sealedTextValue } from '@/services/llm/sealedPrompt';
-import { sealedText, type SealedText } from '@/services/encryption/egress';
+import { unreadableTextValue } from '@/services/llm/unreadablePrompt';
+import { unreadableText, type UnreadableText } from '@/services/encryption/egress';
 import type { QueuedTaskInput } from '@/queues/decisionEvaluationQueue';
-import { composeSafe } from '@/services/encryption/sealedBuilder';
+import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import { readRowFacts } from '@/database/readFacts';
 import { customFieldActivityRows, type CustomFieldChange } from '@/utils/customFieldActivity';
 import { ticketDuplicateService } from '@/services/ticketDuplicateService';
@@ -77,7 +77,7 @@ function categoryLabel(mappings: CategoryMapping[], category: string | null, sub
 }
 
 /** The email as the category prompt's user message: its headers, then the body (sealed parts kept apart). */
-function buildUserMessage({ emailSubject, emailBody, emailMetadata }: TaskInput): SealedText {
+function buildUserMessage({ emailSubject, emailBody, emailMetadata }: TaskInput): UnreadableText {
   const headers = [
     emailMetadata?.fromEmail ? `From: ${emailMetadata.fromEmail}` : null,
     emailMetadata?.toEmails?.length ? `To: ${emailMetadata.toEmails.join(', ')}` : null,
@@ -86,7 +86,7 @@ function buildUserMessage({ emailSubject, emailBody, emailMetadata }: TaskInput)
     emailMetadata?.replyTo?.length ? `Reply-To: ${emailMetadata.replyTo.join(', ')}` : null,
     emailMetadata?.receivedAt ? `Date: ${emailMetadata.receivedAt}` : null,
   ].filter(Boolean).join('\n');
-  return sealedText`${headers ? `${headers}\n` : ''}Subject: ${emailSubject}\n\n${emailBody}`;
+  return unreadableText`${headers ? `${headers}\n` : ''}Subject: ${emailSubject}\n\n${emailBody}`;
 }
 
 /** Default prompt for priority classification */
@@ -594,7 +594,7 @@ export class EmailClassificationService {
    */
   private async categoryTask(config: ClassificationConfig, input: TaskInput): Promise<DecisionTask<ClassificationRawOutput>> {
     const { mappings, categoryField, subCategoryField, classificationPrompt, workspaceId } = config;
-    const userMessage = await sealedTextValue(buildUserMessage(input), { workspaceId });
+    const userMessage = await unreadableTextValue(buildUserMessage(input), { workspaceId });
     const criteria = {
       ...Object.fromEntries(mappings.map(m => [m.id, m.subCategory ? `${m.category}: ${m.subCategory}` : m.category])),
       [OTHER_CATEGORY]: 'Other',

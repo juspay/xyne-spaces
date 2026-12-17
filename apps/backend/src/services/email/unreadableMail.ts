@@ -13,7 +13,7 @@ import { mailTextTemplate, mailMimeTemplate, type ComposeInputs } from '@xyne/sp
 import { UnreadableString } from '@xyne/spec';
 import { config } from '@/config/env';
 import { db } from '@/database/client';
-import { composeSafe } from '@/services/encryption/sealedBuilder';
+import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import { sendExternal } from '@/services/encryption/egress';
 import { gatewayAnswerFacts } from '@/services/callAi/gatewayLlm';
 
@@ -57,7 +57,7 @@ export interface MailMessage {
  */
 export const SEALED_MAIL_ATTACHMENT_LIMIT_BYTES = 7 * 1024 * 1024;
 
-export class SealedMailTooLargeError extends Error {
+export class UnreadableMailTooLargeError extends Error {
   constructor(bytes: number) {
     super(
       `This email carries ${(bytes / (1024 * 1024)).toFixed(1)}MB of attachments with protected text; at most ${
@@ -102,7 +102,7 @@ export function escapeHtmlMailText(text: MailText, escape: (plain: string) => st
   });
 }
 
-export function isSealedMailText(text: MailText | undefined): boolean {
+export function isUnreadableMailText(text: MailText | undefined): boolean {
   return text !== undefined && plainMailText(text) === null;
 }
 
@@ -131,13 +131,13 @@ export function attachmentByteLength(content: MailAttachmentContent): number {
   return concatMailText(content.text).reduce((sum, part) => sum + (typeof part === 'string' ? Buffer.byteLength(part, 'utf8') : 0), 0);
 }
 
-function hasSealedPart(message: MailMessage): boolean {
+function hasUnreadablePart(message: MailMessage): boolean {
   return (
-    isSealedMailText(message.subject) ||
-    isSealedMailText(message.html) ||
-    isSealedMailText(message.text) ||
+    isUnreadableMailText(message.subject) ||
+    isUnreadableMailText(message.html) ||
+    isUnreadableMailText(message.text) ||
     (message.attachments ?? []).some(
-      (a) => isSealedMailText(a.name) || (isTextContent(a.content) && isSealedMailText(a.content.text)),
+      (a) => isUnreadableMailText(a.name) || (isTextContent(a.content) && isUnreadableMailText(a.content.text)),
     )
   );
 }
@@ -150,7 +150,7 @@ export async function buildGmailRaw(message: MailMessage, workspaceId?: string):
   const random = { boundaryKey: randomBytes(8).toString('hex'), messageId: randomUUID(), date: Date.now() };
   const attachments = message.attachments ?? [];
 
-  if (!hasSealedPart(message)) {
+  if (!hasUnreadablePart(message)) {
     const raw = buildMailMime({
       from: message.from,
       to: message.to,
@@ -175,7 +175,7 @@ export async function buildGmailRaw(message: MailMessage, workspaceId?: string):
   if (!workspaceId) throw new Error('A mail with protected text needs its workspace');
   const binaryBytes = attachments.reduce((sum, a) => sum + (isTextContent(a.content) ? 0 : attachmentByteLength(a.content)), 0);
   if (config.enc.apiClientEncryptionEnabled && binaryBytes > SEALED_MAIL_ATTACHMENT_LIMIT_BYTES) {
-    throw new SealedMailTooLargeError(binaryBytes);
+    throw new UnreadableMailTooLargeError(binaryBytes);
   }
 
   const inputs: ComposeInputs<typeof mailMimeTemplate> = {
@@ -209,7 +209,7 @@ const GMAIL_SEND_PATH = '/gmail/v1/users/me/messages/send';
  * Sends a sealed `raw` through the egress gateway (`gmail` target) with the mailbox's access
  * token, or direct when the gateway is off. A plain `raw` keeps going through the Gmail client.
  */
-export async function sendSealedGmailRaw(params: {
+export async function sendUnreadableGmailRaw(params: {
   raw: UnreadableString;
   accessToken: string;
   threadId?: string;

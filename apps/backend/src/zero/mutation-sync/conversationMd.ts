@@ -3,7 +3,7 @@ import { updateParentSubTicketsMdFromZero } from '@xyne/shared';
 import { initialMessageMdTemplate, parentMessageMdTemplate } from '@xyne/spec';
 import { UnreadableString, derive } from '@xyne/spec';
 import type { Schema } from '@xyne/shared';
-import { composeSafe } from '@/services/encryption/sealedBuilder';
+import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import { zql } from '../queries';
 import { type UnreadableTransaction, unreadableTransaction } from '../unreadableTransaction';
 

@@ -71,7 +71,7 @@ type UnreadableMutate = {
  * The transaction a mutator defined with defineContractMutator gets: the same as Zero's,
  * except
  *
- * - `run` returns the table's unreadable columns (UNREADABLE_COLUMNS) as `UnreadableString`;
+ * - `run` returns the table's unreadable columns (UNREADABLE_ZERO_COLUMNS) as `UnreadableString`;
  * - `read(query, facts)` does the same and also returns the facts asked for from those
  *   columns, so the body decides on facts instead of the text;
  * - `mutate` takes an `UnreadableString` for those columns and stores the value it holds;
@@ -168,7 +168,7 @@ export function unwrapForWrite(table: string, value: unknown): unknown {
 /**
  * unwrapForWrite's rule for any list: `value` (one record about to be written; `name`, its table
  * or model, is for errors) with each UnreadableString in `columns` replaced by the value it holds.
- * The Prisma unreadableLayer (database/unreadableLayer.ts) calls it with SEALED_COLUMNS, so this
+ * The Prisma unreadableLayer (database/unreadableLayer.ts) calls it with UNREADABLE_PRISMA_COLUMNS, so this
  * module stays the one place that unwraps; `open` is the door of the write (@xyne/spec).
  */
 export function unwrapColumns(name: string, columns: ReadonlySet<string>, value: unknown, open: Door): unknown {

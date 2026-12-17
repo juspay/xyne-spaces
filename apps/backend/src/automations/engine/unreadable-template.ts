@@ -1,6 +1,6 @@
 import { UnreadableString } from '@xyne/spec';
 import { db } from '@/database/client';
-import { sealedTextValue } from '@/services/llm/sealedPrompt';
+import { unreadableTextValue } from '@/services/llm/unreadablePrompt';
 import type { AutomationContext } from '../types/context';
 
 /**
@@ -57,7 +57,7 @@ export async function finishUnreadableConfig(
   const config: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(resolved)) {
     if (unreadableTextFields.includes(key) && (value instanceof UnreadableTemplate || value instanceof UnreadableString)) {
-      const settled = value instanceof UnreadableTemplate ? await sealedTextValue([...value.parts], { workspaceId }) : value;
+      const settled = value instanceof UnreadableTemplate ? await unreadableTextValue([...value.parts], { workspaceId }) : value;
       if (settled instanceof UnreadableString) unreadable[key] = settled;
       config[key] = settled;
     } else {

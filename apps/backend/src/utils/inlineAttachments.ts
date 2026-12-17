@@ -1,5 +1,5 @@
 import type { OutgoingAttachment } from '@/integrations/core/baseMailReplySender';
-import type { MailText } from '@/services/email/sealedMail';
+import type { MailText } from '@/services/email/unreadableMail';
 import { logger } from '@/utils/logger';
 
 interface PreparedAttachment {

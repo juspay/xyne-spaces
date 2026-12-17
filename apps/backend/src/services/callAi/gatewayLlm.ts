@@ -1,10 +1,10 @@
 import { randomUUID } from 'crypto';
 import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption';
-import { chatMessages, externalBody, type ExternalResponse, type SealedChatMessage, type SealedPart, type SealedText } from '@/services/encryption/egress';
+import { chatMessages, externalBody, type ExternalResponse, type UnreadableChatMessage, type UnreadablePart, type UnreadableText } from '@/services/encryption/egress';
 import { deriveFactsFromPlaintext } from '@/services/encryption/facts';
 import { GATEWAY_ANSWERS, UnreadableString, derivedNames, sourceFieldNames, type FieldFacts, type GatewayAnswerName } from '@xyne/spec';
-import { holdsSealed } from '@/services/llm/sealedPrompt';
+import { holdsUnreadable } from '@/services/llm/unreadablePrompt';
 import { isEncryptedBlob } from '@xyne/shared/crypto/canvasBlob';
 import type { ReplyCanvas, SealedCanvasReply } from '@/services/encryption';
 import type { CanvasRefs } from '@/utils/canvasRef';
@@ -20,7 +20,7 @@ import { ysweetGetAsUpdate } from '@/utils/ysweetUtils';
  * the reply into workspace-DEK ciphertext (apps manifest rule `POST /internal/call-ai/result`)
  * to store as-is.
  *
- * gatewayAnswerFacts / gatewayAnswerSealed do that conversion for any gateway reply, not only AI
+ * gatewayAnswerFacts / gatewayAnswerUnreadable do that conversion for any gateway reply, not only AI
  * (calendar, desk, mail, bot replies): they live here, where a reply may be converted
  * (scripts/validate-unreadable-boundaries.sh).
  *
@@ -46,9 +46,9 @@ export interface GatewayLlmTask {
   operation: string;
   /** For logs only. */
   callId: string;
-  /** Plain text, or SealedText when it holds sealed values (opened only inside the seal). */
-  userPrompt: string | SealedText;
-  systemPrompt?: string | SealedText;
+  /** Plain text, or UnreadableText when it holds sealed values (opened only inside the seal). */
+  userPrompt: string | UnreadableText;
+  systemPrompt?: string | UnreadableText;
   model: string;
   /** The call's workspace: the prompt goes out (and the reply comes back) under its DEK. */
   workspaceId: string;
@@ -249,14 +249,14 @@ async function callGateway(task: GatewayLlmTask, run: GatewayRun): Promise<strin
 
 /** Seals the request, posts it to the egress proxy's `POST /deliver`, and returns the LLM answer's body after a 2xx. */
 async function deliver(task: GatewayLlmTask, run: GatewayRun): Promise<unknown> {
-  const prompts: SealedChatMessage[] = [
+  const prompts: UnreadableChatMessage[] = [
     ...(task.systemPrompt ? [{ role: 'system' as const, content: task.systemPrompt }] : []),
     { role: 'user', content: task.userPrompt },
   ];
   // A sealed value goes as its own content part, as the value it holds (workspace-DEK
   // ciphertext): the encryption service opens it inside the seal. Plain prompts stay one string.
-  const parts = prompts.flatMap((m): SealedText => (Array.isArray(m.content) ? (m.content as SealedText) : [m.content as SealedPart]));
-  const sealedParts = holdsSealed(parts);
+  const parts = prompts.flatMap((m): UnreadableText => (Array.isArray(m.content) ? (m.content as UnreadableText) : [m.content as UnreadablePart]));
+  const sealedParts = holdsUnreadable(parts);
   const messages = chatMessages(prompts, sealedParts);
   run.log('call_ai_gateway_started', {
     model: task.model,
@@ -353,7 +353,7 @@ export async function gatewayAnswerFacts(
   response: ExternalResponse,
   workspaceId: string,
 ): Promise<Record<string, FieldFacts>> {
-  return (await gatewayAnswerSealed(name, response, workspaceId)).facts;
+  return (await gatewayAnswerUnreadable(name, response, workspaceId)).facts;
 }
 
 /**
@@ -362,7 +362,7 @@ export async function gatewayAnswerFacts(
  * to store as it is or to build a stored value from with compose. With the gateway off, each box
  * holds the answer's text as it came (nothing is encrypted then).
  */
-export async function gatewayAnswerSealed(
+export async function gatewayAnswerUnreadable(
   name: GatewayAnswerName,
   response: ExternalResponse,
   workspaceId: string,

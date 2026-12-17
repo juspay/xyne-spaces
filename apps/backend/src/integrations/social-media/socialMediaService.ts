@@ -1,7 +1,7 @@
 import { type ExternalSource, Prisma } from '@prisma/client';
 import { joinTextTemplate, type UnreadableString } from '@xyne/spec';
 import type { DbEmail as Email } from '@/database/db';
-import { composeSafe } from '@/services/encryption/sealedBuilder';
+import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import { ActivityType, EmailType, ExternalEntityType } from '@xyne/shared';
 import { db } from '@/database/client';
 import { adapterRegistry } from '@/integrations/core/adapterRegistry';

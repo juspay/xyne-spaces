@@ -28,8 +28,8 @@ import {
   buildDescriptionGeneratorUserPromptParts,
 } from './prompts.js';
 import { derive, ticketDescriptionReplyTemplate, type UnreadableString } from '@xyne/spec';
-import { chatCompletionSealed } from '@/services/llm/llmTransport';
-import { composeSafe } from '@/services/encryption/sealedBuilder';
+import { chatCompletionUnreadable } from '@/services/llm/llmTransport';
+import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import { readRowFacts } from '@/database/readFacts';
 
 // Import utilities
@@ -211,7 +211,7 @@ export async function generateDescription(
  * with the sealed parts through the egress gateway, the reply comes back sealed (`ticketDescription`
  * answer) and the description is taken out of its JSON by compose. Null when the reply holds none.
  */
-export async function generateDescriptionSealed(
+export async function generateDescriptionUnreadable(
   input: { rawContext: UnreadableString; title?: string | UnreadableString; maxLength?: number },
   context: DescriptionGeneratorContext & { workspaceId: string },
   agentsConfig?: AgentsConfig,
@@ -222,7 +222,7 @@ export async function generateDescriptionSealed(
   if (!credential) {
     throw new Error('LiteLLM credentials are not configured for this organization');
   }
-  const { reply } = await chatCompletionSealed(
+  const { reply } = await chatCompletionUnreadable(
     {
       credential: { baseUrl: credential.baseUrl, apiKey: credential.apiKey },
       model: cacConfig.titleGeneratorModelName,

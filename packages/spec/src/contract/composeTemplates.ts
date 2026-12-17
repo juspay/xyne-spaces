@@ -286,7 +286,7 @@ export const messagePreviewMdTemplate = declareComposeTemplate({
   }),
 });
 
-export const sealedJsonTemplate = declareComposeTemplate({
+export const unreadableJsonTemplate = declareComposeTemplate({
   name: 'sealedJson',
   inputs: z.object({
     skeleton: z.unknown(),
@@ -821,7 +821,7 @@ export const COMPOSE_TEMPLATES = {
   botStreamText: botStreamTextTemplate,
   quotedCandidateQuestion: quotedCandidateQuestionTemplate,
   radarThreadPreview: radarThreadPreviewTemplate,
-  sealedJson: sealedJsonTemplate,
+  sealedJson: unreadableJsonTemplate,
   summaryPrompt: summaryPromptTemplate,
   priorityPrompt: priorityPromptTemplate,
   proactivityText: proactivityTextTemplate,

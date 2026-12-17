@@ -10,8 +10,8 @@ export {};
 // import { explainItemMute, mutedItemIds } from '@/services/radar/radarRuleEvaluator';
 // import { radarThreadPreviewTemplate } from '@xyne/spec';
 // import { type UnreadableString } from '@xyne/spec';
-// import { composeSafe } from '@/services/encryption/sealedBuilder';
-// import { shapedText } from '@/services/llm/sealedPrompt';
+// import { composeSafe } from '@/services/encryption/unreadableBuilder';
+// import { shapedText } from '@/services/llm/unreadablePrompt';
 //
 // const prisma = DatabaseClient.getInstance();
 //

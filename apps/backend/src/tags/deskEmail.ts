@@ -1,6 +1,6 @@
 import { deskEmailTagContextTemplate, type UnreadableString } from '@xyne/spec';
 import { EmailRepository } from '@/database/repositories/emailRepository';
-import { composeSafe } from '@/services/encryption/sealedBuilder';
+import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import type { TagGenerationPipeline } from './pipeline';
 import type { TagsConfigShape } from './types';
 

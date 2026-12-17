@@ -9,7 +9,7 @@ import { UnreadableString, derive } from '@xyne/spec';
 import type { TicketCardSummary, ParentMessageSummary } from '@xyne/shared';
 import type { Db, DbTicket } from '@/database/db';
 import { readRowFacts } from '@/database/readFacts';
-import { composeSafe } from '@/services/encryption/sealedBuilder';
+import { composeSafe } from '@/services/encryption/unreadableBuilder';
 
 type PrismaTransaction = Omit<
   Db,

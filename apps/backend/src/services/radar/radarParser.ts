@@ -1,9 +1,9 @@
 import { UnreadableString } from '@xyne/spec';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
-import type { SealedChatMessage } from '@/services/encryption/egress';
+import type { UnreadableChatMessage } from '@/services/encryption/egress';
 import { chatCompletion } from '@/services/llm/llmTransport';
-import { JoinedSealed, type ShapedSealed, sealedJson, shaped } from '@/services/llm/sealedPrompt';
+import { JoinedUnreadable, type ShapedUnreadable, unreadableJson, shaped } from '@/services/llm/unreadablePrompt';
 import { logLLMCallStart } from '@/agents/agentLogger';
 import { formatErrors, validate } from '@/services/radar/radarSchemaValidate';
 
@@ -28,7 +28,7 @@ export interface ParserWindowMessage {
    * Plain (a merge notice), a sealed message body, or a body joined with its attachment names
    * (`joined`): sealed text is cut and placed by the prompt's compose, never read here.
    */
-  text: string | UnreadableString | ShapedSealed | JoinedSealed;
+  text: string | UnreadableString | ShapedUnreadable | JoinedUnreadable;
   /** Users explicitly @mentioned in this message — the only legal pending_on sources. */
   mentions: Array<{ id: string; name: string }>;
   timestamp_iso: string;
@@ -259,7 +259,7 @@ Output:
 async function callLiteLLM(
   auth: { apiKey: string; baseUrl: string; keyName: string },
   model: string,
-  messages: readonly SealedChatMessage[],
+  messages: readonly UnreadableChatMessage[],
   workspaceId: string | undefined,
 ): Promise<string> {
   const supportsThinkingToggle = /glm/i.test(model);
@@ -296,10 +296,10 @@ async function callLiteLLM(
 function capText(text: ParserWindowMessage['text']): ParserWindowMessage['text'] {
   if (typeof text === 'string') return text.slice(0, MAX_MESSAGE_TEXT_CHARS);
   if (text instanceof UnreadableString) return shaped(text, { maxLength: MAX_MESSAGE_TEXT_CHARS });
-  if (!(text instanceof JoinedSealed)) {
+  if (!(text instanceof JoinedUnreadable)) {
     return shaped(text.value, { ...(text.steps ? { steps: text.steps } : {}), maxLength: Math.min(text.maxLength ?? MAX_MESSAGE_TEXT_CHARS, MAX_MESSAGE_TEXT_CHARS) });
   }
-  return new JoinedSealed(text.parts, Math.min(text.maxLength ?? MAX_MESSAGE_TEXT_CHARS, MAX_MESSAGE_TEXT_CHARS));
+  return new JoinedUnreadable(text.parts, Math.min(text.maxLength ?? MAX_MESSAGE_TEXT_CHARS, MAX_MESSAGE_TEXT_CHARS));
 }
 
 /** Tolerates code fences, <think> traces and surrounding prose around the JSON. */
@@ -386,8 +386,8 @@ class RadarParser {
 
     // The input holds sealed message text: it is printed as JSON by a compose (one sealed value).
     if (!workspaceId) throw new Error('Radar parser: the workspace is required (message text is sealed)');
-    const userContent = await sealedJson(input, { workspaceId, indent: 2 });
-    const messages: SealedChatMessage[] = [
+    const userContent = await unreadableJson(input, { workspaceId, indent: 2 });
+    const messages: UnreadableChatMessage[] = [
       {
         role: 'system',
         content:

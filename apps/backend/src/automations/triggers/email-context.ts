@@ -7,7 +7,7 @@ import { logger } from '@/utils/logger';
 import { buildTicketContext } from './ticket-context';
 import type { EmailEventPayload } from '../types/automation-events';
 import type { TicketLike } from './ticket-context';
-import { matchTextSafe } from '@/services/encryption/sealedBuilder';
+import { matchTextSafe } from '@/services/encryption/unreadableBuilder';
 
 /** The substring filters an email trigger's config may hold, by the field they look in. */
 type EmailTextFilters = {

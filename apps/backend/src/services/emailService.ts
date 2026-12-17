@@ -26,7 +26,7 @@ import { DatabaseClient } from '@/database/client';
 import { Prisma } from '@prisma/client';
 import { adapterRegistry } from '@/integrations/core/adapterRegistry';
 import type { OutgoingAttachment } from '@/integrations/core/baseMailReplySender';
-import { plainMailText, type MailText } from '@/services/email/sealedMail';
+import { plainMailText, type MailText } from '@/services/email/unreadableMail';
 import { ChannelExternalSourceResolver } from '@/services/channelExternalSourceResolver';
 import { openForSocket, websocketService } from './websocketService';
 import { readRowFacts } from '@/database/readFacts';
@@ -60,8 +60,8 @@ import {
   AutoDraftMode,
 } from '@xyne/shared';
 import { derive, joinTextTemplate, UnreadableString } from '@xyne/spec';
-import { composeSafe } from '@/services/encryption/sealedBuilder';
-import { sealedTextValue, shapedText } from '@/services/llm/sealedPrompt';
+import { composeSafe } from '@/services/encryption/unreadableBuilder';
+import { unreadableTextValue, shapedText } from '@/services/llm/unreadablePrompt';
 import { UploadedFileResult } from './fileUploadService';
 import { config } from '@/config/env';
 import { vespaQueue } from '@/queues/vespaQueue';
@@ -82,7 +82,7 @@ import { processMeetLinksFromEmail } from './meetLinkService';
 import { repositories } from '@/database/repositories';
 import { notificationService } from '@/services/notificationService';
 import { syncConversationTicketMdFromPrismaTicket } from '@/utils/ticketMd';
-import { generateDescription, generateDescriptionSealed } from './agents/description-generator';
+import { generateDescription, generateDescriptionUnreadable } from './agents/description-generator';
 import { dispatchEmailEventForEmailId } from '@/apps/core/emailUtils';
 import { normalizeRfcMessageId } from '@/utils/emailRfcMessageId';
 import { TICKET_CREATED_EVENT } from '@/automations/triggers/ticket-created.trigger';
@@ -602,7 +602,7 @@ export class EmailService {
     try {
       let description: string | UnreadableString | null;
       if (emailBody instanceof UnreadableString) {
-        description = await generateDescriptionSealed({ rawContext: emailBody, title: emailSubject }, { userId, channelId, workspaceId });
+        description = await generateDescriptionUnreadable({ rawContext: emailBody, title: emailSubject }, { userId, channelId, workspaceId });
       } else {
         const result = await generateDescription(
           { rawContext: emailBody, title: typeof emailSubject === 'string' ? emailSubject : undefined },
@@ -829,7 +829,7 @@ export class EmailService {
             emailBody: latestBodyText,
             conversationId,
           });
-      const clawTask = await sealedTextValue(clawTaskText, { workspaceId });
+      const clawTask = await unreadableTextValue(clawTaskText, { workspaceId });
       const callbackUrl = `${config.backendUrl.replace(/\/$/, '')}/api/internal/email/autodraft-callback/${encodeURIComponent(conversationId)}/${encodeURIComponent(channelId)}`;
       const dispatched = await clawClient.runAgentForAutomation({
         sessionId: randomUUID(),

@@ -1,6 +1,6 @@
 import { UnreadableString, derive } from '@xyne/spec';
 import { readRowFacts } from '@/database/readFacts';
-import { shapedText } from '@/services/llm/sealedPrompt';
+import { shapedText } from '@/services/llm/unreadablePrompt';
 import { z } from 'zod';
 import { convert as htmlToText } from 'html-to-text';
 import { EmailType } from '@xyne/shared';

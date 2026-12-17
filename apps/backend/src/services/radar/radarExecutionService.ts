@@ -4,7 +4,7 @@ import { DatabaseClient } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { AttachmentEntityType } from '@xyne/shared';
 import { type UnreadableString, derive } from '@xyne/spec';
-import { joined, shaped } from '@/services/llm/sealedPrompt';
+import { joined, shaped } from '@/services/llm/unreadablePrompt';
 
 /** An attachment as the parser reads it, "[image: <name>]", kept in parts: the name is sealed. */
 type AttachmentLabel = readonly (string | UnreadableString)[];

@@ -5,7 +5,7 @@ import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
 import { asService } from '@/bypassAcl/base';
 import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
-import { composeSafe } from '@/services/encryption/sealedBuilder';
+import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import { conversationService } from '@/services/conversationService';
 import { MessagesSideEffectHandler } from '@/zero/side-effects/tables/messages-handler';
 import {

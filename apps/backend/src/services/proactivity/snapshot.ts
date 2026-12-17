@@ -5,7 +5,7 @@ import { MessageType, UserType } from '@xyne/shared';
 import { proactivityTextTemplate } from '@xyne/spec';
 import { derive, type UnreadableString } from '@xyne/spec';
 import { readFacts } from '@/database/readFacts';
-import { composeSafe } from '@/services/encryption/sealedBuilder';
+import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import type { ProactivityConfig } from './config';
 import type { MessageText, ProactivityMode, Snapshot, SnapshotMessage } from './types';
 

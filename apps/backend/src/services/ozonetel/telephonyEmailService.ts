@@ -26,7 +26,7 @@ import { resolveLinkedTicketTarget } from './telephonyTicketLink';
 import { type TelephonyTranscriptionState } from './callTranscript';
 import { derive, telephonyCallBodyTemplate, UnreadableString, type TelephonyCallState } from '@xyne/spec';
 import { readRowFacts } from '@/database/readFacts';
-import { composeSafe } from '@/services/encryption/sealedBuilder';
+import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import type {
   TelephonyDirection,
   TelephonyEvent,

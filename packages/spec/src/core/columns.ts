@@ -3,9 +3,9 @@
  * text. One list per table, used by both maps below, so the Zero side and the Prisma side cannot
  * disagree on a table both of them list.
  *
- * The names are checked where the schemas are known: UNREADABLE_COLUMNS against the Zero schema
- * (backend zero/unreadableColumns.ts), SEALED_COLUMNS against the Prisma models (backend
- * database/sealedColumns.ts). A table, model or column name that does not exist is a compile error
+ * The names are checked where the schemas are known: UNREADABLE_ZERO_COLUMNS against the Zero schema
+ * (backend zero/unreadableColumns.ts), UNREADABLE_PRISMA_COLUMNS against the Prisma models (backend
+ * database/unreadablePrismaColumns.ts). A table, model or column name that does not exist is a compile error
  * there.
  */
 
@@ -59,7 +59,7 @@ const formEntityValue = ['textValue'] as const;
  * Per Zero table, the columns a mutator defined with defineContractMutator reads as
  * `UnreadableString`: it can carry them, it cannot read them. Every other column passes through.
  */
-export const UNREADABLE_COLUMNS = {
+export const UNREADABLE_ZERO_COLUMNS = {
   agent_tools_mappings: agentToolsMapping,
   calls: call,
   canvas_comment_threads: canvasCommentThread,
@@ -101,10 +101,10 @@ export const UNREADABLE_COLUMNS = {
  * plain text.
  *
  * Any model can be listed, whatever its Postgres schema (public, workflow, non_zero). Two lists
- * must stay inside this one (backend sealedColumnsProblems checks both): UNREADABLE_COLUMNS, and
+ * must stay inside this one (backend unreadableColumnsProblems checks both): UNREADABLE_ZERO_COLUMNS, and
  * the encryption service's encrypted_field_configs (what it encrypts at rest).
  */
-export const SEALED_COLUMNS = {
+export const UNREADABLE_PRISMA_COLUMNS = {
   AgentToolsMapping: agentToolsMapping,
   Call: call,
   CallMessage: callMessage,
@@ -123,8 +123,7 @@ export const SEALED_COLUMNS = {
   EmailChannelPreference: emailChannelPreference,
   EmailDraft: emailDraft,
   EmailSignature: emailSignature,
-  // TEMPORARILY OFF: on, ~10 backend form callers that use the text no longer compile.
-  // FormEntityValues: formEntityValue,
+  FormEntityValues: formEntityValue,
   ExecutionItem: executionItem,
   ExecutionRunLog: executionRunLog,
   Impact: impact,

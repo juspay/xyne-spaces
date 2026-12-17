@@ -11,7 +11,7 @@ import {
 } from '@xyne/shared';
 import { initialMessageMdTemplate, parentMessageMdTemplate } from '@xyne/spec';
 import type { Db } from '@/database/db';
-import { composeSafe } from '@/services/encryption/sealedBuilder';
+import { composeSafe } from '@/services/encryption/unreadableBuilder';
 
 export class MessageMetadataService {
   constructor(private prisma: Db) {}
