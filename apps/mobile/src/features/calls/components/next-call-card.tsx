@@ -19,7 +19,7 @@ type NextCallCardProps = {
 /** "10:30 – 11:00 · #mobile". */
 function whenAndWhere(call: CallDisplayData): string {
   const when = call.startsAt === null ? '' : timeRange(call.startsAt, call.endsAt);
-  return call.channel ? `${when} · #${call.channel.name}` : when;
+  return call.isChannelCall && call.channel ? `${when} · #${call.channel.name}` : when;
 }
 
 /** "6 invited · repeats". */

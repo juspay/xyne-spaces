@@ -140,6 +140,8 @@ function DetailsView({
   const now = useMemo(() => new Date(nowMs), [nowMs]);
 
   const live = call.isActive;
+  // A DM or group DM is a channel too, but its people are listed one by one instead.
+  const invitedChannel = call.isChannelCall ? call.channel : null;
   const joinable = live || isScheduledCallJoinable(call);
   const when = live
     ? `Live now · started ${clockOf(call.startedAt ?? nowMs)}`
@@ -247,10 +249,10 @@ function DetailsView({
         {live ? 'Who' : 'Invited'}
       </Text>
       <View className='overflow-hidden rounded-2xl bg-spaces-background dark:bg-spaces-surface'>
-        {call.channel ? (
+        {invitedChannel ? (
           <InviteeLine
             leading={<CallLeading call={call} size={FACE} />}
-            name={`#${call.channel.name}`}
+            name={`#${invitedChannel.name}`}
             detail='Everyone in the channel'
           />
         ) : null}
@@ -259,7 +261,7 @@ function DetailsView({
             <PersonLine
               key={invitee.userId}
               invitee={invitee}
-              divided={index > 0 || Boolean(call.channel)}
+              divided={index > 0 || invitedChannel !== null}
               live={live}
             />
           ) : (
