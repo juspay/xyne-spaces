@@ -173,23 +173,6 @@ export type SealRecordingStorageKeyInput = {
   proxyClient: { role: 'recording' | 'stitch'; version: number };
 };
 
-/** A sign-in token answer to read the identity of (EncryptionProvider.oidcIdentity). */
-export interface OidcIdentityInput {
-  proxyClient: { role: 'egress'; version: number };
-  provider: 'google';
-  /** The gateway's token answer body, its strings encrypted for the egress lane: never readable here. */
-  answer: Record<string, unknown>;
-  /** The provider's JWK set as JSON text, fetched straight from the provider, never through the gateway. */
-  keys: string;
-}
-
-/** Who signed in: bounded facts of the ID token, checked by the encryption service. */
-export interface OidcIdentityResult {
-  identity: { sub: string; email: string; emailVerified: boolean; name: string | null; picture: string | null };
-  /** The scopes the token answer granted. */
-  scopes: string[];
-}
-
 /** Where a sealed request goes, and how (see EncryptionProvider.sealEvent). */
 export type SealEventTarget =
   /** An app's bot webhook, signed with the app's signing secret (`X-Xyne-Signature`). */
@@ -609,14 +592,6 @@ export interface EncryptionProvider {
    * proxy can open it, and whoever relays it can't change where it goes or what it says.
    */
   sealEvent(input: SealEventInput): Promise<{ sealed: string }>;
-  /**
-   * Who signed in, from a provider's token answer that came back through the egress gateway
-   * (`/internal/transit/oidc-identity`). The encryption service opens only the ID token and its
-   * scope, checks the ID token's signature with `keys` (fetched by the caller straight from the
-   * provider) and its issuer, audience (its own config) and expiry, and answers bounded facts.
-   * The tokens are never answered: they stay as the gateway encrypted them.
-   */
-  oidcIdentity(input: OidcIdentityInput): Promise<OidcIdentityResult>;
   /**
    * Rule-driven counterpart of decryptRequest. Transit-encrypted fields the rule marks
    * `client: true` come back as workspace-DEK ciphertext (`transform: MASTER_DEK`, ready to
