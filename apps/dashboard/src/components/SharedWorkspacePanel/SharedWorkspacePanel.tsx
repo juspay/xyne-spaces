@@ -18,6 +18,7 @@ import { PanelHome } from './PanelHome/PanelHome';
 import { PanelBrowserTab } from './PanelBrowserTab/PanelBrowserTab';
 import { PanelArtifactActions, PanelArtifactTab } from './PanelArtifactTab/PanelArtifactTab';
 import type { PanelTab, SharedWorkspacePanelProps } from './SharedWorkspacePanel.types';
+import { openTargetId, withAppItems } from './SharedWorkspacePanel.utils';
 
 const TRACK = 'SHARED_WORKSPACE_PANEL';
 const TAB_ICON = 'size-3.5 shrink-0 text-muted-foreground';
@@ -44,8 +45,9 @@ function SharedWorkspacePanelInner({
   registerArtifactCommentStore();
   const panel = useSharedWorkspacePanelTabs(panelKey);
   const { tabs, activeTab, openArtifact, openLink, prune } = panel;
-  const { artifacts, isLoading, isError } = useConversationArtifacts(conversationId);
-  const reviewGuide = useReviewGuide(artifacts);
+  const { artifacts: rows, isLoading, isError } = useConversationArtifacts(conversationId);
+  const artifacts = useMemo(() => withAppItems(rows), [rows]);
+  const reviewGuide = useReviewGuide(rows);
   const artifactsById = useMemo(
     () => new Map(artifacts.map(artifact => [artifact.id, artifact] as const)),
     [artifacts],
@@ -58,10 +60,13 @@ function SharedWorkspacePanelInner({
 
   const requestSeq = openRequest?.seq ?? null;
   const requestArtifactId = openRequest?.artifactId ?? null;
+  const handledRequest = useRef<number | null>(null);
   useEffect(() => {
     if (requestSeq === null || !requestArtifactId) return;
-    openArtifact(requestArtifactId);
-  }, [requestSeq, requestArtifactId, openArtifact]);
+    if (handledRequest.current === requestSeq || isLoading) return;
+    handledRequest.current = requestSeq;
+    openArtifact(openTargetId(artifacts, requestArtifactId));
+  }, [requestSeq, requestArtifactId, artifacts, isLoading, openArtifact]);
 
   const linkSeq = linkRequest?.seq ?? null;
   const linkUrl = linkRequest?.url ?? null;
@@ -173,7 +178,14 @@ function SharedWorkspacePanelInner({
     if (!artifact) {
       return <DelayedSpinner className='flex h-full items-center justify-center' />;
     }
-    return <PanelArtifactTab artifact={artifact} shown={shown} reviewGuide={reviewGuide} />;
+    return (
+      <PanelArtifactTab
+        artifact={artifact}
+        shown={shown}
+        reviewGuide={reviewGuide}
+        onClose={() => panel.close(tab.id)}
+      />
+    );
   };
 
   return (

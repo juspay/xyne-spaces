@@ -8,7 +8,9 @@ import {
 } from '../../AIScreen/Workspace/ArtifactInlineView';
 import { useViewerActions } from '../../AIScreen/Workspace/viewerActions';
 import type { ConversationArtifact } from '../../../services/XyneAI/XyneAIArtifactsService';
-import type { PanelArtifactTabProps } from './PanelArtifactTab.types';
+import { ArtifactAppPane } from '../../AIScreen/ReactArtifact/ArtifactAppPane';
+import { useAppCreationMode } from '../../AIScreen/ReactArtifact/useAppCreationMode';
+import type { PanelAppPaneProps, PanelArtifactTabProps } from './PanelArtifactTab.types';
 
 const SHARED_VIEWER_KINDS = new Set<WorkspaceItemKind>(['file', 'spec', 'preview']);
 
@@ -28,10 +30,22 @@ export function PanelArtifactActions({
   );
 }
 
+function PanelAppPane({
+  appId,
+  versionId,
+  conversationId,
+  onClose,
+}: PanelAppPaneProps): ReactElement {
+  const mode = useAppCreationMode(appId, conversationId, versionId);
+  const paneMode = useMemo(() => ({ ...mode, exit: onClose }), [mode, onClose]);
+  return <ArtifactAppPane mode={paneMode} />;
+}
+
 export function PanelArtifactTab({
   artifact,
   shown,
   reviewGuide,
+  onClose,
 }: PanelArtifactTabProps): ReactElement {
   const item = useMemo(() => itemFromArtifact(artifact), [artifact]);
 
@@ -46,7 +60,20 @@ export function PanelArtifactTab({
       ) : SHARED_VIEWER_KINDS.has(item.kind) ? (
         <ItemView item={item} />
       ) : (
-        <ArtifactInlineView artifact={artifact} appPane={null} reviewGuide={reviewGuide} />
+        <ArtifactInlineView
+          artifact={artifact}
+          appPane={
+            artifact.kind === 'REACT_APP' ? (
+              <PanelAppPane
+                appId={artifact.openRef.refId}
+                versionId={artifact.latestVersionRef ?? null}
+                conversationId={artifact.conversationId}
+                onClose={onClose}
+              />
+            ) : null
+          }
+          reviewGuide={reviewGuide}
+        />
       )}
     </div>
   );

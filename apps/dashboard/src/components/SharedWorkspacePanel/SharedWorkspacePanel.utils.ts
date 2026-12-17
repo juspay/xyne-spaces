@@ -235,3 +235,50 @@ export function homeItems(
     .filter(artifact => !needle || artifact.title.toLowerCase().includes(needle))
     .sort((a, b) => kindGroup(a) - kindGroup(b) || newestFirst(a, b));
 }
+
+export function appItemId(appId: string): string {
+  return `app:${appId}`;
+}
+
+export function withAppItems(artifacts: ConversationArtifact[]): ConversationArtifact[] {
+  const savedApps = new Set(
+    artifacts
+      .filter(artifact => artifact.kind === 'REACT_APP')
+      .map(artifact => artifact.openRef.refId),
+  );
+  const newestBuild = new Map<string, ConversationArtifact>();
+  for (const artifact of artifacts) {
+    const appId = artifact.kind === 'FILE' ? artifact.app?.appId : undefined;
+    if (!appId || savedApps.has(appId)) continue;
+    const current = newestBuild.get(appId);
+    if (!current || artifact.createdAt > current.createdAt) newestBuild.set(appId, artifact);
+  }
+  const appItems = [...newestBuild.entries()].map(
+    ([appId, build]): ConversationArtifact => ({
+      id: appItemId(appId),
+      conversationId: build.conversationId,
+      messageId: build.messageId ?? null,
+      kind: 'REACT_APP',
+      refService: 'CLAW',
+      refId: appId,
+      latestVersionRef: build.app?.versionId ?? null,
+      title: build.app?.title ?? 'App',
+      status: 'ACTIVE',
+      pinned: false,
+      createdAt: build.createdAt,
+      updatedAt: build.updatedAt,
+      openRef: { kind: 'REACT_APP', service: 'CLAW', refId: appId },
+    }),
+  );
+  return appItems.length > 0 ? [...artifacts, ...appItems] : artifacts;
+}
+
+export function openTargetId(artifacts: ConversationArtifact[], artifactId: string): string {
+  const requested = artifacts.find(artifact => artifact.id === artifactId);
+  const appId = requested?.kind === 'FILE' ? requested.app?.appId : undefined;
+  if (!appId) return artifactId;
+  const app = artifacts.find(
+    artifact => artifact.kind === 'REACT_APP' && artifact.openRef.refId === appId,
+  );
+  return app?.id ?? artifactId;
+}

@@ -5,4 +5,12 @@ export interface PanelArtifactTabProps {
   artifact: ConversationArtifact;
   shown: boolean;
   reviewGuide: ReviewGuide | null;
+  onClose: () => void;
+}
+
+export interface PanelAppPaneProps {
+  appId: string;
+  versionId: string | null;
+  conversationId: string;
+  onClose: () => void;
 }

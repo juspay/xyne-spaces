@@ -6,6 +6,7 @@ import {
   homeItems,
   homeState,
   movePanelTab,
+  openTargetId,
   openArtifactTab,
   openBrowserTab,
   openHomeTab,
@@ -14,6 +15,7 @@ import {
   pruneArtifactTabs,
   readPanelTabs,
   setBrowserTabUrl,
+  withAppItems,
   writePanelTabs,
 } from './SharedWorkspacePanel.utils';
 
@@ -204,5 +206,88 @@ describe('home items', () => {
     const design = artifact('design', 'DESIGN_HTML', { latestVersionRef: 'ref-page.html' });
     const copy = artifact('page.html', 'FILE');
     expect(homeItems([design, copy], '').map(row => row.id)).toEqual(['design']);
+  });
+});
+
+describe('app items', () => {
+  const build = (
+    id: string,
+    appId: string,
+    versionId: string,
+    createdAt: string,
+  ): ConversationArtifact =>
+    artifact(id, 'FILE', {
+      title: 'artifact.json',
+      createdAt,
+      updatedAt: createdAt,
+      app: { appId, versionId, title: 'Hi' },
+    });
+
+  it('adds one app item per app, at its newest build', () => {
+    const rows = [
+      build('b1', 'app-1', 'v1', '2026-12-16T10:00:00.000Z'),
+      build('b2', 'app-1', 'v2', '2026-12-16T11:00:00.000Z'),
+      artifact('notes', 'FILE'),
+    ];
+    const apps = withAppItems(rows).filter(row => row.kind === 'REACT_APP');
+    expect(apps).toHaveLength(1);
+    expect(apps[0]).toMatchObject({
+      id: 'app:app-1',
+      title: 'Hi',
+      latestVersionRef: 'v2',
+      openRef: { kind: 'REACT_APP', service: 'CLAW', refId: 'app-1' },
+    });
+  });
+
+  it('keeps the files themselves', () => {
+    const rows = [build('b1', 'app-1', 'v1', '2026-12-16T10:00:00.000Z')];
+    expect(withAppItems(rows).map(row => row.id)).toEqual(['b1', 'app:app-1']);
+  });
+
+  it('adds nothing when the app is already saved as a row', () => {
+    const rows = [
+      build('b1', 'app-1', 'v1', '2026-12-16T10:00:00.000Z'),
+      artifact('saved', 'REACT_APP', {
+        openRef: { kind: 'REACT_APP', service: 'CLAW', refId: 'app-1' },
+      }),
+    ];
+    expect(withAppItems(rows)).toBe(rows);
+  });
+
+  it('names an untitled app App', () => {
+    const rows = [
+      artifact('b1', 'FILE', { app: { appId: 'app-1', versionId: null, title: null } }),
+    ];
+    expect(withAppItems(rows)[1]).toMatchObject({ title: 'App', latestVersionRef: null });
+  });
+
+  it('returns the same list when nothing is an app', () => {
+    const rows = [artifact('notes', 'FILE'), artifact('d', 'DIFF')];
+    expect(withAppItems(rows)).toBe(rows);
+  });
+});
+
+describe('open target', () => {
+  const appFile = artifact('file', 'FILE', {
+    title: 'artifact.json',
+    app: { appId: 'app-1', versionId: 'v1', title: 'Hi' },
+  });
+
+  it('opens the app instead of its file', () => {
+    expect(openTargetId(withAppItems([appFile]), 'file')).toBe('app:app-1');
+  });
+
+  it('opens the saved app row when there is one', () => {
+    const saved = artifact('saved', 'REACT_APP', {
+      openRef: { kind: 'REACT_APP', service: 'CLAW', refId: 'app-1' },
+    });
+    expect(openTargetId(withAppItems([appFile, saved]), 'file')).toBe('saved');
+  });
+
+  it('opens anything else as asked', () => {
+    const rows = withAppItems([appFile, artifact('notes', 'FILE'), artifact('d', 'DIFF')]);
+    expect(openTargetId(rows, 'notes')).toBe('notes');
+    expect(openTargetId(rows, 'd')).toBe('d');
+    expect(openTargetId(rows, 'unknown')).toBe('unknown');
   });
 });
