@@ -3,7 +3,7 @@ import { useObservable, useValue } from '@legendapp/state/react';
 import { AnimatedLegendList } from '@legendapp/list/reanimated';
 import type { Bookmark as BookmarkRow } from '@xyne/shared';
 import { addDays } from 'date-fns';
-import { useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { Bookmark, Check, Clock } from 'lucide-react-native';
 import {
   memo,
@@ -21,13 +21,8 @@ import { DURATION, TEXT_STEPS } from '@/src/design-system';
 import { useAuthContextValues } from '@/src/contexts/AuthContext';
 import { useSpacesTabBarHeight } from '@/src/features/bottom-navigation';
 import type { MessageActionsTarget } from '@/src/features/chat/v2/components/message-actions-sheet';
-import { MessageCardFrame } from '@/src/features/conversation/components/cards/message-card-frame';
 import { ListEmpty } from '@/src/features/conversation/components/channel-lists/list-empty';
 import { ReminderTray } from '@/src/features/conversation/components/trays/reminder-tray';
-import {
-  TICKET_CARD_RADIUS,
-  TICKET_STUB_RADIUS,
-} from '@/src/features/conversation/constants/message-rows';
 import { useNow } from '@/src/features/conversation/hooks/use-now';
 import { useSkeletonPulse } from '@/src/features/conversation/hooks/use-skeleton-pulse';
 import { scheduleDateLabel } from '@/src/features/conversation/model/schedule-time';
@@ -53,7 +48,13 @@ import {
   BOOKMARK_SECTION_SPACE,
 } from '../constants';
 import { useBookmarkMutations } from '../hooks/use-bookmark-mutations';
-import { BookmarkCard, showReminderSetToast, type OpenReminderTray } from './bookmark-card';
+import {
+  BookmarkCard,
+  BookmarkCardPlaceholder,
+  showReminderSetToast,
+  type OpenReminderTray,
+  type PlaceholderWidths,
+} from './bookmark-card';
 import { BookmarksEmptyIllustration } from './bookmarks-empty-illustration';
 
 /**
@@ -151,20 +152,23 @@ export function BookmarksScreen(): ReactElement {
   const messageId = Array.isArray(messageIdParam) ? messageIdParam[0] : messageIdParam;
 
   /*
-   * A reminder notification opens on the tab its reminder is in: chosen before
-   * the first render, so the pager starts there rather than sliding to it.
+   * A reminder notification opens on the tab its reminder is in. Chosen
+   * before the first render, so the pager starts there rather than sliding to
+   * it; then the param is cleared, so the next notification, even for the same
+   * message, is a change that moves a screen already up along too.
    */
-  const [openedFor] = useState(() => {
+  useState(() => {
     if (messageId) setBookmarkView('reminders');
-    return messageId;
   });
-  // Another notification while the screen is already up moves it along.
   useEffect(() => {
-    if (messageId && messageId !== openedFor) setBookmarkView('reminders');
-  }, [messageId, openedFor]);
+    if (!messageId) return;
+    setBookmarkView('reminders');
+    router.setParams({ messageId: undefined });
+  }, [messageId]);
 
   const split = useMemo(() => splitBookmarks(rows, now), [now, rows]);
   const isLoading = details.type === 'unknown' && rows.length === 0;
+  const isSynced = details.type === 'complete';
   const hasOverdue = split.reminders.some(section => section.group === 'overdue');
   const counts$ = useObservable(
     () => ({
@@ -188,11 +192,12 @@ export function BookmarksScreen(): ReactElement {
         sections={split[view]}
         now={now}
         isLoading={isLoading}
+        isSynced={isSynced}
         currentUserId={userID}
         onRemind={openTray}
       />
     ),
-    [isLoading, now, openTray, split, userID],
+    [isLoading, isSynced, now, openTray, split, userID],
   );
 
   return (
@@ -214,6 +219,7 @@ export function BookmarksScreen(): ReactElement {
         <ReminderTray
           target={tray.target}
           title={tray.title}
+          bookmark={tray.previous}
           onClosed={closeTray}
           onSet={remindAt =>
             showReminderSetToast(remindAt, () =>
@@ -242,7 +248,7 @@ function BookmarksTabs({
         label: TABS[id].label,
         icon: TABS[id].icon,
         showsCount: true,
-        alert: id === 'reminders' && hasOverdue,
+        alert: id === 'reminders' && hasOverdue ? 'Overdue' : undefined,
       })),
     [hasOverdue],
   );
@@ -268,8 +274,27 @@ type BookmarksPageProps = {
   sections: BookmarkSection[];
   now: number;
   isLoading: boolean;
+  /** The server has answered; until then, cached rows may still be replaced. */
+  isSynced: boolean;
   currentUserId: string;
   onRemind: OpenReminderTray;
+};
+
+type SectionEntry = Extract<ListEntry, { type: 'section' }>;
+
+/** Beside a header: how many are overdue, or the day Today and Tomorrow's reminders fall on. */
+const sectionDetail = (view: BookmarkView, section: BookmarkSection, now: number): string => {
+  if (section.group === 'overdue') return String(section.bookmarks.length);
+  if (view !== 'reminders') return '';
+  if (section.group === 'today') return scheduleDateLabel(new Date(now));
+  if (section.group === 'tomorrow') return scheduleDateLabel(addDays(now, 1));
+  return '';
+};
+
+/** Overdue warns; reminders' days read strong; Saved and Completed's dates sit back. */
+const sectionTone = (view: BookmarkView, group: BookmarkGroup): SectionEntry['tone'] => {
+  if (group === 'overdue') return 'warning';
+  return view === 'reminders' ? 'strong' : 'muted';
 };
 
 /** One tab's list, with its own scroll. */
@@ -278,11 +303,12 @@ const BookmarksPage = memo(function BookmarksPage({
   sections,
   now,
   isLoading,
+  isSynced,
   currentUserId,
   onRemind,
 }: BookmarksPageProps): ReactElement {
   const bottomInset = useSpacesTabBarHeight() + BOOKMARK_LIST_END_GAP;
-  const { fontScale } = useWindowDimensions();
+  const { fontScale, width, height } = useWindowDimensions();
   const lineHeight = Math.ceil(TEXT_STEPS['body-sm'].lineHeight * fontScale);
 
   const entries = useMemo(
@@ -292,15 +318,8 @@ const BookmarksPage = memo(function BookmarksPage({
           type: 'section',
           key: `section:${section.group}`,
           label: GROUP_LABELS[section.group],
-          detail:
-            section.group === 'overdue'
-              ? String(section.bookmarks.length)
-              : view === 'reminders' && section.group === 'today'
-                ? scheduleDateLabel(new Date(now))
-                : view === 'reminders' && section.group === 'tomorrow'
-                  ? scheduleDateLabel(addDays(now, 1))
-                  : '',
-          tone: section.group === 'overdue' ? 'warning' : view === 'reminders' ? 'strong' : 'muted',
+          detail: sectionDetail(view, section, now),
+          tone: sectionTone(view, section.group),
           height:
             (index === 0 ? BOOKMARK_SECTION_SPACE.first : BOOKMARK_SECTION_SPACE.rest) + lineHeight,
         },
@@ -314,16 +333,17 @@ const BookmarksPage = memo(function BookmarksPage({
   );
 
   /*
-   * The layout animation waits for the page's first change of bookmarks (the
-   * keys, so the clock ticking over does not count). Adjusted during render,
-   * as React recommends for state that follows props.
+   * The layout animation waits for the page's first change of bookmarks once
+   * the server has answered: by the keys, so the clock ticking over does not
+   * count, and not the server's rows replacing cached ones. Adjusted during
+   * render, as React recommends for state that follows props.
    */
   const keys = useMemo(() => entries.map(keyExtractor).join('|'), [entries]);
-  const [firstKeys, setFirstKeys] = useState(keys);
+  const [syncedKeys, setSyncedKeys] = useState<string | null>(null);
   const [animates, setAnimates] = useState(false);
-  if (!animates && keys !== firstKeys) {
-    if (firstKeys === '') setFirstKeys(keys);
-    else setAnimates(true);
+  if (!animates && isSynced) {
+    if (syncedKeys === null) setSyncedKeys(keys);
+    else if (keys !== syncedKeys) setAnimates(true);
   }
 
   const renderItem = useCallback(
@@ -365,6 +385,8 @@ const BookmarksPage = memo(function BookmarksPage({
       getItemType={getItemType}
       getFixedItemSize={getFixedItemSize}
       estimatedItemSize={BOOKMARK_CARD_ESTIMATED_HEIGHT}
+      // A page is the window's width and nearly its height: the cards draw on the first pass rather than after the list has measured itself.
+      estimatedListSize={{ width, height }}
       {...(animates ? { itemLayoutAnimation: ITEM_LAYOUT } : {})}
       ListEmptyComponent={empty}
       showsVerticalScrollIndicator={false}
@@ -383,11 +405,7 @@ const BookmarksPage = memo(function BookmarksPage({
  * and wrap, which cut "This week" to "This". Its box is the height the list
  * was told, with the text on its bottom padding.
  */
-function SectionHeader({
-  entry,
-}: {
-  entry: Extract<ListEntry, { type: 'section' }>;
-}): ReactElement {
+function SectionHeader({ entry }: { entry: SectionEntry }): ReactElement {
   return (
     <View className='justify-end px-4 pb-2' style={{ height: entry.height }}>
       <Text
@@ -410,12 +428,12 @@ function SectionHeader({
 }
 
 /** One placeholder card each, with bars as wide as a place, a line and its end might be. */
-const SKELETON_WIDTHS = [
+const SKELETON_WIDTHS: readonly PlaceholderWidths[] = [
   ['w-1/3', 'w-5/6', 'w-1/2'],
   ['w-1/4', 'w-3/4', 'w-2/5'],
   ['w-2/5', 'w-11/12', 'w-2/3'],
   ['w-1/4', 'w-2/3', 'w-1/2'],
-] as const;
+];
 
 /** Cards in the real card's frame, under one shared pulse while the first page loads. */
 function BookmarksSkeleton(): ReactElement {
@@ -429,27 +447,9 @@ function BookmarksSkeleton(): ReactElement {
       className='pt-4'
       style={pulseStyle}
     >
-      {SKELETON_WIDTHS.map(([place, line, rest], index) => (
+      {SKELETON_WIDTHS.map((widths, index) => (
         <View key={index} className='px-3 pb-3'>
-          <MessageCardFrame
-            radius={TICKET_CARD_RADIUS}
-            innerRadius={TICKET_STUB_RADIUS}
-            header={
-              <View className='h-9 flex-row items-center gap-2 px-3'>
-                <View className='size-4 rounded bg-spaces-foreground/10' />
-                <View className={cn('h-3 rounded-full bg-spaces-foreground/10', place)} />
-              </View>
-            }
-          >
-            <View className='p-3'>
-              <View className='flex-row items-center gap-2'>
-                <View className='size-5 rounded-md bg-spaces-foreground/10' />
-                <View className='h-3 w-24 rounded-full bg-spaces-foreground/10' />
-              </View>
-              <View className={cn('mt-3 h-3 rounded-full bg-spaces-foreground/10', line)} />
-              <View className={cn('mt-2 h-3 rounded-full bg-spaces-foreground/10', rest)} />
-            </View>
-          </MessageCardFrame>
+          <BookmarkCardPlaceholder widths={widths} />
         </View>
       ))}
     </Animated.View>

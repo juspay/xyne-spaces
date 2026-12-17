@@ -1,6 +1,6 @@
 import type { PromiseWithServerResult } from '@rocicorp/zero';
 import { BookmarkEntityType } from '@xyne/shared';
-import { useMemo, useRef } from 'react';
+import { useMemo } from 'react';
 import { v4 as uuidv4 } from 'uuid';
 
 import { useZero } from '@/src/hooks/useZero';
@@ -17,22 +17,28 @@ export type BookmarkMutations = {
 };
 
 /**
+ * Every change the Bookmarks screen's cards and Undos make, one after
+ * another across the screen: an Undo tapped while its change is still
+ * applying waits for it, rather than asking for a row that is not there yet.
+ * Setting a reminder in the tray goes through `useMessageReminder` instead,
+ * outside this queue; its Undo comes after the tray's write has been sent.
+ */
+let queue: Promise<void> = Promise.resolve();
+
+/**
  * The three bookmark mutators the Bookmarks screen changes and undoes with,
- * run one after another: an Undo tapped while its change is still applying
- * waits for it, rather than asking for a row that is not there yet. A local
- * failure, thrown or returned, is logged; the shared instrumentation logs the
- * server's.
+ * through that queue. A local failure, thrown or returned, is logged; the
+ * shared instrumentation logs the server's.
  */
 export function useBookmarkMutations(): BookmarkMutations {
   const zero = useZero();
-  const queue = useRef<Promise<void>>(Promise.resolve());
 
   return useMemo(() => {
     const entityType = BookmarkEntityType.MESSAGE;
     const run = (name: string, start: () => PromiseWithServerResult): void => {
       const fail = (error: unknown): void =>
         logger.error(Event.ZERO_MUTATION_ERROR, { mutation: name, error });
-      queue.current = queue.current.then(async () => {
+      queue = queue.then(async () => {
         try {
           const result = await start().client;
           if (result.type === 'error') fail(result.error);

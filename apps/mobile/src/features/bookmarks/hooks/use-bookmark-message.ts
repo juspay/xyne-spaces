@@ -33,6 +33,8 @@ export type BookmarkMessage = {
   /** The message as it is now; missing until it syncs, or once it is gone. */
   hydratedMessage: HydratedBookmarkMessage | null | undefined;
   hasLiveMessage: boolean;
+  /** Nothing to show yet: no reminder's copy of the message, and the message itself still on its way. */
+  isLoading: boolean;
   reminder: BookmarkReminderRecord | null;
   /** Empty while unknown, which leaves the message unopenable. */
   channelId: string;
@@ -64,7 +66,7 @@ export function useBookmarkMessage(bookmark: BookmarkRow, currentUserId: string)
   const users = useSelector(stateMachineActor, state => state.context.users);
   const channels = useSelector(stateMachineActor, state => state.context.allChannels);
   const visibleChannels = useSelector(stateMachineActor, state => state.context.visibleChannels);
-  const [liveMessage] = useQuery(
+  const [liveMessage, liveDetails] = useQuery(
     queries.getMessageForActivityV2({ messageId: bookmark.entityId }),
     {
       enabled: bookmark.entityType === BookmarkEntityType.MESSAGE,
@@ -172,6 +174,7 @@ export function useBookmarkMessage(bookmark: BookmarkRow, currentUserId: string)
   return {
     hydratedMessage,
     hasLiveMessage: !!liveMessage,
+    isLoading: !reminder && !liveMessage && liveDetails.type === 'unknown',
     reminder,
     channelId,
     scopeType,

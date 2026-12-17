@@ -18,8 +18,11 @@ export type FilterBarOption<Id extends string> = {
    * the number is the length of the list the user is already looking at.
    */
   readonly showsCount: boolean;
-  /** A small warning dot after the count, for something in the filter that needs attention. */
-  readonly alert?: boolean;
+  /**
+   * A small warning dot after the count, for something in the filter that
+   * needs attention; screen readers announce this text with the chip.
+   */
+  readonly alert?: string | undefined;
   /** Drawn before the label, in the label's colour. */
   readonly icon?: ComponentType<GlyphProps>;
 };
@@ -68,7 +71,7 @@ type ChipProps = {
   label: string;
   active$: Observable<string>;
   count$: Observable<number> | null;
-  alert: boolean;
+  alert: string | undefined;
   icon: ComponentType<GlyphProps> | undefined;
   onSelect: (id: string) => void;
 };
@@ -107,6 +110,7 @@ const Chip = memo(function Chip({
     <Pressable
       accessibilityRole='tab'
       accessibilityState={{ selected: isActive }}
+      {...(alert ? { accessibilityValue: { text: alert } } : {})}
       onPress={() => {
         if (active$.peek() === id) return;
         void haptics.buttonTap();
@@ -164,7 +168,7 @@ export function FilterBar<Id extends string>({
           label={filter.label}
           active$={active$ as unknown as Observable<string>}
           count$={filter.showsCount ? (countNodes[filter.id] ?? null) : null}
-          alert={filter.alert === true}
+          alert={filter.alert}
           icon={filter.icon}
           onSelect={onSelect as (id: string) => void}
         />

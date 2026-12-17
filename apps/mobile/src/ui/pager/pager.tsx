@@ -53,6 +53,8 @@ export function Pager<Id extends string>({
   const isDragging = useRef(false);
   /** Where a chip's slide is going; the pages it passes on the way are not chosen. */
   const target = useRef<number | null>(null);
+  /** The page the native pager last came to rest on, which the chip matches once it stops. */
+  const settled = useRef(page.current);
 
   useObserveEffect(
     () => active$.get(),
@@ -61,9 +63,15 @@ export function Pager<Id extends string>({
       if (index < 0 || index === page.current) return;
       page.current = index;
       isDragging.current = false;
-      target.current = index;
-      if (reduceMotion) pagerRef.current?.setPageWithoutAnimation(index);
-      else pagerRef.current?.setPage(index);
+      if (reduceMotion) {
+        // A jump may report no scroll at all, so it is settled as soon as it is asked for.
+        target.current = null;
+        settled.current = index;
+        pagerRef.current?.setPageWithoutAnimation(index);
+      } else {
+        target.current = index;
+        pagerRef.current?.setPage(index);
+      }
     },
   );
 
@@ -78,18 +86,25 @@ export function Pager<Id extends string>({
   const handleScrollState = (event: PageScrollStateChangedNativeEvent): void => {
     const state = event.nativeEvent.pageScrollState;
     isDragging.current = state === 'dragging';
-    if (state === 'idle') target.current = null;
+    // A finger takes over from a chip's slide; wherever it ends is the page.
+    if (state !== 'settling') target.current = null;
+    // A drag can switch the chip past halfway and then spring back, which
+    // selects no page: once still, the chip follows the page on show.
+    if (state === 'idle') choose(settled.current);
   };
 
   const handleScroll = (event: PagerViewOnPageScrollEvent): void => {
-    if (!isDragging.current) return;
     const { position, offset } = event.nativeEvent;
     const at = position + offset;
+    // Rounded: at rest the offset can be a hair off 0 or 1.
+    settled.current = Math.round(at);
+    if (!isDragging.current) return;
     if (Math.abs(at - page.current) > SWITCH_PAST) choose(Math.round(at));
   };
 
   const handleSelected = (event: PagerViewOnPageSelectedEvent): void => {
     const { position } = event.nativeEvent;
+    settled.current = position;
     if (target.current !== null) {
       if (position !== target.current) return;
       target.current = null;

@@ -327,6 +327,14 @@ export const reminderMenuLabel = (remindAt: number, now: number): string => {
   return scheduleDateLabel(new Date(remindAt));
 };
 
+/** After a reminder is set, its time always: "9:00 am", "Tomorrow, 9:00 am", then "Mon 21 Dec, 9:00 am". */
+export const reminderSetLabel = (remindAt: number, now: number): string => {
+  const days = differenceInCalendarDays(remindAt, now);
+  return days === 0 || days === 1
+    ? reminderMenuLabel(remindAt, now)
+    : scheduleWhenLabel(new Date(remindAt));
+};
+
 /** "1h 10m", "45m", "3d". */
 const spanLabel = (ms: number): string => {
   const minutes = Math.floor(ms / MS_PER_MINUTE);

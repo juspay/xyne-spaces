@@ -13,7 +13,7 @@ import {
   Undo2,
 } from 'lucide-react-native';
 import { memo, useCallback, useRef, type ComponentType, type ReactElement } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, Text, View, type AccessibilityActionEvent } from 'react-native';
 import Animated, { ReduceMotion, useAnimatedStyle, withTiming } from 'react-native-reanimated';
 import Svg, { Path } from 'react-native-svg';
 import { useCSSVariable } from 'uniwind';
@@ -32,6 +32,7 @@ import {
   TICKET_STUB_RADIUS,
 } from '@/src/features/conversation/constants/message-rows';
 import { useNow } from '@/src/features/conversation/hooks/use-now';
+import { useSkeletonPulse } from '@/src/features/conversation/hooks/use-skeleton-pulse';
 import { colorOf } from '@/src/features/conversation/model/token-color';
 import { ContextMenu, useContextMenuState } from '@/src/ui/context-menu';
 import { MENU_ICON_SIZE } from '@/src/ui/context-menu/constants';
@@ -50,6 +51,7 @@ import {
   omitBookmarkMetadata,
   reminderMenuLabel,
   reminderRelativeLabel,
+  reminderSetLabel,
   reminderTimeLabel,
   type BookmarkView,
 } from '../bookmark-utils';
@@ -63,17 +65,50 @@ import { useBookmarkMessage, type BookmarkMessage } from '../hooks/use-bookmark-
 import { useBookmarkMutations } from '../hooks/use-bookmark-mutations';
 
 /** Screen readers reach the hold menu through this, as they cannot hold. */
-const MORE_ACTIONS = [{ name: 'longpress', label: 'More actions' }];
+const MORE_ACTIONS = { name: 'longpress', label: 'More actions' };
 
 const LIFT_MOTION = { duration: DURATION.normal, reduceMotion: ReduceMotion.System } as const;
 
 /** An overdue reminder's second button: the picker's own "In 1 hour". */
 const SNOOZE_PRESET = REMINDER_PRESETS.find(preset => preset.id === '1h');
 
+/** An overdue card's buttons sit inside its pressable, so screen readers get them as actions. */
+const CARD_ACTIONS = [MORE_ACTIONS];
+const OVERDUE_ACTIONS = [...CARD_ACTIONS, { name: 'done', label: 'Done' }];
+const OVERDUE_SNOOZE_ACTIONS = SNOOZE_PRESET
+  ? [...OVERDUE_ACTIONS, { name: 'snooze', label: SNOOZE_PRESET.label }]
+  : OVERDUE_ACTIONS;
+
+const accessibilityActionsOf = (
+  isOverdue: boolean,
+  canSnooze: boolean,
+): readonly { name: string; label: string }[] => {
+  if (!isOverdue) return CARD_ACTIONS;
+  return canSnooze ? OVERDUE_SNOOZE_ACTIONS : OVERDUE_ACTIONS;
+};
+
+/** A saved card's place: its thread, its person or people, or its channel. */
+const placeIconOf = (message: BookmarkMessage): ComponentType<GlyphProps> => {
+  if (message.threadId) return MessagesSquare;
+  if (message.scopeType === ChannelScopeType.DM) return PersonGlyph;
+  if (message.scopeType === ChannelScopeType.GROUP_DM) return PeopleGlyph;
+  return HashGlyph;
+};
+
+/** Beside Change reminder: "Overdue", or when it will remind. */
+const reminderValueOf = (
+  remindAt: number | null,
+  isOverdue: boolean,
+  now: number,
+): string | undefined => {
+  if (remindAt === null) return undefined;
+  return isOverdue ? 'Overdue' : reminderMenuLabel(remindAt, now);
+};
+
 /** "Reminder set for …", with an Undo: after the tray, and after In 1 hour. */
 export const showReminderSetToast = (remindAt: number, undo: () => void): void => {
   toast.show({
-    title: `Reminder set for ${reminderMenuLabel(remindAt, Date.now())}`,
+    title: `Reminder set for ${reminderSetLabel(remindAt, Date.now())}`,
     icon: 'bell',
     action: { label: 'Undo', onPress: undo },
   });
@@ -121,7 +156,8 @@ function BookmarkCardBody({
   const actions = useBookmarkActions(bookmark, message, view, onRemind);
 
   const sender = useUserSnapshot(message.hydratedMessage?.senderId ?? '');
-  const senderName = sender?.displayName || sender?.name || message.reminder?.senderName || '';
+  const title =
+    sender?.displayName || sender?.name || message.reminder?.senderName || message.channelName;
   const remindAt = getReminderTimestamp(bookmark);
   const isOverdue = view === 'reminders' && remindAt !== null && remindAt <= now;
 
@@ -140,6 +176,14 @@ function BookmarkCardBody({
       openMenu({ x, y, width, height });
     });
   }, [openMenu]);
+  const handleAccessibilityAction = (event: AccessibilityActionEvent): void => {
+    const { actionName } = event.nativeEvent;
+    if (actionName === 'done') actions.markDone();
+    else if (actionName === 'snooze') actions.snooze?.();
+    else handleLongPress();
+  };
+
+  if (message.isLoading) return <LoadingCard />;
 
   return (
     <Animated.View ref={anchorRef} collapsable={false} style={liftStyle}>
@@ -149,10 +193,10 @@ function BookmarkCardBody({
         onPress={message.open}
         onLongPress={handleLongPress}
         accessibilityRole='button'
-        accessibilityLabel={`${senderName || message.channelName}: ${message.preview}`}
+        accessibilityLabel={`${title}: ${message.preview}`}
         accessibilityHint='Opens the message. Hold for more.'
-        accessibilityActions={MORE_ACTIONS}
-        onAccessibilityAction={handleLongPress}
+        accessibilityActions={accessibilityActionsOf(isOverdue, actions.snooze !== undefined)}
+        onAccessibilityAction={handleAccessibilityAction}
         frameClassName={isOverdue ? 'bg-spaces-warning-soft' : undefined}
         header={
           <CardStrip
@@ -175,7 +219,7 @@ function BookmarkCardBody({
               numberOfLines={1}
               className='shrink text-body-sm font-spaces-semibold text-spaces-foreground'
             >
-              {senderName || message.channelName}
+              {title}
             </Text>
             {message.hydratedMessage ? (
               <Text className='text-body-xs font-spaces-normal text-spaces-muted'>
@@ -205,12 +249,59 @@ function BookmarkCardBody({
       <BookmarkCardMenu
         view={view}
         onOpen={message.open}
-        title={senderName || message.channelName}
-        reminderValue={
-          remindAt === null ? undefined : isOverdue ? 'Overdue' : reminderMenuLabel(remindAt, now)
-        }
+        title={title}
+        reminderValue={reminderValueOf(remindAt, isOverdue, now)}
         actions={actions}
       />
+    </Animated.View>
+  );
+}
+
+/** A card's place, line and the line's end, as bar widths. */
+export type PlaceholderWidths = readonly [place: string, line: string, rest: string];
+
+/** A card's shape in grey bars: the loading list, and a card whose message has not arrived. */
+export function BookmarkCardPlaceholder({
+  widths: [place, line, rest],
+}: {
+  widths: PlaceholderWidths;
+}): ReactElement {
+  return (
+    <MessageCardFrame
+      radius={TICKET_CARD_RADIUS}
+      innerRadius={TICKET_STUB_RADIUS}
+      header={
+        <View className='h-9 flex-row items-center gap-2 px-3'>
+          <View className='size-4 rounded bg-spaces-foreground/10' />
+          <View className={cn('h-3 rounded-full bg-spaces-foreground/10', place)} />
+        </View>
+      }
+    >
+      <View className='p-3'>
+        <View className='flex-row items-center gap-2'>
+          <View className='size-5 rounded-md bg-spaces-foreground/10' />
+          <View className='h-3 w-24 rounded-full bg-spaces-foreground/10' />
+        </View>
+        <View className={cn('mt-3 h-3 rounded-full bg-spaces-foreground/10', line)} />
+        <View className={cn('mt-2 h-3 rounded-full bg-spaces-foreground/10', rest)} />
+      </View>
+    </MessageCardFrame>
+  );
+}
+
+const LOADING_WIDTHS: PlaceholderWidths = ['w-1/3', 'w-5/6', 'w-1/2'];
+
+/** Bars where a card's words will be, rather than stand-in text, until its message arrives. */
+function LoadingCard(): ReactElement {
+  const pulseStyle = useSkeletonPulse();
+  return (
+    <Animated.View
+      accessible
+      accessibilityRole='progressbar'
+      accessibilityLabel='Loading bookmark'
+      style={pulseStyle}
+    >
+      <BookmarkCardPlaceholder widths={LOADING_WIDTHS} />
     </Animated.View>
   );
 }
@@ -242,13 +333,7 @@ function CardStrip({
   const strip = 'h-9 flex-row items-center gap-2 px-3';
 
   if (view === 'saved') {
-    const PlaceIcon = message.threadId
-      ? MessagesSquare
-      : message.scopeType === ChannelScopeType.DM
-        ? PersonGlyph
-        : message.scopeType === ChannelScopeType.GROUP_DM
-          ? PeopleGlyph
-          : HashGlyph;
+    const PlaceIcon = placeIconOf(message);
     return (
       <View className={strip}>
         <PlaceIcon size={ICON_SIZE.sm} color={muted} />

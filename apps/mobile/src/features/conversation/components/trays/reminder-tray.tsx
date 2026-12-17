@@ -1,3 +1,4 @@
+import type { Bookmark } from '@xyne/shared';
 import { CalendarDays, Clock } from 'lucide-react-native';
 import { useCallback, type ReactElement } from 'react';
 
@@ -22,6 +23,8 @@ type ReminderTrayProps = {
   onClosed: () => void;
   /** A reminder was set for this time. Only Bookmarks passes it, for its toast. */
   onSet?: (remindAt: number) => void;
+  /** The message's bookmark as Bookmarks already holds it; see `useMessageReminder`. */
+  bookmark?: Bookmark;
 };
 
 /** The hold menu's "Remind me": the classic sheet's presets and custom time in the "+" tray's card. */
@@ -30,6 +33,7 @@ export function ReminderTray({
   title = 'Remind me',
   onClosed,
   onSet,
+  bookmark,
 }: ReminderTrayProps): ReactElement {
   const { user } = useAuth();
   const { motion, dismiss } = useTrayClose(onClosed);
@@ -39,6 +43,7 @@ export function ReminderTray({
     currentUserId: user?.user_id,
     onClose: dismiss,
     onSet,
+    bookmark,
   });
   return (
     <TrayCard
