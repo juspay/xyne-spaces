@@ -1103,6 +1103,8 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
   // it names the conversation and this message. Never logged.
   const rawRunApproval = (payload as { clawRunApproval?: unknown }).clawRunApproval;
   const clawRunApproval = typeof rawRunApproval === "string" && payload.messageId ? rawRunApproval : undefined;
+  const rawRunAgent = (payload as { clawRunAgent?: unknown }).clawRunAgent;
+  const clawRunAgent = typeof rawRunAgent === "string" && rawRunAgent ? rawRunAgent : undefined;
   // Task commands must reach claw verbatim at byte zero, so strip only THIS
   // agent's leading mention (a generic @-strip would eat user prose) and keep
   // these messages out of the auto-goal/plan transforms below. The command
@@ -1640,7 +1642,8 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
       ? undefined
       : BrowserRun.safeParse({
           deviceSignature: clawRunApproval,
-          ...(clawRunApproval ? { signed: { message: payload.messageId } } : {}),
+          // With Spaces' word for which agent the message went to (claw/events.ts clawRunAgent).
+          ...(clawRunApproval ? { signed: { message: payload.messageId, ...(clawRunAgent ? { spacesAgent: clawRunAgent } : {}) } } : {}),
         }).data;
 
     let body: RunDispatchResult;
@@ -1845,8 +1848,10 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
                     retryToken: approvalRetry,
                     userId: payload.userId,
                     conversationId: payload.conversationId,
-                    // What the button signs: this message (Spaces' id, as the composer signed it).
+                    // What the button signs: this message (Spaces' id, as the composer signed it),
+                    // for this agent (its Spaces app id: the data plane starts the run only for it).
                     ...(payload.messageId ? { messageId: payload.messageId } : {}),
+                    ...(agent.spacesAppId ? { agent: agent.spacesAppId } : {}),
                     ...(passkey ? { passkey: true } : {}),
                   },
                 }

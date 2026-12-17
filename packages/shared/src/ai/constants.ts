@@ -68,3 +68,10 @@ export const AI_EVENT_TYPES = {
   /** Authoritative transcription state from the agent */
   AI_TRANSCRIPTION_STATE: 'AI_TRANSCRIPTION_STATE',
 } as const;
+
+/**
+ * The Claw agent a Xyne AI chat runs when it names none (Ask AI). The Spaces API defaults a chat
+ * request to it, and the browser signs it as the run's agent (Claw's data plane starts the run
+ * only for the agent signed), so both take it from here.
+ */
+export const DEFAULT_CLAW_AGENT_SLUG = 'ask-ai';

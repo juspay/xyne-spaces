@@ -38,25 +38,25 @@ async function opened(signature: string): Promise<Record<string, unknown>> {
 describe("runSignature", () => {
   it("names the conversation and the SHA-256 of the exact task text", async () => {
     const task = "  Summarise the thread, then ask @Ana ✓ \n";
-    const payload = await opened(await runSignature("chat-1", task));
-    expect(payload).toMatchObject({ op: "run", conversation: "chat-1", task: await sha256Hex(task), v: 1 });
+    const payload = await opened(await runSignature("chat-1", "helper", task));
+    expect(payload).toMatchObject({ op: "run", conversation: "chat-1", agent: "helper", task: await sha256Hex(task), v: 1 });
     expect(payload["task"]).toMatch(/^[0-9a-f]{64}$/);
     expect(payload).not.toHaveProperty("transitKey");
   });
 
   it("does not trim or normalise the task", async () => {
-    const a = await opened(await runSignature("chat-1", "hello"));
-    const b = await opened(await runSignature("chat-1", "hello "));
+    const a = await opened(await runSignature("chat-1", "helper", "hello"));
+    const b = await opened(await runSignature("chat-1", "helper", "hello "));
     expect(a["task"]).not.toBe(b["task"]);
   });
 
   it("carries the transit key when there is one", async () => {
-    const payload = await opened(await runSignature("chat-1", "hi", "key.abc"));
+    const payload = await opened(await runSignature("chat-1", "helper", "hi", "key.abc"));
     expect(payload).toMatchObject({ transitKey: "key.abc", task: await sha256Hex("hi") });
   });
 
   it("puts the signature in x-claw-device-signature", async () => {
-    const headers = await runSignatureHeaders("chat-2", "do it");
+    const headers = await runSignatureHeaders("chat-2", "helper", "do it");
     expect(Object.keys(headers)).toEqual(["x-claw-device-signature"]);
     expect(await opened(headers["x-claw-device-signature"]!)).toMatchObject({ conversation: "chat-2", task: await sha256Hex("do it") });
   });
@@ -67,9 +67,15 @@ describe("runSignature", () => {
 });
 
 describe("messageRunSignature", () => {
+  it("names the agent when given one (the approve-and-run button)", async () => {
+    const payload = await opened(await messageRunSignature("conv", "msg", "app-1"));
+    expect(payload).toMatchObject({ message: "msg", agent: "app-1" });
+  });
+
   it("names the conversation and the message, never a task", async () => {
     const payload = await opened(await messageRunSignature("09a87298-conv", "6f1d-msg"));
     expect(payload).toMatchObject({ op: "run", conversation: "09a87298-conv", message: "6f1d-msg", v: 1 });
+    expect(payload).not.toHaveProperty("agent");
     expect(payload).not.toHaveProperty("task");
     expect(payload).not.toHaveProperty("transitKey");
   });
