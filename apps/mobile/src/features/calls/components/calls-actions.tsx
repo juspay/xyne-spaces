@@ -7,8 +7,6 @@ import { CalendarPlusGlyph, PhoneGlyph } from '@/src/ui/icons';
 import { cn } from '@/src/utils/cn';
 import { haptics } from '@/src/utils/haptics';
 
-import { useCallsSurface } from '../hooks/use-calls-surface';
-
 type CallsActionsProps = {
   onNewCall: () => void;
   onSchedule: () => void;
@@ -21,7 +19,6 @@ type CallsActionsProps = {
 export function CallsActions({ onNewCall, onSchedule }: CallsActionsProps): ReactElement {
   const onAccent = useCSSVariable(cssVar('accent-foreground')) as string;
   const foreground = useCSSVariable(cssVar('foreground')) as string;
-  const { card } = useCallsSurface();
 
   return (
     <View className='flex-row gap-2 px-4 pb-1 pt-5'>
@@ -46,7 +43,7 @@ export function CallsActions({ onNewCall, onSchedule }: CallsActionsProps): Reac
         }}
         className={cn(
           'h-[68px] flex-1 items-center justify-center gap-1.5 rounded-2xl active:opacity-pressed',
-          card,
+          'bg-spaces-background dark:bg-spaces-surface',
         )}
       >
         <CalendarPlusGlyph size={ICON_SIZE.md} color={foreground} />

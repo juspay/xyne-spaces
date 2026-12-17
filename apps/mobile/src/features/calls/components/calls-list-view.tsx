@@ -16,10 +16,10 @@ import { useTabPageIsFocused } from '@/src/hooks/useTabPageFocus';
 import { useZero } from '@/src/hooks/useZero';
 import { useReportTabReady } from '@/src/observability/logging/hooks/navigation/useReportTabReady';
 import type { CallDisplayData } from '@/src/types/calls';
+import { useIsDark } from '@/src/design-system';
 import { cn } from '@/src/utils/cn';
 import { mutators } from '@/src/zero/mutators';
 
-import { useCallsSurface } from '../hooks/use-calls-surface';
 import { openNewCallScreen } from '../open-new-call';
 import { openScheduleCallScreen } from '../open-schedule-call';
 import { useNow } from '../hooks/use-now';
@@ -61,7 +61,7 @@ export function CallsListView(): ReactElement {
   const router = useRouter();
   const zero = useZero();
   const { theme } = useUniwind();
-  const { isDark } = useCallsSurface();
+  const isDark = useIsDark();
   const isFocused = useTabPageIsFocused();
   const headerHeight = useScreenHeaderHeight();
   const bottomInset = useFabClearance();

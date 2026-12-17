@@ -3,21 +3,26 @@ import { View } from 'react-native';
 
 import { ScreenHeader } from '@/src/features/screen-header';
 import { BlurTarget } from '@/src/ui/chrome-blur';
-import { cn } from '@/src/utils/cn';
+import { useIsDark } from '@/src/design-system';
 
-import { useCallsSurface } from '../hooks/use-calls-surface';
 import { CallsListView } from './calls-list-view';
 
 export function CallsScreen(): ReactElement {
-  const { page, pageRole } = useCallsSurface();
+  // Like Settings in light: a grey page under white cards. Dark is a plain page,
+  // its cards a step lighter.
+  const isDark = useIsDark();
 
   return (
-    <View className={cn('flex-1', page)}>
+    <View className='flex-1 bg-spaces-background-secondary dark:bg-spaces-background'>
       {/* The list is what the header and the bottom bar blur; the header floats over it. */}
       <BlurTarget style={{ flex: 1 }}>
         <CallsListView />
       </BlurTarget>
-      <ScreenHeader title='Calls' searchTab='calls' background={pageRole} />
+      <ScreenHeader
+        title='Calls'
+        searchTab='calls'
+        background={isDark ? 'background' : 'background-secondary'}
+      />
     </View>
   );
 }

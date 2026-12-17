@@ -4,7 +4,7 @@ import { useMemo, useState, type ComponentType, type ReactElement, type ReactNod
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
-import { ICON_SIZE, cssVar } from '@/src/design-system';
+import { ICON_SIZE, cssVar, useIsDark } from '@/src/design-system';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { useQuery } from '@/src/hooks/useQuery';
 import { useIsInCall } from '@/src/hooks/useRoomMachine';
@@ -32,7 +32,6 @@ import { haptics } from '@/src/utils/haptics';
 import { queries } from '@/src/zero/queries';
 import { isScheduledCallJoinable } from '@/src/components/call-log/callHistoryItem.utils';
 
-import { useCallsSurface } from '../hooks/use-calls-surface';
 import { useNow } from '../hooks/use-now';
 import { callTimeLabel, canManageCall, trayInvitees, type TrayInvitee } from '../model/call-tray';
 import { parseRecurrenceRule, repeatLabel } from '../model/recurrence';
@@ -66,7 +65,7 @@ const DARK_BACKDROP_OPACITY = 0.6;
  * them, as the web app does.
  */
 export function CallTray({ call, open, onOpenChange }: CallTrayProps): ReactElement {
-  const { isDark } = useCallsSurface();
+  const isDark = useIsDark();
   const pageColor = useCSSVariable(
     cssVar(isDark ? 'background' : 'background-secondary'),
   ) as string;
@@ -133,7 +132,6 @@ function DetailsView({
 }): ReactElement {
   const router = useRouter();
   const { close, setView } = useTray();
-  const { card } = useCallsSurface();
   const isInCall = useIsInCall();
   const danger = useCSSVariable(cssVar('danger')) as string;
   const nowMs = useNow(true);
@@ -230,7 +228,7 @@ function DetailsView({
       </View>
 
       {repeatText ? (
-        <View className={cn('mt-3.5 overflow-hidden rounded-2xl', card)}>
+        <View className='mt-3.5 overflow-hidden rounded-2xl bg-spaces-background dark:bg-spaces-surface'>
           <InfoRow icon={RepeatGlyph} text={repeatText} />
         </View>
       ) : null}
@@ -238,7 +236,7 @@ function DetailsView({
       <Text className='px-3.5 pb-2 pt-4 text-body-xs font-spaces-semibold uppercase tracking-wide text-spaces-muted'>
         {live ? 'Who' : 'Invited'}
       </Text>
-      <View className={cn('overflow-hidden rounded-2xl', card)}>
+      <View className='overflow-hidden rounded-2xl bg-spaces-background dark:bg-spaces-surface'>
         {call.channel ? (
           <InviteeLine
             leading={<CallLeading call={call} size={FACE} />}
@@ -267,7 +265,7 @@ function DetailsView({
       </View>
 
       {manageable ? (
-        <View className={cn('mt-3.5 overflow-hidden rounded-2xl', card)}>
+        <View className='mt-3.5 overflow-hidden rounded-2xl bg-spaces-background dark:bg-spaces-surface'>
           <Pressable
             accessibilityRole='button'
             onPress={() => {
@@ -295,7 +293,7 @@ function CancelView({
   invitedCount: number;
 }): ReactElement {
   const { close, goBack } = useTray();
-  const { card, isDark } = useCallsSurface();
+  const isDark = useIsDark();
   const foreground = useCSSVariable(cssVar('foreground')) as string;
   const [wholeSeries, setWholeSeries] = useState(false);
   const [notify, setNotify] = useState(false);
@@ -350,7 +348,7 @@ function CancelView({
         “{call.displayTitle}” is called off for everyone invited. This can’t be undone.
       </Text>
 
-      <View className={cn('overflow-hidden rounded-2xl', card)}>
+      <View className='overflow-hidden rounded-2xl bg-spaces-background dark:bg-spaces-surface'>
         {inSeries ? (
           <>
             <ChoiceRow
@@ -406,7 +404,6 @@ function ActionTile(props: {
   onPress: () => void;
 }): ReactElement {
   const { icon: Icon, label, primary = false, onPress } = props;
-  const { card } = useCallsSurface();
   const foreground = useCSSVariable(cssVar('foreground')) as string;
   const onAccent = useCSSVariable(cssVar('accent-foreground')) as string;
   return (
@@ -419,7 +416,7 @@ function ActionTile(props: {
       }}
       className={cn(
         'h-16 flex-1 items-center justify-center gap-1 rounded-2xl active:opacity-pressed',
-        primary ? 'bg-spaces-accent' : card,
+        primary ? 'bg-spaces-accent' : 'bg-spaces-background dark:bg-spaces-surface',
       )}
     >
       <Icon size={ICON_SIZE.md} color={primary ? onAccent : foreground} />

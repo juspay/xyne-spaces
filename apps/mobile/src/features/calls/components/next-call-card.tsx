@@ -5,10 +5,8 @@ import { useCSSVariable } from 'uniwind';
 import { ICON_SIZE, cssVar } from '@/src/design-system';
 import type { CallDisplayData } from '@/src/types/calls';
 import { ChevronDownGlyph, ChevronUpGlyph } from '@/src/ui/icons';
-import { cn } from '@/src/utils/cn';
 import { haptics } from '@/src/utils/haptics';
 
-import { useCallsSurface } from '../hooks/use-calls-surface';
 import { dayLabel, nextCallBadge, timeRange } from '../model/calls-list';
 
 type NextCallCardProps = {
@@ -39,7 +37,6 @@ export const NextCallCard = memo(function NextCallCard({
   now,
   onPress,
 }: NextCallCardProps): ReactElement | null {
-  const { card } = useCallsSurface();
   const muted = useCSSVariable(cssVar('muted')) as string;
   const [expanded, setExpanded] = useState(false);
 
@@ -51,7 +48,7 @@ export const NextCallCard = memo(function NextCallCard({
   const Chevron = expanded ? ChevronUpGlyph : ChevronDownGlyph;
 
   return (
-    <View className={cn('mx-4 overflow-hidden rounded-2xl', card)}>
+    <View className='mx-4 overflow-hidden rounded-2xl bg-spaces-background dark:bg-spaces-surface'>
       <Pressable
         accessibilityRole='button'
         accessibilityLabel={`${next.displayTitle}, ${badge.top} ${badge.main} ${badge.bottom}, ${whenAndWhere(next)}`}

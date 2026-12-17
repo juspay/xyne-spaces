@@ -6,8 +6,6 @@ import { cssVar } from '@/src/design-system';
 import { Tabs } from '@/src/ui/tabs';
 import { cn } from '@/src/utils/cn';
 
-import { useCallsSurface } from '../hooks/use-calls-surface';
-
 const CAPSULE_HEIGHT = 36;
 /** The chosen tab's pill: 3 in from the capsule's top and bottom. */
 const PILL_HEIGHT = CAPSULE_HEIGHT - 6;
@@ -37,12 +35,14 @@ export function PillTabs<T extends string>({
   accessibilityLabel,
   capsuleClassName,
 }: PillTabsProps<T>): ReactElement {
-  const { card } = useCallsSurface();
   const accentSoft = useCSSVariable(cssVar('accent-soft')) as string;
 
   return (
     <View
-      className={cn('self-start rounded-full', capsuleClassName ?? card)}
+      className={cn(
+        'self-start rounded-full',
+        capsuleClassName ?? 'bg-spaces-background dark:bg-spaces-surface',
+      )}
       style={styles.capsule}
     >
       <Tabs.Root value={value} onValueChange={next => onValueChange(next as T)}>

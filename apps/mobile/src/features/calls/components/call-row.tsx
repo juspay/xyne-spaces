@@ -3,7 +3,7 @@ import { Pressable, Text, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
 import Avatar from '@/src/components/ui/avatar';
-import { ICON_SIZE, cssVar } from '@/src/design-system';
+import { ICON_SIZE, cssVar, useIsDark } from '@/src/design-system';
 import type { CallDisplayData } from '@/src/types/calls';
 import {
   ArrowDownLeftGlyph,
@@ -16,7 +16,6 @@ import {
 import { cn } from '@/src/utils/cn';
 import { haptics } from '@/src/utils/haptics';
 
-import { useCallsSurface } from '../hooks/use-calls-surface';
 import { rowDetail } from '../model/calls-list';
 
 const LEADING_SIZE = 44;
@@ -71,7 +70,7 @@ export const CallRow = memo(function CallRow({
   onPress,
   onCallBack,
 }: CallRowProps): ReactElement {
-  const { isDark, card } = useCallsSurface();
+  const isDark = useIsDark();
   const muted = useCSSVariable(cssVar('muted')) as string;
   const danger = useCSSVariable(cssVar('danger')) as string;
   const foreground = useCSSVariable(cssVar('foreground')) as string;
@@ -85,7 +84,7 @@ export const CallRow = memo(function CallRow({
     <View
       className={cn(
         !isDark && 'mx-4 overflow-hidden',
-        !isDark && card,
+        !isDark && 'bg-spaces-background',
         !isDark && first && 'rounded-t-2xl',
         !isDark && last && 'rounded-b-2xl',
       )}

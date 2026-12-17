@@ -5,7 +5,7 @@ import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useCSSVariable } from 'uniwind';
 
-import { ICON_SIZE, cssVar } from '@/src/design-system';
+import { ICON_SIZE, cssVar, useIsDark } from '@/src/design-system';
 import { STEP_BUTTON_CLEARANCE } from '@/src/features/people-picker';
 import { BlurTarget } from '@/src/ui/chrome-blur';
 import { GlassIconButton, useGlassColors } from '@/src/ui/glass-button';
@@ -21,8 +21,6 @@ import { Radio } from '@/src/ui/radio';
 import { Switch } from '@/src/ui/switch';
 import { cn } from '@/src/utils/cn';
 import { haptics } from '@/src/utils/haptics';
-
-import { useCallsSurface } from '../hooks/use-calls-surface';
 
 /**
  * A screen of the Schedule flow: its cards scroll under New channel's header,
@@ -40,7 +38,7 @@ export function SchedulePage({
 }): ReactElement {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { isDark, page } = useCallsSurface();
+  const isDark = useIsDark();
   const pageColor = useCSSVariable(
     cssVar(isDark ? 'background' : 'background-secondary'),
   ) as string;
@@ -49,7 +47,7 @@ export function SchedulePage({
   const { reveal, onScroll } = useGlassHeaderReveal(0);
 
   return (
-    <View className={cn('flex-1', page)}>
+    <View className='flex-1 bg-spaces-background-secondary dark:bg-spaces-background'>
       {/* The header blurs the content, so the content sits in a target and the header outside it. */}
       <BlurTarget style={{ flex: 1 }}>
         <Animated.ScrollView
@@ -87,9 +85,15 @@ export function Card({
   children: ReactNode;
   className?: string;
 }): ReactElement {
-  const { card } = useCallsSurface();
   return (
-    <View className={cn('mx-4 overflow-hidden rounded-2xl', card, className)}>{children}</View>
+    <View
+      className={cn(
+        'mx-4 overflow-hidden rounded-2xl bg-spaces-background dark:bg-spaces-surface',
+        className,
+      )}
+    >
+      {children}
+    </View>
   );
 }
 
@@ -188,7 +192,7 @@ export function ToggleRow({
   onValueChange: (value: boolean) => void;
   divided?: boolean;
 }): ReactElement {
-  const { isDark } = useCallsSurface();
+  const isDark = useIsDark();
   return (
     <View
       className={cn(
