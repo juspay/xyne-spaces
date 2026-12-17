@@ -1,3 +1,4 @@
+import type { UnreadableString } from '@xyne/spec';
 import { sanitizeMessageContent } from '@/utils/contentUtils';
 import { z } from 'zod';
 import { BaseActionStep } from './base-step';
@@ -33,6 +34,7 @@ export class SendEmailToUserStep extends BaseActionStep<
   SendEmailToUserOutput
 > {
   readonly type = 'SEND_EMAIL_TO_USER';
+  override readonly sealedTextFields = ['subject', 'body'] as const;
   readonly configSchema = SendEmailToUserConfigSchema;
   readonly outputSchema = SendEmailToUserOutputSchema;
   readonly name = 'Send email to user';
@@ -48,8 +50,10 @@ export class SendEmailToUserStep extends BaseActionStep<
     context: AutomationContext,
   ): Promise<SendEmailToUserOutput> {
     const userId = config.userId as string;
-    const subject = config.subject as string;
-    const body = sanitizeMessageContent(config.body as string);
+    // Sealed when the template uses the trigger email's text (sealedTextFields): sent as it is.
+    const subject = config.subject as string | UnreadableString;
+    const rawBody = config.body as string | UnreadableString;
+    const body = typeof rawBody === 'string' ? sanitizeMessageContent(rawBody) : rawBody;
     const workspaceId = context.automation.workspaceId;
 
     const user = await repositories.users.findById(userId);

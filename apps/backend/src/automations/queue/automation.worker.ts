@@ -184,7 +184,11 @@ export class AutomationWorker {
 
     if (triggerImpl) {
       const filterConfig = (config.trigger.config ?? {}) as Record<string, unknown>;
-      const filterMatch = triggerImpl.matchFiltersDetailed(filterConfig, hydratedTriggerData);
+      // Filters on sealed text (an email's subject / body) are checked by the encryption service first.
+      const filterMatch = triggerImpl.matchFiltersDetailed(filterConfig, {
+        ...hydratedTriggerData,
+        ...(await triggerImpl.prepareFilterInputs(filterConfig, hydratedTriggerData)),
+      });
       if (!filterMatch.matched) {
         const hydratedTicket = (hydratedTriggerData as { ticket?: Record<string, unknown> }).ticket;
         logger.info(

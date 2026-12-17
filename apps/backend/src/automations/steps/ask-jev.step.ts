@@ -1,3 +1,5 @@
+import type { AutomationContext } from '../types/context';
+import type { UnreadableString } from '@xyne/spec';
 import { z } from 'zod';
 import { BaseActionStep } from './base-step';
 import { StepCategory } from '../types/categories';
@@ -195,6 +197,7 @@ function toOutput(
 
 export class AskJevStep extends BaseActionStep<typeof AskJevConfigSchema, AskJevOutput> {
   readonly type = 'ASK_JEV';
+  override readonly sealedTextFields = ['text'] as const;
   readonly configSchema = AskJevConfigSchema;
   readonly outputSchema = z.record(z.string(), AnswerOutputSchema);
   readonly name = 'Ask Jev';
@@ -203,7 +206,7 @@ export class AskJevStep extends BaseActionStep<typeof AskJevConfigSchema, AskJev
   readonly category = StepCategory.AI;
   readonly icon = 'Sparkles';
 
-  async execute(config: z.infer<typeof AskJevConfigSchema>): Promise<AskJevOutput> {
+  async execute(config: z.infer<typeof AskJevConfigSchema>, context: AutomationContext): Promise<AskJevOutput> {
     const questions = config.questions;
     assertQuestionsUsable(questions);
 
@@ -211,13 +214,16 @@ export class AskJevStep extends BaseActionStep<typeof AskJevConfigSchema, AskJev
       questions.map(question => [question.key, toDecisionQuestion(question, question.options ?? [])]),
     );
 
-    const text = config.text.trim();
+    // Sealed when the template uses the trigger email's text (sealedTextFields): asked as it is.
+    const rawText = config.text as string | UnreadableString;
+    const text = typeof rawText === 'string' ? rawText.trim() : rawText;
     const answers =
       text
         ? // Independent questions: an unusable answer to one must not discard the others.
           await askDecision('automation_step', text, asked, JEV_TIMEOUT_MS, undefined, {
             partial: true,
             retries: JEV_RETRIES,
+            workspaceId: context.automation.workspaceId,
           })
         : null;
 
