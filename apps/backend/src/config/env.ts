@@ -171,18 +171,9 @@ const envSchema = Joi.object({
   // Also enqueue a rendition job for every uploaded video (otherwise only on first compat request).
   VIDEO_RENDITION_ON_UPLOAD: Joi.boolean().default(false),
   ENABLE_CALL_TRANSCRIPTION_WORKER: Joi.boolean().default(false),
-  ENABLE_AI_PROVISIONING_WORKER: Joi.boolean().default(false),
   ENABLE_PROACTIVITY_WORKER: Joi.boolean().default(false),
-  ENABLE_USER_AI_PROVISIONING: Joi.boolean().default(false),
   XYNE_CLAW_AUTH_INTERNAL_URL: Joi.string().uri().allow('').default(''),
-  AI_PROVISIONING_QUEUE_ATTEMPTS: Joi.number().integer().min(1).default(3),
-  AI_PROVISIONING_QUEUE_BACKOFF_MS: Joi.number().integer().min(0).default(5000),
   AI_PROVISIONING_REQUEST_TIMEOUT_MS: Joi.number().integer().min(1000).default(30000),
-  ENTERPRISE_WORKSPACE_USER_BUDGET: Joi.number().integer().min(0).allow(null).default(null),
-  LITELLM_MANAGEMENT_BASE_URL: Joi.string().uri().allow('').default(''),
-  LITELLM_MANAGEMENT_ADMIN_KEY: Joi.string().allow('').default(''),
-  LITELLM_CHANGED_BY: Joi.string().default('external-system:xyne-spaces-external'),
-  ORG_DEFAULT_MODELS: Joi.string().allow('').default('kimi-latest,private-large'),
   BACKEND_URL: Joi.string().default('http://localhost:3001'),
   SLACK_BOT_TOKEN: Joi.string().allow('').default(''),
   SLACK_FRONTEND_URL: Joi.string().allow('').default('http://localhost:5173'),
@@ -1170,24 +1161,11 @@ export const config = {
   videoRenditionEnabled: envVars.VIDEO_RENDITION_ENABLED as boolean,
   videoRenditionOnUpload: envVars.VIDEO_RENDITION_ON_UPLOAD as boolean,
   enableCallTranscriptionWorker: envVars.ENABLE_CALL_TRANSCRIPTION_WORKER,
-  enableAiProvisioningWorker: envVars.ENABLE_AI_PROVISIONING_WORKER,
   enableProactivityWorker: envVars.ENABLE_PROACTIVITY_WORKER,
+  // AI provisioning is removed; Claw's spaces sync (clawSpacesSyncClient) still uses these two.
   aiProvisioning: {
     xyneClawAuthInternalUrl: envVars.XYNE_CLAW_AUTH_INTERNAL_URL as string,
-    enableUserProvisioning: envVars.ENABLE_USER_AI_PROVISIONING as boolean,
-    queueAttempts: envVars.AI_PROVISIONING_QUEUE_ATTEMPTS as number,
-    queueBackoffMs: envVars.AI_PROVISIONING_QUEUE_BACKOFF_MS as number,
     requestTimeoutMs: envVars.AI_PROVISIONING_REQUEST_TIMEOUT_MS as number,
-    enterpriseWorkspaceUserBudget:
-      (envVars.ENTERPRISE_WORKSPACE_USER_BUDGET as number | null) ?? null,
-    litellmManagementBaseUrl:
-      (envVars.LITELLM_MANAGEMENT_BASE_URL as string) || (envVars.LITELLM_BASE_URL as string),
-    litellmManagementAdminKey: envVars.LITELLM_MANAGEMENT_ADMIN_KEY as string,
-    litellmChangedBy: envVars.LITELLM_CHANGED_BY as string,
-    orgDefaultModels: (envVars.ORG_DEFAULT_MODELS as string)
-      .split(',')
-      .map((m: string) => m.trim())
-      .filter(Boolean),
   },
   backendUrl: envVars.BACKEND_URL,
   slackBotToken: envVars.SLACK_BOT_TOKEN,

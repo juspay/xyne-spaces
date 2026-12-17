@@ -17,7 +17,6 @@ import { OrgRole,
   UserStatus,
   WorkspaceRole,
   ChannelRole, WorkspaceJoinRequestStatus } from '@xyne/shared';
-import { aiProvisioningService } from '@/services/aiProvisioningService';
 import { isOrganizationPolicyError, OrganizationNameTakenError, organizationDomainService } from '@/services/organizationDomainService';
 import { createWorkspaceDefaults } from '@/utils/workspaceDefaults';
 import { ensureGeneralChannelForWorkspace } from '@/utils/workspaceGeneralChannel';
@@ -218,17 +217,6 @@ export class UserService {
       logger.info(
         `Created new user: ${user.email} (${user.id}) without assigning to a default group.`
       );
-
-      try {
-        await aiProvisioningService.enqueueUserSync(user.orgMemberId);
-      } catch (error) {
-        logger.error('[UserService] Failed to enqueue AI user provisioning for created user', {
-          userId: user.id,
-          workspaceId: user.workspaceId,
-          orgMemberId: user.orgMemberId,
-          error,
-        });
-      }
 
       // grantPermissionsForRole swallows errors internally — user creation must not rollback on grant failure
       await grantPermissionsForRole(user.id, user.email, WorkspaceRole.MEMBER, user.workspaceId);
@@ -712,17 +700,6 @@ export class UserService {
         }
       });
 
-      try {
-        await aiProvisioningService.enqueueUserSync(workspaceUser.orgMemberId);
-      } catch (error) {
-        logger.error('[UserService] Failed to enqueue AI user provisioning for workspace user', {
-          userId: workspaceUser.id,
-          workspaceId: workspaceUser.workspaceId,
-          orgMemberId: workspaceUser.orgMemberId,
-          error,
-        });
-      }
-
       // Grant permissions based on invitation role (fixes V2 auth zero-permissions bug)
       await grantPermissionsForRole(workspaceUser.id, workspaceUser.email, role as WorkspaceRole, userData.workspaceId);
 
@@ -843,10 +820,6 @@ export class UserService {
         data: { orgId: orgMember.orgId },
       });
 
-      if (existingOrgMember?.role === (OrgRole.COMMUNITY_MEMBER as any)) {
-        await aiProvisioningService.resyncUserBudget(orgMember.memberId);
-      }
-
       // Step 5: Create workspace user as OWNER
       const workspaceUser = await this.prisma.user.create({
         data: {
@@ -908,19 +881,6 @@ export class UserService {
 
       // Sync all hardcoded bots into the new workspace
       await unifiedBotUserService.syncAllBotUsers(workspace.id);
-
-      try {
-        await aiProvisioningService.enqueueOrgSync(organization.orgId);
-        await aiProvisioningService.enqueueWorkspaceSync(workspace.id);
-        await aiProvisioningService.enqueueUserSync(workspaceUser.orgMemberId);
-      } catch (error) {
-        logger.error('[UserService] Failed to enqueue AI provisioning jobs for new organization', {
-          orgId: organization.orgId,
-          workspaceId: workspace.id,
-          userId: workspaceUser.id,
-          error,
-        });
-      }
 
       logger.info(`Created organization ${orgName} with workspace ${workspaceName} for ${userData.email}`);
       return { organization, workspace, workspaceUser, isNewUser: !hasCompletedOnboarding };
