@@ -68,6 +68,7 @@ import { dirname, isAbsolute, join } from "node:path";
 
 import { createLogger } from "./logger.js";
 import { clawAuthHeaders } from "./run-credentials.js";
+import { callbackFetch } from "./safe-fetch.js";
 const log = createLogger("subagent-tools");
 
 /**
@@ -402,7 +403,7 @@ function pushChildLabel(progressUrl: ProgressDest, sessionId: string, toolLabel:
     }
     return;
   }
-  fetch(progressUrl, {
+  callbackFetch(progressUrl, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",

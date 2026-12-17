@@ -22,7 +22,7 @@ import { isQuotaExhaustedError, isTransientProviderError } from "./agent.js";
 import { createHash } from "node:crypto";
 import { createLogger } from "./logger.js";
 import { recordChatCompletion } from "./llm-usage.js";
-import { connectionFetch, SafeFetchError } from "xyne-claw-shared/mcp/safe-fetch";
+import { internalFetch, isConfigOrigin, publicFetch, SafeFetchError } from "./safe-fetch.js";
 
 const log = createLogger("provider-probe");
 
@@ -131,7 +131,8 @@ export async function probeProvider(input: ProbeInput): Promise<ProbeResult> {
   try {
     const startedAt = Date.now();
     // The configured gateway as configured; any other base URL must be a public https address.
-    const res = await connectionFetch(target.url, {
+    const send = isConfigOrigin(target.url) ? internalFetch : publicFetch;
+    const res = await send(target.url, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${target.apiKey}`,
@@ -146,7 +147,7 @@ export async function probeProvider(input: ProbeInput): Promise<ProbeResult> {
         temperature: 0,
       }),
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
-    }, { trusted: [LITELLM.url] });
+    });
     if (res.ok) {
       const usageBody = await Promise.resolve(res).then((r) => r.json()).catch(() => null);
       recordChatCompletion("probe", target.model, usageBody, { startedAt, ...(input.providerConfig?.apiKey ? { provider: input.provider, billing: "api_key" } : {}) });

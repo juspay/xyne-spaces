@@ -15,6 +15,7 @@ import { SERVER } from "./config.js";
 import { currentRunSessionId } from "./run-context.js";
 import { runScopeFor } from "./run-encryption-scope.js";
 import { serviceAuthHeaders } from "./service-assertion.js";
+import { internalFetch } from "./safe-fetch.js";
 
 const SCOPE_TOKEN_HEADER = "x-claw-scope-token";
 const TRANSFER_TOKEN_HEADER = "x-claw-transfer-token";
@@ -65,7 +66,7 @@ function runContext(sessionId: string | undefined): { token: string; scope: (pat
 async function post(op: string, tokenHeader: Record<string, string>, body: unknown): Promise<{ status: number; ok: boolean; reply: unknown }> {
   const url = `${SERVER.encryptionUrl}/v1/${op}`;
   try {
-    const res = await fetch(url, {
+    const res = await internalFetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...serviceAuthHeaders("POST", url, { aud: "xyne-claw-encryption" }), ...tokenHeader },
       body: JSON.stringify(body),

@@ -24,6 +24,7 @@ import type { Request, Response } from "express";
 import { requireClawAuthService } from "../middleware/auth.js";
 import { ingestAttachments, type AttachmentInput } from "../attachment-ingest.js";
 import { createLogger } from "../logger.js";
+import { safeFetch } from "../safe-fetch.js";
 
 const log = createLogger("attachments-ingest");
 const URL_ATTACHMENT_DOWNLOAD_TIMEOUT_MS = Number(process.env["ATTACHMENT_URL_DOWNLOAD_TIMEOUT_MS"] ?? 120_000);
@@ -145,10 +146,11 @@ async function downloadUrlAttachment(item: AttachmentIngestRequestItem, index: n
   // Validate BEFORE fetching. Errors deliberately name the host, never the URL —
   // a signed URL is a bearer credential and must not reach logs or the model.
   const downloadUrl = assertDownloadableUrl(item.url, item.fileName);
-  const response = await fetch(downloadUrl, {
-    redirect: "error", // a 302 to an internal host would bypass the allowlist
+  // The host is on the operator's storage list (checked above), so it is called as configured.
+  // A redirect is returned, not followed: a 302 to an internal host would bypass the allowlist.
+  const response = await safeFetch(downloadUrl.toString(), {
     signal: AbortSignal.timeout(URL_ATTACHMENT_DOWNLOAD_TIMEOUT_MS),
-  });
+  }, { allowPrivate: true, maxRedirects: 0, stream: true });
   if (!response.ok) {
     throw new Error(`Download failed for "${item.fileName}" (${item.mimeType}): signed URL returned HTTP ${response.status}`);
   }

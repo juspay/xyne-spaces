@@ -3,6 +3,7 @@ import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { createLogger } from "./logger.js";
 import { SERVER } from "./config.js";
 import { clawAuthHeaders } from "./run-credentials.js";
+import { internalFetch } from "./safe-fetch.js";
 
 const log = createLogger("suggest-providers");
 
@@ -44,7 +45,7 @@ async function fetchAvailability(
   try {
     const base = SERVER.authServiceUrl.replace(/\/$/, "");
     const url = `${base}/claw/api/v1/internal/providers/available`;
-    const res = await fetch(url, {
+    const res = await internalFetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...clawAuthHeaders("POST", url) },
       body: JSON.stringify({ userId, providers }),

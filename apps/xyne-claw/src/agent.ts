@@ -97,6 +97,7 @@ import { installAwakeningInbox } from "./awakening-inbox.js";
 import { TurnParts, type TurnPart } from "./turn-parts.js";
 import type { FastToolRuntimeController } from "./tool-catalog.js";
 import { clawAuthHeaders } from "./run-credentials.js";
+import { callbackFetch } from "./safe-fetch.js";
 
 const log = createLogger("agent");
 
@@ -1350,7 +1351,7 @@ function maybeEmitPrCard(progressUrl: ProgressDest, sessionId: string, invocatio
       `[pr-card] emitting kind:pr → ${progressUrl} sessionId=${sessionId} ` +
         `provider=${provider} status=${status} number=${number ?? "?"} repo=${repo ?? "?"} url=${url ?? "?"}`,
     );
-    void fetch(progressUrl, {
+    void callbackFetch(progressUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -1388,7 +1389,7 @@ export function pushInvocation(progressUrl: ProgressDest, sessionId: string, inv
   // Capture identifying fields up-front so the failure log below can name
   // which tool's push dropped, not just "something".
   const inv = invocation as { toolCallId?: string; toolName?: string };
-  fetch(progressUrl, {
+  callbackFetch(progressUrl, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -1419,7 +1420,7 @@ export function endedInToolCalls(stopReason: string | undefined): boolean {
 
 export function pushInterimMessage(progressUrl: ProgressDest, sessionId: string, text: string): void {
   if (!progressUrl || typeof progressUrl !== "string") return;
-  fetch(progressUrl, {
+  callbackFetch(progressUrl, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -1447,7 +1448,7 @@ export function pushAttachment(
     }
     return;
   }
-  fetch(progressUrl, {
+  callbackFetch(progressUrl, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -1479,7 +1480,7 @@ export function pushSandboxPreview(
     }
     return;
   }
-  fetch(progressUrl, {
+  callbackFetch(progressUrl, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -1509,7 +1510,7 @@ export function pushDebugProgress(
     }
     return;
   }
-  fetch(progressUrl, {
+  callbackFetch(progressUrl, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -1561,7 +1562,7 @@ function createProgressReporter(
       return;
     }
     log.info(`[agent] Progress send: "${toolLabel}" → ${dest}`);
-    fetch(dest, {
+    callbackFetch(dest, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

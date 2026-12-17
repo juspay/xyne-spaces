@@ -38,6 +38,7 @@ import { matchesAttachmentType, VIDEO_ATTACHMENT, VIDEO_MIME_PREFIX } from "xyne
 
 import { createLogger } from "./logger.js";
 import { recordChatCompletion } from "./llm-usage.js";
+import { internalFetch } from "./safe-fetch.js";
 const log = createLogger("video-attachment");
 
 const execFileAsync = promisify(execFile);
@@ -183,7 +184,7 @@ export async function rollWindow(
     return priorState;
   }
   const startedAt = Date.now();
-  const res = await fetch(endpoint.url, {
+  const res = await internalFetch(endpoint.url, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
