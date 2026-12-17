@@ -132,11 +132,9 @@ export class SdlcArtifactVersionStore {
       select: { content: true },
     });
     if (!canvas) throw new AppError('SDLC artifact not found', 404);
-    // a keyed canvas: no content and no hash of its plaintext; Claw reads it through claw-auth, sealed to its own key.
-    const keyed = { artifact, markdown: null, content: null, encrypted: true };
-    if (isEncryptedBlob(canvas.content)) return keyed;
+    // a keyed canvas goes out as its blob, with no hash of its plaintext.
     const content = await readCanvasContent({ id: artifact.canvasId, content: canvas.content });
-    if (content.encrypted) return keyed;
+    if (content.encrypted) return { artifact, markdown: null, content: content.blob };
     const markdown = await convertBlockNoteToMarkdown(content.blocks);
     return {
       artifact,

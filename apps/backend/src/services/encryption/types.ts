@@ -266,8 +266,8 @@ export type SealedMarkedItem = {
  * letters encrypted). An `update` is encrypted, a change to that `doc`, to push to Y-Sweet.
  */
 export type ComposeCanvasItem =
-  /** The live doc → its sealed head (a head or a version); `answer: 'store'`: as JSON under the canvas's store key, for an answer to a reader. */
-  | { template: 'canvasSealedYsweetDoc'; answer?: 'store'; inputs: { doc: string } }
+  /** The live doc → its sealed head (a head or a version). */
+  | { template: 'canvasSealedYsweetDoc'; inputs: { doc: string } }
   /** Blocks the backend built → their sealed blob; `both`: also the update that replaces the current doc's body. */
   | { template: 'canvasPlainBlockNote'; returnType: 'blob'; inputs: { blocks: unknown[] } }
   | { template: 'canvasPlainBlockNote'; returnType: 'both'; inputs: { blocks: unknown[]; doc: string } }
@@ -281,9 +281,7 @@ export type ComposeCanvasItem =
 export type ComposeCanvasInput<T extends ComposeCanvasItem = ComposeCanvasItem> = { workspaceId: string; canvasId: string } & T;
 
 /** Sealed blobs carry `contentHash` (over the blocks), but a call summary's. */
-export type ComposeCanvasAnswer<T extends ComposeCanvasItem> = T extends { answer: 'store' }
-  ? { content: string }
-  : T extends { template: 'canvasSealedCallSummary' }
+export type ComposeCanvasAnswer<T extends ComposeCanvasItem> = T extends { template: 'canvasSealedCallSummary' }
   ? Omit<SealedCanvasReply, 'rawSummary'>
   : T extends { template: 'canvasSealedMarkdown' }
     ? { update: Uint8Array }

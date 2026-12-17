@@ -146,15 +146,13 @@ export const canvas = route('/canvas', {
     method: 'GET',
     path: '/:canvasId/markdown',
     params: canvasId,
-    // a keyed canvas, to a session with a transit key: its content blob and its key sealed to that key. `content` is the
-    // blob as JSON (a string) when read live, `rev` beside it for the PATCH's baseRev.
+    // a keyed canvas, to a session with a transit key: its content blob and its key sealed to that key.
     response: z.object({
       id: z.string(),
       title: unreadableString(),
       url: z.string(),
       markdown: z.string().optional(),
-      content: z.union([z.string(), z.record(z.string(), z.unknown())]).optional(),
-      rev: z.number().optional(),
+      content: z.record(z.string(), z.unknown()).optional(),
       canvasContentKey: z.string().optional(),
     }),
   },

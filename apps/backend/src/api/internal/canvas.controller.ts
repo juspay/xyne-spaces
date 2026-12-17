@@ -128,8 +128,8 @@ function contentError(error: unknown, op: string): ContractError {
 }
 
 /**
- * GET /internal/canvas/:canvasId/content: a keyed canvas's blob (as JSON under its store key, sealed to claw-auth's
- * lane by the answer step) or markdown (legacy); `forEdit` adds the Y-Sweet state.
+ * GET /internal/canvas/:canvasId/content: the DB JSON as ciphertext (keyed) or markdown (legacy); a version from GCS
+ * is its object, sealed to claw-auth's lane by the answer step. `forEdit` adds the Y-Sweet state.
  */
 export const internalCanvasContent = controller(api.internal.canvas.content, clawOptions, async ({ params, query, headers }) => 
   inCanvasWorkspace(params.canvasId, headers['x-user-id'], async () => {
@@ -144,7 +144,6 @@ export const internalCanvasContent = controller(api.internal.canvas.content, cla
       title: UnreadableString;
       url: string;
       content: CanvasBlob | string | null;
-      rev?: number;
       markdown?: string;
       state?: string;
     } = {
@@ -161,8 +160,8 @@ export const internalCanvasContent = controller(api.internal.canvas.content, cla
       if (typeof content === 'string' || isEncryptedBlob(content)) reply.content = content;
       else reply.markdown = await convertBlockNoteToMarkdown(Array.isArray(content) ? content : []);
     } else {
-      const content = await readCanvasContent(canvas, { strict: forEdit, forReader: true });
-      if (content.encrypted) Object.assign(reply, { content: content.blob, rev: content.rev });
+      const content = await readCanvasContent(canvas, { strict: forEdit });
+      if (content.encrypted) reply.content = content.blob;
       else reply.markdown = await convertBlockNoteToMarkdown(content.blocks);
     }
     if (forEdit) reply.state = Buffer.from(await ysweetGetAsUpdate(canvas.id)).toString('base64');

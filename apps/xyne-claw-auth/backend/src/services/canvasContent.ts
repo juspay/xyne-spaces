@@ -110,7 +110,7 @@ export async function getCanvasContentKey(workspaceId: string, canvasId: string)
 const TRANSIT_FIELD = /^ENC:v1\|tk-(\d{1,9})\|([A-Za-z0-9+/]+={0,2})$/;
 
 /** The header that asks Spaces to seal an answer to claw-auth's pinned key: the `claw` lane of its version. */
-export function clawLaneHeaders(): Record<string, string> {
+function clawLaneHeaders(): Record<string, string> {
   const pin = pinnedKey();
   return pin ? { "x-claw-transit-lane": String(pin.version) } : {};
 }
@@ -119,7 +119,7 @@ export function clawLaneHeaders(): Record<string, string> {
  * A field Spaces sealed to claw-auth's lane, opened: key = HKDF-SHA256(ECDH, salt clientPoint‖serverPoint,
  * info "transit/v1"), as encryption-rust's transit keys. Anything else comes back as it is.
  */
-export function openLaneField(value: unknown): unknown {
+function openLaneField(value: unknown): unknown {
   const m = typeof value === "string" ? TRANSIT_FIELD.exec(value) : null;
   const pin = pinnedKey();
   if (!m || !pin) return value;
@@ -140,11 +140,10 @@ export function openLaneField(value: unknown): unknown {
   }
 }
 
-/** A keyed canvas's content as Spaces answers a reader: the blob as JSON sealed to claw-auth's lane, `rev` beside it. */
-export function openSealedCanvasContent(content: unknown, rev?: number): CanvasBlob | null {
+/** A canvas version from GCS as Spaces answers claw-auth: the blob as JSON, sealed to claw-auth's lane. */
+function openSealedCanvasContent(content: unknown): CanvasBlob | null {
   if (typeof content !== "string") return (content ?? null) as CanvasBlob | null;
-  const blob = JSON.parse(openLaneField(content) as string) as CanvasBlob;
-  return typeof rev === "number" ? { ...blob, rev } : blob;
+  return JSON.parse(openLaneField(content) as string) as CanvasBlob;
 }
 
 const noKey = (): HttpError => new HttpError(409, "Canvas is encrypted but no key is available", "CANVAS_KEY_NOT_FOUND");
@@ -223,8 +222,6 @@ interface BackendCanvas {
   title: string;
   url: string;
   content: CanvasBlob | null;
-  /** Beside a sealed `content` (a string on the wire): a write's baseRev. */
-  rev?: number;
   /** Legacy plaintext only. */
   markdown?: string;
   /** forEdit: base64 Y-Sweet as-update, letter cipher when keyed. */
@@ -255,10 +252,10 @@ async function backend<T>(path: string, actor: Actor, init: { method: "GET" | "P
   return (await res.json()) as T;
 }
 
-/** The content route, sealed to claw-auth's lane: `title` and `content` opened, the blob carrying its `rev` again. */
+/** The content route, sealed to claw-auth's lane: `title` and a version's `content` opened. */
 async function readContent(path: string, actor: Actor): Promise<BackendCanvas> {
   const c = await backend<BackendCanvas>(path, actor, { method: "GET", lane: true });
-  return { ...c, title: openLaneField(c.title) as string, content: openSealedCanvasContent(c.content, c.rev) };
+  return { ...c, title: openLaneField(c.title) as string, content: openSealedCanvasContent(c.content) };
 }
 
 function contentPath(canvasId: string, q: { versionId?: string | undefined; forEdit?: boolean; sdlc?: SdlcScope | undefined }): string {

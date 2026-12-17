@@ -18,10 +18,10 @@ import { ensureLink } from './entityLinkService';
 import { notifySdlcResourceChanged } from './sdlcResourceChanged';
 import type { SdlcActor } from './types';
 
-/** Legacy `markdown`, or a keyed canvas's blob that claw-auth decrypts (live: as JSON, sealed to claw-auth's lane). */
+/** Legacy `markdown`, or a keyed canvas's blob that claw-auth decrypts. */
 export type HubKnowledgeDocument =
   | { title: UnreadableString; canvasId: string; markdown: string }
-  | { title: UnreadableString; canvasId: string; workspaceId: string; content: CanvasBlobEnvelope | string };
+  | { title: UnreadableString; canvasId: string; workspaceId: string; content: CanvasBlobEnvelope };
 
 export interface HubKnowledge {
   /** Pinned Knowledge Files, in full. */
@@ -111,7 +111,7 @@ export async function readHubKnowledge(
     canvases
       .filter((canvas) => pinned.has(canvas.id))
       .map(async (canvas): Promise<HubKnowledgeDocument> => {
-        const content = await readCanvasContent(canvas, { forReader: true });
+        const content = await readCanvasContent(canvas);
         return content.encrypted
           ? { title: canvas.title, canvasId: canvas.id, workspaceId: canvas.workspaceId, content: content.blob }
           : { title: canvas.title, canvasId: canvas.id, markdown: await convertBlockNoteToMarkdown(content.blocks) };
