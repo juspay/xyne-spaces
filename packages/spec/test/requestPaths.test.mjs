@@ -53,6 +53,16 @@ test('an unreadableString() a rule cannot name without * is refused where the co
   assert.deepEqual(requestPathsOf(z.object({ m: z.record(z.string(), z.string()) })).plaintext, ['m']);
 });
 
+test('a field the list must name refuses a key that is not a name; keys under a field listed whole are free', () => {
+  const dotted = z.object({ 'a.b': z.object({ c: unreadableString(), d: z.string() }) });
+  const nested = z.object({ a: z.object({ 'x-y': z.string(), c: unreadableString() }) });
+  assert.equal(requestPathsOf(dotted).problems.length, 1);
+  assert.match(requestPathsOf(nested).problems[0], /^a: field "x-y"/);
+  assert.throws(() => defineRequestContract({ schema: dotted }), /a\.b/);
+  assert.ok(routeSpecProblems({ method: 'POST', path: '/x', body: z.object({ 'x-y': z.string() }), sourceToDerived: {} }).some((problem) => problem.includes('x-y')));
+  assert.deepEqual(requestPathsOf(z.object({ m: z.object({ 'a.b': z.string() }), c: unreadableString() })), { unreadable: ['c'], plaintext: ['m'], problems: [] });
+});
+
 test('paths: names joined with ".", [] per array level, no *', () => {
   assert.deepEqual(parseRequestPath('a.b.d'), ['a', 'b', 'd']);
   assert.deepEqual(parseRequestPath('m[][].x'), ['m', '[]', '[]', 'x']);
