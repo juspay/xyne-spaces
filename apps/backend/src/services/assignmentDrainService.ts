@@ -547,6 +547,11 @@ export async function drainGroupInScope(
           logger.info(`${TAG} No assignee for ticket ${ticketId} in group ${group.id} (${claim.reason ?? 'unknown'}); its pool waits`);
           continue;
         }
+        if (claim.outcome === 'at-max-tickets') {
+          overCapacity = true;
+          logger.info(`${TAG} Picked ${claim.userId} for ticket ${ticketId} but they are over their maxTickets on board ${ticket.boardId}; trying the next ticket`);
+          continue;
+        }
         if (claim.outcome === 'over-capacity') {
           skippedPools.add(pool);
           overCapacity = true;
@@ -614,7 +619,8 @@ export type QueuedTicketClaim =
   | { outcome: 'claimed'; userId: string; waitedMs: number; previousValue: TicketPreviousValue }
   | { outcome: 'gone' }
   | { outcome: 'no-candidate'; reason?: string }
-  | { outcome: 'over-capacity'; userId: string };
+  | { outcome: 'over-capacity'; userId: string }
+  | { outcome: 'at-max-tickets'; userId: string };
 
 export async function claimLockedTicket(
   tx: DbTx,
@@ -655,6 +661,23 @@ export async function claimLockedTicket(
       if (!overflowsCap(group, ticket.priority)) return { outcome: 'over-capacity', userId };
       overLimit = true;
     }
+  }
+
+  const expertise = await tx.userExpertiseMapping.findFirst({
+    where: { userGroupId: group.id, boardId: ticket.boardId, userId },
+    select: { maxTickets: true },
+  });
+  if (expertise && expertise.maxTickets >= 0) {
+    const open = await tx.ticket.count({
+      where: {
+        assignedTo: userId,
+        userGroupId: group.id,
+        boardId: ticket.boardId,
+        isArchived: false,
+        statusV2: { in: [TicketStatusV2.TODO, TicketStatusV2.STARTED] },
+      },
+    });
+    if (open > expertise.maxTickets) return { outcome: 'at-max-tickets', userId };
   }
 
   const now = new Date();
