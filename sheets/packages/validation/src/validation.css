@@ -7,8 +7,8 @@
   padding: 12px;
   overflow-y: auto;
   font-size: 12px;
-  background: #f6f7f9;
-  border-left: 1px solid #d0d4da;
+  background: var(--ys-surface, #f6f7f9);
+  border-left: 1px solid var(--ys-border, #d0d4da);
 }
 .ys-dv header {
   display: flex;
@@ -21,7 +21,7 @@
   font-size: 11px;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: #5b6470;
+  color: var(--ys-subtle, #5b6470);
 }
 .ys-dv-list {
   display: flex;
@@ -36,15 +36,15 @@
   align-items: center;
   gap: 4px;
   padding: 4px;
-  background: #fff;
-  border: 1px solid #d0d4da;
+  background: var(--ys-bg, #fff);
+  border: 1px solid var(--ys-border, #d0d4da);
   border-radius: 4px;
 }
 .ys-dv-list li.ys-dv-current {
-  border-color: #1a73e8;
+  border-color: var(--ys-primary, #1a73e8);
 }
 .ys-dv-list li.ys-dv-none {
-  color: #5b6470;
+  color: var(--ys-subtle, #5b6470);
   border-style: dashed;
   padding: 8px;
 }
@@ -65,7 +65,7 @@
   white-space: nowrap;
 }
 .ys-dv-rule small {
-  color: #5b6470;
+  color: var(--ys-subtle, #5b6470);
 }
 .ys-dv-form {
   display: flex;
@@ -76,7 +76,7 @@
   display: flex;
   flex-direction: column;
   gap: 3px;
-  color: #5b6470;
+  color: var(--ys-subtle, #5b6470);
 }
 .ys-dv-form fieldset {
   display: flex;
@@ -84,18 +84,18 @@
   gap: 4px;
   margin: 0;
   padding: 6px 8px;
-  border: 1px solid #d0d4da;
+  border: 1px solid var(--ys-border, #d0d4da);
   border-radius: 4px;
 }
 .ys-dv-form fieldset legend {
   padding: 0 4px;
-  color: #5b6470;
+  color: var(--ys-subtle, #5b6470);
 }
 .ys-dv-form fieldset label {
   flex-direction: row;
   align-items: center;
   gap: 6px;
-  color: #1f2328;
+  color: var(--ys-ink, #1f2328);
 }
 .ys-dv-form input:not([type='radio']),
 .ys-dv-form select {
@@ -104,9 +104,9 @@
   width: 100%;
   padding: 0 8px;
   font: inherit;
-  color: #1f2328;
-  background: #fff;
-  border: 1px solid #d0d4da;
+  color: var(--ys-ink, #1f2328);
+  background: var(--ys-bg, #fff);
+  border: 1px solid var(--ys-border, #d0d4da);
   border-radius: 4px;
 }
 .ys-dv-row {
@@ -116,18 +116,18 @@
 }
 .ys-dv-problem {
   margin: 0;
-  color: #c5221f;
+  color: var(--ys-danger, #c5221f);
 }
 .xyne-sheets .ys-dv-form button {
   height: 28px;
   padding: 0 12px;
-  border: 1px solid #d0d4da;
-  background: #fff;
+  border: 1px solid var(--ys-border, #d0d4da);
+  background: var(--ys-bg, #fff);
 }
 .xyne-sheets .ys-dv-form button.ys-dv-primary {
-  color: #fff;
-  background: #1a73e8;
-  border-color: #1a73e8;
+  color: var(--ys-on-primary, #fff);
+  background: var(--ys-primary, #1a73e8);
+  border-color: var(--ys-primary, #1a73e8);
 }
 .xyne-sheets .ys-dv-box,
 .xyne-sheets .ys-dv-arrow {
@@ -149,7 +149,7 @@
 .xyne-sheets .ys-dv-arrow:hover:not(:disabled),
 .xyne-sheets .ys-dv-box:focus-visible,
 .xyne-sheets .ys-dv-arrow:focus-visible {
-  background: rgba(26, 115, 232, 0.16);
+  background: var(--ys-primary-soft, rgba(26, 115, 232, 0.16));
   outline: none;
   box-shadow: none;
 }
@@ -162,8 +162,8 @@
   overflow-y: auto;
   list-style: none;
   font-size: 13px;
-  background: #fff;
-  border: 1px solid #d0d4da;
+  background: var(--ys-bg, #fff);
+  border: 1px solid var(--ys-border, #d0d4da);
   border-radius: 4px;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
 }
@@ -178,16 +178,16 @@
 }
 .ys-dv-options li[aria-selected='true'] button {
   font-weight: 600;
-  background: #e8f0fe;
+  background: var(--ys-primary-soft, #e8f0fe);
 }
 .ys-dv-options .ys-dv-clear {
   margin-top: 4px;
-  border-top: 1px solid #e3e5e8;
+  border-top: 1px solid var(--ys-line, #e3e5e8);
   padding-top: 4px;
 }
 .ys-dv-options .ys-dv-clear button,
 .ys-dv-options .ys-dv-none {
-  color: #5b6470;
+  color: var(--ys-subtle, #5b6470);
 }
 .ys-dv-options .ys-dv-none {
   padding: 4px 10px;

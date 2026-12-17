@@ -9,15 +9,15 @@
 .ys-thread {
   padding: 10px;
   font-size: 12px;
-  color: #1f2328;
-  background: #fff;
-  border: 1px solid #d0d4da;
+  color: var(--ys-ink, #1f2328);
+  background: var(--ys-bg, #fff);
+  border: 1px solid var(--ys-border, #d0d4da);
   border-radius: 6px;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.16);
   cursor: default;
 }
 .ys-thread-resolved {
-  background: #f6f7f9;
+  background: var(--ys-surface, #f6f7f9);
 }
 .ys-thread-state {
   margin-bottom: 6px;
@@ -25,7 +25,7 @@
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: #188038;
+  color: var(--ys-success, #188038);
 }
 .ys-thread ol {
   display: flex;
@@ -48,8 +48,8 @@
   justify-content: center;
   font-size: 11px;
   font-weight: 600;
-  color: #fff;
-  background: #5b6470;
+  color: var(--ys-on-primary, #fff);
+  background: var(--ys-subtle, #5b6470);
   border-radius: 50%;
 }
 .ys-thread-body {
@@ -63,13 +63,13 @@
 }
 .ys-thread-meta time {
   flex: 1;
-  color: #5b6470;
+  color: var(--ys-subtle, #5b6470);
 }
 .xyne-sheets .ys-thread-meta button {
   width: 18px;
   height: 18px;
   padding: 0;
-  color: #5b6470;
+  color: var(--ys-subtle, #5b6470);
 }
 .ys-thread p {
   margin: 2px 0 0;
@@ -83,8 +83,8 @@
   padding: 6px 8px;
   font: inherit;
   color: inherit;
-  background: #fff;
-  border: 1px solid #d0d4da;
+  background: var(--ys-bg, #fff);
+  border: 1px solid var(--ys-border, #d0d4da);
   border-radius: 4px;
   resize: vertical;
 }
@@ -97,17 +97,17 @@
 .xyne-sheets .ys-thread-actions button {
   height: 26px;
   padding: 0 10px;
-  background: #fff;
-  border: 1px solid #d0d4da;
+  background: var(--ys-bg, #fff);
+  border: 1px solid var(--ys-border, #d0d4da);
 }
 .xyne-sheets .ys-thread-actions button.ys-thread-primary {
-  color: #fff;
-  background: #1a73e8;
-  border-color: #1a73e8;
+  color: var(--ys-on-primary, #fff);
+  background: var(--ys-primary, #1a73e8);
+  border-color: var(--ys-primary, #1a73e8);
 }
 .xyne-sheets .ys-thread-actions button.ys-thread-danger {
   margin-left: auto;
-  color: #c5221f;
+  color: var(--ys-danger, #c5221f);
   border-color: transparent;
   background: none;
 }
@@ -120,8 +120,8 @@
   padding: 12px;
   overflow-y: auto;
   font-size: 12px;
-  background: #f6f7f9;
-  border-left: 1px solid #d0d4da;
+  background: var(--ys-surface, #f6f7f9);
+  border-left: 1px solid var(--ys-border, #d0d4da);
 }
 .ys-comments header {
   display: flex;
@@ -136,7 +136,7 @@
 }
 .ys-comments-none {
   margin: 0;
-  color: #5b6470;
+  color: var(--ys-subtle, #5b6470);
 }
 .ys-comments-item .ys-thread {
   box-shadow: none;
@@ -146,5 +146,5 @@
   margin-bottom: 4px;
   padding: 0 6px;
   font-weight: 600;
-  color: #1a73e8;
+  color: var(--ys-primary, #1a73e8);
 }

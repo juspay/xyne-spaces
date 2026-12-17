@@ -37,7 +37,7 @@
   align-items: center;
   gap: 6px;
   padding: 3px 4px 3px 8px;
-  background: #fff;
+  background: var(--ys-bg, #fff);
   border: 1px solid var(--ys-border);
   border-radius: 6px;
 }
@@ -56,7 +56,7 @@
   height: 24px;
   border: 1px solid var(--ys-border);
   border-radius: 4px;
-  background: #fff;
+  background: var(--ys-bg, #fff);
   max-width: 120px;
 }
 .ys-pivot .ys-add-field {
@@ -78,6 +78,6 @@
   gap: 6px;
 }
 .xyne-sheets button.ys-danger {
-  color: #c5221f;
+  color: var(--ys-danger, #c5221f);
   align-self: flex-start;
 }

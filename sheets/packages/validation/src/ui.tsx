@@ -264,7 +264,7 @@ export const validationFeature: UiFeature = {
   },
   commands({ state }) {
     const [open, setOpen] = state('validation.open', false)
-    return [{ menu: 'Data', label: 'Data validation', checked: open, run: () => setOpen(!open) }]
+    return [{ menu: 'Data', label: 'Data validation', icon: 'validation', checked: open, run: () => setOpen(!open) }]
   },
   panel({ wb, sheetId, range, readOnly, state }) {
     const [open, setOpen] = state('validation.open', false)

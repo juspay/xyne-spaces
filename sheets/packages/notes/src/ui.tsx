@@ -6,7 +6,7 @@ import './notes.css'
 export const notesFeature: UiFeature = {
   id: 'notes',
   commands(ctx) {
-    return inMenu('Insert', this.menu!(ctx))
+    return inMenu('Insert', this.menu!(ctx)).map((c) => ({ ...c, icon: 'note' as const }))
   },
   menu({ wb, sheetId, active, readOnly }) {
     if (readOnly) return []

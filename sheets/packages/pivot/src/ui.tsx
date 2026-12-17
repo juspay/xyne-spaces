@@ -153,7 +153,7 @@ export const pivotFeature: UiFeature = {
       </button>
     )
   },
-  commands: (ctx) => [{ menu: 'Insert', label: 'Pivot table', disabled: ctx.readOnly, run: () => createPivot(ctx) }],
+  commands: (ctx) => [{ menu: 'Insert', label: 'Pivot table', icon: 'pivot', disabled: ctx.readOnly, run: () => createPivot(ctx) }],
   panel({ wb, sheetId, active, readOnly }) {
     const pivots = wb.use(Pivots)
     const id = pivots.at(sheetId, active.row, active.col)

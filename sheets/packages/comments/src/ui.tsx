@@ -168,7 +168,8 @@ export const commentsFeature: UiFeature = {
   },
   commands(ctx) {
     const [open, setOpen] = ctx.state('comments.open', false)
-    return [...inMenu('Insert', this.menu!(ctx)), { menu: 'View', label: 'Comments', checked: open, run: () => setOpen(!open) }]
+    const badge = ctx.wb.use(Comments).list(ctx.sheetId).filter((t) => !t.resolved).length
+    return [...inMenu('Insert', this.menu!(ctx)), { menu: 'View', label: 'Comments', icon: 'comment', badge, checked: open, run: () => setOpen(!open) }]
   },
   menu({ sheetId, active, readOnly, state }) {
     if (readOnly) return []

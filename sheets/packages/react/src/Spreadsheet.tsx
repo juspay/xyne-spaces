@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { colToLetters, formatA1, formatA1Range, formatGeneral, isError, parseA1Range, quoteSheetName, type Scalar } from '@xyne-sheets/core'
 import { Names, type Presence, type Workbook } from '@xyne-sheets/model'
-import type { Command, FeatureContext, UiFeature } from './feature'
+import type { Command, FeatureContext, MenuItem, UiFeature } from './feature'
 import { Icon } from './icons'
 import { formattingFeature } from './features/formatting'
 import { findFeature } from './features/find'
 import { cleanupFeature, freezeFeature, hideFeature, mergeFeature, sortFeature, structureFeature } from './features/grid'
-import { gridGeometry } from './render'
+import { gridGeometry, type Theme } from './render'
 import { Grid, cellSelection, selectionRange, type EditState, type GridHandle, type Selection } from './Grid'
 
 const ANONYMOUS = { id: 'anonymous', name: 'Anonymous' }
@@ -31,13 +31,42 @@ export interface SpreadsheetProps {
   features?: UiFeature[]
   /** Who is using the sheet: a stable id and a display name from the host application. */
   user?: { id: string; name: string }
+  /** Colours and font of the grid's canvas. */
+  theme?: Theme
+  /** Asks before a sheet is deleted. Defaults to `window.confirm`. */
+  confirm?: (message: string) => boolean | Promise<boolean>
+  /**
+   * The host draws the title row, toolbar, formula bar, tabs and right-click menu itself: the built-in ones are
+   * left out and this is called on every render with what they would have used. Grid, panels and layers stay.
+   */
+  chrome?: (shell: Shell) => { top?: ReactNode; bottom?: ReactNode }
+}
+
+/** What the built-in chrome uses, for a host that draws its own. */
+export interface Shell {
+  ctx: FeatureContext
+  /** The menu bar's commands by menu, undo and redo included. Each gives focus back to the grid. */
+  menus: { name: string; items: Command[] }[]
+  /** Right-click entries for the selection. */
+  menuItems: MenuItem[]
+  /** Where the last right-click was, in viewport coordinates, until the host calls `closeMenu`. */
+  menuAt: { x: number; y: number } | null
+  closeMenu(): void
+  formula: { value: string; readOnly: boolean; onFocus(): void; onChange(text: string): void; onKeyDown(e: KeyboardEvent<HTMLInputElement>): void }
+  /** The selection in A1 text. */
+  address: string
+  /** Go to an address or defined name; an unknown name names the selection. False when the text is neither. */
+  jump(text: string): boolean
+  /** Sum, average and count of the selection, or null for one cell. */
+  summary: string | null
+  error: string | null
 }
 
 /**
  * The spreadsheet shell for one workbook: grid, formula bar, sheet tabs and status bar.
  * Everything else is contributed by `features`. Collaboration, persistence and auth are the host's concern.
  */
-export function Spreadsheet({ workbook: wb, presence, readOnly = false, status, title = 'workbook', onTitleChange, features = gridFeatures, user = ANONYMOUS }: SpreadsheetProps) {
+export function Spreadsheet({ workbook: wb, presence, readOnly = false, status, title = 'workbook', onTitleChange, features = gridFeatures, user = ANONYMOUS, theme, confirm = (m) => window.confirm(m), chrome }: SpreadsheetProps) {
   const [, bump] = useReducer((n: number) => n + 1, 0)
   const [sheetId, setSheetId] = useState(() => wb.sheetIds[0] ?? '')
   const [selections, setSelections] = useState<Record<string, Selection>>({})
@@ -46,6 +75,7 @@ export function Spreadsheet({ workbook: wb, presence, readOnly = false, status, 
   const [titling, setTitling] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [uiState, setUiState] = useState<Record<string, unknown>>({})
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null)
   const grid = useRef<GridHandle>(null)
 
   useEffect(() => wb.subscribe(bump), [wb])
@@ -121,7 +151,114 @@ export function Spreadsheet({ workbook: wb, presence, readOnly = false, status, 
     .filter((m) => m.items.length > 0)
     .map((m) => ({ ...m, items: m.items.map((c) => ({ ...c, run: () => (c.run(), grid.current?.focus()) })) }))
 
+  const jump = (text: string): boolean => {
+    let r = parseA1Range(text.trim())
+    if (!r) {
+      // Not an address: a defined name. Jump to it if it exists, otherwise name the selection.
+      const name = text.trim()
+      if (!/^[A-Za-z_][A-Za-z0-9_.]*$/.test(name)) return false
+      const names = wb.use(Names)
+      const known = names.list().find((n) => n.name.toLowerCase() === name.toLowerCase())
+      if (!known) {
+        if (readOnly) return false
+        const abs = (row: number, col: number) => `$${colToLetters(col)}$${row + 1}`
+        names.set(name, `${quoteSheetName(wb.sheetName(activeId) ?? '')}!${abs(range.r1, range.c1)}${range.r1 === range.r2 && range.c1 === range.c2 ? '' : `:${abs(range.r2, range.c2)}`}`, activeId)
+        grid.current?.focus()
+        return true
+      }
+      const m = /^(?:(.+)!)?([^!]+)$/.exec(known.formula)
+      const target = m ? parseA1Range(m[2]!.replace(/\$/g, '')) : null
+      if (!m || !target) return false
+      const sheet = m[1] === undefined ? activeId : wb.sheetIdByName(m[1].replace(/^'|'$/g, '').replace(/''/g, "'"))
+      if (sheet === undefined) return false
+      if (sheet !== activeId) {
+        setSheetId(sheet)
+        setSelections((all) => ({ ...all, [sheet]: { active: { row: target.r1, col: target.c1 }, anchor: { row: target.r1, col: target.c1 }, focus: { row: target.r2, col: target.c2 } } }))
+        return true
+      }
+      r = target
+    }
+    if (!readOnly) wb.ensureSize(activeId, r.r2 + 1, r.c2 + 1)
+    setSelection({ active: { row: r.r1, col: r.c1 }, anchor: { row: r.r1, col: r.c1 }, focus: { row: r.r2, col: r.c2 } })
+    grid.current?.reveal(r.r1, r.c1)
+    grid.current?.focus()
+    return true
+  }
+
+  const formula: Shell['formula'] = {
+    value: barText,
+    readOnly: readOnly || derived,
+    onFocus: () => {
+      if (!edit && !readOnly && !derived) setEdit({ row, col, text: wb.getInput(activeId, row, col) })
+    },
+    onChange: (text) => setEdit({ row: edit?.row ?? row, col: edit?.col ?? col, text }),
+    onKeyDown: (e) => {
+      if (e.key === 'Enter') (grid.current?.commitEdit('down'), e.preventDefault())
+      else if (e.key === 'Tab') (grid.current?.commitEdit('right'), e.preventDefault())
+      else if (e.key === 'Escape') (grid.current?.cancelEdit(), e.preventDefault())
+    },
+  }
+  const removeSheet = async (id: string) => {
+    if (await confirm(`Delete "${wb.sheetName(id)}"? You can undo this.`)) wb.removeSheet(id)
+  }
+  const menuItems = features.flatMap((f) => f.menu?.(ctx) ?? [])
+
   if (!activeId) return <div className="xyne-sheets ys-empty">This workbook has no sheets yet.</div>
+
+  const body = (
+    <div className="ys-body">
+      <Grid
+        ref={grid}
+        key={activeId}
+        wb={wb}
+        sheetId={activeId}
+        selection={selection}
+        onSelect={setSelection}
+        edit={edit}
+        onEdit={setEdit}
+        presence={presence}
+        readOnly={readOnly}
+        menu={menuItems}
+        onShortcut={(key, shift) => features.some((f) => f.shortcut?.(key, shift, ctx) ?? false)}
+        painters={features.flatMap((f) => (f.paint ? [(g, view) => f.paint!(g, view, ctx)] : []))}
+        onReject={setError}
+        theme={theme}
+        onMenu={chrome && setMenuAt}
+      >
+        {features.map((f) => {
+          const node = f.layer?.(ctx, gridGeometry(wb, activeId))
+          return node ? <div key={f.id}>{node}</div> : null
+        })}
+      </Grid>
+      {panel}
+    </div>
+  )
+
+  if (chrome) {
+    const shell: Shell = {
+      ctx,
+      menus,
+      menuItems: menuItems.map((m) => ({ ...m, run: () => (m.run(), grid.current?.focus()) })),
+      menuAt,
+      closeMenu: () => setMenuAt(null),
+      formula,
+      address: formatA1Range(range),
+      jump,
+      summary,
+      error,
+    }
+    const { top, bottom } = chrome(shell)
+    // The host's chrome sits outside `.xyne-sheets` so this package's button and input rules do not reach it.
+    return (
+      <>
+        {top}
+        <div className="xyne-sheets" style={{ flex: '1 1 0', minHeight: 0 }}>
+          {body}
+        </div>
+        {bottom}
+      </>
+    )
+  }
 
   return (
     <div className="xyne-sheets">
@@ -214,39 +351,7 @@ export function Spreadsheet({ workbook: wb, presence, readOnly = false, status, 
       <div className="ys-formula">
         <NameBox
           value={formatA1Range(range)}
-          onJump={(text) => {
-            let r = parseA1Range(text.trim())
-            if (!r) {
-              // Not an address: a defined name. Jump to it if it exists, otherwise name the selection.
-              const name = text.trim()
-              if (!/^[A-Za-z_][A-Za-z0-9_.]*$/.test(name)) return false
-              const names = wb.use(Names)
-              const known = names.list().find((n) => n.name.toLowerCase() === name.toLowerCase())
-              if (!known) {
-                if (readOnly) return false
-                const abs = (row: number, col: number) => `$${colToLetters(col)}$${row + 1}`
-                names.set(name, `${quoteSheetName(wb.sheetName(activeId) ?? '')}!${abs(range.r1, range.c1)}${range.r1 === range.r2 && range.c1 === range.c2 ? '' : `:${abs(range.r2, range.c2)}`}`, activeId)
-                grid.current?.focus()
-                return true
-              }
-              const m = /^(?:(.+)!)?([^!]+)$/.exec(known.formula)
-              const target = m ? parseA1Range(m[2]!.replace(/\$/g, '')) : null
-              if (!m || !target) return false
-              const sheet = m[1] === undefined ? activeId : wb.sheetIdByName(m[1].replace(/^'|'$/g, '').replace(/''/g, "'"))
-              if (sheet === undefined) return false
-              if (sheet !== activeId) {
-                setSheetId(sheet)
-                setSelections((all) => ({ ...all, [sheet]: { active: { row: target.r1, col: target.c1 }, anchor: { row: target.r1, col: target.c1 }, focus: { row: target.r2, col: target.c2 } } }))
-                return true
-              }
-              r = target
-            }
-            if (!readOnly) wb.ensureSize(activeId, r.r2 + 1, r.c2 + 1)
-            setSelection({ active: { row: r.r1, col: r.c1 }, anchor: { row: r.r1, col: r.c1 }, focus: { row: r.r2, col: r.c2 } })
-            grid.current?.reveal(r.r1, r.c1)
-            grid.current?.focus()
-            return true
-          }}
+          onJump={jump}
         />
         <span className="ys-fx">fx</span>
         <input
@@ -254,44 +359,15 @@ export function Spreadsheet({ workbook: wb, presence, readOnly = false, status, 
           data-xyne-sheets="formula-input"
           aria-label="Formula bar"
           spellCheck={false}
-          readOnly={readOnly || derived}
-          value={barText}
-          onFocus={() => {
-            if (!edit && !readOnly && !derived) setEdit({ row, col, text: wb.getInput(activeId, row, col) })
-          }}
-          onChange={(e) => setEdit({ row: edit?.row ?? row, col: edit?.col ?? col, text: e.target.value })}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') (grid.current?.commitEdit('down'), e.preventDefault())
-            else if (e.key === 'Tab') (grid.current?.commitEdit('right'), e.preventDefault())
-            else if (e.key === 'Escape') (grid.current?.cancelEdit(), e.preventDefault())
-          }}
+          readOnly={formula.readOnly}
+          value={formula.value}
+          onFocus={formula.onFocus}
+          onChange={(e) => formula.onChange(e.target.value)}
+          onKeyDown={formula.onKeyDown}
         />
       </div>
 
-      <div className="ys-body">
-      <Grid
-        ref={grid}
-        key={activeId}
-        wb={wb}
-        sheetId={activeId}
-        selection={selection}
-        onSelect={setSelection}
-        edit={edit}
-        onEdit={setEdit}
-        presence={presence}
-        readOnly={readOnly}
-        menu={features.flatMap((f) => f.menu?.(ctx) ?? [])}
-        onShortcut={(key, shift) => features.some((f) => f.shortcut?.(key, shift, ctx) ?? false)}
-        painters={features.flatMap((f) => (f.paint ? [(g, view) => f.paint!(g, view, ctx)] : []))}
-        onReject={setError}
-      >
-        {features.map((f) => {
-          const node = f.layer?.(ctx, gridGeometry(wb, activeId))
-          return node ? <div key={f.id}>{node}</div> : null
-        })}
-      </Grid>
-      {panel}
-      </div>
+      {body}
 
       <div className="ys-footer">
         <div className="ys-tabs" role="tablist">
@@ -319,7 +395,7 @@ export function Spreadsheet({ workbook: wb, presence, readOnly = false, status, 
                     title="Delete sheet"
                     onClick={(e) => {
                       e.stopPropagation()
-                      if (window.confirm(`Delete "${wb.sheetName(id)}"? You can undo this.`)) wb.removeSheet(id)
+                      void removeSheet(id)
                     }}
                   >
                     ×

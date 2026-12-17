@@ -23,6 +23,8 @@ export interface Theme {
   accent: string
   selectionFill: string
   error: string
+  /** Font family for cells and headers; a cell's own font goes in front of it. */
+  font: string
 }
 
 export const LIGHT: Theme = {
@@ -36,6 +38,7 @@ export const LIGHT: Theme = {
   accent: '#1a73e8',
   selectionFill: 'rgba(26,115,232,0.10)',
   error: '#c5221f',
+  font: FONT_FAMILY,
 }
 
 export interface Frame {
@@ -53,6 +56,8 @@ export interface Frame {
   editing: { row: number; col: number } | null
   /** Marching outline while dragging the fill handle. */
   fillPreview: RangePos | null
+  /** Dashed outline around the range on the clipboard, until it is pasted (cut) or dismissed. */
+  copied?: RangePos | null
   peers: Peer[]
   theme: Theme
   /** Extra drawing by features, called once per pane after its cells are painted. */
@@ -111,14 +116,22 @@ export function indexAt(offsets: Float64Array, x: number): number {
   return lo
 }
 
+/** Dark text on a light peer colour, white on a dark one. Only #rrggbb is measured. */
+function textOn(color: string): string {
+  const m = /^#([0-9a-f]{6})$/i.exec(color)
+  if (!m) return '#fff'
+  const n = parseInt(m[1]!, 16)
+  return 0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255) > 160 ? '#1f2328' : '#fff'
+}
+
 export function headerWidth(rowCount: number): number {
   return Math.max(46, String(rowCount).length * 8 + 18)
 }
 
-function fontOf(style: CellStyle | undefined): string {
-  if (!style || (!style.bold && !style.italic && !style.fontSize && !style.fontFamily)) return FONT
+function fontOf(style: CellStyle | undefined, family: string): string {
+  if (!style || (!style.bold && !style.italic && !style.fontSize && !style.fontFamily)) return `13px ${family}`
   const size = style.fontSize ? Math.round((style.fontSize * 4) / 3) : 13
-  return `${style.italic ? 'italic ' : ''}${style.bold ? '600 ' : ''}${size}px ${style.fontFamily ? `"${style.fontFamily}", ` : ''}${FONT_FAMILY}`
+  return `${style.italic ? 'italic ' : ''}${style.bold ? '600 ' : ''}${size}px ${style.fontFamily ? `"${style.fontFamily}", ` : ''}${family}`
 }
 
 function wrapLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
@@ -260,7 +273,7 @@ export function drawFrame(ctx: CanvasRenderingContext2D, f: Frame): void {
     const formatted = formatValueEx(value, style?.numFmt, { date1904 })
     const text = formatted.text
     if (text === '') continue
-    ctx.font = fontOf(style)
+    ctx.font = fontOf(style, theme.font)
     const align = style?.align ?? (typeof value === 'number' ? 'right' : typeof value === 'boolean' || isError(value) ? 'center' : 'left')
     ctx.fillStyle = isError(value) ? theme.error : (style?.color ?? formatted.color ?? theme.text)
 
@@ -319,13 +332,13 @@ export function drawFrame(ctx: CanvasRenderingContext2D, f: Frame): void {
     ctx.strokeStyle = p.user.color
     ctx.lineWidth = 2
     ctx.strokeRect(Math.round(b.x), Math.round(b.y), Math.round(b.w) - 1, Math.round(b.h) - 1)
-    ctx.font = '11px ' + FONT_FAMILY
+    ctx.font = '11px ' + theme.font
     const label = p.user.name
     const lw = ctx.measureText(label).width + 8
     const ly = b.y - 16 < py ? b.y + b.h : b.y - 16
     ctx.fillStyle = p.user.color
     ctx.fillRect(Math.round(b.x) - 1, Math.round(ly), lw, 16)
-    ctx.fillStyle = '#fff'
+    ctx.fillStyle = textOn(p.user.color)
     ctx.fillText(label, Math.round(b.x) + 3, Math.round(ly) + 8)
   }
 
@@ -345,20 +358,37 @@ export function drawFrame(ctx: CanvasRenderingContext2D, f: Frame): void {
     ctx.fillRect(sel.x, sel.y, sel.w, sel.h)
     ctx.restore()
   }
+  const c = f.copied
+  // The copied range's dashed outline stands in for the selection border when they are the same range.
+  const copiedIsSel = !!c && c.r1 === f.selection.r1 && c.r2 === f.selection.r2 && c.c1 === f.selection.c1 && c.c2 === f.selection.c2
   ctx.strokeStyle = theme.accent
   ctx.lineWidth = 2
-  ctx.strokeRect(Math.round(sel.x), Math.round(sel.y), Math.round(sel.w) - 1, Math.round(sel.h) - 1)
-  // Fill handle.
-  ctx.fillStyle = theme.accent
-  ctx.fillRect(Math.round(sel.x + sel.w) - 5, Math.round(sel.y + sel.h) - 5, 7, 7)
-  ctx.strokeStyle = theme.bg
-  ctx.lineWidth = 1
-  ctx.strokeRect(Math.round(sel.x + sel.w) - 5.5, Math.round(sel.y + sel.h) - 5.5, 8, 8)
+  if (!copiedIsSel) ctx.strokeRect(Math.round(sel.x), Math.round(sel.y), Math.round(sel.w) - 1, Math.round(sel.h) - 1)
+  else if (!single) {
+    const act = rect(covered.get(f.active.row * nCols + f.active.col) ?? { r1: f.active.row, c1: f.active.col, r2: f.active.row, c2: f.active.col })
+    ctx.strokeRect(Math.round(act.x), Math.round(act.y), Math.round(act.w) - 1, Math.round(act.h) - 1)
+  }
+  // Fill handle. Hidden while editing: it peeks out under an editor wider than the cell.
+  if (!f.editing) {
+    ctx.fillStyle = theme.accent
+    ctx.fillRect(Math.round(sel.x + sel.w) - 5, Math.round(sel.y + sel.h) - 5, 7, 7)
+    ctx.strokeStyle = theme.bg
+    ctx.lineWidth = 1
+    ctx.strokeRect(Math.round(sel.x + sel.w) - 5.5, Math.round(sel.y + sel.h) - 5.5, 8, 8)
+  }
   if (f.fillPreview) {
     const b = rect(f.fillPreview)
     ctx.strokeStyle = theme.accent
     ctx.setLineDash([4, 3])
     ctx.strokeRect(Math.round(b.x) + 0.5, Math.round(b.y) + 0.5, Math.round(b.w) - 2, Math.round(b.h) - 2)
+    ctx.setLineDash([])
+  }
+  if (f.copied) {
+    const b = rect(f.copied)
+    ctx.strokeStyle = theme.accent
+    ctx.lineWidth = 2
+    ctx.setLineDash([6, 4])
+    ctx.strokeRect(Math.round(b.x), Math.round(b.y), Math.round(b.w) - 1, Math.round(b.h) - 1)
     ctx.setLineDash([])
   }
   ctx.restore()
@@ -370,7 +400,7 @@ export function drawFrame(ctx: CanvasRenderingContext2D, f: Frame): void {
   if (fr > 0 && fc > 0) pane(0, 0, headerW, HEADER_H, fw, fh, 0, fr - 1, 0, fc - 1)
 
   // Headers, painted last so cells scroll underneath them.
-  ctx.font = '12px ' + FONT_FAMILY
+  ctx.font = '12px ' + theme.font
   ctx.textBaseline = 'middle'
   ctx.fillStyle = theme.headerBg
   ctx.fillRect(0, 0, width, HEADER_H)

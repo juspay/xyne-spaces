@@ -19,6 +19,7 @@ const PATHS = {
   clear: 'M5 4.5h10M10 4.5v5M7.5 16.5h5M13 11l4 4M17 11l-4 4',
   upload: 'M10 13V4M6.5 7.5 10 4l3.5 3.5M4 13v3.5h12V13',
   download: 'M10 4v9M6.5 9.5 10 13l3.5-3.5M4 13v3.5h12V13',
+  note: 'M4.5 3.5h11v8l-5 5h-6zM15.5 11.5h-5v5',
 } as const
 
 export type IconName = keyof typeof PATHS

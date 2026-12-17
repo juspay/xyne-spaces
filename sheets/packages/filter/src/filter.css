@@ -12,14 +12,14 @@
 }
 .xyne-sheets .ys-filter-button:hover:not(:disabled),
 .xyne-sheets .ys-filter-button:focus-visible {
-  background: rgba(26, 115, 232, 0.16);
+  background: var(--ys-primary-soft, rgba(26, 115, 232, 0.16));
   outline: none;
   box-shadow: none;
 }
 .ys-filter-status {
   margin-left: 4px;
   font-size: 12px;
-  color: #188038;
+  color: var(--ys-success, #188038);
   white-space: nowrap;
 }
 .ys-filter-pop {
@@ -33,9 +33,9 @@
   width: 250px;
   padding: 10px;
   font-size: 12px;
-  color: #1f2328;
-  background: #fff;
-  border: 1px solid #d0d4da;
+  color: var(--ys-ink, #1f2328);
+  background: var(--ys-bg, #fff);
+  border: 1px solid var(--ys-border, #d0d4da);
   border-radius: 6px;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
   cursor: default;
@@ -50,7 +50,7 @@
   flex-direction: column;
   gap: 4px;
   font-weight: 600;
-  color: #5b6470;
+  color: var(--ys-subtle, #5b6470);
 }
 .ys-filter-menu button,
 .ys-filter-menu select,
@@ -59,8 +59,8 @@
   padding: 0 8px;
   font: inherit;
   color: inherit;
-  background: #fff;
-  border: 1px solid #d0d4da;
+  background: var(--ys-bg, #fff);
+  border: 1px solid var(--ys-border, #d0d4da);
   border-radius: 4px;
 }
 .ys-filter-menu input:not([type='checkbox']) {
@@ -72,10 +72,10 @@
   white-space: nowrap;
 }
 .ys-filter-menu button:hover:not(:disabled) {
-  background: #f1f3f5;
+  background: var(--ys-surface, #f1f3f5);
 }
 .ys-filter-menu button:disabled {
-  color: #9aa3ad;
+  color: var(--ys-faint, #9aa3ad);
   cursor: default;
 }
 .ys-filter-values {
@@ -83,7 +83,7 @@
   flex-direction: column;
   max-height: 180px;
   overflow-y: auto;
-  border: 1px solid #e3e5e8;
+  border: 1px solid var(--ys-line, #e3e5e8);
   border-radius: 4px;
   padding: 4px;
 }
@@ -95,7 +95,7 @@
   border-radius: 3px;
 }
 .ys-filter-values label:hover {
-  background: #f1f3f5;
+  background: var(--ys-surface, #f1f3f5);
 }
 .ys-filter-values label span:first-of-type {
   flex: 1;
@@ -105,12 +105,12 @@
 }
 .ys-filter-count,
 .ys-filter-none {
-  color: #5b6470;
+  color: var(--ys-subtle, #5b6470);
 }
 .ys-filter-none {
   padding: 6px 4px;
 }
 .ys-filter-foot span {
   flex: 1;
-  color: #5b6470;
+  color: var(--ys-subtle, #5b6470);
 }

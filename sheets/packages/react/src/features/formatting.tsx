@@ -3,7 +3,7 @@ import { Formatting, type BorderChoice, type StylePatch } from '@xyne-sheets/mod
 import type { FeatureContext, UiFeature } from '../feature'
 import { Icon } from '../icons'
 
-const NUMBER_FORMATS: [label: string, code: string][] = [
+export const NUMBER_FORMATS: [label: string, code: string][] = [
   ['Automatic', ''],
   ['Number', '#,##0.00'],
   ['Percent', '0.00%'],
@@ -15,8 +15,8 @@ const NUMBER_FORMATS: [label: string, code: string][] = [
   ['Plain text', '@'],
 ]
 
-const FONT_SIZES = [8, 9, 10, 11, 12, 14, 18, 24, 36]
-const BORDERS: [BorderChoice, string][] = [
+export const FONT_SIZES = [8, 9, 10, 11, 12, 14, 18, 24, 36]
+export const BORDERS: [BorderChoice, string][] = [
   ['all', 'All borders'],
   ['outer', 'Outer borders'],
   ['inner', 'Inner borders'],
