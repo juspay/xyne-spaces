@@ -24,6 +24,7 @@ import { EmailChannelPreferenceRepository } from '@/database/repositories/emailC
 import { ExternalSourcePlatform } from '@/integrations/core/types';
 import { config as appConfig } from '@/config/env';
 import { gmailGatewayAdapter } from './gmailGateway';
+import { gmailRootUrlOption, googleOAuthEndpointsOption } from './googleApiEndpoints';
 import type { OutgoingAttachment } from '@/integrations/core/baseMailReplySender';
 import { buildGmailRaw, sendSealedGmailRaw, workspaceIdOfSource, type MailText } from '@/services/email/sealedMail';
 
@@ -134,15 +135,6 @@ interface NewEmailParams {
 
 
 // ─── Service ────────────────────────────────────────────────────────────────
-
-/**
- * The Gmail API root when GMAIL_API_BASE_URL sets one (the test stack's Desk mock
- * server); otherwise nothing, and googleapis uses Google's own.
- */
-function gmailRootUrlOption(): { rootUrl?: string } {
-  const base = appConfig.google.gmailApiBaseUrl;
-  return base ? { rootUrl: base.endsWith('/') ? base : `${base}/` } : {};
-}
 
 export class GoogleService {
   private readonly oauth2Client: OAuth2Client;
@@ -1246,6 +1238,7 @@ export class GoogleService {
       clientSecret: appConfig.email.clientSecret,
       redirectUri: appConfig.email.redirectUri,
       transporterOptions: { adapter: gmailGatewayAdapter },
+      ...googleOAuthEndpointsOption(),
     }) as unknown as OAuth2Client;
 
     client.setCredentials({

@@ -37,8 +37,12 @@ services:
     environment:
       NO_PROXY: localhost,127.0.0.1,backend,dashboard,sync-engine,livekit,fake-gcs,desk-mock-server,ysweet,superposition,host.docker.internal
       no_proxy: localhost,127.0.0.1,backend,dashboard,sync-engine,livekit,fake-gcs,desk-mock-server,ysweet,superposition,host.docker.internal
-      # Desk mailboxes send through the fake Gmail API (desk-mock-server), never Google.
+      # Desk mailboxes connect, read and send through the fake Google (desk-mock-server):
+      # its OAuth pages and Gmail API. Poll mode: backend-worker reads new mail with the
+      # Gmail API, so no Pub/Sub is needed.
       GMAIL_API_BASE_URL: http://desk-mock-server:4010/
+      GOOGLE_OAUTH_BASE_URL: http://desk-mock-server:4010
+      GOOGLE_PUBSUB_DELIVERY_MODE: poll
       # The server_token of ysweet's test-only `y-sweet gen-auth` pair below.
       Y_SWEET_SERVER_TOKEN: AAAghMOh3hLgYRq6pZVKPW0HkdaDRpHUoRz3G3ECgkFxW7o
     healthcheck:
@@ -83,6 +87,36 @@ services:
     networks:
       default: null
     restart: 'no'
+  # The backend's worker process with only the Gmail poller on: it reads Desk mailboxes on
+  # the fake Gmail API (desk-mock-server) and ingests new mail like production poll mode.
+  backend-worker:
+    build:
+      context: .
+      dockerfile: apps/backend/Dockerfile.test
+    command: sh -c "pnpm exec dotenv -e .env.local -- sh -c 'NODE_ENV=test tsx src/worker.ts'"
+    container_name: ${COMPOSE_PROJECT_NAME:-xyne}-backend-worker
+    depends_on:
+      backend:
+        condition: service_healthy
+        required: true
+    env_file:
+      - path: ./apps/backend/.env.test
+        required: true
+    environment:
+      # As on production's generic worker: ingesting mail queues an email classification job,
+      # and that queue is set up only when this worker runs.
+      ENABLE_EMAIL_CLASSIFICATION_WORKER: 'true'
+      ENABLE_GMAIL_POLL_WORKER: 'true'
+      GMAIL_API_BASE_URL: http://desk-mock-server:4010/
+      GMAIL_POLL_CONCURRENCY: 20
+      # The shortest interval the backend accepts.
+      GMAIL_POLL_INTERVAL_SECONDS: 10
+      GOOGLE_OAUTH_BASE_URL: http://desk-mock-server:4010
+      GOOGLE_PUBSUB_DELIVERY_MODE: poll
+      NO_PROXY: localhost,127.0.0.1,backend,dashboard,sync-engine,livekit,fake-gcs,desk-mock-server,ysweet,superposition,host.docker.internal
+      no_proxy: localhost,127.0.0.1,backend,dashboard,sync-engine,livekit,fake-gcs,desk-mock-server,ysweet,superposition,host.docker.internal
+    networks:
+      default: null
   dashboard:
     build:
       context: .
