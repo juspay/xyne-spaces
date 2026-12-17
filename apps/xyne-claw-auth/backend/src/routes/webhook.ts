@@ -102,7 +102,7 @@ import {
   type ChainWorkflowEdge,
   type ChainWorkflowNode,
 } from "../lib/chain-workflow.js";
-import { persistBase64ChatAttachments } from "../services/chatAttachmentService.js";
+import { persistBase64ChatAttachments, type Base64Attachment } from "../services/chatAttachmentService.js";
 import { getSpacesUserWorkspaceId, getWorkspaceIdForUser } from "../lib/spaces-db.js";
 import { ensureUserExists, orgIdForSpacesUser, resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
 import { finalizeOrphanedRun } from "../services/orphan-run-finalizer.js";
@@ -3021,9 +3021,10 @@ async function forwardResult(
 async function persistCallbackAttachments(
   chatMessageId: string,
   uploaderUserId: string,
-  attachments: Array<{ fileName: string; mimeType: string; data: string }> | undefined,
+  attachments: Base64Attachment[] | undefined,
+  conversationId: string | null | undefined,
 ): Promise<Array<{ id: string; originalFilename: string; mimeType: string }>> {
-  return persistBase64ChatAttachments(chatMessageId, uploaderUserId, attachments);
+  return persistBase64ChatAttachments(chatMessageId, uploaderUserId, attachments, { conversationId });
 }
 
 /**
@@ -3108,7 +3109,7 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
     };
     /** Per-LLM-call series, stored verbatim (shape owned by xyne-claw's llm-turn-stats.ts). */
     llmCalls?: unknown;
-    attachments?: Array<{ fileName: string; mimeType: string; data: string }>;
+    attachments?: Base64Attachment[];
     pendingResponses?: Array<{ responseId: string; message: string }>;
     // Set when the worker called the suggest-goal tool. claw-auth renders a
     // one-click button below the agent's reply so the user can promote the
@@ -3661,7 +3662,7 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
         status: channelStatus === "completed" ? "completed" : "failed",
         ...(payload.reasoning ? { reasoning: payload.reasoning } : {}),
       })
-        .then((msg) => persistCallbackAttachments(msg.id, channelUserId, payload.attachments))
+        .then((msg) => persistCallbackAttachments(msg.id, channelUserId, payload.attachments, ctx.conversationId))
         .catch((e) => clog.warn(`[webhook/result] failed to save channel assistant ChatMessage session=${sessionId}: ${errMsg(e)}`));
     }
     // A silent run (an /experiment checker) records its result but never
@@ -3998,7 +3999,7 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
         // run-stream (interactive chat) path persists them, but this branch
         // silently dropped them, so pipeline/automation runs never showed
         // their reports (e.g. the error-pipeline RCA .html) as attachments.
-        .then(async (msg) => ({ msg, created: await persistCallbackAttachments(msg.id, runOwnerId, payload.attachments) }))
+        .then(async (msg) => ({ msg, created: await persistCallbackAttachments(msg.id, runOwnerId, payload.attachments, ctx.conversationId) }))
         .then(async ({ msg, created }) => {
           const delivered = await ingestDeliveredFiles(ctx, runOwnerId, msg.id, created);
           await publishThreadArtifactShare(ctx, delivered);
@@ -4086,7 +4087,7 @@ router.post("/result", requireRuntime, requireResultToken((req) => (req.body as 
       // Same as the forward branch: keep agent-produced files on the
       // transcript row (Spaces gets them as posted files, but the claw chat
       // UI reads chat_attachments).
-      .then(async (msg) => ({ msg, created: await persistCallbackAttachments(msg.id, runOwnerId, payload.attachments) }))
+      .then(async (msg) => ({ msg, created: await persistCallbackAttachments(msg.id, runOwnerId, payload.attachments, ctx.conversationId) }))
       .then(async ({ msg, created }) => {
         const delivered = await ingestDeliveredFiles(ctx, runOwnerId, msg.id, created);
         await publishThreadArtifactShare(ctx, delivered);

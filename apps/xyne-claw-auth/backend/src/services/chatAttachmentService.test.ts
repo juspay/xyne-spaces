@@ -1,0 +1,113 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const uploadFile = vi.fn(async () => undefined);
+const create = vi.fn(async (data: { originalFilename: string; mimeType: string }) => ({
+  id: `att-${data.originalFilename}`,
+  originalFilename: data.originalFilename,
+  mimeType: data.mimeType,
+}));
+const attachArtifactToApp = vi.fn();
+
+vi.mock("./storageService.js", () => ({ gcsService: { uploadFile } }));
+vi.mock("../repositories/chatAttachmentRepository.js", () => ({ chatAttachmentRepository: { create } }));
+vi.mock("../lib/artifact-app-session.js", () => ({ attachArtifactToApp }));
+vi.mock("../logger.js", () => ({
+  createLogger: () => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn() }),
+}));
+
+const { persistBase64ChatAttachments } = await import("./chatAttachmentService.js");
+
+const payload = Buffer.from(JSON.stringify({ title: "Hi" })).toString("base64");
+const manifest = { title: "Hi", entry: "/index.tsx", newApp: true };
+
+function savedMetadata(): unknown {
+  const [data] = create.mock.calls[0] as unknown as [Record<string, unknown>];
+  return data["metadata"];
+}
+
+describe("persistBase64ChatAttachments", () => {
+  beforeEach(() => {
+    uploadFile.mockClear();
+    create.mockClear();
+    attachArtifactToApp.mockReset();
+  });
+
+  it("keeps the app manifest and stamps the app it was saved to", async () => {
+    attachArtifactToApp.mockResolvedValue({ appId: "app-1", versionId: "ver-1", versionNumber: 1 });
+
+    await persistBase64ChatAttachments(
+      "msg-1",
+      "user-1",
+      [{ fileName: "artifact.json", mimeType: "application/json", data: payload, metadata: { reactArtifact: manifest } }],
+      { conversationId: "thread-1" },
+    );
+
+    expect(attachArtifactToApp).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: "thread-1", userId: "user-1", target: manifest }),
+    );
+    expect(savedMetadata()).toEqual({
+      reactArtifact: { ...manifest, appId: "app-1", versionId: "ver-1", versionNumber: 1 },
+    });
+  });
+
+  it("keeps the manifest unstamped when the app cannot be saved", async () => {
+    attachArtifactToApp.mockResolvedValue(null);
+
+    await persistBase64ChatAttachments(
+      "msg-1",
+      "user-1",
+      [{ fileName: "artifact.json", mimeType: "application/json", data: payload, metadata: { reactArtifact: manifest } }],
+      { conversationId: "thread-1" },
+    );
+
+    expect(savedMetadata()).toEqual({ reactArtifact: manifest });
+  });
+
+  it("does not save an app when no conversation context is given", async () => {
+    await persistBase64ChatAttachments("msg-1", "user-1", [
+      { fileName: "artifact.json", mimeType: "application/json", data: payload, metadata: { reactArtifact: manifest } },
+    ]);
+
+    expect(attachArtifactToApp).not.toHaveBeenCalled();
+    expect(savedMetadata()).toEqual({ reactArtifact: manifest });
+  });
+
+  it("stores no metadata for a plain file", async () => {
+    await persistBase64ChatAttachments(
+      "msg-1",
+      "user-1",
+      [{ fileName: "notes.txt", mimeType: "text/plain", data: payload }],
+      { conversationId: "thread-1" },
+    );
+
+    expect(attachArtifactToApp).not.toHaveBeenCalled();
+    expect(savedMetadata()).toBeUndefined();
+  });
+
+  it("ignores metadata that is not an object", async () => {
+    await persistBase64ChatAttachments(
+      "msg-1",
+      "user-1",
+      [{ fileName: "notes.txt", mimeType: "text/plain", data: payload, metadata: [] as unknown as Record<string, unknown> }],
+      { conversationId: "thread-1" },
+    );
+
+    expect(savedMetadata()).toBeUndefined();
+  });
+
+  it("still saves the next file when one fails", async () => {
+    attachArtifactToApp.mockRejectedValueOnce(new Error("boom"));
+
+    const saved = await persistBase64ChatAttachments(
+      "msg-1",
+      "user-1",
+      [
+        { fileName: "artifact.json", mimeType: "application/json", data: payload, metadata: { reactArtifact: manifest } },
+        { fileName: "notes.txt", mimeType: "text/plain", data: payload },
+      ],
+      { conversationId: "thread-1" },
+    );
+
+    expect(saved.map((row) => row.originalFilename)).toEqual(["notes.txt"]);
+  });
+});
