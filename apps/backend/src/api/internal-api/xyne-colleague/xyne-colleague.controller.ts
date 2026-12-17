@@ -3,7 +3,7 @@ import type { Response } from 'express';
 import { CallStatus } from '@xyne/shared';
 import { internalApi } from '@xyne/spec';
 import { ContractError, controller, stream } from '@/framework/api';
-import { repositories } from '@/database/repositories';
+import { findCallInItsWorkspace } from '@/bypassAcl/callServices';
 import { redisService } from '@/services/redisService';
 import { clawClient } from '@/automations/services/claw-client';
 import { config } from '@/config/env';
@@ -28,7 +28,7 @@ const unavailable = () => new ContractError(503, { success: false, error: 'Xyne 
 
 /** The call, 404 when there is none; 409 when it must be live and is not. */
 async function findCall(callId: string, live = true) {
-  const call = await repositories.calls.findByExternalId(callId);
+  const call = await findCallInItsWorkspace(callId, 'xyne-colleague', 'xyne colleague: read the call its URL names, in its workspace');
   if (!call) throw new ContractError(404, { success: false, error: 'Call not found' });
   if (live && !LIVE.has(call.status)) throw new ContractError(409, { success: false, error: 'The call is not live' });
   return call;

@@ -696,7 +696,7 @@ export class XyneAIControllerV2 {
           res.on('close', onClientClose);
 
           try {
-            const result = await runClawAgentStream({ headers: clientHeaders }, res, runReq, {
+            const result = await runClawAgentStream({ headers: clientHeaders, user: reqUser }, res, runReq, {
               signal: upstreamAbort.signal,
             });
             if (result.error) {

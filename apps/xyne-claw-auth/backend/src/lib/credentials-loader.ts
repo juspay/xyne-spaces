@@ -48,6 +48,7 @@ import { OAUTH_SERVER_TYPES as STDIO_OAUTH_SERVER_TYPES } from "./oauth-server-t
 import { createLogger } from "../logger.js";
 import { SPACES_SESSION_CREDENTIAL_SERVER_TYPES } from "./spaces-session-server-types.js";
 import { getAgentBotAuth } from "./spaces-bot.js";
+import { isAgentRunUser } from "./agent-owned-run.js";
 const log = createLogger("credentials-loader");
 
 export interface EffectiveCredentials {
@@ -138,6 +139,9 @@ async function resolveSpacesAppToolsWorkspaceId(
   agentSlug: string,
   workspaceHint?: string | null,
 ): Promise<string | null> {
+  // An agent-owned run has no Spaces user to look up: its session names the workspace it runs in.
+  // getAgentBotAuth still checks the agent is added there.
+  if (isAgentRunUser(userId) && workspaceHint) return workspaceHint;
   const userWorkspaceId = await getWorkspaceIdForUser(userId, "mcp-runner", workspaceHint).catch(() => null);
   if (userWorkspaceId) return userWorkspaceId;
 
