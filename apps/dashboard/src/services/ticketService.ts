@@ -190,7 +190,8 @@ export interface FormFieldValuesResponse {
 
 /**
  * Values already stored for one custom form field, for its filter dropdown. Bounded by
- * `limit` and searched with `q` server-side, like the merchant lookup.
+ * `limit` and searched with `q` server-side, like the merchant lookup. A text field's values are
+ * sealed from the server, so its caller fetches the list without `q` and searches it.
  */
 export const getFormFieldValues = async (params: {
   fieldId: string;

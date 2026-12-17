@@ -23,6 +23,8 @@ interface DynamicFieldSubmenuProps {
 }
 
 const PAGE_SIZE = 50;
+// The most values the server lists for one field.
+const TEXT_VALUES_LIMIT = 1000;
 const SEARCH_DEBOUNCE_MS = 300;
 
 // Stable identity: a fresh [] each render would invalidate the memos below.
@@ -59,15 +61,20 @@ export const DynamicFieldSubmenu = ({
     return () => clearTimeout(timer);
   }, [searchQuery]);
 
-  // Searched server-side (`q` + `limit`) rather than downloaded whole. Refetched per open
-  // (the popover unmounts on close) so newly saved values show up.
+  // A text field's values and what is typed to find them are sealed from the server: its list is
+  // downloaded once and searched here.
+  const searchesLocally = fieldType === FormFieldType.STRING;
+  const serverSearchTerm = searchesLocally ? '' : searchTerm;
+
+  // Other fields are searched server-side (`q` + `limit`) rather than downloaded whole. Refetched
+  // per open (the popover unmounts on close) so newly saved values show up.
   const { data: storedValues, isFetching } = useQuery({
-    queryKey: ['form-field-values', fieldId, searchTerm],
+    queryKey: ['form-field-values', fieldId, serverSearchTerm],
     queryFn: (): Promise<FormFieldValuesResponse> =>
       getFormFieldValues({
         fieldId,
-        ...(searchTerm ? { q: searchTerm } : {}),
-        limit: PAGE_SIZE,
+        ...(serverSearchTerm ? { q: serverSearchTerm } : {}),
+        limit: searchesLocally ? TEXT_VALUES_LIMIT : PAGE_SIZE,
       }),
     enabled: usesStoredValues,
     staleTime: 0,
@@ -84,9 +91,13 @@ export const DynamicFieldSubmenu = ({
     [usesStoredValues, storedValues, enumOptions],
   );
 
+  const matching = useMemo(() => {
+    const lower = searchQuery.trim().toLowerCase();
+    return lower ? options.filter(opt => opt.toLowerCase().includes(lower)) : options;
+  }, [options, searchQuery]);
+
   const filteredOptions = useMemo(() => {
     const lower = searchQuery.trim().toLowerCase();
-    const matching = lower ? options.filter(opt => opt.toLowerCase().includes(lower)) : options;
     // Enum options keep their configured order. Stored values are server-paged, so selected
     // ones are hoisted to the top to stay visible when the page omits them.
     if (!usesStoredValues) return matching;
@@ -94,8 +105,11 @@ export const DynamicFieldSubmenu = ({
       value => !lower || value.toLowerCase().includes(lower),
     );
     const selectedSet = new Set(visibleSelected);
-    return [...visibleSelected, ...matching.filter(opt => !selectedSet.has(opt))];
-  }, [options, searchQuery, selectedValues, usesStoredValues]);
+    return [
+      ...visibleSelected,
+      ...matching.slice(0, PAGE_SIZE).filter(opt => !selectedSet.has(opt)),
+    ];
+  }, [matching, searchQuery, selectedValues, usesStoredValues]);
 
   // Initialize values
   useEffect(() => {
@@ -263,7 +277,7 @@ export const DynamicFieldSubmenu = ({
                   </button>
                 );
               })}
-              {usesStoredValues && storedValues?.hasMore && (
+              {usesStoredValues && (storedValues?.hasMore || matching.length > PAGE_SIZE) && (
                 <div className='px-3 py-2 text-xs text-muted-foreground'>
                   Showing first {PAGE_SIZE} — type to narrow the search.
                 </div>

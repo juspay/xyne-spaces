@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { FormEntityType } from '@xyne/shared';
-import { api } from '@xyne/spec';
+import { api, UnreadableString } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
 import { db } from '@/database/client';
 import { countFormEntityValuesByValue } from '@/database/repositories/formEntityValueRepository';
@@ -10,13 +10,15 @@ import { logger } from '@/utils/logger';
 // ─── Form field values (/form-field-values): moved from routes/formFieldValues.ts ───────────
 
 const DEFAULT_LIMIT = 50;
-const MAX_LIMIT = 200;
 
 /**
  * Distinct value groups read per aggregate — a backstop for a field used as free text, not the
  * normal path. Groups arrive by count, so the cap only drops the rarest values.
  */
 const GROUP_LIMIT = 1000;
+
+/** A text field's whole list: its values are sealed, so the dashboard searches them itself. */
+const MAX_LIMIT = GROUP_LIMIT;
 
 /**
  * How long one field's value list is reused. The aggregate scans every row of the field, so it
@@ -30,7 +32,10 @@ const ListFieldValuesQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(MAX_LIMIT).default(DEFAULT_LIMIT),
 });
 
-type ValueCount = { value: string; count: number };
+type StoredValue = string | UnreadableString;
+type ValueCount = { value: StoredValue; count: number };
+
+const sortText = (value: StoredValue): string => (value instanceof UnreadableString ? '' : value);
 
 /**
  * GET /form-field-values: list the values already stored for one custom form field, so its
@@ -58,7 +63,7 @@ export const listFormFieldValues = controller(api.formFieldValues.list, async (i
     // The whole list is cached per workspace + field, and `q`/`limit` are applied to it below,
     // so a debounced search filters in memory instead of re-running the aggregate per keystroke.
     const cacheKey = `form-field-values:${workspaceId}:${fieldId}`;
-    let ranked = cacheManager.get<string[]>(cacheKey);
+    let ranked = cacheManager.get<StoredValue[]>(cacheKey);
 
     if (!ranked) {
       // Grouped in the database so only distinct values cross the wire. Workspace-scoped by the
@@ -70,9 +75,13 @@ export const listFormFieldValues = controller(api.formFieldValues.list, async (i
       );
 
       // Keyed case-insensitively so "MID 1" and "mid 1" are one option. Counts arrive sorted,
-      // so the spelling kept is the most common one.
-      const tallyByKey = new Map<string, ValueCount>();
+      // so the spelling kept is the most common one. Sealed text is already one row per hash.
+      const tallyByKey = new Map<StoredValue, ValueCount>();
       for (const { value, count } of counts) {
+        if (value instanceof UnreadableString) {
+          tallyByKey.set(value, { value, count });
+          continue;
+        }
         const trimmed = value.trim();
         if (!trimmed) continue;
         const key = trimmed.toLowerCase();
@@ -87,7 +96,7 @@ export const listFormFieldValues = controller(api.formFieldValues.list, async (i
       ranked = [...tallyByKey.values()]
         .sort((left, right) =>
           left.count === right.count
-            ? left.value.localeCompare(right.value)
+            ? sortText(left.value).localeCompare(sortText(right.value))
             : right.count - left.count,
         )
         .map(tally => tally.value);
@@ -96,11 +105,16 @@ export const listFormFieldValues = controller(api.formFieldValues.list, async (i
     }
 
     const search = q?.toLowerCase();
-    const matches = search ? ranked.filter(value => value.toLowerCase().includes(search)) : ranked;
+    // Sealed text can't be searched here, so it all stays in.
+    const matches = search
+      ? ranked.filter(value => value instanceof UnreadableString || value.toLowerCase().includes(search))
+      : ranked;
 
     return {
       success: true as const,
-      values: matches.slice(0, limit),
+      values: matches
+        .slice(0, limit)
+        .map(value => (value instanceof UnreadableString ? value : UnreadableString.make(value))),
       // The client shows a "refine your search" hint rather than paginating.
       hasMore: matches.length > limit,
     };

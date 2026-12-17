@@ -520,7 +520,7 @@ export async function countFormEntityValuesByValue(
   client: Client,
   where: Prisma.FormEntityValuesWhereInput,
   groupLimit: number
-): Promise<Array<{ value: string; count: number }>> {
+): Promise<Array<{ value: string | UnreadableString; count: number }>> {
   const [scalarGroups, textGroups, itemGroups] = await Promise.all([
     client.formEntityValues.groupBy({
       by: ['plainValue', 'numberValue', 'boolValue', 'dateValue'],
@@ -546,7 +546,7 @@ export async function countFormEntityValuesByValue(
   ]);
 
   const hashes = textGroups.flatMap((group) => (group.textHash ? [group.textHash] : []));
-  const textByHash = new Map<string, string>();
+  const textByHash = new Map<string, string | UnreadableString>();
   if (hashes.length > 0) {
     const samples = await client.formEntityValues.findMany({
       where: { AND: [where, { textHash: { in: hashes } }] },
@@ -559,7 +559,7 @@ export async function countFormEntityValuesByValue(
     }
   }
 
-  const counts: Array<{ value: string; count: number }> = [];
+  const counts: Array<{ value: string | UnreadableString; count: number }> = [];
   for (const group of scalarGroups) {
     const value = readFormEntityValue({ ...group, items: [] });
     if (value !== null && !Array.isArray(value))
