@@ -170,7 +170,10 @@ export function CommentsPanel({
             value={draft}
             onChange={event => setDraft(event.target.value)}
             onKeyDown={event => {
-              if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) submit();
+              if (event.key !== 'Enter' || event.shiftKey) return;
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+              event.preventDefault();
+              submit();
             }}
             rows={2}
             placeholder={
