@@ -1,15 +1,17 @@
 import type { gmail_v1 } from 'googleapis';
 import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption';
+import { isEgressGatewayOn } from '@/services/encryption/egress';
 
 /**
  * Transport for a desk mailbox's Google clients (set on its OAuth client, so Gmail, People and token
  * calls): each request leaves sealed through the egress proxy, and a GET's or a token's answer comes
- * back encrypted. Nothing is sent directly while the gateway is on.
+ * back encrypted. Always through the gateway when there is one (TRANSIT_PROXY_EGRESS_URL), as every
+ * call out (sendExternal); direct only where no gateway is deployed.
  */
 export const gmailGatewayAdapter: NonNullable<gmail_v1.Options['adapter']> = async (options, direct) => {
-  const { deskGatewayEnabled, transitProxyEgressUrl, transitProxyEgressKeyVersion } = config.internal;
-  if (!deskGatewayEnabled) return direct(options);
+  if (!isEgressGatewayOn()) return direct(options);
+  const { transitProxyEgressUrl, transitProxyEgressKeyVersion } = config.internal;
   const isGet = options.method === 'GET';
   const url = new URL(String(options.url));
   const proxyClient = { role: 'egress', version: transitProxyEgressKeyVersion } as const;
