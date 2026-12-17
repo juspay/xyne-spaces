@@ -1,1 +1,1 @@
-export { openInPanel } from "./tools.js";
+export { openInPanel, showAgentThreads } from "./tools.js";

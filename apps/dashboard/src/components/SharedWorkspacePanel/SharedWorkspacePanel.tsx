@@ -46,11 +46,12 @@ function SharedWorkspacePanelInner({
   conversationId,
   openRequest,
   linkRequest,
+  onLinkRequestHandled,
   onCollapse,
 }: SharedWorkspacePanelProps): ReactElement {
   registerArtifactCommentStore();
   const panel = useSharedWorkspacePanelTabs(panelKey);
-  const { tabs, activeTab, openArtifact, openHome, openLink, prune } = panel;
+  const { tabs, activeTab, openArtifact, openBrowser, openHome, openLink, prune } = panel;
   const { artifacts: rows, isLoading, isError } = useConversationArtifacts(conversationId);
   const artifacts = useMemo(() => withAppItems(rows), [rows]);
   const reviewGuide = useReviewGuide(rows);
@@ -76,10 +77,17 @@ function SharedWorkspacePanelInner({
 
   const linkSeq = linkRequest?.seq ?? null;
   const linkUrl = linkRequest?.url ?? null;
+  const handledLink = useRef<number | null>(null);
   useEffect(() => {
-    if (linkSeq === null || !linkUrl) return;
-    openLink(linkUrl);
-  }, [linkSeq, linkUrl, openLink]);
+    if (linkSeq === null || handledLink.current === linkSeq) return;
+    handledLink.current = linkSeq;
+    if (linkUrl) {
+      openLink(linkUrl);
+    } else {
+      openBrowser(null);
+    }
+    onLinkRequestHandled?.(linkSeq);
+  }, [linkSeq, linkUrl, openBrowser, openLink, onLinkRequestHandled]);
 
   const [sectionRequest, setSectionRequest] = useState<HomeSectionRequest | null>(null);
   const hasConversation = conversationId !== null;

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../claw-auth-url.js", () => ({ clawAuthUrl: () => "http://claw-auth" }));
 
-import { openInPanel } from "./tools.js";
+import { openInPanel, showAgentThreads } from "./tools.js";
 
 const threadRun = { sessionId: "s1", meta: { userId: "u1" } } as never;
 
@@ -68,6 +68,28 @@ describe("open-in-panel", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("asks claw-auth for an empty browser tab", async () => {
+    const fetchMock = answer({ ok: true, content: "Opened an empty browser tab in the workspace panel" });
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await openInPanel.execute({ browser: true }, threadRun);
+    expect(result).toContain("browser tab");
+    expect(sentBody(fetchMock)).toMatchObject({ params: { browser: true } });
+  });
+
+  it("asks claw-auth to just open the panel", async () => {
+    const fetchMock = answer({ ok: true, content: "Opened the workspace panel" });
+    vi.stubGlobal("fetch", fetchMock);
+    await openInPanel.execute({ panel: true }, threadRun);
+    expect(sentBody(fetchMock)).toMatchObject({ params: { panel: true } });
+  });
+
+  it("prefers a named link over the empty browser", async () => {
+    const fetchMock = answer({ ok: true, content: "Opened" });
+    vi.stubGlobal("fetch", fetchMock);
+    await openInPanel.execute({ browser: true, url: "https://example.com" }, threadRun);
+    expect(sentBody(fetchMock)).toMatchObject({ params: { url: "https://example.com" } });
+  });
+
   it("rejects a link that is not http(s)", async () => {
     expect(await openInPanel.execute({ url: "javascript:alert(1)" }, threadRun)).toMatch(/^Error/);
   });
@@ -75,5 +97,30 @@ describe("open-in-panel", () => {
   it("hands back the link when the run has no user", async () => {
     const result = await openInPanel.execute({ url: "https://example.com" }, { sessionId: "s1", meta: {} } as never);
     expect(result).toContain("https://example.com");
+  });
+});
+
+describe("show-agent-threads", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("asks claw-auth to change the sidebar setting", async () => {
+    const fetchMock = answer({ ok: true, content: "Turned on agent threads" });
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await showAgentThreads.execute({ show: true }, threadRun);
+    expect(result).toBe("Turned on agent threads");
+    expect(sentBody(fetchMock)).toMatchObject({ toolName: "show-agent-threads", params: { show: true } });
+  });
+
+  it("needs a true or false", async () => {
+    const fetchMock = answer({ ok: true });
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await showAgentThreads.execute({ show: "yes" }, threadRun)).toMatch(/^Error/);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("points to Settings when it can't reach claw-auth", async () => {
+    expect(await showAgentThreads.execute({ show: false }, {} as never)).toContain("Settings");
   });
 });

@@ -1,4 +1,13 @@
-import { Suspense, lazy, memo, useEffect, useMemo, useRef, type ReactElement } from 'react';
+import {
+  Suspense,
+  lazy,
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  type ReactElement,
+} from 'react';
 import type {
   PanelLinkRequest,
   PanelOpenRequest,
@@ -43,6 +52,10 @@ const ThreadArtifactsPane = ({
   );
   const pendingSeq = newArtifact?.seq ?? null;
   const pendingLinkSeq = newLink?.seq ?? null;
+  const handleLinkRequestHandled = useCallback(
+    (seq: number): void => consumeThreadLink(paneKey, seq),
+    [paneKey],
+  );
 
   useEffect(
     () => (): void => {
@@ -84,6 +97,7 @@ const ThreadArtifactsPane = ({
           conversationId={conversationId}
           openRequest={openRequest}
           linkRequest={linkRequest}
+          onLinkRequestHandled={handleLinkRequestHandled}
           onCollapse={onCollapse}
         />
       </Suspense>

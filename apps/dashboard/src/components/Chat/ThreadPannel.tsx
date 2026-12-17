@@ -62,7 +62,10 @@ import { AddToStreamMenuItem } from '../Streams/components/AddToStreamMenu/AddTo
 import { ChatInput } from './ChatInput';
 import { discussionTitleOf } from './ChatInput/ChatInput.utils';
 import { useThreadArtifacts } from '../../hooks/useThreadArtifacts';
-import { useThreadArtifactsPane } from '../../hooks/useThreadArtifactsPane';
+import {
+  consumeThreadPanelRequest,
+  useThreadArtifactsPane,
+} from '../../hooks/useThreadArtifactsPane';
 import { ThreadTitle } from './ThreadTitle/ThreadTitle';
 import { isUndecryptableMessage } from '../../utils/undecryptableMessage';
 import ThreadList from './ThreadList/ThreadList';
@@ -1107,6 +1110,26 @@ export const ThreadMessages = ({
     params.set('focusThread', '1');
     void navigate(`${location.pathname}?${params.toString()}${location.hash}`);
   };
+
+  const panelRequest = threadArtifactsPane.panelRequest;
+  const threadConversationId = conversation?.conversationId;
+  useEffect(() => {
+    if (panelRequest === null || !threadConversationId) return;
+    consumeThreadPanelRequest(threadConversationId, panelRequest);
+    if (!canToggleThreadLayout || isFocusedThread) return;
+    const params = new URLSearchParams(location.search);
+    params.set('focusThread', '1');
+    void navigate(`${location.pathname}?${params.toString()}${location.hash}`);
+  }, [
+    panelRequest,
+    threadConversationId,
+    canToggleThreadLayout,
+    isFocusedThread,
+    location.pathname,
+    location.search,
+    location.hash,
+    navigate,
+  ]);
 
   const showArtifactsButton = canToggleThreadLayout && threadArtifactsPane.artifactCount > 0;
   const artifactsPaneShown = isFocusedThread && threadArtifactsPane.isOpen;

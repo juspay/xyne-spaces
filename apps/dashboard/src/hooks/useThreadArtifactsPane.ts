@@ -10,7 +10,7 @@ export interface NewThreadArtifact {
 }
 
 export interface NewThreadLink {
-  url: string;
+  url: string | null;
   seq: number;
 }
 
@@ -20,6 +20,7 @@ interface ThreadArtifactsPaneEntry {
   newArtifact: NewThreadArtifact | null;
   newLink: NewThreadLink | null;
   hasLinks: boolean;
+  panelRequest: number | null;
 }
 
 const MAX_REMEMBERED_THREADS = 200;
@@ -29,6 +30,7 @@ const EMPTY_ENTRY: ThreadArtifactsPaneEntry = {
   newArtifact: null,
   newLink: null,
   hasLinks: false,
+  panelRequest: null,
 };
 
 const entries = new Map<string, ThreadArtifactsPaneEntry>();
@@ -54,7 +56,8 @@ const writeEntry = (conversationId: string, next: ThreadArtifactsPaneEntry): voi
     current.preference === next.preference &&
     current.newArtifact === next.newArtifact &&
     current.newLink === next.newLink &&
-    current.hasLinks === next.hasLinks
+    current.hasLinks === next.hasLinks &&
+    current.panelRequest === next.panelRequest
   ) {
     return;
   }
@@ -97,6 +100,36 @@ export const announceThreadLink = (conversationId: string, url: string): void =>
     hasLinks: true,
     newLink: { url, seq: newArtifactSeq },
   });
+};
+
+export const announceThreadBrowser = (conversationId: string): void => {
+  const current = entries.get(conversationId) ?? EMPTY_ENTRY;
+  newArtifactSeq += 1;
+  writeEntry(conversationId, {
+    ...current,
+    preference: 'open',
+    hasLinks: true,
+    newLink: { url: null, seq: newArtifactSeq },
+  });
+};
+
+export const requestThreadPanel = (conversationId: string): void => {
+  const current = entries.get(conversationId) ?? EMPTY_ENTRY;
+  newArtifactSeq += 1;
+  writeEntry(conversationId, {
+    ...current,
+    preference: 'open',
+    hasLinks: true,
+    panelRequest: newArtifactSeq,
+  });
+};
+
+export const consumeThreadPanelRequest = (conversationId: string, seq: number): void => {
+  const current = entries.get(conversationId);
+  if (current?.panelRequest !== seq) {
+    return;
+  }
+  writeEntry(conversationId, { ...current, panelRequest: null });
 };
 
 export const consumeThreadLink = (conversationId: string, seq: number): void => {
@@ -144,6 +177,7 @@ export interface ThreadArtifactsPane {
   artifactCount: number;
   newArtifact: NewThreadArtifact | null;
   newLink: NewThreadLink | null;
+  panelRequest: number | null;
   isOpen: boolean;
   open: () => void;
   close: () => void;
@@ -181,6 +215,7 @@ export function useThreadArtifactsPane(
     artifactCount: entry.artifactCount,
     newArtifact: entry.newArtifact,
     newLink: entry.newLink,
+    panelRequest: entry.panelRequest,
     isOpen,
     open,
     close,

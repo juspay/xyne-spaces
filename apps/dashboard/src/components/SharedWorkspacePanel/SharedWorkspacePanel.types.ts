@@ -17,7 +17,7 @@ export interface PanelOpenRequest {
 
 export interface PanelLinkRequest {
   seq: number;
-  url: string;
+  url: string | null;
 }
 
 export interface SharedWorkspacePanelProps {
@@ -25,6 +25,7 @@ export interface SharedWorkspacePanelProps {
   conversationId: string | null;
   openRequest?: PanelOpenRequest | null;
   linkRequest?: PanelLinkRequest | null;
+  onLinkRequestHandled?: (seq: number) => void;
   onCollapse?: () => void;
 }
 

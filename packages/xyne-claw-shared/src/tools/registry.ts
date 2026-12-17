@@ -58,6 +58,7 @@ register(codeArtifacts.postDiff);
 register(codeArtifacts.postChart);
 register(openUrl.openUrl);
 register(openInPanel.openInPanel);
+register(openInPanel.showAgentThreads);
 for (const t of workspaceBrowser.WORKSPACE_BROWSER_TOOLS) register(t);
 for (const t of localSessions.LOCAL_SESSION_TOOLS) register(t);
 for (const t of appControl.APP_CONTROL_TOOLS) register(t);

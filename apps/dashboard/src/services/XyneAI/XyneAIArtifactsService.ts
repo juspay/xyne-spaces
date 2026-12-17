@@ -60,14 +60,26 @@ export interface ConversationArtifactPatch {
   status?: ConversationArtifactStatus;
 }
 
-export interface PanelFocus {
-  artifactId: string;
+export type PanelFocus =
+  | { artifactId: string; at: number }
+  | { browser: true; at: number }
+  | { panel: true; at: number };
+
+export type PanelFocusTarget =
+  | { artifact: ConversationArtifact }
+  | { browser: true }
+  | { panel: true };
+
+export interface ThreadPreference {
+  showChannelAgentThreads: boolean;
   at: number;
 }
 
+export type ThreadPreferenceListener = (preference: ThreadPreference) => void;
+
 export type PanelFocusListener = (
   conversationId: string,
-  artifact: ConversationArtifact,
+  target: PanelFocusTarget,
   at: number,
 ) => void;
 
@@ -75,9 +87,31 @@ interface ListResponse {
   success: boolean;
   artifacts: ConversationArtifact[];
   focus?: PanelFocus;
+  preference?: ThreadPreference;
 }
 
 const panelFocusListeners = new Set<PanelFocusListener>();
+const threadPreferenceListeners = new Set<ThreadPreferenceListener>();
+
+export function subscribeToThreadPreference(listener: ThreadPreferenceListener): () => void {
+  threadPreferenceListeners.add(listener);
+  return () => {
+    threadPreferenceListeners.delete(listener);
+  };
+}
+
+function reportThreadPreference(preference: ThreadPreference | undefined): void {
+  if (
+    !preference ||
+    typeof preference.showChannelAgentThreads !== 'boolean' ||
+    typeof preference.at !== 'number'
+  ) {
+    return;
+  }
+  for (const listener of threadPreferenceListeners) {
+    listener(preference);
+  }
+}
 
 export function subscribeToPanelFocus(listener: PanelFocusListener): () => void {
   panelFocusListeners.add(listener);
@@ -86,20 +120,34 @@ export function subscribeToPanelFocus(listener: PanelFocusListener): () => void 
   };
 }
 
+function panelFocusTarget(
+  artifacts: readonly ConversationArtifact[],
+  focus: PanelFocus | undefined,
+): PanelFocusTarget | null {
+  if (!focus || typeof focus.at !== 'number') {
+    return null;
+  }
+  if ('browser' in focus) {
+    return focus.browser === true ? { browser: true } : null;
+  }
+  if ('panel' in focus) {
+    return focus.panel === true ? { panel: true } : null;
+  }
+  const artifact = artifacts.find(item => item.id === focus.artifactId);
+  return artifact ? { artifact } : null;
+}
+
 function reportPanelFocus(
   conversationId: string,
   artifacts: readonly ConversationArtifact[],
   focus: PanelFocus | undefined,
 ): void {
-  if (!focus || typeof focus.artifactId !== 'string' || typeof focus.at !== 'number') {
-    return;
-  }
-  const artifact = artifacts.find(item => item.id === focus.artifactId);
-  if (!artifact) {
+  const target = panelFocusTarget(artifacts, focus);
+  if (!focus || !target) {
     return;
   }
   for (const listener of panelFocusListeners) {
-    listener(conversationId, artifact, focus.at);
+    listener(conversationId, target, focus.at);
   }
 }
 
@@ -116,6 +164,7 @@ export async function listConversationArtifacts(
   );
   const artifacts = response.data?.artifacts ?? [];
   reportPanelFocus(conversationId, artifacts, response.data?.focus);
+  reportThreadPreference(response.data?.preference);
   return artifacts;
 }
 
