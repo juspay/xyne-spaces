@@ -1,5 +1,5 @@
 import { useValue } from '@legendapp/state/react';
-import { AtSign, Lock } from 'lucide-react-native';
+import { AtSign } from 'lucide-react-native';
 import { memo, useCallback, useMemo, type ReactElement } from 'react';
 import { Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -9,7 +9,7 @@ import { StarIcon } from '@/src/features/dms/icons';
 import { formatDmTimestamp } from '@/src/features/dms/model/timestamp';
 import { todayStart$ } from '@/src/features/dms/state/day-clock';
 import { ContextMenu } from '@/src/ui/context-menu';
-import { HashIcon } from '@/src/ui/icons';
+import { HashGlyph, LockGlyph } from '@/src/ui/icons';
 import { cn } from '@/src/utils/cn';
 import { formatCountLabel } from '@/src/utils/countLabel';
 import { haptics } from '@/src/utils/haptics';
@@ -37,14 +37,14 @@ import { ChannelRowMenu } from './channel-row-menu';
 function IconSlot({ id }: { id: string }): ReactElement {
   const isPrivate = useValue(() => channelRow$(id).isPrivate.get());
   const muted = useCSSVariable('--color-spaces-muted') as string;
-  const Glyph = isPrivate ? Lock : HashIcon;
+  const Glyph = isPrivate ? LockGlyph : HashGlyph;
 
   return (
     <View
       className='items-center justify-center rounded-xl bg-spaces-surface'
       style={{ width: CHANNEL_ICON_SLOT, height: CHANNEL_ICON_SLOT }}
     >
-      <Glyph size={CHANNEL_ICON_GLYPH} color={muted} strokeWidth={2} />
+      <Glyph size={CHANNEL_ICON_GLYPH} color={muted} />
     </View>
   );
 }

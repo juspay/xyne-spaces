@@ -489,3 +489,34 @@ export function CloseGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactEle
     </Line>
   );
 }
+
+/** A tick, for done. */
+export function CheckGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke {...ROUND} d='m5 14l3.5 3.5L19 6.5' />
+    </Line>
+  );
+}
+
+/** An arrow pointing right, for the next step. */
+export function ArrowRightGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke {...ROUND} d='M18.5 12H5m8 6s6-4.419 6-6s-6-6-6-6' />
+    </Line>
+  );
+}
+
+/** A person with a plus, for adding people. */
+export function UserAddGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke
+        {...ROUND}
+        d='M3 20.5c.284-3.694 3.3-6.78 7-6.962q.469-.023 1-.038l.995.066a7.5 7.5 0 0 1 2.005.412m4 1.522v6m3-3h-6'
+      />
+      <Circle cx={11} cy={6.5} r={4} fill='none' {...ROUND} />
+    </Line>
+  );
+}

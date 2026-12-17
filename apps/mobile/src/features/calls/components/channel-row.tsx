@@ -5,7 +5,7 @@ import { useCSSVariable } from 'uniwind';
 import { ICON_SIZE, cssVar } from '@/src/design-system';
 import { PERSON_ROW_HEIGHT } from '@/src/features/people-picker';
 import { Checkbox } from '@/src/ui/checkbox';
-import { HashIcon, LockGlyph } from '@/src/ui/icons';
+import { HashGlyph, LockGlyph } from '@/src/ui/icons';
 import { haptics } from '@/src/utils/haptics';
 
 const TILE_SIZE = 46;
@@ -25,7 +25,7 @@ export function ChannelTile({
   size?: number;
 }): ReactElement {
   const foreground = useCSSVariable(cssVar('foreground')) as string;
-  const Glyph = channel.private ? LockGlyph : HashIcon;
+  const Glyph = channel.private ? LockGlyph : HashGlyph;
   return (
     <View
       className='items-center justify-center rounded-xl bg-spaces-surface-secondary'

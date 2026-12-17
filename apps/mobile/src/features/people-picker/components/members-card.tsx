@@ -1,5 +1,4 @@
 import { useValue } from '@legendapp/state/react';
-import { UserPlus } from 'lucide-react-native';
 import { useMemo, type ReactElement } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
@@ -14,7 +13,7 @@ import {
 import { SETTINGS_ROW_HEIGHT, SETTINGS_ROW_INSET } from '@/src/features/settings/constants';
 import { useUser } from '@/src/hooks/useUsers';
 import { Avatar } from '@/src/ui';
-import { CloseGlyph } from '@/src/ui/icons';
+import { CloseGlyph, UserAddGlyph } from '@/src/ui/icons';
 import { haptics } from '@/src/utils/haptics';
 
 import type { PeopleSelection } from '../state/people-selection';
@@ -46,7 +45,7 @@ export function MembersCard({ selection, onAddPeople }: MembersCardProps): React
         <MemberRow key={id} id={id} onRemove={selection.removePerson} />
       ))}
       <SettingsRow
-        leading={<SettingsIconTile icon={UserPlus} color='blue' />}
+        leading={<SettingsIconTile icon={UserAddGlyph} color='blue' />}
         title={count > 0 ? 'Add more people' : 'Add people'}
         onPress={onAddPeople}
       />

@@ -2,11 +2,13 @@ export { default as HashIcon } from './hash-icon';
 export type { HashIconProps } from './hash-icon';
 export {
   ArrowDownLeftGlyph,
+  ArrowRightGlyph,
   ArrowUpRightGlyph,
   BellGlyph,
   BellOffGlyph,
   CalendarPlusGlyph,
   CanvasGlyph,
+  CheckGlyph,
   ChevronDownGlyph,
   ChevronLeftGlyph,
   ChevronRightGlyph,
@@ -37,6 +39,7 @@ export {
   StarOffGlyph,
   TicketGlyph,
   TrashGlyph,
+  UserAddGlyph,
 } from './glyphs';
 export type { GlyphProps } from './glyphs';
 export {

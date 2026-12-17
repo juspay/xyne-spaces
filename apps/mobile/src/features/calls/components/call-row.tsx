@@ -9,7 +9,7 @@ import {
   ArrowDownLeftGlyph,
   ArrowUpRightGlyph,
   FileTextGlyph,
-  HashIcon,
+  HashGlyph,
   LockGlyph,
   PhoneGlyph,
 } from '@/src/ui/icons';
@@ -36,7 +36,7 @@ export function CallLeading({
   );
 
   if (call.isChannelCall) {
-    const Glyph = call.channelVisibility === 'PRIVATE' ? LockGlyph : HashIcon;
+    const Glyph = call.channelVisibility === 'PRIVATE' ? LockGlyph : HashGlyph;
     return (
       <View
         className='items-center justify-center rounded-xl bg-spaces-surface-secondary'
