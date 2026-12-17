@@ -5,6 +5,7 @@ import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 import { errorHandler, notFoundHandler } from '@/middleware/errorHandler';
 import { DatabaseClient } from '@/database/client';
+import { forEachWorkspace } from '@/bypassAcl/tenantUtils';
 import { CommonDatabaseClient } from '@/database/commonClient';
 // Disabled (Secrets vault) — re-enable together with the route mount below.
 // import secretsVaultRoutes from '@/routes/secretsVault';
@@ -393,12 +394,14 @@ export class App {
     const { initWorkflows } = await import('@/workflowsV2/runtime');
     await initWorkflows();
 
-    // Sync bots for all existing workspaces
-    const dbClient = DatabaseClient.getInstance();
-    const workspaces = await dbClient.workspace.findMany({ select: { id: true } });
-    for (const ws of workspaces) {
-      await unifiedBotUserService.syncAllBotUsers(ws.id);
-    }
+    // Sync bots for all existing workspaces, each inside its own workspace scope (service actor).
+    // A workspace that fails is logged and skipped.
+    await forEachWorkspace(
+      ['User', 'OrgMember'],
+      'startup: sync the code-defined bot users into each workspace',
+      'bot-user-sync',
+      async (workspaceId) => await unifiedBotUserService.syncAllBotUsers(workspaceId),
+    );
     botCatalog.markInitialized();
     logger.info(`Unified bot framework initialized with ${botCatalog.count} bot(s)`);
 

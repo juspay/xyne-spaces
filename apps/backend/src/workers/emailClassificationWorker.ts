@@ -15,6 +15,7 @@ import { emitTicketUpdated } from '@/automations/triggers/ticket-updated.trigger
 import { classifyAndAssignTicket } from '@/bypassAcl/emailFetchServices';
 import { getAutomationsBotUserId } from '@/automations/steps/automations-bot';
 import type { TicketLike } from '@/automations/triggers/ticket-context';
+import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 
 const emailClassificationService = new EmailClassificationService();
 const prisma = DatabaseClient.getInstance();
@@ -70,18 +71,15 @@ export class EmailClassificationWorker {
     // Background job → no HTTP tenant scope. Resolve the channel's workspace and
     // open a tenant context so every Prisma write below (ticketActivity, activity,
     // workload, assignments) gets workspaceId stamped instead of leaking NULL.
-    const channel = await prisma.channel.findUnique({
-      where: { id: job.data.channelId },
-      select: { workspaceId: true },
-    });
-    if (!channel?.workspaceId) {
+    const workspaceId = await resolveWorkspaceIdFromModel(prisma, 'channel', { id: job.data.channelId }).catch(() => null);
+    if (!workspaceId) {
       logger.error('[EMAIL-CLASSIFICATION-WORKER] Channel not found or has no workspaceId', {
         channelId: job.data.channelId,
         ticketId: job.data.ticketId,
       });
       throw new Error(`EmailClassificationWorker: channel ${job.data.channelId} not found or has no workspaceId`);
     }
-    return classifyAndAssignTicket(this, channel.workspaceId, job);
+    return classifyAndAssignTicket(this, workspaceId, job);
   }
 
   async classifyAndAssign(job: Bull.Job<EmailClassificationJobData>, workspaceId: string): Promise<void> {

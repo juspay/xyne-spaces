@@ -4,6 +4,9 @@ import { nudgeEvaluationEngine } from '@/nudges/engine';
 import { registerAllNudgeDefinitions } from '@/nudges/definitions';
 import { redisService } from '@/services/redisService';
 import type { ActivityEventNudgePayload } from '@/nudges/types';
+import { inWorkspace } from '@/bypassAcl/base';
+import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
+import { db } from '@/database/client';
 
 const PROACTIVE_NUDGE_QUEUE_NAME = 'proactive-nudge';
 const PROACTIVE_NUDGE_JOB_NAME = 'generate-nudges';
@@ -108,7 +111,18 @@ class ProactiveNudgeWorker {
         timestamp: new Date(data.timestamp),
       };
 
-      await nudgeEvaluationEngine.evaluateActivityEvent(payload);
+      // Runs in the user's own workspace, as that user. A user that is gone is skipped.
+      const workspaceId = await resolveWorkspaceIdFromModel(db, 'user', { id: data.userId }).catch(() => null);
+      if (!workspaceId) {
+        logger.warn('[ProactiveNudgeWorker] User not found, skipping', { userId: data.userId });
+        return;
+      }
+      await inWorkspace(
+        ['User', 'UserActivityEvent'],
+        'proactive nudge: evaluate one activity event, in the user\'s workspace',
+        { userId: data.userId, workspaceId },
+        async () => await nudgeEvaluationEngine.evaluateActivityEvent(payload),
+      );
     } catch (error) {
       logger.error('[ProactiveNudgeWorker] Job failed', {
         eventCategory: data.eventCategory,

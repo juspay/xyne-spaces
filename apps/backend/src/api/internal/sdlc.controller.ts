@@ -17,6 +17,8 @@ import { linkHubSkill, readHubKnowledge } from '@/sdlc/hubKnowledge';
 import { promoteRegisteredAgent } from '@/sdlc/sdlcHubAgents';
 import { sdlcVcs } from '@/sdlc/vcs';
 import { sdlcWikiPageStore } from '@/sdlc/wiki/SdlcWikiPageStore';
+import { inWorkspace } from '@/bypassAcl/base';
+import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 
 // ─── SDLC service-to-service routes (/internal/sdlc/...): Claw and claw-auth. ──────────────────
 // Same answers as the Express routers they replace (routes/sdlc*Internal.ts), including the
@@ -53,6 +55,23 @@ async function asBefore<T>(handler: () => Promise<T>): Promise<T> {
   }
 }
 
+/**
+ * Runs `fn` in the acting user's own workspace, as that user: every SDLC service route acts for the
+ * user it names. A user that is gone runs unscoped, so its lookups fail as before.
+ */
+async function asActor<T>(userId: string | undefined, fn: () => Promise<T>): Promise<T> {
+  const workspaceId = userId
+    ? await resolveWorkspaceIdFromModel(prisma, 'user', { id: userId }).catch(() => null)
+    : null;
+  if (!userId || !workspaceId) return fn();
+  return inWorkspace(
+    ['Repo', 'Channel', 'Canvas', 'User', 'ChannelParticipant'],
+    "internal sdlc: claw's request for the acting user, in their workspace",
+    { userId, workspaceId },
+    fn,
+  );
+}
+
 function actingUserId(headers: Readonly<IncomingHttpHeaders>): string {
   return String(headers['x-xyne-acting-user-id'] ?? '').trim();
 }
@@ -62,6 +81,7 @@ function actingUserId(headers: Readonly<IncomingHttpHeaders>): string {
 export const internalSdlcRepositoryContext = controller(api.internal.sdlc.agent.repositoryContext, options, async ({ body }) =>
   asBefore(async () => {
     const input = resolveSdlcAgentRepositorySchema.parse(body);
+    return asActor(input.actorUserId, async () => {
     const repo = await prisma.repo.findUnique({
       where: { id: input.repoId },
       select: { workspaceId: true },
@@ -83,6 +103,7 @@ export const internalSdlcRepositoryContext = controller(api.internal.sdlc.agent.
       input.channelId
     );
     return { success: true as const, context };
+    });
   }),
 );
 
@@ -95,7 +116,7 @@ const hubKnowledgeSchema = z.object({
 export const internalSdlcHubKnowledge = controller(api.internal.sdlc.agent.hubKnowledge, options, async ({ body }) =>
   asBefore(async () => {
     const input = hubKnowledgeSchema.parse(body);
-    const knowledge = await readHubKnowledge(input.channelId, input.actorUserId);
+    const knowledge = await asActor(input.actorUserId, async () => await readHubKnowledge(input.channelId, input.actorUserId));
     return { success: true as const, ...knowledge };
   }),
 );
@@ -106,6 +127,7 @@ const hubSkillSchema = hubKnowledgeSchema.extend({ skillId: z.string().min(1).ma
 export const internalSdlcHubSkill = controller(api.internal.sdlc.agent.hubSkill, options, async ({ body }) =>
   asBefore(async () => {
     const input = hubSkillSchema.parse(body);
+    return asActor(input.actorUserId, async () => {
     const hub = await prisma.channel.findFirst({
       where: { id: input.channelId, type: 'SDLC' },
       select: { workspaceId: true },
@@ -118,6 +140,7 @@ export const internalSdlcHubSkill = controller(api.internal.sdlc.agent.hubSkill,
       );
     }
     return { linked: Boolean(hub) };
+    });
   }),
 );
 
@@ -130,7 +153,7 @@ const agentRegisteredSchema = z.object({
 export const internalSdlcAgentRegistered = controller(api.internal.sdlc.agent.registered, options, async ({ body }) =>
   asBefore(async () => {
     const { agentId, botUserId } = agentRegisteredSchema.parse(body);
-    const hubs = await promoteRegisteredAgent(prisma, agentId, botUserId);
+    const hubs = await asActor(botUserId, async () => await promoteRegisteredAgent(prisma, agentId, botUserId));
     return { success: true as const, hubs };
   }),
 );
@@ -178,7 +201,7 @@ export const internalSdlcArtifactsCurrentList = controller(api.internal.sdlc.art
   asBefore(async () => {
     const trusted = binding(body, headers);
     const filters = parseHistory(() => listSchema.parse(body));
-    const artifacts = await artifactStore.listArtifacts({ ...trusted, ...filters });
+    const artifacts = await asActor(trusted.userId, async () => await artifactStore.listArtifacts({ ...trusted, ...filters }));
     return { success: true as const, artifacts };
   }),
 );
@@ -187,9 +210,11 @@ export const internalSdlcArtifactsCurrentRead = controller(api.internal.sdlc.art
   asBefore(async () => {
     const trusted = binding(body, headers);
     const versionId = String((body as Record<string, unknown>).versionId ?? '').trim();
-    const result = versionId
-      ? await artifactStore.readVersion({ ...trusted, canvasId: canvasIdOf(body), versionId })
-      : await artifactStore.readArtifact({ ...trusted, canvasId: canvasIdOf(body) });
+    const canvasId = canvasIdOf(body);
+    const result = await asActor(trusted.userId, async () =>
+      versionId
+        ? await artifactStore.readVersion({ ...trusted, canvasId, versionId })
+        : await artifactStore.readArtifact({ ...trusted, canvasId }));
     return { success: true, ...result };
   }),
 );
@@ -204,12 +229,13 @@ export const internalSdlcArtifactsList = controller(api.internal.sdlc.artifactVe
     }
     const cursor = fields.cursor === undefined ? undefined : String(fields.cursor).trim();
     if (fields.cursor !== undefined && !cursor) throw new AppError('cursor must not be empty', 400);
-    const result = await artifactStore.listVersions({
+    const canvasId = canvasIdOf(body);
+    const result = await asActor(trusted.userId, async () => await artifactStore.listVersions({
       ...trusted,
-      canvasId: canvasIdOf(body),
+      canvasId,
       limit: rawLimit,
       ...(cursor ? { cursor } : {}),
-    });
+    }));
     return { success: true, ...result };
   }),
 );
@@ -223,7 +249,7 @@ export const internalSdlcPullRequests = controller(api.internal.sdlc.vcs.pullReq
     if (input.actorUserId && actingUserId(headers) !== input.actorUserId) {
       throw new AppError('SDLC pull request binding mismatch', 403);
     }
-    const pullRequest = await sdlcVcs.createPullRequest(input);
+    const pullRequest = await asActor(input.actorUserId || actingUserId(headers), async () => await sdlcVcs.createPullRequest(input));
     reply.status(201);
     return { success: true as const, pullRequest };
   }),
@@ -249,14 +275,16 @@ function parseWiki<T extends { actorUserId: string }>(schema: ZodType<T>, body: 
 
 export const internalSdlcWikiPagesList = controller(api.internal.sdlc.wiki.pagesList, options, async ({ body, headers }) =>
   asBefore(async () => {
-    const pages = await sdlcWikiPageStore.listPages(parseWiki(listSdlcWikiPagesSchema, body, headers));
+    const input = parseWiki(listSdlcWikiPagesSchema, body, headers);
+    const pages = await asActor(input.actorUserId, async () => await sdlcWikiPageStore.listPages(input));
     return { success: true as const, pages };
   }),
 );
 
 export const internalSdlcWikiPagesWrite = controller(api.internal.sdlc.wiki.pagesWrite, options, async ({ body, headers }) =>
   asBefore(async () => {
-    const page = await sdlcWikiPageStore.write(parseWiki(writeSdlcWikiPageSchema, body, headers));
+    const input = parseWiki(writeSdlcWikiPageSchema, body, headers);
+    const page = await asActor(input.actorUserId, async () => await sdlcWikiPageStore.write(input));
     return { success: true as const, page };
   }),
 );

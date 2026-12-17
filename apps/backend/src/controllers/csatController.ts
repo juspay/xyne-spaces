@@ -5,6 +5,8 @@ import { csatTokenService } from '@/services/csatTokenService';
 import { logger } from '@/utils/logger';
 import { ContractError, controller, html } from '@/framework/api';
 import { apiSupportCsatKey } from '@/middleware/apiSupportCsatAuth';
+import { asService } from '@/bypassAcl/base';
+import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 
 function escapeHtml(value: string): string {
   return value
@@ -102,6 +104,19 @@ const CONFIRM_HTML = (message: string, kind: 'success' | 'info' | 'warn' = 'succ
  * but nothing is recorded yet at this point (GET only ever renders this).
  * Submitting it is what records the rating.
  */
+/** Runs `fn` in the ticket's own workspace; null when the ticket is gone. */
+async function inTicketWorkspace<T>(ticketId: string, fn: () => Promise<T>): Promise<T | null> {
+  const workspaceId = await resolveWorkspaceIdFromModel(db, 'ticket', { id: ticketId }).catch(() => null);
+  if (!workspaceId) return null;
+  return asService(
+    ['Ticket'],
+    "csat: read or record one ticket's rating, in the ticket's workspace",
+    'csat',
+    workspaceId,
+    fn,
+  );
+}
+
 const RATING_FORM_HTML = (ticketId: string, token: string, presetScore: number): string => {
   const stars = Array.from({ length: CSAT_MAX_SCORE }, (_, i) => CSAT_MAX_SCORE - i)
     .map(
@@ -153,12 +168,14 @@ class CsatController {
         return html(CONFIRM_HTML('This link is invalid or has expired.', 'warn'), { status: 403 });
       }
 
-      const ticket = await db.ticket.findUnique({ where: { id: ticketId }, select: { boardId: true } });
-      if (!ticket) {
+      const found = await inTicketWorkspace(ticketId, async () => {
+        const ticket = await db.ticket.findUnique({ where: { id: ticketId }, select: { boardId: true } });
+        return ticket ? { alreadyResponded: await getExistingCsatRating(ticketId, ticket.boardId) } : null;
+      });
+      if (!found) {
         return html(CONFIRM_HTML('This ticket could not be found.', 'warn'), { status: 404 });
       }
-      const alreadyResponded = await getExistingCsatRating(ticketId, ticket.boardId);
-      if (alreadyResponded) {
+      if (found.alreadyResponded) {
         return html(CONFIRM_HTML("You've already submitted feedback for this ticket. Thanks again!", 'info'), { status: 200 });
       }
 
@@ -194,7 +211,10 @@ class CsatController {
       }
       const rating: 'GOOD' | 'BAD' = score >= 3 ? 'GOOD' : 'BAD';
 
-      const result = await recordCsatRating(ticketId, rating, comment, score);
+      const result = await inTicketWorkspace(ticketId, async () => await recordCsatRating(ticketId, rating, comment, score));
+      if (!result) {
+        return html(CONFIRM_HTML('This ticket could not be found.', 'warn'), { status: 404 });
+      }
       if (result.success) {
         return html(CONFIRM_HTML('Thanks for your feedback!'), { status: 200 });
       }
@@ -224,8 +244,8 @@ class CsatController {
         throw new ContractError(400, { error: `score must be between 1 and ${CSAT_MAX_SCORE}` });
       }
 
-      const result = await recordCsatRating(ticketId, rating, comment, score, true);
-      if (!result.success && result.notFound) {
+      const result = await inTicketWorkspace(ticketId, async () => await recordCsatRating(ticketId, rating, comment, score, true));
+      if (!result || (!result.success && result.notFound)) {
         throw new ContractError(404, { error: 'Ticket not found' });
       }
       if (!result.success && !result.alreadyResponded) {

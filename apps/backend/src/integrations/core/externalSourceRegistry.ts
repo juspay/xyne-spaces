@@ -5,6 +5,7 @@
  */
 
 import { botRegistry } from '@/bots/core/bot-registry';
+import { forEachWorkspace } from '@/bypassAcl/tenantUtils';
 import { BaseBot } from '@/bots/core/base-bot';
 import { ExternalSourceRepository } from '@/database/repositories/externalSourceRepository';
 import { logger } from '@/utils/logger';
@@ -96,7 +97,14 @@ export function registerExternalSource(
 export async function registerAllExternalSources() {
   try {
     const repo = new ExternalSourceRepository();
-    const sources = (await repo.findAll({ isActive: true })).filter(
+    // Read each workspace's active sources in its own scope; the bot registry itself is global.
+    const perWorkspace = await forEachWorkspace(
+      ['ExternalSource'],
+      'startup: register active external sources as bots, one workspace at a time',
+      'external-source-registry',
+      async () => await repo.findAll({ isActive: true }),
+    );
+    const sources = perWorkspace.flat().filter(
       source => !DISPLAY_BOT_EXCLUDED_SOURCE_TYPES.has(source.sourceType),
     );
 

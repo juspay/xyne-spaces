@@ -10,6 +10,7 @@ import { noteTakerTranscriptService } from '@/services/noteTakerTranscriptServic
 import { logDetailedSummaryFailed } from '@/services/detailedSummaryFailureLog';
 import { userActivityStatusService } from '@/services/userActivityStatusService';
 import type { DbCall } from '@/database/db';
+import { forEachWorkspace } from '@/bypassAcl/tenantUtils';
 
 const POLL_INTERVAL_MS = 10 * 60 * 1000; // 10 minutes
 
@@ -98,15 +99,21 @@ export class CallValidationWorker {
     try {
       logger.info('[CallValidationWorker] Starting validation cycle');
 
-      // Run all checks in parallel
-      await Promise.all([
-        this.validateLiveActiveCalls(),
-        this.cleanupStaleScheduledCalls(),
-        this.cleanupStalePendingCalls(),
-        this.failStalePendingSummaries(),
-        this.clearStaleInCallUsers(),
-        this.markStrandedParticipantsAsLeft(),
-      ]);
+      // One workspace at a time, each cycle inside that workspace's scope; the checks run in parallel.
+      await forEachWorkspace(
+        ['Call', 'CallParticipant', 'User', 'Message'],
+        'call validation: settle stale calls, participants and summaries, one workspace at a time',
+        'call-validation-worker',
+        async () =>
+          await Promise.all([
+            this.validateLiveActiveCalls(),
+            this.cleanupStaleScheduledCalls(),
+            this.cleanupStalePendingCalls(),
+            this.failStalePendingSummaries(),
+            this.clearStaleInCallUsers(),
+            this.markStrandedParticipantsAsLeft(),
+          ]),
+      );
 
       logger.info('[CallValidationWorker] Validation cycle completed');
     } catch (error) {

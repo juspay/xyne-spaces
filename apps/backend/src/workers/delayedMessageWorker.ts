@@ -9,6 +9,8 @@ import { cleanupDelayedMessageAttachmentsPrisma } from '@/zero/utils/attachmentE
 import { activityService } from '@/services/activity/activityService';
 import type { DelayedMessageJobData } from '@/queues/delayedMessageQueue';
 import { processJobTx } from '@/bypassAcl/transactions/delayedMessageWorker';
+import { asService } from '@/bypassAcl/base';
+import { forEachWorkspace, resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 
 const QUEUE_NAME = 'delayed-messages';
 
@@ -81,7 +83,17 @@ class DelayedMessageWorker {
     logger.info('[DelayedMessageWorker] Shut down');
   }
 
+  /** Startup sweep: one workspace at a time, each inside that workspace's scope. */
   async reenqueuePendingMessages(): Promise<void> {
+    await forEachWorkspace(
+      ['DelayedMessage', 'Message'],
+      'delayed messages: re-enqueue pending ones after a restart, one workspace at a time',
+      'delayed-message-worker',
+      async () => await this.reenqueuePendingMessagesInScope(),
+    );
+  }
+
+  private async reenqueuePendingMessagesInScope(): Promise<void> {
     const queue = await this.getQueue();
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -167,7 +179,28 @@ class DelayedMessageWorker {
     );
   }
 
+  /** Runs the job in the delayed message's own workspace; one that is gone is skipped. */
   private async processJob(job: Bull.Job<DelayedMessageJobData>): Promise<void> {
+    const { delayedMessageId } = job.data;
+    const workspaceId = await resolveWorkspaceIdFromModel(
+      DatabaseClient.getInstance(),
+      'delayedMessage',
+      { id: delayedMessageId },
+    ).catch(() => null);
+    if (!workspaceId) {
+      logger.warn(`[DelayedMessageWorker] delayedMessageId=${delayedMessageId} not found, skipping`);
+      return;
+    }
+    await asService(
+      ['DelayedMessage', 'Message', 'Activity'],
+      'delayed message: send one delayed message, in its workspace',
+      'delayed-message-worker',
+      workspaceId,
+      async () => await this.processJobInScope(job),
+    );
+  }
+
+  private async processJobInScope(job: Bull.Job<DelayedMessageJobData>): Promise<void> {
     const { delayedMessageId } = job.data;
 
     logger.info(

@@ -1,4 +1,5 @@
 import Bull from 'bull';
+import { forEachWorkspace } from '@/bypassAcl/tenantUtils';
 import { RotationInterval } from '@xyne/shared';
 import { logger } from '@/utils/logger';
 import { redisService } from '@/services/redisService';
@@ -88,7 +89,12 @@ class OnCallRotationQueue {
     // Use named processor - matches working queues like etaDeadlineQueue
     this.queue.process('on-call-rotations', async (job) => {
       logger.info(`[ON-CALL-ROTATION] Processing job ${job.id}`);
-      await this.checkAndApplyRotations();
+      await forEachWorkspace(
+        ['UserGroup', 'UserGroupMapping'],
+        'on-call rotation: apply due rotations, one workspace at a time',
+        'on-call-rotation-queue',
+        async () => await this.checkAndApplyRotations(),
+      );
       logger.info(`[ON-CALL-ROTATION] Job ${job.id} completed`);
     });
   }

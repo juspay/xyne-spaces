@@ -3,6 +3,7 @@ import { logger } from '@/utils/logger';
 import { autoDraftQueue, type AutoDraftJobData } from '@/queues/autoDraftQueue';
 import { db } from '@/database/client';
 import { retriggerAutoDraft } from '@/bypassAcl/emailFetchServices';
+import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 
 class AutoDraftWorker {
   private isInitialized = false;
@@ -35,16 +36,13 @@ class AutoDraftWorker {
 
     // Background job → no HTTP tenant scope. Open one from the channel's
     // workspace so every Prisma write in the draft flow gets workspaceId stamped.
-    const channel = await db.channel.findUnique({
-      where: { id: channelId },
-      select: { workspaceId: true },
-    });
-    if (!channel?.workspaceId) {
+    const workspaceId = await resolveWorkspaceIdFromModel(db, 'channel', { id: channelId }).catch(() => null);
+    if (!workspaceId) {
       logger.error('[AUTO-DRAFT-WORKER] Channel not found or has no workspaceId', { channelId, ticketId });
       throw new Error(`AutoDraftWorker: channel ${channelId} not found or has no workspaceId`);
     }
 
-    const dispatched = await retriggerAutoDraft(channel.workspaceId, ticketId);
+    const dispatched = await retriggerAutoDraft(workspaceId, ticketId);
 
     if (dispatched) {
       logger.info(`[AUTO-DRAFT-WORKER] Draft triggered for ticket ${ticketId}`);

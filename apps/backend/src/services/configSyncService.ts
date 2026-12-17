@@ -1,6 +1,8 @@
+import { Prisma } from '@prisma/client';
 import { repositories } from '../database/repositories';
 import { logger } from '../utils/logger';
 import { config as appConfig } from '../config/env';
+import { forEachWorkspace } from '../bypassAcl/tenantUtils';
 
 export class ConfigSyncService {
   constructor() {
@@ -15,26 +17,24 @@ export class ConfigSyncService {
     try {
       logger.info('Ensuring default model and tools exist...');
 
-      // Get all workspaces
-      const workspaces = await repositories.workspaces.findMany();
+      // One workspace at a time, each inside its own workspace scope (service actor). A workspace
+      // that fails is logged and skipped, so one bad tenant does not stop startup.
+      const processed = await forEachWorkspace(
+        ['Model', 'Tool', 'UserGroup', 'UserGroupMapping', 'Resource'],
+        'startup: ensure each workspace has the default model, tools, groups and resources',
+        'config-sync',
+        async (workspaceId) => {
+          logger.info(`Processing workspace: ${workspaceId}`);
+          await this.ensureDefaultModel(workspaceId);
+          await this.ensureDefaultTools(workspaceId);
+          await this.ensureDefaultGroupsAndResources(workspaceId);
+          return workspaceId;
+        },
+      );
 
-      if (workspaces.length === 0) {
-        logger.warn('No workspaces found. Skipping default model and tools initialization (will run when a workspace exists).');
+      if (processed.length === 0) {
+        logger.warn('No workspaces processed. Skipping default model and tools initialization (will run when a workspace exists).');
         return;
-      }
-
-      // Process each workspace
-      for (const workspace of workspaces) {
-        logger.info(`Processing workspace: ${workspace.name} (${workspace.id})`);
-
-        // Ensure default LiteLLM model exists
-        await this.ensureDefaultModel(workspace.id);
-
-        // Ensure default tools exist
-        await this.ensureDefaultTools(workspace.id);
-
-        // Ensure default groups and resources exist
-        await this.ensureDefaultGroupsAndResources(workspace.id);
       }
 
       logger.info('Default model and tools check completed for all workspaces');
@@ -57,18 +57,28 @@ export class ConfigSyncService {
     if (!existingModel) {
       logger.info(`Creating default model: ${defaultModelUserDefinedId}`);
 
-      await repositories.models.create({
-        userDefinedId: defaultModelUserDefinedId,
-        name: defaultModelName,
-        provider: 'litellm',
-        credentials: JSON.stringify({
-          apiKey: 'YOUR_ORG_LITELLM_SERVICE_ACCOUNT',
-          baseUrl: 'YOUR_LITELLM_BASE_URL',
-          timeout: 600000,
-          retries: 5
-        }),
-        workspace: { connect: { id: workspaceId } }
-      });
+      try {
+        await repositories.models.create({
+          userDefinedId: defaultModelUserDefinedId,
+          name: defaultModelName,
+          provider: 'litellm',
+          credentials: JSON.stringify({
+            apiKey: 'YOUR_ORG_LITELLM_SERVICE_ACCOUNT',
+            baseUrl: 'YOUR_LITELLM_BASE_URL',
+            timeout: 600000,
+            retries: 5
+          }),
+          workspace: { connect: { id: workspaceId } }
+        });
+      } catch (error) {
+        // userDefinedId is unique across all workspaces, so the default model lives in whichever
+        // workspace created it first; this workspace's scope cannot see it. Already there: fine.
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+          logger.debug(`Default model ${defaultModelUserDefinedId} already exists in another workspace`);
+          return;
+        }
+        throw error;
+      }
 
       logger.info(`Successfully created default model: ${defaultModelUserDefinedId}`);
     } else {

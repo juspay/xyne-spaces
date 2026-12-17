@@ -26,7 +26,9 @@ import {
   buildSupportPath,
   sanitizeReturnPath,
 } from '@/integrations/routes/urlHelpers';
-import { ContractError, controller, redirect } from '@/framework/api';
+import { ContractError, type ControllerFn, controller, redirect } from '@/framework/api';
+import { inWorkspace } from '@/bypassAcl/base';
+import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 
 
 type ProviderPlatform = 'electron' | 'web';
@@ -398,7 +400,7 @@ export const connectChannelEmailWorkspace = controller(api.integrations.microsof
  * GET /api/integrations/microsoft/callback
  * Handles Microsoft OAuth callback — creates channel + source + webhook
  */
-export const callback = controller(api.integrations.microsoft.callback, async (input) => {
+const callbackInScope: ControllerFn<typeof api.integrations.microsoft.callback, Record<never, never>> = async (input) => {
   const requestId = `MS_DESK_CALLBACK_${Date.now()}`;
   const frontendUrl = getFrontendUrl(input);
   const { code, state, error } = input.query;
@@ -771,5 +773,25 @@ export const callback = controller(api.integrations.microsoft.callback, async (i
     const existingChannelId = (error as Error & { existingChannelId?: string })?.existingChannelId;
     return redirectError(frontendUrl, errorMessage, platform, stateWorkspaceId, existingChannelId ?? channelHint);
   }
+};
+
+/**
+ * Runs the callback in the workspace, and as the user, that started it (both stored with the
+ * pending channel; a reconnect without a workspace takes its channel's).
+ */
+export const callback = controller(api.integrations.microsoft.callback, async (input, reply) => {
+  const pending = input.query.state ? await microsoftDeskService.peekPendingChannel(input.query.state as string) : null;
+  const pendingFields = pending as { userId?: string; workspaceId?: string; channelId?: string } | null;
+  const workspaceId =
+    pendingFields?.workspaceId ??
+    (pendingFields?.channelId
+      ? await resolveWorkspaceIdFromModel(db, 'channel', { id: pendingFields.channelId }).catch(() => null)
+      : null);
+  return inWorkspace(
+    ['ExternalSource', 'UserExternalToken', 'Channel', 'ChannelParticipant', 'User'],
+    'microsoft integration oauth callback: connect the mailbox, in the workspace that started it',
+    pendingFields?.userId && workspaceId ? { userId: pendingFields.userId, workspaceId } : null,
+    async () => await callbackInScope(input, reply),
+  );
 });
 

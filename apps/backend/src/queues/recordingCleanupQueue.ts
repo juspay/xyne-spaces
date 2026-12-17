@@ -2,6 +2,7 @@ import Bull from 'bull';
 import { logger } from '@/utils/logger';
 import { callRecordingService } from '@/services/callRecordingService';
 import { config } from '@/config/env';
+import { forEachWorkspace } from '@/bypassAcl/tenantUtils';
 
 export interface RecordingCleanupJobData {
   type: 'cleanup-expired-recordings';
@@ -81,7 +82,13 @@ class RecordingCleanupQueue {
 
     this.queue.process('cleanup-expired-recordings', async () => {
       logger.info('[RECORDING-CLEANUP] Processing expired recording cleanup');
-      await callRecordingService.cleanupExpiredRecordings();
+      // One workspace at a time, each pass inside that workspace's scope.
+      await forEachWorkspace(
+        ['CallRecording', 'MessageAttachment'],
+        'recording cleanup: expire old recordings, one workspace at a time',
+        'recording-cleanup-queue',
+        async () => await callRecordingService.cleanupExpiredRecordings(),
+      );
       logger.info('[RECORDING-CLEANUP] Expired recording cleanup completed');
     });
   }

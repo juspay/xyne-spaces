@@ -1,4 +1,5 @@
 import Bull from 'bull';
+import { asService } from '@/bypassAcl/base';
 import { EventEmitter } from 'node:events';
 import { config as appConfig } from '@/config/env';
 import { logger } from '@/utils/logger';
@@ -163,7 +164,15 @@ export class TagGenerationPipeline extends EventEmitter {
 
       this.registerDefaultGenerators();
 
-      this.queue.process('generate-tags', appConfig.tagGenerationConcurrency, async (job) => this.processGenerateTagsJob(job));
+      this.queue.process('generate-tags', appConfig.tagGenerationConcurrency, async (job) =>
+        // Runs in the tagged item's own workspace.
+        asService(
+          ['Tag', 'Message', 'Conversation', 'Ticket'],
+          'tag pipeline: generate tags for one item in its workspace',
+          'tag-pipeline',
+          job.data.workspaceId,
+          async () => await this.processGenerateTagsJob(job),
+        ));
 
       this.queue.on('completed', (job, result) => {
         if (!job) return;

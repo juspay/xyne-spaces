@@ -1,7 +1,8 @@
 import { UserService } from '@/services/userService';
 import { channelService } from '@/services/channelService';
-import { DatabaseClient } from '@/database/client';
+import { DatabaseClient, db } from '@/database/client';
 import { logger } from '@/utils/logger';
+import { getPasswordHash, setPasswordHash } from '@/services/orgMemberCredentialService';
 import { asSystem, asService } from './base';
 
 const userService = new UserService();
@@ -116,4 +117,20 @@ export function switchWorkspaceData(
       return { targetUser, selfDmChannelId, workspace };
     },
   );
+}
+
+/** Login/forgot/reset: the org member for an email. Runs before login, so there is no workspace or org to scope by. */
+export function findOrgMemberForLogin(email: string) {
+  return asSystem(['OrgMember'], 'pre-login: org-member lookup by the email being signed in with', async () =>
+    await db.orgMember.findUnique({ where: { email } }));
+}
+/** Login/reset: the password hash of the org member found by email, before any workspace is chosen. */
+export function getLoginPasswordHash(memberId: string) {
+  return asSystem(['OrgMemberCredential'], 'pre-login: password-hash lookup for the org member found by email', async () =>
+    await getPasswordHash(memberId));
+}
+/** Reset password: store the new hash for the org member verified by the reset code, before login. */
+export function setLoginPasswordHash(...args: Parameters<typeof setPasswordHash>) {
+  return asSystem(['OrgMemberCredential'], 'password reset: store the new hash for the member verified by the reset code', async () =>
+    await setPasswordHash(...args));
 }

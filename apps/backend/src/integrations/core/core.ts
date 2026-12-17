@@ -3,6 +3,7 @@
  * Main orchestrator: runs adapter flow + syncs to database
  */
 
+import { asService } from '@/bypassAcl/base';
 import {
   ExternalSourceAdapter,
   ExternalSourcePlatform,
@@ -87,6 +88,26 @@ export class ExternalSourceCore {
    * Runs: preprocess → transform → sync
    */
   async ingest(
+    adapter: ExternalSourceAdapter,
+    sourceName: string,
+    rawPayload: any,
+    source?: ExternalSource,
+    options?: IngestionOptions,
+  ): Promise<IngestionResult[]> {
+    // Everything an ingest writes (and every postprocessor after it) belongs to the source's workspace.
+    if (source?.workspaceId) {
+      return asService(
+        ['Conversation', 'Message', 'Ticket', 'ExternalMessage', 'ExternalSource', 'User', 'Channel'],
+        'integration ingest: preprocess, transform and sync one payload into its source\'s workspace',
+        'integration-ingest',
+        source.workspaceId,
+        async () => await this.ingestInScope(adapter, sourceName, rawPayload, source, options),
+      );
+    }
+    return this.ingestInScope(adapter, sourceName, rawPayload, source, options);
+  }
+
+  private async ingestInScope(
     adapter: ExternalSourceAdapter,
     sourceName: string,
     rawPayload: any,

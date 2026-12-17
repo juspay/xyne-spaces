@@ -6,6 +6,7 @@ import { ExternalSourcePlatform } from '@/integrations/core/types';
 import { reconcilePendingResponses } from '@/integrations/adapters/social-media/app-store';
 import { APP_STORE_RECONCILE_INTERVAL_MS } from '@/integrations/adapters/social-media/app-store/constants';
 import { logger } from '@/utils/logger';
+import { forEachWorkspace } from '@/bypassAcl/tenantUtils';
 
 const SYNC_INTERVAL_MS = 5 * 60 * 1000;
 
@@ -19,23 +20,31 @@ class SocialMediaSyncWorker {
     if (this.running) return;
     this.running = true;
     try {
-      const sources = await db.externalSource.findMany({
-        where: {
-          sourceType: { in: adapterRegistry.getPollingPlatforms() },
-          isActive: true,
-        },
-        select: { id: true },
-      });
-      for (const source of sources) {
-        try {
-          await socialMediaService.syncSource(source.id);
-        } catch (error) {
-          logger.error('[SocialMediaSyncWorker] Source sync failed', {
-            sourceId: source.id,
-            error,
+      // One workspace at a time, each source synced inside its workspace's scope.
+      await forEachWorkspace(
+        ['ExternalSource'],
+        'social media sync: poll active sources, one workspace at a time',
+        'social-media-sync-worker',
+        async () => {
+          const sources = await db.externalSource.findMany({
+            where: {
+              sourceType: { in: adapterRegistry.getPollingPlatforms() },
+              isActive: true,
+            },
+            select: { id: true },
           });
-        }
-      }
+          for (const source of sources) {
+            try {
+              await socialMediaService.syncSource(source.id);
+            } catch (error) {
+              logger.error('[SocialMediaSyncWorker] Source sync failed', {
+                sourceId: source.id,
+                error,
+              });
+            }
+          }
+        },
+      );
     } finally {
       this.running = false;
     }
@@ -50,19 +59,27 @@ class SocialMediaSyncWorker {
     if (this.reconciling) return;
     this.reconciling = true;
     try {
-      const sources = await db.externalSource.findMany({
-        where: { sourceType: ExternalSourcePlatform.APP_STORE, isActive: true },
-      });
-      for (const source of sources) {
-        try {
-          await reconcilePendingResponses(source);
-        } catch (error) {
-          logger.error('[SocialMediaSyncWorker] Pending-response reconciliation failed', {
-            sourceId: source.id,
-            error,
+      // One workspace at a time, each source reconciled inside its workspace's scope.
+      await forEachWorkspace(
+        ['ExternalSource'],
+        'social media sync: reconcile App Store replies awaiting publication, one workspace at a time',
+        'social-media-sync-worker',
+        async () => {
+          const sources = await db.externalSource.findMany({
+            where: { sourceType: ExternalSourcePlatform.APP_STORE, isActive: true },
           });
-        }
-      }
+          for (const source of sources) {
+            try {
+              await reconcilePendingResponses(source);
+            } catch (error) {
+              logger.error('[SocialMediaSyncWorker] Pending-response reconciliation failed', {
+                sourceId: source.id,
+                error,
+              });
+            }
+          }
+        },
+      );
     } finally {
       this.reconciling = false;
     }

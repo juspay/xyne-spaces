@@ -2,6 +2,9 @@ import Bull from 'bull';
 import { logger } from '@/utils/logger';
 import { userAssignmentStateService } from '@/services/userAssignmentStateService';
 import { config } from '@/config/env';
+import { asService } from '@/bypassAcl/base';
+import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
+import { db } from '@/database/client';
 
 export interface AssignmentReactivationJobData {
   type: 'reactivate-assignment';
@@ -143,7 +146,19 @@ class AssignmentReactivationQueue {
     this.queue.process('reactivate-assignment', async (job) => {
       const { userId } = job.data;
       logger.info(`🔄 [ASSIGNMENT-REACTIVATION] Processing restoration for user ${userId}`);
-      await userAssignmentStateService.setAvailableForAssignment(userId);
+      // Runs in the user's own workspace. A user that is gone is skipped.
+      const workspaceId = await resolveWorkspaceIdFromModel(db, 'user', { id: userId }).catch(() => null);
+      if (!workspaceId) {
+        logger.warn(`[ASSIGNMENT-REACTIVATION] User ${userId} not found, skipping`);
+        return;
+      }
+      await asService(
+        ['UserAssignmentState', 'User'],
+        'assignment reactivation: make one user available for assignment again, in their workspace',
+        'assignment-reactivation-queue',
+        workspaceId,
+        async () => await userAssignmentStateService.setAvailableForAssignment(userId),
+      );
       logger.info(`✅ [ASSIGNMENT-REACTIVATION] Restoration completed for user ${userId}`);
     });
   }
