@@ -68,8 +68,33 @@ describe("outbound fetches name what they call", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it("callbackFetch follows a redirect only within claw-auth's origin", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(redirect("http://auth.local/progress/2")).mockResolvedValueOnce(new Response("ok"));
+    await callbackFetch("http://auth.local/progress", { method: "POST", body: "{}" });
+    expect(vi.mocked(fetch).mock.calls[1]![0]).toBe("http://auth.local/progress/2");
+
+    vi.mocked(fetch).mockClear();
+    // The gateway is a configured service, but not somewhere a run's result may be sent.
+    vi.mocked(fetch).mockResolvedValueOnce(redirect("http://litellm.local/v1"));
+    await expect(callbackFetch("http://auth.local/progress", { method: "POST", body: "{}" })).rejects.toMatchObject({ code: "not-config-origin" });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("a redirect to an invalid URL is refused, not thrown raw", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(redirect("http://"));
+    await expect(internalFetch("http://litellm.local/a")).rejects.toMatchObject({ code: "invalid-url" });
+  });
+
+  it("a configured value with no scheme is not an origin", async () => {
+    vi.stubEnv("XOR_URL", "xor-host:4000");
+    await expect(internalFetch("xor-host:4000/v1/decisions")).rejects.toMatchObject({ code: "not-config-origin" });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("providerFetch calls only the provider's hosts, over https", async () => {
     await providerFetch("https://api.example.com/v1", ["api.example.com"]);
+    // A redirect off the provider's host is an error, not a second request.
+    expect((vi.mocked(fetch).mock.calls[0]![1] as RequestInit).redirect).toBe("error");
     await expect(providerFetch("https://api.example.com.evil.test/v1", ["api.example.com"])).rejects.toMatchObject({ code: "blocked-address" });
     await expect(providerFetch("http://api.example.com/v1", ["api.example.com"])).rejects.toMatchObject({ code: "blocked-scheme" });
     expect(fetch).toHaveBeenCalledTimes(1);

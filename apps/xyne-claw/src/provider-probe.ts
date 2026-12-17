@@ -122,7 +122,8 @@ export async function probeProvider(input: ProbeInput): Promise<ProbeResult> {
     return { state: "permanent", detail: `no probe target for provider "${input.provider}" (need providerConfig or platform litellm)` };
   }
 
-  const cacheKey = `${input.provider}:${target.model}:${keyFingerprint(target.apiKey)}`;
+  // The endpoint is part of the target: the same key and model at another base URL is another probe.
+  const cacheKey = `${input.provider}:${target.model}:${keyFingerprint(target.apiKey)}:${keyFingerprint(target.url)}`;
   const cached = probeCache.get(cacheKey);
   const now = Date.now();
   if (cached && now - cached.at < PROBE_CACHE_TTL_MS) return cached.result;

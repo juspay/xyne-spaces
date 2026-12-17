@@ -240,7 +240,7 @@ import { buildXorDecideTool } from "../xor-decide-tool.js";
 import { answerFromContextEnabled, answerScopeFrom, buildAnswerContext, hasProvidedAnswerContext, readRepliedMessage, renderProvidedAnswerContext, type ExecutableTool } from "../answer-context.js";
 import { clawAuthHeaders, currentRunSessionToken, decodeSessionTokenPayload, withRunSessionToken } from "../run-credentials.js";
 import { holdRunScopeToken, releaseRunScopeToken } from "../run-encryption-scope.js";
-import { callbackFetch, internalFetch } from "../safe-fetch.js";
+import { callbackFetch, internalFetch, SafeFetchError } from "../safe-fetch.js";
 
 const clog = createLogger("run");
 const XYNE_CLAW_PACKAGE_DIR = fileURLToPath(new URL("../../", import.meta.url));
@@ -5300,6 +5300,8 @@ export async function sendCallback(
       clog.error(
         `[run] Callback to ${url} threw (session=${sid}, attempt=${attempt}, bytes=${body.length}): ${describeFetchError(err)}`,
       );
+      // A target the runtime may not call stays refused; sending the result again won't change it.
+      if (err instanceof SafeFetchError) return false;
       if (attempt === maxAttempts) return false;
     }
     const wait = backoffsMs[attempt - 1] ?? 3000;

@@ -114,6 +114,15 @@ describe("probeProvider penny drop", () => {
     expect(global.fetch).not.toHaveBeenCalled();
   });
 
+  it("does not reuse a cached result for another base URL", async () => {
+    vi.mocked(global.fetch).mockResolvedValueOnce(res(200));
+    const config = { apiKey: "sk-byo", model: "m" };
+    const ok = await probeProvider({ provider: "claude", providerConfig: { ...config, baseUrl: "https://byo.local/v1" } });
+    const refused = await probeProvider({ provider: "claude", providerConfig: { ...config, baseUrl: "https://10.0.0.5/v1" } });
+    expect(ok.state).toBe("available");
+    expect(refused.state).toBe("permanent");
+  });
+
   it("shares one request across concurrent probes of the same target (cache)", async () => {
     vi.mocked(global.fetch).mockResolvedValueOnce(res(429, "rate limited"));
     await probeProvider({ provider: "litellm", model: "m" });
