@@ -38,7 +38,8 @@ export async function resolveAuthorizedSdlcLinkedContext(
         }
         case 'EMAIL': {
           const value = await prisma.email.findUnique({ where: { id: link.targetId } });
-          return value ? [`Email ${value.subject}:\n${value.body}`] : null;
+          // Subject and body are sealed: kept apart as parts.
+          return value ? ['Email ', value.subject, ':\n', value.body] : null;
         }
         case 'TICKET': {
           const value = await prisma.ticket.findUnique({ where: { id: link.targetId } });

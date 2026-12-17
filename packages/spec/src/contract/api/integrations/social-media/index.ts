@@ -1,5 +1,6 @@
 import { route } from '../../../../core/api-route.js';
 import { z } from 'zod';
+import { unreadableString } from '../../../../core/unreadable-string.js';
 import { SlackDeskTriggerMode } from '../../../enums.js';
 
 const dateish = z.union([z.date(), z.string()]);
@@ -97,8 +98,9 @@ const replyInteraction = z.object({
   workspaceId: z.string(),
   id: z.string(),
   type: z.string(),
-  subject: z.string(),
-  body: z.string(),
+  /** Sealed (Email.subject / Email.body): converted to the caller's key. */
+  subject: unreadableString(),
+  body: unreadableString(),
   to: z.array(z.string()),
   from: z.string(),
   cc: z.array(z.string()),

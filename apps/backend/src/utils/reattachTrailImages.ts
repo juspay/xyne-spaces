@@ -12,26 +12,18 @@ interface PriorAttachmentRow {
   metadata: unknown;
 }
 
-/** Pull every `cid:<value>` referenced inside `<img>` tags in the body. */
-const collectCidsFromImgTags = (body: string): Set<string> => {
-  const cids = new Set<string>();
-  const imgRe = /<img\b[^>]*>/gi;
-  let match: RegExpExecArray | null;
-  while ((match = imgRe.exec(body)) !== null) {
-    const srcMatch = /src=["']cid:([^"'\s>]+)["']/i.exec(match[0]);
-    if (srcMatch?.[1]) cids.add(srcMatch[1].trim());
-  }
-  return cids;
-};
-
+/**
+ * The prior attachments a reply's `cid:` images (`cids`: imgCids of the reply's own HTML plus the
+ * quoted mail's `imgCids` fact, as the body is sealed) point at, as inline attachments to send again.
+ */
 export const reattachTrailImages = async (params: {
-  body: string;
+  cids: Iterable<string>;
   excludeCids: Iterable<string>;
   priorAttachments: PriorAttachmentRow[];
 }): Promise<OutgoingAttachment[]> => {
-  const { body, excludeCids, priorAttachments } = params;
+  const { cids, excludeCids, priorAttachments } = params;
 
-  const wantedCids = collectCidsFromImgTags(body);
+  const wantedCids = new Set(cids);
   const skip = new Set(excludeCids);
   for (const cid of skip) wantedCids.delete(cid);
   if (wantedCids.size === 0) return [];

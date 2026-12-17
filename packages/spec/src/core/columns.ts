@@ -26,6 +26,8 @@ const recap = ['summary'] as const;
 const surfaceNudge = ['title', 'description'] as const;
 const delayedMessage = ['content'] as const;
 const draftMessage = ['content'] as const;
+// An email's subject and body (provider mail, replies). Its addresses stay plain (routing, threading).
+const email = ['subject', 'body'] as const;
 const emailChannelPreference = ['classificationPrompt', 'priorityClassificationPrompt'] as const;
 const emailDraft = ['subject', 'draftContent'] as const;
 const emailSignature = ['content'] as const;
@@ -70,6 +72,7 @@ export const UNREADABLE_COLUMNS = {
   delayed_messages: delayedMessage,
   draft_messages: draftMessage,
   email_drafts: emailDraft,
+  emails: email,
   email_channel_preferences: emailChannelPreference,
   email_signatures: emailSignature,
   form_entity_values: formEntityValue,
@@ -116,6 +119,7 @@ export const SEALED_COLUMNS = {
   SurfaceNudge: surfaceNudge,
   DelayedMessage: delayedMessage,
   DraftMessage: draftMessage,
+  Email: email,
   EmailChannelPreference: emailChannelPreference,
   EmailDraft: emailDraft,
   EmailSignature: emailSignature,

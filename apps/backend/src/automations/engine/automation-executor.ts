@@ -1,3 +1,4 @@
+import { finishSealedConfig, withSealedEmailText } from './sealed-template';
 import type { z } from 'zod';
 import { type Workflow } from '@prisma/client';
 import { repositories } from '@/database/repositories';
@@ -36,6 +37,9 @@ import {
 import { triggerRegistry } from '../triggers/trigger-registry';
 import { logger } from '@/utils/logger';
 import type { Db } from '@/database/db';
+
+/** What a sealed config value is validated as (non-empty text). */
+const SEALED_TEXT_PLACEHOLDER = 'sealed';
 
 type WalkResult =
   | { kind: 'completed' }
@@ -324,7 +328,10 @@ export class AutomationExecutor {
 
     const filterConfig = (config.trigger.config ?? {}) as Record<string, unknown>;
     const filterMatch = triggerImpl
-      ? triggerImpl.matchFiltersDetailed(filterConfig, hydratedTriggerData)
+      ? triggerImpl.matchFiltersDetailed(filterConfig, {
+          ...hydratedTriggerData,
+          ...(await triggerImpl.prepareFilterInputs(filterConfig, hydratedTriggerData)),
+        })
       : { matched: true, failed: undefined };
     if (!filterMatch.matched) {
       const skeleton = this.buildContext(
@@ -731,8 +738,19 @@ export class AutomationExecutor {
       return;
     }
 
+    // Sealed trigger text (an email's subject / body) only for the fields that can send it.
+    const sealedTextFields = (stepImpl as { sealedTextFields?: readonly string[] }).sealedTextFields ?? [];
+    const { config: settledConfig, sealed } = await finishSealedConfig(
+      this.resolver.resolve(
+        step.config,
+        await withSealedEmailText(step.config as Record<string, unknown>, context, sealedTextFields),
+      ) as Record<string, unknown>,
+      sealedTextFields,
+      context.automation.workspaceId,
+    );
+    // A sealed value is validated as the text it stands for and put back after.
     const resolvedConfig = stripNullForOptionalKeys(
-      this.resolver.resolve(step.config, context) as Record<string, unknown>,
+      { ...settledConfig, ...Object.fromEntries(Object.keys(sealed).map(key => [key, SEALED_TEXT_PLACEHOLDER])) },
       stepImpl.configSchema,
     );
 
@@ -753,10 +771,10 @@ export class AutomationExecutor {
       );
     }
 
-    const resolvedInput = safeResult.data as Record<string, unknown>;
-    const persistedInput = stepImpl.redactInput
-      ? stepImpl.redactInput(resolvedInput)
-      : resolvedInput;
+    const resolvedInput = { ...(safeResult.data as Record<string, unknown>), ...sealed };
+    const redactedInput = stepImpl.redactInput ? stepImpl.redactInput(resolvedInput) : resolvedInput;
+    // The run's stored state holds no sealed text.
+    const persistedInput = { ...redactedInput, ...Object.fromEntries(Object.keys(sealed).map(key => [key, null])) };
     context.steps[step.id] = { type: step.type, input: persistedInput, output: {} };
     const execInput =
       step.type === 'TRIGGER_WEBHOOK'

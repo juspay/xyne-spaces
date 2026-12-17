@@ -1,5 +1,6 @@
+import type { UnreadableString } from '@xyne/spec';
 import { DatabaseClient } from '../client';
-import { Email } from '@prisma/client';
+import type { DbEmail as Email } from '@/database/db';
 import { EmailType } from '@xyne/shared';
 import { findEmailExternalIdsInChannel } from '@/bypassAcl/workspace/repositories';
 import { syncTicketEmailCount } from '../syncTicketEmailCount';
@@ -11,8 +12,9 @@ export class EmailRepository {
 
   async create(data: {
     type: EmailType;
-    subject: string;
-    body: string;
+    /** Sealed columns: plain text (encrypted at rest) or a box read from / composed for them. */
+    subject: string | UnreadableString;
+    body: string | UnreadableString;
     to: string[];
     from: string;
     cc?: string[];
@@ -316,8 +318,8 @@ export class EmailRepository {
   async update(
     id: string,
     data: Partial<{
-      subject: string;
-      body: string;
+      subject: string | UnreadableString;
+      body: string | UnreadableString;
       to: string[];
       from: string;
       cc: string[];

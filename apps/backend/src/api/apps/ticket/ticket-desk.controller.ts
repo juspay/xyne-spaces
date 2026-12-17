@@ -447,7 +447,6 @@ export const appDeskInbound = controller(
         channelId: requestBody.channelId,
         threadId: requestBody.threadId,
         externalId: requestBody.externalId,
-        subject: requestBody.subject,
         senderName: requestBody.senderName,
         senderEmail: requestBody.senderEmail,
         bodyLength: typeof requestBody.body === 'string' ? requestBody.body.length : 0,

@@ -17,7 +17,7 @@ import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { sendExternal } from '@/services/encryption/egress';
 import { gatewayAnswerFacts } from '@/services/callAi/gatewayLlm';
 
-export type MailTextStep = 'trim' | 'escapeHtml' | 'filenameStem';
+export type MailTextStep = 'trim' | 'escapeHtml' | 'filenameStem' | 'stripReplyPrefix';
 
 /** One part of a mail text: plain, a sealed value, or a sealed value with steps (see mailText). */
 export type MailPart =

@@ -467,6 +467,17 @@ export type DeriveFactsInput = {
 export type ComposeItem = { template: string; inputs: Record<string, unknown>; current?: string | null };
 
 /** Users' notification keywords to match against a message the backend holds only encrypted. */
+/** Which of `needles` a stored text contains (automation filters on an email's subject or body). */
+export type MatchTextInput = {
+  /** Owner of the text's key: its workspace. */
+  entityId: string;
+  entityType: string;
+  /** The text as held (stored ciphertext or plaintext). */
+  text: string;
+  needles: string[];
+  caseSensitive?: boolean;
+};
+
 export type MatchKeywordsInput = {
   /** Owner of the content's key: the message's workspace. */
   entityId: string;
@@ -619,6 +630,8 @@ export interface EncryptionProvider {
   compose(input: ComposeInput): Promise<ComposeItemResult[]>;
   /** Which of each user's keywords the message contains; users with no match are left out. */
   matchKeywords(input: MatchKeywordsInput): Promise<Record<string, string[]>>;
+  /** Which of `needles` a stored text contains (`POST /internal/encryption/server/match-text`), in their order. */
+  matchText(input: MatchTextInput): Promise<string[]>;
   /**
    * A notification preview (the `notificationPreview` compose template's result) as transit
    * ciphertext for the client of one workspace login.

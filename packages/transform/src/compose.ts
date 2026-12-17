@@ -4,6 +4,7 @@
  * declared template (a missing or unknown name is a compile error). Builds get the inputs with the
  * unreadable fields as plain strings and must be pure: same inputs, same output.
  */
+import { buildTelephonyCallBody, deskEmailTagContext, replyQuoteHtml, stripReplyPrefix, telephonyCallSummary } from './utils/deskEmail.js';
 import { addReplyToData, buildInitialMessageMd, parseInitialMessageMd, parseRepliesMd, serializeParentMessageMd, serializeRepliesMd, serializeTicketMd, type ConversationAnchorType, type TicketCardSummary } from './utils/activityMetadataParser.js';
 import { renderCallInvitationHtml } from './utils/callInvitation.js';
 import { buildForwardedMessageContent, createForwardedMessageXml, parseForwardedMessageXml } from './utils/forwardedMessage.js';
@@ -130,6 +131,7 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
             step === 'trim' ? value.trim()
             : step === 'stripHtml' ? stripJoinedHtmlText(value)
             : step === 'stripTags' ? value.replace(/<[^>]*>/g, '')
+            : step === 'stripReplyPrefix' ? stripReplyPrefix(value)
             : escapeHtmlText(value);
         }
         if (part.maxLength !== undefined) value = value.slice(0, part.maxLength);
@@ -178,6 +180,32 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
   appActionActioned: inputs => markAppActionActioned(text(inputs.content), inputs.actionId, inputs.actionedAt),
   notificationPreview: inputs => buildNotificationPreview({ ...inputs, content: text(inputs.content) }),
   keywordMatches: inputs => JSON.stringify(buildKeywordMatches({ ...inputs, content: text(inputs.content) })),
+  replyQuote: ({ body, sealedBody, quoted, from, dateLabel }) =>
+    replyQuoteHtml({ body: (sealedBody as unknown as string | undefined) ?? body ?? '', quoted: (quoted as unknown as string | null) ?? '', from, dateLabel }),
+  telephonyCallBody: ({ previous, payload, keep }) =>
+    buildTelephonyCallBody({ previous: previous as unknown as string | null, payload, keep }),
+  telephonyCallSummary: ({ body }) => telephonyCallSummary(text(body)),
+  ticketDescriptionReply: ({ reply, maxLength }) => {
+    // As the description generator parsed its reply (parseAgentOutput, then trim and cut).
+    const content = text(reply).replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '').trim();
+    const json = content.match(/\{[\s\S]*\}/)?.[0] ?? content;
+    let description = '';
+    try {
+      const parsed = JSON.parse(json) as { description?: unknown };
+      if (typeof parsed.description === 'string') description = parsed.description.trim();
+    } catch {
+      return '';
+    }
+    return description.length > maxLength ? `${description.substring(0, maxLength - 3)}...` : description;
+  },
+  deskEmailTagContext: ({ subject, emails }) =>
+    deskEmailTagContext({ subject: text(subject), emails: emails.map((e) => ({ ...e, body: text(e.body) })) }),
+  textContains: ({ text: value, needles, caseSensitive }) => {
+    // As the email automation filters always matched: substring, case-insensitive unless asked.
+    const norm = (s: string) => (caseSensitive ? s : s.toLowerCase());
+    const haystack = norm(text(value));
+    return JSON.stringify(needles.filter(needle => haystack.includes(norm(needle))));
+  },
   botMentionQuestionHtml: inputs =>
     text(inputs.content).replace(new RegExp(`<span[^>]*data-user-id="${inputs.botUserId}"[^>]*>@[^<]*</span>`, 'g'), ''),
   botStreamText: ({ reply }) => {
@@ -277,7 +305,12 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
       inputs.searchQuery,
     ),
   priorityPrompt: inputs =>
-    fillPriorityPrompt(inputs.customPrompt as unknown as string | null, inputs.defaultPrompt, inputs.subject, inputs.body),
+    fillPriorityPrompt(
+      inputs.customPrompt as unknown as string | null,
+      inputs.defaultPrompt,
+      (inputs.sealedSubject as unknown as string | undefined) ?? inputs.subject ?? '',
+      (inputs.sealedBody as unknown as string | undefined) ?? inputs.body ?? '',
+    ),
   proactivityText: inputs => {
     const text = stripHtmlText(inputs.content as unknown as string);
     const clipped = text.length > inputs.max ? `${text.slice(0, inputs.max)}…` : text;

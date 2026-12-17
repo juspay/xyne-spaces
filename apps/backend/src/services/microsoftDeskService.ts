@@ -18,6 +18,7 @@ import { ExternalSourceRepository } from '../database/repositories/externalSourc
 import { AttachmentUploadError, type OutgoingAttachment } from '../integrations/core/baseMailReplySender';
 import {
   graphJsonRequest,
+  concatMailText,
   graphMailField,
   mailTextLabel,
   plainContentBytes,
@@ -900,7 +901,7 @@ export class MicrosoftDeskService {
       async replyToConversation(params: {
         /** HTML body; may hold sealed parts (a call invite). */
         content: MailText;
-        subject: string;
+        subject: MailText;
         to: string[];
         cc?: string[];
         bcc?: string[];
@@ -1111,7 +1112,7 @@ export class MicrosoftDeskService {
         // real internetMessageId/conversationId for dedup.
         const sendMailPayload = {
           message: {
-            subject: `Re: ${subject}`,
+            subject: await graphMailField(concatMailText('Re: ', subject), workspaceId),
             body: { contentType: 'html', content: await graphMailField(content, workspaceId) },
             toRecipients: formatRecipients(to),
             ...(cc && cc.length > 0 && { ccRecipients: formatRecipients(cc) }),
@@ -1172,7 +1173,7 @@ export class MicrosoftDeskService {
       },
 
       async sendNewEmail(params: {
-        subject: string;
+        subject: MailText;
         content: MailText;
         to: string[];
         cc?: string[];
@@ -1203,7 +1204,7 @@ export class MicrosoftDeskService {
 
         const sendMailPayload: Record<string, unknown> = {
           message: {
-            subject: params.subject,
+            subject: await graphMailField(params.subject, workspaceId),
             body: { contentType: 'html', content: await graphMailField(params.content, workspaceId) },
             toRecipients: formatRecipients(params.to),
             ...(params.cc?.length && { ccRecipients: formatRecipients(params.cc) }),

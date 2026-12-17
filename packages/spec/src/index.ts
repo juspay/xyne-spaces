@@ -29,7 +29,7 @@ export * from './contract/types.js';
 // route builders, fact names, the sealed column maps, the compose template type. Imports nothing
 // from contract/. Rarely changed.
 export { EXTRACTORS, derive, derivedFactsSchema, fieldFactsSchema } from './core/extractors.js';
-export type { Derivable, ExtractorGroups, ExtractorName, ExtractorOutput, FieldFacts, DerivedFacts } from './core/extractors.js';
+export type { Derivable, ExtractorGroups, ExtractorName, ExtractorOutput, FieldFacts, DerivedFacts, SubjectPriority, TelephonyCallState } from './core/extractors.js';
 export { defineRequestContract, makeUnreadable, sourceFieldNames, derivedNames } from './core/define.js';
 export { UnreadableString, UnreadableStringMisuse, hasText, redactUnreadable, unreadableString } from './core/unreadable-string.js';
 // The five doors, the only ways to read an UnreadableString (reveal() itself is not exported).

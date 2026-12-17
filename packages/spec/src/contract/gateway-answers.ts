@@ -105,6 +105,8 @@ export const GATEWAY_ANSWERS = {
   threadTypes: aiAnswer('/internal/gateway-answers/thread-types', { threadTypeCitations: derive.threadTypeCitations }),
   /** A summariser reply (thread / recap): stored, sealed, built into its JSON by compose; no facts. */
   summary: aiAnswer('/internal/gateway-answers/summary', {}),
+  /** A ticket description (description generator, demerge): stored, sealed, taken out of its JSON by compose; no facts. */
+  ticketDescription: aiAnswer('/internal/gateway-answers/ticket-description', {}),
   /** Duplicate ticket analysis: the verdict, without the model's reason. */
   ticketDuplicate: aiAnswer('/internal/gateway-answers/ticket-duplicate', { duplicateVerdict: derive.duplicateVerdict }),
 } as const;

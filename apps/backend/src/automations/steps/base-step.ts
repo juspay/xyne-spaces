@@ -48,6 +48,13 @@ export abstract class BaseActionStep<
 
   readonly mayEmit?: readonly string[];
 
+  /**
+   * Top-level config fields that may hold sealed text: a template there that uses a sealed
+   * trigger field (`{{trigger.email.subject}}` / `.body`) arrives as one UnreadableString. In any
+   * other field those refs resolve to empty.
+   */
+  readonly sealedTextFields?: readonly string[];
+
   abstract execute(config: z.infer<TConfig>, context: AutomationContext): Promise<TOutput>;
 
   onResume?(

@@ -4,6 +4,9 @@ import { BaseTransformer } from '@/integrations/core/baseTransformer';
 import type { NormalizedData, ParseResult } from '@/integrations/core/types';
 import { SOCIAL_MEDIA_INTERACTION_TYPES } from '@/integrations/social-media/constants';
 import { db } from '@/database/client';
+import { derive } from '@xyne/spec';
+import { isXChatPlaceholder } from '@xyne/transform';
+import { readRowFacts } from '@/database/readFacts';
 import { logger } from '@/utils/logger';
 import { xApiClient } from './client';
 import {
@@ -33,9 +36,8 @@ export type XReadyItem = Exclude<XInboundItem, { kind: 'xchat' }>;
 export const XCHAT_LOCKED_TEXT =
   '🔒 Encrypted XChat message. Enable XChat in this desk\'s X settings to read it here, or open X to read and reply.';
 export const XCHAT_UNREADABLE_TEXT = '🔒 Encrypted XChat message that could not be decrypted. Open X to read and reply.';
-/** Shared start of both placeholders: how a stored placeholder body is recognised. */
-const XCHAT_PLACEHOLDER_MARK = '🔒 Encrypted XChat message';
-const isPlaceholderText = (text: string) => text.startsWith(XCHAT_PLACEHOLDER_MARK);
+/** Both placeholders start with transform's XCHAT_PLACEHOLDER_MARK: a stored one is recognised by the `xchatPlaceholder` fact. */
+const isPlaceholderText = isXChatPlaceholder;
 
 /**
  * What is stored for this message id already: nothing, a locked/unreadable XChat placeholder (the
@@ -48,8 +50,11 @@ async function storedState(sourceId: string, externalId: string): Promise<'none'
   });
   if (!stored) return 'none';
   if (!stored.entityId) return 'stored';
-  const email = await db.email.findUnique({ where: { id: stored.entityId }, select: { body: true } });
-  return email && isPlaceholderText(email.body) ? 'placeholder' : 'stored';
+  const email = await db.email.findUnique({ where: { id: stored.entityId }, select: { body: true, workspaceId: true } });
+  if (!email) return 'stored';
+  // The body is sealed: whether it is the placeholder comes as a fact.
+  const { body } = await readRowFacts('Email', email, { body: { xchatPlaceholder: derive.xchatPlaceholder } }, email.workspaceId);
+  return body?.xchatPlaceholder ? 'placeholder' : 'stored';
 }
 
 /**

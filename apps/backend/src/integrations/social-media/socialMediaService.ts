@@ -1,8 +1,7 @@
-import {
-  type ExternalSource,
-  Prisma,
-  type Email,
-} from '@prisma/client';
+import { type ExternalSource, Prisma } from '@prisma/client';
+import { joinTextTemplate } from '@xyne/spec';
+import type { DbEmail as Email } from '@/database/db';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { ActivityType, EmailType, ExternalEntityType } from '@xyne/shared';
 import { db } from '@/database/client';
 import { adapterRegistry } from '@/integrations/core/adapterRegistry';
@@ -122,7 +121,6 @@ class SocialMediaService {
     const normalizedReply = await adapter.sendInteractionReply({
       source,
       externalThreadId: inboundEmail.externalThreadId,
-      subject: inboundEmail.subject,
       body,
       userId: params.userId,
       authorName: user?.name ?? source.displayName,
@@ -131,7 +129,19 @@ class SocialMediaService {
     const [result] = await externalSourceCore.sync(adapter, source.name, normalizedReply, source);
     if (!result?.entityId) throw new Error('Social media reply was not persisted');
 
-    const interaction = await db.email.findUnique({ where: { id: result.entityId } });
+    // The reply is stored with its sender's subject prefix ("Re: ", "Developer response to "); the
+    // conversation's subject is sealed, so the full subject is composed and written over it.
+    const subject = await composeSafe(
+      {
+        template: joinTextTemplate,
+        inputs: { parts: [normalizedReply.emailData?.subject ?? '', { sealed: inboundEmail.subject }] },
+        current: null,
+      },
+      { workspaceId: params.workspaceId },
+    );
+    const interaction = subject.unchanged
+      ? await db.email.findUnique({ where: { id: result.entityId } })
+      : await db.email.update({ where: { id: result.entityId }, data: { subject: subject.value } });
     if (!interaction) throw new Error('Social media reply was not persisted');
 
     const ticket = await db.ticket.findFirst({

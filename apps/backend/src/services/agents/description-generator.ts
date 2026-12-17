@@ -25,7 +25,12 @@ import {
 import {
   getDescriptionGeneratorSystemPrompt,
   buildDescriptionGeneratorUserPrompt,
+  buildDescriptionGeneratorUserPromptParts,
 } from './prompts.js';
+import { derive, ticketDescriptionReplyTemplate, type UnreadableString } from '@xyne/spec';
+import { chatCompletionSealed } from '@/services/llm/llmTransport';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
+import { readRowFacts } from '@/database/readFacts';
 
 // Import utilities
 import { parseAgentOutput } from './utils.js';
@@ -199,6 +204,50 @@ export async function generateDescription(
   } else {
     throw new Error('Description generation was interrupted');
   }
+}
+
+/**
+ * generateDescription for sealed context (a stored `emails.body`, demerge): the prompt goes out
+ * with the sealed parts through the egress gateway, the reply comes back sealed (`ticketDescription`
+ * answer) and the description is taken out of its JSON by compose. Null when the reply holds none.
+ */
+export async function generateDescriptionSealed(
+  input: { rawContext: UnreadableString; title?: string | UnreadableString; maxLength?: number },
+  context: DescriptionGeneratorContext & { workspaceId: string },
+  agentsConfig?: AgentsConfig,
+): Promise<UnreadableString | null> {
+  const maxLength = input.maxLength ?? 1500;
+  const cacConfig = agentsConfig ?? (await AgentsConfig.fetch());
+  const credential = await orgLLMCredentialService.getCredentialByUserId(context.userId, OrgLLMServiceAccountPurpose.DEFAULT);
+  if (!credential) {
+    throw new Error('LiteLLM credentials are not configured for this organization');
+  }
+  const { reply } = await chatCompletionSealed(
+    {
+      credential: { baseUrl: credential.baseUrl, apiKey: credential.apiKey },
+      model: cacConfig.titleGeneratorModelName,
+      messages: [
+        { role: 'system', content: getDescriptionGeneratorSystemPrompt() },
+        { role: 'user', content: buildDescriptionGeneratorUserPromptParts(input.rawContext, input.title, maxLength) },
+      ],
+      workspaceId: context.workspaceId,
+      options: { temperature: 0.3 },
+      operation: 'DescriptionGenerator',
+    },
+    'ticketDescription',
+  );
+  const description = await composeSafe(
+    { template: ticketDescriptionReplyTemplate, inputs: { reply, maxLength }, current: null },
+    { workspaceId: context.workspaceId },
+  );
+  if (description.unchanged) return null;
+  const { description: facts } = await readRowFacts(
+    'Ticket',
+    { description: description.value },
+    { description: { textIsEmpty: derive.textIsEmpty } },
+    context.workspaceId,
+  );
+  return facts?.textIsEmpty === false ? description.value : null;
 }
 
 // ============================================================================

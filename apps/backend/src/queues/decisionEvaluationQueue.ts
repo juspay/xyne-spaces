@@ -29,10 +29,15 @@ export interface CompareJob {
 /** A decided task, to put to the engines that did not answer it live. */
 export interface EvaluateJob {
   feature: TaskFeature;
-  input: TaskInput;
+  /** The task's input without a sealed subject / body (the worker reads them again by `emailId`). */
+  input: QueuedTaskInput;
   /** In the order they ran; the last is the answer users got. */
   liveAnswers: ComparedAnswer[];
 }
+
+/** A TaskInput as Redis holds it: the subject and body only when they are plain. */
+export type QueuedTaskInput = Omit<TaskInput, 'emailSubject' | 'emailBody'> &
+  Partial<{ emailSubject: string; emailBody: string }>;
 
 class DecisionEvaluationQueue {
   private queue: Bull.Queue | null = null;

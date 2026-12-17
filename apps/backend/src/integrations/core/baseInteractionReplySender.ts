@@ -4,7 +4,6 @@ import type { NormalizedData } from './types';
 export interface InteractionReplyContext {
   source: ExternalSource;
   externalThreadId: string;
-  subject: string;
   body: string;
   userId: string;
   authorName: string;

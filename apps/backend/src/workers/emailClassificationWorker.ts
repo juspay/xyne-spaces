@@ -132,6 +132,7 @@ export class EmailClassificationWorker {
     try {
       if (runClassification || runPriority) {
         classificationData = await emailClassificationService.classify(channelId, emailRecord.subject, emailRecord.body, {
+          emailId,
           emailMetadata: buildEmailMetadata(emailRecord),
           evaluate: true,
         });

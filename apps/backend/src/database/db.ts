@@ -107,6 +107,7 @@ export type DbRecap<A = object> = DbRow<'Recap', A>;
 export type DbSurfaceNudge<A = object> = DbRow<'SurfaceNudge', A>;
 export type DbDelayedMessage<A = object> = DbRow<'DelayedMessage', A>;
 export type DbDraftMessage<A = object> = DbRow<'DraftMessage', A>;
+export type DbEmail<A = object> = DbRow<'Email', A>;
 export type DbEmailChannelPreference<A = object> = DbRow<'EmailChannelPreference', A>;
 export type DbEmailDraft<A = object> = DbRow<'EmailDraft', A>;
 export type DbEmailSignature<A = object> = DbRow<'EmailSignature', A>;
@@ -140,7 +141,7 @@ type Named = {
   AgentToolsMapping: DbAgentToolsMapping; Call: DbCall; CallMessage: DbCallMessage; Canvas: DbCanvas; CanvasComment: DbCanvasComment; CanvasCommentThread: DbCanvasCommentThread;
   Channel: DbChannel; ChannelUserStatus: DbChannelUserStatus; COE: DbCOE; Collection: DbCollection;
   Conversation: DbConversation; Dashboard: DbDashboard; DynamicDashboard: DbDynamicDashboard; Recap: DbRecap; SurfaceNudge: DbSurfaceNudge; DelayedMessage: DbDelayedMessage; DraftMessage: DbDraftMessage;
-  EmailChannelPreference: DbEmailChannelPreference; EmailDraft: DbEmailDraft; EmailSignature: DbEmailSignature;
+  Email: DbEmail; EmailChannelPreference: DbEmailChannelPreference; EmailDraft: DbEmailDraft; EmailSignature: DbEmailSignature;
   ExecutionItem: DbExecutionItem; ExecutionRunLog: DbExecutionRunLog; Impact: DbImpact; Link: DbLink; Message: DbMessage; MessageArtifact: DbMessageArtifact;
   MessageAttachment: DbMessageAttachment; RCA: DbRCA; RecurringCallSeries: DbRecurringCallSeries; Role: DbRole; ScheduledMessage: DbScheduledMessage;
   SdlcItemComment: DbSdlcItemComment; SdlcTrack: DbSdlcTrack; SubTicket: DbSubTicket; SummaryTemplate: DbSummaryTemplate; Tag: DbTag; Ticket: DbTicket; TicketDescription: DbTicketDescription;

@@ -135,8 +135,9 @@ export interface EmailEventPayload {
     workspaceId?: string;
     orgId?: string;
     conversationId: string;
-    subject: string;
-    content: string;
+    /** emails.subject / emails.body (sealed): opened only as the event goes out (externalBody). */
+    subject: UnreadableString;
+    content: UnreadableString;
     to : string[];
     from : string;
     recipients: string[];
@@ -402,8 +403,9 @@ export interface EmailRepliesItem {
     id: string;
     parentId: string;
     type: string;
-    subject: string;
-    content: string;
+    /** Sealed (Email.subject / Email.body). */
+    subject: UnreadableString;
+    content: UnreadableString;
     to: string[];
     from: string;
     cc: string[];

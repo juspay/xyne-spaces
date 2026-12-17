@@ -71,8 +71,6 @@ interface ScannedEmail {
   channelId: string;
   from: string;
   to: string[];
-  subject: string;
-  body: string;
   externalThreadId: string;
 }
 
@@ -288,8 +286,6 @@ export async function runDeskLabelBackfill(
         channelId: true,
         from: true,
         to: true,
-        subject: true,
-        body: true,
         externalThreadId: true,
       },
       orderBy: { id: 'asc' },
@@ -313,18 +309,19 @@ export async function runDeskLabelBackfill(
         : undefined;
       const payload = {
         email: {
+          id: email.id,
           channelId: email.channelId,
           from: email.from,
           to: email.to,
-          subject: email.subject,
-          body: email.body,
           hasAttachments: withAttachments ? withAttachments.has(email.id) : false,
         },
         fromDomain: extractDomain(email.from),
         isReply: root !== undefined && root !== email.id,
       };
 
-      if (!emailReceivedTrigger.matchFilters(rule.filters, payload)) continue;
+      // Subject / body filters are checked on the sealed text by the encryption service.
+      const filterInputs = await emailReceivedTrigger.prepareFilterInputs(rule.filters, payload);
+      if (!emailReceivedTrigger.matchFilters(rule.filters, { ...payload, ...filterInputs })) continue;
       progress.matched += 1;
       if (seen.has(email.conversationId)) continue;
       seen.add(email.conversationId);

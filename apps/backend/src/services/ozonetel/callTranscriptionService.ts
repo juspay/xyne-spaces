@@ -1,3 +1,5 @@
+import { telephonyCallSummaryTemplate, type UnreadableString } from '@xyne/spec';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { AttachmentEntityType } from '@xyne/shared';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
@@ -28,7 +30,7 @@ export type CallTranscriptionOutcome =
   | { status: 'failed'; reason: string };
 
 export type CallSummaryOutcome =
-  | { ok: true; summary: string; alreadyExisted: boolean }
+  | { ok: true; summary: UnreadableString; alreadyExisted: boolean }
   | { ok: false; code: 'call_not_found' | 'no_transcript' | 'empty_transcript' | 'generation_failed' };
 
 /**
@@ -69,11 +71,12 @@ export class CallTranscriptionService {
       await this.attachments.findByEntityIdAndType(emailId, AttachmentEntityType.EMAIL),
     );
     if (existing) {
-      await telephonyEmailService.setTranscriptionState(emailId, workspaceId, {
-        status: 'done',
-        attachmentId: existing.id,
-        ...(email.payload.transcription?.summary && { summary: email.payload.transcription.summary }),
-      });
+      await telephonyEmailService.setTranscriptionState(
+        emailId,
+        workspaceId,
+        { status: 'done', attachmentId: existing.id },
+        { keepSummary: true },
+      );
       logger.info(`${TAG} transcript already exists | emailId=${emailId} | attachmentId=${existing.id}`);
       return { status: 'done', attachmentId: existing.id };
     }
@@ -165,12 +168,14 @@ export class CallTranscriptionService {
     const email = await telephonyEmailService.getCallEmailWithPayload(emailId, workspaceId);
     if (!email) return { ok: false, code: 'call_not_found' };
 
-    const existingSummary = email.payload.transcription?.summary?.trim();
     const attachment = findCallTranscriptAttachment(
       await this.attachments.findByEntityIdAndType(emailId, AttachmentEntityType.EMAIL),
     );
     if (!attachment) return { ok: false, code: 'no_transcript' };
-    if (existingSummary) return { ok: true, summary: existingSummary, alreadyExisted: true };
+    if (email.payload.transcription?.hasSummary) {
+      const stored = await storedSummary(email.body, workspaceId);
+      if (stored) return { ok: true, summary: stored, alreadyExisted: true };
+    }
 
     const stream = await storageService.createReadStream(attachment.url);
     const chunks: Buffer[] = [];
@@ -189,7 +194,11 @@ export class CallTranscriptionService {
       summary,
     });
     logger.info(`${TAG} summary stored (manual) | emailId=${emailId} | chars=${summary.length}`);
-    return { ok: true, summary, alreadyExisted: false };
+    // Answered as the body now stores it (sealed), read back.
+    const updated = await telephonyEmailService.getCallEmailWithPayload(emailId, workspaceId);
+    const stored = updated ? await storedSummary(updated.body, workspaceId) : null;
+    if (!stored) return { ok: false, code: 'generation_failed' };
+    return { ok: true, summary: stored, alreadyExisted: false };
   }
 
   /**
@@ -237,6 +246,12 @@ export class CallTranscriptionService {
       logger.error(`${TAG} failed to write transcription state | emailId=${data.emailId} | status=${state.status}:`, error);
     }
   }
+}
+
+/** The AI summary stored in a call body (sealed with it), taken out by compose; null when there is none. */
+async function storedSummary(body: UnreadableString, workspaceId: string): Promise<UnreadableString | null> {
+  const stored = await composeSafe({ template: telephonyCallSummaryTemplate, inputs: { body }, current: null }, { workspaceId });
+  return stored.unchanged ? null : stored.value;
 }
 
 function truncate(message: string, max = 300): string {

@@ -10,8 +10,7 @@ import {
   EmailOriginSchema,
   extractEmailAddress,
   extractDomain,
-  hydrateEmailSentPayload,
-} from './email-context';
+  hydrateEmailSentPayload, emailTextFilterMatches, type EmailTextMatches } from './email-context';
 import type { EmailEventPayload } from '../types/automation-events';
 
 export const EMAIL_SENT_EVENT = 'EMAIL_SENT';
@@ -61,8 +60,9 @@ export const EmailSentOutputSchema = TicketContextSchema.partial().extend({
   email: z.object({
     id: z.string(),
     url: z.string().url().nullable(),
-    subject: z.string(),
-    body: z.string(),
+    /** Sealed: never in the payload (null); the substring filters are checked by the encryption service. */
+    subject: z.null(),
+    body: z.null(),
     from: z.string(),
     to: z.array(z.string()),
     cc: z.array(z.string()),
@@ -94,7 +94,7 @@ export const EmailSentOutputSchema = TicketContextSchema.partial().extend({
 });
 
 type EmailSentConfig = z.infer<typeof EmailSentConfigSchema>;
-type EmailSentPayload = z.infer<typeof EmailSentOutputSchema>;
+type EmailSentPayload = z.infer<typeof EmailSentOutputSchema> & { textMatches?: EmailTextMatches };
 
 export class EmailSentTrigger extends BaseTrigger<typeof EmailSentConfigSchema> {
   readonly type = EMAIL_SENT_EVENT;
@@ -108,6 +108,14 @@ export class EmailSentTrigger extends BaseTrigger<typeof EmailSentConfigSchema> 
 
   async hydratePayload(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
     return hydrateEmailSentPayload(payload as unknown as EmailEventPayload);
+  }
+
+  /** Subject / body substring filters: checked on the sealed text by the encryption service. */
+  override async prepareFilterInputs(
+    filter: Record<string, unknown>,
+    payload: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    return emailTextFilterMatches(filter, (payload.email as { id?: unknown } | undefined)?.id ?? payload.emailId);
   }
 
   override matchFilters(
@@ -135,8 +143,6 @@ function asStringArray(value: unknown): string[] {
 
 function matchEmailSent(cfg: EmailSentConfig, payload: EmailSentPayload): boolean {
   const e = payload.email;
-  const matchCase = cfg.matchCase === true;
-  const norm = (s: string): string => (matchCase ? s : s.toLowerCase());
 
   const channelIds = asStringArray(cfg.channelIds);
   if (channelIds.length > 0 && !channelIds.includes(e.channelId)) return false;
@@ -159,13 +165,15 @@ function matchEmailSent(cfg: EmailSentConfig, payload: EmailSentPayload): boolea
 
   const subjectContains = asStringArray(cfg.subjectContains);
   if (subjectContains.length > 0) {
-    const subject = norm(e.subject);
-    if (!subjectContains.some(needle => subject.includes(norm(needle)))) return false;
+    // The subject is sealed: the encryption service found which substrings it holds (prepareFilterInputs).
+    const found = new Set(payload.textMatches?.subject ?? []);
+    if (!subjectContains.some(needle => found.has(needle))) return false;
   }
   const bodyContains = asStringArray(cfg.bodyContains);
   if (bodyContains.length > 0) {
-    const body = norm(e.body);
-    if (!bodyContains.some(needle => body.includes(norm(needle)))) return false;
+    // The body is sealed: the encryption service found which substrings it holds (prepareFilterInputs).
+    const found = new Set(payload.textMatches?.body ?? []);
+    if (!bodyContains.some(needle => found.has(needle))) return false;
   }
 
   if (cfg.onlyFirstReply && !payload.isFirstReply) return false;

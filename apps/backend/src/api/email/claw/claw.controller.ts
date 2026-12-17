@@ -37,5 +37,12 @@ export const clawConversationEmails = controller(api.email.claw.byConversation, 
       createdAt: true,
     },
   });
-  return { emails: rows.map(({ createdAt, ...row }) => ({ ...row, createdAt: createdAt.toISOString() })) };
+  return {
+    emails: rows.map(({ createdAt, subject, body, ...row }) => ({
+      ...row,
+      subject,
+      body,
+      createdAt: createdAt.toISOString(),
+    })),
+  };
 });

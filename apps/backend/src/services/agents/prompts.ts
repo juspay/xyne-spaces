@@ -3,6 +3,7 @@
  * Contains system prompts and user prompt templates for various AI-powered features
  */
 
+import { sealedText, type SealedPart, type SealedText } from '@/services/encryption/egress';
 import { ClassifiableTicketTypes, BaseTicketType, type ClassifiableTicketType } from '@xyne/shared';
 
 // ============================================================================
@@ -161,12 +162,21 @@ export function buildDescriptionGeneratorUserPrompt(
   title?: string,
   maxLength: number = 1500,
 ): string {
-  return `
+  return buildDescriptionGeneratorUserPromptParts(rawContext, title, maxLength).join('');
+}
+
+/** buildDescriptionGeneratorUserPrompt with sealed context / title kept as parts (opened only at egress). */
+export function buildDescriptionGeneratorUserPromptParts(
+  rawContext: SealedPart,
+  title?: SealedPart,
+  maxLength: number = 1500,
+): SealedText {
+  return sealedText`
 Generate a single-paragraph ticket description from the context below.
 Capture every actionable fact — problem, environment, errors, steps, IDs, timestamps.
 
-Max length: ${maxLength} characters
-${title ? `Working title: ${title}` : ''}
+Max length: ${String(maxLength)} characters
+${title ? sealedText`Working title: ${title}` : ''}
 
 ---
 CONTEXT:
