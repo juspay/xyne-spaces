@@ -1,8 +1,9 @@
 import React, { Suspense, useContext, useState } from 'react';
-import { MaximizeFourArrow } from '@xyne/icons';
+import { GraphBarLine } from '@xyne/icons';
 import type { ChartProps, FlowComponent } from '@xyne/shared';
 import { useFlow } from '../FlowContext';
 import { ArtifactRenderBoundary } from './ArtifactRenderBoundary';
+import { CardFooter, CardHeader, CardShell } from './cardPrimitives';
 import { InsideWidgetPreviewContext, WidgetPreview } from './WidgetPreview';
 
 const ChartBody = React.lazy(() => import('./ChartBody'));
@@ -41,34 +42,23 @@ export const ChartNode: React.FC<{ node: FlowComponent; children?: React.ReactNo
   );
 
   return (
-    <section
-      className='flow-artifact-wide flex w-full flex-col overflow-hidden rounded-xl border border-border bg-muted/40'
-      style={node.style}
-    >
-      <div className='flex items-center justify-between gap-2 px-4 py-3'>
-        <span className='font-mono text-sm leading-[18px] tracking-[0.2px] text-muted-foreground'>
-          Chart
-        </span>
-        {!insidePreview && (
-          <button
-            type='button'
-            onClick={() => setExpanded(true)}
-            aria-label='Expand chart'
-            className='shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
-            data-track-category='CHART_ARTIFACT'
-            data-track-name='EXPAND_CHART'
-          >
-            <MaximizeFourArrow size={16} className='shrink-0' />
-          </button>
-        )}
-      </div>
+    <CardShell style={node.style}>
+      <CardHeader
+        className='border-b border-border px-4 py-2.5'
+        icon={<GraphBarLine size={16} aria-label='Chart' />}
+        title='Chart'
+        onExpand={insidePreview ? undefined : (): void => setExpanded(true)}
+        expandAriaLabel='Expand chart'
+        trackCategory='CHART_ARTIFACT'
+        trackName='EXPAND_CHART'
+      />
 
-      <div className='border-t border-border px-2 py-3'>{chartView(CHART_HEIGHT_PX)}</div>
+      <div className='px-2 py-3'>{chartView(CHART_HEIGHT_PX)}</div>
 
       {props.caption && (
-        <div className='border-t border-border bg-foreground/3 px-4 py-3'>
-          <p className='text-xs leading-[1.2] text-muted-foreground'>{props.caption}</p>
-        </div>
+        <CardFooter>
+          <p className='text-[13px] leading-5 text-muted-foreground'>{props.caption}</p>
+        </CardFooter>
       )}
 
       <WidgetPreview
@@ -88,6 +78,6 @@ export const ChartNode: React.FC<{ node: FlowComponent; children?: React.ReactNo
           <p className='text-xs leading-[1.2] text-muted-foreground'>{props.caption}</p>
         )}
       </WidgetPreview>
-    </section>
+    </CardShell>
   );
 };

@@ -27,9 +27,7 @@ import { useQuery } from '../../../hooks/useQuery';
 import UserAvatar from '../../UserAvatar/UserAvatar';
 import { UserHoverWrapper } from '../UserMentionPopover/UserMentionPopover';
 import MessageAttachment from '../../Chat/MessageAttachment/MessageAttachment';
-import { FilePill, HtmlPreviewCard } from '../files';
-import { InlineCsvFile } from '../../Chat/MessageAttachment/InlineCsvFile';
-import { isCsvFile } from '../../Chat/MessageAttachment/csvPreview';
+import { FilePill } from '../files';
 import { useReactions } from '../../../hooks/useReaction';
 import { MessageBubbleProps } from './MessageBubble.types';
 import { useAuth } from '../../../hooks/useAuth';
@@ -113,7 +111,6 @@ import { AttachmentRef, attachmentViewerActor } from '../../../machines/attachme
 import { useZero } from '../../../hooks/useZero';
 import { mutators } from '../../../zero/mutators';
 import { toast } from 'sonner';
-import { isPreviewableDocument } from '../../../services/documentThumbnailService';
 import { ChannelEmailCard } from './ChannelEmailCard';
 import { AudioPlayer } from '../AudioPlayer/AudioPlayer';
 import { recordingService } from '../../../services/Recording/recordingService';
@@ -139,26 +136,11 @@ interface AttachmentsBlockProps {
   sharedByAgent?: boolean;
 }
 
-const FILE_PILL_GRID_COLUMNS = 'repeat(auto-fill, minmax(min(240px, 100%), 1fr))';
-
-/**
- * Check if attachment has a document thumbnail (PDF with preview)
- */
-const hasDocumentThumbnail = (attachment: AttachmentType): boolean => {
-  return isPreviewableDocument(attachment.mimetype) && !!attachment.thumbnailUrl;
-};
-
-// HTML gets its own card that renders a glimpse of the document. `mimetype` is
-// derived from the OS extension map at upload time and is not guaranteed, so
-// the filename is checked too.
-const isHtmlAttachment = (attachment: AttachmentType): boolean => {
-  return attachment.mimetype === 'text/html' || /\.html?$/i.test(attachment.originalFilename);
-};
+const FILE_CHIP_GRID_COLUMNS = 'repeat(auto-fill, minmax(min(200px, 100%), 1fr))';
 
 /**
  * AttachmentsBlock renders message attachments with expand/collapse functionality.
- * Videos are rendered in separate rows first, then other attachments.
- * Non-image/video files without thumbnails use FilePill component.
+ * Videos are rendered in separate rows first, then images, then every other file as a FilePill chip.
  *
  * @param attachments - Array of attachment objects
  * @param isMobile - Whether the view is mobile
@@ -200,31 +182,12 @@ const AttachmentsBlock: React.FC<AttachmentsBlockProps> = ({
   // Separate active attachments by type
   const videoAttachments = activeAttachments.filter(a => a.mimetype.startsWith('video/'));
   const imageAttachments = activeAttachments.filter(a => a.mimetype.startsWith('image/'));
-
-  // HTML renders its own preview card, so it is pulled out before the pill
-  // split below — otherwise it would count as a non-previewable file and demote
-  // every sibling attachment to a pill.
-  const htmlAttachments = activeAttachments.filter(a => isHtmlAttachment(a));
-
-  const csvAttachments = isMobile
-    ? []
-    : activeAttachments.filter(a => isCsvFile(a.mimetype, a.originalFilename));
-  const isInlineCsv = (a: AttachmentType): boolean => csvAttachments.includes(a);
-
-  // Files - separate into those with thumbnails (PDFs, Office docs) and those without
   const fileAttachments = activeAttachments.filter(
-    a =>
-      !a.mimetype.startsWith('image/') &&
-      !a.mimetype.startsWith('video/') &&
-      !isHtmlAttachment(a) &&
-      !isInlineCsv(a),
+    a => !a.mimetype.startsWith('image/') && !a.mimetype.startsWith('video/'),
   );
-
-  const previewableFiles = fileAttachments.filter(a => hasDocumentThumbnail(a));
-  const nonPreviewableFiles = fileAttachments.filter(a => !hasDocumentThumbnail(a));
-
-  // Check if we need to use FilePill for all files (mixed types)
-  const useFilePillForAllFiles = nonPreviewableFiles.length > 0 || fileAttachments.length > 1;
+  const showHeader =
+    activeAttachments.length > 1 ||
+    (activeAttachments.length === 1 && fileAttachments.length === 0);
 
   const handleFileClick = (attachment: AttachmentType) => {
     // Build attachment refs for the viewer (same order as rendered)
@@ -266,7 +229,7 @@ const AttachmentsBlock: React.FC<AttachmentsBlockProps> = ({
   return (
     <div className={className}>
       {/* Header row — only shown when there are active (non-deleted) attachments */}
-      {activeAttachments.length > 0 && (
+      {showHeader && (
         <div className='flex items-center gap-3 text-xs font-medium'>
           <div className='flex items-center gap-1'>
             <span className='text-muted-foreground'>
@@ -312,10 +275,10 @@ const AttachmentsBlock: React.FC<AttachmentsBlockProps> = ({
       )}
 
       {isExpanded && activeAttachments.length > 0 && (
-        <div className='flex flex-col gap-3'>
+        <div className={`flex flex-col gap-2 ${showHeader ? 'mt-2' : ''}`}>
           {/* Videos first - each in separate row */}
           {videoAttachments.map(attachment => (
-            <div key={attachment.id} className='flex items-center gap-2 py-2 text-sm'>
+            <div key={attachment.id} className='flex items-center gap-2 text-sm'>
               <MessageAttachment
                 attachment={attachment}
                 allAttachments={orderedAttachments}
@@ -331,12 +294,12 @@ const AttachmentsBlock: React.FC<AttachmentsBlockProps> = ({
           {/* Images - use MessageAttachment with grid layout */}
           {imageAttachments.length > 0 && (
             <div
-              className={`flex gap-3 ${isMobile ? 'overflow-x-auto flex-nowrap no-scrollbar' : 'flex-wrap'}`}
+              className={`flex gap-2 ${isMobile ? 'overflow-x-auto flex-nowrap no-scrollbar' : 'flex-wrap'}`}
             >
               {imageAttachments.map(attachment => (
                 <div
                   key={attachment.id}
-                  className={`flex items-center gap-2 py-2 text-sm ${isMobile ? 'shrink-0' : ''}`}
+                  className={`flex items-center gap-2 text-sm ${isMobile ? 'shrink-0' : ''}`}
                 >
                   <MessageAttachment
                     attachment={attachment}
@@ -352,69 +315,17 @@ const AttachmentsBlock: React.FC<AttachmentsBlockProps> = ({
             </div>
           )}
 
-          {/* Previewable files (PDFs, Office docs with thumbnails) - use MessageAttachment */}
-          {!useFilePillForAllFiles && previewableFiles.length > 0 && (
+          {fileAttachments.length > 0 && (
             <div
-              className={`flex gap-3 ${isMobile ? 'overflow-x-auto flex-nowrap no-scrollbar' : 'flex-wrap'}`}
+              className='grid max-w-[720px] gap-2'
+              style={{ gridTemplateColumns: FILE_CHIP_GRID_COLUMNS }}
             >
-              {previewableFiles.map(attachment => (
-                <div
-                  key={attachment.id}
-                  className={`flex items-center gap-2 py-2 text-sm ${isMobile ? 'shrink-0' : ''}`}
-                >
-                  <MessageAttachment
-                    attachment={attachment}
-                    allAttachments={orderedAttachments}
-                    sharedByAgent={sharedByAgent}
-                    {...(conversationId && { conversationId })}
-                    {...(channelId && { channelId })}
-                    {...(replyCount !== undefined && { replyCount })}
-                    {...(allThreadAttachments && { allThreadAttachments })}
-                  />
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* HTML files - render a glimpse of the document */}
-          {htmlAttachments.length > 0 && (
-            <div className='flex flex-col gap-2'>
-              {htmlAttachments.map(attachment => (
-                <HtmlPreviewCard
-                  key={attachment.id}
-                  attachmentId={attachment.id}
-                  fileName={attachment.originalFilename}
-                  fileSize={attachment.size}
-                  onOpen={() => handleFileClick(attachment)}
-                />
-              ))}
-            </div>
-          )}
-
-          {csvAttachments.length > 0 && (
-            <div className='flex flex-col gap-2'>
-              {csvAttachments.map(attachment => (
-                <InlineCsvFile
-                  key={attachment.id}
-                  attachmentId={attachment.id}
-                  fileName={attachment.originalFilename}
-                  fileSize={attachment.size}
-                  onOpen={() => handleFileClick(attachment)}
-                />
-              ))}
-            </div>
-          )}
-
-          {/* Non-previewable files - use FilePill component */}
-          {/* If useFilePillForAllFiles is true, show ALL files in FilePill format */}
-          {(useFilePillForAllFiles ? fileAttachments : nonPreviewableFiles).length > 0 && (
-            <div className='grid gap-2' style={{ gridTemplateColumns: FILE_PILL_GRID_COLUMNS }}>
-              {(useFilePillForAllFiles ? fileAttachments : nonPreviewableFiles).map(attachment => (
+              {fileAttachments.map(attachment => (
                 <FilePill
                   key={attachment.id}
-                  className='max-w-none'
                   fileName={attachment.originalFilename}
                   mimeType={attachment.mimetype}
+                  fileSize={attachment.size}
                   fileId={attachment.id}
                   uploadedByUserId={attachment.uploadedByUserId}
                   onClick={() => handleFileClick(attachment)}
@@ -459,6 +370,7 @@ const getMessageBubbleClassName = (
   isFirstInThread?: boolean,
   isCallNoTranscript?: boolean,
   searchItemView?: boolean,
+  showAvatar?: boolean,
 ): string => {
   const classes = [
     isCallNoTranscript
@@ -509,7 +421,7 @@ const getMessageBubbleClassName = (
       ],
     variant === 'pinned' && 'bg-background rounded-xl',
     isHighlighted && 'highlight-message',
-    isXyneBot && 'pt-5',
+    isXyneBot && showAvatar && 'pt-5',
     isPrivateSystemNotice && 'bg-muted pt-3',
     contentOnly && 'px-0!',
   ]
@@ -877,6 +789,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
     isFirstInThread,
     isCallNoTranscript,
     searchItemView,
+    showAvatar,
   );
   return (
     <>
@@ -1710,6 +1623,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                           : attachments
                       }
                       isMobile={isMobile}
+                      className='mt-1'
                       {...(message.conversationId && { conversationId: message.conversationId })}
                       {...(channelId && { channelId })}
                       {...(conversation?.replyCount !== undefined && {

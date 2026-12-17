@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ExternalLink, Spinner, CheckTickSingle, MultipleCrossCancelDefault } from '@xyne/icons';
 import { useFlow } from '../FlowContext';
+import { CardShell } from './cardPrimitives';
 import type {
   FlowComponent,
   PrApprovalProps,
@@ -87,18 +88,6 @@ export const PrApprovalNode: React.FC<PrApprovalNodeProps> = ({ node }) => {
     </CardShell>
   );
 };
-
-const CardShell: React.FC<{
-  children: React.ReactNode;
-  style?: React.CSSProperties | undefined;
-}> = ({ children, style }) => (
-  <div
-    className='flex w-full max-w-[450px] flex-col overflow-hidden rounded-xl border border-border bg-card'
-    style={style}
-  >
-    {children}
-  </div>
-);
 
 const TitleRow: React.FC<{ title: string; url?: string | undefined }> = ({ title, url }) => (
   <div className='flex items-center gap-[5px]'>

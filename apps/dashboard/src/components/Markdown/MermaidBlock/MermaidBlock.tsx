@@ -267,7 +267,7 @@ const MermaidBlockComponent = ({
           <>
             <div
               ref={elementRef}
-              className='mermaid-diagram flex justify-center rounded-lg border border-border bg-background p-4 transition-colors hover:bg-muted/30 cursor-pointer'
+              className='mermaid-diagram flex cursor-pointer justify-center rounded-xl border border-border bg-background p-4 transition-colors hover:bg-muted/30 [&>svg]:max-h-[360px]'
               /* eslint-disable-next-line react/no-danger, @typescript-eslint/naming-convention */
               dangerouslySetInnerHTML={{ __html: svg }}
               onClick={previewOnClick ? () => setShowPreview(true) : undefined}

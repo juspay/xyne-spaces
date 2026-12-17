@@ -1,13 +1,9 @@
 import React, { useContext, useEffect, useMemo, useState } from 'react';
-import {
-  MaximizeFourArrow,
-  Spinner,
-  CheckTickSingle,
-  MultipleCrossCancelDefault,
-} from '@xyne/icons';
+import { ListCheck, Spinner, CheckTickSingle, MultipleCrossCancelDefault } from '@xyne/icons';
 import { useFlow } from '../FlowContext';
 import type { FlowComponent, PlanProps, ExecTodoStatus } from '@xyne/shared';
 import { WidgetPreview, InsideWidgetPreviewContext } from './WidgetPreview';
+import { CardFoldToggle, CardFooter, CardHeader, CardShell } from './cardPrimitives';
 import { useAgentProgress } from '../../../hooks/useAgentProgress';
 import { cn } from '../../../utils/classNames';
 import { MarkdownMessageRenderer } from '../../ui/MessageBubble/MarkdownMessageRenderer';
@@ -242,22 +238,24 @@ const ProposedPlan: React.FC<{
 
   return (
     <CardShell style={node.style}>
-      <div className={cn('flex flex-col gap-3 p-4', terminal && 'opacity-60')}>
-        <div className='flex flex-col gap-[9px]'>
-          <Header
-            onExpand={insidePreview ? undefined : (): void => setExpanded(true)}
-            chip={terminal ? <StatusChip label='Rejected' tone='rejected' /> : undefined}
-          />
-          <TitleBlock title={props.title} desc={props.desc} />
-        </div>
-
-        <div className='h-px w-full bg-border' />
-
-        <p className='text-sm font-medium leading-[1.2] text-muted-foreground tabular-nums'>
-          {terminal ? `${props.todos.length} To-dos` : `${includedIds.size} To-dos Selected`}
-        </p>
-
-        <div className='flex flex-col gap-3'>
+      <PlanHeader
+        title={props.title}
+        meta={
+          terminal ? (
+            <span className={cn(rejected && 'text-destructive')}>
+              {rejected ? 'Rejected' : 'Replaced'}
+            </span>
+          ) : (
+            <span className='tabular-nums'>
+              {includedIds.size} of {props.todos.length} selected
+            </span>
+          )
+        }
+        onExpand={insidePreview ? undefined : (): void => setExpanded(true)}
+      />
+      <div className={cn('flex flex-col gap-2 px-4 pb-3', terminal && 'opacity-60')}>
+        {props.desc && <PlanDesc text={props.desc} />}
+        <div className='flex flex-col gap-0.5'>
           {props.todos.map(todo => (
             <button
               key={todo.id}
@@ -266,7 +264,8 @@ const ProposedPlan: React.FC<{
               aria-pressed={includedIds.has(todo.id)}
               disabled={locked}
               className={cn(
-                'flex items-start gap-[7px] text-left',
+                '-mx-1.5 flex items-start gap-2 rounded-md px-1.5 py-1 text-left transition-colors',
+                !locked && 'hover:bg-foreground/3',
                 'disabled:cursor-not-allowed',
                 !terminal && 'disabled:opacity-60',
               )}
@@ -280,10 +279,7 @@ const ProposedPlan: React.FC<{
         </div>
       </div>
 
-      {/* Footer — audit for a decided plan, or the Approve / Reject actions. */}
-      <div className='border-t border-border bg-foreground/3 px-4 py-3'>
-        {terminal ? <AuditLine text={auditText} /> : actionControls}
-      </div>
+      <CardFooter>{terminal ? <AuditLine text={auditText} /> : actionControls}</CardFooter>
 
       <WidgetPreview
         open={expanded}
@@ -320,10 +316,11 @@ const ExecutingPlan: React.FC<{
   // Optional plan-card metadata (see PlanCardMeta) read type-safely.
   const meta = props as typeof props & PlanCardMeta;
 
-  // Chip: Completed once done; otherwise "Auto-approved" when the plan skipped
-  // the approval gate (trivial), so the user knows why it started without them.
-  const chipLabel =
-    props.phase === 'done' ? 'Completed' : meta.autoApproved ? 'Auto-approved' : 'Approved';
+  const isDone = props.phase === 'done';
+  const [stepsOpen, setStepsOpen] = useState(!isDone);
+  const headerMeta = isDone
+    ? `Completed · ${doneCount} of ${props.todos.length}`
+    : `${doneCount} of ${props.todos.length} done`;
 
   // Who-approved audit — shown at the BOTTOM of the artifact, with the decision
   // time appended ("· <time>") when known.
@@ -363,37 +360,40 @@ const ExecutingPlan: React.FC<{
 
   return (
     <CardShell style={node.style}>
-      <div className='flex flex-col gap-3 p-4'>
-        <div className='flex flex-col gap-[9px]'>
-          <Header
-            chip={<StatusChip label={chipLabel} />}
-            onExpand={insidePreview ? undefined : (): void => setExpanded(true)}
-          />
-          <TitleBlock title={props.title} desc={props.desc} />
+      <PlanHeader
+        title={props.title}
+        meta={<span className='tabular-nums'>{headerMeta}</span>}
+        onExpand={insidePreview ? undefined : (): void => setExpanded(true)}
+      />
+      {stepsOpen && (
+        <div className='flex flex-col gap-2 px-4 pb-3'>
+          {props.desc && <PlanDesc text={props.desc} />}
+          <div className='flex flex-col gap-0.5'>
+            {props.todos.map(todo => (
+              <div key={todo.id} className='flex items-start gap-2 py-1'>
+                <DotSlot>
+                  <ExecDot status={todo.status} />
+                </DotSlot>
+                <TodoText text={todo.text} />
+              </div>
+            ))}
+          </div>
         </div>
+      )}
 
-        <div className='h-px w-full bg-border' />
-
-        <p className='text-sm font-medium leading-[1.2] text-muted-foreground tabular-nums'>
-          {doneCount} of {props.todos.length} completed
-        </p>
-
-        <div className='flex flex-col gap-3'>
-          {props.todos.map(todo => (
-            <div key={todo.id} className='flex items-start gap-[7px]'>
-              <DotSlot>
-                <ExecDot status={todo.status} />
-              </DotSlot>
-              <TodoText text={todo.text} />
-            </div>
-          ))}
-        </div>
-      </div>
+      {isDone && (
+        <CardFoldToggle
+          expanded={stepsOpen}
+          onToggle={() => setStepsOpen(open => !open)}
+          collapsedLabel={`Show ${props.todos.length} ${props.todos.length === 1 ? 'step' : 'steps'}`}
+          trackCategory='PLAN_ARTIFACT'
+        />
+      )}
 
       {auditText && (
-        <div className='border-t border-border bg-foreground/3 px-4 py-3'>
+        <CardFooter>
           <AuditLine text={auditText} />
-        </div>
+        </CardFooter>
       )}
 
       <WidgetPreview
@@ -445,62 +445,25 @@ const ExecDot: React.FC<{ status: ExecTodoStatus }> = ({ status }) => {
   }
 };
 
-const CardShell: React.FC<{
-  children: React.ReactNode;
-  style?: React.CSSProperties | undefined;
-}> = ({ children, style }) => (
-  <div
-    // Fixed width so the card never resizes with its content (long/short todos
-    // render at the same width). `max-w-full` caps it only on containers narrower
-    // than 450px (mobile). Height stays auto — it grows with the todo list.
-    className='flex w-[450px] max-w-full flex-col overflow-hidden rounded-xl border border-border bg-muted/40'
-    style={style}
-  >
-    {children}
-  </div>
+const PlanHeader: React.FC<{
+  title: string;
+  meta: React.ReactNode;
+  onExpand?: (() => void) | undefined;
+}> = ({ title, meta, onExpand }) => (
+  <CardHeader
+    className='px-4 py-2.5'
+    icon={<ListCheck size={16} aria-label='Plan' />}
+    title={title}
+    meta={meta}
+    onExpand={onExpand}
+    expandAriaLabel='Expand plan'
+    trackCategory='PLAN_ARTIFACT'
+    trackName='EXPAND_PLAN'
+  />
 );
 
-const Header: React.FC<{ chip?: React.ReactNode; onExpand?: (() => void) | undefined }> = ({
-  chip,
-  onExpand,
-}) => (
-  <div className='flex items-center justify-between'>
-    {/* No "Plan" label — the card's own title says what it is. */}
-    <div className='flex items-center gap-2'>{chip}</div>
-    {/* No Maximize when the card is rendered inside a PlanPreview's own thread
-        panel (onExpand omitted) — prevents stacking a second full-screen preview. */}
-    {onExpand && (
-      <button
-        type='button'
-        onClick={onExpand}
-        aria-label='Expand plan'
-        className='shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
-        data-track-category='PLAN_ARTIFACT'
-        data-track-name='EXPAND_PLAN'
-      >
-        <MaximizeFourArrow size={16} className='shrink-0' />
-      </button>
-    )}
-  </div>
-);
-
-const StatusChip: React.FC<{ label: string; tone?: 'approved' | 'muted' | 'rejected' }> = ({
-  label,
-  tone = 'approved',
-}) => (
-  <span className='flex h-[18px] items-center'>
-    <span
-      className={cn(
-        'rounded px-1 py-px text-xs font-semibold leading-[18px] tracking-[0.2px]',
-        tone === 'muted' && 'bg-muted text-muted-foreground',
-        // Mild red — a superseded plan the agent re-planned away from.
-        tone === 'rejected' && 'bg-destructive/10 text-destructive',
-        tone === 'approved' && 'bg-(--plan-chip-approved-bg) text-(--plan-chip-approved-fg)',
-      )}
-    >
-      {label}
-    </span>
-  </span>
+const PlanDesc: React.FC<{ text: string }> = ({ text }) => (
+  <p className='line-clamp-2 text-[13px] leading-5 text-muted-foreground'>{text}</p>
 );
 
 // Small muted audit line shown in a card footer — "Approved by <name>",
@@ -545,17 +508,8 @@ const withDecisionTime = (label: string, iso?: string): string => {
   return t ? `${label} · ${t}` : label;
 };
 
-const TitleBlock: React.FC<{ title: string; desc?: string | undefined }> = ({ title, desc }) => (
-  <div className='flex flex-col'>
-    <p className='text-lg font-semibold leading-[1.2] text-foreground'>{title}</p>
-    {desc && <p className='text-sm leading-normal tracking-[-0.15px] text-foreground/80'>{desc}</p>}
-  </div>
-);
-
 const DotSlot: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <span className='relative flex h-[18px] w-6 shrink-0 items-center justify-center'>
-    {children}
-  </span>
+  <span className='relative flex size-5 shrink-0 items-center justify-center'>{children}</span>
 );
 
 const FilledDot: React.FC = () => (
@@ -569,7 +523,7 @@ const EmptyCircle: React.FC = () => (
 );
 
 const TodoText: React.FC<{ text: string }> = ({ text }) => (
-  <p className='text-sm leading-[1.2] text-foreground/80'>{text}</p>
+  <p className='text-sm leading-5 text-foreground/90'>{text}</p>
 );
 
 const PlanPreviewContent: React.FC<{

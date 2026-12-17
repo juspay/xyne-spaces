@@ -46,11 +46,11 @@ const WITH_AVATAR_PADDING = 28;
  * ChatListItem: pt-1 (4) + pb-1 (4) = 8px; MessageBubble: py-1 = 8px total → 16px */
 const WITHOUT_AVATAR_PADDING = 16;
 
-// Images/videos render in a py-2 wrapper (8+8=16px). FILE_CARD_HEIGHT (h-64) covers non-image file cards.
+// Images/videos render in a py-2 wrapper (8+8=16px).
 const ATTACHMENT_CHROME = 16; // py-2 wrapper (8px top + 8px bottom)
 const MEDIA_CAP = 256; // Preview fixedHeight (desktop)
-const FILE_CARD_HEIGHT = 256; // h-64 container for non-image file attachments (estimator)
-const FILE_PILL_HEIGHT = 62;
+const MOBILE_FILE_CARD_HEIGHT = 256;
+const FILE_PILL_HEIGHT = 52;
 const ATTACHMENT_HEADER = 16; // single text-xs flex row, line-height ~16px
 
 // Video constraints (must match InlineVideoPlayer)
@@ -438,11 +438,14 @@ export function estimateMessageHeight(
 
       if (files.length > 0) {
         const singleFile = files.length === 1 ? files[0] : undefined;
-        const showsPreviewCard =
-          !!singleFile && isPreviewableDocument(singleFile.mimetype) && !!singleFile.thumbnailUrl;
+        const showsMobilePreviewCard =
+          isMobile &&
+          !!singleFile &&
+          isPreviewableDocument(singleFile.mimetype) &&
+          !!singleFile.thumbnailUrl;
 
-        if (showsPreviewCard) {
-          height += FILE_CARD_HEIGHT;
+        if (showsMobilePreviewCard) {
+          height += MOBILE_FILE_CARD_HEIGHT;
         } else {
           const pillsPerRow = isMobile ? 1 : 2;
           const rows = Math.ceil(files.length / pillsPerRow);

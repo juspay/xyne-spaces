@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { format } from 'date-fns';
 import { CalendarFilled, ClockDefault, ChevronDown, CheckTickSingle, Spinner } from '@xyne/icons';
 import { useFlow } from '../FlowContext';
+import { CardShell } from './cardPrimitives';
 import AvatarGroup from '../../ui/Avatar/AvatarGroup';
 import {
   DropdownMenu,
@@ -226,18 +227,6 @@ const ScheduledChip: React.FC = () => (
       Scheduled
     </span>
   </span>
-);
-
-const CardShell: React.FC<{
-  children: React.ReactNode;
-  style?: React.CSSProperties | undefined;
-}> = ({ children, style }) => (
-  <div
-    className='flex w-full max-w-[450px] flex-col overflow-hidden rounded-xl border border-border bg-card'
-    style={style}
-  >
-    {children}
-  </div>
 );
 
 const Header: React.FC<{ title: string; attendees: string[] }> = ({ title, attendees }) => (

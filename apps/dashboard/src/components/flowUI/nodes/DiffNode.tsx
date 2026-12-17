@@ -1,10 +1,12 @@
 import React, { useContext, useMemo, useState } from 'react';
 import { parsePatchFiles } from '@pierre/diffs';
 import { PatchDiff } from '@pierre/diffs/react';
-import { GitCompare, MaximizeFourArrow } from '@xyne/icons';
+import { GitCompare } from '@xyne/icons';
 import type { DiffProps, FlowComponent } from '@xyne/shared';
 import { useFlow } from '../FlowContext';
 import { ArtifactRenderBoundary } from './ArtifactRenderBoundary';
+import { CardFoldToggle, CardHeader, CardShell } from './cardPrimitives';
+import { cn } from '../../../utils/classNames';
 import { useDiffsTheme } from './useDiffsTheme';
 import { InsideWidgetPreviewContext, WidgetPreview } from './WidgetPreview';
 
@@ -65,6 +67,18 @@ const RawPatch: React.FC<{ patch: string }> = ({ patch }) => (
   </pre>
 );
 
+const COLLAPSED_LINES = 10;
+
+const SOFT_DIFF_TINTS =
+  '[--diffs-bg-addition-override:rgb(34_197_94/0.08)] [--diffs-bg-deletion-override:rgb(239_68_68/0.08)] [--diffs-bg-addition-number-override:rgb(34_197_94/0.14)] [--diffs-bg-deletion-number-override:rgb(239_68_68/0.14)]';
+
+function hunkLineCount(patch: string): number {
+  const lines = patch.split('\n');
+  const first = lines.findIndex(line => line.startsWith('@@'));
+  if (first === -1) return lines.length;
+  return lines.slice(first).filter(line => !line.startsWith('@@') && line !== '').length;
+}
+
 const DiffStat: React.FC<{ added: number; removed: number }> = ({ added, removed }) => (
   <span className='shrink-0 font-mono text-xs tabular-nums'>
     <span className='text-(--diff-stat-add-fg)'>+{added}</span>{' '}
@@ -84,9 +98,12 @@ export const DiffNode: React.FC<{ node: FlowComponent; children?: React.ReactNod
   const insidePreview = useContext(InsideWidgetPreviewContext);
   const stat = useMemo(() => diffStat(props?.patch ?? ''), [props?.patch]);
   const renderable = useMemo(() => isRenderablePatch(props?.patch ?? ''), [props?.patch]);
+  const lineCount = useMemo(() => hunkLineCount(props?.patch ?? ''), [props?.patch]);
+  const [showAll, setShowAll] = useState(false);
 
   if (!props?.patch || !props.path) return null;
   const { path, patch } = props;
+  const foldable = lineCount > COLLAPSED_LINES;
 
   const diffOptions = {
     ...themeOptions,
@@ -104,37 +121,39 @@ export const DiffNode: React.FC<{ node: FlowComponent; children?: React.ReactNod
   );
 
   return (
-    <section
-      className='flow-artifact-wide flex w-full flex-col overflow-hidden rounded-xl border border-border bg-muted/40'
-      style={node.style}
-    >
-      <div className='flex items-center justify-between gap-2 px-4 py-3'>
-        <div className='flex min-w-0 items-center gap-2'>
-          <GitCompare size={16} aria-label='Diff' className='shrink-0 text-muted-foreground' />
-          <span className='truncate font-mono text-xs text-foreground' title={path}>
+    <CardShell style={node.style}>
+      <CardHeader
+        className='px-4 py-2.5'
+        icon={<GitCompare size={16} aria-label='Diff' />}
+        title={
+          <span className='font-mono text-xs font-normal' title={path}>
             {path}
           </span>
-        </div>
-        <div className='flex shrink-0 items-center gap-2'>
-          <DiffStat added={stat.added} removed={stat.removed} />
-          {!insidePreview && (
-            <button
-              type='button'
-              onClick={() => setExpanded(true)}
-              aria-label='Expand diff'
-              className='shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground'
-              data-track-category='DIFF_ARTIFACT'
-              data-track-name='EXPAND_DIFF'
-            >
-              <MaximizeFourArrow size={16} className='shrink-0' />
-            </button>
-          )}
-        </div>
-      </div>
+        }
+        meta={<DiffStat added={stat.added} removed={stat.removed} />}
+        onExpand={insidePreview ? undefined : (): void => setExpanded(true)}
+        expandAriaLabel='Expand diff'
+        trackCategory='DIFF_ARTIFACT'
+        trackName='EXPAND_DIFF'
+      />
 
-      <div className='max-h-[420px] overflow-auto border-t border-border text-xs [--diffs-gap-inline:16px]'>
+      <div
+        className={cn(
+          'border-t border-border text-xs [--diffs-gap-inline:16px]',
+          SOFT_DIFF_TINTS,
+          foldable && !showAll ? 'max-h-[216px] overflow-hidden' : 'max-h-[560px] overflow-auto',
+        )}
+      >
         {patchView}
       </div>
+      {foldable && (
+        <CardFoldToggle
+          expanded={showAll}
+          onToggle={() => setShowAll(open => !open)}
+          collapsedLabel={`Show all ${lineCount} lines`}
+          trackCategory='DIFF_ARTIFACT'
+        />
+      )}
 
       <WidgetPreview
         open={expanded}
@@ -152,10 +171,15 @@ export const DiffNode: React.FC<{ node: FlowComponent; children?: React.ReactNod
           </span>
           <DiffStat added={stat.added} removed={stat.removed} />
         </div>
-        <div className='overflow-auto rounded-xl border border-border text-xs [--diffs-gap-inline:16px]'>
+        <div
+          className={cn(
+            'overflow-auto rounded-xl border border-border text-xs [--diffs-gap-inline:16px]',
+            SOFT_DIFF_TINTS,
+          )}
+        >
           {patchView}
         </div>
       </WidgetPreview>
-    </section>
+    </CardShell>
   );
 };

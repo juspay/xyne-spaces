@@ -111,13 +111,12 @@ const TABLE_ROW_HEIGHT = 6 + 20 + 6 + 1;
 // TextNode codeBlock: <pre> my-1 + py-2, lines at the text's leading-relaxed height.
 const CODE_BLOCK_CHROME = 4 + 4 + 8 + 8;
 
-// CodeNode: 1px border × 2 + header (py-3 + 20px icon-button row) + 1px divider;
-// body is @pierre/diffs inside max-h-[420px]: `line-height: var(--diffs-line-height,
-// 20px)` and `padding-block: var(--diffs-gap-fallback)` = 8px (neither overridden).
-const CODE_NODE_CHROME = 1 + 1 + (12 + 20 + 12) + 1;
-const CODE_NODE_BODY_MAX = 420;
+const CODE_NODE_CHROME = 1 + 1 + (10 + 24 + 10) + 1;
 const CODE_NODE_LINE = 20;
 const CODE_NODE_BODY_PADDING = 8 + 8;
+const CODE_NODE_COLLAPSED_LINES = 12;
+const CODE_NODE_BODY_COLLAPSED = 256;
+const CODE_NODE_FOLD_TOGGLE = 1 + 6 + 16 + 6;
 
 // ImageNode: its props.height when given; otherwise the image's own size, unknown
 // until it loads.
@@ -247,11 +246,11 @@ function nodeHeight(node: FlowComponent, widthPx: number): number {
     }
     case 'code': {
       const code = typeof props['code'] === 'string' ? props['code'] : '';
-      const body = Math.min(
-        Math.max(1, code.split('\n').length) * CODE_NODE_LINE + CODE_NODE_BODY_PADDING,
-        CODE_NODE_BODY_MAX,
-      );
-      return CODE_NODE_CHROME + body;
+      const lines = Math.max(1, code.replace(/\n+$/, '').split('\n').length);
+      if (lines > CODE_NODE_COLLAPSED_LINES) {
+        return CODE_NODE_CHROME + CODE_NODE_BODY_COLLAPSED + CODE_NODE_FOLD_TOGGLE;
+      }
+      return CODE_NODE_CHROME + lines * CODE_NODE_LINE + CODE_NODE_BODY_PADDING;
     }
     case 'column':
       return stackHeight(children, innerWidth, COLUMN_GAP) + padY;
