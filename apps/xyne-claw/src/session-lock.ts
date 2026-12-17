@@ -26,6 +26,7 @@ import { SERVER } from "./config.js";
 import { metric } from "./metrics.js";
 import { clawAuthHeaders } from "./run-credentials.js";
 import { serviceSigningConfigured } from "./service-assertion.js";
+import { internalFetch } from "./safe-fetch.js";
 
 const POD_ID = randomUUID();
 export const SESSION_LOCK_TTL_MS = Number(process.env["SESSION_LOCK_TTL_MS"] ?? 90_000);
@@ -62,7 +63,7 @@ async function tryAcquireSessionLock(conversationId: string, timeoutMs = LOCK_CA
   if (!serviceSigningConfigured()) return !SESSION_LOCK_REQUIRED; // local dev escape hatch
   try {
     const url = lockUrl(conversationId);
-    const res = await fetch(url, {
+    const res = await internalFetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...clawAuthHeaders("POST", url) },
       body: JSON.stringify({ holder: holderToken(conversationId), ttlMs: SESSION_LOCK_TTL_MS }),
@@ -122,7 +123,7 @@ export async function isSessionLockActive(conversationId: string): Promise<boole
   if (!serviceSigningConfigured()) return false;
   try {
     const url = lockUrl(conversationId);
-    const res = await fetch(url, {
+    const res = await internalFetch(url, {
       method: "GET",
       headers: clawAuthHeaders("GET", url),
       signal: AbortSignal.timeout(LOCK_CALL_TIMEOUT_MS),
@@ -140,7 +141,7 @@ export async function refreshSessionLock(conversationId: string): Promise<void> 
   if (!serviceSigningConfigured()) return;
   try {
     const url = lockUrl(conversationId, "/refresh");
-    await fetch(url, {
+    await internalFetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...clawAuthHeaders("POST", url) },
       body: JSON.stringify({ holder: holderToken(conversationId), ttlMs: SESSION_LOCK_TTL_MS }),
@@ -168,7 +169,7 @@ export async function releaseSessionLock(conversationId: string): Promise<void> 
   if (!serviceSigningConfigured()) return;
   try {
     const url = lockUrl(conversationId);
-    await fetch(url, {
+    await internalFetch(url, {
       method: "DELETE",
       headers: { "Content-Type": "application/json", ...clawAuthHeaders("DELETE", url) },
       body: JSON.stringify({ holder: holderToken(conversationId) }),

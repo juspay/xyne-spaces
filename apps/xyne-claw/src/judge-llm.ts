@@ -1,5 +1,6 @@
 import type { XorAnswer, XorQuestion } from "./xor.js";
 import { recordChatCompletion } from "./llm-usage.js";
+import { internalFetch } from "./safe-fetch.js";
 
 const SYSTEM_PROMPT = [
   "You are a strict evaluator. You are given a STATE and a set of QUESTIONS about it.",
@@ -87,7 +88,7 @@ export async function llmJudgePost(
 ): Promise<Record<string, XorAnswer>> {
   const cfg = llmJudgeConfig();
   const startedAt = Date.now();
-  const res = await fetch(cfg.url, {
+  const res = await internalFetch(cfg.url, {
     method: "POST",
     signal,
     headers: { Authorization: `Bearer ${cfg.key}`, "Content-Type": "application/json" },

@@ -14,6 +14,7 @@ import { jaccard, wordSet } from "./text-similarity.js";
 
 import { createLogger } from "./logger.js";
 import { clawAuthHeaders } from "./run-credentials.js";
+import { internalFetch } from "./safe-fetch.js";
 const log = createLogger("memory-search");
 
 const MAX_LIMIT = 12;
@@ -252,7 +253,7 @@ async function logRecallHits(
       recalledAt,
     }));
   if (payload.length === 0) return;
-  await fetch(`${SERVER.authServiceUrl}/claw/api/v1/internal/memory/recall-hits`, {
+  await internalFetch(`${SERVER.authServiceUrl}/claw/api/v1/internal/memory/recall-hits`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",

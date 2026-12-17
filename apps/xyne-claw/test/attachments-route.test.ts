@@ -32,12 +32,24 @@ describe("attachment ingest URL inputs", () => {
       mimeType: "text/plain",
       data: Buffer.from("hello world").toString("base64"),
     }]);
-    // The fence parses the URL and forbids redirects (a 302 to an internal host
+    // The fence parses the URL and does not follow redirects (a 302 to an internal host
     // would otherwise bypass the host allowlist), so assert both.
     expect(fetch).toHaveBeenCalledWith(
-      expect.objectContaining({ href: "https://storage.googleapis.com/bucket/signed-report-url" }),
-      expect.objectContaining({ redirect: "error", signal: expect.any(AbortSignal) }),
+      "https://storage.googleapis.com/bucket/signed-report-url",
+      expect.objectContaining({ redirect: "manual", signal: expect.any(AbortSignal) }),
     );
+  });
+
+  it("does not follow a redirect from the storage host", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 302, headers: { location: "http://10.0.0.5/" } })));
+
+    const { materializeIngestAttachments } = await import("../src/routes/attachments.js");
+    await expect(materializeIngestAttachments([{
+      fileName: "report.txt",
+      mimeType: "text/plain",
+      url: "https://storage.googleapis.com/bucket/signed-report-url",
+    }])).rejects.toThrow(/HTTP 302/);
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 });
 

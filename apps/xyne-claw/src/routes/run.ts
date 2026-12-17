@@ -240,6 +240,7 @@ import { buildXorDecideTool } from "../xor-decide-tool.js";
 import { answerFromContextEnabled, answerScopeFrom, buildAnswerContext, hasProvidedAnswerContext, readRepliedMessage, renderProvidedAnswerContext, type ExecutableTool } from "../answer-context.js";
 import { clawAuthHeaders, currentRunSessionToken, decodeSessionTokenPayload, withRunSessionToken } from "../run-credentials.js";
 import { holdRunScopeToken, releaseRunScopeToken } from "../run-encryption-scope.js";
+import { callbackFetch, internalFetch } from "../safe-fetch.js";
 
 const clog = createLogger("run");
 const XYNE_CLAW_PACKAGE_DIR = fileURLToPath(new URL("../../", import.meta.url));
@@ -2296,7 +2297,7 @@ async function processBoundTask(
         }
         return;
       }
-      fetch(progressUrl, {
+      callbackFetch(progressUrl, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -2664,7 +2665,7 @@ async function processBoundTask(
         caller,
         callee: calleeSlug,
       });
-      const res = await fetch(`${SERVER.authServiceUrl.replace(/\/+$/, "")}/claw/api/v1/internal/callable-agent-spec?${qs.toString()}`, {
+      const res = await internalFetch(`${SERVER.authServiceUrl.replace(/\/+$/, "")}/claw/api/v1/internal/callable-agent-spec?${qs.toString()}`, {
         method: "GET",
         headers: {
           ...clawAuthHeaders("GET", `${SERVER.authServiceUrl.replace(/\/+$/, "")}/claw/api/v1/internal/callable-agent-spec?${qs.toString()}`, sessionToken),
@@ -5265,7 +5266,7 @@ export async function sendCallback(
   let lastErr: unknown = null;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
-      const res = await fetch(url, {
+      const res = await callbackFetch(url, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -5377,7 +5378,7 @@ router.post("/generate-prompt", requireClawAuthService, reportUndeclaredBodyKeys
 
   try {
     const startedAt = Date.now();
-    const llmRes = await fetch(litellmEndpoint("/v1/chat/completions"), {
+    const llmRes = await internalFetch(litellmEndpoint("/v1/chat/completions"), {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -5779,7 +5780,7 @@ router.post("/suggest-tools", requireClawAuthService, reportUndeclaredBodyKeys(s
 
   try {
     const startedAt = Date.now();
-    const llmRes = await fetch(litellmEndpoint("/v1/chat/completions"), {
+    const llmRes = await internalFetch(litellmEndpoint("/v1/chat/completions"), {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
