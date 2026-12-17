@@ -20,7 +20,6 @@ import { UnreadableString, openForEgress } from '@xyne/spec';
 import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption/provider';
 import type { OutboundMethod, OutboundResource, SealEventTarget } from '@/services/encryption/types';
-import { outboundPendingRequests } from '@/services/encryption/outboundPendingRequests';
 import { logger } from '@/utils/logger';
 import { recordApiEgress } from '@/services/otel/apiMetrics';
 
@@ -224,8 +223,9 @@ export interface CredentialRequest {
   /** The JSON body, boxes included; ignored for GET. */
   body?: unknown;
   /**
-   * What the request is made for (e.g. a workflow execution and its step). The credential's
-   * verifier checks it in its own data; a resource type it has no check for is refused.
+   * What the request is made for (e.g. a desk's external source, a workflow execution and its
+   * step). The credential's own access rule decides, from the backend's data, whether it may use
+   * the credential (outboundAccessRules).
    */
   resource: OutboundResource;
   /** For logs and metrics only. */
@@ -235,10 +235,11 @@ export interface CredentialRequest {
 /**
  * Sends a request with an outbound credential, through the egress gateway only.
  *
- * 1. Records the request under a fresh one-time id (outboundPendingRequests).
- * 2. The encryption service checks this system's mesh identity, finds the credential for the
- *    workspace's org, checks its expiry, and asks the backend to confirm the id and the resource
- *    (`POST /internal/outbound/verify`); then it adds the URL host and login inside the seal.
+ * 1. The encryption service checks this system's mesh identity, finds the credential for the
+ *    workspace's org and checks its expiry.
+ * 2. It asks the credential's verifier (`POST /internal/outbound/verify`) whether `resource` may
+ *    use it, by the access rule stored on the credential (never one the caller sends); then it adds
+ *    the URL host and login inside the seal.
  * 3. The gateway sends it once (the seal is single-use) and returns the answer, every string
  *    encrypted for the backend's lane.
  */
@@ -249,20 +250,10 @@ export async function sendWithCredential(request: CredentialRequest): Promise<Ex
   const method = request.method ?? 'GET';
   // The encryption service requires a JSON body; GET sends none to the target.
   const body = externalBody(method === 'GET' ? {} : (request.body ?? {}));
-  const requestId = await outboundPendingRequests.register({
-    credential: request.credential,
-    purpose: request.purpose,
-    workspaceId: request.workspaceId,
-    method,
-    path: request.path,
-    body,
-    resource: request.resource,
-  });
   const target: SealEventTarget = {
     type: 'credential',
     name: request.credential,
     purpose: request.purpose,
-    requestId,
     path: request.path,
     method,
     resource: request.resource,

@@ -141,14 +141,14 @@ export type SealEventTarget =
   /**
    * A request with an outbound credential the encryption service owns (`outbound_credentials`):
    * the backend names it; the URL host and the login are added inside the seal, after the
-   * encryption service checks this system's mesh identity, the workspace's org, the expiry, and
-   * confirms `requestId` with the backend (`POST /internal/outbound/verify`). See sendWithCredential.
+   * encryption service checks this system's mesh identity, the workspace's org and the expiry, and
+   * asks the credential's verifier (`POST /internal/outbound/verify`) whether `resource` may use it,
+   * by the credential's own access rule. See sendWithCredential.
    */
   | {
       type: 'credential';
       name: string;
       purpose: string;
-      requestId: string;
       /** Under the credential's base URL, with its query. */
       path: string;
       method?: OutboundMethod;

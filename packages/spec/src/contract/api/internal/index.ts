@@ -79,16 +79,19 @@ export const internal = route('/internal', {
   },
   /**
    * The encryption service's access check before it prepares a request with an outbound
-   * credential (seal-event target `credential`): is this the request the backend registered under
-   * `requestId`, and may its `resource` use the credential? `{ allowed: true }` only then; the id
-   * is spent either way. `x-s2s-key` must be
-   * ENC_S2S_KEY (the controller's check).
+   * credential (seal-event target `credential`): may `resource` use the credential? Decided by the
+   * backend's rule for `accessRule`, checked against `accessRef`; both come from the credential's
+   * row in the encryption service, never from a caller. `{ allowed: true }` only then.
+   * `x-s2s-key` must be ENC_S2S_KEY (the controller's check).
    */
   outboundVerify: {
     method: 'POST',
     path: '/outbound/verify',
     body: z.object({
-      requestId: z.string().min(16).max(64),
+      /** The backend's rule that decides, from the credential's row. */
+      accessRule: z.string().regex(/^[A-Z][A-Z0-9_]{0,39}$/),
+      /** What the rule checks against, from the credential's row. */
+      accessRef: z.string().min(1).max(128),
       credentialId: z.string().min(1),
       name: z.string().min(1),
       orgId: z.string().min(1),
@@ -98,8 +101,6 @@ export const internal = route('/internal', {
       purpose: z.string().min(1),
       method: z.string().min(1),
       path: z.string().min(1),
-      /** SHA-256 (hex) of the body exactly as the caller sent it to the encryption service. */
-      bodySha256: z.string().regex(/^[0-9a-f]{64}$/),
       /** What the request is made for, as the caller named it (shape checked by the encryption service). */
       resource: z.object({
         type: z.string().regex(/^[A-Z][A-Z0-9_]{0,39}$/),
