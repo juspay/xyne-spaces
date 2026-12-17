@@ -414,26 +414,6 @@ async function deviceSignature(payload: Record<string, unknown>): Promise<string
   return `${d.id}.${b64url(body)}.${b64url(sig)}`;
 }
 
-/**
- * A signature that approves one run in `conversationId` with `task`, its reply going to
- * `transitKey` (the `x-claw-transit-key` value). `task` is the exact text the run starts with
- * (the data plane's RunStart.task, byte for byte): the signature names its SHA-256, so nobody on
- * the way can start the run with other instructions.
- */
-export async function runSignature(conversationId: string, task: string, transitKey?: string): Promise<string> {
-  return deviceSignature({ op: "run", conversation: conversationId, task: await sha256Hex(task), ...(transitKey ? { transitKey } : {}) });
-}
-
-/**
- * A signature that approves the run answering the Spaces message `messageId` in `conversationId`
- * (a thread or DM message that reaches a Claw agent). It names the message, not its text: the
- * data plane builds the run's instruction from that message itself, so the text never has to
- * pass through Spaces or claw-auth in the clear.
- */
-export async function messageRunSignature(conversationId: string, messageId: string): Promise<string> {
-  return deviceSignature({ op: "run", conversation: conversationId, message: messageId });
-}
-
 /** A click on a card an agent posted: the action chosen and the values sent with it. */
 export type CardClick = { action: string; values: Record<string, unknown> };
 
@@ -447,24 +427,53 @@ export async function cardValuesHash(values: Record<string, unknown>): Promise<s
 }
 
 /**
- * A signature that approves the run one card click starts: `click.action` on the card in message
- * `messageId` (a write approved and continued, questions answered, a plan approved, a proposed
- * agent run, a /goal started), with exactly `click.values`. The data plane writes the run's
- * instruction from these alone, so neither Spaces nor claw-auth can word it or change the click.
+ * What a person's browser approves when it starts a run: the conversation, the agent (`agent`: the
+ * slug they see, or the agent's Spaces app id) and what starts it, one of:
+ * the exact `task` text (the data plane's RunStart.task, byte for byte; the signature names its
+ * SHA-256), the Spaces `message` it answers (by id, never its text: the data plane writes the run's
+ * instruction from it), or a `click` on the card in that message. The reply goes to `transitKey`
+ * (the `x-claw-transit-key` value). The data plane starts the run only for that agent, and every
+ * later call in it reads the agent from the run's record (plane/devices.rs check_run_agent). A
+ * Spaces message or card click names no agent: Spaces itself says which agent it delivered the
+ * message to (its claw/events.ts mintRunAgentToken).
  */
-export async function cardRunSignature(conversationId: string, messageId: string, click: CardClick, transitKey?: string): Promise<string> {
-  return deviceSignature({
-    op: "run",
-    conversation: conversationId,
-    message: messageId,
-    card: { action: click.action, values: await cardValuesHash(click.values) },
-    ...(transitKey ? { transitKey } : {}),
-  });
+export type RunStart = { conversation: string; agent?: string | undefined; transitKey?: string | undefined } & ({ task: string } | { message: string; click?: CardClick | undefined });
+
+/** The device signature that approves `run` (op "run"). */
+export async function runStartSignature(run: RunStart): Promise<string> {
+  const what =
+    "task" in run
+      ? { task: await sha256Hex(run.task) }
+      : { message: run.message, ...(run.click ? { card: { action: run.click.action, values: await cardValuesHash(run.click.values) } } : {}) };
+  return deviceSignature({ op: "run", conversation: run.conversation, ...(run.agent ? { agent: run.agent } : {}), ...what, ...(run.transitKey ? { transitKey: run.transitKey } : {}) });
 }
 
-/** The header that approves a run in `conversationId` with `task` (runSignature). */
-export async function runSignatureHeaders(conversationId: string, task: string, transitKey?: string): Promise<Record<string, string>> {
-  return { "x-claw-device-signature": await runSignature(conversationId, task, transitKey) };
+/** A run in `conversationId` for `agent` with `task` (runStartSignature). */
+export async function runSignature(conversationId: string, agent: string, task: string, transitKey?: string): Promise<string> {
+  return runStartSignature({ conversation: conversationId, agent, task, transitKey });
+}
+
+/**
+ * The run answering the Spaces message `messageId` in `conversationId` (runStartSignature). Spaces
+ * names the agent it went to; `agent` only when Spaces doesn't send it along (the "approve and run"
+ * button on the agent's reply).
+ */
+export async function messageRunSignature(conversationId: string, messageId: string, agent?: string): Promise<string> {
+  return runStartSignature({ conversation: conversationId, message: messageId, agent });
+}
+
+/**
+ * The run one card click starts: `click.action` on the card in message `messageId` (a write
+ * approved and continued, questions answered, a plan approved, a proposed agent run, a /goal
+ * started), with exactly `click.values` (runStartSignature). Spaces names the agent.
+ */
+export async function cardRunSignature(conversationId: string, messageId: string, click: CardClick, transitKey?: string): Promise<string> {
+  return runStartSignature({ conversation: conversationId, message: messageId, click, transitKey });
+}
+
+/** The header that approves a run in `conversationId` for `agent` with `task` (runSignature). */
+export async function runSignatureHeaders(conversationId: string, agent: string, task: string, transitKey?: string): Promise<Record<string, string>> {
+  return { "x-claw-device-signature": await runSignature(conversationId, agent, task, transitKey) };
 }
 
 /**

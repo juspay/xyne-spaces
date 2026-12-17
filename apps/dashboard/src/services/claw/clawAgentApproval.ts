@@ -96,6 +96,8 @@ export interface ClawApprovalRequest {
   conversationId: string;
   /** The message the run answers: what the button signs. Older replies don't name it. */
   messageId?: string;
+  /** The agent the run is for (its Spaces app id): the button signs it too. */
+  agent?: string;
   /** The user already has a passkey: the button only approves this run. */
   passkey: boolean;
 }
@@ -113,6 +115,7 @@ export function clawApprovalFor(
         userId: raw.userId,
         conversationId: raw.conversationId,
         ...(typeof raw.messageId === 'string' && { messageId: raw.messageId }),
+        ...(typeof raw.agent === 'string' && { agent: raw.agent }),
         passkey: raw.passkey === true,
       }
     : undefined;
@@ -120,10 +123,11 @@ export function clawApprovalFor(
 
 /** Once this browser is approved: sign the run for the message and its conversation, and start it. */
 export async function startAfterApproval(request: ClawApprovalRequest): Promise<void> {
-  if (!request.messageId) {
+  if (!request.messageId || !request.agent) {
     throw new Error('This request is from an older reply. Send your message again.');
   }
-  const deviceSignature = await messageRunSignature(request.conversationId, request.messageId);
+  // The button goes straight to claw-auth, not through Spaces, so it names the agent itself.
+  const deviceSignature = await messageRunSignature(request.conversationId, request.messageId, request.agent);
   await clawRequest('/api/v1/approval-retry', {
     method: 'POST',
     body: JSON.stringify({ token: request.retryToken, deviceSignature }),

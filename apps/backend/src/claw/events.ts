@@ -10,6 +10,11 @@
  *
  * Header `x-spaces-event: <JWT>`, typ "claw-event+jwt",
  * claims { iss "xyne-spaces", aud "xyne-claw-auth", sub, ws, app, prp "event:<type>", bh, iat, exp (+5 min), jti }.
+ *
+ * A message, or a card click, that starts a run also carries Spaces' word for which agent it went
+ * to, for Claw's data plane (`clawRunAgent`, mintRunAgentToken): typ "claw-run-agent+jwt", claims
+ * { iss "xyne-spaces", aud "xyne-claw-data-plane", msg, app, iat, exp (+5 min), jti }. The person's
+ * browser signs the message; this names the agent, so claw-auth can't start that run as another.
  */
 
 import { createHash, randomUUID } from 'crypto';
@@ -18,7 +23,7 @@ import { findActiveAgentInstallRows } from '@/bypassAcl/workspace/claw';
 import { logger } from '@/utils/logger';
 import type { BaseAppEvent } from '@/apps/types';
 import { externalBody } from '@/services/encryption/egress';
-import { CLAW_AUTH_AUDIENCE, CLAW_EVENT_TYP, SPACES_ISSUER, signSpacesJwt } from './jwt';
+import { CLAW_AUTH_AUDIENCE, CLAW_EVENT_TYP, DATA_PLANE_AUDIENCE, SPACES_ISSUER, signSpacesJwt } from './jwt';
 import type { AgentInstall } from './agentApps';
 import { runApprovalFor } from './runApproval';
 
@@ -35,6 +40,21 @@ export async function agentInstallsForUsers(userIds: string[]): Promise<AgentIns
   if (userIds.length === 0) return [];
   const rows = await findActiveAgentInstallRows(userIds);
   return rows.map((r) => ({ appId: r.appId, installedAppId: r.id, botUserId: r.userId, workspaceId: r.user.workspaceId }));
+}
+
+const CLAW_RUN_AGENT_TYP = 'claw-run-agent+jwt';
+
+/**
+ * Spaces' word to Claw's data plane that message `messageId` went to the agent with app `appId`
+ * (plane/devices.rs check_run_agent): the run it starts is that agent's, whatever claw-auth says.
+ * Undefined when Spaces has no signing key.
+ */
+export function mintRunAgentToken(appId: string, messageId: string): string | undefined {
+  const now = Math.floor(Date.now() / 1000);
+  return signSpacesJwt(
+    { iss: SPACES_ISSUER, aud: DATA_PLANE_AUDIENCE, msg: messageId, app: appId, iat: now, exp: now + EVENT_TOKEN_LIFETIME_SECONDS, jti: randomUUID() },
+    CLAW_RUN_AGENT_TYP
+  );
 }
 
 export function bodyHash(body: string): string {
@@ -79,7 +99,9 @@ export async function dispatchAgentEvent(
   const approval = senderUserId && typeof payload?.messageId === 'string' ? await runApprovalFor(payload.messageId, senderUserId) : undefined;
   // Sealed fields (message content, file names) go as the values they hold, as app webhooks send
   // them (apps/core/eventSubscriptionUtils.ts): JSON.stringify throws on an UnreadableString.
-  const body = externalBody(approval ? { ...event, payload: { ...payload, clawRunApproval: approval } } : event);
+  // With it, which agent the message went to: this one (mintRunAgentToken).
+  const runAgent = approval ? mintRunAgentToken(agent.appId, payload.messageId as string) : undefined;
+  const body = externalBody(approval ? { ...event, payload: { ...payload, clawRunApproval: approval, ...(runAgent ? { clawRunAgent: runAgent } : {}) } } : event);
   if (typeof payload?.workspaceId === 'string' && payload.workspaceId !== agent.workspaceId) {
     throw new Error('event workspace does not match the agent');
   }

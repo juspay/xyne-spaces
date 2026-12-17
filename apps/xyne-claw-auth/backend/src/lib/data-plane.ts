@@ -111,7 +111,7 @@ export type GoalTurnKind = z.infer<typeof GoalTurnKind>;
 const GoalTurn = z.object({ turn: GoalTurnKind, turnCount: z.number().int().optional(), maxTurns: z.number().int().optional() });
 export type GoalTurn = z.infer<typeof GoalTurn>;
 const RunApproval = z.union([
-  z.object({ deviceSignature: z.string(), message: z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/).optional(), card: CardClick.optional() }),
+  z.object({ deviceSignature: z.string(), message: z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/).optional(), card: CardClick.optional(), spacesAgent: z.string().optional() }),
   z.object({ delegation: z.object({ job: z.string() }) }),
   GoalTurn.extend({ continues: z.string() }),
 ]);
@@ -622,6 +622,9 @@ export type ConnectionOwner = "user" | "org" | `agent:${string}:${string}` | `su
 export interface ConnectionActor {
   orgId: string;
   userId: string;
+  /** The agent the call is for (its id): whose grants a connection that isn't the person's or
+   *  the agent's own needs (data plane grants.rs), as a run's token names its agent. */
+  agentId?: string | undefined;
 }
 
 /** The person acting (the scope token's owner): their org and id. */
@@ -642,6 +645,7 @@ function connectionScopeToken(actor: ConnectionActor, credential: CredentialScop
     sessionId: `mcp-${randomUUID()}`,
     orgId: actor.orgId,
     userId: actor.userId,
+    agentId: actor.agentId,
     ops: ["decrypt", "encrypt"],
     creds: credential ? [credential] : [],
     ttlSeconds: MCP_SCOPE_TOKEN_TTL_SECONDS,
