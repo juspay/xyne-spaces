@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import type { RangePos } from '@xyne-sheets/core'
 import type { Workbook } from '@xyne-sheets/model'
 import type { Selection } from './Grid'
+import type { IconName } from './icons'
 import type { GridGeometry, PaneView } from './render'
 
 /** What a UI feature can see and do. A fresh one is built for every render. */
@@ -46,6 +47,10 @@ export interface Command extends MenuItem {
   hint?: string
   /** Shown with a tick: the command is a switch and it is on. */
   checked?: boolean
+  /** The command's toolbar button, for a host that draws its own toolbar. */
+  icon?: IconName
+  /** A count to show on that button, such as open comments. */
+  badge?: number
 }
 
 /** List right-click entries in the menu bar as well. */

@@ -1,16 +1,16 @@
 .ys-chart {
   position: absolute;
   z-index: 2;
-  background: #fff;
-  border: 1px solid #d0d4da;
+  background: var(--ys-bg, #fff);
+  border: 1px solid var(--ys-border, #d0d4da);
   border-radius: 4px;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
   outline: none;
   user-select: none;
 }
 .ys-chart-selected {
-  border-color: #1a73e8;
-  box-shadow: 0 0 0 1px #1a73e8, 0 2px 8px rgba(0, 0, 0, 0.16);
+  border-color: var(--ys-primary, #1a73e8);
+  box-shadow: 0 0 0 1px var(--ys-primary, #1a73e8), 0 2px 8px rgba(0, 0, 0, 0.16);
   z-index: 4;
 }
 .ys-chart-body {
@@ -22,27 +22,27 @@
 }
 .ys-chart-svg {
   display: block;
-  font: 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  font: 11px var(--ys-font, -apple-system), BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
 }
 .ys-chart-title {
   font-size: 14px;
   font-weight: 600;
-  fill: #1f2328;
+  fill: var(--ys-ink, #1f2328);
 }
 .ys-chart-tick,
 .ys-chart-legend text {
-  fill: #5b6470;
+  fill: var(--ys-subtle, #5b6470);
 }
 .ys-chart-empty {
-  fill: #5b6470;
+  fill: var(--ys-subtle, #5b6470);
   font-size: 13px;
 }
 .ys-chart-grid {
-  stroke: #e9ebee;
+  stroke: var(--ys-line, #e9ebee);
   stroke-width: 1;
 }
 .ys-chart-axis {
-  stroke: #9aa3ad;
+  stroke: var(--ys-faint, #9aa3ad);
   stroke-width: 1;
 }
 .ys-chart-line {
@@ -55,7 +55,7 @@
   fill-opacity: 0.28;
 }
 .ys-chart-slice {
-  stroke: #fff;
+  stroke: var(--ys-bg, #fff);
   stroke-width: 1.5;
 }
 .ys-chart-grip {
@@ -64,8 +64,8 @@
   bottom: -5px;
   width: 10px;
   height: 10px;
-  background: #1a73e8;
-  border: 1px solid #fff;
+  background: var(--ys-primary, #1a73e8);
+  border: 1px solid var(--ys-bg, #fff);
   border-radius: 2px;
   cursor: nwse-resize;
   touch-action: none;
@@ -80,9 +80,9 @@
   padding: 5px 8px;
   white-space: nowrap;
   font-size: 12px;
-  color: #1f2328;
-  background: #fff;
-  border: 1px solid #d0d4da;
+  color: var(--ys-ink, #1f2328);
+  background: var(--ys-bg, #fff);
+  border: 1px solid var(--ys-border, #d0d4da);
   border-radius: 4px;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16);
   cursor: default;
@@ -92,9 +92,9 @@
   height: 24px;
   padding: 0 6px;
   font: inherit;
-  border: 1px solid #d0d4da;
+  border: 1px solid var(--ys-border, #d0d4da);
   border-radius: 3px;
-  background: #fff;
+  background: var(--ys-bg, #fff);
 }
 .ys-chart-editor input:not([type='checkbox']) {
   width: 130px;
@@ -105,18 +105,18 @@
   gap: 4px;
 }
 .ys-chart-src {
-  color: #5b6470;
+  color: var(--ys-subtle, #5b6470);
 }
 .ys-chart-delete {
   height: 24px;
   padding: 0 8px;
   font: inherit;
-  color: #c5221f;
+  color: var(--ys-danger, #c5221f);
   background: none;
   border: 1px solid transparent;
   border-radius: 3px;
   cursor: pointer;
 }
 .ys-chart-delete:hover {
-  background: #fce8e6;
+  background: var(--ys-danger-soft, #fce8e6);
 }

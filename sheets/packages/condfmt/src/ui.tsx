@@ -226,7 +226,7 @@ export const condfmtFeature: UiFeature = {
   },
   commands({ state }) {
     const [open, setOpen] = state('condfmt.open', false)
-    return [{ menu: 'Format', label: 'Conditional formatting', checked: open, run: () => setOpen(!open) }]
+    return [{ menu: 'Format', label: 'Conditional formatting', icon: 'rules', checked: open, run: () => setOpen(!open) }]
   },
   panel({ wb, sheetId, range, readOnly, state }) {
     const [open, setOpen] = state('condfmt.open', false)

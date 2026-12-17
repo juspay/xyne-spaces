@@ -123,7 +123,7 @@ export const mergeFeature: UiFeature = {
       </button>
     )
   },
-  commands: (ctx) => [{ menu: 'Format', label: 'Merge or unmerge cells', disabled: ctx.readOnly, run: () => toggleMerge(ctx) }],
+  commands: (ctx) => [{ menu: 'Format', label: 'Merge or unmerge cells', icon: 'merge', disabled: ctx.readOnly, run: () => toggleMerge(ctx) }],
 }
 
 /** Tidy data: drop repeated rows, strip stray spaces. */

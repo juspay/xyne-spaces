@@ -363,7 +363,7 @@ export const chartsFeature: UiFeature = {
       </button>
     )
   },
-  commands: (ctx) => [{ menu: 'Insert', label: 'Chart', disabled: ctx.readOnly, run: () => createChart(ctx) }],
+  commands: (ctx) => [{ menu: 'Insert', label: 'Chart', icon: 'chart', disabled: ctx.readOnly, run: () => createChart(ctx) }],
   layer({ wb, sheetId, readOnly }, geo) {
     return wb.use(Charts).list(sheetId).length === 0 ? null : <ChartLayer wb={wb} sheetId={sheetId} geo={geo} readOnly={readOnly} />
   },

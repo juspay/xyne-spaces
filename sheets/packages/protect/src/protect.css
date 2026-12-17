@@ -7,8 +7,8 @@
   padding: 12px;
   overflow-y: auto;
   font-size: 12px;
-  background: #f6f7f9;
-  border-left: 1px solid #d0d4da;
+  background: var(--ys-surface, #f6f7f9);
+  border-left: 1px solid var(--ys-border, #d0d4da);
 }
 .ys-protect header {
   display: flex;
@@ -21,16 +21,16 @@
   font-size: 11px;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: #5b6470;
+  color: var(--ys-subtle, #5b6470);
 }
 .ys-protect p {
   margin: 0;
 }
 .ys-protect-caveat {
   padding: 8px;
-  color: #7a4b00;
-  background: #fef7e0;
-  border: 1px solid #f3d893;
+  color: var(--ys-warn-text, #7a4b00);
+  background: var(--ys-warn-bg, #fef7e0);
+  border: 1px solid var(--ys-warn-border, #f3d893);
   border-radius: 4px;
 }
 .ys-protect ul {
@@ -46,13 +46,13 @@
   align-items: center;
   gap: 4px;
   padding: 4px;
-  background: #fff;
-  border: 1px solid #d0d4da;
+  background: var(--ys-bg, #fff);
+  border: 1px solid var(--ys-border, #d0d4da);
   border-radius: 4px;
 }
 .ys-protect li.ys-protect-none {
   padding: 8px;
-  color: #5b6470;
+  color: var(--ys-subtle, #5b6470);
   border-style: dashed;
 }
 .xyne-sheets .ys-protect-jump {
@@ -67,7 +67,7 @@
 }
 .ys-protect-jump small,
 .ys-protect-who {
-  color: #5b6470;
+  color: var(--ys-subtle, #5b6470);
 }
 .ys-protect form {
   display: flex;
@@ -78,25 +78,25 @@
   display: flex;
   flex-direction: column;
   gap: 3px;
-  color: #5b6470;
+  color: var(--ys-subtle, #5b6470);
 }
 .ys-protect input {
   height: 28px;
   padding: 0 8px;
   font: inherit;
-  color: #1f2328;
-  background: #fff;
-  border: 1px solid #d0d4da;
+  color: var(--ys-ink, #1f2328);
+  background: var(--ys-bg, #fff);
+  border: 1px solid var(--ys-border, #d0d4da);
   border-radius: 4px;
 }
 .ys-protect-problem {
-  color: #c5221f;
+  color: var(--ys-danger, #c5221f);
 }
 .xyne-sheets .ys-protect-primary {
   align-self: flex-start;
   height: 28px;
   padding: 0 12px;
-  color: #fff;
-  background: #1a73e8;
-  border: 1px solid #1a73e8;
+  color: var(--ys-on-primary, #fff);
+  background: var(--ys-primary, #1a73e8);
+  border: 1px solid var(--ys-primary, #1a73e8);
 }

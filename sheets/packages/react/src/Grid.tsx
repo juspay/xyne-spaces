@@ -2,7 +2,7 @@ import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, u
 import { formatA1, formatValue, normRange, type RangePos } from '@xyne-sheets/core'
 import { Clipboard, Formatting, Sizes, View, type CellEdit, type ClipData, type Presence, type Workbook } from '@xyne-sheets/model'
 import type { MenuItem } from './feature'
-import { FONT, HEADER_H, LIGHT, drawFrame, headerWidth, indexAt, type Painter } from './render'
+import { HEADER_H, LIGHT, drawFrame, headerWidth, indexAt, type Painter, type Theme } from './render'
 import type { ReactNode } from 'react'
 
 export interface Selection {
@@ -50,6 +50,10 @@ interface Props {
   children?: ReactNode
   /** An edit was refused (validation, protection). */
   onReject?: ((reason: string) => void) | undefined
+  /** Colours and font of the canvas. Defaults to `LIGHT`. */
+  theme?: Theme | undefined
+  /** The host draws the right-click menu: called with the pointer in viewport coordinates instead of showing the built-in one. */
+  onMenu?: ((at: { x: number; y: number }) => void) | undefined
 }
 
 type Drag =
@@ -65,7 +69,7 @@ const POINT_MODE_RE = /[=+\-*/^&(,:<>]$/
  * of it for native scrolling and pointer input, and a textarea that appears
  * over the active cell while editing. Everything else is the workbook's job.
  */
-export const Grid = forwardRef<GridHandle, Props>(function Grid({ wb, sheetId, selection, onSelect, edit, onEdit, presence, readOnly, menu: menuItems = [], onShortcut, painters, children, onReject }, ref) {
+export const Grid = forwardRef<GridHandle, Props>(function Grid({ wb, sheetId, selection, onSelect, edit, onEdit, presence, readOnly, menu: menuItems = [], onShortcut, painters, children, onReject, theme = LIGHT, onMenu }, ref) {
   const sizes = wb.use(Sizes)
   const view = wb.use(View)
   const fmt = wb.use(Formatting)
@@ -76,13 +80,14 @@ export const Grid = forwardRef<GridHandle, Props>(function Grid({ wb, sheetId, s
   const [size, setSize] = useState({ w: 0, h: 0 })
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
   const [fillPreview, setFillPreview] = useState<RangePos | null>(null)
+  const [copied, setCopied] = useState<{ sheetId: string; range: RangePos } | null>(null)
   const [cursor, setCursor] = useState('cell')
   const drag = useRef<Drag>(null)
-  const clip = useRef<{ text: string; data: ClipData; sheetId: string } | null>(null)
+  const clip = useRef<{ text: string; data: ClipData; sheetId: string; range: RangePos; cut: boolean } | null>(null)
   const raf = useRef(0)
   // The paint loop reads the latest props through this ref instead of re-subscribing on every change.
-  const live = useRef({ selection, edit, fillPreview, sheetId, painters })
-  live.current = { selection, edit, fillPreview, sheetId, painters }
+  const live = useRef({ selection, edit, fillPreview, sheetId, painters, theme, copied })
+  live.current = { selection, edit, fillPreview, sheetId, painters, theme, copied }
 
   const headerW = headerWidth(wb.rowCount(sheetId))
   const range = selectionRange(selection)
@@ -110,8 +115,9 @@ export const Grid = forwardRef<GridHandle, Props>(function Grid({ wb, sheetId, s
         active: s.selection.active,
         editing: s.edit,
         fillPreview: s.fillPreview,
+        copied: s.copied?.sheetId === s.sheetId ? s.copied.range : null,
         peers: presence?.peers() ?? [],
-        theme: LIGHT,
+        theme: s.theme,
         ...(s.painters?.length ? { painters: s.painters } : {}),
       })
     })
@@ -127,8 +133,9 @@ export const Grid = forwardRef<GridHandle, Props>(function Grid({ wb, sheetId, s
   useLayoutEffect(() => {
     const canvas = canvasRef.current!
     const dpr = window.devicePixelRatio || 1
-    canvas.width = Math.max(1, Math.round(size.w * dpr))
-    canvas.height = Math.max(1, Math.round(size.h * dpr))
+    // The canvas also covers the scroller's scrollbar, so size it from its own box, not the scroller's.
+    canvas.width = Math.max(1, Math.round(canvas.clientWidth * dpr))
+    canvas.height = Math.max(1, Math.round(canvas.clientHeight * dpr))
     paint()
   }, [size, paint])
 
@@ -454,6 +461,7 @@ export const Grid = forwardRef<GridHandle, Props>(function Grid({ wb, sheetId, s
         break
       case 'Escape':
         setMenu(null)
+        setCopied(null)
         break
       default:
         // Typing a character starts editing and replaces the cell's content.
@@ -477,7 +485,8 @@ export const Grid = forwardRef<GridHandle, Props>(function Grid({ wb, sheetId, s
   // ---------- clipboard ----------
 
   const onCopy = (e: React.ClipboardEvent, cut: boolean) => {
-    if (e.target !== scrollerRef.current) return
+    // The event targets the node under the DOM selection (often the spacer), so check focus instead.
+    if (document.activeElement !== scrollerRef.current) return
     // Whole-row/column selections copy only the used part.
     const used = wb.usedRange(sheetId)
     const r: RangePos = { ...range, r2: Math.min(range.r2, Math.max(range.r1, used.rows - 1)), c2: Math.min(range.c2, Math.max(range.c1, used.cols - 1)) }
@@ -505,29 +514,34 @@ export const Grid = forwardRef<GridHandle, Props>(function Grid({ wb, sheetId, s
     e.preventDefault()
     // Formulas and formatting cannot ride on plain text, so keep a rich copy for pastes that stay in-app.
     // ...unless something was left out: then the plain text is the only faithful copy.
-    clip.current = skipped ? null : { text, data: clipboard.copy(sheetId, r), sheetId }
-    if (cut && !readOnly && !skipped) {
-      wb.batch(() => {
-        wb.clearRange(sheetId, r)
-        fmt.clear(sheetId, r)
-      })
-    }
+    // A cut moves on paste, as in other spreadsheets: the source stays until then.
+    clip.current = skipped ? null : { text, data: clipboard.copy(sheetId, r), sheetId, range: r, cut: cut && !readOnly }
+    setCopied(skipped ? null : { sheetId, range })
   }
 
   const onPaste = (e: React.ClipboardEvent) => {
-    if (e.target !== scrollerRef.current || readOnly) return
+    if (document.activeElement !== scrollerRef.current || readOnly) return
     e.preventDefault()
     const text = e.clipboardData.getData('text/plain')
     const { row, col } = { row: range.r1, col: range.c1 }
     if (clip.current && clip.current.text === text) {
-      const d = clip.current.data
+      const { data: d, cut, sheetId: from, range: src } = clip.current
       const multi = range.r1 !== range.r2 || range.c1 !== range.c2
-      clipboard.paste(sheetId, row, col, d, multi ? range : undefined)
+      wb.batch(() => {
+        if (cut) {
+          wb.clearRange(from, src)
+          fmt.clear(from, src)
+        }
+        clipboard.paste(sheetId, row, col, d, multi ? range : undefined)
+      })
+      if (cut) clip.current = null
+      setCopied(null)
       const rowsN = multi ? Math.max(d.rows, range.r2 - range.r1 + 1) : d.rows
       const colsN = multi ? Math.max(d.cols, range.c2 - range.c1 + 1) : d.cols
       onSelect({ active: { row, col }, anchor: { row, col }, focus: { row: row + rowsN - 1, col: col + colsN - 1 } })
       return
     }
+    setCopied(null)
     const table = parseTsv(text)
     const edits: CellEdit[] = []
     table.forEach((line, dr) => line.forEach((cell, dc) => edits.push({ row: row + dr, col: col + dc, input: cell })))
@@ -543,7 +557,8 @@ export const Grid = forwardRef<GridHandle, Props>(function Grid({ wb, sheetId, s
     e.preventDefault()
     const h = hit(e.clientX, e.clientY)
     if (!h.inColHeader && !h.inRowHeader && !(h.row >= range.r1 && h.row <= range.r2 && h.col >= range.c1 && h.col <= range.c2)) onSelect(cellSelection(h.row, h.col))
-    setMenu({ x: h.x, y: h.y })
+    if (onMenu) onMenu({ x: e.clientX, y: e.clientY })
+    else setMenu({ x: h.x, y: h.y })
   }
 
   // ---------- editor placement ----------
@@ -557,7 +572,7 @@ export const Grid = forwardRef<GridHandle, Props>(function Grid({ wb, sheetId, s
       left: headerW + cols[edit.col]! - 1 + (edit.col < frozenCols ? (scrollerRef.current?.scrollLeft ?? 0) : 0),
       top: HEADER_H + rows[edit.row]! - 1 + (edit.row < frozenRows ? (scrollerRef.current?.scrollTop ?? 0) : 0),
       minWidth: cols[edit.col + 1]! - cols[edit.col]! + 1,
-      width: Math.min(600, measure(longest) + 24),
+      width: Math.min(600, measure(longest, theme.font) + 24),
       height: Math.max(rows[edit.row + 1]! - rows[edit.row]! + 1, lines.length * 18 + 6),
       fontWeight: style?.bold ? 600 : 400,
       fontStyle: style?.italic ? 'italic' : 'normal',
@@ -629,10 +644,10 @@ export const Grid = forwardRef<GridHandle, Props>(function Grid({ wb, sheetId, s
 })
 
 let measureCtx: CanvasRenderingContext2D | null = null
-function measure(text: string): number {
+function measure(text: string, family: string): number {
   measureCtx ??= document.createElement('canvas').getContext('2d')
   if (!measureCtx) return text.length * 8
-  measureCtx.font = FONT
+  measureCtx.font = `13px ${family}`
   return measureCtx.measureText(text).width
 }
 

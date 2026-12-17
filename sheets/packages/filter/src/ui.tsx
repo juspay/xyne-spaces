@@ -174,7 +174,7 @@ export const filterFeature: UiFeature = {
       </>
     )
   },
-  commands: (ctx) => [{ menu: 'Data', label: ctx.wb.use(Filters).get(ctx.sheetId) ? 'Remove filter' : 'Create a filter', disabled: ctx.readOnly, run: () => toggleFilter(ctx) }],
+  commands: (ctx) => [{ menu: 'Data', label: ctx.wb.use(Filters).get(ctx.sheetId) ? 'Remove filter' : 'Create a filter', icon: 'filter', disabled: ctx.readOnly, run: () => toggleFilter(ctx) }],
   paint(g, view, { wb }) {
     const f = wb.use(Filters).get(view.sheetId)
     if (!f || f.range.r1 < view.rows[0] || f.range.r1 > view.rows[1]) return

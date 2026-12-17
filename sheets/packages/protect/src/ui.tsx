@@ -90,7 +90,7 @@ export const protectFeature: UiFeature = {
   },
   commands({ state }) {
     const [open, setOpen] = state('protect.open', false)
-    return [{ menu: 'Data', label: 'Protected ranges', checked: open, run: () => setOpen(!open) }]
+    return [{ menu: 'Data', label: 'Protected ranges', icon: 'lock', checked: open, run: () => setOpen(!open) }]
   },
   panel(ctx) {
     const [open, setOpen] = ctx.state('protect.open', false)
