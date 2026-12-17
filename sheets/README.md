@@ -409,7 +409,7 @@ Rebuild the engine after changing `crates/engine`: `npm run build -w @xyne-sheet
 
 ## Licensing
 
-This code is proprietary (`"license": "UNLICENSED"`). It ships with open-source libraries, all MIT, whose notices are in
+This code is under the Apache-2.0 license of the repository. It ships with open-source libraries, all MIT, whose notices are in
 `THIRD_PARTY_NOTICES.md`. Include that file with anything you distribute, and regenerate it with `npm run notices`
 whenever dependencies change.
 
