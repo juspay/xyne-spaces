@@ -95,7 +95,15 @@ import { mutators } from '../../zero/mutators';
 import { SdlcChatPanel } from './SdlcChatPanel';
 import { CallParticipantsSelectionModal } from '../../components/Call/CallParticipantsSelectionModal';
 import { useAuthContextValues } from '../../hooks/useAuth';
-import { xyneAIActor, type ThreadInfo } from '../../machines/xyneAIMachine';
+import { xyneAIActor, type SelectionInfo, type ThreadInfo } from '../../machines/xyneAIMachine';
+import {
+  AskAIAvailabilityContext,
+  type AskAIAvailability,
+} from '../../contexts/AskAIAvailabilityContext';
+import { useClawAuthAgents } from '../../hooks/useClawAuthAgents';
+import { useHubAgents } from '../AIScreen/library/agents/AgentsV2';
+import { saveDraft } from '../../hooks/useDraft';
+import { escapeHtml } from '../../components/Chat/ChatInput/ChatInput.utils';
 import { apiInstance } from '../../services/clients/apiClient';
 import { searchService } from '../../services/searchService';
 import { cn } from '../../utils/classNames';
@@ -278,6 +286,7 @@ function sizeNameFieldToText(input: HTMLInputElement): void {
 }
 
 const READER_EXIT_MS = 200;
+const DISCUSSION_AGENT_SLUG = 'xyne';
 
 const TRACK_NAME_LIMIT = 120;
 
@@ -2033,6 +2042,65 @@ export default function SdlcScreen(): ReactElement {
       });
     },
     [setDiscussionUrl],
+  );
+
+  // An agent in the hub's channel is an ordinary participant, so what summons it in a
+  // discussion is the mention a person gets. None is in the hub until someone adds one.
+  const { data: clawAgents } = useClawAuthAgents();
+  const { data: hubAgents } = useHubAgents(channel?.id ?? null);
+  const hubAgentMention = useMemo((): { userId: string; name: string } | null => {
+    const inHub = new Set(hubAgents?.memberSlugs ?? []);
+    const members = (clawAgents ?? []).filter(
+      candidate => candidate.spacesAppUserId && inHub.has(candidate.slug),
+    );
+    const agent =
+      members.find(candidate => candidate.slug === DISCUSSION_AGENT_SLUG) ??
+      [...members].sort((left, right) => left.slug.localeCompare(right.slug))[0];
+    return agent?.spacesAppUserId ? { userId: agent.spacesAppUserId, name: agent.name } : null;
+  }, [clawAgents, hubAgents]);
+
+  /**
+   * Ask AI on a passage of an artifact, answered in that artifact's own discussion.
+   *
+   * The assistant panel is a conversation of its own, separate from the one the team
+   * is already having about the document, so a question asked there arrives without
+   * the thread it belongs to. The passage goes to the discussion composer instead.
+   *
+   * Filling it rather than sending it: the reader still has the actual question to
+   * type, a discussion needs a title they have not written yet, and a quotation on
+   * its own tells an agent very little.
+   */
+  const askInCanvasDiscussion = useCallback(
+    (selection: SelectionInfo): void => {
+      if (!channel) return;
+      const quote = selection.text.trim();
+      const mention = hubAgentMention
+        ? `<span data-mention data-mention-type="user" data-user-id="${escapeHtml(
+            hubAgentMention.userId,
+          )}" data-username="${escapeHtml(hubAgentMention.name)}">@${escapeHtml(
+            hubAgentMention.name,
+          )}</span>&nbsp;`
+        : '';
+      // Keyed on the channel: a discussion being started has no conversation of its
+      // own yet, which is the id the composer falls back to.
+      saveDraft(
+        channel.id,
+        `<blockquote>${escapeHtml(quote)}</blockquote><p>${mention}</p>`,
+        `${quote}\n\n`,
+      );
+      openItemConversations({
+        type: 'CANVAS',
+        id: selection.canvasId,
+        name: selection.canvasTitle ?? '',
+      });
+    },
+    [channel, hubAgentMention, openItemConversations],
+  );
+
+  /** One identity, so the canvas subtree is not re-rendered by a new object each pass. */
+  const canvasAskAI = useMemo<AskAIAvailability>(
+    () => ({ available: true, onAsk: askInCanvasDiscussion }),
+    [askInCanvasDiscussion],
   );
 
   const describeDiscussionOwner = useCallback(
@@ -4202,11 +4270,13 @@ export default function SdlcScreen(): ReactElement {
                     )
                   }
                   renderCanvas={canvasId => (
-                    <StableCanvasScreen
-                      key={canvasId}
-                      canvasId={canvasId}
-                      showAskAiAction={false}
-                    />
+                    <AskAIAvailabilityContext.Provider value={canvasAskAI}>
+                      <StableCanvasScreen
+                        key={canvasId}
+                        canvasId={canvasId}
+                        showAskAiAction={false}
+                      />
+                    </AskAIAvailabilityContext.Provider>
                   )}
                 />
               ) : selectedCanvasId ? (
@@ -4240,16 +4310,18 @@ export default function SdlcScreen(): ReactElement {
                     </div>
                   )}
                   <div className='min-h-0 flex-1 overflow-hidden'>
-                    <StableCanvasScreen
-                      key={selectedCanvasId}
-                      canvasId={selectedCanvasId}
-                      showAskAiAction={false}
-                      showViewOnly
-                      pinnedOutline={section === 'wiki' && !showRightPanel}
-                      notFoundNoun={hubDocumentNoun}
-                      notFoundBackLabel={`Back to ${SECTIONS.find(item => item.id === section)?.label ?? 'the hub'}`}
-                      onNotFoundBack={closeOpenCanvas}
-                    />
+                    <AskAIAvailabilityContext.Provider value={canvasAskAI}>
+                      <StableCanvasScreen
+                        key={selectedCanvasId}
+                        canvasId={selectedCanvasId}
+                        showAskAiAction={false}
+                        showViewOnly
+                        pinnedOutline={section === 'wiki' && !showRightPanel}
+                        notFoundNoun={hubDocumentNoun}
+                        notFoundBackLabel={`Back to ${SECTIONS.find(item => item.id === section)?.label ?? 'the hub'}`}
+                        onNotFoundBack={closeOpenCanvas}
+                      />
+                    </AskAIAvailabilityContext.Provider>
                   </div>
                 </div>
               ) : section === 'releases' ? (
@@ -5348,11 +5420,13 @@ export default function SdlcScreen(): ReactElement {
               </button>
             </div>
             <div className='min-h-0 flex-1 overflow-hidden'>
-              <StableCanvasScreen
-                key={readerCanvasId}
-                canvasId={readerCanvasId}
-                showAskAiAction={false}
-              />
+              <AskAIAvailabilityContext.Provider value={canvasAskAI}>
+                <StableCanvasScreen
+                  key={readerCanvasId}
+                  canvasId={readerCanvasId}
+                  showAskAiAction={false}
+                />
+              </AskAIAvailabilityContext.Provider>
             </div>
           </div>
         </div>
