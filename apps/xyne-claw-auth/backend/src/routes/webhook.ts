@@ -8,7 +8,7 @@
 import { AGENT_RUN_USER, agentRunConversationId } from "../lib/agent-owned-run.js";
 import { findAgentInstall } from "../lib/spaces-agent-client.js";
 import { handleAgentConversationCancel, handleAgentConversationProgress, handleAgentConversationTurn } from "../lib/agent-conversation.js";
-import { ingestSandboxPreviewSignals } from "../lib/conversation-artifact-signals.js";
+import { ingestSandboxPreviewSignals, recordThreadUploads } from "../lib/conversation-artifact-signals.js";
 import { Router, type Request, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
 import {
@@ -1527,6 +1527,12 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
     };
 
     const rootAttachmentRefs = toRootAttachmentRefs(payload.attachments);
+    void recordThreadUploads({
+      conversationId: payload.conversationId,
+      userId: targetUserId,
+      orgId: agent.orgId ?? null,
+      uploads: payload.attachments,
+    });
     // progressMessageId is assigned post-placeholder below; everything else is final here.
     const sessionContext: SessionContext = {
       mentionedUserId: eventType === "USER_MENTIONED" ? targetUserId : agent.spacesAppUserId,

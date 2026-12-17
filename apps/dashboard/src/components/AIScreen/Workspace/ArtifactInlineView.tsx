@@ -17,10 +17,7 @@ import {
 } from '../../workspaceItems/primitives';
 import { itemFromArtifact } from '../../workspaceItems';
 import { AiBrowserItemView } from './AiBrowserItemView';
-
-function attachmentDownloadUrl(refId: string): string {
-  return `/xyne-ai/v2/attachments/${encodeURIComponent(refId)}/download`;
-}
+import { attachmentDownloadUrl, fileDownloadUrl } from './artifactDownloadUrl';
 
 export function artifactInlineActions(artifact: ConversationArtifact): ReactElement | null {
   const url = safeHttpUrl(artifact.openRef.url ?? artifact.url);
@@ -106,7 +103,7 @@ export function ArtifactInlineView({
     case 'UPLOAD':
       return (
         <FileView
-          url={attachmentDownloadUrl(artifact.openRef.refId)}
+          url={fileDownloadUrl(artifact.openRef)}
           title={artifact.title}
           {...(artifact.mimeType ? { mimeType: artifact.mimeType } : {})}
           {...(artifact.size ? { size: artifact.size } : {})}
