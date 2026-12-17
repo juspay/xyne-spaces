@@ -28,25 +28,6 @@ const externalSource = z.object({
 });
 const externalSourceAnswer = z.object({ success, externalSource });
 
-/** An outbound mail the mock provider captured instead of sending. */
-const sentMail = z.object({
-  id: z.string(),
-  kind: z.enum(['reply', 'compose']),
-  status: z.literal('sent'),
-  channelId: z.string(),
-  conversationId: z.string().optional(),
-  from: z.string(),
-  to: z.array(z.string()),
-  cc: z.array(z.string()),
-  bcc: z.array(z.string()),
-  subject: z.string(),
-  body: z.string(),
-  threadId: z.string(),
-  messageId: z.string(),
-  attachmentCount: z.number(),
-  createdAt: z.string(),
-});
-const sentMailQuery = z.object({ channelId: optional, conversationId: optional });
 
 const mockDl = z.object({ email: z.string(), members: z.array(z.string()) });
 const mockDlAnswer = z.object({ success, dl: mockDl });
@@ -229,20 +210,6 @@ export const desk = route('/desk', {
     params: conversationIdParams,
     body: z.object({ priority: optional, status: optional }),
     response: z.object({ success, ticket: z.object(ticketSummary) }),
-  },
-  /** The mails the mock provider captured, by channel or conversation (workspace owners and admins). */
-  sentMails: {
-    method: 'GET',
-    path: '/sent-mails',
-    query: sentMailQuery,
-    response: z.object({ sentMails: z.array(sentMail) }),
-  },
-  /** Forgets the captured mails of a channel or conversation (workspace owners and admins). */
-  resetSentMails: {
-    method: 'DELETE',
-    path: '/sent-mails',
-    query: sentMailQuery,
-    response: successAnswer,
   },
   /** Forgets every mock DL, mock inbox and the incoming-email rate limit (workspace owners and admins). */
   resetMockDl: {

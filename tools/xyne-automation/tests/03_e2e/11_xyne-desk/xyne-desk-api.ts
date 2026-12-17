@@ -385,27 +385,53 @@ export async function fetchAndStoreDeskTicketDetails(
 // Sent mails + mock inboxes
 // ---------------------------------------------------------------------------
 
-export async function fetchSentMails(
-  query: { conversationId: string } | { channelId: string }
-): Promise<SentMail[]> {
-  const [key, value] = Object.entries(query)[0] as [string, string];
+/** The Gmail thread a Desk conversation's mails share: its first email's thread id. */
+async function getConversationThreadId(conversationId: string): Promise<string> {
   const response = await withDevAuthenticatedApiContext(DEFAULT_DESK_API_USER_ALIAS, (apiContext) =>
-    apiContext.get(`/api/test/desk/sent-mails?${key}=${encodeURIComponent(value)}`)
+    apiContext.get(`/api/test/desk/ticket/${conversationId}`)
   );
-  await assertStatus(response, 'Mock Desk sent mails request');
+  await assertStatus(response, 'Mock Desk ticket details request');
 
-  const body = (await response.json()) as { sentMails?: SentMail[] };
+  const details = (await response.json()) as DeskTicketDetails;
+  const threadId = details.emails?.[0]?.externalThreadId;
+  assert.ok(threadId, `Expected Desk conversation ${conversationId} to have a Gmail thread id.`);
+  return threadId;
+}
+
+/** Calls the Desk mock server: the fake Gmail API the backend sends Desk mail to. */
+async function requestDeskMockServer(path: string, method: 'GET' | 'DELETE'): Promise<unknown> {
+  const response = await fetch(`${config.desk.mockServerUrl}${path}`, { method });
+  const text = await response.text();
+  assert.ok(response.ok, `Desk mock server ${method} ${path} answered ${response.status}: ${text}`);
+  return JSON.parse(text);
+}
+
+/** The mails the backend sent in a Desk conversation's thread, oldest first. */
+export async function fetchSentMails(query: { conversationId: string }): Promise<SentMail[]> {
+  const threadId = await getConversationThreadId(query.conversationId);
+  const body = (await requestDeskMockServer(
+    `/__mock/gmail/sent?threadId=${encodeURIComponent(threadId)}`,
+    'GET'
+  )) as { sentMails?: SentMail[] };
   return body.sentMails ?? [];
 }
 
 export async function getLatestSentMail(
-  query: { conversationId: string } | { channelId: string },
+  query: { conversationId: string },
   missingMessage: string
 ): Promise<SentMail> {
   const sentMails = await fetchSentMails(query);
   const latest = sentMails[sentMails.length - 1];
   assert.ok(latest, missingMessage);
   return latest;
+}
+
+/** Forgets the mails a Desk mailbox address sent, on the Desk mock server. */
+export async function clearSentMailsFrom(mailboxEmail: string): Promise<void> {
+  await requestDeskMockServer(
+    `/__mock/gmail/sent?from=${encodeURIComponent(mailboxEmail)}`,
+    'DELETE'
+  );
 }
 
 export async function fetchMockInbox(memberEmail: string): Promise<MockDlMail[]> {

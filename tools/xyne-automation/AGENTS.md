@@ -65,6 +65,7 @@ When user asks to write test needing pre-existing data (project, channel, member
 - `tests/03_e2e/` - E2E scenarios.
 - `tests/shared/` - shared steps, runtime store, browser manager, literal validators, report artifact snapshots, suite hooks.
 - `fixtures/` - static automation fixtures: user catalog, fixture helpers, baseline fixture.
+- `mock-server/` - Desk mock server: a fake Gmail API run as the `desk-mock-server` container in `docker-compose.test.yml` (plain Node, no dependencies, its own `"type": "module"` package). The backend's `GMAIL_API_BASE_URL` points at it, so Desk replies and composes go through the real send code and land here; the Desk steps read them back from `/__mock/gmail/sent`.
 - `env/default/` - Gauge runtime properties.
 - `reports/`, `.gauge/` - runtime artifacts, gitignored. Gauge runs create `reports/<9-char-commit-hash>-<sequence>/` folders with `html-report/`, `gauge.log`, `run-metadata.json`, and runner folders (`runner/<n>/` when Gauge exposes worker ids, otherwise `runner/pid-<pid>/`) containing `runner.log` plus `context.json` snapshots.
 
@@ -342,6 +343,7 @@ Optional overrides:
 - `PARALLEL` - number of parallel Gauge workers. Default: 5 for `local`/`local-test`, 1 otherwise
 - `STEP_DELAY` - milliseconds to pause after each Gauge step, so each step's result stays on screen in headed runs. Default: 0 (off)
 - `DESK_MOCK_DL_EMAIL` / `DESK_MOCK_SHARED_MAILBOX` - mock Desk addresses (`config.desk`). Defaults use the backend's `DESK_MOCK_DEFAULT_EMAIL_DOMAIN` (`desk-mock.xyne.test`)
+- `DESK_MOCK_SERVER_URL` - Desk mock server base URL (`config.desk.mockServerUrl`). Default: `http://desk-mock-server:4010` (the Docker stack's service)
 
 If config doesn't expose something needed:
 
@@ -437,7 +439,7 @@ Enforced by `scripts/validation/validate-filename.ts`:
 | `tests/03_e2e/05_messaging/messaging.steps.ts` | E2E/Messaging | Generate message fixtures with unique suffix in DM and channel contexts; navigate to baseline DM via stored URL (`opening baseline DM for user <userAlias>`) |
 | `tests/03_e2e/11_xyne-desk/xyne-desk-channel.steps.ts` | E2E/Desk | Mock shared mailbox, DL/personal/Slack Desk channel creation via API, sent-mail reset, mailbox connect/disconnect, auto-merge setting |
 | `tests/03_e2e/11_xyne-desk/xyne-desk-mail.steps.ts` | E2E/Desk | Generate/inject mock email and Slack messages, ingestion and ticket assertions, ticket update, shared/separate conversations |
-| `tests/03_e2e/11_xyne-desk/xyne-desk-reply-compose.steps.ts` | E2E/Desk | Reply, reply-all, compose, sent-mail assertions, merge/unmerge, compose/filter/AI-rewrite UI controls |
+| `tests/03_e2e/11_xyne-desk/xyne-desk-reply-compose.steps.ts` | E2E/Desk | Reply, reply-all, compose, sent-mail assertions (read from the Desk mock server by the conversation's Gmail thread), merge/unmerge, compose/filter/AI-rewrite UI controls |
 | `tests/03_e2e/11_xyne-desk/xyne-desk-pubsub.steps.ts` | E2E/Desk | Deterministic Pub/Sub Gmail batches: publish, republish, injected failure, redelivery, ticket counts |
 | `tests/03_e2e/11_xyne-desk/xyne-desk-mock-dl.steps.ts` | E2E/Desk | Mock DL provider reset, DL membership, provider mail send, mock inbox counts |
 | `tests/03_e2e/11_xyne-desk/xyne-desk-{state,api,browser,mock-mail}.ts` | E2E/Desk | Support modules (no steps): scenario state/types/constants, API helpers, browser auth/navigation/composer, mock mail builders |

@@ -28,9 +28,9 @@ interface MockDeskAttachmentFixture {
   size: number;
 }
 
+/** A mail the Desk mock server (fake Gmail API) received from the backend. */
 export interface SentMail {
-  channelId?: unknown;
-  conversationId?: unknown;
+  threadId?: unknown;
   from?: unknown;
   to?: unknown;
   cc?: unknown;
@@ -63,6 +63,7 @@ export interface DeskTicketDetails {
     cc?: string[];
     bcc?: string[];
     replyTo?: string[];
+    externalThreadId?: string | null;
   }>;
   attachments?: Array<{
     entityId?: string;

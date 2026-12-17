@@ -287,11 +287,9 @@ export default class XyneDeskReplyComposeSteps {
   @Step('verifying latest mock Desk composed mail matches <mailAlias>')
   public async verifyLatestMockComposedMail(mailAlias: string): Promise<void> {
     const mail = assertFixture(mailAlias);
-    assert.ok(mail.channelAlias, `Expected composed mail "${mailAlias}" to store channel alias.`);
-    const channelId = getStoredChannelId(mail.channelAlias, DEFAULT_DESK_API_USER_ALIAS);
 
     const latest = await getLatestSentMail(
-      { channelId },
+      { conversationId: assertConversationId(mail) },
       'Expected latest mock Desk composed mail to exist.'
     );
     assert.equal(latest.kind, 'compose');

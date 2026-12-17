@@ -12,43 +12,6 @@ function createMockDeskValidationError(message: string): Error & { status: numbe
   return error;
 }
 
-interface CapturedDeskMail {
-  id: string;
-  kind: 'reply' | 'compose';
-  status: 'sent';
-  channelId: string;
-  conversationId?: string;
-  from: string;
-  to: string[];
-  cc: string[];
-  bcc: string[];
-  subject: string;
-  body: string;
-  threadId: string;
-  messageId: string;
-  attachmentCount: number;
-  createdAt: string;
-}
-
-export interface CaptureDeskMailInput {
-  kind: CapturedDeskMail['kind'];
-  channelId: string;
-  conversationId?: string;
-  from: string;
-  to: string[];
-  cc?: string[];
-  bcc?: string[];
-  subject: string;
-  body: string;
-  threadId?: string;
-  attachmentCount?: number;
-}
-
-export interface SentMailFilter {
-  channelId?: string;
-  conversationId?: string;
-}
-
 interface MockDlMail {
   id: string;
   dlEmail: string;
@@ -68,58 +31,12 @@ class MockDeskMailService {
   // Mock Desk state is intentionally process-local. It is only reachable where
   // the test API is on (config.testRoutesEnabled), and local and CI automation
   // run a single backend process.
-  private readonly sentMails: CapturedDeskMail[] = [];
   private readonly dlMembersByEmail = new Map<string, Set<string>>();
   private readonly inboxByEmail = new Map<string, MockDlMail[]>();
 
   private trimStoredMails<T>(items: T[]): void {
     if (items.length > MAX_STORED_MOCK_MAILS) {
       items.splice(0, items.length - MAX_STORED_MOCK_MAILS);
-    }
-  }
-
-  captureSentMail(input: CaptureDeskMailInput): CapturedDeskMail {
-    const id = `mock-mail-${crypto.randomUUID()}`;
-    const threadId = input.threadId || `mock-thread-${crypto.randomUUID()}`;
-    const messageId = `mock-message-${crypto.randomUUID()}`;
-    const mail: CapturedDeskMail = {
-      id,
-      kind: input.kind,
-      status: 'sent',
-      channelId: input.channelId,
-      ...(input.conversationId && { conversationId: input.conversationId }),
-      from: input.from,
-      to: [...new Set(input.to)],
-      cc: [...new Set(input.cc ?? [])],
-      bcc: [...new Set(input.bcc ?? [])],
-      subject: input.subject,
-      body: input.body,
-      threadId,
-      messageId,
-      attachmentCount: input.attachmentCount ?? 0,
-      createdAt: new Date().toISOString(),
-    };
-
-    this.sentMails.push(mail);
-    this.trimStoredMails(this.sentMails);
-    return mail;
-  }
-
-  private matchesSentMailFilter(mail: CapturedDeskMail, filter: SentMailFilter): boolean {
-    if (filter.channelId && mail.channelId !== filter.channelId) return false;
-    if (filter.conversationId && mail.conversationId !== filter.conversationId) return false;
-    return true;
-  }
-
-  listSentMails(filter: SentMailFilter = {}): CapturedDeskMail[] {
-    return this.sentMails.filter((mail) => this.matchesSentMailFilter(mail, filter));
-  }
-
-  reset(filter: SentMailFilter): void {
-    for (let index = this.sentMails.length - 1; index >= 0; index -= 1) {
-      if (this.matchesSentMailFilter(this.sentMails[index], filter)) {
-        this.sentMails.splice(index, 1);
-      }
     }
   }
 
