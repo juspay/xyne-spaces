@@ -86,10 +86,11 @@ const ProgressFields = z
 export const progressTargetOf = (run: unknown): ProgressTarget | undefined => ProgressFields.safeParse(run).data;
 
 /**
- * What the runtime may know about the task without its text: its reference, facts, and the
- * slash command it starts with (the runtime looks the name up in its own command table).
+ * What the runtime may know about the task without its text: its reference, facts, the
+ * slash command it starts with (the runtime looks the name up in its own command table), and
+ * the thread message a mention run replies to (the runtime reads it before the first turn).
  */
-const TaskMeta = z.object({ ref: z.string(), facts: RefFacts, command: z.string().optional() });
+const TaskMeta = z.object({ ref: z.string(), facts: RefFacts, command: z.string().optional(), message: z.string().optional() });
 type TaskMeta = z.infer<typeof TaskMeta>;
 
 /**
@@ -111,7 +112,7 @@ export type GoalTurnKind = z.infer<typeof GoalTurnKind>;
 const GoalTurn = z.object({ turn: GoalTurnKind, turnCount: z.number().int().optional(), maxTurns: z.number().int().optional() });
 export type GoalTurn = z.infer<typeof GoalTurn>;
 const RunApproval = z.union([
-  z.object({ deviceSignature: z.string(), message: z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/).optional(), card: CardClick.optional() }),
+  z.object({ deviceSignature: z.string(), message: z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/).optional(), card: CardClick.optional(), spacesAgent: z.string().optional() }),
   z.object({ delegation: z.object({ job: z.string() }) }),
   GoalTurn.extend({ continues: z.string() }),
 ]);
@@ -447,6 +448,8 @@ interface DataPlaneRunInput {
   signedTask?: string | undefined;
   /** The command the runtime expands for this run, when claw-auth names it (runStartText). */
   command?: string | undefined;
+  /** The thread message a mention run replies to (TaskMeta `message`). */
+  message?: string | undefined;
   /** What the user attached, as text (run-files.ts). */
   files?: RunFile[] | undefined;
   /** The browser request that started the run: on every audit line of the run. */
@@ -514,7 +517,8 @@ export async function prepareDataPlaneRun(input: DataPlaneRunInput): Promise<Dat
   }
   const providerConfigs = handOutProviderConfigs(input.providerConfigs, input.tokenScope.creds);
   const command = continuation || cardClick ? undefined : start.command;
-  const taskMeta: TaskMeta = { ref: task.ref, facts: task.facts, ...(command ? { command } : {}) };
+  const message = continuation || cardClick ? undefined : input.message;
+  const taskMeta: TaskMeta = { ref: task.ref, facts: task.facts, ...(command ? { command } : {}), ...(message ? { message } : {}) };
   await storeRun(input.sessionId, {
     runId,
     ...(input.progress ? { progress: input.progress } : {}),
@@ -622,6 +626,9 @@ export type ConnectionOwner = "user" | "org" | `agent:${string}:${string}` | `su
 export interface ConnectionActor {
   orgId: string;
   userId: string;
+  /** The agent the call is for (its id): whose grants a connection that isn't the person's or
+   *  the agent's own needs (data plane grants.rs), as a run's token names its agent. */
+  agentId?: string | undefined;
 }
 
 /** The person acting (the scope token's owner): their org and id. */
@@ -642,6 +649,7 @@ function connectionScopeToken(actor: ConnectionActor, credential: CredentialScop
     sessionId: `mcp-${randomUUID()}`,
     orgId: actor.orgId,
     userId: actor.userId,
+    agentId: actor.agentId,
     ops: ["decrypt", "encrypt"],
     creds: credential ? [credential] : [],
     ttlSeconds: MCP_SCOPE_TOKEN_TTL_SECONDS,

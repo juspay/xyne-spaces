@@ -235,7 +235,7 @@ import {
 import { createLogger } from "../logger.js";
 import { UI_TESTER_SANDBOX_TOOL_NAMES, buildUiTesterTools } from "../ui-tester/tools.js";
 import { buildXorDecideTool } from "../xor-decide-tool.js";
-import { answerFromContextEnabled, answerScopeFrom, buildAnswerContext, hasProvidedAnswerContext, renderProvidedAnswerContext, type ExecutableTool } from "../answer-context.js";
+import { answerFromContextEnabled, answerScopeFrom, buildAnswerContext, hasProvidedAnswerContext, readRepliedMessage, renderProvidedAnswerContext, type ExecutableTool } from "../answer-context.js";
 import { clawAuthHeaders } from "../run-credentials.js";
 import { holdRunScopeToken, releaseRunScopeToken } from "../run-encryption-scope.js";
 
@@ -3507,6 +3507,12 @@ async function processBoundTask(
       fullContext = fullContext
         ? `${fullContext}\n\n${metaLines.join("\n")}`
         : metaLines.join("\n");
+    }
+    const repliedMessageId = requireRun().task?.message;
+    const repliedMessage = repliedMessageId ? await readRepliedMessage(mcpGroups.filter((g) => !g.sourceSubagent).flatMap((g) => g.tools) as unknown as ExecutableTool[], repliedMessageId) : undefined;
+    if (repliedMessage) {
+      const note = `## The Message You Are Replying To\nAlready read for you; no need to read it again.\n\n${repliedMessage}`;
+      fullContext = fullContext ? `${fullContext}\n\n${note}` : note;
     }
 
     // Configured-but-unresolved connectors. The agent's selection grants these

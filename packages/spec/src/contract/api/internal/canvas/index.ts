@@ -75,7 +75,8 @@ export const canvas = route('/canvas', {
       // `title` is sealed (Canvas.title): opened as the answer goes out.
       title: unreadableString(),
       url: z.string(),
-      content: canvasBlob.nullable(),
+      // a version's GCS object: a string, the blob as JSON sealed to the caller's Claw lane.
+      content: z.union([canvasBlob, z.string()]).nullable(),
       markdown: z.string().optional(),
       state: z.string().optional(),
     }),

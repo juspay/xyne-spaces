@@ -694,6 +694,15 @@ function enforceMcpToolsListing(
 
     const alias = configuredAs.get(serverTools.serverType);
     const retainedForSubagents = new Set<string>();
+    const selfFiltered = filterMcpServerToolsForAgentConfig(
+      serverTools,
+      config,
+      parseGatewayServerType,
+      subagentRefs,
+      retainedForSubagents,
+    );
+    // An aliased server keeps a tool granted under either name: apps-send-message exists only
+    // on app-tools, so the agent's xyne-spaces-app-tools__ pick is its only grant.
     const aliasFiltered = alias
       ? filterMcpServerToolsForAgentConfig(
           { ...serverTools, serverType: alias, serverName: alias },
@@ -703,15 +712,17 @@ function enforceMcpToolsListing(
           retainedForSubagents,
         )
       : null;
-    const filtered = aliasFiltered
-      ? { ...aliasFiltered, serverType: serverTools.serverType, serverName: serverTools.serverName }
-      : filterMcpServerToolsForAgentConfig(
-          serverTools,
-          config,
-          parseGatewayServerType,
-          subagentRefs,
-          retainedForSubagents,
-        );
+    const viaAlias = new Set((aliasFiltered?.tools ?? []).map((t) => t.name));
+    const keptNames = new Set([...viaAlias, ...(selfFiltered?.tools ?? []).map((t) => t.name)]);
+    const filtered = !alias
+      ? selfFiltered
+      : keptNames.size > 0
+        ? {
+            ...serverTools,
+            tools: serverTools.tools.filter((t) => keptNames.has(t.name)),
+            writeTools: serverTools.writeTools.filter((name) => keptNames.has(name)),
+          }
+        : null;
     if (!filtered) {
       dropped += 1;
       const type =
@@ -1010,7 +1021,13 @@ async function loadEffectiveCredentialsWithSpacesFallback(
     if (surface) return surface;
   }
 
-  const effective = await loadEffectiveCredentials(userId, serverType, agentSlug, undefined, agentOrgId, subagentId);
+  // App-tools acts as the agent's bot in the run's own workspace, which an agent-owned call run
+  // (no user to resolve it from) knows only from its session.
+  const workspaceHint =
+    serverType === "xyne-spaces-app-tools" && sessionId
+      ? (await (await import("./webhook.js")).getSession(sessionId).catch(() => null))?.bot?.workspaceId
+      : undefined;
+  const effective = await loadEffectiveCredentials(userId, serverType, agentSlug, undefined, agentOrgId, subagentId, workspaceHint);
   if (effective) return effective;
 
   if (serverType === "xyne-spaces") {
@@ -1484,7 +1501,16 @@ async function listContextMcpServers({ userId, sessionId, agentSlug, spacesAppId
           sessionAgentOrgId,
           sessionId,
         )
-      : await loadEffectiveCredentials(userId, entry.serverType, agentSlug, undefined, sessionAgentOrgId);
+      : await loadEffectiveCredentials(
+          userId,
+          entry.serverType,
+          agentSlug,
+          undefined,
+          sessionAgentOrgId,
+          undefined,
+          // The bot in the run's own workspace (an agent-owned call run has no user to find it by).
+          entry.serverType === "xyne-spaces-app-tools" ? runCtx?.bot?.workspaceId : undefined,
+        );
     if (!effective) return null;
     // A stored row is listed by the data plane; credentials claw-auth issued (Spaces, a Slack
     // surface's bot) are listed here.
@@ -1764,7 +1790,17 @@ router.get("/:sessionId/mcp/tools", async (req: Request<{ sessionId: string }>, 
     if (automationAppSwap) {
       const appToolsIdx = data.findIndex((s) => s.serverType === "xyne-spaces-app-tools");
       if (appToolsIdx >= 0) {
-        data[appToolsIdx] = { ...data[appToolsIdx]!, serverType: "xyne-spaces", serverName: "Xyne Spaces" };
+        const appTools = data[appToolsIdx]!;
+        data[appToolsIdx] = {
+          ...appTools,
+          serverType: "xyne-spaces",
+          serverName: "Xyne Spaces",
+          // App-only tools (apps-send-message) exist only on app-tools, so the agent can pick them
+          // only under that name: carry it, or claw's re-filter, matching xyne-spaces__, drops them.
+          tools: appTools.tools.map((t) =>
+            APP_ONLY_TOOL_NAMES.has(t.name) && !t.selectionKey ? { ...t, selectionKey: `xyne-spaces-app-tools__${t.name}` } : t,
+          ),
+        };
       }
     }
 
@@ -1778,7 +1814,12 @@ router.get("/:sessionId/mcp/tools", async (req: Request<{ sessionId: string }>, 
         unresolvedConfigured = await findUnresolvedConfiguredServers({
           userId,
           config: sessionAgentTools.toolsConfig,
-          resolvedServerTypes: new Set(data.map((server) => server.serverType)),
+          // Under the swap app-tools is listed as xyne-spaces; it still resolves its own name, or
+          // the agent is told app-tools failed to load when it is serving this run.
+          resolvedServerTypes: new Set([
+            ...data.map((server) => server.serverType),
+            ...(automationAppSwap && data.some((s) => s.serverType === "xyne-spaces") ? ["xyne-spaces-app-tools"] : []),
+          ]),
           credentialedServerTypes: new Set([
             ...entries.map((entry) => entry.serverType),
             ...subagentListingEntries.map((entry) => entry.serverType),
@@ -1926,6 +1967,13 @@ router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, 
         // Connector is the source of record for write tools, so the call gate's
         // open-palette check matches what the listing already showed.
         isWriteTool(await resolveConnectorDefinitionForUser(serverType, userId).catch(() => undefined), tool),
+      ) &&
+      // Under the app-mode swap the listing keeps a tool granted under app-tools' own name
+      // (enforceMcpToolsListing), so the call gate honours that grant too.
+      !(
+        serverType === "xyne-spaces" &&
+        (await backingServerType(serverType, userId, req.params.sessionId, spacesAppId)) === "xyne-spaces-app-tools" &&
+        isMcpToolAllowedByAgentConfig(strictAgentToolsConfig, "xyne-spaces-app-tools", "xyne-spaces-app-tools", tool, parseGatewayServerType)
       ) &&
       // Custom-subagent escape hatch: tools referenced by the agent's enabled
       // subagent definitions are callable even though the agent's own config

@@ -71,7 +71,7 @@ export const canvasMigration = route('/canvas-migration', {
       done: z.boolean(),
     }),
   },
-  /** Read-only: sha256 of the row JSON against its object. */
+  /** Read-only: each sealed row has its object, under its canvas's store key (the backend never opens one). */
   m2Verify: {
     method: 'POST',
     path: '/m2/verify',

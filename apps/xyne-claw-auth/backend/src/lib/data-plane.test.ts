@@ -118,6 +118,7 @@ describe("prepareDataPlaneRun", () => {
       tokenScope,
       task: "fix the login bug",
       context: "ticket text",
+      message: "msg-1",
       providerConfigs: {
         claude: { apiKey: "sk-ant-api", model: "m", authType: "api_key", credential: claude },
         codex: { apiKey: "codex-bearer", model: "gpt", credential: codex },
@@ -130,6 +131,9 @@ describe("prepareDataPlaneRun", () => {
     expect(calls[0]).toMatchObject({ path: "/v1/runs/start", headers: { "x-claw-scope-token": "scope-jwt" }, body: { task: "fix the login bug", context: "ticket text" } });
     expect(JSON.parse(store.get("claw:data-plane-run:sess-1")!)).toEqual({ runId: "run_1", token: tokenScope, task: run.taskMeta });
     expect(run.taskMeta.command).toBeUndefined();
+    // The runtime reads the replied-to message; the data plane isn't told (that would make it message-bound).
+    expect(run.taskMeta.message).toBe("msg-1");
+    expect(calls[0]!.body).not.toHaveProperty("message");
     expect(run.task.marker).toMatch(/^⟦ref:r_\d{24}⟧$/);
     expect(run.context?.facts.chars).toBe("ticket text".length);
 
@@ -289,12 +293,13 @@ describe("run approvals", () => {
     fakePlane();
     const card = { action: "start-goal", values: { b: 1, a: "x" } };
     const run = await prepareDataPlaneRun({
-      sessionId: "s4", scopeToken: "t", tokenScope: convScope(), task: "/goal label", context: "the condition",
+      sessionId: "s4", scopeToken: "t", tokenScope: convScope(), task: "/goal label", context: "the condition", message: "card-msg",
       providerConfigs: undefined, approval: { deviceSignature: "dev_1.p.s", message: "card-msg", card },
     });
     // The values go as the browser sent them: the data plane hashes their canonical JSON.
     expect(calls[0]!.body).toEqual({ context: "the condition", deviceSignature: "dev_1.p.s", message: "card-msg", card });
     expect(run.taskMeta.command).toBeUndefined();
+    expect(run.taskMeta.message).toBeUndefined();
     expect(await approvedRunIn("u1", "chat-1")).toEqual({ runId: "run_1" });
   });
 

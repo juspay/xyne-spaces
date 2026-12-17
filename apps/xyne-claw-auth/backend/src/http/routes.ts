@@ -37,6 +37,8 @@ import { adminRouter } from "../routes/admin.js";
 import { extension } from "./extension.js";
 import { adminDigitalTwinRouter } from "../routes/admin-digital-twin.js";
 // import { adminSandboxReposRouter } from "../routes/admin-sandbox-repos.js"; // disabled below: not org-scoped
+import { internalXyneColleagueRouter } from "../routes/xyne-colleague-config.js";
+// import { adminXyneColleagueRouter } from "../routes/xyne-colleague-config.js"; // disabled below: not org-scoped
 import { sandboxReposInternalRouter } from "../routes/sandbox-repos-internal.js";
 import { sandboxProfilesInternalRouter } from "../routes/sandbox-profiles-internal.js";
 import { organizationsRouter } from "../routes/organizations.js";
@@ -198,6 +200,8 @@ function mountCoreApi(app: Express): void {
   app.use(`${BASE}/admin/digital-twin`, requireAuth, requireOrgAdmin, adminDigitalTwinRouter);
   // Disabled: not org-scoped (sandbox repo configs keyed globally by key, shared by every org). Re-enable per org or for platform operators.
   // app.use(`${BASE}/admin/sandbox-repos`, requireAuth, requireOrgAdmin, adminSandboxReposRouter);
+  // Disabled: not org-scoped (one Xyne Colleague prompt config, shared by every org). Re-enable per org or for platform operators.
+  // app.use(`${BASE}/admin/xyne-colleague`, requireAuth, requireOrgAdmin, adminXyneColleagueRouter);
   app.use(`${BASE}/admin`, requireAuth, adminRouter);
   extension?.mount(app, { base: BASE, requireAuth });
   app.use(`${BASE}/admin`, requireAuth, adminBackfillDesignSystemsRouter);
@@ -224,6 +228,7 @@ function mountCoreApi(app: Express): void {
   app.use(`${BASE}/internal/attachments`, requireAnyService, attachmentsInternalRouter); // Spaces → extract document text via claw's converters (Spaces service assertion)
   app.use(`${BASE}/internal/workflow-sandbox`, requireSpacesService, workflowSandboxInternalRouter); // Spaces → run workflow code in a fresh Kata sandbox via claw (Spaces service assertion)
   app.use(`${BASE}/internal/agents`, requireSpacesService, agentsInternalRouter); // Spaces → is this app a Claw agent? decides AGENT vs APP at install (Spaces service assertion)
+  app.use(`${BASE}/internal/xyne-colleague`, requireSpacesService, internalXyneColleagueRouter); // Spaces → the Xyne Colleague worker's prompts at call start (Spaces service assertion)
   app.use(`${BASE}/internal/app-connectors`, requireSpacesService, appConnectorsInternalRouter); // Spaces → sdk.connectors: run the viewer's own MCP connection for an artifact app (Spaces service assertion)
   app.use(`${BASE}/internal/model-credentials`, modelCredentialsInternalRouter); // data plane → store a model credential it re-sealed after an OAuth refresh (data plane service assertion, in the router)
   app.use(`${BASE}/internal/mcp-credentials`, mcpCredentialsInternalRouter); // data plane → store a connection it re-sealed after an OAuth refresh (data plane service assertion, in the router)

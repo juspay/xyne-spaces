@@ -3584,14 +3584,14 @@ const DoneAnswer = TransitAnswer.partial({ citationTokens: true });
 
 /**
  * The user's approval for a run (lib/device.ts): this browser's device signs the conversation,
- * the message exactly as sent (claw-auth starts the run with it unchanged) and the key the reply
+ * the agent (`agent`: the chat's slug), the message exactly as sent (claw-auth starts the run with it unchanged) and the key the reply
  * is encrypted to. The first time, and every 7 days, that asks for the user's passkey (sending is
  * the user action WebAuthn needs). Required: rejects when this browser can't be approved, and the
  * message isn't sent.
  */
-async function runApprovalHeaders(userId: string, conversationId: string, message: string, transitKey: string | undefined): Promise<Record<string, string>> {
+async function runApprovalHeaders(userId: string, conversationId: string, agent: string, message: string, transitKey: string | undefined): Promise<Record<string, string>> {
   await devices.ensure({ name: userId });
-  return runSignatureHeaders(conversationId, message, transitKey);
+  return runSignatureHeaders(conversationId, agent, message, transitKey);
 }
 
 export type { DeviceList } from "./device";
@@ -3767,7 +3767,7 @@ export async function sendChatMessage(
       "Content-Type": "application/json",
       "x-user-id": userId,
       ...transitHeader,
-      ...(await runApprovalHeaders(userId, chatId, message, transitHeader["x-claw-transit-key"])),
+      ...(await runApprovalHeaders(userId, chatId, slug, message, transitHeader["x-claw-transit-key"])),
     },
     body: JSON.stringify({
       message,
@@ -8548,6 +8548,33 @@ export async function deleteSandboxRepoConfig(userId: string, key: string): Prom
     `${AUTH_API_URL}/api/v1/admin/sandbox-repos/${encodeURIComponent(key)}`,
     { method: "DELETE", headers: { "x-user-id": userId } },
   );
+}
+
+// Xyne Colleague's call prompts; null = the worker's built-in prompt.
+export interface XyneColleagueConfig {
+  voicePrompt: string | null;
+  routerPrompt: string | null;
+  updatedAt: string | null;
+  updatedByUserId: string | null;
+}
+
+export async function getXyneColleagueConfig(userId: string): Promise<XyneColleagueConfig> {
+  const data = await request<{ success: boolean; data: XyneColleagueConfig }>(
+    `${AUTH_API_URL}/api/v1/admin/xyne-colleague`,
+    { headers: { "x-user-id": userId } },
+  );
+  return data.data;
+}
+
+export async function saveXyneColleagueConfig(
+  userId: string,
+  body: { voicePrompt: string | null; routerPrompt: string | null },
+): Promise<XyneColleagueConfig> {
+  const data = await request<{ success: boolean; data: XyneColleagueConfig }>(
+    `${AUTH_API_URL}/api/v1/admin/xyne-colleague`,
+    { method: "PUT", headers: { "x-user-id": userId, "Content-Type": "application/json" }, body: JSON.stringify(body) },
+  );
+  return data.data;
 }
 
 // ── Entity extraction ────────────────────────────────────────────────────────

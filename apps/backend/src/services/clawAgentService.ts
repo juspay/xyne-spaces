@@ -675,7 +675,8 @@ const ClawCitationTokens = z.object({ citationTokens: z.array(z.string()) });
  * un-persisted because the `done` callback never reaches us.
  */
 export async function runClawAgentStream(
-  req: { headers?: { cookie?: string } & Record<string, string | string[] | undefined>; user?: { id: string; workspaceId: string; memberId: string } },
+  // `user` is required: without it no Claw user token goes, and the run's Spaces tools call as the agent.
+  req: { headers?: { cookie?: string } & Record<string, string | string[] | undefined>; user: { id: string; workspaceId: string; memberId: string } },
   res: Response,
   request: ClawRunRequest,
   opts: {
@@ -793,6 +794,12 @@ export async function runClawAgentStream(
     );
     if (typeof (res as any).flush === 'function') (res as any).flush();
   }
+
+  // The conversation id goes out before claw-auth is called: a turn that fails before claw's
+  // `run` event (claw-auth refusal, data plane down) would otherwise leave the dashboard
+  // without it, and its retry would land in a conversation claw-auth has never seen.
+  res.write(`data: ${JSON.stringify({ type: 'start', sessionId: clawConversationId })}\n\n`);
+  if (typeof (res as any).flush === 'function') (res as any).flush();
 
   // Transit: deltas and tool cards then pass through here as ciphertext and markers.
   const transitHeader = browserRunHeaders(req.headers);

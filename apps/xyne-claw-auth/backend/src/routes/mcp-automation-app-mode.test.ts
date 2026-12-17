@@ -70,7 +70,7 @@ describe("entry-stage swap", () => {
   it("lists app-tools as xyne-spaces and routes xyne-spaces calls back to it under the swap", () => {
     // The runner matches grants and "configured but unresolved" by the type the agent
     // config names, so the swap's server is presented as xyne-spaces …
-    expect(mcpSrc).toContain('data[appToolsIdx] = { ...data[appToolsIdx]!, serverType: "xyne-spaces", serverName: "Xyne Spaces" }');
+    expect(mcpSrc).toMatch(/data\[appToolsIdx\] = \{\s*\.\.\.appTools,\s*serverType: "xyne-spaces",\s*serverName: "Xyne Spaces",/);
     expect(mcpSrc.indexOf('serverType: "xyne-spaces", serverName: "Xyne Spaces"')).toBeLessThan(
       mcpSrc.indexOf("findUnresolvedConfiguredServers({"),
     );
@@ -78,6 +78,21 @@ describe("entry-stage swap", () => {
     expect(mcpSrc).toContain('return (await resolveAppModeSwap(userId, sessionId, spacesAppId)).swap ? "xyne-spaces-app-tools" : serverType;');
     const reroutes = mcpSrc.match(/serverType = await backingServerType\(serverType, userId, req\.params\.sessionId, spacesAppId\);/g) ?? [];
     expect(reroutes.length).toBe(2);
+  });
+
+  it("honours a tool granted under app-tools' own name, as listing, call and resolution", () => {
+    // apps-send-message exists only on app-tools: an agent-owned call run that keeps only the
+    // xyne-spaces-aliased grants can never post, and is told app-tools "failed to load".
+    expect(mcpSrc).toContain("[...viaAlias, ...(selfFiltered?.tools ?? []).map((t) => t.name)]");
+    // claw re-filters the listing by the agent's picks: the alias-listed tool carries its real pick.
+    expect(mcpSrc).toContain("selectionKey: `xyne-spaces-app-tools__${t.name}`");
+    expect(mcpSrc).toContain(
+      'isMcpToolAllowedByAgentConfig(strictAgentToolsConfig, "xyne-spaces-app-tools", "xyne-spaces-app-tools", tool, parseGatewayServerType)',
+    );
+    expect(mcpSrc).toContain('automationAppSwap && data.some((s) => s.serverType === "xyne-spaces") ? ["xyne-spaces-app-tools"] : []');
+    // The bot is resolved in the run's own workspace, for listing and calls alike.
+    expect(mcpSrc).toContain('entry.serverType === "xyne-spaces-app-tools" ? runCtx?.bot?.workspaceId : undefined');
+    expect(mcpSrc).toContain("getSession(sessionId).catch(() => null))?.bot?.workspaceId");
   });
 
   it("suppresses the app-token xyne-spaces fallback listing under the swap", () => {

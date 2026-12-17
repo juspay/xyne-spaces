@@ -921,7 +921,7 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
     // In all three a placeholder assistant row is pre-created (status="running")
     // so its id can drive PI session branching, AgentRun.chatMessageId
     // linkage, and the SSE `done` payload.
-    const isRegenerateFlag = isRegenerate === true;
+    let isRegenerateFlag = isRegenerate === true;
     const isEditUserMessageFlag = isEditUserMessage === true;
     const parentUserMessageIdStr = typeof parentUserMessageId === "string" ? parentUserMessageId : undefined;
     const parentAssistantMessageIdStr = typeof parentAssistantMessageId === "string" ? parentAssistantMessageId : undefined;
@@ -962,8 +962,9 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
     let followUpHistoryLeafId: string | null = null;
     let userMsg: Awaited<ReturnType<typeof chatMessageRepository.create>> | undefined;
 
+    let resolvedParentUserMessageId: string | null = null;
     if (isRegenerateFlag && parentUserMessageIdStr) {
-      let resolvedParentUserMessageId = parentUserMessageIdStr;
+      resolvedParentUserMessageId = parentUserMessageIdStr;
       const userMsgRow = existingMessages.find((m) => m.id === parentUserMessageIdStr && m.role === "user");
       if (!userMsgRow) {
         // The client can hold an OPTIMISTIC user-message id that was never
@@ -977,13 +978,25 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
         // Ask-AI thread that is exactly the turn being regenerated.
         const agentMsgs = await chatMessageRepository.findByConversationAndAgent(convId, slug).catch(() => []);
         const latestUser = [...agentMsgs].reverse().find((m) => m.role === "user");
-        if (!latestUser) {
+        if (latestUser) {
+          resolvedParentUserMessageId = latestUser.id;
+          log.warn(`[run-stream] regenerate parentUserMessageId=${parentUserMessageIdStr} not persisted (likely an optimistic id from an errored turn); falling back to latest user message ${latestUser.id} conv=${convId} agent=${slug}`);
+        } else if (task.trim()) {
+          // Nothing to regenerate here: the failed turn never reached this
+          // conversation (Spaces only learns the claw conversation id from a
+          // clean `done`). The request still carries the question, so answer
+          // it as a fresh send instead of failing the retry.
+          resolvedParentUserMessageId = null;
+          isRegenerateFlag = false;
+          log.warn(`[run-stream] regenerate parentUserMessageId=${parentUserMessageIdStr} has no user turn in conv=${convId} agent=${slug}; sending as a new turn`);
+        } else {
           res.status(400).json({ success: false, error: "Invalid parentUserMessageId for regenerate" });
           return;
         }
-        resolvedParentUserMessageId = latestUser.id;
-        log.warn(`[run-stream] regenerate parentUserMessageId=${parentUserMessageIdStr} not persisted (likely an optimistic id from an errored turn); falling back to latest user message ${latestUser.id} conv=${convId} agent=${slug}`);
       }
+    }
+
+    if (resolvedParentUserMessageId) {
       assistantParentId = resolvedParentUserMessageId;
       followUpHistoryLeafId = existingMessages.find(
         (message) => message.id === resolvedParentUserMessageId,

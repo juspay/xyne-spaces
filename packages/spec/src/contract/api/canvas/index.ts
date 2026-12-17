@@ -80,12 +80,15 @@ export const canvas = route('/canvas', {
     }),
     response: z.object({ id: z.string() }),
   },
-  /** A version's content, for a caller who can view the canvas: its blob, or blocks for an unkeyed canvas. */
+  /**
+   * A version's content, for a caller who can view the canvas: its blob (a string: the blob as JSON, sealed to the
+   * caller's transit key), or blocks for an unkeyed canvas.
+   */
   versionContent: {
     method: 'GET',
     path: '/:canvasId/versions/:versionId/content',
     params: z.object({ canvasId: z.string(), versionId: z.string() }),
-    response: z.object({ content: canvasStoredContentSchema }),
+    response: z.object({ content: z.union([z.string(), canvasStoredContentSchema]) }),
   },
   /** Label names used on the workspace's canvases (`query` filters; `offset`/`limit` page, limit max 100, default 50). */
   labelSuggestions: {

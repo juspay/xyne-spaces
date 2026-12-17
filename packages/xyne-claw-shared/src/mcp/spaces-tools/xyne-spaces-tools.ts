@@ -16,7 +16,6 @@ import {
   recordedSpacesRequest,
   resolveBaseUrl,
   spacesNow,
-  appFetch,
   appFetchBuffer,
   type SpacesAuthContext,
   SpacesApiError,
@@ -1934,36 +1933,6 @@ const spacesChannels: ToolDef = {
         `${rows.length} channel(s):\n\n${lines.join("\n\n")}${paginationFooter({ returned: rows.length, limit: Number(args["limit"] ?? 100), offset: Number(args["offset"] ?? 0) })}`,
         citations,
       );
-    }),
-  // APP MODE: list channels via the app-token route `/api/apps/channel/list`
-  // (returns {items:[{id,name,description,scopeType,...}], hasMore, nextCursor}).
-  // The app route supports scopeType + limit + cursor only, so name filtering
-  // is applied client-side over the returned page.
-  appHandler: withToolErrors("Channels error", async (args) => {
-      const qs = new URLSearchParams();
-      qs.set("limit", String(args["limit"] ?? 100));
-      if (args["scopeType"]) qs.set("scopeType", String(args["scopeType"]));
-      const data = (await appFetch(`/channel/list?${qs.toString()}`, { method: "GET" })) as {
-        items?: Array<{ id: string; name: string; description?: string; scopeType?: string }>;
-      };
-      let items = data.items ?? [];
-      const nameFilter = args["name"] ? String(args["name"]).toLowerCase() : "";
-      if (nameFilter) items = items.filter((c) => c.name?.toLowerCase().includes(nameFilter));
-      if (items.length === 0) return ok("No channels found.");
-      const lines = items.map((c, idx) => {
-        const parts = [`#${c.name} (${c.scopeType ?? "?"})`];
-        if (c.description) parts.push(`  ${c.description}`);
-        parts.push(`  ID: ${c.id}`);
-        return prefixChunk(idx + 1, parts[0]!, parts.slice(1));
-      });
-      // App route is cursor-based (no offset); signal "more" heuristically so
-      // the agent can refine filters or raise the limit.
-      const appLimit = Number(args["limit"] ?? 100);
-      const moreNote =
-        items.length >= appLimit
-          ? `\n\n[Showing ${items.length} channel(s) — more may exist. Raise limit or refine with name/scopeType filters.]`
-          : "";
-      return ok(`${items.length} channel(s):\n\n${lines.join("\n\n")}${moreNote}`);
     }),
 };
 
