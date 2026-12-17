@@ -124,6 +124,7 @@ export function createBotServer(config: Pick<Config, "apiKey" | "maxConcurrentSe
         return;
       }
       if (req.method === "DELETE") {
+        log.info("session_cancel_requested", { sessionId: entry.session.request.sessionId, status: entry.session.status });
         entry.session.cancel();
         send(res, 202, { sessionId: entry.session.request.sessionId, status: entry.session.status });
         return;
@@ -141,7 +142,10 @@ export function createBotServer(config: Pick<Config, "apiKey" | "maxConcurrentSe
   const server = createServer((req, res) => {
     handle(req, res).catch((error: unknown) => {
       const status = error instanceof HttpError ? error.status : 500;
-      if (status === 500) log.error("request_failed", { path: req.url, error: String(error) });
+      // The path only (no query); the message is one of this file's own, never request data.
+      const path = new URL(req.url ?? "/", "http://localhost").pathname;
+      if (status === 500) log.error("request_failed", { method: req.method, path, error: String(error) });
+      else log.warn("request_refused", { method: req.method, path, status, error: error instanceof HttpError ? error.message : undefined });
       send(res, status, { error: error instanceof HttpError ? error.message : "Internal error" });
     });
   });

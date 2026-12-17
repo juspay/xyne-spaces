@@ -6,7 +6,7 @@
  */
 import { openBrowser } from "./browser.js";
 import { loadConfig } from "./config.js";
-import { log } from "./log.js";
+import { tracePage } from "./pageTrace.js";
 import { installSsoResponder, signInWithSso } from "./sso.js";
 
 const config = loadConfig();
@@ -19,18 +19,10 @@ const context = await openBrowser(config);
 let ok = false;
 try {
   const page = await context.newPage();
-  // Where Google sends the browser, without query strings (they carry the SAML messages).
-  const withoutQuery = (url: string) => url.split("?")[0];
-  page.on("framenavigated", (frame) => {
-    if (frame === page.mainFrame()) log.info("sso_check_navigated", { url: withoutQuery(frame.url()) });
-  });
-  page.on("requestfailed", (request) => {
-    if (request.isNavigationRequest()) {
-      log.warn("sso_check_navigation_failed", { url: withoutQuery(request.url()), error: request.failure()?.errorText });
-    }
-  });
+  // Where Google sends the browser and any page that fails to load (pageTrace.ts).
+  const trace = tracePage(page, {});
   const lastSsoError = await installSsoResponder(page, config.sso);
-  await signInWithSso(page, config.sso, "https://meet.google.com/", lastSsoError);
+  await signInWithSso(page, config.sso, "https://meet.google.com/", lastSsoError, undefined, { page: trace });
   ok = true;
   console.log(`\nSigned in to Google as ${config.sso.email}. The bot is ready to join meetings.`);
 } catch (error) {

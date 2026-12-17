@@ -63,7 +63,8 @@ export class SpeakerRouter {
     const existing = this.sinks.get(speaker.key);
     if (existing) return existing;
     if (this.sinks.size >= MAX_SPEAKERS) return this.fallback;
-    log.info("speaker_joined_transcript", { sessionId: this.sessionId, speaker: speaker.name });
+    // A count, not the name: participants' names stay out of logs.
+    log.info("speaker_joined_transcript", { sessionId: this.sessionId, speakers: this.sinks.size + 1 });
     const sink = this.openSink(speaker);
     this.sinks.set(speaker.key, sink);
     return sink;
