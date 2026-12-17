@@ -21,11 +21,11 @@ import {
   getMeetConferenceRecord,
   getMeetSpace,
   listMeetConferenceRecords,
-  listMeetParticipants,
-  listMeetTranscriptEntries,
+  // listMeetParticipants,
+  // listMeetTranscriptEntries,
   listMeetTranscripts,
   meetCodeFrom,
-  meetParticipantName,
+  // meetParticipantName,
 } from '@/services/googleMeetApi';
 import { noteTakerTranscriptService } from '@/services/noteTakerTranscriptService';
 import { redisService } from '@/services/redisService';
@@ -156,21 +156,22 @@ async function readMeetTranscript(accessToken: string, records: MeetConferenceRe
     const transcripts = await listMeetTranscripts(accessToken, record.name);
     if (transcripts.some((transcript) => transcript.state === 'STARTED')) return { state: 'waiting', reason: 'still_running' };
     if (transcripts.length === 0) continue;
-    const participants = await listMeetParticipants(accessToken, record.name);
-    const names = new Map(participants.map((participant) => [participant.name, meetParticipantName(participant)]));
-    for (const transcript of transcripts) {
-      for (const entry of await listMeetTranscriptEntries(accessToken, transcript.name)) {
-        const text = entry.text?.trim();
-        const startedAt = entry.startTime ? Date.parse(entry.startTime) : NaN;
-        if (!text || Number.isNaN(startedAt)) continue;
-        entries.push({
-          user: names.get(entry.participant ?? '') ?? 'Unknown speaker',
-          text,
-          timestamp: startedAt / 1000,
-          participant_identity: entry.participant ?? '',
-        });
-      }
-    }
+    // Disabled for now: the worker must not read the transcript text from the Meet API itself.
+    // const participants = await listMeetParticipants(accessToken, record.name);
+    // const names = new Map(participants.map((participant) => [participant.name, meetParticipantName(participant)]));
+    // for (const transcript of transcripts) {
+    //   for (const entry of await listMeetTranscriptEntries(accessToken, transcript.name)) {
+    //     const text = entry.text?.trim();
+    //     const startedAt = entry.startTime ? Date.parse(entry.startTime) : NaN;
+    //     if (!text || Number.isNaN(startedAt)) continue;
+    //     entries.push({
+    //       user: names.get(entry.participant ?? '') ?? 'Unknown speaker',
+    //       text,
+    //       timestamp: startedAt / 1000,
+    //       participant_identity: entry.participant ?? '',
+    //     });
+    //   }
+    // }
   }
   if (entries.length === 0) return { state: 'waiting', reason: 'no_transcript' };
   entries.sort((a, b) => a.timestamp - b.timestamp);
