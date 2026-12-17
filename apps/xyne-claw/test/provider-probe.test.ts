@@ -89,6 +89,16 @@ describe("probeProvider penny drop", () => {
     expect(global.fetch).not.toHaveBeenCalled();
   });
 
+  it("does not call another internal service named as a BYO base URL", async () => {
+    // claw-auth's own origin (XYNE_CLAW_AUTH_URL's default): configured, but not a probe target.
+    const out = await probeProvider({
+      provider: "claude",
+      providerConfig: { apiKey: "sk-byo", model: "m", baseUrl: "http://localhost:3003/claw/api/v1/internal" },
+    });
+    expect(out.state).toBe("permanent");
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
   it("does not call a BYO base URL over plain http", async () => {
     const out = await probeProvider({
       provider: "claude",

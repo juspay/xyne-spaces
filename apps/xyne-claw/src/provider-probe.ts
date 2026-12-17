@@ -22,7 +22,7 @@ import { isQuotaExhaustedError, isTransientProviderError } from "./agent.js";
 import { createHash } from "node:crypto";
 import { createLogger } from "./logger.js";
 import { recordChatCompletion } from "./llm-usage.js";
-import { internalFetch, isConfigOrigin, publicFetch, SafeFetchError } from "./safe-fetch.js";
+import { gatewayFetch, isGatewayOrigin, publicFetch, SafeFetchError } from "./safe-fetch.js";
 
 const log = createLogger("provider-probe");
 
@@ -130,8 +130,9 @@ export async function probeProvider(input: ProbeInput): Promise<ProbeResult> {
   let result: ProbeResult;
   try {
     const startedAt = Date.now();
-    // The configured gateway as configured; any other base URL must be a public https address.
-    const send = isConfigOrigin(target.url) ? internalFetch : publicFetch;
+    // The configured gateway as configured; any other base URL must be a public https address
+    // (the other internal services are not probe targets).
+    const send = isGatewayOrigin(target.url) ? gatewayFetch : publicFetch;
     const res = await send(target.url, {
       method: "POST",
       headers: {

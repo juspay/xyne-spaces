@@ -4,6 +4,7 @@
  *
  *   internalFetch   a service the deployment configured (claw-auth, the data plane, the
  *                   vault, the model gateway): only those origins.
+ *   gatewayFetch    the model gateway only.
  *   callbackFetch   a progress or callback URL a run named: only claw-auth's origins.
  *   providerFetch   a fixed third-party API: https on the provider's own hosts.
  *   publicFetch     a URL a stored config names (a bring-your-own base URL): public https only.
@@ -52,18 +53,61 @@ export function configOrigins(): string[] {
     .filter((origin): origin is string => origin !== null);
 }
 
-/** Exact-origin match against the configured services. */
-export function isConfigOrigin(rawUrl: string): boolean {
-  const candidate = toOrigin(rawUrl);
-  return candidate !== null && configOrigins().includes(candidate);
+const MAX_REDIRECTS = 5;
+
+/**
+ * Follow redirects by hand: `send` makes one request, checks its own target and returns a
+ * redirect instead of following it, so every hop passes the same check as the first. A hop
+ * to another origin keeps only the content headers (no token follows it).
+ */
+async function followChecked(rawUrl: string, init: RequestInit, send: (url: string, init: RequestInit) => Promise<Response>): Promise<Response> {
+  let url = rawUrl;
+  let next = init;
+  for (let hops = 0; ; hops++) {
+    const res = await send(url, next);
+    const location = res.status >= 300 && res.status < 400 && res.status !== 304 ? res.headers.get("location") : null;
+    if (!location) return res;
+    if (hops >= MAX_REDIRECTS) throw new SafeFetchError("Too many redirects", "too-many-redirects", url);
+    await res.body?.cancel().catch(() => undefined);
+    const target = new URL(location, url);
+    if (target.origin !== new URL(url).origin) {
+      const kept = new Headers();
+      new Headers(next.headers).forEach((value, name) => {
+        if (name === "content-type" || name === "accept") kept.set(name, value);
+      });
+      next = { ...next, headers: kept };
+    }
+    const method = (next.method ?? "GET").toUpperCase();
+    if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === "POST")) {
+      const { body: _body, ...rest } = next;
+      next = { ...rest, method: "GET" };
+    }
+    url = target.toString();
+  }
 }
 
 /**
- * Fetch a configured service. Refuses any other origin. The reply streams and the caller's
- * signal is the only deadline, as with `fetch`.
+ * Fetch a configured service. Refuses any other origin, on a redirect too. The reply
+ * streams and the caller's signal is the only deadline, as with `fetch`.
  */
 export function internalFetch(rawUrl: string, init: RequestInit = {}): Promise<Response> {
-  return configuredFetch(rawUrl, init, { origins: configOrigins(), stream: true });
+  return originFetch(rawUrl, init, configOrigins());
+}
+
+/** Fetch `rawUrl` when it, and every redirect from it, is on one of `origins`. */
+function originFetch(rawUrl: string, init: RequestInit, origins: ReadonlyArray<string | undefined>): Promise<Response> {
+  return followChecked(rawUrl, init, (url, hop) => configuredFetch(url, hop, { origins, stream: true, maxRedirects: 0 }));
+}
+
+/** The model gateway (LITELLM_URL) and nothing else: for a base URL a caller passed. */
+export function isGatewayOrigin(rawUrl: string): boolean {
+  const origin = toOrigin(rawUrl);
+  return origin !== null && origin === toOrigin(LITELLM.url);
+}
+
+/** Fetch the model gateway. Refuses any other origin, the other configured services included. */
+export function gatewayFetch(rawUrl: string, init: RequestInit = {}): Promise<Response> {
+  return originFetch(rawUrl, init, [LITELLM.url]);
 }
 
 /** A progress or callback URL a run named: claw-auth's origins only (config.ts). */
@@ -96,12 +140,20 @@ export async function providerFetch(rawUrl: string, hosts: readonly string[], in
 }
 
 /**
- * A URL a stored config names: public https only. safeFetch connects to the address it
- * checked; behind an egress proxy the pod cannot dial out itself, so the address is checked
- * here, the proxy connects, and a redirect is returned, not followed.
+ * A URL a stored config names: public https only, on every redirect too. safeFetch connects
+ * to the address it checked. Behind an egress proxy the pod cannot dial out itself: the URL
+ * and, where the pod can resolve the name, its addresses are checked here, and the proxy
+ * resolves and connects. The pod's check is then not the address the proxy dials, so the
+ * proxy must itself refuse private and metadata destinations.
  */
-export async function publicFetch(rawUrl: string, init: RequestInit = {}): Promise<Response> {
+export function publicFetch(rawUrl: string, init: RequestInit = {}): Promise<Response> {
   if (!proxyConfigured()) return safeFetch(rawUrl, init, { stream: true });
-  const url = await assertSafeOutboundUrl(rawUrl);
-  return fetch(url, { ...init, redirect: "manual" });
+  return followChecked(rawUrl, init, async (url, hop) => {
+    await assertSafeOutboundUrl(url).catch((err: unknown) => {
+      // A pod that only reaches the internet through the proxy may not resolve public names.
+      // The URL itself was still checked (scheme, credentials, literal addresses).
+      if (!(err instanceof SafeFetchError && err.code === "dns")) throw err;
+    });
+    return fetch(url, { ...hop, redirect: "manual" });
+  });
 }
