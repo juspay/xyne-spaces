@@ -1,13 +1,17 @@
 import { useValue } from '@legendapp/state/react';
-import { useRouter, type Href } from 'expo-router';
+import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { Mail, Plus } from 'lucide-react-native';
-import { useMemo, useState, type ReactElement } from 'react';
+import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { ChannelScopeType, ChannelVisibility } from '@xyne/shared';
 import { useActiveUsers } from '@xyne/shared/hooks';
 import { useCSSVariable } from 'uniwind';
 
 import { FONTS, ICON_SIZE, TEXT_STYLE, cssVar } from '@/src/design-system';
+import { useAuth } from '@/src/contexts/AuthContext';
 import { StepButton } from '@/src/features/people-picker';
+import { useAllVisibleChannels } from '@/src/hooks/useChannels';
+import { useQuery } from '@/src/hooks/useQuery';
 import { callService } from '@/src/services/Call/callService';
 import { Avatar } from '@/src/ui';
 import { SegmentedControl } from '@/src/ui/segmented-control';
@@ -15,32 +19,36 @@ import { toast } from '@/src/ui/toast';
 import { WheelPicker } from '@/src/ui/wheel-picker';
 import { cn } from '@/src/utils/cn';
 import { haptics } from '@/src/utils/haptics';
+import { queries } from '@/src/zero/queries';
 
 import { useNow } from '../hooks/use-now';
+import { editPrefill, type EditPrefill } from '../model/edit-call';
 import { parseGuests } from '../model/guests';
-import { repeatLabel } from '../model/recurrence';
+import { parseRecurrenceRule, repeatLabel } from '../model/recurrence';
 import {
   HOUR_ITEMS,
   MINUTE_ITEMS,
   QUICK_STARTS,
+  SCHEDULE_DAY_COUNT,
   SCHEDULE_DURATIONS,
   atMinutes,
   clockLabel,
   dayChipLabel,
   defaultStart,
   deviceTimezone,
+  editRequest,
   fromWheels,
   quickStart,
   scheduleDays,
   scheduleProblem,
   scheduleRequest,
+  startOfDay,
   whenLabel,
   wheelIndexes,
-  type ScheduleDuration,
 } from '../model/schedule';
 import { scheduleSelection } from '../state/callee-selection';
 import { scheduleDraft } from '../state/schedule-draft';
-import { ChannelTile } from './channel-row';
+import { ChannelTile, type CallableChannel } from './channel-row';
 import {
   Card,
   Footnote,
@@ -55,10 +63,16 @@ const INVITE_HREF = '/schedule-call/invite' as Href;
 const UPDATES_CHANNEL_HREF = '/schedule-call/updates-channel' as Href;
 const ROW_FACE = 36;
 
-const DURATION_OPTIONS = SCHEDULE_DURATIONS.map(minutes => ({
-  id: String(minutes) as `${ScheduleDuration}`,
+const DURATION_OPTIONS: { id: string; label: string }[] = SCHEDULE_DURATIONS.map(minutes => ({
+  id: String(minutes),
   label: minutes === 60 ? '1h' : `${minutes}m`,
 }));
+
+const DAY_MS = 24 * 60 * 60_000;
+
+/** Whole days from today to `day`, both midnights local. */
+const daysFrom = (now: Date, day: Date): number =>
+  Math.round((day.getTime() - startOfDay(now).getTime()) / DAY_MS);
 
 /**
  * Scheduling a call, on its own screen: a name, when and how often, and who.
@@ -71,6 +85,82 @@ const DURATION_OPTIONS = SCHEDULE_DURATIONS.map(minutes => ({
  * Next once it syncs.
  */
 export function ScheduleCallScreen(): ReactElement {
+  const { edit } = useLocalSearchParams<{ edit?: string }>();
+  return edit ? <EditCallLoader callId={edit} /> : <ScheduleForm />;
+}
+
+/** What the form needs to edit a call rather than make one. */
+type EditSetup = {
+  prefill: EditPrefill;
+  externalId: string;
+  seriesId: string | null;
+};
+
+/**
+ * Edits a scheduled call: loads it, its participants and its series, fills
+ * the flow's picks from them once, then opens the form on them.
+ */
+function EditCallLoader({ callId }: { callId: string }): ReactElement {
+  const { user } = useAuth();
+  const me = (user?.user_id as string | undefined) ?? '';
+  const [call, callDetails] = useQuery(queries.callById({ callId }));
+  const [participants, participantDetails] = useQuery(queries.callParticipantsByCallId({ callId }));
+  const [series, seriesDetails] = useQuery(
+    queries.recurringSeriesById({ seriesId: call?.recurringSeriesId ?? '' }),
+  );
+  const allChannels = useAllVisibleChannels();
+  const [setup, setSetup] = useState<EditSetup | null>(null);
+
+  const loaded =
+    callDetails.type === 'complete' &&
+    participantDetails.type === 'complete' &&
+    (!call?.recurringSeriesId || seriesDetails.type === 'complete');
+
+  useEffect(() => {
+    if (setup || !loaded || !call) return;
+    const callable = (id: string | null | undefined): CallableChannel | null => {
+      const found = id ? allChannels.find(c => c.id === id) : undefined;
+      return found && found.scopeType === ChannelScopeType.DEFAULT
+        ? {
+            id: found.id,
+            name: found.name,
+            scopeType: found.scopeType,
+            private: found.visibility === ChannelVisibility.PRIVATE,
+          }
+        : null;
+    };
+    const channel = callable(call.channelId);
+    const prefill = editPrefill(call, participants ?? [], me, channel !== null);
+    scheduleSelection.reset();
+    scheduleSelection.channel$.set(channel);
+    for (const id of prefill.personIds) scheduleSelection.people.togglePerson(id);
+    scheduleDraft.updatesChannel$.set(callable(prefill.updatesChannelId));
+    scheduleDraft.repeat$.set(
+      series ? parseRecurrenceRule(series.recurrenceRule, series.endsOn ?? null) : null,
+    );
+    setSetup({ prefill, externalId: call.externalId, seriesId: call.recurringSeriesId ?? null });
+  }, [setup, loaded, call, participants, series, allChannels, me]);
+
+  if (loaded && !call) {
+    return (
+      <SchedulePage title='Edit call'>
+        <Footnote>This call is no longer around to edit.</Footnote>
+      </SchedulePage>
+    );
+  }
+  return setup ? (
+    <ScheduleForm edit={setup} />
+  ) : (
+    <SchedulePage title='Edit call'>{null}</SchedulePage>
+  );
+}
+
+/**
+ * The form itself, for a new call or, given `edit`, a saved one. Editing
+ * saves just that call, or with "Apply to all calls in this series" on, its
+ * series, as the web app does; how it repeats can change only with the series.
+ */
+function ScheduleForm({ edit }: { edit?: EditSetup }): ReactElement {
   const router = useRouter();
   const foreground = useCSSVariable(cssVar('foreground')) as string;
   const muted = useCSSVariable(cssVar('muted')) as string;
@@ -78,26 +168,42 @@ export function ScheduleCallScreen(): ReactElement {
   const nowMs = useNow(true);
   const now = useMemo(() => new Date(nowMs), [nowMs]);
 
-  const [opened] = useState(() => defaultStart(new Date()));
-  const [title, setTitle] = useState('');
+  const prefill = edit?.prefill;
+  const [opened] = useState(() => prefill ?? defaultStart(new Date()));
+  const [title, setTitle] = useState(prefill?.title ?? '');
   const [day, setDay] = useState(opened.day);
   const [startMinutes, setStartMinutes] = useState(opened.startMinutes);
   const [startOpen, setStartOpen] = useState(false);
-  const [duration, setDuration] = useState<ScheduleDuration>(30);
-  const [guests, setGuests] = useState<readonly string[]>([]);
+  const openedDuration = prefill?.duration ?? 30;
+  const [duration, setDuration] = useState<number>(openedDuration);
+  const [guests, setGuests] = useState<readonly string[]>(prefill?.guests ?? []);
   const [guestText, setGuestText] = useState('');
   const [guestError, setGuestError] = useState<string | null>(null);
-  const [ring, setRing] = useState(true);
+  const [ring, setRing] = useState(prefill?.ring ?? true);
   const [email, setEmail] = useState(false);
-  const [postUpdates, setPostUpdates] = useState(false);
+  const [postUpdates, setPostUpdates] = useState(prefill?.postUpdates ?? false);
+  const [applyToSeries, setApplyToSeries] = useState(false);
   const [busy, setBusy] = useState(false);
+  // A new call may repeat; an edited one changes its pattern only with its series.
+  const showRepeat = !edit || (edit.seriesId !== null && applyToSeries);
 
   const personIds = useValue(scheduleSelection.people.state$.order);
   const channel = useValue(scheduleSelection.channel$);
   const repeat = useValue(scheduleDraft.repeat$);
   const updatesChannel = useValue(scheduleDraft.updatesChannel$);
 
-  const days = useMemo(() => scheduleDays(now), [now]);
+  // An edited call can be further out than the strip's usual days; the strip reaches it.
+  const days = useMemo(
+    () => scheduleDays(now, Math.max(SCHEDULE_DAY_COUNT, daysFrom(now, opened.day) + 1)),
+    [now, opened.day],
+  );
+  const durationOptions = useMemo(
+    () =>
+      (SCHEDULE_DURATIONS as readonly number[]).includes(openedDuration)
+        ? DURATION_OPTIONS
+        : [...DURATION_OPTIONS, { id: String(openedDuration), label: `${openedDuration}m` }],
+    [openedDuration],
+  );
   const isToday = day.getTime() === days[0]?.getTime();
   const start = atMinutes(day, startMinutes);
   const isPast = start.getTime() <= now.getTime();
@@ -143,7 +249,7 @@ export function ScheduleCallScreen(): ReactElement {
       guests: finalGuests,
       ring,
       email,
-      repeat,
+      repeat: showRepeat ? repeat : null,
       postUpdates,
       updatesChannelId: updatesChannel?.id ?? null,
     };
@@ -157,6 +263,36 @@ export function ScheduleCallScreen(): ReactElement {
       return;
     }
     setBusy(true);
+    if (edit) {
+      try {
+        const saved = editRequest(form, deviceTimezone(), {
+          externalId: edit.externalId,
+          seriesId: edit.seriesId,
+          applyToSeries,
+        });
+        if (saved.kind === 'series') {
+          await callService.updateRecurringSeries(saved.id, saved.request);
+        } else {
+          await callService.updateScheduledCall(saved.id, saved.request);
+        }
+        void haptics.success();
+        toast.success({
+          id: 'schedule-call-saved',
+          title: saved.kind === 'series' ? 'Series updated' : 'Call updated',
+          description: saved.kind === 'series' ? title.trim() : whenLabel(form, new Date()),
+        });
+        router.back();
+      } catch (error) {
+        setBusy(false);
+        toast.error({
+          id: 'schedule-call-save-failed',
+          title: "Couldn't save the changes",
+          description:
+            error instanceof Error ? error.message : 'Check your connection and try again.',
+        });
+      }
+      return;
+    }
     try {
       const submission = scheduleRequest(form, deviceTimezone());
       if (submission.kind === 'series') {
@@ -186,11 +322,11 @@ export function ScheduleCallScreen(): ReactElement {
 
   return (
     <SchedulePage
-      title='Schedule call'
+      title={edit ? 'Edit call' : 'Schedule call'}
       footer={
         <StepButton
           icon='done'
-          accessibilityLabel='Schedule call'
+          accessibilityLabel={edit ? 'Save changes' : 'Schedule call'}
           busy={busy}
           onPress={() => void submit()}
         />
@@ -344,24 +480,36 @@ export function ScheduleCallScreen(): ReactElement {
           </Text>
           <View style={{ width: 200 }}>
             <SegmentedControl
-              options={DURATION_OPTIONS}
-              value={String(duration) as `${ScheduleDuration}`}
-              onValueChange={id => setDuration(Number(id) as ScheduleDuration)}
+              options={durationOptions}
+              value={String(duration)}
+              onValueChange={id => setDuration(Number(id))}
               accessibilityLabel='Duration'
             />
           </View>
         </View>
 
-        <NavRow
-          label='Repeat'
-          value={repeatLabel(repeat, start)}
-          onPress={() =>
-            router.push(`/schedule-call/repeat?start=${start.getTime()}` as Href, {
-              dangerouslySingular: true,
-            })
-          }
-        />
+        {showRepeat ? (
+          <NavRow
+            label='Repeat'
+            value={repeatLabel(repeat, start)}
+            onPress={() =>
+              router.push(`/schedule-call/repeat?start=${start.getTime()}` as Href, {
+                dangerouslySingular: true,
+              })
+            }
+          />
+        ) : null}
       </Card>
+      {edit?.seriesId ? (
+        <Card className='mt-3'>
+          <ToggleRow
+            label='Apply to all calls in this series'
+            detail={applyToSeries ? 'Every call in it changes' : 'Only this call changes'}
+            value={applyToSeries}
+            onValueChange={setApplyToSeries}
+          />
+        </Card>
+      ) : null}
 
       <SectionLabel trailing={invitedCount || undefined}>Who</SectionLabel>
       <Card>

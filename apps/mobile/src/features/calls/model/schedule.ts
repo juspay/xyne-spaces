@@ -3,6 +3,8 @@ import { CallRingNotification } from '@xyne/shared';
 import type {
   CreateRecurringSeriesRequest,
   ScheduleCallRequest,
+  UpdateRecurringSeriesRequest,
+  UpdateScheduleCallRequest,
 } from '@/src/services/Call/callService';
 
 import { GUEST_INVITATION_BODY_HTML } from './guests';
@@ -30,7 +32,8 @@ export type ScheduleForm = {
   day: Date;
   /** Minutes after midnight. Quick picks can land off the wheel's step. */
   startMinutes: number;
-  duration: ScheduleDuration;
+  /** Minutes. A new call takes one of `SCHEDULE_DURATIONS`; an edited one keeps its own. */
+  duration: number;
   /** People invited, by id. */
   personIds: readonly string[];
   /** The channel invited, if any: everyone in it. */
@@ -212,6 +215,66 @@ export function scheduleRequest(form: ScheduleForm, timezone: string): ScheduleS
         ? { endsOn: seriesEndsAt(form.repeat.endsOn) }
         : {}),
     },
+  };
+}
+
+/** Which call an edit saves to: just it, or its whole series. */
+export type EditTarget = {
+  externalId: string;
+  seriesId: string | null;
+  applyToSeries: boolean;
+};
+
+/** What saving an edit sends: to one call, or to its series. */
+export type EditSubmission =
+  | { kind: 'call'; id: string; request: UpdateScheduleCallRequest }
+  | { kind: 'series'; id: string; request: UpdateRecurringSeriesRequest };
+
+/**
+ * The request saving an edited call, as the web app sends it. Ringing and
+ * the guest list always go, so turning either off sticks; people go too
+ * when there's no channel, so taking everyone off sticks. Repeat changes go
+ * only with the whole series.
+ */
+export function editRequest(
+  form: ScheduleForm,
+  timezone: string,
+  target: EditTarget,
+): EditSubmission {
+  const startsAt = atMinutes(form.day, form.startMinutes).getTime();
+  const shared = {
+    title: form.title.trim(),
+    ...(form.postUpdates && form.updatesChannelId
+      ? { callUpdatesChannel: form.updatesChannelId }
+      : {}),
+    ...(form.channelId ? { channelId: form.channelId } : {}),
+    ...(form.personIds.length > 0 || !form.channelId ? { targetUserIds: [...form.personIds] } : {}),
+    externalInvitees: [...form.guests],
+    ...(form.email ? { notifyParticipantsByEmail: true } : {}),
+    ringNotification: form.ring ? null : CallRingNotification.DISABLED,
+  };
+
+  if (target.applyToSeries && target.seriesId && form.repeat) {
+    return {
+      kind: 'series',
+      id: target.seriesId,
+      request: {
+        ...shared,
+        recurrenceRule: recurrenceRule(form.repeat, new Date(startsAt)),
+        timezone,
+        startTime: clockLabel(form.startMinutes),
+        endTime: clockLabel(form.startMinutes + form.duration),
+        startsOn: startsAt,
+        ...(form.repeat.ends === 'on' && form.repeat.endsOn
+          ? { endsOn: seriesEndsAt(form.repeat.endsOn) }
+          : {}),
+      },
+    };
+  }
+  return {
+    kind: 'call',
+    id: target.externalId,
+    request: { ...shared, startsAt, endsAt: startsAt + form.duration * MINUTE },
   };
 }
 

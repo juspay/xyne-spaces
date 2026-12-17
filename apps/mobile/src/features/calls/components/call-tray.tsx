@@ -1,10 +1,11 @@
 import * as Clipboard from 'expo-clipboard';
-import { useRouter } from 'expo-router';
+import { useRouter, type Href } from 'expo-router';
 import {
   ChevronLeft,
   Link2,
   Mail,
   MessageCircle,
+  Pencil,
   Phone,
   Repeat,
   Trash2,
@@ -57,7 +58,8 @@ type CallTrayProps = {
 /**
  * A live or scheduled call, in a tray from the Calls screen: when, how it
  * repeats, who's invited, and what can be done with it. Join, Message and
- * the link for anyone; Cancel for its organizer, which turns the tray to a
+ * the link for anyone; Edit, which opens the Schedule screen on it, and
+ * Cancel for its organizer. Cancel turns the tray to a
  * confirm, asking for a call in a series whether to cancel just it or all of
  * them, as the web app does.
  */
@@ -168,6 +170,14 @@ function DetailsView({
     afterClose(() => router.push({ pathname: '/chat/[channelId]', params: { channelId } }));
   };
 
+  const edit = (): void => {
+    afterClose(() =>
+      router.push(`/schedule-call?edit=${encodeURIComponent(call.id)}` as Href, {
+        dangerouslySingular: true,
+      }),
+    );
+  };
+
   const copyLink = async (): Promise<void> => {
     if (!call.roomLink) return;
     await Clipboard.setStringAsync(call.roomLink);
@@ -210,6 +220,7 @@ function DetailsView({
         {call.roomLink ? (
           <ActionTile icon={Link2} label='Copy link' onPress={() => void copyLink()} />
         ) : null}
+        {manageable ? <ActionTile icon={Pencil} label='Edit' onPress={edit} /> : null}
       </View>
 
       {repeatText ? (

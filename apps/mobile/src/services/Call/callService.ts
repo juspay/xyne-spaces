@@ -118,15 +118,24 @@ export interface CreateRecurringSeriesResponse {
   channelId: string;
 }
 
-export interface UpdateScheduleCallRequest {
+/** Changes to one scheduled call; only what is set changes. A type, so it passes as JSON. */
+export type UpdateScheduleCallRequest = {
   title?: string;
   startsAt?: number;
   endsAt?: number;
+  /** The whole list: anyone left out is taken off. */
   targetUserIds?: string[];
   channelId?: string;
-}
+  callUpdatesChannel?: string;
+  /** The whole guest list. */
+  externalInvitees?: string[];
+  notifyParticipantsByEmail?: boolean;
+  /** Null turns ringing back on; left out, it stays as it is. */
+  ringNotification?: CallRingNotification | null;
+};
 
-export interface UpdateRecurringSeriesRequest {
+/** Changes to every call in a series; only what is set changes. */
+export type UpdateRecurringSeriesRequest = {
   title?: string;
   recurrenceRule?: string;
   startTime?: string;
@@ -136,7 +145,11 @@ export interface UpdateRecurringSeriesRequest {
   timezone?: string;
   targetUserIds?: string[];
   channelId?: string;
-}
+  callUpdatesChannel?: string;
+  externalInvitees?: string[];
+  notifyParticipantsByEmail?: boolean;
+  ringNotification?: CallRingNotification | null;
+};
 
 export interface ApiErrorResponse {
   error: string;
@@ -554,22 +567,38 @@ class CallServiceWrapper {
   }
 
   /**
-   * Update a single scheduled call instance
-   * Not implemented in base service - placeholder
+   * Update a single scheduled call instance (PATCH /calls/:callId, by its
+   * external id). For a call in a series, only this one changes.
    */
-  async updateScheduledCall(_callId: string, _data: UpdateScheduleCallRequest): Promise<void> {
-    throw new ApiError('Update scheduled call not yet supported', 501, 'NOT_IMPLEMENTED');
+  async updateScheduledCall(callId: string, data: UpdateScheduleCallRequest): Promise<void> {
+    const authToken = await getAuthToken();
+    if (!authToken) {
+      throw new ApiError('Not authenticated', 401, 'UNAUTHORIZED');
+    }
+    const response = await apiRequest<{ success: boolean; error?: string }>(
+      `/calls/${encodeURIComponent(callId)}`,
+      { method: 'PATCH', body: data, token: authToken },
+    );
+    if (!response.success) {
+      throw new ApiError(response.error || 'Failed to update the call', 400, 'API_ERROR');
+    }
   }
 
   /**
-   * Update a recurring call series
-   * Not implemented in base service - placeholder
+   * Update every call in a series (PATCH /calls/series/:seriesId).
    */
-  async updateRecurringSeries(
-    _seriesId: string,
-    _data: UpdateRecurringSeriesRequest,
-  ): Promise<void> {
-    throw new ApiError('Update recurring series not yet supported', 501, 'NOT_IMPLEMENTED');
+  async updateRecurringSeries(seriesId: string, data: UpdateRecurringSeriesRequest): Promise<void> {
+    const authToken = await getAuthToken();
+    if (!authToken) {
+      throw new ApiError('Not authenticated', 401, 'UNAUTHORIZED');
+    }
+    const response = await apiRequest<{ success: boolean; error?: string }>(
+      `/calls/series/${encodeURIComponent(seriesId)}`,
+      { method: 'PATCH', body: data, token: authToken },
+    );
+    if (!response.success) {
+      throw new ApiError(response.error || 'Failed to update the series', 400, 'API_ERROR');
+    }
   }
 
   /**
