@@ -141,8 +141,6 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
     if (md === null) throw new Error('ticketMd: no ticket id');
     return md;
   },
-  descriptionActivity: inputs => JSON.stringify({ field: 'description', oldValue: inputs.oldValue ?? null, newValue: inputs.newValue ?? null }),
-  customFieldActivity: inputs => JSON.stringify({ field: 'customField', ...inputs }),
   jsonText: ({ json, key }) => {
     const texts = JSON.parse(json) as Record<string, unknown>;
     const text = Object.hasOwn(texts, key) ? texts[key] : undefined;

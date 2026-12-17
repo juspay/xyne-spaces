@@ -77,9 +77,8 @@ async function writeTicketCustomFieldActivity(params: TicketCustomFieldActivityP
     return;
   }
 
-  const [row] = await customFieldActivityRows(
-    [{ fieldName, fieldType, oldValue: before, newValue: after, ...(contextName && { contextName }) }],
-    workspaceId,
-  );
+  const [row] = customFieldActivityRows([
+    { fieldName, fieldType, oldValue: before, newValue: after, ...(contextName && { contextName }) },
+  ]);
   await prisma.ticketActivity.create({ data: { ticketId, workspaceId, updatedBy, timestamp, ...row } });
 }

@@ -1,12 +1,11 @@
 /**
- * Custom-field activity rows. A STRING field's text is encrypted at rest, so its row is a
- * CUSTOM_FIELD one whose value is built by compose and sealed as a whole (SEALED_ON_ROW). Every
- * other type's value is stored in plain columns and stays a plain METADATA row.
+ * Custom-field activity rows. A STRING field's text is an UnreadableString, so its row is a
+ * CUSTOM_FIELD one that carries no text: plain `{ field: 'customField', fieldName, change }`,
+ * `change` saying whether the text was set, updated or cleared. Every other type's value is plain
+ * and stays a METADATA row with its old and new values.
  */
 import { ActivityType, FormFieldType } from '@xyne/shared';
-import { customFieldActivityTemplate, type UnreadableString } from '@xyne/spec';
-import { composeBatch } from '@/services/encryption/sealedBuilder';
-import { asSealed } from './descriptionActivity';
+import type { UnreadableString } from '@xyne/spec';
 
 export type CustomFieldChange = {
   fieldName: string;
@@ -18,33 +17,23 @@ export type CustomFieldChange = {
   isAiClassification?: boolean;
 };
 
-const plainValue = ({ fieldName, oldValue, newValue, contextName, isAutomation, isAiClassification }: CustomFieldChange) => ({
-  field: 'customField',
-  fieldName,
-  oldValue,
-  newValue,
-  ...(contextName && { contextName }),
-  ...(isAutomation && { isAutomation }),
-  ...(isAiClassification && { isAiClassification }),
-});
+/** Whether a text has a value: a plain one when not empty, an UnreadableString always. */
+const hasText = (value: string | UnreadableString | null): boolean => value !== null && value !== '';
 
 /** Each change's `activityType` and `value`, in order. */
-export async function customFieldActivityRows(changes: readonly CustomFieldChange[], workspaceId: string) {
-  const texts = changes.filter((change) => change.fieldType === FormFieldType.STRING);
-  const composed = await composeBatch(
-    texts.map(({ fieldType: _, oldValue, newValue, ...facts }) => ({
-      template: customFieldActivityTemplate,
-      inputs: { ...facts, oldValue: asSealed(oldValue), newValue: asSealed(newValue) },
-    })),
-    { workspaceId },
-  );
-  const sealed = new Map(texts.map((change, index) => [change, composed[index]]));
-  return changes.map((change) => {
-    const result = sealed.get(change);
-    if (result) {
-      if (result.unchanged) throw new Error('customFieldActivity: compose returned no value');
-      return { activityType: ActivityType.CUSTOM_FIELD, value: result.value };
+export function customFieldActivityRows(changes: readonly CustomFieldChange[]) {
+  return changes.map(({ fieldName, fieldType, oldValue, newValue, contextName, isAutomation, isAiClassification }) => {
+    const facts = {
+      field: 'customField',
+      fieldName,
+      ...(contextName && { contextName }),
+      ...(isAutomation && { isAutomation }),
+      ...(isAiClassification && { isAiClassification }),
+    };
+    if (fieldType !== FormFieldType.STRING) {
+      return { activityType: ActivityType.METADATA, value: { ...facts, oldValue, newValue } };
     }
-    return { activityType: ActivityType.METADATA, value: plainValue(change) };
+    const change = !hasText(newValue) ? 'cleared' : hasText(oldValue) ? 'updated' : 'set';
+    return { activityType: ActivityType.CUSTOM_FIELD, value: { ...facts, change } };
   });
 }

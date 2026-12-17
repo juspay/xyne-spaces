@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 import type { EncryptedTableConfig } from '@xyne/shared';
-import { SEALED_COLUMNS as CONTRACT_SEALED_COLUMNS, SEALED_ON_ROW as CONTRACT_SEALED_ON_ROW } from '@xyne/spec';
+import { SEALED_COLUMNS as CONTRACT_SEALED_COLUMNS } from '@xyne/spec';
 import { UNREADABLE_COLUMNS } from '@/zero/unreadableColumns';
 
 type Scalars<M extends Prisma.ModelName> = Prisma.TypeMap['model'][M]['payload']['scalars'];
@@ -27,14 +27,6 @@ export const SEALED_COLUMNS = CONTRACT_SEALED_COLUMNS satisfies { readonly [M in
   readonly [M in Exclude<keyof typeof CONTRACT_SEALED_COLUMNS, Prisma.ModelName>]: never;
 };
 
-/**
- * Columns sealed on some rows only, by a value of the same row (@xyne/spec core/columns.ts explains
- * TicketActivity.value). Checked here against the Prisma models.
- */
-export const SEALED_ON_ROW = CONTRACT_SEALED_ON_ROW satisfies {
-  readonly [M in Prisma.ModelName]?: { column: string; when: Readonly<Record<string, readonly string[]>> };
-} & { readonly [M in Exclude<keyof typeof CONTRACT_SEALED_ON_ROW, Prisma.ModelName>]: never };
-
 export type SealedModel = keyof typeof SEALED_COLUMNS;
 export type SealedColumn<M extends SealedModel> = (typeof SEALED_COLUMNS)[M][number];
 
@@ -50,11 +42,9 @@ export function sealedColumnsOf(model: string): ReadonlySet<string> {
   return SEALED_BY_MODEL.get(model) ?? NO_COLUMNS;
 }
 
-/** The columns a write of `model` may carry a box in: the sealed ones and the per-row sealed one. */
+/** The columns a write of `model` may carry a box in: its sealed ones. */
 export function boxableColumnsOf(model: string): ReadonlySet<string> {
-  const onRow = (SEALED_ON_ROW as Partial<Record<string, { column: string }>>)[model];
-  if (!onRow) return sealedColumnsOf(model);
-  return new Set([...sealedColumnsOf(model), onRow.column]);
+  return sealedColumnsOf(model);
 }
 
 const MODEL_BY_TABLE: ReadonlyMap<string, string> = new Map(

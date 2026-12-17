@@ -13,23 +13,19 @@
  */
 import type { Prisma, PrismaClient } from '@prisma/client';
 import type { UnreadableString } from '@xyne/spec';
-import type { SEALED_ON_ROW, SealedColumn, SealedModel } from './sealedColumns';
+import type { SealedColumn, SealedModel } from './sealedColumns';
 import { unreadableReads } from './unreadableLayer';
 
 const applyReads = (client: PrismaClient) => client.$extends(unreadableReads);
 type Extended = ReturnType<typeof applyReads>;
 
 type Key<M extends Prisma.ModelName> = Uncapitalize<M>;
-/** Models with a column sealed on some rows only (SEALED_ON_ROW): writes take a box there too. */
-type OnRowModel = keyof typeof SEALED_ON_ROW;
 /** Every model whose writes take a box somewhere. */
-type BoxModel = SealedModel | OnRowModel;
+type BoxModel = SealedModel;
 type SealedKey = Key<BoxModel>;
 type Delegate<M extends BoxModel> = Extended[Key<M>];
 /** The columns of `M` a write may carry a box in. */
-type BoxColumn<M extends BoxModel> =
-  | (M extends SealedModel ? SealedColumn<M> : never)
-  | (M extends OnRowModel ? (typeof SEALED_ON_ROW)[M]['column'] : never);
+type BoxColumn<M extends BoxModel> = SealedColumn<M>;
 
 /** A write value where the sealed columns `C` also take an `UnreadableString`. */
 type BoxIn<V, C extends PropertyKey> = V extends readonly (infer E)[]

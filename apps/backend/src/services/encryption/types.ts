@@ -554,7 +554,8 @@ export interface EncryptionProvider {
   /** Forget the transit keys registered for these workspace logins and auth sessions (they were revoked). */
   deleteTransitClientKeys(ids: { workspaceAccessIds: string[]; sessionIds: string[] }): Promise<void>;
   encryptBatch(items: EncryptBatchItem[]): Promise<string[]>;
-  decryptBatch(values: string[]): Promise<string[]>;
+  // Disabled 2026-12-17: the backend no longer decrypts (no callers; enc-rust's batch-decrypt route is disabled too).
+  // decryptBatch(values: string[]): Promise<string[]>;
   /**
    * Transit-encrypt the configured plaintext fields of `body` for the client of `caller`.
    * Without a key the body comes back as is when it has nothing to encrypt,

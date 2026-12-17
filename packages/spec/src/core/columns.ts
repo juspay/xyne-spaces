@@ -147,26 +147,3 @@ export const SEALED_COLUMNS = {
   UserPresence: userPresence,
 } as const;
 
-/**
- * TicketActivity.value is plain JSON (status, stage, assignee changes, ...) except on DESCRIPTION
- * and CUSTOM_FIELD (a text custom field) rows, where it is the whole `{ field, oldValue, newValue }`
- * built by compose and encrypted once. Read: that row's `value` comes back as an UnreadableString;
- * write: a box is stored as the value it holds.
- */
-const ticketActivityText = { column: 'value', when: { activityType: ['DESCRIPTION', 'CUSTOM_FIELD'] } } as const;
-
-type OnRowRule = { column: string; when: Readonly<Record<string, readonly string[]>> };
-
-/** Whether `row` is one `rule` seals: each `when` column holds one of its listed values. */
-export const matchesOnRowRule = (rule: Pick<OnRowRule, 'when'>, row: Readonly<Record<string, unknown>>): boolean =>
-  Object.entries(rule.when).every(([field, values]) => values.some(value => value === row[field]));
-
-/** Zero tables with a column unreadable on some rows only, by a value of the same row. */
-export const UNREADABLE_ON_ROW: Readonly<Record<string, OnRowRule>> = {
-  ticket_activities: ticketActivityText,
-};
-
-/** Prisma models with a column sealed on some rows only, by a value of the same row. */
-export const SEALED_ON_ROW = {
-  TicketActivity: ticketActivityText,
-} as const;

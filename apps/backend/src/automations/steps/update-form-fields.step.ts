@@ -72,7 +72,7 @@ export class UpdateFormFieldsStep extends BaseActionStep<
       const workspaceId = context.automation.workspaceId;
       // The fields are already saved: a failure here must not fail the step.
       try {
-        const rows = await customFieldActivityRows(
+        const rows = customFieldActivityRows(
           [...fieldTypes].map(([fieldName, fieldType]) => ({
             fieldName,
             fieldType,
@@ -80,7 +80,6 @@ export class UpdateFormFieldsStep extends BaseActionStep<
             newValue: fieldValueMap.get(fieldName) ?? null,
             isAutomation: true,
           })),
-          workspaceId,
         );
         await prisma.ticketActivity.createMany({
           data: rows.map(row => ({ ticketId, updatedBy: context.automation.createdById, workspaceId, ...row })),

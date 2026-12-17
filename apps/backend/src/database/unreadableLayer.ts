@@ -18,11 +18,11 @@
  * Raw SQL queries are not models and pass through untouched.
  */
 import { Prisma, type PrismaClient } from '@prisma/client';
-import { UnreadableString, matchesOnRowRule } from '@xyne/spec';
+import { UnreadableString } from '@xyne/spec';
 import { unwrapColumns } from '@/zero/unreadableTransaction';
 import { openForPrismaWrite } from '@xyne/spec';
 import { recordApiReadWrapped } from '@/services/otel/apiMetrics';
-import { SEALED_COLUMNS, SEALED_ON_ROW, type SealedColumn, type SealedModel, boxableColumnsOf } from './sealedColumns';
+import { SEALED_COLUMNS, type SealedColumn, type SealedModel, boxableColumnsOf } from './sealedColumns';
 
 type Scalars<M extends Prisma.ModelName> = Prisma.TypeMap['model'][M]['payload']['scalars'];
 
@@ -30,17 +30,7 @@ type Scalars<M extends Prisma.ModelName> = Prisma.TypeMap['model'][M]['payload']
 type Sealed<V> = UnreadableString | Extract<V, null>;
 
 /** The result extension, typed per model so the client's read types change with it. */
-type OnRowHooks = {
-  [M in keyof typeof SEALED_ON_ROW as Uncapitalize<M>]: {
-    [C in (typeof SEALED_ON_ROW)[M]['column']]: {
-      needs: { [K in C | keyof (typeof SEALED_ON_ROW)[M]['when']]: true };
-      compute: (row: { [K in C | keyof (typeof SEALED_ON_ROW)[M]['when']]: Scalars<M>[K & keyof Scalars<M>] }) =>
-        Scalars<M>[C & keyof Scalars<M>] | UnreadableString;
-    };
-  };
-};
-
-type ReadHooks = OnRowHooks & {
+type ReadHooks = {
   [M in SealedModel as Uncapitalize<M>]: {
     [C in SealedColumn<M>]: {
       needs: { [K in C]: true };
@@ -71,20 +61,6 @@ function readHooks(): ReadHooks {
         { needs: { [column]: true }, compute: (row: Record<string, string | null>) => seal(row[column], model, column) },
       ]),
     );
-  }
-  for (const [model, { column, when }] of Object.entries(SEALED_ON_ROW)) {
-    const key = model.charAt(0).toLowerCase() + model.slice(1);
-    hooks[key] = {
-      ...hooks[key],
-      [column]: {
-        needs: { [column]: true, ...Object.fromEntries(Object.keys(when).map((field) => [field, true])) },
-        compute: (row: Record<string, unknown>) => {
-          const sealedRow = matchesOnRowRule({ when }, row);
-          const stored = row[column];
-          return sealedRow && typeof stored === 'string' ? seal(stored, model, column) : stored;
-        },
-      },
-    };
   }
   return hooks as unknown as ReadHooks;
 }

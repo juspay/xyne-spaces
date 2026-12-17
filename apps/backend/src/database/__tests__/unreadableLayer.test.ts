@@ -56,14 +56,14 @@ describe('unreadableLayer: reads', () => {
     expect(messages.map((m) => m.content instanceof UnreadableString)).toEqual([true, true]);
   });
 
-  it('seals an activity value on DESCRIPTION and CUSTOM_FIELD rows only', async () => {
+  it('leaves every activity value plain (it carries no text)', async () => {
     const { db } = client([
-      { activityType: 'DESCRIPTION', value: '{}' },
-      { activityType: 'CUSTOM_FIELD', value: '{}' },
+      { activityType: 'DESCRIPTION', value: { field: 'description' } },
+      { activityType: 'CUSTOM_FIELD', value: { field: 'customField', change: 'updated' } },
       { activityType: 'METADATA', value: { field: 'customField' } },
     ]);
     const activities = await db.ticketActivity.findMany();
-    expect(activities.map((a) => a.value instanceof UnreadableString)).toEqual([true, true, false]);
+    expect(activities.map((a) => a.value instanceof UnreadableString)).toEqual([false, false, false]);
   });
 
   it('seals rows reached through include and nested select', async () => {

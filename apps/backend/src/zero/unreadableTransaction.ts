@@ -13,7 +13,7 @@ import type {
 import { isCiphertextValue } from '@xyne/shared';
 import { UnreadableString, openForZeroWrite, type Door } from '@xyne/spec';
 import type { DerivedSpec, FieldDerived, FieldFacts } from '@xyne/spec';
-import { UNREADABLE_ON_ROW, type UnreadableColumn, unreadableColumnsOf, unreadableOnRowColumn } from './unreadableColumns';
+import { type UnreadableColumn, unreadableColumnsOf } from './unreadableColumns';
 import { recordUnreadableWrapped } from './zeroMetrics';
 import { deriveFactsFor } from '@/services/encryption/facts';
 
@@ -100,12 +100,9 @@ export type UnreadableTransaction = Tx extends infer X
 export type AnyTransaction = Tx | UnreadableTransaction;
 
 /** Wraps `row`'s unreadable columns; adds each column it wrapped to `wrappedColumns`. */
-function wrapRow(table: string, tableColumns: readonly string[], row: unknown, wrappedColumns: string[]): unknown {
+function wrapRow(table: string, columns: readonly string[], row: unknown, wrappedColumns: string[]): unknown {
   if (!row || typeof row !== 'object') return row;
   const record = row as Record<string, unknown>;
-  // A column unreadable on this row only (UNREADABLE_ON_ROW): wrapped like the listed ones.
-  const onRow = unreadableOnRowColumn(table, record);
-  const columns = onRow ? [...tableColumns, onRow] : tableColumns;
   for (const [column, value] of Object.entries(record)) {
     // Ciphertext in a column not listed: the list is behind the database. Fail here, not
     // later where the value would be used as text.
@@ -165,8 +162,7 @@ function nestedUnreadablePath(value: unknown, path: string, seen = new Set<objec
  * paths that save through conversationService (the Xyne Apps bot messages).
  */
 export function unwrapForWrite(table: string, value: unknown): unknown {
-  const onRow = UNREADABLE_ON_ROW[table]?.column;
-  return unwrapColumns(table, new Set(onRow ? [...unreadableColumnsOf(table), onRow] : unreadableColumnsOf(table)), value, openForZeroWrite);
+  return unwrapColumns(table, new Set(unreadableColumnsOf(table)), value, openForZeroWrite);
 }
 
 /**

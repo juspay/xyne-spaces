@@ -545,7 +545,7 @@ export class EmailClassificationService {
     // has overwritten it. Mirrors the shape used by the UPDATE_FORM_FIELDS automation step.
     if (changes.length > 0 && opts.actorId) {
       try {
-        const rows = await customFieldActivityRows(changes, ticket.workspaceId);
+        const rows = customFieldActivityRows(changes);
         await db.ticketActivity.createMany({
           data: rows.map(row => ({ ticketId, workspaceId: ticket.workspaceId, updatedBy: opts.actorId as string, ...row })),
         });
