@@ -77,7 +77,6 @@ export const DeskSettings: React.FC<DeskSettingsProps> = ({ open, onClose, chann
   const [activeTab, setActiveTab] = useState<TabId>('inbox');
   const [activeAIFeaturesSubTab, setActiveAIFeaturesSubTab] =
     useState<AIFeaturesSubTabId>('ai-draft');
-  useState<AIFeaturesSubTabId>('attribution');
   const [signatures] = useCachedQuery(queries.userEmailSignatures());
   // The audit-log API is ANALYTICS-admin only; hide the tab rather than show a dead error.
   const canViewHistory = useCanViewAnalytics();
@@ -94,12 +93,30 @@ export const DeskSettings: React.FC<DeskSettingsProps> = ({ open, onClose, chann
     cancel,
     sendAsAliasError,
     classificationConfigError,
+    setAiFeatureConfig,
   } = form;
   const saveBlockedReason = sendAsAliasError ?? classificationConfigError;
   const effectiveAIFeaturesSubTab =
     !form.autoAIDraft && activeAIFeaturesSubTab === 'knowledge'
       ? 'ai-draft'
       : activeAIFeaturesSubTab;
+
+  // A Configure screen (priority / classification / tags) is form-level state, so leave it
+  // whenever the user navigates — otherwise the next tab keeps rendering the old screen.
+  const selectTab = useCallback(
+    (tabId: TabId) => {
+      setAiFeatureConfig('none');
+      setActiveTab(tabId);
+    },
+    [setAiFeatureConfig],
+  );
+  const selectAIFeaturesSubTab = useCallback(
+    (subTabId: AIFeaturesSubTabId) => {
+      setAiFeatureConfig('none');
+      setActiveAIFeaturesSubTab(subTabId);
+    },
+    [setAiFeatureConfig],
+  );
 
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
   const requestClose = useCallback(() => {
@@ -169,7 +186,7 @@ export const DeskSettings: React.FC<DeskSettingsProps> = ({ open, onClose, chann
                         <button
                           type='button'
                           aria-current={isActive ? 'true' : undefined}
-                          onClick={() => setActiveTab(tab.id)}
+                          onClick={() => selectTab(tab.id)}
                           className={cn(
                             'flex items-center gap-2 px-3 py-2 rounded-[10px] text-sm font-[550] leading-[1.2] tracking-[-0.1px] transition-colors text-left',
                             isActive
@@ -192,7 +209,7 @@ export const DeskSettings: React.FC<DeskSettingsProps> = ({ open, onClose, chann
                                 <button
                                   key={subTab.id}
                                   type='button'
-                                  onClick={() => setActiveAIFeaturesSubTab(subTab.id)}
+                                  onClick={() => selectAIFeaturesSubTab(subTab.id)}
                                   className={cn(
                                     'px-3 py-1.5 rounded-[8px] text-sm leading-[1.2] tracking-[-0.1px] transition-colors text-left',
                                     isSubActive

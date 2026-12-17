@@ -154,7 +154,7 @@ export class EmailClassificationService {
       const decideOptions = { agentsConfig: cacConfig, evaluate };
 
       // Category and priority in parallel. A category failure fails classification; a
-      // priority failure only leaves priority unset, as classifyPriority does.
+      // priority failure only leaves priority unset.
       const categoryPromise = config.classificationEnabled
         ? this.categoryTask(config, input).then((task) => decide(task, decideOptions))
         : Promise.resolve(null);
@@ -203,50 +203,23 @@ export class EmailClassificationService {
   }
 
   /**
-   * Run priority classification on an email.
-   * Uses the channel's custom prompt if available, otherwise uses default prompt.
+   * The settings-page priority preview: the same priorityTask and decide() as `classify`
+   * (primary engine per CAC, LLM fallback), without queueing an evaluation. Null when the
+   * channel has no classification config; `result` is null when no engine gave an answer.
+   * Throws what decide throws (the LLM's own failure when it was the live engine).
    */
-  async classifyPriority(
+  async previewPriority(
     channelId: string,
     emailSubject: string,
     emailBody: string,
-    customPrompt: UnreadableString | null | undefined,
-    modelName: string,
-    ownerUserId?: string | null,
-    /** The desk's workspace: the custom prompt is sealed under its keys. */
-    workspaceId?: string,
-  ): Promise<PriorityClassificationResult | null> {
-    logger.info('[PriorityClassification] classifyPriority STARTED', {
-      channelId,
-      hasCustomPrompt: !!customPrompt,
-      modelName,
-    });
+  ): Promise<{ result: PriorityClassificationResult | null } | null> {
+    const config = await this.repo.findConfigByChannelId(channelId);
+    if (!config) return null;
 
-    try {
-      const prompt = await this.buildPriorityPrompt(customPrompt, emailSubject, emailBody, workspaceId);
-
-      logger.info('[PriorityClassification] Prompt prepared', {
-        isCustomPrompt: !!customPrompt,
-      });
-
-      const { output } = await this.runPriorityClassificationAgent(prompt, modelName, ownerUserId, workspaceId);
-      const result = this.parsePriorityOutput(output);
-      logger.info('[PriorityClassification] parsePriorityOutput completed', {
-        hasResult: !!result,
-        result: result ? {
-          priority: result.priority,
-          confidence: result.confidence,
-        } : null,
-      });
-      
-      return result;
-    } catch (error) {
-      logger.error('[PriorityClassification] ERROR in classifyPriority', {
-        channelId,
-        error: error instanceof Error ? error.message : error,
-      });
-      return null;
-    }
+    const agentsConfig = await AgentsConfig.fetch();
+    const input: TaskInput = { channelId, emailSubject, emailBody, modelName: agentsConfig.classificationModelName };
+    const task = await this.priorityTask(config, input);
+    return { result: await decide(task, { agentsConfig, evaluate: false }) };
   }
 
   /**

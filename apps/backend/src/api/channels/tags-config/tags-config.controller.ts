@@ -7,7 +7,9 @@ import { EmailClassificationRepository } from '@/database/repositories/emailClas
 import { type AccessCheck, ContractError, controller } from '@/framework/api';
 import { DESK_EMAIL_SOURCE_TYPE, DEFAULT_DESK_EMAIL_CONFIG, deskEmailConfigKey, invalidateTagConfigCache, tagService } from '@/tags';
 import { TagsConfigShapeSchema } from '@/tags';
-import { generateLlmTags } from '@/tags/generators/llm';
+import { generateTagsForContext } from '@/tags/generate';
+import { formatDeskEmailContext } from '@/tags/deskEmail';
+import { logger } from '@/utils/logger';
 import { tagRepository } from '@/database/repositories/tagRepository';
 import { canViewDeskInsights } from '@/utils/channelMembership';
 import { internal } from '../../settings.helpers';
@@ -83,7 +85,29 @@ export const updateChannelTagsConfig = controller(
 );
 const invalidRequest = (issues: z.core.$ZodIssue[]) => new ContractError(400, { error: issues[0]?.message ?? 'Invalid request' });
 
-/** POST /channels/:channelId/tags-config/preview: the desk's LLM categories run on a sample email; nothing is stored. */
+/**
+ * A user-facing reason for a failed preview. The real error is logged in full; only causes the
+ * caller can act on are named, so internal details (keys, hosts) never reach the response.
+ */
+function previewFailureMessage(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  if (message.includes('No active DEFAULT LiteLLM service account credential')) {
+    return 'Tag generation preview failed: no LLM credential is configured for this workspace';
+  }
+  if (message.startsWith('LLM tag output parse failed')) {
+    return 'Tag generation preview failed: the model returned an unreadable answer, please try again';
+  }
+  if (message.startsWith('LLM tag generation failed')) {
+    return 'Tag generation preview failed: the model could not be reached or timed out, please try again';
+  }
+  return 'Tag generation preview failed';
+}
+
+/**
+ * POST /channels/:channelId/tags-config/preview: the desk's categories run on a sample email
+ * through the live path (same context format, engine selection and Jev→LLM fallback); nothing
+ * is stored.
+ */
 export const previewChannelTagGeneration = controller(
   api.channels.tagsConfig.preview,
   { checks: { tags: deskTagsAccess({ manage: false }) }, invalidRequest },
@@ -91,15 +115,23 @@ export const previewChannelTagGeneration = controller(
     try {
       const configRow = await tagService.getConfig(deskEmailConfigKey(params.channelId));
       const parsed = configRow ? TagsConfigShapeSchema.safeParse(configRow.config) : null;
-      const allCategories = parsed?.success ? parsed.data.categories : DEFAULT_DESK_EMAIL_CONFIG.categories;
-      // Manual categories are skip-listed in the pipeline, so only LLM ones produce output.
-      const llmCategories = Object.fromEntries(Object.entries(allCategories).filter(([, cfg]) => cfg.method === 'llm'));
-      if (Object.keys(llmCategories).length === 0) return { tags: [] };
+      const categories = parsed?.success ? parsed.data.categories : DEFAULT_DESK_EMAIL_CONFIG.categories;
 
-      const tags = await generateLlmTags(`Subject: ${body.subject}\n\n${body.body}`, llmCategories, access.tags.workspaceId);
+      const { tags, engine, llmCategories } = await generateTagsForContext({
+        // A single sample email is the thread's [Latest email], as in a live context.
+        context: formatDeskEmailContext(body.subject, [{ body: body.body }]),
+        categories,
+        sourceType: DESK_EMAIL_SOURCE_TYPE,
+        workspaceId: access.tags.workspaceId,
+        meta: { jobId: 'preview', sourceId: `preview:${params.channelId}` },
+        mode: 'preview',
+      });
+      logger.info('[DESK-TAGS-CONFIG] preview generated', { channelId: params.channelId, engine, llmCategories, count: tags.length });
       return { tags };
     } catch (error) {
-      throw internal(error, '[DESK-TAGS-CONFIG] previewTagGeneration failed', { error: 'Tag generation preview failed' });
+      throw internal(error, `[DESK-TAGS-CONFIG] previewTagGeneration failed for channel ${params.channelId}`, {
+        error: previewFailureMessage(error),
+      });
     }
   },
 );
