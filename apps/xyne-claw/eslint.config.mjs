@@ -25,7 +25,8 @@ export default [
           // A raw HTTP client under another name skips the fetch rules below (an import is a
           // local binding, not the global). undici's Agent/EnvHttpProxyAgent stay allowed.
           paths: [
-            { name: "undici", importNames: ["fetch", "request", "stream", "pipeline"], message: SSRF_SAFE_FETCH_MESSAGE },
+            { name: "undici", importNames: ["fetch", "request", "stream", "pipeline", "Client", "Pool"], message: SSRF_SAFE_FETCH_MESSAGE },
+            ...["http", "https", "node:http", "node:https"].map((name) => ({ name, importNames: ["request", "get", "default"], message: SSRF_SAFE_FETCH_MESSAGE })),
             { name: "node-fetch", message: SSRF_SAFE_FETCH_MESSAGE },
             { name: "axios", message: SSRF_SAFE_FETCH_MESSAGE },
           ],

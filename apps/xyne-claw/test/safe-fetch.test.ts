@@ -5,9 +5,16 @@ vi.hoisted(() => {
   process.env["LITELLM_URL"] = "http://litellm.local";
 });
 const dns = vi.hoisted(() => ({ address: "93.184.216.34" }));
-vi.mock("node:dns/promises", () => ({ lookup: async () => [{ address: dns.address, family: 4 }] }));
+vi.mock("node:dns/promises", () => ({
+  lookup: async () => {
+    if (!dns.address) throw new Error("ENOTFOUND");
+    return [{ address: dns.address, family: 4 }];
+  },
+}));
 
-const { callbackFetch, internalFetch, providerFetch, publicFetch, registerInternalOrigin } = await import("../src/safe-fetch.js");
+const { callbackFetch, gatewayFetch, internalFetch, providerFetch, publicFetch, registerInternalOrigin } = await import("../src/safe-fetch.js");
+
+const redirect = (location: string, status = 307) => new Response(null, { status, headers: { location } });
 
 beforeEach(() => {
   dns.address = "93.184.216.34";
@@ -24,6 +31,27 @@ describe("outbound fetches name what they call", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
     await expect(internalFetch("http://169.254.169.254/latest")).rejects.toMatchObject({ code: "not-config-origin" });
     await expect(internalFetch("https://example.com/")).rejects.toMatchObject({ code: "not-config-origin" });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("internalFetch follows a redirect only to a configured service", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(redirect("http://auth.local/next")).mockResolvedValueOnce(new Response("ok"));
+    await internalFetch("http://litellm.local/a", { method: "POST", headers: { Authorization: "Bearer t", "Content-Type": "application/json" }, body: "{}" });
+    const [url, init] = vi.mocked(fetch).mock.calls[1]!;
+    expect(url).toBe("http://auth.local/next");
+    // Another origin: the token does not follow.
+    expect(new Headers((init as RequestInit).headers).get("authorization")).toBeNull();
+    expect(new Headers((init as RequestInit).headers).get("content-type")).toBe("application/json");
+
+    vi.mocked(fetch).mockClear();
+    vi.mocked(fetch).mockResolvedValueOnce(redirect("http://169.254.169.254/latest"));
+    await expect(internalFetch("http://litellm.local/a")).rejects.toMatchObject({ code: "not-config-origin" });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("gatewayFetch calls the model gateway and no other configured service", async () => {
+    await gatewayFetch("http://litellm.local/v1/chat/completions", { method: "POST" });
+    await expect(gatewayFetch("http://auth.local/claw/api/v1/internal/x", { method: "POST" })).rejects.toMatchObject({ code: "not-config-origin" });
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
@@ -61,5 +89,28 @@ describe("outbound fetches name what they call", () => {
     const init = vi.mocked(fetch).mock.calls[0]![1] as RequestInit & { dispatcher?: unknown };
     expect(init.redirect).toBe("manual");
     expect(init.dispatcher).toBeUndefined();
+  });
+
+  it("publicFetch behind an egress proxy follows a redirect and checks each hop", async () => {
+    vi.stubEnv("HTTPS_PROXY", "http://proxy.local:3128");
+    vi.mocked(fetch).mockResolvedValueOnce(redirect("https://api.byo.test/v1")).mockResolvedValueOnce(new Response("ok"));
+    const res = await publicFetch("https://byo.test/v1", { method: "POST", body: "{}" });
+    expect(res.status).toBe(200);
+    expect((vi.mocked(fetch).mock.calls[1]![1] as RequestInit).method).toBe("POST");
+
+    vi.mocked(fetch).mockClear();
+    vi.mocked(fetch).mockResolvedValueOnce(redirect("https://10.0.0.5/v1"));
+    await expect(publicFetch("https://byo.test/v1", { method: "POST" })).rejects.toMatchObject({ code: "blocked-address" });
+    vi.mocked(fetch).mockResolvedValueOnce(redirect("http://byo.test/v1"));
+    await expect(publicFetch("https://byo.test/v1", { method: "POST" })).rejects.toMatchObject({ code: "blocked-scheme" });
+  });
+
+  it("publicFetch behind an egress proxy still sends when the pod cannot resolve the name", async () => {
+    vi.stubEnv("HTTPS_PROXY", "http://proxy.local:3128");
+    dns.address = "";
+    await publicFetch("https://byo.test/v1", { method: "POST" });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await expect(publicFetch("https://169.254.169.254/v1")).rejects.toMatchObject({ code: "blocked-address" });
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 });
