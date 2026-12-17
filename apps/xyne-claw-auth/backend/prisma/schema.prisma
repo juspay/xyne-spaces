@@ -3030,6 +3030,7 @@ model SandboxRepoConfig {
 }
 
 /// Xyne Colleague's prompts (one row, id "default"), edited by claw admins. A null prompt means the worker's built-in one.
+// workspace-check:ignore — intentionally global: one platform-wide row for the Xyne Colleague worker, edited only by CLAW_ADMIN; holds prompt text, no tenant data.
 model XyneColleagueConfig {
   id              String   @id @default("default")
   voicePrompt     String? // the voice model's persona (the realtime session's instructions); the worker appends today's date and the call so far
