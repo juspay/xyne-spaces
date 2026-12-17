@@ -318,7 +318,8 @@ export type TransitCaller = {
    * a call (PROXY_RECORDING_CLIENT_KEYS), the transcription agent (PROXY_TRANSCRIPTION_CLIENT_KEYS),
    * the voice agent, Xyne Colleague (PROXY_VOICE_AGENT_CLIENT_KEYS), Claw's data plane for a
    * Claw agent's token that asks (claw/agentApps.ts), or the Vespa encryption gateway as the
-   * recipient of index documents (PROXY_VESPA_GATEWAY_CLIENT_KEYS; `transformResponse`).
+   * recipient of index documents (PROXY_VESPA_GATEWAY_CLIENT_KEYS; `transformResponse`, and
+   * `transformRequest` with operation vespaGateway.twins for the twins it seals back).
    * The encryption service then uses its apps server keys and the key pinned for this role and
    * version, and refuses an `authToken` alongside it.
    */
