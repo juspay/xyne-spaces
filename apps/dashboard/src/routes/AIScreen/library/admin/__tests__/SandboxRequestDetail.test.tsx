@@ -1,0 +1,347 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
+
+// the test run turns JSX into React.createElement, and the component has no React of its own in scope
+vi.stubGlobal('React', React);
+vi.mock('@/components/ui/Badge', () => ({ Badge: () => null }));
+vi.mock('@/services/claw/clawRequest', () => ({
+  clawErrorText: () => '',
+  clawApiRequest: () => Promise.reject(new Error('TEST ONLY: no call here')),
+}));
+// the service itself, so that what is drawn and what may be approved come from the same code
+vi.mock('@/services/claw/sandboxEnvironmentRequestsService', async () => {
+  vi.doMock('../../../../../services/claw/clawRequest', () => ({
+    CLAW_API_BASE: '/claw',
+    ClawApiError: class extends Error {},
+    clawErrorText: () => '',
+    clawApiRequest: () => Promise.reject(new Error('TEST ONLY: no call here')),
+  }));
+  vi.doMock('../../../../../services/claw/clawDevice', () => ({}));
+  vi.doMock('../../../../../services/claw/gitOrgTokenKey', () => ({ GIT_ORG_TOKEN_KEY: null }));
+  return import('../../../../../services/claw/sandboxEnvironmentRequestsService');
+});
+
+import { SandboxRequestDetail } from '../components/SandboxRequestDetail';
+import { sandboxEnvironmentRequestKey } from '../hooks/adminQueryKeys';
+
+const ORG = 'github.com/acme';
+const HASH = 'ab'.repeat(32);
+
+/** The text of the page, its tags left out. */
+const textOf = (page: string): string =>
+  page
+    .replace(/<[^>]+>/g, '')
+    .replaceAll('&quot;', '"')
+    .replaceAll('&#x27;', "'")
+    .replaceAll('&gt;', '>')
+    .replaceAll('&amp;', '&');
+
+/**
+ * What the approver sees of a request. `stored`: how the check of the stored profile ended, null while it runs.
+ */
+function drawn(detail: Record<string, unknown>, stored: boolean | null = true): string {
+  const client = new QueryClient();
+  client.setQueryData(sandboxEnvironmentRequestKey('req-1'), {
+    id: 'req-1',
+    name: 'acme-web',
+    requestedBy: { id: 'asker-id', name: 'Asha Example', email: null },
+    orgTokens: {},
+    orgs: [],
+    edit: null,
+    preview: null,
+    alreadyApproved: false,
+    warnings: null,
+    ...detail,
+  });
+  const edit = detail['edit'] as { before?: unknown; proposal?: { baseHash: string } } | undefined;
+  if (stored !== null && edit?.before) {
+    client.setQueryData(
+      [...sandboxEnvironmentRequestKey('req-1'), 'stored', edit.proposal?.baseHash, edit.before],
+      stored,
+    );
+  }
+  return renderToStaticMarkup(
+    <QueryClientProvider client={client}>
+      <SandboxRequestDetail userId='admin' requestId='req-1' onShown={() => {}} />
+    </QueryClientProvider>,
+  );
+}
+
+const warnings = {
+  isNew: null,
+  requester: { place: null, otherPending: 0, approvedBefore: 0 },
+  workspace: null,
+};
+const steps = Array.from({ length: 40 }, (_, index) => ({
+  type: 'run',
+  label: `step-${index + 1};`,
+  cmd: 'true',
+}));
+const fields = {
+  name: 'acme-web',
+  displayName: 'Acme web',
+  description: 'The web app.',
+  workspaceId: 'ws_1',
+  repos: [
+    { url: 'https://github.com/acme/web.git', branch: 'main' },
+    { url: 'https://github.com/acme/lib.git', branch: 'v2', folder: 'common' },
+  ],
+  image: 'golden',
+  diskSize: '60Gi',
+  resources: 'standard',
+  warmCount: 1,
+  ports: { web: 3000 },
+  network: 'none',
+  env: [{ name: 'APP_MODE', value: 'test' }],
+  steps,
+  extraBuildCommands: Array.from({ length: 40 }, (_, index) => `build-${index + 1};`).join('\n'),
+};
+const orgs = [{ org: ORG, state: 'has-token' }];
+const environment = (
+  change: Record<string, unknown> = {},
+  rest: Record<string, unknown> = {},
+): Record<string, unknown> => ({
+  kind: 'environment',
+  workspaceId: 'ws_1',
+  fields: { ...fields, ...change },
+  orgs,
+  warnings,
+  ...rest,
+});
+const before = { name: 'Web', steps: [] as unknown[] };
+const edited = (
+  config: Record<string, unknown>,
+  inEdit: Record<string, unknown> = {},
+  rest: Record<string, unknown> = {},
+): Record<string, unknown> => ({
+  kind: 'profile-edit',
+  name: 'web',
+  fields: {},
+  edit: {
+    proposal: { key: 'web', baseHash: '0'.repeat(64), config, requestedBy: 'asker-id' },
+    before,
+    workspaceId: 'ws_1',
+    problems: [],
+    ...inEdit,
+  },
+  warnings,
+  ...rest,
+});
+const files = [{ path: 'acme-web/one.yaml', content: 'one\n'.repeat(200), sha256: '' }];
+/** A box with an edge of its own: what is below it is out of sight, and on a Mac nothing says so. */
+const HIDES = /max-h-|overflow-(?:auto|y-auto|hidden|scroll)|line-clamp|truncate/;
+
+describe('what an approver reads before approving', () => {
+  it.each([1, 8, 60])('draws every one of %i lines to check, as many as the title says', count => {
+    const page = drawn(
+      environment({
+        steps: [],
+        extraBuildCommands: Array.from(
+          { length: count },
+          (_, index) => `eval line-to-check-${index + 1};`,
+        ).join('\n'),
+      }),
+    );
+    expect(page).toContain(count === 1 ? 'Check this line' : `Check these ${count} lines`);
+    // once in the list to check, once in the commands themselves
+    expect(page.match(/line-to-check-\d+;/g)).toHaveLength(count * 2);
+    expect(page).not.toMatch(HIDES);
+  });
+
+  it('hides no boot step, build command or line of a file below an edge, or in a closed row', () => {
+    const preview = { ok: true, fingerprint: 'ab'.repeat(32), files };
+    const page = drawn(environment({}, { preview }));
+    expect(page.match(/step-\d+;/g)).toHaveLength(40);
+    expect(page.match(/build-\d+;/g)).toHaveLength(40);
+    expect(page.match(/one\n/g)).toHaveLength(200);
+    expect(page).not.toMatch(HIDES);
+    expect(page).toContain('<details open=""');
+  });
+
+  it("hides nothing of a profile's change", () => {
+    const page = drawn(
+      edited({ name: 'Web', steps: steps.map(step => ({ ...step, cmd: 'eval x' })) }),
+    );
+    expect(page).toContain('Check these 40 lines');
+    expect(page.match(/step-\d+;/g)).toHaveLength(80);
+    expect(page).not.toMatch(HIDES);
+  });
+
+  it('draws every setting of an environment, whoever asked and what it is called', () => {
+    const page = textOf(
+      drawn(environment({ sessionTimeoutMs: 5_400_000, idleTimeoutMs: 60_000, warmCount: 7 })),
+    );
+    for (const text of [
+      'acme-web',
+      'Acme web',
+      'The web app.',
+      'ws_1',
+      'golden',
+      '60Gi',
+      'standard',
+      '7 kept ready',
+      'web 3000',
+      'No websites',
+      'https://github.com/acme/web.git @ main',
+      'https://github.com/acme/lib.git @ v2 → common',
+      'APP_MODE=test',
+      '90 minutes',
+      '1 minute',
+      ORG,
+      'Asha Example',
+      'asker-id',
+      'req-1',
+    ])
+      expect(page).toContain(text);
+    expect(page).not.toContain('Platform default');
+    const unset = textOf(drawn(environment()));
+    expect(unset.match(/Platform default/g)).toHaveLength(2);
+    expect(unset).toMatch(
+      /Session timeout[^:]*Platform default.*Idle timeout[^:]*Platform default/,
+    );
+    expect(textOf(drawn(environment({ idleTimeoutMs: 1 })))).toContain('1 ms');
+  });
+
+  it('draws the settings as they came when one is odd, missing or unknown, and says it cannot be approved', () => {
+    const { steps: _gone, ...missing } = fields;
+    for (const [change, text] of [
+      [{ fields: { ...fields, hooks: 'secret-hook' } }, 'secret-hook'],
+      [
+        { fields: { ...fields, steps: [{ type: 'services', cmd: 'x', healthCheck: 'y-check' }] } },
+        'y-check',
+      ],
+      [{ fields: missing }, 'steps: is missing'],
+      [{ fields: { ...fields, ports: null } }, 'ports'],
+      [{ fields: null }, 'null'],
+    ] as const) {
+      const page = textOf(drawn(environment({}, change)));
+      expect(page).toContain(text);
+      expect(page).toContain('This request cannot be approved as it stands');
+    }
+  });
+
+  it('writes a character nobody would see as its number', () => {
+    const preview = {
+      ok: true,
+      fingerprint: 'f',
+      files: [{ path: 'a\u200b.yaml', content: 'x\u{e0041}y', sha256: '' }],
+    };
+    const page = textOf(drawn(environment({ description: 'a\u00adb' }, { preview })));
+    for (const text of ['a[U+00AD]b', 'a[U+200B].yaml', 'x[U+E0041]y'])
+      expect(page).toContain(text);
+    expect(textOf(drawn(edited({ ...before, name: 'We\u3164b' })))).toContain('We[U+3164]b');
+  });
+
+  it('gives no line of a value the look of another field, variable or step', () => {
+    const page = textOf(
+      drawn(
+        environment({
+          steps: [{ type: 'run', label: 'a', cmd: 'one\n     cwd: /fake\n2. services', cwd: '' }],
+          env: [{ name: 'A', value: 'x\nB=y' }],
+        }),
+      ),
+    );
+    expect(page).toContain(
+      'cmd: one\n     |      cwd: /fake\n     | 2. services\n     cwd: (empty)',
+    );
+    expect(page).toContain('A=x\n     | B=y');
+  });
+
+  it('draws both files under one path, and all of a step whatever is in it', () => {
+    const twice = ['first-text', 'second-text'].map(content => ({
+      path: 'same.yaml',
+      content,
+      sha256: '',
+    }));
+    const page = textOf(
+      drawn(environment({}, { preview: { ok: true, fingerprint: 'f', files: twice } })),
+    );
+    expect(page).toContain('first-text');
+    expect(page).toContain('second-text');
+    const odd = [
+      { type: 'run', cmd: '', packages: ['a b', 'c'], more: { deep: 1 } },
+      'text',
+      { type: 3 },
+    ];
+    const change = textOf(drawn(edited({ name: 'Web', steps: odd })));
+    for (const text of [
+      'cmd: (empty)',
+      'packages: ["a b","c"]',
+      'more: {"deep":1}',
+      '2. "text"',
+      'type: 3',
+    ]) {
+      expect(change).toContain(text);
+    }
+  });
+
+  it('takes the git orgs and their new tokens from what is approved, not from the list beside it', () => {
+    const orgTokens = { [ORG]: HASH };
+    for (const listed of [[], null, orgs, [{ org: 'github.com/other', state: 'has-token' }]]) {
+      const page = textOf(drawn(environment({ orgTokens }, { orgTokens, orgs: listed })));
+      expect(page).toContain(`${ORG} · a new token comes with this request`);
+      expect(page).toContain(HASH);
+      expect(page).not.toContain('github.com/other');
+    }
+    const added = {
+      name: 'x',
+      url: 'https://github.com/else/x.git',
+      defaultBranch: 'main',
+      workDir: '/workspace/x',
+    };
+    const page = textOf(
+      drawn(edited({ ...before, auxRepos: [added] }, {}, { orgTokens, orgs: [] })),
+    );
+    expect(page).toContain('github.com/else · could not see');
+    expect(page).toContain(`${ORG} · a new token comes with this request`);
+  });
+
+  it('says that hints are missing, and still finds the commands to check itself', () => {
+    const page = textOf(drawn(environment({ extraBuildCommands: 'eval x' }, { warnings: null })));
+    expect(page).toContain('Some hints are missing');
+    expect(page).toContain('Check this line');
+    expect(page).toContain('asker-id');
+    expect(textOf(drawn(edited({ ...before, name: 'x' }, {}, { warnings: null })))).toContain(
+      'Some hints are missing',
+    );
+    expect(textOf(drawn(environment()))).toContain('what is new is not marked');
+  });
+
+  it('says that a change that cannot be shown cannot be approved', () => {
+    for (const inEdit of [{ before: null }, { proposal: null }]) {
+      expect(textOf(drawn(edited({ name: 'x' }, inEdit)))).toContain('cannot be shown');
+    }
+    expect(textOf(drawn({ ...edited({}), edit: null }))).toContain('cannot be shown');
+  });
+
+  it('draws the whole new profile when "Now" is not the stored one, with every step of it to check', () => {
+    const now = { name: 'Web', steps: [{ type: 'run', label: 'a', cmd: 'eval hidden-in-now' }] };
+    const change = edited({ ...now, name: 'x' }, { before: now });
+    const page = textOf(drawn(change, false));
+    expect(page).toContain('not exactly the stored profile');
+    expect(page).toContain('Check this line');
+    expect(page.match(/hidden-in-now/g)?.length).toBeGreaterThanOrEqual(2);
+    expect(textOf(drawn(change, true))).not.toContain('hidden-in-now');
+    const waiting = textOf(drawn(change, null));
+    expect(waiting).toContain('Checking the stored profile');
+    expect(waiting).not.toContain('After approval');
+  });
+
+  it("draws an org's new token with its box, and says so when it is more than that", () => {
+    const token = {
+      kind: 'org-token',
+      name: ORG,
+      orgTokens: { [ORG]: HASH },
+      fields: { replaceOrgToken: ORG, boxHash: HASH },
+      warnings,
+    };
+    const page = textOf(drawn(token));
+    expect(page).toContain(`New git token for GitHub org ${ORG}`);
+    expect(page).toContain(HASH);
+    expect(
+      textOf(drawn({ ...token, orgTokens: { ...token.orgTokens, 'github.com/b': HASH } })),
+    ).toContain('cannot be shown');
+  });
+});

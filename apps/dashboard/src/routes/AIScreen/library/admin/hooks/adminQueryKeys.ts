@@ -38,6 +38,45 @@ export const auditAgentOptionsKey = (userId: string): unknown[] => [
 
 export const mcpPublishKey = (): unknown[] => ['claw-admin-mcp-publish'];
 
+export const sandboxEnvironmentRequestsPrefix = (): unknown[] => [
+  'claw-admin-sandbox-environment-requests',
+];
+
+export const sandboxEnvironmentRequestsKey = (status: string): unknown[] => [
+  'claw-admin-sandbox-environment-requests',
+  status,
+];
+
+export const sandboxEnvironmentRequestKey = (requestId: string): unknown[] => [
+  'claw-admin-sandbox-environment-requests',
+  'detail',
+  requestId,
+];
+
+/** Under the requests' prefix: a request sent, approved or rejected changes which orgs have a token. */
+export const sandboxOrgTokensKey = (): unknown[] => [
+  'claw-admin-sandbox-environment-requests',
+  'org-tokens',
+];
+
+export const sandboxOrgsKey = (repos: string, forEdit: boolean): unknown[] => [
+  'claw-admin-sandbox-environment-requests',
+  'orgs',
+  forEdit,
+  repos,
+];
+
+/** A profile as its change starts from; a request sent or approved changes it. */
+export const sandboxProfileToEditKey = (key: string): unknown[] => [
+  'claw-admin-sandbox-environment-requests',
+  'profile',
+  key,
+];
+
+export const sandboxEnvironmentOptionsKey = (): unknown[] => [
+  'claw-admin-sandbox-environment-options',
+];
+
 export const mcpEditKey = (): unknown[] => ['claw-admin-mcp-edit'];
 
 export const workflowRequestsKey = (scope: AdminOrgScope): unknown[] => [

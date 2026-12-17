@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState, type ReactElement, type ReactNode } fro
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
+import { Box } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
 import {
   Bot,
@@ -35,6 +36,15 @@ import {
   rejectWorkflowGlobalRequest,
 } from '@/services/claw/clawAdminService';
 import { listMcpServers } from '@/services/claw/clawMcpService';
+import {
+  approveSandboxEnvironmentRequest,
+  listSandboxEnvironmentRequests,
+  OWN_SANDBOX_REQUEST_TEXT,
+  sandboxAdminActionErrorText,
+  personLabel,
+  rejectSandboxEnvironmentRequest,
+  type SandboxEnvironmentRequestDetail,
+} from '@/services/claw/sandboxEnvironmentRequestsService';
 import { getClawAgentDetail, getClawUser } from '@/services/claw/clawAuthAgentsService';
 import type {
   AdminOrgScope,
@@ -46,23 +56,32 @@ import { OrgBadge } from './components/AdminTable';
 import { FilterSelect } from './components/FilterSelect';
 import { TabMessage } from './components/TabMessage';
 import { RegistrationFlowDialog } from './components/RegistrationFlowDialog';
+import { SANDBOX_PROFILES_KEY } from '../../environments/useSandboxProfiles';
+import { SandboxRequestDetail } from './components/SandboxRequestDetail';
 import {
   adminAgentsPrefix,
   mcpEditKey,
   mcpPublishKey,
   pendingRequestsKey,
   pendingRequestsPrefix,
+  sandboxEnvironmentRequestsKey,
+  sandboxEnvironmentRequestsPrefix,
   workflowRequestsKey,
 } from './hooks/adminQueryKeys';
 import { clawAgentDetailKey } from '@/hooks/useClawAgentDetail';
 import { orgLabel } from './orgLabel';
+import {
+  READ_BEFORE_APPROVING_TEXT,
+  sandboxApproveStep,
+  type ShownSandboxRequest,
+} from './sandboxApproval';
 import { PersonPill } from '../shared/primitives/PersonPill';
 import { AdminToolbarPortal } from './components/AdminToolbarSlot';
 import { AdminSearchField } from './components/AdminSearchField';
 import { HighlightMatch } from './components/HighlightMatch';
 import type { AgentRegistration } from './hooks/useAgentRegistration';
 
-type RequestKindTag = 'agent' | 'skill' | 'mcp' | 'mcpEdit' | 'workflow';
+type RequestKindTag = 'agent' | 'skill' | 'mcp' | 'mcpEdit' | 'workflow' | 'sandbox';
 
 const KIND_OPTIONS = [
   { value: '', label: 'All types', icon: <FilterFunnel className='size-4' aria-hidden /> },
@@ -79,6 +98,7 @@ const KIND_OPTIONS = [
     icon: <PluginAddonDefault className='size-4' aria-hidden />,
   },
   { value: 'workflow', label: 'Workflow', icon: <GitBranch className='size-4' aria-hidden /> },
+  { value: 'sandbox', label: 'Sandbox environment', icon: <Box className='size-4' aria-hidden /> },
 ];
 
 interface UnifiedRequest {
@@ -94,6 +114,8 @@ interface UnifiedRequest {
   isDraft?: boolean;
   approveLabel: string;
   approveDisabled?: boolean;
+  /** Why Approve is off, or why it opened the row; shown in the row (a disabled button shows no tooltip). */
+  approveNote?: string | null;
   onApprove: () => void;
   onReject: (note?: string) => void;
   onView?: (() => void) | undefined;
@@ -344,6 +366,7 @@ const KIND_ICON: Record<RequestKindTag, ReactNode> = {
   mcp: <PluginAddonDefault className='size-4' aria-hidden />,
   mcpEdit: <PluginAddonDefault className='size-4' aria-hidden />,
   workflow: <GitBranch className='size-4' aria-hidden />,
+  sandbox: <Box className='size-4' aria-hidden />,
 };
 
 const KIND_TOOLTIP: Record<RequestKindTag, string> = {
@@ -352,6 +375,7 @@ const KIND_TOOLTIP: Record<RequestKindTag, string> = {
   mcp: 'MCP connector request',
   mcpEdit: 'Connector edit request',
   workflow: 'Workflow request',
+  sandbox: 'Sandbox environment request',
 };
 
 const mcpRequestedAt = (server: McpPublishRequest): string | null => {
@@ -384,6 +408,9 @@ export function RequestsTab({
   const [kindFilter, setKindFilter] = useState('');
   const [query, setQuery] = useState('');
   const [openDetailKey, setOpenDetailKey] = useState<string | null>(null);
+  // The open sandbox request as it is drawn now (null while it is read), and the row Approve opened instead of approving.
+  const [shownSandbox, setShownSandbox] = useState<ShownSandboxRequest>(null);
+  const [openedByApprove, setOpenedByApprove] = useState<string | null>(null);
 
   const agentRequests = useQuery({
     queryKey: pendingRequestsKey(scope),
@@ -418,6 +445,12 @@ export function RequestsTab({
   const workflowRequests = useQuery({
     queryKey: workflowRequestsKey(scope),
     queryFn: () => listWorkflowGlobalRequests(userId, scope),
+    enabled: Boolean(userId),
+  });
+
+  const sandboxRequests = useQuery({
+    queryKey: sandboxEnvironmentRequestsKey('pending'),
+    queryFn: () => listSandboxEnvironmentRequests(userId, 'pending'),
     enabled: Boolean(userId),
   });
 
@@ -554,6 +587,44 @@ export function RequestsTab({
     onError: error => toast.error(clawErrorText(error, 'Could not reject the request')),
   });
 
+  // claw-auth reads the settings from the saved request for both.
+  const refreshSandbox = (): void =>
+    void queryClient.invalidateQueries({ queryKey: sandboxEnvironmentRequestsPrefix() });
+  const approveSandbox = useMutation({
+    // as the open row has it drawn (SandboxRequestDetail's onShown): anything else is not approved
+    mutationFn: (shown: SandboxEnvironmentRequestDetail) =>
+      approveSandboxEnvironmentRequest(userId, shown),
+    onSuccess: request => {
+      const orgs = Object.keys(request.orgTokens).join(', ');
+      toast.success(
+        request.kind === 'org-token'
+          ? `The new git token for ${orgs} is approved. Copy it for the gateway in the Sandbox tab, then revoke the old one.`
+          : request.kind === 'profile-edit'
+            ? `The change of "${request.name}" is approved.${orgs && ` Gateway setup needed for ${orgs}: copy its token for the gateway in the Sandbox tab.`}`
+            : `"${request.name}" approved. Its deploy files are ready to download in the Sandbox tab.${orgs && ` Gateway setup needed for ${orgs}.`}`,
+      );
+      refreshSandbox();
+      // the Environments page and the agent's sandbox picker list the profile too
+      void queryClient.invalidateQueries({ queryKey: SANDBOX_PROFILES_KEY });
+      void queryClient.invalidateQueries({ queryKey: ['claw-sandbox-repos'] });
+    },
+    // a passkey refusal or cancel in plain words; the open row is read again, in case it changed
+    onError: error => {
+      toast.error(sandboxAdminActionErrorText(error, 'Approve failed'));
+      refreshSandbox();
+    },
+  });
+  const rejectSandbox = useMutation({
+    mutationFn: ({ requestId, note }: { requestId: string; note?: string }) =>
+      rejectSandboxEnvironmentRequest(userId, requestId, note),
+    onSuccess: () => {
+      toast.success('Environment request rejected');
+      closeReject();
+      refreshSandbox();
+    },
+    onError: error => toast.error(clawErrorText(error, 'Could not reject the request')),
+  });
+
   const busy =
     approveSkill.isPending ||
     approveAndSetup.isPending ||
@@ -563,7 +634,9 @@ export function RequestsTab({
     approveMcpEditRequest.isPending ||
     rejectMcpEditRequest.isPending ||
     approveWorkflow.isPending ||
-    rejectWorkflow.isPending;
+    rejectWorkflow.isPending ||
+    approveSandbox.isPending ||
+    rejectSandbox.isPending;
 
   const { mutate: runApproveSkill } = approveSkill;
   const { mutate: runApproveAndSetup } = approveAndSetup;
@@ -574,6 +647,8 @@ export function RequestsTab({
   const { mutate: runRejectMcpEdit } = rejectMcpEditRequest;
   const { mutate: runApproveWorkflow } = approveWorkflow;
   const { mutate: runRejectWorkflow } = rejectWorkflow;
+  const { mutate: runApproveSandbox } = approveSandbox;
+  const { mutate: runRejectSandbox } = rejectSandbox;
 
   const rows = useMemo<UnifiedRequest[]>(() => {
     const all: UnifiedRequest[] = [];
@@ -688,6 +763,48 @@ export function RequestsTab({
       });
     }
 
+    for (const request of sandboxRequests.data ?? []) {
+      const key = `sandbox-${request.id}`;
+      const next = sandboxApproveStep(request, openDetailKey === key, shownSandbox);
+      all.push({
+        key,
+        kind: 'sandbox',
+        title: request.name,
+        requesterId: request.requestedBy.id,
+        requesterName: personLabel(request.requestedBy),
+        occurredAt: request.createdAt,
+        extra:
+          request.kind === 'org-token'
+            ? 'new git token'
+            : request.kind === 'profile-edit'
+              ? 'change of an existing profile'
+              : `${request.fields.repos.length} ${request.fields.repos.length === 1 ? 'repository' : 'repositories'}`,
+        orgName: null,
+        detail: (
+          <SandboxRequestDetail userId={userId} requestId={request.id} onShown={setShownSandbox} />
+        ),
+        approveLabel: next.step === 'open' ? 'Open to read before approving' : 'Approve',
+        // no self-approval: another Claw admin approves; the person who asked may still reject (withdraw) it
+        approveDisabled: next.step === 'not-theirs' || next.step === 'wait',
+        approveNote:
+          next.step === 'not-theirs'
+            ? OWN_SANDBOX_REQUEST_TEXT
+            : next.step !== 'open' && openedByApprove === key
+              ? READ_BEFORE_APPROVING_TEXT
+              : null,
+        onApprove: () => {
+          if (next.step === 'approve') runApproveSandbox(next.shown);
+          if (next.step === 'open') {
+            setOpenDetailKey(key);
+            setOpenedByApprove(key);
+          }
+        },
+        onReject: note => runRejectSandbox({ requestId: request.id, ...(note ? { note } : {}) }),
+        rejectPlaceholder: 'Reason for rejection (shown to the person who asked)',
+        sortAt: timestamp(request.createdAt),
+      });
+    }
+
     return all.sort((a, b) => b.sortAt - a.sortAt);
   }, [
     agentRequests.data,
@@ -696,6 +813,11 @@ export function RequestsTab({
     proposers.data,
     catalog.data,
     workflowRequests.data,
+    sandboxRequests.data,
+    openDetailKey,
+    shownSandbox,
+    openedByApprove,
+    userId,
     orgId,
     orgNamesById,
     libraryPath,
@@ -712,6 +834,8 @@ export function RequestsTab({
     runRejectMcpEdit,
     runApproveWorkflow,
     runRejectWorkflow,
+    runApproveSandbox,
+    runRejectSandbox,
   ]);
 
   const byKind = kindFilter ? rows.filter(row => row.kind === kindFilter) : rows;
@@ -724,12 +848,21 @@ export function RequestsTab({
     agentRequests.isPending ||
     mcpRequests.isPending ||
     mcpEdits.isPending ||
-    workflowRequests.isPending;
+    workflowRequests.isPending ||
+    sandboxRequests.isPending;
   const isError =
-    agentRequests.isError && mcpRequests.isError && mcpEdits.isError && workflowRequests.isError;
+    agentRequests.isError &&
+    mcpRequests.isError &&
+    mcpEdits.isError &&
+    workflowRequests.isError &&
+    sandboxRequests.isError;
   const partialError =
     !isError &&
-    (agentRequests.isError || mcpRequests.isError || mcpEdits.isError || workflowRequests.isError);
+    (agentRequests.isError ||
+      mcpRequests.isError ||
+      mcpEdits.isError ||
+      workflowRequests.isError ||
+      sandboxRequests.isError);
 
   const filterBar = (
     <AdminToolbarPortal>
@@ -806,6 +939,9 @@ export function RequestsTab({
                 </p>
 
                 {row.extra && <p className='text-xs text-muted-foreground'>{row.extra}</p>}
+                {row.approveNote && (
+                  <p className='text-xs text-muted-foreground'>{row.approveNote}</p>
+                )}
               </div>
 
               <div className='-my-1 flex shrink-0 items-center gap-1'>
@@ -817,7 +953,10 @@ export function RequestsTab({
                       size='icon'
                       aria-label='View details'
                       aria-expanded={openDetailKey === row.key}
-                      onClick={() => setOpenDetailKey(prev => (prev === row.key ? null : row.key))}
+                      onClick={() => {
+                        setOpenedByApprove(null);
+                        setOpenDetailKey(prev => (prev === row.key ? null : row.key));
+                      }}
                       className='size-7 text-muted-foreground hover:text-foreground'
                       data-track-category='Claw Admin'
                       data-track-name='View request details'

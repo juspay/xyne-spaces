@@ -5,8 +5,13 @@ import {
   type UseMutationResult,
   type UseQueryResult,
 } from '@tanstack/react-query';
-import type { SandboxProfileConfig, SdlcSandboxProfileList } from '@xyne/shared';
+import { isAxiosError } from 'axios';
+import type { SdlcSandboxProfile, SdlcSandboxProfileList } from '@xyne/shared';
 import { apiInstance } from '@/services/clients/apiClient';
+import { resetSandboxProfile, turnOnSandboxProfile } from '@/services/claw/clawAdminService';
+import { sandboxAdminActionErrorText } from '@/services/claw/sandboxEnvironmentRequestsService';
+import { useClawUserId } from '@/hooks/useIsClawAdmin';
+import { getApiErrorMessage } from '@/utils/apiError';
 
 export const SANDBOX_PROFILES_KEY = ['sdlc-sandbox-profiles'] as const;
 
@@ -21,55 +26,55 @@ export function useSandboxProfiles(refreshKey?: string): UseQueryResult<SdlcSand
   });
 }
 
-export function useSandboxTemplates(): UseQueryResult<string[]> {
-  return useQuery({
-    queryKey: ['sdlc-sandbox-templates'],
-    queryFn: async () =>
-      (await apiInstance.get<{ templates: string[] }>('/sdlc/sandbox-profiles/templates')).data
-        .templates,
-    staleTime: 5 * 60_000,
-  });
+/** One switch of a profile, and the Claw user whose passkey says so. */
+interface ProfileSwitch {
+  key: string;
+  enabled: boolean;
+  resetTurnsOn: boolean;
+  userId: string | undefined;
 }
 
-export type SaveSandboxProfile =
-  | { mode: 'create'; repoId: string; key: string; config: SandboxProfileConfig }
-  | { mode: 'update'; key: string; config: SandboxProfileConfig };
-
-export function useSaveSandboxProfile(): UseMutationResult<void, Error, SaveSandboxProfile> {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async input => {
-      if (input.mode === 'create') {
-        await apiInstance.post('/sdlc/sandbox-profiles', {
-          repoId: input.repoId,
-          key: input.key,
-          config: input.config,
-        });
-      } else {
-        await apiInstance.put(`/sdlc/sandbox-profiles/${encodeURIComponent(input.key)}`, {
-          config: input.config,
-        });
-      }
-    },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: SANDBOX_PROFILES_KEY });
-      // The agent Behaviour tab's sandbox picker reads claw's list.
-      void queryClient.invalidateQueries({ queryKey: ['claw-sandbox-repos'] });
-    },
-  });
+/** Off goes through Spaces, whose admins may do it. On needs a passkey; see turnOnSandboxProfile. */
+export async function switchSandboxProfile({
+  key,
+  enabled,
+  resetTurnsOn,
+  userId,
+}: ProfileSwitch): Promise<void> {
+  if (!enabled) {
+    await apiInstance.post(`/sdlc/sandbox-profiles/${encodeURIComponent(key)}/enabled`, {
+      enabled,
+    });
+    return;
+  }
+  if (!userId) throw new Error('Sign in again to turn a profile on');
+  await (resetTurnsOn ? resetSandboxProfile(userId, key) : turnOnSandboxProfile(userId, key));
 }
 
 export function useSetSandboxProfileEnabled(): UseMutationResult<
   void,
   Error,
-  { key: string; enabled: boolean }
+  Pick<SdlcSandboxProfile, 'key' | 'enabled' | 'resetTurnsOn'>
 > {
   const queryClient = useQueryClient();
+  const userId = useClawUserId();
   return useMutation({
-    mutationFn: async ({ key, enabled }) => {
-      await apiInstance.post(`/sdlc/sandbox-profiles/${encodeURIComponent(key)}/enabled`, {
-        enabled,
-      });
+    mutationFn: to => switchSandboxProfile({ ...to, userId }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: SANDBOX_PROFILES_KEY });
+      void queryClient.invalidateQueries({ queryKey: ['claw-sandbox-repos'] });
+    },
+  });
+}
+
+/** Built-in only: drop the stored copy so the code version applies again, with a passkey. */
+export function useResetSandboxProfile(): UseMutationResult<void, Error, string> {
+  const queryClient = useQueryClient();
+  const userId = useClawUserId();
+  return useMutation({
+    mutationFn: async key => {
+      if (!userId) throw new Error('Sign in again to reset a profile');
+      await resetSandboxProfile(userId, key);
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: SANDBOX_PROFILES_KEY });
@@ -78,16 +83,8 @@ export function useSetSandboxProfileEnabled(): UseMutationResult<
   });
 }
 
-/** Built-in only: drop the stored copy so the code version applies again. */
-export function useResetSandboxProfile(): UseMutationResult<void, Error, string> {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async key => {
-      await apiInstance.post(`/sdlc/sandbox-profiles/${encodeURIComponent(key)}/reset`);
-    },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: SANDBOX_PROFILES_KEY });
-      void queryClient.invalidateQueries({ queryKey: ['claw-sandbox-repos'] });
-    },
-  });
-}
+/** Why a switch or a reset failed: Spaces' own words for "off", claw-auth's and the passkey's for the rest. */
+export const profileSwitchErrorText = (error: unknown, fallback: string): string =>
+  isAxiosError(error)
+    ? getApiErrorMessage(error, fallback)
+    : sandboxAdminActionErrorText(error, fallback);
