@@ -18,6 +18,7 @@ import { extractFlowJSONFromHtml, resolveMentionsFromHtml } from './utils/appCom
 import { RADAR_EDITOR_HTML, RADAR_THREAD_PREVIEW_CHARS, applySteps, appsStyleContent, asStored, escapeHtmlText, isStrippedControl, joinMailText, slackStyleContent, stripJoinedHtmlText, summaryReplyPoints, text } from './utils/composeHelpers.js';
 import { applyCustomEmojis, type CustomEmojiRef } from './utils/customEmoji.js';
 import { fillPriorityPrompt, formatSummaryPrompt, stripHtmlText } from './utils/llmPromptText.js';
+import { outermostJsonObject } from './extract.js';
 import { buildMailMime, bytesToBase64, textToBase64, toBase64Url } from './utils/mailMime.js';
 import { UNKNOWN_GROUP_MARKER, replaceUnknownGroupMentions } from './utils/unknownGroupMentions.js';
 import { buildCallSummary } from './utils/callSummary.js';
@@ -292,6 +293,14 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
       text = `${text.slice(0, inputs.maxLength)}${inputs.ellipsis ? '…' : ''}`;
     }
     return text;
+  },
+  replyJsonText: inputs => {
+    let value: unknown = outermostJsonObject(inputs.reply as unknown as string);
+    for (const key of inputs.path) {
+      const own = value !== null && typeof value === 'object' && Object.prototype.hasOwnProperty.call(value, key);
+      value = own ? (value as Record<string | number, unknown>)[key] : undefined;
+    }
+    return typeof value === 'string' ? value : '';
   },
   recapSummary: (inputs) => {
     const { points: replyPoints } = summaryReplyPoints(inputs.reply as unknown as string, 'recapSummary');

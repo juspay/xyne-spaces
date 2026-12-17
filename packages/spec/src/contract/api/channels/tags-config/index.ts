@@ -1,6 +1,7 @@
 import { route } from '../../../../core/api-route.js';
 import { z } from 'zod';
 import { TagsConfigShapeSchema } from '../../../types.js';
+import { unreadableString } from '../../../../core/unreadable-string.js';
 
 const categoryConfig = z.object({
   method: z.enum(['manual', 'llm']),
@@ -41,7 +42,8 @@ export const tagsConfig = route('/:channelId/tags-config', {
       subject: z.string({ message: 'subject is required' }).trim().min(1, 'subject is required'),
       body: z.string({ message: 'body is required' }).trim().min(1, 'body is required'),
     }),
-    response: z.object({ tags: z.array(z.object({ category: z.string(), tag: z.string(), reason: z.string().nullable().optional() })) }),
+    // Each reason is sealed: the backend never reads it; it goes out re-encrypted for the caller.
+    response: z.object({ tags: z.array(z.object({ category: z.string(), tag: z.string(), reason: unreadableString().nullable().optional() })) }),
   },
   /** The AI tag categories on the desk's emails. */
   generatedTagCategories: {

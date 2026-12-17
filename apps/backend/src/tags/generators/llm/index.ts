@@ -1,19 +1,23 @@
-import { z } from 'zod';
-import { LLMClient, createUserMessage, type LLMResponse } from '@/agents/llmClient';
-
+/**
+ * AI tag generation. The backend reads only the picked category and tag names (fact `tagPicks` of
+ * the `tags` gateway answer); each tag's reason comes back sealed for the workspace (compose
+ * `replyJsonText` on the sealed reply) and is stored in Tag.reason as it is.
+ */
+import type { UnreadableString } from '@xyne/spec';
+import { replyJsonTextTemplate } from '@xyne/spec';
+import { OrgLLMServiceAccountPurpose } from '@xyne/shared';
 import { AgentsConfig } from '../../../agents/config.js';
 import { logLLMCallStart, logLLMError } from '../../../agents/agentLogger.js';
-import { parseAgentOutput } from '../../../services/agents/utils.js';
 import { logger } from '../../../utils/logger.js';
+import { withRetry } from '../../../utils/retry.js';
 import { config as appConfig } from '../../../config/env.js';
 import { orgLLMCredentialService } from '../../../services/orgLLMCredentialService.js';
+import { chatCompletionSealed } from '../../../services/llm/llmTransport.js';
+import { composeBatch } from '../../../services/encryption/sealedBuilder.js';
 import type { CategoryConfig, GeneratedTag } from '../../types.js';
 import { validateGeneratedTags } from '../validate.js';
-import { LlmRawOutputSchema } from './schema.js';
-import { OrgLLMServiceAccountPurpose } from '@xyne/shared';
 
 const AGENT_NAME = 'TagGeneratorLLM';
-const MAX_REPLY_LOG_LENGTH = 1000;
 
 function renderCategoryBlock(name: string, category: CategoryConfig): string {
   const instructions = category.prompt ?? 'Use your judgement.';
@@ -72,69 +76,70 @@ ${context}
 --- END OF CONTEXT ---`;
 }
 
+/** A generated tag whose reason is sealed for the workspace (never read here). */
+export type LlmGeneratedTag = GeneratedTag & { reason?: UnreadableString };
+
 export async function generateLlmTags(
   context: string,
   categories: Record<string, CategoryConfig>,
   workspaceId: string,
-): Promise<GeneratedTag[]> {
+): Promise<LlmGeneratedTag[]> {
   const cacConfig = await AgentsConfig.fetch();
   const modelName = cacConfig.tagGenerationModelName;
   const credential = await orgLLMCredentialService.getCredentialByWorkspaceId(
     workspaceId,
     OrgLLMServiceAccountPurpose.DEFAULT,
   );
-
   if (!credential) {
     throw new Error(`No active DEFAULT LiteLLM service account credential for workspace ${workspaceId}`);
   }
 
-  const llmClient = new LLMClient({
-    provider: {
-      type: 'litellm',
-      config: {
-        apiKey: credential.apiKey,
-        baseUrl: credential.baseUrl,
-        timeout: appConfig.tagGenerationLlmTimeoutMs,
-      },
-    },
-    defaultModel: modelName,
-    retry: { maxAttempts: 5, baseDelay: 2000, maxDelay: 16000, exponentialBackoff: true },
-  });
-
   logLLMCallStart(AGENT_NAME, modelName, 'ORG_LITELLM_SERVICE_ACCOUNT');
-
-  let response: LLMResponse;
+  let answer: Awaited<ReturnType<typeof chatCompletionSealed>>;
   try {
-    response = await llmClient.generate({
-      messages: [createUserMessage(buildUserPrompt(context))],
-      systemPrompt: buildSystemPrompt(categories),
-      parameters: { temperature: 0.1, maxTokens: 8192 },
-      extraBody: {
-        chat_template_kwargs: {
-          enable_thinking: false,
-        },
-      },
-    });
+    answer = await withRetry(
+      () =>
+        chatCompletionSealed(
+          {
+            credential,
+            model: modelName,
+            messages: [
+              { role: 'system', content: buildSystemPrompt(categories) },
+              { role: 'user', content: buildUserPrompt(context) },
+            ],
+            workspaceId,
+            options: { temperature: 0.1, max_tokens: 8192, chat_template_kwargs: { enable_thinking: false } },
+            timeoutMs: appConfig.tagGenerationLlmTimeoutMs,
+            operation: 'tag-generation',
+          },
+          'tags',
+        ),
+      AGENT_NAME,
+    );
   } catch (err) {
     logLLMError(AGENT_NAME, err);
     throw new Error(`LLM tag generation failed: ${err instanceof Error ? err.message : String(err)}`);
   }
 
-  let parsed: z.infer<typeof LlmRawOutputSchema>;
-  try {
-    parsed = parseAgentOutput(response.content, LlmRawOutputSchema);
-  } catch (err) {
-    // In the message, not metadata: this is the only record of what the model actually returned.
-    logger.warn(
-      `[${AGENT_NAME}] Unparseable reply: requestId=${response.metadata.requestId} ` +
-        `raw=${JSON.stringify(response.metadata.rawResponse)} promptTokens=${response.usage.promptTokens} ` +
-        `completionTokens=${response.usage.completionTokens} thinkingChars=${response.thinking?.length ?? 0} ` +
-        `reply=${JSON.stringify(response.content.slice(0, MAX_REPLY_LOG_LENGTH))}`,
-    );
-    throw new Error(`LLM tag output parse failed: ${err instanceof Error ? err.message : String(err)}`);
+  const picks = answer.facts.tagPicks;
+  if (!picks) {
+    throw new Error('LLM tag output parse failed: the reply has no tags list');
   }
+  const kept = validateGeneratedTags(picks, categories);
 
-  const tags = validateGeneratedTags(parsed.tags, categories);
+  // Each kept tag's reason, cut out of the sealed reply and sealed on its own (one call for all).
+  const withReason = kept.filter((pick) => pick.hasReason);
+  const reasons = await composeBatch(
+    withReason.map((pick) => ({ template: replyJsonTextTemplate, inputs: { reply: answer.reply, path: ['tags', pick.index, 'reason'] } })),
+    { workspaceId },
+  );
+  const reasonAt = new Map<number, UnreadableString>();
+  withReason.forEach((pick, i) => {
+    const result = reasons[i];
+    if (result && !result.unchanged) reasonAt.set(pick.index, result.value);
+  });
+
+  const tags = kept.map(({ category, tag, index }) => ({ category, tag, reason: reasonAt.get(index) }));
   logger.info(`[${AGENT_NAME}] Success: generated ${tags.length} tag(s)`);
   return tags;
 }

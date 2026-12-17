@@ -1,5 +1,5 @@
 import { transaction } from '../base';
-import type { PersistedTag } from '@/tags/types';
+import type { GeneratedTag, PersistedTag } from '@/tags/types';
 import { tagRepository } from '@/database/repositories/tagRepository';
 import type { TagService } from '@/tags';
 import { TAG_METHOD_MAP, TagServiceError } from '@/tags/service';
@@ -102,7 +102,7 @@ export function setManualTagsTx(sourceId: string, sourceType: string, tagCategor
     return updated.map((row) => ({ tagCategory: row.tagCategory, tag: row.tag, method: row.method as TagMethod }));
   });
 }
-export function replaceTagsForCategoriesTx(categories: Record<string, { method: "manual" | "llm"; color?: string | undefined; count?: number | undefined; tags?: string[] | undefined; is_new_tag_allowed?: boolean | undefined; blacklist?: string[] | undefined; prompt?: string | undefined; }>, self: TagService, sourceId: string, sourceType: string, generatedByCategory: Map<string, { category: string; tag: string; reason?: string | undefined; }[]>, workspaceId: string, configKey: string | null | undefined) {
+export function replaceTagsForCategoriesTx(categories: Record<string, { method: "manual" | "llm"; color?: string | undefined; count?: number | undefined; tags?: string[] | undefined; is_new_tag_allowed?: boolean | undefined; blacklist?: string[] | undefined; prompt?: string | undefined; }>, self: TagService, sourceId: string, sourceType: string, generatedByCategory: Map<string, GeneratedTag[]>, workspaceId: string, configKey: string | null | undefined) {
   return transaction(['Tag', 'TagsConfig'], 'replaceTagsForCategories: generated tag replacement across categories must commit atomically; tx is not ACL-wrapped', tagRepository.getDb(), async (tx) => {
     const result: PersistedTag[] = [];
 
@@ -131,7 +131,8 @@ export function replaceTagsForCategoriesTx(categories: Record<string, { method: 
           method,
           reason,
         }, tx);
-        result.push({ tagCategory: category, tag: item.tag, method, reason });
+        // Tag.reason is sealed: not carried in the result (Bull stores the job's result as JSON).
+        result.push({ tagCategory: category, tag: item.tag, method, reason: null });
       }
     }
 

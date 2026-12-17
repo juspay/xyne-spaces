@@ -57,6 +57,7 @@ export const EXTRACTORS = [
   'duplicateVerdict',
   'messageRef',
   'chosenId',
+  'tagPicks',
 ] as const;
 export type ExtractorName = (typeof EXTRACTORS)[number];
 
@@ -199,6 +200,12 @@ export interface ExtractorOutput {
   messageRef: string | null;
   /** A model's pick among candidates the backend sent (`{ "id": … }`): the id when id-shaped, else null. */
   chosenId: string | null;
+  /**
+   * A tagging reply (`{ tags: [{ category, tag, reason }] }`): per well-formed entry, its place in
+   * `tags`, the category and tag names (lowercase, hyphen-separated), and whether it gave a reason.
+   * The reason itself stays sealed (compose `replyJsonText`).
+   */
+  tagPicks: { index: number; category: string; tag: string; hasReason: boolean }[] | null;
 }
 
 /**
@@ -289,6 +296,7 @@ export const fieldFactsSchema: z.ZodType<FieldFacts> = z.object({
   duplicateVerdict: z.object({ isDuplicate: z.boolean(), duplicateTicketId: z.string().nullable(), confidence: z.number() }).nullable().optional(),
   messageRef: z.string().nullable().optional(),
   chosenId: z.string().nullable().optional(),
+  tagPicks: z.array(z.object({ index: z.number(), category: z.string(), tag: z.string(), hasReason: z.boolean() })).nullable().optional(),
 });
 
 export const derivedFactsSchema: z.ZodType<DerivedFacts> = z.object({
