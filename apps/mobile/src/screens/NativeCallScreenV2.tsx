@@ -828,7 +828,9 @@ export const NativeCallScreen: React.FC<NativeCallScreenProps> = ({
   // A failed call should leave no error/retry UI behind. Wait until the machine
   // has actually begun setup so the initial idle render cannot dismiss the screen.
   useEffect(() => {
-    const missingCallId = !shouldInitiateCall && !channelId && !externalId;
+    // A call started before this screen opened (New call, the instant-call tray) has no id
+    // until the backend answers; the room has left idle by then, so it isn't missing.
+    const missingCallId = isIdle && !shouldInitiateCall && !channelId && !externalId;
     const stoppedBeforeConnecting = isIdle && hasEnteredCallSetup.current && !wasConnected.current;
 
     if (isFailed || missingCallId || stoppedBeforeConnecting) {
