@@ -65,7 +65,22 @@ export interface ScheduleCallRequest {
   ringNotification?: CallRingNotification;
   /** Emails everyone invited the details. */
   notifyParticipantsByEmail?: boolean;
+  /** Where the call's summary and action items are posted, besides its own channel. */
+  callUpdatesChannel?: string;
+  /** Guests outside the workspace, by email; they join from a link. Needs `invitation`. */
+  externalInvitees?: string[];
+  /** How guests get the invite; `standalone` is its own email. */
+  externalInviteDelivery?: 'standalone' | 'conversation_reply';
+  invitation?: CallInvitation;
 }
+
+/** The email guests get. The time in it comes from the call, shown in `timezone`. */
+// A type, not an interface, so it passes as JSON.
+export type CallInvitation = {
+  bodyHtml: string;
+  /** IANA zone, such as "Asia/Kolkata". */
+  timezone?: string;
+};
 
 export interface ScheduleCallResponse {
   success: boolean;
@@ -79,12 +94,22 @@ export interface CreateRecurringSeriesRequest {
   description?: string;
   channelId?: string;
   targetUserIds?: string[];
+  /** IANA zone the times are in. */
   timezone: string;
+  /** A bare RRULE, such as `FREQ=WEEKLY;BYDAY=MO,WE`. */
   recurrenceRule: string;
+  /** "HH:mm", 24-hour, in `timezone`. */
   startTime: string;
   endTime: string;
+  /** The first day, as epoch ms. */
   startsOn: number;
+  /** Nothing after this moment, as epoch ms. */
   endsOn?: number;
+  ringNotification?: CallRingNotification;
+  notifyParticipantsByEmail?: boolean;
+  callUpdatesChannel?: string;
+  externalInvitees?: string[];
+  invitation?: CallInvitation;
 }
 
 export interface CreateRecurringSeriesResponse {
@@ -418,6 +443,14 @@ class CallServiceWrapper {
         ...(data.targetUserIds?.length ? { targetUserIds: data.targetUserIds } : {}),
         ...(data.ringNotification ? { ringNotification: data.ringNotification } : {}),
         ...(data.notifyParticipantsByEmail ? { notifyParticipantsByEmail: true } : {}),
+        ...(data.callUpdatesChannel ? { callUpdatesChannel: data.callUpdatesChannel } : {}),
+        ...(data.externalInvitees?.length
+          ? {
+              externalInvitees: data.externalInvitees,
+              externalInviteDelivery: data.externalInviteDelivery ?? 'standalone',
+              invitation: data.invitation,
+            }
+          : {}),
       },
       { token: authToken },
     );
@@ -428,13 +461,43 @@ class CallServiceWrapper {
   }
 
   /**
-   * Create a recurring call series
-   * Not implemented in base service - placeholder
+   * Create a recurring call series (POST /calls/series). The backend makes
+   * the coming calls up front, so they show as scheduled calls.
+   * Sends only what is set, as the web app does.
    */
   async createRecurringSeries(
-    _data: CreateRecurringSeriesRequest,
+    data: CreateRecurringSeriesRequest,
   ): Promise<CreateRecurringSeriesResponse> {
-    throw new ApiError('Recurring calls not yet supported', 501, 'NOT_IMPLEMENTED');
+    const authToken = await getAuthToken();
+    if (!authToken) {
+      throw new ApiError('Not authenticated', 401, 'UNAUTHORIZED');
+    }
+    const response = await apiPost<CreateRecurringSeriesResponse & { error?: string }>(
+      '/calls/series',
+      {
+        title: data.title,
+        timezone: data.timezone,
+        recurrenceRule: data.recurrenceRule,
+        startTime: data.startTime,
+        endTime: data.endTime,
+        startsOn: data.startsOn,
+        ...(data.endsOn !== undefined ? { endsOn: data.endsOn } : {}),
+        ...(data.description ? { description: data.description } : {}),
+        ...(data.channelId ? { channelId: data.channelId } : {}),
+        ...(data.targetUserIds?.length ? { targetUserIds: data.targetUserIds } : {}),
+        ...(data.ringNotification ? { ringNotification: data.ringNotification } : {}),
+        ...(data.notifyParticipantsByEmail ? { notifyParticipantsByEmail: true } : {}),
+        ...(data.callUpdatesChannel ? { callUpdatesChannel: data.callUpdatesChannel } : {}),
+        ...(data.externalInvitees?.length
+          ? { externalInvitees: data.externalInvitees, invitation: data.invitation }
+          : {}),
+      },
+      { token: authToken },
+    );
+    if (!response.success) {
+      throw new ApiError(response.error || 'Failed to create the repeating call', 400, 'API_ERROR');
+    }
+    return response;
   }
 
   /**

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { CallRingNotification } from '@xyne/shared';
 
+import { presetRecurrence } from '@/src/features/calls/model/recurrence';
 import {
   atMinutes,
   clockLabel,
@@ -27,8 +28,12 @@ const form = (patch: Partial<ScheduleForm> = {}): ScheduleForm => ({
   duration: 30,
   personIds: ['aria'],
   channelId: null,
+  guests: [],
   ring: true,
   email: false,
+  repeat: null,
+  postUpdates: false,
+  updatesChannelId: null,
   ...patch,
 });
 
@@ -109,32 +114,99 @@ describe('scheduleProblem', () => {
       scheduleProblem(form({ startMinutes: 10 * 60 + 15 }), NOW),
       'Pick a time later than now',
     );
-    assert.equal(scheduleProblem(form({ personIds: [] }), NOW), 'Add people or a channel');
+    assert.equal(scheduleProblem(form({ personIds: [] }), NOW), 'Add people, a channel or a guest');
     assert.equal(scheduleProblem(form({ personIds: [], channelId: 'c1' }), NOW), null);
+    assert.equal(scheduleProblem(form({ personIds: [], guests: ['g@x.com'] }), NOW), null);
+  });
+
+  it('wants a channel once call updates are on', () => {
+    assert.equal(
+      scheduleProblem(form({ postUpdates: true }), NOW),
+      'Pick a channel for call updates',
+    );
+    assert.equal(scheduleProblem(form({ postUpdates: true, updatesChannelId: 'c2' }), NOW), null);
+  });
+
+  it('keeps a repeating call before midnight, with a day to repeat on', () => {
+    const weekly = presetRecurrence('custom', NOW)!;
+    assert.equal(
+      scheduleProblem(form({ repeat: { ...weekly, days: [] } }), NOW),
+      'Pick a day to repeat on',
+    );
+    assert.equal(
+      scheduleProblem(form({ repeat: weekly, startMinutes: 23 * 60 + 30 }), NOW),
+      'A repeating call has to end before midnight',
+    );
+    // Once, it may cross midnight.
+    assert.equal(scheduleProblem(form({ startMinutes: 23 * 60 + 30 }), NOW), null);
   });
 });
 
 describe('scheduleRequest', () => {
   it('sends people, a channel, or both, with the end from the duration', () => {
-    const request = scheduleRequest(
+    const submission = scheduleRequest(
       form({ title: ' Design sync ', channelId: 'c1', duration: 45 }),
+      'Asia/Kolkata',
     );
     const startsAt = new Date(2026, 11, 17, 11, 0).getTime();
-    assert.deepEqual(request, {
-      title: 'Design sync',
-      startsAt,
-      endsAt: startsAt + 45 * 60_000,
-      channelId: 'c1',
-      targetUserIds: ['aria'],
+    assert.deepEqual(submission, {
+      kind: 'once',
+      request: {
+        title: 'Design sync',
+        startsAt,
+        endsAt: startsAt + 45 * 60_000,
+        channelId: 'c1',
+        targetUserIds: ['aria'],
+      },
     });
   });
 
   it('turns off ringing and turns on email only when asked', () => {
-    const request = scheduleRequest(
+    const { request } = scheduleRequest(
       form({ ring: false, email: true, personIds: [], channelId: 'c1' }),
+      'Asia/Kolkata',
     );
     assert.equal(request.ringNotification, CallRingNotification.DISABLED);
     assert.equal(request.notifyParticipantsByEmail, true);
     assert.equal(request.targetUserIds, undefined);
+  });
+
+  it("invites guests with the web app's email, and posts updates where asked", () => {
+    const { request } = scheduleRequest(
+      form({ guests: ['g@x.com'], postUpdates: true, updatesChannelId: 'c2' }),
+      'Asia/Kolkata',
+    );
+    assert.deepEqual(request.externalInvitees, ['g@x.com']);
+    assert.equal(request.invitation?.timezone, 'Asia/Kolkata');
+    assert.match(request.invitation?.bodyHtml ?? '', /invited to a call/);
+    assert.equal(request.callUpdatesChannel, 'c2');
+    assert.equal(
+      'externalInviteDelivery' in request && request.externalInviteDelivery,
+      'standalone',
+    );
+    // Turned off, the channel picked earlier isn't sent.
+    const off = scheduleRequest(form({ updatesChannelId: 'c2' }), 'Asia/Kolkata');
+    assert.equal(off.request.callUpdatesChannel, undefined);
+  });
+
+  it('sends a repeating call as a series, in local times', () => {
+    const repeat = {
+      ...presetRecurrence('custom', NOW)!,
+      ends: 'on' as const,
+      endsOn: new Date(2027, 0, 31),
+    };
+    const submission = scheduleRequest(form({ repeat, guests: ['g@x.com'] }), 'Asia/Kolkata');
+    assert.equal(submission.kind, 'series');
+    if (submission.kind !== 'series') return;
+    const { request } = submission;
+    assert.equal(request.recurrenceRule, 'FREQ=WEEKLY;BYDAY=TH');
+    assert.equal(request.startTime, '11:00');
+    assert.equal(request.endTime, '11:30');
+    assert.equal(request.timezone, 'Asia/Kolkata');
+    assert.equal(request.startsOn, new Date(2026, 11, 17, 11, 0).getTime());
+    // The whole last day counts.
+    assert.equal(request.endsOn, new Date(2027, 0, 31, 23, 59, 59, 999).getTime());
+    assert.deepEqual(request.externalInvitees, ['g@x.com']);
+    assert.equal('externalInviteDelivery' in request, false);
   });
 });

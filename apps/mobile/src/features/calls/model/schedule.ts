@@ -1,6 +1,12 @@
 import { CallRingNotification } from '@xyne/shared';
 
-import type { ScheduleCallRequest } from '@/src/services/Call/callService';
+import type {
+  CreateRecurringSeriesRequest,
+  ScheduleCallRequest,
+} from '@/src/services/Call/callService';
+
+import { GUEST_INVITATION_BODY_HTML } from './guests';
+import { recurrenceProblem, recurrenceRule, seriesEndsAt, type Recurrence } from './recurrence';
 
 const MINUTE = 60_000;
 const DAY_MINUTES = 24 * 60;
@@ -29,8 +35,15 @@ export type ScheduleForm = {
   personIds: readonly string[];
   /** The channel invited, if any: everyone in it. */
   channelId: string | null;
+  /** Guests outside the workspace, by address. */
+  guests: readonly string[];
   ring: boolean;
   email: boolean;
+  /** Null for a call that happens once. */
+  repeat: Recurrence | null;
+  /** Whether the summary and action items go to a channel, and which. */
+  postUpdates: boolean;
+  updatesChannelId: string | null;
 };
 
 /** Midnight of `date`'s day, local time. */
@@ -130,22 +143,81 @@ export function scheduleProblem(form: ScheduleForm, now: Date): string | null {
   if (atMinutes(form.day, form.startMinutes).getTime() <= now.getTime()) {
     return 'Pick a time later than now';
   }
-  if (form.personIds.length === 0 && form.channelId === null) return 'Add people or a channel';
+  if (form.repeat) {
+    const problem = recurrenceProblem(form.repeat, form.day);
+    if (problem) return problem;
+    // A series sends its times as HH:mm, so one can't run past midnight; the web app stops it too.
+    if (form.startMinutes + form.duration >= DAY_MINUTES) {
+      return 'A repeating call has to end before midnight';
+    }
+  }
+  if (form.personIds.length === 0 && form.channelId === null && form.guests.length === 0) {
+    return 'Add people, a channel or a guest';
+  }
+  if (form.postUpdates && !form.updatesChannelId) return 'Pick a channel for call updates';
   return null;
 }
 
-/** The request for a form that `scheduleProblem` passes. */
-export function scheduleRequest(form: ScheduleForm): ScheduleCallRequest {
+/** What the form sends: a call that happens once, or a series. */
+export type ScheduleSubmission =
+  | { kind: 'once'; request: ScheduleCallRequest }
+  | { kind: 'series'; request: CreateRecurringSeriesRequest };
+
+/**
+ * The request for a form that `scheduleProblem` passes. `timezone` is the
+ * device's, which a series' times and the guests' email are in.
+ */
+export function scheduleRequest(form: ScheduleForm, timezone: string): ScheduleSubmission {
   const startsAt = atMinutes(form.day, form.startMinutes).getTime();
-  return {
+  const shared = {
     title: form.title.trim(),
-    startsAt,
-    endsAt: startsAt + form.duration * MINUTE,
     ...(form.channelId ? { channelId: form.channelId } : {}),
     ...(form.personIds.length > 0 ? { targetUserIds: [...form.personIds] } : {}),
     ...(form.ring ? {} : { ringNotification: CallRingNotification.DISABLED }),
     ...(form.email ? { notifyParticipantsByEmail: true } : {}),
+    ...(form.postUpdates && form.updatesChannelId
+      ? { callUpdatesChannel: form.updatesChannelId }
+      : {}),
+    ...(form.guests.length > 0
+      ? {
+          externalInvitees: [...form.guests],
+          invitation: { bodyHtml: GUEST_INVITATION_BODY_HTML, timezone },
+        }
+      : {}),
   };
+
+  if (!form.repeat) {
+    return {
+      kind: 'once',
+      request: {
+        ...shared,
+        startsAt,
+        endsAt: startsAt + form.duration * MINUTE,
+        ...(form.guests.length > 0 ? { externalInviteDelivery: 'standalone' as const } : {}),
+      },
+    };
+  }
+
+  const end = form.startMinutes + form.duration;
+  return {
+    kind: 'series',
+    request: {
+      ...shared,
+      timezone,
+      recurrenceRule: recurrenceRule(form.repeat, new Date(startsAt)),
+      startTime: clockLabel(form.startMinutes),
+      endTime: clockLabel(end),
+      startsOn: startsAt,
+      ...(form.repeat.ends === 'on' && form.repeat.endsOn
+        ? { endsOn: seriesEndsAt(form.repeat.endsOn) }
+        : {}),
+    },
+  };
+}
+
+/** The device's IANA zone, such as "Asia/Kolkata". */
+export function deviceTimezone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone;
 }
 
 function pad(n: number): string {

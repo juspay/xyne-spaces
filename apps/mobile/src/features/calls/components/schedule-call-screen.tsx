@@ -1,29 +1,24 @@
 import { useValue } from '@legendapp/state/react';
 import { useRouter, type Href } from 'expo-router';
-import { ChevronLeft, Plus, X } from 'lucide-react-native';
-import { useMemo, useState, type ReactElement, type ReactNode } from 'react';
+import { Mail, Plus } from 'lucide-react-native';
+import { useMemo, useState, type ReactElement } from 'react';
 import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
-import Animated from 'react-native-reanimated';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useActiveUsers } from '@xyne/shared/hooks';
 import { useCSSVariable } from 'uniwind';
 
 import { FONTS, ICON_SIZE, TEXT_STYLE, cssVar } from '@/src/design-system';
-import { STEP_BUTTON_CLEARANCE, StepButton } from '@/src/features/people-picker';
+import { StepButton } from '@/src/features/people-picker';
 import { callService } from '@/src/services/Call/callService';
 import { Avatar } from '@/src/ui';
-import { BlurTarget } from '@/src/ui/chrome-blur';
-import { GlassIconButton, useGlassColors } from '@/src/ui/glass-button';
-import { GlassHeader, useGlassHeaderHeight, useGlassHeaderReveal } from '@/src/ui/glass-header';
 import { SegmentedControl } from '@/src/ui/segmented-control';
-import { Switch } from '@/src/ui/switch';
 import { toast } from '@/src/ui/toast';
 import { WheelPicker } from '@/src/ui/wheel-picker';
 import { cn } from '@/src/utils/cn';
 import { haptics } from '@/src/utils/haptics';
 
-import { useCallsSurface } from '../hooks/use-calls-surface';
 import { useNow } from '../hooks/use-now';
+import { parseGuests } from '../model/guests';
+import { repeatLabel } from '../model/recurrence';
 import {
   HOUR_ITEMS,
   MINUTE_ITEMS,
@@ -33,6 +28,7 @@ import {
   clockLabel,
   dayChipLabel,
   defaultStart,
+  deviceTimezone,
   fromWheels,
   quickStart,
   scheduleDays,
@@ -43,9 +39,20 @@ import {
   type ScheduleDuration,
 } from '../model/schedule';
 import { scheduleSelection } from '../state/callee-selection';
+import { scheduleDraft } from '../state/schedule-draft';
 import { ChannelTile } from './channel-row';
+import {
+  Card,
+  Footnote,
+  InviteeRow,
+  NavRow,
+  SchedulePage,
+  SectionLabel,
+  ToggleRow,
+} from './schedule-parts';
 
 const INVITE_HREF = '/schedule-call/invite' as Href;
+const UPDATES_CHANNEL_HREF = '/schedule-call/updates-channel' as Href;
 const ROW_FACE = 36;
 
 const DURATION_OPTIONS = SCHEDULE_DURATIONS.map(minutes => ({
@@ -54,23 +61,17 @@ const DURATION_OPTIONS = SCHEDULE_DURATIONS.map(minutes => ({
 }));
 
 /**
- * Scheduling a one-off call, on its own screen: a name, when, and who.
+ * Scheduling a call, on its own screen: a name, when and how often, and who.
  *
  * Who is people and at most one channel, picked on the New call screen in
- * its invite mode, which edits the flow's selection (emptied by the flow's
- * layout as it closes). The round button
- * schedules it, and the Calls screen shows it under Next once it syncs.
+ * its invite mode, plus guests by email. How it repeats and where its
+ * updates go are picked on screens of their own. Those picks live in the
+ * flow's state, emptied by its layout as it closes. The round button
+ * schedules it, once or as a series, and the Calls screen shows it under
+ * Next once it syncs.
  */
 export function ScheduleCallScreen(): ReactElement {
   const router = useRouter();
-  const insets = useSafeAreaInsets();
-  const { isDark, page, card } = useCallsSurface();
-  const pageColor = useCSSVariable(
-    cssVar(isDark ? 'background' : 'background-secondary'),
-  ) as string;
-  const glass = useGlassColors();
-  const headerHeight = useGlassHeaderHeight();
-  const { reveal, onScroll } = useGlassHeaderReveal(0);
   const foreground = useCSSVariable(cssVar('foreground')) as string;
   const muted = useCSSVariable(cssVar('muted')) as string;
   const accent = useCSSVariable(cssVar('accent')) as string;
@@ -83,32 +84,73 @@ export function ScheduleCallScreen(): ReactElement {
   const [startMinutes, setStartMinutes] = useState(opened.startMinutes);
   const [startOpen, setStartOpen] = useState(false);
   const [duration, setDuration] = useState<ScheduleDuration>(30);
+  const [guests, setGuests] = useState<readonly string[]>([]);
+  const [guestText, setGuestText] = useState('');
+  const [guestError, setGuestError] = useState<string | null>(null);
   const [ring, setRing] = useState(true);
   const [email, setEmail] = useState(false);
+  const [postUpdates, setPostUpdates] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const personIds = useValue(scheduleSelection.people.state$.order);
   const channel = useValue(scheduleSelection.channel$);
+  const repeat = useValue(scheduleDraft.repeat$);
+  const updatesChannel = useValue(scheduleDraft.updatesChannel$);
 
   const days = useMemo(() => scheduleDays(now), [now]);
   const isToday = day.getTime() === days[0]?.getTime();
-  const isPast = atMinutes(day, startMinutes).getTime() <= now.getTime();
+  const start = atMinutes(day, startMinutes);
+  const isPast = start.getTime() <= now.getTime();
   const wheels = wheelIndexes(startMinutes);
+  const invitedCount = personIds.length + (channel ? 1 : 0) + guests.length;
 
-  const form = {
-    title,
-    day,
-    startMinutes,
-    duration,
-    personIds,
-    channelId: channel?.id ?? null,
-    ring,
-    email,
+  /** Adds what's typed in the guest field, and leaves in it what isn't an address. */
+  const commitGuests = (text: string): readonly string[] => {
+    const { added, invalid } = parseGuests(text, guests);
+    const next = added.length > 0 ? [...guests, ...added] : guests;
+    if (added.length > 0) setGuests(next);
+    setGuestText(invalid.join(', '));
+    setGuestError(
+      invalid.length === 0
+        ? null
+        : invalid.length === 1
+          ? `“${invalid[0]}” isn’t an email address`
+          : `${invalid.length} entries aren’t email addresses`,
+    );
+    return next;
+  };
+
+  const onGuestTextChange = (text: string): void => {
+    // A comma, a semicolon, a new line, or a space after an address ends an entry, as on the web.
+    const ended = /[,;\n]$/.test(text) || (/\s$/.test(text) && /@\S*\s$/.test(text));
+    if (ended) commitGuests(text);
+    else {
+      setGuestText(text);
+      if (guestError) setGuestError(null);
+    }
   };
 
   const submit = async (): Promise<void> => {
     if (busy) return;
-    const problem = scheduleProblem(form, new Date());
+    const finalGuests = guestText.trim() ? commitGuests(guestText) : guests;
+    const form = {
+      title,
+      day,
+      startMinutes,
+      duration,
+      personIds,
+      channelId: channel?.id ?? null,
+      guests: finalGuests,
+      ring,
+      email,
+      repeat,
+      postUpdates,
+      updatesChannelId: updatesChannel?.id ?? null,
+    };
+    const problem =
+      guestText.trim() && parseGuests(guestText, guests).invalid.length > 0
+        ? 'Fix the guest emails'
+        : scheduleProblem(form, new Date());
     if (problem) {
       void haptics.error();
       toast.warning({ id: 'schedule-call-problem', title: problem });
@@ -116,12 +158,19 @@ export function ScheduleCallScreen(): ReactElement {
     }
     setBusy(true);
     try {
-      await callService.scheduleCall(scheduleRequest(form));
+      const submission = scheduleRequest(form, deviceTimezone());
+      if (submission.kind === 'series') {
+        await callService.createRecurringSeries(submission.request);
+      } else {
+        await callService.scheduleCall(submission.request);
+      }
       void haptics.success();
       toast.success({
         id: 'schedule-call-done',
         title: `Scheduled “${title.trim()}”`,
-        description: whenLabel(form, new Date()),
+        description: repeat
+          ? `${repeatLabel(repeat, start)}, ${clockLabel(startMinutes)}`
+          : whenLabel(form, new Date()),
       });
       router.back();
     } catch (error) {
@@ -136,274 +185,287 @@ export function ScheduleCallScreen(): ReactElement {
   };
 
   return (
-    <View className={cn('flex-1', page)}>
-      {/* The header blurs the content, so the content sits in a target and the header outside it. */}
-      <BlurTarget style={{ flex: 1 }}>
-        <Animated.ScrollView
-          onScroll={onScroll}
-          keyboardShouldPersistTaps='handled'
-          keyboardDismissMode='on-drag'
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={{
-            paddingTop: headerHeight + 8,
-            paddingBottom: insets.bottom + STEP_BUTTON_CLEARANCE,
+    <SchedulePage
+      title='Schedule call'
+      footer={
+        <StepButton
+          icon='done'
+          accessibilityLabel='Schedule call'
+          busy={busy}
+          onPress={() => void submit()}
+        />
+      }
+    >
+      <Card>
+        <TextInput
+          accessibilityLabel='Call name'
+          value={title}
+          onChangeText={setTitle}
+          placeholder='Name this call'
+          placeholderTextColor={muted}
+          selectionColor={accent}
+          cursorColor={accent}
+          maxLength={200}
+          returnKeyType='done'
+          style={{
+            ...TEXT_STYLE.body,
+            fontFamily: FONTS.medium,
+            color: foreground,
+            minHeight: 52,
+            paddingHorizontal: 16,
           }}
+        />
+      </Card>
+
+      <SectionLabel>When</SectionLabel>
+      <Card>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          accessibilityRole='radiogroup'
+          accessibilityLabel='Day'
+          contentContainerStyle={{ padding: 12, gap: 6 }}
         >
-          <Card className={card}>
-            <TextInput
-              accessibilityLabel='Call name'
-              value={title}
-              onChangeText={setTitle}
-              placeholder='Name this call'
-              placeholderTextColor={muted}
-              selectionColor={accent}
-              cursorColor={accent}
-              maxLength={200}
-              returnKeyType='done'
-              style={{
-                ...TEXT_STYLE.body,
-                fontFamily: FONTS.medium,
-                color: foreground,
-                minHeight: 52,
-                paddingHorizontal: 16,
-              }}
-            />
-          </Card>
-
-          <SectionLabel>When</SectionLabel>
-          <Card className={card}>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              accessibilityRole='radiogroup'
-              accessibilityLabel='Day'
-              contentContainerStyle={{ padding: 12, gap: 6 }}
-            >
-              {days.map(option => {
-                const selected = option.getTime() === day.getTime();
-                return (
-                  <Pressable
-                    key={option.getTime()}
-                    accessibilityRole='radio'
-                    accessibilityState={{ checked: selected }}
-                    accessibilityLabel={option.toDateString()}
-                    onPress={() => {
-                      void haptics.selection();
-                      setDay(option);
-                    }}
-                    className={cn(
-                      'h-[60px] w-[52px] items-center justify-center rounded-xl active:opacity-pressed',
-                      selected ? 'bg-spaces-accent' : 'bg-spaces-fill',
-                    )}
-                  >
-                    <Text
-                      className={cn(
-                        'text-body-2xs font-spaces-semibold',
-                        selected ? 'text-spaces-accent-foreground' : 'text-spaces-muted',
-                      )}
-                    >
-                      {dayChipLabel(option, now)}
-                    </Text>
-                    <Text
-                      className={cn(
-                        'text-h4 font-spaces-semibold',
-                        selected ? 'text-spaces-accent-foreground' : 'text-spaces-foreground',
-                      )}
-                    >
-                      {option.getDate()}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-
-            <Pressable
-              accessibilityRole='button'
-              accessibilityState={{ expanded: startOpen }}
-              accessibilityLabel={`Starts at ${clockLabel(startMinutes)}`}
-              onPress={() => {
-                void haptics.selection();
-                setStartOpen(open => !open);
-              }}
-              className='min-h-[52px] flex-row items-center border-t border-spaces-separator px-4 active:bg-spaces-fill'
-            >
-              <Text className='flex-1 text-body font-spaces-normal text-spaces-foreground'>
-                Starts
-              </Text>
-              <View
+          {days.map(option => {
+            const selected = option.getTime() === day.getTime();
+            return (
+              <Pressable
+                key={option.getTime()}
+                accessibilityRole='radio'
+                accessibilityState={{ checked: selected }}
+                accessibilityLabel={option.toDateString()}
+                onPress={() => {
+                  void haptics.selection();
+                  setDay(option);
+                }}
                 className={cn(
-                  'h-8 justify-center rounded-lg px-3',
-                  startOpen ? 'bg-spaces-accent-soft' : 'bg-spaces-fill',
+                  'h-[60px] w-[52px] items-center justify-center rounded-xl active:opacity-pressed',
+                  selected ? 'bg-spaces-accent' : 'bg-spaces-fill',
                 )}
               >
                 <Text
                   className={cn(
-                    'text-body font-spaces-medium',
-                    startOpen ? 'text-spaces-accent-soft-foreground' : 'text-spaces-foreground',
+                    'text-body-2xs font-spaces-semibold',
+                    selected ? 'text-spaces-accent-foreground' : 'text-spaces-muted',
                   )}
                 >
-                  {clockLabel(startMinutes)}
+                  {dayChipLabel(option, now)}
                 </Text>
-              </View>
-            </Pressable>
-            {isPast ? (
-              <Text className='px-4 pb-2 text-body-xs font-spaces-normal text-spaces-danger'>
-                That’s earlier than now. Pick a later time.
-              </Text>
-            ) : null}
-            {startOpen ? (
-              <View className='gap-2.5 px-4 pb-3'>
-                {isToday ? (
-                  <View className='flex-row flex-wrap gap-1.5'>
-                    {QUICK_STARTS.map(minutes => (
-                      <Pressable
-                        key={minutes}
-                        accessibilityRole='button'
-                        onPress={() => {
-                          void haptics.selection();
-                          const next = quickStart(new Date(), minutes);
-                          setDay(next.day);
-                          setStartMinutes(next.startMinutes);
-                        }}
-                        className='h-8 justify-center rounded-full bg-spaces-fill px-3 active:opacity-pressed'
-                      >
-                        <Text className='text-body-sm font-spaces-medium text-spaces-foreground'>
-                          In {minutes} min
-                        </Text>
-                      </Pressable>
-                    ))}
-                  </View>
-                ) : null}
-                <WheelPicker>
-                  <WheelPicker.Column
-                    accessibilityLabel='Hour'
-                    items={HOUR_ITEMS}
-                    value={wheels.hour}
-                    onValueChange={hour => setStartMinutes(fromWheels(hour, wheels.minute))}
-                    textOffset={24}
-                  />
-                  <WheelPicker.Column
-                    accessibilityLabel='Minute'
-                    items={MINUTE_ITEMS}
-                    value={wheels.minute}
-                    onValueChange={minute => setStartMinutes(fromWheels(wheels.hour, minute))}
-                    textOffset={-24}
-                  />
-                </WheelPicker>
-              </View>
-            ) : null}
+                <Text
+                  className={cn(
+                    'text-h4 font-spaces-semibold',
+                    selected ? 'text-spaces-accent-foreground' : 'text-spaces-foreground',
+                  )}
+                >
+                  {option.getDate()}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
 
-            <View className='min-h-[52px] flex-row items-center gap-3 border-t border-spaces-separator pl-4 pr-3'>
-              <Text className='flex-1 text-body font-spaces-normal text-spaces-foreground'>
-                Duration
-              </Text>
-              <View style={{ width: 200 }}>
-                <SegmentedControl
-                  options={DURATION_OPTIONS}
-                  value={String(duration) as `${ScheduleDuration}`}
-                  onValueChange={id => setDuration(Number(id) as ScheduleDuration)}
-                  accessibilityLabel='Duration'
-                />
-              </View>
-            </View>
-          </Card>
-
-          <SectionLabel trailing={personIds.length + (channel ? 1 : 0) || undefined}>
-            Who
-          </SectionLabel>
-          <Card className={card}>
-            {channel ? (
-              <InviteeRow
-                leading={<ChannelTile channel={channel} size={ROW_FACE} />}
-                name={`#${channel.name}`}
-                detail='Everyone in the channel'
-                onRemove={() => scheduleSelection.channel$.set(null)}
-              />
-            ) : null}
-            {personIds.map(id => (
-              <PersonInvitee key={id} id={id} />
-            ))}
-            <Pressable
-              accessibilityRole='button'
-              onPress={() => {
-                void haptics.buttonTap();
-                router.push(INVITE_HREF, { dangerouslySingular: true });
-              }}
-              // Rows above it draw the line between.
-              className='min-h-[52px] flex-row items-center gap-3 px-4 active:bg-spaces-fill'
+        <Pressable
+          accessibilityRole='button'
+          accessibilityState={{ expanded: startOpen }}
+          accessibilityLabel={`Starts at ${clockLabel(startMinutes)}`}
+          onPress={() => {
+            void haptics.selection();
+            setStartOpen(open => !open);
+          }}
+          className='min-h-[52px] flex-row items-center border-t border-spaces-separator px-4 active:bg-spaces-fill'
+        >
+          <Text className='flex-1 text-body font-spaces-normal text-spaces-foreground'>Starts</Text>
+          <View
+            className={cn(
+              'h-8 justify-center rounded-lg px-3',
+              startOpen ? 'bg-spaces-accent-soft' : 'bg-spaces-fill',
+            )}
+          >
+            <Text
+              className={cn(
+                'text-body font-spaces-medium',
+                startOpen ? 'text-spaces-accent-soft-foreground' : 'text-spaces-foreground',
+              )}
             >
-              <Plus size={ICON_SIZE.md} color={accent} strokeWidth={2.2} />
-              <Text className='text-body font-spaces-medium text-spaces-link'>
-                Add people or a channel
-              </Text>
-            </Pressable>
-          </Card>
-
-          <Card className={cn(card, 'mt-[18px]')}>
-            <ToggleRow
-              label='Ring when it starts'
-              detail='Everyone invited gets a call as it begins'
-              value={ring}
-              onValueChange={setRing}
-            />
-            <ToggleRow
-              label='Email the invite'
-              detail='Everyone invited gets the details by email'
-              value={email}
-              onValueChange={setEmail}
-              divided
-            />
-          </Card>
-          <Text className='px-8 pt-2 text-body-xs font-spaces-normal text-spaces-muted'>
-            Everyone gets a reminder 10 minutes before. If your Google Calendar is connected, the
-            call is added to it.
+              {clockLabel(startMinutes)}
+            </Text>
+          </View>
+        </Pressable>
+        {isPast ? (
+          <Text className='px-4 pb-2 text-body-xs font-spaces-normal text-spaces-danger'>
+            That’s earlier than now. Pick a later time.
           </Text>
-        </Animated.ScrollView>
-      </BlurTarget>
+        ) : null}
+        {startOpen ? (
+          <View className='gap-2.5 px-4 pb-3'>
+            {isToday ? (
+              <View className='flex-row flex-wrap gap-1.5'>
+                {QUICK_STARTS.map(minutes => (
+                  <Pressable
+                    key={minutes}
+                    accessibilityRole='button'
+                    onPress={() => {
+                      void haptics.selection();
+                      const next = quickStart(new Date(), minutes);
+                      setDay(next.day);
+                      setStartMinutes(next.startMinutes);
+                    }}
+                    className='h-8 justify-center rounded-full bg-spaces-fill px-3 active:opacity-pressed'
+                  >
+                    <Text className='text-body-sm font-spaces-medium text-spaces-foreground'>
+                      In {minutes} min
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            ) : null}
+            <WheelPicker>
+              <WheelPicker.Column
+                accessibilityLabel='Hour'
+                items={HOUR_ITEMS}
+                value={wheels.hour}
+                onValueChange={hour => setStartMinutes(fromWheels(hour, wheels.minute))}
+                textOffset={24}
+              />
+              <WheelPicker.Column
+                accessibilityLabel='Minute'
+                items={MINUTE_ITEMS}
+                value={wheels.minute}
+                onValueChange={minute => setStartMinutes(fromWheels(wheels.hour, minute))}
+                textOffset={-24}
+              />
+            </WheelPicker>
+          </View>
+        ) : null}
 
-      {/* The same header as New channel's: a round back button and the title centred. */}
-      <GlassHeader reveal={reveal} backgroundColor={pageColor}>
-        <GlassHeader.Leading>
-          <GlassIconButton accessibilityLabel='Back' onPress={() => router.back()}>
-            <ChevronLeft size={24} color={glass.foreground} strokeWidth={2.2} />
-          </GlassIconButton>
-        </GlassHeader.Leading>
-        <GlassHeader.Title alwaysVisible>Schedule call</GlassHeader.Title>
-      </GlassHeader>
+        <View className='min-h-[52px] flex-row items-center gap-3 border-t border-spaces-separator pl-4 pr-3'>
+          <Text className='flex-1 text-body font-spaces-normal text-spaces-foreground'>
+            Duration
+          </Text>
+          <View style={{ width: 200 }}>
+            <SegmentedControl
+              options={DURATION_OPTIONS}
+              value={String(duration) as `${ScheduleDuration}`}
+              onValueChange={id => setDuration(Number(id) as ScheduleDuration)}
+              accessibilityLabel='Duration'
+            />
+          </View>
+        </View>
 
-      <StepButton
-        icon='done'
-        accessibilityLabel='Schedule call'
-        busy={busy}
-        onPress={() => void submit()}
-      />
-    </View>
-  );
-}
+        <NavRow
+          label='Repeat'
+          value={repeatLabel(repeat, start)}
+          onPress={() =>
+            router.push(`/schedule-call/repeat?start=${start.getTime()}` as Href, {
+              dangerouslySingular: true,
+            })
+          }
+        />
+      </Card>
 
-function Card({ className, children }: { className: string; children: ReactNode }): ReactElement {
-  return <View className={cn('mx-4 overflow-hidden rounded-2xl', className)}>{children}</View>;
-}
+      <SectionLabel trailing={invitedCount || undefined}>Who</SectionLabel>
+      <Card>
+        {channel ? (
+          <InviteeRow
+            leading={<ChannelTile channel={channel} size={ROW_FACE} />}
+            name={`#${channel.name}`}
+            detail='Everyone in the channel'
+            onRemove={() => scheduleSelection.channel$.set(null)}
+          />
+        ) : null}
+        {personIds.map(id => (
+          <PersonInvitee key={id} id={id} />
+        ))}
+        {guests.map(guest => (
+          <InviteeRow
+            key={guest}
+            leading={<GuestTile />}
+            name={guest}
+            detail='Guest · joins from the emailed link'
+            onRemove={() => setGuests(current => current.filter(g => g !== guest))}
+          />
+        ))}
+        <Pressable
+          accessibilityRole='button'
+          onPress={() => {
+            void haptics.buttonTap();
+            router.push(INVITE_HREF, { dangerouslySingular: true });
+          }}
+          // Rows above it draw the line between.
+          className='min-h-[52px] flex-row items-center gap-3 px-4 active:bg-spaces-fill'
+        >
+          <Plus size={ICON_SIZE.md} color={accent} strokeWidth={2.2} />
+          <Text className='text-body font-spaces-medium text-spaces-link'>
+            Add people or a channel
+          </Text>
+        </Pressable>
+        <View className='min-h-[52px] flex-row items-center gap-3 border-t border-spaces-separator px-4'>
+          <Mail size={ICON_SIZE.md} color={muted} strokeWidth={2} />
+          <TextInput
+            accessibilityLabel='Guest emails'
+            value={guestText}
+            onChangeText={onGuestTextChange}
+            onSubmitEditing={() => commitGuests(guestText)}
+            onBlur={() => {
+              if (guestText.trim()) commitGuests(guestText);
+            }}
+            placeholder='Guest emails'
+            placeholderTextColor={muted}
+            selectionColor={accent}
+            cursorColor={accent}
+            keyboardType='email-address'
+            autoCapitalize='none'
+            autoCorrect={false}
+            returnKeyType='done'
+            submitBehavior='submit'
+            style={{
+              ...TEXT_STYLE.body,
+              flex: 1,
+              color: foreground,
+              minHeight: 52,
+            }}
+          />
+        </View>
+      </Card>
+      <Footnote tone={guestError ? 'danger' : 'muted'}>
+        {guestError ?? 'Guests get an email invite and join from its link.'}
+      </Footnote>
 
-function SectionLabel({
-  children,
-  trailing,
-}: {
-  children: string;
-  trailing?: number | undefined;
-}): ReactElement {
-  return (
-    <View className='flex-row items-center px-8 pb-2 pt-[18px]'>
-      <Text
-        accessibilityRole='header'
-        className='flex-1 text-body-xs font-spaces-semibold uppercase tracking-wide text-spaces-muted'
-      >
-        {children}
-      </Text>
-      {trailing !== undefined ? (
-        <Text className='text-body-xs font-spaces-semibold text-spaces-muted'>{trailing}</Text>
-      ) : null}
-    </View>
+      <Card className='mt-[18px]'>
+        <ToggleRow
+          label='Ring when it starts'
+          detail='Everyone invited gets a call as it begins'
+          value={ring}
+          onValueChange={setRing}
+        />
+        <ToggleRow
+          label='Email the invite'
+          detail='Everyone invited gets the details by email'
+          value={email}
+          onValueChange={setEmail}
+          divided
+        />
+        <ToggleRow
+          label='Post call updates'
+          detail='The summary and action items go to a channel'
+          value={postUpdates}
+          onValueChange={setPostUpdates}
+          divided
+        />
+        {postUpdates ? (
+          <NavRow
+            label='Channel'
+            value={updatesChannel ? `#${updatesChannel.name}` : 'Pick a channel'}
+            placeholder={!updatesChannel}
+            onPress={() => router.push(UPDATES_CHANNEL_HREF, { dangerouslySingular: true })}
+          />
+        ) : null}
+      </Card>
+      <Footnote>
+        Everyone gets a reminder 10 minutes before. If your Google Calendar is connected, the call
+        is added to it.
+      </Footnote>
+    </SchedulePage>
   );
 }
 
@@ -422,78 +484,14 @@ function PersonInvitee({ id }: { id: string }): ReactElement | null {
   );
 }
 
-function InviteeRow({
-  leading,
-  name,
-  detail,
-  onRemove,
-}: {
-  leading: ReactNode;
-  name: string;
-  detail?: string | undefined;
-  onRemove: () => void;
-}): ReactElement {
-  const muted = useCSSVariable(cssVar('muted')) as string;
-  return (
-    <View className='min-h-[56px] flex-row items-center gap-3 border-b border-spaces-separator pl-4'>
-      {leading}
-      <View className='flex-1'>
-        <Text numberOfLines={1} className='text-body font-spaces-medium text-spaces-foreground'>
-          {name}
-        </Text>
-        {detail ? (
-          <Text numberOfLines={1} className='text-body-xs font-spaces-normal text-spaces-muted'>
-            {detail}
-          </Text>
-        ) : null}
-      </View>
-      <Pressable
-        accessibilityRole='button'
-        accessibilityLabel={`Remove ${name}`}
-        onPress={() => {
-          void haptics.selection();
-          onRemove();
-        }}
-        className='h-11 w-11 items-center justify-center active:opacity-pressed'
-      >
-        <X size={ICON_SIZE.md} color={muted} strokeWidth={2} />
-      </Pressable>
-    </View>
-  );
-}
-
-function ToggleRow({
-  label,
-  detail,
-  value,
-  onValueChange,
-  divided = false,
-}: {
-  label: string;
-  detail: string;
-  value: boolean;
-  onValueChange: (value: boolean) => void;
-  divided?: boolean;
-}): ReactElement {
-  const { isDark } = useCallsSurface();
+function GuestTile(): ReactElement {
+  const foreground = useCSSVariable(cssVar('foreground')) as string;
   return (
     <View
-      className={cn(
-        'min-h-[60px] flex-row items-center gap-3 px-4 py-2',
-        divided ? 'border-t border-spaces-separator' : null,
-      )}
+      className='items-center justify-center rounded-full bg-spaces-surface-secondary'
+      style={{ width: ROW_FACE, height: ROW_FACE }}
     >
-      <View className='flex-1 gap-0.5'>
-        <Text className='text-body font-spaces-normal text-spaces-foreground'>{label}</Text>
-        <Text className='text-body-xs font-spaces-normal text-spaces-muted'>{detail}</Text>
-      </View>
-      <Switch
-        value={value}
-        onValueChange={onValueChange}
-        accessibilityLabel={label}
-        // A dark card is the surface colour, which the default off track would vanish into.
-        offTrack={isDark ? 'outline' : 'surface'}
-      />
+      <Mail size={ICON_SIZE.sm} color={foreground} strokeWidth={2} />
     </View>
   );
 }

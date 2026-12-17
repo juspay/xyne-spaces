@@ -42,5 +42,3 @@ export const newCallSelection = createCalleeSelection();
  * The flow's layout empties it as the flow closes; the picker only edits it.
  */
 export const scheduleSelection = createCalleeSelection();
-
-export const resetScheduleInvitees = (): void => scheduleSelection.reset();
