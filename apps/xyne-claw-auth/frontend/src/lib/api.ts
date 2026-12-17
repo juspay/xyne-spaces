@@ -8620,6 +8620,33 @@ export async function deleteSandboxRepoConfig(userId: string, key: string): Prom
   );
 }
 
+// Xyne Colleague's call prompts; null = the worker's built-in prompt.
+export interface XyneColleagueConfig {
+  voicePrompt: string | null;
+  routerPrompt: string | null;
+  updatedAt: string | null;
+  updatedByUserId: string | null;
+}
+
+export async function getXyneColleagueConfig(userId: string): Promise<XyneColleagueConfig> {
+  const data = await request<{ success: boolean; data: XyneColleagueConfig }>(
+    `${AUTH_API_URL}/api/v1/admin/xyne-colleague`,
+    { headers: { "x-user-id": userId } },
+  );
+  return data.data;
+}
+
+export async function saveXyneColleagueConfig(
+  userId: string,
+  body: { voicePrompt: string | null; routerPrompt: string | null },
+): Promise<XyneColleagueConfig> {
+  const data = await request<{ success: boolean; data: XyneColleagueConfig }>(
+    `${AUTH_API_URL}/api/v1/admin/xyne-colleague`,
+    { method: "PUT", headers: { "x-user-id": userId, "Content-Type": "application/json" }, body: JSON.stringify(body) },
+  );
+  return data.data;
+}
+
 // ── Entity extraction ────────────────────────────────────────────────────────
 // Type discovery over a channel: read its threads/tickets, propose an entity
 // type vocabulary, pause for human approval. Approving writes the channel's

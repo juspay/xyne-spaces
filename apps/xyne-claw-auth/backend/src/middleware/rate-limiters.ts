@@ -80,9 +80,11 @@ function isInternalCaller(req: Request, _res: Response): boolean {
  * Spaces-backend routes (Spaces service assertion) that skip apiLimiter. Those calls
  * carry no user or cookie, so the requester key falls back to the address and
  * every Spaces call shares one bucket. The agent check runs inside installApp,
- * which stamps AGENT/APP once, so a 429 there fails the install.
+ * which stamps AGENT/APP once, so a 429 there fails the install. Xyne Colleague's
+ * config is read once per call start; a 429 would quietly put the call on its
+ * built-in prompts.
  */
-const SPACES_UNLIMITED_PREFIXES = ["/internal/agents"] as const;
+const SPACES_UNLIMITED_PREFIXES = ["/internal/agents", "/internal/xyne-colleague"] as const;
 
 /** `req.path` must be relative to the API base, as it is where apiLimiter is mounted. */
 export function isUnlimitedSpacesCall(req: Request): boolean {

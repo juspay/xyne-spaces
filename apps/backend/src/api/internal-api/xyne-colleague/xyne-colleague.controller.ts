@@ -79,6 +79,17 @@ async function pipeBody(body: ReadableStream<Uint8Array>, res: Response, signal:
   }
 }
 
+/** GET /internal/xyne-colleague/:callId/config: claw-auth's prompts; any failure 503s, so the worker keeps its own. */
+export const colleagueConfig = controller(internalApi.xyneColleague.config, async ({ params }) => {
+  await findCall(params.callId, false);
+  try {
+    return { success: true as const, config: await clawClient.getXyneColleagueConfig() };
+  } catch (error) {
+    logger.warn(`[xyneColleague] ${params.callId} config: claw-auth failed`, error);
+    throw unavailable();
+  }
+});
+
 /** POST /internal/xyne-colleague/:callId/turn: claw-auth's SSE (frames and pings), passed through. */
 export const colleagueTurn = controller(internalApi.xyneColleague.turn, async ({ params, body }) => {
   const call = await findCall(params.callId);
