@@ -63,6 +63,8 @@ Keep the generated file as shadcn writes it, with one edit: any class that reads
 
 shadcn writes a few classes that read a token directly, like `hover:bg-[color-mix(in_oklch,var(--secondary),…)]` and `rounded-[min(var(--radius-md),10px)]`. `var()` resolves in the browser, so it breaks in hosts whose tokens are bare numbers (`--secondary: 240 5% 96%`) or whose theme variables are declared with `@theme reference` and never reach the page; the dashboard has both. `--theme()` is replaced by Tailwind with the host's own theme value when it builds the host's CSS, so the same class works in every host and compiles to exactly shadcn's CSS in a standard shadcn setup.
 
+Edited in `select/index.tsx`: the corners of the `sm` trigger (`rounded-[min(--theme(--radius-md),10px)]`; stock reads `var(--radius-md)`, which the dashboard doesn't define, so the small trigger drew square corners).
+
 Edited in `button/index.tsx`: the `secondary` hover (`--theme(--color-secondary)`, `--theme(--color-foreground)`) and the corners of `xs`, `sm`, `icon-xs` and `icon-sm` (`--theme(--radius-md)`).
 
 ### Edit to generated files: strict TypeScript
@@ -104,6 +106,11 @@ A variant changes only when the team decides that Xyne's most used look should b
 
 `skeleton/index.tsx` (decided 17 Dec 2026):
 - **`motion-reduce:animate-none`** is added to the base class, so every placeholder holds still for people who ask for reduced motion. It was the only thing the dashboard's own Skeleton wrapper still added; the wrapper and its `tone` prop (the search page's still gradient) are gone, so every placeholder uses this one default look.
+
+`popover/index.tsx` and `select/index.tsx` (decided 17 Dec 2026, Popover wave P11):
+- **`positionerProps` and `portalProps` on `PopoverContent` and `SelectContent`.** shadcn fixes the Positioner at `isolate z-50` and takes only side, align and the two offsets, so a host can't pass what the dashboard's popovers need. `positionerProps` is the Positioner's own props minus the ones the content already takes (`side`, `align`, `sideOffset`, `alignOffset`, and for Select `alignItemWithTrigger`), so each is set in one place; its `className` is merged after `isolate z-50`. `portalProps` is the Portal's props (`container`). Every default is shadcn's, so a bare content renders as generated. Two kinds of use:
+  - **Permanent:** `anchor` (open next to something that isn't the trigger), `collisionBoundary`, `collisionPadding`, `sticky`, `arrowPadding`, `collisionAvoidance` and `container`.
+  - **Temporary:** the dashboard's raised layers (Popover `z-60`, Select `z-70`) exist because Radix dialogs (`z-60`), the Radix Combobox and MultiSelect (`z-100`, `z-200`) are still around. Base UI popups opened later stack above earlier ones at the same `z`, so once those are gone, the `z-*` classes go. Tooltip's `positionerClassName` (above) is the older, narrower form of the same edit and goes with them.
 
 `kbd/index.tsx` (decided 15 Dec 2026, run log D1):
 - **`variant`** adds a choice shadcn's Kbd doesn't have. **`default`** is shadcn's muted chip plus a `border border-border`: the look of the dashboard's bordered key caps (about 40 of its 90 key sites), for keys that are the content (menus' footers, help rows, the start page). Its tooltip rules (`in-data-[slot=tooltip-content]`) are kept and also drop the border (`border-transparent`), so a hint inside a dark tooltip stays a faint chip. **`ghost`** is no box at all: `[font-family:inherit] tabular-nums opacity-60`, the dim text of today's `ShortcutHint`, for shortcut annotations in tooltips, menu rows and buttons. Which one a site gets follows its role, not its look; the batch lists in the Kbd artifact say which.

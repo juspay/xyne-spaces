@@ -1,47 +1,122 @@
 import * as React from 'react';
-import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from 'lucide-react';
-import * as SelectPrimitive from '@radix-ui/react-select';
+import {
+  Select as UiSelect,
+  SelectContent as UiSelectContent,
+  SelectItem as UiSelectItem,
+  SelectScrollDownButton,
+  SelectScrollUpButton,
+  SelectSeparator as UiSelectSeparator,
+  SelectTrigger as UiSelectTrigger,
+  SelectValue as UiSelectValue,
+} from '@xyne/ui/components/select';
 
 import { cn } from '../../../utils/classNames';
 
-function Select({ ...props }: React.ComponentProps<typeof SelectPrimitive.Root>) {
-  return <SelectPrimitive.Root data-slot='select' {...props} />;
+/**
+ * The dashboard's Select, drawn with `@xyne/ui`'s Select (Base UI). The call-site API of the
+ * Radix version it replaced is unchanged: `value` and `onValueChange` are plain strings, an
+ * empty string shows the placeholder, and the trigger shows the chosen item's own content.
+ * Today's look (6px corners, 36px trigger, bordered list, list below the trigger) is kept here,
+ * and the package file stays stock.
+ */
+
+interface ItemEntry {
+  value: string;
+  label: React.ReactNode;
 }
 
-function SelectValue({ ...props }: React.ComponentProps<typeof SelectPrimitive.Value>) {
-  return <SelectPrimitive.Value data-slot='select-value' {...props} />;
+/**
+ * Base UI shows the raw value in a closed trigger unless the root knows each item's label, while
+ * Radix read it from the selected item's text. Collect the label of every `SelectItem` in the
+ * children so call sites don't have to pass `items`. An item wrapped inside another component
+ * can't be seen from here and falls back to its raw value.
+ */
+function collectItems(node: React.ReactNode, out: ItemEntry[] = []): ItemEntry[] {
+  React.Children.forEach(node, child => {
+    if (!React.isValidElement(child)) return;
+    const props = child.props as { value?: unknown; children?: React.ReactNode };
+    if (child.type === SelectItem) {
+      if (typeof props.value === 'string') out.push({ value: props.value, label: props.children });
+      return;
+    }
+    if (props.children !== undefined) collectItems(props.children, out);
+  });
+  return out;
+}
+
+/** Bivariant, as Radix' method signature was: lets a call site narrow `value` to a string union. */
+type Callback<A> = { bivarianceHack(arg: A): void }['bivarianceHack'];
+
+interface SelectProps {
+  children?: React.ReactNode;
+  value?: string;
+  defaultValue?: string;
+  onValueChange?: Callback<string>;
+  open?: boolean;
+  defaultOpen?: boolean;
+  onOpenChange?: Callback<boolean>;
+  disabled?: boolean;
+  required?: boolean;
+  name?: string;
+}
+
+function Select({
+  children,
+  value,
+  defaultValue,
+  onValueChange,
+  open,
+  defaultOpen,
+  onOpenChange,
+  disabled,
+  required,
+  name,
+}: SelectProps) {
+  const items = collectItems(children);
+  return (
+    <UiSelect
+      items={items}
+      {...(value !== undefined && { value: value === '' ? null : value })}
+      {...(defaultValue !== undefined && {
+        defaultValue: defaultValue === '' ? null : defaultValue,
+      })}
+      onValueChange={next => onValueChange?.(typeof next === 'string' ? next : '')}
+      {...(open !== undefined && { open })}
+      {...(defaultOpen !== undefined && { defaultOpen })}
+      {...(onOpenChange !== undefined && { onOpenChange: (next: boolean) => onOpenChange(next) })}
+      {...(disabled !== undefined && { disabled })}
+      {...(required !== undefined && { required })}
+      {...(name !== undefined && { name })}
+    >
+      {children}
+    </UiSelect>
+  );
+}
+
+function SelectValue({ ...props }: React.ComponentProps<typeof UiSelectValue>) {
+  return <UiSelectValue {...props} />;
 }
 
 function SelectTrigger({
   className,
   size = 'default',
-  children,
   ...props
-}: React.ComponentProps<typeof SelectPrimitive.Trigger> & {
-  size?: 'sm' | 'default';
-}) {
+}: Omit<React.ComponentProps<typeof UiSelectTrigger>, 'className'> & { className?: string }) {
   return (
-    <SelectPrimitive.Trigger
-      data-slot='select-trigger'
-      data-size={size}
+    <UiSelectTrigger
+      size={size}
       className={cn(
-        'flex w-fit items-center justify-between gap-2 rounded-md border border-input bg-transparent px-3 py-2 text-sm whitespace-nowrap transition-[color,box-shadow] outline-hidden',
-        'focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50',
-        'disabled:cursor-not-allowed disabled:opacity-50',
-        'data-placeholder:text-muted-foreground',
-        size === 'sm' ? 'h-8' : 'h-9',
-        '[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*="size-"])]:size-4 [&_svg:not([class*="text-"])]:text-muted-foreground',
+        'gap-2 rounded-md px-3 py-2 transition-[color,box-shadow] data-[size=default]:h-9 data-[size=sm]:h-8 data-[size=sm]:rounded-md',
+        'dark:bg-transparent dark:hover:bg-transparent',
+        '*:data-[slot=select-value]:flex-none [&_svg]:opacity-50',
         className,
       )}
       {...props}
-    >
-      {children}
-      <SelectPrimitive.Icon asChild>
-        <ChevronDownIcon className='size-4 opacity-50' />
-      </SelectPrimitive.Icon>
-    </SelectPrimitive.Trigger>
+    />
   );
 }
+
+type ContentProps = React.ComponentProps<typeof UiSelectContent>;
 
 function SelectContent({
   className,
@@ -50,119 +125,51 @@ function SelectContent({
   showScrollButtons = true,
   header,
   ...props
-}: React.ComponentProps<typeof SelectPrimitive.Content> & {
+}: Omit<ContentProps, 'alignItemWithTrigger' | 'className'> & {
+  className?: string;
+  /** Radix' `position`: `popper` opens below the trigger (the default), `item-aligned` over it. */
+  position?: 'popper' | 'item-aligned';
   showScrollButtons?: boolean;
-  /**
-   * Optional content rendered above the scrolling viewport — use this for a
-   * search input or other persistent UI that should not scroll with the items.
-   */
+  /** Content kept above the items while they scroll, for example a search input. */
   header?: React.ReactNode;
 }) {
   return (
-    <SelectPrimitive.Portal>
-      <SelectPrimitive.Content
-        data-slot='select-content'
-        className={cn(
-          'relative z-70 flex max-h-[300px] min-w-32 flex-col overflow-hidden rounded-md border bg-popover text-popover-foreground shadow-md',
-          'data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95',
-          'data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95',
-          'data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2',
-          position === 'popper' &&
-            'data-[side=bottom]:translate-y-1 data-[side=left]:-translate-x-1 data-[side=right]:translate-x-1 data-[side=top]:-translate-y-1',
-          className,
-        )}
-        position={position}
-        {...props}
-      >
-        {header}
-        {showScrollButtons && <SelectScrollUpButton />}
-        <SelectPrimitive.Viewport
-          className={cn(
-            'flex-1 overflow-y-auto p-1',
-            position === 'popper' &&
-              'h-(--radix-select-trigger-height) w-full min-w-(--radix-select-trigger-width) scroll-my-1',
-          )}
-        >
-          {children}
-        </SelectPrimitive.Viewport>
-        {showScrollButtons && <SelectScrollDownButton />}
-      </SelectPrimitive.Content>
-    </SelectPrimitive.Portal>
+    <UiSelectContent
+      alignItemWithTrigger={position === 'item-aligned'}
+      positionerProps={{ className: 'z-70' }}
+      className={cn(
+        'max-h-[300px] w-auto min-w-[max(8rem,calc(var(--anchor-width)+2px))] rounded-md border ring-0',
+        // Midnight's global listbox rule paints the list #1a1a1a / #374151; the Base UI popup is the
+        // element around it, so it takes the same colours to keep today's look (decision pending).
+        'in-data-[theme=midnight]:border-[#374151] in-data-[theme=midnight]:bg-[#1a1a1a]',
+        !showScrollButtons &&
+          '[&_[data-slot=select-scroll-down-button]]:hidden [&_[data-slot=select-scroll-up-button]]:hidden',
+        className,
+      )}
+      {...props}
+    >
+      {header !== undefined && <div className='sticky top-0 z-10 bg-popover'>{header}</div>}
+      <div className='p-1'>{children}</div>
+    </UiSelectContent>
   );
 }
 
 function SelectItem({
   className,
-  children,
   ...props
-}: React.ComponentProps<typeof SelectPrimitive.Item>) {
+}: Omit<React.ComponentProps<typeof UiSelectItem>, 'className'> & { className?: string }) {
   return (
-    <SelectPrimitive.Item
-      data-slot='select-item'
+    <UiSelectItem
       className={cn(
-        'relative flex w-full cursor-default select-none items-center gap-2 rounded-sm py-1.5 pl-2 pr-8 text-sm outline-hidden focus-visible:outline-hidden',
-        'focus:bg-accent focus:text-accent-foreground',
-        'data-disabled:pointer-events-none data-disabled:opacity-50',
-        '[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*="size-"])]:size-4 [&_svg:not([class*="text-"])]:text-muted-foreground',
+        'gap-2 rounded-sm py-1.5 pl-2 pr-8 [&_svg:not([class*="text-"])]:text-muted-foreground',
         className,
       )}
-      {...props}
-    >
-      <span
-        data-slot='select-item-indicator'
-        className='absolute right-2 flex size-3.5 items-center justify-center'
-      >
-        <SelectPrimitive.ItemIndicator>
-          <CheckIcon className='size-4' />
-        </SelectPrimitive.ItemIndicator>
-      </span>
-      <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
-    </SelectPrimitive.Item>
-  );
-}
-
-function SelectSeparator({
-  className,
-  ...props
-}: React.ComponentProps<typeof SelectPrimitive.Separator>) {
-  return (
-    <SelectPrimitive.Separator
-      data-slot='select-separator'
-      className={cn('pointer-events-none -mx-1 my-1 h-px bg-border', className)}
       {...props}
     />
   );
 }
 
-function SelectScrollUpButton({
-  className,
-  ...props
-}: React.ComponentProps<typeof SelectPrimitive.ScrollUpButton>) {
-  return (
-    <SelectPrimitive.ScrollUpButton
-      data-slot='select-scroll-up-button'
-      className={cn('flex cursor-default items-center justify-center py-1', className)}
-      {...props}
-    >
-      <ChevronUpIcon className='size-4' />
-    </SelectPrimitive.ScrollUpButton>
-  );
-}
-
-function SelectScrollDownButton({
-  className,
-  ...props
-}: React.ComponentProps<typeof SelectPrimitive.ScrollDownButton>) {
-  return (
-    <SelectPrimitive.ScrollDownButton
-      data-slot='select-scroll-down-button'
-      className={cn('flex cursor-default items-center justify-center py-1', className)}
-      {...props}
-    >
-      <ChevronDownIcon className='size-4' />
-    </SelectPrimitive.ScrollDownButton>
-  );
-}
+const SelectSeparator = UiSelectSeparator;
 
 export {
   Select,
