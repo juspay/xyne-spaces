@@ -18,7 +18,7 @@ export interface PanelLinkRequest {
   url: string;
 }
 
-export interface SharedArtifactPanelProps {
+export interface SharedWorkspacePanelProps {
   panelKey: string;
   conversationId: string | null;
   openRequest?: PanelOpenRequest | null;

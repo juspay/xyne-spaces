@@ -2,7 +2,7 @@ import { Suspense, lazy, memo, useEffect, useMemo, useRef, type ReactElement } f
 import type {
   PanelLinkRequest,
   PanelOpenRequest,
-} from '../../SharedArtifactPanel/SharedArtifactPanel.types';
+} from '../../SharedWorkspacePanel/SharedWorkspacePanel.types';
 import { DelayedSpinner } from '../../ui/DelayedSpinner';
 import { useShortcut } from '../../../shortcuts';
 import {
@@ -12,9 +12,9 @@ import {
 } from '../../../hooks/useThreadArtifactsPane';
 import type { ThreadArtifactsPaneProps } from './ThreadArtifactsPane.types';
 
-const SharedArtifactPanel = lazy(() =>
-  import('../../SharedArtifactPanel/SharedArtifactPanel').then(module => ({
-    default: module.SharedArtifactPanel,
+const SharedWorkspacePanel = lazy(() =>
+  import('../../SharedWorkspacePanel/SharedWorkspacePanel').then(module => ({
+    default: module.SharedWorkspacePanel,
   })),
 );
 
@@ -79,7 +79,7 @@ const ThreadArtifactsPane = ({
       className='h-full w-full bg-background'
     >
       <Suspense fallback={<DelayedSpinner className='flex h-full items-center justify-center' />}>
-        <SharedArtifactPanel
+        <SharedWorkspacePanel
           panelKey={paneKey}
           conversationId={conversationId}
           openRequest={openRequest}

@@ -4,10 +4,10 @@ import { formatRelativeTime } from '../../../utils/dateUtils';
 import { homePageFor } from '../../../utils/browserAddress';
 import { DelayedSpinner } from '../../ui/DelayedSpinner';
 import { artifactKindIcon, artifactKindLabel } from '../../AIScreen/Workspace/artifactKinds';
-import { homeItems } from '../SharedArtifactPanel.utils';
+import { homeItems } from '../SharedWorkspacePanel.utils';
 import type { PanelHomeProps } from './PanelHome.types';
 
-const TRACK = 'SHARED_ARTIFACT_PANEL';
+const TRACK = 'SHARED_WORKSPACE_PANEL';
 
 const CARD_GRID = 'grid grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] gap-x-4 gap-y-5';
 const CARD =

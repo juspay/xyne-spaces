@@ -3,7 +3,7 @@ import { Globe, Home, Maximize2, Minimize2, PanelRightClose, Plus } from 'lucide
 import { cn } from '../../utils/classNames';
 import { hostOf } from '../../utils/browserAddress';
 import { usePageCoverage } from '../../hooks/usePageCoverage';
-import { useSharedArtifactPanelTabs } from '../../hooks/useSharedArtifactPanelTabs';
+import { useSharedWorkspacePanelTabs } from '../../hooks/useSharedWorkspacePanelTabs';
 import { TabStrip, ToolbarButton, useFirstSeenOrder, useKeptAlive } from '../InAppBrowser';
 import type { StripTab } from '../InAppBrowser';
 import { DelayedSpinner } from '../ui/DelayedSpinner';
@@ -17,32 +17,32 @@ import { isWorkspacePagePlaying } from '../AIScreen/Workspace/AiBrowserItemView'
 import { PanelHome } from './PanelHome/PanelHome';
 import { PanelBrowserTab } from './PanelBrowserTab/PanelBrowserTab';
 import { PanelArtifactActions, PanelArtifactTab } from './PanelArtifactTab/PanelArtifactTab';
-import type { PanelTab, SharedArtifactPanelProps } from './SharedArtifactPanel.types';
+import type { PanelTab, SharedWorkspacePanelProps } from './SharedWorkspacePanel.types';
 
-const TRACK = 'SHARED_ARTIFACT_PANEL';
+const TRACK = 'SHARED_WORKSPACE_PANEL';
 const TAB_ICON = 'size-3.5 shrink-0 text-muted-foreground';
 
 function isLivePage(artifact: ConversationArtifact | undefined): boolean {
   return artifact?.kind === 'PAGE' || artifact?.kind === 'LINK';
 }
 
-export function SharedArtifactPanel(props: SharedArtifactPanelProps): ReactElement {
+export function SharedWorkspacePanel(props: SharedWorkspacePanelProps): ReactElement {
   return (
     <ViewerActionsProvider>
-      <SharedArtifactPanelInner {...props} />
+      <SharedWorkspacePanelInner {...props} />
     </ViewerActionsProvider>
   );
 }
 
-function SharedArtifactPanelInner({
+function SharedWorkspacePanelInner({
   panelKey,
   conversationId,
   openRequest,
   linkRequest,
   onCollapse,
-}: SharedArtifactPanelProps): ReactElement {
+}: SharedWorkspacePanelProps): ReactElement {
   registerArtifactCommentStore();
-  const panel = useSharedArtifactPanelTabs(panelKey);
+  const panel = useSharedWorkspacePanelTabs(panelKey);
   const { tabs, activeTab, openArtifact, openLink, prune } = panel;
   const { artifacts, isLoading, isError } = useConversationArtifacts(conversationId);
   const reviewGuide = useReviewGuide(artifacts);
@@ -178,7 +178,7 @@ function SharedArtifactPanelInner({
 
   return (
     <div
-      data-component='SharedArtifactPanel'
+      data-component='SharedWorkspacePanel'
       data-maximized={maximized || undefined}
       className={cn(
         'flex min-w-0 flex-col border-l border-border bg-background',

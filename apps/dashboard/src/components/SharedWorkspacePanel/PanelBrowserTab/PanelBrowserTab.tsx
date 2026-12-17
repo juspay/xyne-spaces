@@ -9,7 +9,7 @@ import { isElectronApp } from '../../../utils/electronApp';
 import { openLink } from '../../../utils/openLink';
 import type { PanelBrowserTabProps } from './PanelBrowserTab.types';
 
-const TRACK = 'SHARED_ARTIFACT_PANEL';
+const TRACK = 'SHARED_WORKSPACE_PANEL';
 
 export function PanelBrowserTab({
   tabId,

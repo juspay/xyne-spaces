@@ -15,7 +15,7 @@ import {
   readPanelTabs,
   setBrowserTabUrl,
   writePanelTabs,
-} from './SharedArtifactPanel.utils';
+} from './SharedWorkspacePanel.utils';
 
 function artifact(
   id: string,

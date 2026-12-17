@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type {
   PanelTab,
   PanelTabsState,
-} from '../components/SharedArtifactPanel/SharedArtifactPanel.types';
+} from '../components/SharedWorkspacePanel/SharedWorkspacePanel.types';
 import {
   activateTab,
   closePanelTab,
@@ -17,14 +17,14 @@ import {
   readPanelTabs,
   setBrowserTabUrl,
   writePanelTabs,
-} from '../components/SharedArtifactPanel/SharedArtifactPanel.utils';
+} from '../components/SharedWorkspacePanel/SharedWorkspacePanel.utils';
 
 interface ScopedTabs {
   conversationId: string;
   state: PanelTabsState;
 }
 
-export interface SharedArtifactPanelTabs {
+export interface SharedWorkspacePanelTabs {
   tabs: PanelTab[];
   activeTab: PanelTab | null;
   openHome: () => void;
@@ -42,7 +42,7 @@ function initialTabs(conversationId: string): ScopedTabs {
   return { conversationId, state: readPanelTabs(conversationId) ?? homeState(newTabId()) };
 }
 
-export function useSharedArtifactPanelTabs(conversationId: string): SharedArtifactPanelTabs {
+export function useSharedWorkspacePanelTabs(conversationId: string): SharedWorkspacePanelTabs {
   const [scoped, setScoped] = useState<ScopedTabs>(() => initialTabs(conversationId));
   const current = scoped.conversationId === conversationId ? scoped : initialTabs(conversationId);
   if (current !== scoped) setScoped(current);

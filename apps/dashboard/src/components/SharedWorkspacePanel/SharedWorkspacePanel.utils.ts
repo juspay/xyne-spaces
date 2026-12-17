@@ -2,11 +2,11 @@ import type {
   ConversationArtifact,
   ConversationArtifactKind,
 } from '../../services/XyneAI/XyneAIArtifactsService';
-import type { PanelTab, PanelTabsState } from './SharedArtifactPanel.types';
+import type { PanelTab, PanelTabsState } from './SharedWorkspacePanel.types';
 
 export const MAX_PANEL_TABS = 12;
 const MAX_STORED_CONVERSATIONS = 100;
-const STORAGE_PREFIX = 'xyne:shared-artifact-panel:';
+const STORAGE_PREFIX = 'xyne:shared-workspace-panel:';
 const STORAGE_INDEX_KEY = `${STORAGE_PREFIX}index`;
 
 export function newTabId(): string {
