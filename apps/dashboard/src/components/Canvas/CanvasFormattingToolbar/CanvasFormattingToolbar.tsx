@@ -14,7 +14,7 @@ import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import type { FC, ReactElement } from 'react';
 import { useCallback, useEffect, useRef } from 'react';
 import { xyneAIActor, type SelectionInfo } from '../../../machines/xyneAIMachine';
-import { useAskAIAvailable } from '../../../contexts/AskAIAvailabilityContext';
+import { useAskAIAvailable, useAskAIHandler } from '../../../contexts/AskAIAvailabilityContext';
 
 /**
  * Whether cells of a table are selected.
@@ -111,6 +111,8 @@ export function CanvasToolbarAttachedActions({
     return state.doc.textBetween(selection.from, selection.to, '\n', ' ').trim();
   }, [editor]);
 
+  const askAIHandler = useAskAIHandler();
+
   const handleAskAI = useCallback((): void => {
     if (!canvasId) return;
 
@@ -129,6 +131,12 @@ export function CanvasToolbarAttachedActions({
       ...(canvasTitle && { canvasTitle }),
     };
 
+    if (askAIHandler) {
+      askAIHandler(selectionInfo);
+      window.getSelection()?.removeAllRanges();
+      return;
+    }
+
     xyneAIActor.send({
       type: 'OPEN',
       trackSource: 'canvas_toolbar',
@@ -140,7 +148,7 @@ export function CanvasToolbarAttachedActions({
     });
 
     window.getSelection()?.removeAllRanges();
-  }, [selectionText, readSelection, canvasId, canvasTitle]);
+  }, [selectionText, readSelection, canvasId, canvasTitle, askAIHandler]);
 
   const handleCreateTicket = useCallback((): void => {
     const selectedText = window.getSelection()?.toString().trim() || selectedTextRef.current;
