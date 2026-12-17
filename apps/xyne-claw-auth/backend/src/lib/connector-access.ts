@@ -1,7 +1,9 @@
 import { SUBAGENT_DEFINITIONS, type AgentToolsConfig } from "xyne-claw-shared";
+import { KNOWLEDGE_BASE_SERVER_TYPE } from "xyne-claw-shared/mcp/spaces-tools/knowledge-base/launch";
+import { WEBFETCH_SERVER_TYPE } from "xyne-claw-shared/mcp/webfetch-tools";
 import { prisma } from "../db.js";
 import { parseGatewayToolSelectionKey } from "../mcpgateway/key-format.js";
-import { isApprovedConnector, isVisibleToUser, parseConnectorMeta } from "./connector-visibility.js";
+import { connectorAccessSelect, isUsableInOrg, userOrgId } from "./connector-visibility.js";
 
 /**
  * What a run can and cannot reach among the deployment's MCP connectors.
@@ -19,7 +21,7 @@ import { isApprovedConnector, isVisibleToUser, parseConnectorMeta } from "./conn
  */
 
 /** Listing-only server types that are not user-connectable connectors. */
-const NON_CONNECTOR_SERVER_TYPES: ReadonlySet<string> = new Set(["knowledge-base", "claw-builtin"]);
+const NON_CONNECTOR_SERVER_TYPES: ReadonlySet<string> = new Set([KNOWLEDGE_BASE_SERVER_TYPE, "claw-builtin", WEBFETCH_SERVER_TYPE]);
 
 /** Tools named per unresolved server — enough to recognise it, bounded for the prompt. */
 const MAX_TOOLS_PER_SERVER = 25;
@@ -30,19 +32,17 @@ export interface VisibleConnector {
   description: string;
 }
 
-/** Enabled, approved connectors this user is allowed to see (connectorMeta visibility). */
+/** The connectors this user can use: built-ins, and their org's approved custom ones. */
 export async function visibleConnectors(userId: string): Promise<VisibleConnector[]> {
+  const orgId = await userOrgId(userId);
   const rows = await prisma.mcpServer.findMany({
     where: { enabled: true },
-    select: { type: true, name: true, description: true, connectorMeta: true },
+    select: { ...connectorAccessSelect, name: true, description: true },
     orderBy: { name: "asc" },
   });
   return rows
     .filter((row) => !NON_CONNECTOR_SERVER_TYPES.has(row.type))
-    .filter((row) => {
-      const meta = parseConnectorMeta(row.connectorMeta);
-      return isApprovedConnector(meta) && isVisibleToUser(meta, userId);
-    })
+    .filter((row) => isUsableInOrg(row, orgId))
     .map((row) => ({ type: row.type, name: row.name, description: row.description ?? "" }));
 }
 

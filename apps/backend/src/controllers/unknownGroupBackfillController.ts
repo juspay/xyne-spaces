@@ -7,7 +7,7 @@ export {};
 // import { extractAllSlackIds, resolveApiGroup } from '@/integrations/adapters/slack-webhook-tickets/utils/slackUserResolver';
 // import { WebClient } from '@slack/web-api';
 // import { getBotConfigByWorkspaceId } from '@/migration/slack/slackMigrationBotConfig';
-// import { composeSafe } from '@/services/encryption/sealedBuilder';
+// import { composeSafe } from '@/services/encryption/unreadableBuilder';
 // import { unknownGroupMentionsTemplate, unknownGroupProbeTemplate, type ComposeInputs } from '@xyne/spec';
 // import { type UnreadableString } from '@xyne/spec';
 //

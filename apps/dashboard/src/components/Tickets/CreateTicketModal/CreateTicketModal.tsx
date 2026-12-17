@@ -23,6 +23,7 @@ import {
   TicketStatusV2,
   isFieldActive,
   orderFieldsWithBranchChildrenAfterParent,
+  ticketCreateFieldValues,
   type User as UserType,
 } from '@xyne/shared';
 import { KanbanBoard as SquareKanban, TicketToken as Ticket, PauseCircle } from '@xyne/icons';
@@ -1474,6 +1475,8 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
               ]),
             };
 
+      const createFieldValues = ticketCreateFieldValues(resolvedFormFields, submitDynamicFields);
+
       // Split assignee into assignedTo and userGroupId
       const assignedTo = formData.assignee?.type === 'assigneeTo' ? formData.assignee.value : null;
       const userGroupId = formData.assignee?.type === 'userGroup' ? formData.assignee.value : null;
@@ -1548,7 +1551,10 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
 
         // Send dynamicFields on the multipart path too, else releaseRepos/commit
         // range are dropped when a release ticket has an attachment.
-        formDataPayload.append('dynamicFields', JSON.stringify(submitDynamicFields));
+        formDataPayload.append('dynamicFields', JSON.stringify(createFieldValues.dynamicFields));
+        if (createFieldValues.textFields) {
+          formDataPayload.append('textFields', createFieldValues.textFields);
+        }
 
         // Add draft attachment IDs if creating from conversation
         if (draftAttachmentIds.length > 0) {
@@ -1625,7 +1631,7 @@ export const CreateTicketModal: React.FC<CreateTicketModalProps> = ({
           ...(formData.workflowType && { workflowType: formData.workflowType }),
           ...(parentTicketId && { parentTicketId }),
           // Include dynamic fields (pruned of any now-inactive branch field's stale value)
-          dynamicFields: submitDynamicFields,
+          ...createFieldValues,
           ...(duplicateDecisions && { duplicateDecisions }),
         });
 

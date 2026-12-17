@@ -391,11 +391,6 @@ export function MCPPageV2({ userId }: Props) {
         onCreateServer={async (payload) => {
           const result = await createServer(payload, userId);
           await loadConnections();
-          if (result.kind === "editRequest") {
-            // Shared connector — change queued for admin approval, nothing to
-            // reconnect. Surface the message in the dialog's error banner.
-            throw new Error(result.message);
-          }
           return result.server;
         }}
         servers={servers}

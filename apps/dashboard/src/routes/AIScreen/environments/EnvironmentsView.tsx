@@ -48,7 +48,7 @@ import { getApiErrorMessage } from '@/utils/apiError';
 import { cn } from '@/utils/classNames';
 import { ProviderIcon } from './ProviderIcon';
 import { repoUrlKey } from './repoUrlKey';
-import { useIsClawAdmin } from '@/hooks/useIsClawAdmin';
+import { useIsAgentAdmin } from '@/hooks/useIsAgentAdmin';
 import { useSandboxProfiles, useSetSandboxProfileEnabled } from './useSandboxProfiles';
 import { channelIcon } from '../library/shared/components/channelIcon';
 import { LibraryFilterMenu } from '../library/shared/components/LibraryFilterMenu';
@@ -776,7 +776,7 @@ export function EnvironmentsView({
   }, [profileList, rows]);
   const canCreate = new Set(profileList?.canCreateRepoIds ?? []);
   const navigate = useNavigate();
-  const { data: isClawAdmin } = useIsClawAdmin();
+  const { data: isAgentAdmin } = useIsAgentAdmin();
   const location = useLocation();
   const { workspaceId } = useParams<{ workspaceId?: string }>();
   // One form route for both the standalone page and the hub tab; Save returns here.
@@ -858,7 +858,7 @@ export function EnvironmentsView({
             <p className={cn('text-sm leading-6 text-muted-foreground', !inAdmin && 'mt-1.5')}>
               The sandboxes each repository&apos;s agents can boot into: source, boot steps and
               timeouts. Add a repository to a hub, then give it a sandbox profile.
-              {isClawAdmin && !inAdmin && (
+              {isAgentAdmin && !inAdmin && (
                 <>
                   {' '}
                   Admins also see the other agent controls in{' '}

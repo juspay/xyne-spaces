@@ -16,6 +16,8 @@ import { google, calendar_v3 } from 'googleapis';
 import { AuthProvider } from '@xyne/shared';
 import { OAuth2Client } from 'google-auth-library';
 import { logger } from '@/utils/logger';
+import { asService } from '@/bypassAcl/base';
+import { findWorkspacesWhere } from '@/bypassAcl/tenantUtils';
 import { repositories } from '@/database/repositories';
 import { getCalendarCredentialsBySourceId } from '@/services/calendarTokenRefresh';
 import { parseCalendarCredentials } from '@/database/repositories/externalSourceRepository';
@@ -166,8 +168,27 @@ export class GoogleCalendarWatchService {
     });
   }
 
+  /**
+   * The subscription for a push channel. A channel id is not tied to a tenant, so the owner is
+   * found one workspace at a time and read as the service in the first workspace that has it.
+   */
   static async findSubscriptionByChannel(channelId: string) {
-    return repositories.externalSources.findCalendarSourceByExternalIdentifier(channelId);
+    const lookup = async () =>
+      await repositories.externalSources.findCalendarSourceByExternalIdentifier(channelId);
+    const [workspaceId] = await findWorkspacesWhere(
+      ['ExternalSource'],
+      'google calendar push: find the workspace owning the channel',
+      'google-calendar-webhook',
+      lookup,
+    );
+    if (!workspaceId) return null;
+    return await asService(
+      ['ExternalSource'],
+      'google calendar push: read the channel subscription in its workspace',
+      'google-calendar-webhook',
+      workspaceId,
+      lookup,
+    );
   }
 }
 

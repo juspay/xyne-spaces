@@ -11,6 +11,19 @@ const callId = z.object({ callId: z.string() });
 /** `/xyne-colleague/:callId/...`. Key order is the mount order. */
 export const xyneColleague = route('/xyne-colleague', {
   /**
+   * The colleague's prompts as a claw admin set them in claw-auth, loaded as the worker joins (the
+   * call need not be live). A null prompt is the worker's built-in one; 503 when claw-auth fails.
+   */
+  config: {
+    method: 'GET',
+    path: '/:callId/config',
+    params: callId,
+    response: z.object({
+      success: z.literal(true),
+      config: z.object({ voicePrompt: z.string().nullable(), routerPrompt: z.string().nullable() }),
+    }),
+  },
+  /**
    * One turn, as server-sent events: claw-auth's `started`/`text`/`label`/`tool`/`done`/`error`
    * frames, relayed. A turn while one runs steers it. `context` is background for the run (the
    * call so far as the colleague heard it), sent with the worker's first turn.

@@ -9,6 +9,7 @@ import {
   calculateDaysOverdueMidnight,
   OPEN_STATUSES,
 } from '@/utils/etaNotificationUtils';
+import { forEachWorkspace } from '@/bypassAcl/tenantUtils';
 
 const BREACH_REMIND_DAYS = [1, 3, 7, 15, 31, 63, 127, 255];
 const ETA_REMINDER_BATCH_SIZE = 50;
@@ -52,7 +53,13 @@ class EtaDeadlineWorker {
 
   private async processJob(): Promise<void> {
     logger.info('[ETA-DEADLINE-WORKER] Processing ETA deadline check job');
-    await this.checkAndNotifyEtaDeadlines();
+    // One workspace at a time, each check inside that workspace's scope.
+    await forEachWorkspace(
+      ['Ticket', 'Message'],
+      'eta deadline check: notify on overdue ticket ETAs, one workspace at a time',
+      'eta-deadline-worker',
+      async () => await this.checkAndNotifyEtaDeadlines(),
+    );
     logger.info('[ETA-DEADLINE-WORKER] ETA deadline check completed');
   }
 

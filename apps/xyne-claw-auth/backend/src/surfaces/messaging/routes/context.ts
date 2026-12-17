@@ -8,7 +8,7 @@
  * the caller cannot see. Do not "correct" this to 403.
  */
 import type { Request } from "express";
-import { getOrgId, getRequesterId, isClawAdmin, isOrgAdmin } from "../../../middleware/agent-acl.js";
+import { getOrgId, getRequesterId, isOrgAdmin } from "../../../middleware/agent-acl.js";
 import { getChannel, type AnyChannelPlugin } from "../plugin.js";
 import { parseAccountConfig } from "../schema.js";
 import { getAccount, type AccountRow } from "../store.js";
@@ -26,21 +26,17 @@ export type OrgAdminResolution =
   | { ok: true; userId: string; orgId: string; platformAdmin: boolean }
   | { ok: false; status: number; error: string };
 
-/** Caller must be an admin of the requested org (body/query orgId, else the
- *  session org), or a platform admin. */
+/** Caller must be an admin of their session's org: admins are per org, so a request can't name
+ *  another one. */
 async function resolveOrgAdmin(req: Request): Promise<OrgAdminResolution> {
   const userId = getRequesterId(req);
   const sessionOrgId = getOrgId(req);
   if (!userId || !sessionOrgId) return { ok: false, status: 401, error: "Authenticated organization session required" };
-  const body = objectPayload(req.body);
-  const fromBody = typeof body?.["orgId"] === "string" ? body["orgId"].trim() : "";
-  const fromQuery = typeof req.query["orgId"] === "string" ? req.query["orgId"].trim() : "";
-  const orgId = fromBody || fromQuery || sessionOrgId;
-  const platformAdmin = await isClawAdmin(userId);
-  if (!platformAdmin && (orgId !== sessionOrgId || !(await isOrgAdmin(userId, orgId)))) {
+  const orgId = sessionOrgId;
+  if (!(await isOrgAdmin(userId, orgId))) {
     return { ok: false, status: 403, error: "Organization admin required" };
   }
-  return { ok: true, userId, orgId, platformAdmin };
+  return { ok: true, userId, orgId, platformAdmin: false };
 }
 
 export type AccountResolution =
@@ -77,8 +73,7 @@ export async function resolveAccountRequest(req: Request): Promise<AccountResolu
     parseAccountConfig(account.config).ownerUserId === userId;
   if (plugin.accountScope === "user" && !owned) return { ok: false, status: 404, error: "Account not found" };
   if (!owned) {
-    const platformAdmin = await isClawAdmin(userId);
-    if (!platformAdmin && (sessionOrgId !== account.orgId || !(await isOrgAdmin(userId, account.orgId)))) {
+    if (sessionOrgId !== account.orgId || !(await isOrgAdmin(userId, account.orgId))) {
       return { ok: false, status: 404, error: "Account not found" };
     }
   }

@@ -3,15 +3,15 @@
  * is shaped by compose templates next to the plaintext (area1 templates in @xyne/shared), so
  * the backend never reads it; what comes back is one box, sent as one whole message part.
  */
-import { sealedJsonTemplate, joinTextTemplate } from '@xyne/spec';
+import { unreadableJsonTemplate, joinTextTemplate } from '@xyne/spec';
 import { UnreadableString } from '@xyne/spec';
-import { composeSafe } from '@/services/encryption/sealedBuilder';
-import type { SealedPart, SealedText } from '@/services/encryption/egress';
+import { composeSafe } from '@/services/encryption/unreadableBuilder';
+import type { UnreadablePart, UnreadableText } from '@/services/encryption/egress';
 
 type TextStep = 'trim' | 'stripHtml';
 
 /** A sealed value placed in a sealedJson input after these steps (HTML to text, trim, cut). */
-export class ShapedSealed {
+export class ShapedUnreadable {
   constructor(
     readonly value: UnreadableString | null,
     readonly steps?: readonly TextStep[],
@@ -23,23 +23,23 @@ export class ShapedSealed {
 export const shaped = (
   value: UnreadableString | null,
   options: { steps?: readonly TextStep[]; maxLength?: number } = {},
-): ShapedSealed => new ShapedSealed(value, options.steps, options.maxLength);
+): ShapedUnreadable => new ShapedUnreadable(value, options.steps, options.maxLength);
 
 /**
  * A text value made of plain parts and sealed values (each optionally shaped), joined and cut
  * to `maxLength` inside a sealedJson input: a message's text with its attachment names.
  */
-export class JoinedSealed {
+export class JoinedUnreadable {
   constructor(
-    readonly parts: readonly (string | UnreadableString | ShapedSealed)[],
+    readonly parts: readonly (string | UnreadableString | ShapedUnreadable)[],
     readonly maxLength?: number,
   ) {}
 }
 
 export const joined = (
-  parts: readonly (string | UnreadableString | ShapedSealed)[],
+  parts: readonly (string | UnreadableString | ShapedUnreadable)[],
   options: { maxLength?: number } = {},
-): JoinedSealed => new JoinedSealed(parts, options.maxLength);
+): JoinedUnreadable => new JoinedUnreadable(parts, options.maxLength);
 
 type JoinPart = string | { sealed: UnreadableString | null; steps?: TextStep[]; maxLength?: number };
 
@@ -51,7 +51,7 @@ type Leaf = {
   maxLength?: number;
 };
 
-const joinPart = (part: string | UnreadableString | ShapedSealed): JoinPart =>
+const joinPart = (part: string | UnreadableString | ShapedUnreadable): JoinPart =>
   typeof part === 'string'
     ? part
     : part instanceof UnreadableString
@@ -62,13 +62,13 @@ const joinPart = (part: string | UnreadableString | ShapedSealed): JoinPart =>
           ...(part.maxLength !== undefined ? { maxLength: part.maxLength } : {}),
         };
 
-/** `value` with each box (or ShapedSealed) replaced by null, and where they were. */
+/** `value` with each box (or ShapedUnreadable) replaced by null, and where they were. */
 function split(value: unknown, path: (string | number)[], leaves: Leaf[]): unknown {
   if (value instanceof UnreadableString) {
     leaves.push({ path, value });
     return null;
   }
-  if (value instanceof JoinedSealed) {
+  if (value instanceof JoinedUnreadable) {
     if (!value.parts.some((part) => typeof part !== 'string')) {
       const text = (value.parts as string[]).join('');
       return value.maxLength !== undefined ? text.slice(0, value.maxLength) : text;
@@ -80,7 +80,7 @@ function split(value: unknown, path: (string | number)[], leaves: Leaf[]): unkno
     });
     return null;
   }
-  if (value instanceof ShapedSealed) {
+  if (value instanceof ShapedUnreadable) {
     leaves.push({
       path,
       value: value.value,
@@ -102,7 +102,7 @@ function split(value: unknown, path: (string | number)[], leaves: Leaf[]): unkno
  * JSON.stringify(value, null, indent) for a value holding sealed values (boxes, or `shaped`
  * ones): plain text when it holds none, else one box built by the sealedJson template.
  */
-export async function sealedJson(
+export async function unreadableJson(
   value: unknown,
   options: { workspaceId: string; indent?: number },
 ): Promise<string | UnreadableString> {
@@ -111,7 +111,7 @@ export async function sealedJson(
   if (leaves.length === 0) return JSON.stringify(value, null, options.indent);
   const result = await composeSafe(
     {
-      template: sealedJsonTemplate,
+      template: unreadableJsonTemplate,
       inputs: { skeleton, sealed: leaves, ...(options.indent !== undefined ? { indent: options.indent } : {}) },
     },
     { workspaceId: options.workspaceId },
@@ -120,20 +120,20 @@ export async function sealedJson(
   return result.value;
 }
 
-/** Whether a SealedText holds a box. */
-export const holdsSealed = (text: SealedText | SealedPart): boolean =>
+/** Whether a UnreadableText holds a box. */
+export const holdsUnreadable = (text: UnreadableText | UnreadablePart): boolean =>
   Array.isArray(text) ? text.some((part) => part instanceof UnreadableString) : text instanceof UnreadableString;
 
 /**
- * A SealedText as one value: the joined text when it is all plain, else one box (joinText
+ * A UnreadableText as one value: the joined text when it is all plain, else one box (joinText
  * template). For exits that take a single string field (a claw run's task or instructions).
  */
-export async function sealedTextValue(
-  text: SealedText | SealedPart,
+export async function unreadableTextValue(
+  text: UnreadableText | UnreadablePart,
   options: { workspaceId: string },
 ): Promise<string | UnreadableString> {
-  const parts: SealedText = Array.isArray(text) ? (text as SealedText) : [text as SealedPart];
-  if (!holdsSealed(parts)) return parts.join('');
+  const parts: UnreadableText = Array.isArray(text) ? (text as UnreadableText) : [text as UnreadablePart];
+  if (!holdsUnreadable(parts)) return parts.join('');
   if (parts.length === 1) return parts[0];
   const result = await composeSafe(
     {

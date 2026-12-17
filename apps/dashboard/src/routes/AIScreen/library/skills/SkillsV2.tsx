@@ -1,7 +1,7 @@
 import { ReactElement, useMemo } from 'react';
 import { useParams } from 'react-router-dom';
 import { searchByNameThenDescription } from '../shared/librarySearch';
-import { useClawUserId } from '@/hooks/useIsClawAdmin';
+import { useClawUserId } from '@/hooks/useIsAgentAdmin';
 import { useClawSkills } from '@/hooks/useClawSkills';
 import type { Skill } from '@/services/claw/clawSkillsTypes';
 import { groupSkillsByCategory } from '@/services/claw/agentCategory';

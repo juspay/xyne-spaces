@@ -1,7 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
 import { agentRunRepository, agentRepository } from "../repositories/index.js";
-import { getRequesterId, getOrgId, getAgentEditAccess, isClawAdmin , requireRequester} from "../middleware/agent-acl.js";
+import { getRequesterId, getOrgId, getAgentEditAccess, isAgentAdmin, isRequestAgentAdmin, requireRequester } from "../middleware/agent-acl.js";
 import { getRequesterAliases, matchesAuthenticatedUserId } from "../middleware/pin-user-id-param.js";
 import { userIdAliasesFor } from "../lib/users-jit.js";
 import { requireAgentRun } from "../middleware/require-auth.js";
@@ -10,6 +10,7 @@ import { prisma } from "../db.js";
 import { spacesAppFetch } from "../lib/spaces-api.js";
 import { getDmChannelForUserAndAgent } from "../lib/spaces-db.js";
 import { gcsService } from "../services/storageService.js";
+import { withoutRunText } from "../lib/metric-sessions.js";
 import { asyncHandler, ok, badRequest, forbidden, notFound } from "../lib/http.js";
 
 import { createLogger } from "../logger.js";
@@ -28,6 +29,11 @@ function quoteMarkdown(value: string): string {
   return value.split(/\r?\n/).map((line) => `> ${line}`).join("\n");
 }
 
+/** Run text is the run's own person's: other users' rows in a listing keep metadata only. */
+function ownTextOnly<T extends { userId: string }>(rows: T[], aliases: readonly string[]): T[] {
+  return rows.map((r) => (aliases.includes(r.userId) ? r : withoutRunText(r)));
+}
+
 // GET /runs — list runs for the requesting user
 router.get("/", asyncHandler(async (req: Request, res: Response) => {
   const userId = requireRequester(req);
@@ -38,7 +44,7 @@ router.get("/", asyncHandler(async (req: Request, res: Response) => {
 
   // "All Runs": every user's runs of a single agent, ACL-filtered
   // (your own always; other users' only when usedUserToken=false). Requires
-  // an agentSlug (scoped to one agent) and claw-admin or contributor access.
+  // an agentSlug (scoped to one agent) and agent admin of its org or contributor access.
   const scopeAll = req.query["scope"] === "all";
   if (scopeAll) {
     if (!agentSlug) throw badRequest("agentSlug is required for scope=all");
@@ -52,17 +58,18 @@ router.get("/", asyncHandler(async (req: Request, res: Response) => {
       log.warn(`[runs/all] agent org-scoped miss userId=${userId} agentSlug=${agentSlug} orgId=${orgId}`);
       throw notFound("Agent not found");
     }
-    const admin = await isClawAdmin(userId);
+    const admin = await isAgentAdmin(userId, access.agent.orgId);
     if (!admin && !access.canEdit) {
       log.warn(`[runs/all] denied userId=${userId} agentSlug=${agentSlug} orgId=${orgId}`);
       throw forbidden("Only admins, the owner, or contributors can view all runs for this agent");
     }
-    const allRuns = await agentRunRepository.listAllForAgent(agentSlug, access.agent.orgId, getRequesterAliases(req), {
+    const aliases = getRequesterAliases(req);
+    const allRuns = await agentRunRepository.listAllForAgent(agentSlug, access.agent.orgId, aliases, {
       ...(status ? { status } : {}),
       ...(conversationId ? { conversationId } : {}),
       limit,
     });
-    ok(res, allRuns);
+    ok(res, ownTextOnly(allRuns, aliases));
     return;
   }
 
@@ -281,7 +288,7 @@ router.get("/paged", asyncHandler(async (req: Request, res: Response) => {
       log.warn(`[runs/paged] agent org-scoped miss userId=${requesterId} agentSlug=${agentSlug} orgId=${headerOrgId}`);
       throw notFound("Agent not found");
     }
-    admin = await isClawAdmin(requesterId);
+    admin = await isAgentAdmin(requesterId, access.agent.orgId);
     if (!admin && !access.canEdit) {
       log.warn(`[runs/paged] denied userId=${requesterId} agentSlug=${agentSlug} orgId=${headerOrgId}`);
       throw forbidden("Only admins, the owner, or contributors can view all runs for this agent");
@@ -290,9 +297,10 @@ router.get("/paged", asyncHandler(async (req: Request, res: Response) => {
     // org listed against another org's runs is a cross-tenant leak.
     orgId = access.agent.orgId;
   } else if (scope === "all") {
-    // R3 — cross-agent, all-user listing: CLAW_ADMIN only. There is no agent
-    // to derive contributor access from, so admin is the only door.
-    if (!(await isClawAdmin(requesterId))) throw forbidden("CLAW_ADMIN role required for cross-agent all-user runs");
+    // R3 — cross-agent, all-user listing: agent admin of the session org only (and
+    // only that org's runs, below). There is no agent to derive contributor
+    // access from, so admin is the only door.
+    if (!(await isRequestAgentAdmin(req))) throw forbidden("Agent admin required for cross-agent all-user runs");
     admin = true;
     // getOrgId reads x-org-id, which requireAuth strips from the client and
     // re-stamps from user.orgId — trustworthy, but best-effort, and it can
@@ -329,7 +337,7 @@ router.get("/paged", asyncHandler(async (req: Request, res: Response) => {
     agentRunRepository.listPaged(filter, { limit, offset }),
     wantFacets ? agentRunRepository.listPagedFacets(filter) : Promise.resolve(null),
   ]);
-  ok(res, page.rows, { total: page.total, limit, offset, ...(facets ? { facets } : {}) });
+  ok(res, ownTextOnly(page.rows, filter.requesterIds), { total: page.total, limit, offset, ...(facets ? { facets } : {}) });
 }));
 
 // GET /internal/runs/by-agent/:slug — cross-user run history for one agent.
@@ -394,7 +402,8 @@ internalRouter.get("/by-agent/:slug", requireAgentRun, async (req: Request<{ slu
         limit,
         ...(status ? { statusFilter: status } : {}),
         totalReturned: runs.length,
-        runs,
+        // The run's user sees their own task snippets; everyone else's runs are metadata.
+        runs: ownTextOnly(runs, requesterId ? await userIdAliasesFor(requesterId) : []),
       },
     });
   } catch (err) {

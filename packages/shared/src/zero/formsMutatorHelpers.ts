@@ -11,7 +11,7 @@ import {
   toTypedFormEntityValue,
 } from '../utils/formEntityValueColumns.js';
 import { zql } from './builder.js';
-import { mutatorContracts } from '@xyne/spec';
+import { upsertManyFormEntityValuesBase } from '@xyne/spec';
 
 export type BranchableMutatorField = {
   fieldName: string;
@@ -408,8 +408,8 @@ export async function assertFormEntityValueWrites(
   }
 }
 
-/** The args of `formEntityValue.upsertMany`: its contract's schema. */
-export const upsertManyFormEntityValuesArgs = mutatorContracts['formEntityValue.upsertMany'].schema;
+/** The args of `formEntityValue.upsertMany`: its contract's schema, with textValues readable. */
+export const upsertManyFormEntityValuesArgs = upsertManyFormEntityValuesBase.safeExtend({ textValues: z.string().optional() });
 
 export type UpsertManyFormEntityValuesArgs = z.infer<typeof upsertManyFormEntityValuesArgs>;
 
@@ -421,7 +421,8 @@ export async function upsertManyFormEntityValues(
   workspaceId: string,
   args: UpsertManyFormEntityValuesArgs,
 ): Promise<FormEntityValueWrite[]> {
-  const { entityId, entityType, formId, timestamp, contextId, version, values } = args;
+  const { entityId, entityType, formId, timestamp, contextId, version, values, textValues } = args;
+  const texts = textValues ? (JSON.parse(textValues) as Record<string, string>) : {};
   const scope: FormEntityValueBatchScope = { entityId, entityType, formId, contextId };
 
   const writes: FormEntityValueWrite[] = [];
@@ -435,7 +436,7 @@ export async function upsertManyFormEntityValues(
         entityType,
         fieldId: value.fieldId,
         formId,
-        newValue: value.newValue,
+        newValue: newValueOf({ newValue: value.newValue ?? [], textValue: texts[value.id] }),
         timestamp,
         contextId,
         version,
@@ -444,7 +445,7 @@ export async function upsertManyFormEntityValues(
         tx,
         {
           formEntityValueId: value.formEntityValueId,
-          newValue: value.newValue,
+          newValue: newValueOf({ newValue: value.newValue ?? [], textValue: texts[value.formEntityValueId] }),
           updatedAt: timestamp,
           expectedValueUpdatedAt: value.expectedValueUpdatedAt,
         },
@@ -463,9 +464,9 @@ export async function upsertManyFormEntityValues(
   return writes;
 }
 
-// Dual write: clients that still read actualFieldValue keep seeing current values.
-const legacyJsonValue = (value: unknown): FormFieldValue => {
-  if (value === null || value === undefined) return null;
+// Dual write: clients that still read actualFieldValue keep seeing current values. Text gets no second copy.
+const legacyJsonValue = (fieldType: FormFieldType, value: unknown): FormFieldValue => {
+  if (fieldType === FormFieldType.STRING || value === null || value === undefined) return null;
   if (typeof value === 'string' || Array.isArray(value)) return value as FormFieldValue;
   return String(value);
 };
@@ -475,7 +476,7 @@ const legacyJsonValue = (value: unknown): FormFieldValue => {
 const storedFormEntityValueFields = (fieldType: FormFieldType, value: unknown, fieldId: string) => {
   const typed = toTypedFormEntityValue(assertFormFieldType(fieldType, fieldId), value);
   assertFormEntityValueFitsType(fieldType, value, typed);
-  return { fields: { ...typed.columns, textHash: null, actualFieldValue: legacyJsonValue(value) }, items: typed.items };
+  return { fields: { ...typed.columns, textHash: null, actualFieldValue: legacyJsonValue(fieldType, value) }, items: typed.items };
 };
 
 // Makes the value's form_entity_value_items rows exactly `items`. Item ids are derived, so

@@ -13,6 +13,7 @@
  */
 
 import Bull from 'bull';
+import { forEachWorkspace } from '@/bypassAcl/tenantUtils';
 import { redisService } from '@/services/redisService';
 import { ExternalSourceRepository } from '@/database/repositories/externalSourceRepository';
 import { GoogleService } from '@/services/googleService';
@@ -140,7 +141,12 @@ class GmailWatchRenewalQueue {
     if (this.workerInitialized) return;
 
     queue.process('renew-all', async () => {
-      await renewAllGmailWatches();
+      await forEachWorkspace(
+        ['ExternalSource'],
+        'gmail watch renewal: renew expiring Gmail watches, one workspace at a time',
+        'gmail-watch-renewal-queue',
+        async () => await renewAllGmailWatches(),
+      );
     });
 
     queue.on('failed', (job, err) => {

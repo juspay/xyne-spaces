@@ -1,3 +1,5 @@
+import { sameFormEntityValue, type FormEntityValueRead } from '@xyne/shared';
+import { UnreadableString } from '@xyne/spec';
 import { setTextHashKey, textHash } from '@xyne/transform';
 import { config as appConfig } from '@/config/env';
 
@@ -12,3 +14,24 @@ export function initTextHashKey(): void {
 
 /** textHash for a STRING custom-field value: hex HMAC-SHA256 of the lowercased, trimmed text. */
 export const formEntityValueTextHash = textHash;
+
+/** What a stored value is compared by: sealed text by its hash, anything else by its value. */
+export const comparableFormValue = (stored: {
+  value: FormEntityValueRead | UnreadableString;
+  textHash: string | null;
+}): FormEntityValueRead => (stored.value instanceof UnreadableString ? stored.textHash : stored.value);
+
+/** textHash of a value, null when it is blank. A list counts as its first item. */
+export const textHashOrNull = (value: unknown): string | null => {
+  const text = String((Array.isArray(value) ? value[0] : value) ?? '');
+  return text.trim() === '' ? null : textHash(text);
+};
+
+/** Whether `value` is what is already stored. Sealed text is compared by its hash, which ignores case. */
+export const sameStoredValue = (
+  stored: { value: FormEntityValueRead | UnreadableString; textHash: string | null },
+  value: unknown,
+): boolean =>
+  stored.value instanceof UnreadableString
+    ? stored.textHash === textHashOrNull(value)
+    : sameFormEntityValue(stored.value, value);

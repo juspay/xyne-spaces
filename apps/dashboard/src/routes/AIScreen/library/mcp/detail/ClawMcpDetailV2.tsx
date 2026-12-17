@@ -13,6 +13,7 @@ import {
   createMcpConnection,
   deleteMcpConnection,
   deleteMcpServer,
+  MCP_EDIT_SAVED_NOTICE,
   mcpConnectorMeta,
   mcpRequiresCredentials,
   requestMcpPublish,
@@ -25,7 +26,8 @@ import {
   signedInPasskeyUser,
 } from '@/services/claw/clawDevice';
 import { McpConnectionDelegations } from './McpConnectionDelegations';
-import { useClawUserId, useIsClawAdmin } from '@/hooks/useIsClawAdmin';
+import { useClawUserId } from '@/hooks/useIsAgentAdmin';
+import { useClawAdminAccessQuery } from '@/hooks/useClawAdminAccess';
 import Tooltip from '@/components/ui/Tooltip';
 import { ConfirmDialog } from '@/components/ClawAgents/ConfirmDialog';
 import { openOAuthConsent } from '../../shared/pickers/mcp/openOAuthConsent';
@@ -96,7 +98,7 @@ const ClawMcpDetailV2 = (): ReactElement => {
   const [publishing, setPublishing] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const { data: isClawAdmin = false } = useIsClawAdmin();
+  const { isOrgAdmin } = useClawAdminAccessQuery(user?.id);
   const entry = entries.find(candidate => candidate.slug === type);
   const server = entry?.server;
 
@@ -127,7 +129,7 @@ const ClawMcpDetailV2 = (): ReactElement => {
     }
     void health.refetch();
   };
-  const canEditDefinition = server ? canEditMcpDefinition(server, clawUserId, isClawAdmin) : false;
+  const canEditDefinition = server ? canEditMcpDefinition(server, clawUserId, isOrgAdmin) : false;
 
   const meta = server ? mcpConnectorMeta(server) : {};
   const isPersonal = entry?.scope === 'personal';
@@ -142,7 +144,7 @@ const ClawMcpDetailV2 = (): ReactElement => {
     setPublishing(true);
     try {
       await requestMcpPublish(user.id, server.id);
-      setNotice('Sent to admins for review.');
+      setNotice('Sent to an org admin for review.');
       refetch();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not request publish.');
@@ -587,7 +589,7 @@ const ClawMcpDetailV2 = (): ReactElement => {
           open={definitionOpen}
           onOpenChange={setDefinitionOpen}
           onSaved={(queuedForReview): void => {
-            setNotice(queuedForReview ? 'Sent to admins for review.' : 'Definition updated.');
+            setNotice(queuedForReview ? MCP_EDIT_SAVED_NOTICE : 'Definition updated.');
             refetch();
           }}
         />

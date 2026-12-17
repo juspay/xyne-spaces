@@ -13,11 +13,6 @@ const { router, callbackRouter, provider } = createMcpOAuthProvider({
     name: "Honeycomb",
     url: "https://mcp.honeycomb.io/mcp",
     description: "Honeycomb observability — query traces, investigate anomalies, monitor SLOs and Triggers.",
-    writeToolPolicy: {
-      mode: "allowlist",
-      tools: ["create_board"],
-    },
-    healthcheckSpec: { name: "get_workspace_context", params: {} },
   },
 });
 

@@ -68,7 +68,7 @@ const parsed = (over: Record<string, unknown> = {}) => {
 const decide = (over: Record<string, unknown>, run: { workspaceId: string | null }, extra: RepoConfigOverride[] = []) =>
   decideGitScope({
     request: parsed(over),
-    run: { workspaceId: run.workspaceId },
+    run: { workspaceId: run.workspaceId, orgId: "org-a" },
     configs: configsFor(run.workspaceId, extra),
     key: KEY,
     now: NOW,
@@ -199,7 +199,7 @@ describe("decideGitScope", () => {
   const signWith = (unowned: Record<string, RepoSetupConfig>, over: Record<string, unknown>, rows: RepoConfigOverride[] = [], workspaceId: string | null = "ws-a") =>
     decideGitScope({
       request: parsed(over),
-      run: { workspaceId },
+      run: { workspaceId, orgId: "org-a" },
       configs: buildEffectiveRepoConfigs(rows, unowned, workspaceId),
       key: KEY,
       now: NOW,
@@ -278,7 +278,7 @@ describe("decideGitScope", () => {
     const sign = (over: Record<string, unknown>, rows: RepoConfigOverride[]) =>
       decideGitScope({
         request: parsed(over),
-        run: { workspaceId: "ws-a" },
+        run: { workspaceId: "ws-a", orgId: "org-a" },
         configs: buildEffectiveRepoConfigs(rows, builtIns, "ws-a"),
         key: KEY,
         now: NOW,
@@ -328,7 +328,7 @@ describe("decideGitScope", () => {
     const sign = (key: string, template: string, aux: string[] = [], record: Record<string, RepoSetupConfig> = unowned) =>
       decideGitScope({
         request: parsed({ profile: key, template }),
-        run: { workspaceId: "ws-a" },
+        run: { workspaceId: "ws-a", orgId: "org-a" },
         configs: buildEffectiveRepoConfigs([row(key, template, aux)], unowned, "ws-a"),
         key: KEY,
         now: NOW,

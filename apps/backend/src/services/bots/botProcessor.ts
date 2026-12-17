@@ -1,4 +1,7 @@
 import { botQueueService, BotJobData } from './botQueueService';
+import { db } from '@/database/client';
+import { inWorkspace } from '@/bypassAcl/base';
+import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 import { BotExecutionSession } from './botExecutionSession';
 import { MessageRepository } from '@/database/repositories/messageRepository';
 import { ConversationRepository } from '@/database/repositories/conversationRepository';
@@ -41,9 +44,16 @@ export class BotProcessor {
     // Process bot execution jobs
     queue.process('execute-bot', async (job) => {
       const { executionId, conversationId, botName, input, userId } = job.data;
+      // Runs in the conversation's own workspace, as the user who triggered the bot.
+      const workspaceId = await resolveWorkspaceIdFromModel(db, 'conversation', { conversationId });
       
       try {
-        await this.processBotExecution(executionId, conversationId, botName, input, userId);
+        await inWorkspace(
+          ['Message', 'Conversation', 'Channel', 'User'],
+          'bot processor: run one bot execution in the conversation\'s workspace',
+          { userId, workspaceId },
+          async () => await this.processBotExecution(executionId, conversationId, botName, input, userId),
+        );
         return { success: true };
       } catch (error) {
         logger.error(`Bot execution failed for ${executionId} (attempt ${job.attemptsMade + 1}/${job.opts.attempts}):`, error);
@@ -51,7 +61,12 @@ export class BotProcessor {
         // Only send error message on the final attempt (when all retries are exhausted)
         if (job.attemptsMade + 1 >= (job.opts.attempts || 1)) {
           logger.info(`Sending error message for ${executionId} after final attempt`);
-          await this.sendErrorMessage(executionId, conversationId, botName, error);
+          await inWorkspace(
+            ['Message', 'Conversation'],
+            'bot processor: post the bot\'s error message in the conversation\'s workspace',
+            { userId, workspaceId },
+            async () => await this.sendErrorMessage(executionId, conversationId, botName, error),
+          );
         } else {
           logger.info(`Retry ${job.attemptsMade + 1}/${job.opts.attempts} for ${executionId}, not sending error message yet`);
         }

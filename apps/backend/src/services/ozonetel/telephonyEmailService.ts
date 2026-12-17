@@ -15,7 +15,6 @@ import { UserRepository } from '@/database/repositories/users';
 import { logger } from '@/utils/logger';
 import { callTranscriptionQueue } from '@/queues/callTranscriptionQueue';
 import type { CallConnection } from '@/services/telephony/callConnectionService';
-import { isCallProviderSourceType } from '@/services/telephony/callProviderIds';
 import {
   deskCallSettingsService,
   type DeskCallTicketRules,
@@ -24,11 +23,10 @@ import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-
 import { syncConversationTicketMdFromPrismaTicket } from '@/utils/ticketMd';
 import { resolveTelephonyAgentUserId } from './telephonyAgentUserService';
 import { resolveLinkedTicketTarget } from './telephonyTicketLink';
-import {
-  sanitizeTranscriptionState,
-  withTranscriptionState,
-  type TelephonyTranscriptionState,
-} from './callTranscript';
+import { type TelephonyTranscriptionState } from './callTranscript';
+import { derive, telephonyCallBodyTemplate, UnreadableString, type TelephonyCallState } from '@xyne/spec';
+import { readRowFacts } from '@/database/readFacts';
+import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import type {
   TelephonyDirection,
   TelephonyEvent,
@@ -92,57 +90,29 @@ export interface TelephonyEmailBodyPayload {
 }
 
 /**
- * Parse the raw JSON payload stored in a telephony call email body.
- * Returns null when the body is not a call-provider payload.
+ * The call state a stored call body gives (its `callState` fact), as the metadata a new event is
+ * merged with. The disposition, comments and transcription stay in the sealed body: the
+ * `telephonyCallBody` compose keeps them when the event does not bring new ones.
  */
-export function parseTelephonyEmailBodyPayload(body: string | null | undefined): TelephonyEmailBodyPayload | null {
-  if (!body) return null;
-  try {
-    const payload = JSON.parse(body) as Partial<TelephonyEmailBodyPayload> | null;
-    if (!payload || typeof payload !== 'object' || !isCallProviderSourceType(payload.provider)) return null;
-    return {
-      ...(payload as TelephonyEmailBodyPayload),
-      transcription: sanitizeTranscriptionState(payload.transcription),
-    };
-  } catch {
-    return null;
-  }
-}
-
-function parseStoredTelephonyEmailBody(body: string): Partial<TelephonyStoredMetadata> | null {
-  if (!body) return null;
-
-  try {
-    const payload = JSON.parse(body) as TelephonyEmailBodyPayload;
-    if (!isCallProviderSourceType(payload.provider)) return null;
-
-    const startedAt = parseSerializedTelephonyTimestamp(payload.startTime);
-    const endedAt = parseSerializedTelephonyTimestamp(payload.endTime);
-    const talkTimeSec = parseTelephonyDuration(payload.duration);
-
-    return {
-      status: parseStoredTelephonyStatus(payload.status),
-      fromNumber: payload.from?.trim() || undefined,
-      startedAt: asIso(startedAt),
-      endedAt: asIso(endedAt),
-      talkTimeSec,
-      recordingUrl: payload.recording?.trim() || undefined,
-      transcription: sanitizeTranscriptionState(payload.transcription),
-      metadata: {
-        ...(payload.monitorUcid?.trim() && { monitorUcid: payload.monitorUcid.trim() }),
-        ...(payload.ucid?.trim() && { ucid: payload.ucid.trim() }),
-        ...(payload.uui?.trim() && { uui: payload.uui.trim() }),
-        ...(payload.callType?.trim() && { callType: payload.callType.trim() }),
-        ...(payload.campaignName?.trim() && { campaignName: payload.campaignName.trim() }),
-        ...(payload.transferType?.trim() && { transferType: payload.transferType.trim() }),
-        ...(payload.transferredTo?.trim() && { transferredTo: payload.transferredTo.trim() }),
-        ...(payload.disposition?.trim() && { disposition: payload.disposition.trim() }),
-        ...(payload.comments?.trim() && { comments: payload.comments.trim() }),
-      },
-    };
-  } catch {
-    return null;
-  }
+function storedTelephonyMetadata(state: TelephonyCallState | null | undefined): Partial<TelephonyStoredMetadata> | null {
+  if (!state) return null;
+  return {
+    status: parseStoredTelephonyStatus(state.status),
+    fromNumber: state.from?.trim() || undefined,
+    startedAt: asIso(parseSerializedTelephonyTimestamp(state.startTime)),
+    endedAt: asIso(parseSerializedTelephonyTimestamp(state.endTime)),
+    talkTimeSec: parseTelephonyDuration(state.duration),
+    recordingUrl: state.recording?.trim() || undefined,
+    metadata: {
+      ...(state.monitorUcid?.trim() && { monitorUcid: state.monitorUcid.trim() }),
+      ...(state.ucid?.trim() && { ucid: state.ucid.trim() }),
+      ...(state.uui?.trim() && { uui: state.uui.trim() }),
+      ...(state.callType?.trim() && { callType: state.callType.trim() }),
+      ...(state.campaignName?.trim() && { campaignName: state.campaignName.trim() }),
+      ...(state.transferType?.trim() && { transferType: state.transferType.trim() }),
+      ...(state.transferredTo?.trim() && { transferredTo: state.transferredTo.trim() }),
+    },
+  };
 }
 
 function parseStoredTelephonyStatus(value?: string): TelephonyStatus | undefined {
@@ -308,7 +278,8 @@ function normalizeStatusLabel(status: TelephonyStatus, metadata: Record<string, 
   return 'Ringing';
 }
 
-function buildEmailBody(meta: TelephonyStoredMetadata): string {
+/** The call body's plain keys for `meta` (written through the `telephonyCallBody` compose). */
+function buildEmailBodyPayload(meta: TelephonyStoredMetadata): TelephonyEmailBodyPayload {
   const metadata = meta.metadata ?? {};
   const payload: TelephonyEmailBodyPayload = {
     provider: meta.provider,
@@ -341,7 +312,13 @@ function buildEmailBody(meta: TelephonyStoredMetadata): string {
       typeof metadata.comments === 'string' ? metadata.comments.trim() || undefined : undefined,
     transcription: meta.transcription,
   };
-  return JSON.stringify(payload);
+  return payload;
+}
+
+/** The plain keys of a stored call body, as written back with a new transcription state. */
+function payloadOfCallState(state: TelephonyCallState): TelephonyEmailBodyPayload {
+  const { transcription: _transcription, ...plain } = state;
+  return plain;
 }
 
 async function ensureTelephonyFormFields(boardId: string, workspaceId: string, createdBy: string): Promise<void> {
@@ -674,7 +651,8 @@ export class TelephonyEmailService {
     }
     nextMeta.metadata = nextMetadata;
 
-    const previousMeta = parseStoredTelephonyEmailBody(existingEmail.body);
+    const { body: storedFacts } = await readRowFacts('Email', existingEmail, { body: { callState: derive.callState } }, event.workspaceId);
+    const previousMeta = storedTelephonyMetadata(storedFacts?.callState);
     const mergedMeta: TelephonyStoredMetadata = {
       ...nextMeta,
       status: mergeTelephonyStatus(nextMeta.status, previousMeta?.status),
@@ -683,8 +661,7 @@ export class TelephonyEmailService {
       endedAt: nextMeta.endedAt ?? previousMeta?.endedAt,
       talkTimeSec: nextMeta.talkTimeSec ?? previousMeta?.talkTimeSec,
       recordingUrl: nextMeta.recordingUrl ?? previousMeta?.recordingUrl,
-      // Inbound events never carry transcription state; keep whatever the job wrote.
-      transcription: previousMeta?.transcription,
+      // Inbound events never carry transcription state: the compose keeps whatever the job wrote.
       metadata: {
         ...(previousMeta?.metadata ?? {}),
         ...(nextMeta.metadata ?? {}),
@@ -693,11 +670,22 @@ export class TelephonyEmailService {
     const subject = this.renderSubject(mergedMeta);
     const from = await this.resolveDeskSender(mergedMeta);
     const to = await this.resolveDeskRecipients(mergedMeta);
-    const mergedBody = buildEmailBody(mergedMeta);
+    const mergedBody = await composeSafe(
+      {
+        template: telephonyCallBodyTemplate,
+        inputs: {
+          previous: existingEmail.body,
+          payload: { ...buildEmailBodyPayload(mergedMeta) },
+          keep: ['disposition', 'comments', 'transcription'],
+        },
+        current: existingEmail.body,
+      },
+      { workspaceId: event.workspaceId },
+    );
 
     await this.emailRepository.update(existingEmail.id, {
       subject,
-      body: mergedBody,
+      ...(!mergedBody.unchanged && { body: mergedBody.value }),
       from,
       to,
       sentByUserId: nextMeta.agentUserId ?? null,
@@ -716,7 +704,7 @@ export class TelephonyEmailService {
     });
 
     // First event carrying the recording: transcribe (and then summarise) without waiting for a click.
-    if (mergedMeta.recordingUrl && !previousMeta?.transcription) {
+    if (mergedMeta.recordingUrl && !storedFacts?.callState?.transcription) {
       await this.autoTranscribe(existingEmail.id, event.workspaceId, nextMeta.agentUserId ?? ticket?.createdBy);
     }
 
@@ -788,12 +776,14 @@ export class TelephonyEmailService {
     id: string;
     channelId: string;
     conversationId: string;
-    body: string;
-    payload: TelephonyEmailBodyPayload;
+    body: UnreadableString;
+    /** The call's plain state (the body's `callState` fact); the summary is only flagged (`hasSummary`). */
+    payload: TelephonyCallState;
   } | null> {
     const email = await this.findCallEmailById(emailId, workspaceId);
     if (!email) return null;
-    const payload = parseTelephonyEmailBodyPayload(email.body);
+    const { body: facts } = await readRowFacts('Email', email, { body: { callState: derive.callState } }, workspaceId);
+    const payload = facts?.callState;
     if (!payload) return null;
     return {
       id: email.id,
@@ -814,15 +804,30 @@ export class TelephonyEmailService {
     emailId: string,
     workspaceId: string,
     state: Omit<TelephonyTranscriptionState, 'updatedAt'> & { updatedAt?: string },
+    options: { keepSummary?: boolean } = {},
   ): Promise<boolean> {
     const email = await this.findCallEmailById(emailId, workspaceId);
     if (!email) return false;
-    const nextBody = withTranscriptionState(email.body, {
-      ...state,
-      updatedAt: state.updatedAt ?? new Date().toISOString(),
-    });
-    if (nextBody === null) return false;
-    await this.emailRepository.update(email.id, { body: nextBody });
+    const { body: facts } = await readRowFacts('Email', email, { body: { callState: derive.callState } }, workspaceId);
+    if (!facts?.callState) return false;
+    // The body is sealed: written back from its plain state with the new transcription; the
+    // disposition, comments (and with keepSummary the stored AI summary) come from the stored body.
+    const nextBody = await composeSafe(
+      {
+        template: telephonyCallBodyTemplate,
+        inputs: {
+          previous: email.body,
+          payload: {
+            ...payloadOfCallState(facts.callState),
+            transcription: { ...state, updatedAt: state.updatedAt ?? new Date().toISOString() },
+          },
+          keep: ['disposition', 'comments', ...(options.keepSummary ? (['transcriptionSummary'] as const) : [])],
+        },
+        current: email.body,
+      },
+      { workspaceId },
+    );
+    if (!nextBody.unchanged) await this.emailRepository.update(email.id, { body: nextBody.value });
     logger.info(`${TAG} transcription state updated`, { emailId, workspaceId, status: state.status });
     return true;
   }

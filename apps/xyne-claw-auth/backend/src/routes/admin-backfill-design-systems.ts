@@ -17,15 +17,16 @@
  *
  * `?dryRun=true` reports what would change and writes nothing.
  *
- * Auth: `requireAuth` on `/admin/*` validates the Spaces user JWT; isClawAdmin
- * is required on top so a non-admin can neither trigger the backfill nor
- * enumerate agents through the response.
+ * Auth: `requireAuth` on `/admin/*` validates the Spaces user JWT; the caller
+ * must be an agent admin of their session's org, and only that org's agents are
+ * backfilled (admins are per org), so a non-admin can neither trigger the
+ * backfill nor enumerate agents through the response.
  */
 import { Router, type Request, type Response } from "express";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../db.js";
 import { errMsg } from "../lib/errors.js";
-import { getRequesterId, isClawAdmin } from "../middleware/agent-acl.js";
+import { getOrgId, getRequesterId, isAgentAdmin } from "../middleware/agent-acl.js";
 import { writeAuditLog } from "../lib/audit.js";
 
 import { createLogger } from "../logger.js";
@@ -81,8 +82,9 @@ router.post("/backfill-design-systems", async (req: Request, res: Response): Pro
     res.status(401).json({ success: false, error: "x-user-id required" });
     return;
   }
-  if (!(await isClawAdmin(requesterId))) {
-    res.status(403).json({ success: false, error: "admin only" });
+  const orgId = getOrgId(req);
+  if (!orgId || !(await isAgentAdmin(requesterId, orgId))) {
+    res.status(403).json({ success: false, error: "agent admin only" });
     return;
   }
 
@@ -93,6 +95,7 @@ router.post("/backfill-design-systems", async (req: Request, res: Response): Pro
   try {
     for (;;) {
       const agents = await prisma.agent.findMany({
+        where: { orgId },
         take: BATCH_SIZE,
         ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
         orderBy: { id: "asc" },

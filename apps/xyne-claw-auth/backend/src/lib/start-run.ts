@@ -60,7 +60,7 @@ import {
   type ExternalResultCallbackConfig,
 } from "../surfaces/external-api/delivery.js";
 import { encryptSurfaceSecret } from "./surface-resolver.js";
-import { isClawAdmin } from "../middleware/agent-acl.js";
+import { isAgentAdmin } from "../middleware/agent-acl.js";
 import { isScheduledOrAutomationEvent } from "./run-bridge.js";
 import { dispatchRun } from "./dispatch-run.js";
 import { toolUsageRankFor, wantsToolUsageRank } from "./tool-usage-rank.js";
@@ -420,6 +420,8 @@ export interface StartRunInput {
   goalTurn?: GoalTurn | undefined;
   /** The command the runtime expands for this run when the task doesn't start with it (autoGoal). */
   taskCommand?: string | undefined;
+  /** The thread message a mention run replies to: the runtime reads it before the first turn. */
+  replyToMessage?: string | undefined;
   authenticatedUserId?: string | undefined;
   headerOrgId?: string | undefined;
   resolveSpacesAuth?: ((userId: string) => Promise<SpacesAuthContext | undefined>) | undefined;
@@ -1039,7 +1041,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
     const requestedCalleeSlugs = Array.isArray(toolsCfg?.callableAgents)
       ? (toolsCfg!.callableAgents as unknown[]).filter((x): x is string => typeof x === "string")
       : [];
-    const runningUserIsAdmin = await isClawAdmin(resolved.userId);
+    const runningUserIsAdmin = await isAgentAdmin(resolved.userId, agent.orgId);
     const callableAgents =
       agent.delegationTier === "orchestrator"
         ? await resolveOrchestratorCallableAgentsForRun(prisma, agent.id, agent.orgId, {
@@ -1257,6 +1259,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
         task: task.trim(),
         ...(signed && "task" in signed ? { signedTask: signed.task } : {}),
         ...(input.taskCommand ? { command: input.taskCommand } : {}),
+        ...(input.replyToMessage ? { message: input.replyToMessage } : {}),
         context: mergedContext,
         providerConfigs: effectiveProviderConfigs,
         progress: progressTargetOf({ progressUrl, conversationId, agentSlug }),
@@ -1661,6 +1664,8 @@ export function runApprovalFor(a: {
         ...(message ? { message: message.message } : {}),
         // A card click: the data plane words the run from it (no task is sent).
         ...(message?.card ? { card: message.card } : {}),
+        // Spaces' word for the message's agent: the data plane starts the run only for it.
+        ...(message?.spacesAgent ? { spacesAgent: message.spacesAgent } : {}),
       },
     };
   }

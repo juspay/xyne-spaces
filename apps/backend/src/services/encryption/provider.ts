@@ -17,6 +17,7 @@ import type {
   GenerateKeyInput,
   GenerateStorageKeyInput,
   MatchKeywordsInput,
+  MatchTextInput,
   OpenFileChunksInput,
   OpenPlaintextFileChunksInput,
   ProvisionEntityInput,
@@ -114,10 +115,11 @@ const provider: EncryptionProvider = {
     return unsupported('encryptBatch');
   },
 
-  async decryptBatch(values: string[]): Promise<string[]> {
-    if (!config.enc.enableDbEncryption) return values;
-    return unsupported('decryptBatch');
-  },
+  // Disabled 2026-12-17: the backend no longer decrypts (no callers; enc-rust's batch-decrypt route is disabled too).
+  // async decryptBatch(values: string[]): Promise<string[]> {
+  //   if (!config.enc.enableDbEncryption) return values;
+  //   return unsupported('decryptBatch');
+  // },
 
   async encryptResponse<T>(body: T, _caller: TransitCaller): Promise<TransitEncryptResult<T>> {
     if (!config.enc.apiClientEncryptionEnabled) return { body };
@@ -144,6 +146,10 @@ const provider: EncryptionProvider = {
 
   async matchKeywords(_input: MatchKeywordsInput): Promise<Record<string, string[]>> {
     return unsupported('matchKeywords');
+  },
+
+  async matchText(_input: MatchTextInput): Promise<string[]> {
+    return unsupported('matchText');
   },
 
   async notificationPreviewForLogin(_workspaceAccessId: string, _preview: string): Promise<string> {

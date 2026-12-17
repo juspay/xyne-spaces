@@ -113,9 +113,9 @@ import {
   readSlashCommandArtifactClosed,
   withSlashCommandArtifactClosedMetadata,
 } from '@xyne/shared';
-import { ConnectEntityType } from '@xyne/shared';
+import { ConnectEntityType, addReplyToData, parseRepliesMd, serializeRepliesMd } from '@xyne/shared';
 import type { ExtractorOutput } from '@xyne/spec';
-import { forwardedMessageEditTemplate, forwardedMessageTemplate, repliesMdAddReplierTemplate } from '@xyne/spec';
+import { forwardedMessageEditTemplate, forwardedMessageTemplate } from '@xyne/spec';
 import { derive } from '@xyne/spec';
 import { isSdlcTreeItemType, refileSdlcFolderEdges } from '@xyne/shared';
 import {
@@ -247,7 +247,7 @@ import { ensureFlowSkippedStage } from '@/services/flowStageTransitionRecovery';
 import { assertTicketUpdateAccess } from './acl/tables/tickets-acl';
 import { validateFlowDecisionFields } from '@/zero/utils/flowPlanValidation';
 import { getEncryptionProvider } from '@/services/encryption';
-import { composeSafe } from '@/services/encryption/sealedBuilder';
+import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import { escapeHtml } from '@/utils/htmlEscape';
 import { lockCanvasRow } from '@/bypassAcl/rowLockServices';
 
@@ -3734,21 +3734,13 @@ export function createMutators(
             }
           }
 
-          // replies_md is unreadable: the encryption service adds the replier (repliesMdAddReplierTemplate).
-          const replies = await composeSafe(
-            {
-              template: repliesMdAddReplierTemplate,
-              inputs: { repliesMd: conversation.replies_md ?? null, replierId: authData.sub },
-              current: conversation.replies_md ?? null,
-            },
-            { workspaceId: authData.workspaceId },
-          );
+          const repliesMd = serializeRepliesMd(addReplyToData(parseRepliesMd(conversation.replies_md), authData.sub));
 
           await tx.mutate.conversations.update({
             conversationId,
             replyCount: conversation.replyCount + 1,
             lastActivityAt: timestamp,
-            ...(!replies.unchanged && { replies_md: replies.value }),
+            ...(repliesMd !== conversation.replies_md && { replies_md: repliesMd }),
           });
 
           if (showInChannel) {
@@ -12639,8 +12631,8 @@ export function createMutators(
       // Saves a whole form (e.g. a stage form) in one transaction. Use this instead of one
       // createV2/update per field whenever several values change together: branch fields are
       // validated after every value is written, so their order doesn't matter.
-      upsertMany: defineContractMutator('formEntityValue.upsertMany', async ({ tx, args }) => {
-        await upsertManyFormEntityValues(tx, authData.workspaceId, args);
+      upsertMany: defineContractMutator('formEntityValue.upsertMany', async ({ tx, args, facts }) => {
+        await upsertManyFormEntityValues(tx, authData.workspaceId, args, facts.textValues?.textHashes);
       }),
     },
     dashboard: {
@@ -13163,17 +13155,18 @@ export function createMutators(
           if (items.length === 0) return;
 
           const ticketIds = items.map(i => i.ticketId);
-          const tickets = await tx.run(
-            zql.tickets
-              .where(h => h.cmp('id', 'IN', ticketIds))
-              .related('emails', q => q.orderBy('createdAt', 'desc').limit(1)),
-          );
+          const tickets = await tx.run(zql.tickets.where(h => h.cmp('id', 'IN', ticketIds)));
           const lastEmailAtByTicket = new Map(tickets.map(t => [t.id, t.lastEmailAt]));
+          // emails has unreadable columns, so it is read with its own tx.run, not through .related().
           const latestEmailIdByTicket = new Map(
-            tickets.map(t => {
-              const emails = t.emails as ReadonlyArray<{ id: string }> | undefined;
-              return [t.id, emails?.[0]?.id ?? null];
-            }),
+            await Promise.all(
+              tickets.map(async t => {
+                const [latest] = t.conversationId
+                  ? await tx.run(zql.emails.where('conversationId', t.conversationId).orderBy('createdAt', 'desc').limit(1))
+                  : [];
+                return [t.id, latest?.id ?? null] as const;
+              }),
+            ),
           );
           const existing = await tx.run(
             zql.email_reads
@@ -17222,7 +17215,7 @@ export function createMutators(
        * formValues being present signals the form was acknowledged (even if empty); undefined triggers the form gate.
        */
       transition: defineContractMutator('nonLinear.transition',
-        async ({ tx, args: { ticketId, toStageName, now, formValuesJson } }) => {
+        async ({ tx, args: { ticketId, toStageName, now, formValuesJson }, facts }) => {
           const formValues: Record<string, unknown> | undefined = formValuesJson
             ? (JSON.parse(formValuesJson) as Record<string, unknown>)
             : undefined;
@@ -17382,16 +17375,19 @@ export function createMutators(
                 })
                 .filter((entry): entry is readonly [string, string] => entry !== null),
             );
-            submittedValues = hashSubmittedText(
-              submittedValues,
-              new Map(
-                priorFormFields.flatMap(f => {
-                  const name = f.globalField?.fieldName ?? f.fieldName;
-                  const type = f.globalField?.fieldType ?? f.fieldType;
-                  return name && type ? [[name, type] as const] : [];
-                }),
+            submittedValues = {
+              ...hashSubmittedText(
+                submittedValues,
+                new Map(
+                  priorFormFields.flatMap(f => {
+                    const name = f.globalField?.fieldName ?? f.fieldName;
+                    const type = f.globalField?.fieldType ?? f.fieldType;
+                    return name && type ? [[name, type] as const] : [];
+                  }),
+                ),
               ),
-            );
+              ...facts.textValues?.textHashes,
+            };
             const priorRows = await tx.run(
               zql.form_entity_values
                 .where('entityId', ticketId)

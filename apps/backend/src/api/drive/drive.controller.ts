@@ -3,11 +3,12 @@ import { api } from '@xyne/spec';
 import { CodeChallengeMethod, OAuth2Client } from 'google-auth-library';
 import { config } from '@/config/env';
 import { repositories } from '@/database/repositories';
-import { ContractError, controller, redirect } from '@/framework/api';
+import { ContractError, type ControllerFn, controller, redirect } from '@/framework/api';
 import { driveOAuthStateService, type DriveOAuthPlatform, type DriveOAuthState } from '@/services/driveOAuthStateService';
 import { persistDriveOAuthCredentials } from '@/services/driveTokenService';
 import { logger } from '@/utils/logger';
 import { getBackendUrl, getFrontendUrl, type UrlRequest } from '@/utils/publicUrls';
+import { inWorkspace } from '@/bypassAcl/base';
 
 /** The Drive import's Google OAuth (routes/driveOAuth.ts before): no req/res, same answers. */
 
@@ -102,7 +103,7 @@ export const googleInit = controller(api.drive.googleInit, async (input) => {
 });
 
 /** GET /drive/oauth/google/callback (public): stores the Drive credentials, then back to the app. */
-export const googleCallback = controller(api.drive.googleCallback, async (input) => {
+const googleCallbackInScope: ControllerFn<typeof api.drive.googleCallback, Record<never, never>> = async (input) => {
   const stateParam = input.query.state ?? '';
   // Where to send the user back to in the SPA; filled in once we read the state.
   let returnPath = '/';
@@ -155,4 +156,16 @@ export const googleCallback = controller(api.drive.googleCallback, async (input)
     logger.error('[DRIVE_IMPORT][OAUTH] Callback failed', error);
     return redirectToFrontend(input, { driveOAuthError: 'google_drive_oauth_failed' }, returnPath);
   }
+};
+
+/** Runs the callback in the workspace, and as the user, that started it (both stored in the OAuth state). */
+export const googleCallback = controller(api.drive.googleCallback, async (input, reply) => {
+  const stateParam = input.query.state ?? '';
+  const state = stateParam ? await driveOAuthStateService.peek(stateParam) : null;
+  return inWorkspace(
+    ['ExternalSource', 'User'],
+    'drive oauth callback: store the Drive credentials, in the workspace that started it',
+    state ? { userId: state.ownerUserId, workspaceId: state.workspaceId } : null,
+    async () => await googleCallbackInScope(input, reply),
+  );
 });

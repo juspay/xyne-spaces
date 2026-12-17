@@ -38,6 +38,7 @@ import { useCachedQuery } from '../../../hooks/useCachedQuery';
 import { useQuery } from '@xyne/shared/hooks';
 import { useUsersById } from '../../../hooks/useUsers';
 import { useConfirmDialog } from '../../../hooks/useConfirmDialog';
+import { readActivityValue } from '../../../utils/activityFormatter';
 import { getUserDisplayName } from '../../../utils/userDisplayName';
 import UserAvatar, { AvatarSize } from '../../UserAvatar/UserAvatar';
 
@@ -143,9 +144,14 @@ const FlowStepCompletionInfo: React.FC<{
     // Activities come back newest-first, so the first match is the latest edit.
     return (
       (activities ?? []).find(row => {
-        if (row.activityType !== ActivityType.METADATA) return false;
+        if (
+          row.activityType !== ActivityType.METADATA &&
+          row.activityType !== ActivityType.CUSTOM_FIELD
+        ) {
+          return false;
+        }
         if (row.timestamp <= activity.timestamp + FLOW_FORM_EDIT_GRACE_MS) return false;
-        const value = row.value as FlowActivityValue | null;
+        const value = readActivityValue<FlowActivityValue>(row.value);
         // 'customField' covers ordinary fields, 'stageFormFile' file fields.
         if (value?.field !== 'customField' && value?.field !== 'stageFormFile') return false;
         // Automation writes are not a person revising the answer.

@@ -15,6 +15,8 @@ type BetterOmit<T, K extends string | number | symbol> = {
 export interface OAuthStateService<TState> {
   create(input: BetterOmit<TState, 'purpose' | 'codeVerifier' | 'createdAt'>): Promise<{ state: string; codeChallenge: string }>;
   consume(state: string): Promise<TState | null>;
+  /** Reads a state without using it up, e.g. to pick the workspace the callback runs in. */
+  peek(state: string): Promise<TState | null>;
 }
 
 export function createOAuthStateService<TState extends { purpose: string; codeVerifier: string; createdAt: number }>(
@@ -57,6 +59,10 @@ export function createOAuthStateService<TState extends { purpose: string; codeVe
       } as unknown as TState;
       await redisService.set(key(state), JSON.stringify(value), ttl);
       return { state, codeChallenge };
+    },
+
+    async peek(state) {
+      return parse(await redisService.get(key(state)));
     },
 
     async consume(state) {

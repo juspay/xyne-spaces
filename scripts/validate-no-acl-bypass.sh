@@ -65,9 +65,9 @@ declare -a PATTERNS=(
 # Pinned to file:line on purpose: any new direct-SQL line in these files, or an edit that moves one
 # of these, fails the guard until someone reviews it and updates the line here.
 #   zero/server.ts:8      import { Pool } from 'pg' (Zero's pool: every Zero write and read runs on it)
-#   zero/server.ts:100    getServerSchema(tx.dbTransaction, ...) (column types for the compiler)
-#   zero/server.ts:672    executePostgresQuery(tx.dbTransaction, ...) (Zero's executor for catalog reads)
-ZERO_DIRECT_SQL_ALLOWED='apps/backend/src/zero/server\.ts:(8|100|672):'
+#   zero/server.ts:99     getServerSchema(tx.dbTransaction, ...) (column types for the compiler)
+#   zero/server.ts:671    executePostgresQuery(tx.dbTransaction, ...) (Zero's executor for catalog reads)
+ZERO_DIRECT_SQL_ALLOWED='apps/backend/src/zero/server\.ts:(8|99|671):'
 # Zero's dbTransaction may only be handed, as is, to these bypassAcl/ operations (each takes the
 # handle and runs its own SQL on it). Anything else done with the handle is a violation.
 DB_TRANSACTION_HANDOFF_ALLOWED='[^A-Za-z0-9_$](lockCanvasRow)\(tx\.dbTransaction,'

@@ -3,6 +3,7 @@ import { EmailType, TicketStatusV2 } from '@xyne/shared';
 import { logger } from '@/utils/logger';
 import { redisService } from '@/services/redisService';
 import { DatabaseClient } from '@/database/client';
+import { inWorkspace } from '@/bypassAcl/base';
 import { emailClassificationQueue, type EmailClassificationJobData } from '@/queues/emailClassificationQueue';
 
 export interface AutoAssignSweepJobData {
@@ -132,7 +133,13 @@ class AutoAssignSweepQueue {
       logger.info(
         `[AUTO-ASSIGN-SWEEP] Processing job ${job.id} — channel ${channelId} window ${createdFrom}..${createdTo}`,
       );
-      const result = await this.sweep(job.data);
+      // The desk's own workspace, as the user who asked for the sweep.
+      const result = await inWorkspace(
+        ['Ticket', 'EmailChannelPreference', 'Conversation', 'Message'],
+        'auto-assign sweep: enqueue assignment for one desk\'s unassigned tickets',
+        { userId: job.data.requestedBy, workspaceId: job.data.workspaceId },
+        async () => await this.sweep(job.data),
+      );
       logger.info(
         `[AUTO-ASSIGN-SWEEP] Job ${job.id} completed — channel ${channelId} ` +
         `enqueued=${result.enqueued} skippedNoEmail=${result.skippedNoEmail} skippedNoGroup=${result.skippedNoGroup}`,

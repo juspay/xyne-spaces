@@ -74,7 +74,7 @@ const ClawAgentDetailV2 = (): ReactElement => {
 
   // Delegation approvals spend the callee's credentials and quota, so the
   // inbox is the owner's (or an admin's) — mirrors claw's canManageRequests.
-  const canManageDelegation = actions.isOwner || actions.isAdmin;
+  const canManageDelegation = actions.isOwner || actions.isAgentAdmin;
   const visibleTabs = AGENT_DETAIL_TABS.filter(
     entry => (!entry.ownerOnly || canManageDelegation) && (!entry.editorOnly || canEdit),
   );
@@ -272,7 +272,7 @@ const ClawAgentDetailV2 = (): ReactElement => {
               <AgentPersonaTabV2
                 agent={agent}
                 canEdit={canEdit}
-                canManageCredentials={actions.isOwner || actions.isAdmin}
+                canManageCredentials={actions.isOwner || actions.isAgentAdmin}
                 draft={draft}
               />
             ) : tab === 'behaviour' ? (
@@ -291,7 +291,7 @@ const ClawAgentDetailV2 = (): ReactElement => {
               <AgentActivityTabV2
                 agent={agent}
                 canEdit={actions.permissions?.canEdit ?? false}
-                canManageRuns={actions.isOwner || actions.isAdmin}
+                canManageRuns={actions.isOwner || actions.isAgentAdmin}
               />
             )}
           </>

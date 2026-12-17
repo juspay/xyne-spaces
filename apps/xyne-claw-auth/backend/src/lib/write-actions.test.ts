@@ -20,7 +20,7 @@ vi.mock("./agent-tools-apply.js", () => ({ AGENT_TOOL_SLUGS: new Set(), applyAge
 vi.mock("./skill-apply.js", () => ({ isCreateSkillAction: () => false, applyCreateSkill: vi.fn() }));
 vi.mock("./artifact-app-apply.js", () => ({ isArtifactAppAction: () => false, applyArtifactAppAction: vi.fn() }));
 vi.mock("../mcp/runner.js", () => ({ callTool: vi.fn() }));
-vi.mock("../mcp/connector-definitions.js", () => ({ hasConnectorDefinition: vi.fn(async () => true) }));
+vi.mock("../mcp/connector-definitions.js", () => ({ resolveConnectorDefinitionForUser: vi.fn(async () => ({})) }));
 vi.mock("./mcp-connection-relay.js", () => ({ runApprovedMcpWrite, NoConnectionError: class extends Error {} }));
 vi.mock("./data-plane.js", () => ({ DataPlaneError: class extends Error {} }));
 

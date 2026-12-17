@@ -28,9 +28,6 @@ export interface McpOAuthConfig {
     url: string;
     description: string;
     transport?: string;
-    writeToolPolicy: unknown;
-    healthcheckSpec: unknown;
-    connectorMeta?: unknown;
   };
 }
 
@@ -116,9 +113,6 @@ export function createMcpOAuthProvider(config: McpOAuthConfig): McpOAuthProvider
         url: config.server.url,
         description: config.server.description,
         transport: config.server.transport ?? "http",
-        writeToolPolicy: config.server.writeToolPolicy as never,
-        healthcheckSpec: config.server.healthcheckSpec as never,
-        connectorMeta: (config.server.connectorMeta ?? { scope: "global", mode: "self-serve" }) as never,
         isOauth: true,
       },
     });

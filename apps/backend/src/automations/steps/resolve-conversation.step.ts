@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { EmailType, MessageType, type CallType } from '@xyne/shared';
+import { EmailType, FormFieldType, MessageType, type CallType } from '@xyne/shared';
 import { BaseActionStep } from './base-step';
 import { StepCategory } from '../types/categories';
 import type { AutomationContext } from '../types/context';
@@ -46,7 +46,7 @@ const ResolveConversationConfigSchema = z.object({
 const ResolveConversationOutputSchema = z.object({
   conversationId: z.string(),
   ticketId: z.string().nullable(),
-  customFieldValues: z.record(z.string(), z.unknown()).nullable().describe('Ticket custom field values keyed by field name'),
+  customFieldValues: z.record(z.string(), z.unknown()).nullable().describe('Ticket custom field values keyed by field name; a text field is null'),
   parentTicket: TicketContextSchema.shape.parentTicket,
   subTickets: TicketContextSchema.shape.subTickets,
   // One key per option, shaped by that trigger's own output; null when there is nothing to resolve.
@@ -115,8 +115,11 @@ export class ResolveConversationStep extends BaseActionStep<
       conversationId,
       ticketId: ticket?.id ?? null,
       ...links,
+      // A text field is encrypted at rest and this output is stored with the run.
       customFieldValues: customForm
-        ? Object.fromEntries(customForm.fields.map(f => [f.fieldName, f.value]))
+        ? Object.fromEntries(
+            customForm.fields.map(f => [f.fieldName, f.fieldType === FormFieldType.STRING ? null : f.value]),
+          )
         : null,
       ...Object.fromEntries(RESOLVE_AS_OPTIONS.map(type => [type, null])),
       ...Object.fromEntries(resolved),

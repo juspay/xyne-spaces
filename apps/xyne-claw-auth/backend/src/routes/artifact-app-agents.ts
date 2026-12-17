@@ -36,7 +36,7 @@ import { z } from "zod";
 import { prisma } from "../db.js";
 import { CONFIG } from "../config.js";
 import { redisService } from "../redis.js";
-import { getRequesterId, getOrgId, isClawAdmin } from "../middleware/agent-acl.js";
+import { getRequesterId, getOrgId, isAgentAdmin } from "../middleware/agent-acl.js";
 import { getWorkspaceIdForUser, requestWorkspaceHint } from "../lib/spaces-db.js";
 import { visibleAgentWhereForRunningUser } from "../lib/callable-agent-resolver.js";
 import { resolveAgentProviderConfigs } from "../lib/agent-provider-config.js";
@@ -229,7 +229,7 @@ async function listReachableAgents(
   orgId: string,
   declaredAgents: string[],
 ): Promise<Array<{ slug: string; name: string; description: string; color: string }>> {
-  const isAdmin = await isClawAdmin(userId);
+  const isAdmin = await isAgentAdmin(userId, orgId);
   const agents = await prisma.agent.findMany({
     where: {
       AND: [

@@ -110,12 +110,12 @@ function SkillCard({
 // ── SkillsPageV2 ──────────────────────────────────────────────────────
 interface Props {
   userId: string;
-  isAdmin?: boolean;
+  isAgentAdmin?: boolean;
 }
 
 const EMPTY_SKILL = { slug: "", name: "", label: "", description: "", content: "" };
 
-export function SkillsPageV2({ userId, isAdmin }: Props) {
+export function SkillsPageV2({ userId, isAgentAdmin }: Props) {
   const [skills, setSkills] = useState<Skill[]>([]);
   const [loading, setLoading] = useState(true);
   const [showCreate, setShowCreate] = useState(false);
@@ -288,7 +288,7 @@ export function SkillsPageV2({ userId, isAdmin }: Props) {
                   <SkillCard
                     key={skill.id}
                     skill={skill}
-                    canDelete={isCurrentUser(skill.ownerUserId) || !!isAdmin}
+                    canDelete={isCurrentUser(skill.ownerUserId) || !!isAgentAdmin}
                     canRequestGlobal={false}
                     deletingSkill={deletingSkill}
                     onDelete={() => handleDelete(skill)}

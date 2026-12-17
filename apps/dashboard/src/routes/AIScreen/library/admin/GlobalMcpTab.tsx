@@ -6,7 +6,6 @@ import { Pill } from '../shared/primitives/Pill';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Skeleton } from '@/components/ui/Skeleton';
-import { Switch } from '@/components/ui/Switch';
 import { ConfirmDialog } from '@/components/ClawAgents/ConfirmDialog';
 import { clawErrorText } from '@/services/claw/clawRequest';
 import { clawProofErrorText } from '@/services/claw/clawDevice';
@@ -17,8 +16,6 @@ import {
   listCredentialFields,
   revokeMcpServerCredentials,
   setMcpGlobalCredentials,
-  setMcpGlobalFallback,
-  setMcpServerEnabled,
 } from '@/services/claw/clawAdminService';
 import type { AdminMcpServerSummary, CredentialField } from '@/services/claw/clawAdminTypes';
 import { TabMessage } from './components/TabMessage';
@@ -150,7 +147,6 @@ export function GlobalMcpTab({ userId }: { userId: string }): ReactElement {
   const queryClient = useQueryClient();
   const [openForm, setOpenForm] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<AdminMcpServerSummary | null>(null);
-  const [switchOffTarget, setSwitchOffTarget] = useState<AdminMcpServerSummary | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<AdminMcpServerSummary | null>(null);
   const [query, setQuery] = useState('');
 
@@ -173,24 +169,6 @@ export function GlobalMcpTab({ userId }: { userId: string }): ReactElement {
   const refresh = (): void => {
     void queryClient.invalidateQueries({ queryKey: globalMcpKey() });
   };
-
-  const toggleFallback = useMutation({
-    mutationFn: ({ type, allow }: { type: string; allow: boolean }) =>
-      setMcpGlobalFallback(userId, type, allow),
-    onSuccess: refresh,
-    onError: error => toast.error(clawErrorText(error, 'Could not update fallback')),
-  });
-
-  const toggleEnabled = useMutation({
-    mutationFn: ({ type, enabled }: { type: string; enabled: boolean }) =>
-      setMcpServerEnabled(userId, type, enabled),
-    onSuccess: (_data, { enabled }) => {
-      toast.success(enabled ? 'Connector switched on' : 'Connector switched off');
-      setSwitchOffTarget(null);
-      refresh();
-    },
-    onError: error => toast.error(adminActionErrorText(error, 'Could not switch the connector')),
-  });
 
   const revokeCreds = useMutation({
     mutationFn: (type: string) => revokeMcpServerCredentials(userId, type),
@@ -281,27 +259,12 @@ export function GlobalMcpTab({ userId }: { userId: string }): ReactElement {
                     </div>
                   </div>
 
-                  <div className='flex shrink-0 items-center gap-2'>
-                    <Switch
-                      checked={server.enabled}
-                      onCheckedChange={enabled =>
-                        enabled
-                          ? toggleEnabled.mutate({ type: server.type, enabled })
-                          : setSwitchOffTarget(server)
-                      }
-                      aria-label={`Connector on for ${server.name}`}
-                    />
-                    <span className='text-xs text-muted-foreground'>On</span>
-                  </div>
-
-                  <div className='flex shrink-0 items-center gap-2'>
-                    <Switch
-                      checked={server.allowGlobalFallback}
-                      onCheckedChange={allow => toggleFallback.mutate({ type: server.type, allow })}
-                      aria-label={`Allow fallback for ${server.name}`}
-                    />
-                    <span className='text-xs text-muted-foreground'>Allow fallback</span>
-                  </div>
+                  {/* An org's saved credentials are its fallback automatically (not for per-person OAuth connectors). */}
+                  {server.hasGlobalCredentials && (
+                    <span className='shrink-0 text-xs text-muted-foreground'>
+                      Used when someone hasn’t connected their own
+                    </span>
+                  )}
 
                   <Button
                     type='button'
@@ -364,25 +327,6 @@ export function GlobalMcpTab({ userId }: { userId: string }): ReactElement {
           })}
         </ul>
       )}
-
-      <ConfirmDialog
-        open={switchOffTarget !== null}
-        onOpenChange={open => {
-          if (!open) setSwitchOffTarget(null);
-        }}
-        title='Switch this connector off?'
-        description={
-          switchOffTarget
-            ? `No agent run can call ${switchOffTarget.name} until it is switched back on. Runs using it now stop at their next call.`
-            : undefined
-        }
-        confirmLabel='Switch off'
-        danger
-        loading={toggleEnabled.isPending}
-        onConfirm={() => {
-          if (switchOffTarget) toggleEnabled.mutate({ type: switchOffTarget.type, enabled: false });
-        }}
-      />
 
       <ConfirmDialog
         open={revokeTarget !== null}

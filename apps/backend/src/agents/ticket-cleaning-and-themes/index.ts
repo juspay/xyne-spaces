@@ -12,7 +12,7 @@ import { z } from 'zod';
 import type { TraceEvent } from '@/agents/llmClient';
 import type { UnreadableString } from '@xyne/spec';
 import { chatCompletion } from '@/services/llm/llmTransport';
-import { sealedJson, type ShapedSealed } from '@/services/llm/sealedPrompt';
+import { unreadableJson, type ShapedUnreadable } from '@/services/llm/unreadablePrompt';
 
 import { config } from '../../config/env.js';
 import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
@@ -24,7 +24,7 @@ import { OrgLLMServiceAccountPurpose } from '@xyne/shared';
 export interface TicketDescriptionCleanerInput {
   title: string;
   /** Plain text, or the sealed description (shaped: HTML stripped inside the compose). */
-  description: string | UnreadableString | ShapedSealed;
+  description: string | UnreadableString | ShapedUnreadable;
   description_images?: string[];
 }
 
@@ -187,7 +187,7 @@ async function runJsonPrompt(
 ): Promise<string> {
   const [credential, userContent] = await Promise.all([
     resolveCredential(projectId),
-    sealedJson(input, { workspaceId: workspaceId ?? '' }),
+    unreadableJson(input, { workspaceId: workspaceId ?? '' }),
   ]);
   try {
     const { content } = await chatCompletion({

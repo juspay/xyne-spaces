@@ -12,6 +12,7 @@ import {
   FormFieldConditionSchema,
   type FormFieldCondition,
 } from './ticket-updated.trigger';
+import { projectFormFieldTexts } from './form-field-text';
 
 export const TICKET_CREATED_EVENT = 'TICKET_CREATED';
 
@@ -38,6 +39,7 @@ const TicketCreatedConfigSchema = z.object({
 
 export const TicketCreatedOutputSchema = TicketContextSchema.extend({
   formFieldChanges: z.record(z.string(), TicketChangeSchema).optional(),
+  formFieldTextMatched: z.boolean().optional(),
   performedBy: z.object({
     id: z.string().nullable(),
   }).optional(),
@@ -60,6 +62,14 @@ export class TicketCreatedTrigger extends BaseTrigger<typeof TicketCreatedConfig
     return hydrated as unknown as Record<string, unknown>;
   }
 
+  override projectPayload(
+    config: Record<string, unknown>,
+    payload: Record<string, unknown>,
+    workspaceId: string,
+  ): Promise<Record<string, unknown>> {
+    return projectFormFieldTexts((config as TicketCreatedConfig).formFieldConditions ?? [], payload, workspaceId);
+  }
+
   override matchFilters(
     filter: Record<string, unknown>,
     payload: Record<string, unknown>,
@@ -79,6 +89,7 @@ export class TicketCreatedTrigger extends BaseTrigger<typeof TicketCreatedConfig
       value: c.value,
     }));
     if (formFieldConditions.length === 0) return true;
+    if (p.formFieldTextMatched) return true;
 
     return formFieldConditions.some(c => {
       const change = p.formFieldChanges?.[c.fieldId];

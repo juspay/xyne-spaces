@@ -229,7 +229,7 @@ export class ConversationRepository extends BaseRepository<DbConversation, Creat
    * previous read-then-write, which also removes a lost-update race between
    * concurrent replies.
    */
-  async findRepliesMd(conversationId: string): Promise<UnreadableString | null> {
+  async findRepliesMd(conversationId: string): Promise<string | null> {
     const row = await this.db.conversation.findUnique({
       where: { conversationId },
       select: { replies_md: true },
@@ -239,7 +239,7 @@ export class ConversationRepository extends BaseRepository<DbConversation, Creat
 
   async applyThreadReply(params: {
     conversationId: string;
-    repliesMd: string | UnreadableString | null;
+    repliesMd: string | null;
     lastActivityAt: Date;
     replyCreatedAt?: Date | null;
     markParticipantsRead?: boolean;

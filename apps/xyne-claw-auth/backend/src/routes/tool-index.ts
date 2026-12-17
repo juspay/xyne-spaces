@@ -1,11 +1,10 @@
-import { Router, type Request, type Response } from "express";
-import { getOrgId, getRequesterId, isClawAdmin } from "../middleware/agent-acl.js";
+import { Router, type Response } from "express";
+import { getOrgId } from "../middleware/agent-acl.js";
 import { errMsg } from "../lib/errors.js";
 import { createLogger } from "../logger.js";
 import { prisma } from "../db.js";
 import {
   listTools,
-  rebuildToolIndex,
   searchTools,
   toolIndexBankConfig,
   toolIndexBankId,
@@ -19,12 +18,13 @@ const log = createLogger("tool-index-routes");
  */
 export const toolIndexRouter: Router = Router();
 
-async function requireAdmin(req: Request, res: Response): Promise<boolean> {
-  const requesterId = getRequesterId(req);
-  if (requesterId && (await isClawAdmin(requesterId))) return true;
-  res.status(403).json({ success: false, error: "Admin access required" });
-  return false;
-}
+// Disabled: not org-scoped (the one tool catalog index, shared by every org). Re-enable per org or for platform operators.
+// async function requireAdmin(req: Request, res: Response): Promise<boolean> {
+//   const requesterId = getRequesterId(req);
+//   if (requesterId && (await isOrgAdmin(requesterId, getOrgId(req)))) return true;
+//   res.status(403).json({ success: false, error: "Admin access required" });
+//   return false;
+// }
 
 function fail(res: Response, err: unknown, what: string): void {
   log.warn(`[tool-index] ${what} failed: ${errMsg(err)}`);
@@ -45,15 +45,16 @@ toolIndexRouter.get("/overview", async (_req, res) => {
   }
 });
 
-/** Full rebuild. Idempotent — unchanged tools are skipped by content hash. */
-toolIndexRouter.post("/rebuild", async (req, res) => {
-  if (!(await requireAdmin(req, res))) return;
-  try {
-    res.json({ success: true, data: await rebuildToolIndex() });
-  } catch (err) {
-    fail(res, err, "rebuild");
-  }
-});
+// Disabled: not org-scoped (the one tool catalog index, shared by every org). Re-enable per org or for platform operators.
+// /** Full rebuild. Idempotent — unchanged tools are skipped by content hash. */
+// toolIndexRouter.post("/rebuild", async (req, res) => {
+//   if (!(await requireAdmin(req, res))) return;
+//   try {
+//     res.json({ success: true, data: await rebuildToolIndex() });
+//   } catch (err) {
+//     fail(res, err, "rebuild");
+//   }
+// });
 
 /** Recall tester — the debug loop for "why was my tool not found?". */
 toolIndexRouter.post("/search", async (req, res) => {

@@ -3,7 +3,7 @@ import { logger } from '@/utils/logger';
 import { UnreadableString } from '@xyne/spec';
 import { askDecision } from '@/services/decision/ask';
 import type { DecisionAnswer, DecisionQuestion, DecisionState } from '@/services/decision/types';
-import { sealedTextValue } from '@/services/llm/sealedPrompt';
+import { unreadableTextValue } from '@/services/llm/unreadablePrompt';
 import type { PolicyQuestion, PolicyState, PolicyText, XorClient } from './policy';
 
 /** Stored in place of text that quotes sealed messages: tracing keeps no copy of it. */
@@ -11,10 +11,10 @@ const SEALED_IN_TRACE = '[sealed message text]';
 
 /** Policy text as one value: plain text, or one box when it quotes sealed text (joinText compose). */
 const valueOf = (text: PolicyText, workspaceId: string): Promise<string | UnreadableString> =>
-  typeof text === 'string' ? Promise.resolve(text) : sealedTextValue(text, { workspaceId });
+  typeof text === 'string' ? Promise.resolve(text) : unreadableTextValue(text, { workspaceId });
 
 /**
- * The policy's request as XOR takes it: every SealedText made one whole value (the egress
+ * The policy's request as XOR takes it: every UnreadableText made one whole value (the egress
  * gateway opens only those), its keys under `workspaceId`.
  */
 export async function resolveXorRequest(

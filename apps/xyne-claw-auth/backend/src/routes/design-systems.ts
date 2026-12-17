@@ -8,10 +8,10 @@
  *
  * Two notes on the ACL, because it is NOT a copy of the agent rule:
  *
- *  - The agent rule is "owner, EDITOR/CONTRIBUTOR share, or CLAW_ADMIN", and it
+ *  - The agent rule is "owner, EDITOR/CONTRIBUTOR share, or agent admin", and it
  *    is scoped by agent slug. A DesignSystem has no slug and no share rows — it
  *    belongs to the org — so the write rule is the org-level analogue:
- *    **creator, org ADMIN/OWNER, or CLAW_ADMIN**.
+ *    **creator or agent admin** (rows are always looked up in the caller's org).
  *  - Reads are org-wide on purpose. Every agent in the org can be pointed at any
  *    of these, so hiding one from a member who can already select it would only
  *    make the picker lie.
@@ -29,7 +29,7 @@ import {
   chatMessageRepository,
 } from "../repositories/index.js";
 import { DESIGN_SYSTEM_MAX_CHARS } from "../repositories/designSystemRepository.js";
-import { getOrgId, getRequesterId, isClawAdmin, isOrgAdmin } from "../middleware/agent-acl.js";
+import { getOrgId, getRequesterId, isAgentAdmin } from "../middleware/agent-acl.js";
 import { getRequesterAliases } from "../middleware/pin-user-id-param.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound } from "../lib/http.js";
@@ -83,13 +83,12 @@ function requireCaller(req: Request): Caller {
   return { requesterId, orgId };
 }
 
-/** Creator, org ADMIN/OWNER, or CLAW_ADMIN. See the header note on why this is
+/** Creator or agent admin. See the header note on why this is
  *  the org-level analogue of the agent rule rather than the agent rule itself. */
 async function assertCanWrite(createdBy: string, caller: Caller): Promise<void> {
   if (createdBy === caller.requesterId) return;
-  if (await isClawAdmin(caller.requesterId)) return;
-  if (await isOrgAdmin(caller.requesterId, caller.orgId)) return;
-  throw forbidden("Only the design system's creator, an org admin, or a CLAW_ADMIN can modify it");
+  if (await isAgentAdmin(caller.requesterId, caller.orgId)) return;
+  throw forbidden("Only the design system's creator or an agent admin can modify it");
 }
 
 const toJsonInput = (assets: Record<string, unknown> | null | undefined) =>

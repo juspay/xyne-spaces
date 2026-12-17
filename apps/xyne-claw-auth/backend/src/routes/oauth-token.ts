@@ -63,12 +63,12 @@ export function getOAuthProvider(serverType: string): OAuthTokenProvider | undef
  *   1. it has a registered {@link OAuthTokenProvider} (all self-serve OAuth
  *      connectors: google, microsoft, calendly, docusign, … — the authoritative
  *      13-entry registry above), OR
- *   2. the DB declares it via the built-in set / `connectorMeta.authMethod`
- *      (kept for admin-registered custom OAuth connectors that ship no provider).
+ *   2. it is in the built-in set, or its row says `isOauth`
+ *      (set by the OAuth providers when they register their row).
  *
  * `isOAuthServer` alone only recognised google/microsoft, so every self-serve
  * OAuth connector was mislabelled `oauth: false` by the /servers route.
  */
-export function isOAuthConnector(serverType: string, connectorMeta?: unknown, isOauth?: boolean): boolean {
-  return getOAuthProvider(serverType) !== undefined || isOAuthServer(serverType, connectorMeta, isOauth);
+export function isOAuthConnector(serverType: string, isOauth?: boolean): boolean {
+  return getOAuthProvider(serverType) !== undefined || isOAuthServer(serverType, isOauth);
 }

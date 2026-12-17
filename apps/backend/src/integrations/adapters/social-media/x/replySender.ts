@@ -23,6 +23,9 @@ import { parseXCredentials, XConnectionLostError, xchatAccountFor, xTokenService
 import { xDmExternalId, xPostExternalId, xPostUrl } from './transformer';
 import { isXChatMessageId, xchatService, type XChatService } from './xchat';
 
+/** The stored subject until socialMediaService.reply composes the post's (sealed) subject after it. */
+const REPLY_SUBJECT_PREFIX = 'Re: ';
+
 /**
  * The Post to answer: the newest inbound Post in the thread. `inboundExternalIds` are
  * `${sourceId}:post:${postId}`; Post ids are time-ordered snowflakes, so the largest is newest —
@@ -94,7 +97,11 @@ export class XReplySender extends BaseInteractionReplySender {
   }
 
   async sendReply(context: InteractionReplyContext): Promise<NormalizedData> {
-    const { source, externalThreadId, subject, body, userId, authorName } = context;
+    if (typeof context.body !== 'string') {
+      throw new InteractionReplyValidationError("This reply cannot carry an email's text");
+    }
+    const { source, externalThreadId, userId, authorName } = context;
+    const body = context.body;
     if (!source.channelId) throw new InteractionReplyValidationError('X account is not bound to a desk');
     if (!source.isActive || !source.credentials) {
       throw new InteractionReplyValidationError('X account is disconnected — reconnect it in desk settings');
@@ -107,7 +114,7 @@ export class XReplySender extends BaseInteractionReplySender {
       externalThreadId,
       author: { name: fromName, externalId: creds.xUserId },
       content: body,
-      emailData: { subject: `Re: ${subject}`, from: fromName, to: [], type: EmailType.REPLY, sentByUserId: userId, skipBlockingCheck: true },
+      emailData: { subject: REPLY_SUBJECT_PREFIX, from: fromName, to: [], type: EmailType.REPLY, sentByUserId: userId, skipBlockingCheck: true },
       metadata: {
         eventType: SOCIAL_MEDIA_INTERACTION_TYPES.REPLY,
         timestamp: new Date(),

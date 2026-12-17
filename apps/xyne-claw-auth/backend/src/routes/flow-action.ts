@@ -73,7 +73,7 @@ import { resolveFastMode } from "../lib/fast-mode.js";
 import { dispatchXyneAiContinuationRun } from "../lib/xyne-ai-continuation.js";
 import { applyCreateSkill, isCreateSkillAction } from "../lib/skill-apply.js";
 import { applyArtifactAppAction, isArtifactAppAction } from "../lib/artifact-app-apply.js";
-import { isClawAdmin } from "../middleware/agent-acl.js";
+import { isAgentAdmin } from "../middleware/agent-acl.js";
 import { applyAgentToolAction, AGENT_TOOL_SLUGS } from "../lib/agent-tools-apply.js";
 import { applyConversationFork } from "../lib/conversation-fork.js";
 import { registerRunRecovery } from "../queue/run-recovery-worker.js";
@@ -270,6 +270,9 @@ interface ActionRequest {
    * values) } }), put here by Spaces from the click. Required for such a click (cardClickStartsRun).
    */
   runSignature?: string;
+  /** Spaces' signed word that the card's message is this agent's (its claw/events.ts
+   *  mintRunAgentToken), for the data plane to check the run's agent against. */
+  clawRunAgent?: string;
 }
 
 type AppActionResponse =
@@ -798,7 +801,7 @@ async function finishWriteFailure(opts: {
 
 const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
   const body = req.body as ActionRequest;
-  const { actionId, values, context, applyToDraft, deviceSignature, runSignature } = body;
+  const { actionId, values, context, applyToDraft, deviceSignature, runSignature, clawRunAgent } = body;
   const { flowJSON, messageId, conversationId, userId: rawCallerUserId } = context;
   // Flow's signed context carries the raw Spaces membership ID. Translate it
   // for Claw-owned lookups, but retain the source ID so legacy signed cards
@@ -831,7 +834,8 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       res.status(403).json({ type: "error", code: "device-signature-required", message: "Approve this from a browser you've approved." } satisfies AppActionResponse);
       return;
     }
-    cardRun = { deviceSignature: signed.data, signed: { message: messageId, card: { action: actionId, values } } };
+    const spacesAgent = typeof clawRunAgent === "string" && clawRunAgent ? { spacesAgent: clawRunAgent } : {};
+    cardRun = { deviceSignature: signed.data, signed: { message: messageId, card: { action: actionId, values }, ...spacesAgent } };
   }
 
   let resp: AppActionResponse;
@@ -1325,7 +1329,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       const { isPrivateUserCredential } = await import("../lib/credentials-loader.js");
       const { agentOrgIdForSpacesApp, DeviceSignatureRequiredError, NoConnectionError, runApprovedMcpWrite } = await import("../lib/mcp-connection-relay.js");
       const { DataPlaneError } = await import("../lib/data-plane.js");
-      if (!(await hasConnectorDefinition(serverType))) {
+      if (!(await hasConnectorDefinition(serverType, writeUser.orgId))) {
         log.error(`[flow-action] No adapter for ${serverType}`);
         res.json(flowActionError("MISCONFIGURED") satisfies AppActionResponse);
         return;
@@ -1879,7 +1883,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
           orgId: proposer.orgId,
           slug: targetAgentSlug,
           enabled: true,
-          ...visibleAgentWhereForRunningUser(callerUserId, await isClawAdmin(callerUserId)),
+          ...visibleAgentWhereForRunningUser(callerUserId, await isAgentAdmin(callerUserId, proposer.orgId)),
         },
         select: {
           id: true,

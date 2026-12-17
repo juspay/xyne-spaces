@@ -1,4 +1,5 @@
 import Bull from 'bull';
+import { inWorkspace } from '@/bypassAcl/base';
 import { Prisma } from '@prisma/client';
 import { BookmarkEntityType, NotificationType } from '@xyne/shared';
 import { db } from '@/database/client';
@@ -72,7 +73,13 @@ class BookmarkReminderService {
     }
 
     this.queue.process('bookmark-reminder', async job => {
-      await this.processReminderJob(job);
+      // The reminder's own workspace, as the user who set it.
+      await inWorkspace(
+        ['Bookmark', 'Notification', 'Message', 'Ticket'],
+        'bookmark reminder: deliver one user\'s reminder in its workspace',
+        { userId: job.data.userId, workspaceId: job.data.workspaceId },
+        async () => await this.processReminderJob(job),
+      );
     });
 
     this.queue.on('failed', (job, err) => {

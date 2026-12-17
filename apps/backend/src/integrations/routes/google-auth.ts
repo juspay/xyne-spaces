@@ -24,7 +24,8 @@ import { emailFetchQueue, enqueueCursorCatchup } from '@/queues/emailFetchQueue'
 import { getFrontendUrl, getBackendUrl, type UrlRequest } from '@/utils/publicUrls';
 import { getAuthCallbackTx } from '@/bypassAcl/transactions/googleAuth';
 import { config } from '@/config/env';
-import { ContractError, controller, redirect } from '@/framework/api';
+import { ContractError, type ControllerFn, controller, redirect } from '@/framework/api';
+import { inWorkspace } from '@/bypassAcl/base';
 
 const TAG = '[GoogleAuth]';
 
@@ -618,7 +619,7 @@ export const connectRecordingDocInit = controller(api.integrations.google.connec
 // validate workspace ownership before generating OAuth URLs.
 
 // GET /api/integrations/google/auth/callback
-export const authCallback = controller(api.integrations.google.authCallback, async (input) => {
+const authCallbackInScope: ControllerFn<typeof api.integrations.google.authCallback, Record<never, never>> = async (input) => {
   const frontendUrl = getFrontendUrl(input);
   const { code, state, error } = input.query;
   const stateData = state ? await getOAuthState(state as string) : null;
@@ -1169,6 +1170,23 @@ export const authCallback = controller(api.integrations.google.authCallback, asy
     // The reason is logged above; the app only gets a code to show.
     return redirectCallbackError('google_auth_callback_failed');
   }
+};
+
+/**
+ * Runs the callback in the workspace, and as the user, that started the authorization (both stored
+ * in the OAuth state). Without them the callback can only answer with an error, which needs no scope.
+ */
+export const authCallback = controller(api.integrations.google.authCallback, async (input, reply) => {
+  const stateData = input.query.state ? await getOAuthState(input.query.state as string) : null;
+  const workspaceId = stateData?.workspaceId ?? stateData?.channelData?.workspaceId;
+  const userId = stateData?.userId ?? stateData?.channelData?.userId;
+  const scope = userId && workspaceId ? { userId, workspaceId } : null;
+  return inWorkspace(
+    ['ExternalSource', 'Channel', 'User', 'ChannelParticipant'],
+    'google integration oauth callback: connect the account, in the workspace that started it',
+    scope,
+    async () => await authCallbackInScope(input, reply),
+  );
 });
 
 

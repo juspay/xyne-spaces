@@ -15,6 +15,9 @@ export interface ToolInvocation {
   readonly toolCallId?: string;
 }
 
+/** Shown where the server left out run text (task, result, transcript): it is the person's own. */
+export const RUN_TEXT_HIDDEN = 'Only visible to the person who ran it';
+
 export interface AgentRun {
   readonly id: string;
   readonly sessionId: string;
@@ -23,7 +26,8 @@ export interface AgentRun {
   readonly triggerSource: AgentRunTriggerSource;
   readonly status: AgentRunStatus;
   readonly currentToolLabel: string | null;
-  readonly task: string;
+  /** Null (with `result`) for anyone but the run's own person: run text is theirs. */
+  readonly task: string | null;
   readonly conversationId: string | null;
   readonly scheduledJobId: string | null;
   readonly channelId: string | null;

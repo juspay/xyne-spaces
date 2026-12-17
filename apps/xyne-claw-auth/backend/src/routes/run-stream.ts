@@ -11,7 +11,7 @@ import { resolveCanonicalUserIdOrSelf } from "../lib/users-jit.js";
 import { requestWorkspaceHint } from "../lib/spaces-db.js";
 import { resolveProjectInstructions } from "../lib/project-context.js";
 import { conversationAccessError } from "../lib/conversation-access.js";
-import { getRequesterId, getAgentEditAccess, isClawAdmin } from "../middleware/agent-acl.js";
+import { getRequesterId, getAgentEditAccess, isAgentAdmin } from "../middleware/agent-acl.js";
 import { prisma } from "../db.js";
 import { chatMessageRepository, agentRunRepository, chatAttachmentRepository, userAgentConfigRepository } from "../repositories/index.js";
 import { awaitTurnHandoff, isTurnControlCommand } from "../lib/run-turn-handoff.js";
@@ -763,7 +763,7 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
       res.status(403).json({ success: false, error: "Body userId does not match authenticated session" });
       return;
     }
-    // Canonicalize once: everything downstream — ACL checks (isClawAdmin,
+    // Canonicalize once: everything downstream — ACL checks (isAgentAdmin,
     // getAgentEditAccess), user-agent config, local-harness device lookup and
     // session-token minting, and every persisted chat/run/attachment row —
     // keys on Claw's canonical user id. The verified session header already
@@ -828,11 +828,11 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
     const orgId = agentRow.orgId;
 
     // Gate for `debug` SSE frames (system prompt / instructions / tool policy).
-    // Same predicate the /agent-chat stream uses: only the agent's editors or a
-    // Claw admin may watch a live debug trace. Resolved here (not in the
+    // Same predicate the /agent-chat stream uses: only the agent's editors or an
+    // agent admin of the agent's org may watch a live debug trace. Resolved here (not in the
     // /progress forwarder) because that forwarder is an internal S2S POST with
     // no user identity.
-    const allowDebug = (await isClawAdmin(userId))
+    const allowDebug = (await isAgentAdmin(userId, orgId))
       || Boolean((await getAgentEditAccess(userId, slug, orgId))?.canEdit);
 
     const sdlcResolution = await resolveSdlcRepositoryForUser(
@@ -921,7 +921,7 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
     // In all three a placeholder assistant row is pre-created (status="running")
     // so its id can drive PI session branching, AgentRun.chatMessageId
     // linkage, and the SSE `done` payload.
-    const isRegenerateFlag = isRegenerate === true;
+    let isRegenerateFlag = isRegenerate === true;
     const isEditUserMessageFlag = isEditUserMessage === true;
     const parentUserMessageIdStr = typeof parentUserMessageId === "string" ? parentUserMessageId : undefined;
     const parentAssistantMessageIdStr = typeof parentAssistantMessageId === "string" ? parentAssistantMessageId : undefined;
@@ -962,8 +962,9 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
     let followUpHistoryLeafId: string | null = null;
     let userMsg: Awaited<ReturnType<typeof chatMessageRepository.create>> | undefined;
 
+    let resolvedParentUserMessageId: string | null = null;
     if (isRegenerateFlag && parentUserMessageIdStr) {
-      let resolvedParentUserMessageId = parentUserMessageIdStr;
+      resolvedParentUserMessageId = parentUserMessageIdStr;
       const userMsgRow = existingMessages.find((m) => m.id === parentUserMessageIdStr && m.role === "user");
       if (!userMsgRow) {
         // The client can hold an OPTIMISTIC user-message id that was never
@@ -977,13 +978,25 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
         // Ask-AI thread that is exactly the turn being regenerated.
         const agentMsgs = await chatMessageRepository.findByConversationAndAgent(convId, slug).catch(() => []);
         const latestUser = [...agentMsgs].reverse().find((m) => m.role === "user");
-        if (!latestUser) {
+        if (latestUser) {
+          resolvedParentUserMessageId = latestUser.id;
+          log.warn(`[run-stream] regenerate parentUserMessageId=${parentUserMessageIdStr} not persisted (likely an optimistic id from an errored turn); falling back to latest user message ${latestUser.id} conv=${convId} agent=${slug}`);
+        } else if (task.trim()) {
+          // Nothing to regenerate here: the failed turn never reached this
+          // conversation (Spaces only learns the claw conversation id from a
+          // clean `done`). The request still carries the question, so answer
+          // it as a fresh send instead of failing the retry.
+          resolvedParentUserMessageId = null;
+          isRegenerateFlag = false;
+          log.warn(`[run-stream] regenerate parentUserMessageId=${parentUserMessageIdStr} has no user turn in conv=${convId} agent=${slug}; sending as a new turn`);
+        } else {
           res.status(400).json({ success: false, error: "Invalid parentUserMessageId for regenerate" });
           return;
         }
-        resolvedParentUserMessageId = latestUser.id;
-        log.warn(`[run-stream] regenerate parentUserMessageId=${parentUserMessageIdStr} not persisted (likely an optimistic id from an errored turn); falling back to latest user message ${latestUser.id} conv=${convId} agent=${slug}`);
       }
+    }
+
+    if (resolvedParentUserMessageId) {
       assistantParentId = resolvedParentUserMessageId;
       followUpHistoryLeafId = existingMessages.find(
         (message) => message.id === resolvedParentUserMessageId,

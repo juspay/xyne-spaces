@@ -1,5 +1,5 @@
  
- import type { McpServer } from "@prisma/client";
+ import type { CustomConnector, McpServer } from "@prisma/client";
 import { prisma } from "../db.js";
 import type {
   CredentialField,
@@ -10,7 +10,7 @@ import type {
   WriteToolPolicy,
 } from "./types.js";
 import { STATIC_ADAPTERS } from "./static-adapters.js";
-import { isApprovedConnector, parseConnectorMeta } from "../lib/connector-visibility.js";
+import { connectorAccessSelect, isUsableInOrg, userOrgId } from "../lib/connector-visibility.js";
 import { applyTemplate } from "xyne-claw-shared/mcp/connectors/launch";
 
 import { createLogger } from "../logger.js";
@@ -20,38 +20,22 @@ function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
 }
 
-function parseCredentialFields(row: McpServer): CredentialField[] {
-  const schema = asRecord(row.credentialSchema);
-  const form = asRecord(row.credentialForm);
-  const fields = form["fields"];
-  if (Array.isArray(fields)) {
-    return fields
-      .filter((f): f is Record<string, unknown> => !!f && typeof f === "object" && !Array.isArray(f))
-      .map((f): CredentialField => ({
-        name: String(f["name"] ?? ""),
-        label: String(f["label"] ?? f["name"] ?? ""),
-        type: f["type"] === "password" ? "password" : "text",
-        placeholder: String(f["placeholder"] ?? ""),
-        optional: Boolean(f["optional"] ?? false),
-      }))
-      .filter((f) => f.name.length > 0);
-  }
-
-  const properties = asRecord(schema["properties"]);
-  const required = new Set(Array.isArray(schema["required"]) ? schema["required"].map((k) => String(k)) : []);
-  return Object.entries(properties).map(([name, prop]) => {
-    const p = asRecord(prop);
-    return {
-      name,
-      label: String(p["title"] ?? p["label"] ?? name),
-      type: (p["format"] === "password" || p["secret"] === true) ? "password" : "text",
-      placeholder: String(p["placeholder"] ?? ""),
-      optional: !required.has(name),
-    } as CredentialField;
-  });
+function parseCredentialFields(row: CustomConnector): CredentialField[] {
+  const fields = asRecord(row.credentialForm)["fields"];
+  if (!Array.isArray(fields)) return [];
+  return fields
+    .filter((f): f is Record<string, unknown> => !!f && typeof f === "object" && !Array.isArray(f))
+    .map((f): CredentialField => ({
+      name: String(f["name"] ?? ""),
+      label: String(f["label"] ?? f["name"] ?? ""),
+      type: f["type"] === "password" ? "password" : "text",
+      placeholder: String(f["placeholder"] ?? ""),
+      optional: Boolean(f["optional"] ?? false),
+    }))
+    .filter((f) => f.name.length > 0);
 }
 
-function parseHealthCheck(row: McpServer): PennyDropTool {
+function parseHealthCheck(row: CustomConnector): PennyDropTool {
   const spec = asRecord(row.healthcheckSpec);
   const name = spec["name"];
   const params = asRecord(spec["params"]);
@@ -66,7 +50,7 @@ function parseHealthCheck(row: McpServer): PennyDropTool {
  * unlisted tools through, so it asks for every tool too; "allowAll" is an
  * admin's explicit choice that nothing asks.
  */
-function parseWritePolicy(row: McpServer): WriteToolPolicy {
+function parseWritePolicy(row: CustomConnector): WriteToolPolicy {
   const raw = asRecord(row.writeToolPolicy);
   const tools = Array.isArray(raw["tools"]) ? raw["tools"].map((t) => String(t)) : [];
   const modeRaw = String(raw["mode"] ?? "allAsk");
@@ -119,52 +103,34 @@ export function effectiveWriteTools(
   return allToolNames.filter((name) => isWriteTool(definition, name));
 }
 
-function buildDynamicDefinition(row: McpServer): ResolvedConnectorDefinition {
-  const credentialFields = parseCredentialFields(row);
-  const healthCheck = parseHealthCheck(row);
+/** A custom connector's definition: always http (never a process spawned from database text). */
+function buildDynamicDefinition(server: McpServer, row: CustomConnector): ResolvedConnectorDefinition {
   const writePolicy = parseWritePolicy(row);
-  const launch = asRecord(row.launchConfigTemplate);
   const http = asRecord(row.httpConfigTemplate);
-
+  const headersTemplate = asRecord(http["headers"]);
   return {
-    type: row.type,
-    transport: row.transport === "http" ? "http" : "stdio",
-    credentialFields,
-    healthCheck,
+    type: server.type,
+    transport: "http",
+    credentialFields: parseCredentialFields(row),
+    healthCheck: parseHealthCheck(row),
     writeTools: writeToolsFromPolicy(writePolicy),
     readTools: writePolicy.mode === "denylist" ? (writePolicy.tools ?? []) : [],
     writePolicy,
     staticTools: [],
-    forwardFiles: row.forwardFiles === true,
-    ...(row.transport === "http"
-      ? {
-          httpTemplate: {
-            url: String(http["url"] ?? ""),
-            headers: Object.fromEntries(Object.entries(asRecord(http["headers"])).map(([k, v]) => [k, String(v)])),
-            fallbackUrl: row.url,
-          },
-        }
-      : {}),
-    buildStdioCommand(credentials) {
-      const envTemplate = asRecord(launch["env"]);
-      const args = Array.isArray(launch["args"]) ? launch["args"].map((a) => applyTemplate(String(a), credentials)) : [];
-      const env: Record<string, string> = {};
-      for (const [k, v] of Object.entries(envTemplate)) env[k] = applyTemplate(String(v), credentials);
-      return {
-        cmd: applyTemplate(String(launch["cmd"] ?? ""), credentials),
-        args,
-        env,
-      };
+    forwardFiles: server.forwardFiles === true,
+    httpTemplate: {
+      url: String(http["url"] ?? ""),
+      headers: Object.fromEntries(Object.entries(headersTemplate).map(([k, v]) => [k, String(v)])),
+      fallbackUrl: server.url,
     },
-    buildHttpConfig(credentials) {
-      const headersTemplate = asRecord(http["headers"]);
+    buildStdioCommand(): StdioLaunchConfig {
+      return { cmd: "", args: [], env: {} };
+    },
+    buildHttpConfig(credentials): HttpLaunchConfig {
       const headers: Record<string, string> = {};
       for (const [k, v] of Object.entries(headersTemplate)) headers[k] = applyTemplate(String(v), credentials);
       const templatedUrl = applyTemplate(String(http["url"] ?? ""), credentials).trim();
-      return {
-        url: templatedUrl || row.url,
-        headers,
-      };
+      return { url: templatedUrl || server.url, headers };
     },
   };
 }
@@ -194,77 +160,40 @@ function fromStaticAdapter(serverType: string): ResolvedConnectorDefinition | un
 }
 
 /**
- * Server types that should resolve via the STATIC adapter even when an
- * mcp_servers row with launchConfigTemplate / httpConfigTemplate exists.
+ * A connector's definition, as used in `orgId`.
  *
- * Historically the resolver tried the DB row first and fell back to static.
- * f062581da5 ("XYNE-14952 linkdin mcp fix") flipped this globally — which
- * unblocked LinkedIn but silently shadowed the per-server DB customizations
- * for every other adapter (e.g. grafana lost tools for ppi-grafana-v2).
- *
- * Keep the static-first list narrow: only adapters that genuinely cannot be
- * driven from the DB row (custom buildCommand logic, env preprocessing, etc.).
- * Everything else falls through to DB-first, preserving the pre-XYNE-14952
- * behaviour.
+ * A built-in connector (one with a code adapter) is defined by its code only: no database row can
+ * change its launch, URL, credentials form, health check or read list. A custom connector comes
+ * from its CustomConnector row, and only in its own org, once that org's admin approved it
+ * (lib/connector-visibility.ts isUsableInOrg). `orgId` is the org of the run, person or request
+ * using it; null finds built-ins only.
  */
-// clickup: DB row is a dead manual-token form — ClickUp only accepts OAuth
-// PKCE tokens from routes/clickup-oauth.ts, so the code adapter must win.
-const STATIC_FIRST_TYPES = new Set<string>(["rapidapi-linkedin", "clickup", "webflow"]);
-
-export async function resolveConnectorDefinition(serverType: string): Promise<ResolvedConnectorDefinition | undefined> {
-  if (STATIC_FIRST_TYPES.has(serverType)) {
-    const staticDef = fromStaticAdapter(serverType);
-    if (staticDef) return staticDef;
-  }
-
-  const row = await prisma.mcpServer.findUnique({ where: { type: serverType } });
-  // A connector a user registered runs only after a Claw admin approved it
-  // (lib/connector-visibility.ts). Until then its row is ignored: a type with a
-  // code adapter keeps that adapter, any other type has no definition.
-  if (row && !isApprovedConnector(parseConnectorMeta(row.connectorMeta))) return fromStaticAdapter(serverType);
-  if (row && row.enabled) {
-    // Only use the dynamic (DB-driven) path when the row has an actual launch
-    // config — launchConfigTemplate for stdio or httpConfigTemplate for http.
-    // Having only credentialForm/credentialSchema is not enough: those define
-    // the UI form but the static adapter may still provide the buildCommand()
-    // logic (e.g. BigQuery writes a temp key file before spawning).
-    const hasLaunchConfig = row.launchConfigTemplate !== null || row.httpConfigTemplate !== null;
-    if (hasLaunchConfig) {
-      // SECURITY: never build a stdio launch command from a DB row. A stdio
-      // connector spawns a child process inside this (secrets-holding) gateway,
-      // so its command must be code-reviewed. stdio types resolve via the
-      // code-defined static adapter ONLY — the adapter's cmd/args are constant
-      // and per-connection values (URLs, tokens) still flow through credentials,
-      // so this does not drop legitimate per-server config. A DB-stored stdio
-      // launchConfigTemplate (pre-existing or injected) is therefore inert.
-      // http connectors don't spawn a local process, so DB-driven http stays.
-      if (row.transport === "http") {
-        return buildDynamicDefinition(row);
-      }
-      const staticDef = fromStaticAdapter(serverType);
-      if (!staticDef) {
-        log.warn(`[connector] ignoring DB stdio launchConfig for type=${serverType} — no code-reviewed static adapter exists; refusing to spawn`);
-      }
-      return staticDef;
-    }
-  }
-  return fromStaticAdapter(serverType);
+export async function resolveConnectorDefinition(serverType: string, orgId: string | null): Promise<ResolvedConnectorDefinition | undefined> {
+  const builtIn = fromStaticAdapter(serverType);
+  if (builtIn) return builtIn;
+  const server = await prisma.mcpServer.findUnique({ where: { type: serverType }, include: { custom: true } });
+  if (!server?.custom || !isUsableInOrg(server, orgId)) return undefined;
+  return buildDynamicDefinition(server, server.custom);
 }
 
-export async function hasConnectorDefinition(serverType: string): Promise<boolean> {
-  return (await resolveConnectorDefinition(serverType)) !== undefined;
+/** As used by `userId`, in their own org (User.orgId): for code that has the person, not the org. */
+export async function resolveConnectorDefinitionForUser(serverType: string, userId: string): Promise<ResolvedConnectorDefinition | undefined> {
+  return fromStaticAdapter(serverType) ?? resolveConnectorDefinition(serverType, await userOrgId(userId));
 }
 
-export async function getCredentialFieldsByServerType(): Promise<Record<string, readonly CredentialField[]>> {
-  const rows = await prisma.mcpServer.findMany({ where: { enabled: true }, orderBy: { name: "asc" } });
+export async function hasConnectorDefinition(serverType: string, orgId: string | null): Promise<boolean> {
+  return (await resolveConnectorDefinition(serverType, orgId)) !== undefined;
+}
+
+/** Credential fields by type, for the connectors usable in `orgId`. */
+export async function getCredentialFieldsByServerType(orgId: string | null): Promise<Record<string, readonly CredentialField[]>> {
   const map: Record<string, readonly CredentialField[]> = {};
+  for (const [type, adapter] of Object.entries(STATIC_ADAPTERS)) map[type] = adapter.credentialFields;
+  if (!orgId) return map;
+  const rows = await prisma.mcpServer.findMany({ where: { custom: { orgId, status: "approved" } }, select: connectorAccessSelect });
   for (const row of rows) {
-    const resolved = await resolveConnectorDefinition(row.type);
+    const resolved = await resolveConnectorDefinition(row.type, orgId);
     if (resolved) map[row.type] = resolved.credentialFields;
-  }
-  for (const [type, adapter] of Object.entries(STATIC_ADAPTERS)) {
-    if (!map[type]) map[type] = adapter.credentialFields;
   }
   return map;
 }
-

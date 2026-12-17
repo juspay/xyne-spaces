@@ -98,6 +98,7 @@ describe.skipIf(!DB_URL)("POST /claw/api/v1/sessions/:sessionId/git-scope (real 
     const row = (key: string, workspaceId: string, repo: string, enabled = true) =>
       prisma.sandboxRepoConfig.create({
         data: {
+          orgId: orgA,
           key,
           workspaceId,
           enabled,
@@ -214,7 +215,7 @@ describe.skipIf(!DB_URL)("POST /claw/api/v1/sessions/:sessionId/git-scope (real 
 
   it("a workspace's own row under the shared sandbox's key is never signed as that sandbox's list", async () => {
     await prisma.sandboxRepoConfig.create({
-      data: { key: "sbx-git", workspaceId: "ws-a", enabled: true, config: { slug: "sbx-git", name: "sbx", description: "", repoUrl: "https://github.com/acme/alpha.git", defaultBranch: "main", workDir: "/w", template: "kata-workspace-template", steps: [] } },
+      data: { orgId: orgA, key: "sbx-git", workspaceId: "ws-a", enabled: true, config: { slug: "sbx-git", name: "sbx", description: "", repoUrl: "https://github.com/acme/alpha.git", defaultBranch: "main", workDir: "/w", template: "kata-workspace-template", steps: [] } },
     });
     expect((await call({ body: body({ profile: "sbx-git" }) })).status).toBe(404);
     expect((await call({ user: userB, body: body({ profile: "sbx-git" }) })).status).toBe(404);
@@ -241,9 +242,9 @@ describe.skipIf(!DB_URL)("POST /claw/api/v1/sessions/:sessionId/git-scope (real 
 
     beforeAll(async () => {
       // a profile with no workspace owner, switched OFF: it still says what is on its template's disk
-      await prisma.sandboxRepoConfig.create({ data: { key: teamKey, workspaceId: null, enabled: false, config: config(teamKey, teamTemplate, [TEAM_REPO]) } });
-      await prisma.sandboxRepoConfig.create({ data: { key: mineKey, workspaceId: "ws-a", enabled: true, config: config(mineKey, teamTemplate, [MY_REPO]) } });
-      await prisma.sandboxRepoConfig.create({ data: { key: lostKey, workspaceId: "ws-a", enabled: true, config: config(lostKey, `nobody-${tag}-template`, [MY_REPO]) } });
+      await prisma.sandboxRepoConfig.create({ data: { orgId: orgA, key: teamKey, workspaceId: null, enabled: false, config: config(teamKey, teamTemplate, [TEAM_REPO]) } });
+      await prisma.sandboxRepoConfig.create({ data: { orgId: orgA, key: mineKey, workspaceId: "ws-a", enabled: true, config: config(mineKey, teamTemplate, [MY_REPO]) } });
+      await prisma.sandboxRepoConfig.create({ data: { orgId: orgA, key: lostKey, workspaceId: "ws-a", enabled: true, config: config(lostKey, `nobody-${tag}-template`, [MY_REPO]) } });
     });
     afterAll(async () => {
       await prisma.sandboxRepoConfig.deleteMany({ where: { key: { in: [teamKey, mineKey, lostKey] } } });
@@ -256,7 +257,7 @@ describe.skipIf(!DB_URL)("POST /claw/api/v1/sessions/:sessionId/git-scope (real 
     });
 
     it("once it lists the team's repo it is signed, with its own repo on top", async () => {
-      await prisma.sandboxRepoConfig.update({ where: { key: mineKey }, data: { config: config(mineKey, teamTemplate, [MY_REPO, TEAM_REPO]) } });
+      await prisma.sandboxRepoConfig.update({ where: { orgId_key: { orgId: orgA, key: mineKey } }, data: { config: config(mineKey, teamTemplate, [MY_REPO, TEAM_REPO]) } });
       const res = await call({ body: body({ profile: mineKey, template: teamTemplate }) });
       expect(res.status).toBe(200);
       const verified = verifyGitScope(res.json["token"], { keys: { "git-scope-1": keys.scopePublicPem }, expected: { claim: body().claimName, namespace: NS, template: teamTemplate } });

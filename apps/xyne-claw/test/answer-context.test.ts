@@ -2,7 +2,7 @@ import { test, expect } from "vitest";
 
 // Read once at module load, so set before importing.
 process.env["XYNE_CLAW_ANSWER_RETRIEVE_TIMEOUT_MS"] = "200";
-const { buildAnswerContext } = await import("../src/answer-context.js");
+const { buildAnswerContext, readRepliedMessage } = await import("../src/answer-context.js");
 
 const tool = (name: string, ms: number, text: string) => ({
   name,
@@ -41,4 +41,13 @@ test("all sources inside the deadline return without waiting for it", async () =
   expect(Date.now() - started).toBeLessThan(150);
   expect(sections.map((s) => s.heading)).toContain("Knowledge base");
   expect(sections).toHaveLength(5);
+});
+
+test("a mention run's message is read with spaces-message-detail, and a failed read gives nothing", async () => {
+  const asked: unknown[] = [];
+  const detail = { name: "Xyne_Spaces__spaces-message-detail", mcpToolName: "spaces-message-detail", execute: async (_id: string, params: unknown) => (asked.push(params), { content: [{ type: "text", text: "⟦ref:r_1⟧" }] }) };
+  expect(await readRepliedMessage([tool("spaces-messages", 0, "x"), detail], "m1")).toBe("⟦ref:r_1⟧");
+  expect(asked).toEqual([{ messageId: "m1" }]);
+  expect(await readRepliedMessage([tool("spaces-messages", 0, "x")], "m1")).toBeUndefined();
+  expect(await readRepliedMessage([{ ...detail, execute: () => Promise.reject(new Error("403")) }], "m1")).toBeUndefined();
 });

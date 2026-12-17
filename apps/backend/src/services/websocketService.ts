@@ -17,7 +17,7 @@ import { activityTrackingService, ActivityEventPayload } from './activityTrackin
 import { repositories } from '@/database/repositories';
 import { authSessionService } from './authSessionService';
 import { eventForWire } from '@/framework/unreadableEvent';
-import { previewForWorkspaceLogin } from '@/services/encryption/sealedBuilder';
+import { previewForWorkspaceLogin } from '@/services/encryption/unreadableBuilder';
 import { config } from '@/config/env';
 import { readAgentProgress, type AgentProgressEntry } from './agentProgressService';
 import {
@@ -1799,7 +1799,13 @@ class WebSocketService {
       const size = io.sockets.adapter.rooms.get(room)?.size ?? 0;
       recipients += size;
       perRoom.push(`${room}=${size}`);
-      io.to(room).emit('ticket_counts_room_updated', event);
+      // A form field's text is storage ciphertext: re-encrypted per socket, as handleUserEvent does.
+      if (this.requiresRecipientTransform(event)) {
+        const socketIds = Array.from(io.sockets.adapter.rooms.get(room) ?? []);
+        void this.emitPerRecipient(socketIds, 'ticket_counts_room_updated', event, (recipientEvent) => recipientEvent);
+      } else {
+        io.to(room).emit('ticket_counts_room_updated', event);
+      }
     }
 
     if (recipients > 0) {

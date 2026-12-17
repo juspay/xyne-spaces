@@ -1,5 +1,5 @@
 import type { UnreadableString } from '@xyne/spec';
-import { sealedText, type SealedText } from '@/services/encryption/egress';
+import { unreadableText, type UnreadableText } from '@/services/encryption/egress';
 import {
   buildSdlcTicketLifecycleInstruction,
   buildSdlcWorkDeliveryInstruction,
@@ -38,24 +38,24 @@ interface SdlcAskAiContextInput {
   channelId: string;
   /** The hub's other repositories. Named so the agent knows they exist; only `repo` is sandboxed. */
   otherRepos?: Array<{ id: string; name: string; url: string }>;
-  /** Each linked item as SealedText: its sealed text stays apart until the run is sent. */
-  linkedContext: SealedText[];
+  /** Each linked item as UnreadableText: its sealed text stays apart until the run is sent. */
+  linkedContext: UnreadableText[];
   selectedArtifact?: SdlcAskAiSelectedArtifact;
 }
 
 /** `items` joined with `separator`, the sealed parts kept apart. */
-function joinSealedText(items: readonly (string | SealedText)[], separator: string): SealedText {
+function joinSealedText(items: readonly (string | UnreadableText)[], separator: string): UnreadableText {
   return items.flatMap((item, index) => [...(index > 0 ? [separator] : []), ...(typeof item === 'string' ? [item] : item)]);
 }
 
-export function buildSdlcAskAiContext(input: SdlcAskAiContextInput): SealedText {
+export function buildSdlcAskAiContext(input: SdlcAskAiContextInput): UnreadableText {
   const repositoryAccessInstruction =
     'SDLC repository access can fetch and push for the repositories on the sandbox\'s own list (git goes through the git gateway; the sandbox holds no login); when live code is required, call sandbox-repo-setup: the sandbox is the agent\'s pinned sandbox profile, with its repositories already cloned. Capability does not authorize mutation. For questions, PRDs, Tech Docs, reviews, and other non-implementation requests, inspect only: do not modify files, run builds or services, create commits, push, or create pull requests. Mutate the repository only when the user explicitly requests implementation work.';
   const implementationInstruction = `For an explicit implementation request, follow the approved repository conventions, create a safe non-default branch, and make only the requested changes. ${buildSdlcWorkDeliveryInstruction()} After remote push succeeds, call spaces-sdlc-create-pull-request exactly once. The backend creates and verifies the pull request, as a draft unless every check passed and the change is ready for review; never use a generic GitHub or Bitbucket tool. ${buildSdlcTicketLifecycleInstruction()}`;
-  const selectedArtifactInstruction: string | SealedText = input.selectedArtifact
+  const selectedArtifactInstruction: string | UnreadableText = input.selectedArtifact
     ? joinSealedText([
         '# Selected SDLC artifact',
-        sealedText`Title: ${input.selectedArtifact.title}`,
+        unreadableText`Title: ${input.selectedArtifact.title}`,
         `Artifact kind: ${input.selectedArtifact.artifactKind}`,
         `Canvas ID: ${input.selectedArtifact.canvasId}`,
         `Repository ID: ${input.repo.id}`,

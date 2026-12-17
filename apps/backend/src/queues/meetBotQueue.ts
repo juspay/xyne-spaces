@@ -2,6 +2,7 @@ import Bull from 'bull';
 import { logger } from '@/utils/logger';
 import { redisService } from '@/services/redisService';
 import { meetBotService } from '@/services/meetBotService';
+import { forEachWorkspace } from '@/bypassAcl/tenantUtils';
 
 const TAG = '[MEET-BOT]';
 const JOB_NAME = 'meet-bot';
@@ -25,7 +26,13 @@ class MeetBotQueue {
       });
 
       this.queue.process(JOB_NAME, async () => {
-        await meetBotService.runOnce();
+        // One workspace at a time, each pass inside that workspace's scope.
+        await forEachWorkspace(
+          ['Call', 'CallParticipant', 'User', 'UserPreference'],
+          'meet bot sweep: auto-join starting meets and sweep lost bots, one workspace at a time',
+          'meet-bot-queue',
+          async () => await meetBotService.runOnce(),
+        );
       });
       this.queue.on('failed', (job, error) => logger.error(`${TAG} pass ${job.id} failed:`, error));
       this.queue.on('error', (error) => logger.error(`${TAG} queue error:`, error));

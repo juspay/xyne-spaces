@@ -83,8 +83,8 @@ export function MemoryManageDialog({
 
   // Reviewing is CLAW_ADMIN-only on the backend, so everyone else never sees the tab.
   const { user } = useAuth();
-  const { isAdmin } = useClawAdminAccessQuery(user?.id);
-  const canReview = isAdmin && enabled && !isDigitalTwin(slug);
+  const { isAgentAdmin } = useClawAdminAccessQuery(user?.id);
+  const canReview = isAgentAdmin && enabled && !isDigitalTwin(slug);
   const batches = useQuery({
     queryKey: pendingBatchesKey(slug),
     queryFn: () => listPendingBatches(slug),

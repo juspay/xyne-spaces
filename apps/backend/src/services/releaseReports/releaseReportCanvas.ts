@@ -4,6 +4,7 @@ import { writeCanvasThenCommit } from '@/sdlc/sdlcCanvasSync';
 import { Prisma } from '@prisma/client';
 import { v4 as uuidv4 } from 'uuid';
 import type { ReleaseReport, ReleaseReportChange } from '@xyne/shared';
+import { config } from '@/config/env';
 import { db } from '@/database/client';
 import type { BlockNoteBlock, BlockNoteInlineContent } from '@/types/blockNoteTypes';
 import { CanvasSideEffectHandler } from '@/zero/side-effects/tables/canvas-handler';
@@ -23,6 +24,12 @@ const text = (value: string, bold = false): BlockNoteInlineContent => ({
   styles: bold ? { bold: true } : {},
 });
 
+const link = (value: string, href: string): BlockNoteInlineContent => ({
+  type: 'link',
+  href,
+  content: [{ type: 'text', text: value, styles: {} }],
+});
+
 const paragraph = (...content: BlockNoteInlineContent[]): BlockNoteBlock => ({
   id: uuidv4(),
   type: 'paragraph',
@@ -34,13 +41,6 @@ const heading = (value: string, level: 1 | 2 | 3): BlockNoteBlock => ({
   type: 'heading',
   props: { level },
   content: [text(value, level === 1)],
-});
-
-const codeBlock = (value: string, language?: string): BlockNoteBlock => ({
-  id: uuidv4(),
-  type: 'codeBlock',
-  props: language ? { language } : {},
-  content: [{ type: 'text', text: value, styles: {} }],
 });
 
 function buildDevTicketTable(report: ReleaseReport): BlockNoteBlock {
@@ -80,11 +80,12 @@ function buildDevTicketTable(report: ReleaseReport): BlockNoteBlock {
   };
 }
 
+/** The changed values are not in the report: they are encrypted at rest, and the release screen opens them. */
 function buildChangeSection(
   title: string,
   emptyMessage: string,
   changes: ReleaseReportChange[],
-  kind: 'environment' | 'migration'
+  releaseUrl: string
 ): BlockNoteBlock[] {
   const blocks: BlockNoteBlock[] = [heading(title, 2)];
   if (changes.length === 0) {
@@ -111,22 +112,7 @@ function buildChangeSection(
 
       blocks.push(paragraph(text(change.filePath, true)));
       blocks.push(paragraph(text(attribution)));
-      if (change.description) {
-        blocks.push(paragraph(text(change.description)));
-      }
-
-      if (kind === 'environment') {
-        if (change.oldValue) {
-          blocks.push(paragraph(text('Previous value', true)));
-          blocks.push(codeBlock(change.oldValue));
-        }
-        if (change.newValue) {
-          blocks.push(paragraph(text('New value', true)));
-          blocks.push(codeBlock(change.newValue));
-        }
-      } else if (change.changeLog) {
-        blocks.push(codeBlock(change.changeLog, 'sql'));
-      }
+      blocks.push(paragraph(link('View the change on the release screen', releaseUrl)));
     }
   }
 
@@ -135,10 +121,10 @@ function buildChangeSection(
 
 export function buildReleaseReportBlocks(report: ReleaseReport): BlockNoteBlock[] {
   const release = report.release;
+  const releaseUrl = `${config.frontendUrl.replace(/\/+$/, '')}/${release.workspaceId}/listProjects/${release.projectId}/releases/${release.ticketId}`;
   const blocks: BlockNoteBlock[] = [
     heading(`Release Report: ${release.xyneId}`, 1),
     paragraph(text(release.title)),
-    paragraph(text('Version: ', true), text(release.version ?? 'Not set')),
     paragraph(text('Status: ', true), text(release.status)),
     paragraph(text('Project: ', true), text(release.projectName)),
     paragraph(text('Created: ', true), text(new Date(release.createdAt).toLocaleString('en-US'))),
@@ -168,13 +154,13 @@ export function buildReleaseReportBlocks(report: ReleaseReport): BlockNoteBlock[
       'Environment Changes',
       'No environment changes are recorded for this release.',
       report.environmentChanges,
-      'environment'
+      releaseUrl
     ),
     ...buildChangeSection(
       'Migrations',
       'No migrations are recorded for this release.',
       report.migrations,
-      'migration'
+      releaseUrl
     )
   );
 
@@ -189,9 +175,7 @@ export class ReleaseReportCanvasService {
     preferredCanvasId?: string
   ): Promise<ReleaseReportCanvasResult> {
     const now = new Date();
-    const title = `Release Report: ${report.release.xyneId}${
-      report.release.version ? ` (${report.release.version})` : ''
-    }`;
+    const title = `Release Report: ${report.release.xyneId}`;
     const content = buildReleaseReportBlocks(report);
     const metadata: Prisma.InputJsonObject = {
       source: 'release_report',

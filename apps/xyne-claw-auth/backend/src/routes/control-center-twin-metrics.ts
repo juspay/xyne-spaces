@@ -21,7 +21,7 @@
 import { Router, type Request, type Response } from "express";
 import { asyncHandler, ok } from "../lib/http.js";
 import { prisma } from "../db.js";
-import { requireClawAdmin } from "../middleware/agent-acl.js";
+import { requireOrgAdmin } from "../middleware/agent-acl.js";
 import { getAdminOrgScope, type AdminOrgScope } from "../lib/admin-org-scope.js";
 import {
   computeReplyAgg,
@@ -76,7 +76,7 @@ function twinMetricsResponse(scope: AdminOrgScope, userCount: number, win: Retur
   };
 }
 
-router.get("/twin-reply-metrics", requireClawAdmin, asyncHandler(async (req: Request, res: Response) => {
+router.get("/twin-reply-metrics", requireOrgAdmin, asyncHandler(async (req: Request, res: Response) => {
   const scope = getAdminOrgScope(req, "/control-center/twin-reply-metrics");
   const win = parseWindow(req);
   const { since, until, prevSince, prevUntil } = win;

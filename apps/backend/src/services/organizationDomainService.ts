@@ -5,6 +5,7 @@ import { config } from '@/config/env';
 import { extractEmailDomain, isDomainAllowlisted, isEmailDomainAllowed } from '@/services/emailDomainPolicy';
 import { OrganizationDomainVerificationStatus, Status, WorkspaceType } from '@xyne/shared';
 import type { Db } from '@/database/db';
+import { asSystem } from '@/bypassAcl/base';
 
 const MATCHABLE_DOMAIN_STATUSES = [
   OrganizationDomainVerificationStatus.PENDING,
@@ -121,29 +122,37 @@ export class OrganizationDomainService {
       return null;
     }
 
-    const mappings = await this.prisma.organizationDomain.findMany({
-      where: {
-        domain,
-        verificationStatus: { in: MATCHABLE_DOMAIN_STATUSES },
+    // Runs before login and before an org exists: "which org claims this domain" is cross-tenant by nature.
+    const { mappings, activeOrgs } = await asSystem(
+      ['OrganizationDomain', 'Organization'],
+      'email-domain lookup before login or org creation: which org (if any) claims this email domain',
+      async () => {
+        const found = await this.prisma.organizationDomain.findMany({
+          where: {
+            domain,
+            verificationStatus: { in: MATCHABLE_DOMAIN_STATUSES },
+          },
+          orderBy: { createdAt: 'asc' },
+        });
+        if (found.length === 0) return { mappings: found, activeOrgs: [] };
+        const orgs = await this.prisma.organization.findMany({
+          where: {
+            orgId: { in: found.map(mapping => mapping.orgId) },
+            status: Status.ACTIVE,
+          },
+          select: {
+            orgId: true,
+            name: true,
+            description: true,
+          },
+        });
+        return { mappings: found, activeOrgs: orgs };
       },
-      orderBy: { createdAt: 'asc' },
-    });
+    );
 
     if (mappings.length === 0) {
       return null;
     }
-
-    const activeOrgs = await this.prisma.organization.findMany({
-      where: {
-        orgId: { in: mappings.map(mapping => mapping.orgId) },
-        status: Status.ACTIVE,
-      },
-      select: {
-        orgId: true,
-        name: true,
-        description: true,
-      },
-    });
 
     const activeOrgById = new Map(activeOrgs.map(org => [org.orgId, org]));
 
@@ -169,18 +178,23 @@ export class OrganizationDomainService {
       return null;
     }
 
-    const workspaces = await this.prisma.workspace.findMany({
-      where: {
-        orgId: existingOrg.orgId,
-        status: Status.ACTIVE,
-        OR: [{ workspaceType: WorkspaceType.ENTERPRISE }, { workspaceType: null }],
-      },
-      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-      select: {
-        id: true,
-        name: true,
-      },
-    });
+    const workspaces = await asSystem(
+      ['Workspace'],
+      "email-domain lookup before login: the enterprise workspaces of the org that claims the user's domain",
+      async () =>
+        await this.prisma.workspace.findMany({
+          where: {
+            orgId: existingOrg.orgId,
+            status: Status.ACTIVE,
+            OR: [{ workspaceType: WorkspaceType.ENTERPRISE }, { workspaceType: null }],
+          },
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+          select: {
+            id: true,
+            name: true,
+          },
+        }),
+    );
 
     if (workspaces.length === 0) {
       return null;

@@ -1,10 +1,11 @@
 import { AttachmentEntityType, ChannelScopeType } from '@xyne/shared';
-import { derive } from '@xyne/spec';
+import { UnreadableString, derive, joinTextTemplate } from '@xyne/spec';
+import { composeBatch } from '@/services/encryption/unreadableBuilder';
+
 import { db } from '@/database/client';
 import { readFacts } from '@/database/readFacts';
 import { findFormEntityValues } from '@/database/repositories/formEntityValueRepository';
 import { resolveFieldDefinitionsByIds } from '@/utils/fieldDefinition';
-import { chunkPlainText, extractPlainTextFromHtml } from '@/utils/contentUtils';
 import { buildFormFields, type TicketDynamicFieldValue } from '@/zero/vespa-injection/core/form-fields';
 import { SubApp } from '@/vespa/src/types';
 
@@ -23,6 +24,9 @@ import { SubApp } from '@/vespa/src/types';
  * reshaped here), and the search answer's contract opens them for the caller (packages/spec/src/contract/api/vespa-search).
  * Facts stand in where the mapper read the text (a message's links, an empty call title).
  */
+
+/** A mail's preview chunk: as long as mapEmail's chunks (chunkPlainText). */
+const MAIL_CHUNK_LENGTH = 1500;
 
 export type DisplayFields = Record<string, unknown>;
 type HitFields = Record<string, unknown>;
@@ -83,6 +87,8 @@ async function ticketFormFields(ticketIds: string[]): Promise<Map<string, Return
   const fieldTypeByFieldId = new Map([...definitions].map(([fieldId, d]) => [fieldId, d.fieldType]));
   const byTicket = new Map<string, TicketDynamicFieldValue[]>();
   for (const value of values) {
+    // A text field's value is sealed, so it can't be matched to a highlight: left out.
+    if (value.value instanceof UnreadableString) continue;
     const entry: TicketDynamicFieldValue = { fieldId: value.fieldId, value: value.value };
     byTicket.set(value.entityId, [...(byTicket.get(value.entityId) ?? []), entry]);
   }
@@ -240,8 +246,22 @@ const loaders: Record<string, Loader> = {
   mail: async (hits) => {
     const emails = await db.email.findMany({
       where: { id: { in: ids(hits.map((h) => h.docId)) } },
-      select: { id: true, subject: true, from: true, to: true, body: true, conversationId: true },
+      select: { id: true, subject: true, from: true, to: true, body: true, conversationId: true, workspaceId: true },
     });
+    // Subject and body are sealed: the subject goes as it is; the preview chunk is the body as
+    // text, its first chunk's length, composed (one call for all hits). Only that chunk is shown:
+    // a sealed value is never highlighted, so the hit's preview is its first chunk anyway.
+    const workspaceId = emails[0]?.workspaceId;
+    const previews = workspaceId
+      ? await composeBatch(
+          emails.map((e) => ({
+            template: joinTextTemplate,
+            inputs: { parts: [{ sealed: e.body, steps: ['stripHtml' as const], maxLength: MAIL_CHUNK_LENGTH }] },
+            current: null,
+          })),
+          { workspaceId },
+        )
+      : [];
     const tickets = await db.ticket.findMany({
       where: { conversationId: { in: ids(emails.map((e) => e.conversationId)) } },
       select: { id: true, conversationId: true, xyneId: true },
@@ -249,15 +269,15 @@ const loaders: Record<string, Loader> = {
     const ticketOf = new Map<string, (typeof tickets)[number]>();
     for (const t of tickets) if (t.conversationId && !ticketOf.has(t.conversationId)) ticketOf.set(t.conversationId, t);
     const formFields = await ticketFormFields([...ticketOf.values()].map((t) => t.id));
-    return new Map(emails.map((e) => {
+    return new Map(emails.map((e, index) => {
       const ticket = e.conversationId ? ticketOf.get(e.conversationId) : undefined;
       const fields = (ticket && formFields.get(ticket.id)) || [];
+      const preview = previews[index];
       return [e.id, {
         subject: e.subject,
         from: e.from,
         to: e.to,
-        // the body's chunks exactly as mapEmail indexed them, so the n-th chunk lines up with the n-th hashed one
-        chunks: chunkPlainText(extractPlainTextFromHtml(e.body || '') || e.subject),
+        chunks: preview && !preview.unchanged ? [preview.value] : [],
         ...(ticket?.xyneId != null ? { xyneId: ticket.xyneId } : {}),
         ticketFormFields: fields,
         ticketFormFieldValues: Array.from(new Set(fields.map((f) => f.fieldValue))),

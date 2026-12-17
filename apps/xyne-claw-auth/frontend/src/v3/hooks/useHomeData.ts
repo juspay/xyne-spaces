@@ -5,7 +5,6 @@ import { isCurrentUser } from "../../lib/identity";
 import type {
   AgentLight,
   McpServer,
-  Gateway,
   UserConnection,
   ScheduledJob,
 } from "../../lib/types";
@@ -25,7 +24,6 @@ import {
   listAgents,
   listSkills,
   listServers,
-  listGateways,
   listRuns,
   listRunsLight,
   getUserDashboard,
@@ -67,7 +65,6 @@ export interface HomeData {
   agents: AgentLight[];
   skills: Skill[];
   servers: McpServer[];
-  gateways: Gateway[];
   /** Lightweight projection — 8 fields per row, see AgentRunLight. Drives
    *  the activity chart, top-agent stats, lastRun deep-link. */
   runs: AgentRunLight[];
@@ -93,7 +90,6 @@ export interface HomeData {
   enabledMcps: number;
   /** MCPs the user has actually connected (UserConnection rows). */
   connectedMcps: number;
-  enabledGateways: number;
   activeWorkflows: number;
   /** Count of runs that started today by calendar day (server-local). */
   todayCalendarRuns: number;
@@ -138,13 +134,12 @@ export interface HomeData {
 
 export function useHomeData(): HomeData {
   const auth = useAuth();
-  const { isAdmin, isAdminLoading } = useAdminStatus();
+  const { isAgentAdmin, isAdminLoading } = useAdminStatus();
   const userId = auth.status === "authenticated" ? auth.user.id : null;
 
   const [agents, setAgents] = useState<AgentLight[]>([]);
   const [skills, setSkills] = useState<Skill[]>([]);
   const [servers, setServers] = useState<McpServer[]>([]);
-  const [gateways, setGateways] = useState<Gateway[]>([]);
   const [runs, setRuns] = useState<AgentRunLight[]>([]);
   const [recentRuns, setRecentRuns] = useState<AgentRun[]>([]);
   const [dashboard1d, setDashboard1d] = useState<UserDashboardData | null>(null);
@@ -171,7 +166,6 @@ export function useHomeData(): HomeData {
       listAgents(userId),
       listSkills(userId),
       listServers(userId),
-      listGateways(),
       // Activity chart + insight strip — lightweight projection (no heavy
       // text fields). 7-day window self-limits row count for normal users;
       // limit 500 is the defensive ceiling — see runs.ts /light.
@@ -184,7 +178,7 @@ export function useHomeData(): HomeData {
       getUserDashboard(userId, 1),
       getUserDashboard(userId, 30),
       listChainWorkflows(),
-      isAdmin ? listPendingApprovals() : Promise.resolve([]),
+      isAgentAdmin ? listPendingApprovals() : Promise.resolve([]),
       listIncomingCloneRequests(userId),
       listPendingDelegationRequestsForMe(userId),
       getDigitalTwinStatus(userId),
@@ -196,7 +190,6 @@ export function useHomeData(): HomeData {
       agentsRes,
       skillsRes,
       serversRes,
-      gatewaysRes,
       runsRes,
       recentRunsRes,
       dashboard1dRes,
@@ -230,13 +223,6 @@ export function useHomeData(): HomeData {
       setServers(serversRes.value);
     } else if (!isPermissionDenied(serversRes.reason)) {
       console.error("useHomeData: failed to load servers", serversRes.reason);
-      hasError = true;
-    }
-
-    if (gatewaysRes.status === "fulfilled") {
-      setGateways(gatewaysRes.value);
-    } else if (!isPermissionDenied(gatewaysRes.reason)) {
-      console.error("useHomeData: failed to load gateways", gatewaysRes.reason);
       hasError = true;
     }
 
@@ -329,7 +315,7 @@ export function useHomeData(): HomeData {
       setError("Some data failed to load. Showing available information.");
     }
     setIsLoading(false);
-  }, [userId, isAdmin, isAdminLoading]);
+  }, [userId, isAgentAdmin, isAdminLoading]);
 
   useEffect(() => {
     void load();
@@ -358,7 +344,6 @@ export function useHomeData(): HomeData {
 
   const enabledMcps = servers.filter((s) => s.enabled === true).length;
   const connectedMcps = userConnections.length;
-  const enabledGateways = gateways.filter((g) => g.enabled).length;
   const activeWorkflows = workflows.filter((w) => w.isPublished).length;
 
   // Calendar-day runs (since local midnight) — distinct from rolling-24h dashboard count.
@@ -520,14 +505,6 @@ export function useHomeData(): HomeData {
       action: { label: "View skills", href: "/v3/skills" },
     });
   }
-  if (enabledGateways === 0 && gateways.length > 0) {
-    nudges.push({
-      id: "no-gateways",
-      priority: 3,
-      message: "No gateways are enabled",
-      action: { label: "View gateways", href: "/v3/gateways" },
-    });
-  }
 
   nudges.sort((a, b) => a.priority - b.priority);
 
@@ -550,7 +527,6 @@ export function useHomeData(): HomeData {
       agents: [],
       skills: [],
       servers: [],
-      gateways: [],
       runs: [],
       recentRuns: [],
       dashboard1d: null,
@@ -567,7 +543,6 @@ export function useHomeData(): HomeData {
       unusedSkills: 0,
       enabledMcps: 0,
       connectedMcps: 0,
-      enabledGateways: 0,
       activeWorkflows: 0,
       todayCalendarRuns: 0,
       uniqueSessionsToday: 0,
@@ -600,7 +575,6 @@ export function useHomeData(): HomeData {
     agents,
     skills,
     servers,
-    gateways,
     runs,
     recentRuns,
     dashboard1d,
@@ -617,7 +591,6 @@ export function useHomeData(): HomeData {
     unusedSkills,
     enabledMcps,
     connectedMcps,
-    enabledGateways,
     activeWorkflows,
     todayCalendarRuns,
     uniqueSessionsToday,

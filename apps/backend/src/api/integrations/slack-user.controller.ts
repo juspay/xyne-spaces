@@ -20,7 +20,8 @@ import { redisService } from '@/services/redisService';
 import { encrypt, decrypt } from '@/services/encryptionService';
 import { logger } from '@/utils/logger';
 import { getBackendUrl, getFrontendUrl } from '@/utils/publicUrls';
-import { ContractError, controller, redirect } from '@/framework/api';
+import { ContractError, type ControllerFn, controller, redirect } from '@/framework/api';
+import { inWorkspace } from '@/bypassAcl/base';
 
 const TAG = '[SlackUserAuth]';
 
@@ -91,7 +92,7 @@ export const connect = controller(api.integrations.slackUser.connect, async (inp
  * GET /api/integrations/slack-user/callback
  * Handles the Slack OAuth redirect. Exchanges code for user token.
  */
-export const callback = controller(api.integrations.slackUser.callback, async (input) => {
+const callbackInScope: ControllerFn<typeof api.integrations.slackUser.callback, Record<never, never>> = async (input) => {
   let frontendUrl: string;
   try {
     frontendUrl = getFrontendUrl(input);
@@ -207,6 +208,23 @@ export const callback = controller(api.integrations.slackUser.callback, async (i
     logger.error(`${TAG} Error in Slack user OAuth callback`, { error });
     return redirect(`${frontendUrl}/support?slackUserError=callback_failed`);
   }
+};
+
+/** Runs the callback in the workspace, and as the user, that started it (both stored in the OAuth state). */
+export const callback = controller(api.integrations.slackUser.callback, async (input, reply) => {
+  const raw = input.query.state ? await redisService.get(`${OAUTH_STATE_KEY_PREFIX}${input.query.state}`) : null;
+  let state: SlackUserOAuthState | null = null;
+  try {
+    state = raw ? (JSON.parse(raw) as SlackUserOAuthState) : null;
+  } catch {
+    state = null;
+  }
+  return inWorkspace(
+    ['ExternalSource', 'UserExternalToken', 'User'],
+    'slack user oauth callback: connect the Slack user, in the workspace that started it',
+    state?.userId && state.workspaceId ? { userId: state.userId, workspaceId: state.workspaceId } : null,
+    async () => await callbackInScope(input, reply),
+  );
 });
 
 /**

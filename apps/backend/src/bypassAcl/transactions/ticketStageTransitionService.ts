@@ -3,7 +3,7 @@ import { readLockedTicket } from '@/bypassAcl/utils/lockedTicketRead';
 import { resolveStepEstimate, evaluateEta, isTerminalStatus, buildEtaActivityIntents, writeEtaActivitiesPrisma } from '@/services/etaManagement';
 import { loadBoardEtaContext } from '@/bypassAcl/transactions/prismaContext';
 import { prisma } from '@/services/stageTransition/ticketStageTransitionService';
-import { decideVisitVersion } from '@/services/stageTransition/visitVersioning';
+import { decideVisitVersion, hashSubmittedText } from '@/services/stageTransition/visitVersioning';
 import { syncStageOverdueFlag } from '@/services/tickets/syncStageOverdueFlag';
 import { calculateETADeadline } from '@/utils/etaCalculation';
 import { Prisma } from '@prisma/client';
@@ -14,6 +14,7 @@ import {
   findFormEntityValues,
   upsertFormEntityValue,
 } from '@/database/repositories/formEntityValueRepository';
+import { comparableFormValue } from '@/utils/formEntityValueHash';
 import type { DbTx } from '@/database/db';
 
 export function transitionTicketTx(currentStage: any, ticketId: string, userId: string, targetStage: any, transition: any, ticket: any, formValues: Record<string, any> | undefined, toStageName: string, systemActorId: string) {
@@ -100,19 +101,27 @@ export function transitionTicketTx(currentStage: any, ticketId: string, userId: 
           const folded: Record<string, unknown> = {};
           for (const row of atMax) {
             const name = fieldIdToName.get(row.fieldId);
-            if (row.value !== null && name) folded[name] = row.value;
+            const value = row.textHash ?? comparableFormValue(row);
+            if (value !== null && name) folded[name] = value;
           }
           latestValues = folded;
           // Stored values read back typed (a DATE as its ISO string, a NUMBER as a number), so
-          // the submission is put in the same shape before the two are compared.
+          // the submission is put in the same shape before the two are compared. Text is compared by hash.
           const fieldTypeByName = new Map(
-            formFieldsForVersioning.map(f => [f.globalField?.fieldName ?? f.fieldName, f.globalField?.fieldType ?? f.fieldType] as const),
-          );
-          submittedValues = Object.fromEntries(
-            Object.entries(formValues ?? {}).map(([name, value]) => {
-              const fieldType = fieldTypeByName.get(name);
-              return [name, fieldType ? asStoredFormEntityValue(fieldType, value) : value];
+            formFieldsForVersioning.flatMap(f => {
+              const name = f.globalField?.fieldName ?? f.fieldName;
+              const fieldType = f.globalField?.fieldType ?? f.fieldType;
+              return name && fieldType ? [[name, fieldType] as const] : [];
             }),
+          );
+          submittedValues = hashSubmittedText(
+            Object.fromEntries(
+              Object.entries(formValues ?? {}).map(([name, value]) => {
+                const fieldType = fieldTypeByName.get(name);
+                return [name, fieldType ? asStoredFormEntityValue(fieldType, value) : value];
+              }),
+            ),
+            fieldTypeByName,
           );
         }
       }

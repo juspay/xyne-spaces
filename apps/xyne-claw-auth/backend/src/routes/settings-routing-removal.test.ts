@@ -11,7 +11,7 @@ vi.mock("../repositories/index.js", () => ({
 vi.mock("../db.js", () => ({ prisma: {} }));
 vi.mock("../config.js", () => ({ CONFIG: {}, CLAUDE_OAUTH: {}, claudeOAuthConfigured: () => false }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info() {}, warn() {}, error() {} }) }));
-vi.mock("../middleware/agent-acl.js", () => ({ getRequesterId: () => "u1", requireRequester: () => "u1", isClawAdmin: () => false }));
+vi.mock("../middleware/agent-acl.js", () => ({ getRequesterId: () => "u1", requireRequester: () => "u1", isOrgAdmin: async () => false, isAgentAdmin: async () => false }));
 vi.mock("../middleware/rate-limiters.js", () => ({ oauthLimiter: (_req: unknown, _res: unknown, next: () => void) => next() }));
 vi.mock("../lib/audit.js", () => ({ writeAuditLog: vi.fn() }));
 vi.mock("../crypto.js", () => ({ encrypt: vi.fn(), decrypt: vi.fn() }));

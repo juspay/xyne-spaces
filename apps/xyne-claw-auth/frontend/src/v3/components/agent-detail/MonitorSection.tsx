@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowClockwiseIcon } from "@phosphor-icons/react";
 import { closeLostRuns, getAgentRunHealth, type AgentRunHealth, type InflightState, type RunSource } from "../../../lib/api";
+import { RUN_TEXT_HIDDEN } from "../../../lib/types";
 import { useSnackbar } from "../ui/Snackbar";
 import { RunDetailDialog, SOURCE_LABEL, StatusPill, fmtMs } from "./RunDetailDialog";
 
@@ -349,7 +350,7 @@ export function MonitorSection({ slug }: { slug: string }) {
               onRowClick={(i) => setOpenRun(listed[i]!.sessionId)}
               rows={listed.map((r) => [
                 SOURCE_LABEL[r.source],
-                <span key="t" className="line-clamp-2 break-words text-xyne-fg-primary">{r.task}</span>,
+                <span key="t" className="line-clamp-2 break-words text-xyne-fg-primary">{r.task ?? RUN_TEXT_HIDDEN}</span>,
                 fmtMs(r.ageMs),
                 `${fmtMs(r.idleMs)} ago`,
                 <span key="s" className="font-mono text-[11px]">{r.currentStep ?? "—"}</span>,
@@ -400,7 +401,7 @@ export function MonitorSection({ slug }: { slug: string }) {
                 <StatusPill key="s" status={r.status} />,
                 SOURCE_LABEL[r.source],
                 r.startedBy ?? "—",
-                <span key="t" className="line-clamp-2 break-words">{r.task}</span>,
+                <span key="t" className="line-clamp-2 break-words">{r.task ?? RUN_TEXT_HIDDEN}</span>,
                 ago(r.startedAt),
                 fmtMs(r.durationMs),
               ])}

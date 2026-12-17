@@ -1,3 +1,6 @@
+import { UnreadableString, derive } from '@xyne/spec';
+import { readRowFacts } from '@/database/readFacts';
+import { shapedText } from '@/services/llm/unreadablePrompt';
 import { z } from 'zod';
 import { convert as htmlToText } from 'html-to-text';
 import { EmailType } from '@xyne/shared';
@@ -44,6 +47,7 @@ export class SendReviewReplyStep extends BaseActionStep<
   SendReviewReplyOutput
 > {
   readonly type = 'SEND_REVIEW_REPLY';
+  override readonly unreadableTextFields = ['body'] as const;
   readonly configSchema = SendReviewReplyConfigSchema;
   readonly outputSchema = SendReviewReplyOutputSchema;
   readonly name = 'Send review reply';
@@ -58,8 +62,18 @@ export class SendReviewReplyStep extends BaseActionStep<
   ): Promise<SendReviewReplyOutput> {
     const conversationId = config.conversationId as string;
     const workspaceId = context.automation.workspaceId;
-    const body = toPlainText((config.body as string | undefined) ?? '');
-    if (!body) throw new Error('The reply text is empty, so nothing was sent');
+    // An UnreadableString when the template uses the trigger email's text (unreadableTextFields): made
+    // plain text by compose, and its emptiness comes as a fact.
+    const rawBody = config.body as string | UnreadableString | undefined;
+    const body =
+      rawBody instanceof UnreadableString
+        ? await shapedText(rawBody, { workspaceId, steps: ['stripHtml', 'trim'] })
+        : toPlainText(rawBody ?? '');
+    const empty =
+      body instanceof UnreadableString
+        ? (await readRowFacts('Email', { body }, { body: { textIsEmpty: derive.textIsEmpty } }, workspaceId)).body?.textIsEmpty !== false
+        : !body;
+    if (empty) throw new Error('The reply text is empty, so nothing was sent');
 
     // One reply per review: a second send overwrites on Google Play and is refused by the App Store.
     const existing = await db.email.findFirst({

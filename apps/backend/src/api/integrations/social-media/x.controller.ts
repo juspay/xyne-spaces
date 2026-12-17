@@ -39,7 +39,8 @@ import type { XAppCredentials, XCredentials } from '@/integrations/adapters/soci
 import { authorizeSocialMediaManager } from '@/integrations/routes/social-media/access';
 import { oauthDeskStartSchema, parseOAuthPlatform, validateOAuthDeskSetup } from '@/integrations/routes/social-media/deskSetup';
 import { z } from 'zod';
-import { ContractError, controller, redirect } from '@/framework/api';
+import { ContractError, type ControllerFn, controller, redirect } from '@/framework/api';
+import { inWorkspace } from '@/bypassAcl/base';
 
 const TAG = '[XRoutes]';
 
@@ -339,7 +340,7 @@ export const xAccountReconnect = controller(api.integrations.socialMedia.xAccoun
 });
 
 // GET /x/oauth/callback — X redirects here after the brand account authorizes the tenant's app.
-export const xOAuthCallback = controller(api.integrations.socialMedia.xOAuthCallback, async (input) => {
+const xOAuthCallbackInScope: ControllerFn<typeof api.integrations.socialMedia.xOAuthCallback, Record<never, never>> = async (input) => {
   const stateKey = typeof input.query.state === 'string' ? input.query.state : '';
   const code = typeof input.query.code === 'string' ? input.query.code : '';
   const errorParam = typeof input.query.error === 'string' ? input.query.error : '';
@@ -470,6 +471,18 @@ export const xOAuthCallback = controller(api.integrations.socialMedia.xOAuthCall
     logger.error(`${TAG} X callback failed`, { error: String(error) });
     return redirectToDesk(input, { ...back, error: 'x_connection_failed' });
   }
+};
+
+/** Runs the callback in the workspace, and as the user, that started it (both stored in the OAuth state). */
+export const xOAuthCallback = controller(api.integrations.socialMedia.xOAuthCallback, async (input, reply) => {
+  const stateKey = typeof input.query.state === 'string' ? input.query.state : '';
+  const state = stateKey ? await xOAuthStateService.peek(stateKey) : null;
+  return inWorkspace(
+    ['ExternalSource', 'Channel', 'ChannelParticipant', 'User'],
+    'x oauth callback: connect the account, in the workspace that started it',
+    state ? { userId: state.userId, workspaceId: state.workspaceId } : null,
+    async () => await xOAuthCallbackInScope(input, reply),
+  );
 });
 
 /**

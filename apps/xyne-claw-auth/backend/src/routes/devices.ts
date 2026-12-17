@@ -4,12 +4,25 @@
  * produced (a WebAuthn credential or assertion, a device signature, Spaces' vouch for a first
  * passkey), unread.
  *
- *   POST /devices/challenge { purpose: "register" | "approve" | "admin", devicePublicKey?, label?,
- *                             action?, target? }  ("admin": lib/admin-passkey.ts; the admin route
- *                             that needs it, not the browser, confirms it)
+ *   POST /devices/challenge { purpose: "register" | "approve" | "admin" | "org-admin" | "agent-grant",
+ *                             devicePublicKey?, label?, action?, target?, agent?, grants? }  ("admin":
+ *                             lib/admin-passkey.ts; the admin route that needs it, not the browser,
+ *                             confirms it. "org-admin" and "agent-grant": confirmed by admins-change
+ *                             and agent-grants-change)
  *   POST /devices/register  { challenge, credential, name?, spacesVouch? | deviceSignature? }
  *   POST /devices/approve   { challenge, assertion }  → { deviceId, expiresAt }
  *   POST /devices/list      → { passkeys, devices, delegations }
+ *   POST /devices/agent-grants { agent? } → { grants: [{ agent, server, credential, approvedBy, approvedAt }] }:
+ *                             others' credentials approved for the org's agents, or one agent's
+ *   POST /devices/agent-grants-change { action: "agent-grant-add" | "agent-grant-remove", agent, grants:
+ *                             [{ server, credential }], challenge, assertion } → { grants }: an org admin
+ *                             grants others' connections to an agent with their passkey
+ *                             ("agent-grant" challenge); the data plane checks the admin
+ *   POST /devices/admins    → { admins: [{ user, addedBy, addedAt }] }: the user's org's admins
+ *   POST /devices/admins-change { action: "org-admin-add" | "org-admin-remove", target, challenge,
+ *                             assertion } → { admins }: an admin adds or removes one admin of their
+ *                             org with their passkey. The data plane keeps the list; claw-auth's
+ *                             roles don't count.
  *   POST /devices/revoke    { deviceId | delegationId | all: true } | { passkeyId, deviceSignature }
  *   POST /devices/delegate  { deviceSignature }       → { delegationId, expiresAt }
  *   POST /devices/delegate-connection         { deviceSignature }  a standing grant on one connection
@@ -32,6 +45,7 @@ import { z } from "zod";
 import { CONNECTION_FEATURES, DataPlaneError, deviceCall } from "../lib/data-plane.js";
 import { bindClawUserInSpaces, SpacesAgentError } from "../lib/spaces-agent-client.js";
 import { verifiedUser } from "../middleware/require-auth.js";
+import { forgetOrgAdmins } from "../middleware/agent-acl.js";
 import { createLogger } from "../logger.js";
 import { errMsg } from "../lib/errors.js";
 
@@ -42,13 +56,19 @@ const router: Router = Router();
 // shape only (as device.ts sends them); the data plane verifies them.
 const str = z.string().optional();
 const b64 = z.base64url();
+const Assertion = z.object({ id: b64, clientDataJSON: b64, authenticatorData: b64, signature: b64 });
+// Someone else's connections granted to an agent (plane/grants.rs `grant_fields` checks them).
+const Grants = z.array(z.object({ server: z.string().min(1).max(128), credential: z.string().min(1).max(160) }).strict()).min(1).max(100);
+const GrantAction = z.enum(["agent-grant-add", "agent-grant-remove"]);
 const BODIES: Record<string, z.ZodType<Record<string, unknown>>> = {
   challenge: z.object({
-    purpose: z.enum(["register", "approve", "admin"]),
+    purpose: z.enum(["register", "approve", "admin", "org-admin", "agent-grant"]),
     devicePublicKey: b64.optional(),
     label: str,
     action: z.string().regex(/^[a-z-]{1,64}$/).optional(),
     target: z.string().min(1).max(256).optional(),
+    agent: z.string().min(1).max(128).optional(),
+    grants: Grants.optional(),
   }),
   register: z.object({
     challenge: b64,
@@ -57,11 +77,17 @@ const BODIES: Record<string, z.ZodType<Record<string, unknown>>> = {
     spacesVouch: str,
     deviceSignature: str,
   }),
-  approve: z.object({
-    challenge: b64,
-    assertion: z.object({ id: b64, clientDataJSON: b64, authenticatorData: b64, signature: b64 }),
-  }),
+  approve: z.object({ challenge: b64, assertion: Assertion }),
   list: z.object({}),
+  admins: z.object({}),
+  "agent-grants": z.object({ agent: z.string().min(1).max(128).optional() }),
+  "agent-grants-change": z.object({ action: GrantAction, agent: z.string().min(1).max(128), grants: Grants, challenge: b64, assertion: Assertion }),
+  "admins-change": z.object({
+    action: z.enum(["org-admin-add", "org-admin-remove"]),
+    target: z.string().min(1).max(128),
+    challenge: b64,
+    assertion: Assertion,
+  }),
   revoke: z.object({ deviceId: str, delegationId: str, all: z.literal(true).optional(), passkeyId: str, deviceSignature: str }),
   delegate: z.object({ deviceSignature: z.string() }),
   "delegate-connection": z.object({ deviceSignature: z.string() }),
@@ -102,7 +128,10 @@ router.post("/:op", async (req: Request<{ op: string }>, res: Response) => {
         return;
       }
     }
-    res.json({ success: true, data: await deviceCall(op, { orgId: user.orgId ?? "-", userId: user.userId }, body.data) });
+    const data = await deviceCall(op, { orgId: user.orgId ?? "-", userId: user.userId }, body.data);
+    // The org's admins changed: claw-auth's kept copy of the list (agent-acl.ts) is stale.
+    if (op === "admins-change" && user.orgId) forgetOrgAdmins(user.orgId);
+    res.json({ success: true, data });
   } catch (err) {
     const status = err instanceof DataPlaneError && err.status < 500 ? err.status : 502;
     if (status >= 500) log.error(`[devices] ${op}: ${errMsg(err)}`);
@@ -111,6 +140,7 @@ router.post("/:op", async (req: Request<{ op: string }>, res: Response) => {
     res.status(status).json({ success: false, error: status >= 500 ? "Device service unavailable" : reason });
   }
 });
+
 
 /**
  * Bind `clawUserId` in Spaces (lib/spaces-agent-client.ts). Only "bound to another person" stops

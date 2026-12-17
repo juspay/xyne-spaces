@@ -477,10 +477,10 @@ interface AgentsPageV3Props {
    * When true, the AgentSlideOver shows inline admin actions
    * (Promote / Demote / Delete) on agents the user doesn't own.
    */
-  isAdmin?: boolean;
+  isAgentAdmin?: boolean;
 }
 
-export function AgentsPageV3({ userId, isAdmin = false }: AgentsPageV3Props) {
+export function AgentsPageV3({ userId, isAgentAdmin = false }: AgentsPageV3Props) {
   const { agents, loading, error, reload } = useAgents(userId);
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -932,7 +932,7 @@ export function AgentsPageV3({ userId, isAdmin = false }: AgentsPageV3Props) {
               navigate(`/v3/agents/${slug}`);
             }}
             userId={userId}
-            isAdmin={isAdmin}
+            isAgentAdmin={isAgentAdmin}
             onAgentChanged={reload}
           />
         </div>

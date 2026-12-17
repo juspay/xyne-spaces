@@ -21,7 +21,7 @@ jest.mock('@/services/encryption', () => ({
 // Both pull in @xyne/shared's ESM build, which jest does not parse. These prompts are plain text
 // (no sealed parts) and the facts path is not exercised here.
 jest.mock('@/services/encryption/facts', () => ({ deriveFactsFromPlaintext: jest.fn() }));
-jest.mock('@/services/llm/sealedPrompt', () => ({ holdsSealed: () => false }));
+jest.mock('@/services/llm/unreadablePrompt', () => ({ holdsUnreadable: () => false }));
 jest.mock('@xyne/shared/crypto/canvasBlob', () => ({
   isEncryptedBlob: (v: unknown) => typeof v === 'object' && v !== null && (v as { _enc?: unknown })._enc === 'v1',
 }));

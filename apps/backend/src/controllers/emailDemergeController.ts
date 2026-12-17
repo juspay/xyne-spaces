@@ -128,6 +128,8 @@ export class EmailDemergeController {
       const { conversation: newConversation, ticket: newTicket } = await emailService.createConversationFromEmail({
         channelId: originalTicket.channelId,
         userId: originalTicket.createdBy,
+        // tickets.title is plain and the email's subject is sealed: the new ticket keeps the source's title.
+        ticketTitle: originalTicket.title,
         emailSubject: email.subject,
         emailBody: email.body,
         emailTo: email.to,

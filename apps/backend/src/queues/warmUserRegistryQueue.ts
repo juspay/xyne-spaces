@@ -15,6 +15,7 @@ import Bull from 'bull';
 import { UserStatus, UserType } from '@xyne/shared';
 import { redisService } from '@/services/redisService';
 import { DatabaseClient } from '@/database/client';
+import { forEachWorkspace } from '@/bypassAcl/tenantUtils';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
 
@@ -27,16 +28,12 @@ export const STT_HINT_NAMES_REDIS_KEY = 'voiceInput:sttHintNames';
 // of serving indefinitely stale names.
 const STT_HINT_NAMES_TTL_SECONDS = 26 * 60 * 60;
 
-/**
- * STT hint-name priority (highest first, ahead of the agent's own hardcoded
- * hot words): bot users (all of them), then active human users on our own
- * domain. Bots are queried unconditionally; the second tier excludes bots so
- * a name can't appear in both groups. Deduplicated case-insensitively.
- */
-export async function computeSttHintNames(): Promise<string[]> {
-  const db = DatabaseClient.getInstance();
+type HintNameRows = [Array<{ name: string | null }>, Array<{ name: string | null }>];
 
-  const [botUsers, activeJuspayUsers] = await Promise.all([
+/** Bot users, then active human users on our own domain, within whatever scope the caller has open. */
+async function queryHintNameRows(): Promise<HintNameRows> {
+  const db = DatabaseClient.getInstance();
+  return await Promise.all([
     db.user.findMany({
       where: { userType: UserType.BOT },
       select: { name: true },
@@ -54,7 +51,9 @@ export async function computeSttHintNames(): Promise<string[]> {
       orderBy: { name: 'asc' },
     }),
   ]);
+}
 
+function toHintNames([botUsers, activeJuspayUsers]: HintNameRows): string[] {
   const seen = new Set<string>();
   const names: string[] = [];
   for (const u of [...botUsers, ...activeJuspayUsers]) {
@@ -72,8 +71,35 @@ export async function computeSttHintNames(): Promise<string[]> {
   return names;
 }
 
+/**
+ * STT hint-name priority (highest first, ahead of the agent's own hardcoded
+ * hot words): bot users (all of them), then active human users on our own
+ * domain. Bots are queried unconditionally; the second tier excludes bots so
+ * a name can't appear in both groups. Deduplicated case-insensitively.
+ * Runs in the caller's scope (the request's, for the controller's live fallback).
+ */
+export async function computeSttHintNames(): Promise<string[]> {
+  return toHintNames(await queryHintNameRows());
+}
+
+/** The cached list is one for all workspaces: read each workspace in its own scope, then merge. */
+async function computeSttHintNamesAllWorkspaces(): Promise<string[]> {
+  const perWorkspace = await forEachWorkspace(
+    ['User'],
+    'warm user registry: STT hint names (bots, active org-domain users), one workspace at a time',
+    'warm-user-registry',
+    queryHintNameRows,
+  );
+  const byName = (a: { name: string | null }, b: { name: string | null }) =>
+    (a.name ?? '').localeCompare(b.name ?? '');
+  return toHintNames([
+    perWorkspace.flatMap(([bots]) => bots).sort(byName),
+    perWorkspace.flatMap(([, active]) => active).sort(byName),
+  ]);
+}
+
 async function warmUserRegistry(): Promise<void> {
-  const names = await computeSttHintNames();
+  const names = await computeSttHintNamesAllWorkspaces();
   await redisService.set(STT_HINT_NAMES_REDIS_KEY, JSON.stringify(names), STT_HINT_NAMES_TTL_SECONDS);
   logger.info(`${TAG} Cached ${names.length} names to Redis`);
 }

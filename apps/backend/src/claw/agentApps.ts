@@ -120,7 +120,7 @@ const TransitLane = z.string().regex(/^\d{1,9}$/).transform(Number);
  * pinned key (encryption-rust `proxyClient: { role: "claw" }`), and claw-auth, which relays it,
  * can't read it. Only an agent app token can ask.
  */
-export function clawTransitLane(req: Request): Request['proxyClient'] {
+export function clawTransitLane(req: { headers: Readonly<Request['headers']> }): Request['proxyClient'] {
   const lane = TransitLane.safeParse(req.headers[CLAW_TRANSIT_LANE_HEADER]);
   return lane.success ? { role: 'claw', version: lane.data } : undefined;
 }

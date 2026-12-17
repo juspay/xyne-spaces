@@ -1,10 +1,11 @@
+import type { UnreadableString } from '@xyne/spec';
 import { transaction } from '../base';
 import { AppDeskService } from '@/services/appDeskService';
 import { Prisma, ExternalSource } from '@prisma/client';
 import { EmailType, MessageDirection, ExternalEntityType, AttachmentEntityType } from '@xyne/shared';
 
 
-export function sendAppReplyTx(self: AppDeskService, initialEmail: any, body: string, replierName: any, conversationId: string, conversation: any, threadId: any, scopedAckExternalId: string, userId: string, outboundConfigured: any, externalSource: ExternalSource, stagedAttachments: { id: string }[]) {
+export function sendAppReplyTx(self: AppDeskService, initialEmail: any, body: string | UnreadableString, replierName: any, conversationId: string, conversation: any, threadId: any, scopedAckExternalId: string, userId: string, outboundConfigured: any, externalSource: ExternalSource, stagedAttachments: { id: string }[]) {
   return transaction(['Email', 'ExternalMessage', 'MessageAttachment'], 'sendAppReply: reply email, outbound external message and staged attachment links must commit atomically; tx is not ACL-wrapped', self.prisma, async (tx) => {
     const created = await tx.email.create({
       data: {

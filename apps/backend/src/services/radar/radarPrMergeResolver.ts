@@ -1,6 +1,6 @@
 import { type UnreadableString, derive } from '@xyne/spec';
 import { readFacts } from '@/database/readFacts';
-import { shaped } from '@/services/llm/sealedPrompt';
+import { shaped } from '@/services/llm/unreadablePrompt';
 import { config } from '@/config/env';
 import { DatabaseClient } from '@/database/client';
 import { logger } from '@/utils/logger';

@@ -44,6 +44,7 @@ export const EXTRACTORS = [
   'slackMentionChannels',
   'emojiShortcodes',
   'textHash',
+  'textHashes',
   'textDigest',
   'titleKeyDigest',
   'flowAppId',
@@ -56,6 +57,11 @@ export const EXTRACTORS = [
   'threadTypeCitations',
   'duplicateVerdict',
   'messageRef',
+  'envVarNameDigests',
+  'imgCids',
+  'subjectPriority',
+  'xchatPlaceholder',
+  'callState',
 ] as const;
 export type ExtractorName = (typeof EXTRACTORS)[number];
 
@@ -168,6 +174,8 @@ export interface ExtractorOutput {
    * encrypted (`form_entity_values.textHash`); null when the text is blank. Needs `setTextHashKey`.
    */
   textHash: string | null;
+  /** `textHash` of each text in a JSON object of texts, by key; blank texts are absent. Needs `setTextHashKey`. */
+  textHashes: Record<string, string>;
   /** SHA-256 of the text as stored: equal digests, equal text. For "did it change" checks. */
   textDigest: string;
   /** SHA-256 of the trimmed, lowercased text: a case-insensitive duplicate-title check. */
@@ -196,6 +204,49 @@ export interface ExtractorOutput {
   duplicateVerdict: { isDuplicate: boolean; duplicateTicketId: string | null; confidence: number } | null;
   /** A mail service's message or conversation reference (Microsoft Graph ids, `<…@…>` message ids); null when it is not one. */
   messageRef: string | null;
+  /** SHA-256 of each environment variable name an env file sets (`NAME=…`, `NAME: …`), each once: for counting them. */
+  envVarNameDigests: string[];
+  /** Every `cid:<value>` an `<img>` tag of an email's HTML references (the images of a quoted trail). */
+  imgCids: string[];
+  /** A ticket's priority from keywords in its email subject (critical/sev0/p0, urgent/high/…). */
+  subjectPriority: SubjectPriority;
+  /** The text is the placeholder stored for a locked / unreadable XChat message. */
+  xchatPlaceholder: boolean;
+  /** A telephony call email's body: the call's plain state (no disposition, comments or AI summary); null when not a call. */
+  callState: TelephonyCallState | null;
+}
+
+/** A ticket priority as an email subject's keywords give it. */
+export type SubjectPriority = 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW';
+
+/**
+ * A telephony call email's body (telephonyEmailService) as the backend may read it: every plain
+ * key, and the transcription state with whether it has a summary. The agent's disposition and
+ * comments and the AI summary stay sealed.
+ */
+export interface TelephonyCallState {
+  provider: string;
+  from?: string;
+  agent?: string;
+  monitorUcid?: string;
+  ucid?: string;
+  uui?: string;
+  callType?: string;
+  campaignName?: string;
+  startTime?: string;
+  endTime?: string;
+  duration?: string;
+  status?: string;
+  transferType?: string;
+  transferredTo?: string;
+  recording?: string;
+  transcription?: {
+    status: 'queued' | 'processing' | 'done' | 'failed';
+    error?: string;
+    attachmentId?: string;
+    updatedAt: string;
+    hasSummary: boolean;
+  };
 }
 
 /**
@@ -273,6 +324,7 @@ export const fieldFactsSchema: z.ZodType<FieldFacts> = z.object({
   slackMentionChannels: z.array(z.object({ id: z.string(), name: z.string().optional() })).optional(),
   emojiShortcodes: z.array(z.string()).optional(),
   textHash: z.string().nullable().optional(),
+  textHashes: z.record(z.string(), z.string()).optional(),
   textDigest: z.string().optional(),
   titleKeyDigest: z.string().optional(),
   flowAppId: z.string().nullable().optional(),
@@ -285,6 +337,30 @@ export const fieldFactsSchema: z.ZodType<FieldFacts> = z.object({
   threadTypeCitations: z.array(z.object({ name: z.string(), sourceMessageIds: z.array(z.string()) })).nullable().optional(),
   duplicateVerdict: z.object({ isDuplicate: z.boolean(), duplicateTicketId: z.string().nullable(), confidence: z.number() }).nullable().optional(),
   messageRef: z.string().nullable().optional(),
+  envVarNameDigests: z.array(z.string()).optional(),
+  imgCids: z.array(z.string()).optional(),
+  subjectPriority: z.enum(['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']).optional(),
+  xchatPlaceholder: z.boolean().optional(),
+  callState: z
+    .object({
+      provider: z.string(),
+      ...Object.fromEntries(
+        (['from', 'agent', 'monitorUcid', 'ucid', 'uui', 'callType', 'campaignName', 'startTime', 'endTime', 'duration', 'status', 'transferType', 'transferredTo', 'recording'] as const).map(
+          (key) => [key, z.string().optional()],
+        ),
+      ),
+      transcription: z
+        .object({
+          status: z.enum(['queued', 'processing', 'done', 'failed']),
+          error: z.string().optional(),
+          attachmentId: z.string().optional(),
+          updatedAt: z.string(),
+          hasSummary: z.boolean(),
+        })
+        .optional(),
+    })
+    .nullable()
+    .optional() as z.ZodType<TelephonyCallState | null | undefined>,
 });
 
 export const derivedFactsSchema: z.ZodType<DerivedFacts> = z.object({

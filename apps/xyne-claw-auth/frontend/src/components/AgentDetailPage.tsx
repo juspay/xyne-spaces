@@ -9,11 +9,11 @@ import { CollapsibleSection } from "./CollapsibleSection";
 import { MemoryTab } from "../v2/components/MemoryTab";
 import { AgentMcpTabV3 } from "../v3/components/agent-detail/tabs/AgentMcpTabV3";
 import { KnowledgeBasePicker } from "../v3/components/KnowledgeBasePicker";
-import type { Agent, AgentLight, AgentSkill, ScheduledJob, ScheduledJobRun } from "../lib/types";
+import { RUN_TEXT_HIDDEN, type Agent, type AgentLight, type AgentSkill, type ScheduledJob, type ScheduledJobRun } from "../lib/types";
 
 interface Props {
   userId: string;
-  isAdmin?: boolean;
+  isAgentAdmin?: boolean;
 }
 
 function timeAgo(dateStr: string): string {
@@ -53,7 +53,7 @@ function StatusBadge({ status }: { status: string }) {
   );
 }
 
-export function AgentDetailPage({ userId, isAdmin }: Props) {
+export function AgentDetailPage({ userId, isAgentAdmin }: Props) {
   const { slug } = useParams<{ slug: string }>();
   const [agent, setAgent] = useState<Agent | null>(null);
   const [jobs, setJobs] = useState<ScheduledJob[]>([]);
@@ -104,7 +104,7 @@ export function AgentDetailPage({ userId, isAdmin }: Props) {
 
   // Default to configure tab for editable agents
   useEffect(() => {
-    if (agent && (isCurrentUser(agent.ownerUserId) || (agent.scope === "global" && isAdmin))) {
+    if (agent && (isCurrentUser(agent.ownerUserId) || (agent.scope === "global" && isAgentAdmin))) {
       setActiveTab("configure");
     }
   }, [agent?.id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -172,8 +172,8 @@ export function AgentDetailPage({ userId, isAdmin }: Props) {
 
   const isOwner = isCurrentUser(agent.ownerUserId);
   const isContributor = myShare?.role === "CONTRIBUTOR" || myShare?.role === "EDITOR";
-  const canEdit = isOwner || (!!isAdmin) || isContributor;
-  const canShare = isOwner || (!!isAdmin);
+  const canEdit = isOwner || (!!isAgentAdmin) || isContributor;
+  const canShare = isOwner || (!!isAgentAdmin);
   // Anyone can VIEW the configure tab of a global agent in read-only mode —
   // prompt + tool selection are public so callers can understand what the
   // agent does before invoking it. Personal agents stay invisible to
@@ -285,7 +285,7 @@ export function AgentDetailPage({ userId, isAdmin }: Props) {
             <span className="flex items-center gap-1.5"><Plug size={14} /> MCPs</span>
           </button>
         )}
-        {(isOwner || !!isAdmin) && (
+        {(isOwner || !!isAgentAdmin) && (
           <button
             onClick={() => setActiveTab("provider")}
             className={`px-4 py-2 text-sm font-medium transition ${
@@ -407,7 +407,7 @@ export function AgentDetailPage({ userId, isAdmin }: Props) {
       {/* Provider tab — agent-level default LLM + shared API credentials.
           Gated on owner/admin: contributors and viewers don't see the tab
           button at all (defense in depth: backend also enforces). */}
-      {activeTab === "provider" && (isOwner || !!isAdmin) && agent && (
+      {activeTab === "provider" && (isOwner || !!isAgentAdmin) && agent && (
         <ProviderTab agent={agent} onSave={loadData} />
       )}
 
@@ -1263,7 +1263,7 @@ function JobCard({ job, deleting, onDelete, onUpdate }: { job: ScheduledJob; del
       <div className="flex items-start justify-between">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <span className="font-medium">{job.label || job.task.slice(0, 60)}</span>
+            <span className="font-medium">{job.label || job.task?.slice(0, 60) || RUN_TEXT_HIDDEN}</span>
             <StatusBadge status={job.status} />
           </div>
           <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-zinc-500">
@@ -2274,7 +2274,7 @@ function AgentConfigEditor({ agent, userId, onSave, readOnly = false }: { agent:
                 ))}
               </CollapsibleSection>
             )}
-            {/* Non-write MCP server tools (e.g. claw-builtin:webfetch, github
+            {/* Non-write MCP server tools (e.g. mcp-builtin:webfetch, github
                 read-only tools). The "Direct Tools" section above only renders
                 writeTools, which silently drops every read-only MCP tool from
                 the picker. Read groups computed in the outer IIFE. */}

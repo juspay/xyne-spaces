@@ -5,17 +5,19 @@ import { appPermission } from '@/apps/access';
 import { config } from '@/config/env';
 import type { DbTicket } from '@/database/db';
 import { repositories } from '@/database/repositories';
-import { findFormEntityValues } from '@/database/repositories/formEntityValueRepository';
+import { findFormEntityValues, type FormEntityValueRecord } from '@/database/repositories/formEntityValueRepository';
 import type { TicketCustomFormData } from '@/database/repositories/formsRepository';
 import { ContractError, controller } from '@/framework/api';
 import { extractEmailAddress } from '@/utils/email';
+import { textHashOrNull } from '@/utils/formEntityValueHash';
+import { sealedFieldText } from '@/utils/formEntityValueText';
 import { logger } from '@/utils/logger';
 import { getTicketUserInfoMap, prismaClient, userInfoOrNull } from '../../../apps/controllers/ticketController';
 import { fetchTicketInfoByIdentifier, normalizeHistoryLimit } from '../../../apps/controllers/ticketController.helpers';
 import { buildTicketFilterWhere, type TicketFilters } from '../../../apps/controllers/ticketFilters';
 import { decodeCursor, paginateResults } from '../../../apps/core/paginationUtils';
 import { validateChannelIdsAccess } from '../../../apps/middelware/channelValidation';
-import type { MerchantTicketListItem } from '../../../apps/types';
+import type { AppCustomFormData, MerchantTicketListItem } from '../../../apps/types';
 import { requireUser } from '../calls-tickets.helpers';
 
 const appsFilesBaseUrl = `${config.backendUrl.replace(/\/$/, '')}/api/apps/files`;
@@ -134,6 +136,10 @@ export const listBySender = controller(api.apps.ticket.listBySender, { checks: {
     throw internalError();
   }
 });
+/** Every field's value goes out as text, so one marked response field fits them all. */
+const customFormDataForApp = (data: TicketCustomFormData | null): AppCustomFormData | null =>
+  data && { ...data, fields: data.fields.map((field) => ({ ...field, value: sealedFieldText(field.value) })) };
+
 /**
  * GET /apps/ticket/:xyneId (xyneId or id): the ticket, its assignee and creator, custom form data and
  * history, for a bot that is in the ticket's channel. A DESCRIPTION history row's value is sealed
@@ -170,7 +176,7 @@ export const ticketInfo = controller(api.apps.ticket.info, { checks: { permissio
       ...info.ticket,
       assignedToUser: userInfoOrNull(userMap, assignedTo),
       createdByUser: userInfoOrNull(userMap, createdBy),
-      customFormData: info.customFormData,
+      customFormData: customFormDataForApp(info.customFormData),
       history: info.history.map((row) =>
         row.value instanceof UnreadableString ? { ...row, value: null, valueText: row.value } : row,
       ),
@@ -210,6 +216,12 @@ function matchesCustomFieldFilter(actualValue: unknown, expectedValue: unknown):
   return normalizeFilterValue(actualValue) === normalizeFilterValue(expectedValue);
 }
 
+/** Sealed text is compared by its hash, which ignores case as normalizeFilterValue does. */
+function matchesStoredValue(stored: FormEntityValueRecord, expectedValue: unknown): boolean {
+  if (!((stored.value as unknown) instanceof UnreadableString)) return matchesCustomFieldFilter(stored.value, expectedValue);
+  return !Array.isArray(expectedValue) && stored.textHash === textHashOrNull(normalizeFilterValue(expectedValue));
+}
+
 /** The ids, of `ticketIds`, whose custom form values match every one of `customFields`. */
 async function findTicketIdsByCustomFields(ticketIds: string[], customFields: Record<string, unknown>): Promise<Set<string>> {
   if (ticketIds.length === 0) {
@@ -247,7 +259,7 @@ async function findTicketIdsByCustomFields(ticketIds: string[], customFields: Re
   for (const { fieldId, expectedValue } of requestedFilters) {
     const values = valuesByFieldId.get(fieldId) ?? [];
     const fieldMatches = new Set(
-      values.filter(value => matchesCustomFieldFilter(value.value, expectedValue)).map(value => value.entityId),
+      values.filter(value => matchesStoredValue(value, expectedValue)).map(value => value.entityId),
     );
 
     if (candidateIds === null) {
@@ -482,7 +494,7 @@ export const searchTickets = controller(api.apps.ticket.search, { checks: { perm
       assignedToUser: userInfoOrNull(userMap, ticket.assignedTo),
       createdBy: ticket.createdBy,
       createdByUser: userInfoOrNull(userMap, ticket.createdBy),
-      ...(includeCustomFields ? { customFormData: customFormDataByTicketId.get(ticket.id) ?? null } : {}),
+      ...(includeCustomFields ? { customFormData: customFormDataForApp(customFormDataByTicketId.get(ticket.id) ?? null) } : {}),
     }));
 
     const pagination = paginateResults(

@@ -9,7 +9,7 @@ import {
   useClawMetricsSummary,
   useClawMetricsAgentSlugs,
 } from '@/hooks/useClawMetrics';
-import { useIsClawAdmin } from '@/hooks/useIsClawAdmin';
+import { useIsAgentAdmin } from '@/hooks/useIsAgentAdmin';
 import type { AdminOrgScope, ClawMetricsDays, DrillKind } from '@/services/claw/clawMetricsTypes';
 import { cn } from '@/utils/classNames';
 import { ImprovementsCard } from '@/components/ClawAgents/metrics/ImprovementsCard';
@@ -50,8 +50,8 @@ const ClawMetricsScreen = (): ReactElement => {
       },
       { replace: false },
     );
-  const { data: isAdmin = false } = useIsClawAdmin();
-  const orgScope: AdminOrgScope = isAdmin && allOrgs ? 'all' : 'org';
+  const { data: isAgentAdmin = false } = useIsAgentAdmin();
+  const orgScope: AdminOrgScope = isAgentAdmin && allOrgs ? 'all' : 'org';
   const global = useClawGlobalMetrics(days, orgScope);
   const agent = useClawAgentMetrics(selectedAgent ?? undefined, days, orgScope);
   const summary = useClawMetricsSummary(selectedAgent ?? undefined, days, orgScope);
@@ -61,8 +61,8 @@ const ClawMetricsScreen = (): ReactElement => {
   const error = selectedAgent ? agent.error : global.error;
 
   useEffect(() => {
-    if (!isAdmin && allOrgs) setAllOrgs(false);
-  }, [isAdmin, allOrgs]);
+    if (!isAgentAdmin && allOrgs) setAllOrgs(false);
+  }, [isAgentAdmin, allOrgs]);
 
   return (
     <div className='mx-auto w-full max-w-7xl px-6 py-8'>
@@ -84,7 +84,7 @@ const ClawMetricsScreen = (): ReactElement => {
         </div>
 
         <div className='flex flex-wrap items-center gap-3'>
-          {isAdmin && (
+          {isAgentAdmin && (
             <div className='flex items-center gap-2 text-xs text-muted-foreground'>
               <Switch
                 checked={allOrgs}
@@ -234,7 +234,7 @@ const ClawMetricsScreen = (): ReactElement => {
           agentSlug={selectedAgent ?? undefined}
           days={days}
           orgScope={orgScope}
-          canManage={isAdmin}
+          canManage={isAgentAdmin}
           onClose={() => openDrill(null)}
         />
       )}

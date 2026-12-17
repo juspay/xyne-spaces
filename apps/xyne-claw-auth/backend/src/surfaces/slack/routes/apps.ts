@@ -7,7 +7,7 @@ import { Router, type Request, type Response } from "express";
 import { errMsg } from "../../../lib/errors.js";
 import { prisma } from "../../../db.js";
 import { createLogger } from "../../../logger.js";
-import { getOrgId, getRequesterId, isClawAdmin, isOrgAdmin } from "../../../middleware/agent-acl.js";
+import { getOrgId, getRequesterId, isOrgAdmin } from "../../../middleware/agent-acl.js";
 import { requireUserAuth } from "../../../middleware/require-auth.js";
 import { encryptSurfaceSecret } from "../../../lib/surface-resolver.js";
 import { slackClient, slackErrorCode, type SlackManifest } from "../api.js";
@@ -186,14 +186,14 @@ router.get("/agents/status", requireUserAuth, async (req: Request, res: Response
   try {
     const userId = getRequesterId(req);
     const sessionOrgId = getOrgId(req);
-    const requestedOrgId = typeof req.query["orgId"] === "string" ? req.query["orgId"].trim() : sessionOrgId;
+    // The session's org only (admins are per org).
+    const requestedOrgId = sessionOrgId;
     if (!userId || !sessionOrgId || !requestedOrgId) {
       res.status(401).json({ success: false, error: "Authenticated organization session required" });
       return;
     }
-    const platformAdmin = await isClawAdmin(userId);
-    if (!platformAdmin && (sessionOrgId !== requestedOrgId || !(await isOrgAdmin(userId, requestedOrgId)))) {
-      res.status(403).json({ success: false, error: "Requires platform admin or organization OWNER/ADMIN" });
+    if (!(await isOrgAdmin(userId, requestedOrgId))) {
+      res.status(403).json({ success: false, error: "Requires organization OWNER/ADMIN" });
       return;
     }
     const surface = await getSlackSurface();

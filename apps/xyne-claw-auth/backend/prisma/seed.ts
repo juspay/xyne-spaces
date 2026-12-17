@@ -28,14 +28,6 @@ const SERVERS = [
     url: "",
     description: "Kibana's built-in Agent Builder MCP server — search, dashboards, and knowledge base queries",
     transport: "http",
-    credentialForm: {
-      fields: [
-        { name: "url", label: "Kibana URL", type: "text", placeholder: "https://your-kibana.example.com" },
-        { name: "apiKey", label: "API Key", type: "password", placeholder: "Needs feature_agentBuilder.read privilege" },
-      ],
-    },
-    healthcheckSpec: { name: "__list_tools__", params: {} },
-    writeToolPolicy: { mode: "allowlist", tools: [] },
   },
   {
     type: "grafana",
@@ -43,19 +35,6 @@ const SERVERS = [
     url: "",
     description: "Grafana instance for metrics and alerting dashboards",
     transport: "stdio",
-    credentialForm: {
-      fields: [
-        { name: "url", label: "Grafana URL", type: "text", placeholder: "https://your-grafana.example.com" },
-        { name: "token", label: "Service Account Token", type: "password", placeholder: "glsa_xxxxxxxxxxxxxxxxxxxx" },
-      ],
-    },
-    launchConfigTemplate: {
-      cmd: "uvx",
-      args: ["mcp-grafana"],
-      env: { GRAFANA_URL: "{{url}}", GRAFANA_SERVICE_ACCOUNT_TOKEN: "{{token}}" },
-    },
-    healthcheckSpec: { name: "search_dashboards", params: { query: "" } },
-    writeToolPolicy: { mode: "allowlist", tools: [] },
   },
   {
     type: "bitbucket",
@@ -63,24 +42,6 @@ const SERVERS = [
     url: "",
     description: "Bitbucket Cloud integration via @aashari/mcp-server-atlassian-bitbucket",
     transport: "stdio",
-    credentialForm: {
-      fields: [
-        { name: "username", label: "Bitbucket Username", type: "text", placeholder: "your-username" },
-        { name: "token", label: "Bitbucket Token", type: "password", placeholder: "Enter your Bitbucket access token" },
-        { name: "baseUrl", label: "Bitbucket Base URL", type: "text", placeholder: "https://bitbucket.example.com", optional: true },
-      ],
-    },
-    launchConfigTemplate: {
-      cmd: "npx",
-      args: ["-y", "@nexus2520/bitbucket-mcp-server"],
-      env: {
-        BITBUCKET_USERNAME: "{{username}}",
-        BITBUCKET_TOKEN: "{{token}}",
-        BITBUCKET_BASE_URL: "{{baseUrl}}",
-      },
-    },
-    healthcheckSpec: { name: "list_projects", params: { limit: 1, start: 0 } },
-    writeToolPolicy: { mode: "allowlist", tools: ["merge_pull_request"] },
   },
   {
     type: "github",
@@ -88,21 +49,6 @@ const SERVERS = [
     url: "",
     description: "GitHub integration for repositories, issues, and pull requests via @github/mcp-server",
     transport: "stdio",
-    credentialForm: {
-      fields: [
-        { name: "token", label: "GitHub Personal Access Token", type: "password", placeholder: "ghp_xxxxxxxxxxxxxxxxxxxx" },
-      ],
-    },
-    launchConfigTemplate: {
-      cmd: "npx",
-      args: ["-y", "@modelcontextprotocol/server-github"],
-      env: {
-        GITHUB_TOKEN: "{{token}}",
-        GITHUB_PERSONAL_ACCESS_TOKEN: "{{token}}",
-      },
-    },
-    healthcheckSpec: { name: "search_repositories", params: { query: "test" } },
-    writeToolPolicy: { mode: "allowlist", tools: ["create_repository", "fork_repository", "push_files", "create_or_update_file", "create_branch", "create_issue", "update_issue", "add_issue_comment", "create_pull_request", "merge_pull_request", "update_pull_request_branch"] },
   },
   {
     type: "xyne-spaces",
@@ -115,8 +61,6 @@ const SERVERS = [
     name: "Xyne Spaces App Tools",
     url: "",
     description: "Bot/app-credential write tools for Xyne Spaces — always available to all agents, uses agent app token (not user token).",
-    credentialForm: { fields: [] },
-    writeToolPolicy: { mode: "allowlist", tools: [] },
   },
   {
     type: "google",
@@ -136,17 +80,6 @@ const SERVERS = [
     url: "",
     description: "An MCP server implementation that provides a tool for dynamic and reflective problem-solving through a structured thinking process.",
     transport: "stdio",
-    credentialForm: { fields: [] },
-    launchConfigTemplate: {
-      cmd: "npx",
-      args: ["-y", "@modelcontextprotocol/server-sequential-thinking"],
-      env: {},
-    },
-    healthcheckSpec: {
-      name: "sequentialthinking",
-      params: { thought: "Health check", nextThoughtNeeded: false, thoughtNumber: 1, totalThoughts: 1 },
-    },
-    writeToolPolicy: { mode: "allowlist", tools: [] },
   },
   {
     type: "hubspot",
@@ -154,29 +87,6 @@ const SERVERS = [
     url: "",
     description: "HubSpot CRM integration via @hubspot/mcp-server — contacts, companies, deals, tickets, engagements, properties.",
     transport: "stdio",
-    credentialForm: {
-      fields: [
-        { name: "hubspotPersonalAccessToken", label: "HubSpot Private App Access Token", type: "password", placeholder: "pat-..." },
-      ],
-    },
-    launchConfigTemplate: {
-      cmd: "npx",
-      args: ["-y", "@hubspot/mcp-server"],
-      env: { PRIVATE_APP_ACCESS_TOKEN: "{{hubspotPersonalAccessToken}}" },
-    },
-    healthcheckSpec: { name: "hubspot-get-user-details", params: {} },
-    writeToolPolicy: {
-      mode: "allowlist",
-      tools: [
-        "hubspot-batch-create-objects",
-        "hubspot-batch-update-objects",
-        "hubspot-batch-create-associations",
-        "hubspot-create-engagement",
-        "hubspot-update-engagement",
-        "hubspot-create-property",
-        "hubspot-update-property",
-      ],
-    },
   },
   {
     type: "mixpanel",
@@ -184,24 +94,6 @@ const SERVERS = [
     url: "",
     description: "Mixpanel product-analytics integration via @mercuryml/mcp-mixpanel — query events, funnels, retention, cohorts.",
     transport: "stdio",
-    credentialForm: {
-      fields: [
-        { name: "serviceAccountUserName", label: "Service Account Username", type: "text", placeholder: "service-account.xxxx.mp-service-account" },
-        { name: "serviceAccountPassword", label: "Service Account Password", type: "password", placeholder: "Your Mixpanel service account secret" },
-        { name: "projectId", label: "Project ID", type: "text", placeholder: "Your Mixpanel project ID (numeric)" },
-      ],
-    },
-    launchConfigTemplate: {
-      cmd: "npx",
-      args: ["-y", "@mercuryml/mcp-mixpanel"],
-      env: {
-        SERVICE_ACCOUNT_USER_NAME: "{{serviceAccountUserName}}",
-        SERVICE_ACCOUNT_PASSWORD: "{{serviceAccountPassword}}",
-        DEFAULT_PROJECT_ID: "{{projectId}}",
-      },
-    },
-    healthcheckSpec: { name: "get_top_events", params: {} },
-    writeToolPolicy: { mode: "allowlist", tools: [] },
   },
   {
     type: "amplitude",
@@ -209,27 +101,6 @@ const SERVERS = [
     url: "",
     description: "Amplitude analytics integration via amplitude-mcp-server — emit track_event, track_pageview, track_signup, set_user_properties, track_revenue.",
     transport: "stdio",
-    credentialForm: {
-      fields: [
-        { name: "apiKey", label: "Amplitude API Key", type: "password", placeholder: "Your Amplitude project API key" },
-      ],
-    },
-    launchConfigTemplate: {
-      cmd: "npx",
-      args: ["-y", "amplitude-mcp-server", "--api-key", "{{apiKey}}"],
-      env: {},
-    },
-    healthcheckSpec: { name: "amplitude_track_event", params: { event_name: "mcp_health_check" } },
-    writeToolPolicy: {
-      mode: "allowlist",
-      tools: [
-        "amplitude_track_event",
-        "amplitude_track_pageview",
-        "amplitude_track_signup",
-        "amplitude_set_user_properties",
-        "amplitude_track_revenue",
-      ],
-    },
   },
   {
     type: "bigquery",
@@ -237,17 +108,8 @@ const SERVERS = [
     url: "",
     description: "Google BigQuery data warehouse — query datasets, explore schemas, list tables",
     transport: "stdio",
-    credentialForm: {
-      fields: [
-        { name: "projectId", label: "GCP Project ID", type: "text", placeholder: "your-gcp-project-id" },
-        { name: "keyFile", label: "Service Account Key (JSON)", type: "password", placeholder: "Paste the full JSON key content" },
-        { name: "location", label: "BigQuery Location", type: "text", placeholder: "us-central1", optional: true },
-      ],
-    },
-    // No launchConfigTemplate — falls through to bigqueryAdapter.buildCommand() in static-adapters.ts
-    // which writes the key JSON to a temp file and passes the path via --key-file
-    healthcheckSpec: { name: "query", params: { sql: "SELECT 1" } },
-    writeToolPolicy: { mode: "allowlist", tools: [] },
+    // bigqueryAdapter.buildCommand() (static-adapters.ts) writes the key JSON to a temp file
+    // and passes the path via --key-file.
   },
   {
     type: "databricks",
@@ -255,24 +117,6 @@ const SERVERS = [
     url: "",
     description: "Databricks workspace — manage clusters, jobs, notebooks, execute SQL, browse files and Unity Catalog volumes",
     transport: "stdio",
-    credentialForm: {
-      fields: [
-        { name: "host", label: "Databricks Workspace URL", type: "text", placeholder: "https://your-workspace.cloud.databricks.com" },
-        { name: "token", label: "Personal Access Token", type: "password", placeholder: "dapi_xxxxxxxxxxxxxxxxxxxx" },
-        { name: "httpPath", label: "SQL Warehouse HTTP Path", type: "text", placeholder: "/sql/1.0/warehouses/your-warehouse-id", optional: true },
-      ],
-    },
-    launchConfigTemplate: {
-      cmd: "uvx",
-      args: ["databricks-mcp-server"],
-      env: {
-        DATABRICKS_HOST: "{{host}}",
-        DATABRICKS_TOKEN: "{{token}}",
-        DATABRICKS_WAREHOUSE_ID: "{{httpPath}}",
-      },
-    },
-    healthcheckSpec: { name: "list_clusters", params: {} },
-    writeToolPolicy: { mode: "allowlist", tools: ["create_cluster", "terminate_cluster", "start_cluster", "run_job", "create_job", "create_notebook", "upload_file_to_volume", "upload_file_to_dbfs"] },
   },
   {
     type: "shopify",
@@ -280,19 +124,6 @@ const SERVERS = [
     url: "",
     description: "Shopify store — manage products, orders, customers, discounts, and inventory via GraphQL Admin API",
     transport: "stdio",
-    credentialForm: {
-      fields: [
-        { name: "accessToken", label: "Admin API Access Token", type: "password", placeholder: "shpat_xxxxxxxxxxxxxxxxxxxx" },
-        { name: "domain", label: "Myshopify Domain", type: "text", placeholder: "your-store.myshopify.com" },
-      ],
-    },
-    launchConfigTemplate: {
-      cmd: "npx",
-      args: ["-y", "shopify-mcp", "--accessToken={{accessToken}}", "--domain={{domain}}"],
-      env: {},
-    },
-    healthcheckSpec: { name: "get-products", params: { limit: 1 } },
-    writeToolPolicy: { mode: "allowlist", tools: ["create-product", "update-product", "delete-product", "manage-product-variants", "delete-product-variants", "manage-product-options", "create-order", "update-order", "cancel-order", "create-customer", "update-customer", "create-discount", "update-discount"] },
   },
   {
     type: "asana",
@@ -300,20 +131,6 @@ const SERVERS = [
     url: "",
     description: "Asana — manage tasks, projects, sections, and workspaces via Personal Access Token",
     transport: "stdio",
-    credentialForm: {
-      fields: [
-        { name: "accessToken", label: "Asana Personal Access Token", type: "password", placeholder: "1/1234567890:abcdef..." },
-      ],
-    },
-    launchConfigTemplate: {
-      cmd: "npx",
-      args: ["-y", "@roychri/mcp-server-asana"],
-      env: {
-        ASANA_ACCESS_TOKEN: "{{accessToken}}",
-      },
-    },
-    healthcheckSpec: { name: "asana_list_workspaces", params: {} },
-    writeToolPolicy: { mode: "allowlist", tools: ["asana_create_task", "asana_update_task", "asana_delete_task", "asana_create_project", "asana_update_project", "asana_delete_project", "asana_add_task_to_project", "asana_remove_task_from_project", "asana_create_section", "asana_update_section", "asana_delete_section", "asana_add_task_comment"] },
   },
   {
     type: "rapidapi-linkedin",
@@ -321,13 +138,6 @@ const SERVERS = [
     url: "",
     description: "Fresh LinkedIn Profile Data via RapidAPI — get profiles, companies, employees, posts and search people",
     transport: "stdio",
-    credentialForm: {
-      fields: [
-        { name: "apiKey", label: "X-RapidAPI-Key", type: "password", placeholder: "your-rapidapi-key" },
-      ],
-    },
-    healthcheckSpec: { name: "linkedin_get_profile", params: { linkedin_url: "https://www.linkedin.com/in/williamhgates" } },
-    writeToolPolicy: { mode: "allowlist", tools: [] },
   },
   {
     type: "neo4j-http",
@@ -336,37 +146,15 @@ const SERVERS = [
     description:
       "Neo4j over the HTTP Query API v2 (port 443) instead of Bolt (7687) — use when the Bolt port isn't reachable from the pod. Same tools as mcp-neo4j-cypher: get_neo4j_schema, read_neo4j_cypher, write_neo4j_cypher.",
     transport: "stdio",
-    credentialForm: {
-      fields: [
-        { name: "url", label: "Neo4j HTTP base URL", type: "text", placeholder: "https://neo4j.infra.staging.in1.hyperswitch.net" },
-        { name: "database", label: "Database", type: "text", placeholder: "neo4j", optional: true },
-        { name: "username", label: "Username", type: "text", placeholder: "neo4j", optional: true },
-        { name: "password", label: "Password", type: "password", placeholder: "your-neo4j-password" },
-        { name: "readOnly", label: "Read-only (true/false)", type: "text", placeholder: "true", optional: true },
-      ],
-    },
-    healthcheckSpec: { name: "read_neo4j_cypher", params: { query: "RETURN 1 AS ok" } },
-    writeToolPolicy: { mode: "allowlist", tools: [] },
   },
   {
-    // In-tree stdio server (apps/xyne-claw-mcp-service/src/servers/twitter-server.ts) — no
-    // launchConfigTemplate: stdio types resolve via the code-reviewed static
-    // adapter, the DB launch config is inert. Read-only.
+    // In-tree stdio server (apps/xyne-claw-mcp-service/src/servers/twitter-server.ts), defined by
+    // its code adapter. Read-only.
     type: "twitter",
     name: "Twitter / X",
     url: "",
     description: "Twitter / X — search recent tweets (read-only).",
     transport: "stdio",
-    credentialForm: {
-      fields: [
-        { name: "apiKey", label: "API Key", type: "password", placeholder: "consumer API key" },
-        { name: "apiSecretKey", label: "API Secret Key", type: "password", placeholder: "consumer API secret" },
-        { name: "accessToken", label: "Access Token", type: "password", placeholder: "user access token" },
-        { name: "accessTokenSecret", label: "Access Token Secret", type: "password", placeholder: "user access token secret" },
-      ],
-    },
-    healthcheckSpec: { name: "search_tweets", params: { query: "test", count: 10 } },
-    writeToolPolicy: { mode: "allowlist", tools: [] },
   },
   {
     // In-tree stdio server (apps/xyne-claw-mcp-service/src/servers/reddit-server.ts). Read-only;
@@ -376,15 +164,6 @@ const SERVERS = [
     url: "",
     description: "Reddit — search, browse subreddits, read comments and subreddit info (read-only).",
     transport: "stdio",
-    credentialForm: {
-      fields: [
-        { name: "clientId", label: "Reddit Client ID", type: "password", placeholder: "app client id" },
-        { name: "clientSecret", label: "Reddit Client Secret", type: "password", placeholder: "app client secret" },
-        { name: "userAgent", label: "User-Agent (optional)", type: "text", placeholder: "myapp/1.0 by u/you", optional: true },
-      ],
-    },
-    healthcheckSpec: { name: "get_subreddit_info", params: { subreddit: "announcements" } },
-    writeToolPolicy: { mode: "allowlist", tools: [] },
   },
   {
     // In-tree stdio server (apps/xyne-claw-mcp-service/src/servers/x-news-server.ts). Reads public X
@@ -395,13 +174,6 @@ const SERVERS = [
     url: "",
     description: "Read public X/Twitter posts (specific handles + search) via TwitterAPI.io — no X account needed. Read-only.",
     transport: "stdio",
-    credentialForm: {
-      fields: [
-        { name: "apiKey", label: "TwitterAPI.io API Key", type: "password", placeholder: "your twitterapi.io key" },
-      ],
-    },
-    healthcheckSpec: { name: "get_user_tweets", params: { username: "OpenAI", count: 1 } },
-    writeToolPolicy: { mode: "allowlist", tools: [] },
   },
 ] as const;
 
@@ -441,32 +213,19 @@ async function main() {
     console.log(`[seed] Linked Spaces workspace "${spacesWorkspaceId}" → org "${defaultOrg.name}"`);
   }
 
+  // Built-in connectors' registry rows (their definitions are the code adapters).
   for (const server of SERVERS) {
-    const s = server as {
-      transport?: string;
-      credentialForm?: unknown;
-      launchConfigTemplate?: unknown;
-      httpConfigTemplate?: unknown;
-      healthcheckSpec?: unknown;
-      writeToolPolicy?: unknown;
+    const registry = {
+      name: server.name,
+      url: server.url,
+      description: server.description,
+      ...((server as { transport?: string }).transport ? { transport: (server as { transport?: string }).transport } : {}),
+      enabled: true,
     };
     await prisma.mcpServer.upsert({
       where: { type: server.type },
-      create: server,
-      update: ({
-        name: server.name,
-        url: server.url,
-        description: server.description,
-        ...(s.transport ? { transport: s.transport } : {}),
-        ...(s.credentialForm ? { credentialForm: s.credentialForm as Prisma.InputJsonValue } : {}),
-        // Explicitly set to null when absent so stale values don't block static adapter resolution
-        launchConfigTemplate: s.launchConfigTemplate != null ? (s.launchConfigTemplate as Prisma.InputJsonValue) : null,
-        httpConfigTemplate: s.httpConfigTemplate != null ? (s.httpConfigTemplate as Prisma.InputJsonValue) : null,
-        ...(s.healthcheckSpec ? { healthcheckSpec: s.healthcheckSpec as Prisma.InputJsonValue } : {}),
-        ...(s.writeToolPolicy ? { writeToolPolicy: s.writeToolPolicy as Prisma.InputJsonValue } : {}),
-        connectorMeta: { seeded: true, version: 1 } as Prisma.InputJsonValue,
-        enabled: true,
-      } as Prisma.McpServerUpdateInput),
+      create: { type: server.type, ...registry },
+      update: registry,
     });
     console.log(`[seed] Upserted server: ${server.name} (${server.type})`);
   }
@@ -2322,12 +2081,8 @@ Every request names an operation and carries everything you need in the Addition
       create: { orgId: defaultOrg.id, userId: devUserId, role: "OWNER", invitedBy: "system" },
       update: {},
     });
-    await prisma.userRole.upsert({
-      where: { userId_role: { userId: devUserId, role: "CLAW_ADMIN" } },
-      create: { userId: devUserId, role: "CLAW_ADMIN", grantedBy: "system" },
-      update: {},
-    });
-    console.log(`[seed] Created dev admin user: ${devEmail} (org=${defaultOrg.id}, role=CLAW_ADMIN)`);
+    // An admin only once on the data plane's org_admins list for this org (added there, not here).
+    console.log(`[seed] Created dev user: ${devEmail} (org=${defaultOrg.id}, OWNER)`);
   } else {
     console.log(`[seed] Dev admin user already exists: ${devEmail}`);
   }

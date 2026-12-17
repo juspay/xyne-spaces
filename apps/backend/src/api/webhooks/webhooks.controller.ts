@@ -9,6 +9,8 @@ import { githubWebhookMiddleware } from '@/middleware/githubWebhookValidator';
 import type { WebhookVerdict } from '@/middleware/webhookVerdict';
 import { webhookLimiter } from '@/middleware/rateLimiters';
 import { handleJenkinsWebhook } from '@/bots/implementations/qa-alert-bot/qa-alert-bot';
+import { asService } from '@/bypassAcl/base';
+import { config } from '@/config/env';
 import type { BitbucketWebhookEnvelope } from '@/types/bitbucketWebhook';
 import { logger } from '@/utils/logger';
 
@@ -103,7 +105,8 @@ export const bitbucketWebhook = controller(api.webhooks.bitbucket, options, asyn
 /** POST /webhooks/qa-alerts: a Jenkins QA alert, posted to the ticket conversation. */
 export const qaAlertsWebhook = controller(api.webhooks.qaAlerts, options, async (input) => {
   const payload = verified(jenkinsWebhookMiddleware.check(input.headers['x-jenkins-signature'], jsonBody(input.headers, input.rawBody)));
-  const answer = await handleJenkinsWebhook(payload);
+  // The ticket the alert names lives in the default workspace (qa-alert-bot looks it up there).
+  const answer = await asService(['Ticket', 'Conversation', 'Message', 'User'],'QA alert webhook: tickets live in the default workspace', 'qa-alert-webhook', config.defaultWorkspaceId, async () => await handleJenkinsWebhook(payload));
   if (answer.status !== 200) throw new ContractError(answer.status, answer.body as ConstructorParameters<typeof ContractError>[1]);
   return answer.body;
 });

@@ -1,5 +1,5 @@
 import { prisma } from "../../db.js";
-import { isClawAdmin } from "../../middleware/agent-acl.js";
+import { isAgentAdmin } from "../../middleware/agent-acl.js";
 import { createLogger } from "../../logger.js";
 import { normalizeError } from "./fleet-stats.js";
 
@@ -91,7 +91,7 @@ export interface ToolAgg {
   calls: number;
   errors: number;
   durations: number[];
-  kinds: Map<string, { count: number; sample: string; hint: string }>;
+  kinds: Map<string, { count: number; hint: string }>;
 }
 
 export function accumulateInvocations(into: Map<string, ToolAgg>, invocations: unknown): void {
@@ -109,7 +109,8 @@ export function accumulateInvocations(into: Map<string, ToolAgg>, invocations: u
       const raw = typeof o["result"] === "string" ? o["result"] : JSON.stringify(o["result"] ?? "");
       const text = `${name} ${raw}`;
       const c = classify(text);
-      const k = t.kinds.get(c.category) ?? { count: 0, sample: normalizeError(raw.replace(/\\"/g, '"')).slice(0, 220), hint: c.hint };
+      // Classified only: the tool result text is the run's person's, so no sample leaves this function.
+      const k = t.kinds.get(c.category) ?? { count: 0, hint: c.hint };
       k.count += 1;
       t.kinds.set(c.category, k);
     }
@@ -149,7 +150,7 @@ export function buildAgentDiagnostics(input: {
     errorPct: pct(t.errors, t.calls),
     p50Ms: percentile(t.durations, 0.5),
     p95Ms: percentile(t.durations, 0.95),
-    errorKinds: [...t.kinds].sort((a, b) => b[1].count - a[1].count).map(([category, k]) => ({ category, count: k.count, sample: k.sample, hint: k.hint })),
+    errorKinds: [...t.kinds].sort((a, b) => b[1].count - a[1].count).map(([category, k]) => ({ category, count: k.count, hint: k.hint })),
   }));
   const causeTotals = new Map<string, number>();
   for (const g of errGroups.values()) causeTotals.set(g.cause.category, (causeTotals.get(g.cause.category) ?? 0) + g.count);
@@ -232,9 +233,9 @@ export async function handleGetAgentDiagnostics(
   requestingUserId?: string,
 ): Promise<string> {
   if (!contextOrgId) return JSON.stringify({ error: "contextOrgId is required" });
-  if (!requestingUserId || !(await isClawAdmin(requestingUserId))) {
+  if (!requestingUserId || !(await isAgentAdmin(requestingUserId, contextOrgId))) {
     log.warn(`[agent-diagnostics] refused non-admin requester=${requestingUserId ?? "none"} orgId=${contextOrgId}`);
-    return JSON.stringify({ error: "get_agent_diagnostics is restricted to claw admins (CLAW_ADMIN role)." });
+    return JSON.stringify({ error: "get_agent_diagnostics is restricted to agent admins of this org." });
   }
   const agentSlug = String(params["agentSlug"] ?? "").trim();
   if (!agentSlug) return JSON.stringify({ error: "`agentSlug` is required" });

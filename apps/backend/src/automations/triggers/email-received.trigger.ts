@@ -10,8 +10,7 @@ import {
   EmailOriginSchema,
   extractEmailAddress,
   extractDomain,
-  hydrateEmailReceivedPayload,
-} from './email-context';
+  hydrateEmailReceivedPayload, emailTextFilterMatches, type EmailTextMatches } from './email-context';
 import type { EmailEventPayload } from '../types/automation-events';
 
 export const EMAIL_RECEIVED_EVENT = 'EMAIL_RECEIVED';
@@ -108,8 +107,9 @@ export const EmailReceivedOutputSchema = TicketContextSchema.partial().extend({
   email: z.object({
     id: z.string(),
     url: z.string().url().nullable(),
-    subject: z.string(),
-    body: z.string(),
+    /** Sealed: never in the payload (null); the substring filters are checked by the encryption service. */
+    subject: z.null(),
+    body: z.null(),
     from: z.string(),
     to: z.array(z.string()),
     cc: z.array(z.string()),
@@ -142,7 +142,7 @@ export const EmailReceivedOutputSchema = TicketContextSchema.partial().extend({
 });
 
 type EmailReceivedConfig = z.infer<typeof EmailReceivedConfigSchema>;
-type EmailReceivedPayload = z.infer<typeof EmailReceivedOutputSchema>;
+type EmailReceivedPayload = z.infer<typeof EmailReceivedOutputSchema> & { textMatches?: EmailTextMatches };
 
 export function hasEmailReceivedFilterConstraints(
   filters: Partial<EmailReceivedConfig> | undefined,
@@ -184,6 +184,14 @@ export class EmailReceivedTrigger extends BaseTrigger<typeof EmailReceivedConfig
     return hydrateEmailReceivedPayload(payload as unknown as EmailEventPayload);
   }
 
+  /** Subject / body substring filters: checked on the sealed text by the encryption service. */
+  override async prepareFilterInputs(
+    filter: Record<string, unknown>,
+    payload: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    return emailTextFilterMatches(filter, (payload.email as { id?: unknown } | undefined)?.id ?? payload.emailId);
+  }
+
   override matchFilters(
     filter: Record<string, unknown>,
     payload: Record<string, unknown>,
@@ -209,8 +217,6 @@ function asStringArray(value: unknown): string[] {
 
 function matchEmailReceived(cfg: EmailReceivedConfig, payload: EmailReceivedPayload): boolean {
   const e = payload.email;
-  const matchCase = cfg.matchCase === true;
-  const norm = (s: string): string => (matchCase ? s : s.toLowerCase());
 
   const channelIds = asStringArray(cfg.channelIds);
   if (channelIds.length > 0 && !channelIds.includes(e.channelId)) return false;
@@ -244,13 +250,15 @@ function matchEmailReceived(cfg: EmailReceivedConfig, payload: EmailReceivedPayl
 
   const subjectContains = asStringArray(cfg.subjectContains);
   if (subjectContains.length > 0) {
-    const subject = norm(e.subject);
-    if (!subjectContains.some(needle => subject.includes(norm(needle)))) return false;
+    // The subject is sealed: the encryption service found which substrings it holds (prepareFilterInputs).
+    const found = new Set(payload.textMatches?.subject ?? []);
+    if (!subjectContains.some(needle => found.has(needle))) return false;
   }
   const bodyContains = asStringArray(cfg.bodyContains);
   if (bodyContains.length > 0) {
-    const body = norm(e.body);
-    if (!bodyContains.some(needle => body.includes(norm(needle)))) return false;
+    // The body is sealed: the encryption service found which substrings it holds (prepareFilterInputs).
+    const found = new Set(payload.textMatches?.body ?? []);
+    if (!bodyContains.some(needle => found.has(needle))) return false;
   }
 
   const excludedFromEmails = asStringArray(cfg.excludedFromEmails);
@@ -272,13 +280,13 @@ function matchEmailReceived(cfg: EmailReceivedConfig, payload: EmailReceivedPayl
   }
   const excludedSubjectContains = asStringArray(cfg.excludedSubjectContains);
   if (excludedSubjectContains.length > 0) {
-    const subject = norm(e.subject);
-    if (excludedSubjectContains.some(needle => subject.includes(norm(needle)))) return false;
+    const found = new Set(payload.textMatches?.subject ?? []);
+    if (excludedSubjectContains.some(needle => found.has(needle))) return false;
   }
   const excludedBodyContains = asStringArray(cfg.excludedBodyContains);
   if (excludedBodyContains.length > 0) {
-    const body = norm(e.body);
-    if (excludedBodyContains.some(needle => body.includes(norm(needle)))) return false;
+    const found = new Set(payload.textMatches?.body ?? []);
+    if (excludedBodyContains.some(needle => found.has(needle))) return false;
   }
 
   if (cfg.onlyNewThreads) {

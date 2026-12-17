@@ -39,7 +39,7 @@ import { cn } from '../../../utils/classNames';
 import { TicketPriorityIcon } from '../../../assets/icons';
 import { TicketStatusIcon } from '../../../assets/icons';
 import SmallUserAvatar from '../../UserAvatar/SmallUserAvatar';
-import { formatPRActivityParts } from '../../../utils/activityFormatter';
+import { formatPRActivityParts, readActivityValue } from '../../../utils/activityFormatter';
 import { useCachedQuery } from '../../../hooks/useCachedQuery';
 import { queries } from '../../../zero/queries';
 import { getUserDisplayName } from '../../../utils/userDisplayName';
@@ -67,6 +67,8 @@ type ActivityValue = Partial<
     SubticketActivityValue & {
       fieldName?: string;
       contextName?: string;
+      /** A text field's change (CUSTOM_FIELD rows carry no text). */
+      change?: 'set' | 'updated' | 'cleared';
       reason?: string;
       stageName?: string;
       prompt?: string;
@@ -114,7 +116,7 @@ export const getActivityDescription = (
   userGroups?: UserGroup[],
   customFieldAttachmentFilenameById?: ReadonlyMap<string, string>,
 ): { description: string; details: ReactNode; hideActorName?: boolean } => {
-  const value = activity.value as ActivityValue | null;
+  const value = readActivityValue<ActivityValue>(activity.value);
   const referenceTitle =
     value?.targetTicketTitle || value?.targetTicketXyneId || value?.targetTicketId || 'ticket';
 
@@ -421,6 +423,7 @@ export const getActivityDescription = (
     }
 
     case ActivityType.METADATA:
+    case ActivityType.CUSTOM_FIELD:
       if (value?.field === 'flowConfirmation') {
         const confirmationText = value.confirmationText || value.prompt;
         return {
@@ -468,6 +471,13 @@ export const getActivityDescription = (
       if (value?.field === 'customField') {
         const fieldLabel = value?.fieldName || 'custom field';
         const contextSuffix = value?.contextName ? ` in ${value.contextName} form` : '';
+
+        // A text field's activity carries no text, only whether it was set, updated or cleared.
+        if (activity.activityType === ActivityType.CUSTOM_FIELD) {
+          const verb = value?.change ?? 'updated';
+          return { description: `${verb} ${fieldLabel}${contextSuffix}`, details: '' };
+        }
+
         const oldValue =
           typeof value?.oldValue === 'string'
             ? (customFieldAttachmentFilenameById?.get(value.oldValue) ?? value.oldValue)
@@ -948,8 +958,9 @@ export const ActivityComponent = ({
   customFieldAttachmentFilenameById?: ReadonlyMap<string, string>;
 }) => {
   const activityUser = users?.find(u => u.id === activity.updatedBy);
-  const isAutomationActivity = (activity.value as ActivityValue | null)?.isAutomation === true;
-  const isAiActivity = (activity.value as ActivityValue | null)?.isAiClassification === true;
+  const parsedValue = readActivityValue<ActivityValue>(activity.value);
+  const isAutomationActivity = parsedValue?.isAutomation === true;
+  const isAiActivity = parsedValue?.isAiClassification === true;
   const { description, details, hideActorName } = getActivityDescription(
     activity,
     users,

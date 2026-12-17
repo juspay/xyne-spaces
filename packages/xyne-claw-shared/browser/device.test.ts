@@ -44,9 +44,15 @@ describe("sealed box", () => {
 
 // The data plane's devices.rs bound_challenge computes the same (tests/plane.rs pins these values too).
 describe("boundChallenge", () => {
-  it("matches the data plane's for a device key and for an admin action", async () => {
+  it("matches the data plane's for a device key, an admin action, an org admin change and a grant", async () => {
     expect(await boundChallenge("approve", ["device-key-1"], "nonce-1")).toBe("4_yUfzsEP6u-1xGRW98zMfpmyWOvSkvbe21TuHCSXHI");
     expect(await boundChallenge("admin", ["POST", "/admin/roles#00"], "nonce-2")).toBe("CL-eXDB66Gv_NyoKT_7-C9inQk82XIRV1fDNSUNacOE");
+    expect(await boundChallenge("org-admin", ["org-1", "org-admin-add", "claw-user-2"], "nonce-3")).toBe("-kdihNwyDzGs3G3SXKQHSgxILaHXljAYTH3v0i_ZWPk");
+    // A grant of someone else's connections: approved by the SHA-256 of the grants' canonical JSON.
+    expect(canonicalJson([{ server: "github", credential: "agent:agent-6" }])).toBe('[{"credential":"agent:agent-6","server":"github"}]');
+    const grants = await sha256Hex(canonicalJson([{ server: "github", credential: "agent:agent-6" }]));
+    expect(grants).toBe("1dbc3e81c2b7bc4b0558e8617ac90e0f38f85be55760aa29cd674c96f5024cdc");
+    expect(await boundChallenge("agent-grant", ["org-1", "agent-grant-add", "agent-5", grants], "nonce-5")).toBe("8iBR2Rr6PQ7A-xOpr7HY2w0kkeS5S7JaAhabKcWqS-4");
   });
 });
 
@@ -66,6 +72,13 @@ describe("ownChallenge", () => {
   it("refuses a challenge for another admin action or target", async () => {
     const c = await withChallenge("admin", ["DELETE", "/admin/roles#00"]);
     await expect(ownChallenge(c, "admin", ["POST", "/admin/roles#00"])).rejects.toMatchObject({ reason: "challenge-not-bound" });
+  });
+
+  it("refuses an org admin challenge for another org, change or person", async () => {
+    const c = { challenge: await boundChallenge("org-admin", ["org-2", "org-admin-add", "claw-user-2"], "n1"), nonce: "n1", credentialIds: [] };
+    await expect(ownChallenge(c, "org-admin", ["org-1", "org-admin-add", "claw-user-2"])).rejects.toMatchObject({ reason: "challenge-not-bound" });
+    await expect(ownChallenge(c, "admin", ["org-admin-add", "claw-user-2"])).rejects.toMatchObject({ reason: "challenge-not-bound" });
+    expect(await ownChallenge(c, "org-admin", ["org-2", "org-admin-add", "claw-user-2"])).toBe(c.challenge);
   });
 
   it("refuses a challenge with no nonce (a random one, as before)", async () => {

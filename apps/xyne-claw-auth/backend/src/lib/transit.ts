@@ -56,11 +56,13 @@ export type CardClick = z.infer<typeof CardClick>;
  * What the device signature names besides the conversation: the user's text exactly as sent (a
  * chat turn; the run starts with it unchanged), or the Spaces message the run answers (a thread
  * or DM message; the data plane builds the instruction from it), with `card` when the run is a
- * click on that message's card (the data plane builds the instruction from the click).
+ * click on that message's card (the data plane builds the instruction from the click), and
+ * `spacesAgent`: Spaces' signed word for which agent the message went to (its claw/events.ts
+ * mintRunAgentToken), which the data plane checks the run's agent against.
  */
 export const RunSigned = z.union([
   z.object({ task: z.string() }),
-  z.object({ message: z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/), card: CardClick.optional() }),
+  z.object({ message: z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/), card: CardClick.optional(), spacesAgent: z.string().min(1).max(8192).optional() }),
 ]);
 export type RunSigned = z.infer<typeof RunSigned>;
 

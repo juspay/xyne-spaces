@@ -13,6 +13,8 @@ import {
   DUMMY_PASSWORD_HASH,
 } from '../utils/passwordUtils';
 import { DatabaseClient } from '@/database/client';
+import { asSystem, inWorkspace } from '@/bypassAcl/base';
+import { findOrgMemberForLogin, getLoginPasswordHash, setLoginPasswordHash } from '@/bypassAcl/authServices';
 import { config } from '@/config/env';
 import {
   EMAIL_DOMAIN_NOT_ALLOWED_ERROR,
@@ -183,11 +185,12 @@ export class EmailAuthController {
       };
 
       // 1. Look up orgMember (the source of truth for email auth)
-      const orgMember = await this.prisma.orgMember.findUnique({
-        where: { email: normalizedEmail },
-      });
+      // Before authentication there is no workspace or org to scope by; keyed by the unique email.
+      const orgMember = await findOrgMemberForLogin(normalizedEmail);
 
-      const storedHash = orgMember && !orgMember.leftAt ? await getPasswordHash(orgMember.memberId) : null;
+      const storedHash = orgMember && !orgMember.leftAt
+        ? await getLoginPasswordHash(orgMember.memberId)
+        : null;
 
       // 2. Verify the password. With no account (or no password on it) the check runs
       // against a dummy hash of the same form so the request takes as long as a real
@@ -236,11 +239,15 @@ export class EmailAuthController {
       ]);
 
       // 3. Find user's active workspace(s)
-      const workspaceUsers = await this.prisma.user.findMany({
-        where: { orgMemberId: orgMember.memberId, leftAt: null },
-        orderBy: { createdAt: 'desc' },
-        include: { workspace: true },
-      });
+      const workspaceUsers = await asSystem(
+        ['User', 'Workspace'],
+        'email login: the verified member\'s workspaces, before one is selected',
+        async () => await this.prisma.user.findMany({
+          where: { orgMemberId: orgMember.memberId, leftAt: null },
+          orderBy: { createdAt: 'desc' },
+          include: { workspace: true },
+        }),
+      );
       logger.info(`${tag()} User has ${workspaceUsers.length} workspace(s) before invitation check`);
 
       // Invitation handling is keyed only by an explicit invitationId from the
@@ -250,14 +257,18 @@ export class EmailAuthController {
         ? invitationId.trim()
         : '';
       const pendingInvitation = normalizedInvitationId
-        ? await this.prisma.invitation.findFirst({
-          where: {
-            invitationId: normalizedInvitationId,
-            email: normalizedEmail,
-            acceptedAt: null,
-            expiredAt: { gt: new Date() },
-          },
-        })
+        ? await asSystem(
+          ['Invitation'],
+          'email login: the pending invitation named in the auth URL, for the verified email',
+          async () => await this.prisma.invitation.findFirst({
+            where: {
+              invitationId: normalizedInvitationId,
+              email: normalizedEmail,
+              acceptedAt: null,
+              expiredAt: { gt: new Date() },
+            },
+          }),
+        )
         : null;
 
       if (workspaceUsers.length === 0 && !pendingInvitation) {
@@ -339,11 +350,16 @@ export class EmailAuthController {
       if (workspaceUsers.length === 1) {
         // Auth session (xs) + JWT cookies. The user row may still say GOOGLE/MICROSOFT for an
         // SSO account that set a password, so the method is pinned to EMAIL.
-        await completeLogin(input, reply, {
-          user: workspaceUser,
-          loginMethod: AuthProvider.EMAIL,
-          cookieOptions: { sameSite: cookieBase.sameSite, secure: cookieBase.secure },
-        });
+        await inWorkspace(
+          ['AuthSession', 'User'],
+          'email login: issue the session for the one workspace the member belongs to',
+          { userId: workspaceUser.id, workspaceId: workspaceUser.workspaceId },
+          async () => await completeLogin(input, reply, {
+            user: workspaceUser,
+            loginMethod: AuthProvider.EMAIL,
+            cookieOptions: { sameSite: cookieBase.sameSite, secure: cookieBase.secure },
+          }),
+        );
 
         logger.info(`${tag()} Email login succeeded (outcome=single_workspace, count=1)`);
         return {
@@ -471,9 +487,7 @@ export class EmailAuthController {
       }
 
       // Find orgMember
-      const orgMember = await this.prisma.orgMember.findUnique({
-        where: { email: normalizedEmail },
-      });
+      const orgMember = await findOrgMemberForLogin(normalizedEmail);
 
       if (!orgMember || orgMember.leftAt) {
         return { success: true, message: PASSWORD_RESET_REQUEST_MESSAGE };
@@ -600,15 +614,13 @@ export class EmailAuthController {
       }
 
       // Get orgMember
-      const orgMember = await this.prisma.orgMember.findUnique({
-        where: { email: normalizedEmail },
-      });
+      const orgMember = await findOrgMemberForLogin(normalizedEmail);
 
       if (!orgMember || orgMember.leftAt) {
         throw new ContractError(400, { error: 'Account not found' });
       }
 
-      const existingHash = await getPasswordHash(orgMember.memberId);
+      const existingHash = await getLoginPasswordHash(orgMember.memberId);
       if (existingHash) {
         // Ensure new password is not the same as old when a password already exists.
         const isSameAsOld = await verifyEmailPassword(newPassword, existingHash);
@@ -622,7 +634,7 @@ export class EmailAuthController {
 
       // Update password
       const newHash = await hashPassword(newPassword);
-      await setPasswordHash({ memberId: orgMember.memberId, orgId: orgMember.orgId, passwordHash: newHash });
+      await setLoginPasswordHash({ memberId: orgMember.memberId, orgId: orgMember.orgId, passwordHash: newHash });
 
       // Auth sessions are org-level: one revoke covers every workspace and device.
       await authSessionService.revokeAllForOrgMember(orgMember.memberId, AuthSessionRevokeReason.PASSWORD_RESET);

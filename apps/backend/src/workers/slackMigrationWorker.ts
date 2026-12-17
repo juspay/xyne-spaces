@@ -8,6 +8,8 @@
  */
 
 import Bull from 'bull';
+import { asService } from '@/bypassAcl/base';
+import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
 import { redisService } from '@/services/redisService';
@@ -128,16 +130,21 @@ async function snapshotAndEnqueue(): Promise<void> {
 
     // Auto-resolve or create channel when xyneChannelId is empty but projectId is provided
     if (!xyneChannelId && row.projectId) {
-      const project = await db.project.findUnique({ where: { id: row.projectId }, select: { workspaceId: true } });
-      const workspaceId = project?.workspaceId;
+      const workspaceId = await resolveWorkspaceIdFromModel(db, 'project', { id: row.projectId }).catch(() => null);
       if (workspaceId) {
         const wsConfig = getBotConfigByWorkspaceId(workspaceId);
-        const resolvedId = await resolveOrCreateChannel(
-          row.slackChannelName,
-          row.slackChannelId,
-          row.projectId,
+        const resolvedId = await asService(
+          ['Channel', 'Project'],
+          'slack migration snapshot: resolve or create the target channel in the project\'s workspace',
+          'slack-migration-worker',
           workspaceId,
-          wsConfig.slackBotToken,
+          async () => await resolveOrCreateChannel(
+            row.slackChannelName,
+            row.slackChannelId,
+            row.projectId,
+            workspaceId,
+            wsConfig.slackBotToken,
+          ),
         );
         if (resolvedId) {
           xyneChannelId = resolvedId;
@@ -274,7 +281,14 @@ async function processJob(job: Bull.Job<SlackMigrationJobData>): Promise<void> {
   );
 
   try {
-    const result = await runMigration({
+    // The migration writes into the target channel's workspace.
+    const workspaceId = await resolveWorkspaceIdFromModel(db, 'channel', { id: xyneChannelId });
+    const result = await asService(
+      ['Channel', 'Conversation', 'Message', 'User', 'MessageAttachment'],
+      'slack migration: import one Slack channel\'s messages into its target channel\'s workspace',
+      'slack-migration-worker',
+      workspaceId,
+      async () => await runMigration({
       syncDate,
       syncEndDate,
       channelId: slackChannelId,
@@ -288,7 +302,8 @@ async function processJob(job: Bull.Job<SlackMigrationJobData>): Promise<void> {
           logger.error(`[SLACK-MIGRATION-WORKER] Per-batch lastSyncedDate writeback failed for row ${rowIndex}:`, e),
         );
       },
-    });
+    }),
+    );
 
     if (!result.success) {
       throw new Error(result.error || 'runMigration returned success=false');

@@ -7,6 +7,7 @@ import { fetchDataBySchema, mapBySchema } from '@/zero/vespa-injection/core/mapp
 import { vespaPostIngestHooks } from './vespaPostIngestHooks';
 import { config } from '@/config/env';
 import { validateVespaJob } from '@/zero/vespa-injection/core/jobValidation';
+import { asService } from '@/bypassAcl/base';
 
 /**
  * The workspace a document's encrypted twins go under: the mapped document's own workspaceId, else its source row's
@@ -112,7 +113,16 @@ export class VespaWorker {
 		const concurrency = config.vespa.workerConcurrency;
 		logger.info(`[VESPA_WORKER] Processing up to ${concurrency} job(s) at a time`);
 		this.queue.process('*', concurrency, async (job) => {
-			return this.processJob(job);
+			// Runs in the job's workspace when it names one; jobs without one run as before.
+			const workspaceId = job.data.workspaceId;
+			if (!workspaceId) return this.processJob(job);
+			return asService(
+				['Message', 'Conversation', 'Channel'],
+				'vespa worker: map and feed one document, in its workspace',
+				'vespa-worker',
+				workspaceId,
+				async () => await this.processJob(job),
+			);
 		});
 
 		// Event: Job completed

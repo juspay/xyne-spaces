@@ -323,7 +323,7 @@ export function PendingView({
             >
               <div className='min-w-0 flex-1'>
                 <p className='line-clamp-3 text-sm leading-5 text-foreground'>
-                  {candidate.content}
+                  {candidate.content ?? 'Only visible to the person whose session this is'}
                 </p>
                 <p className='mt-1 text-sm leading-5 text-muted-foreground'>
                   {[

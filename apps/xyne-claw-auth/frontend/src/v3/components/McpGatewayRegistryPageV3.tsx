@@ -94,7 +94,7 @@ function ErrorBanner({ message }: { message: string }) {
   );
 }
 
-export function McpGatewayRegistryPageV3({ isAdmin = false }: { isAdmin?: boolean }) {
+export function McpGatewayRegistryPageV3({ isAgentAdmin = false }: { isAgentAdmin?: boolean }) {
   const { show: showSnackbar } = useSnackbar();
 
   // Form state
@@ -429,7 +429,7 @@ export function McpGatewayRegistryPageV3({ isAdmin = false }: { isAdmin?: boolea
                 <Button variant="secondary" size="sm" leadingIcon={<PencilSimpleIcon size={14} />} onClick={() => void openEdit(s)}>
                   Edit
                 </Button>
-                {isAdmin && (
+                {isAgentAdmin && (
                   <Button variant="ghost" size="sm" leadingIcon={<TrashIcon size={14} />} onClick={() => setDeleteTarget(s)}>
                     Deregister
                   </Button>

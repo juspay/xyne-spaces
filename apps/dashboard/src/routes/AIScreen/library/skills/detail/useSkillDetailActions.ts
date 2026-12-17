@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { useAuth } from '@/hooks/useAuth';
-import { useClawUserId, useIsClawAdmin } from '@/hooks/useIsClawAdmin';
+import { useClawUserId, useIsAgentAdmin } from '@/hooks/useIsAgentAdmin';
 import {
   deleteSkill,
   getSkillShareRequest,
@@ -17,7 +17,7 @@ import type { Skill } from '@/services/claw/clawSkillsTypes';
 export interface SkillDetailActions {
   /** Owner, or an admin on a global skill — matches the backend's guard. */
   canEdit: boolean;
-  isAdmin: boolean;
+  isAgentAdmin: boolean;
   /** The viewer owns this personal skill, so they can ask an admin to make it global. */
   canRequestGlobal: boolean;
   /** A request is waiting on an admin. */
@@ -45,7 +45,7 @@ export function useSkillDetailActions(
   const queryClient = useQueryClient();
   const { user } = useAuth();
   const { workspaceId } = useParams<{ workspaceId?: string }>();
-  const { data: isAdmin = false } = useIsClawAdmin();
+  const { data: isAgentAdmin = false } = useIsAgentAdmin();
 
   const [toggling, setToggling] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -57,7 +57,9 @@ export function useSkillDetailActions(
   const clawUserId = useClawUserId();
   const libraryPath = workspaceId ? `/${workspaceId}/ai/library` : '/ai/library';
   const canEdit = Boolean(
-    skill && userId && (skill.ownerUserId === clawUserId || (isAdmin && skill.scope === 'global')),
+    skill &&
+    userId &&
+    (skill.ownerUserId === clawUserId || (isAgentAdmin && skill.scope === 'global')),
   );
 
   const canRequestGlobal = Boolean(
@@ -172,7 +174,7 @@ export function useSkillDetailActions(
 
   return {
     canEdit,
-    isAdmin,
+    isAgentAdmin,
     canRequestGlobal,
     requested: requested || shareRequest?.status === 'pending',
     declined:

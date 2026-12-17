@@ -1,7 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import { sealedMcpCredential, sealMcpCredentials } from "../lib/mcp-credential-vault.js";
 import { asyncHandler, ok, badRequest, notFound, HttpError, unauthorized } from "../lib/http.js";
-import { isApprovedConnector, isVisibleToUser, parseConnectorMeta } from "../lib/connector-visibility.js";
+import { isUsableInOrg, isVisibleInOrg, userOrgId } from "../lib/connector-visibility.js";
 import { prisma } from "../db.js";
 import { CONFIG } from "../config.js";
 import { validateCredentials } from "../validation.js";
@@ -83,16 +83,16 @@ router.post("/:userId/connections", asyncHandler(async (req: Request<{ userId: s
     throw badRequest("credentials is required and must be an object");
   }
 
-  const serverExists = await prisma.mcpServer.findUnique({ where: { id: mcpServerId } });
-  const meta = parseConnectorMeta(serverExists?.connectorMeta);
-  if (!serverExists || !isVisibleToUser(meta, userId)) {
+  const serverExists = await prisma.mcpServer.findUnique({ where: { id: mcpServerId }, include: { custom: { select: { orgId: true, status: true } } } });
+  const orgId = await userOrgId(userId);
+  if (!serverExists || !isVisibleInOrg(serverExists, orgId)) {
     throw notFound("MCP server not found");
   }
-  if (!isApprovedConnector(meta)) {
-    throw badRequest("This MCP server is waiting for a Claw admin's approval");
+  if (!isUsableInOrg(serverExists, orgId)) {
+    throw badRequest("This MCP server is waiting for an org admin's approval");
   }
 
-  const validation = await validateCredentials(serverExists.type, credentials);
+  const validation = await validateCredentials(serverExists.type, orgId, credentials);
   if (!validation.valid) {
     throw badRequest(validation.error);
   }
@@ -101,6 +101,7 @@ router.post("/:userId/connections", asyncHandler(async (req: Request<{ userId: s
   const verification = await verifyMcpCredentials({
     sessionKey: userId,
     serverType: serverExists.type,
+    orgId,
     serverName: serverExists.name,
     credentials: credentials as Record<string, unknown>,
   });

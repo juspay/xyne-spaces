@@ -15,8 +15,8 @@
  */
 
 import { Router, type Request, type Response } from "express";
-import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound, conflict } from "../lib/http.js";
-import { getRequesterId, isOrgAdmin, isOrgOwner } from "../middleware/agent-acl.js";
+import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound, conflict, HttpError } from "../lib/http.js";
+import { forgetOrgAdmins, getRequesterId, isOrgAdmin, isOrgOwner, orgAdmins } from "../middleware/agent-acl.js";
 import { prisma } from "../db.js";
 import { findUserByAnyId, resolveCanonicalUserIdOrSelf } from "../lib/users-jit.js";
 
@@ -24,6 +24,41 @@ import { createLogger } from "../logger.js";
 const log = createLogger("organizations");
 
 const router = Router();
+
+/** OWNER and ADMIN are both admins on the data plane's list (owner is claw-auth's own distinction). */
+const isAdminRole = (role: string): boolean => role === "OWNER" || role === "ADMIN";
+
+/**
+ * The data plane's admin list (middleware/agent-acl.ts orgAdmins) must already say what this role
+ * change says: the browser changes it first, with the admin's passkey (devices admins-change), and
+ * claw-auth's role follows. So claw-auth's table alone never makes or keeps someone an admin.
+ */
+/**
+ * `?check=1`: run every rule of the change without making it. The browser asks this before it
+ * changes the data plane's admin list with the passkey, so a change claw-auth would refuse never
+ * gets that far (e.g. an ADMIN taking an OWNER off the list).
+ */
+const isDryRun = (req: Request): boolean => req.query["check"] === "1";
+
+/**
+ * Whether the requester may act on `targetUserId` here: an admin of the org, or the person
+ * themself stepping down (`stepsDown`: losing admin, by demotion or leaving). They come off the
+ * data plane's list first, so by the time claw-auth's role follows they are no longer an admin.
+ */
+async function mayChangeMember(requesterId: string, orgId: string, targetUserId: string, stepsDown: boolean): Promise<boolean> {
+  return (await isOrgAdmin(requesterId, orgId)) || (stepsDown && requesterId === targetUserId);
+}
+
+async function requireListAgrees(orgId: string, requesterId: string, targetUserId: string, admin: boolean): Promise<void> {
+  forgetOrgAdmins(orgId);
+  // Strict: when the data plane can't answer, refuse rather than read "not on the list".
+  const list = await orgAdmins(orgId, requesterId, { strict: true }).catch(() => {
+    throw new HttpError(503, "Couldn't check the admin list; try again");
+  });
+  if (list.has(targetUserId) !== admin) {
+    throw conflict(admin ? "Approve them as an admin with your passkey first." : "Remove them as an admin with your passkey first.");
+  }
+}
 
 type OrgRole = "OWNER" | "ADMIN" | "MEMBER";
 
@@ -142,6 +177,7 @@ router.get("/:id", asyncHandler(async (req: Request, res: Response) => {
     where: { orgId, leftAt: null },
     select: {
       role: true,
+      agentAdmin: true,
       joinedAt: true,
       user: { select: { id: true, email: true, name: true } },
     },
@@ -155,6 +191,7 @@ router.get("/:id", asyncHandler(async (req: Request, res: Response) => {
       email: m.user.email,
       name: m.user.name,
       role: m.role,
+      agentAdmin: m.agentAdmin,
       joinedAt: m.joinedAt,
     })),
   });
@@ -193,6 +230,16 @@ router.post("/:id/members", asyncHandler(async (req: Request, res: Response) => 
   if (!targetUser) {
     throw notFound(`No user matches "${raw}"`);
   }
+  // Only someone already in this org: an admin can't pull a user over from another org.
+  if (targetUser.orgId !== orgId) {
+    throw forbidden("That user belongs to another organization");
+  }
+  // Adding never changes a current member's role (that is PATCH, with its own checks).
+  const current = await prisma.orgMember.findUnique({ where: { userId_orgId: { userId: targetUser.id, orgId } }, select: { leftAt: true } });
+  if (current && current.leftAt === null) {
+    throw conflict("Already a member. Change their role instead.");
+  }
+  if (requestedRole === "ADMIN") await requireListAgrees(orgId, requesterId, targetUser.id, true);
 
   const member = await prisma.orgMember.upsert({
     where: { userId_orgId: { userId: targetUser.id, orgId } },
@@ -217,10 +264,6 @@ router.patch("/:id/members/:userId", asyncHandler(async (req: Request, res: Resp
   }
   const orgId = req.params["id"] as string;
 
-  if (!(await isOrgAdmin(requesterId, orgId))) {
-    throw forbidden("Requires OWNER or ADMIN");
-  }
-
   // The URL parameter may be a canonical Claw id OR a Spaces alias —
   // normalize when resolvable; otherwise the membership lookup reports not-found.
   const targetUserId = await resolveCanonicalUserIdOrSelf(req.params["userId"] as string);
@@ -236,6 +279,9 @@ router.patch("/:id/members/:userId", asyncHandler(async (req: Request, res: Resp
   });
   if (!existing || existing.leftAt !== null) {
     throw notFound("Member not found in this organization");
+  }
+  if (!(await mayChangeMember(requesterId, orgId, targetUserId, isAdminRole(existing.role) && !isAdminRole(role)))) {
+    throw forbidden("Requires OWNER or ADMIN");
   }
 
   // Anything touching the OWNER role — promoting a member TO owner, or changing
@@ -256,12 +302,53 @@ router.patch("/:id/members/:userId", asyncHandler(async (req: Request, res: Resp
     }
   }
 
+  if (isDryRun(req)) {
+    ok(res, { allowed: true });
+    return;
+  }
+  // Becoming or stopping being an admin: the data plane's list first (OWNER <-> ADMIN is claw-auth's own).
+  if (isAdminRole(role) !== isAdminRole(existing.role)) await requireListAgrees(orgId, requesterId, targetUserId, isAdminRole(role));
+
   const member = await prisma.orgMember.update({
     where: { userId_orgId: { userId: targetUserId, orgId } },
     data: { role },
   });
 
   log.info(`[organizations] role of ${targetUserId} in org ${orgId} set to ${role} by ${requesterId}`);
+  ok(res, member);
+}));
+
+/**
+ * PUT /organizations/:id/members/:userId/agent-admin  { agentAdmin: boolean }
+ * Make a member an agent admin (runs all the org's agents; middleware/agent-acl.ts isAgentAdmin),
+ * or stop them being one. Org admins only: an agent admin can't make another.
+ */
+router.put("/:id/members/:userId/agent-admin", asyncHandler(async (req: Request, res: Response) => {
+  const requesterId = getRequesterId(req);
+  if (!requesterId) {
+    throw unauthorized();
+  }
+  const orgId = req.params["id"] as string;
+  if (!(await isOrgAdmin(requesterId, orgId))) {
+    throw forbidden("Requires an org admin");
+  }
+  const agentAdmin = (req.body as { agentAdmin?: unknown }).agentAdmin;
+  if (typeof agentAdmin !== "boolean") {
+    throw badRequest("agentAdmin must be a boolean");
+  }
+  const targetUserId = await resolveCanonicalUserIdOrSelf(req.params["userId"] as string);
+  const target = await prisma.orgMember.findUnique({
+    where: { userId_orgId: { userId: targetUserId, orgId } },
+    select: { leftAt: true },
+  });
+  if (!target || target.leftAt !== null) {
+    throw notFound("Member not found in this organization");
+  }
+  const member = await prisma.orgMember.update({
+    where: { userId_orgId: { userId: targetUserId, orgId } },
+    data: { agentAdmin },
+  });
+  log.info(`[organizations] agent admin of ${targetUserId} in org ${orgId} set to ${agentAdmin} by ${requesterId}`);
   ok(res, member);
 }));
 
@@ -277,10 +364,6 @@ router.delete("/:id/members/:userId", asyncHandler(async (req: Request, res: Res
   }
   const orgId = req.params["id"] as string;
 
-  if (!(await isOrgAdmin(requesterId, orgId))) {
-    throw forbidden("Requires OWNER or ADMIN");
-  }
-
   // The URL parameter may be a canonical Claw id OR a Spaces alias —
   // normalize when resolvable; otherwise the membership lookup reports not-found.
   const targetUserId = await resolveCanonicalUserIdOrSelf(req.params["userId"] as string);
@@ -292,7 +375,14 @@ router.delete("/:id/members/:userId", asyncHandler(async (req: Request, res: Res
   if (!target || target.leftAt !== null) {
     throw notFound("Member not found in this organization");
   }
+  if (!(await mayChangeMember(requesterId, orgId, targetUserId, isAdminRole(target.role)))) {
+    throw forbidden("Requires OWNER or ADMIN");
+  }
 
+  // Removing an OWNER is OWNER-only, as changing their role is (PATCH).
+  if (target.role === "OWNER" && !(await isOrgOwner(requesterId, orgId))) {
+    throw forbidden("Only an OWNER can remove an OWNER");
+  }
   // Guard: don't strip the org of its last OWNER.
   if (target.role === "OWNER") {
     const owners = await prisma.orgMember.count({ where: { orgId, role: "OWNER", leftAt: null } });
@@ -300,10 +390,16 @@ router.delete("/:id/members/:userId", asyncHandler(async (req: Request, res: Res
       throw conflict("Cannot remove the last OWNER of the organization");
     }
   }
+  if (isDryRun(req)) {
+    ok(res, { allowed: true });
+    return;
+  }
+  // An admin who leaves comes off the data plane's list first.
+  if (isAdminRole(target.role)) await requireListAgrees(orgId, requesterId, targetUserId, false);
 
   await prisma.orgMember.update({
     where: { userId_orgId: { userId: targetUserId, orgId } },
-    data: { leftAt: new Date() },
+    data: { leftAt: new Date(), agentAdmin: false },
   });
 
   log.info(`[organizations] ${targetUserId} removed from org ${orgId} by ${requesterId}`);

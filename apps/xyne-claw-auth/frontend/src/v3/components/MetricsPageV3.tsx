@@ -169,7 +169,7 @@ function message(err: unknown): string {
 }
 
 export function MetricsPageV3({ userId }: MetricsPageV3Props) {
-  const { isAdmin, isAdminLoading } = useAdminStatus();
+  const { isAgentAdmin, isAdminLoading } = useAdminStatus();
   const [params, setParams] = useSearchParams();
 
   const days = parseDays(params.get("range"));
@@ -180,12 +180,12 @@ export function MetricsPageV3({ userId }: MetricsPageV3Props) {
   // orgScope is only honoured once admin status is known: reading it earlier
   // sent every all-orgs link out as "org" first and then again as "all".
   const scopeReady = !(orgParam && isAdminLoading);
-  const allOrgs = !isAdminLoading && isAdmin && orgParam === "all";
+  const allOrgs = !isAdminLoading && isAgentAdmin && orgParam === "all";
   const orgScope: AdminOrgScope = allOrgs ? "all" : "org";
 
   const scope = useMemo<MetricsScopeParams>(
-    () => ({ userId: scopeReady ? userId : "", days, orgScope, agentSlugs: selectedAgents, tz: VIEWER_TZ, isAdmin }),
-    [scopeReady, userId, days, orgScope, selectedAgents, isAdmin],
+    () => ({ userId: scopeReady ? userId : "", days, orgScope, agentSlugs: selectedAgents, tz: VIEWER_TZ, isAgentAdmin }),
+    [scopeReady, userId, days, orgScope, selectedAgents, isAgentAdmin],
   );
 
   const update = useCallback(
@@ -205,8 +205,8 @@ export function MetricsPageV3({ userId }: MetricsPageV3Props) {
   // A non-admin who opens an all-orgs link gets their own org — but only once
   // admin status has resolved, or every admin's shared link would lose it.
   useEffect(() => {
-    if (!isAdminLoading && !isAdmin && orgParam) update((n) => n.delete("orgScope"));
-  }, [isAdmin, isAdminLoading, orgParam, update]);
+    if (!isAdminLoading && !isAgentAdmin && orgParam) update((n) => n.delete("orgScope"));
+  }, [isAgentAdmin, isAdminLoading, orgParam, update]);
 
   // "Updating…" follows the headline, the one request every tab makes.
   const summary = useSummary(scope);
@@ -293,7 +293,7 @@ export function MetricsPageV3({ userId }: MetricsPageV3Props) {
                 })
               }
             />
-            {isAdmin && (
+            {isAgentAdmin && (
               <ToggleField
                 label="All orgs"
                 checked={allOrgs}

@@ -2,8 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Request, Response } from "express";
 
 /**
- * Write access is the org-level analogue of the agent rule: creator, org
- * ADMIN/OWNER, or CLAW_ADMIN. Reads are org-wide. Anything belonging to another
+ * Write access is the org-level analogue of the agent rule: creator or org
+ * admin. Reads are org-wide. Anything belonging to another
  * org must read as missing (404), never as forbidden (403) — a 403 would confirm
  * the id exists.
  */
@@ -12,7 +12,6 @@ const state = vi.hoisted(() => ({
   systems: [] as Array<Record<string, any>>,
   pins: [] as Array<Record<string, any>>,
   messages: [] as Array<{ conversationId: string; userId: string }>,
-  clawAdmins: new Set<string>(),
   orgAdmins: new Set<string>(),
 }));
 
@@ -77,8 +76,7 @@ vi.mock("../repositories/index.js", () => ({
 vi.mock("../middleware/agent-acl.js", () => ({
   getRequesterId: (req: Request) => req.headers["x-user-id"],
   getOrgId: (req: Request) => req.headers["x-org-id"],
-  isClawAdmin: vi.fn(async (userId: string) => state.clawAdmins.has(userId)),
-  isOrgAdmin: vi.fn(async (userId: string, orgId: string) => state.orgAdmins.has(`${userId}|${orgId}`)),
+  isAgentAdmin: vi.fn(async (userId: string, orgId: string) => state.orgAdmins.has(`${userId}|${orgId}`)),
 }));
 
 vi.mock("../middleware/pin-user-id-param.js", () => ({
@@ -150,7 +148,6 @@ describe("design system route authorization", () => {
       { conversationId: "conv-1", userId: "user-a" },
       { conversationId: "conv-1", userId: "user-b" },
     ];
-    state.clawAdmins = new Set();
     state.orgAdmins = new Set();
     vi.clearAllMocks();
   });
@@ -209,10 +206,10 @@ describe("design system route authorization", () => {
     expect(got.status).toBe(200);
   });
 
-  it("lets a CLAW_ADMIN edit someone else's system", async () => {
-    state.clawAdmins.add("user-c");
+  it("refuses an admin of another org editing this org's system", async () => {
+    state.orgAdmins.add("user-c|org-2");
     const got = await requestJson("PATCH", "/ds-1", { userId: "user-c", body: { name: "Acme v4" } });
-    expect(got.status).toBe(200);
+    expect(got.status).toBe(403);
   });
 
   it("does not let an org admin reach into another org", async () => {

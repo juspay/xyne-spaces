@@ -1127,10 +1127,10 @@ export const saveCanvasVersionRoute = controller(api.canvas.saveVersion, async (
 });
 
 /** GET /canvas/:canvasId/versions/:versionId/content: the version's blob (or blocks), for a caller who can view the canvas. */
-export const canvasVersionContent = controller(api.canvas.versionContent, async ({ params, user }) => {
+export const canvasVersionContent = controller(api.canvas.versionContent, async ({ params, user, transitCaller }) => {
   try {
     const canvasId = await assertCanvasAccess(user, params.canvasId);
-    const content = await readCanvasVersionContent(user!.workspaceId!, canvasId, params.versionId);
+    const content = await readCanvasVersionContent(user!.workspaceId!, canvasId, params.versionId, transitCaller);
     if (content === null) throw new ContractError(404, { error: 'Canvas version not found' });
     return { content: content as never };
   } catch (error) {

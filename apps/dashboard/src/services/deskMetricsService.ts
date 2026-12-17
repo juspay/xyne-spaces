@@ -12,6 +12,24 @@ export type CustomFieldFilter = {
   perKeyFilters?: Record<string, PerKeyFilter>;
 };
 
+/** Text fields' values come apart from the rest (they are sealed from the server): put them together. */
+const withTextFields = <T extends DeskMetricsResponse>(metrics: T): T => ({
+  ...metrics,
+  tickets: metrics.tickets.map(ticket =>
+    ticket.customFieldTexts?.length
+      ? {
+          ...ticket,
+          customFields: {
+            ...ticket.customFields,
+            ...Object.fromEntries(
+              ticket.customFieldTexts.map(({ field, value }) => [field, value]),
+            ),
+          },
+        }
+      : ticket,
+  ),
+});
+
 export async function getDeskMetrics(
   channelId: string,
   timeRange: string,
@@ -40,7 +58,7 @@ export async function getDeskMetrics(
   const { data } = await apiInstance.get<DeskMetricsResponse>(`/channels/${channelId}/metrics`, {
     params,
   });
-  return data;
+  return withTextFields(data);
 }
 
 export async function getAggregateDeskMetrics(
@@ -76,5 +94,5 @@ export async function getAggregateDeskMetrics(
   const { data } = await apiInstance.get<DeskMetricsAggregateResponse>('/desk-metrics/aggregate', {
     params,
   });
-  return data;
+  return withTextFields(data);
 }

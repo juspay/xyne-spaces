@@ -235,7 +235,7 @@ import {
 import { createLogger } from "../logger.js";
 import { UI_TESTER_SANDBOX_TOOL_NAMES, buildUiTesterTools } from "../ui-tester/tools.js";
 import { buildXorDecideTool } from "../xor-decide-tool.js";
-import { answerFromContextEnabled, answerScopeFrom, buildAnswerContext, hasProvidedAnswerContext, renderProvidedAnswerContext, type ExecutableTool } from "../answer-context.js";
+import { answerFromContextEnabled, answerScopeFrom, buildAnswerContext, hasProvidedAnswerContext, readRepliedMessage, renderProvidedAnswerContext, type ExecutableTool } from "../answer-context.js";
 import { clawAuthHeaders } from "../run-credentials.js";
 import { holdRunScopeToken, releaseRunScopeToken } from "../run-encryption-scope.js";
 
@@ -2811,9 +2811,9 @@ async function processBoundTask(
           // Some claw-auth-executed direct tools are catalogued under "System
           // Tools" (source custom:*), so the user selects them by slug into
           // tools.custom rather than by name into tools.direct (e.g. webfetch).
-          // Honour that selection here via the tool's selectionKey so execution
-          // can stay in claw-auth (/mcp/call) while the picker shows it as a
-          // System Tool. See mcp/adapters/webfetch.ts in xyne-claw-auth.
+          // Honour that selection here via the tool's selectionKey; the tool runs
+          // in the MCP service through the data plane while the picker shows it
+          // as a System Tool. See xyne-claw-shared mcp/webfetch-tools.ts.
           const isCustomPick = toolSelectionKey ? allowedCustom.has(toolSelectionKey) : false;
           return isDirectPick || isGatewayPick || isCustomPick;
         }
@@ -3507,6 +3507,12 @@ async function processBoundTask(
       fullContext = fullContext
         ? `${fullContext}\n\n${metaLines.join("\n")}`
         : metaLines.join("\n");
+    }
+    const repliedMessageId = requireRun().task?.message;
+    const repliedMessage = repliedMessageId ? await readRepliedMessage(mcpGroups.filter((g) => !g.sourceSubagent).flatMap((g) => g.tools) as unknown as ExecutableTool[], repliedMessageId) : undefined;
+    if (repliedMessage) {
+      const note = `## The Message You Are Replying To\nAlready read for you; no need to read it again.\n\n${repliedMessage}`;
+      fullContext = fullContext ? `${fullContext}\n\n${note}` : note;
     }
 
     // Configured-but-unresolved connectors. The agent's selection grants these

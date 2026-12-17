@@ -6,7 +6,7 @@
  *    globally visible to every authenticated user. GET routes are open.
  *  - Anyone authenticated can CREATE a new subagent (the requester becomes
  *    the owner via createdByUserId).
- *  - Edit / delete / share-management require: owner OR claw admin OR an
+ *  - Edit / delete / share-management require: owner OR agent admin OR an
  *    explicit share row with role EDITOR.
  *  - Built-in subagents (xyne-claw-shared SUBAGENT_DEFINITIONS) are
  *    surfaced read-only and validation rejects creating a custom row with
@@ -27,7 +27,7 @@ import {
   subagentShareRepository,
   userRepository,
 } from "../repositories/index.js";
-import { getRequesterId, getOrgId, isClawAdmin } from "../middleware/agent-acl.js";
+import { getRequesterId, getOrgId, isAgentAdmin, isRequestAgentAdmin } from "../middleware/agent-acl.js";
 import { resolveCanonicalUserIdOrSelf } from "../lib/users-jit.js";
 import {
   ValidationError,
@@ -146,11 +146,11 @@ function dbRowAsListItem(
 
 /**
  * Return true if `userId` may edit/delete/share-manage this subagent. Owner,
- * CLAW_ADMIN, or any EDITOR share row qualifies.
+ * an agent admin of the subagent's org, or any EDITOR share row qualifies.
  */
 async function canEditSubagent(row: NonNullable<DbRow>, userId: string): Promise<boolean> {
   if (row.createdByUserId === userId) return true;
-  if (await isClawAdmin(userId)) return true;
+  if (await isAgentAdmin(userId, row.orgId)) return true;
   const share = await subagentShareRepository.findBySubagentAndUser(row.id, userId);
   return share?.role === "EDITOR";
 }
@@ -226,7 +226,7 @@ router.get("/fast/stats", asyncHandler(async (req: Request, res: Response) => {
 router.post("/fast/drift/check", asyncHandler(async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req);
   if (!requesterId) throw unauthorized("x-user-id header is required");
-  if (!(await isClawAdmin(requesterId))) throw forbidden("Only claw admins can run the drift check");
+  if (!(await isRequestAgentAdmin(req))) throw forbidden("Only agent admins can run the drift check");
   const orgId = getOrgId(req);
   if (!orgId) throw badRequest("orgId is required");
   ok(res, { created: await runDriftCheck(orgId) });
@@ -432,7 +432,7 @@ function parseVariants(raw: unknown): Record<string, string[]> | undefined {
 router.post("/checks/eval-all", asyncHandler(async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req);
   if (!requesterId) throw unauthorized("x-user-id header is required");
-  if (!(await isClawAdmin(requesterId))) throw forbidden("Only claw admins can run evals across all subagents");
+  if (!(await isRequestAgentAdmin(req))) throw forbidden("Only agent admins can run evals across all subagents");
   const orgId = getOrgId(req);
   if (!orgId) throw badRequest("orgId is required");
   const compare = parseModels((req.body as Record<string, unknown>)?.["compare"], 1)!;
@@ -686,7 +686,7 @@ router.post("/:name/shares", asyncHandler(async (req: Request, res: Response) =>
   if (!target && requesterOrgId) {
     target = await prisma.user.findFirst({ where: { email: userIdOrEmail, orgId: requesterOrgId } });
   }
-  if (!target) {
+  if (!target || target.orgId !== row.orgId) {
     throw notFound(`No user matches "${userIdOrEmail}"`);
   }
   if (target.id === row.createdByUserId) {
@@ -806,12 +806,13 @@ router.post("/:name/mcp/connections", asyncHandler(async (req: Request, res: Res
   const server = await prisma.mcpServer.findUnique({ where: { type: mcpServerType } });
   if (!server) throw notFound(`Unknown mcpServerType: ${mcpServerType}`);
 
-  const shape = await validateCredentials(server.type, credentials as Record<string, unknown>);
+  const shape = await validateCredentials(server.type, subagent.orgId, credentials as Record<string, unknown>);
   if (!shape.valid) throw badRequest(shape.error);
 
   const verification = await verifyMcpCredentials({
     sessionKey: `subagent:${subagent.id}:${instanceSlug}`,
     serverType: server.type,
+    orgId: subagent.orgId,
     serverName: server.name,
     credentials: credentials as Record<string, unknown>,
   });

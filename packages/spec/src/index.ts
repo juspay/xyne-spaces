@@ -6,7 +6,7 @@
 // services (gateway-answers.ts), and only the enums and types those definitions use (enums.ts,
 // types.ts). This is where routes, mutators and compose templates are added and changed.
 export * from './contract/composeTemplates.js';
-export { canvasBlobSchema, canvasStoredContentSchema, isMutatorName, mutatorContracts } from './contract/mutators.js';
+export { canvasBlobSchema, canvasStoredContentSchema, isMutatorName, mutatorContracts, upsertManyFormEntityValuesBase } from './contract/mutators.js';
 export { GATEWAY_ANSWERS } from './contract/gateway-answers.js';
 export type { GatewayAnswerName } from './contract/gateway-answers.js';
 export type { MutatorName } from './contract/mutators.js';
@@ -29,7 +29,7 @@ export * from './contract/types.js';
 // route builders, fact names, the sealed column maps, the compose template type. Imports nothing
 // from contract/. Rarely changed.
 export { EXTRACTORS, derive, derivedFactsSchema, fieldFactsSchema } from './core/extractors.js';
-export type { Derivable, ExtractorGroups, ExtractorName, ExtractorOutput, FieldFacts, DerivedFacts } from './core/extractors.js';
+export type { Derivable, ExtractorGroups, ExtractorName, ExtractorOutput, FieldFacts, DerivedFacts, SubjectPriority, TelephonyCallState } from './core/extractors.js';
 export { defineRequestContract, makeUnreadable, sourceFieldNames, derivedNames } from './core/define.js';
 export { UnreadableString, UnreadableStringMisuse, hasText, redactUnreadable, unreadableString } from './core/unreadable-string.js';
 // The five doors, the only ways to read an UnreadableString (reveal() itself is not exported).
@@ -39,7 +39,7 @@ export type { Door } from './core/unreadable-string.js';
 // template's unreadable inputs; nothing outside this package imports it today.
 export { holdsUnreadableSchema } from './core/unreadable-string.js';
 export type { DerivedSpec, Encrypted, FieldDerived, RequestContract, RequestBody, RequestDerived, RequestOf, SourceToDerived, UnreadableBody } from './core/define.js';
-export { SEALED_COLUMNS, SEALED_ON_ROW, UNREADABLE_COLUMNS, UNREADABLE_ON_ROW } from './core/columns.js';
+export { UNREADABLE_PRISMA_COLUMNS, UNREADABLE_ZERO_COLUMNS } from './core/columns.js';
 export { ROUTE_METHODS, defineAuth, defineRoute, defineRouteNames, defineRouter, requestContractOf, route, routeAllowsCookie, routeContracts, routeSpecProblems, unreadableResponsePaths, unreadableSchemaPaths, REPEAT_SEGMENT_PREFIX } from './core/api-route.js';
 export type { AnyRouteContract, AuthMap, ResponseFieldPath, FactsFor, Prefixed, RouteBody, RouteBodyInput, RouteContract, RouteDerived, RouteGroup, RouteMethod, RouteParams, RouteQuery, RouteAuth, RouteAuths, RouteEntries, RouteNames, RouteResponse, RouteTable, UnreadableKeys } from './core/api-route.js';
 export { defineEvent, unreadableEventPaths } from './core/event.js';

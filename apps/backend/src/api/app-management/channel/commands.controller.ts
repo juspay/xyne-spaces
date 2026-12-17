@@ -6,7 +6,7 @@ import { CommandAccessibility, CommandType } from '@/database/repositories/appCo
 import { db } from '@/database/client';
 import { readRowFacts } from '@/database/readFacts';
 import { prepareAppWebhookDispatch } from '@/apps/core/appUrlResolver';
-import { composeSafe } from '@/services/encryption/sealedBuilder';
+import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import { externalBody, isEgressGatewayOn, sendExternal } from '@/services/encryption/egress';
 import { decrypt } from '@/services/encryptionService';
 import { logger } from '@/utils/logger';

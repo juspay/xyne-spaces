@@ -200,7 +200,6 @@ vi.mock("../../../middleware/agent-acl.js", () => ({
   getRequesterId: (req: Request) => req.headers["x-user-id"] as string | undefined,
   getOrgId: (req: Request) => req.headers["x-org-id"] as string | undefined,
   isOrgAdmin: vi.fn(async (_userId: string, orgId: string) => mocks.adminOrgs.has(orgId)),
-  isClawAdmin: vi.fn(async () => mocks.platformAdmin),
 }));
 
 vi.mock("../../../db.js", () => ({

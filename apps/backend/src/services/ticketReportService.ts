@@ -1,13 +1,16 @@
 import { z } from 'zod';
-import * as XLSX from 'xlsx';
 import {
   AccessType,
+  FormFieldType,
   ProjectType,
   TicketPriority,
   TicketStatusV2,
   UserStatus,
   WorkspaceRole,
+  flattenExportValues,
+  redactOpaqueExportIdentifier,
 } from '@xyne/shared';
+import { UnreadableString } from '@xyne/spec';
 import { findFormEntityValues } from '@/database/repositories/formEntityValueRepository';
 import { Prisma } from '@prisma/client';
 import { DatabaseClient } from '@/database/client';
@@ -15,12 +18,13 @@ import { repositories } from '@/database/repositories';
 import { AppError } from '@/middleware/errorHandler';
 import {
   STANDARD_TICKET_REPORT_COLUMNS,
-  redactOpaqueExportIdentifier,
   ticketReportXlsxBuilder,
   TicketExportTicket,
   TicketExportLink,
   TicketExportActivity,
+  TicketReportSheet,
 } from '@/services/ticketReportXlsxBuilder';
+import { sealedFieldText } from '@/utils/formEntityValueText';
 import { logger } from '@/utils/logger';
 import type { DbTicket } from '@/database/db';
 
@@ -263,7 +267,7 @@ export class TicketReportService {
   private async generateExport(
     exportId: string,
     workspaceId: string,
-  ): Promise<{ buffer: Buffer; fileName: string }> {
+  ): Promise<{ fileName: string; sheets: TicketReportSheet[] }> {
     const exportRecord = await prisma.ticketExport.findFirst({
       where: { id: exportId, workspaceId },
     });
@@ -354,7 +358,7 @@ export class TicketReportService {
       }
 
       const generatedAt = new Date();
-      const workbook = ticketReportXlsxBuilder.buildWorkbook({
+      const sheets = ticketReportXlsxBuilder.buildSheets({
         exportId,
         workspaceName: workspace.name,
         projectScope: filters.projectId
@@ -372,18 +376,13 @@ export class TicketReportService {
         columnsByBoard: filters.columnsByBoard,
       });
 
-      const buffer = XLSX.write(workbook, { bookType: 'xlsx', type: 'buffer' });
-      if (buffer.length === 0) {
-        throw new Error('Generated workbook is empty');
-      }
-
       const fileName = `ticket-report-${workspace.name}-${formatFileStamp(new Date())}.xlsx`.replace(/[^a-zA-Z0-9._-]/g, '_');
       await prisma.ticketExport.updateMany({
         where: { id: exportId, workspaceId },
         data: { status: 'READY', updatedAt: new Date() },
       });
-      logger.info(`[TicketReportService] Export ${exportId} generated for direct download: ${buffer.length} bytes`);
-      return { buffer, fileName };
+      logger.info(`[TicketReportService] Export ${exportId} generated: ${tickets.length} tickets, ${sheets.length} sheets`);
+      return { fileName, sheets };
     } catch (error) {
       await prisma.ticketExport.updateMany({
         where: { id: exportId, workspaceId },
@@ -762,7 +761,7 @@ export class TicketReportService {
     for (const fv of fieldValues) {
       const field = fieldById.get(fv.fieldId);
       if (field?.type !== 'USER') continue;
-      this.flattenDisplayValues(fv.value).forEach(value =>
+      flattenExportValues(fv.value).forEach(value =>
         userIds.add(value),
       );
     }
@@ -790,14 +789,19 @@ export class TicketReportService {
       ]),
     );
     const groupById = new Map(groups.map(group => [group.id, group]));
-    const valuesByTicket = new Map<string, Record<string, string | number | Date | null>>();
+    const valuesByTicket = new Map<string, Record<string, string | UnreadableString | null>>();
     for (const fv of fieldValues) {
       const field = fieldById.get(fv.fieldId);
       const name = field?.name ?? 'Unknown custom field';
       if (!name) continue;
       const existing = valuesByTicket.get(fv.entityId) ?? {};
       const raw: unknown = fv.value;
-      const values = this.flattenDisplayValues(raw).map(value =>
+      if (field?.type === FormFieldType.STRING || raw instanceof UnreadableString) {
+        existing[name] = sealedFieldText(raw);
+        valuesByTicket.set(fv.entityId, existing);
+        continue;
+      }
+      const values = flattenExportValues(raw).map(value =>
         redactOpaqueExportIdentifier(
           userNameById.get(value) ?? field?.options.get(value) ?? value,
         ),
@@ -966,8 +970,8 @@ export class TicketReportService {
     for (const activity of allowedActivities) {
       const value = this.asRecord(activity.value);
       for (const candidate of [
-        ...this.flattenDisplayValues(value.oldValue),
-        ...this.flattenDisplayValues(value.newValue),
+        ...flattenExportValues(value.oldValue),
+        ...flattenExportValues(value.newValue),
       ]) {
         referencedIds.add(candidate);
       }
@@ -1052,7 +1056,7 @@ export class TicketReportService {
     return allowedActivities.map(a => {
       const value = this.asRecord(a.value);
       const resolveValue = (raw: unknown): string =>
-        this.flattenDisplayValues(raw)
+        flattenExportValues(raw)
           .map(item => humanNameById.get(item) ?? redactOpaqueExportIdentifier(item))
           .join(', ');
       return {
@@ -1208,32 +1212,6 @@ export class TicketReportService {
     return value && typeof value === 'object' && !Array.isArray(value)
       ? (value as Record<string, unknown>)
       : {};
-  }
-
-  private flattenDisplayValues(value: unknown): string[] {
-    if (value === null || value === undefined || value === '') return [];
-    if (Array.isArray(value)) return value.flatMap(item => this.flattenDisplayValues(item));
-    if (typeof value === 'object') {
-      const record = value as Record<string, unknown>;
-      const preferred = record.label ?? record.name ?? record.value ?? record.id;
-      return preferred === undefined
-        ? [JSON.stringify(record)]
-        : this.flattenDisplayValues(preferred);
-    }
-    if (typeof value === 'string') {
-      const trimmed = value.trim();
-      if (
-        (trimmed.startsWith('[') && trimmed.endsWith(']')) ||
-        (trimmed.startsWith('{') && trimmed.endsWith('}'))
-      ) {
-        try {
-          return this.flattenDisplayValues(JSON.parse(trimmed));
-        } catch {
-          return [value];
-        }
-      }
-    }
-    return [String(value)];
   }
 
   private parseFieldOptionMap(value: unknown): Map<string, string> {

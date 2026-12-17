@@ -28,7 +28,7 @@ function Spark({ points }: { points: Array<number | null> }) {
   );
 }
 
-export function FastSubagentsOpsPage({ isAdmin }: { isAdmin: boolean }) {
+export function FastSubagentsOpsPage({ isAgentAdmin }: { isAgentAdmin: boolean }) {
   const navigate = useNavigate();
   const { show: showSnackbar } = useSnackbar();
   const [days, setDays] = useState(7);
@@ -102,7 +102,7 @@ export function FastSubagentsOpsPage({ isAdmin }: { isAdmin: boolean }) {
               </button>
             ))}
           </div>
-          {isAdmin && (
+          {isAgentAdmin && (
             <Button size="sm" onClick={() => void check()} disabled={checking}>
               {checking ? "Checking…" : "Run drift check"}
             </Button>

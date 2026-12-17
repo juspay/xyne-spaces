@@ -6,6 +6,9 @@ import { repositories } from '@/database/repositories';
 import jwt from 'jsonwebtoken';
 import { UserType } from '@xyne/shared';
 import { clawTransitLane, isAgentAppToken, verifyAgentAppToken } from '@/claw/agentApps';
+import { inWorkspace } from '@/bypassAcl/base';
+import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
+import { db } from '@/database/client';
 
 const TokenPayloadSchema = z.object({
   appId: z.string().min(1, 'appId is required').trim(),
@@ -55,10 +58,26 @@ export async function authenticateApp(
     let appId: string;
     let tokenUserId: string;
     let installedApp: { id: string };
+    // The token's lookups run in its user's workspace. No user, no workspace: refused like a bad token.
+    let scope: { userId: string; workspaceId: string } | null = null;
+    const inTokenWorkspace = <T>(fn: () => Promise<T>): Promise<T> =>
+      inWorkspace(
+        ['InstalledApps', 'Apps', 'AppPermission', 'User', 'OrgMember'],
+        "app auth: load the token's app, permissions, user and org member, in the token user's workspace",
+        scope,
+        fn,
+      );
     if (agent) {
       appId = agent.appId;
       tokenUserId = agent.botUserId;
       installedApp = { id: agent.installedAppId };
+      const workspaceId = await resolveWorkspaceIdFromModel(db, 'user', { id: agent.botUserId }).catch(() => null);
+      if (!workspaceId) {
+        logger.warn('[APP-AUTH] User not found for app token');
+        sendError(res, 401);
+        return;
+      }
+      scope = { userId: agent.botUserId, workspaceId };
     } else {
       // 2. Decode WITHOUT verification — only to extract appId/userId for DB lookup.
       // We don't trust this data yet. It's only used to find the signing secret.
@@ -70,10 +89,20 @@ export async function authenticateApp(
         return;
       }
 
+      // The unverified user only picks the workspace the lookups below run in; the JWT check decides.
+      const workspaceId = await resolveWorkspaceIdFromModel(db, 'user', { id: tokenResult.data.userId }).catch(() => null);
+      if (!workspaceId) {
+        // Don't log appId/userId — attacker could be probing
+        logger.warn('[APP-AUTH] Installed app not found');
+        sendError(res, 401);
+        return;
+      }
+      scope = { userId: tokenResult.data.userId, workspaceId };
+
       // 3. Look up installed app to get signing secret
-      const found = await repositories.installedApps.findFirst({
+      const found = await inTokenWorkspace(async () => await repositories.installedApps.findFirst({
         where: { appId: tokenResult.data.appId, userId: tokenResult.data.userId },
-      });
+      }));
 
       if (!found) {
         // Don't log appId/userId — attacker could be probing
@@ -83,7 +112,7 @@ export async function authenticateApp(
       }
 
       // 4. Decrypt the APP-LEVEL signing secret and VERIFY the JWT — this is the actual auth check
-      const app = await repositories.apps.findById(tokenResult.data.appId);
+      const app = await inTokenWorkspace(async () => await repositories.apps.findById(tokenResult.data.appId));
       if (!app?.signingSecret) {
         logger.warn('[APP-AUTH] App signing secret missing');
         sendError(res, 401);
@@ -120,7 +149,7 @@ export async function authenticateApp(
     // hasPendingChanges = true when any permission is 'new' or 'delete',
     // meaning a reinstall is needed to fully apply the changes.
     const { effectiveNames, hasPendingChanges } =
-      await repositories.appPermissions.getGrantedPermissionsWithMeta(installedApp.id);
+      await inTokenWorkspace(async () => await repositories.appPermissions.getGrantedPermissionsWithMeta(installedApp.id));
 
     if (hasPendingChanges) {
       logger.warn(
@@ -137,7 +166,7 @@ export async function authenticateApp(
 
     // Fetch user to get workspaceId for downstream controllers that expect req.user.
     // Use the userId from the verified token, not the unverified decode.
-    const user = await repositories.users.findById(tokenUserId);
+    const user = await inTokenWorkspace(async () => await repositories.users.findById(tokenUserId));
     if (!user) {
       logger.warn('[APP-AUTH] User not found for app token');
       sendError(res, 401);
@@ -151,7 +180,7 @@ export async function authenticateApp(
     }
 
     // Fetch orgMember to get orgRole
-    const orgMember = await repositories.orgMembers.findById(user.orgMemberId);
+    const orgMember = await inTokenWorkspace(async () => await repositories.orgMembers.findById(user.orgMemberId));
 
     // Set req.user for compatibility with controllers that expect workspaceId
     req.user = {

@@ -5,7 +5,7 @@ import { formatDistanceToNow } from 'date-fns';
 import { ChevronDown, NotificationBellOn } from '@xyne/icons';
 import { logger, Event as LogEvent } from '@/utils/logger';
 import { useAuth } from '@/hooks/useAuth';
-import { useClawUserId, useIsClawAdmin } from '@/hooks/useIsClawAdmin';
+import { useClawUserId, useIsAgentAdmin } from '@/hooks/useIsAgentAdmin';
 import { listIncomingCloneRequests } from '@/services/claw/clawAuthAgentsService';
 import { listPendingDelegationRequestsForMe } from '@/services/claw/clawDelegationService';
 import { listOwnFailedRuns } from '@/services/claw/clawRunsService';
@@ -51,8 +51,8 @@ export const NeedsAttentionStrip = ({ agents }: { agents: Agent[] }): ReactEleme
   const userId = user?.id;
   const clawUserId = useClawUserId();
   const [open, setOpen] = useState(readOpen);
-  const admin = useIsClawAdmin();
-  const isAdmin = admin.data === true;
+  const admin = useIsAgentAdmin();
+  const isAgentAdmin = admin.data === true;
 
   const ownedSlugs = useMemo(
     () => new Set(agents.filter(a => a.ownerUserId === clawUserId).map(a => a.slug)),
@@ -85,7 +85,7 @@ export const NeedsAttentionStrip = ({ agents }: { agents: Agent[] }): ReactEleme
   const reviews = useQuery({
     queryKey: ['claw-attention', 'memory-reviews', userId],
     queryFn: () => quiet('memory reviews', () => listAllPendingReviews()),
-    enabled: Boolean(userId) && isAdmin,
+    enabled: Boolean(userId) && isAgentAdmin,
     staleTime: STALE_MS,
   });
 

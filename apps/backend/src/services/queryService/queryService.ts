@@ -1,11 +1,27 @@
 import { AvailableFields, GenericQuery, QueryResult, FieldCondition, LogicalFilter, isLogicalFilter, isOperatorValidForType, FieldInfo, parseGenericQuery, normalizeValueForOperator, FieldType, PARTIAL_MATCH_OPERATORS } from './types';
 import { GenericFieldRegistry } from './genericFieldRegistry';
 import { GenericQueryBuilder } from './genericQueryBuilder';
+import { UnreadableString } from '@xyne/spec';
 import type { Db } from '@/database/db';
 
 // ============================================================================
 // Generic Query Service
 // ============================================================================
+
+/** Moves the rows' sealed values into `texts`: a row has no fixed columns, so the contract can't mark them there. */
+function withTextsApart(result: QueryResult): QueryResult {
+  const texts: NonNullable<QueryResult['texts']> = [];
+  const data = result.data?.map((values, row) =>
+    Object.fromEntries(
+      Object.entries(values).map(([field, value]) => {
+        if (!(value instanceof UnreadableString)) return [field, value];
+        texts.push({ row, field, value });
+        return [field, null];
+      }),
+    ),
+  );
+  return texts.length > 0 ? { ...result, data, texts } : result;
+}
 
 export class GenericQueryService {
   private registry: GenericFieldRegistry;
@@ -187,7 +203,7 @@ export class GenericQueryService {
   }
 
   async execute(query: GenericQuery): Promise<QueryResult> {
-    return this.queryBuilder.execute(query);
+    return withTextsApart(await this.queryBuilder.execute(query));
   }
 
   async getAvailableFields(entityType: string): Promise<AvailableFields> {

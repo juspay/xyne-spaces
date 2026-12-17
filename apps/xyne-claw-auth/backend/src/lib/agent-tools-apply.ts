@@ -31,9 +31,10 @@ import {
   subagentDefinitionRepository,
   subagentShareRepository,
 } from "../repositories/index.js";
-import { isClawAdmin } from "../middleware/agent-acl.js";
+import { isAgentAdmin } from "../middleware/agent-acl.js";
 import { resolveAgentCapabilities, toConfigTools, unknownToolsNote } from "./agent-card.js";
 import { writeAuditLog } from "./audit.js";
+import { isBuiltInConnector } from "./connector-visibility.js";
 import { resolvePromptChange } from "./prompt-edits.js";
 import { createLogger } from "../logger.js";
 
@@ -198,7 +199,7 @@ async function updateAgent(params: Record<string, unknown>, userId: string): Pro
 
   // Edit rights re-checked against the row, not the card.
   const share = await agentShareRepository.findByAgentAndUser(agent.id, userId);
-  const mayEdit = agent.ownerUserId === userId || share?.role === "EDITOR" || (await isClawAdmin(userId));
+  const mayEdit = agent.ownerUserId === userId || share?.role === "EDITOR" || (await isAgentAdmin(userId, agent.orgId));
   if (!mayEdit) {
     return { ok: false, error: `You don't have permission to change the agent "${slug}".` };
   }
@@ -309,10 +310,10 @@ async function updateSubagent(params: Record<string, unknown>, userId: string): 
   const existing = await subagentDefinitionRepository.findByName(name, orgId);
   if (!existing) return { ok: false, error: `No subagent "${name}" in your workspace.` };
 
-  // Mirrors canEditSubagent in routes/subagents.ts: creator, EDITOR share, admin.
+  // Mirrors canEditSubagent in routes/subagents.ts: creator, EDITOR share, agent admin.
   const share = await subagentShareRepository.findBySubagentAndUser(existing.id, userId);
   const mayEdit =
-    existing.createdByUserId === userId || share?.role === "EDITOR" || (await isClawAdmin(userId));
+    existing.createdByUserId === userId || share?.role === "EDITOR" || (await isAgentAdmin(userId, existing.orgId));
   if (!mayEdit) {
     return { ok: false, error: `You don't have permission to change the subagent "${name}".` };
   }
@@ -390,19 +391,15 @@ async function createMcp(params: Record<string, unknown>, userId: string): Promi
   if (!type || !isValidKebab(type)) {
     return { ok: false, error: `Could not derive a valid server identifier from "${cfg.name}".` };
   }
-  const existing = await prisma.mcpServer.findFirst({ where: { type } });
-  if (existing) {
+  if (isBuiltInConnector(type) || (await prisma.mcpServer.findFirst({ where: { type } }))) {
     return { ok: false, error: `An MCP server "${type}" is already registered — nothing was created.` };
   }
+  // A custom connector belongs to the user's org (lib/connector-visibility.ts).
+  const orgId = await orgOf(userId);
+  if (!orgId) return { ok: false, error: "Could not resolve your organization to add the MCP server." };
 
-  // Header names become the credential form the user fills in the dashboard.
-  const credentialForm = cfg.headerNames.map((header) => ({
-    key: header,
-    label: header,
-    type: "password" as const,
-    required: true,
-  }));
-
+  // A pending custom connector: it runs for no one until an admin of the org approves it
+  // (/servers/publish-requests). Header names become the credential form the user fills.
   const created = await prisma.mcpServer.create({
     data: {
       name: cfg.name,
@@ -411,29 +408,16 @@ async function createMcp(params: Record<string, unknown>, userId: string): Promi
       transport: "http",
       ...(cfg.description ? { description: cfg.description } : {}),
       enabled: true,
-      // A publish request, not a live connector: it runs for no one until a Claw
-      // admin approves it (/servers/publish-requests, lib/connector-visibility.ts).
-      connectorMeta: {
-        ownerType: "user",
-        ownerUserId: userId,
-        scope: "personal",
-        publishStatus: "pending",
-        publishRequestedAt: new Date().toISOString(),
-        mode: "self-serve",
-      },
-      ...(credentialForm.length > 0
-        ? {
-            credentialForm,
-            credentialSchema: {
-              type: "object",
-              properties: Object.fromEntries(cfg.headerNames.map((h) => [h, { type: "string" }])),
-              required: cfg.headerNames,
-            },
-          }
-        : {}),
-      httpConfigTemplate: {
-        url: cfg.url,
-        headers: Object.fromEntries(cfg.headerNames.map((h) => [h, `{{${h}}}`])),
+      custom: {
+        create: {
+          org: { connect: { id: orgId } },
+          ownerUserId: userId,
+          credentialForm: { fields: cfg.headerNames.map((h) => ({ name: h, label: h, type: "password" })) },
+          httpConfigTemplate: {
+            url: cfg.url,
+            headers: Object.fromEntries(cfg.headerNames.map((h) => [h, `{{${h}}}`])),
+          },
+        },
       },
     },
   });

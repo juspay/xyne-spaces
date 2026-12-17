@@ -432,6 +432,8 @@ export const TicketListRow = ({
       onClick={handleRowClick}
       data-track-category='Tickets'
       data-track-name='ClickTicketListRow'
+      // Fixed: the tracker would otherwise record the text shown here.
+      data-track-label='Open ticket'
       onKeyDown={e => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();

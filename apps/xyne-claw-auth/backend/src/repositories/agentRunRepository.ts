@@ -349,7 +349,7 @@ export interface RunListFilter {
   /** Case-insensitive sessionId PREFIX. When set the date window is dropped —
    *  see buildRunListWhere. */
   sessionIdPrefix?: string;
-  /** True only when the route proved the caller is a CLAW_ADMIN, i.e. entitled
+  /** True only when the route proved the caller is an admin of the run's org, i.e. entitled
    *  to the CROSS-AGENT listing. Never used to widen the row query — only
    *  `listPagedFacets` reads it, to decide whether dropping `agentSlug` is a
    *  dropdown fix or a privilege escalation. See the comment there. */
@@ -1365,7 +1365,7 @@ export const agentRunRepository = {
    */
   listPagedFacets: async (f: RunListFilter) => {
     // agentSlug may only be dropped when the caller could have asked for the
-    // cross-agent listing anyway — a CLAW_ADMIN, or scope=own where the where
+    // cross-agent listing anyway — an org admin, or scope=own where the where
     // clause is pinned to the requester's own rows. An agent OWNER/CONTRIBUTOR
     // reaches scope=all through the R2 gate with a grant that covers exactly
     // ONE agent; dropping their agentSlug turns the facets into an org-wide
@@ -1532,8 +1532,8 @@ export const agentRunRepository = {
     return rows.map((r) => r.toolsUsed);
   },
 
-  /** High-level global overview suitable for dashboard header cards. */
-  globalOverviewStats: async (cutoff: Date | null) => {
+  /** High-level overview of `orgId`'s global agents, for dashboard header cards. */
+  globalOverviewStats: async (cutoff: Date | null, orgId: string) => {
     type Row = {
       total_runs: bigint;
       completed_runs: bigint;
@@ -1560,7 +1560,8 @@ export const agentRunRepository = {
         -- by ~10x (doctor-agent: 15.7M fresh vs 231M cacheRead per day).
         COALESCE(SUM("tokensCacheRead"), 0) + COALESCE(SUM("tokensCacheWrite"), 0) AS total_tokens_cached
       FROM agent_runs
-      WHERE "agentSlug" IN (SELECT slug FROM agents WHERE scope = 'global')
+      WHERE "orgId" = ${orgId}
+        AND "agentSlug" IN (SELECT slug FROM agents WHERE scope = 'global' AND "orgId" = ${orgId})
       ${cutoff ? Prisma.sql`AND "startedAt" >= ${cutoff}` : Prisma.empty}
     `;
     const r = rows[0]!;
@@ -1577,8 +1578,8 @@ export const agentRunRepository = {
     };
   },
 
-  /** Per-agent stats sorted by total runs desc. */
-  runStatsByAgent: async (cutoff: Date | null) => {
+  /** Per-agent stats of `orgId`'s runs, sorted by total runs desc. */
+  runStatsByAgent: async (cutoff: Date | null, orgId: string) => {
     type Row = {
       agent_slug: string;
       total_runs: bigint;
@@ -1602,7 +1603,8 @@ export const agentRunRepository = {
         COALESCE(SUM("tokensIn"),  0)     AS total_tokens_in,
         COALESCE(SUM("tokensOut"), 0)     AS total_tokens_out
       FROM agent_runs
-      ${cutoff ? Prisma.sql`WHERE "startedAt" >= ${cutoff}` : Prisma.empty}
+      WHERE "orgId" = ${orgId}
+      ${cutoff ? Prisma.sql`AND "startedAt" >= ${cutoff}` : Prisma.empty}
       GROUP BY "agentSlug"
       ORDER BY total_runs DESC
     `;
@@ -1888,7 +1890,7 @@ export const agentRunRepository = {
    * Top-N users with per-agent run breakdown for admin unified users table.
    * Returns top users by run count + per-user/per-agent group-by merged in JS.
    */
-  userActivityBreakdown: async (cutoff: Date | null, limit: number) => {
+  userActivityBreakdown: async (cutoff: Date | null, limit: number, orgId: string) => {
     type UserRow = { user_id: string; run_count: bigint; unique_agents: bigint; total_tokens_in: bigint; total_tokens_out: bigint };
     const userRows = await prisma.$queryRaw<UserRow[]>`
       SELECT
@@ -1898,7 +1900,8 @@ export const agentRunRepository = {
         COALESCE(SUM("tokensIn"), 0)          AS total_tokens_in,
         COALESCE(SUM("tokensOut"), 0)         AS total_tokens_out
       FROM agent_runs
-      WHERE "agentSlug" IN (SELECT slug FROM agents WHERE scope = 'global')
+      WHERE "orgId" = ${orgId}
+        AND "agentSlug" IN (SELECT slug FROM agents WHERE scope = 'global' AND "orgId" = ${orgId})
       ${cutoff ? Prisma.sql`AND "startedAt" >= ${cutoff}` : Prisma.empty}
       GROUP BY "userId"
       ORDER BY run_count DESC
@@ -1935,7 +1938,8 @@ export const agentRunRepository = {
         MAX("startedAt")                AS last_run_at
       FROM agent_runs
       WHERE "userId" = ANY(${topUserIds}::text[])
-        AND "agentSlug" IN (SELECT slug FROM agents WHERE scope = 'global')
+        AND "orgId" = ${orgId}
+        AND "agentSlug" IN (SELECT slug FROM agents WHERE scope = 'global' AND "orgId" = ${orgId})
       ${cutoff ? Prisma.sql`AND "startedAt" >= ${cutoff}` : Prisma.empty}
       GROUP BY "userId", "agentSlug"
       ORDER BY run_count DESC
@@ -1995,7 +1999,7 @@ export const agentRunRepository = {
    * metric toggles (the same project keeps the same color regardless of
    * which value drives the slice sizes).
    */
-  listProjectsForDashboard: async (cutoff: Date | null) => {
+  listProjectsForDashboard: async (cutoff: Date | null, orgId: string) => {
     type Row = {
       project_id: string;
       project_name: string | null;
@@ -2015,6 +2019,7 @@ export const agentRunRepository = {
         (COUNT(*) FILTER (WHERE status = 'failed'))::bigint        AS failed_runs
       FROM agent_runs
       WHERE "projectId" IS NOT NULL
+        AND "orgId" = ${orgId}
       ${cutoff ? Prisma.sql`AND "startedAt" >= ${cutoff}` : Prisma.empty}
       GROUP BY "projectId"
       ORDER BY run_count DESC
@@ -2030,7 +2035,7 @@ export const agentRunRepository = {
   },
 
   /** Per-agent run stats filtered to a specific project. */
-  projectAgentUsage: async (projectId: string, cutoff: Date | null) => {
+  projectAgentUsage: async (projectId: string, cutoff: Date | null, orgId: string) => {
     type Row = {
       agent_slug: string;
       total_runs: bigint;
@@ -2057,6 +2062,7 @@ export const agentRunRepository = {
         MAX("startedAt")                   AS last_run_at
       FROM agent_runs
       WHERE "projectId" = ${projectId}
+        AND "orgId" = ${orgId}
       ${cutoff ? Prisma.sql`AND "startedAt" >= ${cutoff}` : Prisma.empty}
       GROUP BY "agentSlug"
       ORDER BY total_runs DESC
@@ -2075,7 +2081,7 @@ export const agentRunRepository = {
   },
 
   /** Top-N users by run count within a specific project. */
-  projectTopUsers: async (projectId: string, cutoff: Date | null, limit: number) => {
+  projectTopUsers: async (projectId: string, cutoff: Date | null, limit: number, orgId: string) => {
     type Row = {
       user_id: string;
       run_count: bigint;
@@ -2092,6 +2098,7 @@ export const agentRunRepository = {
         COALESCE(SUM("tokensOut"), 0)         AS total_tokens_out
       FROM agent_runs
       WHERE "projectId" = ${projectId}
+        AND "orgId" = ${orgId}
       ${cutoff ? Prisma.sql`AND "startedAt" >= ${cutoff}` : Prisma.empty}
       GROUP BY "userId"
       ORDER BY run_count DESC
@@ -2132,13 +2139,14 @@ export const agentRunRepository = {
           MAX("startedAt")                AS last_run_at
         FROM agent_runs
         WHERE "projectId" = ${projectId}
+          AND "orgId" = ${orgId}
           AND "userId" = ANY(${userIds}::text[])
         ${cutoff ? Prisma.sql`AND "startedAt" >= ${cutoff}` : Prisma.empty}
         GROUP BY "userId", "agentSlug"
         ORDER BY run_count DESC
       `,
       prisma.agent.findMany({
-        where: {},
+        where: { orgId },
         select: { slug: true, name: true, scope: true, enabled: true, spacesAppId: true },
       }),
     ]);
@@ -2183,7 +2191,7 @@ export const agentRunRepository = {
    * Skills used by agents that ran within a specific project.
    * Joins agent_runs -> agents -> agent_skills -> skills.
    */
-  projectSubagentUsage: async (projectId: string, cutoff: Date | null) => {
+  projectSubagentUsage: async (projectId: string, cutoff: Date | null, orgId: string) => {
     type Row = {
       subagent_name: string;
       agent_count: bigint;
@@ -2198,9 +2206,10 @@ export const agentRunRepository = {
         SELECT DISTINCT "agentSlug"
         FROM agent_runs
         WHERE "projectId" = ${projectId}
+          AND "orgId" = ${orgId}
         ${cutoff ? Prisma.sql`AND "startedAt" >= ${cutoff}` : Prisma.empty}
       ) AS ar
-      JOIN agents a ON a.slug = ar."agentSlug",
+      JOIN agents a ON a.slug = ar."agentSlug" AND a."orgId" = ${orgId},
         jsonb_array_elements_text(
           COALESCE(a.config->'tools'->'subagents', '[]'::jsonb)
         ) AS subagent_name
@@ -2216,7 +2225,7 @@ export const agentRunRepository = {
     }));
   },
 
-  projectSkillUsage: async (projectId: string, cutoff: Date | null) => {
+  projectSkillUsage: async (projectId: string, cutoff: Date | null, orgId: string) => {
     type Row = {
       skill_id: string;
       skill_slug: string;
@@ -2237,9 +2246,10 @@ export const agentRunRepository = {
         SELECT DISTINCT "agentSlug"
         FROM agent_runs
         WHERE "projectId" = ${projectId}
+          AND "orgId" = ${orgId}
         ${cutoff ? Prisma.sql`AND "startedAt" >= ${cutoff}` : Prisma.empty}
       ) AS ar
-      JOIN agents a ON a.slug = ar."agentSlug"
+      JOIN agents a ON a.slug = ar."agentSlug" AND a."orgId" = ${orgId}
       JOIN agent_skills aks ON aks."agentId" = a.id
       JOIN skills s ON s.id = aks."skillId"
       GROUP BY s.id, s.slug, s.name, s.source

@@ -1,4 +1,4 @@
-import type { SealedText } from '@/services/encryption/egress';
+import type { UnreadableText } from '@/services/encryption/egress';
 import type {
   ChoiceQuestion,
   DecisionAnswer,
@@ -27,10 +27,10 @@ import type {
 } from './types';
 
 /**
- * Text going to XOR: plain, or SealedText when it quotes messages' sealed text. Plain parts are
+ * Text going to XOR: plain, or UnreadableText when it quotes messages' sealed text. Plain parts are
  * joined before XOR sees them; sealed ones are made one value where the request leaves (trace.ts).
  */
-export type PolicyText = string | SealedText;
+export type PolicyText = string | UnreadableText;
 
 type WithText<Q> = Omit<Q, 'instructions'> & { instructions: PolicyText };
 /** A typed question whose instructions may quote sealed text. */
@@ -476,11 +476,11 @@ function comparedReplies(latest: Snapshot, max: number): SnapshotMessage[] {
   return [...own, ...rest].sort((a, b) => a.at - b.at);
 }
 
-/** Text as SealedText parts. */
-const partsOf = (text: PolicyText): SealedText => (typeof text === 'string' ? [text] : text);
+/** Text as UnreadableText parts. */
+const partsOf = (text: PolicyText): UnreadableText => (typeof text === 'string' ? [text] : text);
 
 /** `items` joined with `separator`, the sealed parts kept apart. */
-const joinText = (items: readonly PolicyText[], separator: string): SealedText =>
+const joinText = (items: readonly PolicyText[], separator: string): UnreadableText =>
   items.flatMap((item, index) => [...(index > 0 ? [separator] : []), ...partsOf(item)]);
 
 /** Plain text as one string, so XOR (and a fake in tests) sees what it saw before. */
@@ -499,7 +499,7 @@ const plainQuestions = (questions: Record<string, PolicyQuestion>): Record<strin
 
 /** `template` with each {key} replaced by its value, which may quote sealed text. */
 const fill = (template: string, values: Record<string, PolicyText>): PolicyText => {
-  const parts: (string | SealedText)[] = [];
+  const parts: (string | UnreadableText)[] = [];
   let last = 0;
   for (const match of template.matchAll(/\{(\w+)\}/g)) {
     const value = values[match[1]];

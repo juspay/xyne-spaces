@@ -5,6 +5,7 @@ import { canvasContentRev, checkCanvasContentWrite, isCanvasMigrating } from '@x
 import { readCanvasAs, updateCanvasAs } from '@/controllers/canvasController';
 import { ContractError, controller, type CheckInput } from '@/framework/api';
 import { clawService } from './clawService';
+import { clawTransitLane } from '@/claw/agentApps';
 import { AppError } from '@/middleware/errorHandler';
 import { DatabaseClient } from '@/database/client';
 import { canvasAuthService } from '@/services/canvasAuthService';
@@ -20,6 +21,8 @@ import { sdlcWikiPageStore, type PageAction } from '@/sdlc/wiki/SdlcWikiPageStor
 import { writeArtifactContentTx } from '@/bypassAcl/transactions/SdlcHubService';
 import { editTx } from '@/bypassAcl/transactions/SdlcWikiPageStore';
 import { isCanvasRevConflict, writeCanvasEdit } from '@/bypassAcl/ysweetServices';
+import { asService, inWorkspace, type TableName } from '@/bypassAcl/base';
+import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 
 // ─── Internal canvas read/update (/internal/canvas/view/:canvasId): claw-auth's service ────────
 // ─── assertion, for Claw's MCP tools. They act for the user named by `x-user-id`. ──────────────
@@ -38,15 +41,29 @@ const options = { checks: { clawService, internalUser } };
 const clawOptions = { checks: { clawService } };
 
 /** GET /internal/canvas/view/:canvasId: the canvas as Markdown, when the acting user can view it. */
+/**
+ * Runs `fn` in the canvas's own workspace: as the acting user when one is named, else as the
+ * service. A canvas that is gone runs unscoped, so its lookups fail and the route answers as before.
+ */
+async function inCanvasWorkspace<T>(canvasId: string, userId: unknown, fn: () => Promise<T>): Promise<T> {
+  const workspaceId = await resolveWorkspaceIdFromModel(DatabaseClient.getInstance(), 'canvas', { id: canvasId }).catch(() => null);
+  if (!workspaceId) return fn();
+  const reason = "internal canvas: claw's read or write of one canvas, in the canvas's workspace";
+  const tables: TableName[] = ['Canvas', 'User', 'Channel', 'ChannelParticipant'];
+  return typeof userId === 'string' && userId
+    ? inWorkspace(tables, reason, { userId, workspaceId }, fn)
+    : asService(tables, reason, 'internal-canvas', workspaceId, fn);
+}
+
 export const internalCanvasRead = controller(api.internal.canvas.read, options, async ({ params, access }) => {
-  const answer = await readCanvasAs(access.internalUser, params.canvasId);
+  const answer = await inCanvasWorkspace(params.canvasId, access.internalUser.id, async () => await readCanvasAs(access.internalUser, params.canvasId));
   if (answer.status !== 200) throw new ContractError(answer.status, answer.body);
   return answer.body;
 });
 
 /** PATCH /internal/canvas/view/:canvasId: replaces the canvas's Markdown, when the acting user can edit it. */
 export const internalCanvasUpdate = controller(api.internal.canvas.update, options, async ({ params, body, access }) => {
-  const answer = await updateCanvasAs(access.internalUser, params.canvasId, body);
+  const answer = await inCanvasWorkspace(params.canvasId, access.internalUser.id, async () => await updateCanvasAs(access.internalUser, params.canvasId, body));
   if (answer.status !== 200) throw new ContractError(answer.status, answer.body);
   return answer.body;
 });
@@ -111,8 +128,12 @@ function contentError(error: unknown, op: string): ContractError {
   return new ContractError(500, { error: `Failed to ${op} canvas` });
 }
 
-/** GET /internal/canvas/:canvasId/content: the DB JSON as ciphertext (keyed) or markdown (legacy); `forEdit` adds the Y-Sweet state. */
-export const internalCanvasContent = controller(api.internal.canvas.content, clawOptions, async ({ params, query, headers }) => {
+/**
+ * GET /internal/canvas/:canvasId/content: the DB JSON as ciphertext (keyed) or markdown (legacy); a version from GCS
+ * is its object, sealed to claw-auth's lane by the answer step. `forEdit` adds the Y-Sweet state.
+ */
+export const internalCanvasContent = controller(api.internal.canvas.content, clawOptions, async ({ params, query, headers }) => 
+  inCanvasWorkspace(params.canvasId, headers['x-user-id'], async () => {
   try {
     const forEdit = query.forEdit === '1';
     const { canvas } = await authorize({ canvasId: params.canvasId, as: query.as, userId: headers['x-user-id'] }, forEdit, sdlcFromQuery(query));
@@ -123,7 +144,7 @@ export const internalCanvasContent = controller(api.internal.canvas.content, cla
       workspaceId: string;
       title: UnreadableString;
       url: string;
-      content: CanvasBlob | null;
+      content: CanvasBlob | string | null;
       markdown?: string;
       state?: string;
     } = {
@@ -135,9 +156,11 @@ export const internalCanvasContent = controller(api.internal.canvas.content, cla
     };
 
     if (versionId) {
-      const content = await readCanvasVersionContent(canvas.workspaceId, canvas.id, versionId);
+      // claw-auth names its lane: the version leaves sealed to its pinned key.
+      const lane = clawTransitLane({ headers });
+      const content = await readCanvasVersionContent(canvas.workspaceId, canvas.id, versionId, lane ? { proxyClient: lane } : {});
       if (content === null) throw new AppError('Canvas version not found', 404);
-      if (isEncryptedBlob(content)) reply.content = content;
+      if (typeof content === 'string' || isEncryptedBlob(content)) reply.content = content;
       else reply.markdown = await convertBlockNoteToMarkdown(Array.isArray(content) ? content : []);
     } else {
       const content = await readCanvasContent(canvas, { strict: forEdit });
@@ -149,13 +172,14 @@ export const internalCanvasContent = controller(api.internal.canvas.content, cla
   } catch (error) {
     throw contentError(error, 'read');
   }
-});
+}));
 
 /**
  * POST /internal/canvas/:canvasId/write: claw-auth's edit, already encrypted when the canvas is
  * keyed. Y-Sweet first, then the DB JSON with the SDLC side effects. Never plaintext over a blob.
  */
-export const internalCanvasWrite = controller(api.internal.canvas.write, clawOptions, async ({ params, query, headers, body }) => {
+export const internalCanvasWrite = controller(api.internal.canvas.write, clawOptions, async ({ params, query, headers, body }) => 
+  inCanvasWorkspace(params.canvasId, headers['x-user-id'], async () => {
   try {
     // claw-auth's edits replace the whole doc: one at a time per canvas, the row read inside.
     return await withCanvasWriteLock(params.canvasId, async () => {
@@ -202,4 +226,4 @@ export const internalCanvasWrite = controller(api.internal.canvas.write, clawOpt
   } catch (error) {
     throw contentError(error, 'write');
   }
-});
+}));

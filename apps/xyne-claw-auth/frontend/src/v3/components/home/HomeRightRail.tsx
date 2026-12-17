@@ -2,7 +2,7 @@
  * HomeRightRail — compact right-column cards.
  *
  * Currently exports:
- *   - WorkspaceSnapshot: configuration counts (agents, skills, MCPs, gateways)
+ *   - WorkspaceSnapshot: configuration counts (agents, skills, MCPs)
  */
 
 import { useNavigate } from "react-router-dom";
@@ -20,8 +20,6 @@ interface WorkspaceSnapshotProps {
   mcps: number;
   /** MCPs the user has actually connected (UserConnection rows). */
   connectedMcps: number;
-  gateways: number;
-  enabledGateways: number;
   newSinceLastVisit: NewSinceLastVisit;
   isLoading: boolean;
 }
@@ -93,8 +91,6 @@ export function WorkspaceSnapshot({
   inBuiltSkills,
   mcps,
   connectedMcps,
-  gateways,
-  enabledGateways,
   newSinceLastVisit,
   isLoading,
 }: WorkspaceSnapshotProps) {
@@ -104,7 +100,7 @@ export function WorkspaceSnapshot({
     return (
       <div className="bg-xyne-surface border border-xyne-border rounded-[14px] p-[14px] flex flex-col gap-[8px]">
         <Skeleton className="h-[11px] w-[80px]" />
-        {[0, 1, 2, 3].map((i) => (
+        {[0, 1, 2].map((i) => (
           <Skeleton key={i} className="h-[22px] w-full" />
         ))}
       </div>
@@ -139,15 +135,6 @@ export function WorkspaceSnapshot({
         subTone={connectedMcps > 0 ? "ok" : mcps > 0 ? "warn" : "neutral"}
         newCount={newSinceLastVisit.mcps}
         onClick={() => navigate("/v3/mcp")}
-      />
-      <StatRow
-        label={enabledGateways === 1 ? "Channel enabled" : "Channels enabled"}
-        value={enabledGateways}
-        sub={gateways > 0 ? `of ${gateways} configured` : "none configured"}
-        subTone={
-          enabledGateways > 0 ? "ok" : gateways > 0 ? "bad" : "neutral"
-        }
-        onClick={() => navigate("/v3/gateways")}
       />
     </div>
   );

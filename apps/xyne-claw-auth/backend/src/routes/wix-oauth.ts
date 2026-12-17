@@ -11,19 +11,6 @@ const { router, callbackRouter, provider } = createMcpOAuthProvider({
     name: "Wix",
     url: "https://mcp.wix.com/mcp",
     description: "Wix integration — manage sites, CMS collections, pages, assets, and publish content.",
-    writeToolPolicy: {
-      mode: "allowlist",
-      tools: [
-        "CallWixSiteAPI",
-        "CreateWixBusinessGuide",
-        "ExecuteWixAPI",
-        "ManageWixSite",
-        "UploadImageToWixSite",
-        "WixSiteBuilder",
-        "pullSiteCreationJob",
-      ],
-    },
-    healthcheckSpec: { name: "ListWixSites", params: {} },
   },
 });
 

@@ -7,6 +7,9 @@ import { callEncryptionService } from '@/services/callEncryptionService';
 import { callRecordingService } from '@/services/callRecordingService';
 import { getEncryptionProvider } from '@/services/encryption';
 import { logger } from '@/utils/logger';
+import { asService } from '@/bypassAcl/base';
+import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
+import { db } from '@/database/client';
 
 const egressKeyBodySchema = z.object({
   /** A LiveKit token the egress signed itself: identity = its egress id, recorder grant, its room. */
@@ -73,6 +76,8 @@ export class RecordingTemplateController {
       return { status: 403, body: { success: false, error: 'Not a recorder of this call' } };
     }
 
+    // Runs in the recorded call's own workspace (the verified token names the call).
+    return await inRecordedCallWorkspace(room, async () => {
     try {
       const call = await repositories.calls.findByExternalId(room);
       if (!call || !callEncryptionService.isServiceKeyed(call)) {
@@ -92,6 +97,7 @@ export class RecordingTemplateController {
       logger.error(`[RecordingTemplate] egress_call_key_failed | room=${room}`, error);
       return { status: 500, body: { success: false, error: 'Failed to load the call key' } };
     }
+    });
   };
 
   /**
@@ -130,6 +136,8 @@ export class RecordingTemplateController {
       return { status: 403, body: { success: false, error: 'Not this egress' } };
     }
 
+    // Runs in the recorded call's own workspace (the verified token names the call).
+    return await inRecordedCallWorkspace(room, async () => {
     try {
       // The egress id is stored right after egress starts; egress retries until it is.
       const recording = await repositories.callRecordings.findByEgressId(egressId);
@@ -164,6 +172,7 @@ export class RecordingTemplateController {
       logger.error(`[RecordingTemplate] egress_key_failed | egress=${egressId}`, error);
       return { status: 500, body: { success: false, error: 'Failed to load the recording key' } };
     }
+    });
   };
 
   recorderEndedAnswer = async (body: unknown): Promise<RecordingTemplateAnswer> => {
@@ -187,6 +196,8 @@ export class RecordingTemplateController {
       return { status: 403, body: { success: false, error: 'Not this recorder' } };
     }
 
+    // Runs in the recorded call's own workspace (the verified token names the call).
+    return await inRecordedCallWorkspace(room, async () => {
     try {
       const recording = await repositories.callRecordings.findByEgressId(egressId);
       if (!recording) {
@@ -204,7 +215,21 @@ export class RecordingTemplateController {
       logger.error(`[RecordingTemplate] recorder_ended_failed | recorder=${egressId}`, error);
       return { status: 500, body: { success: false, error: 'Failed to finish the recording' } };
     }
+    });
   };
+}
+
+/** Runs `fn` in the workspace of the call whose externalId (unique) is the recorder token's room. */
+async function inRecordedCallWorkspace<T>(room: string, fn: () => Promise<T>): Promise<T> {
+  const workspaceId = await resolveWorkspaceIdFromModel(db, 'call', { externalId: room }).catch(() => null);
+  if (!workspaceId) return fn();
+  return asService(
+    ['Call', 'CallRecording'],
+    "recording template: a recorder's request for one call, in the call's workspace",
+    'recording-template',
+    workspaceId,
+    fn,
+  );
 }
 
 export const recordingTemplateController = new RecordingTemplateController();

@@ -12,6 +12,8 @@ const prepareDispatch = vi.fn(async (_u: string, serverType: string, creds: { se
 }));
 
 vi.mock("../db.js", () => ({ prisma: { user: { findUnique: vi.fn(async () => ({ orgId: "org-1" })) } } }));
+const clawAgentIdForSlug = vi.fn(async (_slug?: string, _org?: string) => "agent-9" as string | null);
+vi.mock("../surfaces/spaces/user-auth.js", () => ({ clawAgentIdForSlug }));
 vi.mock("../mcp/connector-definitions.js", () => ({ resolveConnectorDefinition: vi.fn() }));
 vi.mock("../mcp/runner.js", () => ({ callTool, prepareDispatch }));
 vi.mock("./credentials-loader.js", () => ({ loadEffectiveCredentials: vi.fn(async () => state.effective) }));
@@ -74,6 +76,17 @@ describe("runApprovedMcpWrite", () => {
     await expect(runApprovedMcpWrite(write)).rejects.toThrow("Not Found");
     executeApproved.mockResolvedValueOnce({ content: "401 Bad credentials", isError: true });
     await expect(runApprovedMcpWrite(write)).rejects.toBeInstanceOf(ToolResultError);
+  });
+
+  it("names the write's agent in the scope token when the connection isn't the person's own", async () => {
+    await runApprovedMcpWrite({ ...write, agentSlug: "triage", agentOrgId: "org-1" });
+    expect(clawAgentIdForSlug).not.toHaveBeenCalled();
+    expect(executeApproved.mock.calls[0]![0]["actor"]).toEqual({ orgId: "org-1", userId: "user-1", agentId: undefined });
+    state.effective = { ...state.effective, source: "agent" };
+    await runApprovedMcpWrite({ ...write, agentSlug: "triage", agentOrgId: undefined });
+    // No org from the caller: the connection's, as the loader falls back.
+    expect(clawAgentIdForSlug).toHaveBeenCalledWith("triage", "org-1");
+    expect(executeApproved.mock.calls[1]![0]["actor"]).toEqual({ orgId: "org-1", userId: "user-1", agentId: "agent-9" });
   });
 
   it("resolves the connection on the agent (and subagent) the write was queued for", async () => {

@@ -40,10 +40,11 @@ interface WriteLookup {
  * opinion", not "read" — callers fall back to a name heuristic that leans write.
  */
 async function writeToolLookup(): Promise<WriteLookup> {
-  const servers = await prisma.mcpServer.findMany({ select: { type: true } });
+  const servers = await prisma.mcpServer.findMany({ select: { type: true, custom: { select: { orgId: true } } } });
   const byServerType = new Map<string, ResolvedConnectorDefinition>();
   for (const server of servers) {
-    const definition = await resolveConnectorDefinition(server.type).catch(() => undefined);
+    // A custom connector in its own org (the index is per tool, across orgs).
+    const definition = await resolveConnectorDefinition(server.type, server.custom?.orgId ?? null).catch(() => undefined);
     if (definition) byServerType.set(server.type, definition);
   }
 

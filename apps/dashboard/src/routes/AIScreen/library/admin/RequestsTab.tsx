@@ -20,26 +20,22 @@ import { Input } from '@/components/ui/Input';
 import Tooltip from '@/components/ui/Tooltip';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { clawErrorText } from '@/services/claw/clawRequest';
+import { useClawAdminAccessQuery } from '@/hooks/useClawAdminAccess';
 import {
   approveAgentRequest,
-  approveMcpEdit,
   approveServerPublish,
   approveWorkflowGlobalRequest,
-  listMcpEditRequests,
   listMcpPublishRequests,
   listPendingRequests,
   listWorkflowGlobalRequests,
   rejectAgentRequest,
-  rejectMcpEdit,
   rejectServerPublish,
   rejectWorkflowGlobalRequest,
 } from '@/services/claw/clawAdminService';
-import { listMcpServers } from '@/services/claw/clawMcpService';
-import { getClawAgentDetail, getClawUser } from '@/services/claw/clawAuthAgentsService';
+import { getClawAgentDetail } from '@/services/claw/clawAuthAgentsService';
 import type {
   AdminOrgScope,
   AgentRequestItem,
-  McpEditRequest,
   McpPublishRequest,
 } from '@/services/claw/clawAdminTypes';
 import { OrgBadge } from './components/AdminTable';
@@ -48,7 +44,6 @@ import { TabMessage } from './components/TabMessage';
 import { RegistrationFlowDialog } from './components/RegistrationFlowDialog';
 import {
   adminAgentsPrefix,
-  mcpEditKey,
   mcpPublishKey,
   pendingRequestsKey,
   pendingRequestsPrefix,
@@ -62,7 +57,7 @@ import { AdminSearchField } from './components/AdminSearchField';
 import { HighlightMatch } from './components/HighlightMatch';
 import type { AgentRegistration } from './hooks/useAgentRegistration';
 
-type RequestKindTag = 'agent' | 'skill' | 'mcp' | 'mcpEdit' | 'workflow';
+type RequestKindTag = 'agent' | 'skill' | 'mcp' | 'workflow';
 
 const KIND_OPTIONS = [
   { value: '', label: 'All types', icon: <FilterFunnel className='size-4' aria-hidden /> },
@@ -71,11 +66,6 @@ const KIND_OPTIONS = [
   {
     value: 'mcp',
     label: 'MCP connector',
-    icon: <PluginAddonDefault className='size-4' aria-hidden />,
-  },
-  {
-    value: 'mcpEdit',
-    label: 'Connector edit',
     icon: <PluginAddonDefault className='size-4' aria-hidden />,
   },
   { value: 'workflow', label: 'Workflow', icon: <GitBranch className='size-4' aria-hidden /> },
@@ -289,60 +279,10 @@ const mcpOwnerId = (server: McpPublishRequest): string | null => {
 
 const mcpOwner = (server: McpPublishRequest): string => mcpOwnerId(server) ?? 'unknown';
 
-const EDIT_FIELDS: [string, string][] = [
-  ['name', 'Name'],
-  ['description', 'Description'],
-  ['url', 'URL'],
-  ['transport', 'Transport'],
-  ['credentialForm', 'Credential form'],
-  ['launchConfigTemplate', 'Launch config'],
-  ['httpConfigTemplate', 'HTTP config'],
-];
-
-const asDisplay = (value: unknown): string =>
-  value === null || value === undefined || value === ''
-    ? '(none)'
-    : typeof value === 'string'
-      ? value
-      : JSON.stringify(value, null, 2);
-
-const McpEditDetail = ({
-  request,
-  live,
-}: {
-  request: McpEditRequest;
-  live: Record<string, unknown> | undefined;
-}): ReactElement => {
-  const before = { ...live, ...request.mcpServer } as Record<string, unknown>;
-  const changed = EDIT_FIELDS.filter(
-    ([key]) =>
-      key in request.proposedFields &&
-      asDisplay(request.proposedFields[key]) !== asDisplay(before[key]),
-  );
-  return (
-    <DetailShell>
-      {changed.length === 0 && (
-        <span className='text-xs text-muted-foreground'>No visible field changes.</span>
-      )}
-      {changed.map(([key, label]) => (
-        <div key={key} className='flex flex-col gap-0.5'>
-          <span className='text-xs font-medium text-foreground'>{label}</span>
-          <pre className='max-h-40 overflow-auto whitespace-pre-wrap wrap-break-word text-xs text-muted-foreground'>
-            {asDisplay(before[key])}
-            {'\n→ '}
-            <span className='text-foreground'>{asDisplay(request.proposedFields[key])}</span>
-          </pre>
-        </div>
-      ))}
-    </DetailShell>
-  );
-};
-
 const KIND_ICON: Record<RequestKindTag, ReactNode> = {
   agent: <Bot className='size-4' aria-hidden />,
   skill: <LayerTwo className='size-4' aria-hidden />,
   mcp: <PluginAddonDefault className='size-4' aria-hidden />,
-  mcpEdit: <PluginAddonDefault className='size-4' aria-hidden />,
   workflow: <GitBranch className='size-4' aria-hidden />,
 };
 
@@ -350,7 +290,6 @@ const KIND_TOOLTIP: Record<RequestKindTag, string> = {
   agent: 'Agent request',
   skill: 'Skill request',
   mcp: 'MCP connector request',
-  mcpEdit: 'Connector edit request',
   workflow: 'Workflow request',
 };
 
@@ -390,30 +329,12 @@ export function RequestsTab({
     queryFn: () => listPendingRequests(userId, scope),
     enabled: Boolean(userId),
   });
+  // Connector reviews are an org admin's; an agent admin sees the rest.
+  const { isOrgAdmin } = useClawAdminAccessQuery(userId || undefined);
   const mcpRequests = useQuery({
     queryKey: mcpPublishKey(),
     queryFn: () => listMcpPublishRequests(userId),
-    enabled: Boolean(userId),
-  });
-  const mcpEdits = useQuery({
-    queryKey: mcpEditKey(),
-    queryFn: () => listMcpEditRequests(userId),
-    enabled: Boolean(userId),
-  });
-  // Edit requests carry only the proposer's claw id; resolve names the same way the People tab does.
-  const proposerIds = [...new Set((mcpEdits.data ?? []).map(r => r.proposedByUserId))];
-  const proposers = useQuery({
-    queryKey: ['claw-users', proposerIds],
-    queryFn: () => Promise.all(proposerIds.map(id => getClawUser(id, userId).catch(() => null))),
-    enabled: Boolean(userId) && proposerIds.length > 0,
-    staleTime: 10 * 60 * 1000,
-  });
-  // The edit-request payload omits url/description, so read "before" from the catalog.
-  const catalog = useQuery({
-    queryKey: ['claw-mcp-catalog'],
-    queryFn: listMcpServers,
-    enabled: (mcpEdits.data?.length ?? 0) > 0,
-    staleTime: 60 * 1000,
+    enabled: Boolean(userId) && isOrgAdmin,
   });
   const workflowRequests = useQuery({
     queryKey: workflowRequestsKey(scope),
@@ -427,9 +348,6 @@ export function RequestsTab({
   }, [queryClient, userId]);
   const refreshMcp = useCallback((): void => {
     void queryClient.invalidateQueries({ queryKey: mcpPublishKey() });
-  }, [queryClient]);
-  const refreshMcpEdits = useCallback((): void => {
-    void queryClient.invalidateQueries({ queryKey: mcpEditKey() });
   }, [queryClient]);
   const refreshWorkflows = useCallback((): void => {
     void queryClient.invalidateQueries({ queryKey: workflowRequestsKey(scope) });
@@ -473,7 +391,8 @@ export function RequestsTab({
   });
 
   const approveMcp = useMutation({
-    mutationFn: (serverId: string) => approveServerPublish(userId, serverId),
+    mutationFn: (server: McpPublishRequest) =>
+      approveServerPublish(userId, server.id, server.definitionUpdatedAt),
     onSuccess: () => {
       toast.success('Connector published');
       refreshMcp();
@@ -490,48 +409,6 @@ export function RequestsTab({
       refreshMcp();
     },
     onError: error => toast.error(clawErrorText(error, 'Could not reject the request')),
-  });
-
-  // Drop the row at once; put it back if the call fails.
-  const dropEdit = async (requestId: string): Promise<McpEditRequest[] | undefined> => {
-    await queryClient.cancelQueries({ queryKey: mcpEditKey() });
-    const previous = queryClient.getQueryData<McpEditRequest[]>(mcpEditKey());
-    queryClient.setQueryData<McpEditRequest[]>(mcpEditKey(), old =>
-      old?.filter(r => r.id !== requestId),
-    );
-    return previous;
-  };
-  const restoreEdits = (previous: McpEditRequest[] | undefined): void => {
-    queryClient.setQueryData(mcpEditKey(), previous);
-  };
-
-  const approveMcpEditRequest = useMutation({
-    mutationFn: (requestId: string) => approveMcpEdit(userId, requestId),
-    onMutate: dropEdit,
-    onSuccess: () => {
-      toast.success('Connector edit approved');
-      void queryClient.invalidateQueries({ queryKey: ['claw-mcp-catalog'] });
-    },
-    onError: (error, _id, previous) => {
-      restoreEdits(previous);
-      toast.error(clawErrorText(error, 'Approve failed'));
-    },
-    onSettled: refreshMcpEdits,
-  });
-
-  const rejectMcpEditRequest = useMutation({
-    mutationFn: ({ requestId, note }: { requestId: string; note?: string }) =>
-      rejectMcpEdit(userId, requestId, note),
-    onMutate: ({ requestId }) => {
-      closeReject();
-      return dropEdit(requestId);
-    },
-    onSuccess: () => toast.success('Edit rejected'),
-    onError: (error, _vars, previous) => {
-      restoreEdits(previous);
-      toast.error(clawErrorText(error, 'Could not reject the edit'));
-    },
-    onSettled: refreshMcpEdits,
   });
 
   const approveWorkflow = useMutation({
@@ -560,8 +437,6 @@ export function RequestsTab({
     rejectAgent.isPending ||
     approveMcp.isPending ||
     rejectMcp.isPending ||
-    approveMcpEditRequest.isPending ||
-    rejectMcpEditRequest.isPending ||
     approveWorkflow.isPending ||
     rejectWorkflow.isPending;
 
@@ -570,8 +445,6 @@ export function RequestsTab({
   const { mutate: runRejectAgent } = rejectAgent;
   const { mutate: runApproveMcp } = approveMcp;
   const { mutate: runRejectMcp } = rejectMcp;
-  const { mutate: runApproveMcpEdit } = approveMcpEditRequest;
-  const { mutate: runRejectMcpEdit } = rejectMcpEditRequest;
   const { mutate: runApproveWorkflow } = approveWorkflow;
   const { mutate: runRejectWorkflow } = rejectWorkflow;
 
@@ -636,32 +509,10 @@ export function RequestsTab({
           </pre>
         ),
         approveLabel: 'Approve',
-        onApprove: () => runApproveMcp(server.id),
+        onApprove: () => runApproveMcp(server),
         onReject: note => runRejectMcp({ serverId: server.id, ...(note ? { note } : {}) }),
         rejectPlaceholder: 'Reason for rejection (shown to the connector author)',
         sortAt: timestamp(at),
-      });
-    }
-
-    for (const request of mcpEdits.data ?? []) {
-      const live = catalog.data?.find(server => server.id === request.mcpServerId) as
-        | Record<string, unknown>
-        | undefined;
-      all.push({
-        key: `mcpEdit-${request.id}`,
-        kind: 'mcpEdit',
-        title: request.mcpServer.name,
-        requesterId: request.proposedByUserId,
-        requesterName:
-          proposers.data?.find(u => u?.id === request.proposedByUserId)?.name ??
-          'Unknown requester',
-        occurredAt: request.createdAt,
-        detail: <McpEditDetail request={request} live={live} />,
-        approveLabel: 'Approve',
-        onApprove: () => runApproveMcpEdit(request.id),
-        onReject: note => runRejectMcpEdit({ requestId: request.id, ...(note ? { note } : {}) }),
-        rejectPlaceholder: 'Reason for rejection (shown to the submitter)',
-        sortAt: timestamp(request.createdAt),
       });
     }
 
@@ -692,9 +543,6 @@ export function RequestsTab({
   }, [
     agentRequests.data,
     mcpRequests.data,
-    mcpEdits.data,
-    proposers.data,
-    catalog.data,
     workflowRequests.data,
     orgId,
     orgNamesById,
@@ -708,8 +556,6 @@ export function RequestsTab({
     runRejectAgent,
     runApproveMcp,
     runRejectMcp,
-    runApproveMcpEdit,
-    runRejectMcpEdit,
     runApproveWorkflow,
     runRejectWorkflow,
   ]);
@@ -720,16 +566,11 @@ export function RequestsTab({
     ? byKind.filter(row => `${row.title} ${row.requesterName}`.toLowerCase().includes(needle))
     : byKind;
 
-  const isPending =
-    agentRequests.isPending ||
-    mcpRequests.isPending ||
-    mcpEdits.isPending ||
-    workflowRequests.isPending;
-  const isError =
-    agentRequests.isError && mcpRequests.isError && mcpEdits.isError && workflowRequests.isError;
+  // `isLoading`: a disabled query (connector reviews for an agent admin) never loads.
+  const isPending = agentRequests.isPending || mcpRequests.isLoading || workflowRequests.isPending;
+  const isError = agentRequests.isError && mcpRequests.isError && workflowRequests.isError;
   const partialError =
-    !isError &&
-    (agentRequests.isError || mcpRequests.isError || mcpEdits.isError || workflowRequests.isError);
+    !isError && (agentRequests.isError || mcpRequests.isError || workflowRequests.isError);
 
   const filterBar = (
     <AdminToolbarPortal>

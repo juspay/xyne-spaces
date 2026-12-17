@@ -9,6 +9,9 @@ import { buildWebhookHeaders, toWebhookFormBody } from '../engine/webhook-reques
 import { safeWebhookFetch } from '@/utils/ssrfGuard';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
+import { UnreadableString } from '@xyne/spec';
+import { isEgressGatewayOn, sendExternal } from '@/services/encryption/egress';
+import type { AutomationContext } from '../types/context';
 
 const HttpMethod = z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
 
@@ -101,11 +104,54 @@ function ownHosts(): Set<string> {
   return hosts;
 }
 
+/**
+ * A webhook whose body is an UnreadableString (it uses the trigger email's text): sent through
+ * the egress gateway, which opens the body and checks the address (`rawBody` request). Its answer
+ * comes back encrypted for the backend, so only the status is read: `responseBody` is empty and
+ * `responseJson` null. Without the gateway it is refused (the direct path's SSRF guard cannot
+ * send a value the backend cannot read).
+ */
+async function sendUnreadableBody(request: {
+  url: string;
+  method: string;
+  headers: Record<string, string> | undefined;
+  encoding: 'JSON' | 'FORM' | 'RAW';
+  body: UnreadableString;
+  timeoutMs: number;
+  logUrl: string;
+  workspaceId: string;
+}): Promise<TriggerWebhookOutput> {
+  const { method, logUrl } = request;
+  if (request.encoding === 'FORM') {
+    throw new Error('[TRIGGER_WEBHOOK] a form body cannot carry an email\'s text; use JSON or RAW encoding');
+  }
+  if (!isEgressGatewayOn()) {
+    throw new Error('[TRIGGER_WEBHOOK] a body with an email\'s text is sent only through the egress gateway, which is off');
+  }
+  const response = await sendExternal({
+    operation: 'automation:trigger-webhook',
+    direct: {
+      url: request.url,
+      method,
+      headers: buildWebhookHeaders(request.headers, request.encoding, { decryptStored: false }),
+    },
+    body: request.body,
+    rawBody: true,
+    workspaceId: request.workspaceId,
+    timeoutMs: request.timeoutMs,
+  });
+  const ok = response.status >= 200 && response.status < 300;
+  logger.info(`[automations] TRIGGER_WEBHOOK ${method} ${logUrl} → ${response.status} (through the egress gateway)`);
+  if (!ok) throw new Error(`[TRIGGER_WEBHOOK] ${method} ${logUrl} returned ${response.status}`);
+  return { status: response.status, ok, responseBody: '', responseJson: null };
+}
+
 export class TriggerWebhookStep extends BaseActionStep<
   typeof TriggerWebhookConfigSchema,
   TriggerWebhookOutput
 > {
   readonly type = 'TRIGGER_WEBHOOK';
+  override readonly unreadableTextFields = ['body'] as const;
   readonly configSchema = TriggerWebhookConfigSchema;
   readonly outputSchema = TriggerWebhookOutputSchema;
   readonly name = 'Trigger webhook';
@@ -116,8 +162,11 @@ export class TriggerWebhookStep extends BaseActionStep<
 
   async execute(
     cfg: z.infer<typeof TriggerWebhookConfigSchema>,
+    context: AutomationContext,
   ): Promise<TriggerWebhookOutput> {
-    const { url, method, headers, encoding, body, timeoutMs } = cfg;
+    const { url, method, headers, encoding, timeoutMs } = cfg;
+    // An UnreadableString when the template uses the trigger email's text (unreadableTextFields).
+    const body = cfg.body as string | UnreadableString | undefined;
     const target = new URL(url);
     if (target.protocol !== 'https:' || isIP(target.hostname) !== 0) {
       throw new Error('[TRIGGER_WEBHOOK] URL must be https with a domain name');
@@ -132,6 +181,10 @@ export class TriggerWebhookStep extends BaseActionStep<
     }
     const logUrl = urlForLog(url);
 
+    if (body instanceof UnreadableString && method !== 'GET') {
+      return sendUnreadableBody({ url, method, headers, encoding, body, timeoutMs, logUrl, workspaceId: context.automation.workspaceId });
+    }
+
     const init: RequestInit = {
       method,
       headers: buildWebhookHeaders(headers, encoding, { decryptStored: false }),
@@ -139,7 +192,7 @@ export class TriggerWebhookStep extends BaseActionStep<
     };
 
     if (method !== 'GET' && body !== undefined) {
-      init.body = encoding === 'FORM' ? toWebhookFormBody(body) : (body as string);
+      init.body = encoding === 'FORM' ? toWebhookFormBody(body as string) : (body as string);
     }
 
     const controller = new AbortController();

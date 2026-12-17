@@ -198,9 +198,9 @@ def parse(raw: str, text: str, state: RouterState) -> Intent:
                   (label.group(1).strip() if label else "") or clip(" ".join(text.split()), 80), state)
 
 
-async def classify(text: str, state: RouterState) -> Intent:
+async def classify(text: str, state: RouterState, base: str = "") -> Intent:
     reply = await chat([
-        {"role": "system", "content": prompts.router(**asdict(state))},
+        {"role": "system", "content": prompts.router(**asdict(state), base=base)},
         {"role": "user", "content": text},
         {"role": "assistant", "content": '{"intent":"'},
     ], max_tokens=100)
@@ -240,8 +240,9 @@ def plain_reason(reason: object) -> str:
 class Conductor:
     def __init__(self, call_id: str, memory: Optional[redis.Redis], backend: Backend, ming_url: str, ming_model: str,
                  ming_voice: Optional[str], play: Callable[[bytes], Awaitable[None]],
-                 on_status: Callable[[dict], None]):
+                 on_status: Callable[[dict], None], prompt_set: prompts.Prompts = prompts.Prompts()):
         self._backend = backend
+        self.prompts = prompt_set
         self._on_status = on_status
         self._ming = (ming_url, ming_model, ming_voice, play)
         self.context = CallContext(call_id, memory)
@@ -265,7 +266,7 @@ class Conductor:
 
     def _new_voice(self) -> MingVoice:
         url, model, voice, play = self._ming
-        return MingVoice(url, model, voice, play, self._said, self.handoff)
+        return MingVoice(url, model, voice, play, self._said, self.handoff, self.prompts.voice)
 
     def _new_agent(self) -> ClawAgent:
         return ClawAgent(self._backend, self, self.context.recent)
@@ -422,7 +423,7 @@ class Conductor:
             return None
         line.text = text
         try:
-            return await classify(text, self.router_state(line))
+            return await classify(text, self.router_state(line), self.prompts.router)
         except Exception as e:  # noqa: BLE001
             logger.warning(f"colleague_intent_failed | error={e}")
             return None
@@ -480,7 +481,7 @@ class Conductor:
         state = self.router_state(line)
         # Classified while other work was (or wasn't) running: that changes what the words mean ("stop this and ...").
         same = (decided.state.busy, decided.state.asked, decided.state.confirming) == (state.busy, state.asked, state.confirming)
-        intent = decided if same else await classify(text, state)
+        intent = decided if same else await classify(text, state, self.prompts.router)
         self._confirm_clear = None   # the question gets one answer
         logger.info(f"colleague_routed | intent={intent.intent} label={intent.label}")
         if intent.intent == "agent":

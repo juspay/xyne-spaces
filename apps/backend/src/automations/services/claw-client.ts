@@ -1,4 +1,6 @@
+import type { UnreadableString } from '@xyne/spec';
 import { config } from '@/config/env';
+import { externalBody } from '@/services/encryption/egress';
 import { db } from '@/database/client';
 import { decrypt } from '@/services/encryptionService';
 import { logger } from '@/utils/logger';
@@ -46,7 +48,11 @@ export interface RunAutomationAgentRequest {
   /** claw-auth picks the agent with this slug that is added to `workspaceId`. */
   agentSlug: string;
   workspaceId: string;
-  task: string;
+  /**
+   * The task. Sealed (a stored email's subject / body in an auto-draft re-trigger): it goes to
+   * claw-auth as stored, ciphertext, until the Claw lane opens it.
+   */
+  task: string | UnreadableString;
   callbackUrl: string;
   context?: string;
   conversationId?: string;
@@ -153,7 +159,8 @@ class ClawClient {
       res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...this.serviceHeaders('POST', url) },
-        body: JSON.stringify(req),
+        // A sealed task goes as stored (see RunAutomationAgentRequest.task).
+        body: externalBody(req),
         signal: AbortSignal.timeout(30_000),
       });
     } catch (err) {
@@ -202,6 +209,27 @@ class ClawClient {
       throw new Error(`[claw-client] cancelAgentConversation: HTTP ${res.status} (error=${json.error ?? 'unknown'})`);
     }
     return typeof json.cancelled === 'number' ? json.cancelled : 0;
+  }
+
+  /** Xyne Colleague's prompts as a claw admin set them (null = the worker's built-in one). */
+  async getXyneColleagueConfig(): Promise<{ voicePrompt: string | null; routerPrompt: string | null }> {
+    const url = `${this.authUrl}/claw/api/v1/internal/xyne-colleague/config`;
+    let res: Response;
+    try {
+      res = await fetch(url, { method: 'GET', headers: this.serviceHeaders('GET', url), signal: AbortSignal.timeout(5_000) });
+    } catch (err) {
+      throw new Error(`[claw-client] getXyneColleagueConfig: failed to reach claw-auth at ${url}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    if (!res.ok) {
+      throw new Error(`[claw-client] getXyneColleagueConfig: HTTP ${res.status} — ${await safeReadText(res)}`);
+    }
+    const json = (await res.json().catch(() => null)) as { success?: unknown; data?: { voicePrompt?: unknown; routerPrompt?: unknown } } | null;
+    const data = json?.success === true ? json.data : undefined;
+    const ok = (v: unknown): v is string | null => v === null || typeof v === 'string';
+    if (!data || !ok(data.voicePrompt) || !ok(data.routerPrompt)) {
+      throw new Error(`[claw-client] getXyneColleagueConfig: bad response shape — ${JSON.stringify(json)?.slice(0, 200)}`);
+    }
+    return { voicePrompt: data.voicePrompt, routerPrompt: data.routerPrompt };
   }
 }
 

@@ -40,7 +40,8 @@ vi.mock("../middleware/require-auth.js", () => ({
 vi.mock("../middleware/agent-acl.js", () => ({
   getRequesterId: vi.fn(() => "user-1"),
   getAgentEditAccess: vi.fn(async () => null),
-  isClawAdmin: vi.fn(async () => false),
+  isOrgAdmin: vi.fn(async () => false),
+  isAgentAdmin: vi.fn(async () => false),
 }));
 
 vi.mock("../db.js", () => ({

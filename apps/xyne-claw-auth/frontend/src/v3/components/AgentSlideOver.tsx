@@ -62,7 +62,7 @@ interface AgentSlideOverProps {
    * this flag, those actions are only reachable via the dedicated
    * `/v3/admin → Agents` tab.
    */
-  isAdmin?: boolean;
+  isAgentAdmin?: boolean;
   onAgentChanged?: () => void;
 }
 
@@ -304,7 +304,7 @@ export function AgentSlideOver({
   onClose,
   onEdit,
   userId,
-  isAdmin = false,
+  isAgentAdmin = false,
   onAgentChanged,
 }: AgentSlideOverProps) {
   const navigate = useNavigate();
@@ -465,7 +465,7 @@ export function AgentSlideOver({
               Visually separated from the right cluster so destructive
               taps need intent — you can't fat-finger from "Chat" to "Delete". */}
           <div className="flex items-center gap-1.5">
-            {isAdmin && !isOwner && (
+            {isAgentAdmin && !isOwner && (
               <>
                 {agent.scope !== "global" ? (
                   <ExpandingAction

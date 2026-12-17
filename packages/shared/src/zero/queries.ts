@@ -18,7 +18,7 @@ import {
   SummaryTemplateVisibility,
 } from './schema.js';
 import { z } from 'zod';
-import { applyTypedDynamicFieldFilter } from './dynamicFieldFilterConditions.js';
+import { applyTypedDynamicFieldFilter, applyUntypedDynamicFieldFilter } from './dynamicFieldFilterConditions.js';
 import {
   SDLC_MEMBERSHIP_RELATION,
   SDLC_CONTAINMENT_RELATION,
@@ -203,12 +203,6 @@ const supportDynamicFieldFiltersSchema = z
   .optional();
 
 type SupportDynamicFieldFilters = z.infer<typeof supportDynamicFieldFiltersSchema>;
-
-// A kanban group without a fieldType matches on actualFieldValue, which writes still fill except createV3 / updateV2 text.
-const toActualFieldValueQueryValue = (
-  value: string | number | boolean,
-): string | number | boolean =>
-  typeof value === 'string' ? JSON.stringify(value) : value;
 
 const applySupportDynamicFieldFilters = (
   query: any,
@@ -633,7 +627,7 @@ const applyKanbanTicketPageConditions = (
     query = query.whereExists('formEntityValues', (formEntityValue: any) => {
       const fevQuery = formEntityValue.where('entityType', 'TICKET').where('fieldId', groupBy.fieldId);
       if (!groupBy.fieldType) {
-        return fevQuery.where('actualFieldValue', '=', toActualFieldValueQueryValue(formFieldValue));
+        return applyUntypedDynamicFieldFilter(fevQuery, [formFieldValue], null);
       }
       return applyTypedDynamicFieldFilter(fevQuery, { fieldType: groupBy.fieldType, values: [formFieldValue] }, null);
     });
@@ -1418,6 +1412,17 @@ export const queries = defineQueries({
             );
           }),
         )
+        .one();
+    },
+  ),
+  // The ticket a phone call landed on: the call's email, filed under the provider's call id, with its
+  // ticket. The softphone watches it once the agent answers, and opens the ticket when it exists.
+  getCallTicket: defineQuery(
+    z.object({ callIds: z.array(z.string()).min(1) }),
+    ({ args: { callIds } }) => {
+      return zql.emails
+        .where('externalThreadId', 'IN', callIds)
+        .related('ticket')
         .one();
     },
   ),

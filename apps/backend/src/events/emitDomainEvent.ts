@@ -10,11 +10,14 @@ export async function emitDomainEvent(
     import('@/workflowsV2/runtime'),
   ]);
 
+  // Never stored with a run, and sealed text cannot be written as JSON.
+  const payload: Record<string, unknown> = { ...event.payload };
+  delete payload['_transient'];
   const [automations, workflows] = await Promise.allSettled([
     eventRouter.emitToAutomations(event, workspaceId),
     workflowRuntime.dispatchEvent({
       type: event.type,
-      payload: event.payload as unknown as Record<string, unknown>,
+      payload,
       // `findActiveWorkflows` reads `workspaceId` from here to scope candidates.
       metadata: { workspaceId },
     }),

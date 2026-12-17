@@ -116,11 +116,11 @@ export function AgentDetailHeaderV2({
   const [renameOpen, setRenameOpen] = useState(false);
   const [moderateOpen, setModerateOpen] = useState<'promote' | 'demote' | null>(null);
 
-  const { permissions, isAdmin, isOwner, busy } = actions;
+  const { permissions, isAgentAdmin, isOwner, busy } = actions;
   const canEdit = permissions?.canEdit ?? false;
   const isGlobal = agent.scope === 'global';
 
-  const showModerate = isAdmin && (isGlobal || !isOwner);
+  const showModerate = isAgentAdmin && (isGlobal || !isOwner);
   const showPublish = isOwner && !isGlobal;
 
   const hasMenu = canEdit || isOwner;

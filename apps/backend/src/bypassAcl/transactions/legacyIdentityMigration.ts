@@ -1,7 +1,7 @@
 import type { AuthProvider } from '@xyne/shared';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
-import { transaction } from '../base';
+import { asSystem, transaction } from '../base';
 
 const LEGACY_PROVIDER_USER_ID_PREFIXES = [
   'slack-migrated-',
@@ -51,7 +51,8 @@ export async function migrateLegacyIdentityTx(
   authProvider: AuthProvider,
   providerUserId: string,
 ): Promise<void> {
-  await transaction(['User'], 'legacy identity migration: read of existing rows and the repair write must commit atomically so a concurrent login cannot race a half-migrated set', db, async (transactionClient) => {
+  // Every workspace's row for this email, during login (before any tenant context exists).
+  await asSystem(['User'], 'legacy identity migration: repair every workspace\'s user rows for the verified email at login', async () => await transaction(['User'], 'legacy identity migration: read of existing rows and the repair write must commit atomically so a concurrent login cannot race a half-migrated set', db, async (transactionClient) => {
     const existingRows = await transactionClient.user.findMany({
       where: { email },
       select: { providerUserId: true },
@@ -91,5 +92,5 @@ export async function migrateLegacyIdentityTx(
         `[migrateLegacyIdentity] Migrated ${result.count} row(s) for ${email} to ${authProvider}`,
       );
     }
-  });
+  }));
 }

@@ -1,9 +1,10 @@
 import { route } from '../../../../core/api-route.js';
 import { z } from 'zod';
+import { unreadableString } from '../../../../core/unreadable-string.js';
 
 // ── A ticket's telephony calls (/tickets/:ticketId/emails/...) ──
-// An Ozonetel call is an Email row (JSON body: caller, recording URL, transcription); emails.body
-// is not stored encrypted, nor is the summary written into it.
+// An Ozonetel call is an Email row (JSON body: caller, recording URL, transcription). emails.body is
+// sealed: the backend reads the call through the body's `callState` fact; the summary stays sealed.
 
 /** `/tickets/:ticketId/emails/...`. Key order is the mount order. */
 export const emails = route('', {
@@ -19,6 +20,6 @@ export const emails = route('', {
     method: 'POST',
     path: '/:ticketId/emails/:emailId/summarize',
     params: z.object({ ticketId: z.string().min(1), emailId: z.string().min(1) }),
-    response: z.object({ summary: z.string() }),
+    response: z.object({ summary: unreadableString() }),
   },
 });

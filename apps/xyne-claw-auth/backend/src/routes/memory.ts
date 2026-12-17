@@ -26,7 +26,7 @@ import { createLogger, createTraceId } from "../logger.js";
 import { requireAgentRun, requireUserAuth } from "../middleware/require-auth.js";
 import { callerService } from "../lib/service-assertion.js";
 import { resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
-import { isClawAdmin, requireClawAdmin, getAgentEditAccess, getOrgId, getRequesterId } from "../middleware/agent-acl.js";
+import { isAgentAdmin, requireAgentAdmin, getAgentEditAccess, getOrgId, getRequesterId } from "../middleware/agent-acl.js";
 import { matchesAuthenticatedUserId } from "../middleware/pin-user-id-param.js";
 import { curateApprovedTranscript, persistSubsystemReviews, readSessionTranscript, type SessionTranscript } from "../services/memoryCronService.js";
 import { classifySessionSubsystemForBank, distillSessionFile, parseSessionFile } from "../services/sessionCurator.js";
@@ -45,7 +45,7 @@ import { ensureTwinBank, twinObservationScopes, VERBATIM_IMPORT_STRATEGY } from 
 
 /**
  * Memory-maintenance ACL: the agent's owner, a share holder with EDITOR or
- * CONTRIBUTOR, or a CLAW_ADMIN.
+ * CONTRIBUTOR, or an agent admin.
  *
  * The dashboard renders the Memory tab whenever `canEdit` is true — owner OR
  * editor OR contributor (frontend/src/v3/lib/agentPermissions.ts) — while these
@@ -85,6 +85,11 @@ async function canonicalTwinTag(tag: string | undefined, requesterId: string | u
 }
 
 
+/** The session org as a filter value. Never undefined: Prisma drops an undefined filter. */
+function sessionOrgId(req: Request): string {
+  return getOrgId(req) ?? "";
+}
+
 async function assertMemoryUserAccess(
   req: Request,
   res: Response,
@@ -97,8 +102,8 @@ async function assertMemoryUserAccess(
   if (service && !requesterId && (service === "xyne-claw" || service === "xyne-claw-auth")) return true;
   // targetUserId arrives as the raw Spaces id from the browser; match it against
   // the caller's alias set (canonical x-user-id OR raw x-spaces-user-id).
+  // No admin reads another person's memory files.
   if (matchesAuthenticatedUserId(req, targetUserId)) return true;
-  if (requesterId && (await isClawAdmin(requesterId))) return true;
   res.status(403).json({ success: false, error: "You can only access your own memory files." });
   return false;
 }
@@ -352,12 +357,13 @@ async function checkTwinAccess(
  * GET /memory/reviews
  * List pending memory reviews. Admins only.
  */
-memoryRouter.get("/reviews", requireUserAuth, requireClawAdmin, async (req, res) => {
+memoryRouter.get("/reviews", requireUserAuth, requireAgentAdmin, async (req, res) => {
   try {
     const { agentSlug, status = "pending", limit = "20", offset = "0" } = req.query as Record<string, string>;
 
     const reviews = await prisma.pendingMemoryReview.findMany({
       where: {
+        orgId: sessionOrgId(req),
         status,
         ...(agentSlug ? { agentSlug } : {}),
       },
@@ -390,9 +396,9 @@ memoryRouter.get("/reviews", requireUserAuth, requireClawAdmin, async (req, res)
  * not emit Spaces per-memory buttons; batch-level approval lives on a
  * different endpoint (POST /memory/batches/:id/approve).
  */
-memoryRouter.patch("/review/:id", requireUserAuth, requireClawAdmin, async (req, res) => {
+memoryRouter.patch("/review/:id", requireUserAuth, requireAgentAdmin, async (req, res) => {
   const { action } = req.body as { action?: string };
-  await handleReviewAction((req.params["id"] as string) ?? "", action ?? "", res);
+  await handleReviewAction((req.params["id"] as string) ?? "", action ?? "", getOrgId(req), res);
 });
 
 /**
@@ -405,12 +411,13 @@ memoryRouter.patch("/review/:id", requireUserAuth, requireClawAdmin, async (req,
  * backlog can't hold the request open forever — the response says how many
  * remain.
  */
-memoryRouter.post("/reviews/approve-all", requireUserAuth, requireClawAdmin, async (req, res) => {
+memoryRouter.post("/reviews/approve-all", requireUserAuth, requireAgentAdmin, async (req, res) => {
   try {
     const { agentSlug } = (req.body ?? {}) as { agentSlug?: string };
+    const orgId = sessionOrgId(req);
     const BATCH = 200;
     const rows = await prisma.pendingMemoryReview.findMany({
-      where: { status: "pending", ...(agentSlug ? { agentSlug } : {}) },
+      where: { orgId, status: "pending", ...(agentSlug ? { agentSlug } : {}) },
       orderBy: { createdAt: "asc" },
       take: BATCH,
     });
@@ -436,7 +443,7 @@ memoryRouter.post("/reviews/approve-all", requireUserAuth, requireClawAdmin, asy
     }
 
     const remaining = await prisma.pendingMemoryReview.count({
-      where: { status: "pending", ...(agentSlug ? { agentSlug } : {}) },
+      where: { orgId, status: "pending", ...(agentSlug ? { agentSlug } : {}) },
     });
 
     logger.info("[memory] approve-all complete", { agentSlug: agentSlug ?? "(all)", approved, failed, remaining, by: getRequesterId(req) });
@@ -455,11 +462,11 @@ memoryRouter.post("/reviews/approve-all", requireUserAuth, requireClawAdmin, asy
  * status flip — nothing was retained for pending rows, so nothing touches
  * the bank. The one-click cleanup for stale blob-era candidate backlogs.
  */
-memoryRouter.post("/reviews/reject-all", requireUserAuth, requireClawAdmin, async (req, res) => {
+memoryRouter.post("/reviews/reject-all", requireUserAuth, requireAgentAdmin, async (req, res) => {
   try {
     const { agentSlug } = (req.body ?? {}) as { agentSlug?: string };
     const result = await prisma.pendingMemoryReview.updateMany({
-      where: { status: "pending", ...(agentSlug ? { agentSlug } : {}) },
+      where: { orgId: sessionOrgId(req), status: "pending", ...(agentSlug ? { agentSlug } : {}) },
       data: { status: "rejected", updatedAt: new Date() },
     });
     logger.info("[memory] reject-all complete", { agentSlug: agentSlug ?? "(all)", rejected: result.count, by: getRequesterId(req) });
@@ -484,6 +491,7 @@ memoryRouter.post("/reviews/reject-all", requireUserAuth, requireClawAdmin, asyn
 async function retainReviewRow(review: {
   id: string;
   agentSlug: string;
+  orgId: string;
   subsystem: string | null;
   sessionId: string | null;
   content: string;
@@ -495,7 +503,7 @@ async function retainReviewRow(review: {
   // the agent's domain (verified 2026-07-17: unsteered defaults produce
   // thin generic facts). Best-effort agent lookup for the description.
   const agentRow = await prisma.agent.findFirst({
-    where: { slug: review.agentSlug },
+    where: { slug: review.agentSlug, orgId: review.orgId },
     select: { name: true, description: true },
   }).catch(() => null);
   await memory.ensureBank(bankId, {
@@ -528,6 +536,7 @@ async function retainReviewRow(review: {
 async function handleReviewAction(
   reviewId: string,
   action: string,
+  orgId: string | undefined,
   res: import("express").Response,
 ): Promise<void> {
   if (!reviewId || (action !== "approve" && action !== "reject")) {
@@ -537,7 +546,8 @@ async function handleReviewAction(
 
   try {
     const review = await prisma.pendingMemoryReview.findUnique({ where: { id: reviewId } });
-    if (!review) {
+    // Another org's review is "not found" for this org's agent admin.
+    if (!review || review.orgId !== orgId) {
       res.status(404).json({ success: false, error: "Review not found" });
       return;
     }
@@ -601,9 +611,13 @@ async function handleReviewAction(
 const RANGE_DAYS: Record<string, number> = { "7d": 7, "30d": 30, "90d": 90 };
 
 /** POST /memory/banks/:agentSlug/retention-sweep — admin-only, dry-run by default. */
-memoryRouter.post("/banks/:agentSlug/retention-sweep", requireClawAdmin, async (req, res) => {
+memoryRouter.post("/banks/:agentSlug/retention-sweep", requireAgentAdmin, async (req, res) => {
   try {
     const agentSlug = req.params["agentSlug"] as string;
+    if (!(await agentRepository.findBySlug(agentSlug, getOrgId(req)))) {
+      res.status(404).json({ success: false, error: "Agent not found" });
+      return;
+    }
     const body = (req.body ?? {}) as { dryRun?: unknown; maxInvalidations?: unknown };
     if (body.dryRun !== undefined && typeof body.dryRun !== "boolean") {
       res.status(400).json({ success: false, error: "dryRun must be a boolean" });
@@ -771,10 +785,9 @@ memoryRouter.get("/banks/:agentSlug/memories", requireUserAuth, async (req, res)
     // ── Non-digital-twin banks: legacy path (provider-filtered) ────────
     // Shared agent banks can still hold user-scoped memories (tag `user:<id>`),
     // so a caller must not read another user's personal records by passing an
-    // arbitrary `userTag` (or scope=user). Only an admin may query across
-    // users; everyone else is pinned to their own user-tag.
-    const isAdmin = requesterId ? await isClawAdmin(requesterId) : false;
-    if (!isAdmin && userTag && userTag.startsWith("user:")) {
+    // arbitrary `userTag` (or scope=user). Everyone, admins included, is
+    // pinned to their own user-tag.
+    if (userTag && userTag.startsWith("user:")) {
       const canonicalTag = await canonicalTwinTag(userTag, requesterId);
       if (!canonicalTag) {
         res.status(403).json({ success: false, error: "userTag must match the requesting user" });
@@ -804,14 +817,10 @@ memoryRouter.get("/banks/:agentSlug/memories", requireUserAuth, async (req, res)
 
     let items = page.memories;
     if (scope === "user") {
-      // Non-admins only ever see their own user-scoped records here (the
-      // userTag guard above pins them); admins may see all user-tagged ones.
+      // Everyone only ever sees their own user-scoped records here (the
+      // userTag guard above pins them).
       const ownTag = requesterId ? `user:${requesterId}` : "";
-      items = items.filter((m) => {
-        const tags = m.tags ?? [];
-        if (!tags.some((t) => t.startsWith("user:"))) return false;
-        return isAdmin || tags.includes(ownTag);
-      });
+      items = items.filter((m) => (m.tags ?? []).includes(ownTag));
     }
 
     const ids = items.map((m) => m.id);
@@ -1376,11 +1385,10 @@ memoryRouter.post("/banks/:agentSlug/recall", requireUserAuth, async (req, res) 
         res.status(400).json({ success: false, error: "userId is required for user-scope recall" });
         return;
       }
-      // Pin to the requester's own user-scope unless they're an admin —
-      // otherwise any logged-in user could probe another user's personal
-      // memories stored in a shared bank by passing userId=<victim>.
-      const isAdmin = requesterId ? await isClawAdmin(requesterId) : false;
-      if (!isAdmin && userId !== requesterId) {
+      // Pin to the requester's own user-scope, admins included — otherwise
+      // they could probe another user's personal memories stored in a shared
+      // bank by passing userId=<victim>.
+      if (userId !== requesterId) {
         res.status(403).json({ success: false, error: "userId must match the requesting user" });
         return;
       }
@@ -1566,9 +1574,9 @@ memoryRouter.post("/banks/:agentSlug/consolidate", requireUserAuth, async (req, 
         res.status(404).json({ success: false, error: "Agent not found" });
         return;
       }
-      const admin = await isClawAdmin(requesterId);
+      const admin = await isAgentAdmin(requesterId, agent.orgId);
       if (!admin && !(await canMaintainAgentMemory(req, agentSlug, requesterId))) {
-        res.status(403).json({ success: false, error: "Only the agent owner, an editor, or an admin can trigger consolidation." });
+        res.status(403).json({ success: false, error: "Only the agent owner, an editor, or an agent admin can trigger consolidation." });
         return;
       }
     }
@@ -1675,9 +1683,9 @@ memoryRouter.post("/banks/:agentSlug/memories/import", requireUserAuth, async (r
         res.status(404).json({ success: false, error: "Agent not found" });
         return;
       }
-      const admin = await isClawAdmin(requesterId);
+      const admin = await isAgentAdmin(requesterId, agent.orgId);
       if (!admin && !(await canMaintainAgentMemory(req, agentSlug, requesterId))) {
-        res.status(403).json({ success: false, error: "Only the agent owner, an editor, or an admin can import memories." });
+        res.status(403).json({ success: false, error: "Only the agent owner, an editor, or an agent admin can import memories." });
         return;
       }
     }
@@ -1828,9 +1836,9 @@ memoryRouter.post("/banks/:agentSlug/upload-md", requireUserAuth, async (req, re
       res.status(404).json({ success: false, error: "Agent not found" });
       return;
     }
-    const admin = await isClawAdmin(userId);
+    const admin = await isAgentAdmin(userId, agent.orgId);
     if (!admin && !(await canMaintainAgentMemory(req, agentSlug, userId))) {
-      res.status(403).json({ success: false, error: "Only the agent owner, an editor, or an admin can upload memory documents." });
+      res.status(403).json({ success: false, error: "Only the agent owner, an editor, or an agent admin can upload memory documents." });
       return;
     }
 
@@ -1982,7 +1990,7 @@ memoryRouter.get("/batches", requireUserAuth, async (req, res) => {
 // batch ID approve/reject memory batches without auth — and, being a
 // state-mutating GET, link-preview bots prefetching the URL could fire it.
 // Batch actions now go exclusively through POST /batches/:id/approve|reject
-// below (requireUserAuth + requireClawAdmin).
+// below (requireUserAuth + requireAgentAdmin).
 
 /**
  * GET /memory/batches/:id
@@ -1992,7 +2000,7 @@ memoryRouter.get("/batches/:id", requireUserAuth, async (req, res) => {
   try {
     const batchId = req.params["id"] as string;
     const batch = await prisma.pendingBatchReview.findUnique({ where: { id: batchId } });
-    if (!batch) {
+    if (!batch || batch.orgId !== getOrgId(req)) {
       res.status(404).json({ success: false, error: "Batch not found" });
       return;
     }
@@ -2039,13 +2047,13 @@ memoryRouter.get("/batches/:id", requireUserAuth, async (req, res) => {
  * the provider's returned memory IDs in retainedMemoryIds. Updates batch
  * status to "approved" (all approved) or "partial" (subset approved).
  */
-memoryRouter.post("/batches/:id/approve", requireUserAuth, requireClawAdmin, async (req, res) => {
+memoryRouter.post("/batches/:id/approve", requireUserAuth, requireAgentAdmin, async (req, res) => {
   try {
     const batchId = req.params["id"] as string;
     const body = (req.body ?? {}) as { sessionIds?: string[] };
 
     const batch = await prisma.pendingBatchReview.findUnique({ where: { id: batchId } });
-    if (!batch) {
+    if (!batch || batch.orgId !== getOrgId(req)) {
       res.status(404).json({ success: false, error: "Batch not found" });
       return;
     }
@@ -2159,10 +2167,10 @@ memoryInternalRouter.post("/recall-hits", requireAgentRun, async (req, res) => {
  * POST /memory/batches/:id/reject
  * Mark the batch rejected. No transcripts are retained.
  */
-memoryRouter.post("/batches/:id/reject", requireUserAuth, requireClawAdmin, async (req, res) => {
+memoryRouter.post("/batches/:id/reject", requireUserAuth, requireAgentAdmin, async (req, res) => {
   try {
     const batchId = req.params["id"] as string;
-    const ok = await rejectBatch(batchId);
+    const ok = await rejectBatch(batchId, getOrgId(req));
     if (!ok) {
       res.status(404).json({ success: false, error: "Batch not found" });
       return;
@@ -2258,9 +2266,9 @@ async function approveBatch(batchId: string, sessionIds?: string[]): Promise<App
   };
 }
 
-async function rejectBatch(batchId: string): Promise<boolean> {
+async function rejectBatch(batchId: string, orgId: string | undefined): Promise<boolean> {
   const batch = await prisma.pendingBatchReview.findUnique({ where: { id: batchId } });
-  if (!batch) return false;
+  if (!batch || batch.orgId !== orgId) return false;
   if (batch.status !== "pending") return true;
 
   await prisma.pendingBatchReview.update({
@@ -2303,7 +2311,7 @@ memoryRouter.post("/banks/:agentSlug/backfill", requireUserAuth, async (req, res
       return;
     }
     if (!(await canMaintainAgentMemory(req, agentSlug, requesterId))) {
-      res.status(403).json({ success: false, error: "Only the agent owner, an editor, or an admin can backfill this agent's memory." });
+      res.status(403).json({ success: false, error: "Only the agent owner, an editor, or an agent admin can backfill this agent's memory." });
       return;
     }
     const body = (req.body ?? {}) as { from?: string; to?: string; days?: number };
@@ -2480,7 +2488,7 @@ memoryRouter.post("/banks/:agentSlug/enable", requireUserAuth, async (req, res) 
       return;
     }
     if (!(await canMaintainAgentMemory(req, agentSlug, requesterId))) {
-      res.status(403).json({ success: false, error: "Only the agent owner, an editor, or an admin can manage this agent's memory." });
+      res.status(403).json({ success: false, error: "Only the agent owner, an editor, or an agent admin can manage this agent's memory." });
       return;
     }
 
@@ -2530,7 +2538,7 @@ memoryRouter.post("/banks/:agentSlug/disable", requireUserAuth, async (req, res)
       return;
     }
     if (!(await canMaintainAgentMemory(req, agentSlug, requesterId))) {
-      res.status(403).json({ success: false, error: "Only the agent owner, an editor, or an admin can manage this agent's memory." });
+      res.status(403).json({ success: false, error: "Only the agent owner, an editor, or an agent admin can manage this agent's memory." });
       return;
     }
 
@@ -2575,9 +2583,9 @@ memoryRouter.post("/banks/:agentSlug/clear-all", requireUserAuth, async (req, re
     // Deliberately owner/admin-only (NOT canMaintainAgentMemory): clearing the
     // bank is irreversible and destroys work belonging to every user of the
     // agent, so an editor must not be able to do it.
-    const admin = await isClawAdmin(userId);
+    const admin = await isAgentAdmin(userId, agent.orgId);
     if (!admin && agent.ownerUserId !== userId) {
-      res.status(403).json({ success: false, error: "Only the agent owner or an admin can clear all memories." });
+      res.status(403).json({ success: false, error: "Only the agent owner or an agent admin can clear all memories." });
       return;
     }
 
@@ -2639,9 +2647,9 @@ memoryRouter.delete("/banks/:agentSlug/subsystems/:subsystem", requireUserAuth, 
     }
     // Deliberately owner/admin-only (NOT canMaintainAgentMemory) — same
     // rationale as clear-all: irreversible, and shared across the agent's users.
-    const admin = await isClawAdmin(userId);
+    const admin = await isAgentAdmin(userId, agent.orgId);
     if (!admin && agent.ownerUserId !== userId) {
-      res.status(403).json({ success: false, error: "Only the agent owner or an admin can delete a subsystem." });
+      res.status(403).json({ success: false, error: "Only the agent owner or an agent admin can delete a subsystem." });
       return;
     }
 
@@ -2701,9 +2709,9 @@ memoryRouter.post("/banks/:agentSlug/upload-session", requireUserAuth, async (re
       res.status(404).json({ success: false, error: "Agent not found" });
       return;
     }
-    const admin = await isClawAdmin(userId);
+    const admin = await isAgentAdmin(userId, agent.orgId);
     if (!admin && !(await canMaintainAgentMemory(req, agentSlug, userId))) {
-      res.status(403).json({ success: false, error: "Only the agent owner, an editor, or an admin can upload sessions." });
+      res.status(403).json({ success: false, error: "Only the agent owner, an editor, or an agent admin can upload sessions." });
       return;
     }
     // The twin bank holds per-user private memories; a "shared" upload into it

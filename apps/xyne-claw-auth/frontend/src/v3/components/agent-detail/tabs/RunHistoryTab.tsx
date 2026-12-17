@@ -123,7 +123,7 @@ export function RunHistoryTab({ agentSlug, userId, canViewAllRuns }: Props) {
     const q = query.trim().toLowerCase();
     if (!q) return page.rows;
     return page.rows.filter((r) =>
-      `${r.sessionId} ${r.task} ${runOwnerLabel(r)}`.toLowerCase().includes(q),
+      `${r.sessionId} ${r.task ?? ""} ${runOwnerLabel(r)}`.toLowerCase().includes(q),
     );
   }, [page.rows, query]);
 

@@ -1,3 +1,5 @@
+import type { UnreadableString } from '@xyne/spec';
+import { sendExternal } from '@/services/encryption/egress';
 import crypto from 'crypto';
 import { google, type androidpublisher_v3 } from 'googleapis';
 import type { ExternalSource } from '@prisma/client';
@@ -218,6 +220,30 @@ export class GooglePlayClient {
       { timeout: GOOGLE_PLAY_REQUEST_TIMEOUT_MS }
     );
     return timestampToDate(response.data.result?.lastEdited);
+  }
+
+  /**
+   * reply() with an UnreadableString text: sent through egress, which opens it. The answer comes
+   * back encrypted for the backend, so the reply's time is taken as now.
+   */
+  async replyUnreadable(sourceId: string, reviewId: string, body: UnreadableString, workspaceId: string): Promise<Date> {
+    const source = await db.externalSource.findUniqueOrThrow({ where: { id: sourceId } });
+    const { token } = await this.createAuth(readSourceCredentials(source)).getAccessToken();
+    if (!token) throw new Error('Google Play: no access token for the reply');
+    const url =
+      `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/` +
+      `${encodeURIComponent(source.externalIdentifier!)}/reviews/${encodeURIComponent(reviewId)}:reply`;
+    const response = await sendExternal({
+      operation: 'google-play:review-reply',
+      direct: { url, method: 'POST', headers: { Authorization: `Bearer ${token}` } },
+      body: { replyText: body },
+      workspaceId,
+      timeoutMs: GOOGLE_PLAY_REQUEST_TIMEOUT_MS,
+    });
+    if (response.status < 200 || response.status >= 300) {
+      throw new Error(`Google Play answered the reply with status ${response.status}`);
+    }
+    return new Date();
   }
 }
 

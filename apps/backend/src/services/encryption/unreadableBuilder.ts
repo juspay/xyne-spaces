@@ -1,6 +1,6 @@
 import { isCiphertextValue } from '@xyne/shared';
 import { runComposeTemplate } from '@xyne/transform';
-import { keywordMatchesTemplate, type ComposeInputs, type ComposeResult, type ComposeTemplate } from '@xyne/spec';
+import { keywordMatchesTemplate, textContainsTemplate, type ComposeInputs, type ComposeResult, type ComposeTemplate } from '@xyne/spec';
 import { UnreadableString, openForEncryptionService } from '@xyne/spec';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
@@ -99,6 +99,31 @@ export async function matchKeywordsSafe(
   }
   const built = await composeLocally({ template: keywordMatchesTemplate.name, inputs, current: null });
   return new Map(Object.entries(built.unchanged ? {} : (JSON.parse(built.value) as Record<string, string[]>)));
+}
+
+/**
+ * Which of `needles` an UnreadableString text matches (`mode`: contains by default, equals or
+ * startsWith; case-insensitive unless `caseSensitive`),
+ * in their order: the email automation filters' check, made without reading the text. With client
+ * encryption off the `textContains` template runs here.
+ */
+export async function matchTextSafe(
+  text: UnreadableString,
+  needles: readonly string[],
+  options: { workspaceId: string; caseSensitive?: boolean; mode?: 'contains' | 'equals' | 'startsWith' },
+): Promise<string[]> {
+  if (needles.length === 0) return [];
+  const inputs = heldInputs(textContainsTemplate, {
+    text,
+    needles: [...needles],
+    caseSensitive: options.caseSensitive === true,
+    ...(options.mode && { mode: options.mode }),
+  }) as { text: string; needles: string[]; caseSensitive: boolean; mode?: 'contains' | 'equals' | 'startsWith' };
+  if (config.enc.apiClientEncryptionEnabled) {
+    return getEncryptionProvider().matchText({ entityId: options.workspaceId, entityType: WORKSPACE_ENTITY_TYPE, ...inputs });
+  }
+  const built = await composeLocally({ template: textContainsTemplate.name, inputs, current: null });
+  return built.unchanged ? [] : (JSON.parse(built.value) as string[]);
 }
 
 /**

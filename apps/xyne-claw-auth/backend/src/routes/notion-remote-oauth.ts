@@ -13,29 +13,6 @@ const { router, callbackRouter, provider } = createMcpOAuthProvider({
     url: "https://mcp.notion.com/mcp",
     description:
       "Notion integration — search and fetch pages, query data sources, manage pages, databases, views and comments.",
-    writeToolPolicy: {
-      mode: "allowlist",
-      tools: [
-        "notion-create-file-upload",
-        "notion-create-attachment",
-        "notion-create-pages",
-        "notion-update-page",
-        "notion-convert-page-to-skill",
-        "notion-move-pages",
-        "notion-duplicate-page",
-        "notion-create-database",
-        "notion-create-folder",
-        "notion-update-data-source",
-        "notion-create-view",
-        "notion-update-view",
-        "notion-create-comment",
-        "notion-spawn-session",
-        "notion-send-message-to-session",
-        "notion-wait-session",
-        "notion-stop-session",
-      ],
-    },
-    healthcheckSpec: { name: "notion-get-teams", params: {} },
   },
 });
 

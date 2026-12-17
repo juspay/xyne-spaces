@@ -7,7 +7,9 @@
  *
  * Two caller shapes are supported:
  *   1. Browser session — identified via `getRequesterId` (x-user-id). Owner or
- *      claw-admin may act.
+ *      an agent admin of the job's org may act; with `ownerOnly` (editing the
+ *      job's content or resuming it, both of which make it run as the owner)
+ *      only the owner may.
  *   2. S2S tool call — no browser session. The trusted runtime must pass
  *      `userId` + `agentSlug` from execution context; the action is clamped to
  *      the same owner+agent. When the runtime additionally passes
@@ -18,7 +20,7 @@
  */
 
 import type { Request } from "express";
-import { getRequesterId, isClawAdmin } from "../middleware/agent-acl.js";
+import { getRequesterId, isAgentAdmin } from "../middleware/agent-acl.js";
 import { matchesAuthenticatedUserId } from "../middleware/pin-user-id-param.js";
 
 export type ScheduledJobControlAuthResult =
@@ -27,13 +29,17 @@ export type ScheduledJobControlAuthResult =
 
 export async function assertCanControlScheduledJob(
   req: Request,
-  row: { id: string; userId: string; agentSlug: string },
+  row: { id: string; userId: string; agentSlug: string; orgId: string },
+  opts: { ownerOnly?: boolean } = {},
 ): Promise<ScheduledJobControlAuthResult> {
   const requesterId = getRequesterId(req);
   if (requesterId) {
     // The job row may be keyed by either verified id form of the owner
     // (canonical Claw id or the workspace's raw Spaces id) — match both.
-    if (matchesAuthenticatedUserId(req, row.userId) || (await isClawAdmin(requesterId))) {
+    if (
+      matchesAuthenticatedUserId(req, row.userId) ||
+      (!opts.ownerOnly && (await isAgentAdmin(requesterId, row.orgId)))
+    ) {
       return { ok: true, actorUserId: requesterId };
     }
     return { ok: false, status: 404, error: "Not found" };
