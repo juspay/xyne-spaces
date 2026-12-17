@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { TransitKeyring, generateTransitKeyPair, toBase64 } from '../dist/crypto/keyring.js';
-import { encryptField } from '../dist/crypto/field-decrypt.js';
-import { decryptTransitFields } from '../dist/crypto/decrypt-transit-fields.js';
-import { setCryptoLogger } from '../dist/crypto/crypto-logger.js';
+import { TransitKeyring, generateTransitKeyPair, toBase64 } from '../dist/keyring.js';
+import { encryptField } from '../dist/field-decrypt.js';
+import { decryptTransitFields } from '../dist/decrypt-transit-fields.js';
+import { setCryptoLogger } from '../dist/crypto-logger.js';
 
 const ECDH = { name: 'ECDH', namedCurve: 'P-256' };
 

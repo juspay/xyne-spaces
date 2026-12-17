@@ -1,5 +1,5 @@
 import { TicketPriority, TicketStatusV2, UserStatus } from "@xyne/shared";
-import type { CanvasBlob } from "@xyne/shared/crypto/canvasBlob";
+import type { CanvasBlob } from "@xyne/crypto/canvasBlob";
 
 export const ticketSchema = 'ticket';
 export const messageSchema = 'chat_message';

@@ -5,7 +5,7 @@ import { consoleLogger, getErrorMessage } from '../utils';
 import { cleanDocumentFields } from '../../../utils/vespaTextValidation';
 import type { InsertDocument, VespaSchema } from '../types';
 import { config as appConfig } from '@/config/env';
-import { isCanvasChunk } from '@xyne/shared/crypto/canvasBlob';
+import { isCanvasChunk } from '@xyne/crypto/canvasBlob';
 
 /** Canvas chunks come sealed under the canvas key, which only claw-auth holds: drop them so a canvas hit shows no text. */
 function dropCanvasChunks(v: unknown): void {

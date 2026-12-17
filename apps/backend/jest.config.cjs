@@ -24,6 +24,8 @@ module.exports = {
     '^@xyne/spec$': '<rootDir>/../../packages/spec/src/index.ts',
     '^@xyne/spec/(.*)$': '<rootDir>/../../packages/spec/src/$1',
     '^@xyne/litellm-client$': '<rootDir>/../../packages/litellm-client/src/index.ts',
+    '^@xyne/crypto$': '<rootDir>/../../packages/crypto/src/index.ts',
+    '^@xyne/crypto/(.*)$': '<rootDir>/../../packages/crypto/src/$1',
     '^@xyne/transform$': '<rootDir>/../../packages/transform/src/index.ts',
     '^@xyne/transform/(.*)$': '<rootDir>/../../packages/transform/src/$1',
   },

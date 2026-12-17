@@ -1,6 +1,6 @@
 import { api, UnreadableString } from '@xyne/spec';
 import type { z } from 'zod';
-import { isEncryptedBlob, type CanvasBlob, type CanvasStoredContent } from '@xyne/shared/crypto/canvasBlob';
+import { isEncryptedBlob, type CanvasBlob, type CanvasStoredContent } from '@xyne/crypto/canvasBlob';
 import { canvasContentRev, checkCanvasContentWrite, isCanvasMigrating } from '@xyne/shared/zero/mutators';
 import { readCanvasAs, updateCanvasAs } from '@/controllers/canvasController';
 import { ContractError, controller, type CheckInput } from '@/framework/api';

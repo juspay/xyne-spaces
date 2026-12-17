@@ -13,15 +13,18 @@ import type { Logger, MetricsRecorder } from '../logger/index.js';
 import { noopLogger, noopMetrics } from '../logger/index.js';
 import { Event } from '../logger/events.js';
 import { useEncryptionConfig } from './useEncryptionConfig.js';
-import { encryptField, decryptField, isEncryptedField } from '../crypto/field-decrypt.js';
 import {
+  encryptField,
+  decryptField,
+  isEncryptedField,
   CLIENT_MANIFEST_STALE_CODE,
   getClientManifest,
   refetchClientManifest,
-} from '../crypto/client-manifest.js';
-import { clientEncryptsField, findMutatorRule } from '../crypto/manifest-encrypt.js';
-import { isSyncEncryptionInstalled } from '../crypto/sync-decrypt.js';
-import type { TransitKeyring } from '../crypto/keyring.js';
+  clientEncryptsField,
+  findMutatorRule,
+  isSyncEncryptionInstalled,
+} from '../crypto.js';
+import type { TransitKeyring } from '../crypto.js';
 import { validateQueryWhereClause } from '../zero/query-validation.js';
 import { registerLocalArgs } from '../zero/localMutationArgs.js';
 import { wasInterrupted } from './metricValidity.js';

@@ -42,8 +42,8 @@ globalThis.window = { isSecureContext: true };
 globalThis.indexedDB = idb;
 Object.defineProperty(globalThis.navigator, 'locks', { value: fakeLocks(), configurable: true });
 
-const { indexedDbTransitKeyStore: store } = await import('../dist/crypto/transit-key-stores.js');
-const { TransitKeyUnavailableError } = await import('../dist/crypto/keyring.js');
+const { indexedDbTransitKeyStore: store } = await import('../dist/transit-key-stores.js');
+const { TransitKeyUnavailableError } = await import('../dist/keyring.js');
 
 test('each scope has its own pair, kept across calls', async () => {
   await store.clear();

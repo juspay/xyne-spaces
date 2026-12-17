@@ -11,7 +11,7 @@ import { getTrustedOriginalHost, type UrlRequest } from '@/utils/publicUrls';
 import * as Y from 'yjs';
 import { ysweetCloseSessions, ysweetGetAsUpdate, ysweetGetClientToken } from '@/utils/ysweetUtils';
 import { canvasKeyOrgId, keyNewCanvas, readCanvasRowForWrite } from '@/utils/canvasContentWriter';
-import type { CanvasMigratingMarker } from '@xyne/shared/crypto/canvasBlob';
+import type { CanvasMigratingMarker } from '@xyne/crypto/canvasBlob';
 import { deleteCreatedCanvas, isCanvasRevConflict, writeCanvasRowContent } from '@/bypassAcl/ysweetServices';
 import { canvasContentRev, isCanvasMigrating } from '@xyne/shared/zero/mutators';
 import { LAST_WORKSPACE_COOKIE, workspaceTokenCookieName } from '@/services/accessTokenService';

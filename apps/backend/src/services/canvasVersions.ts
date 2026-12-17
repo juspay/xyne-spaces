@@ -1,5 +1,5 @@
 import { Prisma } from '@prisma/client';
-import { isEncryptedBlob } from '@xyne/shared/crypto/canvasBlob';
+import { isEncryptedBlob } from '@xyne/crypto/canvasBlob';
 import { versionObjectsOn } from '@/services/canvasVersionStore';
 import { DatabaseClient } from '@/database/client';
 import type { DbTx } from '@/database/db';

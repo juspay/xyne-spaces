@@ -1,10 +1,9 @@
 import type { TransitKeyring } from './keyring.js';
 import { decryptField, encryptField, isTransitCiphertextValue } from './field-decrypt.js';
-import { getCryptoLogger } from './crypto-logger.js';
+import { CryptoEvent as LogEvent, getCryptoLogger } from './crypto-logger.js';
 import { getClientManifest } from './client-manifest.js';
 import type { ClientManifestRule } from './client-manifest.js';
 import { encryptBodyWithRule, findMutatorRule } from './manifest-encrypt.js';
-import { Event as LogEvent } from '../logger/events.js';
 
 /**
  * Decrypt-on-ingest for Zero's sync socket.

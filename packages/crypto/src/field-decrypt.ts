@@ -1,5 +1,4 @@
-import { Event } from '../logger/events.js';
-import { getCryptoLogger } from './crypto-logger.js';
+import { CryptoEvent as Event, getCryptoLogger } from './crypto-logger.js';
 import { parseTransitKeyId, toBase64, type TransitKeyring } from './keyring.js';
 import { getTransitPlatform } from './transit-platform.js';
 

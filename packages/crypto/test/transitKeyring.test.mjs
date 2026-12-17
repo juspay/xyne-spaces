@@ -7,7 +7,7 @@ import {
   isTransitKeyScope,
   parseTransitKeyId,
   transitKeyId,
-} from '../dist/crypto/keyring.js';
+} from '../dist/keyring.js';
 
 const ECDH = { name: 'ECDH', namedCurve: 'P-256' };
 

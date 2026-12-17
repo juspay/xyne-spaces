@@ -3,7 +3,7 @@
 // The backend serves and stores ciphertext only. There is no decrypt route.
 import { createDecipheriv, createECDH, hkdfSync } from "node:crypto";
 import * as Y from "yjs";
-import { openCanvasContentKeys, type CanvasContentKeys } from "@xyne/shared/crypto/canvasKeys";
+import { openCanvasContentKeys, type CanvasContentKeys } from "@xyne/crypto/canvasKeys";
 import {
   isCanvasChunk,
   isEncryptedBlob,
@@ -13,8 +13,8 @@ import {
   stateHash,
   type CanvasBlob,
   type CanvasDbContent,
-} from "@xyne/shared/crypto/canvasBlob";
-import { makeCanvasContentCipher } from "@xyne/shared/crypto/canvasContentCipher";
+} from "@xyne/crypto/canvasBlob";
+import { makeCanvasContentCipher } from "@xyne/crypto/canvasContentCipher";
 import { CONFIG } from "../config.js";
 import { HttpError } from "../lib/http.js";
 import { internalFetch } from "../lib/safe-fetch.js";

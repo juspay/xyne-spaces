@@ -1,5 +1,5 @@
-import type { CanvasBlob } from '@xyne/shared/crypto/canvasBlob';
-import { isEncryptedBlob } from '@xyne/shared/crypto/canvasBlob';
+import type { CanvasBlob } from '@xyne/crypto/canvasBlob';
+import { isEncryptedBlob } from '@xyne/crypto/canvasBlob';
 import { config } from '@/config/env';
 import { getStorageService } from '@/services/storage/storageServiceFactory';
 import { getEncryptionProvider } from '@/services/encryption';
