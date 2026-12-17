@@ -3,6 +3,7 @@ import type { repositories } from '@/database/repositories';
 import { logger } from '@/utils/logger';
 import { AppIncomingWebhookType } from '@xyne/shared';
 import { assertWebhookUrlSafe, safeWebhookFetch, SsrfBlockedError } from '@/utils/ssrfGuard';
+import { isEgressGatewayOn, sendExternal } from '@/services/encryption/egress';
 
 type IncomingWebhookType = AppIncomingWebhookType;
 type StoredIncomingWebhook = Prisma.AppIncomingWebhookGetPayload<{}>;
@@ -101,14 +102,19 @@ class IncomingWebhookController {
     }
 
     try {
-      // Pin the connection to the address just validated (rebinding-safe).
-      const response = await safeWebhookFetch(subscribeUrl, {
-        method: 'GET',
-        // A redirect would take this somewhere we never intended, so treat one
-        // as a failure rather than following it.
-        redirect: 'manual',
-        signal: AbortSignal.timeout(15_000),
-      });
+      // Only the status is read. An https URL goes out through the egress gateway (its answer comes
+      // back encrypted, unread); an http one, which the gateway never calls, stays direct.
+      const viaGateway = isEgressGatewayOn() && new URL(subscribeUrl).protocol === 'https:';
+      const response = viaGateway
+        ? await sendExternal({
+            direct: { url: subscribeUrl, method: 'GET' },
+            body: {}, // a GET carries none; the seal takes JSON
+            timeoutMs: 15_000,
+            operation: 'sns-subscription-confirm',
+          })
+        : // Pin the connection to the address just validated (rebinding-safe). A redirect would
+          // take this somewhere we never intended, so treat one as a failure rather than following it.
+          await safeWebhookFetch(subscribeUrl, { method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(15_000) });
 
       if (response.status === 200) {
         logger.info('[Incoming-Webhook] SNS subscription confirmed');
