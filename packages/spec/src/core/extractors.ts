@@ -56,6 +56,7 @@ export const EXTRACTORS = [
   'threadTypeCitations',
   'duplicateVerdict',
   'messageRef',
+  'chosenId',
 ] as const;
 export type ExtractorName = (typeof EXTRACTORS)[number];
 
@@ -196,6 +197,8 @@ export interface ExtractorOutput {
   duplicateVerdict: { isDuplicate: boolean; duplicateTicketId: string | null; confidence: number } | null;
   /** A mail service's message or conversation reference (Microsoft Graph ids, `<…@…>` message ids); null when it is not one. */
   messageRef: string | null;
+  /** A model's pick among candidates the backend sent (`{ "id": … }`): the id when id-shaped, else null. */
+  chosenId: string | null;
 }
 
 /**
@@ -285,6 +288,7 @@ export const fieldFactsSchema: z.ZodType<FieldFacts> = z.object({
   threadTypeCitations: z.array(z.object({ name: z.string(), sourceMessageIds: z.array(z.string()) })).nullable().optional(),
   duplicateVerdict: z.object({ isDuplicate: z.boolean(), duplicateTicketId: z.string().nullable(), confidence: z.number() }).nullable().optional(),
   messageRef: z.string().nullable().optional(),
+  chosenId: z.string().nullable().optional(),
 });
 
 export const derivedFactsSchema: z.ZodType<DerivedFacts> = z.object({
