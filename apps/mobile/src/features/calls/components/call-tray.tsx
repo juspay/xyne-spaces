@@ -55,6 +55,8 @@ type CallTrayProps = {
   onOpenChange: (open: boolean) => void;
 };
 
+const DARK_BACKDROP_OPACITY = 0.6;
+
 /**
  * A live or scheduled call, in a tray from the Calls screen: when, how it
  * repeats, who's invited, and what can be done with it. Join, Message and
@@ -71,7 +73,11 @@ export function CallTray({ call, open, onOpenChange }: CallTrayProps): ReactElem
 
   return (
     <Tray.Root open={open} onOpenChange={onOpenChange} defaultView={DETAILS_VIEW}>
-      <Tray.Content backgroundColor={pageColor}>
+      <Tray.Content
+        backgroundColor={pageColor}
+        // A dark page is near black, so the usual dimming barely shows and the tray blends into it.
+        {...(isDark ? { backdropOpacity: DARK_BACKDROP_OPACITY } : {})}
+      >
         {/* Mounted per open, so a cancel left half-way doesn't greet the next call. */}
         {open && call ? <CallTrayViews call={call} /> : null}
       </Tray.Content>
