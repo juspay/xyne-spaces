@@ -209,7 +209,9 @@ The web application: a static bundle served by nginx.
 
 **Secrets.** None (`secretEnv: {}`).
 
-**Environment.** `ENABLE_MIGRATION: "false"` is the only runtime variable: `"true"` makes nginx
+**Environment.** None at run time. The image is distroless (no shell), so the `/migration/`
+proxy is chosen by config file, not by a variable: it answers 404 by default, and
+`args: ["nginx", "-c", "/etc/nginx/nginx-migration.conf", "-g", "daemon off;"]` makes nginx
 proxy `/migration/` to the hard-coded upstream `http://migration`. Every `VITE_*` setting is baked
 into the bundle at image build time; setting one in `env` has no effect - rebuild the image with
 the matching build argument. The bundle derives the API and Zero URLs from the host that serves
@@ -569,7 +571,7 @@ The agent auth UI, a static bundle served by nginx under `/claw/`, proxying `/cl
 256 MiB, limit 512 MiB.
 
 **Security.** nginx binds :80 as non-root, so `NET_BIND_SERVICE` is added and everything else
-dropped. `runAsUser: 101` / `fsGroup: 101` is the `nginx` user of the image's base.
+dropped. `runAsUser: 101` / `fsGroup: 101` is the uid the image runs as.
 
 **Talks to.** `xyne-claw-auth` only.
 

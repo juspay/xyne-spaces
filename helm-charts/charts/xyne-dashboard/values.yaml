@@ -25,6 +25,10 @@ strategy:
     maxUnavailable: 0
 
 command: []
+# The image starts nginx with the config that answers 404 on /migration/. To
+# proxy /migration/ to http://migration, start it with the other config the
+# image ships:
+#   args: ["nginx", "-c", "/etc/nginx/nginx-migration.conf", "-g", "daemon off;"]
 args: []
 
 containerPorts:
@@ -44,8 +48,7 @@ service:
       port: 8080
       targetPort: http
 
-env:
-  ENABLE_MIGRATION: "false"
+env: {}
 
 secretEnv: {}
 

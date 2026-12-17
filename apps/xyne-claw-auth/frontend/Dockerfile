@@ -15,49 +15,54 @@ COPY apps/xyne-claw-auth/frontend/tsconfig.json apps/xyne-claw-auth/frontend/vit
 COPY apps/xyne-claw-auth/frontend/src ./src
 RUN npm run build
 
-FROM public.ecr.aws/docker/library/nginx:stable-alpine AS runner
+# --- nginx -------------------------------------------------------------------
+# nginx.org's Debian 13 package. Only the binary, mime.types and the two shared
+# libraries distroless lacks (pcre2, libcrypt) leave this stage, with their dpkg
+# entries so image scanners can see them.
+FROM public.ecr.aws/docker/library/nginx:1.30.7-trixie@sha256:7fad6c0dff97965adbddf28027d934b111fc0221a554315dc274712f3fba24d3 AS nginx
+RUN set -eu; \
+    mkdir -p /out/var/lib/dpkg/status.d /out/etc/nginx; \
+    for pkg in libcrypt1:libcrypt.so.1 libpcre2-8-0:libpcre2-8.so.0; do \
+      so="${pkg#*:}"; pkg="${pkg%%:*}"; \
+      p="$(ldd /usr/sbin/nginx | awk -v so="$so" '$1 == so { print $3 }')"; \
+      [ -n "$p" ] || { echo "nginx does not link $so" >&2; exit 1; }; \
+      d="/out$(dirname "$(readlink -f "$p")")"; mkdir -p "$d"; cp -L "$p" "$d/$so"; \
+      dpkg-query -s "$pkg" > "/out/var/lib/dpkg/status.d/$pkg"; \
+    done; \
+    dpkg-query -s nginx > /out/var/lib/dpkg/status.d/nginx; \
+    cp /etc/nginx/mime.types /out/etc/nginx/mime.types; \
+    # nginx's built-in log paths, pointed at the container's output as in the nginx image.
+    mkdir -p /out/var/log/nginx; \
+    ln -s /dev/stderr /out/var/log/nginx/error.log; \
+    ln -s /dev/stdout /out/var/log/nginx/access.log
 
-RUN rm /etc/nginx/conf.d/default.conf
+# --- runtime -----------------------------------------------------------------
+# Distroless: no shell, package manager or coreutils. Everything is root-owned
+# and read-only to nginx, which writes only under /tmp (pid file, temp paths)
+# and logs to stdout/stderr.
+FROM gcr.io/distroless/base-debian13:nonroot@sha256:90ec1ffea069bc956aefca8e868eaf22db7126950e25fc63913c07a5c518ec75 AS runner
+COPY --from=nginx /out/ /
+COPY --from=nginx /usr/sbin/nginx /usr/sbin/nginx
+# The site is conf.d/default.conf, as in the nginx image, so a deployment can
+# mount its own conf.d in its place.
+COPY apps/xyne-claw-auth/frontend/nginx.conf /etc/nginx/nginx.conf
+COPY apps/xyne-claw-auth/frontend/nginx-default.conf /etc/nginx/conf.d/default.conf
 
 # Assets are built with /claw/ base path, serve from /claw/
-RUN mkdir -p /usr/share/nginx/html/claw
 COPY --from=builder /repo/apps/xyne-claw-auth/frontend/dist /usr/share/nginx/html/claw
 
-RUN printf 'server {\n\
-    listen 80;\n\
-    root /usr/share/nginx/html;\n\
-    index index.html;\n\
-\n\
-    client_max_body_size 50m;\n\
-    client_body_timeout 60s;\n\
-\n\
-    location /claw/api/v1 {\n\
-        proxy_pass http://xyne-claw-auth:3003;\n\
-        proxy_http_version 1.1;\n\
-        proxy_set_header Upgrade $http_upgrade;\n\
-        proxy_set_header Connection "upgrade";\n\
-        proxy_set_header Host $host;\n\
-        proxy_set_header X-Real-IP $remote_addr;\n\
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n\
-        proxy_set_header X-Forwarded-Proto $scheme;\n\
-    }\n\
-\n\
-    location /claw/ {\n\
-        try_files $uri $uri/ /claw/index.html;\n\
-    }\n\
-}\n' > /etc/nginx/conf.d/default.conf
+# Fails the build if nginx cannot load its libraries.
+RUN ["/usr/sbin/nginx", "-V"]
 
-# Run as the image's built-in non-root "nginx" user. The master no longer runs as
-# root, so the pid file and the dirs nginx writes at runtime are relocated/owned
-# accordingly. The port stays 80 (no Service targetPort change); binding a
-# privileged port as non-root requires NET_BIND_SERVICE, which the pod's
+# The port stays 80 (no Service targetPort change); binding a privileged port as
+# non-root requires NET_BIND_SERVICE, which the pod's
 # securityContext.capabilities must add (add: ["NET_BIND_SERVICE"]) in the deploy
 # manifest — otherwise nginx fails to bind on startup.
-RUN sed -i 's|pid .*nginx.pid;|pid /tmp/nginx.pid;|' /etc/nginx/nginx.conf \
-    && chown -R nginx:nginx /usr/share/nginx/html /var/cache/nginx /etc/nginx/conf.d
-
 EXPOSE 80
 
-USER nginx
+# Matches the chart's runAsUser (the uid of the old image's "nginx" user).
+USER 101:101
 
+# No entrypoint, as in the nginx image, so a deployment that sets its own
+# arguments ("nginx", "-g", "daemon off;") keeps working.
 CMD ["nginx", "-g", "daemon off;"]

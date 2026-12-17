@@ -113,42 +113,62 @@ FROM scratch AS bundle
 COPY --from=builder /repo/apps/dashboard/dist /
 COPY --from=builder /repo/apps/dashboard/releases /releases
 
-# ---------------------------------------------------------------------------
-# Production image — hardened, non-root nginx.
-#
-# Hardening vs the old `nginx:alpine` stage:
-#   - Base is nginxinc/nginx-unprivileged: the master process runs as the nginx
-#     user (uid 101) by default — no root, no manual user creation.
-#   - nodejs + npm REMOVED. 
-#   - Base pinned to a minor tag for reproducibility.
-FROM nginxinc/nginx-unprivileged:1.27-alpine AS runner
+# --- nginx -------------------------------------------------------------------
+# nginx.org's Debian 13 package. Only the binary, mime.types, the config and the
+# two shared libraries distroless lacks (pcre2, libcrypt) leave this stage, with
+# their dpkg entries so image scanners can see them.
+FROM nginx:1.30.7-trixie@sha256:7fad6c0dff97965adbddf28027d934b111fc0221a554315dc274712f3fba24d3 AS nginx
+RUN set -eu; \
+    mkdir -p /out/var/lib/dpkg/status.d /out/etc/nginx; \
+    for pkg in libcrypt1:libcrypt.so.1 libpcre2-8-0:libpcre2-8.so.0; do \
+      so="${pkg#*:}"; pkg="${pkg%%:*}"; \
+      p="$(ldd /usr/sbin/nginx | awk -v so="$so" '$1 == so { print $3 }')"; \
+      [ -n "$p" ] || { echo "nginx does not link $so" >&2; exit 1; }; \
+      d="/out$(dirname "$(readlink -f "$p")")"; mkdir -p "$d"; cp -L "$p" "$d/$so"; \
+      dpkg-query -s "$pkg" > "/out/var/lib/dpkg/status.d/$pkg"; \
+    done; \
+    dpkg-query -s nginx > /out/var/lib/dpkg/status.d/nginx; \
+    cp /etc/nginx/mime.types /out/etc/nginx/mime.types; \
+    # nginx's built-in log paths, pointed at the container's output as in the nginx image.
+    mkdir -p /out/var/log/nginx; \
+    ln -s /dev/stderr /out/var/log/nginx/error.log; \
+    ln -s /dev/stdout /out/var/log/nginx/access.log
 
-# The pinned base can ship outdated Alpine packages (libssl3/libcrypto3/curl/
-# libexpat/libpng/libxml2/zlib/…), which is the ENTIRE CVE surface of this image
-# (no node_modules in the runtime). Upgrade them to the latest patched versions
-# to clear those base CVEs. apk needs root; the base runs as uid 101, so switch
-# up for the upgrade and back down.
-USER root
-RUN apk upgrade --no-cache
-USER 101
+# nginx.conf is a template with one variable, ${ENABLE_MIGRATION}. There is no
+# shell at run time to substitute it, so both values are rendered here (nginx's
+# own $variables are left untouched by the explicit envsubst arg) and checked:
+#   nginx.conf            /migration/ returns 404 (the default)
+#   nginx-migration.conf  /migration/ is proxied to http://migration
+COPY apps/dashboard/nginx.conf /tmp/nginx.conf.template
+COPY apps/dashboard/nginx-security-headers.conf /out/etc/nginx/security-headers.conf
+RUN set -eu; \
+    ENABLE_MIGRATION=false envsubst '${ENABLE_MIGRATION}' < /tmp/nginx.conf.template > /out/etc/nginx/nginx.conf; \
+    ENABLE_MIGRATION=true  envsubst '${ENABLE_MIGRATION}' < /tmp/nginx.conf.template > /out/etc/nginx/nginx-migration.conf; \
+    cp /out/etc/nginx/security-headers.conf /etc/nginx/; \
+    nginx -t -c /out/etc/nginx/nginx.conf; \
+    nginx -t -c /out/etc/nginx/nginx-migration.conf
 
-# Static assets + Electron OTA releases. Read-only — the uid-101 worker only
-# needs read access, which the default root-owned, world-readable copy provides.
+# --- runtime -----------------------------------------------------------------
+# Distroless: no shell, package manager or coreutils. Everything is root-owned
+# and read-only to nginx, which writes only under /tmp (pid file, logs, temp
+# paths).
+FROM gcr.io/distroless/base-debian13:nonroot@sha256:90ec1ffea069bc956aefca8e868eaf22db7126950e25fc63913c07a5c518ec75 AS runner
+COPY --from=nginx /out/ /
+COPY --from=nginx /usr/sbin/nginx /usr/sbin/nginx
+
+# Static assets + Electron OTA releases.
 COPY --from=builder /repo/apps/dashboard/dist /usr/share/nginx/html
 COPY --from=builder /repo/apps/dashboard/releases /usr/share/nginx/html/releases
 
-# nginx.conf as a template; ONLY ${ENABLE_MIGRATION} is substituted at startup
-# (nginx's own $variables are left untouched by the explicit envsubst arg).
-COPY apps/dashboard/nginx.conf /etc/nginx/nginx.conf.template
-COPY apps/dashboard/nginx-security-headers.conf /etc/nginx/security-headers.conf
+# Fails the build if nginx cannot load its libraries.
+RUN ["/usr/sbin/nginx", "-V"]
 
-# Migration feature flag (nginx.conf proxies /migration/ only when true).
-ENV ENABLE_MIGRATION=false
+# The uid of the old image's "nginx" user; the image runs as any uid.
+USER 101:101
 
 EXPOSE 8080
 
-# uid 101 can't write /etc/nginx, so render the config into /tmp (writable) and
-# run from there. ENTRYPOINT cleared so only this renders+runs (we do envsubst
-# ourselves rather than via the base image's template entrypoint).
-ENTRYPOINT []
-CMD ["/bin/sh", "-c", "envsubst '${ENABLE_MIGRATION}' < /etc/nginx/nginx.conf.template > /tmp/nginx.conf && exec nginx -c /tmp/nginx.conf -g 'daemon off;'"]
+# No entrypoint, as in the nginx image. The migration proxy is chosen by config
+# file, not by environment: to turn it on, run
+#   nginx -c /etc/nginx/nginx-migration.conf -g "daemon off;"
+CMD ["nginx", "-g", "daemon off;"]
