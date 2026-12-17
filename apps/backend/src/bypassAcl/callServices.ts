@@ -9,6 +9,19 @@ import type { CallTranscriptionService } from '@/services/ozonetel/callTranscrip
 import { config } from '@/config/env';
 import { getStorageService } from '@/services/storage';
 import { asService, rawQuery } from './base';
+import { resolveWorkspaceIdFromModel } from './tenantUtils';
+
+/**
+ * The call an internal caller with a cross-tenant key names by its external id, read in the call's
+ * own workspace as `actor`. Only its workspaceId is read unscoped; null when there is no such call.
+ */
+export async function findCallInItsWorkspace(externalId: string, actor: string, reason: string) {
+  const workspaceId = await resolveWorkspaceIdFromModel(db, 'call', { externalId }).catch(() => null);
+  if (!workspaceId) return null;
+  return asService(['Call'], reason, actor, workspaceId, async () =>
+    await DatabaseClient.getInstance().call.findUnique({ where: { externalId } }),
+  );
+}
 
 /**
  * Relocated from callCalendarPushService.ts's syncCallToGoogleCalendar. Background push job →
