@@ -271,6 +271,7 @@ const NoOrganizationAccessScreen = lazy(
   () => import('./NoOrganizationAccessScreen/NoOrganizationAccessScreen'),
 );
 const SystemPalette = lazy(() => import('./SystemPalette/SystemPalette'));
+const ComponentsPlayground = lazy(() => import('./ComponentsPlayground/ComponentsPlayground'));
 const DashboardCreation = lazy(() => import('./DashboardCreation/DashboardCreation'));
 const QueryDashboardScreen = lazy(
   () => import('../components/AnalyticsDashboard/QueryDashboardScreen'),
@@ -2282,6 +2283,10 @@ export const router = createBrowserRouter([
       {
         path: '/system',
         element: <SystemPalette />,
+      },
+      {
+        path: '/components-playground',
+        element: <ComponentsPlayground />,
       },
     ],
   },
