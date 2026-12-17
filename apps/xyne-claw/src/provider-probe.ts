@@ -22,6 +22,7 @@ import { isQuotaExhaustedError, isTransientProviderError } from "./agent.js";
 import { createHash } from "node:crypto";
 import { createLogger } from "./logger.js";
 import { recordChatCompletion } from "./llm-usage.js";
+import { connectionFetch, SafeFetchError } from "xyne-claw-shared/mcp/safe-fetch";
 
 const log = createLogger("provider-probe");
 
@@ -129,7 +130,8 @@ export async function probeProvider(input: ProbeInput): Promise<ProbeResult> {
   let result: ProbeResult;
   try {
     const startedAt = Date.now();
-    const res = await fetch(target.url, {
+    // The configured gateway as configured; any other base URL must be a public https address.
+    const res = await connectionFetch(target.url, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${target.apiKey}`,
@@ -144,7 +146,7 @@ export async function probeProvider(input: ProbeInput): Promise<ProbeResult> {
         temperature: 0,
       }),
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
-    });
+    }, { trusted: [LITELLM.url] });
     if (res.ok) {
       const usageBody = await Promise.resolve(res).then((r) => r.json()).catch(() => null);
       recordChatCompletion("probe", target.model, usageBody, { startedAt, ...(input.providerConfig?.apiKey ? { provider: input.provider, billing: "api_key" } : {}) });
@@ -152,9 +154,14 @@ export async function probeProvider(input: ProbeInput): Promise<ProbeResult> {
     const body = res.ok ? "" : (await res.text().catch(() => "")).slice(0, 300);
     result = classify(res.status, body);
   } catch (err) {
-    // A timeout / socket error IS a capacity/transient signal here — keep polling.
-    const msg = err instanceof Error ? err.message : String(err);
-    result = { state: "capacity", detail: `probe request failed: ${msg.slice(0, 160)}` };
+    if (err instanceof SafeFetchError && err.code !== "dns") {
+      // A base URL the probe may not call stays that way; waiting won't change it.
+      result = { state: "permanent", detail: `probe target not allowed (${err.code})` };
+    } else {
+      // A timeout / socket error IS a capacity/transient signal here — keep polling.
+      const msg = err instanceof Error ? err.message : String(err);
+      result = { state: "capacity", detail: `probe request failed: ${msg.slice(0, 160)}` };
+    }
   }
 
   probeCache.set(cacheKey, { at: now, result });
