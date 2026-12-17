@@ -1,10 +1,11 @@
 import { BoardType } from '@xyne/shared';
-import { type UnreadableString } from '@xyne/spec';
+import { type UnreadableString, joinTextTemplate } from '@xyne/spec';
 import { v4 as uuidv4, v5 as uuidv5 } from 'uuid';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { createSubTicketTx } from '@/bypassAcl/transactions/subTicketService';
 import { createFlowSubTicketMappingsTx } from '@/bypassAcl/transactions/subTicketService';
+import { composeSafe } from '@/services/encryption/sealedBuilder';
 
 export interface CreateSubTicketInput {
   parentTicketId: string;
@@ -42,7 +43,21 @@ export async function createSubTicket(
     throw new Error(`Parent ticket "${input.parentTicketId}" not found`);
   }
 
-  await createSubTicketTx(subTicketId, input, parent, now, mappingId);
+  // The parent's timeline line (Message.content is sealed), built by the encryption service as
+  // the backend builds an activity line (joinText), before the transaction opens: it is stored as
+  // it is and never sent to batch-encrypt.
+  const displayId = input.subTicketXyneId ?? subTicketId.slice(0, 8).toUpperCase();
+  let timelineLine: UnreadableString | null = null;
+  if (parent.conversationId) {
+    const composed = await composeSafe(
+      { template: joinTextTemplate, inputs: { parts: [`Subticket ${displayId} created: ${input.title}`] } },
+      { workspaceId: parent.workspaceId },
+    );
+    if (composed.unchanged) throw new Error('subTicketService: the encryption service built no timeline line');
+    timelineLine = composed.value;
+  }
+
+  await createSubTicketTx(subTicketId, input, parent, now, mappingId, timelineLine);
 
   logger.info(
     `[subTicketService] created subTicket=${subTicketId} parent=${parent.id} mapping=${mappingId}`,

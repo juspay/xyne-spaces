@@ -7,8 +7,9 @@ import { syncConversationSubTicketsMd, linkSubTicketConversationToParent } from 
 import { ActivityType, MessageType } from '@xyne/shared';
 import { v5 as uuidv5 } from 'uuid';
 import type { DbTx } from '@/database/db';
+import type { UnreadableString } from '@xyne/spec';
 
-export function createSubTicketTx(subTicketId: string, input: CreateSubTicketInput, parent: any, now: Date, mappingId: string) {
+export function createSubTicketTx(subTicketId: string, input: CreateSubTicketInput, parent: any, now: Date, mappingId: string, timelineLine: UnreadableString | null) {
   return transaction(['SubTicket', 'TicketSubTicketMapping'], 'createSubTicket: the sub-ticket row and its parent mapping must commit together; tx is not ACL-wrapped', db, async (tx: DbTx) => {
     await tx.subTicket.create({
       data: {
@@ -35,7 +36,6 @@ export function createSubTicketTx(subTicketId: string, input: CreateSubTicketInp
       await linkSubTicketConversationToParent(tx, input.mappedTicketId, parent.id);
     }
 
-    const displayId = input.subTicketXyneId ?? subTicketId.slice(0, 8).toUpperCase();
     await recordTicketTimelineEvent(
       {
         activity: {
@@ -50,11 +50,12 @@ export function createSubTicketTx(subTicketId: string, input: CreateSubTicketInp
           },
           timestamp: now,
         },
-        message: parent.conversationId
+        // The line is built sealed by createSubTicket (compose), stored as it is.
+        message: parent.conversationId && timelineLine
           ? {
               conversationId: parent.conversationId,
               senderId: input.createdBy,
-              content: `Subticket ${displayId} created: ${input.title}`,
+              content: timelineLine,
               activityType: ActivityType.SUBTICKET_CREATED,
               workspaceId: parent.workspaceId,
               createdAt: now,

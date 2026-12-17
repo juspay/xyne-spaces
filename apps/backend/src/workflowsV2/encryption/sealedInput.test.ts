@@ -9,6 +9,9 @@ jest.mock(
 );
 const composeSafe = jest.fn();
 jest.mock('@/services/encryption/sealedBuilder', () => ({ composeSafe: (...args: unknown[]) => composeSafe(...args) }));
+// The worker's lane: plain text is sealed through transform-request there (never batch-encrypt).
+const sealWorkspaceText = jest.fn();
+jest.mock('./workflowTransit', () => ({ sealWorkspaceText: (...args: unknown[]) => sealWorkspaceText(...args) }));
 
 import { UnreadableString, openForEncryptionService, workflowTextTemplate } from '@xyne/spec';
 import { sealedText, sealedTextField } from './sealedInput';
@@ -16,7 +19,11 @@ import { sealedText, sealedTextField } from './sealedInput';
 const CT = 'ENC:v1|dekA|c2VhbGVk';
 const opts = { workspaceId: 'ws1', field: 'content' };
 
-beforeEach(() => composeSafe.mockReset());
+beforeEach(() => {
+  composeSafe.mockReset();
+  sealWorkspaceText.mockReset();
+  sealWorkspaceText.mockImplementation(async (text: string) => text);
+});
 
 describe('sealedText', () => {
   it('wraps stored ciphertext without reading it', async () => {
@@ -26,8 +33,17 @@ describe('sealedText', () => {
     expect(composeSafe).not.toHaveBeenCalled();
   });
 
-  it('keeps plain text as it is (a definition saved before sealing)', async () => {
-    await expect(sealedText('Deploy done', opts)).resolves.toBe('Deploy done');
+  it('seals plain text (a definition saved before sealing) on the worker lane, trimmed when asked', async () => {
+    const sealed = UnreadableString.make('ENC:v1|dekA|cGxhaW4=');
+    sealWorkspaceText.mockResolvedValue(sealed);
+    await expect(sealedText('  Deploy done ', { ...opts, trim: true })).resolves.toBe(sealed);
+    expect(sealWorkspaceText).toHaveBeenCalledWith('Deploy done', 'ws1');
+    expect(composeSafe).not.toHaveBeenCalled();
+  });
+
+  it('keeps empty text as it is: nothing to seal', async () => {
+    await expect(sealedText('   ', { ...opts, trim: true })).resolves.toBe('');
+    expect(sealWorkspaceText).not.toHaveBeenCalled();
   });
 
   it('passes an UnreadableString through', async () => {

@@ -56,7 +56,7 @@ export class CreateCanvasStep extends BaseActionStep<typeof CreateCanvasConfigSc
   async execute(config: CreateCanvasConfig, ctx: StepExecutionContext): Promise<CreateCanvasOutput> {
     const workspaceId = workspaceOf(ctx, this.type);
     const createdBy = await actorOf(ctx, this.type);
-    const held = await sealedText(config.title, { workspaceId, field: 'title' });
+    const held = await sealedText(config.title, { workspaceId, field: 'title', trim: true });
     const title = typeof held === 'string' ? held.trim() : held;
     const markdown = String(config.content ?? '');
     const channelId = typeof config.channelId === 'string' && config.channelId.trim() ? config.channelId.trim() : null;

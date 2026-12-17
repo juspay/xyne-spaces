@@ -20,6 +20,7 @@ import { z } from 'zod/v3';
 import { variableRef } from '@xyne/workflow-sdk';
 import { UnreadableString, workflowTextTemplate } from '@xyne/spec';
 import { composeSafe } from '@/services/encryption/sealedBuilder';
+import { sealWorkspaceText } from './workflowTransit';
 
 /** Storage ciphertext under a DEK; transit ciphertext (`tk-…`) is not something a definition holds. */
 const STORAGE_CIPHERTEXT = /^ENC:v1\|(?!tk-)[^|]+\|/;
@@ -68,16 +69,22 @@ function composeValue(value: unknown): UnreadableString | string | null {
 }
 
 /**
- * The text for `input` as the step stores or sends it: an `UnreadableString` when it is sealed (or
- * built from sealed text), the plain string when the definition holds plain text.
+ * The text for `input` as the step stores or sends it, always sealed in the worker: an
+ * `UnreadableString` when it is sealed or built from sealed text (compose), and plain text (a
+ * definition saved before sealing) sealed on the worker's lane (transform-request), so the database
+ * layer never sends it to batch-encrypt. `trim` trims plain text before it is sealed. Outside the
+ * worker's lane (encryption off) plain text comes back as it is.
  */
 export async function sealedText(
   input: unknown,
-  options: { workspaceId: string; field: string },
+  options: { workspaceId: string; field: string; trim?: boolean },
 ): Promise<UnreadableString | string> {
   if (input instanceof UnreadableString) return input;
   if (isStorageCiphertext(input)) return UnreadableString.make(input);
-  if (typeof input === 'string') return input;
+  if (typeof input === 'string') {
+    const text = options.trim ? input.trim() : input;
+    return text === '' ? text : sealWorkspaceText(text, options.workspaceId);
+  }
   if (isWorkflowText(input)) {
     const result = await composeSafe(
       {

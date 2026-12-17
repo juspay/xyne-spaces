@@ -1,9 +1,9 @@
 /**
  * The workflow worker's own transit lane to the encryption service.
  *
- * The worker runs every job under DEK passthrough, so stored workspace data reaches it as
- * storage ciphertext (`ENC:v1|<dekId>|…`): the Prisma extension never decrypts it through
- * `batch-decrypt`, and the worker never opens content: steps carry it sealed and hand any text work
+ * Stored workspace data reaches the worker as storage ciphertext (`ENC:v1|<dekId>|…`): the Prisma
+ * extension opens only the plaintext-list columns (PLAINTEXT_COLUMNS), as it does in every backend
+ * process, and every sealed column is read as an UnreadableString. The worker never opens content: steps carry it sealed and hand any text work
  * to the encryption service (sealedInput.ts). Saved run data (context, step rows) is read as
  * stored, never opened. Only the secrets vault opens a value here: `openForWorkflow` sends the ciphertext to
  * `transform-response` as the `workflow` proxy client. The encryption service opens the DEK and
@@ -11,11 +11,12 @@
  * server key and the worker's pinned public key (PROXY_WORKFLOW_CLIENT_KEYS). Only this process,
  * which holds the private half, can open that answer: ENC_S2S_KEY alone reads nothing.
  *
- * Writes never leave as plaintext either. Inside a job the provider's `encryptBatch` (every write
- * the database layer encrypts, in any service a step calls) hands its values to `sealForWorkflow`:
- * each is encrypted here to the encryption service's proxy lane key and sent to
- * `transform-request` (the `workflow` manifest's `workflow.seal` rule), which answers with
- * workspace-DEK ciphertext to store. Nothing goes to `batch-encrypt`.
+ * Writes never leave as plaintext either, and the provider's `encryptBatch` / `decryptBatch` are
+ * not changed for it: a step hands the database layer only sealed values (UnreadableString), which
+ * it writes as they are. Text the author wrote is filled in by compose (sealedInput.ts); text a step
+ * has in plain (a definition saved before sealing) is sealed with `sealWorkspaceText`: encrypted
+ * here to the encryption service's proxy lane key and sent to `transform-request` (the `workflow`
+ * manifest's `workflow.seal` rule), which answers with workspace-DEK ciphertext to store.
  *
  * The secrets vault uses the same lane in this process (services/secretsVault/genericEncryptionAdapter.ts):
  * a secret is opened with `openStoredValue` and sealed with `sealForWorkflow`, never through
@@ -29,8 +30,6 @@ import { UnreadableString, openForEncryptionService } from '@xyne/spec';
 import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption/provider';
 import type { TransitCaller } from '@/services/encryption/types';
-import { runSealedOnly, runWithDekPassthrough } from '@/services/encryption/dekPassthrough';
-import { runWithSealedWrites } from '@/services/encryption/sealedWrites';
 import type { EncryptBatchItem } from '@/services/encryption/types';
 
 const TRANSIT_INFO = 'transit/v1';
@@ -172,8 +171,8 @@ export function isStorageCiphertext(value: unknown): value is string {
 }
 
 /**
- * The stored value a sealed read holds. Under DEK passthrough the database layer still hands a
- * sealed column out as an UnreadableString, holding the storage ciphertext; it goes to the
+ * The stored value a sealed read holds. The database layer hands a sealed column out as an
+ * UnreadableString, holding the storage ciphertext; it goes to the
  * encryption service as it is (door 4), and only its answer, encrypted to this worker, is opened.
  */
 function storedOf(value: unknown): string | null {
@@ -223,6 +222,17 @@ export async function openForWorkflow<T>(value: T): Promise<T> {
     opened.set(original, openTransitValue(answer));
   });
   return replace(value, opened) as T;
+}
+
+/**
+ * Plain workspace text a step writes, sealed on this lane (transform-request) and held as an
+ * UnreadableString, so the database layer stores it as it is and never calls batch-encrypt. Outside
+ * the worker's lane (encryption off), the text comes back as it is.
+ */
+export async function sealWorkspaceText(text: string, workspaceId: string): Promise<string | UnreadableString> {
+  if (!active) return text;
+  const [sealed] = await sealForWorkflow([{ value: text, entityId: workspaceId, entityType: 'WORKSPACE' }]);
+  return UnreadableString.make(sealed);
 }
 
 /** The entity types this worker seals: workspace data, and the secrets vault's values. */
@@ -278,16 +288,6 @@ export async function openStoredValue(value: string): Promise<string> {
   if (!isStorageCiphertext(value)) throw new WorkflowTransitError('not storage ciphertext');
   const [opened] = await openForWorkflow([value]);
   return opened;
-}
-
-/**
- * One workflow job, as the worker runs it: stored data is read as ciphertext (DEK passthrough)
- * and never decrypted (sealed only: batch-decrypt refuses, on any path); every encrypted write is
- * sealed on this lane. Without encryption, `fn` runs as it is.
- */
-export function runAsWorkflowJob<T>(fn: () => Promise<T>): Promise<T> {
-  if (!active) return fn();
-  return runSealedOnly(() => runWithDekPassthrough(() => runWithSealedWrites(sealForWorkflow, fn)));
 }
 
 /** Test seam: forget the parsed lane (config changed). */

@@ -72,9 +72,9 @@ export class CreateTicketStep extends BaseActionStep<typeof CreateTicketConfigSc
     const parent = await repositories.tickets.getTicketByXyneIdOrId(parentRef, workspaceId);
     if (!parent) throw new Error(`Parent ticket ${parentRef} not found`);
     const title = text(config.title);
-    // Sealed text is stored as it is (TicketDescription and SubTicket hold it sealed); a plain
-    // description (a definition saved before sealing) is trimmed as before.
-    const held = config.description === undefined ? '' : await sealedText(config.description, { workspaceId, field: 'description' });
+    // Stored sealed (TicketDescription and SubTicket hold it sealed); a plain description (a
+    // definition saved before sealing) is trimmed, then sealed by the step itself.
+    const held = config.description === undefined ? '' : await sealedText(config.description, { workspaceId, field: 'description', trim: true });
     const description = typeof held === 'string' ? held.trim() : held;
     // The ticket lives in the parent's conversation, as the sub-ticket of a release does.
     const xyneId = await generateTicketId(db, board.projectId);

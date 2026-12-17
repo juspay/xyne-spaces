@@ -23,15 +23,12 @@ const transformRequest = jest.fn();
 jest.mock('@/services/encryption/provider', () => ({ getEncryptionProvider: () => ({ transformResponse, transformRequest }) }));
 
 import { UnreadableString } from '@xyne/spec';
-import { isDekPassthrough, isSealedOnly } from '@/services/encryption/dekPassthrough';
-import { currentSealedWriter } from '@/services/encryption/sealedWrites';
 import {
   assertWorkflowTransitConfigured,
   openForWorkflow,
   openStoredValue,
   openTransitValue,
   resetWorkflowTransitForTests,
-  runAsWorkflowJob,
   sealForWorkflow,
   sealTransitValue,
   workflowTransitCaller,
@@ -189,12 +186,5 @@ describe('workflow transit lane', () => {
   it('fails closed when the service does not answer with DEK ciphertext', async () => {
     transformRequest.mockResolvedValueOnce({ body: { 0: 'plaintext back' } });
     await expect(sealForWorkflow([{ value: 'x', entityId: 'ws_a', entityType: 'WORKSPACE' }])).rejects.toThrow(/DEK ciphertext/);
-  });
-
-  it('runs a job with passthrough reads and sealed writes, only in the worker', async () => {
-    const seen = async () => ({ passthrough: isDekPassthrough(), sealed: currentSealedWriter() === sealForWorkflow, sealedOnly: isSealedOnly() });
-    await expect(runAsWorkflowJob(seen)).resolves.toEqual({ passthrough: false, sealed: false, sealedOnly: false });
-    assertWorkflowTransitConfigured();
-    await expect(runAsWorkflowJob(seen)).resolves.toEqual({ passthrough: true, sealed: true, sealedOnly: true });
   });
 });
