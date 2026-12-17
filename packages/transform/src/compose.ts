@@ -300,7 +300,10 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
       const own = value !== null && typeof value === 'object' && Object.prototype.hasOwnProperty.call(value, key);
       value = own ? (value as Record<string | number, unknown>)[key] : undefined;
     }
-    return typeof value === 'string' ? value : '';
+    let text = typeof value === 'string' ? value : '';
+    if (inputs.trim) text = text.trim();
+    if (inputs.maxLength !== undefined && text.length > inputs.maxLength) text = `${text.slice(0, inputs.maxLength - 3)}...`;
+    return text;
   },
   recapSummary: (inputs) => {
     const { points: replyPoints } = summaryReplyPoints(inputs.reply as unknown as string, 'recapSummary');

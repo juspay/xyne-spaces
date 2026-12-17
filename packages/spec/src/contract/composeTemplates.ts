@@ -720,13 +720,16 @@ export const canvasSealedCallSummaryTemplate = declareComposeTemplate({
 /**
  * One text field of a model's JSON reply (its outermost JSON object), picked by `path`, e.g.
  * `['tags', 2, 'reason']`: '' when the path is missing or not text. For a reply the backend holds
- * sealed (chatCompletionSealed) and stores a part of, without reading it.
+ * sealed (chatCompletionSealed) and stores a part of, without reading it. `trim` trims it; a text
+ * longer than `maxLength` is cut to `maxLength` characters, its last three '...'.
  */
 export const replyJsonTextTemplate = declareComposeTemplate({
   name: 'replyJsonText',
   inputs: z.object({
     reply: unreadableString(),
     path: z.array(z.union([z.string(), z.number().int().nonnegative()])).min(1).max(8),
+    trim: z.boolean().optional(),
+    maxLength: z.number().int().min(4).optional(),
   }),
 });
 

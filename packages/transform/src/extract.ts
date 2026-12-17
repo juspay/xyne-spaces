@@ -97,6 +97,7 @@ const EXTRACTOR_FNS: { [K in ExtractorName]: (g: Groups) => ExtractorOutput[K] }
   messageRef: g => extractMessageRef(g.raw),
   chosenId: g => extractChosenId(g.raw),
   tagPicks: g => extractTagPicks(g.raw),
+  ticketTitleReply: g => extractTicketTitleReply(g.raw),
 };
 
 /** A forwarded message's optional text ('' when none, or when the text is not a forward). */
@@ -725,6 +726,16 @@ export function extractTagPicks(raw: string): TagPick[] | null {
     picks.push({ index, category: categoryName, tag: tagValue, hasReason: typeof reason === 'string' && reason.length > 0 });
   });
   return picks;
+}
+
+/**
+ * A ticket title reply (`{ title, ticketType }`): whether it has a non-blank title, and the ticket
+ * type when id-shaped (the backend keeps only its own types). Null when there is no JSON object.
+ */
+export function extractTicketTitleReply(raw: string): { hasTitle: boolean; ticketType: string | null } | null {
+  const parsed = outermostJsonObject(raw);
+  if (!parsed) return null;
+  return { hasTitle: typeof parsed.title === 'string' && parsed.title.trim().length > 0, ticketType: idShaped(parsed.ticketType) };
 }
 
 export function extractDuplicateVerdict(raw: string): DuplicateVerdict | null {

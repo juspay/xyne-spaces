@@ -58,6 +58,7 @@ export const EXTRACTORS = [
   'messageRef',
   'chosenId',
   'tagPicks',
+  'ticketTitleReply',
 ] as const;
 export type ExtractorName = (typeof EXTRACTORS)[number];
 
@@ -206,6 +207,11 @@ export interface ExtractorOutput {
    * The reason itself stays sealed (compose `replyJsonText`).
    */
   tagPicks: { index: number; category: string; tag: string; hasReason: boolean }[] | null;
+  /**
+   * A ticket title reply (`{ title, ticketType }`): whether it has a title, and the ticket type
+   * when id-shaped. The title itself stays sealed (compose `replyJsonText`).
+   */
+  ticketTitleReply: { hasTitle: boolean; ticketType: string | null } | null;
 }
 
 /**
@@ -297,6 +303,7 @@ export const fieldFactsSchema: z.ZodType<FieldFacts> = z.object({
   messageRef: z.string().nullable().optional(),
   chosenId: z.string().nullable().optional(),
   tagPicks: z.array(z.object({ index: z.number(), category: z.string(), tag: z.string(), hasReason: z.boolean() })).nullable().optional(),
+  ticketTitleReply: z.object({ hasTitle: z.boolean(), ticketType: z.string().nullable() }).nullable().optional(),
 });
 
 export const derivedFactsSchema: z.ZodType<DerivedFacts> = z.object({
