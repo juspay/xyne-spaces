@@ -4,18 +4,19 @@ process.env["LITELLM_URL"] = "http://litellm.local";
 process.env["LITELLM_API_KEY"] = "sk-interactive";
 process.env["LITELLM_AUTOMATION_API_KEY"] = "sk-automation";
 
+// What a bring-your-own host resolves to; the probe checks the address before it connects.
+const dns = vi.hoisted(() => ({ address: "93.184.216.34" }));
+vi.mock("node:dns/promises", () => ({ lookup: async () => [{ address: dns.address, family: 4 }] }));
+
 const { probeProvider, _clearProbeCache } = await import("../src/provider-probe.js");
 
 function res(status: number, body = ""): Response {
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    text: async () => body,
-  } as Response;
+  return new Response(body, { status });
 }
 
 beforeEach(() => {
   _clearProbeCache();
+  dns.address = "93.184.216.34";
   global.fetch = vi.fn();
 });
 afterEach(() => vi.restoreAllMocks());
@@ -67,6 +68,34 @@ describe("probeProvider penny drop", () => {
     const call = vi.mocked(global.fetch).mock.calls[0]!;
     expect(call[0]).toBe("https://byo.local/v1/chat/completions");
     expect((call[1] as { headers: Record<string, string> }).headers.Authorization).toBe("Bearer sk-byo");
+  });
+
+  it("does not call a BYO base URL at a private address, and stops polling", async () => {
+    const out = await probeProvider({
+      provider: "claude",
+      providerConfig: { apiKey: "sk-byo", model: "m", baseUrl: "https://10.0.0.5/v1" },
+    });
+    expect(out.state).toBe("permanent");
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it("does not call a BYO base URL whose name resolves to a private address", async () => {
+    dns.address = "169.254.169.254";
+    const out = await probeProvider({
+      provider: "claude",
+      providerConfig: { apiKey: "sk-byo", model: "m", baseUrl: "https://byo.local/v1" },
+    });
+    expect(out.state).toBe("permanent");
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it("does not call a BYO base URL over plain http", async () => {
+    const out = await probeProvider({
+      provider: "claude",
+      providerConfig: { apiKey: "sk-byo", model: "m", baseUrl: "http://byo.local/v1" },
+    });
+    expect(out.state).toBe("permanent");
+    expect(global.fetch).not.toHaveBeenCalled();
   });
 
   it("cannot probe a BYO provider with no config (claw-auth must supply it)", async () => {
