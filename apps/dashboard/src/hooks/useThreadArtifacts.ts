@@ -4,11 +4,28 @@ import { artifactWorkspaceTab } from '../components/AIScreen/Workspace/artifactK
 import { useConversationArtifacts } from '../components/AIScreen/Workspace/useConversationArtifacts';
 import {
   conversationArtifactsQueryKey,
+  subscribeToPanelFocus,
   type ConversationArtifact,
 } from '../services/XyneAI/XyneAIArtifactsService';
 import { announceNewThreadArtifact, setThreadArtifactCount } from './useThreadArtifactsPane';
 
 const NO_ARTIFACTS: readonly ConversationArtifact[] = [];
+
+const openedFocus = new Map<string, number>();
+
+export function openPanelFocus(
+  conversationId: string,
+  artifact: ConversationArtifact,
+  at: number,
+): boolean {
+  const opened = openedFocus.get(conversationId);
+  if (opened !== undefined && opened >= at) {
+    return false;
+  }
+  openedFocus.set(conversationId, at);
+  announceNewThreadArtifact(conversationId, artifact.id, artifactWorkspaceTab(artifact.kind));
+  return true;
+}
 
 function newestCreated(
   artifacts: readonly ConversationArtifact[],
@@ -36,6 +53,17 @@ export function useThreadArtifacts(
   const { artifacts, isLoading } = useConversationArtifacts(watchedId);
   const seenActivity = useRef<{ conversationId: string; at: number } | null>(null);
   const knownArtifacts = useRef<{ conversationId: string; ids: ReadonlySet<string> } | null>(null);
+
+  useEffect(() => {
+    if (!watchedId) {
+      return;
+    }
+    return subscribeToPanelFocus((focusedId, artifact, at) => {
+      if (focusedId === watchedId) {
+        openPanelFocus(focusedId, artifact, at);
+      }
+    });
+  }, [watchedId]);
 
   useEffect(() => {
     if (!watchedId || agentActivityAt === null) {

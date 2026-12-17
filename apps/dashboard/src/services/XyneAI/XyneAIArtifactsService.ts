@@ -60,9 +60,47 @@ export interface ConversationArtifactPatch {
   status?: ConversationArtifactStatus;
 }
 
+export interface PanelFocus {
+  artifactId: string;
+  at: number;
+}
+
+export type PanelFocusListener = (
+  conversationId: string,
+  artifact: ConversationArtifact,
+  at: number,
+) => void;
+
 interface ListResponse {
   success: boolean;
   artifacts: ConversationArtifact[];
+  focus?: PanelFocus;
+}
+
+const panelFocusListeners = new Set<PanelFocusListener>();
+
+export function subscribeToPanelFocus(listener: PanelFocusListener): () => void {
+  panelFocusListeners.add(listener);
+  return () => {
+    panelFocusListeners.delete(listener);
+  };
+}
+
+function reportPanelFocus(
+  conversationId: string,
+  artifacts: readonly ConversationArtifact[],
+  focus: PanelFocus | undefined,
+): void {
+  if (!focus || typeof focus.artifactId !== 'string' || typeof focus.at !== 'number') {
+    return;
+  }
+  const artifact = artifacts.find(item => item.id === focus.artifactId);
+  if (!artifact) {
+    return;
+  }
+  for (const listener of panelFocusListeners) {
+    listener(conversationId, artifact, focus.at);
+  }
 }
 
 interface SingleResponse {
@@ -76,7 +114,9 @@ export async function listConversationArtifacts(
   const response = await apiInstance.get<ListResponse>(
     `/xyne-ai/v2/conversations/${encodeURIComponent(conversationId)}/artifacts`,
   );
-  return response.data?.artifacts ?? [];
+  const artifacts = response.data?.artifacts ?? [];
+  reportPanelFocus(conversationId, artifacts, response.data?.focus);
+  return artifacts;
 }
 
 export async function getConversationArtifact(

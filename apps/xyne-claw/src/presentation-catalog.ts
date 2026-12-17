@@ -138,6 +138,8 @@ export function buildPresentationPrimer(
     "- Code the reader will copy or apply (a patch, a config, a query they should run)",
     "  → post it as a card. A change to an existing file → post it as a diff.",
     "- Numbers worth comparing — a trend, a breakdown, a ranking → post a chart.",
+    "- The user asks to open or show a link, or a file from this conversation → open it",
+    "  in the workspace panel beside the thread with `open-in-panel`.",
     "- Short expressions, names, paths and single values → inline backticks in your",
     "  reply. Do NOT spend a card on them.",
     "- After posting a card, do NOT repeat its contents in your text. The user can",

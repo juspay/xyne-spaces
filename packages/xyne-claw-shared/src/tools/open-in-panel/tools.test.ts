@@ -1,0 +1,79 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("../claw-auth-url.js", () => ({ clawAuthUrl: () => "http://claw-auth" }));
+
+import { openInPanel } from "./tools.js";
+
+const threadRun = { sessionId: "s1", meta: { userId: "u1" } } as never;
+
+function answer(data: Record<string, unknown>) {
+  return vi.fn(async (_url: string, _init: RequestInit) =>
+    new Response(JSON.stringify({ success: true, data }), { status: 200 }),
+  );
+}
+
+function sentBody(fetchMock: ReturnType<typeof answer>): Record<string, unknown> {
+  const init = fetchMock.mock.calls[0]?.[1];
+  return JSON.parse(String(init?.body)) as Record<string, unknown>;
+}
+
+describe("open-in-panel", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("asks claw-auth to open a link in the panel", async () => {
+    const fetchMock = answer({ ok: true, content: "Opened https://example.com in the workspace panel" });
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await openInPanel.execute({ url: "https://example.com", title: "Example" }, threadRun);
+    expect(result).toContain("workspace panel");
+    expect(sentBody(fetchMock)).toMatchObject({
+      toolName: "open-in-panel",
+      sessionId: "s1",
+      params: { url: "https://example.com", title: "Example" },
+    });
+  });
+
+  it("asks claw-auth to open a file by name", async () => {
+    const fetchMock = answer({ ok: true, content: "Opened report.pdf in the workspace panel" });
+    vi.stubGlobal("fetch", fetchMock);
+    await openInPanel.execute({ file: " report.pdf " }, threadRun);
+    expect(sentBody(fetchMock)).toMatchObject({ params: { file: "report.pdf" } });
+  });
+
+  it("hands back the link when no panel can take it", async () => {
+    vi.stubGlobal("fetch", answer({ ok: false, content: "No panel here.", unavailable: true }));
+    const result = await openInPanel.execute({ url: "https://example.com" }, threadRun);
+    expect(result).toContain("No panel here.");
+    expect(result).toContain("Share the link with the user instead: https://example.com");
+  });
+
+  it("passes on why a file could not be found", async () => {
+    vi.stubGlobal("fetch", answer({ ok: false, content: 'There is nothing named "x" in this conversation.' }));
+    const result = await openInPanel.execute({ file: "x" }, threadRun);
+    expect(result).toBe('There is nothing named "x" in this conversation.');
+  });
+
+  it("hands back the link when claw-auth can't be reached", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 502 })));
+    const result = await openInPanel.execute({ url: "https://example.com" }, threadRun);
+    expect(result).toContain("status 502");
+    expect(result).toContain("https://example.com");
+  });
+
+  it("rejects a call with neither a link nor a file", async () => {
+    const fetchMock = answer({ ok: true });
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await openInPanel.execute({}, threadRun)).toMatch(/^Error/);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects a link that is not http(s)", async () => {
+    expect(await openInPanel.execute({ url: "javascript:alert(1)" }, threadRun)).toMatch(/^Error/);
+  });
+
+  it("hands back the link when the run has no user", async () => {
+    const result = await openInPanel.execute({ url: "https://example.com" }, { sessionId: "s1", meta: {} } as never);
+    expect(result).toContain("https://example.com");
+  });
+});
