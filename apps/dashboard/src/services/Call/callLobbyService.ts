@@ -162,7 +162,7 @@ export const callLobbyService = {
     if (encryption?.keyBox) {
       return {
         ...data,
-        encryption: { key: await openGuestCallKeyBox(encryption.keyBox, data.externalId) },
+        encryption: { key: await openGuestCallKeyBox(encryption.keyBox, externalId) },
       };
     }
     return { ...data, ...(encryption && { encryption }) };

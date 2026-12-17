@@ -317,12 +317,13 @@ export function CustomLiveKitRoom({
   const handleApproveLobbyRequest = useCallback(
     (participantId: string) => {
       if (!zero || !internalCallId) return;
-      // Service-keyed call: the guest gets the call key only as a box locked to its public key, stored before admitting.
+      // A guest that sent a public key gets the call key as a box locked to it, stored before admitting;
+      // the server decides whether the call needs it.
       const guestPublicKey = (
         lobbyRequests.find(p => p.id === participantId)?.metadata as CallParticipantMetadata | null
       )?.guestPublicKey;
       void (async (): Promise<void> => {
-        if (encryption?.encryptedKey !== undefined && guestPublicKey) {
+        if (encryption && guestPublicKey) {
           try {
             const keyBox = await sealCallKeyForGuest(
               openCallKey(encryption, externalId),
