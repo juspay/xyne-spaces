@@ -1,0 +1,31 @@
+[package]
+name = "audio-pool"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "The only holder of a call's keys: decrypts the audio a call-receiver forwards, finds speech, and turns it into the sealed transcript."
+
+[dependencies]
+aes-gcm = "0.10"
+anyhow = "1"
+axum = { version = "0.8", features = ["ws"] }
+base64 = "0.22"
+futures-util = "0.3"
+hkdf = "0.12"
+ort = "=2.0.0-rc.15"
+opus = "0.4"
+p256 = { version = "0.13", features = ["ecdh"] }
+pbkdf2 = "0.12"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "signal"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+transcript-crypto = { path = "transcript-crypto" }
+
+[profile.release]
+lto = "thin"

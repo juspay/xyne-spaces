@@ -317,14 +317,15 @@ export type TransitCaller = {
   /**
    * A pinned client: the ingress or egress proxy (Xyne Apps traffic), the Xyne egress recording
    * a call (PROXY_RECORDING_CLIENT_KEYS), the transcription agent (PROXY_TRANSCRIPTION_CLIENT_KEYS),
-   * the voice agent, Xyne Colleague (PROXY_VOICE_AGENT_CLIENT_KEYS), Claw's data plane for a
+   * the voice agent, Xyne Colleague (PROXY_VOICE_AGENT_CLIENT_KEYS), the audio pool that turns a
+   * call-receiver's still-encrypted audio into the transcript (PROXY_AUDIO_CLIENT_KEYS), Claw's data plane for a
    * Claw agent's token that asks (claw/agentApps.ts), or the Vespa encryption gateway as the
    * recipient of index documents (PROXY_VESPA_GATEWAY_CLIENT_KEYS; `transformResponse`, and
    * `transformRequest` with operation vespaGateway.twins for the twins it seals back).
    * The encryption service then uses its apps server keys and the key pinned for this role and
    * version, and refuses an `authToken` alongside it.
    */
-  proxyClient?: { role: 'ingress' | 'egress' | 'recording' | 'transcription' | 'voice-agent' | 'meet-bot' | 'claw' | 'vespa-gateway'; version: number };
+  proxyClient?: { role: 'ingress' | 'egress' | 'recording' | 'transcription' | 'audio' | 'voice-agent' | 'meet-bot' | 'claw' | 'vespa-gateway'; version: number };
   authToken?: string;
   /**
    * Accept `authToken` past its expiry (signature still checked): a websocket's handshake

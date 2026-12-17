@@ -2,6 +2,7 @@ const findByExternalId = jest.fn();
 const claimAgentDispatch = jest.fn();
 const credentialsForAgent = jest.fn();
 const credentialsForVoiceAgent = jest.fn();
+const credentialsForAudioPool = jest.fn();
 const agentDispatchRole = jest.fn();
 const sealKeyForAgent = jest.fn();
 const sealCallStorageKey = jest.fn();
@@ -23,7 +24,7 @@ jest.mock('@/utils/channelDefaultBoard', () => ({ resolveChannelDefaultBoard: je
 jest.mock('@/services/redisService', () => ({ redisService: { claimAgentDispatch, agentDispatchRole } }));
 jest.mock('@/queues/warmUserRegistryQueue', () => ({ computeSttHintNames: jest.fn(), STT_HINT_NAMES_REDIS_KEY: 'k' }));
 jest.mock('@/services/callEncryptionService', () => ({
-  callEncryptionService: { credentialsForAgent, credentialsForVoiceAgent, sealKeyForAgent, isUsableAgentPublicKey: () => true },
+  callEncryptionService: { credentialsForAgent, credentialsForVoiceAgent, credentialsForAudioPool, sealKeyForAgent, isUsableAgentPublicKey: () => true },
 }));
 jest.mock('@/bypassAcl/callServices', () => ({ pinCallEncryptionKeyVersion: jest.fn() }));
 jest.mock('./ticketController', () => ({ TicketController: jest.fn() }));
@@ -138,6 +139,28 @@ describe('POST /transcriptionAgent/:callId/session with TRANSCRIPT_SEALING_ENABL
     expect(credentialsForAgent).not.toHaveBeenCalled();
     expect(credentialsForVoiceAgent).toHaveBeenCalledWith(expect.anything(), expect.any(Function), 2);
     expect(res).toEqual({ status: 200, body: { success: true, encrypted: true, encryptedKey: 'ENC:v1|tk-9|xyz' } });
+  });
+
+  it("gives the audio pool both keys on its own pinned key (role audio), never the agent's", async () => {
+    sealCallStorageKey.mockResolvedValue(transcriptKey);
+    credentialsForAudioPool.mockResolvedValue({ encryptedKey: 'ENC:v1|tk-4|pool' });
+    const res = await session({ ...body, keyRole: 'audio' });
+    expect(sealCallStorageKey).toHaveBeenCalledWith({ workspaceId: 'ws-1', callId: 'room-1', proxyClient: { role: 'audio', version: 2 } });
+    expect(credentialsForAudioPool).toHaveBeenCalledWith(expect.anything(), expect.any(Function), 2);
+    expect(credentialsForAgent).not.toHaveBeenCalled();
+    expect(res).toEqual({ status: 200, body: { success: true, encrypted: true, encryptedKey: 'ENC:v1|tk-4|pool', transcriptKey: relayed } });
+  });
+
+  it('keeps a voice-agent dispatch on its own role whatever keyRole says', async () => {
+    agentDispatchRole.mockResolvedValue('voice-agent');
+    credentialsForVoiceAgent.mockResolvedValue({ encryptedKey: 'ENC:v1|tk-9|xyz' });
+    await session({ ...body, keyRole: 'audio' });
+    expect(credentialsForAudioPool).not.toHaveBeenCalled();
+    expect(sealCallStorageKey).not.toHaveBeenCalled();
+  });
+
+  it('refuses a key role it does not know', async () => {
+    expect((await session({ ...body, keyRole: 'egress' })).status).toBe(400);
   });
 
   it('sends no transcript key with the flag off', async () => {

@@ -12,6 +12,8 @@ TEI_BATCH_PROXY_IMAGE_NAME ?= xyne-spaces-tei-batch-proxy
 TRANSCRIPTION_AGENT_IMAGE_NAME ?= xyne-spaces-transcription-agent
 MEET_BOT_IMAGE_NAME ?= xyne-meet-bot
 TRANSFORMER_IMAGE_NAME ?= xyne-transformer
+CALL_RECEIVER_IMAGE_NAME ?= xyne-call-receiver
+AUDIO_POOL_IMAGE_NAME ?= xyne-audio-pool
 CLAW_IMAGE_NAME ?= xyne-spaces-claw
 CLAW_AUTH_BACKEND_IMAGE_NAME ?= xyne-spaces-claw-auth-backend
 CLAW_AUTH_FRONTEND_IMAGE_NAME ?= xyne-spaces-claw-auth-frontend
@@ -194,6 +196,20 @@ clean-meet-bot:
 	docker rmi $(MEET_BOT_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) || true
 	docker rmi $(NS)/$(MEET_BOT_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) || true
 
+# The split transcription pipeline: the keyless call receiver and the audio pool. The audio
+# pool image works only from the private build, which overlays its transcript crypto first.
+build-call-receiver:
+	docker buildx build --platform linux/amd64 -f apps/call-receiver/Dockerfile -t $(CALL_RECEIVER_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --load .
+
+push-call-receiver:
+	docker buildx build --platform linux/amd64 -f apps/call-receiver/Dockerfile -t $(NS)/$(CALL_RECEIVER_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --push .
+
+build-audio-pool:
+	docker buildx build --platform linux/amd64 -f apps/audio-pool/Dockerfile -t $(AUDIO_POOL_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --load .
+
+push-audio-pool:
+	docker buildx build --platform linux/amd64 -f apps/audio-pool/Dockerfile -t $(NS)/$(AUDIO_POOL_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --push .
+
 # Claw runtime targets (xyne-claw — the agent runtime). Root build context (.)
 # because the Dockerfile COPYs packages/xyne-claw-shared/ and packages/kata-sdk/ too.
 build-claw:
@@ -335,4 +351,4 @@ configure-docker:
 revoke-sa:
 	gcloud auth revoke $$(gcloud config get account 2>/dev/null) -q || true
 
-.PHONY: build-backend push-backend clean-backend prisma-generate build-runner push-runner clean-runner build-dashboard push-dashboard clean-dashboard export-dashboard-bundle build-dashboard-edge push-dashboard-edge clean-dashboard-edge build-external-dashboard push-external-dashboard clean-external-dashboard build-lighton-ocr-wrapper push-lighton-ocr-wrapper clean-lighton-ocr-wrapper build-tei-batch-proxy push-tei-batch-proxy clean-tei-batch-proxy build-transcription-agent push-transcription-agent clean-transcription-agent build-meet-bot push-meet-bot clean-meet-bot build-transformer push-transformer build-claw push-claw clean-claw build-claw-auth-backend push-claw-auth-backend clean-claw-auth-backend build-claw-auth-frontend push-claw-auth-frontend clean-claw-auth-frontend build-claw-mcp-service push-claw-mcp-service clean-claw-mcp-service build-claw-all push-claw-all clean-claw-all lint-dashboard agent-checks typecheck run-pr-police build-all push-all clean-all test configure-docker revoke-sa
+.PHONY: build-backend push-backend clean-backend prisma-generate build-runner push-runner clean-runner build-dashboard push-dashboard clean-dashboard export-dashboard-bundle build-dashboard-edge push-dashboard-edge clean-dashboard-edge build-external-dashboard push-external-dashboard clean-external-dashboard build-lighton-ocr-wrapper push-lighton-ocr-wrapper clean-lighton-ocr-wrapper build-tei-batch-proxy push-tei-batch-proxy clean-tei-batch-proxy build-transcription-agent push-transcription-agent clean-transcription-agent build-meet-bot push-meet-bot clean-meet-bot build-call-receiver push-call-receiver build-audio-pool push-audio-pool build-transformer push-transformer build-claw push-claw clean-claw build-claw-auth-backend push-claw-auth-backend clean-claw-auth-backend build-claw-auth-frontend push-claw-auth-frontend clean-claw-auth-frontend build-claw-mcp-service push-claw-mcp-service clean-claw-mcp-service build-claw-all push-claw-all clean-claw-all lint-dashboard agent-checks typecheck run-pr-police build-all push-all clean-all test configure-docker revoke-sa

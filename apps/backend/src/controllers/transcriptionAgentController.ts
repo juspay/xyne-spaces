@@ -39,6 +39,12 @@ const callSessionBodySchema = z.object({
   dispatchId: z.string().min(1).max(128),
   /** Version of the agent's transit key pinned in the encryption service; absent when it has none. */
   transitKeyVersion: z.number().int().min(1).optional(),
+  /**
+   * `audio`: the audio pool asks for a call-receiver's dispatch (apps/call-receiver joins the room
+   * without the key and forwards the encrypted audio to the pool). The keys then come encrypted to
+   * the pool's own pinned key (role `audio`), which only the pool holds.
+   */
+  keyRole: z.literal('audio').optional(),
 });
 
 /**
@@ -179,7 +185,7 @@ class TranscriptionAgentController {
         return { status: 409, body: { success: false, error: 'Call is not running' } };
       }
 
-      const { dispatchId, publicKey, transitKeyVersion } = parsed.data;
+      const { dispatchId, publicKey, transitKeyVersion, keyRole } = parsed.data;
       const claim = await redisService.claimAgentDispatch(dispatchId, callId, publicKey, AGENT_DISPATCH_CLAIM_TTL_SECONDS);
       if (claim !== 'claimed_by_caller') {
         // `unknown` (not recorded for this call) may just mean the record hasn't landed yet,
@@ -190,6 +196,8 @@ class TranscriptionAgentController {
 
       // Xyne Colleague's dispatches get the call key on its own pinned key (role voice-agent).
       const isVoiceAgent = (await redisService.agentDispatchRole(dispatchId)) === 'voice-agent';
+      // Asking for role `audio` gains nothing without the pool's private key: it is all the keys open with.
+      const transitRole = keyRole === 'audio' && !isVoiceAgent ? 'audio' : 'transcription';
 
       // Sealed transcripts: the call's transcript key, as a grant only the agent's pinned key
       // opens. Without it the agent would store plaintext, so a session that should carry one
@@ -206,7 +214,7 @@ class TranscriptionAgentController {
           transcriptKey = await getEncryptionProvider().sealCallStorageKey({
             workspaceId: call.workspaceId,
             callId,
-            proxyClient: { role: 'transcription', version: transitKeyVersion },
+            proxyClient: { role: transitRole, version: transitKeyVersion },
           });
         } catch (error) {
           logger.error(`[${callId}] agent_call_session_failed | reason=transcript_key, dispatch_id=${dispatchId}`, error);
@@ -227,6 +235,7 @@ class TranscriptionAgentController {
         : {};
       logger.info(`[${callId}] e2ee: backend_agent_key_relayed`, {
         transcriptSealing: transcriptKey ? 'on' : 'off',
+        recipient: isVoiceAgent ? 'voice-agent' : transitRole,
         keyVersion: transcriptKey?.keyVersion,
         // The backend only relays: the grant opens with the agent's own key, never here.
         backendHoldsKey: false,
@@ -234,7 +243,9 @@ class TranscriptionAgentController {
 
       const encryption = isVoiceAgent
         ? await callEncryptionService.credentialsForVoiceAgent(call, pinCallEncryptionKeyVersion, transitKeyVersion)
-        : await callEncryptionService.credentialsForAgent(call, pinCallEncryptionKeyVersion, transitKeyVersion);
+        : transitRole === 'audio'
+          ? await callEncryptionService.credentialsForAudioPool(call, pinCallEncryptionKeyVersion, transitKeyVersion)
+          : await callEncryptionService.credentialsForAgent(call, pinCallEncryptionKeyVersion, transitKeyVersion);
       if (!encryption) {
         logger.info(`[${callId}] agent_call_session_issued | encrypted=false, transcript_sealed=${!!transcriptKey}, dispatch_id=${dispatchId}`);
         return { status: 200, body: { success: true, encrypted: false, ...sealing } };
