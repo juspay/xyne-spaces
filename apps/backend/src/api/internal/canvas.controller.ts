@@ -5,6 +5,7 @@ import { canvasContentRev, checkCanvasContentWrite, isCanvasMigrating } from '@x
 import { readCanvasAs, updateCanvasAs } from '@/controllers/canvasController';
 import { ContractError, controller, type CheckInput } from '@/framework/api';
 import { clawService } from './clawService';
+import { clawTransitLane } from '@/claw/agentApps';
 import { AppError } from '@/middleware/errorHandler';
 import { DatabaseClient } from '@/database/client';
 import { canvasAuthService } from '@/services/canvasAuthService';
@@ -127,7 +128,10 @@ function contentError(error: unknown, op: string): ContractError {
   return new ContractError(500, { error: `Failed to ${op} canvas` });
 }
 
-/** GET /internal/canvas/:canvasId/content: the DB JSON as ciphertext (keyed) or markdown (legacy); `forEdit` adds the Y-Sweet state. */
+/**
+ * GET /internal/canvas/:canvasId/content: the DB JSON as ciphertext (keyed) or markdown (legacy); a version from GCS
+ * is its object, sealed to claw-auth's lane by the answer step. `forEdit` adds the Y-Sweet state.
+ */
 export const internalCanvasContent = controller(api.internal.canvas.content, clawOptions, async ({ params, query, headers }) => 
   inCanvasWorkspace(params.canvasId, headers['x-user-id'], async () => {
   try {
@@ -140,7 +144,7 @@ export const internalCanvasContent = controller(api.internal.canvas.content, cla
       workspaceId: string;
       title: UnreadableString;
       url: string;
-      content: CanvasBlob | null;
+      content: CanvasBlob | string | null;
       markdown?: string;
       state?: string;
     } = {
@@ -152,9 +156,11 @@ export const internalCanvasContent = controller(api.internal.canvas.content, cla
     };
 
     if (versionId) {
-      const content = await readCanvasVersionContent(canvas.workspaceId, canvas.id, versionId);
+      // claw-auth names its lane: the version leaves sealed to its pinned key.
+      const lane = clawTransitLane({ headers });
+      const content = await readCanvasVersionContent(canvas.workspaceId, canvas.id, versionId, lane ? { proxyClient: lane } : {});
       if (content === null) throw new AppError('Canvas version not found', 404);
-      if (isEncryptedBlob(content)) reply.content = content;
+      if (typeof content === 'string' || isEncryptedBlob(content)) reply.content = content;
       else reply.markdown = await convertBlockNoteToMarkdown(Array.isArray(content) ? content : []);
     } else {
       const content = await readCanvasContent(canvas, { strict: forEdit });
