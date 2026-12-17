@@ -27,9 +27,17 @@ export async function findGroupWorkspaceId(userGroupId: string): Promise<string 
   const group = await asSystem(
     ['UserGroup'],
     "auto-assign drain: a queued group was not found in the drain's workspace, so read which workspace it really belongs to",
-    () => db.userGroup.findUnique({ where: { id: userGroupId }, select: { workspaceId: true } }),
+    async () => await db.userGroup.findUnique({ where: { id: userGroupId }, select: { workspaceId: true } }),
   );
   return group?.workspaceId ?? null;
+}
+
+export function readTicketForQueue(ticketId: string) {
+  return asSystem(
+    ['Ticket'],
+    "auto-assign queue: the ticket gives its own workspace and score, and retries run with no workspace or another one's",
+    async () => await db.ticket.findUnique({ where: { id: ticketId }, select: { priority: true, createdAt: true, workspaceId: true } }),
+  );
 }
 
 export function claimQueuedTicket(

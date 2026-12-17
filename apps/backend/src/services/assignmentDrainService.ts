@@ -14,7 +14,7 @@ import { redisService } from '@/services/redisService';
 import { requestGroupDrain } from '@/queues/assignmentDrainQueue';
 import { currentWorkspaceId } from '@/database/tenant/context';
 import { processSideEffectJobsInWorkspace } from '@/bypassAcl/workspace/zero';
-import { claimQueuedTicket, drainGroupInWorkspace, findGroupWorkspaceId } from '@/bypassAcl/assignmentDrainServices';
+import { claimQueuedTicket, drainGroupInWorkspace, findGroupWorkspaceId, readTicketForQueue } from '@/bypassAcl/assignmentDrainServices';
 import { forEachWorkspace, listWorkspaceIds } from '@/bypassAcl/tenantUtils';
 import { acquireLeadership, releaseLock } from '@/utils/distributedLock';
 
@@ -215,10 +215,7 @@ export async function retryFailedAutoAssignEnqueues(): Promise<void> {
 export async function queueTicketForAutoAssign(params: QueueTicketParams): Promise<string | null> {
   const { ticketId, userGroupId, source, sourceChannelId } = params;
   try {
-    const ticket = await prisma.ticket.findUnique({
-      where: { id: ticketId },
-      select: { priority: true, createdAt: true, workspaceId: true },
-    });
+    const ticket = await readTicketForQueue(ticketId);
     const workspaceId = ticket?.workspaceId ?? currentWorkspaceId();
     if (!workspaceId) throw new Error(`no workspace for ticket ${ticketId}`);
     await writeQueueEntry(
