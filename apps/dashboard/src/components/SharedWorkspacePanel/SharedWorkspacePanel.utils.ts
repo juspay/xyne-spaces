@@ -2,7 +2,12 @@ import type {
   ConversationArtifact,
   ConversationArtifactKind,
 } from '../../services/XyneAI/XyneAIArtifactsService';
-import type { PanelTab, PanelTabsState } from './SharedWorkspacePanel.types';
+import type {
+  HomeEntry,
+  HomeEntryId,
+  PanelTab,
+  PanelTabsState,
+} from './SharedWorkspacePanel.types';
 
 export const MAX_PANEL_TABS = 12;
 const MAX_STORED_CONVERSATIONS = 100;
@@ -234,6 +239,42 @@ export function homeItems(
     .filter(artifact => !isDesignCopy(artifact, artifacts))
     .filter(artifact => !needle || artifact.title.toLowerCase().includes(needle))
     .sort((a, b) => kindGroup(a) - kindGroup(b) || newestFirst(a, b));
+}
+
+const ENTRY_OF: Record<ConversationArtifactKind, HomeEntryId> = {
+  DIFF: 'changes',
+  PREVIEW: 'previews',
+  CANVAS: 'artifacts',
+  REACT_APP: 'artifacts',
+  DESIGN_HTML: 'artifacts',
+  SPEC: 'artifacts',
+  REVIEW_ROOM: 'artifacts',
+  LESSON: 'artifacts',
+  FILE: 'files',
+  UPLOAD: 'files',
+  LINK: 'links',
+  PAGE: 'links',
+};
+
+const ENTRY_ORDER: HomeEntryId[] = ['changes', 'previews', 'artifacts', 'files', 'links'];
+
+export function homeEntries(artifacts: readonly ConversationArtifact[]): HomeEntry[] {
+  const grouped = new Map<HomeEntryId, ConversationArtifact[]>();
+  for (const artifact of homeItems(artifacts, '')) {
+    const id = ENTRY_OF[artifact.kind];
+    grouped.set(id, [...(grouped.get(id) ?? []), artifact]);
+  }
+  return ENTRY_ORDER.map(id => ({ id, items: [...(grouped.get(id) ?? [])].sort(newestFirst) }));
+}
+
+export function filterByTitle(
+  artifacts: readonly ConversationArtifact[],
+  query: string,
+): ConversationArtifact[] {
+  const needle = query.trim().toLowerCase();
+  return needle
+    ? artifacts.filter(artifact => artifact.title.toLowerCase().includes(needle))
+    : [...artifacts];
 }
 
 export function appItemId(appId: string): string {

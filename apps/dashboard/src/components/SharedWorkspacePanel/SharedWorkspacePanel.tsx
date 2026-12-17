@@ -17,7 +17,13 @@ import { isWorkspacePagePlaying } from '../AIScreen/Workspace/AiBrowserItemView'
 import { PanelHome } from './PanelHome/PanelHome';
 import { PanelBrowserTab } from './PanelBrowserTab/PanelBrowserTab';
 import { PanelArtifactActions, PanelArtifactTab } from './PanelArtifactTab/PanelArtifactTab';
-import type { PanelTab, SharedWorkspacePanelProps } from './SharedWorkspacePanel.types';
+import type {
+  HomeEntryId,
+  HomeSectionRequest,
+  PanelTab,
+  SharedWorkspacePanelProps,
+} from './SharedWorkspacePanel.types';
+import { useShortcutById } from '../../shortcuts';
 import { openTargetId, withAppItems } from './SharedWorkspacePanel.utils';
 
 const TRACK = 'SHARED_WORKSPACE_PANEL';
@@ -44,7 +50,7 @@ function SharedWorkspacePanelInner({
 }: SharedWorkspacePanelProps): ReactElement {
   registerArtifactCommentStore();
   const panel = useSharedWorkspacePanelTabs(panelKey);
-  const { tabs, activeTab, openArtifact, openLink, prune } = panel;
+  const { tabs, activeTab, openArtifact, openHome, openLink, prune } = panel;
   const { artifacts: rows, isLoading, isError } = useConversationArtifacts(conversationId);
   const artifacts = useMemo(() => withAppItems(rows), [rows]);
   const reviewGuide = useReviewGuide(rows);
@@ -74,6 +80,31 @@ function SharedWorkspacePanelInner({
     if (linkSeq === null || !linkUrl) return;
     openLink(linkUrl);
   }, [linkSeq, linkUrl, openLink]);
+
+  const [sectionRequest, setSectionRequest] = useState<HomeSectionRequest | null>(null);
+  const hasConversation = conversationId !== null;
+  const activeHomeId = activeTab?.kind === 'home' ? activeTab.id : null;
+  const showSection = useCallback(
+    (entryId: HomeEntryId): void => {
+      if (!activeHomeId) openHome();
+      setSectionRequest(previous => ({ entryId, seq: (previous?.seq ?? 0) + 1 }));
+    },
+    [activeHomeId, openHome],
+  );
+  const clearSectionRequest = useCallback(() => setSectionRequest(null), []);
+  const sectionShortcut = { enabled: hasConversation, preventDefault: true };
+  useShortcutById('workspacePanel.changes', () => showSection('changes'), sectionShortcut);
+  useShortcutById('workspacePanel.previews', () => showSection('previews'), sectionShortcut);
+  useShortcutById('workspacePanel.artifacts', () => showSection('artifacts'), sectionShortcut);
+  useShortcutById('workspacePanel.files', () => showSection('files'), sectionShortcut);
+  useShortcutById('workspacePanel.links', () => showSection('links'), sectionShortcut);
+  useShortcutById(
+    'workspacePanel.browser',
+    () => panel.openBrowser(null, activeHomeId ?? undefined),
+    {
+      preventDefault: true,
+    },
+  );
 
   const [maximized, setMaximized] = useState(false);
   const coverage = usePageCoverage();
@@ -154,9 +185,11 @@ function SharedWorkspacePanelInner({
           artifacts={artifacts}
           isLoading={isLoading}
           isError={isError}
-          showConversationItems={conversationId !== null}
+          showConversationItems={hasConversation}
           onOpenArtifact={artifactId => panel.openArtifact(artifactId, tab.id)}
           onOpenBrowser={url => panel.openBrowser(url, tab.id)}
+          sectionRequest={sectionRequest}
+          onSectionShown={clearSectionRequest}
         />
       );
     }

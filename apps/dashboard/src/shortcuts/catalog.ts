@@ -893,6 +893,48 @@ export const shortcuts = {
     description: 'Close command menu',
     category: 'Navigation',
   },
+  'workspacePanel.changes': {
+    keys: 'mod+alt+1',
+    scope: 'global',
+    priority: 50,
+    description: 'Show changes in the workspace panel',
+    category: 'Workspace panel',
+  },
+  'workspacePanel.browser': {
+    keys: 'mod+alt+2',
+    scope: 'global',
+    priority: 50,
+    description: 'Open a browser tab in the workspace panel',
+    category: 'Workspace panel',
+  },
+  'workspacePanel.previews': {
+    keys: 'mod+alt+3',
+    scope: 'global',
+    priority: 50,
+    description: 'Show previews in the workspace panel',
+    category: 'Workspace panel',
+  },
+  'workspacePanel.artifacts': {
+    keys: 'mod+alt+4',
+    scope: 'global',
+    priority: 50,
+    description: 'Show artifacts in the workspace panel',
+    category: 'Workspace panel',
+  },
+  'workspacePanel.files': {
+    keys: 'mod+alt+5',
+    scope: 'global',
+    priority: 50,
+    description: 'Show files in the workspace panel',
+    category: 'Workspace panel',
+  },
+  'workspacePanel.links': {
+    keys: 'mod+alt+6',
+    scope: 'global',
+    priority: 50,
+    description: 'Show links in the workspace panel',
+    category: 'Workspace panel',
+  },
 } as const satisfies Record<string, ShortcutDefinition>;
 
 export type ShortcutId = keyof typeof shortcuts;

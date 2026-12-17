@@ -1,43 +1,167 @@
-import { useMemo, useState, type KeyboardEvent, type ReactElement } from 'react';
-import { Globe, Search } from 'lucide-react';
+import {
+  useEffect,
+  useMemo,
+  useState,
+  type KeyboardEvent,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
+import { ArrowLeft, Folder, GitCompare, Globe, Link2, Monitor, Search, Shapes } from 'lucide-react';
 import { formatRelativeTime } from '../../../utils/dateUtils';
-import { homePageFor } from '../../../utils/browserAddress';
 import { DelayedSpinner } from '../../ui/DelayedSpinner';
+import { ShortcutHint } from '../../ui/ShortcutHint';
+import type { ShortcutId } from '../../../shortcuts';
 import { artifactKindIcon, artifactKindLabel } from '../../AIScreen/Workspace/artifactKinds';
-import { homeItems } from '../SharedWorkspacePanel.utils';
+import type { ConversationArtifact } from '../../../services/XyneAI/XyneAIArtifactsService';
+import { filterByTitle, homeEntries } from '../SharedWorkspacePanel.utils';
+import type { HomeEntry, HomeEntryId } from '../SharedWorkspacePanel.types';
 import type { PanelHomeProps } from './PanelHome.types';
 
 const TRACK = 'SHARED_WORKSPACE_PANEL';
 
-const CARD_GRID = 'grid grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] gap-x-4 gap-y-5';
+const MENU_ICON = 'size-4 shrink-0 text-muted-foreground';
+const MENU_ROW =
+  'flex h-10 w-full min-w-0 items-center gap-3 rounded-lg px-3 text-left outline-hidden transition-colors hover:bg-muted focus-visible:bg-muted';
+
+const CARD_GRID = 'grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-x-3 gap-y-4';
 const CARD =
-  'group flex min-w-0 flex-col gap-2.5 rounded-xl text-left outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4 focus-visible:ring-offset-background';
+  'group flex min-w-0 flex-col gap-2 rounded-lg text-left outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background';
 const CARD_TILE =
-  'flex aspect-[16/10] w-full items-center justify-center rounded-xl bg-muted transition-colors group-hover:bg-border/70';
-const CARD_ICON = 'size-6 text-muted-foreground/70';
-const CARD_TEXT = 'flex min-w-0 flex-col gap-0.5 px-0.5';
-const CARD_TITLE = 'truncate text-sm font-medium text-foreground';
-const CARD_META = 'truncate text-xs text-muted-foreground';
+  'flex aspect-[16/10] w-full items-center justify-center rounded-lg bg-muted transition-colors group-hover:bg-border/70';
+const CARD_ICON = 'size-5 text-muted-foreground/70';
+
+const ENTRY_LABELS: Record<HomeEntryId, string> = {
+  changes: 'Changes',
+  previews: 'Previews',
+  artifacts: 'Artifacts',
+  files: 'Files',
+  links: 'Links',
+};
+
+const ENTRY_ICONS: Record<HomeEntryId, typeof Globe> = {
+  changes: GitCompare,
+  previews: Monitor,
+  artifacts: Shapes,
+  files: Folder,
+  links: Link2,
+};
+
+export const ENTRY_SHORTCUTS: Record<HomeEntryId, ShortcutId> = {
+  changes: 'workspacePanel.changes',
+  previews: 'workspacePanel.previews',
+  artifacts: 'workspacePanel.artifacts',
+  files: 'workspacePanel.files',
+  links: 'workspacePanel.links',
+};
+
+const EMPTY_MESSAGES: Record<HomeEntryId, string> = {
+  changes: 'When the agent edits code in this conversation, its changes will appear here.',
+  previews: 'When the agent builds and runs an app, its live preview will appear here.',
+  artifacts: 'Designs, specs, canvases and apps the agent makes will appear here.',
+  files: 'Files the agent shares in this conversation will appear here.',
+  links: 'Docs, pull requests and pages the agent creates or opens will appear here.',
+};
 
 function createdLabel(createdAt: string): string {
   const relative = formatRelativeTime(new Date(createdAt));
   return `Created ${relative === 'Just now' ? 'just now' : relative}`;
 }
 
-export function PanelHome({
-  artifacts,
+function MenuRow({
+  icon,
+  label,
+  count,
+  shortcut,
+  onClick,
+  trackName,
+}: {
+  icon: ReactNode;
+  label: string;
+  count?: number;
+  shortcut: ShortcutId;
+  onClick: () => void;
+  trackName: string;
+}): ReactElement {
+  return (
+    <button
+      type='button'
+      onClick={onClick}
+      className={MENU_ROW}
+      data-track-category={TRACK}
+      data-track-name={trackName}
+    >
+      {icon}
+      <span className='min-w-0 truncate text-sm text-foreground'>{label}</span>
+      {count !== undefined && count > 0 ? (
+        <span className='shrink-0 text-xs tabular-nums text-muted-foreground'>{count}</span>
+      ) : null}
+      <ShortcutHint
+        shortcut={shortcut}
+        className='ml-auto shrink-0 text-xs text-muted-foreground'
+      />
+    </button>
+  );
+}
+
+function ArtifactCard({
+  artifact,
+  onOpen,
+}: {
+  artifact: ConversationArtifact;
+  onOpen: (artifactId: string) => void;
+}): ReactElement {
+  return (
+    <button
+      type='button'
+      onClick={() => onOpen(artifact.id)}
+      title={artifact.title}
+      className={CARD}
+      data-track-category={TRACK}
+      data-track-name='HOME_OPEN_ARTIFACT'
+    >
+      <span className={CARD_TILE}>{artifactKindIcon(artifact.kind, CARD_ICON)}</span>
+      <span className='flex min-w-0 flex-col gap-0.5 px-0.5'>
+        <span className='truncate text-sm font-medium text-foreground'>{artifact.title}</span>
+        <span className='truncate text-xs text-muted-foreground'>
+          {artifactKindLabel(artifact.kind)} · {createdLabel(artifact.createdAt)}
+        </span>
+      </span>
+    </button>
+  );
+}
+
+function EntryEmpty({ entry }: { entry: HomeEntry }): ReactElement {
+  const Icon = ENTRY_ICONS[entry.id];
+  return (
+    <div className='flex flex-col items-center gap-2 px-6 py-12 text-center'>
+      <span className='mb-1 flex size-10 items-center justify-center rounded-xl bg-muted'>
+        <Icon className='size-5 text-muted-foreground' aria-hidden='true' />
+      </span>
+      <p className='text-sm font-medium text-foreground'>
+        No {ENTRY_LABELS[entry.id].toLowerCase()} yet
+      </p>
+      <p className='max-w-xs text-sm text-muted-foreground'>{EMPTY_MESSAGES[entry.id]}</p>
+    </div>
+  );
+}
+
+function EntryView({
+  entry,
   isLoading,
   isError,
-  showConversationItems,
+  onBack,
   onOpenArtifact,
-  onOpenBrowser,
-}: PanelHomeProps): ReactElement {
+}: {
+  entry: HomeEntry;
+  isLoading: boolean;
+  isError: boolean;
+  onBack: () => void;
+  onOpenArtifact: (artifactId: string) => void;
+}): ReactElement {
   const [query, setQuery] = useState('');
-  const items = useMemo(() => homeItems(artifacts, query), [artifacts, query]);
-  const hasAny = artifacts.length > 0;
-  const placeholder = showConversationItems
-    ? 'Search this conversation, or enter a URL'
-    : 'Enter a URL or search the web';
+  const items = useMemo(() => filterByTitle(entry.items, query), [entry.items, query]);
+  const label = ENTRY_LABELS[entry.id];
+  const searchLabel = `Search ${label.toLowerCase()}`;
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>): void => {
     if (event.key === 'Escape' && query) {
@@ -48,96 +172,146 @@ export function PanelHome({
     }
     if (event.key !== 'Enter') return;
     event.preventDefault();
-    const url = homePageFor(query);
-    if (url) {
-      onOpenBrowser(url);
-      return;
-    }
     const first = items[0];
     if (first) onOpenArtifact(first.id);
   };
 
+  const hasItems = entry.items.length > 0;
+
   return (
-    <div data-component='PanelHome' className='h-full overflow-y-auto bg-background'>
-      <div className='mx-auto flex w-full max-w-2xl flex-col gap-8 px-6 pb-10 pt-16'>
-        <label className='flex h-12 items-center gap-3 rounded-2xl border border-border bg-background px-4 transition-colors focus-within:border-ring'>
-          <Search className='size-4 shrink-0 text-muted-foreground' aria-hidden='true' />
-          <input
-            value={query}
-            onChange={event => setQuery(event.target.value)}
-            onKeyDown={onKeyDown}
-            placeholder={placeholder}
-            aria-label={placeholder}
-            className='min-w-0 flex-1 bg-transparent text-sm text-foreground outline-hidden placeholder:text-muted-foreground'
-            data-track-category={TRACK}
-            data-track-name='HOME_SEARCH'
-          />
-        </label>
-
-        <section className='flex flex-col gap-3'>
-          <h3 className='text-sm text-muted-foreground'>Open</h3>
-          <div className={CARD_GRID}>
-            <button
-              type='button'
-              onClick={() => onOpenBrowser(null)}
-              className={CARD}
+    <div className='flex min-h-full flex-col'>
+      <div className='sticky top-0 z-10 flex h-11 shrink-0 items-center gap-1.5 border-b border-border bg-background px-2'>
+        <button
+          type='button'
+          onClick={onBack}
+          aria-label='Back to home'
+          title='Back to home'
+          className='flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden transition-colors hover:bg-muted hover:text-foreground focus-visible:bg-muted'
+          data-track-category={TRACK}
+          data-track-name='HOME_ENTRY_BACK'
+        >
+          <ArrowLeft className='size-4' aria-hidden='true' />
+        </button>
+        <h3 className='shrink-0 text-sm font-medium text-foreground'>
+          {label} <span className='font-normal text-muted-foreground'>· {entry.items.length}</span>
+        </h3>
+        {hasItems ? (
+          <label className='ml-auto flex h-7 w-full max-w-56 min-w-0 items-center gap-2 rounded-md border border-border bg-background px-2 transition-colors focus-within:border-ring'>
+            <Search className='size-3.5 shrink-0 text-muted-foreground' aria-hidden='true' />
+            <input
+              value={query}
+              onChange={event => setQuery(event.target.value)}
+              onKeyDown={onKeyDown}
+              placeholder={searchLabel}
+              aria-label={searchLabel}
+              className='min-w-0 flex-1 bg-transparent text-xs text-foreground outline-hidden placeholder:text-muted-foreground'
               data-track-category={TRACK}
-              data-track-name='HOME_OPEN_BROWSER'
-            >
-              <span className={CARD_TILE}>
-                <Globe className={CARD_ICON} aria-hidden='true' />
-              </span>
-              <span className={CARD_TEXT}>
-                <span className={CARD_TITLE}>Browser</span>
-                <span className={CARD_META}>Open a web page</span>
-              </span>
-            </button>
-          </div>
-        </section>
-
-        {showConversationItems ? (
-          <section className='flex flex-col gap-3'>
-            <h3 className='text-sm text-muted-foreground'>
-              In this conversation{hasAny ? ` · ${items.length}` : ''}
-            </h3>
-            {isLoading && !hasAny ? (
-              <DelayedSpinner className='flex justify-center py-6' />
-            ) : isError && !hasAny ? (
-              <p className='text-sm text-muted-foreground'>
-                {"Couldn't load this conversation's items."}
-              </p>
-            ) : !hasAny ? (
-              <p className='text-sm text-muted-foreground'>
-                Files, apps, pages and changes the agent makes here will show up here.
-              </p>
-            ) : items.length === 0 ? (
-              <p className='text-sm text-muted-foreground'>{`Nothing matches "${query.trim()}".`}</p>
-            ) : (
-              <div className={CARD_GRID}>
-                {items.map(artifact => (
-                  <button
-                    key={artifact.id}
-                    type='button'
-                    onClick={() => onOpenArtifact(artifact.id)}
-                    title={artifact.title}
-                    className={CARD}
-                    data-track-category={TRACK}
-                    data-track-name='HOME_OPEN_ARTIFACT'
-                  >
-                    <span className={CARD_TILE}>{artifactKindIcon(artifact.kind, CARD_ICON)}</span>
-                    <span className={CARD_TEXT}>
-                      <span className={CARD_TITLE}>{artifact.title}</span>
-                      <span className={CARD_META}>
-                        {artifactKindLabel(artifact.kind)} · {createdLabel(artifact.createdAt)}
-                      </span>
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </section>
+              data-track-name='HOME_ENTRY_SEARCH'
+            />
+          </label>
         ) : null}
       </div>
+
+      <div className='flex-1 p-4'>
+        {!hasItems ? (
+          isLoading ? (
+            <DelayedSpinner className='flex justify-center py-12' />
+          ) : isError ? (
+            <p className='py-12 text-center text-sm text-muted-foreground'>
+              {"Couldn't load this conversation's items."}
+            </p>
+          ) : (
+            <EntryEmpty entry={entry} />
+          )
+        ) : items.length === 0 ? (
+          <p className='py-12 text-center text-sm text-muted-foreground'>
+            {`Nothing matches "${query.trim()}".`}
+          </p>
+        ) : (
+          <div className={CARD_GRID}>
+            {items.map(artifact => (
+              <ArtifactCard key={artifact.id} artifact={artifact} onOpen={onOpenArtifact} />
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function PanelHome({
+  artifacts,
+  isLoading,
+  isError,
+  showConversationItems,
+  onOpenArtifact,
+  onOpenBrowser,
+  sectionRequest,
+  onSectionShown,
+}: PanelHomeProps): ReactElement {
+  const [openEntryId, setOpenEntryId] = useState<HomeEntryId | null>(null);
+  const entries = useMemo(
+    () => (showConversationItems ? homeEntries(artifacts) : []),
+    [artifacts, showConversationItems],
+  );
+  const openEntry = entries.find(entry => entry.id === openEntryId) ?? null;
+  const changes = entries.find(entry => entry.id === 'changes') ?? null;
+  const others = entries.filter(entry => entry.id !== 'changes');
+
+  const requestedEntryId = sectionRequest?.entryId ?? null;
+  const requestSeq = sectionRequest?.seq ?? null;
+  useEffect(() => {
+    if (requestSeq === null || !requestedEntryId) return;
+    setOpenEntryId(requestedEntryId);
+    onSectionShown();
+  }, [requestSeq, requestedEntryId, onSectionShown]);
+
+  const entryRow = (entry: HomeEntry): ReactElement => {
+    const Icon = ENTRY_ICONS[entry.id];
+    return (
+      <MenuRow
+        key={entry.id}
+        icon={<Icon className={MENU_ICON} aria-hidden='true' />}
+        label={ENTRY_LABELS[entry.id]}
+        count={entry.items.length}
+        shortcut={ENTRY_SHORTCUTS[entry.id]}
+        onClick={() => setOpenEntryId(entry.id)}
+        trackName={`HOME_OPEN_${entry.id.toUpperCase()}`}
+      />
+    );
+  };
+
+  return (
+    <div data-component='PanelHome' className='h-full overflow-y-auto bg-background'>
+      {openEntry ? (
+        <EntryView
+          key={openEntry.id}
+          entry={openEntry}
+          isLoading={isLoading}
+          isError={isError}
+          onBack={() => setOpenEntryId(null)}
+          onOpenArtifact={onOpenArtifact}
+        />
+      ) : (
+        <div className='flex min-h-full items-center justify-center px-6 py-10'>
+          <nav aria-label='Panel home' className='flex w-full max-w-sm flex-col gap-0.5'>
+            {changes ? entryRow(changes) : null}
+            <MenuRow
+              icon={<Globe className={MENU_ICON} aria-hidden='true' />}
+              label='Browser'
+              shortcut='workspacePanel.browser'
+              onClick={() => onOpenBrowser(null)}
+              trackName='HOME_OPEN_BROWSER'
+            />
+            {others.map(entryRow)}
+            {showConversationItems && isError && artifacts.length === 0 ? (
+              <p className='px-3 pt-4 text-sm text-muted-foreground'>
+                {"Couldn't load this conversation's items."}
+              </p>
+            ) : null}
+          </nav>
+        </div>
+      )}
     </div>
   );
 }

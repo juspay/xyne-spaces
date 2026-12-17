@@ -1,4 +1,5 @@
 import type { ConversationArtifact } from '../../../services/XyneAI/XyneAIArtifactsService';
+import type { HomeSectionRequest } from '../SharedWorkspacePanel.types';
 
 export interface PanelHomeProps {
   artifacts: readonly ConversationArtifact[];
@@ -7,4 +8,6 @@ export interface PanelHomeProps {
   showConversationItems: boolean;
   onOpenArtifact: (artifactId: string) => void;
   onOpenBrowser: (url: string | null) => void;
+  sectionRequest: HomeSectionRequest | null;
+  onSectionShown: () => void;
 }

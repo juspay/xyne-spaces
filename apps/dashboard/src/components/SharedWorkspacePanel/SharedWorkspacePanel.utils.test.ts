@@ -3,6 +3,8 @@ import type { ConversationArtifact } from '../../services/XyneAI/XyneAIArtifacts
 import {
   MAX_PANEL_TABS,
   closePanelTab,
+  filterByTitle,
+  homeEntries,
   homeItems,
   homeState,
   movePanelTab,
@@ -206,6 +208,49 @@ describe('home items', () => {
     const design = artifact('design', 'DESIGN_HTML', { latestVersionRef: 'ref-page.html' });
     const copy = artifact('page.html', 'FILE');
     expect(homeItems([design, copy], '').map(row => row.id)).toEqual(['design']);
+  });
+});
+
+describe('home entries', () => {
+  it('groups items into entries in menu order, newest first, and keeps empty ones', () => {
+    const entries = homeEntries([
+      artifact('old.csv', 'FILE', { updatedAt: '2026-12-15T09:00:00.000Z' }),
+      artifact('link', 'LINK'),
+      artifact('design', 'DESIGN_HTML'),
+      artifact('new.csv', 'UPLOAD', { updatedAt: '2026-12-16T09:00:00.000Z' }),
+      artifact('diff', 'DIFF'),
+    ]);
+    expect(entries.map(entry => entry.id)).toEqual([
+      'changes',
+      'previews',
+      'artifacts',
+      'files',
+      'links',
+    ]);
+    expect(entries.find(entry => entry.id === 'previews')?.items).toEqual([]);
+    expect(entries.find(entry => entry.id === 'files')?.items.map(row => row.id)).toEqual([
+      'new.csv',
+      'old.csv',
+    ]);
+  });
+
+  it('leaves out the html file a design was saved as', () => {
+    const entries = homeEntries([
+      artifact('design', 'DESIGN_HTML', { latestVersionRef: 'ref-page.html' }),
+      artifact('page.html', 'FILE'),
+    ]);
+    expect(entries.flatMap(entry => entry.items.map(row => row.id))).toEqual(['design']);
+  });
+
+  it('keeps every entry, empty, when there is nothing', () => {
+    expect(homeEntries([]).every(entry => entry.items.length === 0)).toBe(true);
+    expect(homeEntries([])).toHaveLength(5);
+  });
+
+  it('filters an entry by title', () => {
+    const rows = [artifact('Alpha report', 'FILE'), artifact('beta.csv', 'FILE')];
+    expect(filterByTitle(rows, ' ALPHA ').map(row => row.id)).toEqual(['Alpha report']);
+    expect(filterByTitle(rows, '')).toHaveLength(2);
   });
 });
 
