@@ -26,6 +26,12 @@ export interface ConversationArtifactOpenRef {
   versionRef?: string | null;
 }
 
+export interface ConversationArtifactApp {
+  appId: string;
+  versionId: string | null;
+  title: string | null;
+}
+
 export interface ConversationArtifact {
   id: string;
   conversationId: string;
@@ -45,6 +51,7 @@ export interface ConversationArtifact {
   createdAt: string;
   updatedAt: string;
   openRef: ConversationArtifactOpenRef;
+  app?: ConversationArtifactApp;
 }
 
 export interface ConversationArtifactPatch {

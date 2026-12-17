@@ -20,8 +20,44 @@ export const conversationArtifactsRouter = Router();
 
 type ArtifactRow = Awaited<ReturnType<typeof getConversationArtifact>>;
 
-function serialize(artifact: NonNullable<ArtifactRow>): Record<string, unknown> {
-  return { ...artifact, openRef: toOpenRef(artifact) };
+export interface ArtifactAppRef {
+  appId: string;
+  versionId: string | null;
+  title: string | null;
+}
+
+function serialize(artifact: NonNullable<ArtifactRow>, app?: ArtifactAppRef): Record<string, unknown> {
+  return { ...artifact, openRef: toOpenRef(artifact), ...(app ? { app } : {}) };
+}
+
+function stringField(source: Record<string, unknown>, key: string): string | null {
+  const value = source[key];
+  return typeof value === "string" && value.trim() ? value : null;
+}
+
+export function appRefOf(metadata: unknown): ArtifactAppRef | null {
+  if (!metadata || typeof metadata !== "object") return null;
+  const manifest = (metadata as Record<string, unknown>)["reactArtifact"];
+  if (!manifest || typeof manifest !== "object") return null;
+  const fields = manifest as Record<string, unknown>;
+  const appId = stringField(fields, "appId");
+  if (!appId) return null;
+  return { appId, versionId: stringField(fields, "versionId"), title: stringField(fields, "title") };
+}
+
+async function appRefsFor(rows: ReadonlyArray<NonNullable<ArtifactRow>>): Promise<Map<string, ArtifactAppRef>> {
+  const attachmentIds = rows.filter((row) => row.kind === "FILE" && row.refService === "CLAW").map((row) => row.refId);
+  if (attachmentIds.length === 0) return new Map();
+  const attachments = await prisma.chatAttachment.findMany({
+    where: { id: { in: attachmentIds } },
+    select: { id: true, metadata: true },
+  });
+  const refs = new Map<string, ArtifactAppRef>();
+  for (const attachment of attachments) {
+    const app = appRefOf(attachment.metadata);
+    if (app) refs.set(attachment.id, app);
+  }
+  return refs;
 }
 
 // Spaces' ACL keys membership by the Spaces id; requireAuth only stamps it when
@@ -59,7 +95,14 @@ conversationArtifactsRouter.get("/", async (req: Request, res: Response): Promis
       return;
     }
     const rows = await listConversationArtifacts(conversationId, getRequesterAliases(req), spacesUserIdOf(req));
-    res.json({ success: true, artifacts: rows.map(serialize) });
+    const apps = await appRefsFor(rows).catch((err: unknown) => {
+      log.warn("app lookup failed", err);
+      return new Map<string, ArtifactAppRef>();
+    });
+    res.json({
+      success: true,
+      artifacts: rows.map((row) => serialize(row, row.kind === "FILE" ? apps.get(row.refId) : undefined)),
+    });
   } catch (err) {
     log.error("list failed", err);
     res.status(500).json({ success: false, error: "Failed to list conversation artifacts" });
