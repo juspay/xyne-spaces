@@ -110,7 +110,7 @@ import {
   setArtifactPanelScope,
 } from '../components/ArtifactPanel/artifactPanelStore';
 import { getArtifactScope } from '../components/ArtifactPanel/conversationChannel';
-import { setAttachmentOpenRouter } from '../machines/attachmentViewerMachine';
+import { registerAttachmentOpenRouter } from '../machines/attachmentViewerMachine';
 import { registerArtifactLinkOpener, registerArtifactPanelHost } from '../utils/artifactOpenMode';
 import { useArtifactLinkClicks } from '../components/ArtifactPanel/useArtifactLinkClicks';
 import { AttachmentCitationPreview } from '../components/FileViewer/AttachmentCitationPreview';
@@ -668,14 +668,14 @@ const AppRoot = (): ReactElement => {
   useEffect(() => {
     if (!canHostArtifactPanel) return undefined;
     const unregisterHost = registerArtifactPanelHost();
-    setAttachmentOpenRouter(artifactPanelOpenRouter);
+    const unregisterRouter = registerAttachmentOpenRouter(artifactPanelOpenRouter);
     const unregisterOpener = registerArtifactLinkOpener(url => {
       openWebTab(url);
       return true;
     });
     return (): void => {
       unregisterOpener();
-      setAttachmentOpenRouter(null);
+      unregisterRouter();
       unregisterHost();
     };
   }, [canHostArtifactPanel]);

@@ -5,6 +5,7 @@ import type {
 import type {
   HomeEntry,
   HomeEntryId,
+  PanelFile,
   PanelTab,
   PanelTabsState,
 } from './SharedWorkspacePanel.types';
@@ -90,6 +91,32 @@ export function openArtifactTab(
   return placeTab(state, { id, kind: 'artifact', artifactId }, inTabId);
 }
 
+export function openFileTab(state: PanelTabsState, file: PanelFile, id: string): PanelTabsState {
+  const existing = state.tabs.find(
+    tab => tab.kind === 'file' && tab.file.attachmentId === file.attachmentId,
+  );
+  if (existing) return activateTab(state, existing.id);
+  return placeTab(state, { id, kind: 'file', file });
+}
+
+export function fileArtifact(file: PanelFile, conversationId: string | null): ConversationArtifact {
+  return {
+    id: `file:${file.attachmentId}`,
+    conversationId: conversationId ?? '',
+    kind: 'FILE',
+    refService: 'SPACES',
+    refId: file.attachmentId,
+    mimeType: file.mimeType,
+    size: file.size,
+    title: file.fileName,
+    status: 'ACTIVE',
+    pinned: false,
+    createdAt: '',
+    updatedAt: '',
+    openRef: { kind: 'FILE', service: 'SPACES', refId: file.attachmentId },
+  };
+}
+
 export function openBrowserTab(
   state: PanelTabsState,
   url: string | null,
@@ -166,13 +193,32 @@ export function pruneArtifactTabs(
   return { tabs, activeId };
 }
 
+function isPanelFile(value: unknown): value is PanelFile {
+  if (typeof value !== 'object' || value === null) return false;
+  const file = value as Partial<Record<keyof PanelFile, unknown>>;
+  return (
+    typeof file.attachmentId === 'string' &&
+    !!file.attachmentId &&
+    typeof file.fileName === 'string' &&
+    typeof file.mimeType === 'string' &&
+    typeof file.size === 'number'
+  );
+}
+
 function isPanelTab(value: unknown): value is PanelTab {
   if (typeof value !== 'object' || value === null) return false;
-  const tab = value as { id?: unknown; kind?: unknown; artifactId?: unknown; url?: unknown };
+  const tab = value as {
+    id?: unknown;
+    kind?: unknown;
+    artifactId?: unknown;
+    url?: unknown;
+    file?: unknown;
+  };
   if (typeof tab.id !== 'string' || !tab.id) return false;
   if (tab.kind === 'home') return true;
   if (tab.kind === 'artifact') return typeof tab.artifactId === 'string' && !!tab.artifactId;
   if (tab.kind === 'browser') return tab.url === null || typeof tab.url === 'string';
+  if (tab.kind === 'file') return isPanelFile(tab.file);
   return false;
 }
 

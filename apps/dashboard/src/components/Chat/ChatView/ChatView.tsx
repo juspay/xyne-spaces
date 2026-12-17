@@ -20,12 +20,17 @@ import { ThreadSummary } from '../Summary';
 import { ThreadMessages } from '../ThreadPannel';
 import ThreadArtifactsPane from '../ThreadArtifactsPane/ThreadArtifactsPane';
 import {
+  announceThreadFile,
   announceThreadLink,
   channelPanelKey,
   setThreadArtifactsNarrowLayout,
   useThreadArtifactsPane,
 } from '../../../hooks/useThreadArtifactsPane';
-import { registerArtifactLinkOpener } from '../../../utils/artifactOpenMode';
+import { modalIsOpen, registerArtifactLinkOpener } from '../../../utils/artifactOpenMode';
+import { getAgentItemsOpenMode } from '../../../utils/agentItemsOpenMode';
+import { agentFileForPanel } from '../../../utils/agentFileForPanel';
+import type { PanelFile } from '../../SharedWorkspacePanel/SharedWorkspacePanel.types';
+import { registerAttachmentOpenRouter } from '../../../machines/attachmentViewerMachine';
 import { isStandaloneWindow } from '../../../utils/electronApp';
 import { useZero } from '../../../hooks/useZero';
 import { ChannelScopeType, isDeskChannelType } from '@xyne/shared';
@@ -294,6 +299,38 @@ const ChatView = (): ReactElement => {
     linkTakesThread,
     isFocusThread,
     otherSecondaryActive,
+    location.pathname,
+    location.search,
+    location.hash,
+    navigate,
+  ]);
+
+  useEffect(() => {
+    if (!conversationId || !linkTakesThread) return undefined;
+    const fileFor = (
+      attachments: Parameters<typeof agentFileForPanel>[0],
+      startIndex: number,
+    ): PanelFile | null =>
+      getAgentItemsOpenMode() === 'side-panel' && !modalIsOpen()
+        ? agentFileForPanel(attachments, startIndex, conversationId)
+        : null;
+    return registerAttachmentOpenRouter({
+      accepts: (attachments, startIndex) => fileFor(attachments, startIndex) !== null,
+      open: (attachments, startIndex) => {
+        const file = fileFor(attachments, startIndex);
+        if (!file) return;
+        if (!isFocusThread) {
+          const params = new URLSearchParams(location.search);
+          params.set('focusThread', '1');
+          void navigate(`${location.pathname}?${params.toString()}${location.hash}`);
+        }
+        announceThreadFile(conversationId, file);
+      },
+    });
+  }, [
+    conversationId,
+    linkTakesThread,
+    isFocusThread,
     location.pathname,
     location.search,
     location.hash,

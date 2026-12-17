@@ -136,6 +136,7 @@ interface AttachmentsBlockProps {
   replyCount?: number;
   allThreadAttachments?: AttachmentRef[];
   parentMessage?: AttachmentRef['parentMessage'];
+  sharedByAgent?: boolean;
 }
 
 const FILE_PILL_GRID_COLUMNS = 'repeat(auto-fill, minmax(min(240px, 100%), 1fr))';
@@ -172,6 +173,7 @@ const AttachmentsBlock: React.FC<AttachmentsBlockProps> = ({
   replyCount,
   allThreadAttachments,
   parentMessage,
+  sharedByAgent = false,
 }) => {
   const zero = useZero();
   const [isExpanded, setIsExpanded] = useState(true);
@@ -233,6 +235,7 @@ const AttachmentsBlock: React.FC<AttachmentsBlockProps> = ({
       mimeType: att.mimetype,
       fileSize: att.size,
       thumbnailUrl: att.thumbnailUrl,
+      ...(sharedByAgent && { sharedByAgent }),
       ...(conversationId && { conversationId }),
       ...(channelId && { channelId }),
       ...(replyCount !== undefined && { replyCount }),
@@ -362,6 +365,7 @@ const AttachmentsBlock: React.FC<AttachmentsBlockProps> = ({
                   <MessageAttachment
                     attachment={attachment}
                     allAttachments={orderedAttachments}
+                    sharedByAgent={sharedByAgent}
                     {...(conversationId && { conversationId })}
                     {...(channelId && { channelId })}
                     {...(replyCount !== undefined && { replyCount })}
@@ -1713,6 +1717,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                       })}
                       {...(allThreadAttachments && { allThreadAttachments })}
                       parentMessage={message}
+                      sharedByAgent={sender?.userType === UserType.AGENT}
                     />
                   )}
                 </>

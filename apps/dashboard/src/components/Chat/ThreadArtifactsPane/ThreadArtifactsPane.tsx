@@ -9,6 +9,7 @@ import {
   type ReactElement,
 } from 'react';
 import type {
+  PanelFileRequest,
   PanelLinkRequest,
   PanelOpenRequest,
 } from '../../SharedWorkspacePanel/SharedWorkspacePanel.types';
@@ -16,6 +17,7 @@ import { DelayedSpinner } from '../../ui/DelayedSpinner';
 import { useShortcut } from '../../../shortcuts';
 import {
   consumeNewThreadArtifact,
+  consumeThreadFile,
   consumeThreadLink,
   consumeThreadPanelCommands,
   useThreadArtifactsPane,
@@ -42,7 +44,7 @@ const ThreadArtifactsPane = ({
   closeOnEscape = false,
 }: ThreadArtifactsPaneProps): ReactElement => {
   const containerRef = useRef<HTMLDivElement>(null);
-  const { newArtifact, newLink, panelCommands } = useThreadArtifactsPane(paneKey);
+  const { newArtifact, newLink, newFile, panelCommands } = useThreadArtifactsPane(paneKey);
   const openRequest = useMemo<PanelOpenRequest | null>(
     () => (newArtifact ? { seq: newArtifact.seq, artifactId: newArtifact.id } : null),
     [newArtifact],
@@ -51,10 +53,19 @@ const ThreadArtifactsPane = ({
     () => (newLink ? { seq: newLink.seq, url: newLink.url } : null),
     [newLink],
   );
+  const fileRequest = useMemo<PanelFileRequest | null>(
+    () => (newFile ? { seq: newFile.seq, file: newFile.file } : null),
+    [newFile],
+  );
   const pendingSeq = newArtifact?.seq ?? null;
   const pendingLinkSeq = newLink?.seq ?? null;
   const handleLinkRequestHandled = useCallback(
     (seq: number): void => consumeThreadLink(paneKey, seq),
+    [paneKey],
+  );
+  const pendingFileSeq = newFile?.seq ?? null;
+  const handleFileRequestHandled = useCallback(
+    (seq: number): void => consumeThreadFile(paneKey, seq),
     [paneKey],
   );
   const handleCommandsHandled = useCallback(
@@ -80,6 +91,15 @@ const ThreadArtifactsPane = ({
     [paneKey, pendingLinkSeq],
   );
 
+  useEffect(
+    () => (): void => {
+      if (pendingFileSeq !== null) {
+        consumeThreadFile(paneKey, pendingFileSeq);
+      }
+    },
+    [paneKey, pendingFileSeq],
+  );
+
   useShortcut('escape', onCollapse, {
     scope: 'global',
     enabled: closeOnEscape,
@@ -103,6 +123,8 @@ const ThreadArtifactsPane = ({
           openRequest={openRequest}
           linkRequest={linkRequest}
           onLinkRequestHandled={handleLinkRequestHandled}
+          fileRequest={fileRequest}
+          onFileRequestHandled={handleFileRequestHandled}
           commandRequests={panelCommands}
           onCommandsHandled={handleCommandsHandled}
           onCollapse={onCollapse}

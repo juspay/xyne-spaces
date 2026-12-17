@@ -25,7 +25,7 @@ import type {
 } from './SharedWorkspacePanel.types';
 import type { PanelTabCommand } from '../../services/XyneAI/XyneAIArtifactsService';
 import { useShortcutById } from '../../shortcuts';
-import { openTargetId, withAppItems } from './SharedWorkspacePanel.utils';
+import { fileArtifact, openTargetId, withAppItems } from './SharedWorkspacePanel.utils';
 
 const TRACK = 'SHARED_WORKSPACE_PANEL';
 const TAB_ICON = 'size-3.5 shrink-0 text-muted-foreground';
@@ -48,13 +48,15 @@ function SharedWorkspacePanelInner({
   openRequest,
   linkRequest,
   onLinkRequestHandled,
+  fileRequest,
+  onFileRequestHandled,
   commandRequests,
   onCommandsHandled,
   onCollapse,
 }: SharedWorkspacePanelProps): ReactElement {
   registerArtifactCommentStore();
   const panel = useSharedWorkspacePanelTabs(panelKey);
-  const { tabs, activeTab, openArtifact, openBrowser, openHome, openLink, prune } = panel;
+  const { tabs, activeTab, openArtifact, openBrowser, openHome, openLink, openFile, prune } = panel;
   const { showHome, closeNamed } = panel;
   const { artifacts: rows, isLoading, isError } = useConversationArtifacts(conversationId);
   const artifacts = useMemo(() => withAppItems(rows), [rows]);
@@ -93,6 +95,32 @@ function SharedWorkspacePanelInner({
     onLinkRequestHandled?.(linkSeq);
   }, [linkSeq, linkUrl, openBrowser, openLink, onLinkRequestHandled]);
 
+  const fileSeq = fileRequest?.seq ?? null;
+  const requestedFile = fileRequest?.file ?? null;
+  const handledFile = useRef<number | null>(null);
+  useEffect(() => {
+    if (fileSeq === null || !requestedFile || handledFile.current === fileSeq) return;
+    handledFile.current = fileSeq;
+    openFile(requestedFile);
+    onFileRequestHandled?.(fileSeq);
+  }, [fileSeq, requestedFile, openFile, onFileRequestHandled]);
+
+  const fileArtifacts = useMemo(() => {
+    const byTab = new Map<string, ConversationArtifact>();
+    tabs.forEach(tab => {
+      if (tab.kind === 'file') byTab.set(tab.id, fileArtifact(tab.file, conversationId));
+    });
+    return byTab;
+  }, [tabs, conversationId]);
+  const tabArtifact = useCallback(
+    (tab: PanelTab): ConversationArtifact | undefined => {
+      if (tab.kind === 'file') return fileArtifacts.get(tab.id);
+      if (tab.kind === 'artifact') return artifactsById.get(tab.artifactId);
+      return undefined;
+    },
+    [fileArtifacts, artifactsById],
+  );
+
   const [sectionRequest, setSectionRequest] = useState<HomeSectionRequest | null>(null);
   const hasConversation = conversationId !== null;
   const activeHomeId = activeTab?.kind === 'home' ? activeTab.id : null;
@@ -109,10 +137,10 @@ function SharedWorkspacePanelInner({
     (tab: PanelTab): readonly string[] => {
       if (tab.kind === 'home') return ['home', 'new tab'];
       if (tab.kind === 'browser') return ['browser', hostOf(tab.url ?? undefined), tab.url ?? ''];
-      const artifact = artifactsById.get(tab.artifactId);
+      const artifact = tabArtifact(tab);
       return artifact ? [artifact.title, artifact.url ?? ''] : [];
     },
-    [artifactsById],
+    [tabArtifact],
   );
   const runCommand = useCallback(
     (command: PanelTabCommand): void => {
@@ -212,7 +240,7 @@ function SharedWorkspacePanelInner({
             icon: <Globe className={TAB_ICON} />,
           };
         }
-        const artifact = artifactsById.get(tab.artifactId);
+        const artifact = tabArtifact(tab);
         return {
           key: tab.id,
           name: artifact?.title ?? 'Loading…',
@@ -220,11 +248,10 @@ function SharedWorkspacePanelInner({
           icon: artifact ? artifactKindIcon(artifact.kind, TAB_ICON) : null,
         };
       }),
-    [tabs, artifactsById],
+    [tabs, tabArtifact],
   );
 
-  const activeArtifact =
-    activeTab?.kind === 'artifact' ? (artifactsById.get(activeTab.artifactId) ?? null) : null;
+  const activeArtifact = activeTab ? (tabArtifact(activeTab) ?? null) : null;
 
   const renderTab = (tab: PanelTab, shown: boolean): ReactElement => {
     if (tab.kind === 'home') {
@@ -255,7 +282,7 @@ function SharedWorkspacePanelInner({
         />
       );
     }
-    const artifact = artifactsById.get(tab.artifactId);
+    const artifact = tabArtifact(tab);
     if (!artifact) {
       return <DelayedSpinner className='flex h-full items-center justify-center' />;
     }

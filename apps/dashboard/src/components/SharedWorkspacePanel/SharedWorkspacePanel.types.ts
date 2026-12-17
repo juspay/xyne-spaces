@@ -3,10 +3,18 @@ import type {
   PanelTabCommand,
 } from '../../services/XyneAI/XyneAIArtifactsService';
 
+export interface PanelFile {
+  attachmentId: string;
+  fileName: string;
+  mimeType: string;
+  size: number;
+}
+
 export type PanelTab =
   | { id: string; kind: 'home' }
   | { id: string; kind: 'artifact'; artifactId: string }
-  | { id: string; kind: 'browser'; url: string | null };
+  | { id: string; kind: 'browser'; url: string | null }
+  | { id: string; kind: 'file'; file: PanelFile };
 
 export interface PanelTabsState {
   tabs: PanelTab[];
@@ -23,6 +31,11 @@ export interface PanelLinkRequest {
   url: string | null;
 }
 
+export interface PanelFileRequest {
+  seq: number;
+  file: PanelFile;
+}
+
 export interface PanelCommandRequest {
   seq: number;
   command: PanelTabCommand;
@@ -34,6 +47,8 @@ export interface SharedWorkspacePanelProps {
   openRequest?: PanelOpenRequest | null;
   linkRequest?: PanelLinkRequest | null;
   onLinkRequestHandled?: (seq: number) => void;
+  fileRequest?: PanelFileRequest | null;
+  onFileRequestHandled?: (seq: number) => void;
   commandRequests?: readonly PanelCommandRequest[];
   onCommandsHandled?: (throughSeq: number) => void;
   onCollapse?: () => void;

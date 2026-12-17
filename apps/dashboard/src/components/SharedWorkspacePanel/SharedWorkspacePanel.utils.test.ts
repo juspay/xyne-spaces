@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConversationArtifact } from '../../services/XyneAI/XyneAIArtifactsService';
-import type { PanelTab } from './SharedWorkspacePanel.types';
+import type { PanelFile, PanelTab } from './SharedWorkspacePanel.types';
 import {
   MAX_PANEL_TABS,
   closePanelTab,
+  fileArtifact,
   filterByTitle,
   homeEntries,
   homeItems,
@@ -12,6 +13,7 @@ import {
   openTargetId,
   openArtifactTab,
   openBrowserTab,
+  openFileTab,
   openHomeTab,
   openLinkTab,
   parsePanelTabs,
@@ -121,6 +123,48 @@ describe('opening links', () => {
   });
 });
 
+const pdf: PanelFile = {
+  attachmentId: 'att-1',
+  fileName: 'q4.pdf',
+  mimeType: 'application/pdf',
+  size: 1200,
+};
+
+describe('opening files', () => {
+  it('appends a file as a new active tab, leaving Home in place', () => {
+    const state = openFileTab(homeState('h'), pdf, 'f');
+    expect(state.tabs).toEqual([
+      { id: 'h', kind: 'home' },
+      { id: 'f', kind: 'file', file: pdf },
+    ]);
+    expect(state.activeId).toBe('f');
+  });
+
+  it('switches to the tab already showing the same file', () => {
+    const opened = openFileTab(homeState('h'), pdf, 'f');
+    const again = openFileTab({ ...opened, activeId: 'h' }, { ...pdf }, 'g');
+    expect(again.tabs).toHaveLength(2);
+    expect(again.activeId).toBe('f');
+  });
+
+  it('shows the file as a Spaces file item', () => {
+    expect(fileArtifact(pdf, 'c1')).toMatchObject({
+      id: 'file:att-1',
+      conversationId: 'c1',
+      kind: 'FILE',
+      title: 'q4.pdf',
+      mimeType: 'application/pdf',
+      size: 1200,
+      openRef: { kind: 'FILE', service: 'SPACES', refId: 'att-1' },
+    });
+  });
+
+  it('keeps file tabs when artifact tabs are pruned', () => {
+    const state = openFileTab(homeState('h'), pdf, 'f');
+    expect(pruneArtifactTabs(state, new Set(), 'x')).toBe(state);
+  });
+});
+
 describe('closing and moving tabs', () => {
   const three = openArtifactTab(openArtifactTab(homeState('h'), 'a1', 't1'), 'a2', 't2');
 
@@ -178,6 +222,22 @@ describe('saving tabs', () => {
     expect(
       parsePanelTabs(
         '{"tabs":[{"id":"x","kind":"weird"},{"id":"h","kind":"home"}],"activeId":"x"}',
+      ),
+    ).toEqual(homeState('h'));
+  });
+
+  it('restores file tabs and drops ones missing file details', () => {
+    const state = openFileTab(homeState('h'), pdf, 'f');
+    expect(parsePanelTabs(JSON.stringify(state))).toEqual(state);
+    expect(
+      parsePanelTabs(
+        JSON.stringify({
+          tabs: [
+            { id: 'h', kind: 'home' },
+            { id: 'f', kind: 'file', file: { attachmentId: 'x' } },
+          ],
+          activeId: 'f',
+        }),
       ),
     ).toEqual(homeState('h'));
   });

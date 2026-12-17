@@ -56,11 +56,7 @@ import { cn } from '../../../utils/classNames';
 import { isElectronApp } from '../../../utils/electronApp';
 import { detectReactNativeWebView, reactNativeBridge } from '../../../utils/reactNativeBridge';
 import { linkOpenPrefIsRelevant } from '../../../utils/openLink';
-import {
-  artifactOpenModeIsRelevant,
-  setArtifactOpenMode,
-  useArtifactOpenMode,
-} from '../../../utils/artifactOpenMode';
+import { setAgentItemsOpenMode, useAgentItemsOpenMode } from '../../../utils/agentItemsOpenMode';
 import { logger } from '../../../utils/logger';
 
 import { MeetingDetectionToggle } from '../MeetingDetectionToggle';
@@ -1016,29 +1012,29 @@ const MessagingSection: FC<{ state: PreferencesState }> = ({ state }) => (
         />
       </div>
     )}
-    {artifactOpenModeIsRelevant() && <ArtifactOpenModePreference />}
+    <AgentItemsOpenModePreference />
     <RelatedContextPreference />
   </div>
 );
 
-const ArtifactOpenModePreference: FC = () => {
-  const mode = useArtifactOpenMode();
+const AgentItemsOpenModePreference: FC = () => {
+  const mode = useAgentItemsOpenMode();
   return (
     <div className='p-3 rounded-lg border border-border bg-muted/30 space-y-3'>
       <div>
-        <p className='text-sm font-medium text-foreground'>Open files and canvases in&hellip;</p>
+        <p className='text-sm font-medium text-foreground'>Open what agents share in&hellip;</p>
         <p className='text-xs text-muted-foreground mt-0.5'>
-          Applies to attachments and canvases shared in channels and DMs
+          Images, videos and anything people share always open in a dialog
         </p>
       </div>
       <RadioGroup
-        value={`artifact-open-${mode}`}
+        value={`agent-items-open-${mode}`}
         onChange={value =>
-          setArtifactOpenMode(value === 'artifact-open-side-panel' ? 'side-panel' : 'dialog')
+          setAgentItemsOpenMode(value === 'agent-items-open-dialog' ? 'dialog' : 'side-panel')
         }
       >
-        <Radio value='artifact-open-dialog'>A dialog over the conversation</Radio>
-        <Radio value='artifact-open-side-panel'>A side panel next to the conversation</Radio>
+        <Radio value='agent-items-open-dialog'>A dialog over the conversation</Radio>
+        <Radio value='agent-items-open-side-panel'>A side panel next to the conversation</Radio>
       </RadioGroup>
     </div>
   );

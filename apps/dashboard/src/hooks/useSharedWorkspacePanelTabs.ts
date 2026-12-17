@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type {
+  PanelFile,
   PanelTab,
   PanelTabsState,
 } from '../components/SharedWorkspacePanel/SharedWorkspacePanel.types';
@@ -11,6 +12,7 @@ import {
   newTabId,
   openArtifactTab,
   openBrowserTab,
+  openFileTab,
   openLinkTab,
   openHomeTab,
   pruneArtifactTabs,
@@ -35,6 +37,7 @@ export interface SharedWorkspacePanelTabs {
   openArtifact: (artifactId: string, inTabId?: string) => void;
   openBrowser: (url: string | null, inTabId?: string) => void;
   openLink: (url: string) => void;
+  openFile: (file: PanelFile) => void;
   setBrowserUrl: (tabId: string, url: string) => void;
   activate: (tabId: string) => void;
   close: (tabId: string) => void;
@@ -90,6 +93,10 @@ export function useSharedWorkspacePanelTabs(conversationId: string): SharedWorks
     (url: string) => update(state => openLinkTab(state, url, newTabId())),
     [update],
   );
+  const openFile = useCallback(
+    (file: PanelFile) => update(state => openFileTab(state, file, newTabId())),
+    [update],
+  );
   const setBrowserUrl = useCallback(
     (tabId: string, url: string) => update(state => setBrowserTabUrl(state, tabId, url)),
     [update],
@@ -124,6 +131,7 @@ export function useSharedWorkspacePanelTabs(conversationId: string): SharedWorks
     openArtifact,
     openBrowser,
     openLink,
+    openFile,
     setBrowserUrl,
     activate,
     close,

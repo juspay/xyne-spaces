@@ -51,7 +51,7 @@ export const getEffectiveArtifactOpenMode = (): ArtifactOpenMode =>
 
 const MODAL_SELECTOR = '[role="dialog"][aria-modal="true"], [role="alertdialog"]';
 
-const modalIsOpen = (): boolean =>
+export const modalIsOpen = (): boolean =>
   document.body.style.pointerEvents === 'none' || document.querySelector(MODAL_SELECTOR) !== null;
 
 export const artifactPanelCanOpen = (): boolean =>

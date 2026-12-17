@@ -81,6 +81,7 @@ interface MessageAttachmentProps {
   extraActions?: React.ReactNode;
   // Parent message data for thread panel preview
   parentMessage?: AttachmentRef['parentMessage'];
+  sharedByAgent?: boolean;
 }
 
 //to check the who can delete and delete the attachment
@@ -1295,6 +1296,7 @@ export const MessageAttachment: React.FC<MessageAttachmentProps> = ({
   allThreadAttachments,
   extraActions,
   parentMessage,
+  sharedByAgent = false,
 }) => {
   const { isMobile } = usePlatform();
   const isOpen = useSelector(
@@ -1357,6 +1359,11 @@ export const MessageAttachment: React.FC<MessageAttachmentProps> = ({
     attachmentViewerActor.send({
       type: isOpen ? 'UPDATE' : 'OPEN',
       ...payload,
+      attachments: sharedByAgent
+        ? payload.attachments.map(ref =>
+            ref.attachmentId === attachment.id ? { ...ref, sharedByAgent } : ref,
+          )
+        : payload.attachments,
     });
   };
 
