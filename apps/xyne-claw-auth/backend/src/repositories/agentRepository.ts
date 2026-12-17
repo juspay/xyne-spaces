@@ -181,7 +181,7 @@ export const agentRepository = {
         : { scope: "global" };
     // Phase-2: AND the caller's org when provided. Admin-within-org (`?scope=all`
     // + orgId) sees every agent in THAT org; a platform admin with no orgId still
-    // sees all orgs (the CLAW_ADMIN cross-org decision stays at the route layer).
+    // sees all orgs (the route decides; an admin sees only their own org).
     const where: Prisma.AgentWhereInput = opts.orgId ? { AND: [{ orgId: opts.orgId }, base] } : base;
     return prisma.agent.findMany({
       where,
@@ -469,13 +469,24 @@ export const agentRepository = {
     }),
 
   // Skills (junction table)
-  upsertSkill: (agentId: string, skillId: string) =>
-    prisma.agentSkill.upsert({
+  /**
+   * Attach a skill, only one the agent may have: in the agent's org, and either global there or the
+   * agent owner's own personal skill. Anything else (another org's, someone else's private) → null.
+   */
+  upsertSkill: async (agentId: string, skillId: string) => {
+    const [agent, skill] = await Promise.all([
+      prisma.agent.findUnique({ where: { id: agentId }, select: { orgId: true, ownerUserId: true } }),
+      prisma.skill.findUnique({ where: { id: skillId }, select: { orgId: true, scope: true, ownerUserId: true } }),
+    ]);
+    if (!agent || !skill || skill.orgId !== agent.orgId) return null;
+    if (skill.scope !== "global" && skill.ownerUserId !== agent.ownerUserId) return null;
+    return prisma.agentSkill.upsert({
       where: { agentId_skillId: { agentId, skillId } },
       create: { agentId, skillId },
       update: {},
       include: { skill: true },
-    }),
+    });
+  },
 
   deleteSkill: (agentId: string, skillId: string) =>
     prisma.agentSkill.delete({ where: { agentId_skillId: { agentId, skillId } } }),
@@ -535,19 +546,19 @@ export const agentRepository = {
   findToolById: (id: string) =>
     prisma.tool.findUnique({ where: { id } }),
 
-  /** Aggregate counts for the admin dashboard overview. */
-  dashboardStats: async () => {
+  /** Aggregate counts of `orgId`'s agents for the admin dashboard overview. */
+  dashboardStats: async (orgId: string) => {
     const [total, globalEnabled, globalDisabled, personalEnabled, personalDisabled, pendingRequests,
       registeredGlobal, registeredPersonal] = await Promise.all([
-      prisma.agent.count(),
-      prisma.agent.count({ where: { scope: "global", enabled: true } }),
-      prisma.agent.count({ where: { scope: "global", enabled: false } }),
-      prisma.agent.count({ where: { scope: "personal", enabled: true } }),
-      prisma.agent.count({ where: { scope: "personal", enabled: false } }),
-      prisma.agentRequest.count({ where: { status: "pending", targetType: "agent" } }),
+      prisma.agent.count({ where: { orgId } }),
+      prisma.agent.count({ where: { orgId, scope: "global", enabled: true } }),
+      prisma.agent.count({ where: { orgId, scope: "global", enabled: false } }),
+      prisma.agent.count({ where: { orgId, scope: "personal", enabled: true } }),
+      prisma.agent.count({ where: { orgId, scope: "personal", enabled: false } }),
+      prisma.agentRequest.count({ where: { orgId, status: "pending", targetType: "agent" } }),
       // Spaces registration: spacesAppId is set = registered
-      prisma.agent.count({ where: { scope: "global", spacesAppId: { not: null } } }),
-      prisma.agent.count({ where: { scope: "personal", spacesAppId: { not: null } } }),
+      prisma.agent.count({ where: { orgId, scope: "global", spacesAppId: { not: null } } }),
+      prisma.agent.count({ where: { orgId, scope: "personal", spacesAppId: { not: null } } }),
     ]);
     const globalTotal = globalEnabled + globalDisabled;
     return {
@@ -564,9 +575,10 @@ export const agentRepository = {
     };
   },
 
-  /** Per-agent metadata for dashboard table (no heavy joins). */
-  listForDashboard: () =>
+  /** Per-agent metadata for dashboard table (no heavy joins); `orgId`'s agents when given. */
+  listForDashboard: (orgId: string) =>
     prisma.agent.findMany({
+      where: { orgId },
       select: {
         id: true, slug: true, name: true, description: true,
         scope: true, enabled: true, ownerUserId: true,
@@ -647,10 +659,10 @@ export const agentRepository = {
    * express Postgres' `STRING_AGG(DISTINCT a.name, ', ' ORDER BY a.name)`.
    * The alternative — fetching every agent_skills row and aggregating in
    * Node — would be the very anti-pattern Rule 18/90 flags, so the raw
-   * SQL is the correct trade-off here. Read-only, parameter-free, no
-   * injection surface.
+   * SQL is the correct trade-off here. Read-only; `orgId` is a bound
+   * parameter, no injection surface.
    */
-  skillUsageByGlobalAgents: async () => {
+  skillUsageByGlobalAgents: async (orgId: string) => {
     type Row = {
       skill_id: string;
       skill_slug: string;
@@ -670,7 +682,7 @@ export const agentRepository = {
       FROM agent_skills aks
       JOIN skills s ON s.id = aks."skillId"
       JOIN agents a ON a.id = aks."agentId"
-      WHERE a.scope = 'global'
+      WHERE a.scope = 'global' AND a."orgId" = ${orgId}
       GROUP BY s.id, s.slug, s.name, s.source
       ORDER BY agent_count DESC, s.name ASC
     `;
@@ -684,7 +696,7 @@ export const agentRepository = {
     }));
   },
 
-  subagentUsageByGlobalAgents: async () => {
+  subagentUsageByGlobalAgents: async (orgId: string) => {
     type Row = {
       subagent_name: string;
       agent_count: bigint;
@@ -699,7 +711,7 @@ export const agentRepository = {
         jsonb_array_elements_text(
           COALESCE(a.config->'tools'->'subagents', '[]'::jsonb)
         ) AS subagent_name
-      WHERE a.scope = 'global'
+      WHERE a.scope = 'global' AND a."orgId" = ${orgId}
         AND a.config->'tools'->'subagents' IS NOT NULL
         AND jsonb_array_length(a.config->'tools'->'subagents') > 0
       GROUP BY subagent_name

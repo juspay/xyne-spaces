@@ -16,7 +16,7 @@
  *    those (routes/mcp.ts) and there is no approval card for an app to show.
  *  - As the viewer, never as an agent. loadEffectiveCredentials is called with
  *    NO agent slug, so only the user's UserMcpConnection or the org's
- *    GlobalMcpCredentials (allowGlobalFallback) can answer — never creds an
+ *    GlobalMcpCredentials (its fallback, lib/connector-availability.ts) can answer — never creds an
  *    agent owner pinned for their agent.
  *  - Platform-internal servers are invisible (404), see PLATFORM_INTERNAL_TYPES.
  *
@@ -32,7 +32,7 @@ import { prisma } from "../db.js";
 import { asyncHandler, ok, HttpError } from "../lib/http.js";
 import { errMsg } from "../lib/errors.js";
 import { availabilityForServerIds } from "../lib/connector-availability.js";
-import { isUsableByUser } from "../lib/connector-visibility.js";
+import { isUsableInOrg, userOrgId } from "../lib/connector-visibility.js";
 import { loadEffectiveCredentials, type EffectiveCredentials } from "../lib/credentials-loader.js";
 import { isWriteTool, resolveConnectorDefinition } from "../mcp/connector-definitions.js";
 import { callTool, listToolsForUser } from "../mcp/runner.js";
@@ -90,8 +90,8 @@ type ConnectorRow = {
   name: string;
   description: string | null;
   enabled: boolean;
-  connectorMeta: unknown;
   isOauth: boolean;
+  custom: { orgId: string; status: string } | null;
 };
 
 const connectorSelect = {
@@ -100,8 +100,8 @@ const connectorSelect = {
   name: true,
   description: true,
   enabled: true,
-  connectorMeta: true,
   isOauth: true,
+  custom: { select: { orgId: true, status: true } },
 } as const;
 
 function parse<T>(schema: z.ZodType<T>, body: unknown): T {
@@ -137,14 +137,14 @@ function connectorNotFound(type: string): HttpError {
 }
 
 function authKind(row: ConnectorRow): "oauth" | "credentials" {
-  return isOAuthConnector(row.type, row.connectorMeta, row.isOauth) ? "oauth" : "credentials";
+  return isOAuthConnector(row.type, row.isOauth) ? "oauth" : "credentials";
 }
 
 /** The connector row, iff this user may use it through an app. */
 async function loadVisibleConnector(type: string, uid: string): Promise<ConnectorRow> {
   if (PLATFORM_INTERNAL_TYPES.has(type)) throw connectorNotFound(type);
   const row = await prisma.mcpServer.findUnique({ where: { type }, select: connectorSelect });
-  if (!row || !isUsableByUser(row, uid)) throw connectorNotFound(type);
+  if (!row || !isUsableInOrg(row, await userOrgId(uid))) throw connectorNotFound(type);
   return row;
 }
 
@@ -154,7 +154,7 @@ async function loadVisibleConnector(type: string, uid: string): Promise<Connecto
  */
 async function resolveForCall(type: string, uid: string) {
   const row = await loadVisibleConnector(type, uid);
-  const definition = await resolveConnectorDefinition(type);
+  const definition = await resolveConnectorDefinition(type, await userOrgId(uid));
   if (!definition) throw connectorNotFound(type);
   // No agent slug on purpose — see the file header.
   const effective: EffectiveCredentials | null = await loadEffectiveCredentials(uid, type);
@@ -259,7 +259,8 @@ appConnectorsInternalRouter.post("/list", asyncHandler(async (req: Request, res:
   const uid = await clawUserFor(parse(listBody, req.body));
 
   const rows = await prisma.mcpServer.findMany({ select: connectorSelect, orderBy: { name: "asc" } });
-  const visible = rows.filter((r) => !PLATFORM_INTERNAL_TYPES.has(r.type) && isUsableByUser(r, uid));
+  const orgId = await userOrgId(uid);
+  const visible = rows.filter((r) => !PLATFORM_INTERNAL_TYPES.has(r.type) && isUsableInOrg(r, orgId));
   // Same personal/org split GET /users/:userId/connections/availability serves.
   const availability = await availabilityForServerIds(uid, visible.map((r) => r.id));
 

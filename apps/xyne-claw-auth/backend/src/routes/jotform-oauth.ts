@@ -12,15 +12,6 @@ const { router, callbackRouter, provider } = createMcpOAuthProvider({
     name: "JotForm",
     url: "https://mcp.jotform.com",
     description: "JotForm integration — build forms, capture submissions, and manage your workspace.",
-    writeToolPolicy: {
-      mode: "allowlist",
-      tools: [
-        "create_form",
-        "edit_form",
-        "create_submission",
-      ],
-    },
-    healthcheckSpec: { name: "form_list", params: {} },
   },
 });
 

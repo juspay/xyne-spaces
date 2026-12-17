@@ -39,7 +39,7 @@ vi.mock("../lib/mcp-tool-name-index.js", () => ({
 const recordServerTools = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock("../tool-sync.js", () => ({ recordServerTools }));
 vi.mock("./connector-definitions.js", () => ({
-  resolveConnectorDefinition: vi.fn(async () => ({
+  resolveConnectorDefinitionForUser: vi.fn(async () => ({
     transport: "stdio",
     writeTools: [],
     buildStdioCommand: () => ({ cmd: "node", args: [], env: {} }),

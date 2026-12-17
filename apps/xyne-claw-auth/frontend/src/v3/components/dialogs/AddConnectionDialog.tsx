@@ -598,7 +598,6 @@ export function AddConnectionDialog({
     const form = new FormData(e.currentTarget);
     let activeServerId = selectedServerId;
     let activeServer = selectedServer;
-    let definitionEditQueued = false;
 
     if (mode === "new") {
       if (!newServerName.trim() || !newServerType.trim() || !newServerUrl.trim()) {
@@ -640,15 +639,9 @@ export function AddConnectionDialog({
           }>("write tool policy", newWritePolicy),
         } as const;
         const result = await onCreateServer(payload);
-        if (result.kind === "editRequest") {
-          // Shared connector edit queued for admin approval — there is no live
-          // server to reconnect and the page already showed the approval toast.
-          definitionEditQueued = true;
-        } else {
-          setCreatedServer(result.server);
-          activeServer = result.server;
-          activeServerId = result.server.id;
-        }
+        setCreatedServer(result.server);
+        activeServer = result.server;
+        activeServerId = result.server.id;
       } catch (err) {
         setCreateError(err instanceof Error ? err.message : "Failed to create connector");
         setCreating(false);
@@ -658,11 +651,6 @@ export function AddConnectionDialog({
       }
     }
 
-    if (definitionEditQueued) {
-      // Nothing to reconnect for a shared connector awaiting approval — close.
-      handleOpenChange(false);
-      return;
-    }
 
     if (!activeServerId || !activeServer) return;
     const resolvedActiveFields = credentialFields[activeServer.type] ?? [];

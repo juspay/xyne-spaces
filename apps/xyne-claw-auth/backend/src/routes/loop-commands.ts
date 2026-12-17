@@ -3,7 +3,7 @@ import { Prisma, type LoopCommandDefinition } from "@prisma/client";
 import { LOOP_COMMANDS, LOOP_SKILL_BUNDLES, LOOP_TEMPLATES } from "xyne-claw-shared";
 import { asyncHandler, badRequest, forbidden, HttpError, notFound, ok, unauthorized } from "../lib/http.js";
 import { prisma } from "../db.js";
-import { getOrgId, getRequesterId, isClawAdmin } from "../middleware/agent-acl.js";
+import { getOrgId, getRequesterId, isAgentAdmin } from "../middleware/agent-acl.js";
 import { createLogger } from "../logger.js";
 import { LoopCommandValidationError, checkSequenceSteps, validateLoopCommand, type ValidatedLoopCommand } from "../lib/loop-command-defs.js";
 import { EXPERIMENT_PROVIDERS } from "../lib/experiment.js";
@@ -43,7 +43,7 @@ async function editable(req: Request): Promise<{ row: LoopCommandDefinition; use
   const orgId = getOrgId(req);
   const row = orgId ? await prisma.loopCommandDefinition.findFirst({ where: { id: String(req.params.id), orgId } }) : null;
   if (!row) throw notFound("loop command not found");
-  if (row.createdByUserId !== userId && !(await isClawAdmin(userId))) throw forbidden("Only the creator or a claw admin can change this loop command");
+  if (row.createdByUserId !== userId && !(await isAgentAdmin(userId, row.orgId))) throw forbidden("Only the creator or an agent admin can change this loop command");
   return { row, userId };
 }
 
@@ -84,7 +84,7 @@ router.get("/:id", asyncHandler(async (req: Request, res: Response) => {
   if (!userId) throw unauthorized("x-user-id header is required");
   const orgId = getOrgId(req);
   const row = orgId ? await prisma.loopCommandDefinition.findFirst({ where: { id: String(req.params.id), orgId } }) : null;
-  if (!row || (!row.published && row.createdByUserId !== userId && !(await isClawAdmin(userId)))) throw notFound("loop command not found");
+  if (!row || (!row.published && row.createdByUserId !== userId && !(await isAgentAdmin(userId, row.orgId)))) throw notFound("loop command not found");
   ok(res, view(row, userId));
 }));
 

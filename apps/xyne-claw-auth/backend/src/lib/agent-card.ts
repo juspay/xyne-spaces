@@ -27,7 +27,7 @@ import type { AvailableToolsCatalog, Integration, IntegrationToolEntry } from ".
 import { agentRepository, agentRequestRepository, skillRepository } from "../repositories/index.js";
 import { availableServerTypesSafe } from "./connector-availability.js";
 import { writeAuditLog } from "./audit.js";
-import { isClawAdmin } from "../middleware/agent-acl.js";
+import { isAgentAdmin } from "../middleware/agent-acl.js";
 import { normalizeProviderOrder } from "./provider-hints.js";
 import { createLogger } from "../logger.js";
 
@@ -921,10 +921,10 @@ export async function resolveAgentDraft(
 
     // Global agents are org-wide, so the same admin gate the REST create route
     // applies has to apply here — a drafted spec must not be a way around it.
-    const admin = await isClawAdmin(callerUserId).catch(() => false);
+    const admin = await isAgentAdmin(callerUserId, request.orgId).catch(() => false);
     const effectiveScope = draft.scope === "global" && admin ? "global" : "personal";
     if (draft.scope === "global" && !admin) {
-      log.info(`[agent-card] draft ${draft.slug} asked for global scope; downgraded to personal (approver is not an admin)`);
+      log.info(`[agent-card] draft ${draft.slug} asked for global scope; downgraded to personal (approver is not an agent admin)`);
     }
     // Anything other than USER falls back to COLLECTIONS, matching the route —
     // a typo must not hand the agent the approver's whole knowledge base.

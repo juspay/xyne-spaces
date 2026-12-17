@@ -8,7 +8,7 @@
  * this service's env). The token verifies only here (aud=error-pipeline), so a
  * leaked webhook credential is useless against any other route. Internal
  * services may send their signed service assertion instead. Mint tokens via the admin API
- * (POST /claw/api/v1/admin/error-pipeline/token — CLAW_ADMIN).
+ * (POST /claw/api/v1/admin/error-pipeline/token; an org admin of the pipeline's org).
  */
 import { Router, type Request, type Response, type NextFunction } from "express";
 import { errMsg } from "../lib/errors.js";

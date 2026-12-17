@@ -50,8 +50,6 @@ async function ensureRapidApiLinkedInServer() {
       description:
         "Fresh LinkedIn Profile Data via RapidAPI — get profiles, companies, employees, posts and search people.",
       transport: "http",
-      healthcheckSpec: { name: "linkedin_get_profile", params: { linkedin_url: "https://www.linkedin.com/in/williamhgates" } },
-      connectorMeta: { scope: "global", mode: "self-serve" },
     },
   });
 }

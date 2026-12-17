@@ -242,7 +242,7 @@ export function ErrorPipelinePageV3({ userId }: { userId: string }) {
   const { show: showSnackbar } = useSnackbar();
   // Everyone can VIEW the pipeline; bucket controls are admin-only (grayed out
   // for members — the backend rejects the writes anyway).
-  const { isAdmin } = useAdminStatus();
+  const { isAgentAdmin } = useAdminStatus();
   const [searchParams, setSearchParams] = useSearchParams();
   // Avatar initials from the signed-in user's name/email — same derivation the
   // chat page uses (NOT the user id, whose first char is a meaningless "c").
@@ -958,8 +958,8 @@ export function ErrorPipelinePageV3({ userId }: { userId: string }) {
             <Tile label="Active lanes" value={`${active} / ${lanes.length}`} />
           </div>
           <div className="ml-auto flex shrink-0 gap-2">
-            <button onClick={() => openEditor()} disabled={!isAdmin}
-              title={isAdmin ? undefined : "Admin only"}
+            <button onClick={() => openEditor()} disabled={!isAgentAdmin}
+              title={isAgentAdmin ? undefined : "Admin only"}
               className="rounded-lg bg-xyne-brand px-3 py-1.5 text-[12px] font-medium text-xyne-fg-inverse hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:opacity-40">+ Add bucket</button>
             <button onClick={() => void load()} disabled={loading}
               className="rounded-lg border border-xyne-border px-3 py-1.5 text-[12px] text-xyne-fg-secondary hover:bg-xyne-surface-subtle disabled:opacity-50">
@@ -1008,16 +1008,16 @@ export function ErrorPipelinePageV3({ userId }: { userId: string }) {
                         <div className="flex items-center justify-end gap-1">
                           <button
                             onClick={(e) => { e.stopPropagation(); openEditor(r); }}
-                            disabled={!isAdmin}
-                            title={isAdmin ? "Edit bucket" : "Admin only"}
+                            disabled={!isAgentAdmin}
+                            title={isAgentAdmin ? "Edit bucket" : "Admin only"}
                             className="rounded-md p-1.5 text-xyne-fg-tertiary transition hover:bg-xyne-surface-subtle hover:text-xyne-fg-primary disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-xyne-fg-tertiary">
                             <PencilSimpleIcon size={15} />
                           </button>
                           {!isDefault && (
                             <button
                               onClick={(e) => { e.stopPropagation(); setDeleteTarget(r.name); }}
-                              disabled={!isAdmin}
-                              title={isAdmin ? "Delete bucket" : "Admin only"}
+                              disabled={!isAgentAdmin}
+                              title={isAgentAdmin ? "Delete bucket" : "Admin only"}
                               className="rounded-md p-1.5 text-xyne-fg-tertiary transition hover:bg-red-500/10 hover:text-red-400 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-xyne-fg-tertiary">
                               <TrashIcon size={15} />
                             </button>

@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const servers = [
-  { type: "grafana", name: "Grafana", description: "metrics", connectorMeta: null },
-  { type: "xyne-spaces", name: "Xyne Spaces", description: "spaces", connectorMeta: null },
-  { type: "xyne-spaces-app-tools", name: "Xyne Spaces App Tools", description: "app", connectorMeta: null },
-  { type: "kibana", name: "Kibana", description: "logs", connectorMeta: null },
-  { type: "hidden", name: "Hidden", description: "", connectorMeta: { hidden: true } },
+  { type: "grafana", name: "Grafana", description: "metrics" },
+  { type: "xyne-spaces", name: "Xyne Spaces", description: "spaces" },
+  { type: "xyne-spaces-app-tools", name: "Xyne Spaces App Tools", description: "app" },
+  { type: "kibana", name: "Kibana", description: "logs" },
+  { type: "hidden", name: "Hidden", description: "", hidden: true },
 ];
 const toolRows = [
   { name: "query_prometheus", source: "mcp:grafana" },
@@ -23,9 +23,9 @@ const toolFindMany = vi.fn(async (args: { where: { name?: { in: string[] }; sour
 
 vi.mock("../db.js", () => ({ prisma: { mcpServer: { findMany: mcpServerFindMany }, tool: { findMany: toolFindMany } } }));
 vi.mock("./connector-visibility.js", () => ({
-  parseConnectorMeta: (v: unknown) => (v ?? {}) as Record<string, unknown>,
-  isVisibleToUser: (meta: { hidden?: boolean }) => !meta.hidden,
-  isApprovedConnector: () => true,
+  connectorAccessSelect: {},
+  isUsableInOrg: (row: { hidden?: boolean }) => !row.hidden,
+  userOrgId: async () => "org-1",
 }));
 vi.mock("../mcpgateway/key-format.js", () => ({
   parseGatewayToolSelectionKey: (key: string) => (key.startsWith("gw:") ? { serviceName: "x" } : null),

@@ -60,7 +60,7 @@ import {
   type ExternalResultCallbackConfig,
 } from "../surfaces/external-api/delivery.js";
 import { encryptSurfaceSecret } from "./surface-resolver.js";
-import { isClawAdmin } from "../middleware/agent-acl.js";
+import { isAgentAdmin } from "../middleware/agent-acl.js";
 import { isScheduledOrAutomationEvent } from "./run-bridge.js";
 import { dispatchRun } from "./dispatch-run.js";
 import { toolUsageRankFor, wantsToolUsageRank } from "./tool-usage-rank.js";
@@ -1039,7 +1039,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
     const requestedCalleeSlugs = Array.isArray(toolsCfg?.callableAgents)
       ? (toolsCfg!.callableAgents as unknown[]).filter((x): x is string => typeof x === "string")
       : [];
-    const runningUserIsAdmin = await isClawAdmin(resolved.userId);
+    const runningUserIsAdmin = await isAgentAdmin(resolved.userId, agent.orgId);
     const callableAgents =
       agent.delegationTier === "orchestrator"
         ? await resolveOrchestratorCallableAgentsForRun(prisma, agent.id, agent.orgId, {

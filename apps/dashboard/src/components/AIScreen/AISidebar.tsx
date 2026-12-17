@@ -119,11 +119,11 @@ export interface AINavItem {
 
 export function useVisibleAINavItems(onDailyBriefRoute = false): AINavItem[] {
   const { user } = useAuth();
-  const { isAdmin } = useClawAdminAccessQuery(user?.id);
+  const { isAgentAdmin } = useClawAdminAccessQuery(user?.id);
   const { enabled: dailyBriefEnabled } = useDailyBriefEnabled();
   return NAV_ITEMS.filter(
     item =>
-      (!item.adminOnly || isAdmin) &&
+      (!item.adminOnly || isAgentAdmin) &&
       (!item.dailyBriefOnly || dailyBriefEnabled === true || onDailyBriefRoute),
   );
 }

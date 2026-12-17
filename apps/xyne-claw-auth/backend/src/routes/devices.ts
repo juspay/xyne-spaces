@@ -45,6 +45,7 @@ import { z } from "zod";
 import { CONNECTION_FEATURES, DataPlaneError, deviceCall } from "../lib/data-plane.js";
 import { bindClawUserInSpaces, SpacesAgentError } from "../lib/spaces-agent-client.js";
 import { verifiedUser } from "../middleware/require-auth.js";
+import { forgetOrgAdmins } from "../middleware/agent-acl.js";
 import { createLogger } from "../logger.js";
 import { errMsg } from "../lib/errors.js";
 
@@ -127,7 +128,10 @@ router.post("/:op", async (req: Request<{ op: string }>, res: Response) => {
         return;
       }
     }
-    res.json({ success: true, data: await deviceCall(op, { orgId: user.orgId ?? "-", userId: user.userId }, body.data) });
+    const data = await deviceCall(op, { orgId: user.orgId ?? "-", userId: user.userId }, body.data);
+    // The org's admins changed: claw-auth's kept copy of the list (agent-acl.ts) is stale.
+    if (op === "admins-change" && user.orgId) forgetOrgAdmins(user.orgId);
+    res.json({ success: true, data });
   } catch (err) {
     const status = err instanceof DataPlaneError && err.status < 500 ? err.status : 502;
     if (status >= 500) log.error(`[devices] ${op}: ${errMsg(err)}`);

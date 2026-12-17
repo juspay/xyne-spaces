@@ -13,8 +13,6 @@ const { router, callbackRouter, provider } = createMcpOAuthProvider({
     name: "Fireflies",
     url: "https://api.fireflies.ai/mcp",
     description: "Fireflies meeting notes — search meetings, read transcripts, summaries and action items, and share or organise meetings.",
-    writeToolPolicy: { mode: "allowlist", tools: firefliesRemoteAdapter.writeTools },
-    healthcheckSpec: firefliesRemoteAdapter.healthCheck,
   },
 });
 

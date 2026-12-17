@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, Trash2 } from "lucide-react";
-import type { ScheduledJob, ScheduledJobRun } from "../../../lib/types";
+import { RUN_TEXT_HIDDEN, type ScheduledJob, type ScheduledJobRun } from "../../../lib/types";
 import { timeAgo, dur } from "../../utils";
 
 // ── StatusBadge ───────────────────────────────────────────────────────
@@ -32,7 +32,7 @@ export function JobCard({ job, deleting, onDelete }: JobCardProps) {
       <div className="flex items-start justify-between">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <span className="font-medium text-zinc-800">{job.label || job.task.slice(0, 60)}</span>
+            <span className="font-medium text-zinc-800">{job.label || job.task?.slice(0, 60) || RUN_TEXT_HIDDEN}</span>
             <StatusBadge status={job.status} />
           </div>
           <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-zinc-400">

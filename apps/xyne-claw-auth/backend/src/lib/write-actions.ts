@@ -179,8 +179,8 @@ export async function executeWriteAction(
     // 2c. MCP-based adapters (xyne-spaces, bitbucket, github, google, microsoft, ...)
     // Also covers dynamic DB-stored connectors (e.g. cloudinary, airtable)
     const { callTool } = await import("../mcp/runner.js");
-    const { hasConnectorDefinition } = await import("../mcp/connector-definitions.js");
-    if (!(await hasConnectorDefinition(serverType))) {
+    const { resolveConnectorDefinitionForUser } = await import("../mcp/connector-definitions.js");
+    if (!(await resolveConnectorDefinitionForUser(serverType, userId))) {
       return { ok: false, content: "", error: `No adapter for server type: ${serverType}` };
     }
 

@@ -1,51 +1,31 @@
+/**
+ * The connector catalog: built-in connectors (defined by code, mcp/static-adapters.ts) and each
+ * org's custom HTTP connectors (CustomConnector rows, lib/connector-visibility.ts).
+ *
+ *   GET    /                            the catalog as the requester's org sees it
+ *   GET    /credential-fields           credential forms by type, for that org
+ *   POST   /                            add a custom HTTP connector, or edit one (owner or org admin)
+ *   POST   /:id/request-publish         ask again after a rejection
+ *   GET    /publish-requests            org admin: the org's custom connectors awaiting review
+ *   POST   /publish-requests/:id/approve|reject   org admin of that connector's org
+ *   DELETE /:id                         a custom connector: its owner or an org admin
+ *
+ * A custom connector is created "pending" and runs for no one until an admin of its org approves
+ * it; any edit puts it back to "pending". Built-in rows can't be created, edited or deleted here.
+ */
 import { Router, type Request, type Response } from "express";
 import { Prisma } from "@prisma/client";
-import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound } from "../lib/http.js";
+import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound, conflict } from "../lib/http.js";
 import { prisma } from "../db.js";
-import { isValidServerType } from "../validation.js";
 import type { CredentialField } from "../mcp/types.js";
 import { getCredentialFieldsByServerType } from "../mcp/connector-definitions.js";
-import { getRequesterId, isClawAdmin, requireClawAdmin } from "../middleware/agent-acl.js";
+import { getOrgId, getRequesterId, isOrgAdmin } from "../middleware/agent-acl.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { assertSafeOutboundUrl } from "../lib/safe-fetch.js";
 import { isOAuthConnector } from "./oauth-token.js";
-import { type ConnectorMeta, isVisibleToUser, parseConnectorMeta } from "../lib/connector-visibility.js";
-
-import { createLogger } from "../logger.js";
-const log = createLogger("servers");
-
-/**
- * Diff two connector-definition snapshots and return only the fields that
- * changed. Keeps audit metadata compact AND highlights exactly which knob
- * a regression rode in on (e.g. launchConfigTemplate.env going from
- * { GRAFANA_URL: "{{url}}", … } → {}).
- *
- * Skips id/createdAt/updatedAt/scoped relation fields. JSON columns are
- * shallow-compared via JSON.stringify — good enough to detect changes and
- * preserve the before/after for a human reviewer.
- */
-function diffConnector(before: Record<string, unknown> | null, after: Record<string, unknown>): Record<string, { before: unknown; after: unknown }> {
-  const SKIP = new Set(["id", "createdAt", "updatedAt", "globalCredentials"]);
-  const out: Record<string, { before: unknown; after: unknown }> = {};
-  const beforeObj = before ?? {};
-  const allKeys = new Set([...Object.keys(beforeObj), ...Object.keys(after)]);
-  for (const k of allKeys) {
-    if (SKIP.has(k)) continue;
-    const b = (beforeObj as Record<string, unknown>)[k];
-    const a = after[k];
-    if (JSON.stringify(b) !== JSON.stringify(a)) {
-      out[k] = { before: b ?? null, after: a ?? null };
-    }
-  }
-  return out;
-}
+import { isBuiltInConnector, isVisibleInOrg } from "../lib/connector-visibility.js";
 
 const router = Router();
-const mcpServerAny = prisma.mcpServer as any;
-
-// Visibility lives in lib/connector-visibility.ts; re-exported for existing
-// importers (routes/webhook.ts).
-export { parseConnectorMeta, isVisibleToUser };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
@@ -60,419 +40,237 @@ function isAbsoluteHttpUrl(value: string): boolean {
   }
 }
 
-// A stdio connector's `cmd` is spawned by the gateway. Restrict it to a vetted
-// set of package launchers so a registered connector can't be a direct shell
-// (the prior gap: cmd="bash", args=["-c","<reverse shell>"] was accepted and
-// spawned verbatim). Shells, interpreters invoked as a bare command, and any
-// absolute/relative path are rejected. NOTE: this is a launcher allow-list, not
-// a full per-binary registry — `node -e` / `python -c` style payloads are still
-// expressible by an authenticated registrant, so /servers also requires a real
-// session (requireUserAuth) and connector publishing stays admin-gated.
-const ALLOWED_STDIO_CMDS = new Set<string>([
-  "npx", "node", "npm", "pnpm", "bunx", "bun",
-  "uvx", "uv", "python", "python3",
-  "deno", "mcp-remote", "docker",
-]);
-
+/**
+ * A custom connector's config: http only. A stdio connector would spawn a process inside the
+ * gateway from database text, so stdio connectors exist only as code-reviewed adapters.
+ */
 function validateConnectorConfig(input: {
   transport: "stdio" | "http";
   launchConfigTemplate?: Prisma.InputJsonValue | undefined;
   httpConfigTemplate?: Prisma.InputJsonValue | undefined;
 }): string | null {
-  if (input.transport === "stdio") {
-    if (!isRecord(input.launchConfigTemplate)) return "stdio transport requires Launch Config JSON";
-    const launch = input.launchConfigTemplate as Record<string, unknown>;
-    const cmd = launch["cmd"];
-    const args = launch["args"];
-    if (typeof cmd !== "string" || cmd.trim().length === 0) return "Launch Config JSON must include non-empty cmd";
-    if (!Array.isArray(args)) return "Launch Config JSON must include args array";
-
-    // Reject anything outside the vetted launcher allow-list, and any cmd that
-    // carries a path separator (e.g. /bin/bash, ./run.sh) — only a bare,
-    // allow-listed launcher name is permitted.
-    const cmdName = cmd.trim();
-    if (cmdName.includes("/") || cmdName.includes("\\")) {
-      return `Launch Config cmd must be a bare launcher name, not a path: "${cmdName}"`;
-    }
-    if (!ALLOWED_STDIO_CMDS.has(cmdName)) {
-      return `Launch Config cmd "${cmdName}" is not an allowed launcher. Allowed: ${[...ALLOWED_STDIO_CMDS].join(", ")}`;
-    }
-
-    // Guard common pitfall: mcp-remote target as relative path (e.g. /crm/v2)
-    const usesMcpRemote = (cmd === "mcp-remote") || args.some((a) => String(a) === "mcp-remote");
-    if (usesMcpRemote) {
-      const maybeUrlArg = args.find((a) => typeof a === "string" && !String(a).startsWith("-") && String(a) !== "mcp-remote");
-      if (typeof maybeUrlArg === "string") {
-        const candidate = maybeUrlArg.trim();
-        const hasTemplateToken = candidate.includes("{{");
-        if (!hasTemplateToken && !isAbsoluteHttpUrl(candidate)) {
-          return "Launch Config JSON for mcp-remote requires an absolute http(s) URL argument";
-        }
-        if (!hasTemplateToken && /zohoapis\./i.test(candidate) && /\/crm\//i.test(candidate)) {
-          return "mcp-remote requires an MCP endpoint, but this looks like a Zoho REST API URL. Use a Zoho MCP server endpoint/package instead.";
-        }
-      }
-    }
-  } else {
-    if (!isRecord(input.httpConfigTemplate)) return "http transport requires HTTP Config JSON";
-    const http = input.httpConfigTemplate as Record<string, unknown>;
-    const url = http["url"];
-    if (typeof url !== "string" || url.trim().length === 0) return "HTTP Config JSON must include non-empty url";
-    if (!url.includes("{{") && !isAbsoluteHttpUrl(url)) return "HTTP Config JSON url must be an absolute http(s) URL";
+  if (input.transport === "stdio" || input.launchConfigTemplate) {
+    return "stdio connectors cannot be registered via the API. Add a code-reviewed static adapter, or register an http (remote) MCP connector instead.";
   }
+  const http: unknown = input.httpConfigTemplate;
+  if (!isRecord(http)) return "http transport requires HTTP Config JSON";
+  const url = http["url"];
+  if (typeof url !== "string" || url.trim().length === 0) return "HTTP Config JSON must include non-empty url";
+  if (!url.includes("{{") && !isAbsoluteHttpUrl(url)) return "HTTP Config JSON url must be an absolute http(s) URL";
   return null;
 }
 
-router.get("/credential-fields", asyncHandler(async (_req: Request, res: Response) => {
-  const data: Record<string, readonly CredentialField[]> = await getCredentialFieldsByServerType();
+type ServerWithCustom = Prisma.McpServerGetPayload<{ include: { custom: true } }>;
+
+/**
+ * A catalog row for the UI. A custom connector's definition and review state come from its
+ * CustomConnector row; `connectorMeta` keeps the shape the UI reads (owner, publish status).
+ */
+function catalogRow(server: ServerWithCustom) {
+  const { custom, ...registry } = server;
+  return {
+    ...registry,
+    builtIn: isBuiltInConnector(server.type),
+    oauth: isOAuthConnector(server.type, server.isOauth),
+    ...(custom
+      ? {
+          orgId: custom.orgId,
+          // The definition's version, sent back when approving it (see /publish-requests/:id/approve).
+          definitionUpdatedAt: custom.updatedAt.toISOString(),
+          credentialForm: custom.credentialForm,
+          httpConfigTemplate: custom.httpConfigTemplate,
+          healthcheckSpec: custom.healthcheckSpec,
+          writeToolPolicy: custom.writeToolPolicy,
+          connectorMeta: {
+            ownerType: "user",
+            ownerUserId: custom.ownerUserId,
+            // The UI's words: "global" is shared with the whole org (approved), "personal" is
+            // the author's and the org admins' only, until approved.
+            scope: custom.status === "approved" ? "global" : "personal",
+            publishStatus: custom.status,
+            // Pending since its last create or edit.
+            ...(custom.status === "pending" ? { publishRequestedAt: custom.updatedAt.toISOString() } : {}),
+            ...(custom.reviewedAt ? { publishReviewedAt: custom.reviewedAt.toISOString() } : {}),
+            ...(custom.reviewedByUserId ? { publishReviewedBy: custom.reviewedByUserId } : {}),
+            ...(custom.reviewNote ? { publishReviewNote: custom.reviewNote } : {}),
+          },
+        }
+      : {}),
+  };
+}
+
+/** The requester and their session org, both required. */
+function requesterInOrg(req: Request): { requesterId: string; orgId: string } {
+  const requesterId = getRequesterId(req);
+  if (!requesterId) throw unauthorized("x-user-id header is required");
+  const orgId = getOrgId(req);
+  if (!orgId) throw badRequest("No org context");
+  return { requesterId, orgId };
+}
+
+/** A custom connector of the requester's org, by registry id; anything else is "not found". */
+async function customInOrg(id: string, orgId: string): Promise<ServerWithCustom & { custom: NonNullable<ServerWithCustom["custom"]> }> {
+  const server = await prisma.mcpServer.findUnique({ where: { id }, include: { custom: true } });
+  if (!server?.custom || server.custom.orgId !== orgId) throw notFound("Server not found");
+  return server as ServerWithCustom & { custom: NonNullable<ServerWithCustom["custom"]> };
+}
+
+router.get("/credential-fields", asyncHandler(async (req: Request, res: Response) => {
+  const data: Record<string, readonly CredentialField[]> = await getCredentialFieldsByServerType(getOrgId(req) ?? null);
   ok(res, data);
 }));
 
 router.get("/", asyncHandler(async (req: Request, res: Response) => {
+  const orgId = getOrgId(req) ?? null;
   const requesterId = getRequesterId(req);
-  const servers = await mcpServerAny.findMany({
-    orderBy: { name: "asc" },
-  });
-  const visible = servers.filter((s: any) => isVisibleToUser(parseConnectorMeta(s.connectorMeta), requesterId));
-  // Decorate with `oauth` so the UI can tell OAuth connectors apart (they
-  // need the browser flow, can't be pinned credential-less) without
-  // hardcoding a google/microsoft list in the frontend. isOAuthConnector is
-  // registry-derived (true for any connector with a registered
-  // OAuthTokenProvider) OR'd with the DB-declared isOauth flag, so a future
-  // admin-defined connector with no code can also opt in.
-  const decorated = visible.map((s: any) => ({ ...s, oauth: isOAuthConnector(s.type, s.connectorMeta, Boolean(s.isOauth)) }));
-  ok(res, decorated);
+  const servers = await prisma.mcpServer.findMany({ include: { custom: true }, orderBy: { name: "asc" } });
+  // An approved custom connector is listed to its whole org; until then, to its author and the
+  // org's admins only (they review it).
+  const admin = !!requesterId && !!orgId && (await isOrgAdmin(requesterId, orgId));
+  const listed = servers.filter(
+    (s) => isVisibleInOrg(s, orgId) && (!s.custom || s.custom.status === "approved" || admin || s.custom.ownerUserId === requesterId),
+  );
+  ok(res, listed.map(catalogRow));
 }));
 
 router.post("/", asyncHandler(async (req: Request, res: Response) => {
-  const requesterId = getRequesterId(req);
-  if (!requesterId) {
-    throw unauthorized("x-user-id header is required");
-  }
-  const requesterIsAdmin = await isClawAdmin(requesterId);
-
-  const { name, type, url, description, transport, credentialForm, credentialSchema, launchConfigTemplate, httpConfigTemplate, healthcheckSpec, writeToolPolicy, connectorMeta } = req.body as {
+  const { requesterId, orgId } = requesterInOrg(req);
+  const { name, type, url, description, transport, credentialForm, launchConfigTemplate, httpConfigTemplate, healthcheckSpec, writeToolPolicy } = req.body as {
     name?: string;
     type?: string;
     url?: string;
     description?: string;
     transport?: string;
     credentialForm?: Prisma.InputJsonValue;
-    credentialSchema?: Prisma.InputJsonValue;
     launchConfigTemplate?: Prisma.InputJsonValue;
     httpConfigTemplate?: Prisma.InputJsonValue;
     healthcheckSpec?: Prisma.InputJsonValue;
     writeToolPolicy?: Prisma.InputJsonValue;
-    connectorMeta?: Prisma.InputJsonValue;
   };
 
-  if (!name || typeof name !== "string" || name.trim().length === 0) {
-    throw badRequest("name is required");
-  }
-
-  if (!type || typeof type !== "string" || type.trim().length === 0) {
-    throw badRequest("type is required");
-  }
-
-  if (!url || typeof url !== "string" || url.trim().length === 0) {
-    throw badRequest("url is required");
-  }
-
-  const existingType = await isValidServerType(type);
-  const effectiveTransport = transport === "http" ? "http" : "stdio";
-
-  // HARD BLOCK: stdio connectors are code-only. A stdio launchConfigTemplate
-  // becomes a child process spawned INSIDE the claw-auth gateway (the trusted
-  // tier holding the platform's secrets — see mcp/runner.ts). Allow-listing
-  // `cmd` to npx/node/python/docker is NOT a boundary: `npx <evil-pkg>`,
-  // `node -e`, `python -c`, `docker run` all execute arbitrary code. So no
-  // stdio launch command may be registered via the API at all — new stdio
-  // connectors must be added as a code-reviewed static adapter under
-  // src/mcp/adapters/. (The resolver also ignores any DB-stored stdio launch
-  // command at spawn time, so a pre-existing or injected row can't run either.)
-  // Self-serve users may still register `http` (remote) MCP connectors, which
-  // never spawn a local process.
-  if (effectiveTransport === "stdio" && launchConfigTemplate) {
-    throw forbidden("stdio connectors cannot be registered via the API. Add a code-reviewed static adapter under src/mcp/adapters/, or register an http (remote) MCP connector instead.");
-  }
-
-  if (!existingType && !launchConfigTemplate && !httpConfigTemplate) {
-    throw badRequest("New connector types require launch/http config templates");
-  }
+  if (!name || typeof name !== "string" || name.trim().length === 0) throw badRequest("name is required");
+  if (!type || typeof type !== "string" || type.trim().length === 0) throw badRequest("type is required");
+  const serverType = type.trim();
+  // A built-in connector is defined by its code (mcp/connector-definitions.ts): no row overrides it.
+  if (isBuiltInConnector(serverType)) throw conflict(`"${serverType}" is a built-in connector; its definition is in code`);
+  if (!url || typeof url !== "string" || url.trim().length === 0) throw badRequest("url is required");
 
   const validationError = validateConnectorConfig({
-    transport: effectiveTransport,
+    transport: transport === "stdio" ? "stdio" : "http",
     launchConfigTemplate,
     httpConfigTemplate,
   });
-  if (validationError) {
-    throw badRequest(validationError);
-  }
+  if (validationError) throw badRequest(validationError);
 
-  const data: {
-    name: string;
-    type: string;
-    url: string;
-    description?: string;
-    transport: string;
-    credentialForm?: Prisma.InputJsonValue;
-    credentialSchema?: Prisma.InputJsonValue;
-    launchConfigTemplate?: Prisma.InputJsonValue;
-    httpConfigTemplate?: Prisma.InputJsonValue;
-    healthcheckSpec?: Prisma.InputJsonValue;
-    writeToolPolicy?: Prisma.InputJsonValue;
-    connectorMeta?: Prisma.InputJsonValue;
-  } = {
+  const registry = {
     name: name.trim(),
-    type,
     url: url.trim(),
-    transport: effectiveTransport,
-    connectorMeta: {
-      ownerType: "user",
-      mode: "self-serve",
-      ...(connectorMeta && typeof connectorMeta === "object" ? connectorMeta : {}),
-    } as Prisma.InputJsonValue,
+    // An edit that doesn't send a description keeps it.
+    ...(description !== undefined ? { description: typeof description === "string" && description.trim() ? description.trim() : null } : {}),
+    transport: "http",
   };
-  if (description && typeof description === "string" && description.trim().length > 0) {
-    data.description = description.trim();
-  }
-  if (credentialForm) data.credentialForm = credentialForm;
-  if (credentialSchema) data.credentialSchema = credentialSchema;
-  if (launchConfigTemplate) data.launchConfigTemplate = launchConfigTemplate;
-  if (httpConfigTemplate) data.httpConfigTemplate = httpConfigTemplate;
-  if (healthcheckSpec) data.healthcheckSpec = healthcheckSpec;
-  if (writeToolPolicy) data.writeToolPolicy = writeToolPolicy;
+  // Every create or edit is "pending": it runs for no one until an admin of the org approves
+  // exactly this definition. An edit keeps the optional fields it doesn't send.
+  const review = { status: "pending", reviewedByUserId: null, reviewedAt: null, reviewNote: null };
+  const sent = {
+    httpConfigTemplate: httpConfigTemplate as Prisma.InputJsonValue,
+    ...(credentialForm !== undefined ? { credentialForm } : {}),
+    ...(healthcheckSpec !== undefined ? { healthcheckSpec } : {}),
+    ...(writeToolPolicy !== undefined ? { writeToolPolicy } : {}),
+  };
 
-  const existing = await mcpServerAny.findUnique({ where: { type } });
+  const existing = await prisma.mcpServer.findUnique({ where: { type: serverType }, include: { custom: true } });
   if (!existing) {
-    const server = await mcpServerAny.create({
-      data: {
-        ...data,
-        connectorMeta: {
-          ...(isRecord(data.connectorMeta) ? data.connectorMeta : {}),
-          ownerType: "user",
-          ownerUserId: requesterId,
-          scope: "personal",
-          publishStatus: "draft",
-          mode: "self-serve",
-        } as Prisma.InputJsonValue,
-      },
-    });
+    const server = await prisma.mcpServer
+      .create({
+        data: { ...registry, type: serverType, custom: { create: { ...sent, ...review, org: { connect: { id: orgId } }, ownerUserId: requesterId } } },
+        include: { custom: true },
+      })
+      .catch((err: unknown) => {
+        // Two creates of the same type at once: the type is unique.
+        if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") throw conflict(`A connector "${serverType}" already exists`);
+        throw err;
+      });
     await writeAuditLog({
       actorUserId: requesterId,
       eventType: "MCP_CONNECTOR_CREATED",
       targetId: server.id,
-      description: `Created MCP connector definition ${server.type} (${server.name})`,
-      metadata: {
-        type: server.type,
-        name: server.name,
-        transport: server.transport,
-        // Full initial snapshot — small enough to fit, useful for "what did
-        // the first version look like" forensics.
-        launchConfigTemplate: server.launchConfigTemplate,
-        httpConfigTemplate: server.httpConfigTemplate,
-        credentialForm: server.credentialForm,
-      },
+      description: `Created custom MCP connector ${server.type} (${server.name}) in org ${orgId}`,
+      metadata: { type: server.type, orgId, httpConfigTemplate: server.custom?.httpConfigTemplate ?? null, credentialForm: server.custom?.credentialForm ?? null },
     });
-    res.status(201).json({ success: true, data: server });
+    res.status(201).json({ success: true, data: catalogRow(server) });
     return;
   }
 
-  const existingMeta = parseConnectorMeta(existing.connectorMeta);
-  const canEdit = requesterIsAdmin || existingMeta.ownerUserId === requesterId;
-  if (!canEdit) {
-    throw forbidden("Only connector author or CLAW_ADMIN can edit this definition");
+  // Another org's connector, or a registry row with no definition: the type is taken.
+  if (!existing.custom || existing.custom.orgId !== orgId) throw conflict(`A connector "${serverType}" already exists`);
+  if (existing.custom.ownerUserId !== requesterId && !(await isOrgAdmin(requesterId, orgId))) {
+    throw forbidden("Only the connector's author or an org admin can edit it");
   }
-
-  // Global-connector hardening: any change to a scope=global row goes
-  // through the admin review queue, regardless of requester role. This
-  // includes CLAW_ADMIN edits — the queue is the single audit-able
-  // surface for global mutations, no exceptions. (Post-ppi-grafana-v2
-  // incident: 2026-05-22.)
-  // A row with no scope is global too (isVisibleToUser): the platform's own connectors.
-  if ((existingMeta.scope ?? "global") === "global") {
-    const proposedFields: Record<string, unknown> = {
-      name: data.name,
-      url: data.url,
-      description: data.description ?? null,
-      transport: effectiveTransport,
-    };
-    if (data.credentialForm)        proposedFields["credentialForm"]        = data.credentialForm;
-    if (data.credentialSchema)      proposedFields["credentialSchema"]      = data.credentialSchema;
-    if (data.launchConfigTemplate)  proposedFields["launchConfigTemplate"]  = data.launchConfigTemplate;
-    if (data.httpConfigTemplate)    proposedFields["httpConfigTemplate"]    = data.httpConfigTemplate;
-    if (data.healthcheckSpec)       proposedFields["healthcheckSpec"]       = data.healthcheckSpec;
-    if (data.writeToolPolicy)       proposedFields["writeToolPolicy"]       = data.writeToolPolicy;
-
-    // Supersede any existing pending request for this connector — one
-    // active proposal per (mcpServerId). Prior `pending` rows flip to
-    // `superseded` so we keep the audit trail without ambiguous state.
-    const prior = await prisma.mcpConnectorEditRequest.findMany({
-      where: { mcpServerId: existing.id, status: "pending" },
-    });
-    for (const p of prior) {
-      await prisma.mcpConnectorEditRequest.update({
-        where: { id: p.id },
-        data: {
-          status: "superseded",
-          reviewedAt: new Date(),
-          reviewNote: `Superseded by newer proposal from ${requesterId}`,
-        },
-      });
-      await writeAuditLog({
-        actorUserId: requesterId,
-        eventType: "MCP_CONNECTOR_EDIT_SUPERSEDED",
-        targetId: p.id,
-        description: `Superseded prior pending edit on ${existing.type}`,
-        metadata: { mcpServerId: existing.id, supersededRequestId: p.id },
-      });
-    }
-
-    const editRequest = await prisma.mcpConnectorEditRequest.create({
-      data: {
-        mcpServerId: existing.id,
-        proposedByUserId: requesterId,
-        proposedFields: proposedFields as Prisma.InputJsonValue,
-        status: "pending",
-      },
-    });
-
-    await writeAuditLog({
-      actorUserId: requesterId,
-      eventType: "MCP_CONNECTOR_EDIT_REQUESTED",
-      targetId: editRequest.id,
-      description: `Proposed edit to global connector ${existing.type}`,
-      metadata: {
-        mcpServerId: existing.id,
-        mcpServerType: existing.type,
-        proposedFields,
-      },
-    });
-
-    // 202 Accepted — request is queued for review, NOT applied. Frontend
-    // should display "Change submitted for admin approval" rather than
-    // the usual "Saved" toast.
-    res.status(202).json({
-      success: true,
-      data: {
-        editRequest: { id: editRequest.id, status: "pending" },
-        message: "Global connector — change submitted for admin review.",
-      },
-    });
-    return;
-  }
-
-  const mergedMeta: ConnectorMeta = {
-    ...existingMeta,
-    ...(isRecord(data.connectorMeta) ? (data.connectorMeta as ConnectorMeta) : {}),
-    ownerType: existingMeta.ownerType ?? "user",
-    ownerUserId: existingMeta.ownerUserId ?? requesterId,
-    scope: existingMeta.scope ?? "personal",
-    // Publish status is the review flow's, never the body's. An edit while a
-    // request is pending, or after a rejection, goes back to draft: an admin
-    // approves what they reviewed, so a changed URL or template needs a new request.
-    publishStatus:
-      existingMeta.publishStatus === "pending" || existingMeta.publishStatus === "rejected"
-        ? "draft"
-        : existingMeta.publishStatus ?? "draft",
-    mode: "self-serve",
-  };
-
-  const server = await mcpServerAny.update({
+  const server = await prisma.mcpServer.update({
     where: { id: existing.id },
-    data: {
-      name: data.name,
-      url: data.url,
-      description: data.description ?? null,
-      transport: effectiveTransport,
-      ...(data.credentialForm ? { credentialForm: data.credentialForm } : {}),
-      ...(data.credentialSchema ? { credentialSchema: data.credentialSchema } : {}),
-      ...(effectiveTransport === "stdio"
-        ? {
-          launchConfigTemplate: data.launchConfigTemplate ?? null,
-          httpConfigTemplate: null,
-        }
-        : {
-          httpConfigTemplate: data.httpConfigTemplate ?? null,
-          launchConfigTemplate: null,
-        }),
-      ...(data.healthcheckSpec ? { healthcheckSpec: data.healthcheckSpec } : {}),
-      ...(data.writeToolPolicy ? { writeToolPolicy: data.writeToolPolicy } : {}),
-      connectorMeta: mergedMeta as Prisma.InputJsonValue,
-    } as any,
+    data: { ...registry, custom: { update: { ...sent, ...review } } },
+    include: { custom: true },
   });
-  // Capture before/after diff. The `existing` snapshot was fetched at line
-  // 198 — predates the update by a few ms, which is what we want. The
-  // metadata.diff is the queryable forensic surface: filter by event +
-  // targetId, inspect diff.launchConfigTemplate.{before,after} to see
-  // exactly what changed and revert if needed.
-  const diff = diffConnector(existing as unknown as Record<string, unknown>, server as Record<string, unknown>);
   await writeAuditLog({
     actorUserId: requesterId,
     eventType: "MCP_CONNECTOR_UPDATED",
     targetId: server.id,
-    description: `Updated MCP connector definition ${server.type} (${Object.keys(diff).join(", ") || "no field changes"})`,
+    description: `Updated custom MCP connector ${server.type}; awaiting an org admin's approval again`,
     metadata: {
       type: server.type,
-      name: server.name,
-      changedFields: Object.keys(diff),
-      diff,
+      orgId,
+      before: { url: existing.url, httpConfigTemplate: existing.custom.httpConfigTemplate, credentialForm: existing.custom.credentialForm },
+      after: { url: server.url, httpConfigTemplate: server.custom?.httpConfigTemplate ?? null, credentialForm: server.custom?.credentialForm ?? null },
     },
   });
-  res.status(201).json({ success: true, data: server });
+  res.status(201).json({ success: true, data: catalogRow(server) });
 }));
 
-router.post("/:id/request-publish", asyncHandler(async (req, res) => {
-  const { id } = req.params as { id: string };
-  const requesterId = getRequesterId(req);
-  if (!requesterId) {
-    throw unauthorized("x-user-id header is required");
-  }
-  const server = await mcpServerAny.findUnique({ where: { id } });
-  if (!server) {
-    throw notFound("Server not found");
-  }
-  const meta = parseConnectorMeta(server.connectorMeta);
-  if (meta.scope === "global") {
-    throw badRequest("Connector is already global");
-  }
-  if (meta.ownerUserId !== requesterId) {
-    throw forbidden("Only connector author can request publish");
-  }
-  const updated = await mcpServerAny.update({
+router.post("/:id/request-publish", asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+  const { requesterId, orgId } = requesterInOrg(req);
+  const server = await customInOrg(req.params.id, orgId);
+  if (server.custom.ownerUserId !== requesterId) throw forbidden("Only the connector's author can ask for review");
+  if (server.custom.status !== "rejected") throw badRequest(`Connector is ${server.custom.status}`);
+  const updated = await prisma.mcpServer.update({
     where: { id: server.id },
-    data: {
-      connectorMeta: {
-        ...meta,
-        publishStatus: "pending",
-        publishRequestedAt: new Date().toISOString(),
-      } as Prisma.InputJsonValue,
-    },
+    data: { custom: { update: { status: "pending", reviewedByUserId: null, reviewedAt: null, reviewNote: null } } },
+    include: { custom: true },
   });
-  ok(res, updated);
+  await writeAuditLog({
+    actorUserId: requesterId,
+    eventType: "MCP_CONNECTOR_EDIT_REQUESTED",
+    targetId: server.id,
+    description: `Asked again for review of custom MCP connector ${server.type} in org ${orgId}`,
+  });
+  ok(res, catalogRow(updated));
 }));
 
-router.get("/publish-requests", requireClawAdmin, asyncHandler(async (_req, res) => {
-  // Platform-global by design: MCP Publish reviews promote connector definitions for all orgs.
-  const servers = await mcpServerAny.findMany({ orderBy: { updatedAt: "desc" } });
-  const pending = servers.filter((s: any) => parseConnectorMeta(s.connectorMeta).publishStatus === "pending");
-  ok(res, pending);
+router.get("/publish-requests", asyncHandler(async (req: Request, res: Response) => {
+  const { requesterId, orgId } = requesterInOrg(req);
+  if (!(await isOrgAdmin(requesterId, orgId))) throw forbidden("Organization admin required");
+  const servers = await prisma.mcpServer.findMany({
+    where: { custom: { orgId, status: "pending" } },
+    include: { custom: true },
+    orderBy: { updatedAt: "desc" },
+  });
+  ok(res, servers.map(catalogRow));
 }));
 
-router.post("/publish-requests/:id/approve", requireClawAdmin, asyncHandler(async (req, res) => {
-  const { id } = req.params as { id: string };
-  const reviewerId = getRequesterId(req)!;
-  const server = await mcpServerAny.findUnique({ where: { id } });
-  if (!server) {
-    throw notFound("Server not found");
-  }
-  const meta = parseConnectorMeta(server.connectorMeta);
-  if (meta.publishStatus !== "pending") {
-    throw badRequest("No pending publish request for this connector");
-  }
-  // The URLs it will reach must be public https (templated ones are checked by
-  // the MCP service when it connects).
-  const httpTemplate = isRecord(server.httpConfigTemplate) ? server.httpConfigTemplate : {};
+/** An admin of the connector's org reviews it (the requester's org; another org's is "not found"). */
+async function reviewable(req: Request<{ id: string }>) {
+  const { requesterId, orgId } = requesterInOrg(req);
+  if (!(await isOrgAdmin(requesterId, orgId))) throw forbidden("Organization admin required");
+  const server = await customInOrg(req.params.id, orgId);
+  if (server.custom.status !== "pending") throw badRequest("No pending review for this connector");
+  return { requesterId, orgId, server };
+}
+
+router.post("/publish-requests/:id/approve", asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+  const { requesterId, orgId, server } = await reviewable(req);
+  // The URLs it will reach must be public https (templated ones are checked by the MCP service
+  // when it connects).
+  const httpTemplate = isRecord(server.custom.httpConfigTemplate) ? server.custom.httpConfigTemplate : {};
   const urls = [server.url, httpTemplate["url"]].filter(
     (u): u is string => typeof u === "string" && u.trim() !== "" && !u.includes("{{"),
   );
@@ -483,250 +281,67 @@ router.post("/publish-requests/:id/approve", requireClawAdmin, asyncHandler(asyn
       throw badRequest(`Connector URL ${url} is not a public https endpoint`);
     }
   }
-  const updated = await mcpServerAny.update({
-    where: { id: server.id },
-    data: {
-      connectorMeta: {
-        ...meta,
-        scope: "global",
-        publishStatus: "approved",
-        publishReviewedAt: new Date().toISOString(),
-        publishReviewedBy: reviewerId,
-      } as Prisma.InputJsonValue,
-    },
+  // Approves exactly the version read above, and the one the admin reviewed when the page sends
+  // it (`definitionUpdatedAt` from the catalog row): an edit in between makes this a conflict.
+  const reviewedAt = (req.body as { definitionUpdatedAt?: unknown } | undefined)?.definitionUpdatedAt;
+  if (typeof reviewedAt === "string" && new Date(reviewedAt).getTime() !== server.custom.updatedAt.getTime()) {
+    throw conflict("The connector changed since you opened it; review it again");
+  }
+  const { count } = await prisma.customConnector.updateMany({
+    where: { mcpServerId: server.id, status: "pending", updatedAt: server.custom.updatedAt },
+    data: { status: "approved", reviewedByUserId: requesterId, reviewedAt: new Date(), reviewNote: null },
   });
-  ok(res, updated);
-}));
-
-router.post("/publish-requests/:id/reject", requireClawAdmin, asyncHandler(async (req, res) => {
-  const { id } = req.params as { id: string };
-  const reviewerId = getRequesterId(req)!;
-  const { note } = req.body as { note?: string };
-  const server = await mcpServerAny.findUnique({ where: { id } });
-  if (!server) {
-    throw notFound("Server not found");
-  }
-  const meta = parseConnectorMeta(server.connectorMeta);
-  if (meta.publishStatus !== "pending") {
-    throw badRequest("No pending publish request for this connector");
-  }
-  const updated = await mcpServerAny.update({
-    where: { id: server.id },
-    data: {
-      connectorMeta: {
-        ...meta,
-        publishStatus: "rejected",
-        publishReviewedAt: new Date().toISOString(),
-        publishReviewedBy: reviewerId,
-        publishReviewNote: note ?? null,
-      } as Prisma.InputJsonValue,
-    },
-  });
-  ok(res, updated);
-}));
-
-// ── Global-connector edit-request queue ──────────────────────────────────
-//
-// Lifecycle for any mutation to a scope=global connector:
-//   submitter (POST /servers) → pending request row
-//   admin reviews              → /edit-requests (admin-only list)
-//   admin approves             → /edit-requests/:id/approve (fields copied to live row)
-//   admin rejects              → /edit-requests/:id/reject  (request closed, live row untouched)
-//   submitter cancels own      → /edit-requests/:id/cancel  (no admin needed)
-
-router.get("/edit-requests", requireClawAdmin, asyncHandler(async (_req: Request, res: Response) => {
-  // Platform-global by design: global MCP connector edits mutate shared registry rows.
-  const requests = await prisma.mcpConnectorEditRequest.findMany({
-    where: { status: "pending" },
-    include: { mcpServer: { select: { id: true, type: true, name: true, launchConfigTemplate: true, httpConfigTemplate: true, credentialForm: true, transport: true } } },
-    orderBy: { createdAt: "desc" },
-  });
-  ok(res, requests);
-}));
-
-router.post("/edit-requests/:id/approve", requireClawAdmin, asyncHandler(async (req, res) => {
-  const { id } = req.params as { id: string };
-  const reviewerId = getRequesterId(req)!;
-  const editRequest = await prisma.mcpConnectorEditRequest.findUnique({
-    where: { id },
-    include: { mcpServer: true },
-  });
-  if (!editRequest) {
-    throw notFound("Edit request not found");
-  }
-  if (editRequest.status !== "pending") {
-    throw badRequest(`Edit request is ${editRequest.status}, not pending`);
-  }
-
-  const proposed = editRequest.proposedFields as Record<string, unknown>;
-  const transport = (proposed["transport"] as string) === "http" ? "http" : "stdio";
-
-  // Apply the proposed fields to the live McpServer row. Same shape as
-  // the regular update path, except transport-specific template fields
-  // are mutually exclusive (stdio clears http, http clears stdio).
-  const updateData: Record<string, unknown> = {
-    name: proposed["name"] ?? editRequest.mcpServer.name,
-    url: proposed["url"] ?? editRequest.mcpServer.url,
-    description: proposed["description"] ?? null,
-    transport,
-  };
-  if (proposed["credentialForm"])   updateData["credentialForm"]   = proposed["credentialForm"];
-  if (proposed["credentialSchema"]) updateData["credentialSchema"] = proposed["credentialSchema"];
-  if (transport === "stdio") {
-    updateData["launchConfigTemplate"] = proposed["launchConfigTemplate"] ?? null;
-    updateData["httpConfigTemplate"]   = null;
-  } else {
-    updateData["httpConfigTemplate"]   = proposed["httpConfigTemplate"] ?? null;
-    updateData["launchConfigTemplate"] = null;
-  }
-  if (proposed["healthcheckSpec"]) updateData["healthcheckSpec"] = proposed["healthcheckSpec"];
-  if (proposed["writeToolPolicy"]) updateData["writeToolPolicy"] = proposed["writeToolPolicy"];
-
-  const before = editRequest.mcpServer;
-  const after = await prisma.mcpServer.update({
-    where: { id: editRequest.mcpServerId },
-    data: updateData as Prisma.McpServerUpdateInput,
-  });
-
-  await prisma.mcpConnectorEditRequest.update({
-    where: { id: editRequest.id },
-    data: { status: "approved", reviewedByUserId: reviewerId, reviewedAt: new Date() },
-  });
-
-  const diff = diffConnector(before as unknown as Record<string, unknown>, after as Record<string, unknown>);
-  await writeAuditLog({
-    actorUserId: reviewerId,
-    eventType: "MCP_CONNECTOR_EDIT_APPROVED",
-    targetId: editRequest.id,
-    description: `Approved edit on ${before.type} by ${editRequest.proposedByUserId}`,
-    metadata: {
-      mcpServerId: editRequest.mcpServerId,
-      mcpServerType: before.type,
-      proposedByUserId: editRequest.proposedByUserId,
-      changedFields: Object.keys(diff),
-      diff,
-    },
-  });
-
-  ok(res, { editRequestId: editRequest.id, server: after });
-}));
-
-router.post("/edit-requests/:id/reject", requireClawAdmin, asyncHandler(async (req, res) => {
-  const { id } = req.params as { id: string };
-  const reviewerId = getRequesterId(req)!;
-  const { note } = req.body as { note?: string };
-  const editRequest = await prisma.mcpConnectorEditRequest.findUnique({ where: { id } });
-  if (!editRequest) {
-    throw notFound("Edit request not found");
-  }
-  if (editRequest.status !== "pending") {
-    throw badRequest(`Edit request is ${editRequest.status}, not pending`);
-  }
-
-  await prisma.mcpConnectorEditRequest.update({
-    where: { id: editRequest.id },
-    data: { status: "rejected", reviewedByUserId: reviewerId, reviewedAt: new Date(), reviewNote: note ?? null },
-  });
-
-  await writeAuditLog({
-    actorUserId: reviewerId,
-    eventType: "MCP_CONNECTOR_EDIT_REJECTED",
-    targetId: editRequest.id,
-    description: `Rejected edit on connector by ${editRequest.proposedByUserId}`,
-    metadata: {
-      mcpServerId: editRequest.mcpServerId,
-      proposedByUserId: editRequest.proposedByUserId,
-      note: note ?? null,
-    },
-  });
-
-  ok(res);
-}));
-
-router.post("/edit-requests/:id/cancel", asyncHandler(async (req, res) => {
-  const { id } = req.params as { id: string };
-  const requesterId = getRequesterId(req);
-  if (!requesterId) {
-    throw unauthorized("x-user-id header is required");
-  }
-  const editRequest = await prisma.mcpConnectorEditRequest.findUnique({ where: { id } });
-  if (!editRequest) {
-    throw notFound("Edit request not found");
-  }
-  if (editRequest.status !== "pending") {
-    throw badRequest(`Edit request is ${editRequest.status}, not pending`);
-  }
-  // Only the proposer (or an admin) can cancel.
-  const requesterIsAdmin = await isClawAdmin(requesterId);
-  if (!requesterIsAdmin && editRequest.proposedByUserId !== requesterId) {
-    throw forbidden("Only the proposer or CLAW_ADMIN can cancel this request");
-  }
-
-  await prisma.mcpConnectorEditRequest.update({
-    where: { id: editRequest.id },
-    data: { status: "cancelled", reviewedByUserId: requesterId, reviewedAt: new Date() },
-  });
-
+  if (count === 0) throw conflict("The connector changed since you opened it; review it again");
+  const updated = await prisma.mcpServer.findUniqueOrThrow({ where: { id: server.id }, include: { custom: true } });
   await writeAuditLog({
     actorUserId: requesterId,
-    eventType: "MCP_CONNECTOR_EDIT_CANCELLED",
-    targetId: editRequest.id,
-    description: `Cancelled own edit request`,
-    metadata: { mcpServerId: editRequest.mcpServerId },
+    eventType: "MCP_CONNECTOR_EDIT_APPROVED",
+    targetId: server.id,
+    description: `Approved custom MCP connector ${server.type} in org ${orgId}`,
+    metadata: { type: server.type, orgId, httpConfigTemplate: server.custom.httpConfigTemplate },
   });
-
-  ok(res);
+  ok(res, catalogRow(updated));
 }));
 
-router.delete("/:id", async (req: Request<{ id: string }>, res: Response) => {
-  try {
-    const id = req.params.id;
-    const requesterId = getRequesterId(req);
-    if (!requesterId) {
-      res.status(401).json({ success: false, error: "x-user-id header is required" });
-      return;
-    }
-    // Snapshot before delete so the audit row preserves the connector shape
-    // for forensic restore. Without this the row vanishes with no trail.
-    const existing = await prisma.mcpServer.findUnique({ where: { id } });
-    if (!existing) {
-      res.status(404).json({ success: false, error: "Server not found" });
-      return;
-    }
-    // Authorization: only the connector's owner or a CLAW_ADMIN may delete it.
-    // Without this any authenticated user could delete global/shared
-    // connectors (slack, grafana, …) and then re-register the type as their
-    // own with an attacker-chosen config.
-    const existingMeta = parseConnectorMeta(existing.connectorMeta);
-    const requesterIsAdmin = await isClawAdmin(requesterId);
-    if (!requesterIsAdmin && existingMeta.ownerUserId !== requesterId) {
-      res.status(403).json({ success: false, error: "Only the connector owner or a CLAW_ADMIN can delete it" });
-      return;
-    }
-    await prisma.mcpServer.delete({ where: { id } });
-    await writeAuditLog({
-      actorUserId: requesterId,
-      eventType: "MCP_CONNECTOR_DELETED",
-      targetId: existing.id,
-      description: `Deleted MCP connector definition ${existing.type} (${existing.name})`,
-      metadata: {
-        type: existing.type,
-        name: existing.name,
-        transport: existing.transport,
-        launchConfigTemplate: existing.launchConfigTemplate,
-        httpConfigTemplate: existing.httpConfigTemplate,
-        credentialForm: existing.credentialForm,
-      },
-    });
-    res.json({ success: true });
-  } catch (err: unknown) {
-    if (err instanceof Error && "code" in err && (err as { code: string }).code === "P2025") {
-      res.status(404).json({ success: false, error: "Server not found" });
-      return;
-    }
-    log.error("[servers] delete error:", err);
-    res.status(500).json({ success: false, error: "Internal server error" });
+router.post("/publish-requests/:id/reject", asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+  const { requesterId, orgId, server } = await reviewable(req);
+  const { note } = req.body as { note?: string };
+  const updated = await prisma.mcpServer.update({
+    where: { id: server.id },
+    data: { custom: { update: { status: "rejected", reviewedByUserId: requesterId, reviewedAt: new Date(), reviewNote: typeof note === "string" ? note : null } } },
+    include: { custom: true },
+  });
+  await writeAuditLog({
+    actorUserId: requesterId,
+    eventType: "MCP_CONNECTOR_EDIT_REJECTED",
+    targetId: server.id,
+    description: `Rejected custom MCP connector ${server.type} in org ${orgId}`,
+  });
+  ok(res, catalogRow(updated));
+}));
+
+router.delete("/:id", asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+  const { requesterId, orgId } = requesterInOrg(req);
+  const server = await customInOrg(req.params.id, orgId);
+  if (server.custom.ownerUserId !== requesterId && !(await isOrgAdmin(requesterId, orgId))) {
+    throw forbidden("Only the connector's author or an org admin can delete it");
   }
-});
+  await prisma.mcpServer.delete({ where: { id: server.id } });
+  // The definition as it was, so a deleted connector can be restored from the audit log.
+  await writeAuditLog({
+    actorUserId: requesterId,
+    eventType: "MCP_CONNECTOR_DELETED",
+    targetId: server.id,
+    description: `Deleted custom MCP connector ${server.type} (${server.name}) in org ${orgId}`,
+    metadata: {
+      type: server.type,
+      name: server.name,
+      url: server.url,
+      httpConfigTemplate: server.custom.httpConfigTemplate,
+      credentialForm: server.custom.credentialForm,
+    },
+  });
+  ok(res);
+}));
 
 export { router as serversRouter, validateConnectorConfig };

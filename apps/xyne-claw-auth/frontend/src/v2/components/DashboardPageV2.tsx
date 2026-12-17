@@ -7,10 +7,10 @@ import { isCurrentUser } from "../../lib/identity";
 
 interface Props {
   userId: string;
-  isAdmin?: boolean;
+  isAgentAdmin?: boolean;
 }
 
-export function DashboardPageV2({ userId, isAdmin }: Props) {
+export function DashboardPageV2({ userId, isAgentAdmin }: Props) {
   const [agents, setAgents] = useState<AgentLight[]>([]);
   const [loading, setLoading] = useState(true);
   const [showCreateAgent, setShowCreateAgent] = useState(false);

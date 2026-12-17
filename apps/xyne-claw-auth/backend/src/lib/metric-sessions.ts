@@ -19,6 +19,38 @@
 import { Prisma } from "@prisma/client";
 import { WALL_MS, runAnalytics, statsWindowPredicate, windowPredicate, type AnalyticsWindow } from "./metrics-core.js";
 import { MetricsBadRequestError, fetchToolStatsCoverage } from "./tool-analytics.js";
+import { normalizeError } from "../mcp/adapters/fleet-stats.js";
+
+/** Tool-invocation keys that are metadata (name, timing, nesting); args and results are the run's person's text. */
+const INVOCATION_METADATA_KEYS = [
+  "toolName", "name", "isError", "status", "startedAt", "completedAt", "durationMs",
+  "toolCallId", "parentToolCallId", "subagentName", "background", "backgroundState", "backgroundTaskId",
+] as const;
+
+/** Tool invocations with args and results nulled: tool names, timings and status only. */
+export function invocationsMetadataOnly(invocations: unknown): unknown {
+  if (!Array.isArray(invocations)) return invocations ?? null;
+  return invocations.map((inv) => {
+    if (!inv || typeof inv !== "object") return inv;
+    const o = inv as Record<string, unknown>;
+    const out: Record<string, unknown> = { args: null, result: null };
+    for (const k of INVOCATION_METADATA_KEYS) if (k in o) out[k] = o[k];
+    return out;
+  });
+}
+
+/**
+ * A run as seen by anyone but its own person: same shape, text withheld. Task, result, reasoning and the
+ * live tool label are nulled, tool invocations keep names and timings only, and the error becomes its
+ * class. Callers decide ownership (alias-aware) and call this for everyone else.
+ */
+export function withoutRunText<T extends object>(run: T): T {
+  const out: Record<string, unknown> = { ...(run as Record<string, unknown>) };
+  for (const k of ["task", "result", "reasoning", "currentToolLabel"]) if (k in out) out[k] = null;
+  if (typeof out["error"] === "string") out["error"] = normalizeError(out["error"]);
+  if ("toolInvocations" in out) out["toolInvocations"] = invocationsMetadataOnly(out["toolInvocations"]);
+  return out as T;
+}
 
 export type SessionKind = "tool" | "failed" | "slow" | "model";
 export type ToolSignal = "calls" | "errors" | "recovered" | "unrecovered" | "dropped" | "duplicates" | "empty" | "cited" | "notFound";
@@ -41,9 +73,6 @@ export const SIGNAL_CONDITIONS: Readonly<Record<ToolSignal, string>> = {
 export const TOOL_SIGNALS = Object.keys(SIGNAL_CONDITIONS) as ToolSignal[];
 
 const ERROR_SHAPED = new Set<ToolSignal>(["errors", "recovered", "unrecovered", "notFound"]);
-
-/** Triggers whose text is system-authored. */
-const SYSTEM_TRIGGERS = new Set(["scheduled", "automation"]);
 
 export interface MetricSessionRow {
   id: string;
@@ -90,8 +119,6 @@ export interface MetricSessionsRequest {
 export interface MetricSessionsViewer {
   requesterAliases: string[];
   isAdmin: boolean;
-  /** Agent tools: also withhold other users' text unless the run was system-triggered. */
-  strictText?: boolean | undefined;
 }
 
 export interface MetricSessionsResult {
@@ -319,11 +346,12 @@ interface RawSessionRow {
 const int = (v: unknown): number => (typeof v === "number" ? v : typeof v === "string" || typeof v === "bigint" ? Number(v) : 0);
 const roundOrNull = (v: unknown): number | null => (v == null || !Number.isFinite(Number(v)) ? null : Math.round(Number(v)));
 
-/** Raw row → API row. Mirrors buildRunListWhere: a personal-credential run shows to others as a row (so the list reconciles with the tile), never as text. */
+/** Raw row → API row. Run text (task, error, sample) is the run's own person's only; everyone else, admins
+ *  included, gets metadata. A personal-credential run also hides who and where (mirrors buildRunListWhere). */
 export function shapeSessionRow(r: RawSessionRow, kind: SessionKind, viewer: MetricSessionsViewer): MetricSessionRow {
   const own = viewer.requesterAliases.includes(r.userId);
   const restricted = r.usedUserToken === true && !own;
-  const textAllowed = !restricted && (!viewer.strictText || own || SYSTEM_TRIGGERS.has(r.triggerSource));
+  const textAllowed = own;
   const row: MetricSessionRow = {
     id: r.id,
     sessionId: r.sessionId,

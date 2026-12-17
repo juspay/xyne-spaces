@@ -148,9 +148,11 @@ export function deriveAttentionItems(data: HomeData): UseAttentionItemsResult {
       agentSlug: a.agentSlug,
       agentName: a.agentName,
       sessionId: a.sessionId,
-      action: a.action,
+      // Null unless the run is the viewer's own: the card then reads "An action on <system>".
+      action: a.action ?? "An action",
       targetSystem: a.targetSystem,
-      canQuickApprove: !a.action.toLowerCase().includes("edit"),
+      // Without the action text there is nothing to judge a quick approve on.
+      canQuickApprove: a.action !== null && !a.action.toLowerCase().includes("edit"),
     });
   });
 

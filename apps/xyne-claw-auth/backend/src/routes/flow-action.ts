@@ -73,7 +73,7 @@ import { resolveFastMode } from "../lib/fast-mode.js";
 import { dispatchXyneAiContinuationRun } from "../lib/xyne-ai-continuation.js";
 import { applyCreateSkill, isCreateSkillAction } from "../lib/skill-apply.js";
 import { applyArtifactAppAction, isArtifactAppAction } from "../lib/artifact-app-apply.js";
-import { isClawAdmin } from "../middleware/agent-acl.js";
+import { isAgentAdmin } from "../middleware/agent-acl.js";
 import { applyAgentToolAction, AGENT_TOOL_SLUGS } from "../lib/agent-tools-apply.js";
 import { applyConversationFork } from "../lib/conversation-fork.js";
 import { registerRunRecovery } from "../queue/run-recovery-worker.js";
@@ -1325,7 +1325,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       const { isPrivateUserCredential } = await import("../lib/credentials-loader.js");
       const { agentOrgIdForSpacesApp, DeviceSignatureRequiredError, NoConnectionError, runApprovedMcpWrite } = await import("../lib/mcp-connection-relay.js");
       const { DataPlaneError } = await import("../lib/data-plane.js");
-      if (!(await hasConnectorDefinition(serverType))) {
+      if (!(await hasConnectorDefinition(serverType, writeUser.orgId))) {
         log.error(`[flow-action] No adapter for ${serverType}`);
         res.json(flowActionError("MISCONFIGURED") satisfies AppActionResponse);
         return;
@@ -1879,7 +1879,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
           orgId: proposer.orgId,
           slug: targetAgentSlug,
           enabled: true,
-          ...visibleAgentWhereForRunningUser(callerUserId, await isClawAdmin(callerUserId)),
+          ...visibleAgentWhereForRunningUser(callerUserId, await isAgentAdmin(callerUserId, proposer.orgId)),
         },
         select: {
           id: true,

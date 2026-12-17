@@ -11,7 +11,6 @@ import type {
   AuditLogEntry,
   CredentialField,
   McpGlobalCredsDetail,
-  McpEditRequest,
   McpPublishRequest,
   PlatformAdmin,
   WorkflowGlobalRequest,
@@ -26,7 +25,7 @@ export async function checkAdminAccess(userId: string): Promise<AdminAccessFlags
       { userId },
     );
   } catch {
-    return { isAdmin: false, hasSearchEvalAccess: false };
+    return { isAgentAdmin: false, isOrgAdmin: false, hasSearchEvalAccess: false };
   }
 }
 
@@ -72,21 +71,6 @@ export async function rejectAgentRequest(
 
 export function listPlatformAdmins(userId: string): Promise<PlatformAdmin[]> {
   return clawApiRequest<PlatformAdmin[]>('/admin/roles?role=CLAW_ADMIN', { userId });
-}
-
-export async function grantPlatformAdmin(userId: string, target: string): Promise<void> {
-  await clawApiRequest<unknown>('/admin/roles', {
-    userId,
-    method: 'POST',
-    body: JSON.stringify({ userIdOrEmail: target, role: 'CLAW_ADMIN' }),
-  });
-}
-
-export async function revokePlatformAdmin(userId: string, target: string): Promise<void> {
-  await clawApiRequest<unknown>(`/admin/roles/${encodeURIComponent(target)}?role=CLAW_ADMIN`, {
-    userId,
-    method: 'DELETE',
-  });
 }
 
 export async function listAuditLogs(
@@ -162,10 +146,15 @@ export async function listMcpPublishRequests(userId: string): Promise<McpPublish
   return clawApiRequest<McpPublishRequest[]>('/servers/publish-requests', { userId });
 }
 
-export async function approveServerPublish(userId: string, serverId: string): Promise<void> {
+/** Approves the version reviewed: `definitionUpdatedAt` from that row (a later edit is a conflict). */
+export async function approveServerPublish(
+  userId: string,
+  serverId: string,
+  definitionUpdatedAt: string | undefined,
+): Promise<void> {
   await clawApiRequest<unknown>(
     `/servers/publish-requests/${encodeURIComponent(serverId)}/approve`,
-    { userId, method: 'POST' },
+    { userId, method: 'POST', body: JSON.stringify({ definitionUpdatedAt }) },
   );
 }
 
@@ -178,29 +167,6 @@ export async function rejectServerPublish(
     `/servers/publish-requests/${encodeURIComponent(serverId)}/reject`,
     { userId, method: 'POST', body: JSON.stringify(note ? { note } : {}) },
   );
-}
-
-export async function listMcpEditRequests(userId: string): Promise<McpEditRequest[]> {
-  return clawApiRequest<McpEditRequest[]>('/servers/edit-requests', { userId });
-}
-
-export async function approveMcpEdit(userId: string, requestId: string): Promise<void> {
-  await clawApiRequest<unknown>(`/servers/edit-requests/${encodeURIComponent(requestId)}/approve`, {
-    userId,
-    method: 'POST',
-  });
-}
-
-export async function rejectMcpEdit(
-  userId: string,
-  requestId: string,
-  note?: string,
-): Promise<void> {
-  await clawApiRequest<unknown>(`/servers/edit-requests/${encodeURIComponent(requestId)}/reject`, {
-    userId,
-    method: 'POST',
-    body: JSON.stringify(note ? { note } : {}),
-  });
 }
 
 export async function listWorkflowGlobalRequests(
@@ -236,39 +202,6 @@ export async function rejectWorkflowGlobalRequest(
 
 export async function listAdminMcpServers(userId: string): Promise<AdminMcpServerSummary[]> {
   return clawApiRequest<AdminMcpServerSummary[]>('/admin/mcp-servers', { userId });
-}
-
-export async function setMcpGlobalFallback(
-  userId: string,
-  type: string,
-  allowGlobalFallback: boolean,
-): Promise<void> {
-  await clawApiRequest<unknown>(`/admin/mcp-servers/${encodeURIComponent(type)}/global-fallback`, {
-    userId,
-    method: 'PUT',
-    body: JSON.stringify({ allow: allowGlobalFallback }),
-  });
-}
-
-/**
- * The kill switch: a connector switched off resolves no credentials, so no run can call it.
- * Asks for the admin's passkey (from the click).
- */
-export async function setMcpServerEnabled(
-  userId: string,
-  type: string,
-  enabled: boolean,
-): Promise<void> {
-  const headers = await clawAdminPasskeyHeaders(
-    enabled ? 'mcp-connector-on' : 'mcp-connector-off',
-    type,
-  );
-  await clawApiRequest<unknown>(`/admin/mcp-servers/${encodeURIComponent(type)}/enabled`, {
-    userId,
-    method: 'PUT',
-    headers,
-    body: JSON.stringify({ enabled }),
-  });
 }
 
 /**

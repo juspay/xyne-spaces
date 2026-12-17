@@ -1,12 +1,18 @@
 import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
+import { isOAuthConnector } from "../routes/oauth-token.js";
+import { SPACES_SESSION_CREDENTIAL_SERVER_TYPES } from "./spaces-session-server-types.js";
 
 const log = createLogger("connector-availability");
 
-const GLOBAL_FALLBACK_WHERE = {
-  allowGlobalFallback: true,
-  globalCredentials: { some: {} },
-} as const;
+/**
+ * Whether a run may fall back to its org's own credentials for a connector (GlobalMcpCredentials):
+ * an org's row for it is that org's opt-in. Never for a connector that uses each person's own login
+ * (OAuth, the Spaces session): those are only ever the person's own.
+ */
+export function orgCredentialsFallBack(type: string, isOauth?: boolean): boolean {
+  return !isOAuthConnector(type, isOauth) && !SPACES_SESSION_CREDENTIAL_SERVER_TYPES.has(type);
+}
 
 export interface ConnectorAvailability {
   personal: Set<string>;
@@ -35,18 +41,14 @@ export async function availabilityForServerIds(
       where: { userId, mcpServerId: { in: serverIds } },
       select: { mcpServerId: true },
     }),
-    prisma.mcpServer.findMany({
-      where: {
-        id: { in: serverIds },
-        allowGlobalFallback: true,
-        // Mirrors credentials-loader: this org's row, or the deployment-wide
-        // default. Another org's row must not read as covered here.
-        globalCredentials: {
-          some: orgId ? { OR: [{ orgId }, { orgId: null }] } : { orgId: null },
-        },
-      },
-      select: { id: true },
-    }),
+    // Mirrors credentials-loader: the run's org's own row (the agent's org, else the user's).
+    // Another org's row must not read as covered here.
+    agentOrgId
+      ? prisma.mcpServer.findMany({
+          where: { id: { in: serverIds }, globalCredentials: { some: { orgId: agentOrgId } } },
+          select: { id: true, type: true, isOauth: true },
+        })
+      : Promise.resolve([] as Array<{ id: string; type: string; isOauth: boolean }>),
     scope.agentSlug && agentOrgId
       ? prisma.agentMcpConnection.findMany({
           where: { mcpServerId: { in: serverIds }, agent: { slug: scope.agentSlug, orgId: agentOrgId } },
@@ -57,7 +59,7 @@ export async function availabilityForServerIds(
 
   return {
     personal: new Set(personal.map((c) => c.mcpServerId)),
-    org: new Set(shared.map((s) => s.id)),
+    org: new Set(shared.filter((s) => orgCredentialsFallBack(s.type, s.isOauth)).map((s) => s.id)),
     agent: new Set(agentConns.map((c) => c.mcpServerId)),
   };
 }
@@ -69,21 +71,21 @@ export async function availableServerTypes(
 ): Promise<Set<string>> {
   if (serverTypes.length === 0) return new Set();
 
-  const agentOrgId = scope.agentSlug
-    ? scope.agentOrgId ??
-      (await prisma.user.findUnique({ where: { id: userId }, select: { orgId: true } }))?.orgId ??
-      null
-    : null;
+  const userOrg = async () => (await prisma.user.findUnique({ where: { id: userId }, select: { orgId: true } }))?.orgId ?? null;
+  const credOrgId = scope.agentOrgId ?? (await userOrg());
+  const agentOrgId = scope.agentSlug ? credOrgId : null;
 
   const [personal, shared, agentConns] = await Promise.all([
     prisma.userMcpConnection.findMany({
       where: { userId, mcpServer: { type: { in: serverTypes } } },
       select: { mcpServer: { select: { type: true } } },
     }),
-    prisma.mcpServer.findMany({
-      where: { type: { in: serverTypes }, ...GLOBAL_FALLBACK_WHERE },
-      select: { type: true },
-    }),
+    credOrgId
+      ? prisma.mcpServer.findMany({
+          where: { type: { in: serverTypes }, globalCredentials: { some: { orgId: credOrgId } } },
+          select: { type: true, isOauth: true },
+        })
+      : Promise.resolve([] as Array<{ type: string; isOauth: boolean }>),
     scope.agentSlug && agentOrgId
       ? prisma.agentMcpConnection.findMany({
           where: { mcpServer: { type: { in: serverTypes } }, agent: { slug: scope.agentSlug, orgId: agentOrgId } },
@@ -94,7 +96,7 @@ export async function availableServerTypes(
 
   return new Set([
     ...personal.map((c) => c.mcpServer.type),
-    ...shared.map((s) => s.type),
+    ...shared.filter((s) => orgCredentialsFallBack(s.type, s.isOauth)).map((s) => s.type),
     ...agentConns.map((c) => c.mcpServer.type),
   ]);
 }

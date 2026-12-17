@@ -36,7 +36,7 @@ router.use("/:sessionId/git-scope", requireRuntime, requireSessionToken);
 /**
  * POST /claw/api/v1/sessions/:sessionId/git-scope
  * body { profile, claimName, namespace, template, endTime }  →  200 { token }
- * 400 bad input · 404 unknown, disabled or another workspace's profile · 503 not configured.
+ * 400 bad input · 404 unknown, disabled, or another workspace's or org's profile · 503 not configured.
  * One log line per decision; never the token.
  */
 router.post("/:sessionId/git-scope", async (req: Request, res: Response) => {
@@ -62,12 +62,12 @@ router.post("/:sessionId/git-scope", async (req: Request, res: Response) => {
   }
   const { request } = parsed;
   try {
-    // the run's workspace, then the profiles it may use, then decide and sign
+    // the run's org and workspace, then the profiles it may use, then decide and sign
     const run = await resolveGitScopeRunScope(session);
-    // one read of the stored rows for both: the run's profiles, and what each template's disk holds
-    const rows = await sandboxRepoConfigRepository.list();
-    const configs = effectiveRepoConfigsFromRows(rows, run.workspaceId);
-    const decision = decideGitScope({ request, run, configs, key, now, diskRecord: templateDiskRecordFromRows(rows) });
+    // one read of the org's stored rows for both: the run's profiles, and what each template's disk holds
+    const rows = run.orgId ? await sandboxRepoConfigRepository.list(run.orgId) : [];
+    const configs = effectiveRepoConfigsFromRows(run.orgId, rows, run.workspaceId);
+    const decision = decideGitScope({ request, run, configs, key, now, diskRecord: templateDiskRecordFromRows(run.orgId, rows) });
     if (!decision.ok) {
       refuse(decision.status, decision.error, request.profile);
       return;

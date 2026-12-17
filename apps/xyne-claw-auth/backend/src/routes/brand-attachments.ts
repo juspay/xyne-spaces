@@ -13,7 +13,7 @@ import { parseBrandSummary } from "xyne-claw-shared";
 import { prisma } from "../db.js";
 import { chatAttachmentRepository, designSystemRepository } from "../repositories/index.js";
 import { gcsService } from "../services/storageService.js";
-import { getOrgId, getRequesterId, isClawAdmin } from "../middleware/agent-acl.js";
+import { getOrgId, getRequesterId } from "../middleware/agent-acl.js";
 import { matchesAuthenticatedUserId } from "../middleware/pin-user-id-param.js";
 
 import { createLogger } from "../logger.js";
@@ -64,8 +64,8 @@ brandAttachmentsRouter.get("/attachments/:id/brand-summary", async (req: Request
     const att = await chatAttachmentRepository.findById(req.params.id);
     if (!att) { res.status(404).json({ success: false, error: "Attachment not found" }); return; }
 
-    const allowed = matchesAuthenticatedUserId(req, att.uploaderUserId) || await isClawAdmin(requesterId);
-    if (!allowed) { res.status(403).json({ success: false, error: "Forbidden" }); return; }
+    // Only the uploader: no admin reads another person's attachment.
+    if (!matchesAuthenticatedUserId(req, att.uploaderUserId)) { res.status(403).json({ success: false, error: "Forbidden" }); return; }
 
     // A brand summary is a few KB. Refusing anything larger keeps a malformed
     // or hostile upload from being read wholly into memory to be parsed.
@@ -130,8 +130,8 @@ brandAttachmentsRouter.post("/attachments/:id/brand-saved", async (req: Request<
     const att = await chatAttachmentRepository.findById(req.params.id);
     if (!att) { res.status(404).json({ success: false, error: "Attachment not found" }); return; }
 
-    const allowed = matchesAuthenticatedUserId(req, att.uploaderUserId) || await isClawAdmin(requesterId);
-    if (!allowed) { res.status(403).json({ success: false, error: "Forbidden" }); return; }
+    // Only the uploader: no admin reads another person's attachment.
+    if (!matchesAuthenticatedUserId(req, att.uploaderUserId)) { res.status(403).json({ success: false, error: "Forbidden" }); return; }
 
     const existing = savedDesignSystemIdOf(att.metadata);
     if (existing) {

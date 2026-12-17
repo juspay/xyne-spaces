@@ -1,6 +1,6 @@
 /**
  * Evals router — composed from focused sub-routers. All routes are mounted
- * behind requireAuth + requireClawAdmin in main.ts (evals are admin-only).
+ * behind requireAuth + an admin check in http/routes.ts; that mount is disabled (not org-scoped).
  */
 import { Router } from "express";
 import { evalFoldersRouter } from "./folders.js";

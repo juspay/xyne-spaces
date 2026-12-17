@@ -8,7 +8,10 @@ export interface PlatformAdmin {
 }
 
 export interface AdminAccessFlags {
-  isAdmin: boolean;
+  /** May open the admin pages: an agent admin (org admins are too). */
+  isAgentAdmin: boolean;
+  /** An admin of the org: connector reviews, org connector credentials, admins. */
+  isOrgAdmin: boolean;
   hasSearchEvalAccess: boolean;
 }
 
@@ -165,26 +168,10 @@ export interface McpPublishRequest {
   httpConfigTemplate?: unknown;
   healthcheckSpec?: unknown;
   writeToolPolicy?: unknown;
+  /** The definition's version, sent back when approving it. */
+  definitionUpdatedAt?: string;
   publishRequestedByUserId?: string | null;
   publishRequestedAt?: string | null;
-}
-
-export interface McpEditRequest {
-  id: string;
-  mcpServerId: string;
-  proposedByUserId: string;
-  /** Subset of the connector row the submitter wants applied on approval. */
-  proposedFields: Record<string, unknown>;
-  createdAt: string;
-  mcpServer: {
-    id: string;
-    type: string;
-    name: string;
-    transport?: string | null;
-    launchConfigTemplate?: unknown;
-    httpConfigTemplate?: unknown;
-    credentialForm?: unknown;
-  };
 }
 
 export interface CredentialField {

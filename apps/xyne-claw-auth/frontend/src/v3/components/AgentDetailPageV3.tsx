@@ -101,7 +101,7 @@ function sameOptimizations(a: Record<string, boolean>, b: Record<string, boolean
 
 interface Props {
   userId: string;
-  isAdmin: boolean;
+  isAgentAdmin: boolean;
 }
 
 /**
@@ -125,7 +125,7 @@ const DEFAULT_PLAN_MODE_PROMPT = [
 
 /* ── main component ────────────────────────────────────────────────── */
 
-export function AgentDetailPageV3({ userId, isAdmin }: Props) {
+export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
   const { slug } = useParams<{ slug: string }>();
   const navigate = useNavigate();
   const { show: showSnackbar } = useSnackbar();
@@ -408,8 +408,8 @@ export function AgentDetailPageV3({ userId, isAdmin }: Props) {
 
   const permissions = useMemo(() => {
     if (!agent) return null;
-    return getAgentPermissions(agent, userId, shares, isAdmin);
-  }, [agent, userId, shares, isAdmin]);
+    return getAgentPermissions(agent, userId, shares, isAgentAdmin);
+  }, [agent, userId, shares, isAgentAdmin]);
 
   useEffect(() => {
     if (!slug || permissions?.role !== "owner") {
@@ -1019,7 +1019,7 @@ export function AgentDetailPageV3({ userId, isAdmin }: Props) {
   /**
    * Admin moderation — promote or demote an agent the viewer does NOT own.
    * Both routes immediately mutate scope (no admin-request queue), so the
-   * caller must have isAdmin = true; the UI gates the button accordingly.
+   * caller must have isAgentAdmin = true; the UI gates the button accordingly.
    * On success we optimistically flip `agent.scope` locally so the header
    * badge updates without a refetch.
    */
@@ -1095,7 +1095,7 @@ export function AgentDetailPageV3({ userId, isAdmin }: Props) {
           onPublish={() => handlePush("push_to_global")}
           publishing={pushing === "push_to_global"}
           userId={userId}
-          isAdmin={isAdmin}
+          isAgentAdmin={isAgentAdmin}
           onAdminPromote={() => setAdminConfirm("promote")}
           onAdminDemote={() => setAdminConfirm("demote")}
           adminBusy={adminBusy}

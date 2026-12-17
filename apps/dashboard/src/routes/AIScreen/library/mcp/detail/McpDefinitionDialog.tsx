@@ -30,9 +30,9 @@ import { V2Dialog } from '../../shared/primitives/V2Dialog';
  * With no `server` it creates a personal HTTP connector instead (stdio is code-only
  * server-side); the new connector starts private until its owner requests publish.
  *
- * Access mirrors the server rule: connector author or CLAW_ADMIN. For a global
- * connector the submit queues an admin review instead of applying, which the
- * footer note says up front so nobody expects an immediate change.
+ * Access mirrors the server rule: a custom connector's author or an org admin. Every
+ * edit stops the connector until an org admin approves it again, which the note
+ * says up front so nobody expects an immediate change.
  */
 interface McpDefinitionDialogProps {
   server?: McpServer | undefined;
@@ -235,17 +235,15 @@ export const McpDefinitionDialog = ({
                 : 'Add connector'
               : submitting
                 ? 'Saving…'
-                : needsReview
-                  ? 'Submit for review'
-                  : 'Save'}
+                : 'Save'}
           </Button>
         </>
       }
     >
       {needsReview && (
         <p className='rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs leading-4 text-muted-foreground'>
-          This is an org-wide connector, so your change goes to an admin review queue rather than
-          applying straight away.
+          Saving stops this connector until an org admin approves the change; it runs again once
+          they do.
         </p>
       )}
 

@@ -15,7 +15,7 @@
  * as chips in admin); only genuine patterns (\w*, \b, .*, char classes, groups)
  * stay in markers.
  *
- * Applied via POST /claw/api/v1/admin/error-pipeline/seed (CLAW_ADMIN) —
+ * Applied via POST /claw/api/v1/admin/error-pipeline/seed (an org admin of the pipeline's org) —
  * idempotent upsert by name. NOTE: re-seeding overwrites keywords/markers/
  * matchOrder/description edited later via admin — the table is the live source
  * of truth, this file is the factory reset.

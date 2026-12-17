@@ -94,8 +94,12 @@ export function parseRepoSetupConfig(input: unknown): RepoConfigParseResult {
   return { ok: false, error: `${where}${issue?.message ?? "invalid config"}` };
 }
 
-/** The part of a stored row the profile functions below read. */
+/**
+ * The part of a stored row the profile functions below read. Each of them takes an org and reads
+ * only that org's rows: an org's edit of a built-in and its workspaces' profiles are its own.
+ */
 export interface StoredRepoConfigRow {
+  orgId: string | null;
   key: string;
   config: unknown;
   enabled: boolean;
@@ -103,14 +107,14 @@ export interface StoredRepoConfigRow {
 }
 
 /**
- * What each template's disk holds, for the template rule: the profiles that
+ * What each template's disk holds for `orgId`, for the template rule: the profiles that
  * have NO workspace owner. A template holds the repos of every such profile
  * that names it. The one place that knows where that comes from; the save
  * check and the list signer both take their record from here, so they cannot
  * disagree, and nothing else reads the code's built-in list for the rule.
  *
  *  - the profiles that ship in code, while that file has any;
- *  - every stored row with no workspace owner (an admin's), switched on or
+ *  - every row of the org with no workspace owner (its admin's), switched on or
  *    off: switching a profile off does not empty a disk;
  *  - a stored row that carries the key of a code profile is kept NEXT TO it,
  *    not instead of it, so a row can never make the record smaller.
@@ -121,12 +125,13 @@ export interface StoredRepoConfigRow {
  * to replace must not be held against its own new content.
  */
 export function templateDiskRecordFromRows(
+  orgId: string | null,
   rows: readonly StoredRepoConfigRow[],
   codeProfiles: RepoConfigMap = DEFAULT_REPO_CONFIGS,
   exceptKey?: string,
 ): RepoConfigMap {
   const record: RepoConfigMap = { ...codeProfiles };
-  for (const row of rows) {
+  for (const row of ofOrg(orgId, rows)) {
     if (row.workspaceId || row.key === exceptKey) continue;
     const parsed = parseStoredRepoSetupConfig(row.config);
     if (!parsed.ok) {
@@ -138,9 +143,18 @@ export function templateDiskRecordFromRows(
   return record;
 }
 
-/** templateDiskRecordFromRows over the table as it is now. One read; callers load it once per request. */
-export async function templateDiskRecord(exceptKey?: string): Promise<RepoConfigMap> {
-  return templateDiskRecordFromRows(await sandboxRepoConfigRepository.list(), DEFAULT_REPO_CONFIGS, exceptKey);
+/** templateDiskRecordFromRows over the org's rows as they are now. One read; callers load it once per request. */
+export async function templateDiskRecord(orgId: string | null, exceptKey?: string): Promise<RepoConfigMap> {
+  return templateDiskRecordFromRows(orgId, await orgRows(orgId), DEFAULT_REPO_CONFIGS, exceptKey);
+}
+
+/** The rows of `orgId`; none without an org (a row with no org is never read). */
+function ofOrg<T extends StoredRepoConfigRow>(orgId: string | null, rows: readonly T[]): T[] {
+  return orgId ? rows.filter((row) => row.orgId === orgId) : [];
+}
+
+async function orgRows(orgId: string | null) {
+  return orgId ? sandboxRepoConfigRepository.list(orgId) : [];
 }
 
 /**
@@ -221,11 +235,15 @@ export function parseStoredRepoSetupConfig(input: unknown): RepoConfigParseResul
   };
 }
 
-export function repoConfigOverridesFromRows(rows: readonly StoredRepoConfigRow[]): RepoConfigOverride[] {
+export function repoConfigOverridesFromRows(orgId: string | null, rows: readonly StoredRepoConfigRow[]): RepoConfigOverride[] {
+  return overridesOf(ofOrg(orgId, rows));
+}
+
+function overridesOf(rows: readonly StoredRepoConfigRow[]): RepoConfigOverride[] {
   const overrides: RepoConfigOverride[] = [];
   for (const row of rows) {
     if (!row.enabled) {
-      // the owner goes along: a workspace's own row must never switch a built-in off for everyone
+      // the owner goes along: a workspace's own row must never switch a built-in off for its org
       overrides.push({ key: row.key, config: row.config as unknown as RepoSetupConfig, enabled: false, workspaceId: row.workspaceId });
       continue;
     }
@@ -239,18 +257,36 @@ export function repoConfigOverridesFromRows(rows: readonly StoredRepoConfigRow[]
   return overrides;
 }
 
-export async function loadRepoConfigOverrides(): Promise<RepoConfigOverride[]> {
-  return repoConfigOverridesFromRows(await sandboxRepoConfigRepository.list());
+export async function loadRepoConfigOverrides(orgId: string | null): Promise<RepoConfigOverride[]> {
+  return repoConfigOverridesFromRows(orgId, await orgRows(orgId));
 }
 
-/** The effective profiles from rows already read (see loadEffectiveRepoConfigs for `workspaceId`). */
-export function effectiveRepoConfigsFromRows(rows: readonly StoredRepoConfigRow[], workspaceId?: string | null): RepoConfigMap {
-  return buildEffectiveRepoConfigs(repoConfigOverridesFromRows(rows), DEFAULT_REPO_CONFIGS, workspaceId);
+/** The effective profiles of `orgId` from rows already read (see loadEffectiveRepoConfigs for `workspaceId`). */
+export function effectiveRepoConfigsFromRows(
+  orgId: string | null,
+  rows: readonly StoredRepoConfigRow[],
+  workspaceId?: string | null,
+): RepoConfigMap {
+  return buildEffectiveRepoConfigs(repoConfigOverridesFromRows(orgId, rows), DEFAULT_REPO_CONFIGS, workspaceId);
 }
 
-/** Omit workspaceId for every workspace's profiles (the claw runtime cache); null keeps built-ins only. */
-export async function loadEffectiveRepoConfigs(workspaceId?: string | null): Promise<RepoConfigMap> {
-  return effectiveRepoConfigsFromRows(await sandboxRepoConfigRepository.list(), workspaceId);
+/**
+ * The code's built-ins overlaid with the org's rows: its edits of built-ins, and its workspaces'
+ * profiles. Omit workspaceId for every workspace of the org; null keeps built-ins only. No org:
+ * the code's built-ins only.
+ */
+export async function loadEffectiveRepoConfigs(orgId: string | null, workspaceId?: string | null): Promise<RepoConfigMap> {
+  return effectiveRepoConfigsFromRows(orgId, await orgRows(orgId), workspaceId);
+}
+
+/**
+ * The claw runtime's cache: the code's built-ins plus every org's workspace profiles, each stamped
+ * with its workspace (the runtime keeps a run's own). An org's edit of a built-in is not in it: one
+ * map cannot hold a different version per org, so those apply where claw-auth decides per org.
+ */
+export async function loadRuntimeRepoConfigs(): Promise<RepoConfigMap> {
+  const rows = (await sandboxRepoConfigRepository.listAllOrgs()).filter((row) => row.workspaceId);
+  return buildEffectiveRepoConfigs(overridesOf(rows), DEFAULT_REPO_CONFIGS);
 }
 
 function canonical(value: unknown): unknown {

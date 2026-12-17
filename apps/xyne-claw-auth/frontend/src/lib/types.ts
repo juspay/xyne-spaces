@@ -17,6 +17,11 @@ export interface McpServer {
    *  the backend from the canonical OAuth set / connectorMeta.authMethod). Such
    *  connectors can't be pinned credential-less — they use the OAuth flow. */
   readonly oauth?: boolean;
+  /** True for the platform's built-in connectors; custom (org) connectors carry `orgId`. */
+  readonly builtIn?: boolean;
+  readonly orgId?: string;
+  /** A custom connector's definition version, sent back when approving it. */
+  readonly definitionUpdatedAt?: string;
   readonly credentialForm?: { fields?: CredentialField[] } | null;
   readonly credentialSchema?: Record<string, unknown> | null;
   readonly launchConfigTemplate?: { cmd?: string; args?: string[]; env?: Record<string, string> } | null;
@@ -175,11 +180,15 @@ export interface Agent extends AgentLight {
   readonly shares?: AgentShare[];
 }
 
+/** Shown where the server left out run text (task, result, transcript): it is the person's own. */
+export const RUN_TEXT_HIDDEN = "Only visible to the person who ran it";
+
 export interface ScheduledJob {
   readonly id: string;
   readonly userId: string;
   readonly agentSlug: string;
-  readonly task: string;
+  /** Null (with `context`) for anyone but the job's owner: run text is the person's own. */
+  readonly task: string | null;
   readonly context: string | null;
   readonly type: "once" | "cron";
   readonly delayMs: number | null;
@@ -211,7 +220,7 @@ export interface ScheduledJobRun {
   readonly createdAt: string;
   readonly scheduledJob?: {
     readonly label: string | null;
-    readonly task: string;
+    readonly task: string | null;
     readonly cronExpression: string | null;
   };
 }

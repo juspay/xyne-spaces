@@ -18,8 +18,9 @@
  *               the row keyed by slug='default' if present, otherwise
  *               the oldest instance — matches single-instance behaviour.
  *   3. user   — the runner's own, when step 1 was skipped.
- *   4. global — GlobalMcpCredentials when McpServer.allowGlobalFallback.
- *               Org-scoped: the row of the agent's org, else the user's org.
+ *   4. global — GlobalMcpCredentials: the row of the agent's org, else the user's org. An
+ *               org's row is its opt-in; never for per-person OAuth connectors
+ *               (connector-availability.ts orgCredentialsFallBack).
  *
  * Most callers should use
  *   `loadEffectiveCredentials(userId, serverType, agentSlug?, instanceSlug?)`
@@ -48,6 +49,7 @@ import { OAUTH_SERVER_TYPES as STDIO_OAUTH_SERVER_TYPES } from "./oauth-server-t
 import { createLogger } from "../logger.js";
 import { SPACES_SESSION_CREDENTIAL_SERVER_TYPES } from "./spaces-session-server-types.js";
 import { getAgentBotAuth } from "./spaces-bot.js";
+import { orgCredentialsFallBack } from "./connector-availability.js";
 const log = createLogger("credentials-loader");
 
 export interface EffectiveCredentials {
@@ -485,10 +487,9 @@ export async function loadEffectiveCredentials(
     where: { type: serverType },
   });
 
-  if (!server || !server.allowGlobalFallback) {
-    // xyne-spaces already had its live-first chance above, so reaching here
-    // means both the live read and the cached userMcpConnection failed.
-    // Other server types just fall through.
+  // The org's own row for the connector is its opt-in to fall back to it; a connector that uses
+  // each person's own login never falls back.
+  if (!server || !orgCredentialsFallBack(server.type, server.isOauth)) {
     return null;
   }
 

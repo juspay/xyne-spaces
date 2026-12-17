@@ -45,7 +45,7 @@ type RunPageSize = 25 | 50 | 100;
 const EMPTY_PAGE: AgentRunListPage = { rows: [], total: 0, limit: 50, offset: 0 };
 
 export function RunsPageV3({ userId }: { userId: string }) {
-  const { isAdmin } = useAdminStatus();
+  const { isAgentAdmin } = useAdminStatus();
   const { show: showSnackbar } = useSnackbar();
   const navigate = useNavigate();
 
@@ -79,19 +79,19 @@ export function RunsPageV3({ userId }: { userId: string }) {
   // must not leave an elevated request in flight: without this reset, `allUsers`
   // would still be true and every load would ask for scope=all and 403.
   useEffect(() => {
-    if (!isAdmin) {
+    if (!isAgentAdmin) {
       setAllUsers(false);
       setUserFilter("");
       setUserOptions([]);
     }
-  }, [isAdmin]);
+  }, [isAgentAdmin]);
 
   // Slug → display name for the agent column/filter. The facets only carry
   // slugs; the roster is fetched once so rows can read "Support triage" instead
   // of "support-triage-v2". Failure is non-fatal — labels fall back to the slug.
   useEffect(() => {
     let cancelled = false;
-    listAgents(userId, isAdmin)
+    listAgents(userId, isAgentAdmin)
       .then((rows) => {
         if (cancelled) return;
         setAgentNames(new Map(rows.map((a) => [a.slug, a.name])));
@@ -100,7 +100,7 @@ export function RunsPageV3({ userId }: { userId: string }) {
     return () => {
       cancelled = true;
     };
-  }, [userId, isAdmin]);
+  }, [userId, isAgentAdmin]);
 
   const agentLabel = useCallback(
     (slug: string) => agentNames.get(slug) ?? slug,
@@ -140,10 +140,10 @@ export function RunsPageV3({ userId }: { userId: string }) {
           // with no slug is the cross-agent admin listing. (The older `listRuns`
           // couples them and silently downgrades to own-runs without a slug —
           // do not "simplify" this back onto that call.)
-          scope: isAdmin && allUsers ? "all" : "own",
+          scope: isAgentAdmin && allUsers ? "all" : "own",
           ...(agentFilter ? { agentSlug: agentFilter } : {}),
           ...(status ? { status } : {}),
-          ...(isAdmin && allUsers && userFilter ? { userId: userFilter } : {}),
+          ...(isAgentAdmin && allUsers && userFilter ? { userId: userFilter } : {}),
           ...(idQuery ? { sessionId: idQuery } : {}),
           from,
           to,
@@ -180,7 +180,7 @@ export function RunsPageV3({ userId }: { userId: string }) {
     },
     [
       userId,
-      isAdmin,
+      isAgentAdmin,
       allUsers,
       agentFilter,
       status,
@@ -288,7 +288,7 @@ export function RunsPageV3({ userId }: { userId: string }) {
           }}
         />
 
-        {isAdmin && (
+        {isAgentAdmin && (
           <Tooltip content="Show every user's runs in your organization. Runs that used a user's private token are hidden.">
             <label className="flex cursor-pointer items-center gap-2 text-[12px] text-xyne-fg-secondary">
               <Switch
@@ -307,7 +307,7 @@ export function RunsPageV3({ userId }: { userId: string }) {
           </Tooltip>
         )}
 
-        {isAdmin && allUsers && (
+        {isAgentAdmin && allUsers && (
           <SelectField
             className="w-[220px]"
             value={userFilter}
@@ -451,7 +451,7 @@ export function RunsPageV3({ userId }: { userId: string }) {
         <PageHeader
           title="Runs"
           description={
-            isAdmin && allUsers
+            isAgentAdmin && allUsers
               ? "Every run in your organization, newest first."
               : "Every session you've run, newest first."
           }

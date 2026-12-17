@@ -31,8 +31,13 @@ vi.mock("../crypto.js", () => ({ decrypt: vi.fn(() => "tok"), encrypt: vi.fn() }
 vi.mock("../middleware/agent-acl.js", () => ({
   getRequesterId: vi.fn(),
   getOrgId: vi.fn(),
-  isClawAdmin: vi.fn(async () => state.isAdmin),
-  requireClawAdmin: vi.fn(),
+  // state.isAdmin = admin of org1 only.
+  isOrgAdmin: vi.fn(async (_userId: string, orgId: string | null | undefined) => state.isAdmin && orgId === "org1"),
+  isRequestOrgAdmin: vi.fn(async () => state.isAdmin),
+  requireOrgAdmin: vi.fn(),
+  isAgentAdmin: vi.fn(async (_userId: string, orgId: string | null | undefined) => state.isAdmin && orgId === "org1"),
+  isRequestAgentAdmin: vi.fn(async () => state.isAdmin),
+  requireAgentAdmin: vi.fn(),
 }));
 vi.mock("../repositories/index.js", () => ({
   skillRepository: {
@@ -105,6 +110,14 @@ describe("resolveSkillUpdateRequest", () => {
     const r = await resolveSkillUpdateRequest("req1", OTHER, "approve");
     expect(r).toMatchObject({ ok: true, status: "approved" });
     expect(state.updateCalls).toHaveLength(1);
+  });
+
+  it("an admin of another org cannot approve", async () => {
+    state.isAdmin = true;
+    state.skill = makeSkill({ orgId: "org2" });
+    const r = await resolveSkillUpdateRequest("req1", OTHER, "approve");
+    expect(r).toMatchObject({ ok: false, code: 403 });
+    expect(state.updateCalls).toHaveLength(0);
   });
 
   it("rejects when the skill drifted since the proposal (409, optimistic lock)", async () => {

@@ -1,7 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import { randomUUID } from "node:crypto";
 import { prisma } from "../db.js";
-import { getRequesterId, getOrgId, isClawAdmin, isOrgAdmin , requireRequester} from "../middleware/agent-acl.js";
+import { getRequesterId, getOrgId, isAgentAdmin, requireRequester } from "../middleware/agent-acl.js";
 import { asyncHandler, ok, badRequest, unauthorized, forbidden } from "../lib/http.js";
 import { createLogger } from "../logger.js";
 import { CONFIG } from "../config.js";
@@ -317,14 +317,14 @@ router.get("/settings", asyncHandler(async (req: Request, res: Response) => {
 
 /**
  * PUT /settings — set (or clear, with null) which agent runs this org's brief.
- * ORG-ADMIN only. A non-null slug must be an existing enabled agent in the org.
+ * AGENT-ADMIN only. A non-null slug must be an existing enabled agent in the org.
  */
 router.put("/settings", asyncHandler(async (req: Request, res: Response) => {
   const userId = getRequesterId(req);
   const orgId = getOrgId(req);
   if (!userId || !orgId) throw unauthorized();
-  const admin = (await isClawAdmin(userId)) || (await isOrgAdmin(userId, orgId));
-  if (!admin) throw forbidden("Only an org admin can change the daily brief agent");
+  const admin = await isAgentAdmin(userId, orgId);
+  if (!admin) throw forbidden("Only an agent admin can change the daily brief agent");
   const body = req.body as { agentSlug?: unknown };
   if (body.agentSlug !== undefined && body.agentSlug !== null && typeof body.agentSlug !== "string") {
     throw badRequest("agentSlug must be a string or null");

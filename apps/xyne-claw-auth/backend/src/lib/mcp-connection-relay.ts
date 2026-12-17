@@ -8,7 +8,7 @@
 import { canonicalJson } from "xyne-claw-shared/mcp/canonical-json";
 import { ToolResultError } from "xyne-claw-shared/mcp/shape";
 import { prisma } from "../db.js";
-import { resolveConnectorDefinition } from "../mcp/connector-definitions.js";
+import { resolveConnectorDefinitionForUser } from "../mcp/connector-definitions.js";
 import { callTool, prepareDispatch } from "../mcp/runner.js";
 import type { McpCallResult } from "../mcp/types.js";
 import { loadEffectiveCredentials, type EffectiveCredentials } from "./credentials-loader.js";
@@ -144,7 +144,7 @@ export interface StoredConnection {
 
 /** A stored connection's health, under the person's device signature for `{ server, owner, action: "health" }`. */
 export async function storedConnectionHealth(actorUserId: string, conn: StoredConnection, proof: ConnectionProof): Promise<ConnectionHealth> {
-  const definition = await resolveConnectorDefinition(conn.serverType);
+  const definition = await resolveConnectorDefinitionForUser(conn.serverType, actorUserId);
   if (!definition) return { healthy: false, message: `No adapter for: ${conn.serverType}`, latencyMs: 0 };
   const { name, params } = definition.healthCheck;
   return connectionHealth({

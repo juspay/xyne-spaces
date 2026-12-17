@@ -1,6 +1,6 @@
 /**
  * Search Evals router — composed from focused sub-routers. Mounted behind
- * requireAuth + requireSearchEvalAccess in main.ts (CLAW_ADMIN or the
+ * requireAuth + requireSearchEvalAccess in main.ts (an org admin or the
  * narrower SEARCH_EVAL_ACCESS role — see middleware/agent-acl.ts).
  */
 import { Router } from "express";

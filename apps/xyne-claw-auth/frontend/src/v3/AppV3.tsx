@@ -23,7 +23,6 @@ import { FastSubagentsOpsPage } from "./components/FastSubagentsOpsPage";
 import { LoopCommandsPage } from "./components/LoopCommandsPage";
 import { LoopGraphEditor } from "./components/loops/LoopGraphEditor";
 import { SkillsPageV3 } from "./components/SkillsPageV3";
-import { GatewaysPageV3 } from "./components/GatewaysPageV3";
 import { McpGatewayRegistryPageV3 } from "./components/McpGatewayRegistryPageV3";
 import { SettingsPageV3 } from "./components/SettingsPageV3";
 import { AccessRequestsPage } from "./components/AccessRequestsPage";
@@ -36,9 +35,7 @@ import { DigitalTwinPageV3 } from "./components/digital-twin/DigitalTwinPageV3";
 import { AdminPageV3 } from "./components/AdminPageV3";
 import { MetricsPageV3 } from "./components/MetricsPageV3";
 import { RunsPageV3 } from "./components/RunsPageV3";
-import { EvalsPageV3 } from "./components/EvalsPageV3";
 import { SearchEvalsPageV3 } from "./components/SearchEvalsPageV3";
-import { EntityTypesPageV3 } from "./components/EntityTypesPageV3";
 import { ErrorPipelinePageV3 } from "./components/ErrorPipelinePageV3";
 import { DigitalTwinUserControlsPageV3 } from "./components/DigitalTwinUserControlsPageV3";
 import { ChatProvider } from "./hooks/useChat";
@@ -46,8 +43,9 @@ import { ChatProvider } from "./hooks/useChat";
 
 export function AppV3() {
   const auth = useAuth();
-  const [isAdmin, setIsAdmin] = useState(false);
+  const [isAgentAdmin, setIsAgentAdmin] = useState(false);
   const [hasSearchEvalAccess, setHasSearchEvalAccess] = useState(false);
+  const [isOrgAdmin, setIsOrgAdmin] = useState(false);
   const [isAdminLoading, setIsAdminLoading] = useState(true);
   const authUserId = auth.status === "authenticated" ? auth.user.id : null;
 
@@ -55,12 +53,14 @@ export function AppV3() {
     if (!authUserId) return;
     setIsAdminLoading(true);
     checkAccess(authUserId)
-      .then(({ isAdmin, hasSearchEvalAccess }) => {
-        setIsAdmin(isAdmin);
+      .then(({ isAgentAdmin, isOrgAdmin, hasSearchEvalAccess }) => {
+        setIsAgentAdmin(isAgentAdmin);
+        setIsOrgAdmin(isOrgAdmin);
         setHasSearchEvalAccess(hasSearchEvalAccess);
       })
       .catch(() => {
-        setIsAdmin(false);
+        setIsAgentAdmin(false);
+        setIsOrgAdmin(false);
         setHasSearchEvalAccess(false);
       })
       .finally(() => setIsAdminLoading(false));
@@ -138,7 +138,7 @@ export function AppV3() {
   const userId = auth.user.id;
 
   return (
-    <AdminStatusContext.Provider value={{ isAdmin, isAdminLoading, hasSearchEvalAccess }}>
+    <AdminStatusContext.Provider value={{ isAgentAdmin, isAdminLoading, hasSearchEvalAccess, isOrgAdmin }}>
     <SnackbarProvider>
       <TooltipProvider>
         <IconContext.Provider value={{ weight: "regular" }}>
@@ -148,7 +148,7 @@ export function AppV3() {
               matching device-authorization UX (GitHub/Vercel style). */}
           <Routes>
             <Route path="*" element={
-          <ShellV3 isAdmin={isAdmin} hasSearchEvalAccess={hasSearchEvalAccess}>
+          <ShellV3 isAgentAdmin={isAgentAdmin} hasSearchEvalAccess={hasSearchEvalAccess} isOrgAdmin={isOrgAdmin}>
           <Routes>
             <Route path="/v3" element={<Navigate to="/v3/home" replace />} />
             <Route path="/v3/home" element={
@@ -161,12 +161,12 @@ export function AppV3() {
             {/* All other routes get a single full card */}
             <Route path="/v3/agents" element={
               <div className="flex flex-1 flex-col overflow-hidden rounded-xl bg-xyne-surface shadow-sm">
-                <AgentsPageV3 userId={userId} isAdmin={isAdmin} />
+                <AgentsPageV3 userId={userId} isAgentAdmin={isAgentAdmin} />
               </div>
             } />
             <Route path="/v3/agents/:slug" element={
               <div className="flex flex-1 flex-col overflow-hidden rounded-xl bg-xyne-surface shadow-sm">
-                <AgentDetailPageV3 userId={userId} isAdmin={isAdmin} />
+                <AgentDetailPageV3 userId={userId} isAgentAdmin={isAgentAdmin} />
               </div>
             } />
             <Route path="/v3/subagents" element={
@@ -186,27 +186,22 @@ export function AppV3() {
             } />
             <Route path="/v3/fast-subagents" element={
               <div className="flex flex-1 flex-col overflow-hidden rounded-xl bg-xyne-surface shadow-sm">
-                <FastSubagentsOpsPage isAdmin={isAdmin} />
+                <FastSubagentsOpsPage isAgentAdmin={isAgentAdmin} />
               </div>
             } />
             <Route path="/v3/subagents/:name" element={
               <div className="flex flex-1 flex-col overflow-hidden rounded-xl bg-xyne-surface shadow-sm">
-                <SubagentEditPageV3 userId={userId} isAdmin={isAdmin} />
+                <SubagentEditPageV3 userId={userId} isAgentAdmin={isAgentAdmin} />
               </div>
             } />
             <Route path="/v3/skills" element={
               <div className="flex flex-1 flex-col overflow-hidden rounded-xl bg-xyne-surface shadow-sm">
-                <SkillsPageV3 isAdmin={isAdmin} />
-              </div>
-            } />
-            <Route path="/v3/gateways" element={
-              <div className="flex flex-1 flex-col overflow-hidden rounded-xl bg-xyne-surface shadow-sm">
-                <GatewaysPageV3 />
+                <SkillsPageV3 isAgentAdmin={isAgentAdmin} />
               </div>
             } />
             <Route path="/v3/gateway-registry" element={
               <div className="flex flex-1 flex-col overflow-hidden rounded-xl bg-xyne-surface shadow-sm">
-                <McpGatewayRegistryPageV3 isAdmin={isAdmin} />
+                <McpGatewayRegistryPageV3 isAgentAdmin={isAgentAdmin} />
               </div>
             } />
             <Route path="/v3/settings" element={
@@ -227,7 +222,7 @@ export function AppV3() {
             <Route
               path="/v3/configurations/digital-twin"
               element={
-                isAdmin ? (
+                isOrgAdmin ? (
                   <div className="flex flex-1 flex-col overflow-hidden rounded-xl bg-xyne-surface shadow-sm">
                     <DigitalTwinUserControlsPageV3 userId={userId} />
                   </div>
@@ -238,7 +233,7 @@ export function AppV3() {
             />
             {/* Ungated: a non-admin gets their own runs, which is the point of
                 the page. The only elevated control ("All users") is hidden by
-                isAdmin in the component and re-checked server-side. */}
+                isAgentAdmin in the component and re-checked server-side. */}
             <Route path="/v3/runs" element={
               <div className="flex flex-1 flex-col overflow-hidden rounded-xl bg-xyne-surface shadow-sm">
                 <RunsPageV3 userId={userId} />
@@ -249,15 +244,6 @@ export function AppV3() {
                 <MetricsPageV3 userId={userId} />
               </div>
             } />
-            <Route path="/v3/evals" element={
-              isAdmin ? (
-                <div className="flex flex-1 flex-col overflow-hidden rounded-xl bg-xyne-surface shadow-sm">
-                  <EvalsPageV3 userId={userId} />
-                </div>
-              ) : isAdminLoading ? null : (
-                <Navigate to="/v3/home" replace />
-              )
-            } />
             <Route path="/v3/search-evals" element={
               hasSearchEvalAccess ? (
                 <div className="flex flex-1 flex-col overflow-hidden rounded-xl bg-xyne-surface shadow-sm">
@@ -267,21 +253,15 @@ export function AppV3() {
                 <Navigate to="/v3/home" replace />
               )
             } />
-            <Route path="/v3/entity-types" element={
-              isAdmin ? (
+            {/* Org admins only — the server answers 403 for everyone else. */}
+            <Route path="/v3/error-pipeline" element={
+              isOrgAdmin ? (
                 <div className="flex flex-1 flex-col overflow-hidden rounded-xl bg-xyne-surface shadow-sm">
-                  <EntityTypesPageV3 userId={userId} />
+                  <ErrorPipelinePageV3 userId={userId} />
                 </div>
               ) : isAdminLoading ? null : (
                 <Navigate to="/v3/home" replace />
               )
-            } />
-            {/* Viewable by everyone (shareable error links); bucket controls
-                inside the page are disabled for non-admins. */}
-            <Route path="/v3/error-pipeline" element={
-              <div className="flex flex-1 flex-col overflow-hidden rounded-xl bg-xyne-surface shadow-sm">
-                <ErrorPipelinePageV3 userId={userId} />
-              </div>
             } />
             <Route path="/v3/digital-twin" element={
               <div className="flex flex-1 flex-col overflow-hidden rounded-xl bg-xyne-surface shadow-sm">
@@ -312,7 +292,7 @@ export function AppV3() {
             <Route
               path="/v3/admin"
               element={
-                isAdmin ? (
+                isAgentAdmin ? (
                   <div className="flex flex-1 flex-col overflow-hidden rounded-xl bg-xyne-surface shadow-sm">
                     <AdminPageV3 userId={userId} />
                   </div>

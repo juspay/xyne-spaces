@@ -19,11 +19,11 @@ export function getAgentPermissions(
   agent: Agent,
   userId: string,
   shares: AgentShare[],
-  isAdmin: boolean,
+  isAgentAdmin: boolean,
 ): AgentPermissions {
   let role: AgentRole = "none";
 
-  if (isCurrentUser(agent.ownerUserId) || isAdmin) {
+  if (isCurrentUser(agent.ownerUserId) || isAgentAdmin) {
     role = "owner";
   } else {
     const myShare = shares.find((s) => isCurrentUser(s.userId));

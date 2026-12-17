@@ -63,6 +63,8 @@ async function withTimeout<T>(
 export async function verifyMcpCredentials(args: {
   sessionKey: string;
   serverType: string;
+  /** The org the connection is for: a custom connector is checked only in its own org. */
+  orgId: string | null;
   serverName: string;
   credentials: Record<string, unknown>;
   timeoutMs?: number;
@@ -74,7 +76,7 @@ export async function verifyMcpCredentials(args: {
     return { ok: true, skipped: true, message: "Connected." };
   }
 
-  const definition = await resolveConnectorDefinition(serverType).catch(() => undefined);
+  const definition = await resolveConnectorDefinition(serverType, args.orgId).catch(() => undefined);
   if (!definition) {
     return { ok: false, kind: "rejected", message: `No connector definition for "${serverType}".` };
   }

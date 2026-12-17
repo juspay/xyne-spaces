@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const findMany = vi.fn();
-const isClawAdmin = vi.fn();
+const isAgentAdmin = vi.fn();
 
 vi.mock("../../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 vi.mock("../../db.js", () => ({ prisma: { agentRun: { findMany } } }));
-vi.mock("../../middleware/agent-acl.js", () => ({ isClawAdmin }));
+vi.mock("../../middleware/agent-acl.js", () => ({ isAgentAdmin }));
 
 const { buildFleetStats, handleGetFleetStats, normalizeError, summarizeBaseline, summarizeToolUsage } = await import("./fleet-stats.js");
 type Row = import("./fleet-stats.js").FleetRunRow;
@@ -52,6 +52,10 @@ describe("normalizeError", () => {
 
   it("keeps only the first line", () => {
     expect(normalizeError("boom\n    at stack frame")).toBe("boom");
+  });
+
+  it("withholds a final answer stored as the error", () => {
+    expect(normalizeError("Here's the summary of your inbox: ...")).toBe("<run output recorded as error>");
   });
 });
 
@@ -158,23 +162,23 @@ describe("summarizeToolUsage", () => {
 describe("handleGetFleetStats", () => {
   beforeEach(() => {
     findMany.mockReset();
-    isClawAdmin.mockReset();
+    isAgentAdmin.mockReset();
   });
 
   it("refuses non-admins without querying", async () => {
-    isClawAdmin.mockResolvedValue(false);
+    isAgentAdmin.mockResolvedValue(false);
     const out = JSON.parse(await handleGetFleetStats({}, "org", "user"));
-    expect(out.error).toMatch(/claw admins/);
+    expect(out.error).toMatch(/admins of this org/);
     expect(findMany).not.toHaveBeenCalled();
   });
 
   it("requires an org and a requester", async () => {
     expect(JSON.parse(await handleGetFleetStats({}, undefined, "user")).error).toMatch(/contextOrgId/);
-    expect(JSON.parse(await handleGetFleetStats({}, "org", undefined)).error).toMatch(/claw admins/);
+    expect(JSON.parse(await handleGetFleetStats({}, "org", undefined)).error).toMatch(/admins of this org/);
   });
 
   it("scopes every query to the org and clamps params", async () => {
-    isClawAdmin.mockResolvedValue(true);
+    isAgentAdmin.mockResolvedValue(true);
     const started = new Date(Date.now() - 3_600_000);
     findMany
       .mockResolvedValueOnce([

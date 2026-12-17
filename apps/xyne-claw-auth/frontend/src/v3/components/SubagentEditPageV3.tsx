@@ -85,14 +85,14 @@ type SubagentTopTabId = "persona" | "knowledge" | "tools" | "checks" | "mcp" | "
 
 interface SubagentEditPageV3Props {
   userId: string;
-  isAdmin: boolean;
+  isAgentAdmin: boolean;
 }
 
 /* ── component ─────────────────────────────────────────────────────── */
 
 export function SubagentEditPageV3({
   userId,
-  isAdmin,
+  isAgentAdmin,
 }: SubagentEditPageV3Props) {
   const { name } = useParams<{ name: string }>();
   const navigate = useNavigate();
@@ -195,7 +195,7 @@ export function SubagentEditPageV3({
   const isBuiltIn = subagent?.source === "builtin";
   const canEdit =
     !isBuiltIn &&
-    ((subagent?.createdByUserId === userId) || isAdmin);
+    ((subagent?.createdByUserId === userId) || isAgentAdmin);
 
   const dirty = useMemo(() => {
     if (!subagent) return false;

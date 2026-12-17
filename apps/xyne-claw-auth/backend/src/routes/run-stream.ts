@@ -11,7 +11,7 @@ import { resolveCanonicalUserIdOrSelf } from "../lib/users-jit.js";
 import { requestWorkspaceHint } from "../lib/spaces-db.js";
 import { resolveProjectInstructions } from "../lib/project-context.js";
 import { conversationAccessError } from "../lib/conversation-access.js";
-import { getRequesterId, getAgentEditAccess, isClawAdmin } from "../middleware/agent-acl.js";
+import { getRequesterId, getAgentEditAccess, isAgentAdmin } from "../middleware/agent-acl.js";
 import { prisma } from "../db.js";
 import { chatMessageRepository, agentRunRepository, chatAttachmentRepository, userAgentConfigRepository } from "../repositories/index.js";
 import { awaitTurnHandoff, isTurnControlCommand } from "../lib/run-turn-handoff.js";
@@ -763,7 +763,7 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
       res.status(403).json({ success: false, error: "Body userId does not match authenticated session" });
       return;
     }
-    // Canonicalize once: everything downstream — ACL checks (isClawAdmin,
+    // Canonicalize once: everything downstream — ACL checks (isAgentAdmin,
     // getAgentEditAccess), user-agent config, local-harness device lookup and
     // session-token minting, and every persisted chat/run/attachment row —
     // keys on Claw's canonical user id. The verified session header already
@@ -828,11 +828,11 @@ publicRouter.post("/", requireAuth, async (req: Request, res: Response) => {
     const orgId = agentRow.orgId;
 
     // Gate for `debug` SSE frames (system prompt / instructions / tool policy).
-    // Same predicate the /agent-chat stream uses: only the agent's editors or a
-    // Claw admin may watch a live debug trace. Resolved here (not in the
+    // Same predicate the /agent-chat stream uses: only the agent's editors or an
+    // agent admin of the agent's org may watch a live debug trace. Resolved here (not in the
     // /progress forwarder) because that forwarder is an internal S2S POST with
     // no user identity.
-    const allowDebug = (await isClawAdmin(userId))
+    const allowDebug = (await isAgentAdmin(userId, orgId))
       || Boolean((await getAgentEditAccess(userId, slug, orgId))?.canEdit);
 
     const sdlcResolution = await resolveSdlcRepositoryForUser(

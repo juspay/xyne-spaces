@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Prisma } from "@prisma/client";
 
 const findUnique = vi.fn();
-const isClawAdmin = vi.fn();
+const isAgentAdmin = vi.fn();
 
 function fakeRedis(status = "ready") {
   const store = new Map<string, string>();
@@ -20,7 +20,7 @@ let redisClient = fakeRedis("wait");
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 vi.mock("../db.js", () => ({ prisma: { user: { findUnique } } }));
 vi.mock("../middleware/agent-acl.js", () => ({
-  isClawAdmin,
+  isAgentAdmin,
   getOrgId: (r: { headers: Record<string, string> }) => r.headers["x-org-id"] || undefined,
   getRequesterId: (r: { headers: Record<string, string> }) => r.headers["x-user-id"],
 }));
@@ -47,9 +47,9 @@ const scoped = async (input: Parameters<typeof buildScopedWindow>[0]) => {
 };
 
 beforeEach(() => {
-  for (const m of [findUnique, isClawAdmin]) m.mockClear();
+  for (const m of [findUnique, isAgentAdmin]) m.mockClear();
   findUnique.mockReset();
-  isClawAdmin.mockReset();
+  isAgentAdmin.mockReset();
   redisClient = fakeRedis("wait");
 });
 
@@ -207,36 +207,35 @@ describe("buildScopedWindow", () => {
   });
 
   it("scopes a non-admin to their own runs and computes the window length from days", async () => {
-    isClawAdmin.mockResolvedValue(false);
+    isAgentAdmin.mockResolvedValue(false);
     const out = await scoped({ contextOrgId: "org-1", requesterId: "u-1", days: 30, agentSlugs: ["a", "a", "b"] });
     expect(out.scope).toEqual({ level: "own", orgId: "org-1", requesterId: "u-1", isAdmin: false });
     expect(out.window).toMatchObject({ orgId: "org-1", userId: "u-1", allOrgs: false, windowColumn: "completedAt", agentSlugs: ["a", "b"] });
     expect(out.window.windowEnd.getTime() - out.window.windowStart.getTime()).toBe(30 * DAY);
   });
 
-  it("gives an admin the whole org only when they belong to it, else downgrades to own runs", async () => {
-    isClawAdmin.mockResolvedValue(true);
-    findUnique.mockResolvedValue({ orgId: "org-1" });
+  it("gives an admin the whole org only for the org they administer, else downgrades to own runs", async () => {
+    isAgentAdmin.mockImplementation(async (userId: string, orgId: string) => userId === "admin-1" && orgId === "org-1");
     const out = await scoped({ contextOrgId: "org-1", requesterId: "admin-1", days: 7 });
     expect(out.scope).toEqual({ level: "org", orgId: "org-1", requesterId: "admin-1", isAdmin: true });
-    for (const [row, ctx] of [[{ orgId: "org-A" }, "org-B"], [null, "org-1"]] as const) {
-      findUnique.mockResolvedValue(row);
-      const down = await scoped({ contextOrgId: ctx, requesterId: "admin-1", days: 7 });
-      expect(down.scope).toEqual({ level: "own", orgId: ctx, requesterId: "admin-1", isAdmin: false });
-      expect(down.window).toMatchObject({ userId: "admin-1", allOrgs: false });
-    }
+    expect(isAgentAdmin).toHaveBeenCalledWith("admin-1", "org-1");
+    const down = await scoped({ contextOrgId: "org-B", requesterId: "admin-1", days: 7 });
+    expect(down.scope).toEqual({ level: "own", orgId: "org-B", requesterId: "admin-1", isAdmin: false });
+    expect(down.window).toMatchObject({ userId: "admin-1", allOrgs: false });
   });
 });
 
 describe("resolveRequestWindow", () => {
-  it("scopes an admin to the header org, a non-admin to own runs, and all-orgs only for admins", async () => {
-    isClawAdmin.mockResolvedValue(true);
+  it("scopes an admin to the header org and a non-admin to own runs; no one reads all orgs", async () => {
+    isAgentAdmin.mockResolvedValue(true);
     const admin = await resolveRequestWindow(req({ days: "1", agentSlug: "x" }, { "x-user-id": "admin-1", "x-org-id": "org-1" }), "/t");
     expect(admin.scope).toEqual({ level: "org", orgId: "org-1", requesterId: "admin-1", isAdmin: true });
-    const all = await resolveRequestWindow(req({ orgScope: "all" }, { "x-user-id": "admin-1" }), "/t");
-    expect(all.window.allOrgs).toBe(true);
+    // Admins are per org: ?orgScope=all is ignored (lib/admin-org-scope.ts).
+    const all = await resolveRequestWindow(req({ orgScope: "all" }, { "x-user-id": "admin-1", "x-org-id": "org-1" }), "/t");
+    expect(all.window.allOrgs).toBe(false);
+    expect(all.window.orgId).toBe("org-1");
 
-    isClawAdmin.mockResolvedValue(false);
+    isAgentAdmin.mockResolvedValue(false);
     findUnique.mockResolvedValue({ orgId: "org-9" });
     const own = await resolveRequestWindow(req({ orgScope: "all" }, { "x-user-id": "u-1" }), "/t");
     expect(own.scope).toEqual({ level: "own", orgId: "org-9", requesterId: "u-1", isAdmin: false });
@@ -245,10 +244,10 @@ describe("resolveRequestWindow", () => {
 
   it("throws the messages the routes have always returned, and windowInfo reports window and scope", async () => {
     await expect(resolveRequestWindow(req({}, {}), "/t")).rejects.toThrow("x-user-id header is required");
-    isClawAdmin.mockResolvedValue(false);
+    isAgentAdmin.mockResolvedValue(false);
     findUnique.mockResolvedValue(null);
     await expect(resolveRequestWindow(req({}, { "x-user-id": "u-1" }), "/t")).rejects.toThrow("orgId is required");
-    isClawAdmin.mockResolvedValue(true);
+    isAgentAdmin.mockResolvedValue(true);
     const { window, scope, days, agentSlugs } = await resolveRequestWindow(req({ days: "7" }, { "x-user-id": "a", "x-org-id": "o" }), "/t");
     expect(windowInfo(window, scope, days, agentSlugs, true)).toMatchObject({ days: 7, column: "completedAt", cached: true, end: window.windowEnd.toISOString() });
   });

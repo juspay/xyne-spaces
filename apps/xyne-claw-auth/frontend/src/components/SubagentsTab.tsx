@@ -10,10 +10,10 @@ import {
 
 interface SubagentsTabProps {
   userId: string;
-  isAdmin: boolean;
+  isAgentAdmin: boolean;
 }
 
-export function SubagentsTab({ userId, isAdmin }: SubagentsTabProps) {
+export function SubagentsTab({ userId, isAgentAdmin }: SubagentsTabProps) {
   const navigate = useNavigate();
   const [items, setItems] = useState<SubagentDef[]>([]);
   const [loading, setLoading] = useState(true);
@@ -67,7 +67,7 @@ export function SubagentsTab({ userId, isAdmin }: SubagentsTabProps) {
 
       {items.map((row) => {
         const canEdit = row.source === "custom" && (
-          isAdmin
+          isAgentAdmin
           || isCurrentUser(row.createdByUserId)
           || (row.shares ?? []).some((s) => isCurrentUser(s.userId) && s.role === "EDITOR")
         );

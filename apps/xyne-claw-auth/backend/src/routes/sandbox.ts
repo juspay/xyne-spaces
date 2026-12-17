@@ -2,25 +2,26 @@ import { Router } from "express";
 import { asyncHandler, ok } from "../lib/http.js";
 import { SBX_GIT } from "xyne-claw-shared";
 import { loadEffectiveRepoConfigs } from "../lib/sandbox-repo-configs.js";
-import { getRequesterId, requireClawAdmin } from "../middleware/agent-acl.js";
+import { getOrgId, getRequesterId, requireOrgAdmin } from "../middleware/agent-acl.js";
 import { getWorkspaceIdForUser } from "../lib/spaces-db.js";
 
 const router = Router();
 
 /**
  * Catalog of sandbox repo setups for the agent-config UI (the "Sandbox
- * repository" dropdown). Source: the effective sandbox repo configs — the static
- * REPO_CONFIGS in xyne-claw-shared overlaid with rows from sandbox_repo_configs
- * (admin-managed), the SAME merged map the xyne-claw runtime fetches from
- * /internal/sandbox-repos to actually set the sandbox up.
+ * repository" dropdown). Source: the effective sandbox repo configs of the
+ * caller's org — the static REPO_CONFIGS in xyne-claw-shared overlaid with that
+ * org's rows from sandbox_repo_configs (its org admins' edits of built-ins and
+ * its workspaces' profiles). The runtime's map (/internal/sandbox-repos) has the
+ * same workspace profiles, but the code's built-ins without any org's edits.
  *
  * GET /api/v1/sandbox/repos → { success, data: [{ key, name, description, repoUrl, defaultBranch, template, sessionTimeoutMs, idleTimeoutMs }] }
  */
 router.get("/repos", asyncHandler(async (req, res) => {
-  // Built-ins plus the caller's workspace's own profiles.
+  // Built-ins (as the caller's org has them) plus the caller's workspace's own profiles.
   const requesterId = getRequesterId(req);
   const workspaceId = requesterId ? await getWorkspaceIdForUser(requesterId, "require-auth").catch(() => null) : null;
-  const data = Object.entries(await loadEffectiveRepoConfigs(workspaceId)).map(([key, c]) => ({
+  const data = Object.entries(await loadEffectiveRepoConfigs(getOrgId(req) ?? null, workspaceId)).map(([key, c]) => ({
     key,
     name: c.name,
     description: c.description,
@@ -34,9 +35,12 @@ router.get("/repos", asyncHandler(async (req, res) => {
 }));
 
 /** Raw effective config for the Environments page's "Raw config" tab. Admin only: it carries every setup command. */
-router.get("/repos/:key", requireClawAdmin, asyncHandler(async (req, res) => {
+router.get("/repos/:key", requireOrgAdmin, asyncHandler(async (req, res) => {
   const key = String(req.params["key"] ?? "");
-  const configs = await loadEffectiveRepoConfigs();
+  // The admin's org's built-ins plus their own workspace's profiles, as /repos lists them; never another workspace's or org's.
+  const requesterId = getRequesterId(req);
+  const workspaceId = requesterId ? await getWorkspaceIdForUser(requesterId, "require-auth").catch(() => null) : null;
+  const configs = await loadEffectiveRepoConfigs(getOrgId(req) ?? null, workspaceId);
   const config = Object.hasOwn(configs, key) ? configs[key] : undefined;
   if (!config) {
     res.status(404).json({ success: false, error: "Unknown sandbox profile" });

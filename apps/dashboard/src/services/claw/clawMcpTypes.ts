@@ -20,6 +20,12 @@ export interface McpServer {
   readonly enabled?: boolean;
   /** True when this connector authenticates via per-user browser OAuth. */
   readonly oauth?: boolean;
+  /** True for the platform's built-in connectors (defined in code, never edited here). */
+  readonly builtIn?: boolean;
+  /** Set on a custom connector: the org it belongs to. */
+  readonly orgId?: string;
+  /** A custom connector's definition version, sent back when approving it. */
+  readonly definitionUpdatedAt?: string;
   readonly credentialForm?: { fields?: CredentialField[] } | null;
   readonly credentialSchema?: Record<string, unknown> | null;
   readonly launchConfigTemplate?: {

@@ -120,7 +120,7 @@ interface MCPDetailSidebarProps {
   healthMap: Record<string, HealthResult | "checking" | null>;
   healthCheckedAt?: Record<string, number>;
   userId: string;
-  isAdmin: boolean;
+  isAgentAdmin: boolean;
   onConnect: (server: McpServer) => void;
   onDisconnect: (conn: UserConnection) => void;
   onCheckHealth: (conn: UserConnection, opts?: { force?: boolean }) => void;
@@ -271,7 +271,7 @@ export function MCPDetailSidebar({
   healthMap,
   healthCheckedAt,
   userId,
-  isAdmin,
+  isAgentAdmin,
   onConnect,
   onDisconnect,
   onCheckHealth,
@@ -308,7 +308,7 @@ export function MCPDetailSidebar({
   // Delete (footer, below) matches the backend rule in servers.ts: owner OR
   // CLAW_ADMIN may delete. Kept separate from isOwner since Publish still
   // gates on ownership alone, not admin status.
-  const canDelete = isOwner || isAdmin;
+  const canDelete = isOwner || isAgentAdmin;
   const publishReviewNote = server.connectorMeta?.publishReviewNote as
     | string
     | undefined;

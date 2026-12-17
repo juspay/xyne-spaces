@@ -2,7 +2,7 @@ import { Prisma } from "@prisma/client";
 import { errMsg } from "../lib/errors.js";
 import { Router, type Request, type Response } from "express";
 import { prisma } from "../db.js";
-import { requireClawAdmin, getRequesterId } from "../middleware/agent-acl.js";
+import { requireOrgAdmin, getRequesterId, getOrgId } from "../middleware/agent-acl.js";
 import { resolveCanonicalUserIdOrSelf } from "../lib/users-jit.js";
 import { createLogger } from "../logger.js";
 import {
@@ -20,7 +20,16 @@ const router = Router();
 // Defense in depth: main.ts also mounts this router behind verified session
 // auth and the access-token barrier. Keeping the role guard here ensures the
 // router remains admin-only if it is ever mounted elsewhere or tested directly.
-router.use(requireClawAdmin);
+router.use(requireOrgAdmin);
+
+/** The target user, only if they are in the admin's own org (admins are per org). */
+async function userInOrg(req: Request<{ userId: string }>): Promise<string> {
+  const userId = await resolveCanonicalUserIdOrSelf(req.params.userId);
+  const orgId = getOrgId(req);
+  const user = orgId ? await prisma.user.findFirst({ where: { id: userId, orgId }, select: { id: true } }) : null;
+  if (!user) throw new AdminDigitalTwinControlError("User not found", 404, "USER_NOT_FOUND");
+  return user.id;
+}
 
 function parseLimit(raw: unknown): number {
   const value = Number(raw ?? 25);
@@ -59,7 +68,12 @@ router.get("/users", async (req: Request, res: Response) => {
     const offset = Math.min(1_000_000, Math.max(0, Math.floor(Number(req.query["offset"] ?? 0) || 0)));
     const search = String(req.query["search"] ?? "").trim().slice(0, 200);
     const status = String(req.query["status"] ?? "all");
-    const orgId = String(req.query["orgId"] ?? "").trim();
+    // The admin's own org only.
+    const orgId = getOrgId(req) ?? "";
+    if (!orgId) {
+      res.status(400).json({ success: false, error: "No org context" });
+      return;
+    }
     const sort = String(req.query["sort"] ?? "name_asc");
     if (!["all", "enabled", "disabled"].includes(status)) {
       res.status(400).json({ success: false, error: "status must be all, enabled, or disabled" });
@@ -67,7 +81,7 @@ router.get("/users", async (req: Request, res: Response) => {
     }
 
     const baseWhere: Prisma.UserWhereInput = {
-      ...(orgId ? { orgId } : {}),
+      orgId,
       ...(search
         ? {
             OR: [
@@ -112,6 +126,7 @@ router.get("/users", async (req: Request, res: Response) => {
       prisma.user.count({ where: { ...baseWhere, digitalTwinEnabled: true } }),
       prisma.user.count({ where: { ...baseWhere, digitalTwinEnabled: false } }),
       prisma.organization.findMany({
+        where: { id: orgId },
         orderBy: { name: "asc" },
         select: { id: true, name: true },
       }),
@@ -146,13 +161,13 @@ router.post("/users/:userId/enable", async (req: Request<{ userId: string }>, re
   try {
     // The URL parameter may be a canonical Claw id OR a Spaces alias —
     // normalize when resolvable; the service layer rejects unknown ids.
-    const userId = await resolveCanonicalUserIdOrSelf(req.params.userId);
+    const userId = await userInOrg(req);
     const backfill = parseBackfill((req.body as { backfill?: unknown } | undefined)?.backfill, false);
     const result = await adminEnableDigitalTwin({
       userId,
       ...(backfill !== undefined ? { backfill } : {}),
     });
-    log.info("CLAW_ADMIN enabled Digital Twin for user", {
+    log.info("Org admin enabled Digital Twin for user", {
       actorUserId: getRequesterId(req),
       targetUserId: userId,
       backfillStarted: result.backfillJobIds.length > 0,
@@ -165,9 +180,9 @@ router.post("/users/:userId/enable", async (req: Request<{ userId: string }>, re
 
 router.post("/users/:userId/disable", async (req: Request<{ userId: string }>, res: Response) => {
   try {
-    const userId = await resolveCanonicalUserIdOrSelf(req.params.userId);
+    const userId = await userInOrg(req);
     const result = await adminDisableDigitalTwin(userId);
-    log.info("CLAW_ADMIN disabled Digital Twin for user", {
+    log.info("Org admin disabled Digital Twin for user", {
       actorUserId: getRequesterId(req),
       targetUserId: userId,
       cancelledJobs: result.cancelledJobs,
@@ -180,10 +195,10 @@ router.post("/users/:userId/disable", async (req: Request<{ userId: string }>, r
 
 router.post("/users/:userId/backfill", async (req: Request<{ userId: string }>, res: Response) => {
   try {
-    const userId = await resolveCanonicalUserIdOrSelf(req.params.userId);
+    const userId = await userInOrg(req);
     const backfill = parseBackfill((req.body as { backfill?: unknown } | undefined)?.backfill, true)!;
     const result = await adminStartDigitalTwinBackfill({ userId, backfill });
-    log.info("CLAW_ADMIN started Digital Twin backfill for user", {
+    log.info("Org admin started Digital Twin backfill for user", {
       actorUserId: getRequesterId(req),
       targetUserId: userId,
       from: backfill.from,
