@@ -68,3 +68,24 @@ export const applyTypedDynamicFieldFilter = (
       return fev;
   }
 };
+
+/**
+ * The same for a filter sent without its field type (old clients, old saved views): matches the
+ * JSON in actualFieldValue, which STRING values no longer fill, so text also matches as above.
+ */
+export const applyUntypedDynamicFieldFilter = (
+  fev: any,
+  values: ReadonlyArray<string | number | boolean>,
+  hashText: ((text: string) => string) | null,
+): any =>
+  fev.where(({ or, cmp }: any) =>
+    or(
+      ...values.flatMap(value => {
+        if (typeof value !== 'string') return [cmp('actualFieldValue', '=', value)];
+        const copy = cmp('actualFieldValue', '=', JSON.stringify(value));
+        const text = value.trim();
+        if (!text) return [copy];
+        return [copy, hashText ? cmp('textHash', '=', hashText(text)) : cmp('textValue', 'ILIKE', escapeLike(text))];
+      }),
+    ),
+  );

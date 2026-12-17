@@ -139,8 +139,11 @@ function storedColumns(fieldType: FormFieldType, value: unknown, fieldId: string
   return {
     data: {
       // Dual write: kept so a rollback to code that reads actualFieldValue still sees current values.
+      // Text gets no second copy.
       actualFieldValue:
-        value === null || value === undefined ? Prisma.DbNull : (value as Prisma.InputJsonValue),
+        fieldType === FormFieldType.STRING || value === null || value === undefined
+          ? Prisma.DbNull
+          : (value as Prisma.InputJsonValue),
       ...columns,
       dateValue: dateValue === null ? null : new Date(dateValue),
       textHash: typed.textHashInput === null ? null : formEntityValueTextHash(typed.textHashInput),

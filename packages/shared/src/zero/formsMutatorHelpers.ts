@@ -464,9 +464,9 @@ export async function upsertManyFormEntityValues(
   return writes;
 }
 
-// Dual write: clients that still read actualFieldValue keep seeing current values.
-const legacyJsonValue = (value: unknown): FormFieldValue => {
-  if (value === null || value === undefined) return null;
+// Dual write: clients that still read actualFieldValue keep seeing current values. Text gets no second copy.
+const legacyJsonValue = (fieldType: FormFieldType, value: unknown): FormFieldValue => {
+  if (fieldType === FormFieldType.STRING || value === null || value === undefined) return null;
   if (typeof value === 'string' || Array.isArray(value)) return value as FormFieldValue;
   return String(value);
 };
@@ -476,7 +476,7 @@ const legacyJsonValue = (value: unknown): FormFieldValue => {
 const storedFormEntityValueFields = (fieldType: FormFieldType, value: unknown, fieldId: string) => {
   const typed = toTypedFormEntityValue(assertFormFieldType(fieldType, fieldId), value);
   assertFormEntityValueFitsType(fieldType, value, typed);
-  return { fields: { ...typed.columns, textHash: null, actualFieldValue: legacyJsonValue(value) }, items: typed.items };
+  return { fields: { ...typed.columns, textHash: null, actualFieldValue: legacyJsonValue(fieldType, value) }, items: typed.items };
 };
 
 // Makes the value's form_entity_value_items rows exactly `items`. Item ids are derived, so
