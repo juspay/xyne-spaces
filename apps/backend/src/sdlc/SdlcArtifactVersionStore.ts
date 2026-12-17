@@ -190,9 +190,10 @@ export class SdlcArtifactVersionStore {
     });
     if (!version) throw new AppError('SDLC artifact version not found', 404);
     if (isEncryptedBlob(version.content)) {
+      // the row's sealed blob, as it is: the backend opens no GCS object for this route.
       const summary: Partial<ReturnType<typeof versionSummary>> = versionSummary(version);
       delete summary.contentHash;
-      return { artifact, version: { ...summary, markdown: null, content: null, encrypted: true } };
+      return { artifact, version: { ...summary, markdown: null, content: version.content } };
     }
     const blocks = Array.isArray(version.content)
       ? version.content as unknown as BlockNoteBlock[]

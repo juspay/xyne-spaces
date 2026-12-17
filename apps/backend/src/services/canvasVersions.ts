@@ -4,6 +4,8 @@ import { versionObjectsOn } from '@/services/canvasVersionStore';
 import { DatabaseClient } from '@/database/client';
 import type { DbTx } from '@/database/db';
 import { logger } from '@/utils/logger';
+import { getEncryptionProvider } from '@/services/encryption';
+import type { TransitCaller } from '@/services/encryption/types';
 import { deleteCanvasVersionObject, getCanvasVersionObject, hasCanvasVersionObject, putCanvasVersionObject } from '@/bypassAcl/canvasVersionServices';
 
 export type CanvasVersionRow = {
@@ -65,10 +67,10 @@ export async function syncCanvasVersionObject(workspaceId: string, canvasId: str
 }
 
 /**
- * A version's content for an answer to a reader: its GCS object as stored (a string the answer step seals to the
- * reader), else the row (sealed blob, or plain blocks); null when the version is not on this canvas.
+ * A version's content for `reader`: its GCS object, which Enc seals to the reader's transit key (the backend never
+ * opens it), else the row (sealed blob, or plain blocks); null when the version is not on this canvas.
  */
-export async function readCanvasVersionContent(workspaceId: string, canvasId: string, versionId: string): Promise<unknown> {
+export async function readCanvasVersionContent(workspaceId: string, canvasId: string, versionId: string, reader: TransitCaller): Promise<unknown> {
   const row = await DatabaseClient.getInstance().canvasVersion.findFirst({
     where: { id: versionId, canvasId },
     select: { content: true },
@@ -76,8 +78,13 @@ export async function readCanvasVersionContent(workspaceId: string, canvasId: st
   if (!row) return null;
   if (!versionObjectsOn() || !isEncryptedBlob(row.content)) return row.content;
   try {
-    const blob = await getCanvasVersionObject(workspaceId, canvasId, versionId);
-    if (blob) return blob;
+    const object = await getCanvasVersionObject(workspaceId, canvasId, versionId);
+    if (object) {
+      // sealed here, not in the answer step: a store key or an Enc that can't open it still leaves the row.
+      const { body } = await getEncryptionProvider().transformResponse({ content: object }, reader);
+      if (typeof body.content === 'string' && body.content.startsWith('ENC:v1|tk-')) return body.content;
+      throw new Error('the version object was not sealed to the reader');
+    }
     logger.warn('[CanvasVersion] no GCS object, read the row', { canvasId, versionId });
   } catch (error) {
     logger.warn('[CanvasVersion] GCS read failed, read the row', { canvasId, versionId, error });

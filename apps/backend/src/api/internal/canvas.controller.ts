@@ -5,6 +5,7 @@ import { canvasContentRev, checkCanvasContentWrite, isCanvasMigrating } from '@x
 import { readCanvasAs, updateCanvasAs } from '@/controllers/canvasController';
 import { ContractError, controller, type CheckInput } from '@/framework/api';
 import { clawService } from './clawService';
+import { clawTransitLane } from '@/claw/agentApps';
 import { AppError } from '@/middleware/errorHandler';
 import { DatabaseClient } from '@/database/client';
 import { canvasAuthService } from '@/services/canvasAuthService';
@@ -155,7 +156,9 @@ export const internalCanvasContent = controller(api.internal.canvas.content, cla
     };
 
     if (versionId) {
-      const content = await readCanvasVersionContent(canvas.workspaceId, canvas.id, versionId);
+      // claw-auth names its lane: the version leaves sealed to its pinned key.
+      const lane = clawTransitLane({ headers });
+      const content = await readCanvasVersionContent(canvas.workspaceId, canvas.id, versionId, lane ? { proxyClient: lane } : {});
       if (content === null) throw new AppError('Canvas version not found', 404);
       if (typeof content === 'string' || isEncryptedBlob(content)) reply.content = content;
       else reply.markdown = await convertBlockNoteToMarkdown(Array.isArray(content) ? content : []);
