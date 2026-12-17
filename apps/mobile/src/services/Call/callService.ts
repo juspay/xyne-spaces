@@ -516,30 +516,39 @@ class CallServiceWrapper {
 
   /**
    * Cancel a single scheduled call instance
-   * Marks the instance as CANCELLED (DELETE /calls/:callId)
+   * Marks the instance as CANCELLED (DELETE /calls/:callId, by its external id).
+   * `notifyParticipantsByEmail` emails everyone invited that it's off, as on the web.
    */
-  async cancelScheduledCall(callId: string): Promise<void> {
+  async cancelScheduledCall(
+    callId: string,
+    options: { notifyParticipantsByEmail?: boolean } = {},
+  ): Promise<void> {
     const authToken = await getAuthToken();
     if (!authToken) {
       throw new ApiError('Not authenticated', 401, 'UNAUTHORIZED');
     }
-    await apiRequest<{ success: boolean; error?: string }>(`/calls/${encodeURIComponent(callId)}`, {
-      method: 'DELETE',
-      token: authToken,
-    });
+    const query = options.notifyParticipantsByEmail ? '?notifyParticipantsByEmail=true' : '';
+    await apiRequest<{ success: boolean; error?: string }>(
+      `/calls/${encodeURIComponent(callId)}${query}`,
+      { method: 'DELETE', token: authToken },
+    );
   }
 
   /**
    * Cancel an entire recurring call series
    * Marks all future instances as CANCELLED (DELETE /calls/series/:seriesId)
    */
-  async cancelRecurringSeries(seriesId: string): Promise<void> {
+  async cancelRecurringSeries(
+    seriesId: string,
+    options: { notifyParticipantsByEmail?: boolean } = {},
+  ): Promise<void> {
     const authToken = await getAuthToken();
     if (!authToken) {
       throw new ApiError('Not authenticated', 401, 'UNAUTHORIZED');
     }
+    const query = options.notifyParticipantsByEmail ? '?notifyParticipantsByEmail=true' : '';
     await apiRequest<{ success: boolean; error?: string }>(
-      `/calls/series/${encodeURIComponent(seriesId)}`,
+      `/calls/series/${encodeURIComponent(seriesId)}${query}`,
       { method: 'DELETE', token: authToken },
     );
   }

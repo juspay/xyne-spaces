@@ -360,6 +360,67 @@ export function recurrenceProblem(recurrence: Recurrence, startDay: Date): strin
   return null;
 }
 
+/**
+ * Reads a saved series back into the form's pattern, as the web app's
+ * `applyRRule` does: FREQ, INTERVAL, BYDAY (a numbered weekday means the nth
+ * weekday of the month), BYMONTHDAY and COUNT. Without COUNT, the series'
+ * `endsOn`, or else the rule's UNTIL, is its end date. Null if the rule has
+ * no frequency the form knows.
+ */
+export function parseRecurrenceRule(rule: string, endsOn?: number | null): Recurrence | null {
+  const parts = new Map(
+    rule
+      .replace(/^RRULE:/i, '')
+      .split(';')
+      .map(part => part.split('=') as [string, string | undefined])
+      .filter((entry): entry is [string, string] => Boolean(entry[0] && entry[1]))
+      .map(([key, value]) => [key.toUpperCase(), value.toUpperCase()]),
+  );
+  const frequency = FREQUENCY_OF[parts.get('FREQ') ?? ''];
+  if (!frequency) return null;
+
+  const interval = Math.max(1, Number(parts.get('INTERVAL') ?? 1) || 1);
+  const byDay = (parts.get('BYDAY') ?? '').split(',').filter(Boolean);
+  const count = Number(parts.get('COUNT') ?? 0);
+  const until = parseUntil(parts.get('UNTIL'));
+  const end = endsOn ? new Date(endsOn) : until;
+
+  return base({
+    frequency,
+    interval,
+    days: frequency === 'WEEK' ? DAY_KEYS.filter(day => byDay.includes(day)) : [],
+    monthlyType:
+      frequency === 'MONTH' && byDay.some(day => /^-?\d/.test(day))
+        ? 'monthly_nth_weekday'
+        : 'monthly_day',
+    ...(count > 0
+      ? { ends: 'after' as const, count }
+      : end
+        ? { ends: 'on' as const, endsOn: startOfLocalDay(end) }
+        : {}),
+  });
+}
+
+const FREQUENCY_OF: Record<string, RecurrenceFrequency> = {
+  DAILY: 'DAY',
+  WEEKLY: 'WEEK',
+  MONTHLY: 'MONTH',
+};
+
+/** UNTIL=20270130 or 20270130T235959Z. */
+function parseUntil(value: string | undefined): Date | null {
+  const match = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z?))?$/.exec(value ?? '');
+  if (!match) return null;
+  const [, y, mo, d, h = '0', mi = '0', se = '0', utc] = match;
+  return utc
+    ? new Date(Date.UTC(+y!, +mo! - 1, +d!, +h, +mi, +se))
+    : new Date(+y!, +mo! - 1, +d!, +h, +mi, +se);
+}
+
+function startOfLocalDay(date: Date): Date {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
+}
+
 function sameDays(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every(day => b.includes(day));
 }

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import {
+  parseRecurrenceRule,
   presetOf,
   presetRecurrence,
   recurrenceProblem,
@@ -84,5 +85,35 @@ describe('custom patterns', () => {
       'End the repeats after the first call',
     );
     assert.equal(recurrenceProblem({ ...preset('daily'), ends: 'on', endsOn: DAY }, DAY), null);
+  });
+});
+
+describe('parseRecurrenceRule', () => {
+  it('reads back what the form builds', () => {
+    for (const recurrence of [
+      preset('daily'),
+      preset('weekdays'),
+      preset('monthly'),
+      { ...preset('custom'), interval: 2, days: ['MO', 'WE'] },
+      { ...preset('monthly'), monthlyType: 'monthly_day' as const },
+      { ...preset('daily'), ends: 'after' as const, count: 5 },
+    ]) {
+      assert.deepEqual(parseRecurrenceRule(recurrenceRule(recurrence, START)), recurrence);
+    }
+  });
+
+  it('takes the series end date, or UNTIL, as the last day', () => {
+    const endsOn = new Date(2027, 0, 30, 23, 59, 59, 999).getTime();
+    const fromSeries = parseRecurrenceRule('FREQ=DAILY', endsOn);
+    assert.equal(fromSeries?.ends, 'on');
+    assert.equal(fromSeries?.endsOn?.getTime(), new Date(2027, 0, 30).getTime());
+    assert.equal(parseRecurrenceRule('RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20270130')?.ends, 'on');
+    // A count wins over an end date the backend worked out from it.
+    assert.equal(parseRecurrenceRule('FREQ=DAILY;COUNT=3', endsOn)?.ends, 'after');
+  });
+
+  it('gives up on a frequency the form has no choice for', () => {
+    assert.equal(parseRecurrenceRule('FREQ=YEARLY'), null);
+    assert.equal(parseRecurrenceRule(''), null);
   });
 });

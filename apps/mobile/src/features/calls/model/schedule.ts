@@ -122,7 +122,7 @@ export function dayChipLabel(day: Date, now: Date): string {
 
 /** "Today, 14:30 – 15:00", "Tomorrow, …" or "Fri 18 Dec, …". */
 export function whenLabel(
-  form: Pick<ScheduleForm, 'day' | 'startMinutes' | 'duration'>,
+  form: { day: Date; startMinutes: number; duration: number },
   now: Date,
 ): string {
   const today = startOfDay(now).getTime();

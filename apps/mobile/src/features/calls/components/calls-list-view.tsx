@@ -6,7 +6,6 @@ import { ActivityIndicator, Text, View } from 'react-native';
 import { useSharedValue } from 'react-native-reanimated';
 import { useUniwind } from 'uniwind';
 
-import { CallDetailsSheet } from '@/src/components/call-log';
 import { ListEmptyState } from '@/src/components/ui/empty-state';
 import { ScrollToTopButton } from '@/src/components/ui/scroll-to-top-button';
 import { useFabClearance } from '@/src/features/quick-actions';
@@ -25,6 +24,7 @@ import { openNewCallScreen } from '../open-new-call';
 import { openScheduleCallScreen } from '../open-schedule-call';
 import { useNow } from '../hooks/use-now';
 import { buildCallsList, type CallsFilter, type CallsListItem } from '../model/calls-list';
+import { CallTray } from './call-tray';
 import { CallRow } from './call-row';
 import { CallsActions } from './calls-actions';
 import { EarlierHeader } from './earlier-header';
@@ -244,15 +244,7 @@ export function CallsListView(): ReactElement {
       />
       <ScrollToTopButton offset={scrollOffset} onPress={scrollToTop} topInset={headerHeight} />
 
-      {selectedCall ? (
-        <CallDetailsSheet
-          call={selectedCall}
-          isOpen={isDetailsOpen}
-          onOpenChange={setIsDetailsOpen}
-          onDeleted={() => setIsDetailsOpen(false)}
-          onDismiss={() => setSelectedCall(null)}
-        />
-      ) : null}
+      <CallTray call={selectedCall} open={isDetailsOpen} onOpenChange={setIsDetailsOpen} />
     </View>
   );
 }
