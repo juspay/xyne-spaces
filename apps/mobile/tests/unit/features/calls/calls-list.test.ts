@@ -14,7 +14,9 @@ import {
 import type { CallDisplayData } from '@/src/types/calls';
 
 // Thu 17 Dec 2026, 10:16 local time.
-const NOW = new Date(2026, 11, 17, 10, 16).getTime();
+// Built when a test runs, not when the file loads: other test files in this
+// process set its time zone, and a date must be read in the zone it was made in.
+const now = (): number => new Date(2026, 11, 17, 10, 16).getTime();
 const MIN = 60_000;
 const DAY = 86_400_000;
 
@@ -26,8 +28,8 @@ function call(id: string, patch: Partial<CallDisplayData> = {}): CallDisplayData
     callType: 'AUDIO',
     channelId: null,
     createdByUserId: 'me',
-    startedAt: NOW - 60 * MIN,
-    endedAt: NOW - 50 * MIN,
+    startedAt: now() - 60 * MIN,
+    endedAt: now() - 50 * MIN,
     startsAt: null,
     endsAt: null,
     title: null,
@@ -36,7 +38,7 @@ function call(id: string, patch: Partial<CallDisplayData> = {}): CallDisplayData
     recurringSeriesId: null,
     participants: null,
     metadata: null,
-    createdAt: NOW - 60 * MIN,
+    createdAt: now() - 60 * MIN,
     channel: null,
     isOutgoing: true,
     hasJoined: true,
@@ -64,20 +66,23 @@ const types = (items: CallsListItem[]): string[] => items.map(i => i.type);
 
 describe('isLiveNow', () => {
   it('counts a live call and a scheduled call that has started but not ended', () => {
-    assert.equal(isLiveNow(call('a', { isActive: true }), NOW), true);
+    assert.equal(isLiveNow(call('a', { isActive: true }), now()), true);
     assert.equal(
       isLiveNow(
-        call('b', { isScheduled: true, startsAt: NOW - 5 * MIN, endsAt: NOW + 25 * MIN }),
-        NOW,
+        call('b', { isScheduled: true, startsAt: now() - 5 * MIN, endsAt: now() + 25 * MIN }),
+        now(),
       ),
       true,
     );
   });
 
   it('leaves out a scheduled call still to start, or already over', () => {
-    assert.equal(isLiveNow(call('a', { isScheduled: true, startsAt: NOW + MIN }), NOW), false);
+    assert.equal(isLiveNow(call('a', { isScheduled: true, startsAt: now() + MIN }), now()), false);
     assert.equal(
-      isLiveNow(call('b', { isScheduled: true, startsAt: NOW - 60 * MIN, endsAt: NOW - MIN }), NOW),
+      isLiveNow(
+        call('b', { isScheduled: true, startsAt: now() - 60 * MIN, endsAt: now() - MIN }),
+        now(),
+      ),
       false,
     );
   });
@@ -88,12 +93,12 @@ describe('buildCallsList', () => {
     const items = buildCallsList({
       calls: [
         call('live', { isActive: true }),
-        call('today', { startedAt: NOW - 2 * 60 * MIN }),
-        call('yesterday', { startedAt: NOW - DAY }),
+        call('today', { startedAt: now() - 2 * 60 * MIN }),
+        call('yesterday', { startedAt: now() - DAY }),
       ],
-      upcoming: [call('soon', { isScheduled: true, startsAt: NOW + 14 * MIN })],
+      upcoming: [call('soon', { isScheduled: true, startsAt: now() + 14 * MIN })],
       filter: 'all',
-      now: NOW,
+      now: now(),
     });
     assert.deepEqual(types(items), [
       'actions',
@@ -112,13 +117,13 @@ describe('buildCallsList', () => {
   it('marks the first and last row of each day', () => {
     const items = buildCallsList({
       calls: [
-        call('a', { startedAt: NOW - 10 * MIN }),
-        call('b', { startedAt: NOW - 20 * MIN }),
-        call('c', { startedAt: NOW - DAY }),
+        call('a', { startedAt: now() - 10 * MIN }),
+        call('b', { startedAt: now() - 20 * MIN }),
+        call('c', { startedAt: now() - DAY }),
       ],
       upcoming: [],
       filter: 'all',
-      now: NOW,
+      now: now(),
     });
     const rows = items.filter(i => i.type === 'row');
     assert.deepEqual(
@@ -136,7 +141,7 @@ describe('buildCallsList', () => {
       calls: [call('live', { isActive: true }), call('done')],
       upcoming: [],
       filter: 'missed',
-      now: NOW,
+      now: now(),
     });
     assert.deepEqual(types(items), ['actions', 'label', 'live', 'earlier-header', 'empty']);
   });
@@ -144,7 +149,7 @@ describe('buildCallsList', () => {
   it('keeps missed and recorded calls for their filters', () => {
     const calls = [call('missed', { isMissed: true }), call('rec', { hasRecording: true })];
     const keys = (filter: 'missed' | 'recorded'): string[] =>
-      buildCallsList({ calls, upcoming: [], filter, now: NOW })
+      buildCallsList({ calls, upcoming: [], filter, now: now() })
         .filter(i => i.type === 'row')
         .map(i => i.key);
     assert.deepEqual(keys('missed'), ['missed']);
@@ -152,7 +157,7 @@ describe('buildCallsList', () => {
   });
 
   it('shows the actions and one empty row when there are no calls at all', () => {
-    const items = buildCallsList({ calls: [], upcoming: [], filter: 'missed', now: NOW });
+    const items = buildCallsList({ calls: [], upcoming: [], filter: 'missed', now: now() });
     assert.deepEqual(types(items), ['actions', 'empty']);
     assert.equal(items[1]?.type === 'empty' && items[1].filter, 'all');
   });
@@ -160,11 +165,15 @@ describe('buildCallsList', () => {
 
 describe('nextCallBadge', () => {
   it('counts down inside the hour', () => {
-    assert.deepEqual(nextCallBadge(NOW + 14 * MIN, NOW), { top: 'IN', main: '14', bottom: 'MIN' });
+    assert.deepEqual(nextCallBadge(now() + 14 * MIN, now()), {
+      top: 'IN',
+      main: '14',
+      bottom: 'MIN',
+    });
   });
 
   it('shows the start time later today', () => {
-    assert.deepEqual(nextCallBadge(new Date(2026, 11, 17, 15, 5).getTime(), NOW), {
+    assert.deepEqual(nextCallBadge(new Date(2026, 11, 17, 15, 5).getTime(), now()), {
       top: 'AT',
       main: '3:05',
       bottom: 'PM',
@@ -172,23 +181,23 @@ describe('nextCallBadge', () => {
   });
 
   it('shows the date on a later day', () => {
-    const badge = nextCallBadge(new Date(2026, 11, 18, 9, 0).getTime(), NOW);
+    const badge = nextCallBadge(new Date(2026, 11, 18, 9, 0).getTime(), now());
     assert.equal(badge.main, '18');
   });
 });
 
 describe('dayLabel', () => {
   it('names today and yesterday', () => {
-    assert.equal(dayLabel(NOW - MIN, NOW), 'Today');
-    assert.equal(dayLabel(NOW - DAY, NOW), 'Yesterday');
+    assert.equal(dayLabel(now() - MIN, now()), 'Today');
+    assert.equal(dayLabel(now() - DAY, now()), 'Yesterday');
   });
 });
 
 describe('elapsedLabel', () => {
   it('reads minutes, then hours and minutes', () => {
-    assert.equal(elapsedLabel(NOW - 30_000, NOW), 'Just started');
-    assert.equal(elapsedLabel(NOW - 12 * MIN, NOW), '12 min');
-    assert.equal(elapsedLabel(NOW - 65 * MIN, NOW), '1 h 5 min');
+    assert.equal(elapsedLabel(now() - 30_000, now()), 'Just started');
+    assert.equal(elapsedLabel(now() - 12 * MIN, now()), '12 min');
+    assert.equal(elapsedLabel(now() - 65 * MIN, now()), '1 h 5 min');
   });
 });
 

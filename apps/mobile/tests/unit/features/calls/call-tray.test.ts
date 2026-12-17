@@ -4,13 +4,15 @@ import { CallStatus } from '@xyne/shared';
 
 import { callTimeLabel, canManageCall, trayInvitees } from '@/src/features/calls/model/call-tray';
 
-const NOW = new Date(2026, 11, 17, 10, 16);
+// Built when a test runs, not when the file loads: other test files in this
+// process set its time zone, and a date must be read in the zone it was made in.
+const now = (): Date => new Date(2026, 11, 17, 10, 16);
 
 describe('callTimeLabel', () => {
   it('names the day and the times', () => {
     const start = new Date(2026, 11, 18, 9, 30).getTime();
-    assert.equal(callTimeLabel(start, start + 45 * 60_000, NOW), 'Tomorrow, 09:30 – 10:15');
-    assert.equal(callTimeLabel(start, null, NOW), 'Tomorrow, 09:30');
+    assert.equal(callTimeLabel(start, start + 45 * 60_000, now()), 'Tomorrow, 09:30 – 10:15');
+    assert.equal(callTimeLabel(start, null, now()), 'Tomorrow, 09:30');
   });
 });
 
