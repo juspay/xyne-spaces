@@ -1,5 +1,26 @@
 import type { ToolDefinition } from "../types.js";
 
+const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+const TEXT_MIME = /^(text\/.+|application\/(json|xml|csv|javascript|sql|yaml|x-yaml|x-sh)|.+\+(json|xml))$/;
+
+function isUtf8(bytes: Buffer): boolean {
+  try {
+    new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function attachmentBase64(data: string, mimeType: string): string {
+  const compact = data.replace(/\s+/g, "");
+  const looksBase64 = compact.length % 4 === 0 && BASE64.test(compact);
+  const isText = TEXT_MIME.test((mimeType.split(";")[0] ?? "").trim().toLowerCase());
+  if (looksBase64 && (!isText || isUtf8(Buffer.from(compact, "base64")))) return compact;
+  if (isText) return Buffer.from(data, "utf8").toString("base64");
+  throw new Error(`data must be the file's bytes as base64 for ${mimeType}`);
+}
+
 /**
  * Tool to prepare file attachments for sending to Spaces.
  * Returns a special marker that xyne-claw extracts and sends via webhook.
@@ -28,7 +49,7 @@ export const sendAttachmentTool: ToolDefinition = {
       },
       data: {
         type: "string",
-        description: "Base64 encoded file content",
+        description: "Base64 encoded file content. Text files (CSV, Markdown, JSON, HTML…) may pass the plain text instead.",
       },
     },
     required: ["fileName", "mimeType", "data"],
@@ -48,16 +69,6 @@ export const sendAttachmentTool: ToolDefinition = {
       throw new Error("data (base64 content) is required");
     }
 
-    // Validate base64 format (basic check)
-    try {
-      Buffer.from(data, "base64");
-    } catch {
-      throw new Error("data must be valid base64 encoded content");
-    }
-
-    // Return format recognized by xyne-claw/src/custom-tools.ts ATTACHMENT_RE regex
-    // Format: [ATTACHMENT:filename:mimetype]
-    // base64data
-    return `[ATTACHMENT:${fileName}:${mimeType}]\n${data}`;
+    return `[ATTACHMENT:${fileName}:${mimeType}]\n${attachmentBase64(data, mimeType)}`;
   },
 };
