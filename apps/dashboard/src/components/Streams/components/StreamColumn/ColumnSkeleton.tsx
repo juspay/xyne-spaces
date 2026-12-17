@@ -1,5 +1,5 @@
 import { ReactElement } from 'react';
-import { Skeleton } from '../../../ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import { cn } from '../../../../utils/classNames';
 
 const SKELETON_ROWS = [
@@ -30,10 +30,10 @@ export const ColumnSkeleton = (): ReactElement => (
   <div className='flex h-full flex-col gap-5 px-3 pt-4' aria-hidden>
     {SKELETON_ROWS.map((row, index) => (
       <div key={index} className='flex gap-2'>
-        {row.avatar && <Skeleton className='size-7 shrink-0 rounded-full opacity-60' />}
+        {row.avatar && <Skeleton className='size-7 shrink-0 rounded-full' />}
         <div className='flex min-w-0 flex-1 flex-col gap-1.5'>
           {row.lines.map((width, line) => (
-            <Skeleton key={line} className={cn('h-3 opacity-60', width)} />
+            <Skeleton key={line} className={cn('h-3', width)} />
           ))}
         </div>
       </div>

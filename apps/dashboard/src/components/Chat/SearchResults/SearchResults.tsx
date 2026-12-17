@@ -85,7 +85,7 @@ import { SearchResultsContext, SearchResultsThread } from './SearchResultsContex
 import { SearchFilterBar, buildFilterSummary, sortSummary } from './SearchFilterBar';
 import { SearchQueryInput, type QueryToken } from './SearchQueryInput';
 import { parseSearchFilters } from '../../../utils/searchFilterParser';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import {
   useAllVisibleChannels,
   useAllChannels,
@@ -1501,7 +1501,7 @@ const SearchResults = (): ReactElement => {
             {/* The count row stays mounted while a search is in flight, so the skeleton
                 rows below sit exactly where the results land. */}
             {showCountSkeleton ? (
-              <Skeleton tone='strong' aria-hidden='true' className='h-4 w-16 rounded' />
+              <Skeleton aria-hidden='true' className='h-4 w-16 rounded' />
             ) : (
               hasResultsRow && (
                 <p className='text-xs text-muted-foreground tabular-nums'>

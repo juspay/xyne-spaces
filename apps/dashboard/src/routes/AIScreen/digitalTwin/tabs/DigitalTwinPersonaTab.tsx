@@ -9,7 +9,7 @@ import {
   ThreeDotsMenuHorizontal,
 } from '@xyne/icons';
 import { Button } from '@/components/ui/Button/index';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import { Switch } from '@/components/ui/Switch';
 import Textarea from '@/components/ui/Textarea';
 import Input from '@/components/ui/Input';

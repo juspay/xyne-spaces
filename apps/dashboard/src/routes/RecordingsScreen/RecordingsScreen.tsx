@@ -66,7 +66,7 @@ import {
 } from './components/RecordingConnectionStatus';
 import { getRecordingDefaultLayout } from '../../hooks/useRecordingDefaultLayout';
 import { DEFAULT_NOTES_TITLE } from '../../stores/recordingStore';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 
 const AUTO_START_TTL_MS = 60_000;
 
@@ -78,7 +78,7 @@ const CanvasPaneSkeleton = (): ReactElement => (
       <div className='flex items-center gap-1.5 min-w-0'>
         <Skeleton className='size-4 rounded' />
         <Skeleton className='h-4 w-28 rounded' />
-        <Skeleton className='h-3 w-16 rounded bg-muted/60' />
+        <Skeleton className='h-3 w-16 rounded' />
       </div>
     </div>
     {/* Skeleton editor - matches RecordingCanvasPane editor wrapper */}
@@ -86,9 +86,9 @@ const CanvasPaneSkeleton = (): ReactElement => (
       <div className='w-full max-w-5xl flex flex-col'>
         <div className='flex-1 min-h-0 overflow-auto bg-card flex flex-col rounded-t-xl border border-border p-6 space-y-4'>
           <Skeleton className='h-4 w-3/4 rounded' />
-          <Skeleton className='h-4 w-full rounded bg-muted/80' />
-          <Skeleton className='h-4 w-5/6 rounded bg-muted/60' />
-          <Skeleton className='h-4 w-2/3 rounded bg-muted/40' />
+          <Skeleton className='h-4 w-full rounded' />
+          <Skeleton className='h-4 w-5/6 rounded' />
+          <Skeleton className='h-4 w-2/3 rounded' />
         </div>
       </div>
     </div>

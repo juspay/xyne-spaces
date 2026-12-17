@@ -4,7 +4,7 @@ import { Check, ExternalLink, Search, Wrench } from 'lucide-react';
 import { toast } from '@/utils/toast';
 import { Button, buttonVariants } from '../../components/ui/Button';
 import Input from '../../components/ui/Input';
-import { Skeleton } from '../../components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import { useAuth } from '../../hooks/useAuth';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 import {

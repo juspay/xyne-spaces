@@ -1,5 +1,5 @@
 import React from 'react';
-import { Skeleton } from '../Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 
 interface TableLoadingProps {
   colSpan: number;

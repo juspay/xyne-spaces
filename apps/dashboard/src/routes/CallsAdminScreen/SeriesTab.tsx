@@ -5,7 +5,7 @@ import { RecurringCallSeriesStatus } from '@xyne/shared';
 import { CalendarCancel, CheckTickCircle } from '@xyne/icons';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import Tooltip from '@/components/ui/Tooltip';
 import { ConfirmDialog } from '@/components/ClawAgents/ConfirmDialog';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';

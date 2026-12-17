@@ -2,7 +2,7 @@ import { type ReactElement, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { ChevronRight } from '@xyne/icons';
 import { cn } from '@/utils/classNames';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import { Tooltip } from '@/components/ui/Tooltip/Tooltip';
 
 const getInitials = (name: string): string => {

@@ -5,7 +5,7 @@ import { Crown, Loader2, ShieldCheck, UserRound } from 'lucide-react';
 import { DeleteDustbin01, PlusDefault, BuildingApartmentTwo } from '@xyne/icons';
 import Avatar from '@/components/ui/Avatar/Avatar';
 import { Button } from '@/components/ui/Button/index';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 import Tooltip from '@/components/ui/Tooltip';
 import { ConfirmDialog } from '@/components/ClawAgents/ConfirmDialog';

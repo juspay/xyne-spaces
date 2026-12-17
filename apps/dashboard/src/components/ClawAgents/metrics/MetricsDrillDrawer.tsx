@@ -2,7 +2,7 @@ import { ReactElement, useState } from 'react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { useQuery } from '@tanstack/react-query';
 import { MultipleCrossCancelDefault } from '@xyne/icons';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import { useClawMetricSessions } from '@/hooks/useClawMetrics';
 import { useAuth } from '@/hooks/useAuth';
 import { RunDetailDialog } from '@/routes/AIScreen/library/agents/detail/activity/RunDetailDialog';

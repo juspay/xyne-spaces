@@ -2175,14 +2175,6 @@
   }
 }
 
-@utility search-skeleton-bar {
-  background-image: linear-gradient(
-    90deg,
-    hsl(var(--muted-foreground) / 0.38) 0%,
-    hsl(var(--muted-foreground) / 0.18) 100%
-  );
-}
-
 @utility skeleton-pulse {
   border-radius: 4px;
   background: linear-gradient(

@@ -8,7 +8,7 @@ import {
 import { createPreviewUrl } from '../../../services/clients/fileFetchService';
 import { isHeicAttachment } from '../../../services/heicAttachmentService';
 import { getFileExtension } from '../../Chat/MessageAttachment/utils';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 
 export type PanelAttachmentRow = {
   id: string;

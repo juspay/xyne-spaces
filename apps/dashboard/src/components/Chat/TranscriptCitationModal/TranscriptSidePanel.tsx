@@ -29,7 +29,7 @@ import { useTextSearch } from '../../../hooks/useTextSearch';
 import { HighlightedText } from '../../../routes/RecordingsScreen/components/HighlightedText';
 import { cn } from '../../../utils/classNames';
 import { sanitizeFilename } from '../../../utils/canvasExport';
-import { Skeleton } from '../../ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import {
   CITATION_HIGHLIGHT,
   findTargetIndex,

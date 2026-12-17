@@ -60,7 +60,7 @@ import {
   LabelChip,
   SuggestedLabelChip,
 } from '../../RecordingDetailV2Screen/components/RecordingLabelPicker';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 
 export interface RecordingsV2PillProps {
   recording: Pick<

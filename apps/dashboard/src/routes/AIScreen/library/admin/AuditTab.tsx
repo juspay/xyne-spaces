@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactElement } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Badge } from '@/components/ui/Badge';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import { listClawAuthAgents } from '@/services/claw/clawAuthAgentsService';
 import { listAuditLogs } from '@/services/claw/clawAdminService';
 import {

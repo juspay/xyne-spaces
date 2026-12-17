@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactElement, type ReactNode } from '
 import { ChevronBigLeft, FilterLines, MultipleCrossCancelDefault, SearchBig } from '@xyne/icons';
 import { cn } from '@/utils/classNames';
 import { Dialog } from '@/components/ui/Dialog/index';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 
 export interface FilterOption {
   id: string | null;

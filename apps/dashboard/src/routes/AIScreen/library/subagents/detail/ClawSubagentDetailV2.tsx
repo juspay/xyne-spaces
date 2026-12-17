@@ -1,7 +1,7 @@
 import { type ReactElement } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Network } from 'lucide-react';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import { useClawSubagentDetail } from '@/hooks/useClawSubagents';
 import { Pill } from '../../shared/primitives/Pill';
 import { LibraryIconTile } from '../../shared/components/LibraryCard';

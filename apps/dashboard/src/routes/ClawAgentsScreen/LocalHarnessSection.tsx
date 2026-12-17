@@ -5,7 +5,7 @@ import { cn } from '@/utils/classNames';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Switch } from '@/components/ui/Switch';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import type { LocalHarnessInstallation, LocalHarnessStatus } from '@/types/electron';
 import {
   getLocalHarnessDefaultProvider,

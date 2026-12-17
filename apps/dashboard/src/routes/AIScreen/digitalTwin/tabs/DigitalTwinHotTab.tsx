@@ -6,7 +6,7 @@ import { HighlightMatch } from '@/routes/AIScreen/library/admin/components/Highl
 import { Button } from '@/components/ui/Button/index';
 import Tooltip from '@/components/ui/Tooltip';
 import { TruncatedTooltip } from '@/components/ui/Tooltip/TruncatedTooltip';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import { SegmentedToggle } from '@/components/ui/SegmentedToggle';
 import { ConfirmDialog } from '@/components/ClawAgents/ConfirmDialog';
 import { useClawDigitalTwinStats, useDeleteDigitalTwinMemory } from '@/hooks/useClawDigitalTwin';

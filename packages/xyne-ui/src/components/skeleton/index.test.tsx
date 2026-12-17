@@ -5,8 +5,9 @@ import { REQUIRED_TOKENS } from "../../tokens/contract"
 
 import { Skeleton } from "."
 
-// skeleton/index.tsx is shadcn's generated file with no Xyne edit: a div with
-// animate-pulse rounded-md bg-muted, merged with the caller's className through
+// skeleton/index.tsx is shadcn's generated file plus one Xyne edit: a div with
+// animate-pulse rounded-md bg-muted, and motion-reduce:animate-none so it holds
+// still for people who ask for reduced motion, merged with the caller's className through
 // cn. These tests pin what hosts rely on, chiefly that a caller's own radius
 // or fill replaces the base one (the dashboard's old wrapper let rounded-md win
 // by CSS order instead), and check its tokens against the contract.
@@ -19,7 +20,11 @@ describe("Skeleton (shadcn base-nova)", () => {
     const html = renderToStaticMarkup(<Skeleton />)
     expect(html).toMatch(/^<div [^>]*><\/div>$/)
     expect(html).toContain('data-slot="skeleton"')
-    expect(classesOf(html)).toEqual(["animate-pulse", "rounded-md", "bg-muted"])
+    expect(classesOf(html)).toEqual(["animate-pulse", "rounded-md", "bg-muted", "motion-reduce:animate-none"])
+  })
+
+  it("stops the pulse for people who ask for reduced motion", () => {
+    expect(classesOf(renderToStaticMarkup(<Skeleton />))).toContain("motion-reduce:animate-none")
   })
 
   it("lets a caller's radius replace rounded-md, so a round avatar placeholder is round", () => {
@@ -32,7 +37,7 @@ describe("Skeleton (shadcn base-nova)", () => {
 
   it("lets a caller's fill replace bg-muted and keeps sizes and opacity", () => {
     const cls = classesOf(renderToStaticMarkup(<Skeleton className="h-4 w-1/2 bg-muted-foreground/30 opacity-60" />))
-    expect(cls).toEqual(["animate-pulse", "rounded-md", "h-4", "w-1/2", "bg-muted-foreground/30", "opacity-60"])
+    expect(cls).toEqual(["animate-pulse", "rounded-md", "motion-reduce:animate-none", "h-4", "w-1/2", "bg-muted-foreground/30", "opacity-60"])
   })
 
   it("passes other props through to the div", () => {

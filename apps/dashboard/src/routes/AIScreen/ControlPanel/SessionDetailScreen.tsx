@@ -15,7 +15,7 @@ import {
 } from 'recharts';
 import { ArrowLeft } from '@xyne/icons';
 import { Button } from '@/components/ui/Button';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import { SegmentedToggle } from '@/components/ui/SegmentedToggle';
 import { Table, type ColumnDef } from '@/components/ui/Table';
 import { MetricsCard } from '@/components/ClawAgents/metrics/MetricsCard';

@@ -61,7 +61,7 @@ import {
   attachmentViewerActor,
   AttachmentViewerState,
 } from '../../../machines/attachmentViewerMachine';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 
 interface MessageAttachmentProps {
   attachment: QueryResultType<typeof queries.conversationMessagesV2>[number]['attachments'][number];

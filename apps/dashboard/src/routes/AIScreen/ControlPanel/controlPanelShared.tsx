@@ -5,7 +5,7 @@ import { serializeCsv, type CsvCell } from '@xyne/shared';
 import { AlertTriangle, CopyDefault, InformationCircle, Refresh, WalletDefault } from '@xyne/icons';
 import { toast } from '@/utils/toast';
 import { Button } from '@/components/ui/Button';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import { Tooltip } from '@/components/ui/Tooltip';
 import UserAvatar, { AvatarShape, AvatarSize } from '@/components/UserAvatar/UserAvatar';
 import {

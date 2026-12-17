@@ -1,5 +1,5 @@
 import { ReactElement, useState } from 'react';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import { SegmentedToggle } from '@/components/ui/SegmentedToggle';
 import { useClawDigitalTwinMetrics } from '@/hooks/useClawDigitalTwin';
 import { DigitalTwinKpis } from '../components/metrics/DigitalTwinKpis';

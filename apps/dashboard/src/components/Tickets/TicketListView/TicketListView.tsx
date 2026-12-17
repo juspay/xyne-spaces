@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 import { ChevronLeft, ChevronRight, ChevronDown } from '@xyne/icons';
 import { cn } from '../../../utils/classNames';
-import { Skeleton } from '../../ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import { Checkbox } from '../../ui/Checkbox/Checkbox';
 import { Popover } from '../../ui/Popover/Popover';
 import { TicketListRow } from './TicketListRow';

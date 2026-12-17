@@ -4,7 +4,7 @@ import { SearchDefault } from '@xyne/icons';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import { AdminSearchField } from '@/routes/AIScreen/library/admin/components/AdminSearchField';
 import { TabMessage } from '@/routes/AIScreen/library/admin/components/TabMessage';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import { Button } from '@/components/ui/Button/index';
 import { Dialog } from '@/components/ui/Dialog';
 import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';

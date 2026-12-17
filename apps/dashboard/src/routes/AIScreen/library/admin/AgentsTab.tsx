@@ -14,7 +14,7 @@ import {
 import { cn } from '@/utils/classNames';
 import { Pill } from '../shared/primitives/Pill';
 import { Button } from '@/components/ui/Button';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import Tooltip from '@/components/ui/Tooltip';
 import {
   DropdownMenu,

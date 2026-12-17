@@ -68,7 +68,7 @@ import { useRoutedSubmit } from '../../Assistant/useRoutedSubmit';
 import { cn } from '../../../utils/classNames';
 import { type Attachment } from './components/XyneAIInputBox';
 import { XyneAIInputBox } from './components/XyneAIInputBox';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import {
   type SelectedChannel,
   type SelectedTicket,

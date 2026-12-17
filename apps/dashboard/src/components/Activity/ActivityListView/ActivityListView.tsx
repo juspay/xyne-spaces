@@ -28,7 +28,7 @@ import { useUsersById } from '../../../hooks/useUsers';
 import { getUserDisplayName } from '../../../utils/userDisplayName';
 import { groupActivities, insertDateSeparators, type ActivityFeedItem } from '../activityGrouping';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
-import { Skeleton } from '../../ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import { DatePill } from '../../Chat/DatePill';
 import { useShortcut } from '../../../shortcuts';
 import { extractUserMentions } from '../../../utils/mentionParser';

@@ -1,6 +1,6 @@
 import { useState, type ReactElement, type ReactNode } from 'react';
 import { ChevronDown, MultipleCrossCancelDefault } from '@xyne/icons';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import { cn } from '@/utils/classNames';
 import { McpLogo } from '../pickers/mcp/McpLogo';
 import { DetailCard, DetailEmpty } from './DetailPrimitives';

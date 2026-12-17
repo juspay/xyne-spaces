@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ChevronRight, FileText, Loader2, Upload } from 'lucide-react';
 import { toast } from '@/utils/toast';
 import { Button } from '@/components/ui/Button';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import { useClawSkillFiles } from '@/hooks/useClawSkills';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { getSkillFile } from '@/services/claw/clawSkillsService';

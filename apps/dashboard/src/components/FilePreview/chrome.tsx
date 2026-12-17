@@ -4,7 +4,7 @@ import { Tabs, TabsList, TabsTrigger } from '@xyne/ui/components/tabs';
 import { cn } from '../../utils/classNames';
 import type { FindProvider } from './find';
 import type { PreviewSkeleton } from './types';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 
 /**
  * What the frame lends the previewer inside it: two places on its toolbar, the
@@ -195,7 +195,7 @@ export function PreviewSkeletonView(props: {
         <div className='space-y-2.5 p-4'>
           {[72, 54, 88, 40, 66, 80, 35, 60, 74, 48].map((width, index) => (
             <div key={index} className='flex items-center gap-4'>
-              <Skeleton className={cn(bar, 'h-3 w-6 opacity-60')} />
+              <Skeleton className={cn(bar, 'h-3 w-6')} />
               <Skeleton className={cn(bar, 'h-3')} style={{ width: `${width}%` }} />
             </div>
           ))}

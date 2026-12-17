@@ -2,7 +2,7 @@ import { lazy, Suspense, useState, type ReactElement } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Refresh, StopCircle, UploadUp } from '@xyne/icons';
 import { Button } from '@/components/ui/Button/index';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import { Tabs } from '@/components/ui/Tabs';
 import Tooltip from '@/components/ui/Tooltip';
 import { useClawDigitalTwinStatus } from '@/hooks/useClawDigitalTwin';

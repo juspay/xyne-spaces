@@ -1,6 +1,6 @@
 import { useState, type ReactElement } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import { FilterSelect } from './components/FilterSelect';
 import { listAgentUsageStats } from '@/services/claw/clawAdminService';
 import type { AdminDateRange, AdminOrgScope, AgentUsageStat } from '@/services/claw/clawAdminTypes';

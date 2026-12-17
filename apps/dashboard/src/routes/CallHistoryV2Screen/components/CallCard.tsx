@@ -39,7 +39,7 @@ import { usePlatform } from '../../../hooks/usePlatform';
 import Tooltip from '../../../components/ui/Tooltip/Tooltip';
 import { useSelector } from '@xstate/react';
 import { roomActor } from '../../../machines/roomMachine';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 
 interface CallHistoryItemProps {
   call: Call;

@@ -2,7 +2,7 @@ import { ReactElement, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { BarChart3 } from 'lucide-react';
 import { Switch } from '@/components/ui/Switch';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import {
   useClawAgentMetrics,
   useClawGlobalMetrics,

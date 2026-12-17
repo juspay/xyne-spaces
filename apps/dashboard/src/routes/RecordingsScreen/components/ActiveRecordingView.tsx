@@ -6,7 +6,7 @@ import type { ReactElement, RefObject } from 'react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, Search, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Skeleton } from '../../../components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import { useTextSearch } from '../../../hooks/useTextSearch';
 import { usePageCoverage } from '../../../hooks/usePageCoverage';
 import type { TranscriptEntry } from '../../../stores/recordingStore';

@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactElement, type ReactNode } from 'react';
 import { Staroflife } from '@xyne/icons';
 import { cn } from '@/utils/classNames';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import { useClawSkillFiles } from '@/hooks/useClawSkills';
 import { ScrollFadeBox } from '../../primitives/ProseBox';
 import { SectionHeading } from '../../primitives/Section';

@@ -88,7 +88,7 @@ import type { ResolvedDisplayFormField } from '../../../utils/board/resolveDispl
 import { DeskInsightsShell } from '../DeskInsights/DeskInsightsPanel';
 import { cn } from '../../../utils/classNames';
 import { getStageStatusMeta } from '../../../utils/board/stageStatusIcon';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import { useAggregateDeskMetrics } from '../../../hooks/useDeskMetrics';
 import { showDownloadCompleteToast } from '../../../utils/downloadToast';
 import { CHART_COLORS as VIZ_CHART_COLORS } from '../../QueryVisualizations/constants';
@@ -2867,14 +2867,14 @@ export const DeskMetricsDashboard: React.FC<DeskMetricsDashboardProps> = ({
               <div className='flex flex-col gap-4'>
                 <div className='grid grid-cols-2 gap-3 md:grid-cols-4 lg:grid-cols-6'>
                   {Array.from({ length: 6 }).map((_, i) => (
-                    <Skeleton key={i} className='h-20 rounded-[12px] bg-muted/60' />
+                    <Skeleton key={i} className='h-20 rounded-[12px]' />
                   ))}
                 </div>
                 <div className='grid grid-cols-1 gap-3 lg:grid-cols-2'>
-                  <Skeleton className='h-[200px] rounded-[12px] bg-muted/60' />
-                  <Skeleton className='h-[200px] rounded-[12px] bg-muted/60' />
+                  <Skeleton className='h-[200px] rounded-[12px]' />
+                  <Skeleton className='h-[200px] rounded-[12px]' />
                 </div>
-                <Skeleton className='h-[400px] rounded-[12px] bg-muted/60' />
+                <Skeleton className='h-[400px] rounded-[12px]' />
               </div>
             ) : isError ? (
               <div className='flex h-full flex-col items-center justify-center gap-2 text-center'>

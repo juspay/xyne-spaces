@@ -16,7 +16,7 @@ import { JSX, useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, Tags } from 'lucide-react';
 import { useTagReview, type TagReviewFilters } from '../../../hooks/useTagReview';
 import { Button } from '../../ui/Button/Button';
-import { Skeleton } from '../../ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import { cn } from '../../../utils/classNames';
 import { TagReviewRow } from './TagReviewRow';
 import { TagDecisionPane } from './TagDecisionPane';

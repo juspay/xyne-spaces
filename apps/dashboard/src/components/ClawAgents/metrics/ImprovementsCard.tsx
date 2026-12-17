@@ -2,7 +2,7 @@ import { ReactElement, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { toast } from '@/utils/toast';
 import { Button } from '@/components/ui/Button';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import {
   useApplyImprovement,
   useClawAgentImprovements,

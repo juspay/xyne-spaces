@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useIsFetching, useQueryClient } from '@tanstack/react-query';
 import { Refresh, Settings01 } from '@xyne/icons';
 import { Button } from '@/components/ui/Button';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import { Tabs } from '@/components/ui/Tabs';
 import { SegmentedToggle } from '@/components/ui/SegmentedToggle';
 import {

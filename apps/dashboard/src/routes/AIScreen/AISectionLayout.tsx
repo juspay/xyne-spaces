@@ -1,7 +1,7 @@
 import { Suspense, type ReactElement } from 'react';
 import { Outlet } from 'react-router-dom';
 import { AIShell } from '../../components/AIScreen/AIShell';
-import { Skeleton } from '../../components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import { useAIChatHandoff } from './useAIChatHandoff';
 
 const AISectionLayout = (): ReactElement => {

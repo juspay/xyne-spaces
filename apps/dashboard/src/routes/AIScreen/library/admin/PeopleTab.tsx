@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from '@/utils/toast';
 import { UserPlus } from '@xyne/icons';
 import { Button } from '@/components/ui/Button';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import { ConfirmDialog } from '@/components/ClawAgents/ConfirmDialog';
 import { useAuth } from '@/hooks/useAuth';
 import { useClawUserId } from '@/hooks/useIsClawAdmin';

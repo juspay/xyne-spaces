@@ -13,7 +13,7 @@ import {
 // import { toast } from '@/utils/toast';
 import { Button } from '../../../components/ui/Button';
 import { getAvatarColorClassNames } from '../../../components/ui/Avatar/Avatar';
-import { Skeleton } from '../../../components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import { Tooltip } from '../../../components/ui/Tooltip';
 import {
   readIsGeneratingInsights,

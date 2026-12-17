@@ -13,7 +13,7 @@ import {
   revokeDesignShare,
   type DesignShare,
 } from '../../../../services/XyneAI/designShareService';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 
 const ACTION =
   'inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors disabled:opacity-50';

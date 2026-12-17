@@ -9,7 +9,7 @@ import {
   parseCsvPreview,
   type CsvPreview,
 } from './csvPreview';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 
 const useNearViewport = <T extends Element>(): [React.RefObject<T | null>, boolean] => {
   const ref = useRef<T | null>(null);

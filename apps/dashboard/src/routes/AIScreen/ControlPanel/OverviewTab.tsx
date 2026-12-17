@@ -13,7 +13,7 @@ import {
 } from 'recharts';
 import { ChevronDown } from '@xyne/icons';
 import { Button } from '@/components/ui/Button';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import { Table, type ColumnDef } from '@/components/ui/Table';
 import { Tooltip as HoverTip } from '@/components/ui/Tooltip';
 import { MetricsCard } from '@/components/ClawAgents/metrics/MetricsCard';

@@ -3,7 +3,7 @@ import { toast } from '@/utils/toast';
 import { DeleteDustbin02, PencilEdit, ShieldCheck, SparkleAi01 } from '@xyne/icons';
 import { Button } from '@/components/ui/Button';
 import { Switch } from '@/components/ui/Switch';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import { Radio, RadioGroup } from '@/components/ui/RadioGroup';
 import { cn } from '@/utils/classNames';
 import { DetailCard } from '@/routes/AIScreen/library/shared/primitives/DetailPrimitives';

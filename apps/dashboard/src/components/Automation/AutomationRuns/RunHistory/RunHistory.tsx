@@ -17,7 +17,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../../../ui/Select/Select';
-import { Skeleton } from '../../../ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import { Button } from '../../../ui/Button/Button';
 import { DateRangeFilter, type DateRangeValue } from '../../../ui/DateRangeFilter/DateRangeFilter';
 import { loadRunFilters, saveRunFilters } from '../../AutomationsList/AutomationFiltersBar/filters';

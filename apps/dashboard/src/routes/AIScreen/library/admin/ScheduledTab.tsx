@@ -5,7 +5,7 @@ import { Bot, CheckTickCircle, DeleteDustbin01, UserDefault } from '@xyne/icons'
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ClawAgents/ConfirmDialog';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import Tooltip from '@/components/ui/Tooltip';
 import { listClawAuthAgents } from '@/services/claw/clawAuthAgentsService';
 import { cancelScheduledJob, listAdminScheduledJobs } from '@/services/claw/clawAdminService';

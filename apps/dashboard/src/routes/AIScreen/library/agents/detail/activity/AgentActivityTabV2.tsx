@@ -14,7 +14,7 @@ import {
 } from '@/services/claw/clawRunsService';
 import type { AgentRunHealth } from '@/services/claw/clawRunsTypes';
 import { ConfirmDialog } from '@/components/ClawAgents/ConfirmDialog';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import { TablePagination } from '@/components/ui/Table/TablePagination';
 import type { Agent } from '@/services/claw/clawAuthAgentTypes';
 import { Pill } from '../../../shared/primitives/Pill';

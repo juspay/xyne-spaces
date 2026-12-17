@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { Skeleton } from '../../../components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import { cn } from '../../../utils/classNames';
 
 const SKELETON_GROUPS = [

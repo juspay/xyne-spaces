@@ -3,7 +3,7 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ChevronBigLeft } from '@xyne/icons';
 import { Loader2 } from 'lucide-react';
 import { cn } from '@/utils/classNames';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import { Pill } from '../../shared/primitives/Pill';
 import { LibraryIconTile } from '../../shared/components/LibraryCard';
 import { useSkillCatalog } from '../../shared/pickers/skill/useSkillCatalog';

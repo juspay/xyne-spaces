@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { MultipleCrossCancelDefault, PencilEditLine, PlusDefault } from '@xyne/icons';
 import { Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/Button/index';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import { Pill, type PillTone } from '../../../../shared/primitives/Pill';
 import { V2Dialog } from '../../../../shared/primitives/V2Dialog';
 import type { AgentProviderCredentialStatus } from './agentCredentialsService';

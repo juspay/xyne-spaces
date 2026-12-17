@@ -3,7 +3,7 @@ import { useCmdkAiAnswer } from '../../../hooks/useCmdkAiAnswer';
 import XyneAIStar from '../../icons/xyne-ai/XyneAIStar';
 import { MarkdownMessageRenderer } from '../../ui/MessageBubble/MarkdownMessageRenderer';
 import { createMarkdownComponents } from '../../../utils/markdownComponents';
-import { Skeleton } from '../../ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import {
   buildClawCitationToolNumbers,
   linkifyAndGroupClawCitations,
@@ -55,7 +55,7 @@ const ANSWER_LINE_WIDTHS = ['w-full', 'w-[92%]', 'w-[58%]'];
 const AnswerSkeleton = (): ReactElement => (
   <div aria-hidden='true' className='flex flex-col gap-2.5 py-1'>
     {ANSWER_LINE_WIDTHS.map(width => (
-      <Skeleton key={width} tone='strong' className={`h-3 ${width}`} />
+      <Skeleton key={width} className={`h-3 ${width}`} />
     ))}
   </div>
 );

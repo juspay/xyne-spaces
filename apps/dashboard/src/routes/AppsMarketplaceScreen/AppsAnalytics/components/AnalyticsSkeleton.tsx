@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 
 /** First load only; a range change keeps the previous render, dimmed. */
 export const AnalyticsSkeleton = (): ReactElement => (

@@ -5,7 +5,7 @@ import { AdminSearchField } from '@/routes/AIScreen/library/admin/components/Adm
 import { TabMessage } from '@/routes/AIScreen/library/admin/components/TabMessage';
 import { FilterSelect } from '@/routes/AIScreen/library/admin/components/FilterSelect';
 import { Button } from '@/components/ui/Button/index';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import {
   useApproveDigitalTwinCluster,
   useClawDigitalTwinProposals,

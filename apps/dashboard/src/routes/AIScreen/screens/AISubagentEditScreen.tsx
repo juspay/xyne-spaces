@@ -1,7 +1,7 @@
 import { type ReactElement } from 'react';
 import { useParams } from 'react-router-dom';
 import { AIShell } from '../../../components/AIScreen/AIShell';
-import { Skeleton } from '../../../components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import { useClawSubagentDetail } from '../../../hooks/useClawSubagents';
 import ClawSubagentCreateV2 from '../library/subagents/create/ClawSubagentCreateV2';
 import { useAIChatHandoff } from '../useAIChatHandoff';

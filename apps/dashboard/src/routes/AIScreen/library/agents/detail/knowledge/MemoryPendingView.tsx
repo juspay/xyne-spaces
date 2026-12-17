@@ -4,7 +4,7 @@ import { toast } from '@/utils/toast';
 import { CheckTickCircle, MultipleCrossCancelDefault } from '@xyne/icons';
 import { ConfirmDialog } from '@/components/ClawAgents/ConfirmDialog';
 import { Button } from '@/components/ui/Button/index';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import { Switch } from '@/components/ui/Switch';
 import { clawAgentDetailKey } from '@/hooks/useClawAgentDetail';
 import { updateClawAgent } from '@/services/claw/clawAuthAgentsService';

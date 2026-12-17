@@ -6,7 +6,7 @@ import { CallStatus, CallType } from '@xyne/shared';
 import { CheckTickCircle, VideoCallDefault } from '@xyne/icons';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import { ConfirmDialog } from '@/components/ClawAgents/ConfirmDialog';
 import {
   DropdownMenu,

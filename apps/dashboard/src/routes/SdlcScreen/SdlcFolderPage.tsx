@@ -55,7 +55,7 @@ import { resolveShortcutKeys } from '../../components/ui/ShortcutHint';
 import { usePlatform } from '../../hooks/usePlatform';
 import { FilePreview } from '../../components/FilePreview';
 import { Tooltip } from '../../components/ui/Tooltip';
-import { Skeleton } from '../../components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import { openLink } from '../../utils/openLink';
 import { isElectronApp } from '../../utils/electronApp';
 import { homePageFor, hostOf } from '../../utils/browserAddress';

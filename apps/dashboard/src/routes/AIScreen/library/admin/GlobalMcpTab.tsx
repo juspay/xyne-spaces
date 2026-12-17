@@ -5,7 +5,7 @@ import { DeleteDustbin01, KeySlant } from '@xyne/icons';
 import { Pill } from '../shared/primitives/Pill';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import { Switch } from '@/components/ui/Switch';
 import { ConfirmDialog } from '@/components/ClawAgents/ConfirmDialog';
 import { clawErrorText } from '@/services/claw/clawRequest';

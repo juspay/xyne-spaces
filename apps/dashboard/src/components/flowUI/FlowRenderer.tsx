@@ -24,7 +24,7 @@ import {
   presentThrownFlowActionError,
   type PresentedFlowActionError,
 } from './flowActionErrorPresenter';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 
 interface FlowRendererProps {
   flow: FlowDefinition;

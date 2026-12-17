@@ -4,7 +4,7 @@ import { format, formatDistanceToNow } from 'date-fns';
 import { toast } from '@/utils/toast';
 import { ChevronBigLeft, DeleteDustbin01, Refresh, Share01, Tools } from '@xyne/icons';
 import { cn } from '@/utils/classNames';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import { Button } from '@/components/ui/Button/Button';
 import { useAuth } from '@/hooks/useAuth';
 import {

@@ -7,7 +7,7 @@ import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { SegmentedToggle } from '@/components/ui/SegmentedToggle';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import { KnowledgeBasePicker } from '@/components/ClawAgents/KnowledgeBasePicker/KnowledgeBasePicker';
 import { useAuth } from '@/hooks/useAuth';
 import { useClawKnowledgeBaseTree } from '@/hooks/useClawKnowledgeBaseTree';

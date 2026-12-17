@@ -3,7 +3,7 @@ import { ChevronDown, PlusDefault, ShieldCheck, UserThree } from '@xyne/icons';
 import type { Role } from '@xyne/shared';
 import { cn } from '../../utils/classNames';
 import { usePlatform } from '../../hooks/usePlatform';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 
 interface RolesSidebarProps {
   roles: Role[];

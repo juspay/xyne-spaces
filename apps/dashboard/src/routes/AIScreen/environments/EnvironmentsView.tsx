@@ -52,7 +52,7 @@ import { useIsClawAdmin } from '@/hooks/useIsClawAdmin';
 import { useSandboxProfiles, useSetSandboxProfileEnabled } from './useSandboxProfiles';
 import { channelIcon } from '../library/shared/components/channelIcon';
 import { LibraryFilterMenu } from '../library/shared/components/LibraryFilterMenu';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 
 type ProfileConfig = SandboxProfileConfig;
 
@@ -949,7 +949,7 @@ export function EnvironmentsView({
             <div className='flex flex-1 flex-col gap-5'>
               {isPending &&
                 Array.from({ length: 3 }, (_, i) => (
-                  <Skeleton key={i} className='h-32 rounded-xl bg-muted/30' />
+                  <Skeleton key={i} className='h-32 rounded-xl' />
                 ))}
               {!isPending && visible.length === 0 && (
                 <div className='rounded-xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground'>

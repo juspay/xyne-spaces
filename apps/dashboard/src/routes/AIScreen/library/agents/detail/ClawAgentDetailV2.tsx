@@ -2,7 +2,7 @@ import { useState, type ReactElement } from 'react';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { PencilEditLine } from '@xyne/icons';
 import { cn } from '@/utils/classNames';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import { useClawAgentDetail } from '@/hooks/useClawAgentDetail';
 import { Pill } from '../../shared/primitives/Pill';
 import { AutoWidthInput } from '../../shared/primitives/AutoWidthInput';

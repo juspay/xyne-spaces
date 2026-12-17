@@ -13,7 +13,7 @@ import {
 import { cn } from '../../utils/classNames';
 import { normalizeRecordingTags, slugifyRecordingLabel } from '../../utils/recordingUtils';
 import { getTagTheme } from '../../utils/tagTheme';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 
 export interface LabelPickerProps {
   labels: string[];

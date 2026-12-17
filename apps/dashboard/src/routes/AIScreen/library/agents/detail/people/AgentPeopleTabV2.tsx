@@ -9,7 +9,7 @@ import {
   SearchDefault,
   ThreeDotsMenuHorizontal,
 } from '@xyne/icons';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import { useAuth } from '@/hooks/useAuth';
 import { matchesUserQuery } from '@/utils/userDisplayName';
 import { clawAgentDetailKey, useClawAgentShares } from '@/hooks/useClawAgentDetail';

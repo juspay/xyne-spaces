@@ -12,7 +12,7 @@ import { AliasManager } from './AliasManager';
 import { useIntersectionObserver } from '../../../../hooks/useIntersectionObserver';
 import { usePlatform } from '../../../../hooks/usePlatform';
 import { xyneAIActor } from '../../../../machines/xyneAIMachine';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 
 interface UserActivityPanelProps {
   isOpen: boolean;

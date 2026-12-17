@@ -22,7 +22,7 @@ import {
   useRecordingShareMessage,
   type ResolvedRecordingShareMessage,
 } from '../../ui/MessageBubble/recordingShareMessage';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 interface InternalMessagePreviewProps {
   metadata: InternalMessageLinkMetadata;
   onClose?: () => void;

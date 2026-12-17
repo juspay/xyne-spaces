@@ -18,7 +18,7 @@ import { TruncatedTooltip } from '../ui/Tooltip/TruncatedTooltip';
 import { Link } from '../ui/WorkspaceLink';
 import { AgentGlyph } from './AIAgentSelector';
 import { useAgentDirectory } from './ConversationAgents';
-import { Skeleton } from '@/components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 
 interface AboutAgentPanelProps {
   agentSlug: string;

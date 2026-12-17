@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, GitCompare, Info } from 'lucide-react';
 import { cn } from '../../../../utils/classNames';
-import { Skeleton } from '../../../ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 import { Button } from '../../../ui/Button/Button';
 import Avatar from '../../../ui/Avatar/Avatar';
 import { useUser } from '../../../../hooks/useUsers';

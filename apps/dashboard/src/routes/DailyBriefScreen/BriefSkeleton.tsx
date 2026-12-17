@@ -1,5 +1,5 @@
 import { type ReactElement } from 'react';
-import { Skeleton } from '../../components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 
 const SECTION_SHAPES: { label: string; lines: string[] }[] = [
   { label: 'w-[104px]', lines: ['w-full', 'w-[92%]', 'w-[64%]'] },

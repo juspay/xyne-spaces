@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { Skeleton } from '../../../components/ui/Skeleton';
+import { Skeleton } from '@xyne/ui/components/skeleton';
 
 /** Paragraph shapes for the summary body — ragged widths, like real prose. */
 const SUMMARY_LINES = ['w-full', 'w-[94%]', 'w-[88%]', 'w-[62%]'] as const;
