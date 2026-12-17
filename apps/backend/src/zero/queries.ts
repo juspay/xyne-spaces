@@ -1423,6 +1423,14 @@ export const queries: AnyQueryRegistry = defineQueries({
         .one();
     }
   ),
+  // The ticket a phone call landed on: the call's email, filed under the provider's call id, with its
+  // ticket. The softphone watches it once the agent answers, and opens the ticket when it exists.
+  getCallTicket: defineQuery(
+    z.object({ callIds: z.array(z.string()).min(1) }),
+    ({ args: { callIds } }) => {
+      return zql.emails.where('externalThreadId', 'IN', callIds).related('ticket').one();
+    }
+  ),
   getConversationByTimestamp: defineQuery(
     z.object({ channelId: z.string(), isMember: z.boolean(), timestamp: z.number() }),
     ({ args: { channelId, timestamp } }) => {
