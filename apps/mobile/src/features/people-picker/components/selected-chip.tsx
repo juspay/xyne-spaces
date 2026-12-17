@@ -3,7 +3,6 @@ import { X } from 'lucide-react-native';
 import { type ReactElement } from 'react';
 import { Pressable, StyleSheet, Text } from 'react-native';
 import Animated, {
-  LinearTransition,
   useAnimatedStyle,
   withTiming,
   ZoomIn,
@@ -29,8 +28,10 @@ const NAME_MAX_WIDTH = 140;
 // Reanimated would send to native again each time.
 const CHIP_ENTER = ZoomIn.duration(DURATION.fast);
 const CHIP_EXIT = ZoomOut.duration(DURATION.fast);
-/** The chips after one that comes or goes glide to their new places. */
-const CHIP_LAYOUT = LinearTransition.duration(DURATION.fast);
+// No layout transition: the chips sit in a scroller, and on Android a layout
+// transition there, with picks coming fast and the scroller following them,
+// leaves chips drawn where they used to be — over each other or out of view.
+// The chips after one that goes jump to their places instead of gliding.
 
 const ARM_TIMING = { duration: DURATION.fast } satisfies WithTimingConfig;
 
@@ -67,7 +68,7 @@ export function SelectedChip({
   }));
 
   return (
-    <Animated.View entering={CHIP_ENTER} exiting={CHIP_EXIT} layout={CHIP_LAYOUT}>
+    <Animated.View entering={CHIP_ENTER} exiting={CHIP_EXIT}>
       <Pressable
         accessibilityRole='button'
         accessibilityLabel={name}
