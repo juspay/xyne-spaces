@@ -77,7 +77,7 @@
 #
 # NOTE: the @juspay/xyne-encryption-guardians team needs at least read access to
 # this repository for this rule to take effect.
-/packages/shared/src/crypto/file-container.ts @juspay/xyne-encryption-guardians
+/packages/crypto/src/file-container.ts @juspay/xyne-encryption-guardians
 
 # ---------------------------------------------------------------------------
 # Unreadable values: what comes into the backend, what of it is unreadable, and

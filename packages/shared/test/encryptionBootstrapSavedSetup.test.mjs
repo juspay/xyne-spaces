@@ -6,15 +6,15 @@ import {
   TransitKeyUnavailableError,
   generateTransitKeyPair,
   toBase64,
-} from '../dist/crypto/keyring.js';
-import { decryptField, encryptField } from '../dist/crypto/field-decrypt.js';
-import { clearClientManifest, getClientManifest } from '../dist/crypto/client-manifest.js';
-import { setTransitPlatform } from '../dist/crypto/transit-platform.js';
+} from '@xyne/crypto/keyring';
+import { decryptField, encryptField } from '@xyne/crypto/field-decrypt';
+import { clearClientManifest, getClientManifest } from '@xyne/crypto/client-manifest';
+import { setTransitPlatform } from '@xyne/crypto/transit-platform';
 import {
   isPassingBootstrapFailure,
   performEncryptionBootstrap,
 } from '../dist/hooks/useEncryptionBootstrap.js';
-import { TransitHttpError } from '../dist/crypto/transit.js';
+import { TransitHttpError } from '@xyne/crypto/transit';
 
 const ECDH = { name: 'ECDH', namedCurve: 'P-256' };
 const WORKSPACE = 'ws1';

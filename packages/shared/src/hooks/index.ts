@@ -153,7 +153,7 @@ export {
   verifyOutcome,
 } from "./transitKeyVerification.js";
 export type { VerificationNotice, VerificationOutcome } from "./transitKeyVerification.js";
-export { setCryptoLogger } from "../crypto/crypto-logger.js";
+export { setCryptoLogger } from "../crypto.js";
 
 export { useFallbackHydratedQuery } from "./useFallbackHydratedQuery.js";
 

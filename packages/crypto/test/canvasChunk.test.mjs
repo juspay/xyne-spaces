@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { CANVAS_CHUNK_PREFIX, canvasChunkAad, isCanvasChunk, openCanvasChunk } from '../dist/crypto/canvasBlob.js';
-import { openCanvasContentKeys } from '../dist/crypto/canvasKeys.js';
+import { CANVAS_CHUNK_PREFIX, canvasChunkAad, isCanvasChunk, openCanvasChunk } from '../dist/canvasBlob.js';
+import { openCanvasContentKeys } from '../dist/canvasKeys.js';
 
 // The chunk case of the cross-language canvas vectors (encryption-rust tests/fixtures/canvas_vectors.json).
 const vector = {

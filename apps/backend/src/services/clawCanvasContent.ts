@@ -1,5 +1,5 @@
 import { runComposeTemplate } from '@xyne/transform';
-import { isEncryptedBlob, stateHash, type CanvasStoredContent } from '@xyne/shared/crypto/canvasBlob';
+import { isEncryptedBlob, stateHash, type CanvasStoredContent } from '@xyne/crypto/canvasBlob';
 import { canvasContentRev, checkCanvasContentWrite, isCanvasContentKeyed, isCanvasMigrating } from '@xyne/shared/zero/mutators';
 import { docOf } from '@xyne/transform/utils/canvas';
 import { type api, type RouteQuery, type RouteResponse } from '@xyne/spec';

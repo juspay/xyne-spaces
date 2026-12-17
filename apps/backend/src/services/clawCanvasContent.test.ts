@@ -23,7 +23,7 @@ jest.mock('@/sdlc/SdlcHubService', () => ({ SdlcHubService: class {} }));
 jest.mock('@/sdlc/wiki/SdlcWikiPageStore', () => ({ sdlcWikiPageStore: {} }));
 jest.mock('@/queues/vespaQueue', () => ({ vespaQueue: { addJob: async () => undefined } }));
 jest.mock('@/vespa/src/types', () => ({ fileSchema: 'file', SubApp: { CANVAS: 'canvas' } }));
-jest.mock('@xyne/shared/crypto/canvasBlob', () => ({
+jest.mock('@xyne/crypto/canvasBlob', () => ({
   isEncryptedBlob: (v: { _enc?: string } | null) => v?._enc === 'v1',
   stateHash: async () => 'hash',
 }));

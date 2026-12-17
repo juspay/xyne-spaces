@@ -1,5 +1,4 @@
-import { Event } from '../logger/events.js';
-import { getCryptoLogger } from './crypto-logger.js';
+import { CryptoEvent as Event, getCryptoLogger } from './crypto-logger.js';
 import { decryptionCache } from './decryption-cache.js';
 import { decryptField, isCiphertextValue } from './field-decrypt.js';
 import type { TransitKeyring } from './keyring.js';

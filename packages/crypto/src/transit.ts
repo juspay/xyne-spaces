@@ -1,6 +1,24 @@
-import type { EncryptedTableConfig } from '../zero/query-validation.js';
 import type { TransitServerKeys } from './keyring.js';
 import { getTransitPlatform, type TransitResponse } from './transit-platform.js';
+
+/**
+ * Which workspaces a table's fields are encrypted at rest for:
+ * `'all'` = every workspace, `string[]` = only rows owned by those workspaces (`[]` = never).
+ * `null` is accepted for wire compatibility and means the same as `[]`.
+ * Encryption-side only: decryption is driven by the `ENC:` prefix on the value,
+ * so narrowing the scope leaves already-encrypted rows readable.
+ */
+export type EncryptedWorkspaceScope = 'all' | string[] | null;
+
+/** Per-table encrypted-fields config, as served by the backend's /transit/config. */
+export interface EncryptedTableConfig {
+  /**
+   * What is encrypted: a column's name (the column whole), or a path to the strings inside a Json
+   * or text[] column (`actions[].label`, `tags[]`), whose first name is the column.
+   */
+  fields: string[];
+  workspaceIds: EncryptedWorkspaceScope;
+}
 
 export interface EncryptionConfig {
   encryptedFields: Record<string, EncryptedTableConfig>;

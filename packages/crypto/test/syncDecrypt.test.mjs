@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { TransitKeyring, generateTransitKeyPair, toBase64 } from '../dist/crypto/keyring.js';
-import { encryptField } from '../dist/crypto/field-decrypt.js';
-import { decryptPokeMessage, createDecryptingWebSocket, mapUnreadable, nestedPathsOf } from '../dist/crypto/sync-decrypt.js';
+import { TransitKeyring, generateTransitKeyPair, toBase64 } from '../dist/keyring.js';
+import { encryptField } from '../dist/field-decrypt.js';
+import { decryptPokeMessage, createDecryptingWebSocket, mapUnreadable, nestedPathsOf } from '../dist/sync-decrypt.js';
 
 const ECDH = { name: 'ECDH', namedCurve: 'P-256' };
 const SYNC_URL = 'wss://zero.example/sync/v51/connect?clientID=c1';

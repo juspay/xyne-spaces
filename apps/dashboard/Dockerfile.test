@@ -17,6 +17,7 @@ COPY patches ./patches
 COPY packages/shared/package.json           packages/shared/
 COPY packages/spec/package.json        packages/spec/
 COPY packages/transform/package.json        packages/transform/
+COPY packages/crypto/package.json           packages/crypto/
 COPY packages/icons/package.json            packages/icons/
 COPY apps/dashboard/package.json            apps/dashboard/
 COPY apps/backend/package.json              apps/backend/
@@ -33,9 +34,10 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
 COPY packages/shared packages/shared
 COPY packages/spec packages/spec
 COPY packages/transform packages/transform
+COPY packages/crypto    packages/crypto
 COPY packages/icons  packages/icons
 COPY packages/xyne-claw-shared packages/xyne-claw-shared
-RUN pnpm --filter @xyne/spec --filter @xyne/transform --filter @xyne/shared --filter @xyne/icons run build
+RUN pnpm --filter @xyne/spec --filter @xyne/transform --filter @xyne/crypto --filter @xyne/shared --filter @xyne/icons run build
 
 # --- dashboard source ---
 COPY apps/dashboard apps/dashboard

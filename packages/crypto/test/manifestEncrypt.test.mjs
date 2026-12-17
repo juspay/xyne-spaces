@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 // Imports the BUILT output on purpose, like the other tests here.
-import { clientEncryptsField, encryptBodyWithRule, encryptFormDataWithRule, findRequestRule, ruleSkipsTransform } from '../dist/crypto/manifest-encrypt.js';
+import { clientEncryptsField, encryptBodyWithRule, encryptFormDataWithRule, findRequestRule, ruleSkipsTransform } from '../dist/manifest-encrypt.js';
 
 const encrypt = async value => `CEK(${value})`;
 

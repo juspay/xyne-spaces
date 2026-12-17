@@ -1,7 +1,6 @@
 import { decryptField } from './field-decrypt.js';
 import type { TransitKeyring } from './keyring.js';
-import { Event } from '../logger/events.js';
-import { getCryptoLogger } from './crypto-logger.js';
+import { CryptoEvent as Event, getCryptoLogger } from './crypto-logger.js';
 
 const MAX_ENTRIES = 10_000;
 
