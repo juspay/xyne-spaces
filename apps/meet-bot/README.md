@@ -51,6 +51,12 @@ Xvfb (Meet and Google sign-in refuse headless Chrome), PulseAudio with a null si
 needs an audio device to decode the meeting), non-root. Each meeting is one Chrome:
 ~0.25–1 CPU, ~1 GB memory, `shm_size` ≥ 1 GB. Nothing is kept on disk.
 
+Chrome keeps its own sandbox on and runs under gVisor (GKE Sandbox) in the cluster.
+`CHROME_PATH` is `chrome/meet-bot-chrome.sh`, which starts Chrome with
+`chrome/netlink_groups_shim.c` preloaded: gVisor refuses the netlink change notifications
+Chrome subscribes to, after which Chrome sees no network and WebRTC carries no audio. The
+shim drops just that subscription; outside gVisor it does nothing.
+
 `make push-meet-bot` builds it for amd64 and pushes `xyne-meet-bot:<commit>` (Jenkins).
 
 ## End-to-end encryption
