@@ -26,6 +26,7 @@ import { SkillsPageV3 } from "./components/SkillsPageV3";
 import { GatewaysPageV3 } from "./components/GatewaysPageV3";
 import { McpGatewayRegistryPageV3 } from "./components/McpGatewayRegistryPageV3";
 import { SettingsPageV3 } from "./components/SettingsPageV3";
+import { AccessRequestsPage } from "./components/AccessRequestsPage";
 import { OrganizationsPageV3 } from "./components/OrganizationsPageV3";
 import { ChatPageV3 } from "./components/ChatPageV3";
 import { HomePageV3 } from "./components/home/HomePageV3";
@@ -211,6 +212,11 @@ export function AppV3() {
             <Route path="/v3/settings" element={
               <div className="flex flex-1 flex-col overflow-hidden rounded-xl bg-xyne-surface shadow-sm">
                 <SettingsPageV3 />
+              </div>
+            } />
+            <Route path="/v3/access-requests" element={
+              <div className="flex flex-1 flex-col overflow-hidden rounded-xl bg-xyne-surface shadow-sm">
+                <AccessRequestsPage userId={userId} />
               </div>
             } />
             <Route path="/v3/organizations" element={

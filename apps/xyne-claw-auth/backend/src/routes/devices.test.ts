@@ -88,6 +88,34 @@ describe("devices router callers", () => {
     expect((await call("delegate-connection", {}, user)).status).toBe(400);
   });
 
+  it("relays org admins: the list and a passkey-approved change, for the session's user and org", async () => {
+    const user: VerifiedUser = { userId: "user-1", orgId: "org-1", via: "session" };
+    expect((await call("admins", { org: "other" }, user)).status).toBe(200);
+    expect(mocks.deviceCall).toHaveBeenLastCalledWith("admins", { orgId: "org-1", userId: "user-1" }, {});
+    const assertion = { id: "aWQ", clientDataJSON: "Y2Q", authenticatorData: "YWQ", signature: "c2ln" };
+    const change = { action: "org-admin-add", target: "claw-user-2", challenge: "Y2g", assertion };
+    expect((await call("admins-change", { ...change, org: "other", user: "victim" }, user)).status).toBe(200);
+    expect(mocks.deviceCall).toHaveBeenLastCalledWith("admins-change", { orgId: "org-1", userId: "user-1" }, change);
+    expect((await call("admins-change", { ...change, action: "org-admin-promote" }, user)).status).toBe(400);
+    expect((await call("challenge", { purpose: "org-admin", action: "org-admin-add", target: "claw-user-2" }, user)).status).toBe(200);
+    expect((await call("admins-change", change, { userId: "user-1", via: "delegation" })).status).toBe(403);
+  });
+
+  it("relays grants of others' credentials: the list, and a passkey-approved change, for the session's user and org", async () => {
+    const user: VerifiedUser = { userId: "user-1", orgId: "org-1", via: "session" };
+    expect((await call("agent-grants", { org: "other" }, user)).status).toBe(200);
+    expect(mocks.deviceCall).toHaveBeenLastCalledWith("agent-grants", { orgId: "org-1", userId: "user-1" }, {});
+    const assertion = { id: "aWQ", clientDataJSON: "Y2Q", authenticatorData: "YWQ", signature: "c2ln" };
+    const grants = [{ server: "github", credential: "agent:agent-6" }];
+    const change = { action: "agent-grant-add", agent: "agent-5", grants, challenge: "Y2g", assertion };
+    expect((await call("agent-grants-change", { ...change, user: "victim" }, user)).status).toBe(200);
+    expect(mocks.deviceCall).toHaveBeenLastCalledWith("agent-grants-change", { orgId: "org-1", userId: "user-1" }, change);
+    expect((await call("challenge", { purpose: "agent-grant", action: "agent-grant-add", agent: "agent-5", grants }, user)).status).toBe(200);
+    expect((await call("agent-grants-change", { ...change, grants: [] }, user)).status).toBe(400);
+    expect((await call("agent-grants-change", { ...change, action: "agent-grant-all" }, user)).status).toBe(400);
+    expect((await call("agent-grants-change", change, { userId: "user-1", via: "delegation" })).status).toBe(403);
+  });
+
   it("refuses a request that names no verified user, whatever its headers say", async () => {
     expect((await call("list", {}, undefined)).status).toBe(401);
     expect(mocks.deviceCall).not.toHaveBeenCalled();

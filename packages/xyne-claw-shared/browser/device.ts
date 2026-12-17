@@ -38,7 +38,7 @@ const RECHECK_MS = 10 * 60 * 1000;
 
 type DeviceOp =
   | "challenge" | "register" | "approve" | "list" | "revoke" | "delegate"
-  | "delegate-connection" | "connection-delegations" | "revoke-connection-delegation";
+  | "delegate-connection" | "connection-delegations" | "revoke-connection-delegation" | "admins" | "admins-change" | "agent-grants" | "agent-grants-change";
 /** claw-auth's /devices/:op, its `data` checked against `schema`; rejects with an HttpError. */
 type DeviceApi = <S extends z.ZodType>(op: DeviceOp, body: Record<string, unknown>, schema: S) => Promise<z.output<S>>;
 type User = { name: string; displayName?: string };
@@ -58,13 +58,15 @@ const Challenge = z.object({ challenge: z.string(), nonce: z.string().optional()
  * the nonce, one per line. Computed here from this browser's own values: a device key or admin
  * action that claw-auth put in the request makes another challenge, so Touch ID never signs it.
  */
-export async function boundChallenge(purpose: "approve" | "admin", approved: string[], nonce: string): Promise<string> {
+type BoundPurpose = "approve" | "admin" | "org-admin" | "agent-grant";
+
+export async function boundChallenge(purpose: BoundPurpose, approved: string[], nonce: string): Promise<string> {
   const text = ["claw-webauthn/v1", purpose, ...approved, nonce].join("\n");
   return b64url(await crypto.subtle.digest("SHA-256", enc.encode(text)));
 }
 
 /** The challenge to sign: ours, and only if the data plane's is the same. */
-export async function ownChallenge(c: z.output<typeof Challenge>, purpose: "approve" | "admin", approved: string[]): Promise<string> {
+export async function ownChallenge(c: z.output<typeof Challenge>, purpose: BoundPurpose, approved: string[]): Promise<string> {
   if (!c.nonce || approved.some((v) => /[\r\n]/.test(v))) throw new HttpError(400, "challenge-not-bound");
   const ours = await boundChallenge(purpose, approved, c.nonce);
   if (ours !== c.challenge) throw new HttpError(400, "challenge-not-bound");
@@ -273,14 +275,16 @@ function ensureDevice(api: DeviceApi, user: User, vouch: SpacesVouch, recheck = 
   return approving;
 }
 
+type PasskeyProof = { challenge: string; assertion: { id: string; clientDataJSON: string; authenticatorData: string; signature: string } };
+
 /**
- * The admin's passkey approving one admin action on one target (Touch ID every time; the device
- * key is not used), for the `x-claw-admin-passkey` header: base64url JSON { challenge, assertion }.
- * The admin route sends it to the data plane, which checks it and uses it once. Call from a click.
+ * The user's passkey approving, for `purpose`, a challenge asked for with `body` that must bind
+ * exactly `approved` (computed here first; Touch ID every time, the device key is not used).
+ * Registers a first passkey when the user has none. Call from a click.
  */
-async function adminPasskey(api: DeviceApi, user: User, vouch: SpacesVouch, action: string, target: string): Promise<string> {
+async function passkeyProof(api: DeviceApi, user: User, vouch: SpacesVouch, purpose: Exclude<BoundPurpose, "approve">, body: Record<string, unknown>, approved: string[]): Promise<PasskeyProof> {
   if (!hasPasskeys()) throw new HttpError(400, "passkeys-unsupported");
-  const ask = () => api("challenge", { purpose: "admin", action, target }, Challenge);
+  const ask = () => api("challenge", { purpose, ...body }, Challenge);
   try {
     let c: z.output<typeof Challenge>;
     try {
@@ -290,7 +294,7 @@ async function adminPasskey(api: DeviceApi, user: User, vouch: SpacesVouch, acti
       await registerPasskey(api, user, vouch);
       c = await ask();
     }
-    const challenge = await ownChallenge(c, "admin", [action, target]);
+    const challenge = await ownChallenge(c, purpose, approved);
     const cred = (await navigator.credentials.get({
       publicKey: {
         challenge: unb64url(challenge),
@@ -302,16 +306,36 @@ async function adminPasskey(api: DeviceApi, user: User, vouch: SpacesVouch, acti
     })) as PublicKeyCredential | null;
     if (!cred) throw new HttpError(400, "passkey-cancelled");
     const r = cred.response as AuthenticatorAssertionResponse;
-    const proof = {
+    return {
       challenge,
       assertion: { id: cred.id, clientDataJSON: b64url(r.clientDataJSON), authenticatorData: b64url(r.authenticatorData), signature: b64url(r.signature) },
     };
-    return b64url(enc.encode(JSON.stringify(proof)));
   } catch (err) {
     if (err instanceof DOMException && err.name === "NotAllowedError") throw new HttpError(400, "passkey-cancelled");
     throw err;
   }
 }
+
+/**
+ * The admin's passkey approving one admin action on one target, for the `x-claw-admin-passkey`
+ * header: base64url JSON { challenge, assertion }. The admin route sends it to the data plane,
+ * which checks it and uses it once. Call from a click.
+ */
+async function adminPasskey(api: DeviceApi, user: User, vouch: SpacesVouch, action: string, target: string): Promise<string> {
+  const proof = await passkeyProof(api, user, vouch, "admin", { action, target }, [action, target]);
+  return b64url(enc.encode(JSON.stringify(proof)));
+}
+
+/** Someone else's connection (`agent:<id>`, `global`, `subagent:<id>`) on a server, for an agent. */
+export type AgentGrant = { server: string; credential: string };
+
+/** Others' connections an org admin granted to the org's agents (plane/grants.rs). */
+export const AgentGrantList = z.object({
+  grants: z.array(z.object({ agent: z.string(), server: z.string(), credential: z.string(), approvedBy: z.string(), approvedAt: z.number() })),
+});
+
+/** An org's admins, as the data plane keeps them (claw-auth's roles don't count). */
+export const OrgAdminList = z.object({ admins: z.array(z.object({ user: z.string(), addedBy: z.string(), addedAt: z.number() })) });
 
 /**
  * claw-auth's /devices at `baseUrl` (or a proxy of it); `vouch` asks Spaces for a first passkey.
@@ -326,6 +350,32 @@ export function deviceClient(baseUrl: string, vouch: SpacesVouch) {
     list: () => api("list", {}, DeviceList),
     /** The `x-claw-admin-passkey` header value for one admin action on one target. */
     adminPasskey: (user: User, action: string, target: string) => adminPasskey(api, user, vouch, action, target),
+    /** Grants of others' credentials in the user's org, or only `agentId`'s. */
+    agentGrants: (agentId?: string) => api("agent-grants", agentId ? { agent: agentId } : {}, AgentGrantList),
+    /**
+     * Grant (`add`) or remove `grants` for `agentId` in `org`, the user's org, with the user's
+     * passkey; they must be an org admin. The passkey signs the org, the change, the agent and the
+     * grants' SHA-256, computed here from the grants shown to the user.
+     */
+    changeAgentGrants: async (user: User, org: string, change: "add" | "remove", agentId: string, grants: AgentGrant[]) => {
+      const action = `agent-grant-${change}`;
+      const sent = grants.map(({ server, credential }) => ({ server, credential }));
+      const hash = await sha256Hex(canonicalJson(sent));
+      const proof = await passkeyProof(api, user, vouch, "agent-grant", { action, agent: agentId, grants: sent }, [org, action, agentId, hash]);
+      return api("agent-grants-change", { action, agent: agentId, grants: sent, ...proof }, AgentGrantList);
+    },
+    /** The admins of the user's org. */
+    orgAdmins: () => api("admins", {}, OrgAdminList),
+    /**
+     * Add or remove `target` (a Claw user id) as an admin of `org`, the user's org, with the
+     * user's passkey; they must be an admin. The passkey signs `org`, the change and `target`.
+     * Returns the org's admins after it.
+     */
+    changeOrgAdmin: async (user: User, org: string, change: "add" | "remove", target: string) => {
+      const action = `org-admin-${change}`;
+      const proof = await passkeyProof(api, user, vouch, "org-admin", { action, target }, [org, action, target]);
+      return api("admins-change", { action, target, ...proof }, OrgAdminList);
+    },
     revoke: async (target: { deviceId: string } | { delegationId: string } | { all: true }) => {
       await api("revoke", target, z.unknown());
     },
