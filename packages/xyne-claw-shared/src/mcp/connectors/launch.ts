@@ -6,6 +6,7 @@
 import { CONNECTOR_CREDENTIALS_ENV, CONNECTOR_TOOLS_SERVER, CONNECTOR_TYPE_ENV } from "../connector-tools/index.js";
 import { BUILTIN_SERVER_CMD, type LaunchSpec } from "../protocol.js";
 import { STATIC_ADAPTERS } from "./static-adapters.js";
+import { KNOWLEDGE_BASE_SERVER_TYPE, knowledgeBaseLaunch } from "../spaces-tools/knowledge-base/launch.js";
 
 /** An http connector defined in the catalog (mcp_servers row): `{{field}}` / `{{b64:field}}` templates. */
 export interface HttpTemplate {
@@ -54,6 +55,7 @@ export function connectorCredentials(spec: ConnectorSpec): Record<string, unknow
 
 /** Launch for a connection; throws when the connector has no adapter. */
 export function buildConnectorLaunch(spec: ConnectorSpec, credentials: Record<string, unknown>): LaunchSpec {
+  if (spec.serverType === KNOWLEDGE_BASE_SERVER_TYPE) return knowledgeBaseLaunch(credentials);
   if (spec.connectorTools) {
     return {
       transport: "stdio",

@@ -109,9 +109,6 @@ export interface ClawRunRequest {
   researchContext?: { type: string; id?: string; name: string } | null;
   createCanvasEnabled: boolean;
   sessionId?: string;
-  dataSourceId?: string;
-  draftId?: string;
-  focusedComponentId?: string;
   /** Generate contextual next-question chips for this response. Ask AI v2
    *  enables this explicitly for every agent slug. */
   generateFollowUpSuggestions?: boolean;
@@ -119,10 +116,9 @@ export interface ClawRunRequest {
    *  never reach the chat list — cmd+K answers and the compose subject
    *  helper — where the title is a completion nobody can ever see. */
   generateTitle?: boolean;
-  // Per-run schema/draft context for dashboard-ai — goes out via
-  // additionalInstructions so it is fresh each run instead of accumulating
-  // in the conversation history.
-  // Plain (dashboard-ai), or with sealed parts (SDLC linked context, a selected artifact's title)
+  // Per-run context — goes out via additionalInstructions so it is fresh
+  // each run instead of accumulating in the conversation history.
+  // Plain, or with sealed parts (SDLC linked context, a selected artifact's title)
   // kept apart until the run is sent.
   dashboardContext?: string | SealedText;
   // Branching: the dashboard already composes JAF/v1 calls with these names;
@@ -762,11 +758,6 @@ export async function runClawAgentStream(
       ...(config.xyneAiExtended.url && { XYNE_AI_EXTENDED_URL: config.xyneAiExtended.url }),
       ...(request.conversationId && { SPACES_CONVERSATION_ID: request.conversationId }),
       ...(request.canvasId && { SPACES_CANVAS_ID: request.canvasId }),
-      ...(request.dataSourceId && { SPACES_DATA_SOURCE_ID: request.dataSourceId }),
-      ...(request.draftId && { SPACES_DASHBOARD_DRAFT_ID: request.draftId }),
-      ...(request.focusedComponentId && {
-        SPACES_FOCUSED_COMPONENT_ID: request.focusedComponentId,
-      }),
     },
     ...(additionalInstructions && { additionalInstructions }),
     ...(request.generateFollowUpSuggestions === true && { generateFollowUpSuggestions: true }),

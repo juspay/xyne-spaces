@@ -13,7 +13,6 @@ const OAUTH_ISSUED_TYPES = new Set([
   "microsoft",
   "xyne-spaces",
   "xyne-spaces-app-tools",
-  "xyne-dashboard",
 ]);
 
 export type McpVerification =

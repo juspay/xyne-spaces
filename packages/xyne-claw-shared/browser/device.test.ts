@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { argsHash, canonicalJson, sha256Hex } from "./device";
+import { argsHash, boundChallenge, canonicalJson, ownChallenge, sha256Hex } from "./device";
 import { aesOpen, aesSeal, openingKey, sealingKey } from "./sealed-box";
 import { enc } from "./util";
 
@@ -39,5 +39,36 @@ describe("sealed box", () => {
     expect(await open("claw-test/v1", "claw-test/v1|a")).toBe("sealed-box");
     await expect(open("claw-other/v1", "claw-test/v1|a")).rejects.toThrow();
     await expect(open("claw-test/v1", "claw-test/v1|b")).rejects.toThrow();
+  });
+});
+
+// The data plane's devices.rs bound_challenge computes the same (tests/plane.rs pins these values too).
+describe("boundChallenge", () => {
+  it("matches the data plane's for a device key and for an admin action", async () => {
+    expect(await boundChallenge("approve", ["device-key-1"], "nonce-1")).toBe("4_yUfzsEP6u-1xGRW98zMfpmyWOvSkvbe21TuHCSXHI");
+    expect(await boundChallenge("admin", ["POST", "/admin/roles#00"], "nonce-2")).toBe("CL-eXDB66Gv_NyoKT_7-C9inQk82XIRV1fDNSUNacOE");
+  });
+});
+
+describe("ownChallenge", () => {
+  const withChallenge = async (purpose: "approve" | "admin", approved: string[]) => ({ challenge: await boundChallenge(purpose, approved, "n1"), nonce: "n1", credentialIds: [] });
+
+  it("returns the challenge for this browser's own key", async () => {
+    const c = await withChallenge("approve", ["key-of-this-browser"]);
+    expect(await ownChallenge(c, "approve", ["key-of-this-browser"])).toBe(c.challenge);
+  });
+
+  it("refuses a challenge for another device key (one claw-auth put in the request)", async () => {
+    const c = await withChallenge("approve", ["key-claw-auth-chose"]);
+    await expect(ownChallenge(c, "approve", ["key-of-this-browser"])).rejects.toMatchObject({ reason: "challenge-not-bound" });
+  });
+
+  it("refuses a challenge for another admin action or target", async () => {
+    const c = await withChallenge("admin", ["DELETE", "/admin/roles#00"]);
+    await expect(ownChallenge(c, "admin", ["POST", "/admin/roles#00"])).rejects.toMatchObject({ reason: "challenge-not-bound" });
+  });
+
+  it("refuses a challenge with no nonce (a random one, as before)", async () => {
+    await expect(ownChallenge({ challenge: "random", credentialIds: [] }, "approve", ["k"])).rejects.toMatchObject({ reason: "challenge-not-bound" });
   });
 });

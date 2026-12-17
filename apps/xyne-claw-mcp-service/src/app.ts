@@ -12,6 +12,9 @@
  *   Spaces       (SPACES_SERVERS) run in this process, never the pool. Either caller may list;
  *                only the data plane may call, and only with its call record (`spaces`), which
  *                claw-auth may never send.
+ *   webfetch     (`mcp-builtin`) runs in this process too, with no credentials. Either caller may
+ *                list; only the data plane may call: the URL is the model's, filled there, and
+ *                the page goes back to it to be sealed.
  */
 import express, { type NextFunction, type Request, type Response } from "express";
 import { errMsg } from "xyne-claw-shared/mcp/errors";
@@ -29,6 +32,8 @@ import { shapeCallResult, ToolResultError, withExtraCitations } from "xyne-claw-
 import { callBitbucketThrottled } from "./bitbucket-throttle.js";
 import { buildConnectorLaunch, connectorCredentials, type ConnectorSpec, type HttpTemplate } from "xyne-claw-shared/mcp/connectors/launch";
 import { callSpacesTool, listSpacesTools, SPACES_SERVERS } from "xyne-claw-shared/mcp/spaces-tools/servers";
+import { callWebfetchTool, listWebfetchTools } from "xyne-claw-shared/mcp/webfetch";
+import { WEBFETCH_SERVER_TYPE } from "xyne-claw-shared/mcp/webfetch-tools";
 import { buildUpstreamBitbucketCitation } from "xyne-claw-mcp-common/connector-tools/bitbucket";
 import { buildUpstreamGrafanaCitation, inlineCitationToken } from "xyne-claw-mcp-common/connector-tools/grafana";
 import { isGrafanaFamilyType } from "xyne-claw-shared/mcp/connector-tools/index";
@@ -266,6 +271,18 @@ export function createMcpServiceApp(
       return send(res, 400, { ok: false, code: "bad-request", error: "spaces is only for the data plane's Spaces calls" });
     }
     const args = (rawArgs as Record<string, unknown> | undefined) ?? {};
+    if (connector.serverType === WEBFETCH_SERVER_TYPE) {
+      if (action === "list") return send(res, 200, { ok: true, result: { tools: listWebfetchTools() } });
+      if (caller !== DATA_PLANE) return send(res, 403, { ok: false, code: "unauthorized", error: "webfetch runs only for the data plane" });
+      try {
+        const result = await callWebfetchTool(tool, args);
+        send(res, 200, { ok: true, result: shapeCallResult(result, { tool, serverType: WEBFETCH_SERVER_TYPE, forwardFiles: false }, () => {}) });
+      } catch {
+        // The error can name the URL: only that it failed.
+        send(res, 502, { ok: false, code: "tool-error", error: `${tool} failed` });
+      }
+      return;
+    }
     const credentials = connectorCredentials(connector);
     let launch: LaunchSpec;
     try {

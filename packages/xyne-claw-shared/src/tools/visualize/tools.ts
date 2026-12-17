@@ -102,7 +102,7 @@ const tableObject: Validator = (data) => {
 };
 
 // Mirrors the renderer registry in
-// dashboard/src/components/DynamicDashboard/ComponentGrid/renderers/index.ts.
+// dashboard/src/components/Charts/renderers/index.ts.
 // DONUT_CHART shares the pie renderer and its data shape. FUNNEL/HEATMAP are
 // intentionally absent — no renderer, no contract.
 const VALIDATOR_BY_VISUAL_TYPE: Record<string, Validator> = {

@@ -26,7 +26,7 @@ import {
   defaultSizeForVisualType,
   nextOpenPosition,
   serializePosition,
-} from '../DynamicDashboard/componentEditor/queryPlanUtils';
+} from '../Charts/gridLayout';
 import { getBarChartPreview } from '../QueryVisualizations/BarChart';
 import { getDataTablePreview } from '../QueryVisualizations/DataTable';
 import { getDonutChartPreview } from '../QueryVisualizations/DonutChart';

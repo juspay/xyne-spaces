@@ -81,6 +81,8 @@ export interface CanvasYjsProviderState {
   connectionStatus: 'offline' | 'connecting' | 'error' | 'handshaking' | 'connected';
   hasLocalChanges: boolean;
   isReadOnly: boolean;
+  /** Edit access from the token; isReadOnly is also true while the socket reconnects. */
+  canEdit: boolean;
   connectionFailed: boolean;
   isReconnecting: boolean;
   reconnect: () => void;
@@ -575,6 +577,7 @@ export function useCanvasYjsProvider(options: CanvasYjsProviderOptions): CanvasY
     connectionStatus,
     hasLocalChanges,
     isReadOnly,
+    canEdit: !!authTokenData && authTokenData.authorization !== 'read-only',
     connectionFailed,
     isReconnecting,
     reconnect,

@@ -11,6 +11,7 @@ import type {
   DeriveFactsInput,
   EncryptBatchItem,
   EncryptedFieldConfig,
+  RequestRules,
   EncryptionProvider,
   FileChunksResult,
   GenerateKeyInput,
@@ -42,11 +43,9 @@ import type {
   OpenCanvasContentKeyInput,
   GrantCanvasKeyToIngressInput,
   CanvasProxyGrant,
-  ApplyCanvasMarkdownInput,
-  BuildCanvasReplyInput,
-  SealedCanvasReply,
-  EncryptCanvasUpdateInput,
-  EncryptCanvasUpdateResult,
+  ComposeCanvasAnswer,
+  ComposeCanvasInput,
+  ComposeCanvasItem,
 } from './types';
 
 function unsupported(operation: string): never {
@@ -68,6 +67,11 @@ const provider: EncryptionProvider = {
   async getEncryptedFieldsConfig(): Promise<Record<string, EncryptedFieldConfig>> {
     if (!config.enc.enableDbEncryption && !config.enc.enableDbDecryption) return {};
     return unsupported('getEncryptedFieldsConfig');
+  },
+
+  // No encryption service here: no manifest gates the typed routes, they run as built.
+  async getRequestRules(): Promise<RequestRules | null> {
+    return null;
   },
 
   async getTransitServerKeys(): Promise<TransitServerKeys> {
@@ -161,7 +165,7 @@ const provider: EncryptionProvider = {
   },
 
   async provisionEntity(_input: ProvisionEntityInput): Promise<void> {
-    if (!config.enc.workspaceProvisionEnabled) return;
+    if (!_input.canvasId && !config.enc.workspaceProvisionEnabled) return;
     return unsupported('provisionEntity');
   },
 
@@ -228,17 +232,8 @@ const provider: EncryptionProvider = {
     return unsupported('grantCanvasKeyToIngress');
   },
 
-  async buildCanvasReply(_input: BuildCanvasReplyInput): Promise<Omit<SealedCanvasReply, 'rawSummary'>> {
-    return unsupported('buildCanvasReply');
-  },
-
-  async applyCanvasMarkdown(_input: ApplyCanvasMarkdownInput): Promise<{ update: string }> {
-    return unsupported('applyCanvasMarkdown');
-  },
-
-  async encryptCanvasUpdate(_input: EncryptCanvasUpdateInput): Promise<EncryptCanvasUpdateResult> {
-    if (!config.ysweet.contentEncryption) return { encrypted: false };
-    return unsupported('encryptCanvasUpdate');
+  async composeCanvas<T extends ComposeCanvasItem>(_input: ComposeCanvasInput<T>): Promise<ComposeCanvasAnswer<T>> {
+    return unsupported('composeCanvas');
   },
 
   async getTransitClientManifest(

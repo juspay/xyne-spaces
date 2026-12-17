@@ -20,7 +20,7 @@ import {
   matchPreset,
   type DateRangeValue,
 } from '@/components/ui/DateRangeFilter/DateRangeFilter';
-import { CHART_TICK_STYLE } from '@/components/DynamicDashboard/ComponentGrid/renderers/constants';
+import { CHART_TICK_STYLE } from '@/components/Charts/renderers/constants';
 import type { MetricDelta } from '@/components/ClawAgents/metrics/formatters';
 import { downloadTextFile } from '@/components/Tickets/TicketTable/ticketTableExport';
 import { cn } from '@/utils/classNames';

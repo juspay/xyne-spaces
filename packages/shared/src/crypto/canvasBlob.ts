@@ -6,10 +6,11 @@ import { fromBase64, toBase64 } from './keyring.js';
 /** envelope. `stateHash`, `contentHash` and `apply` sit outside the AES-GCM data. */
 export type CanvasBlob = {
   _enc: 'v1';
-  keyVersion: number;
+  /** @deprecated always 1 and never read: a canvas key has no versions. Kept because stored blobs carry it. */
+  keyVersion?: number;
   data: string;
   stateHash?: string;
-  /** keyed HMAC of the sealed plaintext; only the browser and claw-auth set it, never Enc. */
+  /** keyed HMAC of the blocks alone (`JSON.stringify(blocks)`): browser and server markdown differ. */
   contentHash?: string;
   apply?: 'markdown';
   /** bumped by every DB write; a write sends the rev it read as `baseRev`. */
@@ -33,7 +34,7 @@ export type CanvasStoredContent = CanvasBlob | CanvasMigratingMarker | CanvasBlo
 export const canvasContentAad = (canvasId: string): string => `canvas-content/v1|${canvasId}`;
 export const canvasAnchorAad = (canvasId: string, threadId: string): string =>
   `canvas-anchor/v1|${canvasId}|${threadId}`;
-/** `id` is the item's index in Enc's canvas/reply answer, stored on the item. */
+/** `id` is the item's index in Enc's call-summary compose answer, stored on the item. */
 export const canvasMarkedAad = (canvasId: string, id: number): string =>
   `canvas-marked/v1|${canvasId}|${id}`;
 
@@ -48,9 +49,11 @@ export const isCanvasChunk = (v: unknown): v is string =>
 export const openCanvasChunk = (keys: CanvasContentKeys, canvasId: string, chunk: string): Promise<string> =>
   openBlob(keys, canvasChunkAad(canvasId), {
     _enc: 'v1',
-    keyVersion: 1,
     data: chunk.slice(CANVAS_CHUNK_PREFIX.length),
   });
+
+// Moved: @xyne/transform (utils/canonicalBlocks), which the compose templates also hash with.
+export { canonicalBlocks } from '@xyne/transform/utils/canonicalBlocks';
 
 export const isEncryptedBlob = (v: unknown): v is CanvasBlob =>
   typeof v === 'object' && v !== null && (v as { _enc?: unknown })._enc === 'v1';
@@ -74,7 +77,7 @@ export async function sealBlob(
   const data = new Uint8Array(12 + ct.length);
   data.set(iv, 0);
   data.set(ct, 12);
-  return { _enc: 'v1', keyVersion: 1, data: toBase64(data) };
+  return { _enc: 'v1', data: toBase64(data) };
 }
 
 export async function openBlob(keys: CanvasContentKeys, aad: string, blob: CanvasBlob): Promise<string> {
@@ -102,7 +105,7 @@ export async function stateHash(doc: Y.Doc): Promise<string> {
   return hex(await crypto.subtle.digest('SHA-256', Y.encodeSnapshot(Y.snapshot(doc)).slice()));
 }
 
-/** plaintext of `canvases.content`. `blocks` is null in a markdown reply (`apply: "markdown"`). */
+/** plaintext of a canvas blob, the head and every version. `blocks` is null in a markdown reply (`apply: "markdown"`). */
 export interface CanvasDbContent {
   v: 1;
   blocks: unknown[] | null;
@@ -112,13 +115,6 @@ export interface CanvasDbContent {
 const plaintextOf = (blocks: unknown[], markdown: string): string =>
   JSON.stringify({ v: 1, blocks, markdown } satisfies CanvasDbContent);
 
-/** the `contentHash` a blob of these blocks gets: same text, same hash. */
-export const canvasContentHash = (
-  keys: CanvasContentKeys,
-  blocks: unknown[],
-  markdown: string,
-): Promise<string> => contentHash(keys, plaintextOf(blocks, markdown));
-
 export async function sealCanvasContent(
   keys: CanvasContentKeys,
   canvasId: string,
@@ -126,10 +122,9 @@ export async function sealCanvasContent(
   markdown: string,
   stateHash?: string,
 ): Promise<CanvasBlob> {
-  const plain = plaintextOf(blocks, markdown);
   const [blob, hash] = await Promise.all([
-    sealBlob(keys, canvasContentAad(canvasId), plain),
-    contentHash(keys, plain),
+    sealBlob(keys, canvasContentAad(canvasId), plaintextOf(blocks, markdown)),
+    contentHash(keys, JSON.stringify(blocks)),
   ]);
   return { ...blob, contentHash: hash, ...(stateHash ? { stateHash } : {}) };
 }
@@ -141,3 +136,4 @@ export async function openCanvasContent(
 ): Promise<CanvasDbContent> {
   return JSON.parse(await openBlob(keys, canvasContentAad(canvasId), blob)) as CanvasDbContent;
 }
+

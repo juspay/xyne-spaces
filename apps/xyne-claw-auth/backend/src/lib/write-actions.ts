@@ -75,7 +75,7 @@ function parseGatewayActionTarget(serverType: string): { serviceName: string; ba
  */
 export interface WriteActionAgentContext {
   /** Claw agent (prisma.agent.id) whose run queued the write. The Spaces-session
-   *  server types (xyne-spaces, xyne-dashboard) act through this agent's
+   *  server types (xyne-spaces) act through this agent's
    *  app token (as its bot); without it they fail closed. */
   clawAgentId?: string | null;
   workspaceId?: string | null;

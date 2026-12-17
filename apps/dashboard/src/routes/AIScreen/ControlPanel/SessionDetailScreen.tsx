@@ -20,13 +20,13 @@ import { SegmentedToggle } from '@/components/ui/SegmentedToggle';
 import { Table, type ColumnDef } from '@/components/ui/Table';
 import { MetricsCard } from '@/components/ClawAgents/metrics/MetricsCard';
 import { Tile } from '@/components/ClawAgents/metrics/MetricsOverview';
-import { ChartTooltip } from '@/components/DynamicDashboard/ComponentGrid/renderers/ChartTooltip';
+import { ChartTooltip } from '@/components/Charts/renderers/ChartTooltip';
 import {
   CHART_GRID_DASH,
   CHART_MARGIN,
   CHART_TOOLTIP_WRAPPER_STYLE,
   CHART_XAXIS_MIN_TICK_GAP,
-} from '@/components/DynamicDashboard/ComponentGrid/renderers/constants';
+} from '@/components/Charts/renderers/constants';
 import { useUsageSession } from '@/hooks/useClawUsage';
 import { ClawApiError } from '@/services/claw/clawRequest';
 import {

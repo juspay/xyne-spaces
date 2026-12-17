@@ -1,5 +1,6 @@
 /**
- * The Spaces MCP servers' tools (xyne-spaces, xyne-dashboard, xyne-spaces-app-tools): listing and
+ * The Spaces MCP servers' tools (xyne-spaces, xyne-spaces-app-tools, and the knowledge base,
+ * which runs only here, in-process): listing and
  * calls, the same whether a stdio server runs them (xyne-claw-mcp-service servers/*) or the MCP
  * service runs them in its own process under the data plane's call record. They only reach the
  * Spaces API and the host relay. The connection comes from the call's environment (call-env.ts):
@@ -11,16 +12,17 @@ import type { LaunchSpec, SpacesCall, SpacesNeeds } from "../protocol.js";
 import { applySpacesCallAuth } from "../spaces-call-auth.js";
 import { runWithSpacesRecord } from "../xyne-spaces-client.js";
 import { appToolsList, callAppTool } from "./app-tools.js";
-import { tools as dashboardTools } from "./xyne-dashboard-tools.js";
+import { callKbTool } from "./knowledge-base/handlers.js";
+import { KB_TOOLS } from "./knowledge-base/tools.js";
 import { tools as spacesTools } from "./xyne-spaces-tools.js";
 
-export type SpacesServerName = "xyne-spaces-server" | "xyne-dashboard-server" | "xyne-spaces-app-tools-server";
+export type SpacesServerName = "xyne-spaces-server" | "xyne-spaces-app-tools-server" | "knowledge-base-server";
 
 /** Connector type → its Spaces server. The MCP service runs these in-process. */
 export const SPACES_SERVERS: Readonly<Record<string, SpacesServerName>> = {
   "xyne-spaces": "xyne-spaces-server",
-  "xyne-dashboard": "xyne-dashboard-server",
   "xyne-spaces-app-tools": "xyne-spaces-app-tools-server",
+  "knowledge-base": "knowledge-base-server",
 };
 
 export interface SpacesToolDescriptor {
@@ -40,10 +42,10 @@ export function listSpacesServerTools(server: SpacesServerName): SpacesToolDescr
   switch (server) {
     case "xyne-spaces-server":
       return spacesTools.map(describe);
-    case "xyne-dashboard-server":
-      return dashboardTools.map(describe);
     case "xyne-spaces-app-tools-server":
       return appToolsList();
+    case "knowledge-base-server":
+      return KB_TOOLS.map(describe);
   }
 }
 
@@ -62,12 +64,10 @@ export async function callSpacesServerTool(server: SpacesServerName, name: strin
       if (authMode === "app" && tool.appHandler) return tool.appHandler(args ?? {}, { userId, authMode });
       return tool.handler(args ?? {}, { userId, authMode });
     }
-    case "xyne-dashboard-server": {
-      const tool = dashboardTools.find((t) => t.name === name);
-      return tool ? tool.handler(args ?? {}, { userId }) : unknownTool(name);
-    }
     case "xyne-spaces-app-tools-server":
       return callAppTool(name, args);
+    case "knowledge-base-server":
+      return callKbTool(name, args ?? {});
   }
 }
 
@@ -82,6 +82,7 @@ const CALL_IDENTITY = [
   "XYNE_SPACES_AUTH_MODE",
   "XYNE_SPACES_HOST_TOKEN",
   "XYNE_USER_ID",
+  "XYNE_KB_SCOPE",
 ] as const;
 
 /**

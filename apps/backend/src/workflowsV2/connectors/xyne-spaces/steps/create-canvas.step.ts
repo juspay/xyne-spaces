@@ -89,7 +89,7 @@ export class CreateCanvasStep extends BaseActionStep<typeof CreateCanvasConfigSc
     });
 
     await keyNewCanvas(canvasId, { workspaceId });
-    if (!(await writeCanvasContent(canvasId, blocks, { markdown }))) {
+    if (!(await writeCanvasContent(canvasId, blocks))) {
       await db.canvas
         .update({ where: { id: canvasId }, data: { isArchived: true } })
         .catch((err) => logger.error(`[CREATE_CANVAS] Archiving canvas ${canvasId} after a failed sync failed:`, err));

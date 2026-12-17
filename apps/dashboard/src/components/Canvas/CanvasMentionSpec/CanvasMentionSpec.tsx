@@ -56,6 +56,8 @@ type MentionConfig = {
     userId: { default: '' };
     username: { default: '' };
     userEmail: { default: '' };
+    // the server's mention spec (blocknote-layout-mentions) has it: same props, same contentHash.
+    userPicture: { default: '' };
     groupId: { default: '' };
     groupName: { default: '' };
   };
@@ -68,6 +70,7 @@ const mentionConfig: MentionConfig = {
     userId: { default: '' },
     username: { default: '' },
     userEmail: { default: '' },
+    userPicture: { default: '' },
     groupId: { default: '' },
     groupName: { default: '' },
   },

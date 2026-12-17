@@ -32,11 +32,20 @@ export function findMutatorRule(
 }
 
 /**
+ * Whether `rule` is a REQUEST rule marked `skipTransform`: the route skips the encryption
+ * service, so its body is sent as it is. MUTATOR rules never skip.
+ */
+export function ruleSkipsTransform(rule: ClientManifestRule): boolean {
+  return rule.type === 'REQUEST' && rule.skipTransform === true;
+}
+
+/**
  * Whether the client encrypts top-level field `key` under `rule`: every field a
  * `plaintextFields` rule does not list, the fields a `fields` rule marks `client: true`.
  * Undefined for a field a `fields` rule does not name.
  */
 export function clientEncryptsField(rule: ClientManifestRule, key: string): boolean | undefined {
+  if (ruleSkipsTransform(rule)) return false;
   if (rule.plaintextFields) return !rule.plaintextFields.includes(key);
   return rule.fields?.[key]?.client;
 }
@@ -44,12 +53,14 @@ export function clientEncryptsField(rule: ClientManifestRule, key: string): bool
 /**
  * Encrypt the top-level keys `clientEncryptsField` says the client encrypts (non-empty strings
  * only). Keys a `fields` rule does not name are left as-is and returned in `unknownKeys`.
+ * A `skipTransform` REQUEST rule returns `body` itself, untouched.
  */
 export async function encryptBodyWithRule(
   body: Record<string, unknown>,
   rule: ClientManifestRule,
   encrypt: FieldEncryptor,
 ): Promise<{ body: Record<string, unknown>; unknownKeys: string[] }> {
+  if (ruleSkipsTransform(rule)) return { body, unknownKeys: [] };
   const result: Record<string, unknown> = {};
   const unknownKeys: string[] = [];
 
@@ -68,13 +79,14 @@ export async function encryptBodyWithRule(
 /**
  * FormData counterpart of encryptBodyWithRule; mutates `formData` with `set`. File/Blob
  * entries are never touched and are not reported as unknown (they are file parts, not
- * body fields).
+ * body fields). A `skipTransform` REQUEST rule leaves `formData` untouched.
  */
 export async function encryptFormDataWithRule(
   formData: FormData,
   rule: ClientManifestRule,
   encrypt: FieldEncryptor,
 ): Promise<{ unknownKeys: string[] }> {
+  if (ruleSkipsTransform(rule)) return { unknownKeys: [] };
   const unknownKeys: string[] = [];
 
   // Snapshot first: `set` while iterating would reorder entries.

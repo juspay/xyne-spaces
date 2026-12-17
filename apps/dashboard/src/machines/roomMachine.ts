@@ -218,6 +218,29 @@ function syncBackgroundEffect(
 export interface VoiceAgentControlState {
   controller: { id: string; name: string } | null;
   request: { requesterId: string; requesterName: string } | null;
+  status?: VoiceAgentStatus;
+}
+
+/**
+ * A voice agent's work, shown on its tile (it never says it): whether it is working and on what,
+ * and `ready` when a result waits for someone to take control and hear it.
+ */
+export interface VoiceAgentStatus {
+  working: boolean;
+  activity: string;
+  ready: boolean;
+}
+
+/** The voice agents' states with one agent's changed; an agent not seen yet starts with nobody in control. */
+function patchVoiceAgent(
+  voiceAgents: Record<string, VoiceAgentControlState>,
+  agent: string,
+  patch: Partial<VoiceAgentControlState>,
+): Record<string, VoiceAgentControlState> {
+  return {
+    ...voiceAgents,
+    [agent]: { controller: null, request: null, ...voiceAgents[agent], ...patch },
+  };
 }
 
 export interface RoomContext {
@@ -430,6 +453,8 @@ export type RoomMachineEvent =
       controller: { id: string; name: string } | null;
     }
   | { type: 'VOICE_AGENT_REQUEST'; agent: string; request: VoiceAgentControlState['request'] }
+  | { type: 'VOICE_AGENT_STATUS'; agent: string; status: VoiceAgentStatus }
+  | { type: 'VOICE_AGENT_LEFT'; agent: string }
   | {
       type: 'VOICE_AGENT_COMMAND';
       agent: string;
@@ -723,6 +748,9 @@ export const roomMachine = setup({
           if (isTranscriptionAgentIdentity(participant.identity)) {
             confirmAgentLeft();
           }
+          if (isVoiceAgentIdentity(participant.identity)) {
+            sendBack({ type: 'VOICE_AGENT_LEFT', agent: participant.identity });
+          }
           playAudio(AUDIO_PATHS.CALL_EXIT);
         });
 
@@ -924,6 +952,19 @@ export const roomMachine = setup({
                     ? { id: data.controller, name: data.controllerName }
                     : null;
                 sendBack({ type: 'VOICE_AGENT_CONTROLLER', agent: voiceAgent, controller });
+              } else if (
+                data.type === 'colleague_status' &&
+                _participant?.identity === voiceAgent
+              ) {
+                sendBack({
+                  type: 'VOICE_AGENT_STATUS',
+                  agent: voiceAgent,
+                  status: {
+                    working: data.working === true,
+                    activity: typeof data.activity === 'string' ? data.activity : '',
+                    ready: data.ready === true,
+                  },
+                });
               } else if (
                 data.type === 'ai_control_request' &&
                 data.requester_id &&
@@ -2706,21 +2747,32 @@ export const roomMachine = setup({
         },
         VOICE_AGENT_CONTROLLER: {
           actions: assign({
-            voiceAgents: ({ context, event }) => ({
-              ...context.voiceAgents,
-              [event.agent]: { controller: event.controller, request: null },
-            }),
+            voiceAgents: ({ context, event }) =>
+              patchVoiceAgent(context.voiceAgents, event.agent, {
+                controller: event.controller,
+                request: null,
+              }),
+          }),
+        },
+        VOICE_AGENT_STATUS: {
+          actions: assign({
+            voiceAgents: ({ context, event }) =>
+              patchVoiceAgent(context.voiceAgents, event.agent, { status: event.status }),
+          }),
+        },
+        // What it showed (who had control, its work) went with it: one that joins again announces its own.
+        VOICE_AGENT_LEFT: {
+          actions: assign({
+            voiceAgents: ({ context, event }) => {
+              const { [event.agent]: _left, ...rest } = context.voiceAgents;
+              return rest;
+            },
           }),
         },
         VOICE_AGENT_REQUEST: {
           actions: assign({
-            voiceAgents: ({ context, event }) => ({
-              ...context.voiceAgents,
-              [event.agent]: {
-                controller: context.voiceAgents[event.agent]?.controller ?? null,
-                request: event.request,
-              },
-            }),
+            voiceAgents: ({ context, event }) =>
+              patchVoiceAgent(context.voiceAgents, event.agent, { request: event.request }),
           }),
         },
         // Sends Xyne AI's control messages, naming the voice agent they're for.
@@ -2765,18 +2817,14 @@ export const roomMachine = setup({
             assign({
               voiceAgents: ({ context, event }) => {
                 const me = context.room?.localParticipant;
-                const current = context.voiceAgents[event.agent] ?? {
-                  controller: null,
-                  request: null,
-                };
                 // Senders don't receive their own data: mirror the request locally.
                 const request =
                   event.command === 'ask' && me
                     ? { requesterId: me.identity, requesterName: me.name || me.identity }
                     : event.command === 'approve' || event.command === 'deny'
                       ? null
-                      : current.request;
-                return { ...context.voiceAgents, [event.agent]: { ...current, request } };
+                      : (context.voiceAgents[event.agent]?.request ?? null);
+                return patchVoiceAgent(context.voiceAgents, event.agent, { request });
               },
             }),
           ],

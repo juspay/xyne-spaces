@@ -277,7 +277,7 @@ function addStructuredCitation(
     return;
   }
   // KB tools (kb-search / kb-read-file / kb-get-chunks / kb-search-within-doc)
-  // attach `url` directly (built via deepLinkForFile in kb-handlers.ts), so the
+  // attach `url` directly (built via deepLinkForFile in xyne-claw-shared spaces-tools/knowledge-base/handlers.ts), so the
   // structured-citation path just forwards it through. Drop the citation when
   // url is missing — happens for collections we don't have full tree metadata
   // for (e.g. workspace-scoped instead of channel-scoped).

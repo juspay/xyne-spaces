@@ -94,6 +94,7 @@ const envSchema = Joi.object({
   MIGRATION_INGEST_CONTROL: Joi.boolean().default(false), // kill-switch: gates the start/stop-ingestion routes (and the dashboard button). Off = ingestion queue can't be toggled.
   MIGRATION_APP_CREATOR_EMAIL: Joi.string().allow('').default(''), // existing user's email to own bot/app rows created during migration (alert/webhook channels)
   GCS_CANVAS_BUCKET_NAME: Joi.string().allow('').default(''),
+  GCS_CANVAS_VERSIONS_BUCKET_NAME: Joi.string().allow('').default(''),
   GCS_DOCS_BUCKET_NAME: Joi.string().allow('').default(''),
   GCS_MAX_FILE_SIZE_MB: Joi.number().default(1024),
   FAKE_GCS_HOST: Joi.string().allow('').default('localhost:4443'),
@@ -396,14 +397,6 @@ const envSchema = Joi.object({
   TEAM_INTELLIGENCE_USER_SECTION_CONCURRENCY: Joi.string().allow('').default(''),
   TEAM_INTELLIGENCE_TEAM_SECTION_CONCURRENCY: Joi.string().allow('').default(''),
   TEAM_INTELLIGENCE_ORG_SECTION_CONCURRENCY: Joi.string().allow('').default(''),
-  // Dynamic Dashboard tunables
-  DASHBOARD_AI_SSE_PING_INTERVAL_MS: Joi.number().default(20000),
-  DASHBOARD_AI_TOP_VALUES_INLINE_LIMIT: Joi.number().default(30),
-  DASHBOARD_QUERY_CACHE_TTL_SEC: Joi.number().default(60),
-  DASHBOARD_QUERY_CACHE_MAX_VALUE_BYTES: Joi.number().default(2 * 1024 * 1024),
-  DASHBOARD_PG_STATEMENT_TIMEOUT_MS: Joi.number().default(60000),
-  DASHBOARD_PG_CONNECTION_TIMEOUT_MS: Joi.number().default(10000),
-  DASHBOARD_CH_REQUEST_TIMEOUT_MS: Joi.number().default(65000),
   LANGFUSE_SECRET_KEY: Joi.string().allow('').default(''),
   LANGFUSE_PUBLIC_KEY: Joi.string().allow('').default(''),
   LANGFUSE_BASE_URL: Joi.string().allow('').default(''),
@@ -551,6 +544,9 @@ const envSchema = Joi.object({
   // How long the encrypted-fields config fetched from the encryption service is
   // cached before a background refresh; the rollout latency of a config change.
   ENCRYPTED_FIELDS_CACHE_TTL_MS: Joi.number().integer().min(1000).default(15 * 60 * 1000),
+  // How long the client manifests' REQUEST rules (which API skips transform-request) are cached
+  // before a background refresh; the rollout latency of a manifest change.
+  REQUEST_RULES_CACHE_TTL_MS: Joi.number().integer().min(1000).default(5 * 60 * 1000),
   ENC_ORG_PROVISION: Joi.boolean().default(false),
   ENC_WORKSPACE_PROVISION: Joi.boolean().default(false),
   SECRETS_VAULT_CACHE_TTL_MS: Joi.number().integer().min(0).default(5 * 60 * 1000),
@@ -807,8 +803,6 @@ const envSchema = Joi.object({
   REDIS_PORT: Joi.number().integer().min(1).max(65535).default(6379),
   REDIS_PASSWORD: Joi.string().allow('').default(''),
   REDIS_TLS: Joi.boolean().default(false),
-  DATA_SOURCE_INGEST_TABLE_LIMIT: Joi.number().integer().positive().default(30),
-  DATA_SOURCE_EDA_CONCURRENCY: Joi.number().integer().min(1).default(4),
   DATA_SOURCE_ALLOW_PRIVATE_HOSTS: Joi.boolean().default(false),
   // 'shadow' records what archive inspection would refuse without blocking it;
   // 'enforce' blocks it. Start in shadow, switch to enforce once the logs are clean.
@@ -866,7 +860,6 @@ const envSchema = Joi.object({
   ENABLE_VESPA_FILE_WORKER: Joi.boolean().empty('').default(false),
   ENABLE_PROACTIVE_NUDGE_WORKER: Joi.boolean().empty('').default(false),
   ENABLE_CALL_VALIDATION_WORKER: Joi.boolean().empty('').default(false),
-  ENABLE_DATA_SOURCE_INGESTION_WORKER: Joi.boolean().empty('').default(false),
   ENABLE_NOTIFICATION_PRODUCER: Joi.boolean().empty('').default(false),
   GMAIL_WATCH_RENEWAL_CRON: Joi.string().empty('').default('0 3 * * *'),
   CALENDAR_RENEWAL_CRON: Joi.string().empty('').default('0 2 * * *'),
@@ -1098,6 +1091,7 @@ export const config = {
     bucketName: envVars.GCS_BUCKET_NAME,
     migrationBucketName: envVars.MIGRATION_GCS_BUCKET,
     canvasBucketName: envVars.GCS_CANVAS_BUCKET_NAME,
+    canvasVersionsBucketName: envVars.GCS_CANVAS_VERSIONS_BUCKET_NAME as string,
     docsBucketName: envVars.GCS_DOCS_BUCKET_NAME,
     sessionRecordingBucketName: envVars.GCS_SESSION_RECORDING_BUCKET_NAME,
     maxFileSizeMB: envVars.GCS_MAX_FILE_SIZE_MB,
@@ -1303,15 +1297,6 @@ export const config = {
     imageGenerationEndpoint: envVars.IMAGE_GENERATION_ENDPOINT,
     imageGenerationModel: envVars.IMAGE_GENERATION_MODEL,
     documentOutlineEnabled: envVars.DOCUMENT_OUTLINE_ENABLED,
-  },
-  dashboard: {
-    aiSsePingIntervalMs: envVars.DASHBOARD_AI_SSE_PING_INTERVAL_MS,
-    aiTopValuesInlineLimit: envVars.DASHBOARD_AI_TOP_VALUES_INLINE_LIMIT,
-    queryCacheTtlSec: envVars.DASHBOARD_QUERY_CACHE_TTL_SEC,
-    queryCacheMaxValueBytes: envVars.DASHBOARD_QUERY_CACHE_MAX_VALUE_BYTES,
-    pgStatementTimeoutMs: envVars.DASHBOARD_PG_STATEMENT_TIMEOUT_MS,
-    pgConnectionTimeoutMs: envVars.DASHBOARD_PG_CONNECTION_TIMEOUT_MS,
-    chRequestTimeoutMs: envVars.DASHBOARD_CH_REQUEST_TIMEOUT_MS,
   },
   messageClassifier: {
     url: envVars.MESSAGE_CLASSIFIER_URL,
@@ -1532,6 +1517,7 @@ export const config = {
     enableStorageDecryption: envVars.ENABLE_STORAGE_DECRYPTION as boolean,
     storageFileChunkSize: envVars.STORAGE_FILE_CHUNK_SIZE as number,
     encryptedFieldsCacheTtlMs: envVars.ENCRYPTED_FIELDS_CACHE_TTL_MS as number,
+    requestRulesCacheTtlMs: envVars.REQUEST_RULES_CACHE_TTL_MS as number,
     orgProvisionEnabled: envVars.ENC_ORG_PROVISION as boolean,
     workspaceProvisionEnabled: envVars.ENC_WORKSPACE_PROVISION as boolean,
   },
@@ -1736,8 +1722,6 @@ export const config = {
     tls: envVars.REDIS_TLS as boolean,
   },
   dataSource: {
-    ingestTableLimit: envVars.DATA_SOURCE_INGEST_TABLE_LIMIT as number,
-    edaConcurrency: envVars.DATA_SOURCE_EDA_CONCURRENCY as number,
     allowPrivateHosts: envVars.DATA_SOURCE_ALLOW_PRIVATE_HOSTS as boolean,
   },
   uploads: {
@@ -1790,7 +1774,6 @@ export const config = {
   vespaFileWorkerEnabled: envVars.ENABLE_VESPA_FILE_WORKER as boolean,
   proactiveNudgeWorkerEnabled: envVars.ENABLE_PROACTIVE_NUDGE_WORKER as boolean,
   callValidationWorkerEnabled: envVars.ENABLE_CALL_VALIDATION_WORKER as boolean,
-  dataSourceIngestionWorkerEnabled: envVars.ENABLE_DATA_SOURCE_INGESTION_WORKER as boolean,
   notificationProducerEnabled: envVars.ENABLE_NOTIFICATION_PRODUCER as boolean,
   cron: {
     gmailWatchRenewal: envVars.GMAIL_WATCH_RENEWAL_CRON as string,

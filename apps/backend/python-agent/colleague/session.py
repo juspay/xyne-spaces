@@ -5,6 +5,8 @@ Who talks to it is Xyne AI's control protocol (ai/session_manager.py, dashboard 
 VOICE_AGENT_*), answering only messages whose `agent` is this colleague's identity:
   from people:  ai_voice_toggle {enabled}, ai_control_request, ai_control_transfer {new_controller_*}
   from us:      ai_controller_changed {controller, controllerName}
+                colleague_status {working, activity, ready}: its work, shown on its tile, never said. `ready`
+                is a result waiting for someone to take control (ai_voice_toggle) to hear it.
 Asking for control while someone has it is between the dashboards (they show the controller the
 request); the controller approving it sends ai_control_transfer.
 
@@ -50,7 +52,9 @@ class ColleagueSession:
         self.listen_task: Optional[asyncio.Task] = None
         self.play_generation = 0
         self.play_buffer = b""
-        self.conductor = Conductor(ctx.room.name, memory, backend, ming_url, ming_model, ming_voice, self._play)
+        self.conductor = Conductor(ctx.room.name, memory, backend, ming_url, ming_model, ming_voice, self._play,
+                                   self._on_status)
+        self.status: dict = self.conductor.status()
 
     @property
     def identity(self) -> str:
@@ -117,15 +121,28 @@ class ColleagueSession:
         self.controller = person
         logger.info(f"colleague_controller | {'set' if person else 'cleared'}")
         self._subscribe(person.identity if person else None)
+        self.conductor.on_controller(person, previous)
         self._announce()
         if person is None:
             self._interrupt()
-        asyncio.ensure_future(self.conductor.on_controller(person, previous))
 
     def _announce(self, to: Optional[List[str]] = None) -> None:
         body = json.dumps({"type": "ai_controller_changed",
                            "controller": self.controller.identity if self.controller else None,
                            "controllerName": self.controller.name if self.controller else None})
+        self._publish(body, to)
+        if to:   # someone who just joined; everyone else has had it as it changed
+            self._send_status(to)
+
+    def _on_status(self, status: dict) -> None:
+        if status != self.status:
+            self.status = status
+            self._send_status()
+
+    def _send_status(self, to: Optional[List[str]] = None) -> None:
+        self._publish(json.dumps({"type": "colleague_status", **self.status}), to)
+
+    def _publish(self, body: str, to: Optional[List[str]] = None) -> None:
         asyncio.ensure_future(self.room.local_participant.publish_data(
             body.encode(), reliable=True, destination_identities=to or []))
 

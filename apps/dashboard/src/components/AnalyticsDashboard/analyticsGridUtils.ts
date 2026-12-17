@@ -1,12 +1,12 @@
 import type { Layout, LayoutItem } from 'react-grid-layout';
-import { MIN_TILE_H, MIN_TILE_W } from '../DynamicDashboard/ComponentGrid/constants';
+import { MIN_TILE_H, MIN_TILE_W } from '../Charts/gridConstants';
 import {
   defaultSizeForVisualType,
   nextOpenPosition,
   parsePosition,
   serializePosition,
   type GridPosition,
-} from '../DynamicDashboard/componentEditor/queryPlanUtils';
+} from '../Charts/gridLayout';
 
 export interface QueryGridEntry {
   id: string;

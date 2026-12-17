@@ -1,6 +1,6 @@
 {
   "compilerOptions": {
-    "types": ["express", "jsonwebtoken", "multer", "node", "pdfkit", "turndown"],
+    "types": ["express", "jsonwebtoken", "multer", "node", "pdfkit"],
     "target": "ES2022",
     "module": "NodeNext",
     "moduleResolution": "NodeNext",

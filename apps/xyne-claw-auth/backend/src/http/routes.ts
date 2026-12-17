@@ -26,7 +26,8 @@ import { spacesRouter } from "../routes/spaces.js";
 import { toolsRouter } from "../routes/tools.js";
 import { researchAgentRouter } from "../routes/research-agent.js";
 import { skillsInternalRouter, skillsRouter } from "../routes/skills.js";
-import { gatewayRegistryUiRouter } from "../routes/gateway-registry-ui.js";
+// gateway: off until its JWT key and service URLs move behind the data plane.
+// import { gatewayRegistryUiRouter } from "../routes/gateway-registry-ui.js";
 import { knowledgeBaseRouter } from "../routes/knowledge-base.js";
 import subagentsRouter from "../routes/subagents.js";
 import loopCommandsRouter from "../routes/loop-commands.js";
@@ -104,7 +105,8 @@ import { evalsRouter } from "../routes/evals/index.js";
 import { searchEvalsRouter } from "../routes/search-evals/index.js";
 import { entityExtractionRouter } from "../routes/entity-extraction.js";
 import { slackRouter } from "../surfaces/slack/routes/index.js";
-import { mcpGatewayRouter } from "../mcpgateway/index.js";
+// gateway: off until its JWT key and service URLs move behind the data plane.
+// import { mcpGatewayRouter } from "../mcpgateway/index.js";
 import { requireAuth, requireUserAuth } from "../middleware/require-auth.js";
 import { requireClawAdmin, requireSearchEvalAccess } from "../middleware/agent-acl.js";
 import { apiLimiter, sampleClientIp, isUnlimitedSpacesCall } from "../middleware/rate-limiters.js";
@@ -184,7 +186,8 @@ function mountCoreApi(app: Express): void {
   // Session-authed UI surface over the MCP Gateway registry (the gateway's own
   // registration key stays server-side; see routes/gateway-registry-ui.ts). Distinct
   // from the `${BASE}/gateway` router below, which external services call.
-  app.use(`${BASE}/gateway-registry`, requireAuth, gatewayRegistryUiRouter);
+  // gateway: off until its JWT key and service URLs move behind the data plane.
+  // app.use(`${BASE}/gateway-registry`, requireAuth, gatewayRegistryUiRouter);
   app.use(`${BASE}/knowledge-base`, requireAuth, knowledgeBaseRouter);
   app.use(`${BASE}/subagents`, requireAuth, subagentsRouter);
   app.use(`${BASE}/loop-commands`, requireAuth, loopCommandsRouter);
@@ -368,7 +371,8 @@ function mountGatewayAndErrors(app: Express): void {
   // NOT behind requireAuth: gateway
   // routes authenticate per-route with gatewayTenantAuth + gatewayRegistrationAuth
   // (mcpgateway/middleware/gateway-auth.ts) against the registration API key.
-  app.use(`${BASE}/gateway`, mcpGatewayRouter);
+  // gateway: off until its JWT key and service URLs move behind the data plane.
+  // app.use(`${BASE}/gateway`, mcpGatewayRouter);
   app.use(errorMiddleware);
 }
 

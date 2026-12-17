@@ -49,7 +49,7 @@ export interface McpCallResult {
   readonly attachments?: ReadonlyArray<{ fileName: string; mimeType: string; data: string }>;
   /**
    * Optional debug metadata lifted from the MCP `_meta.debug` field. Currently
-   * populated by `kb-search` and `spaces-search` with the Vespa YQL + bound
+   * populated by `spaces-search` with the Vespa YQL + bound
    * params that produced the response. Travels alongside `content` — claw
    * never includes it in the LLM-visible tool result, just stashes via
    * takeDebug() and pins on the persisted ToolInvocation row.

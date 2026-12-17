@@ -46,11 +46,6 @@ def started(label: str) -> str:
             "results, and don't say how long it will take.")
 
 
-def still_working(request: str, label: str) -> str:
-    return (f'You are still working on "{clip(request, 160)}"; right now: {label}. Say so in a few words, and that they '
-            "can tell you to stop. Don't say it is done.")
-
-
 def failed(reason: str) -> str:
     """What Xyne Colleague is told to say when its work did not work out."""
     return (f"That didn't work: {reason.rstrip('.!?')}. Say so in one plain sentence, then offer one next step as a "

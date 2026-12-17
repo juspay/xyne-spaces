@@ -483,8 +483,9 @@ export type RouteNames = { readonly of: (contract: AnyRouteContract) => string |
  * Each route's name: its path in the API tree, `tickets.bulkTags` for `api.tickets.bulkTags`.
  * Unique by construction, unlike `<METHOD> <path>`, which two routes can both match
  * (`POST /tickets/bulk-tags` and `POST /tickets/:ticketId`). The manifest rules name a route by it.
+ * `prefix` keeps another table's names apart (`internalApi.` for the internal API).
  */
-export function defineRouteNames(api: RouteTable): RouteNames {
+export function defineRouteNames(api: RouteTable, prefix = ''): RouteNames {
   const byContract = new Map<AnyRouteContract, string>();
   const walk = (table: object, prefix: string): void => {
     for (const [name, value] of Object.entries(table)) {
@@ -492,7 +493,7 @@ export function defineRouteNames(api: RouteTable): RouteNames {
       else if (value && typeof value === 'object') walk(value, `${prefix}${name}.`);
     }
   };
-  walk(api, '');
+  walk(api, prefix);
   return { of: (contract) => byContract.get(contract) };
 }
 

@@ -18,7 +18,6 @@ import {
 } from '@/services/transcriptService';
 import type { SummaryModelType } from '@/services/callLlmRetry';
 import { isGatewayLlmEnabled } from '@/services/callAi/gatewayLlm';
-import { runWithDekPassthrough } from '@/services/encryption';
 import {
   callDocumentService,
   INITIAL_DETAILED_SUMMARY_CANVAS_VERSION,
@@ -378,7 +377,7 @@ class NoteTakerTranscriptService {
       logger.error(`[${callId}] ai_summary_skipped`, { reason: 'generation_failed', path: 'note_taker' });
     } else {
       try {
-        await runWithDekPassthrough(() => repositories.calls.update(call.id, data));
+        await repositories.calls.update(call.id, data);
         logger.info(`[${callId}] call_record_updated`, {
           fields_updated: Object.keys(data).join(','),
           path: 'note_taker',

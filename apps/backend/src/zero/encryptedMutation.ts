@@ -14,7 +14,7 @@ import {
 import { isCiphertextValue } from '@xyne/shared';
 import type { DerivedFacts, FieldDerived, MutatorName, RequestContract } from '@xyne/spec';
 import { config } from '@/config/env';
-import { getEncryptionProvider, runWithDekPassthrough } from '@/services/encryption';
+import { getEncryptionProvider } from '@/services/encryption';
 import type { TransitCaller } from '@/services/encryption';
 import { getCryptoOperations } from '@/services/otel/cryptoMetrics';
 import { measureEncTransform, recordEncTransformRefused, recordEncTransformSkipped } from '@/services/otel/transformRequestMetrics';
@@ -32,8 +32,7 @@ import { recordContractApplied, recordFactsDerived, recordFactsError, recordUnre
  *   sent the args its rule does not list as transit ciphertext. The encryption service turns them
  *   into workspace-DEK ciphertext and extracts the facts, after checking the args against the
  *   rule (no rule is refused). The answer is then checked against the contract
- *   (assertArgsMatchContract). The mutator runs under DEK passthrough, so the ciphertext is stored
- *   as it is.
+ *   (assertArgsMatchContract). The Prisma extension stores ciphertext as it is.
  * - Off: the args are plaintext. The same extractors run here; the Prisma extension encrypts the
  *   plaintext at rest on write.
  *
@@ -71,7 +70,7 @@ function containsCiphertext(value: unknown): boolean {
  * - ciphertext in a field the contract keeps plaintext: the rule's plaintext list misses the field
  *   (a new non-sensitive field nobody listed), so the client encrypted it;
  * - plaintext in an `unreadableString()` field: the rule lists a sensitive field as plaintext, and
- *   the value would be stored as plaintext under DEK passthrough.
+ *   the value would be stored as plaintext.
  *
  * Only for args the encryption service transformed: with client encryption off the args are
  * plaintext throughout and are encrypted at rest on write. Empty strings are never encrypted.
@@ -100,10 +99,9 @@ function assertArgsMatchContract(name: MutatorName, contract: RequestContract, a
 export type MutationEncryptionContext = TransitCaller;
 
 /**
- * Each prepared mutation's outcome: the facts to run with and whether its fields are now
- * workspace-DEK ciphertext (run under DEK passthrough), or why it is refused.
+ * Each prepared mutation's outcome: the facts to run with, or why it is refused.
  */
-export type PreparedMutations = Map<string, { derived?: DerivedFacts; dekPassthrough?: boolean; error?: Error }>;
+export type PreparedMutations = Map<string, { derived?: DerivedFacts; error?: Error }>;
 
 /** The facts of the running mutation, set by runEncryptedMutation and handed to the mutator as `facts`. */
 const mutationDerivedContext = new AsyncLocalStorage<DerivedFacts | undefined>();
@@ -322,7 +320,7 @@ export async function prepareEncryptedMutations(
           const { body: transformed, derived } = await transformMutationArgs(name, plain, enc, workspaceId);
           logDerivedFacts(name, 'encryption-service', derived);
           recordFactsDerived({ mutator: name, side: 'args', source: 'enc-rust', columns: fieldsWithFacts(derived) });
-          prepared.set(key, { derived, dekPassthrough: true });
+          prepared.set(key, { derived });
           set({ ...transformed, [PREPARED_ARG]: key });
         } catch (error) {
           recordFactsError({ mutator: name, side: 'args', source: 'enc-rust' });
@@ -360,7 +358,7 @@ export async function prepareEncryptedMutations(
       if (derived) {
         getCryptoOperations().add(1, { operation: 'derive_mutation_local', status: 'ok' });
         logDerivedFacts(name, 'local', derived);
-        prepared.set(key, { derived, dekPassthrough: false });
+        prepared.set(key, { derived });
         set({ ...plain, [PREPARED_ARG]: key });
       } else {
         set(plain);
@@ -372,8 +370,8 @@ export async function prepareEncryptedMutations(
 
 /**
  * Inside the mutation's transaction: runs `run` with the args prepareEncryptedMutations
- * transformed and their facts (DEK passthrough on), or with plaintext args and the facts derived
- * here (passthrough off), or throws its refusal. Args it did not tag run as sent.
+ * transformed and their facts, or with plaintext args and the facts derived here, or throws its
+ * refusal. Args it did not tag run as sent.
  */
 export async function runEncryptedMutation<T>(
   args: unknown,
@@ -391,5 +389,5 @@ export async function runEncryptedMutation<T>(
   if (outcome.error) throw outcome.error;
   const derived = outcome.derived;
   const withDerived = () => mutationDerivedContext.run(derived, () => run(body, derived));
-  return outcome.dekPassthrough ? runWithDekPassthrough(withDerived) : withDerived();
+  return withDerived();
 }

@@ -34,6 +34,7 @@ import { canvasRefToken, newCanvasRefNonce } from '@/utils/canvasRef';
 import { withServerEditor } from '@/utils/serverBlockNoteEditor';
 import { ysweetUpdateDoc } from '@/utils/ysweetUtils';
 import { getCanvasUrl, findExistingDetailedSummaryCanvas } from '@/services/canvasService';
+import { dropCanvasVersionObjects } from '@/services/canvasMigration/sweep';
 import { logDetailedSummaryFailed } from '@/services/detailedSummaryFailureLog';
 import { CanvasSideEffectHandler } from '@/zero/side-effects/tables/canvas-handler';
 import { vespaQueue } from '@/queues/vespaQueue';
@@ -1827,7 +1828,7 @@ MANDATORY OUTPUT CONTRACT:
       // Initialize Y-Sweet for collaborative editing
       const ysweetInitialized = options.keyOnly
         ? await createCanvasContentKey(canvasId, workspaceId)
-        : await writeCanvasContent(canvasId, sanitizedContent as unknown as BlockNoteBlock[], { markdown: markdownSummary });
+        : await writeCanvasContent(canvasId, sanitizedContent as unknown as BlockNoteBlock[]);
       if (!ysweetInitialized) {
         logger.warn(`[CallDocumentService] Y-Sweet init failed for detailed summary canvas ${canvasId}`);
       }
@@ -1895,7 +1896,7 @@ MANDATORY OUTPUT CONTRACT:
       // DB version/metadata — return null so the caller reports the failure
       // instead of leaving a canvas whose recorded version doesn't match its
       // (unchanged) content.
-      const ysweetSynced = await writeCanvasContent(canvasId, sanitizedContent as unknown as BlockNoteBlock[], { markdown: markdownSummary });
+      const ysweetSynced = await writeCanvasContent(canvasId, sanitizedContent as unknown as BlockNoteBlock[]);
       if (!ysweetSynced) {
         logger.error(`[CallDocumentService] Y-Sweet sync failed for canvas ${canvasId}; aborting update`);
         return null;
@@ -1968,7 +1969,7 @@ MANDATORY OUTPUT CONTRACT:
 
       // Y-Sweet is the source of truth; write the authoritative content first and
       // bail out if it fails rather than reporting a success that never landed.
-      const ysweetSynced = await writeCanvasContent(canvasId, sanitizedContent as unknown as BlockNoteBlock[], { markdown: markdownSummary });
+      const ysweetSynced = await writeCanvasContent(canvasId, sanitizedContent as unknown as BlockNoteBlock[]);
       if (!ysweetSynced) {
         logger.error(`[CallDocumentService] Final Y-Sweet sync failed for canvas ${canvasId}`);
         return false;
@@ -2044,7 +2045,6 @@ MANDATORY OUTPUT CONTRACT:
       return Boolean(await writeCanvasContent(
         canvasId,
         sanitizeBlockNoteContent(blocks) as unknown as BlockNoteBlock[],
-        { markdown: markdownSummary },
       ));
     } catch (error) {
       logger.error(
@@ -2453,6 +2453,7 @@ A comprehensive detailed summary has been generated from this call.
         prisma.canvasUserStatus.deleteMany({ where: { canvasId } }),
         prisma.canvas.deleteMany({ where: { id: canvasId } }),
       ]);
+      await dropCanvasVersionObjects([canvasId]);
     } catch (error) {
       logger.error('[CallDocumentService] Cleanup: failed to delete canvas database rows:', error);
     }
@@ -2600,7 +2601,7 @@ A comprehensive detailed summary has been generated from this call.
   }
 
   /**
-   * whether a summary run goes through Enc `canvas/reply`: the gateway is on and the summary
+   * whether a summary run goes through Enc's call-summary compose: the gateway is on and the summary
    * canvas has a key (an existing blob, or a new canvas while CANVAS_CONTENT_ENCRYPTION_ENABLED).
    */
   async sealsSummary(existingCanvasId: string | undefined): Promise<boolean> {
@@ -2641,7 +2642,7 @@ A comprehensive detailed summary has been generated from this call.
         userId: p.userId, username: p.username, userEmail: p.userEmail, userPicture: p.userPicture ?? '',
       })),
     };
-    return { canvasId, workspaceId, compose: { template: 'callSummary', inputs } };
+    return { canvasId, workspaceId, compose: { template: 'canvasSealedCallSummary', inputs } };
   }
 
   /**

@@ -1,7 +1,9 @@
 import { Type } from "@sinclair/typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { Attachment } from "./agent.js";
-import type { SealedJson } from "xyne-claw-shared";
+import { judgeWebEgressOnly, type SealedJson } from "xyne-claw-shared";
+import { WEBFETCH_SERVER_TYPE } from "xyne-claw-shared/mcp/webfetch-tools";
+import { judgeWebEgressInRun } from "./xor-decide.js";
 import { SERVER } from "./config.js";
 import { dataPlaneResultText, TOOL_RESULT_INLINE_CAP_BYTES, TOOL_RESULT_PREVIEW_BYTES } from "./tool-output.js";
 import { callTool, requireRun, sealArgsFor, ToolCallRefused, type ToolCallResult } from "./data-plane.js";
@@ -419,6 +421,12 @@ export async function loadMcpToolsForUser(
             }
           }
           callParams = applyTrustedMcpBindings(callParams, trustedBindings);
+          // Webfetch's URL is the model's argument, sealed: Jev judges it through the data plane,
+          // which fills it. The patterns run where the URL is filled (the MCP service).
+          if (server.serverType === WEBFETCH_SERVER_TYPE && typeof callParams["url"] === "string") {
+            const refused = await judgeWebEgressOnly({ kind: "url", texts: [callParams["url"]], judge: judgeWebEgressInRun });
+            if (refused) return { content: [{ type: "text" as const, text: `Error: ${refused}` }], details: {} };
+          }
           // The call runs at the data plane (claw-auth takes /mcp/call only from there): the
           // result comes back as references, never as text.
           const run = requireRun();

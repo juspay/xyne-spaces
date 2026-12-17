@@ -6241,7 +6241,6 @@ export const mutators = defineMutators({
           folderId,
           projectId,
           visibility,
-          content,
           timestamp,
           participantId,
           connectId,
@@ -6265,8 +6264,8 @@ export const mutators = defineMutators({
           workspaceId: ctx.workspaceId,
           id,
           title,
-          // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-          content: content || [],
+          // the server writes the content to Y-Sweet and stores what that returns.
+          content: [],
           channelId: resolvedChannelId,
           folderId,
           projectId: resolvedProjectId,
@@ -6274,7 +6273,7 @@ export const mutators = defineMutators({
           visibility: visibility || CanvasVisibility.PRIVATE,
           isTemplate: false,
           isArchived: false,
-          isCollaborative: false,
+          isCollaborative: true,
           docType: DocType.Canvas,
           lastEditedBy: ctx.userID,
           lastEditedAt: now,
@@ -7318,6 +7317,19 @@ export const mutators = defineMutators({
         }
         // A replay (Zero rebase, push retry) finds its own blob: no-op, never blob over blob.
         if (isCanvasBlob(version.content)) return;
+        // the unique (canvasId, contentHash) key: a version whose content another version already
+        // holds is dropped. Same keyed hash = same blocks, so nothing is lost.
+        const holder = await tx.run(
+          zql.canvas_versions
+            .where('canvasId', version.canvasId)
+            .where('contentHash', contentHash)
+            .where('id', '!=', id)
+            .one(),
+        );
+        if (holder) {
+          await tx.mutate.canvas_versions.delete({ id });
+          return;
+        }
         await tx.mutate.canvas_versions.update({ id, content, contentHash, updatedAt: timestamp });
       },
     ),

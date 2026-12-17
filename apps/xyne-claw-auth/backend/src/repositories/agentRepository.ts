@@ -307,7 +307,7 @@ export const agentRepository = {
 
       // KB grants. Safe to copy verbatim: stored grants are only ever an
       // ALLOW-LIST, intersected at runtime with the tree spaces returns for the
-      // CALLING user (kb-handlers.ts fileAllowed/collectionAllowed), so a grant
+      // CALLING user (xyne-claw-shared spaces-tools/knowledge-base/handlers.ts fileAllowed/collectionAllowed), so a grant
       // can never widen what the clone's owner may read — only narrow it.
       if (source.collections.length > 0) {
         await tx.agentCollection.createMany({

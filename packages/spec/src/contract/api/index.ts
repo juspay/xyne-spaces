@@ -44,8 +44,6 @@ import { searchFeedback } from './search-feedback/index.js';
 import { email } from './email/index.js';
 import { tags } from './tags/index.js';
 import { automations } from './automations/index.js';
-import { dashboard } from './dashboard/index.js';
-import { dashboards } from './dashboards/index.js';
 import { csat } from './csat/index.js';
 import { drive } from './drive/index.js';
 import { userContacts } from './user-contacts/index.js';
@@ -146,8 +144,6 @@ export const api = route('', {
   email,
   tags,
   automations,
-  dashboard,
-  dashboards,
   csat,
   drive,
   userContacts,
@@ -392,8 +388,6 @@ export const auth = defineAuth(api, {
     webhook: 'session',
     issueWebhook: 'session',
   },
-  dashboard: { claw: 'app', datasource: 'session', query: 'session', ai: 'session' },
-  dashboards: 'session',
   csat: {
     form: 'public',
     record: 'public',
@@ -622,6 +616,8 @@ export const auth = defineAuth(api, {
     addLabels: 'session',
     removeLabels: 'session',
     mentions: 'session',
+    saveVersion: 'session',
+    versionContent: 'session',
     markdown: 'session',
     updateMarkdown: 'session',
     upload: 'session',

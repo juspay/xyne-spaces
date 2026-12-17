@@ -187,8 +187,8 @@ module.exports = {
       },
     },
     {
-      // Zero's own upstream connection, and the dynamic-dashboard connectors (customer databases).
-      files: ['src/zero/server.ts', 'src/services/dynamicDashboard/dataSource/connectors/**/*.ts'],
+      // Zero's own upstream connection.
+      files: ['src/zero/server.ts'],
       rules: {
         'no-restricted-imports': ['error', { paths: [...GCS_IMPORT_PATHS, ...REVEAL_IMPORT_PATHS, ...TRANSFORM_IMPORT_PATHS, ...DB_TYPE_IMPORT_PATHS], patterns: [...GCS_IMPORT_PATTERNS, ...REVEAL_IMPORT_PATTERNS] }],
       },

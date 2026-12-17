@@ -536,7 +536,7 @@ async function resolveCanvasViewIds(canvasDocIds: string[]): Promise<Map<string,
  * across all versions of the file) → collectionItem.id (the Postgres cuid
  * the FE's KB file-viewer route, downloads, and picker all key on). The two
  * ids are NOT interchangeable — see the identical translation map built in
- * claw-auth's kb-handlers.ts (`vespaDocIdToItemId`) for the same reason.
+ * knowledge-base/handlers.ts (`vespaDocIdToItemId`) for the same reason.
  * Without this, a COLLECTIONS citation's `collectionItemId`/url would carry
  * the Vespa docId straight through and 404 (or resolve to nothing) on the FE.
  */

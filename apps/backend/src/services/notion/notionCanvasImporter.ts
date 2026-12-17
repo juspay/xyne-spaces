@@ -577,7 +577,7 @@ export async function importNotionTree(root: string, target: NotionImportTarget,
         continue;
       }
       // `blocks` now carries the comment highlights (marked by importComments). Written to Y-Sweet and the DB JSON.
-      const ysweetOk = await writeCanvasContent(canvasId, blocks as unknown as BlockNoteBlock[], { markdown });
+      const ysweetOk = await writeCanvasContent(canvasId, blocks as unknown as BlockNoteBlock[]);
       if (!ysweetOk) summary.warnings.push(`Canvas content write failed for "${node.title}" (the editor may show it empty)`);
 
       await vespaQueue

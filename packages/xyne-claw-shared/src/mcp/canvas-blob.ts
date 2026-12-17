@@ -5,7 +5,7 @@
  */
 
 /** A sealed canvas body (`canvases.content` when the canvas has a key). */
-export type CanvasBlob = { _enc: "v1"; keyVersion: number; data: string; rev?: number };
+export type CanvasBlob = { _enc: "v1"; keyVersion?: number; data: string; rev?: number };
 
 /** What `canvases.content` holds: sealed, migrating, or plain BlockNote blocks. */
 export type CanvasStoredContent = CanvasBlob | { _migrating: "v1"; legacy: unknown[]; rev?: number } | unknown[];

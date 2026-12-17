@@ -10,6 +10,7 @@ import type { ReplyCanvas, SealedCanvasReply } from '@/services/encryption';
 import type { CanvasRefs } from '@/utils/canvasRef';
 import { logger } from '@/utils/logger';
 import { measureEncTransform } from '@/services/otel/transformRequestMetrics';
+import { ysweetGetAsUpdate } from '@/utils/ysweetUtils';
 
 /**
  * Call AI through the egress transit proxy (TRANSIT_PROXY_ENABLED), so the reply is never plaintext here: the
@@ -150,11 +151,19 @@ export async function runLlmOnGatewayForCanvas(task: GatewayLlmTask & { replyCan
     throw run.fail('gateway_response', 'Reply is not a sealed canvas', { canvasId: task.replyCanvas.canvasId });
   }
   let answer: Omit<SealedCanvasReply, 'rawSummary'>;
+  const { workspaceId, canvasId, compose: { inputs } } = task.replyCanvas;
   try {
+    // without the live doc the summary still seals; an editor's browser applies it.
+    const doc = await ysweetGetAsUpdate(canvasId).then(
+      s => Buffer.from(s).toString('base64'),
+      (error: unknown) => void logger.warn('[gateway-llm] summary canvas without its live doc', { canvasId, error: errorMessage(error) }),
+    );
     // the proxy sealed the reply under the canvas key; only Enc opens it and calls the transformer.
-    answer = await getEncryptionProvider().buildCanvasReply({
-      ...task.replyCanvas,
-      reply: delivered.rawSummary as SealedCanvasReply['rawSummary'],
+    answer = await getEncryptionProvider().composeCanvas({
+      workspaceId,
+      canvasId,
+      template: 'canvasSealedCallSummary',
+      inputs: { ...inputs, reply: delivered.rawSummary as SealedCanvasReply['rawSummary'], ...(doc ? { doc } : {}) },
     });
   } catch (error) {
     throw run.fail('canvas_reply', errorMessage(error), { canvasId: task.replyCanvas.canvasId });

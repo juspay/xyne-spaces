@@ -65,6 +65,7 @@ export {
   findRequestRule,
   findMutatorRule,
   clientEncryptsField,
+  ruleSkipsTransform,
   encryptBodyWithRule,
   encryptFormDataWithRule,
 } from './manifest-encrypt.js';
