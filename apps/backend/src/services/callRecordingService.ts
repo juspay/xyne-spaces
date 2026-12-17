@@ -203,7 +203,7 @@ class CallRecordingService {
   }
 
   private async startEgress(
-    call: DbCall,
+    call: Call,
     recordingType: RecordingType,
     paths: { filenamePrefix: string; playlistPath: string },
   ): Promise<string> {

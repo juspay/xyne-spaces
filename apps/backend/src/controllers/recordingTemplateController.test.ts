@@ -25,6 +25,9 @@ jest.mock('@/services/callEncryptionService', () => ({
 jest.mock('@/services/encryption', () => ({
   getEncryptionProvider: () => ({ sealRecordingStorageKey }),
 }));
+jest.mock('@/services/callRecordingService', () => ({
+  callRecordingService: { handleEgressEnded: jest.fn() },
+}));
 jest.mock('@/utils/logger', () => ({
   logger: { info: jest.fn(), error: jest.fn(), debug: jest.fn(), warn: jest.fn() },
 }));
