@@ -191,11 +191,12 @@ export const callLobbyController = {
       if (publicKey !== undefined && (typeof publicKey !== 'string' || Buffer.from(publicKey, 'base64').length !== 65)) {
         throw new ContractError(400, { error: 'publicKey must be a base64 raw P-256 public key' });
       }
+      const guestPublicKey = typeof publicKey === 'string' ? publicKey : undefined;
 
       const participant = await repositories.calls.createLobbyRequest({
         callId: call.callId,
         displayName: displayName.trim(),
-        ...(publicKey && { guestPublicKey: publicKey }),
+        ...(guestPublicKey && { guestPublicKey }),
       });
 
       // Set cookie at creation time — all subsequent requests are cookie-authenticated

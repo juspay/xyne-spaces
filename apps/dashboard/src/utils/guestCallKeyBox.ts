@@ -1,34 +1,34 @@
+import {
+  fromBase64,
+  generateTransitKeyPair,
+  indexedDbTransitKeyStore,
+  toBase64,
+} from '@xyne/shared';
+import type { TransitKeyPair } from '@xyne/shared';
+
 /**
  * The call key of a call keyed by the encryption service, for a lobby guest: the host's browser
  * locks it to the guest's public key, so no server sees it readable. P-256 ECDH -> HKDF-SHA256 ->
  * AES-256-GCM, with the room name as AAD so a box can't be used for another call. The guest's
- * private key stays in this browser (localStorage, per call), so a page refresh can still open the box.
+ * pair is a non-extractable key in the transit key store (IndexedDB), kept per call so a page
+ * refresh or rejoin can still open the box.
+ * A box holds the call key as it was at Admit: if a call's key is ever rotated, its guest boxes
+ * must be made again.
  */
 export type GuestCallKeyBox = { ephemeralPublicKey: string; nonce: string; ciphertext: string };
 
-const ECDH = { name: 'ECDH', namedCurve: 'P-256' } as const;
-const BOX_INFO = new TextEncoder().encode('xyne-guest-call-key:v1');
-const storageKey = (roomName: string): string => `xyne_guest_call_key:${roomName}`;
+const encoder = new TextEncoder();
+const BOX_INFO = encoder.encode('xyne-guest-call-key:v1');
 
-const toBase64 = (bytes: ArrayBuffer | Uint8Array): string =>
-  btoa(String.fromCharCode(...new Uint8Array(bytes)));
-const fromBase64 = (value: string): Uint8Array<ArrayBuffer> =>
-  Uint8Array.from(atob(value), char => char.charCodeAt(0));
+/** The guest's pair for `roomName`. Store scopes are capped at 48 characters, so it is named by a hash. */
+async function guestKeyPair(roomName: string): Promise<TransitKeyPair> {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(roomName)));
+  const hex = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
+  return indexedDbTransitKeyStore.getOrCreate(`guest-call-${hex.slice(0, 32)}`);
+}
 
-const importPublicKey = (publicKey: string): Promise<CryptoKey> =>
-  crypto.subtle.importKey('raw', fromBase64(publicKey), ECDH, false, []);
-
-async function boxKey(
-  privateKey: CryptoKey,
-  publicKey: CryptoKey,
-  usage: KeyUsage,
-): Promise<CryptoKey> {
-  const shared = await crypto.subtle.deriveBits(
-    { name: 'ECDH', public: publicKey },
-    privateKey,
-    256,
-  );
-  const hkdf = await crypto.subtle.importKey('raw', shared, 'HKDF', false, ['deriveKey']);
+async function boxKey(sharedSecret: ArrayBuffer, usage: KeyUsage): Promise<CryptoKey> {
+  const hkdf = await crypto.subtle.importKey('raw', sharedSecret, 'HKDF', false, ['deriveKey']);
   return crypto.subtle.deriveKey(
     { name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(), info: BOX_INFO },
     hkdf,
@@ -40,13 +40,7 @@ async function boxKey(
 
 /** The guest's public key for `roomName` (base64 raw), creating the key pair on first use. */
 export async function guestCallPublicKey(roomName: string): Promise<string> {
-  const stored = localStorage.getItem(storageKey(roomName));
-  if (stored) return (JSON.parse(stored) as { publicKey: string }).publicKey;
-  const pair = await crypto.subtle.generateKey(ECDH, true, ['deriveBits']);
-  const publicKey = toBase64(await crypto.subtle.exportKey('raw', pair.publicKey));
-  const privateKey = await crypto.subtle.exportKey('jwk', pair.privateKey);
-  localStorage.setItem(storageKey(roomName), JSON.stringify({ publicKey, privateKey }));
-  return publicKey;
+  return (await guestKeyPair(roomName)).publicKey;
 }
 
 /** Host side: locks `callKey` to the guest's public key. */
@@ -55,34 +49,33 @@ export async function sealCallKeyForGuest(
   guestPublicKey: string,
   roomName: string,
 ): Promise<GuestCallKeyBox> {
-  const ephemeral = await crypto.subtle.generateKey(ECDH, false, ['deriveBits']);
-  const key = await boxKey(ephemeral.privateKey, await importPublicKey(guestPublicKey), 'encrypt');
+  const ephemeral = await generateTransitKeyPair();
+  const key = await boxKey(
+    await ephemeral.deriveSharedSecret(fromBase64(guestPublicKey)),
+    'encrypt',
+  );
   const nonce = crypto.getRandomValues(new Uint8Array(12));
   const ciphertext = await crypto.subtle.encrypt(
-    { name: 'AES-GCM', iv: nonce, additionalData: new TextEncoder().encode(roomName) },
+    { name: 'AES-GCM', iv: nonce, additionalData: encoder.encode(roomName) },
     key,
-    new TextEncoder().encode(callKey),
+    encoder.encode(callKey),
   );
   return {
-    ephemeralPublicKey: toBase64(await crypto.subtle.exportKey('raw', ephemeral.publicKey)),
+    ephemeralPublicKey: ephemeral.publicKey,
     nonce: toBase64(nonce),
     ciphertext: toBase64(ciphertext),
   };
 }
 
-/** Guest side: opens the box with the private key guestCallPublicKey kept. */
+/** Guest side: opens the box with the guest's pair for `roomName`. */
 export async function openGuestCallKeyBox(box: GuestCallKeyBox, roomName: string): Promise<string> {
-  const stored = localStorage.getItem(storageKey(roomName));
-  if (!stored) throw new Error('Guest call key pair missing');
-  const { privateKey: jwk } = JSON.parse(stored) as { privateKey: JsonWebKey };
-  const privateKey = await crypto.subtle.importKey('jwk', jwk, ECDH, false, ['deriveBits']);
-  const key = await boxKey(privateKey, await importPublicKey(box.ephemeralPublicKey), 'decrypt');
+  const pair = await guestKeyPair(roomName);
+  const key = await boxKey(
+    await pair.deriveSharedSecret(fromBase64(box.ephemeralPublicKey)),
+    'decrypt',
+  );
   const callKey = await crypto.subtle.decrypt(
-    {
-      name: 'AES-GCM',
-      iv: fromBase64(box.nonce),
-      additionalData: new TextEncoder().encode(roomName),
-    },
+    { name: 'AES-GCM', iv: fromBase64(box.nonce), additionalData: encoder.encode(roomName) },
     key,
     fromBase64(box.ciphertext),
   );
