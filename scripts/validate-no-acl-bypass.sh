@@ -187,6 +187,26 @@ if [ -n "$cb_hits" ]; then
   echo ""
 fi
 
+# --- Test-only bypass ops -------------------------------------------------------------------
+# bypassAcl/testAuthServices.ts holds the scopes of the test login and test fixture routes. Only
+# those two controllers may import it (the ops also refuse to run outside test / dev auth).
+TEST_OPS_ALLOWED='apps/backend/src/controllers/(testAuthController|testFixturesController)\.ts:'
+test_ops_hits=$(grep -rnE "from[[:space:]]*['\"](@/bypassAcl/testAuthServices|\./testAuthServices|\.\./testAuthServices)['\"]" "$ROOT" --include='*.ts' 2>/dev/null \
+  | grep -vE "$EXCLUDED_RE" \
+  | sed "s#^$REPO_ROOT/##" \
+  | grep -vE "^$TEST_OPS_ALLOWED" \
+  || true)
+if [ -n "$test_ops_hits" ]; then
+  if [ "$violations" -eq 0 ]; then
+    echo -e "${RED}❌ ACL bypass guard: bypass primitive used outside bypassAcl/${RESET}"
+    echo ""
+  fi
+  violations=$((violations + 1))
+  echo -e "  ${YELLOW}bypassAcl/testAuthServices imported outside the test login / test fixture controllers${RESET}"
+  echo "$test_ops_hits" | sed 's/^/    /'
+  echo ""
+fi
+
 if [ "$violations" -gt 0 ]; then
   echo "These are ways to reach the database without going through the Prisma tenant ACL"
   echo "extension (apps/backend/src/database/tenant/acl-extension.ts)."

@@ -1,10 +1,9 @@
-import { ChannelRole } from '@xyne/shared';
 import { api } from '@xyne/spec';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
 import { DatabaseClient } from '@/database/client';
-import { asSystem } from '@/bypassAcl/base';
-import { ChannelParticipantRepository } from '@/database/repositories/channelParticipantRepository';
+import { addTestChannelParticipantsData } from '@/bypassAcl/testAuthServices';
+import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 import { ContractError, controller } from '@/framework/api';
 
 /**
@@ -12,12 +11,6 @@ import { ContractError, controller } from '@/framework/api';
  * config.isTestEnv. @security NEVER expose in production.
  */
 export class TestFixturesController {
-  private channelParticipantRepository: ChannelParticipantRepository;
-
-  constructor() {
-    this.channelParticipantRepository = new ChannelParticipantRepository();
-  }
-
   /**
    * Add participants to a channel without going through the UI. Delegates to
    * ChannelParticipantRepository.addParticipant -- the same call createChannel
@@ -48,44 +41,13 @@ export class TestFixturesController {
         });
       }
 
-      // A test-only route with no session: the channel's workspace is not known until it is
-      // looked up, and addParticipant writes workspaceId explicitly, so this runs as system.
-      const users = await asSystem(
-        ['Channel', 'User', 'ChannelParticipant', 'ChannelUserStatus', 'ChannelStats'],
-        'test fixture: add participants to a channel without the UI',
-        async () => {
-          const db = DatabaseClient.getInstance();
-
-          const channel = await db.channel.findUnique({ where: { id: channelId } });
-          if (!channel) {
-            throw new ContractError(404, {
-              error: 'Channel not found',
-              message: `No channel with id ${channelId}`,
-            });
-          }
-
-          // Email is not unique on User (one row per workspace), so scope the
-          // lookup to the channel's workspace and resolve everyone up front.
-          const channelUsers = await db.user.findMany({
-            where: { email: { in: emails as string[] }, workspaceId: channel.workspaceId },
-            select: { id: true, email: true },
-          });
-
-          const found = new Set(channelUsers.map((u) => u.email));
-          const missing = (emails as string[]).filter((email) => !found.has(email));
-          if (missing.length > 0) {
-            throw new ContractError(400, {
-              error: 'Unknown user email(s)',
-              message: `Not found in workspace ${channel.workspaceId}: ${missing.join(', ')}`,
-            });
-          }
-
-          for (const user of channelUsers) {
-            await this.channelParticipantRepository.addParticipant(channelId, user.id, ChannelRole.MEMBER);
-          }
-          return channelUsers;
-        },
-      );
+      // A test-only route with no session: find the channel's workspace, then add the
+      // participants inside that workspace, as createChannel does in a real request.
+      const workspaceId = await resolveWorkspaceIdFromModel(DatabaseClient.getInstance(), 'channel', { id: channelId }).catch(() => null);
+      if (!workspaceId) {
+        throw new ContractError(404, { error: 'Channel not found', message: `No channel with id ${channelId}` });
+      }
+      const users = await addTestChannelParticipantsData(channelId, workspaceId, emails as string[]);
 
       logger.info(
         `[${requestId}] Added ${users.length} participant(s) to channel ${channelId}: ${users
