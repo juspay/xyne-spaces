@@ -9,13 +9,12 @@ import { MessageType } from '@xyne/shared';
 import { deriveFactsFromPlaintext } from '@/services/encryption/facts';
 import { api, appsChatPostMessageFields, refineAppsChatPostMessage, copyAtPath, derivedNames, makeUnreadable, parseRequestPath, requestContractOf, type RequestContract, type RouteBody, type DerivedFacts, type FieldFacts, type appsChatPostEphemeralResponseSchema, type appsChatDeleteMessageBodySchema, type appsChatAgentProgressBodySchema, type appsChatAgentProgressResponseSchema } from '@xyne/spec';
 import { ContractError } from '@/framework/api';
-import { validateFlowDefinition, formatValidationErrors, flowFallbackLabel } from '@xyne/shared';
 import { deliverEphemeralMessage } from '../core/ephemeralDelivery';
 import { checkBotMessageDelete } from '../core/botMessageDelete';
-import { buildBotMarkdown, buildBotMessage, storedContentFacts } from '../core/botMessageContent';
+import { buildBotFlow, buildBotMarkdown, buildBotMessage, flowCheck, storedContentFacts } from '../core/botMessageContent';
 import { openForSocket } from '@/services/websocketService';
 import { ContentFormat, type ChatActionResponse } from '../types';
-import { isAlphanumericId, encodeHtmlAttr } from '@/utils/contentUtils';
+import { isAlphanumericId } from '@/utils/contentUtils';
 import { redisService } from '@/services/redisService';
 
 const ChatActionBodySchema = z.object({
@@ -127,6 +126,8 @@ export class ChatController {
         body: makeUnreadable(postMessageRequest, checked) as AppsChatPostMessageBody,
         markdownFacts: derived?.fields.markdownText,
         textFacts: derived?.fields.text,
+        attachmentFacts: derived?.fields.attachments,
+        flowFacts: derived?.fields.flow,
         // No bot: the human user's id from the body.
         senderUserId: bodyResult.data.userId,
         workspaceId: undefined,
@@ -161,6 +162,10 @@ export class ChatController {
     markdownFacts?: FieldFacts;
     /** Facts the encryption service extracted from the encrypted `text` (Slack mentions, content facts). */
     textFacts?: FieldFacts;
+    /** Facts of the sealed `attachments` (Slack ids, emoji shortcodes). */
+    attachmentFacts?: FieldFacts;
+    /** Facts of the sealed `flow` (flowErrors). */
+    flowFacts?: FieldFacts;
     isPostAsUser: boolean;
   }): Promise<ChatActionResponse> => {
     try {
@@ -204,34 +209,17 @@ export class ChatController {
         if (appId !== undefined && !isAlphanumericId(appId)) {
           throw new ContractError(400, { error: 'Invalid appId', code: 'VALIDATION_ERROR' });
         }
-        const flowJSON = {
-          version: '2.0' as const,
-          screenId: flow.screenId ?? flowId,
-          title: flow.title,
-          components: flow.components ?? [],
-          data: flow.data,
-          state: {
-            ...flow.state,
-            loadingComponentIds: flow.state.loadingComponentIds ?? [],
-          },
-        };
-
-        // Validate against the strict schema before storing
-        const flowResult = validateFlowDefinition(flowJSON);
-        if (!flowResult.success) {
-          throw new ContractError(400, {
-            error: 'Invalid flowJSON',
-            code: 'VALIDATION_ERROR',
-            details: formatValidationErrors(flowResult),
-          });
+        // The flow arrives sealed whole: checked by its facts, built into the content by compose
+        // (screenId defaulting to flowId, the fallback text from data.fallbackText or the title).
+        const flowErrors = flowCheck(input.flowFacts);
+        if (flowErrors) {
+          throw new ContractError(400, { error: 'Invalid flowJSON', code: 'VALIDATION_ERROR', details: flowErrors });
         }
-
-        const escapedJSON = JSON.stringify(flowResult.data).replace(/"/g, '&quot;');
-        // Inner text = notification/preview fallback (shown when the widget
-        // isn't rendered). Prefer flow.data.fallbackText, then the flow title,
-        // else a generic label — never worse than the old hardcoded "Flow JSON".
-        const flowFallback = encodeHtmlAttr(flowFallbackLabel(flowResult.data));
-        content = `<div data-flow-json="${escapedJSON}" data-flow-appid="${encodeHtmlAttr(appId as string)}" data-flow-id="${encodeHtmlAttr(flowId)}">${flowFallback}</div>`;
+        content = await buildBotFlow(
+          flow,
+          { appId: String(appId ?? ''), flowId, complete: true, idFromScreen: false, token: null, output: 'content' },
+          workspaceId,
+        );
         isMarkdown = false;
       } else if (markdownText) {
         content = await buildBotMarkdown(markdownText, input.markdownFacts, workspaceId);
@@ -241,7 +229,7 @@ export class ChatController {
         contentFacts = input.textFacts;
       } else {
         // Built from Slack-format text: its facts are the built content's, as for a stored value.
-        content = await buildBotMessage({ style: 'apps', text, attachments, textFacts: input.textFacts, workspaceId });
+        content = await buildBotMessage({ style: 'apps', text, attachments, textFacts: input.textFacts, partFacts: { attachments: input.attachmentFacts }, workspaceId });
         contentFacts = await storedContentFacts(content, workspaceId);
       }
 
@@ -306,6 +294,10 @@ export class ChatController {
     markdownFacts?: FieldFacts;
     /** Facts the encryption service extracted from the encrypted `text` (Slack mentions). */
     textFacts?: FieldFacts;
+    /** Facts of the sealed `attachments` (Slack ids, emoji shortcodes). */
+    attachmentFacts?: FieldFacts;
+    /** Facts of the sealed `flow` (flowErrors). */
+    flowFacts?: FieldFacts;
   }): Promise<AppsChatPostEphemeralResponse> => {
     try {
       const {
@@ -343,7 +335,7 @@ export class ChatController {
         } else if (contentFormat === ContentFormat.MARKDOWN) {
           content = text ? openForSocket(await buildBotMarkdown(text, input.textFacts, workspaceId)) : '';
         } else {
-          content = openForSocket(await buildBotMessage({ style: 'apps', text, attachments, textFacts: input.textFacts, workspaceId }));
+          content = openForSocket(await buildBotMessage({ style: 'apps', text, attachments, textFacts: input.textFacts, partFacts: { attachments: input.attachmentFacts }, workspaceId }));
         }
       }
 
@@ -355,19 +347,8 @@ export class ChatController {
         senderName: sender.name,
         messageDelivery,
         ...(flow && { appId: appId as string }),
-        // Normalised to a full FlowDefinition here: the body schema allows an app
-        // to omit screenId and loadingComponentIds, but validateFlowDefinition
-        // downstream does not.
-        ...(flow && {
-          flow: {
-            version: '2.0' as const,
-            screenId: flow.screenId ?? crypto.randomUUID(),
-            title: flow.title,
-            components: flow.components ?? [],
-            data: flow.data,
-            state: { ...flow.state, loadingComponentIds: flow.state.loadingComponentIds ?? [] },
-          },
-        }),
+        // Sealed whole: delivery checks it by its facts and has compose complete and build it.
+        ...(flow && { flow, flowFacts: input.flowFacts, workspaceId: input.workspaceId ?? config.defaultWorkspaceId }),
         content,
         isMarkdown,
         metadata,
@@ -419,6 +400,10 @@ export class ChatController {
     markdownFacts?: FieldFacts;
     /** Facts the encryption service extracted from the encrypted `text` (Slack mentions). */
     textFacts?: FieldFacts;
+    /** Facts of the sealed `attachments` (Slack ids, emoji shortcodes). */
+    attachmentFacts?: FieldFacts;
+    /** Facts of the sealed `flowJSON` (flowErrors). */
+    flowFacts?: FieldFacts;
   }): Promise<ChatActionResponse> => {
     try {
       const { messageId, text, markdownText, flowJSON, attachments } = input.body;
@@ -426,27 +411,24 @@ export class ChatController {
       let content: string | UnreadableString;
 
       if (flowJSON) {
-        const flowResult = validateFlowDefinition(flowJSON);
-        if (!flowResult.success) {
-          throw new ContractError(400, {
-            error: 'Invalid flowJSON',
-            code: 'VALIDATION_ERROR',
-            details: formatValidationErrors(flowResult),
-          });
+        // Sealed whole: checked by its facts, built by compose (the card's id is its screenId).
+        const flowErrors = flowCheck(input.flowFacts);
+        if (flowErrors) {
+          throw new ContractError(400, { error: 'Invalid flowJSON', code: 'VALIDATION_ERROR', details: flowErrors });
         }
         const appId = input.appId;
         if (appId !== undefined && !isAlphanumericId(appId)) {
           throw new ContractError(400, { error: 'Invalid appId', code: 'VALIDATION_ERROR' });
         }
-        const flowId = (flowResult.data.screenId) ?? crypto.randomUUID();
-        const escapedJSON = JSON.stringify(flowResult.data).replace(/"/g, '&quot;');
-        // Inner text = notification/preview fallback (see sendMessage above).
-        const flowFallback = encodeHtmlAttr(flowFallbackLabel(flowResult.data));
-        content = `<div data-flow-json="${escapedJSON}" data-flow-appid="${encodeHtmlAttr(appId as string)}" data-flow-id="${encodeHtmlAttr(flowId)}">${flowFallback}</div>`;
+        content = await buildBotFlow(
+          flowJSON,
+          { appId: String(appId ?? ''), flowId: crypto.randomUUID(), complete: true, idFromScreen: true, token: null, output: 'content' },
+          input.workspaceId ?? config.defaultWorkspaceId,
+        );
       } else if (markdownText) {
         content = await buildBotMarkdown(markdownText, input.markdownFacts, input.workspaceId ?? config.defaultWorkspaceId);
       } else {
-        content = await buildBotMessage({ style: 'apps', text, attachments, textFacts: input.textFacts, workspaceId: input.workspaceId ?? config.defaultWorkspaceId });
+        content = await buildBotMessage({ style: 'apps', text, attachments, textFacts: input.textFacts, partFacts: { attachments: input.attachmentFacts }, workspaceId: input.workspaceId ?? config.defaultWorkspaceId });
       }
 
       return await updateConversation(messageId, content);

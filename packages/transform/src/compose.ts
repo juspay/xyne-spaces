@@ -16,6 +16,7 @@ import { type SlackAttachment, type SlackBlock } from './utils/slack/blockKitTyp
 import { type SlackMentionTargets } from './utils/slack/mentions.js';
 import { buildCallInvitationIcs } from './utils/callInvitationIcs.js';
 import { extractFlowJSONFromHtml, resolveMentionsFromHtml } from './utils/appCommandMessage.js';
+import { buildAppFlowMessage } from './utils/appFlowMessage.js';
 import { RADAR_EDITOR_HTML, RADAR_THREAD_PREVIEW_CHARS, applySteps, appsStyleContent, asStored, escapeHtmlText, isStrippedControl, joinMailText, slackStyleContent, stripJoinedHtmlText, summaryReplyPoints, text } from './utils/composeHelpers.js';
 import { applyCustomEmojis, type CustomEmojiRef } from './utils/customEmoji.js';
 import { fillPriorityPrompt, formatSummaryPrompt, stripHtmlText } from './utils/llmPromptText.js';
@@ -27,6 +28,17 @@ import { canonicalBlocks } from './utils/canonicalBlocks.js';
 import { buildKeywordMatches, buildNotificationPreview } from './utils/notificationPreview.js';
 import { type MessageType } from '@xyne/spec';
 import { COMPOSE_TEMPLATES, UnreadableString, isComposeTemplateName, type ComposeTemplate, type ComposeTemplateName } from '@xyne/spec';
+
+/** A sealed Slack `attachments` / `blocks` part (JSON text) as the array the bot sent; undefined when absent or not an array. */
+function parseSlackPart<T>(value: unknown): T[] | undefined {
+  if (typeof value !== 'string' || value === '') return undefined;
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    return Array.isArray(parsed) ? (parsed as T[]) : undefined;
+  } catch {
+    return undefined;
+  }
+}
 import type { z } from 'zod';
 
 type ComposeBuilders = { [N in ComposeTemplateName]: (inputs: z.input<(typeof COMPOSE_TEMPLATES)[N]['inputs']>) => string | Promise<string> };
@@ -97,14 +109,15 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
   botMessageContent: inputs => {
     const mentions = inputs.mentions as SlackMentionTargets;
     const text = inputs.text ?? undefined;
-    const attachments = (inputs.attachments as SlackAttachment[] | null) ?? undefined;
+    // attachments / blocks arrive as the JSON text the bot sent sealed.
+    const attachments = parseSlackPart<SlackAttachment>(inputs.attachments);
     const content =
       inputs.style === 'apps'
         ? appsStyleContent(text, attachments, mentions)
         : slackStyleContent(
             {
               text,
-              blocks: (inputs.blocks as SlackBlock[] | null) ?? undefined,
+              blocks: parseSlackPart<SlackBlock>(inputs.blocks),
               attachments,
               mrkdwn: inputs.mrkdwn,
               handles: inputs.handles,
@@ -116,6 +129,7 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
           );
     return asStored(content, inputs.emojis);
   },
+  appFlowMessage: inputs => buildAppFlowMessage({ ...inputs, flow: text(inputs.flow) }),
   markdownContent: inputs => asStored(sanitizeMessageContent(inputs.markdown), inputs.emojis),
   joinText: inputs => {
     const text = inputs.parts

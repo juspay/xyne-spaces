@@ -175,9 +175,11 @@ export type UnreadableBody<C, B> = C extends RequestContract<infer S, SourceToDe
 export function makeUnreadable<C extends RequestContract, B extends object>(contract: C, body: B): UnreadableBody<C, B> {
   let wrapped: unknown = { ...body };
   for (const field of contract.unreadableFields) {
-    // The schema says string; whatever arrived is wrapped as it is, never left readable.
+    // The schema says string (or, for unreadableJson(), JSON): whatever arrived is wrapped, never left readable.
     wrapped = mapAtPath(wrapped, parseRequestPath(field) ?? [field], (value) =>
-      value !== undefined && value !== null && !(value instanceof UnreadableString) ? UnreadableString.make(value as string) : value,
+      value === undefined || value === null || value instanceof UnreadableString
+        ? value
+        : UnreadableString.make(typeof value === 'string' ? value : JSON.stringify(value)),
     );
   }
   return wrapped as UnreadableBody<C, B>;

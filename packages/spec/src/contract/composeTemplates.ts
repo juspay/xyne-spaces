@@ -182,8 +182,9 @@ export const botMessageContentTemplate = declareComposeTemplate({
   inputs: z.object({
     style: z.enum(['apps', 'slack']),
     text: unreadableString().nullable(),
-    attachments: z.array(z.any()).nullable(),
-    blocks: z.array(z.any()).nullable(),
+    /** Slack `attachments` / `blocks` as the bot sent them, sealed whole: JSON text. */
+    attachments: unreadableString().nullable(),
+    blocks: unreadableString().nullable(),
     mrkdwn: z.boolean().nullable(),
     handles: z.record(z.string(), z.string()),
     mentions: slackMentionTargetsSchema,
@@ -197,6 +198,27 @@ export const botMessageContentTemplate = declareComposeTemplate({
      */
     ephemeral: z.object({ appId: z.string(), token: z.string() }).nullable().optional(),
     emojis: z.array(customEmojiSchema),
+  }),
+});
+
+/**
+ * A Xyne Apps bot's v2 Flow UI card, sent sealed whole (JSON text), checked and built: the stored
+ * message content (`<div data-flow-json=… data-flow-appid=… data-flow-id=…>fallback</div>`) or, with
+ * `output: 'json'`, the flow itself (JSON text) for a popup. `complete` fills what an app may leave
+ * out (screenId → `flowId`, components, loadingComponentIds); the card's `data-flow-id` is `flowId`,
+ * or with `idFromScreen` the flow's screenId; `token` is an ephemeral card's capability, put in the
+ * flow's `data`. An invalid flow fails (the `flowErrors` fact says why first).
+ */
+export const appFlowMessageTemplate = declareComposeTemplate({
+  name: 'appFlowMessage',
+  inputs: z.object({
+    flow: unreadableString(),
+    appId: z.string(),
+    flowId: z.string(),
+    complete: z.boolean(),
+    idFromScreen: z.boolean(),
+    token: z.string().nullable(),
+    output: z.enum(['content', 'json']),
   }),
 });
 
@@ -795,6 +817,7 @@ export const COMPOSE_TEMPLATES = {
   initialMessageMd: initialMessageMdTemplate,
   parentMessageMd: parentMessageMdTemplate,
   botMessageContent: botMessageContentTemplate,
+  appFlowMessage: appFlowMessageTemplate,
   markdownContent: markdownContentTemplate,
   joinText: joinTextTemplate,
   ticketMd: ticketMdTemplate,

@@ -11,6 +11,8 @@ import { collectShortcodeNames } from '../dist/utils/customEmoji.js';
 const SLACK_MENTION_FACTS = ['slackMentionUserIds', 'slackMentionGroupIds', 'slackMentionChannels'];
 // The bot routes' Slack-format text: its mentions (looked up by the backend), and its custom emoji names.
 const SLACK_TEXT_FACTS = [...SLACK_MENTION_FACTS, 'emojiShortcodes'];
+// A Slack `blocks` / `attachments` part, sealed whole (JSON): the same ids, plus handles, Block Kit ids and its length.
+const SLACK_PART_FACTS = [...SLACK_MENTION_FACTS, 'slackMentionTokens', 'blockKitUserIds', 'blockKitGroupIds', 'emojiShortcodes', 'rawLength'];
 
 // defineRoute does not throw (a bad spec must not stop the backend from starting): this is
 // where a bad contract is caught.
@@ -43,8 +45,12 @@ test('apps chat routes: the encrypted fields are fields of the body, as the mani
   const { postMessage, updateMessage } = api.apps.chat;
   assert.equal(postMessage.key, 'POST /apps/chat/postMessage');
   assert.equal(updateMessage.key, 'POST /apps/chat/updateMessage');
-  assert.deepEqual(sourceFieldNames(requestContractOf(postMessage)), ['markdownText', 'text']);
-  assert.deepEqual(sourceFieldNames(requestContractOf(updateMessage)), ['markdownText', 'text']);
+  assert.deepEqual(sourceFieldNames(requestContractOf(postMessage)), ['markdownText', 'text', 'attachments', 'flow']);
+  assert.deepEqual(sourceFieldNames(requestContractOf(updateMessage)), ['markdownText', 'text', 'attachments', 'flowJSON']);
+  // attachments and the flow card are sealed whole: read through facts only.
+  assert.deepEqual(derivedNames(requestContractOf(postMessage)).attachments, SLACK_PART_FACTS);
+  assert.deepEqual(derivedNames(requestContractOf(postMessage)).flow, ['flowErrors']);
+  assert.deepEqual(derivedNames(requestContractOf(updateMessage)).flowJSON, ['flowErrors']);
   // text: Slack mention ids (for compose) and, for postMessage, the content facts (markdown mode).
   for (const fact of SLACK_TEXT_FACTS) {
     assert.ok(derivedNames(requestContractOf(postMessage)).text.includes(fact), fact);
@@ -63,8 +69,13 @@ test('apps chat routes: the encrypted fields are fields of the body, as the mani
 test('apps postEphemeral: markdownText encrypted, only its emoji names derived, fields as its manifest rule lists them', () => {
   const route = api.apps.chat.postEphemeral;
   assert.equal(route.key, 'POST /apps/chat/postEphemeral');
-  assert.deepEqual(sourceFieldNames(requestContractOf(route)), ['markdownText', 'text']);
-  assert.deepEqual(derivedNames(requestContractOf(route)), { markdownText: ['emojiShortcodes'], text: SLACK_TEXT_FACTS });
+  assert.deepEqual(sourceFieldNames(requestContractOf(route)), ['markdownText', 'text', 'attachments', 'flow']);
+  assert.deepEqual(derivedNames(requestContractOf(route)), {
+    markdownText: ['emojiShortcodes'],
+    text: SLACK_TEXT_FACTS,
+    attachments: SLACK_PART_FACTS,
+    flow: ['flowErrors'],
+  });
   // Must equal the fields of the private rule (enc_contract_entries, POST /apps/chat/postEphemeral, revision 1, apps manifest v3).
   assert.deepEqual(Object.keys(requestContractOf(route).schema.shape).sort(), [
     'attachments', 'channelId', 'channelName', 'contentFormat', 'conversationId', 'flow', 'markdownText', 'messageDelivery', 'metadata', 'text', 'uploadedFiles', 'user',
@@ -178,7 +189,8 @@ test('compose botMessageContent (apps style): mentions applied, then Block Kit t
     ...BOT_BASE,
     style: 'apps',
     text: 'hi <@U1> *bold*',
-    attachments: [{ text: 'cc <@U1>' }],
+    // Sent as one unreadable JSON string: compose gets the JSON text.
+    attachments: JSON.stringify([{ text: 'cc <@U1>' }]),
     mentions: { users: { U1: { id: 'u_1', name: 'Ada' } }, groups: {}, channels: {} },
   });
   assert.match(html, /^hi <span data-mention data-mention-type="user" data-user-id="u_1" data-username="Ada">@Ada<\/span> <strong class="slack_bold">bold<\/strong>/);
@@ -187,15 +199,17 @@ test('compose botMessageContent (apps style): mentions applied, then Block Kit t
   assert.throws(() => runComposeTemplate('botMessageContent', { text: 'x' }), 'missing inputs are refused');
 });
 
-test('Slack chat.postMessage / postEphemeral / update: text encrypted, fields as the manifest rules list them', () => {
+test('Slack chat.postMessage / postEphemeral / update: text, blocks and attachments encrypted, fields as the manifest rules list them', () => {
   const { chatPostMessage, chatPostEphemeral, chatUpdate } = api.apps.slack;
   const keys = (c) => Object.keys(requestContractOf(c).schema.shape).sort();
   assert.deepEqual(keys(chatPostMessage), ['attachments', 'blocks', 'channel', 'metadata', 'mrkdwn', 'text', 'thread_ts', 'username']);
   assert.deepEqual(keys(chatPostEphemeral), ['attachments', 'blocks', 'channel', 'metadata', 'mrkdwn', 'text', 'thread_ts', 'user', 'username']);
   assert.deepEqual(keys(chatUpdate), ['attachments', 'blocks', 'channel', 'text', 'ts']);
   for (const route of [chatPostMessage, chatPostEphemeral, chatUpdate]) {
-    assert.deepEqual(sourceFieldNames(requestContractOf(route)), ['text']);
+    assert.deepEqual(sourceFieldNames(requestContractOf(route)), ['text', 'blocks', 'attachments']);
     assert.deepEqual(derivedNames(requestContractOf(route)).text, [...SLACK_MENTION_FACTS, 'rawLength', 'emojiShortcodes']);
+    assert.deepEqual(derivedNames(requestContractOf(route)).blocks, SLACK_PART_FACTS);
+    assert.deepEqual(derivedNames(requestContractOf(route)).attachments, SLACK_PART_FACTS);
   }
 });
 
@@ -204,7 +218,11 @@ test('Slack chat.postMessage body: form-encoded values parsed, content required,
   assert.equal(body.safeParse({ channel: 'C1' }).success, false, 'no content');
   const form = body.safeParse({ channel: 'C1', blocks: '[{"type":"divider"}]', mrkdwn: 'false', metadata: '{"a":1}' });
   assert.equal(form.success, true);
-  assert.deepEqual(form.data.blocks, [{ type: 'divider' }]);
+  // Sealed whole: the handler holds the blocks' JSON text, unreadable.
+  assert.ok(form.data.blocks instanceof UnreadableString);
+  assert.equal(openForClient(form.data.blocks), '[{"type":"divider"}]');
+  assert.equal(body.safeParse({ channel: 'C1', blocks: '[]' }).success, false, 'an empty part is no content');
+  assert.equal(body.safeParse({ channel: 'C1', blocks: 'ENC:v1|tk-1|AAAA' }).success, true, 'a sealed part is taken as it is');
   assert.equal(form.data.mrkdwn, false);
   assert.deepEqual(form.data.metadata, { a: 1 });
   assert.equal(body.safeParse({ text: 'hi' }).data.mrkdwn, true);
@@ -239,7 +257,7 @@ test('compose botMessageContent (slack style): plain text (mrkdwn false), HTML, 
     ...base,
     text: 'fallback',
     mrkdwn: true,
-    blocks: [{ type: 'section', text: { type: 'mrkdwn', text: 'in a block' } }],
+    blocks: JSON.stringify([{ type: 'section', text: { type: 'mrkdwn', text: 'in a block' } }]),
   });
   assert.match(card, /^<div data-flow-json="\{&quot;version&quot;:&quot;2.0&quot;,&quot;screenId&quot;:&quot;s1&quot;/);
   assert.equal(runComposeTemplate('botMessageContent', { ...base, text: null, mrkdwn: true }), '');
@@ -390,7 +408,7 @@ test('compose: content is trimmed and its custom emojis inlined, as conversation
     text: ':party:',
     attachments: null,
     mrkdwn: true,
-    blocks: [{ type: 'section', text: { type: 'mrkdwn', text: ':party:' } }],
+    blocks: JSON.stringify([{ type: 'section', text: { type: 'mrkdwn', text: ':party:' } }]),
     mentions: none,
     emojis,
   });
@@ -445,4 +463,22 @@ test('SDLC: no route hands a git login or repository access to a sandbox', () =>
   // a sandbox's git goes through git-gateway; the credential envelope and repository-access routes are gone
   assert.deepEqual(Object.keys(api.internal.sdlc.vcs).sort(), ['pullRequests']);
   assert.deepEqual(routeContracts(api.internal.sdlc).filter((c) => /credential|repository-access/i.test(c.path)).map((c) => c.key), []);
+});
+
+test('compose appFlowMessage: a sealed flow card checked, completed and built; flowErrors says why one is not valid', async () => {
+  const { flowErrorsOf } = await import('../dist/utils/appFlowMessage.js');
+  const flow = {
+    version: '2.0',
+    title: 'Approve?',
+    components: [{ id: 't', type: 'text', props: { content: 'hi' } }],
+    state: { values: {}, touched: {}, errors: {}, submitting: false, submitted: false, history: [] },
+  };
+  assert.equal(flowErrorsOf(JSON.stringify(flow)), null, 'screenId and loadingComponentIds may be left out');
+  const content = await runComposeTemplate('appFlowMessage', { flow: JSON.stringify(flow), appId: 'app1', flowId: 'f1', complete: true, idFromScreen: false, token: null, output: 'content' });
+  assert.match(content, /^<div data-flow-json="\{&quot;version&quot;:&quot;2.0&quot;,&quot;screenId&quot;:&quot;f1&quot;/);
+  assert.ok(content.includes('data-flow-appid="app1"') && content.includes('data-flow-id="f1"'));
+  const json = JSON.parse(await runComposeTemplate('appFlowMessage', { flow: JSON.stringify(flow), appId: 'app1', flowId: 'f1', complete: true, idFromScreen: true, token: 'tok', output: 'json' }));
+  assert.equal(json.data.__xyneFlowToken, 'tok');
+  assert.ok(Array.isArray(flowErrorsOf('{"version":"9"}')));
+  assert.deepEqual(flowErrorsOf('not json'), ['flow: must be a JSON object']);
 });
