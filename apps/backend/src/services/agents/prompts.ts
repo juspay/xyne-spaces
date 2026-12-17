@@ -4,6 +4,7 @@
  */
 
 import { ClassifiableTicketTypes, BaseTicketType, type ClassifiableTicketType } from '@xyne/shared';
+import { sealedText, type SealedPart, type SealedText } from '@/services/encryption/egress';
 
 // ============================================================================
 // Title Generator Prompts
@@ -124,49 +125,47 @@ RULES:
 - Scale to input: a one-line input yields one sentence; a long email yields a dense multi-sentence paragraph. Do not pad sparse inputs; do not drop details from rich inputs.
 - Max ~1500 characters. Prefer including a detail over truncating it.
 - NEVER invent, infer, or speculate beyond what the input states.
-- If the input is empty or unusable, return: "No description available."
+- If the input is empty or unusable, return: No description available.
 
-Output JSON only:
-{
-  "description": "Plain-text single-paragraph description"
-}
+Output ONLY the description paragraph itself: no JSON, no quotes around it, no preamble.
 
 Examples:
 Input: "Snabox is down"
-Output: {"description": "Snabox service is down."}
+Output: Snabox service is down.
 
 Input: "hey team, login is broken!! i click the google button and get a 500, tried twice, happens in chrome on my mac. also tried incognito, same result. started around 10:30 IST. thanks -- Alice, Senior PM, Acme Inc."
-Output: {"description": "User reports Google OAuth login returning a 500 error, starting around 10:30 IST. The issue is reproduced on Chrome on macOS, including in incognito mode, by clicking the 'Sign in with Google' button on the login page. Reproduced twice, both times yielding the same 500 response."}
+Output: User reports Google OAuth login returning a 500 error, starting around 10:30 IST. The issue is reproduced on Chrome on macOS, including in incognito mode, by clicking the 'Sign in with Google' button on the login page. Reproduced twice, both times yielding the same 500 response.
 
 Input: "Production checkout is DOWN. Users cannot pay. Getting 'PaymentGatewayTimeout' in logs since 14:02 UTC. Retry from client doesn't help. Payment provider confirmed their side is up. Affects all merchants."
-Output: {"description": "Production checkout is down across all merchants and users cannot complete payment. Logs have shown 'PaymentGatewayTimeout' errors since 14:02 UTC. Client-side retries do not resolve the failure. The external payment provider has confirmed their systems are up, indicating the issue is on our side."}
+Output: Production checkout is down across all merchants and users cannot complete payment. Logs have shown 'PaymentGatewayTimeout' errors since 14:02 UTC. Client-side retries do not resolve the failure. The external payment provider has confirmed their systems are up, indicating the issue is on our side.
 
 Input: "Bug: dashboard charts showing stale data. Reported by finance team. Opened ticket last week (XYNE-1234). Filter 'last 7 days' returns data from a week before that. Browser cache cleared. Happens for multiple users."
-Output: {"description": "Dashboard charts are returning stale data according to the finance team — the 'last 7 days' filter returns data from a week prior to the selected range. Reproduced for multiple users, and clearing the browser cache does not help. A prior ticket 'XYNE-1234' was opened for this last week."}
+Output: Dashboard charts are returning stale data according to the finance team — the 'last 7 days' filter returns data from a week prior to the selected range. Reproduced for multiple users, and clearing the browser cache does not help. A prior ticket 'XYNE-1234' was opened for this last week.
 
 Input: ""
-Output: {"description": "No description available."}
+Output: No description available.
 `;
 }
 
 /**
- * Build user prompt for description generation
+ * Build user prompt for description generation. A SealedText: the context and title may be sealed
+ * values, opened only inside the egress gateway's seal.
  *
  * @param rawContext - Raw source text (email body, chat, note)
  * @param title - Optional title to bias the description
  * @param maxLength - Max length of the description (default: 1500)
  */
 export function buildDescriptionGeneratorUserPrompt(
-  rawContext: string,
-  title?: string,
+  rawContext: SealedPart,
+  title?: SealedPart,
   maxLength: number = 1500,
-): string {
-  return `
+): SealedText {
+  return sealedText`
 Generate a single-paragraph ticket description from the context below.
 Capture every actionable fact — problem, environment, errors, steps, IDs, timestamps.
 
-Max length: ${maxLength} characters
-${title ? `Working title: ${title}` : ''}
+Max length: ${String(maxLength)} characters
+${title ? sealedText`Working title: ${title}` : ''}
 
 ---
 CONTEXT:
@@ -178,6 +177,6 @@ ${rawContext}
 END OF CONTEXT
 ---
 
-Return JSON with a single "description" field — ONE paragraph of plain prose. No section labels. No bullets. Preserve every concrete detail from the input.
+Return ONLY the description: ONE paragraph of plain prose. No JSON. No section labels. No bullets. Preserve every concrete detail from the input.
 `;
 }

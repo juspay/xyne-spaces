@@ -573,24 +573,24 @@ export class EmailService {
    * Fire-and-forget: run the description-generator on the email body and update
    * the ticket's description column when it resolves. Never throws. Ticket row
    * stays with the raw body if the AI call fails or times out, so webhook
-   * ingestion is never blocked by AI availability.
+   * ingestion is never blocked by AI availability. The description comes back
+   * sealed for the ticket's workspace and is stored as it is (never read here).
    */
   private async enrichTicketDescription(params: {
     ticketId: string;
+    workspaceId: string;
     emailBody: string;
     emailSubject: string;
     userId: string;
     channelId: string;
   }): Promise<void> {
-    const { ticketId, emailBody, emailSubject, userId, channelId } = params;
+    const { ticketId, workspaceId, emailBody, emailSubject, userId, channelId } = params;
     let updatedTicket;
     try {
       const result = await generateDescription(
         { rawContext: emailBody, title: emailSubject },
-        { userId, channelId },
+        { userId, channelId, workspaceId },
       );
-
-      if (!result.description || result.description.trim().length === 0) return;
 
       updatedTicket = await this.prisma.ticket.update({
         where: { id: ticketId },
@@ -1394,6 +1394,7 @@ export class EmailService {
     // blocks ingestion; ticket keeps the raw email body if this fails or times out.
     void this.enrichTicketDescription({
       ticketId: ticket.id,
+      workspaceId: ticket.workspaceId,
       emailBody,
       emailSubject,
       userId,
@@ -1785,6 +1786,7 @@ export class EmailService {
     // Fire-and-forget enrichment — same pattern as createConversationWithEmail.
     void this.enrichTicketDescription({
       ticketId: ticket.id,
+      workspaceId: ticket.workspaceId,
       emailBody,
       emailSubject,
       userId,
