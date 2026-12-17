@@ -693,6 +693,7 @@ export const syncCustomFieldValues = async (
       await createTicketCustomFieldActivity({
         ticketId,
         fieldName: fieldValue.fieldName,
+        fieldType: assertFormFieldType(definitions.get(fieldValue.fieldId)?.fieldType, fieldValue.fieldId),
         oldValue: existingValue?.value,
         newValue: fieldValue.value,
         updatedBy,

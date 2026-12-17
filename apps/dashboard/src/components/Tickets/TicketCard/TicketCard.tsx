@@ -623,6 +623,8 @@ export const TicketCard: React.FC<TicketCardProps> = ({
           )}
           data-track-category='Tickets'
           data-track-name='OpenTicketCard'
+          // Fixed: the tracker would otherwise record the text shown here.
+          data-track-label='Open ticket'
           data-track-metadata={JSON.stringify({ ticketId: ticket.id, xyneId: ticket.xyneId })}
         >
           <span className='text-xs font-medium text-muted-foreground font-mono shrink-0'>
@@ -680,6 +682,8 @@ export const TicketCard: React.FC<TicketCardProps> = ({
       )}
       data-track-category='Tickets'
       data-track-name='OpenTicketCard'
+      // Fixed: the tracker would otherwise record the text shown here.
+      data-track-label='Open ticket'
       data-track-metadata={JSON.stringify({ ticketId: ticket.id, xyneId: ticket.xyneId })}
     >
       <div className={`flex ${!isCompact ? 'h-[145px]' : ''}`}>

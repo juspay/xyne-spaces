@@ -221,6 +221,8 @@ export enum ActivityType {
   ETA = 'ETA',
   STAGE_ETA = 'STAGE_ETA',
   METADATA = 'METADATA',
+  /** A STRING custom field's change; its value is sealed. Other field types are METADATA rows. */
+  CUSTOM_FIELD = 'CUSTOM_FIELD',
   CLOSED_AT = 'CLOSED_AT',
   CLOSED_BY = 'CLOSED_BY',
   REFERENCE_TICKET = 'REFERENCE_TICKET',

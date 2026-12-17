@@ -323,6 +323,7 @@ export class FormEntityValuesSideEffectHandler extends BaseSideEffectHandler {
       await createTicketCustomFieldActivity({
         ticketId: formEntityValue.entityId,
         fieldName: fieldDefinition.fieldName,
+        fieldType: fieldDefinition.fieldType,
         oldValue: previousRawValue,
         newValue: currentValue,
         updatedBy: this.ctx.userID,

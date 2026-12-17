@@ -1,7 +1,7 @@
 import { Prisma, PrismaClient } from '@prisma/client';
 import { UnreadableString, UnreadableStringMisuse, redactUnreadable } from '@xyne/spec';
 
-jest.mock('@/config/env', () => ({ config: { enc: { enableDbEncryption: false, enableDbDecryption: false } } }));
+jest.mock('@/config/env', () => ({ config: { enc: { enableDbEncryption: false, enableDbDecryption: false }, otel: { serviceName: 'test' } } }));
 jest.mock('@/utils/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() } }));
 jest.mock('@/services/encryption', () => ({ getEncryptionProvider: jest.fn() }));
 
@@ -54,6 +54,16 @@ describe('unreadableLayer: reads', () => {
     const { db } = client([{ content: 'a' }, { content: 'b' }]);
     const messages = await db.message.findMany();
     expect(messages.map((m) => m.content instanceof UnreadableString)).toEqual([true, true]);
+  });
+
+  it('seals an activity value on DESCRIPTION and CUSTOM_FIELD rows only', async () => {
+    const { db } = client([
+      { activityType: 'DESCRIPTION', value: '{}' },
+      { activityType: 'CUSTOM_FIELD', value: '{}' },
+      { activityType: 'METADATA', value: { field: 'customField' } },
+    ]);
+    const activities = await db.ticketActivity.findMany();
+    expect(activities.map((a) => a.value instanceof UnreadableString)).toEqual([true, true, false]);
   });
 
   it('seals rows reached through include and nested select', async () => {

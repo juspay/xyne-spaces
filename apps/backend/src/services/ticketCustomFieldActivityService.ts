@@ -1,5 +1,8 @@
 import { DatabaseClient } from '@/database/client';
-import { ActivityType, sameFormEntityValue } from '@xyne/shared';
+import { FormFieldType, sameFormEntityValue } from '@xyne/shared';
+import { UnreadableString } from '@xyne/spec';
+import { customFieldActivityRows } from '@/utils/customFieldActivity';
+import { asSealed, sameSealedText } from '@/utils/descriptionActivity';
 
 const prisma = DatabaseClient.getInstance();
 
@@ -29,17 +32,19 @@ const formatCustomFieldValue = (value: unknown): string | null => {
 export async function createTicketCustomFieldActivity(params: {
   ticketId: string;
   fieldName: string;
+  fieldType: FormFieldType;
   oldValue: unknown;
   newValue: unknown;
   updatedBy: string;
   timestamp?: Date;
   contextName?: string;
 }): Promise<void> {
-  const { ticketId, fieldName, oldValue, newValue, updatedBy, timestamp, contextName } = params;
-  const normalizedOldValue = formatCustomFieldValue(oldValue);
-  const normalizedNewValue = formatCustomFieldValue(newValue);
+  const { ticketId, fieldName, fieldType, oldValue, newValue, updatedBy, timestamp, contextName } = params;
+  const before = oldValue instanceof UnreadableString ? oldValue : formatCustomFieldValue(oldValue);
+  const after = newValue instanceof UnreadableString ? newValue : formatCustomFieldValue(newValue);
 
-  if (normalizedOldValue === normalizedNewValue || sameFormEntityValue(oldValue, newValue)) {
+  const isText = fieldType === FormFieldType.STRING;
+  if (before === after || (!isText && sameFormEntityValue(oldValue, newValue))) {
     return;
   }
 
@@ -51,21 +56,14 @@ export async function createTicketCustomFieldActivity(params: {
   if (!ticket) {
     throw new Error(`Ticket not found for custom field activity: ${ticketId}`);
   }
+  const { workspaceId } = ticket;
+  if (isText && (await sameSealedText(asSealed(before), asSealed(after), workspaceId))) {
+    return;
+  }
 
-  await prisma.ticketActivity.create({
-    data: {
-      ticketId,
-      workspaceId: ticket.workspaceId,
-      updatedBy,
-      timestamp,
-      activityType: ActivityType.METADATA,
-      value: {
-        field: 'customField',
-        fieldName,
-        oldValue: normalizedOldValue,
-        newValue: normalizedNewValue,
-        ...(contextName && { contextName }),
-      },
-    },
-  });
+  const [row] = await customFieldActivityRows(
+    [{ fieldName, fieldType, oldValue: before, newValue: after, ...(contextName && { contextName }) }],
+    workspaceId,
+  );
+  await prisma.ticketActivity.create({ data: { ticketId, workspaceId, updatedBy, timestamp, ...row } });
 }

@@ -804,6 +804,7 @@ export const updateFormField = controller(api.apps.ticket.updateFormField, { che
     await createTicketCustomFieldActivity({
       ticketId,
       fieldName: field.fieldName,
+      fieldType: field.fieldType,
       oldValue: existingValue,
       newValue: normalizedFieldValue.value,
       updatedBy: userId,
