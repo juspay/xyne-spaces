@@ -180,8 +180,8 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
   appActionActioned: inputs => markAppActionActioned(text(inputs.content), inputs.actionId, inputs.actionedAt),
   notificationPreview: inputs => buildNotificationPreview({ ...inputs, content: text(inputs.content) }),
   keywordMatches: inputs => JSON.stringify(buildKeywordMatches({ ...inputs, content: text(inputs.content) })),
-  replyQuote: ({ body, sealedBody, quoted, from, dateLabel }) =>
-    replyQuoteHtml({ body: (sealedBody as unknown as string | undefined) ?? body ?? '', quoted: (quoted as unknown as string | null) ?? '', from, dateLabel }),
+  replyQuote: ({ body, unreadableBody, quoted, from, dateLabel }) =>
+    replyQuoteHtml({ body: (unreadableBody as unknown as string | undefined) ?? body ?? '', quoted: (quoted as unknown as string | null) ?? '', from, dateLabel }),
   telephonyCallBody: ({ previous, payload, keep }) =>
     buildTelephonyCallBody({ previous: previous as unknown as string | null, payload, keep }),
   telephonyCallSummary: ({ body }) => telephonyCallSummary(text(body)),
@@ -200,11 +200,13 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
   },
   deskEmailTagContext: ({ subject, emails }) =>
     deskEmailTagContext({ subject: text(subject), emails: emails.map((e) => ({ ...e, body: text(e.body) })) }),
-  textContains: ({ text: value, needles, caseSensitive }) => {
-    // As the email automation filters always matched: substring, case-insensitive unless asked.
+  textContains: ({ text: value, needles, caseSensitive, mode }) => {
+    // As the automation filters and conditions matched: case-insensitive unless asked.
     const norm = (s: string) => (caseSensitive ? s : s.toLowerCase());
     const haystack = norm(text(value));
-    return JSON.stringify(needles.filter(needle => haystack.includes(norm(needle))));
+    const matches = (needle: string) =>
+      mode === 'equals' ? haystack === needle : mode === 'startsWith' ? haystack.startsWith(needle) : haystack.includes(needle);
+    return JSON.stringify(needles.filter(needle => matches(norm(needle))));
   },
   botMentionQuestionHtml: inputs =>
     text(inputs.content).replace(new RegExp(`<span[^>]*data-user-id="${inputs.botUserId}"[^>]*>@[^<]*</span>`, 'g'), ''),
@@ -308,8 +310,8 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
     fillPriorityPrompt(
       inputs.customPrompt as unknown as string | null,
       inputs.defaultPrompt,
-      (inputs.sealedSubject as unknown as string | undefined) ?? inputs.subject ?? '',
-      (inputs.sealedBody as unknown as string | undefined) ?? inputs.body ?? '',
+      (inputs.unreadableSubject as unknown as string | undefined) ?? inputs.subject ?? '',
+      (inputs.unreadableBody as unknown as string | undefined) ?? inputs.body ?? '',
     ),
   proactivityText: inputs => {
     const text = stripHtmlText(inputs.content as unknown as string);

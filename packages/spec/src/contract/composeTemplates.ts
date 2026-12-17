@@ -353,8 +353,8 @@ export const priorityPromptTemplate = declareComposeTemplate({
     /** The email: `emails.subject` / `emails.body` (sealed), or a sample email's plain text (the preview). */
     subject: z.string().optional(),
     body: z.string().optional(),
-    sealedSubject: unreadableString().optional(),
-    sealedBody: unreadableString().optional(),
+    unreadableSubject: unreadableString().optional(),
+    unreadableBody: unreadableString().optional(),
   }),
 });
 
@@ -540,7 +540,7 @@ export const keywordMatchesTemplate = declareComposeTemplate({
 });
 
 /**
- * A desk reply's HTML (`body` plain, or `sealedBody` when an automation's template uses an email's text) with the previous mail (`quoted`, `emails.body`) quoted under
+ * A desk reply's HTML (`body` plain, or `unreadableBody` when an automation's template uses an email's text) with the previous mail (`quoted`, `emails.body`) quoted under
  * it, Gmail style, attributed to `from` on `dateLabel`. The body as it is when `quoted` is empty or
  * the body already holds a quote (utils/replyQuote.ts did this on the plaintext). Stored as the
  * reply's `emails.body` and sent.
@@ -549,7 +549,7 @@ export const replyQuoteTemplate = declareComposeTemplate({
   name: 'replyQuote',
   inputs: z.object({
     body: z.string().optional(),
-    sealedBody: unreadableString().optional(),
+    unreadableBody: unreadableString().optional(),
     quoted: unreadableString().nullable(),
     from: z.string(),
     dateLabel: z.string(),
@@ -607,7 +607,13 @@ export const telephonyCallSummaryTemplate = declareComposeTemplate({
  */
 export const textContainsTemplate = declareComposeTemplate({
   name: 'textContains',
-  inputs: z.object({ text: unreadableString(), needles: z.array(z.string()), caseSensitive: z.boolean() }),
+  inputs: z.object({
+    text: unreadableString(),
+    needles: z.array(z.string()),
+    caseSensitive: z.boolean(),
+    /** How a needle matches: anywhere (filters, `contains` conditions), the whole text, or its start. */
+    mode: z.enum(['contains', 'equals', 'startsWith']).optional(),
+  }),
 });
 
 /**

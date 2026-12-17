@@ -3,7 +3,7 @@ import { marked } from 'marked';
 import type { AutomationContext } from '../types/context';
 import { tokenize, isPureRef, extractRefPath } from '../util/variable-ref';
 import { UnreadableString } from '@xyne/spec';
-import { SealedTemplate } from './sealed-template';
+import { UnreadableTemplate } from './unreadable-template';
 
 const FORBIDDEN_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -68,8 +68,8 @@ export class VariableResolver {
 
     const tokens = tokenize(value);
     let result = '';
-    // Sealed refs (an email's subject / body) are kept apart from the text around them.
-    const sealedParts: (string | UnreadableString)[] = [];
+    // UnreadableString refs (an email's subject / body) are kept apart from the text around them.
+    const unreadableParts: (string | UnreadableString)[] = [];
     let stripNextSpanClose = false;
     for (let i = 0; i < tokens.length; i++) {
       const token = tokens[i];
@@ -81,7 +81,7 @@ export class VariableResolver {
 
       const resolvedValue = resolveAutomationPath(context, token.path);
       if (resolvedValue instanceof UnreadableString) {
-        sealedParts.push(result, resolvedValue);
+        unreadableParts.push(result, resolvedValue);
         result = '';
         continue;
       }
@@ -100,7 +100,7 @@ export class VariableResolver {
 
       result += markdownToHtml(stringifyForTemplate(resolvedValue));
     }
-    return sealedParts.length > 0 ? new SealedTemplate([...sealedParts, result]) : result;
+    return unreadableParts.length > 0 ? new UnreadableTemplate([...unreadableParts, result]) : result;
   }
 }
 

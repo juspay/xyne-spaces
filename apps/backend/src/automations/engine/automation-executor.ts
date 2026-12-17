@@ -1,4 +1,4 @@
-import { finishSealedConfig, withSealedEmailText } from './sealed-template';
+import { finishUnreadableConfig, withUnreadableEmailText } from './unreadable-template';
 import type { z } from 'zod';
 import { type Workflow } from '@prisma/client';
 import { repositories } from '@/database/repositories';
@@ -38,8 +38,8 @@ import { triggerRegistry } from '../triggers/trigger-registry';
 import { logger } from '@/utils/logger';
 import type { Db } from '@/database/db';
 
-/** What a sealed config value is validated as (non-empty text). */
-const SEALED_TEXT_PLACEHOLDER = 'sealed';
+/** What an UnreadableString config value is validated as (non-empty text). */
+const UNREADABLE_TEXT_PLACEHOLDER = 'unreadable';
 
 type WalkResult =
   | { kind: 'completed' }
@@ -738,19 +738,19 @@ export class AutomationExecutor {
       return;
     }
 
-    // Sealed trigger text (an email's subject / body) only for the fields that can send it.
-    const sealedTextFields = (stepImpl as { sealedTextFields?: readonly string[] }).sealedTextFields ?? [];
-    const { config: settledConfig, sealed } = await finishSealedConfig(
+    // UnreadableString trigger text (an email's subject / body) only for the fields that can send it.
+    const unreadableTextFields = (stepImpl as { unreadableTextFields?: readonly string[] }).unreadableTextFields ?? [];
+    const { config: settledConfig, unreadable } = await finishUnreadableConfig(
       this.resolver.resolve(
         step.config,
-        await withSealedEmailText(step.config as Record<string, unknown>, context, sealedTextFields),
+        await withUnreadableEmailText(step.config as Record<string, unknown>, context, unreadableTextFields),
       ) as Record<string, unknown>,
-      sealedTextFields,
+      unreadableTextFields,
       context.automation.workspaceId,
     );
-    // A sealed value is validated as the text it stands for and put back after.
+    // An UnreadableString is validated as the text it stands for and put back after.
     const resolvedConfig = stripNullForOptionalKeys(
-      { ...settledConfig, ...Object.fromEntries(Object.keys(sealed).map(key => [key, SEALED_TEXT_PLACEHOLDER])) },
+      { ...settledConfig, ...Object.fromEntries(Object.keys(unreadable).map(key => [key, UNREADABLE_TEXT_PLACEHOLDER])) },
       stepImpl.configSchema,
     );
 
@@ -771,10 +771,10 @@ export class AutomationExecutor {
       );
     }
 
-    const resolvedInput = { ...(safeResult.data as Record<string, unknown>), ...sealed };
+    const resolvedInput = { ...(safeResult.data as Record<string, unknown>), ...unreadable };
     const redactedInput = stepImpl.redactInput ? stepImpl.redactInput(resolvedInput) : resolvedInput;
-    // The run's stored state holds no sealed text.
-    const persistedInput = { ...redactedInput, ...Object.fromEntries(Object.keys(sealed).map(key => [key, null])) };
+    // The run's stored state holds no UnreadableString text.
+    const persistedInput = { ...redactedInput, ...Object.fromEntries(Object.keys(unreadable).map(key => [key, null])) };
     context.steps[step.id] = { type: step.type, input: persistedInput, output: {} };
     const execInput =
       step.type === 'TRIGGER_WEBHOOK'

@@ -115,6 +115,11 @@ export interface ExternalRequest {
   target?: SealEventTarget;
   /** The JSON body, boxes included. */
   body: unknown;
+  /**
+   * The body is one value (a string or an UnreadableString) sent as its text, not as JSON: a
+   * webhook's raw body. Through the gateway it is opened there (`rawBody` request target).
+   */
+  rawBody?: boolean;
   /** The workspace whose keys the sealed values are under (required when a box is in the body). */
   workspaceId?: string;
   timeoutMs?: number;
@@ -143,7 +148,9 @@ export async function sendExternal(request: ExternalRequest): Promise<ExternalRe
 }
 
 async function sendExternalRequest(request: ExternalRequest): Promise<ExternalResponse> {
-  const body = JSON.stringify(withStoredValues(request.body));
+  const json = JSON.stringify(withStoredValues(request.body));
+  // A raw body goes direct as its text; through the gateway as one JSON string, opened there.
+  const body = request.rawBody && !(isEgressGatewayOn() && !request.inCluster) ? String(withStoredValues(request.body) ?? '') : json;
   const timeout = AbortSignal.timeout(request.timeoutMs ?? config.internal.transitProxyEgressTimeoutMs);
 
   if (isEgressGatewayOn() && !request.inCluster) {
@@ -153,6 +160,7 @@ async function sendExternalRequest(request: ExternalRequest): Promise<ExternalRe
       method: request.direct.method ?? 'POST',
       headers: { 'Content-Type': 'application/json', ...request.direct.headers },
       ...(request.timeoutMs ? { timeoutSecs: Math.ceil(request.timeoutMs / 1000) } : {}),
+      ...(request.rawBody && { rawBody: true }),
     };
     const { sealed } = await getEncryptionProvider().sealEvent({
       proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion },

@@ -1,5 +1,5 @@
 import { type ExternalSource, Prisma } from '@prisma/client';
-import { joinTextTemplate } from '@xyne/spec';
+import { joinTextTemplate, type UnreadableString } from '@xyne/spec';
 import type { DbEmail as Email } from '@/database/db';
 import { composeSafe } from '@/services/encryption/sealedBuilder';
 import { ActivityType, EmailType, ExternalEntityType } from '@xyne/shared';
@@ -81,9 +81,10 @@ class SocialMediaService {
     conversationId: string;
     workspaceId: string;
     userId: string;
-    body: string;
+    /** Plain, or an UnreadableString (an automation reply using an email's text; its caller checks it is not empty). */
+    body: string | UnreadableString;
   }): Promise<Email> {
-    const body = params.body.trim();
+    const body = typeof params.body === 'string' ? params.body.trim() : params.body;
     if (!body) throw new InteractionReplyValidationError('Reply body is required');
 
     const inboundEmail = await db.email.findFirst({
@@ -139,9 +140,15 @@ class SocialMediaService {
       },
       { workspaceId: params.workspaceId },
     );
-    const interaction = subject.unchanged
-      ? await db.email.findUnique({ where: { id: result.entityId } })
-      : await db.email.update({ where: { id: result.entityId }, data: { subject: subject.value } });
+    // An UnreadableString body was stored empty by the sender: written here, as the subject.
+    const unreadableBody = typeof body === 'string' ? {} : { body };
+    const interaction =
+      subject.unchanged && typeof body === 'string'
+        ? await db.email.findUnique({ where: { id: result.entityId } })
+        : await db.email.update({
+            where: { id: result.entityId },
+            data: { ...(subject.unchanged ? {} : { subject: subject.value }), ...unreadableBody },
+          });
     if (!interaction) throw new Error('Social media reply was not persisted');
 
     const ticket = await db.ticket.findFirst({

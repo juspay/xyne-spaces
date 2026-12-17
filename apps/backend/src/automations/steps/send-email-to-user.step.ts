@@ -34,7 +34,7 @@ export class SendEmailToUserStep extends BaseActionStep<
   SendEmailToUserOutput
 > {
   readonly type = 'SEND_EMAIL_TO_USER';
-  override readonly sealedTextFields = ['subject', 'body'] as const;
+  override readonly unreadableTextFields = ['subject', 'body'] as const;
   readonly configSchema = SendEmailToUserConfigSchema;
   readonly outputSchema = SendEmailToUserOutputSchema;
   readonly name = 'Send email to user';
@@ -50,7 +50,7 @@ export class SendEmailToUserStep extends BaseActionStep<
     context: AutomationContext,
   ): Promise<SendEmailToUserOutput> {
     const userId = config.userId as string;
-    // Sealed when the template uses the trigger email's text (sealedTextFields): sent as it is.
+    // An UnreadableString when the template uses the trigger email's text (unreadableTextFields): sent as it is.
     const subject = config.subject as string | UnreadableString;
     const rawBody = config.body as string | UnreadableString;
     const body = typeof rawBody === 'string' ? sanitizeMessageContent(rawBody) : rawBody;

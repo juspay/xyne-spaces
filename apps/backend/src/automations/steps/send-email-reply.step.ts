@@ -72,7 +72,7 @@ export class SendEmailReplyStep extends BaseActionStep<
   SendEmailReplyOutput
 > {
   readonly type = 'SEND_EMAIL_REPLY';
-  override readonly sealedTextFields = ['body'] as const;
+  override readonly unreadableTextFields = ['body'] as const;
   readonly configSchema = SendEmailReplyConfigSchema;
   readonly outputSchema = SendEmailReplyOutputSchema;
   readonly name = 'Send an email reply';
@@ -86,7 +86,7 @@ export class SendEmailReplyStep extends BaseActionStep<
     context: AutomationContext,
   ): Promise<SendEmailReplyOutput> {
     const conversationId = config.conversationId as string;
-    // Sealed when the template uses the trigger email's text (sealedTextFields): sent as it is.
+    // An UnreadableString when the template uses the trigger email's text (unreadableTextFields): sent as it is.
     const rawBody = config.body as string | UnreadableString;
     const body = typeof rawBody === 'string' ? sanitizeMessageContent(rawBody) : rawBody;
     const type = config.replyAll === true ? 'REPLY_ALL' : 'REPLY';
@@ -105,7 +105,7 @@ export class SendEmailReplyStep extends BaseActionStep<
         const quoted = await appendReplyQuote(body, emails[0], context.automation.workspaceId);
         replyBody = quoted.body;
         fileAttachments = await reattachTrailImages({
-          cids: [...(typeof body === 'string' ? imgCids(body) : await sealedImgCids(body, context.automation.workspaceId)), ...quoted.quotedCids],
+          cids: [...(typeof body === 'string' ? imgCids(body) : await unreadableImgCids(body, context.automation.workspaceId)), ...quoted.quotedCids],
           excludeCids: [],
           priorAttachments: await repositories.messageAttachments.findByEmailIds(emails.map(e => e.id)),
         });
@@ -155,8 +155,8 @@ export class SendEmailReplyStep extends BaseActionStep<
 
 export const sendEmailReplyStep = new SendEmailReplyStep();
 
-/** The `cid:` images of a sealed reply body (its imgCids fact). */
-async function sealedImgCids(body: UnreadableString, workspaceId: string): Promise<string[]> {
+/** The `cid:` images of an UnreadableString reply body (its imgCids fact). */
+async function unreadableImgCids(body: UnreadableString, workspaceId: string): Promise<string[]> {
   const facts = await readRowFacts('Email', { body }, { body: { imgCids: derive.imgCids } }, workspaceId);
   return facts.body?.imgCids ?? [];
 }

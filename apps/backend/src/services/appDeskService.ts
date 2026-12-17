@@ -1,3 +1,4 @@
+import type { UnreadableString } from '@xyne/spec';
 import { gatewayAnswerFacts } from '@/services/callAi/gatewayLlm';
 import { Prisma, ExternalSource } from '@prisma/client';
 import type { DbEmail as Email } from '@/database/db';
@@ -35,7 +36,8 @@ export class AppDeskService {
 
   async sendAppReply(params: {
     conversationId: string;
-    body: string;
+    /** Plain, or an UnreadableString: the webhook opens it as it goes out (externalBody), and emails.body stores it. */
+    body: string | UnreadableString;
     userId: string;
     attachmentIds?: string[];
   }): Promise<{ emailId: string; threadId: string; delivered: boolean }> {

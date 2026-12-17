@@ -1,3 +1,4 @@
+import { sourceWorkspaceId } from '@/integrations/core/baseInteractionReplySender';
 import { SOCIAL_MEDIA_INTERACTION_TYPES } from '@/integrations/social-media/constants';
 import {
   BaseInteractionReplySender,
@@ -19,11 +20,10 @@ export class AppStoreReviewsReplySender extends BaseInteractionReplySender {
     const externalId = `${context.source.id}:${context.externalThreadId}${APP_STORE_DEVELOPER_RESPONSE_SUFFIX}`;
     await this.assertNoForeignResponse(context, externalId);
 
-    const { occurredAt, state } = await appStoreClient.reply(
-      context.source,
-      context.externalThreadId,
-      context.body,
-    );
+    const { occurredAt, state } =
+      typeof context.body === 'string'
+        ? await appStoreClient.reply(context.source, context.externalThreadId, context.body)
+        : await appStoreClient.replyUnreadable(context.source, context.externalThreadId, context.body, sourceWorkspaceId(context));
 
     // The poll pages on createdDate and this review may long predate the window, so it will never
     // be re-fetched. Pass B is the only thing that will ever move this to PUBLISHED.
@@ -35,7 +35,8 @@ export class AppStoreReviewsReplySender extends BaseInteractionReplySender {
       externalId,
       externalThreadId: context.externalThreadId,
       author: { name: context.authorName },
-      content: context.body,
+      // An UnreadableString body is written onto the stored reply by socialMediaService.reply.
+      content: typeof context.body === 'string' ? context.body : '',
       // Nothing else writes this for a review outside the poll window.
       ticketCustomFields: [
         {

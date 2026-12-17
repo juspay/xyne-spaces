@@ -97,7 +97,11 @@ export class XReplySender extends BaseInteractionReplySender {
   }
 
   async sendReply(context: InteractionReplyContext): Promise<NormalizedData> {
-    const { source, externalThreadId, body, userId, authorName } = context;
+    if (typeof context.body !== 'string') {
+      throw new InteractionReplyValidationError("This reply cannot carry an email's text");
+    }
+    const { source, externalThreadId, userId, authorName } = context;
+    const body = context.body;
     if (!source.channelId) throw new InteractionReplyValidationError('X account is not bound to a desk');
     if (!source.isActive || !source.credentials) {
       throw new InteractionReplyValidationError('X account is disconnected — reconnect it in desk settings');

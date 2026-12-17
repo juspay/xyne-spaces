@@ -198,6 +198,8 @@ export type SealEventTarget =
       method?: string;
       headers?: Record<string, string>;
       timeoutSecs?: number;
+      /** `body` is one JSON string, opened and sent as that text (a webhook's raw body). */
+      rawBody?: boolean;
     }
   /** Graph sendMail / Gmail upload send with the user's token; `body` is the provider message (MIME for Gmail). */
   | { type: 'mail'; provider: 'gmail' | 'graph'; accessToken: string };
@@ -476,6 +478,8 @@ export type MatchTextInput = {
   text: string;
   needles: string[];
   caseSensitive?: boolean;
+  /** How a needle matches: anywhere (default), the whole text, or its start. */
+  mode?: 'contains' | 'equals' | 'startsWith';
 };
 
 export type MatchKeywordsInput = {

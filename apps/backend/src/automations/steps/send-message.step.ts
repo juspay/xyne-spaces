@@ -1,3 +1,4 @@
+import type { UnreadableString } from '@xyne/spec';
 import { authorCanSeeChannel } from '../util/author-access';
 import { z } from 'zod';
 import { MessageType, ProjectType, UserType } from '@xyne/shared';
@@ -83,6 +84,7 @@ export class SendMessageStep extends BaseActionStep<
   SendMessageOutput
 > {
   readonly type = 'SEND_MESSAGE';
+  override readonly unreadableTextFields = ['content'] as const;
   readonly configSchema = SendMessageConfigSchema;
   readonly outputSchema = SendMessageOutputSchema;
   readonly name = 'Send a message';
@@ -100,7 +102,8 @@ export class SendMessageStep extends BaseActionStep<
       configuredSenderId ?? (await getAutomationsBotUserId(context.automation.workspaceId));
     const workspaceId = context.automation.workspaceId;
     const automationId = context.automation.id;
-    const content = config.content ?? '';
+    // An UnreadableString when the template uses the trigger email's text (unreadableTextFields).
+    const content = (config.content as string | UnreadableString | undefined) ?? '';
     let preparedFiles: Awaited<ReturnType<typeof prepareRenderedAutomationFiles>> = [];
     const channelId = config.channelId;
     const requestedUserIdsRaw = config.userIds ?? [];

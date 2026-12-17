@@ -1,3 +1,6 @@
+import { derive } from '@xyne/spec';
+import { readRowFacts } from '@/database/readFacts';
+import { sourceWorkspaceId } from '@/integrations/core/baseInteractionReplySender';
 import { SOCIAL_MEDIA_INTERACTION_TYPES } from '@/integrations/social-media/constants';
 import {
   BaseInteractionReplySender,
@@ -12,23 +15,29 @@ import { GOOGLE_PLAY_DEVELOPER_REPLY_SUFFIX } from './transformer';
 
 export class GooglePlayReviewsReplySender extends BaseInteractionReplySender {
   async sendReply(context: InteractionReplyContext): Promise<NormalizedData> {
-    if (context.body.length > GOOGLE_PLAY_MAX_REPLY_LENGTH) {
+    const body = context.body;
+    // An UnreadableString's length comes as a fact.
+    const length =
+      typeof body === 'string'
+        ? body.length
+        : (await readRowFacts('Email', { body }, { body: { textLength: derive.textLength } }, sourceWorkspaceId(context))).body?.textLength ?? 0;
+    if (length > GOOGLE_PLAY_MAX_REPLY_LENGTH) {
       throw new InteractionReplyValidationError(
         `Reply cannot exceed ${GOOGLE_PLAY_MAX_REPLY_LENGTH} characters`
       );
     }
-    const occurredAt = await googlePlayClient.reply(
-      context.source.id,
-      context.externalThreadId,
-      context.body
-    );
+    const occurredAt =
+      typeof body === 'string'
+        ? await googlePlayClient.reply(context.source.id, context.externalThreadId, body)
+        : await googlePlayClient.replyUnreadable(context.source.id, context.externalThreadId, body, sourceWorkspaceId(context));
     return {
       externalId: `${context.source.id}:${context.externalThreadId}${GOOGLE_PLAY_DEVELOPER_REPLY_SUFFIX}`,
       externalThreadId: context.externalThreadId,
       author: {
         name: context.authorName,
       },
-      content: context.body,
+      // An UnreadableString body is written onto the stored reply by socialMediaService.reply.
+      content: typeof context.body === 'string' ? context.body : '',
       emailData: {
         // The review's subject is sealed: socialMediaService.reply composes it after this prefix.
         subject: 'Developer response to ',

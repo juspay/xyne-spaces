@@ -29,7 +29,11 @@ const onTokenRejected = (sourceId: string) =>
 
 export class FacebookReplySender extends BaseInteractionReplySender {
   async sendReply(context: InteractionReplyContext): Promise<NormalizedData> {
-    const { source, externalThreadId, body, userId, authorName } = context;
+    if (typeof context.body !== 'string') {
+      throw new InteractionReplyValidationError("This reply cannot carry an email's text");
+    }
+    const { source, externalThreadId, userId, authorName } = context;
+    const body = context.body;
 
     if (body.length > FACEBOOK_MAX_REPLY_LENGTH) {
       throw new InteractionReplyValidationError(

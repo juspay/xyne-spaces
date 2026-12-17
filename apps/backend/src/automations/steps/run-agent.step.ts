@@ -46,7 +46,7 @@ type RunAgentOutput = z.infer<typeof RunAgentOutputSchemaPermissive> & Record<st
 
 export class RunAgentStep extends BaseActionStep<typeof RunAgentConfigSchema, RunAgentOutput> {
   readonly type = 'RUN_AGENT';
-  override readonly sealedTextFields = ['prompt'] as const;
+  override readonly unreadableTextFields = ['prompt'] as const;
   readonly configSchema = RunAgentConfigSchema;
   readonly outputSchema = RunAgentOutputSchemaPermissive;
   readonly name = 'Run an agent';
@@ -72,7 +72,7 @@ export class RunAgentStep extends BaseActionStep<typeof RunAgentConfigSchema, Ru
     const callbackUrl = buildCallbackUrl(store.runId, stepName);
 
     const agentSlug = cfg.agentSlug as string;
-    // Sealed when the template uses the trigger email's text (sealedTextFields).
+    // An UnreadableString when the template uses the trigger email's text (unreadableTextFields).
     const prompt = cfg.prompt as string | UnreadableString;
     // The run is the agent's own: an automation fires on events nobody triggered, so no user's
     // identity goes with it (claw-client.ts RunAutomationAgentRequest).
@@ -246,7 +246,7 @@ function deriveStepNameFromCtx(context: AutomationContext): string | null {
   return `step_${stepCount - 1}`;
 }
 
-/** The retry task: the original prompt (a sealed one stays apart) and why its answer was refused. */
+/** The retry task: the original prompt (an UnreadableString stays apart) and why its answer was refused. */
 function buildRetryPrompt(
   originalPrompt: string | UnreadableString,
   validationError: string,

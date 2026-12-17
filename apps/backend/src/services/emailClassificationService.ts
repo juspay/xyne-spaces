@@ -276,8 +276,8 @@ export class EmailClassificationService {
         inputs: {
           customPrompt: customPrompt ?? null,
           defaultPrompt: DEFAULT_PRIORITY_PROMPT,
-          ...(typeof emailSubject === 'string' ? { subject: emailSubject } : { sealedSubject: emailSubject }),
-          ...(typeof emailBody === 'string' ? { body: emailBody } : { sealedBody: emailBody }),
+          ...(typeof emailSubject === 'string' ? { subject: emailSubject } : { unreadableSubject: emailSubject }),
+          ...(typeof emailBody === 'string' ? { body: emailBody } : { unreadableBody: emailBody }),
         },
       },
       { workspaceId },

@@ -26,7 +26,11 @@ const onTokenRejected = (sourceId: string) =>
 
 export class InstagramReplySender extends BaseInteractionReplySender {
   async sendReply(context: InteractionReplyContext): Promise<NormalizedData> {
-    const { source, externalThreadId, body, userId, authorName } = context;
+    if (typeof context.body !== 'string') {
+      throw new InteractionReplyValidationError("This reply cannot carry an email's text");
+    }
+    const { source, externalThreadId, userId, authorName } = context;
+    const body = context.body;
 
     // Meta enforces a 1000 UTF-8 byte limit (not character count); multi-byte chars count more.
     if (Buffer.byteLength(body, 'utf8') > INSTAGRAM_MAX_REPLY_LENGTH) {

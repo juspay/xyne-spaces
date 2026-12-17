@@ -197,7 +197,7 @@ function toOutput(
 
 export class AskJevStep extends BaseActionStep<typeof AskJevConfigSchema, AskJevOutput> {
   readonly type = 'ASK_JEV';
-  override readonly sealedTextFields = ['text'] as const;
+  override readonly unreadableTextFields = ['text'] as const;
   readonly configSchema = AskJevConfigSchema;
   readonly outputSchema = z.record(z.string(), AnswerOutputSchema);
   readonly name = 'Ask Jev';
@@ -214,7 +214,7 @@ export class AskJevStep extends BaseActionStep<typeof AskJevConfigSchema, AskJev
       questions.map(question => [question.key, toDecisionQuestion(question, question.options ?? [])]),
     );
 
-    // Sealed when the template uses the trigger email's text (sealedTextFields): asked as it is.
+    // An UnreadableString when the template uses the trigger email's text (unreadableTextFields): asked as it is.
     const rawText = config.text as string | UnreadableString;
     const text = typeof rawText === 'string' ? rawText.trim() : rawText;
     const answers =

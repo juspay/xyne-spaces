@@ -184,7 +184,7 @@ export class AutomationWorker {
 
     if (triggerImpl) {
       const filterConfig = (config.trigger.config ?? {}) as Record<string, unknown>;
-      // Filters on sealed text (an email's subject / body) are checked by the encryption service first.
+      // Filters on UnreadableString text (an email's subject / body) are checked by the encryption service first.
       const filterMatch = triggerImpl.matchFiltersDetailed(filterConfig, {
         ...hydratedTriggerData,
         ...(await triggerImpl.prepareFilterInputs(filterConfig, hydratedTriggerData)),

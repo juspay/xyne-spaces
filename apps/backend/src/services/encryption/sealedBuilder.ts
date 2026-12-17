@@ -102,21 +102,23 @@ export async function matchKeywordsSafe(
 }
 
 /**
- * Which of `needles` a sealed text contains (substring, case-insensitive unless `caseSensitive`),
+ * Which of `needles` an UnreadableString text matches (`mode`: contains by default, equals or
+ * startsWith; case-insensitive unless `caseSensitive`),
  * in their order: the email automation filters' check, made without reading the text. With client
  * encryption off the `textContains` template runs here.
  */
 export async function matchTextSafe(
   text: UnreadableString,
   needles: readonly string[],
-  options: { workspaceId: string; caseSensitive?: boolean },
+  options: { workspaceId: string; caseSensitive?: boolean; mode?: 'contains' | 'equals' | 'startsWith' },
 ): Promise<string[]> {
   if (needles.length === 0) return [];
-  const inputs = heldInputs(textContainsTemplate, { text, needles: [...needles], caseSensitive: options.caseSensitive === true }) as {
-    text: string;
-    needles: string[];
-    caseSensitive: boolean;
-  };
+  const inputs = heldInputs(textContainsTemplate, {
+    text,
+    needles: [...needles],
+    caseSensitive: options.caseSensitive === true,
+    ...(options.mode && { mode: options.mode }),
+  }) as { text: string; needles: string[]; caseSensitive: boolean; mode?: 'contains' | 'equals' | 'startsWith' };
   if (config.enc.apiClientEncryptionEnabled) {
     return getEncryptionProvider().matchText({ entityId: options.workspaceId, entityType: WORKSPACE_ENTITY_TYPE, ...inputs });
   }

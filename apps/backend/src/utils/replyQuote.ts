@@ -39,7 +39,7 @@ export const appendReplyQuote = async (
       {
         template: replyQuoteTemplate,
         inputs: {
-          ...(typeof body === 'string' ? { body } : { sealedBody: body }),
+          ...(typeof body === 'string' ? { body } : { unreadableBody: body }),
           quoted: prev.body,
           from: prev.from,
           dateLabel: dateLabelOf(prev.createdAt),

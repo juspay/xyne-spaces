@@ -179,7 +179,8 @@ export interface DeskReplyEventPayload {
     ticketId?: string;
     threadId: string;
     externalId: string;
-    body: string;
+    /** Plain, or an UnreadableString (an automation reply using an email's text): opened as the event goes out. */
+    body: string | UnreadableString;
     attachments?: DeskReplyAttachment[];
     replierUserId: string;
     replierName?: string;
