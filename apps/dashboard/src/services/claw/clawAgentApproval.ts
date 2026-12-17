@@ -127,7 +127,11 @@ export async function startAfterApproval(request: ClawApprovalRequest): Promise<
     throw new Error('This request is from an older reply. Send your message again.');
   }
   // The button goes straight to claw-auth, not through Spaces, so it names the agent itself.
-  const deviceSignature = await messageRunSignature(request.conversationId, request.messageId, request.agent);
+  const deviceSignature = await messageRunSignature(
+    request.conversationId,
+    request.messageId,
+    request.agent,
+  );
   await clawRequest('/api/v1/approval-retry', {
     method: 'POST',
     body: JSON.stringify({ token: request.retryToken, deviceSignature }),
