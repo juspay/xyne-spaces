@@ -385,8 +385,8 @@ const ChatView = (): ReactElement => {
           </Panel>
           {showArtifactsBeside && conversationId && (
             <>
-              <Separator className='w-[2px] transition-colors cursor-col-resize flex items-center justify-center group'>
-                <div className='w-[2px] h-full bg-border group-hover:bg-primary group-active:bg-primary'></div>
+              <Separator className='w-0 transition-colors cursor-col-resize items-center justify-center group z-10'>
+                <div className='w-0 h-full bg-transparent group-hover:bg-primary group-active:bg-primary outline-solid outline-1 outline-transparent group-hover:outline-primary group-active:outline-primary'></div>
               </Separator>
               <Panel
                 id={THREAD_ARTIFACTS_PANEL_ID}
