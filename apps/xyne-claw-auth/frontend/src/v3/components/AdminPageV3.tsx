@@ -39,6 +39,7 @@ import { ConfirmDialog } from "./ui/ConfirmDialog";
 import { Menu, MenuItem } from "./ui/Menu";
 import { useSnackbar } from "./ui/Snackbar";
 import { SandboxReposTab } from "./SandboxReposTab";
+import { XyneColleagueTab } from "./XyneColleagueTab";
 import { extensionAdminTabs } from "./extensionAdminTabs";
 
 import {
@@ -111,6 +112,7 @@ type TabKey =
   | "scheduled"
   | "globalmcp"
   | "sandboxrepos"
+  | "xynecolleague"
   | `ext:${string}`;
 
 interface Props {
@@ -1182,6 +1184,7 @@ export function AdminPageV3({ userId }: Props) {
       { id: "scheduled", label: scheduledTotal > 0 ? `Scheduled (${scheduledTotal})` : "Scheduled" },
       { id: "globalmcp", label: "Global MCP" },
       { id: "sandboxrepos", label: "Sandbox Repos" },
+      { id: "xynecolleague", label: "Xyne Colleague" },
       ...extensionAdminTabs.map((extensionTab): TabItem<TabKey> => ({ id: `ext:${extensionTab.id}`, label: extensionTab.label })),
     ],
     [requests.length, mcpRequests.length, mcpEditRequests.length, gatewayRequests.length, workflowRequests.length, agents.length, admins.length, auditTotal, scheduledTotal],
@@ -1478,6 +1481,7 @@ export function AdminPageV3({ userId }: Props) {
                 )}
 
                 {tab === "sandboxrepos" && <SandboxReposTab userId={userId} />}
+                {tab === "xynecolleague" && <XyneColleagueTab userId={userId} />}
                 {extensionAdminTabs.map((extensionTab) =>
                   tab === `ext:${extensionTab.id}` ? <extensionTab.Component key={extensionTab.id} userId={userId} /> : null,
                 )}

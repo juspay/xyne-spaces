@@ -112,6 +112,11 @@ class Backend:
             raise ClawError(res.status, data.get("error") or f"{path} answered {res.status}")
         return data
 
+    async def config(self) -> dict:
+        """The call's prompts from claw-auth (prompts.load). Short: the call waits for it before the colleague speaks."""
+        async with self._http.get(f"{self._base}/config", timeout=aiohttp.ClientTimeout(total=4)) as res:
+            return await self._answer(res, "config")
+
     async def post(self, path: str) -> dict:
         async with self._http.post(f"{self._base}/{path}", json={}, timeout=aiohttp.ClientTimeout(total=15)) as res:
             return await self._answer(res, path)
