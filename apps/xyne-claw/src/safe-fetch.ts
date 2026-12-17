@@ -27,7 +27,9 @@ const registered = new Set<string>();
 function toOrigin(value: string | undefined): string | null {
   if (!value?.trim()) return null;
   try {
-    return new URL(value.trim()).origin;
+    const url = new URL(value.trim());
+    // A value with no scheme ("host:4000") parses with the opaque origin "null".
+    return url.protocol === "http:" || url.protocol === "https:" ? url.origin : null;
   } catch {
     return null;
   }
@@ -67,9 +69,14 @@ async function followChecked(rawUrl: string, init: RequestInit, send: (url: stri
     const res = await send(url, next);
     const location = res.status >= 300 && res.status < 400 && res.status !== 304 ? res.headers.get("location") : null;
     if (!location) return res;
-    if (hops >= MAX_REDIRECTS) throw new SafeFetchError("Too many redirects", "too-many-redirects", url);
     await res.body?.cancel().catch(() => undefined);
-    const target = new URL(location, url);
+    if (hops >= MAX_REDIRECTS) throw new SafeFetchError("Too many redirects", "too-many-redirects", url);
+    let target: URL;
+    try {
+      target = new URL(location, url);
+    } catch {
+      throw new SafeFetchError("Redirect to an invalid URL", "invalid-url", url);
+    }
     if (target.origin !== new URL(url).origin) {
       const kept = new Headers();
       new Headers(next.headers).forEach((value, name) => {
@@ -78,7 +85,7 @@ async function followChecked(rawUrl: string, init: RequestInit, send: (url: stri
       next = { ...next, headers: kept };
     }
     const method = (next.method ?? "GET").toUpperCase();
-    if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === "POST")) {
+    if ((res.status === 303 && method !== "HEAD") || ((res.status === 301 || res.status === 302) && method === "POST")) {
       const { body: _body, ...rest } = next;
       next = { ...rest, method: "GET" };
     }
@@ -110,18 +117,20 @@ export function gatewayFetch(rawUrl: string, init: RequestInit = {}): Promise<Re
   return originFetch(rawUrl, init, [LITELLM.url]);
 }
 
-/** A progress or callback URL a run named: claw-auth's origins only (config.ts). */
+/** A progress or callback URL a run named: claw-auth's origins only (config.ts), on a redirect too. */
 export function callbackFetch(rawUrl: string, init: RequestInit = {}): Promise<Response> {
-  if (!isAllowedCallbackUrl(rawUrl)) {
-    return Promise.reject(new SafeFetchError("Target is not a callback origin", "not-config-origin", rawUrl));
-  }
-  return internalFetch(rawUrl, init);
+  return followChecked(rawUrl, init, (url, hop) => {
+    if (!isAllowedCallbackUrl(url)) {
+      return Promise.reject(new SafeFetchError("Target is not a callback origin", "not-config-origin", url));
+    }
+    return configuredFetch(url, hop, { origins: [url], stream: true, maxRedirects: 0 });
+  });
 }
 
 /**
  * A call to a fixed third-party API: https on one of the provider's own hosts, through the
  * egress proxy like any other outbound call. These requests carry a token for the provider,
- * so the host must be the provider's.
+ * so the host must be the provider's; a redirect is refused, not followed.
  */
 export async function providerFetch(rawUrl: string, hosts: readonly string[], init: RequestInit = {}): Promise<Response> {
   let url: URL;
@@ -136,7 +145,7 @@ export async function providerFetch(rawUrl: string, hosts: readonly string[], in
   if (!hosts.some((allowed) => host === allowed.toLowerCase())) {
     throw new SafeFetchError(`${host} is not one of the provider's hosts`, "blocked-address", rawUrl);
   }
-  return fetch(url, init);
+  return fetch(url, { ...init, redirect: "error" });
 }
 
 /**
