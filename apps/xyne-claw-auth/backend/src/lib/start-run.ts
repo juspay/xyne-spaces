@@ -1230,6 +1230,9 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
     // and conversation, for as long as its session token; and the stored provider keys its
     // model calls (and its callees') may use, opened by the vault for the data plane.
     const callableConfigs = callableAgentsWithSession.map((spec) => (spec as { providerConfigs?: Record<string, ProviderConfig> }).providerConfigs);
+    // The run's workspace, looked up once: the scope token names it (`ws`, the vault's sandbox-key check) and the
+    // agentConfig's workspaceId below is the same value.
+    const runWorkspaceId = await getWorkspaceIdForUser(resolved.userId, "start-run").catch(() => null);
     const tokenScope: RunTokenScope = {
       sessionId,
       orgId: agent.orgId,
@@ -1239,6 +1242,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
       ttlSeconds: 6 * 60 * 60,
       creds: runCredentials(effectiveProviderConfigs, callableConfigs),
       automation: defaultTriggerSource === "automation" || defaultTriggerSource === "scheduled",
+      ...(runWorkspaceId ? { workspaceId: runWorkspaceId } : {}),
     };
     const encryptionScopeToken = runEncryptionScopeToken(tokenScope);
     let dataPlaneRun: DataPlaneRun;
@@ -1515,7 +1519,6 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
     mergedAgentConfig = toolUsageRank.length > 0 ? { ...agentConfigWithoutRank, toolUsageRank } : agentConfigWithoutRank;
     // Sandbox tools see built-in profiles plus this workspace's own. Set last so a caller can't pick another.
     const { workspaceId: _suppliedWorkspaceId, spacesUserId: _suppliedSpacesUserId, ...agentConfigWithoutWorkspace } = mergedAgentConfig;
-    const runWorkspaceId = await getWorkspaceIdForUser(resolved.userId, "start-run").catch(() => null);
     const runSpacesUserId = runWorkspaceId
       ? await spacesUserIdForClawUser(resolved.userId, runWorkspaceId).catch(() => null)
       : null;

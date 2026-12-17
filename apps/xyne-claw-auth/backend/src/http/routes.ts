@@ -37,6 +37,7 @@ import { adminRouter } from "../routes/admin.js";
 import { extension } from "./extension.js";
 import { adminDigitalTwinRouter } from "../routes/admin-digital-twin.js";
 import { adminSandboxReposRouter } from "../routes/admin-sandbox-repos.js";
+import { adminSandboxEnvironmentRequestsRouter } from "../routes/admin-sandbox-environment-requests.js";
 import { sandboxReposInternalRouter } from "../routes/sandbox-repos-internal.js";
 import { sandboxProfilesInternalRouter } from "../routes/sandbox-profiles-internal.js";
 import { organizationsRouter } from "../routes/organizations.js";
@@ -196,6 +197,7 @@ function mountCoreApi(app: Express): void {
   app.use(`${BASE}/organizations`, requireAuth, organizationsRouter);
   app.use(`${BASE}/admin/digital-twin`, requireAuth, requireClawAdmin, adminDigitalTwinRouter);
   app.use(`${BASE}/admin/sandbox-repos`, requireAuth, requireClawAdmin, adminSandboxReposRouter);
+  app.use(`${BASE}/admin/sandbox-environment-requests`, requireAuth, requireClawAdmin, adminSandboxEnvironmentRequestsRouter); // request → Claw admin approval → generated deploy files + live profile
   app.use(`${BASE}/admin`, requireAuth, adminRouter);
   extension?.mount(app, { base: BASE, requireAuth });
   app.use(`${BASE}/admin`, requireAuth, adminBackfillDesignSystemsRouter);

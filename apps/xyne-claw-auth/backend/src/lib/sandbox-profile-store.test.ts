@@ -1,0 +1,167 @@
+import { createHash } from "node:crypto";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { canonicalJson } from "xyne-claw-shared/mcp/canonical-json";
+
+/** The data plane's answers, set per test: rows, or an error to throw (unreachable, refused). */
+const dp = vi.hoisted(() => ({ rows: [] as unknown[], error: null as null | Error, filesError: null as null | Error, files: {} as Record<string, string>, fingerprint: "", asked: [] as unknown[] }));
+vi.mock("./data-plane.js", async (original) => ({
+  ...((await original()) as Record<string, unknown>),
+  listSandboxProfiles: vi.fn(async () => {
+    if (dp.error) throw dp.error;
+    return dp.rows;
+  }),
+  sandboxEnvironmentFiles: vi.fn(async (input: unknown) => {
+    dp.asked.push(input);
+    if (dp.filesError) throw dp.filesError;
+    return { key: "acme-web", files: dp.files, filesFingerprint: dp.fingerprint };
+  }),
+}));
+// the queue: one waiting request, so only the data plane's part decides
+vi.mock("../repositories/index.js", () => ({
+  sandboxRepoConfigRequestRepository: {
+    find: async () => null,
+    list: async () => [],
+    activeForKey: async () => null,
+    people: async () => [],
+  },
+}));
+
+const { DataPlaneError } = await import("./data-plane.js");
+const store = await import("./sandbox-profile-store.js");
+const { requestStore } = await import("./sandbox-environment/requests.js");
+
+const at = new Date(0);
+const row = (key: string, generated: Record<string, unknown> | null = null) => ({
+  key,
+  generated: generated !== null,
+  config: { template: `${key}-workspace-template` },
+  enabled: true,
+  workspaceId: "ws_1",
+  createdBy: null,
+  updatedBy: null,
+  createdAt: at,
+  updatedAt: at,
+  ...(generated ?? {}),
+});
+const summaries = [{ path: "a.yaml", sha256: "0".repeat(64), bytes: 8 }];
+/** The config an approval sends: the profile, and claw-auth's own record of the approval. */
+const config = {
+  template: "acme-web-workspace-template",
+  approvedRequest: { fields: { name: "acme-web" }, files: summaries },
+};
+const environment = {
+  requestId: "req-1",
+  config,
+  filesFingerprint: "f",
+  settings: { repos: [{ repo: "github.com/acme/web", access: "rw" }], network: "package-sites" },
+  requestedBy: "asker",
+  approvedBy: "admin",
+  approvedAt: at,
+};
+const who = { actor: { org: "org-1", user: "admin" }, passkey: { challenge: "TEST-ONLY", assertion: { id: "a", clientDataJSON: "b", authenticatorData: "c", signature: "d" } } };
+
+describe("the one profile store: every read from the data plane, failing closed", () => {
+  beforeEach(() => {
+    dp.rows = [row("hand-made"), row("acme-web", environment)];
+    dp.error = null;
+    dp.filesError = null;
+    dp.files = { "a.yaml": "kind: x\n" };
+    dp.fingerprint = createHash("sha256").update(canonicalJson(dp.files)).digest("hex");
+    dp.asked.length = 0;
+  });
+
+  it("reads every row once, and the generated environments among them", async () => {
+    const { rows, environments } = await store.loadProfiles();
+    expect(rows.map((entry) => [entry.key, entry.generated, entry.approvedRequestId])).toEqual([
+      ["acme-web", true, "req-1"],
+      ["hand-made", false, null],
+    ]);
+    expect(environments).toEqual([
+      {
+        id: "req-1",
+        key: "acme-web",
+        workspaceId: "ws_1",
+        enabled: true,
+        config: { template: "acme-web-workspace-template" },
+        fields: { name: "acme-web" },
+        files: summaries,
+        repos: ["github.com/acme/web"],
+        orgTokens: {},
+        filesFingerprint: "f",
+        requestedByUserId: "asker",
+        approvedByUserId: "admin",
+        approvedAt: at,
+        updatedAt: at,
+      },
+    ]);
+    // no reader gets claw-auth's record as part of the profile: not the runtime's list, not the template rule
+    expect(JSON.stringify(rows)).not.toContain('"approvedRequest"');
+    expect(rows[0]!.approvedConfig).toEqual({ template: "acme-web-workspace-template" });
+    expect(await store.approvedEnvironmentOfRequest("req-1")).toMatchObject({ key: "acme-web" });
+    expect(await store.approvedEnvironment("hand-made")).toBeNull();
+  });
+
+  it("a repository added later is one a run may use, but not on the disk; the stored config stays whole, apart from the rows", async () => {
+    const later = { template: "acme-web-workspace-template", repoUrl: "https://github.com/acme/web.git", auxRepos: [{ name: "api", url: "git@github.com:acme/api.git", defaultBranch: "main", workDir: "/workspace/api" }] };
+    const kept = { ...later, approvedRequest: config.approvedRequest };
+    dp.rows = [row("acme-web", { ...environment, config: kept })];
+    const { rows, environments, stored } = await store.loadProfiles();
+    expect(rows[0]).toMatchObject({ config: later, approvedConfig: { template: later.template, repoUrl: later.repoUrl } });
+    expect(rows[0]!.approvedConfig).not.toHaveProperty("auxRepos");
+    expect(environments[0]!.repos).toEqual(["github.com/acme/web", "github.com/acme/api"]);
+    expect(stored.get("acme-web")).toEqual(kept);
+  });
+
+  it("an unreachable or failing data plane is an error (502) for every reader, never no profile or a free name", async () => {
+    for (const error of [new DataPlaneError(503, "data plane unreachable: connect ECONNREFUSED"), new DataPlaneError(500, "x"), new DataPlaneError(502, "data plane: bad reply"), new Error("anything")]) {
+      dp.error = error;
+      const readers = {
+        loadProfiles: () => store.loadProfiles(),
+        profileRows: () => store.profileRows(),
+        findProfileRow: () => store.findProfileRow("acme-web"),
+        approvedEnvironment: () => store.approvedEnvironment("acme-web"),
+        // the request queue's reservations: the name, every profile's template, the approved request
+        activeForKey: () => requestStore.activeForKey("acme-web"),
+        profiles: () => requestStore.profiles(),
+        approvedOf: () => requestStore.approvedOf("req-1"),
+        find: () => requestStore.find("req-1"),
+      };
+      for (const [name, read] of Object.entries(readers)) {
+        await expect(read(), name).rejects.toMatchObject({ status: 502, message: expect.stringContaining("refused") });
+      }
+    }
+  });
+
+  it("a row that no longer checks keeps its name and is switched off; a record that does not check is never part of the profile", async () => {
+    dp.rows = [row("hand-made"), row("acme-web", environment), { key: "broken", recordInvalid: true }];
+    const { rows, environments } = await store.loadProfiles();
+    expect(rows.find((entry) => entry.key === "broken")).toMatchObject({ enabled: false, invalid: true, generated: false, config: {} });
+    expect(environments.map((entry) => entry.key)).toEqual(["acme-web"]);
+    // an environment whose row has no record of its request, or one that does not check
+    for (const changed of [{ template: "t" }, { template: "t", approvedRequest: { fields: {} } }, { template: "t", approvedRequest: { ...config.approvedRequest, more: 1 } }]) {
+      dp.rows = [row("acme-web", { ...environment, config: changed })];
+      expect((await store.profileRows())[0]!.config).toEqual({ template: "t" });
+      expect((await store.approvedEnvironments())[0]).toMatchObject({ fields: null, files: null });
+    }
+  });
+
+  it("an approved environment's files: the admin's passkey goes with the call, and only the files their fingerprint names are taken", async () => {
+    expect(await store.approvedEnvironmentFiles(who, "req-1")).toEqual({
+      key: "acme-web",
+      files: [{ path: "a.yaml", content: "kind: x\n", sha256: createHash("sha256").update("kind: x\n").digest("hex") }],
+      filesFingerprint: dp.fingerprint,
+    });
+    expect(dp.asked).toEqual([{ ...who, requestId: "req-1" }]);
+    dp.files = { "a.yaml": "kind: y\n" };
+    await expect(store.approvedEnvironmentFiles(who, "req-1")).rejects.toMatchObject({ status: 502, message: expect.stringContaining("fingerprint") });
+  });
+
+  it("an approved environment's files: a 404 is 'no files', a refused passkey says its reason, anything else refuses", async () => {
+    dp.filesError = new DataPlaneError(404, "x", "not-found");
+    await expect(store.approvedEnvironmentFiles(who, "req-1")).rejects.toMatchObject({ status: 404 });
+    dp.filesError = new DataPlaneError(403, "x", "challenge-wrong-action");
+    await expect(store.approvedEnvironmentFiles(who, "req-1")).rejects.toMatchObject({ status: 403, code: "challenge-wrong-action" });
+    dp.filesError = new DataPlaneError(503, "data plane unreachable");
+    await expect(store.approvedEnvironmentFiles(who, "req-1")).rejects.toMatchObject({ status: 502 });
+  });
+});

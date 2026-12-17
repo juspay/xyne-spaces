@@ -2,17 +2,27 @@ import { Prisma } from "@prisma/client";
 import type { AgentAuditEvent } from "@prisma/client";
 import { prisma } from "../db.js";
 
+export interface AuditLogEntry {
+  actorUserId?: string;
+  eventType: AgentAuditEvent;
+  targetId: string;
+  description: string;
+  metadata?: Record<string, unknown>;
+}
+
+/** The row an audit entry is written as: also for a write inside another transaction (tx.agentAuditLog.create). */
+export function auditLogData(entry: AuditLogEntry): Prisma.AgentAuditLogUncheckedCreateInput {
+  return {
+    actorUserId: entry.actorUserId ?? null,
+    eventType: entry.eventType,
+    targetId: entry.targetId,
+    description: entry.description,
+    metadata: entry.metadata ? (entry.metadata as Prisma.InputJsonValue) : Prisma.JsonNull,
+  };
+}
+
 export const auditLogRepository = {
-  create: (entry: { actorUserId?: string; eventType: AgentAuditEvent; targetId: string; description: string; metadata?: Record<string, unknown> }) =>
-    prisma.agentAuditLog.create({
-      data: {
-        actorUserId: entry.actorUserId ?? null,
-        eventType: entry.eventType,
-        targetId: entry.targetId,
-        description: entry.description,
-        metadata: entry.metadata ? (entry.metadata as Prisma.InputJsonValue) : Prisma.JsonNull,
-      },
-    }),
+  create: (entry: AuditLogEntry) => prisma.agentAuditLog.create({ data: auditLogData(entry) }),
 
   list: (options?: { eventType?: string | undefined; targetId?: string | undefined; actorUserIds?: string[] | undefined; startDate?: Date | undefined; endDate?: Date | undefined; limit?: number | undefined; offset?: number | undefined }) =>
     prisma.agentAuditLog.findMany({

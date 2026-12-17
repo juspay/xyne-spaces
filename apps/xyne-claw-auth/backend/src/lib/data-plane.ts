@@ -36,6 +36,9 @@ import { runtimeKey } from "./providers.js";
 import { credentialClaim, credentialHandle, type CredentialScope } from "./provider-credential-scope.js";
 import { mintEncryptionScopeToken } from "./encryption-scope-token.js";
 import type { DispatchRequest } from "xyne-claw-shared/mcp/protocol";
+import { isOrgTokenBox, isOrgTokenBoxHash } from "xyne-claw-shared/sandbox-env/org-tokens";
+import { isGatewayOrg } from "xyne-claw-shared/sandbox-env/repo-orgs";
+import { SANDBOX_NETWORKS, type SandboxEnvApproval, type SandboxProfileEdit } from "xyne-claw-shared/sandbox-env/passkey-actions";
 
 const log = createLogger("data-plane");
 
@@ -67,6 +70,8 @@ const RunTokenScope = z.object({
   ttlSeconds: z.number().optional(),
   creds: z.array(CredentialScopeShape),
   automation: z.boolean(),
+  /** The run's workspace (start-run's lookup), so a token minted again names it too. */
+  workspaceId: z.string().optional(),
 });
 export type RunTokenScope = z.infer<typeof RunTokenScope>;
 
@@ -884,6 +889,251 @@ export type TypedKeyBox = z.infer<typeof TypedKeyBox>;
  */
 export async function obtainCredential(actor: ConnectionActor, credential: CredentialScope, kind: string, box: TypedKeyBox, baseUrl: string | null): Promise<SealedCredential> {
   return call("/v1/credentials/obtain", { credential: credentialClaim(credential), kind, ...box, ...(baseUrl ? { baseUrl } : {}) }, Sealed, scoped(actor, [credential], ["encrypt"]));
+}
+
+// ── Sandbox profiles and environments (the data plane's sandbox-profiles and sandbox-env calls) ──────────
+// Every profile row is the vault's (claw_vault.sandbox_repo_configs), a generated environment's record (its signed
+// settings, profile and files) included: claw-auth reads them from the data plane (sandbox-profiles/list,
+// sandbox-profiles/files), writes them through it, and keeps no copy.
+
+/** Who a sandbox call is for: the admin who approves, or the person who changes a profile. */
+export interface SandboxActor {
+  org: string;
+  user: string;
+}
+
+/** The admin's passkey approval, as the browser sent it (x-claw-admin-passkey): the data plane checks it in the call. */
+export interface AdminPasskeyProof {
+  challenge: string;
+  assertion: { id: string; clientDataJSON: string; authenticatorData: string; signature: string };
+}
+
+/** Any reply: read only for its status. */
+const Dropped = z.unknown().transform((): void => undefined);
+
+/**
+ * Every sandbox call made for a person carries a scope token owned by them (org, sub = the actor's user; no agent,
+ * no conversation, ops encrypt): the data plane refuses one whose `actor` is not the token's owner
+ * (actor-not-token-owner), and passes the token on to the vault.
+ */
+function sandboxActorHeaders(actor: SandboxActor): Record<string, string> {
+  if (!CONFIG.clawEncryptionUrl) throw new DataPlaneError(503, "CLAW_ENCRYPTION_URL not configured");
+  const token = mintEncryptionScopeToken({ sessionId: `sandbox-${randomUUID()}`, orgId: actor.org, userId: actor.user, ops: ["encrypt"], creds: [], ttlSeconds: MCP_SCOPE_TOKEN_TTL_SECONDS });
+  return { [ENCRYPTION_SCOPE_TOKEN_HEADER]: token };
+}
+
+/**
+ * An environment approved (sandbox-env/approve), the body flat as the data plane takes it: `{ actor, passkey,
+ * requestId, settings, config, files, requestedBy }` (any other member is refused there). The data plane checks the
+ * admin's passkey for `sandbox-env-approve` on `<requestId>:<sha256 of the canonical { settings, config, files,
+ * requestedBy }>`, refuses an approver who is `requestedBy` (403 self-approval), and the vault creates the row.
+ * Idempotent per request id and approval: the same approval again answers 2xx and writes nothing new.
+ */
+export async function approveSandboxEnvironment(input: { actor: SandboxActor; passkey: AdminPasskeyProof; requestId: string } & SandboxEnvApproval): Promise<void> {
+  const { actor, passkey, requestId, settings, config, files, requestedBy } = input;
+  await call("/v1/sandbox-env/approve", { actor, passkey, requestId, settings, config, files, requestedBy }, Dropped, sandboxActorHeaders(actor));
+}
+
+/** A time as the vault keeps it (unix seconds) or as an ISO text. */
+const VaultTime = z.union([z.number().int().nonnegative().transform((seconds) => new Date(seconds * 1000)), z.coerce.date()]);
+
+/** A generated environment's settings in its summary: what its sandboxes may use. */
+const ApprovedSettings = z.object({
+  repos: z.array(z.object({ repo: z.string().min(1), access: z.enum(["rw", "r"]) })),
+  network: z.enum(SANDBOX_NETWORKS),
+  orgTokens: z.record(z.string().min(1), z.string().refine(isOrgTokenBoxHash)).optional(),
+});
+
+/**
+ * One sandbox profile row as the data plane lists it (the vault's summary, sandbox_profiles.rs `summary`): a
+ * built-in's override, a hand-made profile, or a generated environment (`generated`; its config is what its approval
+ * sent). Never a file and never a token.
+ */
+export const SandboxProfileListing = z
+  .object({
+    key: z.string().min(1).max(64),
+    generated: z.boolean(),
+    config: z.record(z.string(), z.unknown()),
+    enabled: z.boolean(),
+    workspaceId: z.string().max(128).nullable(),
+    createdBy: z.string().max(128).nullable(),
+    updatedBy: z.string().max(128).nullable(),
+    createdAt: VaultTime,
+    updatedAt: VaultTime,
+    requestId: z.string().min(1).max(128).optional(),
+    requestedBy: z.string().max(128).optional(),
+    approvedBy: z.string().max(128).optional(),
+    approvedAt: VaultTime.optional(),
+    filesFingerprint: z.string().max(128).optional(),
+    settings: ApprovedSettings.optional(),
+  })
+  .superRefine((row, ctx) => {
+    if (!row.generated) return;
+    const missing: string[] = (["requestId", "requestedBy", "approvedBy", "approvedAt", "filesFingerprint", "settings"] as const).filter((name) => row[name] === undefined);
+    if (!row.workspaceId) missing.push("workspaceId");
+    if (missing.length > 0) ctx.addIssue({ code: "custom", message: `a generated row without ${missing.join(", ")}` });
+  });
+export type SandboxProfileListing = z.infer<typeof SandboxProfileListing>;
+
+/** A row that no longer checks in the vault: only its key is listed, and no claim gets a bundle for it. */
+const InvalidProfileListing = z.strictObject({ key: z.string().min(1).max(64), recordInvalid: z.literal(true) });
+export type InvalidProfileListing = z.infer<typeof InvalidProfileListing>;
+
+/**
+ * Who claw-auth's own reads are for. The data plane wants an `actor` on every sandbox call, the owner of the scope
+ * token sent with it; a list of the profiles has no person behind it (the runtime asks for it, or a claim does), so
+ * claw-auth names itself. Its token opens nothing: no credentials, no agent, no conversation.
+ */
+export const CLAW_AUTH_ITSELF: SandboxActor = { org: "claw-auth", user: "claw-auth" };
+
+/**
+ * Every profile row (sandbox-profiles/list), any workspace: what every profile reader needs. Throws when the data
+ * plane can't be reached or answers anything else: a caller must refuse then, never take it for "no profile".
+ */
+export async function listSandboxProfiles(): Promise<Array<SandboxProfileListing | InvalidProfileListing>> {
+  const reply = await call(
+    "/v1/sandbox-profiles/list",
+    { actor: CLAW_AUTH_ITSELF },
+    z.object({ profiles: z.array(z.union([InvalidProfileListing, SandboxProfileListing])).max(10_000) }),
+    sandboxActorHeaders(CLAW_AUTH_ITSELF),
+  );
+  return reply.profiles;
+}
+
+/**
+ * A change of an existing profile approved (sandbox-env/profile-edit), the body flat as the data plane takes it: `{ actor,
+ * passkey, requestId, key, baseHash, config, workspaceId?, requestedBy, orgTokens? }` (any other member is refused
+ * there). The data plane checks the admin's passkey for `sandbox-profile-edit` on `<requestId>:<sha256 of the canonical
+ * edit>` and refuses an approver who is `requestedBy` (403 self-approval). The vault works out what the edit changes
+ * from its own row, and refuses a row that changed since `baseHash` (409 profile-changed) and every change that needs a
+ * new environment (400). It is the only way a profile's config ever changes.
+ */
+export async function editSandboxProfile(input: { actor: SandboxActor; passkey: AdminPasskeyProof; requestId: string } & SandboxProfileEdit): Promise<void> {
+  const { actor, passkey, requestId, key, baseHash, config, workspaceId, requestedBy, orgTokens } = input;
+  await call(
+    "/v1/sandbox-env/profile-edit",
+    { actor, passkey, requestId, key, baseHash, config, ...(workspaceId === undefined ? {} : { workspaceId }), requestedBy, ...(orgTokens && Object.keys(orgTokens).length > 0 ? { orgTokens } : {}) },
+    Dropped,
+    sandboxActorHeaders(actor),
+  );
+}
+
+/**
+ * Turning a profile on lets runs use its repositories again, so it takes an approver's passkey, for
+ * `sandbox-profile-enable` on its key. Turning it off takes nothing away from anybody but runs, and needs none.
+ */
+export type SandboxProfileSwitch = { actor: SandboxActor; key: string } & ({ enabled: true; passkey: AdminPasskeyProof } | { enabled: false });
+
+/**
+ * A profile switched on or off (sandbox-profiles/enabled), a generated environment's and a built-in's too. A built-in
+ * has no row while it is on: off writes one with an empty config, on drops it. 404 for any other key with no row. The
+ * data plane checks the passkey of an "on" in this call, and that its person is on the platform's list of approvers.
+ */
+export async function setSandboxProfileEnabled(input: SandboxProfileSwitch): Promise<{ key: string; enabled: boolean }> {
+  const { actor, key, enabled } = input;
+  const body = { actor, ...(input.enabled ? { passkey: input.passkey } : {}), key, enabled };
+  return call("/v1/sandbox-profiles/enabled", body, z.object({ key: z.literal(key), enabled: z.literal(enabled) }), sandboxActorHeaders(actor));
+}
+
+/**
+ * A built-in's row dropped, so its version in code counts again (sandbox-profiles/reset). The data plane checks the
+ * approver's passkey for `sandbox-profile-reset` on the key in this call. Refused (409) for any other key; 404 when
+ * there is no row.
+ */
+export async function resetSandboxProfile(input: { actor: SandboxActor; passkey: AdminPasskeyProof; key: string }): Promise<void> {
+  const { actor, passkey, key } = input;
+  await call("/v1/sandbox-profiles/reset", { actor, passkey, key }, z.object({ key: z.literal(key) }), sandboxActorHeaders(actor));
+}
+
+/**
+ * An approved environment's deploy files (sandbox-profiles/files), path → text. The data plane checks the admin's
+ * passkey for `sandbox-env-download` on `<requestId>` in this call. 404 when no environment has that request id.
+ */
+export async function sandboxEnvironmentFiles(input: { actor: SandboxActor; passkey: AdminPasskeyProof; requestId: string }): Promise<{ key: string; files: Record<string, string>; filesFingerprint: string }> {
+  const { actor, passkey, requestId } = input;
+  return call(
+    "/v1/sandbox-profiles/files",
+    { actor, passkey, requestId },
+    z.object({ key: z.string().min(1).max(64), files: z.record(z.string().min(1).max(512), z.string()), filesFingerprint: z.string().max(128) }),
+    sandboxActorHeaders(actor),
+  );
+}
+
+// ── Git org tokens (the data plane's sandbox-env/org-token, sandbox-env/reject and sandbox-org-tokens calls) ──────
+// One token per GitHub owner or Bitbucket project ("<host>/<org>"), kept by the vault in its own table. claw-auth
+// never sees a value: it hands on the box the browser made for the git gateway, which nobody else can open, and reads
+// which orgs have one.
+
+/**
+ * The token a person typed for an org, in the box their browser made for the git gateway, its hash signed by their
+ * device, kept by the data plane until the request is approved or rejected (sandbox-env/org-token). `environment` is
+ * null for a request that only replaces an org's token.
+ */
+export async function keepPendingOrgToken(input: { actor: SandboxActor; environment: string | null; requestId: string; org: string; box: string; deviceSignature: string }): Promise<void> {
+  const { actor, environment, requestId, org, box, deviceSignature } = input;
+  await call("/v1/sandbox-env/org-token", { actor, ...(environment === null ? {} : { environment }), requestId, org, box, deviceSignature }, z.object({ ok: z.literal(true) }), sandboxActorHeaders(actor));
+}
+
+/** A request's pending tokens dropped (sandbox-env/reject): how many there were. */
+export async function dropPendingOrgTokens(input: { actor: SandboxActor; environment: string | null; requestId: string }): Promise<number> {
+  const { actor, environment, requestId } = input;
+  const reply = await call("/v1/sandbox-env/reject", { actor, ...(environment === null ? {} : { environment }), requestId }, z.object({ dropped: z.number().int().nonnegative() }), sandboxActorHeaders(actor));
+  return reply.dropped;
+}
+
+/** A git org whose token the vault holds: which version, who typed it and who approved it. Never a value. */
+export const SandboxOrgToken = z.object({
+  org: z.string().refine(isGatewayOrg, "must be <host>/<org>"),
+  version: z.number().int().positive(),
+  requestedBy: z.string().max(128),
+  approvedBy: z.string().max(128),
+  approvedAt: VaultTime,
+});
+export type SandboxOrgToken = z.infer<typeof SandboxOrgToken>;
+
+/**
+ * The orgs whose token the vault holds (sandbox-org-tokens/list), asked by claw-auth itself. Throws when the data plane
+ * can't be reached or answers anything else: a caller must never take that for "no org has one".
+ */
+export async function listSandboxOrgTokens(): Promise<SandboxOrgToken[]> {
+  const reply = await call("/v1/sandbox-org-tokens/list", { actor: CLAW_AUTH_ITSELF }, z.object({ orgs: z.array(SandboxOrgToken).max(10_000) }), sandboxActorHeaders(CLAW_AUTH_ITSELF));
+  return reply.orgs;
+}
+
+/**
+ * A replace request approved (sandbox-org-tokens/replace): its pending token takes the place of the org's old one. The
+ * data plane checks the admin's passkey for `sandbox-org-token-replace` on `<requestId>:<org>:<hash of the box it
+ * keeps>` in this call, and refuses the person who typed the token (403 self-approval).
+ */
+export async function replaceSandboxOrgToken(input: { actor: SandboxActor; passkey: AdminPasskeyProof; requestId: string; org: string }): Promise<{ org: string; version: number }> {
+  const { actor, passkey, requestId, org } = input;
+  return call("/v1/sandbox-org-tokens/replace", { actor, passkey, requestId, org }, z.object({ org: z.literal(org), version: z.number().int().positive() }), sandboxActorHeaders(actor));
+}
+
+/** The git gateway's file: the box and the vault's signature that it was approved, at most 8 KiB. */
+const OrgTokenFile = z
+  .string()
+  .max(8 * 1024)
+  .refine((content) => {
+    try {
+      return z.strictObject({ v: z.literal(2), box: z.string().refine(isOrgTokenBox), sig: z.string().regex(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/) }).safeParse(JSON.parse(content)).success;
+    } catch {
+      return false;
+    }
+  });
+
+/**
+ * "Copy for gateway" (sandbox-org-tokens/copy): one org's token as the git gateway's file, in the box only the gateway
+ * can open. The data plane checks the admin's passkey for `sandbox-org-token-copy` on `<org>` in this call.
+ */
+export async function copySandboxOrgToken(input: { actor: SandboxActor; passkey: AdminPasskeyProof; org: string }): Promise<{ org: string; file: string; content: string; version: number }> {
+  const { actor, passkey, org } = input;
+  return call(
+    "/v1/sandbox-org-tokens/copy",
+    { actor, passkey, org },
+    z.object({ org: z.literal(org), file: z.literal(`${org.replace("/", ".")}.kms`), content: OrgTokenFile, version: z.number().int().positive() }),
+    sandboxActorHeaders(actor),
+  );
 }
 
 /** Connecting an account (OAuth) in the data plane: the authorize URL or the device code to show. */

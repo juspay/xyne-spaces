@@ -59,6 +59,19 @@ describe("devices router callers", () => {
     expect(mocks.deviceCall).toHaveBeenCalledWith("list", { orgId: "org-1", userId: "user-1" }, {});
   });
 
+  it("hands on what an admin's passkey is asked for, and the data plane's whole answer, unchanged", async () => {
+    // the browser works the challenge out again from action, target and nonce (shared browser/device.ts ownChallenge):
+    // a nonce left out here, or a target tidied up, and no passkey action could be approved
+    const answer = { challenge: "VEVTVA", nonce: "VEVTVC1OT05DRQ", credentialIds: ["VEVTVA"], hasPasskey: true };
+    mocks.deviceCall.mockResolvedValue(answer);
+    for (const target of ["acme-web", " acme web\t", "r\u00e9sum\u00e9-\u{1F680}", 'req-1:"quoted"']) {
+      const asked = { purpose: "admin", action: "sandbox-profile-enable", target };
+      const out = await call("challenge", asked, { userId: "admin-1", orgId: "org-1", via: "session" });
+      expect(out).toEqual({ status: 200, body: { success: true, data: answer } });
+      expect(mocks.deviceCall).toHaveBeenLastCalledWith("challenge", { orgId: "org-1", userId: "admin-1" }, asked);
+    }
+  });
+
   it("lets a Spaces delegation token revoke, and nothing else", async () => {
     const spaces: VerifiedUser = { userId: "user-1", via: "delegation" };
     expect((await call("revoke", { all: true }, spaces)).status).toBe(200);

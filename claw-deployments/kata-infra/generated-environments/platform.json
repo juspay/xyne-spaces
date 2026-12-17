@@ -1,0 +1,20 @@
+{
+  "lists": {
+    "images": {
+      "golden": { "label": "Workspace (Nix, Node)" }
+    },
+    "diskSizes": ["60Gi"],
+    "resourceSizes": {
+      "standard": {
+        "label": "Standard (sandbox up to 4 CPU, 16 GB)",
+        "sandbox": { "requests": { "cpu": "2", "memory": "16Gi", "ephemeral-storage": "4Gi" }, "limits": { "cpu": "4", "memory": "16Gi", "ephemeral-storage": "20Gi" } },
+        "builder": { "requests": { "cpu": "6", "memory": "32Gi", "ephemeral-storage": "4Gi" }, "limits": { "cpu": "12", "memory": "32Gi", "ephemeral-storage": "40Gi" } }
+      }
+    },
+    "warmCount": { "min": 0, "max": 2 },
+    "placeholderWords": ["name:", "project_id"]
+  },
+  "cluster": {
+    "gatewayOrgsSetUpByHand": []
+  }
+}

@@ -1,0 +1,1062 @@
+import { createHash } from "node:crypto";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { templateRuleProblem } from "xyne-claw-shared";
+import { canonicalJson } from "xyne-claw-shared/mcp/canonical-json";
+import { splitApprovedConfig } from "./approved-record.js";
+import { parseSandboxEnvironmentPlatform } from "./platform.js";
+import {
+  approveRequest,
+  downloadFiles,
+  listRequests,
+  orgChoices,
+  orgTokenList,
+  prepareApproval,
+  rejectRequest as reject,
+  replacementBody,
+  requestBody,
+  requestDetail,
+  SELF_APPROVAL_REFUSED,
+  submitReplacement,
+  submitRequest,
+  type ApprovalPlane,
+  type RequestRow,
+  type RequestStore,
+} from "./requests.js";
+import { parseRepoSetupConfigForSave, templateDiskRecordFromRows } from "../sandbox-repo-configs.js";
+import { TEST_PLATFORM_FILE, testOrgTokenBox, testSettings } from "./test-fixtures.js";
+import { DataPlaneError, type SandboxOrgToken } from "../data-plane.js";
+import { HttpError } from "../http.js";
+import type { SandboxEnvironmentPlatform } from "./platform.js";
+import { recordingPlane } from "./stand-in-data-plane.js";
+import type { AuditLogEntry } from "../../repositories/auditLogRepository.js";
+import { approveTarget, APPROVE_ACTION, type Approval } from "./signed-settings.js";
+
+const PLATFORM = parseSandboxEnvironmentPlatform(TEST_PLATFORM_FILE);
+/** Who acts, as the data plane names them. */
+const actor = (user: string) => ({ org: "org-test", user });
+/** TEST ONLY: a made-up passkey proof; the stand-in data planes here take any. */
+const PASSKEY = { challenge: "test-only-challenge", assertion: { id: "test-only", clientDataJSON: "test-only", authenticatorData: "test-only", signature: "test-only" } };
+/** The second step of an approval, as an admin's browser sends it. */
+const approve = async (store: RequestStore, platform: SandboxEnvironmentPlatform, user: string, id: string, plane: ApprovalPlane) =>
+  approveRequest(store, platform, { actor: actor(user), passkey: PASSKEY }, id, plane);
+/** A data plane that agrees to everything (the approval tests below check what it is asked). */
+let PLANE = recordingPlane().plane;
+/** The first step of an approval; `approval` is what the browser is given, when there is one to give. */
+const prepare = async (store: RequestStore, platform: SandboxEnvironmentPlatform, user: string, id: string): Promise<{ approval: Approval }> => {
+  const prepared = await prepareApproval(store, platform, user, id, async () => actor(user), PLANE);
+  if (!("approval" in prepared)) throw new Error(`TEST-ONLY: prepared ${Object.keys(prepared)[0]}`);
+  return prepared;
+};
+const rejectRequest = (store: RequestStore, user: string, id: string, note: unknown, plane: ApprovalPlane = PLANE) => reject(store, PLATFORM, user, id, note, async () => actor(user), plane);
+/** TEST ONLY: a git org token as a browser sends it; nothing here opens its box. */
+const BOX = { box: testOrgTokenBox("new"), deviceSignature: "TEST-ONLY-signature" };
+/** Each org with the hash of the box sent for it below. */
+const hashesOf = (orgs: string[]): Record<string, string> => Object.fromEntries(orgs.map((org) => [org, createHash("sha256").update(testOrgTokenBox(org), "utf8").digest("hex")]));
+/** The orgs of testSettings()'s two repositories. */
+const ORGS = ["git.example.net/acme", "github.com/acme-org"];
+const NO_CLUSTER = parseSandboxEnvironmentPlatform({ lists: TEST_PLATFORM_FILE.lists, cluster: null });
+
+interface LiveRow {
+  key: string;
+  config: unknown;
+  enabled: boolean;
+  workspaceId: string | null;
+  approvedRequestId: string | null;
+  approvedConfig?: unknown;
+  filesFingerprint: string;
+  createdByUserId: string;
+  updatedByUserId: string;
+}
+
+/** What the vault keeps of an approved environment (its record, files included), in memory. */
+interface VaultEnvironment {
+  requestId: string;
+  key: string;
+  workspaceId: string;
+  fields: unknown;
+  repos: string[];
+  summaries: Array<{ path: string; sha256: string; bytes: number }>;
+  files: Record<string, string>;
+  filesFingerprint: string;
+  requestedByUserId: string;
+  approvedByUserId: string;
+}
+
+/**
+ * claw-auth's queue and the vault's store, in memory. `requests` holds only waiting requests (approve and reject delete
+ * the row, with the audit entry, in one transaction: the data plane is asked last and nothing is kept unless it
+ * agrees). `live` is every profile row (the vault's), `environments` the approved environments' records. `vault(plane)`
+ * is the data plane as the tests' planes stand in for it: its approval writes the record. `failCommit` makes the next
+ * approval's transaction fail after the data plane agreed (an approval cut short).
+ */
+function memoryStore() {
+  const requests: RequestRow[] = [];
+  const live: LiveRow[] = [];
+  const environments: VaultEnvironment[] = [];
+  const audits: AuditLogEntry[] = [];
+  /** `orgs`: the git orgs whose token the vault holds; null: its list can't be read. `unread`: the data plane can't be asked, so nothing the vault keeps can be read. */
+  const state = { failCommit: false, failCreate: false, orgs: new Set(ORGS) as Set<string> | null, unread: false };
+  const at = new Date("2026-12-14T11:00:00Z");
+  /** Before everything the real store reads through the data plane. */
+  const askVault = (): void => {
+    if (state.unread) throw new HttpError(502, "sandbox profiles: the data plane could not be asked");
+  };
+  const asRow = (environment: VaultEnvironment): RequestRow =>
+    ({
+      id: environment.requestId,
+      key: environment.key,
+      workspaceId: environment.workspaceId,
+      fields: JSON.parse(JSON.stringify(environment.fields)),
+      status: "approved",
+      requestedByUserId: environment.requestedByUserId,
+      reviewedByUserId: environment.approvedByUserId,
+      reviewedAt: at,
+      reviewNote: null,
+      files: JSON.parse(JSON.stringify(environment.summaries)),
+      filesFingerprint: environment.filesFingerprint,
+      createdAt: at,
+      updatedAt: at,
+    }) as RequestRow;
+  const leaveQueue = async (input: { id: string; audit: AuditLogEntry }, confirm: () => Promise<void>): Promise<boolean> => {
+    const index = requests.findIndex((entry) => entry.id === input.id && entry.status === "pending");
+    if (index < 0) return false;
+    await confirm();
+    if (state.failCommit) {
+      state.failCommit = false;
+      throw new Error("TEST-ONLY: the transaction failed after the data plane agreed");
+    }
+    requests.splice(index, 1);
+    audits.push(input.audit);
+    return true;
+  };
+  const store: RequestStore = {
+    find: async (id) => {
+      const waiting = requests.find((row) => row.id === id);
+      if (waiting) return waiting;
+      askVault();
+      const environment = environments.find((entry) => entry.requestId === id);
+      return environment ? asRow(environment) : null;
+    },
+    list: async (status) => {
+      const ofVault = status === undefined || status === "approved";
+      if (ofVault) askVault();
+      return [...(status === "approved" ? [] : requests.filter((row) => !status || row.status === status).reverse()), ...(ofVault ? environments.map((entry) => asRow(entry)) : [])];
+    },
+    create: async (data) => {
+      if (state.failCreate) throw new Error("TEST-ONLY: the row could not be saved");
+      const row = {
+        id: data.id ?? `req-test-only-${requests.length + audits.length + 1}`,
+        key: data.key,
+        workspaceId: data.workspaceId,
+        fields: JSON.parse(JSON.stringify(data.fields)),
+        status: "pending",
+        requestedByUserId: data.requestedByUserId,
+        reviewedByUserId: null,
+        reviewedAt: null,
+        reviewNote: null,
+        files: null,
+        filesFingerprint: null,
+        createdAt: new Date("2026-12-14T10:00:00Z"),
+        updatedAt: new Date("2026-12-14T10:00:00Z"),
+      } as RequestRow;
+      requests.push(row);
+      return row;
+    },
+    activeForKey: async (key) => {
+      const waiting = requests.find((row) => row.key === key);
+      if (waiting) return waiting;
+      askVault();
+      const environment = environments.find((entry) => entry.key === key);
+      return environment ? asRow(environment) : null;
+    },
+    approvedOf: async (id) => {
+      askVault();
+      const environment = environments.find((entry) => entry.requestId === id);
+      return environment ? asRow(environment) : null;
+    },
+    vaultProfiles: async () => {
+      askVault();
+      return { rows: live.map((row) => ({ ...row, approvedConfig: row.approvedConfig ?? null, createdAt: at, updatedAt: at, generated: row.approvedRequestId !== null, invalid: false, offMark: false })), environments: [], stored: new Map(live.map((row) => [row.key, row.config as Record<string, unknown>])) };
+    },
+    orgTokens: async () => {
+      askVault();
+      if (!state.orgs) throw new HttpError(502, "git org tokens: the data plane could not be reached or failed; nothing changed");
+      return [...state.orgs];
+    },
+    approvedInUse: async () => {
+      askVault();
+      return environments.map((entry) => ({ repos: entry.repos, image: (entry.fields as { image: string }).image, requestedByUserId: entry.requestedByUserId }));
+    },
+    otherPending: async (userId, exceptId) => requests.filter((row) => row.requestedByUserId === userId && row.id !== exceptId).length,
+    workspacePlace: async (workspaceId) => (workspaceId === "ws_1" ? { name: "Acme", member: true, role: "ADMIN" } : null),
+    reject: leaveQueue,
+    approve: leaveQueue,
+    people: async (ids) => ids.filter((id) => id !== "ghost").map((id) => ({ id, name: `Name of ${id}`, email: `${id}@example.com` })),
+    profiles: async () => {
+      askVault();
+      return live.map((row) => ({ key: row.key, template: (row.config as { template?: string }).template ?? null }));
+    },
+    // the real record: the code's profiles plus the rows, read the way the signer reads them
+    diskRecord: async () => {
+      askVault();
+      return templateDiskRecordFromRows(live);
+    },
+  };
+  /**
+   * The data plane: `plane`'s answer, and on an approval it agrees to, the vault keeps the row (sandbox_profiles.rs):
+   * the config as sent, the files, and their fingerprint (SHA-256 of their canonical JSON). What claw-auth needs back
+   * is in the config (approved-record.ts), read from it as the profile store reads the vault's summary.
+   */
+  const vault = (plane: ApprovalPlane): ApprovalPlane => ({
+    ...plane,
+    approve: async (input) => {
+      await plane.approve(input);
+      const { settings, config, files, requestedBy } = input;
+      if (input.actor.user === requestedBy) throw new DataPlaneError(403, "data plane 403", "self-approval: the person who asked for this environment can't approve it");
+      // the same request approved again: the record it has
+      if (environments.some((entry) => entry.requestId === input.requestId)) return;
+      if (live.some((row) => row.key === settings.environment)) throw new DataPlaneError(409, "data plane 409", "profile-exists: an existing profile is never replaced; a new environment needs another name");
+      if (Object.keys(settings.orgTokens ?? {}).some((org) => state.orgs?.has(org))) throw new DataPlaneError(409, "data plane 409", "org-token-exists: settings.orgTokens[0] already has a token; replace it instead");
+      for (const org of Object.keys(settings.orgTokens ?? {})) state.orgs?.add(org);
+      const kept = splitApprovedConfig(JSON.parse(JSON.stringify(config)));
+      const filesFingerprint = createHash("sha256").update(canonicalJson(files), "utf8").digest("hex");
+      environments.push({
+        requestId: input.requestId,
+        key: settings.environment,
+        workspaceId: settings.workspaceId,
+        fields: kept.record!.fields,
+        repos: settings.repos.map((entry) => entry.repo),
+        summaries: kept.record!.files,
+        files: { ...files },
+        filesFingerprint,
+        requestedByUserId: requestedBy,
+        approvedByUserId: input.actor.user,
+      });
+      live.push({
+        key: settings.environment,
+        config: kept.config,
+        enabled: true,
+        workspaceId: settings.workspaceId,
+        approvedRequestId: input.requestId,
+        approvedConfig: kept.config,
+        filesFingerprint,
+        createdByUserId: input.actor.user,
+        updatedByUserId: input.actor.user,
+      });
+    },
+  });
+  /** An approved environment's files with their text, as the vault keeps them. */
+  const filesOf = (requestId: string) =>
+    Object.entries(environments.find((entry) => entry.requestId === requestId)?.files ?? {}).map(([path, content]) => ({ path, content, sha256: createHash("sha256").update(content, "utf8").digest("hex") }));
+  return { store, requests, live, environments, audits, state, vault, filesOf };
+}
+
+describe("sandbox environment requests", () => {
+  let db: ReturnType<typeof memoryStore>;
+  beforeEach(() => {
+    db = memoryStore();
+  });
+
+  it("saves a submit as a pending request and leaves the live table alone", async () => {
+    const first = await submitRequest(db.store, PLATFORM, "asker", testSettings());
+    await submitRequest(db.store, PLATFORM, "asker", testSettings({ name: "acme-api" }));
+    await submitRequest(db.store, PLATFORM, "other", testSettings({ name: "acme-docs" }));
+    expect(first).toMatchObject({ name: "acme-web", status: "pending", workspaceId: "ws_1", files: null });
+    expect(first.requestedBy).toEqual({ id: "asker", name: "Name of asker", email: "asker@example.com" });
+    expect(db.requests).toHaveLength(3);
+    expect(db.live).toEqual([]);
+  });
+
+  it("can be submitted before the cluster values are filled in, but not approved", async () => {
+    const request = await submitRequest(db.store, NO_CLUSTER, "asker", testSettings());
+    const detail = await requestDetail(db.store, NO_CLUSTER, request.id, "admin");
+    expect(detail.preview).toMatchObject({ ok: false });
+    await expect(approve(db.store, NO_CLUSTER, "admin", request.id, db.vault(PLANE))).rejects.toThrow("cluster values");
+    expect(db.live).toEqual([]);
+    expect(db.requests[0]!.status).toBe("pending");
+  });
+
+  it("takes a request with no site at all, and signs which of the two networks it has", async () => {
+    for (const network of ["none", "package-sites"] as const) {
+      const fresh = memoryStore();
+      const request = await submitRequest(fresh.store, PLATFORM, "asker", testSettings({ network }));
+      const { approval } = await prepare(fresh.store, PLATFORM, "admin", request.id);
+      expect([approval.settings.network, "internetDomains" in approval.settings]).toEqual([network, false]);
+      await expect(approve(fresh.store, PLATFORM, "admin", request.id, fresh.vault(PLANE))).resolves.toMatchObject({ status: "approved" });
+    }
+  });
+
+  it("refuses a typed site, when the request is sent and again when it is approved", async () => {
+    const typed = { internet: { packageManagers: true, domains: ["packages.example.com"] } };
+    await expect(submitRequest(db.store, PLATFORM, "asker", { ...testSettings(), ...typed })).rejects.toThrow("Unrecognized key");
+    expect(db.requests).toEqual([]);
+    // a request of the old form that still waits: the approval reads it again, refuses, and writes nothing
+    const request = await submitRequest(db.store, PLATFORM, "asker", testSettings());
+    const { network: _network, ...old } = testSettings();
+    db.requests[0]!.fields = { ...old, ...typed } as RequestRow["fields"];
+    expect((await requestDetail(db.store, PLATFORM, request.id, "admin")).preview).toMatchObject({ ok: false });
+    await expect(approve(db.store, PLATFORM, "admin", request.id, db.vault(PLANE))).rejects.toThrow("network");
+    expect([db.environments, db.requests[0]!.status]).toEqual([[], "pending"]);
+  });
+
+  it("refuses settings that break a rule, and saves nothing", async () => {
+    await expect(submitRequest(db.store, PLATFORM, "asker", { ...testSettings(), namespace: "kube-system" })).rejects.toThrow("Unrecognized key");
+    await expect(submitRequest(db.store, PLATFORM, "asker", testSettings({ env: [{ name: "HTTPS_PROXY", value: "x" }] }))).rejects.toThrow("kept for the platform");
+    await expect(submitRequest(db.store, PLATFORM, "asker", undefined)).rejects.toThrow();
+    expect(db.requests).toEqual([]);
+  });
+
+  it("refuses a name that is taken: by a waiting request, by an approved one, by a live row", async () => {
+    const first = await submitRequest(db.store, PLATFORM, "asker", testSettings());
+    await expect(submitRequest(db.store, PLATFORM, "other", testSettings())).rejects.toThrow('a request for "acme-web" is already waiting for review');
+    await approve(db.store, PLATFORM, "admin", first.id, db.vault(PLANE));
+    await expect(submitRequest(db.store, PLATFORM, "other", testSettings())).rejects.toThrow('an environment named "acme-web" already exists');
+  });
+
+  it("deletes the row when a request is rejected, with the audit entry (workspace and reason), and frees the name", async () => {
+    const first = await submitRequest(db.store, PLATFORM, "asker", testSettings());
+    const rejected = await rejectRequest(db.store, "admin", first.id, "  use the shared environment  ");
+    expect(rejected).toMatchObject({ status: "rejected", reviewNote: "use the shared environment", files: null });
+    expect(rejected.reviewedBy).toEqual({ id: "admin", name: "Name of admin", email: "admin@example.com" });
+    expect(db.requests).toEqual([]);
+    expect(db.audits).toEqual([
+      {
+        actorUserId: "admin",
+        eventType: "SANDBOX_ENVIRONMENT_REJECTED",
+        targetId: `sandbox-environment-request:${first.id}`,
+        description: 'Sandbox environment "acme-web" rejected',
+        metadata: { kind: "sandboxEnvironmentRequest", requestId: first.id, name: "acme-web", workspaceId: "ws_1", requestedByUserId: "asker", reason: "use the shared environment" },
+      },
+    ]);
+    expect(db.live).toEqual([]);
+    await expect(approve(db.store, PLATFORM, "admin", first.id, db.vault(PLANE))).rejects.toThrow("Request not found");
+    await expect(rejectRequest(db.store, "admin", first.id, null)).rejects.toThrow("Request not found");
+    expect((await submitRequest(db.store, PLATFORM, "asker", testSettings())).status).toBe("pending");
+    expect(db.live).toEqual([]);
+  });
+
+  it("approves by id: writes the live row, keeps the files, and gives the port", async () => {
+    const request = await submitRequest(db.store, PLATFORM, "asker", testSettings());
+    const preview = (await requestDetail(db.store, PLATFORM, request.id, "admin")).preview;
+    const approved = await approve(db.store, PLATFORM, "admin", request.id, db.vault(PLANE));
+
+    expect(approved).toMatchObject({ status: "approved" });
+    expect(approved.files!.map((file) => file.path)).toContain("acme-web/k8s/golden/sandboxes/SandboxTemplate.acme-web-workspace-template.yaml");
+    // the saved copy is the one that was shown before approval: same request, same bytes
+    expect(preview).toMatchObject({ ok: true });
+    expect(preview?.ok ? preview.files : []).toEqual(db.filesOf(request.id));
+
+    expect(db.live).toHaveLength(1);
+    expect(db.live[0]).toMatchObject({
+      key: "acme-web",
+      workspaceId: "ws_1",
+      approvedRequestId: request.id,
+      filesFingerprint: approved.filesFingerprint,
+      createdByUserId: "admin",
+      updatedByUserId: "admin",
+    });
+    expect(db.live[0]!.config).toMatchObject({ template: "acme-web-workspace-template", repoUrl: "ssh://git@ssh.git.example.net/acme/web.git" });
+    expect(db.live[0]!.config).not.toHaveProperty("workspaceId");
+    expect((await requestDetail(db.store, PLATFORM, request.id, "admin")).preview).toBeNull();
+  });
+
+  it("approves once: approving again gives the same environment, never a second record or an error", async () => {
+    const dp = recordingPlane();
+    const request = await submitRequest(db.store, PLATFORM, "asker", testSettings());
+    const first = await approve(db.store, PLATFORM, "admin", request.id, db.vault(dp.plane));
+    expect(db.requests).toEqual([]);
+    expect(db.audits.map((entry) => entry.eventType)).toEqual(["SANDBOX_ENVIRONMENT_APPROVED"]);
+    const again = await approve(db.store, PLATFORM, "admin", request.id, db.vault(dp.plane));
+    expect(again).toEqual(first);
+    expect(dp.calls.filter((call) => call.op === "approve")).toHaveLength(1);
+    expect([db.live.length, db.environments.length, db.audits.length]).toEqual([1, 1, 1]);
+  });
+
+  it("finishes an approval cut short after the data plane agreed: the row goes, the data plane is not asked again", async () => {
+    const dp = recordingPlane();
+    const request = await submitRequest(db.store, PLATFORM, "asker", testSettings());
+    db.state.failCommit = true;
+    await expect(approve(db.store, PLATFORM, "admin", request.id, db.vault(dp.plane))).rejects.toThrow("transaction failed");
+    // the vault has the record, claw-auth's row is still waiting
+    expect([db.environments.length, db.requests.length]).toEqual([1, 1]);
+    // a rejection now is refused: the data plane has a record for this request
+    await expect(rejectRequest(db.store, "admin", request.id, "no")).rejects.toMatchObject({ status: 409 });
+    const done = await approve(db.store, PLATFORM, "other-admin", request.id, db.vault(dp.plane));
+    expect(done).toMatchObject({ id: request.id, status: "approved" });
+    // the entry names the admin whose passkey approved it, not the one who finished it
+    expect(db.audits.at(-1)).toMatchObject({ eventType: "SANDBOX_ENVIRONMENT_APPROVED", actorUserId: "admin" });
+    expect(dp.calls.map((call) => call.op)).toEqual(["approve"]);
+    expect([db.environments.length, db.requests.length, db.audits.length]).toEqual([1, 0, 1]);
+  });
+
+  it("checks the saved settings again at approval", async () => {
+    const request = await submitRequest(db.store, PLATFORM, "asker", testSettings());
+    // the row changed after it was submitted (it should not be able to; approval does not rely on that)
+    (db.requests[0]!.fields as Record<string, unknown>)["env"] = [{ name: "GIT_CONFIG_COUNT", value: "0" }];
+    await expect(approve(db.store, PLATFORM, "admin", request.id, db.vault(PLANE))).rejects.toThrow("kept for the platform");
+    (db.requests[0]!.fields as Record<string, unknown>)["env"] = [];
+    (db.requests[0]!.fields as Record<string, unknown>)["name"] = "other-name";
+    await expect(approve(db.store, PLATFORM, "admin", request.id, db.vault(PLANE))).rejects.toThrow("does not match its own settings");
+    expect(db.live).toEqual([]);
+    expect(db.requests[0]!.status).toBe("pending");
+  });
+
+  it("refuses a repository on a git host with no builder key, when it is sent and again at approval", async () => {
+    const repos = [{ url: "https://gitlab.example.org/acme/web.git", branch: "main" }];
+    const refusal = "an environment can't be built from a repository on gitlab.example.org yet, only from one on git.example.net or github.com";
+    await expect(submitRequest(db.store, PLATFORM, "asker", testSettings({ repos }))).rejects.toThrow(refusal);
+    const request = await submitRequest(db.store, PLATFORM, "asker", testSettings());
+    db.state.orgs!.add("gitlab.example.org/acme");
+    (db.requests[0]!.fields as Record<string, unknown>)["repos"] = repos;
+    await expect(approve(db.store, PLATFORM, "admin", request.id, db.vault(PLANE))).rejects.toThrow(refusal);
+    expect(db.live).toEqual([]);
+  });
+
+  it("gives files only for an approved request, and hands the admin's passkey on to the call that gives them", async () => {
+    const request = await submitRequest(db.store, PLATFORM, "asker", testSettings());
+    const who = { actor: actor("admin"), passkey: PASSKEY };
+    const asked: unknown[] = [];
+    const filesOf = async (...args: unknown[]) => {
+      asked.push(args);
+      return { key: "acme-web", files: db.filesOf(request.id), filesFingerprint: "f" };
+    };
+    await expect(downloadFiles(db.store, who, request.id, filesOf)).rejects.toThrow("only an approved request");
+    await expect(downloadFiles(db.store, who, "nope", filesOf)).rejects.toThrow("Request not found");
+    expect(asked).toEqual([]);
+    await approve(db.store, PLATFORM, "admin", request.id, db.vault(PLANE));
+    expect((await downloadFiles(db.store, who, request.id, filesOf)).files).toEqual(db.filesOf(request.id));
+    expect(asked).toEqual([[who, request.id]]);
+    await expect(requestDetail(db.store, PLATFORM, "nope", "admin")).rejects.toThrow("Request not found");
+  });
+
+  it("lists requests newest first with who asked, also when that person is gone", async () => {
+    await submitRequest(db.store, PLATFORM, "asker", testSettings());
+    await submitRequest(db.store, PLATFORM, "ghost", testSettings({ name: "acme-api" }));
+    const list = await listRequests(db.store, "admin");
+    expect(list.map((entry) => entry.name)).toEqual(["acme-api", "acme-web"]);
+    expect(list[0]!.requestedBy).toEqual({ id: "ghost", name: null, email: null });
+    expect(await listRequests(db.store, "admin", "approved")).toEqual([]);
+  });
+});
+
+describe("no self-approval: another Claw admin approves", () => {
+  let db: ReturnType<typeof memoryStore>;
+  let dp: ReturnType<typeof recordingPlane>;
+
+  beforeEach(() => {
+    db = memoryStore();
+    dp = recordingPlane();
+  });
+
+  it("refuses the admin who asked for it: 403, the row stays pending, nothing is asked of the data plane or written", async () => {
+    const request = await submitRequest(db.store, PLATFORM, "asker", testSettings());
+    const before = { requests: structuredClone(db.requests), live: structuredClone(db.live), environments: structuredClone(db.environments), audits: structuredClone(db.audits) };
+    await expect(approve(db.store, PLATFORM, "asker", request.id, db.vault(dp.plane))).rejects.toMatchObject({
+      status: 403,
+      message: SELF_APPROVAL_REFUSED,
+    });
+    expect(dp.calls).toEqual([]);
+    expect(db.requests).toEqual(before.requests);
+    expect(db.requests.map((row) => row.status)).toEqual(["pending"]);
+    expect(db.live).toEqual(before.live);
+    expect(db.environments).toEqual(before.environments);
+    expect(db.audits).toEqual(before.audits);
+    expect((await requestDetail(db.store, PLATFORM, request.id, "asker")).requestedByYou).toBe(true);
+  });
+
+  it("refuses the requester even when the data plane already has the environment (an approval cut short): the row is not taken off the queue", async () => {
+    const request = await submitRequest(db.store, PLATFORM, "asker", testSettings());
+    db.state.failCommit = true;
+    await expect(approve(db.store, PLATFORM, "admin", request.id, db.vault(dp.plane))).rejects.toThrow("transaction failed");
+    const calls = dp.calls.length;
+    await expect(approve(db.store, PLATFORM, "asker", request.id, db.vault(dp.plane))).rejects.toMatchObject({ status: 403 });
+    expect(dp.calls).toHaveLength(calls);
+    expect(db.requests.map((row) => row.status)).toEqual(["pending"]);
+  });
+
+  it("approves for a different Claw admin", async () => {
+    const request = await submitRequest(db.store, PLATFORM, "asker", testSettings());
+    expect((await requestDetail(db.store, PLATFORM, request.id, "admin")).requestedByYou).toBe(false);
+    const approved = await approve(db.store, PLATFORM, "admin", request.id, db.vault(dp.plane));
+    expect(approved.status).toBe("approved");
+    expect(approved.requestedByYou).toBe(false);
+    expect(dp.calls.map((call) => call.op)).toEqual(["approve"]);
+    expect(db.requests).toEqual([]);
+  });
+
+  it("lets the requester reject (withdraw) their own request", async () => {
+    const request = await submitRequest(db.store, PLATFORM, "asker", testSettings());
+    const rejected = await rejectRequest(db.store, "asker", request.id, "not needed after all");
+    expect(rejected.status).toBe("rejected");
+    expect(rejected.requestedByYou).toBe(true);
+    expect(db.requests).toEqual([]);
+    expect(db.audits.map((entry) => [entry.eventType, entry.actorUserId])).toEqual([["SANDBOX_ENVIRONMENT_REJECTED", "asker"]]);
+  });
+
+  it("tells each viewer whether they asked: in the list, the detail and the submit's answer", async () => {
+    const submitted = await submitRequest(db.store, PLATFORM, "asker", testSettings());
+    expect(submitted.requestedByYou).toBe(true);
+    expect((await listRequests(db.store, "asker")).map((entry) => entry.requestedByYou)).toEqual([true]);
+    expect((await listRequests(db.store, "admin")).map((entry) => entry.requestedByYou)).toEqual([false]);
+  });
+});
+
+describe("the security rules of a request", () => {
+  let db: ReturnType<typeof memoryStore>;
+  beforeEach(() => {
+    db = memoryStore();
+  });
+  const liveRow = (key: string, template: string, workspaceId: string | null = "ws_other"): LiveRow => ({
+    key,
+    config: { slug: `${key}-setup`, name: key, template, repoUrl: "https://github.com/other-org/other.git", steps: [] },
+    enabled: true,
+    workspaceId,
+    approvedRequestId: null,
+    filesFingerprint: "",
+    createdByUserId: "someone",
+    updatedByUserId: "someone",
+  });
+  // built here so that no line of this file looks like a real token
+  const tokenLike = ["gh", "p_"].join("") + "b".repeat(30);
+
+  it("a name is taken once, across every workspace: an existing folder, a template that holds no code, another environment's template or a copy of it", async () => {
+    await expect(submitRequest(db.store, PLATFORM, "asker", testSettings({ name: "legacy-app" }))).rejects.toThrow("already has a folder in the deploy repo");
+    // "kata" would name its template kata-workspace-template: the plain one, which any sandbox with no profile may start on
+    await expect(submitRequest(db.store, PLATFORM, "asker", testSettings({ name: "kata" }))).rejects.toThrow("holds no code");
+    db.live.push(liveRow("their-profile", "acme-web-workspace-template"));
+    await expect(submitRequest(db.store, PLATFORM, "asker", testSettings())).rejects.toThrow("the template of an existing environment");
+    db.live.length = 0;
+    db.live.push(liveRow("their-copy", "acme-web-workspace-template-b", null));
+    await expect(submitRequest(db.store, PLATFORM, "asker", testSettings())).rejects.toThrow("or a copy of it");
+    expect(db.requests).toEqual([]);
+  });
+
+  it.each(["lotus", "lamf", "agent-workspace", "video-studio", "generated-environments", "euler", "upi", "credit", "xyne-cli", "hyperswitch"])(
+    "refuses %s: an environment set up by hand, a folder in the deploy repo, or a template that has rotation copies",
+    async (name) => {
+      await expect(submitRequest(db.store, PLATFORM, "asker", testSettings({ name }))).rejects.toThrow(`"${name}"`);
+      expect(db.requests).toEqual([]);
+    },
+  );
+
+  it("checks the name again at approval: a name taken while the request waited is not approved", async () => {
+    const request = await submitRequest(db.store, PLATFORM, "asker", testSettings());
+    db.live.push(liveRow("late", "acme-web-workspace-template"));
+    await expect(approve(db.store, PLATFORM, "admin", request.id, db.vault(PLANE))).rejects.toThrow("the template of an existing environment");
+    expect(db.requests[0]!.status).toBe("pending");
+    expect(db.live).toHaveLength(1);
+  });
+
+  it("an approved environment is the record for its own template, so its list can be signed", async () => {
+    const request = await submitRequest(db.store, PLATFORM, "asker", testSettings());
+    await approve(db.store, PLATFORM, "admin", request.id, db.vault(PLANE));
+    const record = templateDiskRecordFromRows(db.live, {});
+    expect(Object.keys(record)).toEqual(["acme-web (approved request)"]);
+    // what the signer runs for a run on this profile
+    expect(templateRuleProblem(record, db.live[0]!.config as never, "acme-web")).toBeNull();
+  });
+
+  it("another profile cannot use that template without listing everything on its disk", async () => {
+    const request = await submitRequest(db.store, PLATFORM, "asker", testSettings());
+    await approve(db.store, PLATFORM, "admin", request.id, db.vault(PLANE));
+    const record = templateDiskRecordFromRows(db.live, {});
+    const theirs = { slug: "theirs-setup", name: "Theirs", template: "acme-web-workspace-template", repoUrl: "https://github.com/other-org/other.git", steps: [] };
+    const problem = templateRuleProblem(record, theirs, "theirs");
+    expect(problem).toContain("not on this profile's list");
+    expect(problem).toContain("github.com/acme-org/shared-lib");
+  });
+
+  it("a change that drops a repository from an approved environment would be refused by the template rule too", async () => {
+    const request = await submitRequest(db.store, PLATFORM, "asker", testSettings());
+    await approve(db.store, PLATFORM, "admin", request.id, db.vault(PLANE));
+    const row = db.live[0]!;
+    const { auxRepos: _dropped, ...smaller } = row.config as Record<string, unknown>;
+    // the check of a change, with the row it would replace left out (profile-edits.ts)
+    const save = parseRepoSetupConfigForSave(smaller, "acme-web", templateDiskRecordFromRows(db.live, {}, "acme-web"));
+    expect(save).toMatchObject({ ok: false });
+    expect(save.ok ? "" : save.error).toContain("github.com/acme-org/shared-lib");
+  });
+
+  it("an approved row puts only its own derived template on record, and only what was approved", async () => {
+    const request = await submitRequest(db.store, PLATFORM, "asker", testSettings());
+    await approve(db.store, PLATFORM, "admin", request.id, db.vault(PLANE));
+    const row = db.live[0]!;
+    // the live settings do not count: a row edited by some other way does not change what its disk is held to
+    const edited = { ...row, config: { ...(row.config as object), repoUrl: "https://github.com/other-org/other.git", auxRepos: [] } };
+    expect(templateDiskRecordFromRows([edited], {})).toEqual(templateDiskRecordFromRows([row], {}));
+    // a record that names another environment's template is no record at all
+    const foreign = { ...row, approvedConfig: { ...(row.approvedConfig as object), template: "lotus-workspace-template" } };
+    expect(templateDiskRecordFromRows([foreign], {})).toEqual({});
+    expect(templateDiskRecordFromRows([{ ...row, approvedConfig: null }], {})).toEqual({});
+    // a workspace's own row that no approval wrote is still never part of the record
+    expect(templateDiskRecordFromRows([liveRow("mine", "acme-web-workspace-template", "ws_1")], {})).toEqual({});
+  });
+
+  it("refuses a secret in the build commands or a boot step, without repeating it", async () => {
+    const inCommands = submitRequest(db.store, PLATFORM, "asker", testSettings({ extraBuildCommands: `npm config set //registry.example.org/:_authToken ${tokenLike}` }));
+    await expect(inCommands).rejects.toThrow("extraBuildCommands: looks like it holds a secret");
+    await expect(inCommands).rejects.not.toThrow(tokenLike);
+    const inStep = submitRequest(db.store, PLATFORM, "asker", testSettings({ steps: [{ type: "run", label: "pull", cmd: `git pull ${["https://someone", "notarealpassword@example.com/x.git"].join(":")}` }] }));
+    await expect(inStep).rejects.toThrow("steps.0: looks like it holds a secret");
+    expect(db.requests).toEqual([]);
+  });
+});
+
+describe("an approval through the data plane", () => {
+  let db: ReturnType<typeof memoryStore>;
+  let dp: ReturnType<typeof recordingPlane>;
+
+  beforeEach(() => {
+    db = memoryStore();
+    dp = recordingPlane();
+  });
+
+  it("approves with the admin's passkey exactly what its preparation gave the admin's browser", async () => {
+    const request = await submitRequest(db.store, PLATFORM, "asker", testSettings());
+    const { approval } = await prepare(db.store, PLATFORM, "admin", request.id);
+    // nothing is written by the first step
+    expect([dp.calls, db.environments, db.requests.length]).toEqual([[], [], 1]);
+    expect(Object.keys(approval).sort()).toEqual(["config", "files", "requestedBy", "settings"]);
+    expect(approval.settings).toEqual({
+      environment: "acme-web",
+      workspaceId: request.workspaceId,
+      requestId: request.id,
+      repos: [
+        { repo: "git.example.net/acme/web", access: "rw" },
+        { repo: "github.com/acme-org/shared-lib", access: "rw" },
+      ],
+      network: "package-sites",
+    });
+    expect(approval.requestedBy).toBe("asker");
+    const { config, record } = splitApprovedConfig(approval.config);
+    expect(config).toMatchObject({ template: "acme-web-workspace-template" });
+    expect(record).toEqual({
+      fields: testSettings(),
+      files: Object.entries(approval.files).map(([path, text]) => ({ path, sha256: createHash("sha256").update(text).digest("hex"), bytes: Buffer.byteLength(text) })),
+    });
+    const approved = await approveRequest(db.store, PLATFORM, { actor: actor("admin"), passkey: PASSKEY }, request.id, db.vault(dp.plane));
+    // the one approve hook: the passkey, and the same approval, flat
+    expect(dp.calls).toEqual([{ op: "approve", input: { actor: actor("admin"), passkey: PASSKEY, requestId: request.id, ...approval } }]);
+    // the admin's browser hashes what it was given into the passkey's target; the data plane hashes what it is sent
+    const { actor: _actor, passkey: _passkey, requestId: _requestId, ...sent } = dp.calls[0]!.input as Parameters<ApprovalPlane["approve"]>[0];
+    expect(approveTarget(sent)).toBe(approveTarget(approval));
+    expect(APPROVE_ACTION).toBe("sandbox-env-approve");
+    // the audit entry has the fingerprint the vault lists
+    expect(db.audits.at(-1)!.metadata).toMatchObject({ filesFingerprint: approved.filesFingerprint, files: record!.files });
+    expect(approved).toMatchObject({ files: record!.files });
+    expect(db.requests).toEqual([]);
+  });
+
+  it("prepares nothing for the admin who asked, or once the request is gone", async () => {
+    const request = await submitRequest(db.store, PLATFORM, "asker", testSettings());
+    await expect(prepare(db.store, PLATFORM, "asker", request.id)).rejects.toMatchObject({ status: 403, message: SELF_APPROVAL_REFUSED });
+    await approve(db.store, PLATFORM, "admin", request.id, db.vault(dp.plane));
+    await expect(prepare(db.store, PLATFORM, "admin", request.id)).rejects.toThrow("not pending");
+    await expect(prepare(db.store, PLATFORM, "admin", "nope")).rejects.toThrow("Request not found");
+  });
+
+  it("writes nothing when the data plane refuses the approval (a passkey for other settings), and keeps the request pending", async () => {
+    const request = await submitRequest(db.store, PLATFORM, "asker", testSettings());
+    const refusing = recordingPlane({ approve: new DataPlaneError(403, "data plane 403: challenge-wrong-action", "challenge-wrong-action") });
+    await expect(approve(db.store, PLATFORM, "admin", request.id, db.vault(refusing.plane))).rejects.toMatchObject({
+      status: 403,
+      message: "approval: the passkey was for something else than what would be approved now; review the request again, then approve it (challenge-wrong-action); nothing changed",
+    });
+    // an odd reason is not repeated, and a data plane out of reach is a 502
+    const odd = recordingPlane({ approve: new DataPlaneError(400, "odd", "a reason with spaces") });
+    await expect(approve(db.store, PLATFORM, "admin", request.id, db.vault(odd.plane))).rejects.toMatchObject({ status: 400, message: expect.stringContaining("(refused)") });
+    const away = recordingPlane({ approve: new Error("connect ECONNREFUSED") });
+    await expect(approve(db.store, PLATFORM, "admin", request.id, db.vault(away.plane))).rejects.toMatchObject({ status: 502 });
+    expect(db.live).toEqual([]);
+    expect(db.environments).toEqual([]);
+    expect(db.requests[0]!.status).toBe("pending");
+  });
+
+  it("asks the data plane nothing at a rejection with no git token: the row and its audit entry go in one transaction", async () => {
+    const request = await submitRequest(db.store, PLATFORM, "asker", testSettings());
+    await rejectRequest(db.store, "admin", request.id, "no", dp.plane);
+    expect(dp.calls).toEqual([]);
+    expect(db.requests).toEqual([]);
+    expect(db.audits.map((entry) => entry.eventType)).toEqual(["SANDBOX_ENVIRONMENT_REJECTED"]);
+  });
+
+  it("does not ask the data plane when the name was taken meanwhile", async () => {
+    const request = await submitRequest(db.store, PLATFORM, "asker", testSettings());
+    db.live.push({ key: "acme-web", config: {}, enabled: true, workspaceId: "ws_other", createdByUserId: "x", updatedByUserId: "x", approvedRequestId: null } as never);
+    await expect(approve(db.store, PLATFORM, "admin", request.id, db.vault(dp.plane))).rejects.toThrow();
+    expect(dp.calls).toEqual([]);
+  });
+});
+
+describe("a request takes no keys in the clear", () => {
+  let db: ReturnType<typeof memoryStore>;
+  beforeEach(() => {
+    db = memoryStore();
+  });
+
+  it("refuses a credentials field in the settings, and saves nothing", async () => {
+    const withKeys = { ...testSettings(), credentials: [{ name: "llm", host: "llm.example.com", header: "Authorization" }] };
+    await expect(submitRequest(db.store, PLATFORM, "asker", withKeys)).rejects.toMatchObject({ status: 400, message: expect.stringContaining("credentials") });
+    await expect(submitRequest(db.store, PLATFORM, "asker", { ...testSettings(), credentials: [] })).rejects.toMatchObject({ status: 400 });
+    expect(db.requests).toEqual([]);
+  });
+
+  it("takes a body of { fields } and git org tokens in their boxes only: anything else is refused by name and never repeated", () => {
+    const refused = (body: unknown) => {
+      try {
+        requestBody(body);
+        return null;
+      } catch (err) {
+        return err as Error & { status?: number };
+      }
+    };
+    for (const body of [
+      { fields: testSettings(), credentialKeys: { llm: { sealed: "test-only-box" } } },
+      { fields: testSettings(), credentialValues: { llm: "test-only-plain" } },
+      { fields: testSettings(), value: "test-only-plain" },
+      { fields: testSettings(), extra: 1 },
+    ]) {
+      const error = refused(body);
+      expect(error?.status).toBe(400);
+      expect(error!.message).toContain("the only keys it takes are git org tokens, encrypted in the browser");
+      expect(error!.message).not.toContain("test-only-plain");
+      expect(error!.message).not.toContain("test-only-box");
+    }
+    expect(refused({ fields: testSettings(), credentialKeys: {} })!.message).toMatch(/^credentialKeys: not part of a request/);
+    expect(requestBody({ fields: { a: 1 } })).toEqual({ fields: { a: 1 }, orgTokens: [] });
+    expect(requestBody(undefined)).toEqual({ orgTokens: [] });
+    // a token: its box and the device's signature, for one org and one request id
+    const requestId = "0b9f3a52-1111-4222-8333-444455556666";
+    const token = { org: "github.com/acme", ...BOX };
+    expect(requestBody({ fields: {}, requestId, orgTokens: [token] })).toEqual({ fields: {}, requestId, orgTokens: [token] });
+    for (const body of [
+      { fields: {}, requestId, orgTokens: [{ ...token, value: "test-only-plain" }] },
+      { fields: {}, requestId, orgTokens: [{ ...token, box: "test-only-plain" }] },
+      { fields: {}, requestId, orgTokens: [{ ...token, box: `${BOX.box}=` }] },
+      // the box of before: sealed to the data plane, which could read it
+      { fields: {}, requestId, orgTokens: [{ org: token.org, box: { keyId: "k1", epk: "e", sealed: "test-only-plain", deviceSignature: "s" } }] },
+      { fields: {}, requestId, orgTokens: [{ org: token.org, box: BOX.box }] },
+      { fields: {}, requestId, orgTokens: [{ org: "github.com/acme", token: "test-only-plain" }] },
+      { fields: {}, requestId, orgTokens: [{ ...token, org: "github.com/~someone" }] },
+      { fields: {}, requestId: "req-1", orgTokens: [token] },
+      { fields: {}, orgTokens: [token] },
+      { fields: {}, requestId },
+      { fields: {}, requestId, orgTokens: [] },
+    ]) {
+      const error = refused(body);
+      expect([JSON.stringify(body), error?.status]).toEqual([JSON.stringify(body), 400]);
+      expect(error!.message).not.toContain("test-only-plain");
+    }
+    expect(replacementBody({ ...token, requestId })).toEqual({ ...token, requestId });
+    expect(() => replacementBody({ ...token, requestId, value: "test-only-plain" })).toThrow("value: not part of a request");
+    expect(() => replacementBody({ ...token, requestId, box: "test-only-plain" })).toThrow(/^box: must be a box made for the git gateway$/);
+  });
+
+  it("still refuses a secret typed into a plain field: a variable, the build commands, a boot step", async () => {
+    // TEST ONLY: shaped like a GitHub token, made up here
+    const token = `ghp_TESTONLY${"0".repeat(24)}`;
+    await expect(submitRequest(db.store, PLATFORM, "asker", testSettings({ env: [{ name: "APP_MODE", value: token }] }))).rejects.toThrow("looks like a secret");
+    await expect(submitRequest(db.store, PLATFORM, "asker", testSettings({ env: [{ name: "SERVICE_API_KEY", value: "plain" }] }))).rejects.toThrow("looks like a secret");
+    await expect(submitRequest(db.store, PLATFORM, "asker", testSettings({ extraBuildCommands: `curl -H "Authorization: Bearer ${token}" https://packages.example.com` }))).rejects.toThrow("looks like it holds a secret");
+    await expect(submitRequest(db.store, PLATFORM, "asker", testSettings({ steps: [{ type: "run", label: "migrate", cmd: `TOKEN=${token} npm run migrate` }] }))).rejects.toThrow("looks like it holds a secret");
+    expect(db.requests).toEqual([]);
+  });
+});
+
+describe("git org tokens", () => {
+  const ID = "0b9f3a52-1111-4222-8333-444455556666";
+  let db: ReturnType<typeof memoryStore>;
+  let dp: ReturnType<typeof recordingPlane>;
+  const sent = (orgs: string[], requestId = ID) => ({ actor: actor("asker"), requestId, tokens: orgs.map((org) => ({ ...BOX, org, box: testOrgTokenBox(org) })) });
+  const submit = (orgs: string[], requestId = ID, settings = testSettings()) => submitRequest(db.store, PLATFORM, "asker", settings, orgs.length > 0 ? sent(orgs, requestId) : null, db.vault(dp.plane));
+
+  beforeEach(() => {
+    db = memoryStore();
+    dp = recordingPlane();
+    db.state.orgs = new Set(["git.example.net/acme"]);
+  });
+
+  it("needs a token for every org that has none: without it, or with one too many, nothing is kept and nothing is saved", async () => {
+    await expect(submit([])).rejects.toMatchObject({ status: 400, message: "github.com/acme-org: the git gateway has no token for this org yet, so this request must bring one" });
+    await expect(submit(["git.example.net/acme"])).rejects.toThrow("git.example.net/acme: no token is needed for this org");
+    await expect(submit(["github.com/acme-org", "github.com/other-org"])).rejects.toThrow("github.com/other-org: no token is needed for this org");
+    await expect(submit(["github.com/acme-org", "github.com/acme-org"])).rejects.toThrow("an org is listed twice");
+    db.state.orgs = new Set();
+    await expect(submit(["github.com/acme-org"])).rejects.toThrow("git.example.net/acme: the git gateway has no token");
+    // the list can't be read: never taken for "no org has one", nor for "every org has one"
+    db.state.orgs = null;
+    await expect(submit([])).rejects.toMatchObject({ status: 502 });
+    await expect(submit(["github.com/acme-org"])).rejects.toMatchObject({ status: 502 });
+    expect([dp.calls, db.requests]).toEqual([[], []]);
+  });
+
+  it("needs none for an org set up on the gateway by hand", async () => {
+    const settings = testSettings({ repos: [{ url: "https://github.com/by-hand-org/tool.git", branch: "main" }] });
+    expect((await submit([], ID, settings)).orgTokens).toEqual({});
+    await expect(submit(["github.com/by-hand-org"], ID, { ...settings, name: "acme-api" })).rejects.toThrow("no token is needed");
+  });
+
+  it("hands each box to the data plane for exactly this person, environment, request and org, then saves the request with each org's name and its box's hash only", async () => {
+    db.state.orgs = new Set();
+    const request = await submit([...ORGS].reverse());
+    expect(request).toMatchObject({ id: ID, kind: "environment", name: "acme-web", status: "pending", orgTokens: hashesOf(ORGS) });
+    expect(dp.calls).toEqual([...ORGS].reverse().map((org) => ({ op: "keepToken", input: { actor: actor("asker"), environment: "acme-web", requestId: ID, ...BOX, org, box: testOrgTokenBox(org) } })));
+    expect(db.requests[0]!.fields).toEqual({ ...testSettings(), orgTokens: hashesOf(ORGS) });
+    for (const org of ORGS) expect(JSON.stringify([db.requests, request])).not.toContain(testOrgTokenBox(org));
+  });
+
+  it("with no org set up by hand, a request for a github.com/juspay repository must bring that org's token, like any other", async () => {
+    // the list as both public files ship it (platform.test.ts)
+    const platform = parseSandboxEnvironmentPlatform({ ...TEST_PLATFORM_FILE, cluster: { ...TEST_PLATFORM_FILE.cluster, gatewayOrgsSetUpByHand: [] } });
+    expect(platform.clusterProblems).toEqual([]);
+    db.state.orgs = new Set();
+    const settings = testSettings({ repos: [{ url: "https://github.com/juspay/hyperswitch.git", branch: "main" }] });
+    const choices = await orgChoices(db.store, platform, ["https://github.com/juspay/hyperswitch.git"]);
+    expect(choices.orgs).toEqual([{ org: "github.com/juspay", state: "missing" }]);
+    await expect(submitRequest(db.store, platform, "asker", settings, null, dp.plane)).rejects.toThrow("github.com/juspay");
+    expect([dp.calls.filter((call) => call.op === "keepToken"), db.requests]).toEqual([[], []]);
+    const request = await submitRequest(db.store, platform, "asker", settings, sent(["github.com/juspay"]), dp.plane);
+    expect(request).toMatchObject({ status: "pending", orgTokens: hashesOf(["github.com/juspay"]) });
+    const { approval } = await prepare(db.store, platform, "admin", request.id);
+    expect(approval.settings.orgTokens).toEqual(hashesOf(["github.com/juspay"]));
+  });
+
+  it("takes no orgTokens from the form, and no token before the platform's cluster values are filled in", async () => {
+    await expect(submitRequest(db.store, PLATFORM, "asker", { ...testSettings(), orgTokens: hashesOf(["github.com/acme-org"]) }, null, dp.plane)).rejects.toThrow("orgTokens");
+    await expect(submitRequest(db.store, NO_CLUSTER, "asker", testSettings(), sent(["github.com/acme-org"]), dp.plane)).rejects.toThrow("cannot be taken until the platform's cluster values");
+    expect([dp.calls, db.requests]).toEqual([[], []]);
+  });
+
+  it("never puts a token in another request's place: an id in use is refused before anything is sent", async () => {
+    await submit(["github.com/acme-org"]);
+    const calls = dp.calls.length;
+    await expect(submit(["github.com/acme-org"], ID, testSettings({ name: "acme-api" }))).rejects.toMatchObject({ status: 409, message: expect.stringContaining("already sent") });
+    expect([dp.calls.length, db.requests.length]).toEqual([calls, 1]);
+  });
+
+  it("leaves nothing behind when a box is refused or the row can't be saved", async () => {
+    const refusing = recordingPlane({ keepToken: new DataPlaneError(409, "data plane 409", "org-token-exists: the org already has a token") });
+    await expect(submitRequest(db.store, PLATFORM, "asker", testSettings(), sent(["github.com/acme-org"]), refusing.plane)).rejects.toMatchObject({ status: 409, code: "org-token-exists", message: expect.stringContaining("another request already added") });
+    expect(refusing.calls.map((call) => call.op)).toEqual(["keepToken", "dropTokens"]);
+    expect(refusing.calls[1]!.input).toEqual({ actor: actor("asker"), environment: "acme-web", requestId: ID });
+    db.state.failCreate = true;
+    await expect(submit(["github.com/acme-org"])).rejects.toThrow("could not be saved");
+    expect(dp.calls.map((call) => call.op)).toEqual(["keepToken", "dropTokens"]);
+    expect(db.requests).toEqual([]);
+  });
+
+  it("drops the request's tokens at a rejection, and keeps the request when the data plane can't", async () => {
+    await submit(["github.com/acme-org"]);
+    const away = recordingPlane({ dropTokens: new Error("connect ECONNREFUSED") });
+    await expect(rejectRequest(db.store, "admin", ID, "no", away.plane)).rejects.toMatchObject({ status: 502 });
+    expect([db.requests.length, db.audits]).toEqual([1, []]);
+    await rejectRequest(db.store, "admin", ID, "no", dp.plane);
+    expect(dp.calls.at(-1)).toEqual({ op: "dropTokens", input: { actor: actor("admin"), environment: "acme-web", requestId: ID } });
+    expect([db.requests.length, db.audits.length]).toEqual([0, 1]);
+  });
+
+  it("names each org and its token's box in the approval, so the passkey covers them; the files and the profile do not change", async () => {
+    await submit(["github.com/acme-org"]);
+    const { approval } = await prepare(db.store, PLATFORM, "admin", ID);
+    expect(approval.settings.orgTokens).toEqual(hashesOf(["github.com/acme-org"]));
+    expect(approveTarget({ ...approval, settings: { ...approval.settings, orgTokens: { "github.com/acme-org": "0".repeat(64) } } })).not.toBe(approveTarget(approval));
+    const { orgTokens: _orgs, ...without } = approval.settings;
+    expect(approveTarget({ ...approval, settings: without })).not.toBe(approveTarget(approval));
+    // nothing about a token is in what is generated or in the profile a run reads
+    const { config, record } = splitApprovedConfig(approval.config);
+    expect(JSON.stringify([config, approval.files])).not.toContain("orgTokens");
+    expect(record!.fields).toEqual({ ...testSettings(), orgTokens: hashesOf(["github.com/acme-org"]) });
+    const approved = await approveRequest(db.store, PLATFORM, { actor: actor("admin"), passkey: PASSKEY }, ID, db.vault(dp.plane));
+    // an approved one still names them: the gateway needs each of these tokens set up
+    expect(approved).toMatchObject({ status: "approved", orgTokens: hashesOf(["github.com/acme-org"]) });
+  });
+
+  it("a saved request whose tokens are not orgs with their boxes' hashes is refused by name, not read as one without tokens", async () => {
+    await submit(["github.com/acme-org"]);
+    for (const orgTokens of [["github.com/acme-org"], { "github.com/acme-org": "x" }, { "github.com/acme-org": testOrgTokenBox("x") }, { acme: "0".repeat(64) }, {}, "x"]) {
+      db.requests[0]!.fields = { ...testSettings(), orgTokens } as unknown as RequestRow["fields"];
+      await expect(prepare(db.store, PLATFORM, "admin", ID), JSON.stringify(orgTokens)).rejects.toMatchObject({ status: 400, message: expect.stringContaining("orgTokens") });
+    }
+  });
+
+  it("refuses an approval when another request added the org's token first, and says which org and what to do", async () => {
+    await submit(["github.com/acme-org"]);
+    db.state.orgs!.add("github.com/acme-org");
+    const reason = "github.com/acme-org: another request already added this org's git token";
+    const detail = await requestDetail(db.store, PLATFORM, ID, "admin");
+    expect(detail.orgs).toEqual([
+      { org: "git.example.net/acme", state: "has-token" },
+      { org: "github.com/acme-org", state: "taken" },
+    ]);
+    expect(detail.preview).toEqual({ ok: false, problems: [expect.stringContaining(reason)] });
+    await expect(prepare(db.store, PLATFORM, "admin", ID)).rejects.toMatchObject({ status: 409, message: expect.stringContaining(reason) });
+    await expect(approveRequest(db.store, PLATFORM, { actor: actor("admin"), passkey: PASSKEY }, ID, db.vault(dp.plane))).rejects.toMatchObject({ status: 409 });
+    // at the same moment: claw-auth's list does not have it yet, the vault refuses
+    db.state.orgs!.delete("github.com/acme-org");
+    const late = recordingPlane({ approve: new DataPlaneError(409, "data plane 409", "org-token-exists: settings.orgTokens[0] already has a token; replace it instead") });
+    await expect(approve(db.store, PLATFORM, "admin", ID, db.vault(late.plane))).rejects.toMatchObject({ status: 409, code: "org-token-exists", message: expect.stringContaining("another request already added the git token of an org in this one") });
+    expect([db.environments, db.requests.length]).toEqual([[], 1]);
+  });
+
+  it("shows the approver each org's state; a list that can't be read is 'unknown', and the approval is refused then", async () => {
+    await submit(["github.com/acme-org"]);
+    expect((await requestDetail(db.store, PLATFORM, ID, "admin")).orgs).toEqual([
+      { org: "git.example.net/acme", state: "has-token" },
+      { org: "github.com/acme-org", state: "new-token" },
+    ]);
+    db.state.orgs = new Set();
+    const missing = await requestDetail(db.store, PLATFORM, ID, "admin");
+    expect(missing.orgs![0]).toEqual({ org: "git.example.net/acme", state: "missing" });
+    expect(missing.preview).toEqual({ ok: false, problems: [expect.stringContaining("git.example.net/acme: the git gateway has no token for this org")] });
+    db.state.orgs = null;
+    const unread = await requestDetail(db.store, PLATFORM, ID, "admin");
+    expect(unread.orgs!.map((entry) => entry.state)).toEqual(["unknown", "unknown"]);
+    expect(unread.preview).toMatchObject({ ok: true });
+    await expect(approve(db.store, PLATFORM, "admin", ID, db.vault(dp.plane))).rejects.toMatchObject({ status: 502 });
+  });
+
+  it("tells the form which orgs its addresses belong to, with a fresh id each time; addresses that are none are left out", async () => {
+    const repos = ["https://github.com/acme-org/shared-lib.git", "git@github.com:acme-org/other.git", "ssh://git@ssh.git.example.net/acme/web.git", "https://git.example.net/scm/ACME/api.git", "https://git.example.net/scm/~someone/own.git", "https://github.com/by-hand-org/tool", "not an address", ""];
+    const first = await orgChoices(db.store, PLATFORM, repos);
+    expect(first.orgs).toEqual([
+      { org: "git.example.net/acme", state: "has-token" },
+      { org: "github.com/acme-org", state: "missing" },
+      { org: "github.com/by-hand-org", state: "has-token" },
+    ]);
+    expect(first.requestId).not.toBe((await orgChoices(db.store, PLATFORM, repos)).requestId);
+    expect(first.refused).toEqual([]);
+    expect((await orgChoices(db.store, NO_CLUSTER, repos)).orgs.map((entry) => entry.state)).toEqual(["unknown", "unknown", "unknown"]);
+    db.state.orgs = null;
+    await expect(orgChoices(db.store, PLATFORM, repos)).rejects.toMatchObject({ status: 502 });
+  });
+
+  it("tells the form which addresses no environment can be built from, and asks no token for their org; sending them is refused", async () => {
+    const { "git.example.net": _bitbucket, ...builderGitHosts } = TEST_PLATFORM_FILE.cluster.builderGitHosts;
+    const githubOnly = parseSandboxEnvironmentPlatform({ ...TEST_PLATFORM_FILE, cluster: { ...TEST_PLATFORM_FILE.cluster, builderGitHosts } });
+    db.state.orgs = new Set();
+    const bitbucket = ["ssh://git@ssh.git.example.net/acme/web.git", "https://git.example.net/scm/acme/api.git"];
+    const problem = "an environment can't be built from a repository on git.example.net yet, only from one on github.com";
+    const choices = await orgChoices(db.store, githubOnly, [...bitbucket, "https://github.com/acme-org/shared-lib.git", "not an address"]);
+    expect(choices).toMatchObject({ orgs: [{ org: "github.com/acme-org", state: "missing" }], refused: bitbucket.map((url) => ({ url, problem })) });
+    await expect(submitRequest(db.store, githubOnly, "asker", testSettings())).rejects.toMatchObject({ status: 400, message: `repos.0.url: ${problem}` });
+    expect(db.requests).toEqual([]);
+  });
+
+  it("refuses a repository of a Bitbucket personal space: it has no project, so no token can be made for it", async () => {
+    const settings = testSettings({ repos: [{ url: "ssh://git@ssh.git.example.net/~someone/web.git", branch: "main" }] });
+    await expect(submit([], ID, settings)).rejects.toMatchObject({ status: 400, message: expect.stringContaining("a personal space has no Bitbucket project") });
+  });
+
+  describe("a new token for an org that has one", () => {
+    const ORG = "git.example.net/acme";
+    const replace = (user = "asker", org = ORG, requestId = ID) => submitReplacement(db.store, PLATFORM, user, { ...BOX, actor: actor(user), org, requestId }, db.vault(dp.plane));
+    const approveNew = (user: string) => approveRequest(db.store, PLATFORM, { actor: actor(user), passkey: PASSKEY }, ID, db.vault(dp.plane));
+
+    it("waits as a request of its own, approved by another Claw admin with a passkey for that request and org", async () => {
+      const request = await replace();
+      expect(request).toMatchObject({ id: ID, kind: "org-token", name: ORG, orgTokens: { [ORG]: createHash("sha256").update(BOX.box, "utf8").digest("hex") }, status: "pending", requestedByYou: true });
+      expect(dp.calls).toEqual([{ op: "keepToken", input: { actor: actor("asker"), environment: null, requestId: ID, org: ORG, ...BOX } }]);
+      expect(JSON.stringify([db.requests, request])).not.toContain(BOX.box);
+      expect(await requestDetail(db.store, PLATFORM, ID, "admin")).toMatchObject({ kind: "org-token", preview: null, orgs: null });
+      await expect(approveNew("asker")).rejects.toMatchObject({ status: 403, code: "self-approval" });
+      await expect(prepare(db.store, PLATFORM, "admin", ID)).rejects.toThrow("nothing to prepare");
+      expect(dp.calls).toHaveLength(1);
+      const approved = await approveNew("admin");
+      expect(approved).toMatchObject({ kind: "org-token", name: ORG, status: "approved", reviewedBy: { id: "admin" } });
+      expect(dp.calls.at(-1)).toEqual({ op: "replaceToken", input: { actor: actor("admin"), passkey: PASSKEY, requestId: ID, org: ORG } });
+      expect([db.requests, db.environments]).toEqual([[], []]);
+      expect(db.audits).toEqual([expect.objectContaining({ eventType: "SANDBOX_ORG_TOKEN_REPLACED", actorUserId: "admin", metadata: { kind: "sandboxOrgToken", requestId: ID, org: ORG, requestedByUserId: "asker" } })]);
+    });
+
+    it("is only for an org whose token the vault holds, one at a time", async () => {
+      await expect(replace("asker", "github.com/acme-org")).rejects.toMatchObject({ status: 404, message: expect.stringContaining("has no git token to replace") });
+      await expect(replace("asker", "github.com/by-hand-org")).rejects.toMatchObject({ status: 400, message: expect.stringContaining("by hand") });
+      expect(dp.calls).toEqual([]);
+      await replace();
+      await expect(replace("other", ORG, "0b9f3a52-1111-4222-8333-444455557777")).rejects.toMatchObject({ status: 409, message: expect.stringContaining("already waiting for review") });
+      expect([dp.calls.length, db.requests.length]).toEqual([1, 1]);
+    });
+
+    it("stays waiting when the data plane refuses the passkey; a rejection drops the new token and leaves the old one", async () => {
+      await replace();
+      const refusing = recordingPlane({ replaceToken: new DataPlaneError(403, "data plane 403", "challenge-wrong-action") });
+      await expect(approveRequest(db.store, PLATFORM, { actor: actor("admin"), passkey: PASSKEY }, ID, refusing.plane)).rejects.toMatchObject({ status: 403, code: "challenge-wrong-action" });
+      expect([db.requests.length, db.audits]).toEqual([1, []]);
+      await rejectRequest(db.store, "asker", ID, null, dp.plane);
+      expect(dp.calls.at(-1)).toEqual({ op: "dropTokens", input: { actor: actor("asker"), environment: null, requestId: ID } });
+      expect([db.requests, db.state.orgs!.has(ORG)]).toEqual([[], true]);
+    });
+
+    it("the list names each org, its version, who asked and approved, a waiting new one, and those set up by hand; never a token", async () => {
+      await replace();
+      const at = new Date("2026-12-17T00:00:00Z");
+      const tokens: SandboxOrgToken[] = [
+        { org: "github.com/zeta", version: 1, requestedBy: "asker", approvedBy: "ghost", approvedAt: at },
+        { org: ORG, version: 3, requestedBy: "asker", approvedBy: "admin", approvedAt: at },
+      ];
+      expect(await orgTokenList(db.store, PLATFORM, async () => tokens)).toEqual({
+        orgs: [
+          { org: ORG, version: 3, requestedBy: { id: "asker", name: "Name of asker", email: "asker@example.com" }, approvedBy: { id: "admin", name: "Name of admin", email: "admin@example.com" }, approvedAt: at, replacementWaiting: true },
+          { org: "github.com/zeta", version: 1, requestedBy: { id: "asker", name: "Name of asker", email: "asker@example.com" }, approvedBy: { id: "ghost", name: null, email: null }, approvedAt: at, replacementWaiting: false },
+        ],
+        setUpByHand: ["github.com/by-hand-org"],
+      });
+      await expect(orgTokenList(db.store, PLATFORM, async () => Promise.reject(new Error("connect ECONNREFUSED")))).rejects.toMatchObject({ status: 502 });
+    });
+  });
+});
+
+describe("what the approval screen points out", () => {
+  let db: ReturnType<typeof memoryStore>;
+  beforeEach(() => {
+    db = memoryStore();
+    PLANE = recordingPlane().plane;
+  });
+
+  it("marks what nothing approved has as new, counts the requester's other requests, and names the workspace", async () => {
+    const first = await submitRequest(db.store, PLATFORM, "asker", testSettings());
+    const other = await submitRequest(db.store, PLATFORM, "asker", testSettings({ name: "acme-api" }));
+    const before = (await requestDetail(db.store, PLATFORM, first.id, "admin")).warnings;
+    expect(before).toEqual({
+      isNew: { orgs: ORGS, image: true },
+      requester: { place: { member: true, role: "ADMIN" }, otherPending: 1, approvedBefore: 0 },
+      workspace: { name: "Acme" },
+    });
+    // the other one approved: the same orgs and image are in use now
+    await approve(db.store, PLATFORM, "admin", other.id, db.vault(PLANE));
+    expect((await requestDetail(db.store, PLATFORM, first.id, "admin")).warnings).toMatchObject({ isNew: { orgs: [], image: false }, requester: { otherPending: 0, approvedBefore: 1 } });
+    // an approved one has none
+    expect((await requestDetail(db.store, PLATFORM, other.id, "admin")).warnings).toBeNull();
+  });
+
+  it("still shows the request when the vault's list can't be read: it says it could not compare, never that nothing is new; the files, which need no list, are shown, and the approval is refused", async () => {
+    const request = await submitRequest(db.store, PLATFORM, "asker", testSettings({ workspaceId: "ws_unknown" }));
+    db.state.unread = true;
+    const detail = await requestDetail(db.store, PLATFORM, request.id, "admin");
+    expect(detail.warnings).toMatchObject({ isNew: null, requester: { place: null, otherPending: 0, approvedBefore: null }, workspace: null });
+    expect(detail).toMatchObject({ fields: testSettings({ workspaceId: "ws_unknown" }), orgs: [{ state: "unknown" }, { state: "unknown" }] });
+    expect(detail.preview).toMatchObject({ ok: true });
+    // an approval reads the same list, and does not go on without it
+    await expect(prepare(db.store, PLATFORM, "admin", request.id)).rejects.toMatchObject({ status: 502 });
+    db.state.unread = false;
+    expect((await requestDetail(db.store, PLATFORM, request.id, "admin")).preview).toMatchObject({ ok: true });
+  });
+
+  it("changes nothing of what is shown, approved or saved: the files, the fingerprint and the approval are the same", async () => {
+    const plain = await submitRequest(db.store, PLATFORM, "asker", testSettings());
+    const warned = await requestDetail(db.store, PLATFORM, plain.id, "admin");
+    const sources = { approvedInUse: vi.fn(), otherPending: vi.fn(), workspacePlace: vi.fn() };
+    for (const source of Object.values(sources)) source.mockRejectedValue(new Error("TEST-ONLY: can't be read"));
+    const unread = await requestDetail({ ...db.store, ...sources }, PLATFORM, plain.id, "admin");
+    expect(unread.warnings).toMatchObject({ isNew: null, requester: { place: null, otherPending: null, approvedBefore: null }, workspace: null });
+    const files = (detail: typeof warned) => (detail.preview?.ok ? [detail.preview.fingerprint, detail.preview.files.map((file) => file.path)] : null);
+    expect(files(unread)).toEqual(files(warned));
+    for (const source of Object.values(sources)) source.mockClear();
+    const { approval } = await prepare({ ...db.store, ...sources }, PLATFORM, "admin", plain.id);
+    expect(JSON.stringify(approval)).not.toContain("check this line");
+    const done = await approveRequest({ ...db.store, ...sources }, PLATFORM, { actor: actor("admin"), passkey: PASSKEY }, plain.id, db.vault(PLANE));
+    expect(done.status).toBe("approved");
+    // an approval asks for none of it
+    expect(Object.values(sources).map((source) => source.mock.calls.length)).toEqual([0, 0, 0]);
+  });
+});
