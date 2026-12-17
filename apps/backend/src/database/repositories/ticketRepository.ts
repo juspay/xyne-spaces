@@ -26,6 +26,7 @@ import {
   type TicketChanges,
   type FormFieldChanges,
 } from '@/automations/triggers/ticket-updated.trigger';
+import { formFieldChangesPayload } from '@/automations/triggers/form-field-text';
 import { dualWriteTicketTag, dualWriteTicketTags } from '@/services/ticketTagDualWriteService';
 import type { TicketLike } from '@/automations/triggers/ticket-context';
 import { dispatchCommittedTicketStatusChange } from '@/services/flowStatusChangeDispatcher';
@@ -144,7 +145,7 @@ export async function emitTicketCreated(
             projectId: ticket.projectId ?? null,
             channelId: ticket.channelId ?? null,
           },
-          formFieldChanges,
+          ...(formFieldChanges ? formFieldChangesPayload(formFieldChanges) : {}),
           performedBy: { id: createdBy },
         },
       },

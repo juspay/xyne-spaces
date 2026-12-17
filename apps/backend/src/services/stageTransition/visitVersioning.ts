@@ -1,5 +1,5 @@
-import { FormFieldType, ReenterMode, normalizeTextForHash, readFormEntityValue, type TypedFormEntityValueRow } from '@xyne/shared';
-import { formEntityValueTextHash } from '@/utils/formEntityValueHash';
+import { FormFieldType, ReenterMode, readFormEntityValue, type TypedFormEntityValueRow } from '@xyne/shared';
+import { textHashOrNull } from '@/utils/formEntityValueHash';
 
 /**
  * Visit versioning + ETA reset/continue decision logic for NON_LINEAR stage transitions.
@@ -185,13 +185,10 @@ export function hashSubmittedText(
   fieldTypeByName: ReadonlyMap<string, string>,
 ): Record<string, unknown> {
   return Object.fromEntries(
-    Object.entries(submitted).map(([name, value]) => {
-      if (fieldTypeByName.get(name) !== FormFieldType.STRING) return [name, value];
-      const text: unknown = Array.isArray(value) ? value[0] : value;
-      if (text === null || text === undefined) return [name, null];
-      const normalized = normalizeTextForHash(String(text));
-      return [name, normalized === '' ? null : formEntityValueTextHash(normalized)];
-    }),
+    Object.entries(submitted).map(([name, value]) => [
+      name,
+      fieldTypeByName.get(name) === FormFieldType.STRING ? textHashOrNull(value) : value,
+    ]),
   );
 }
 

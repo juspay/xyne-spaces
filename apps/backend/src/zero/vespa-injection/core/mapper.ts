@@ -34,6 +34,7 @@ import {
 import { FileProcessor } from '@/services/fileProcessor';
 import { transformUserToVespa } from '@/services/vespaTransformers';
 import { chunkPlainText, extractPlainTextFromHtml } from '@/utils/contentUtils';
+import { UnreadableString } from '@xyne/spec';
 import { textForIndex } from '@/vespa/indexText';
 import { flowMessageSearchText } from '@/utils/flowJson';
 import { extractLinksFromContent } from '@/utils/urlUtils';
@@ -87,7 +88,7 @@ const loadTicketFormFields = async (ticketId: string) => {
   });
   const formEntityValues: TicketDynamicFieldRow[] = rows.map(row => ({
     fieldId: row.fieldId,
-    value: row.value,
+    value: row.value instanceof UnreadableString ? textForIndex(row.value) : row.value,
     version: row.version,
     updatedAt: row.updatedAt,
   }));

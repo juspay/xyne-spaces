@@ -86,7 +86,11 @@ function markLikeVespa(plain: string, hashed: string): string | null {
 const highlight = (plain: unknown, hashed: unknown, query: string, mentionNames: string[]): unknown => {
   if (typeof plain === 'string')
     return (typeof hashed === 'string' && markLikeVespa(plain, hashed)) || highlightText(plain, query, mentionNames);
-  if (Array.isArray(plain)) return plain.map((x, i) => highlight(x, Array.isArray(hashed) ? hashed[i] : undefined, query, mentionNames));
+  if (Array.isArray(plain)) {
+    // Lists of different lengths (a sealed form field is left out of `plain`) do not line up by position.
+    const marks = Array.isArray(hashed) && hashed.length === plain.length ? hashed : [];
+    return plain.map((x, i) => highlight(x, marks[i], query, mentionNames));
+  }
   return plain;
 };
 

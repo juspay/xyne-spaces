@@ -114,8 +114,15 @@ export async function runApprovedMcpWrite(write: ApprovedMcpWrite): Promise<{ re
     effective.instance,
     {},
   );
+  // The agent the write is for, whose grants a connection that isn't the person's own needs
+  // (data plane grants.rs); in the connection's org when the caller had none, as the loader falls
+  // back. The person's own connection needs none.
+  const agentId =
+    effective.source !== "user"
+      ? ((await (await import("../surfaces/spaces/user-auth.js")).clawAgentIdForSlug(write.agentSlug, write.agentOrgId ?? effective.sealed.scope.org)) ?? undefined)
+      : undefined;
   const reply = await executeApproved({
-    actor: await connectionActor(write.actorUserId),
+    actor: { ...(await connectionActor(write.actorUserId)), agentId },
     credential: effective.sealed.scope,
     dispatch,
     argsJson: canonicalJson(write.params),

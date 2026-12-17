@@ -32,7 +32,7 @@ export const SEALED_COLUMNS = CONTRACT_SEALED_COLUMNS satisfies { readonly [M in
  * TicketActivity.value). Checked here against the Prisma models.
  */
 export const SEALED_ON_ROW = CONTRACT_SEALED_ON_ROW satisfies {
-  readonly [M in Prisma.ModelName]?: { column: string; when: Readonly<Record<string, string>> };
+  readonly [M in Prisma.ModelName]?: { column: string; when: Readonly<Record<string, readonly string[]>> };
 } & { readonly [M in Exclude<keyof typeof CONTRACT_SEALED_ON_ROW, Prisma.ModelName>]: never };
 
 export type SealedModel = keyof typeof SEALED_COLUMNS;

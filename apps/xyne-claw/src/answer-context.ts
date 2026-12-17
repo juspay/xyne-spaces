@@ -288,6 +288,27 @@ export interface ExecutableTool {
   execute(toolCallId: string, params: unknown): Promise<unknown>;
 }
 
+/**
+ * The thread message a mention run replies to, read with the Spaces message tool before the first
+ * turn (as a reference the data plane fills in): Spaces sends a mention without its text, so the
+ * model would otherwise spend its first turn reading it. Undefined when the tool isn't granted or the
+ * read fails; the model can still read it itself.
+ */
+export async function readRepliedMessage(tools: ReadonlyArray<ExecutableTool>, messageId: string): Promise<string | undefined> {
+  const tool = tools.find((t) => (t as { mcpToolName?: string }).mcpToolName === "spaces-message-detail");
+  if (!tool) return undefined;
+  const toolCallId = `replied-message-${messageId}`;
+  try {
+    return toolResultText(await tool.execute(toolCallId, { messageId })) || undefined;
+  } catch (err) {
+    log.warn(`[answer-context] reading replied-to message ${messageId} failed: ${err instanceof Error ? err.message : String(err)}`);
+    return undefined;
+  } finally {
+    // No invocation is recorded for this read: drop its citations.
+    takeCitations(toolCallId);
+  }
+}
+
 /** Pull the plain text out of a tool result without assuming the exact envelope. */
 export function toolResultText(result: unknown): string {
   const r = result as { content?: Array<{ type?: string; text?: string }> } | undefined;

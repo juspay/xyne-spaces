@@ -33,7 +33,8 @@ export abstract class BaseTrigger<TConfig extends z.ZodSchema> {
   projectPayload?(
     config: Record<string, unknown>,
     payload: Record<string, unknown>,
-  ): Record<string, unknown> | null;
+    workspaceId: string,
+  ): Record<string, unknown> | null | Promise<Record<string, unknown> | null>;
 
   /**
    * Async work a filter needs before matchFilters, e.g. a check the encryption service makes on

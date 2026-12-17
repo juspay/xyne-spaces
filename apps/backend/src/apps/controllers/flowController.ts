@@ -10,7 +10,7 @@ import { SNS_CONFIRM_ACTION_ID } from './amazonSnsWebhookParser';
 import { mintFlowToken, verifyFlowToken } from '@/apps/core/flowToken';
 import { incomingWebhookController } from './incomingWebhookController';
 import { findAgentInstall } from '@/claw/agentApps';
-import { postAgentFlowAction } from '@/claw/events';
+import { mintRunAgentToken, postAgentFlowAction } from '@/claw/events';
 import { clawUserTokenHeader } from '@/services/clawUserToken';
 import {
   validateActionRequest,
@@ -182,8 +182,9 @@ export const executeFlowAction = controller(api.flow.action, async (input) => {
       // `bh` covers.
       ...(agent && deviceSignature ? { deviceSignature } : {}),
       // Its signature for the run the click starts (a card's message, action and values, as
-      // sent here unchanged), the same way: claw-auth hands it to its data plane.
-      ...(agent && runSignature ? { runSignature } : {}),
+      // sent here unchanged), the same way: claw-auth hands it to its data plane, with Spaces'
+      // word that the card's message is this agent's (claw/events.ts mintRunAgentToken).
+      ...(agent && runSignature ? { runSignature, ...(messageId ? { clawRunAgent: mintRunAgentToken(agent.appId, messageId) } : {}) } : {}),
     };
     // Serialize exactly once: the HMAC must cover the same bytes fetch sends.
     const body = JSON.stringify(appPayload);

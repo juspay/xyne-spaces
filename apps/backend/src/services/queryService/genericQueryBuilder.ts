@@ -1,3 +1,4 @@
+import { UnreadableString } from '@xyne/spec';
 import {
   GenericQuery,
   Aggregation,
@@ -870,6 +871,8 @@ export class GenericQueryBuilder {
 
       // Pre-process custom field values: Map<fieldId, Map<entityId, value>>
       const customFieldValuesByField = new Map<string, Map<string, any>>();
+      // Sealed text is grouped by its hash.
+      const hashBySealedText = new Map<unknown, string | null>();
       
       if (allCustomFieldIds.length > 0) {
         const customFieldValues = await findFormEntityValues(this.prisma, {
@@ -887,6 +890,7 @@ export class GenericQueryBuilder {
             customFieldValuesByField.set(fieldKey, new Map());
           }
           customFieldValuesByField.get(fieldKey)!.set(cf.entityId, cf.value);
+          if ((cf.value as unknown) instanceof UnreadableString) hashBySealedText.set(cf.value, cf.textHash);
         });
       }
 
@@ -917,7 +921,7 @@ export class GenericQueryBuilder {
             const formatted = this.formatDateForGrouping(fieldValue, query.dateGranularity || 'day');
             return formatted;
           }
-          return fieldValue ?? 'null';
+          return (fieldValue instanceof UnreadableString ? hashBySealedText.get(fieldValue) : fieldValue) ?? 'null';
         }).join('|');
         if (!groups.has(groupKey)) {
           groups.set(groupKey, []);
@@ -1025,6 +1029,8 @@ export class GenericQueryBuilder {
             if (aVal == null && bVal == null) continue;
             if (aVal == null) return order.direction === 'ASC' ? 1 : -1;
             if (bVal == null) return order.direction === 'ASC' ? -1 : 1;
+            // Sealed text is ordered by the dashboard, which can read it.
+            if (aVal instanceof UnreadableString || bVal instanceof UnreadableString) continue;
             
             let comparison = 0;
             if (typeof aVal === 'string' && typeof bVal === 'string') {

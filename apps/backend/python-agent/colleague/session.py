@@ -27,6 +27,7 @@ from livekit.agents import JobContext, vad as agents_vad
 from colleague.claw import Backend
 from colleague.conductor import Conductor, Person
 from colleague.ming import SAMPLE_RATE
+from colleague.prompts import Prompts
 from config.logging import get_logger
 
 logger = get_logger(__name__)
@@ -43,7 +44,7 @@ def _is_person(p: rtc.Participant) -> bool:
 
 class ColleagueSession:
     def __init__(self, ctx: JobContext, vad: agents_vad.VAD, ming_url: str, ming_model: str,
-                 ming_voice: Optional[str], memory: Optional[redis.Redis], backend: Backend):
+                 ming_voice: Optional[str], memory: Optional[redis.Redis], backend: Backend, prompt_set: Prompts = Prompts()):
         self.ctx = ctx
         self.room = ctx.room
         self.vad = vad
@@ -53,7 +54,7 @@ class ColleagueSession:
         self.play_generation = 0
         self.play_buffer = b""
         self.conductor = Conductor(ctx.room.name, memory, backend, ming_url, ming_model, ming_voice, self._play,
-                                   self._on_status)
+                                   self._on_status, prompt_set)
         self.status: dict = self.conductor.status()
 
     @property

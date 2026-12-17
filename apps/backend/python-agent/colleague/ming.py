@@ -141,8 +141,9 @@ def _hidden(text: str) -> dict:
 
 class MingVoice:
     def __init__(self, url: str, model: str, voice: Optional[str], on_audio: Callable[[bytes], Awaitable[None]],
-                 on_said: Callable[[Reply, str, bool], None], handoff: Callable[[], str]):
+                 on_said: Callable[[Reply, str, bool], None], handoff: Callable[[], str], persona: str = ""):
         self._url = f"{url.rstrip('/')}/v1/realtime?model={model}"
+        self._persona = persona
         self._model = model
         self._voice = voice
         self._on_audio = on_audio
@@ -449,7 +450,7 @@ class MingVoice:
     async def _on_event(self, m: dict) -> None:
         kind = m.get("type")
         if kind == "session.created" and self._ws is not None:
-            session = {"type": "realtime", "model": self._model, "instructions": instructions(self._handoff()),
+            session = {"type": "realtime", "model": self._model, "instructions": instructions(self._handoff(), persona=self._persona),
                        "audio": {"input": {"turn_detection": None}, "output": {"voice": self._voice}}}
             await self._ws.send_str(json.dumps({"type": "session.update", "session": session}))
             self._ready = True

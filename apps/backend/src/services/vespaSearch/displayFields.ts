@@ -1,5 +1,5 @@
 import { AttachmentEntityType, ChannelScopeType } from '@xyne/shared';
-import { derive, joinTextTemplate } from '@xyne/spec';
+import { UnreadableString, derive, joinTextTemplate } from '@xyne/spec';
 import { composeBatch } from '@/services/encryption/sealedBuilder';
 
 import { db } from '@/database/client';
@@ -87,6 +87,8 @@ async function ticketFormFields(ticketIds: string[]): Promise<Map<string, Return
   const fieldTypeByFieldId = new Map([...definitions].map(([fieldId, d]) => [fieldId, d.fieldType]));
   const byTicket = new Map<string, TicketDynamicFieldValue[]>();
   for (const value of values) {
+    // A text field's value is sealed, so it can't be matched to a highlight: left out.
+    if (value.value instanceof UnreadableString) continue;
     const entry: TicketDynamicFieldValue = { fieldId: value.fieldId, value: value.value };
     byTicket.set(value.entityId, [...(byTicket.get(value.entityId) ?? []), entry]);
   }

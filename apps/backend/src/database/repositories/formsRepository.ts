@@ -26,6 +26,8 @@ import type { Db, DbTx } from '@/database/db';
 export interface UpsertTicketFormFieldsResult {
   updatedFields: string[];
   skippedFields: string[];
+  /** Type of each updated field, by name. */
+  fieldTypes: ReadonlyMap<string, FormFieldType>;
 }
 
 export interface TicketCustomFormFieldValue {
@@ -378,7 +380,7 @@ export class FormsRepository extends BaseRepository<Form, CreateFormInput, Prism
         ticketId,
         boardId,
       });
-      return { updatedFields: [], skippedFields: fieldPairs.map((f) => f.fieldName) };
+      return { updatedFields: [], skippedFields: fieldPairs.map((f) => f.fieldName), fieldTypes: new Map() };
     }
 
     const formFields = await this.resolveFormFieldsForFormId(formMapping.formId);
@@ -386,6 +388,7 @@ export class FormsRepository extends BaseRepository<Form, CreateFormInput, Prism
 
     const updatedFields: string[] = [];
     const skippedFields: string[] = [];
+    const fieldTypes = new Map<string, FormFieldType>();
     const now = new Date();
 
     // Resolve current visit version so revisits don't overwrite prior-visit form values.
@@ -430,9 +433,10 @@ export class FormsRepository extends BaseRepository<Form, CreateFormInput, Prism
         updatedAt: now,
       });
       updatedFields.push(fieldName);
+      fieldTypes.set(fieldName, field.fieldType);
     }
 
-    return { updatedFields, skippedFields };
+    return { updatedFields, skippedFields, fieldTypes };
   }
 
   async getFormEntityValuesByEntityId(

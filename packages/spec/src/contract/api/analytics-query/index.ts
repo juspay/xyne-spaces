@@ -1,4 +1,5 @@
 import { route } from '../../../core/api-route.js';
+import { unreadableString } from '../../../core/unreadable-string.js';
 import { z } from 'zod';
 
 const dateish = z.union([z.date(), z.string()]);
@@ -60,6 +61,8 @@ const namedChannel = z.object({ id: z.string(), name: z.string() });
 const queryResult = z.object({
   success: z.boolean(),
   data: z.array(z.record(z.string(), z.unknown())).optional(),
+  /** The rows' sealed values, by row and column: null in `data`. */
+  texts: z.array(z.object({ row: z.number(), field: z.string(), value: unreadableString() })).optional(),
   error: z.object({ code: z.string(), message: z.string(), details: z.unknown().optional() }).optional(),
   metadata: z.object({ count: z.number(), executionTimeMs: z.number() }).optional(),
 });

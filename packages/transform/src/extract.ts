@@ -84,6 +84,7 @@ const EXTRACTOR_FNS: { [K in ExtractorName]: (g: Groups) => ExtractorOutput[K] }
   slackMentionChannels: g => findSlackIdsInText(g.raw).channels,
   emojiShortcodes: g => collectShortcodeNames(g.raw),
   textHash: g => (normalizeTextForHash(g.raw) === '' ? null : textHash(g.raw)),
+  textHashes: g => extractTextHashes(g.raw),
   textDigest: g => extractTextDigest(g.raw),
   titleKeyDigest: g => extractTitleKeyDigest(g.raw),
   flowAppId: g => extractFlowAppId(g.raw),
@@ -96,6 +97,7 @@ const EXTRACTOR_FNS: { [K in ExtractorName]: (g: Groups) => ExtractorOutput[K] }
   threadTypeCitations: g => extractThreadTypeCitations(g.raw),
   duplicateVerdict: g => extractDuplicateVerdict(g.raw),
   messageRef: g => extractMessageRef(g.raw),
+  envVarNameDigests: g => extractEnvVarNameDigests(g.raw),
   imgCids: g => imgCids(g.raw),
   subjectPriority: g => subjectPriority(g.raw),
   xchatPlaceholder: g => isXChatPlaceholder(g.raw),
@@ -488,6 +490,12 @@ export function extractTitleKeyDigest(text: string): string {
   return sha256Hex(text.trim().toLowerCase());
 }
 
+/** Digests of the variable names an env file's lines set, each once. */
+export function extractEnvVarNameDigests(text: string): string[] {
+  const names = [...text.matchAll(/^\s*([A-Za-z][A-Za-z0-9_]*)\s*[=:]/gm)].map(match => match[1]!);
+  return [...new Set(names)].map(sha256Hex);
+}
+
 /** `data-flow-appid="…"` of a message's flow card; null when there is none. */
 export function extractFlowAppId(text: string): string | null {
   return /data-flow-appid="([^"]+)"/.exec(text)?.[1] ?? null;
@@ -522,6 +530,15 @@ export function setTextHashKey(hexKey: string): void {
 export function textHash(text: string): string {
   if (!textHashKey) throw new Error('textHash needs setTextHashKey() at startup');
   return bytesToHex(hmac(sha256, textHashKey, utf8ToBytes(normalizeTextForHash(text))));
+}
+
+/** textHash of each non-blank text in a JSON object of texts, by key. */
+export function extractTextHashes(json: string): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(JSON.parse(json) as Record<string, unknown>).flatMap(([key, text]) =>
+      typeof text === 'string' && normalizeTextForHash(text) !== '' ? [[key, textHash(text)] as const] : [],
+    ),
+  );
 }
 
 // ─── answerValues ──────────────────────────────────────────────────────────────────────────────

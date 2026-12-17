@@ -210,6 +210,27 @@ class ClawClient {
     }
     return typeof json.cancelled === 'number' ? json.cancelled : 0;
   }
+
+  /** Xyne Colleague's prompts as a claw admin set them (null = the worker's built-in one). */
+  async getXyneColleagueConfig(): Promise<{ voicePrompt: string | null; routerPrompt: string | null }> {
+    const url = `${this.authUrl}/claw/api/v1/internal/xyne-colleague/config`;
+    let res: Response;
+    try {
+      res = await fetch(url, { method: 'GET', headers: this.serviceHeaders('GET', url), signal: AbortSignal.timeout(5_000) });
+    } catch (err) {
+      throw new Error(`[claw-client] getXyneColleagueConfig: failed to reach claw-auth at ${url}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    if (!res.ok) {
+      throw new Error(`[claw-client] getXyneColleagueConfig: HTTP ${res.status} — ${await safeReadText(res)}`);
+    }
+    const json = (await res.json().catch(() => null)) as { success?: unknown; data?: { voicePrompt?: unknown; routerPrompt?: unknown } } | null;
+    const data = json?.success === true ? json.data : undefined;
+    const ok = (v: unknown): v is string | null => v === null || typeof v === 'string';
+    if (!data || !ok(data.voicePrompt) || !ok(data.routerPrompt)) {
+      throw new Error(`[claw-client] getXyneColleagueConfig: bad response shape — ${JSON.stringify(json)?.slice(0, 200)}`);
+    }
+    return { voicePrompt: data.voicePrompt, routerPrompt: data.routerPrompt };
+  }
 }
 
 /** An agent-owned conversation in claw-auth: the agent added to `workspaceId`, keyed by the caller. */

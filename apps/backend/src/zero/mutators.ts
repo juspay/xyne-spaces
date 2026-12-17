@@ -12631,8 +12631,8 @@ export function createMutators(
       // Saves a whole form (e.g. a stage form) in one transaction. Use this instead of one
       // createV2/update per field whenever several values change together: branch fields are
       // validated after every value is written, so their order doesn't matter.
-      upsertMany: defineContractMutator('formEntityValue.upsertMany', async ({ tx, args }) => {
-        await upsertManyFormEntityValues(tx, authData.workspaceId, args);
+      upsertMany: defineContractMutator('formEntityValue.upsertMany', async ({ tx, args, facts }) => {
+        await upsertManyFormEntityValues(tx, authData.workspaceId, args, facts.textValues?.textHashes);
       }),
     },
     dashboard: {
@@ -17215,7 +17215,7 @@ export function createMutators(
        * formValues being present signals the form was acknowledged (even if empty); undefined triggers the form gate.
        */
       transition: defineContractMutator('nonLinear.transition',
-        async ({ tx, args: { ticketId, toStageName, now, formValuesJson } }) => {
+        async ({ tx, args: { ticketId, toStageName, now, formValuesJson }, facts }) => {
           const formValues: Record<string, unknown> | undefined = formValuesJson
             ? (JSON.parse(formValuesJson) as Record<string, unknown>)
             : undefined;
@@ -17375,16 +17375,19 @@ export function createMutators(
                 })
                 .filter((entry): entry is readonly [string, string] => entry !== null),
             );
-            submittedValues = hashSubmittedText(
-              submittedValues,
-              new Map(
-                priorFormFields.flatMap(f => {
-                  const name = f.globalField?.fieldName ?? f.fieldName;
-                  const type = f.globalField?.fieldType ?? f.fieldType;
-                  return name && type ? [[name, type] as const] : [];
-                }),
+            submittedValues = {
+              ...hashSubmittedText(
+                submittedValues,
+                new Map(
+                  priorFormFields.flatMap(f => {
+                    const name = f.globalField?.fieldName ?? f.fieldName;
+                    const type = f.globalField?.fieldType ?? f.fieldType;
+                    return name && type ? [[name, type] as const] : [];
+                  }),
+                ),
               ),
-            );
+              ...facts.textValues?.textHashes,
+            };
             const priorRows = await tx.run(
               zql.form_entity_values
                 .where('entityId', ticketId)

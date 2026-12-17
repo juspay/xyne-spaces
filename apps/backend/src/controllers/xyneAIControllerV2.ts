@@ -1,6 +1,6 @@
 import type { Response } from 'express';
 import { z } from 'zod';
-import { SDLC_MEMBERSHIP_RELATION } from '@xyne/shared';
+import { DEFAULT_CLAW_AGENT_SLUG, SDLC_MEMBERSHIP_RELATION } from '@xyne/shared';
 import { api } from '@xyne/spec';
 import { ContractError, controller, file, stream } from '@/framework/api';
 import { config } from '@/config/env';
@@ -248,7 +248,7 @@ const XyneAIRequestSchemaV2 = z.object({
    *  endpoint's pinProvider says which). Defaults to "litellm" for old
    *  clients. */
   modelProvider: z.enum(['litellm', 'spaces', 'local-harness']).optional(),
-  agentSlug: z.string().optional().default('ask-ai'),
+  agentSlug: z.string().optional().default(DEFAULT_CLAW_AGENT_SLUG),
 });
 
 // Feedback request validation schema
@@ -696,7 +696,7 @@ export class XyneAIControllerV2 {
           res.on('close', onClientClose);
 
           try {
-            const result = await runClawAgentStream({ headers: clientHeaders }, res, runReq, {
+            const result = await runClawAgentStream({ headers: clientHeaders, user: reqUser }, res, runReq, {
               signal: upstreamAbort.signal,
             });
             if (result.error) {

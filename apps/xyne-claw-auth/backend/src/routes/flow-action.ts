@@ -270,6 +270,9 @@ interface ActionRequest {
    * values) } }), put here by Spaces from the click. Required for such a click (cardClickStartsRun).
    */
   runSignature?: string;
+  /** Spaces' signed word that the card's message is this agent's (its claw/events.ts
+   *  mintRunAgentToken), for the data plane to check the run's agent against. */
+  clawRunAgent?: string;
 }
 
 type AppActionResponse =
@@ -798,7 +801,7 @@ async function finishWriteFailure(opts: {
 
 const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
   const body = req.body as ActionRequest;
-  const { actionId, values, context, applyToDraft, deviceSignature, runSignature } = body;
+  const { actionId, values, context, applyToDraft, deviceSignature, runSignature, clawRunAgent } = body;
   const { flowJSON, messageId, conversationId, userId: rawCallerUserId } = context;
   // Flow's signed context carries the raw Spaces membership ID. Translate it
   // for Claw-owned lookups, but retain the source ID so legacy signed cards
@@ -831,7 +834,8 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
       res.status(403).json({ type: "error", code: "device-signature-required", message: "Approve this from a browser you've approved." } satisfies AppActionResponse);
       return;
     }
-    cardRun = { deviceSignature: signed.data, signed: { message: messageId, card: { action: actionId, values } } };
+    const spacesAgent = typeof clawRunAgent === "string" && clawRunAgent ? { spacesAgent: clawRunAgent } : {};
+    cardRun = { deviceSignature: signed.data, signed: { message: messageId, card: { action: actionId, values }, ...spacesAgent } };
   }
 
   let resp: AppActionResponse;

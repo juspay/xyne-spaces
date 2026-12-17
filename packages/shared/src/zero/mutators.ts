@@ -13390,6 +13390,7 @@ export const mutators = defineMutators({
         // consistent instead of each calling Date.now() and diverging.
         now: z.number(),
         formValuesJson: z.string().optional(),
+        textValues: z.string().optional(),
       }),
       async ({ tx, args: { ticketId, toStageName, now } }) => {
         const ticket = await tx.run(zql.tickets.where('id', ticketId).one());
