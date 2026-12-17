@@ -34,7 +34,7 @@ import { haptics } from '@/src/utils/haptics';
 import { useRecentCallees } from '../hooks/use-recent-callees';
 import { useStartNewCall } from '../hooks/use-start-new-call';
 import { lockedReason, type NewCallTab } from '../model/new-call';
-import { newCallPeople } from '../state/new-call-selection';
+import { newCallSelection, scheduleSelection } from '../state/callee-selection';
 import { ChannelRow, type CallableChannel } from './channel-row';
 import { PillTabs } from './pill-tabs';
 import { RecentCallees } from './recent-callees';
@@ -55,16 +55,27 @@ const keyExtractor = (row: Row): string =>
 const getItemType = (row: Row): string => row.kind;
 const getFixedItemSize = (): number => PERSON_ROW_HEIGHT;
 
+type NewCallScreenProps = {
+  /**
+   * `call` rings who is picked. `invite` picks who a scheduled call invites,
+   * into the Schedule screen's selection, and goes back.
+   */
+  mode?: 'call' | 'invite';
+};
+
 /**
- * Starting a call, on its own screen: people, or one channel, with
- * the people you called lately up top. The button at the corner rings them,
- * and the call screen takes this one's place.
+ * Picking people, or a channel, on its own screen.
  *
- * A call is people or a channel, never both, as the backend starts it in the
- * channel or in your DM or group DM with the people. While one kind is
- * picked, the other's tab says so and its rows rest.
+ * To start a call: people or one public channel, with the people you called
+ * lately up top. The button at the corner rings them, and the call screen
+ * takes this one's place. A call is people or a channel, never both, as the
+ * backend starts it in the channel or in your DM or group DM with the people;
+ * while one kind is picked, the other's tab says so and its rows rest.
+ *
+ * To invite to a scheduled call: people and at most one channel together,
+ * as the backend invites the channel and adds the people.
  */
-export function NewCallScreen(): ReactElement {
+export function NewCallScreen({ mode = 'call' }: NewCallScreenProps): ReactElement {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { theme } = useUniwind();
@@ -74,11 +85,17 @@ export function NewCallScreen(): ReactElement {
   const [tab, setTab] = useState<NewCallTab>('people');
   const [query, setQuery] = useState('');
   const deferredQuery = useDeferredValue(query);
-  const [channel, setChannel] = useState<CallableChannel | null>(null);
-  const pickedPeople = useValue(newCallPeople.state$.order);
+  const invite = mode === 'invite';
+  const selection = invite ? scheduleSelection : newCallSelection;
+  const channel = useValue(selection.channel$);
+  const pickedPeople = useValue(selection.people.state$.order);
 
-  // The flow's picks go with it.
-  useEffect(() => (): void => newCallPeople.reset(), []);
+  // A call's picks go with its screen. An invite's belong to the Schedule
+  // screen, which empties them when it closes.
+  useEffect(() => {
+    if (invite) return undefined;
+    return (): void => newCallSelection.reset();
+  }, [invite]);
 
   const people = usePickablePeople(deferredQuery);
   const allChannels = useAllVisibleChannels();
@@ -119,14 +136,12 @@ export function NewCallScreen(): ReactElement {
   );
   const recents = useRecentCallees();
 
-  const toggleChannel = useCallback((next: CallableChannel) => {
-    setChannel(current => (current?.id === next.id ? null : next));
-  }, []);
+  const toggleChannel = selection.toggleChannel;
 
-  const peopleLocked = channel !== null;
-  const channelsLocked = pickedPeople.length > 0;
+  const peopleLocked = !invite && channel !== null;
+  const channelsLocked = !invite && pickedPeople.length > 0;
   const locked = tab === 'people' ? peopleLocked : channelsLocked;
-  const reason = lockedReason(tab, pickedPeople.length, channel?.name ?? null);
+  const reason = invite ? null : lockedReason(tab, pickedPeople.length, channel?.name ?? null);
 
   const rows = useMemo(
     (): Row[] =>
@@ -150,10 +165,11 @@ export function NewCallScreen(): ReactElement {
     ({ item }: { item: Row }): ReactElement => {
       const row =
         item.kind === 'person' ? (
-          <PersonRow person={item.person} selection={newCallPeople} onToggled={onToggled} />
+          <PersonRow person={item.person} selection={selection.people} onToggled={onToggled} />
         ) : (
           <ChannelRow
             channel={item.channel}
+            detail={invite ? 'Everyone in the channel is invited' : 'Rings everyone in the channel'}
             picked={channel?.id === item.channel.id}
             onPress={next => {
               toggleChannel(next);
@@ -170,14 +186,14 @@ export function NewCallScreen(): ReactElement {
         row
       );
     },
-    [channel?.id, locked, onToggled, toggleChannel],
+    [channel?.id, invite, locked, onToggled, selection.people, toggleChannel],
   );
 
   const clearOtherKind = useCallback(() => {
     void haptics.selection();
-    if (tab === 'people') setChannel(null);
-    else newCallPeople.reset();
-  }, [tab]);
+    if (tab === 'people') selection.channel$.set(null);
+    else selection.people.reset();
+  }, [selection, tab]);
 
   const listHeader = (
     <View>
@@ -190,8 +206,9 @@ export function NewCallScreen(): ReactElement {
           capsuleClassName='bg-spaces-surface'
         />
       </View>
-      {query.trim().length === 0 ? (
+      {query.trim().length === 0 && !invite ? (
         <RecentCallees
+          selection={selection.people}
           callees={recents}
           nameOf={id => namesById.get(id)}
           channelOf={id => channelsById.get(id)}
@@ -223,6 +240,10 @@ export function NewCallScreen(): ReactElement {
   );
 
   const start = (): void => {
+    if (invite) {
+      router.back();
+      return;
+    }
     const target = channel
       ? ({ kind: 'channel', channelId: channel.id, scopeType: channel.scopeType } as const)
       : pickedPeople.length > 0
@@ -274,10 +295,16 @@ export function NewCallScreen(): ReactElement {
       </BlurTarget>
 
       <PeopleHeader
-        title='New call'
-        selection={newCallPeople}
+        title={invite ? 'Invite' : 'New call'}
+        selection={selection.people}
         emptySubtitle={
-          channel ? `Everyone in #${channel.name} will ring` : 'Audio call · people, or one channel'
+          invite
+            ? channel
+              ? `Everyone in #${channel.name} is invited`
+              : 'People, and at most one channel'
+            : channel
+              ? `Everyone in #${channel.name} will ring`
+              : 'Audio call · people, or one channel'
         }
         searchPlaceholder='Search people and channels'
         chipsHeight={chipsHeight}
@@ -285,7 +312,11 @@ export function NewCallScreen(): ReactElement {
         onChangeQuery={setQuery}
       />
 
-      <StepButton icon='call' accessibilityLabel='Start call' onPress={start} />
+      <StepButton
+        icon={invite ? 'done' : 'call'}
+        accessibilityLabel={invite ? 'Done' : 'Start call'}
+        onPress={start}
+      />
     </View>
   );
 }

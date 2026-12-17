@@ -9,7 +9,7 @@ import { Checkbox } from '@/src/ui/checkbox';
 import { haptics } from '@/src/utils/haptics';
 
 import type { Callee } from '../model/new-call';
-import { newCallPeople } from '../state/new-call-selection';
+import type { PeopleSelection } from '@/src/features/people-picker/state/people-selection';
 import { ChannelTile, type CallableChannel } from './channel-row';
 
 const FACE_SIZE = 52;
@@ -18,6 +18,8 @@ const BADGE_SIZE = 21;
 const BADGE_OFFSET = FACE_SIZE - 14;
 
 type RecentCalleesProps = {
+  /** The people the flow has picked, which a face's tap toggles. */
+  selection: PeopleSelection;
   callees: readonly Callee[];
   /** Names, for the labels under the faces. */
   nameOf: (personId: string) => string | undefined;
@@ -31,6 +33,7 @@ type RecentCalleesProps = {
 
 /** Who you called lately, as faces to tap: one tap picks, another puts back. */
 export function RecentCallees({
+  selection,
   callees,
   nameOf,
   channelOf,
@@ -60,6 +63,7 @@ export function RecentCallees({
             <RecentPerson
               key={`p:${callee.id}`}
               id={callee.id}
+              selection={selection}
               name={nameOf(callee.id) ?? ''}
               locked={peopleLocked}
             />
@@ -80,14 +84,16 @@ export function RecentCallees({
 
 const RecentPerson = memo(function RecentPerson({
   id,
+  selection,
   name,
   locked,
 }: {
   id: string;
+  selection: PeopleSelection;
   name: string;
   locked: boolean;
 }): ReactElement {
-  const checked = useValue(() => newCallPeople.isPersonPicked$(id).get() === true);
+  const checked = useValue(() => selection.isPersonPicked$(id).get() === true);
   const background = useCSSVariable(cssVar('background')) as string;
   const userIds = useMemo(() => [id], [id]);
 
@@ -99,7 +105,7 @@ const RecentPerson = memo(function RecentPerson({
       disabled={locked}
       onPress={() => {
         void haptics.selection();
-        newCallPeople.togglePerson(id);
+        selection.togglePerson(id);
       }}
       style={[styles.item, locked ? styles.locked : null]}
     >

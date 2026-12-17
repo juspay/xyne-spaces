@@ -22,6 +22,7 @@ import { mutators } from '@/src/zero/mutators';
 
 import { useCallsSurface } from '../hooks/use-calls-surface';
 import { openNewCallScreen } from '../open-new-call';
+import { openScheduleCallScreen } from '../open-schedule-call';
 import { useNow } from '../hooks/use-now';
 import { buildCallsList, type CallsFilter, type CallsListItem } from '../model/calls-list';
 import { CallRow } from './call-row';
@@ -102,6 +103,9 @@ export function CallsListView(): ReactElement {
   const openNewCall = useCallback(() => {
     openNewCallScreen(router);
   }, [router]);
+  const openSchedule = useCallback(() => {
+    openScheduleCallScreen(router);
+  }, [router]);
 
   // A finished call opens its detail screen (summary, transcript, recording);
   // a live or scheduled one opens the sheet with Join and its link.
@@ -136,7 +140,7 @@ export function CallsListView(): ReactElement {
     ({ item }: { item: CallsListItem }): ReactElement | null => {
       switch (item.type) {
         case 'actions':
-          return <CallsActions onNewCall={openNewCall} />;
+          return <CallsActions onNewCall={openNewCall} onSchedule={openSchedule} />;
         case 'label':
           return (
             <Text
@@ -193,7 +197,17 @@ export function CallsListView(): ReactElement {
           );
       }
     },
-    [filter, handleCallRowClick, handleFilterChange, isDark, isLoading, now, openCall, openNewCall],
+    [
+      filter,
+      handleCallRowClick,
+      handleFilterChange,
+      isDark,
+      isLoading,
+      now,
+      openCall,
+      openNewCall,
+      openSchedule,
+    ],
   );
 
   const footer = useMemo(

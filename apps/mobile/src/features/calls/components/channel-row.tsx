@@ -38,6 +38,8 @@ export function ChannelTile({
 
 type ChannelRowProps = {
   channel: CallableChannel;
+  /** Under the name: what picking it does. */
+  detail: string;
   picked: boolean;
   onPress: (channel: CallableChannel) => void;
 };
@@ -45,6 +47,7 @@ type ChannelRowProps = {
 /** A channel to call, drawn like a person's row: a tap picks it, shown by a check on its corner. */
 export const ChannelRow = memo(function ChannelRow({
   channel,
+  detail,
   picked,
   onPress,
 }: ChannelRowProps): ReactElement {
@@ -80,7 +83,7 @@ export const ChannelRow = memo(function ChannelRow({
           numberOfLines={1}
           className='mt-0.5 text-body-xs font-spaces-normal text-spaces-muted'
         >
-          Rings everyone in the channel
+          {detail}
         </Text>
       </View>
     </Pressable>

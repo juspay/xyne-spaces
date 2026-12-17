@@ -1,5 +1,10 @@
 import { getAuthToken } from '../../contexts/AuthContext';
-import { CallType, MeetingStatus, type CallEncryptionCredentials } from '@xyne/shared';
+import {
+  CallRingNotification,
+  CallType,
+  MeetingStatus,
+  type CallEncryptionCredentials,
+} from '@xyne/shared';
 import { apiGetText, apiPost, apiRequest } from '../apiClient';
 import { ALTERNATE_PUBLIC_DEEP_LINK_ORIGINS, PUBLIC_DEEP_LINK_ORIGIN } from '../../config';
 import { canonicalizePublicDeepLink } from '../../utils/publicDeepLink';
@@ -52,8 +57,14 @@ export interface ScheduleCallRequest {
   title: string;
   startsAt: number;
   endsAt: number;
+  /** The call's channel; everyone in it is invited. With `targetUserIds`, those are added too. */
   channelId?: string;
+  /** Without a channel, the backend finds or makes the DM or group DM with these people. */
   targetUserIds?: string[];
+  /** DISABLED: nobody's phone rings when it starts. Left out, it rings. */
+  ringNotification?: CallRingNotification;
+  /** Emails everyone invited the details. */
+  notifyParticipantsByEmail?: boolean;
 }
 
 export interface ScheduleCallResponse {
@@ -389,11 +400,31 @@ class CallServiceWrapper {
   }
 
   /**
-   * Schedule a call for a future time
-   * Not implemented in base service - placeholder
+   * Schedule a one-off call for a future time (POST /calls/schedule).
+   * Sends only what is set, as the web app does.
    */
-  async scheduleCall(_data: ScheduleCallRequest): Promise<ScheduleCallResponse> {
-    throw new ApiError('Scheduled calls not yet supported', 501, 'NOT_IMPLEMENTED');
+  async scheduleCall(data: ScheduleCallRequest): Promise<ScheduleCallResponse> {
+    const authToken = await getAuthToken();
+    if (!authToken) {
+      throw new ApiError('Not authenticated', 401, 'UNAUTHORIZED');
+    }
+    const response = await apiPost<ScheduleCallResponse & { error?: string }>(
+      '/calls/schedule',
+      {
+        title: data.title,
+        startsAt: data.startsAt,
+        endsAt: data.endsAt,
+        ...(data.channelId ? { channelId: data.channelId } : {}),
+        ...(data.targetUserIds?.length ? { targetUserIds: data.targetUserIds } : {}),
+        ...(data.ringNotification ? { ringNotification: data.ringNotification } : {}),
+        ...(data.notifyParticipantsByEmail ? { notifyParticipantsByEmail: true } : {}),
+      },
+      { token: authToken },
+    );
+    if (!response.success) {
+      throw new ApiError(response.error || 'Failed to schedule call', 400, 'API_ERROR');
+    }
+    return response;
   }
 
   /**

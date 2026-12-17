@@ -167,6 +167,7 @@ function NativeShell(): ReactElement {
                   <Stack.Screen name='create-channel' />
                   <Stack.Screen name='new-message' />
                   <Stack.Screen name='new-call' />
+                  <Stack.Screen name='schedule-call' />
                   <Stack.Screen name='profile' />
                   <Stack.Screen name='share-target' />
                   <Stack.Screen name='morning-brief' />
