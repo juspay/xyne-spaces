@@ -10,6 +10,7 @@ import { computeSttHintNames, STT_HINT_NAMES_REDIS_KEY } from '@/queues/warmUser
 import { transcriptReadyQueue } from '@/queues/transcriptReadyQueue';
 import { callEncryptionService } from '@/services/callEncryptionService';
 import { pinCallEncryptionKeyVersion } from '@/bypassAcl/callServices';
+import { asSystem } from '@/bypassAcl/base';
 import { config } from '@/config/env';
 import { getEncryptionProvider, type CallStorageKey } from '@/services/encryption';
 // import { CallController } from './callController';
@@ -69,7 +70,10 @@ class TranscriptionAgentController {
    */
   inCallWorkspace = async (callId: string, request: TranscriptionAgentRequest): Promise<AgentAnswer> => {
     try {
-      const call = await repositories.calls.findByExternalId(callId);
+      // Before any scope: the call is what names the workspace the request then runs in.
+      const call = await asSystem(['Call'], "transcription agent: find the call its URL names, to answer in that call's workspace", async () =>
+        await repositories.calls.findByExternalId(callId),
+      );
       if (!call) {
         return { status: 404, body: { success: false, error: 'Call not found' } };
       }
