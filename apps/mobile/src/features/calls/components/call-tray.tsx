@@ -7,7 +7,7 @@ import { useCSSVariable } from 'uniwind';
 import { ICON_SIZE, cssVar, useIsDark } from '@/src/design-system';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { useQuery } from '@/src/hooks/useQuery';
-import { useIsInCall } from '@/src/hooks/useRoomMachine';
+import { useCurrentCallExternalId, useIsInCall } from '@/src/hooks/useRoomMachine';
 import { useUser } from '@/src/hooks/useUsers';
 import { callService } from '@/src/services/Call/callService';
 import type { CallDisplayData } from '@/src/types/calls';
@@ -133,6 +133,8 @@ function DetailsView({
   const router = useRouter();
   const { close, setView } = useTray();
   const isInCall = useIsInCall();
+  const currentCallExternalId = useCurrentCallExternalId();
+  const isOnThisCall = isInCall && currentCallExternalId === call.externalId;
   const danger = useCSSVariable(cssVar('danger')) as string;
   const nowMs = useNow(true);
   const now = useMemo(() => new Date(nowMs), [nowMs]);
@@ -152,7 +154,8 @@ function DetailsView({
   };
 
   const join = (): void => {
-    if (isInCall) {
+    // On this very call, the button returns to it instead.
+    if (isInCall && !isOnThisCall) {
       toast.warning({
         id: 'call-tray-busy',
         title: 'Already in a call',
@@ -217,7 +220,14 @@ function DetailsView({
       </View>
 
       <View className='mt-4 flex-row gap-2'>
-        {joinable ? <ActionTile icon={PhoneGlyph} label='Join' primary onPress={join} /> : null}
+        {joinable || isOnThisCall ? (
+          <ActionTile
+            icon={PhoneGlyph}
+            label={isOnThisCall ? 'Return' : 'Join'}
+            primary
+            onPress={join}
+          />
+        ) : null}
         {call.channelId ? (
           <ActionTile icon={MessageGlyph} label='Message' onPress={message} />
         ) : null}
