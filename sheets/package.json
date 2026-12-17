@@ -17,12 +17,12 @@
     "notices": "node scripts/third-party-notices.mjs"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
-    "typescript": "^5.6.0",
-    "vitest": "^2.1.0"
+    "@types/node": "26.6.11",
+    "typescript": "5.9.3",
+    "vitest": "2.1.9"
   },
   "engines": {
     "node": ">=18"
   },
-  "license": "UNLICENSED"
+  "license": "Apache-2.0"
 }
