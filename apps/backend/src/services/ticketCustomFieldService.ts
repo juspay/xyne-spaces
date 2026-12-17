@@ -8,12 +8,15 @@ import {
   FormFieldType,
   assertFormFieldType,
 } from '@xyne/shared';
+import { UnreadableString } from '@xyne/spec';
 import { DatabaseClient } from '@/database/client';
 import { resolveFieldDefinitionsByIds, resolveFormFieldDefinitionsForForm } from '@/utils/fieldDefinition';
 import {
   findFormEntityValueKeys,
   findFormEntityValues,
   upsertFormEntityValue,
+  type FormEntityValueRecord,
+  type StoredFormValue,
 } from '@/database/repositories/formEntityValueRepository';
 import { createTicketCustomFieldActivity } from '@/services/ticketCustomFieldActivityService';
 import { normalizeCustomFieldValue } from '@/apps/controllers/ticketController.helpers';
@@ -24,7 +27,8 @@ import { buildKanbanCountsSnapshot, withFormFieldValues } from '@/services/ticke
 import { websocketService } from '@/services/websocketService';
 import { emitEventToChannelApps } from '@/apps/core/eventSubscriptionUtils';
 import { AppEventType, type AdditionalFormFieldUpdatedPayload, type BaseAppEvent } from '@/apps/types';
-import { normalizeVespaFieldValue } from '@/zero/vespa-injection/core/form-fields';
+import { sameStoredValue } from '@/utils/formEntityValueHash';
+import { toEventFieldValue } from '@/utils/formEntityValueText';
 import { emitTicketUpdated, type FormFieldChanges } from '@/automations/triggers/ticket-updated.trigger';
 
 /**
@@ -407,12 +411,15 @@ export type ChangedCustomField = {
   fieldName: string;
   newActualValue: Prisma.InputJsonValue;
   newFieldValue: string;
-  previousValue: Prisma.JsonValue | undefined;
+  previousValue: StoredFormValue | undefined;
   hadPreviousValue: boolean;
+  /** Whether the write changed the value: a re-submitted one must not fire automations. */
+  valueChanged: boolean;
 };
 
-/** Coerce an arbitrary custom-field value into the automation TicketChange scalar shape. */
-const toTicketChangeValue = (value: unknown): string | number | null => {
+/** Coerce an arbitrary custom-field value into the automation TicketChange scalar shape. Sealed text becomes null. */
+export const toTicketChangeValue = (value: unknown): string | number | null => {
+  if (value instanceof UnreadableString) return null;
   if (typeof value === 'string' || typeof value === 'number') return value;
   if (value === null || value === undefined) return null;
   return String(value);
@@ -573,7 +580,7 @@ export const emitCustomFieldWriteSideEffects = async (
     for (const field of changedFields) {
       const previousRaw = field.hadPreviousValue ? field.previousValue : undefined;
       const previousFormValue = field.hadPreviousValue
-        ? normalizeVespaFieldValue((previousRaw ?? null) as Prisma.JsonValue) || undefined
+        ? toEventFieldValue(previousRaw ?? null) || undefined
         : undefined;
 
       const payload: AdditionalFormFieldUpdatedPayload = {
@@ -583,7 +590,7 @@ export const emitCustomFieldWriteSideEffects = async (
         boardId: ticket.boardId,
         boardName: board?.name || '',
         fieldName: field.fieldName,
-        fieldValue: normalizeVespaFieldValue(field.newActualValue as unknown as Prisma.JsonValue) || '',
+        fieldValue: toEventFieldValue(field.newActualValue) || '',
         previousValue: previousFormValue,
         updatedBy,
         workspaceId: ticket.workspaceId,
@@ -598,9 +605,7 @@ export const emitCustomFieldWriteSideEffects = async (
 
       // Skip no-op writes for the automation trigger so identical re-submits do
       // not spam TICKET_UPDATED automations.
-      const valueChanged =
-        !field.hadPreviousValue || !customFieldValuesEqual(previousRaw, field.newActualValue);
-      if (valueChanged) {
+      if (field.valueChanged) {
         const changeEntry = {
           previousValue: toTicketChangeValue(previousRaw ?? null),
           newValue: toTicketChangeValue(field.newActualValue),
@@ -661,7 +666,7 @@ export const syncCustomFieldValues = async (
     },
   });
   const existingValueByFieldId = new Map(
-    existingValues.map(value => [value.fieldId, value.value]),
+    existingValues.map(value => [value.fieldId, value]),
   );
   const workspaceId = await resolveWorkspaceIdFromModel(prismaClient, 'ticket', { id: ticketId });
   const definitions = await resolveFieldDefinitionsByIds(
@@ -688,12 +693,24 @@ export const syncCustomFieldValues = async (
       await createTicketCustomFieldActivity({
         ticketId,
         fieldName: fieldValue.fieldName,
-        oldValue: existingValue,
+        oldValue: existingValue?.value,
         newValue: fieldValue.value,
         updatedBy,
       });
     }),
   );
+
+  const sameAsStored = (
+    stored: FormEntityValueRecord,
+    submitted: CustomFieldWritePayload['fieldValues'][number],
+  ): boolean =>
+    (stored.value as unknown) instanceof UnreadableString
+      ? sameStoredValue(
+          stored,
+          assertFormFieldType(definitions.get(submitted.fieldId)?.fieldType, submitted.fieldId),
+          submitted.value,
+        )
+      : customFieldValuesEqual(stored.value, submitted.value);
 
   const changedFields: ChangedCustomField[] = customFieldValues.fieldValues.map(fieldValue => {
     const existingValue = existingValueByFieldId.get(fieldValue.fieldId);
@@ -702,8 +719,9 @@ export const syncCustomFieldValues = async (
       fieldName: fieldValue.fieldName,
       newActualValue: fieldValue.value,
       newFieldValue: fieldValue.fieldValue,
-      previousValue: existingValue ?? undefined,
-      hadPreviousValue: existingValueByFieldId.has(fieldValue.fieldId),
+      previousValue: existingValue?.value ?? undefined,
+      hadPreviousValue: existingValue !== undefined,
+      valueChanged: !existingValue || !sameAsStored(existingValue, fieldValue),
     };
   });
 

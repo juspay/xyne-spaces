@@ -232,6 +232,7 @@ export const DynamicFieldSubmenu = ({
                   className='w-full flex items-center px-3 py-2 rounded-md transition-all hover:bg-muted text-foreground focus-visible:ring-2 focus-visible:ring-ring border-b border-border/50'
                   data-track-category='Tickets'
                   data-track-name='AddTypedDynamicFieldFilter'
+                  data-track-label='Filter value'
                 >
                   <span className='flex-1 text-left text-sm truncate'>
                     Use &ldquo;{typedValue}&rdquo;
@@ -270,7 +271,9 @@ export const DynamicFieldSubmenu = ({
                     `}
                     data-track-category='Tickets'
                     data-track-name='ToggleDynamicFieldFilter'
-                    data-track-metadata={JSON.stringify({ option, selected: !isSelected })}
+                    // Fixed: the tracker would otherwise record the value shown here.
+                    data-track-label='Filter value'
+                    data-track-metadata={JSON.stringify({ selected: !isSelected })}
                   >
                     <span className='text-sm text-left truncate'>{option}</span>
                     {isSelected && <Check className='w-4 h-4 text-blue-600 shrink-0' />}

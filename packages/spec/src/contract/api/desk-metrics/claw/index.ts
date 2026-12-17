@@ -1,4 +1,5 @@
 import { route } from '../../../../core/api-route.js';
+import { unreadableString } from '../../../../core/unreadable-string.js';
 import { z } from 'zod';
 import { TicketPriority } from '../../../enums.js';
 import { DESK_METRIC_KEYS, DESK_METRICS_MAX_AGGREGATE_DESKS } from '../../../types.js';
@@ -73,6 +74,8 @@ const ticketRow = z.object({
   csatScore: z.number().nullable(),
   csatRating: z.string().nullable(),
   customFields: z.record(z.string(), z.string()).nullable(),
+  /** The ticket's text fields: their values are sealed, and a record can't carry sealed ones. */
+  customFieldTexts: z.array(z.object({ field: z.string(), value: unreadableString() })).optional(),
   tags: z.array(z.object({ tagCategory: z.string(), tag: z.string() })).nullable(),
   hasMergedTickets: z.boolean(),
 });
@@ -129,7 +132,7 @@ const queryAnswer = z.object({
       z.object({
         field: z.string(),
         multiValue: z.boolean(),
-        values: z.array(z.object({ value: z.string(), tickets: z.number() })),
+        values: z.array(z.object({ value: unreadableString(), tickets: z.number() })),
         truncated: z.boolean().optional(),
       }),
     )

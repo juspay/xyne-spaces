@@ -488,11 +488,15 @@ export function findTicketFormEntityValueColumns(client: Client, ticketIds: stri
 }
 
 /** The text of the given values, by id. */
-export function findFormEntityValueTexts(client: Client, ids: string[]) {
-  return client.formEntityValues.findMany({
+export async function findFormEntityValueTexts(
+  client: Client,
+  ids: string[]
+): Promise<Array<{ id: string; text: string | UnreadableString | null }>> {
+  const rows = await client.formEntityValues.findMany({
     where: { id: { in: ids } },
     select: { id: true, textValue: true },
   });
+  return rows.map((row) => ({ id: row.id, text: row.textValue }));
 }
 
 /** Counts rows; no values are read. */

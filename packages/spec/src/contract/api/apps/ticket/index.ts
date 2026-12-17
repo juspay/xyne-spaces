@@ -229,6 +229,9 @@ const ticketEmailAttachment = z.object({
   conversationId: z.string().nullable(),
 });
 
+/** A ticket's custom form data. Every field's value is text, whatever its type (lists joined by `, `), and sealed. */
+const customFormData = z.looseObject({ fields: z.array(z.looseObject({ value: unreadableString().nullable() })) });
+
 /** What updateFormField answers. */
 const formFieldUpdated = z.object({ success: z.literal(true), fieldName: z.string(), ticketId: z.string() });
 /** What disableEmailSend / enableEmailSend answer. */
@@ -372,7 +375,7 @@ export const ticket = route('/ticket', {
     path: '/list/search',
     body: ticketSearchBody,
     response: z.object({
-      items: z.array(z.record(z.string(), z.unknown())),
+      items: z.array(z.looseObject({ customFormData: customFormData.nullish() })),
       nextCursor: z.string().optional(),
       hasMore: z.boolean(),
     }),
@@ -427,6 +430,7 @@ export const ticket = route('/ticket', {
     query: z.object({ historyLimit: z.string().optional() }),
     response: z.looseObject({
       description: unreadableString().nullable(),
+      customFormData: customFormData.nullish(),
       history: z.array(z.looseObject({ value: z.unknown(), valueText: unreadableString().optional() })),
     }),
   },

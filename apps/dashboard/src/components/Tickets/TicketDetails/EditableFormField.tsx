@@ -83,6 +83,7 @@ const renderWithLinks = (text: string): React.ReactNode[] =>
         onKeyDown={e => e.stopPropagation()}
         data-track-category='TicketDetails'
         data-track-name='ClickFieldLink'
+        data-track-label='Open link'
       >
         {part}
       </a>
@@ -145,6 +146,8 @@ const ReadModeValue = ({
       }}
       data-track-category='TicketDetails'
       data-track-name={trackName}
+      // Fixed: the tracker would otherwise record the value shown here.
+      data-track-label='Edit field'
       data-track-metadata={trackMetadata}
     >
       {children}
@@ -522,7 +525,7 @@ export const EditableFormField: React.FC<EditableFormFieldProps> = ({
           className='flex flex-1 flex-wrap gap-2 rounded px-1 py-0.5'
           onEdit={beginEdit}
           trackName='EditUserField'
-          trackMetadata={JSON.stringify({ fieldName, fieldType, fieldValue, selectedUserIds })}
+          trackMetadata={JSON.stringify({ fieldName, fieldType, selectedUserIds })}
         >
           {selectedUsers.length > 0 ? (
             selectedUsers.map(user => (
@@ -562,7 +565,7 @@ export const EditableFormField: React.FC<EditableFormFieldProps> = ({
           className='min-w-0 wrap-break-word rounded px-1 py-0.5 text-[13px]'
           onEdit={beginEdit}
           trackName='EditTicketField'
-          trackMetadata={JSON.stringify({ fieldName, fieldType, fieldValue })}
+          trackMetadata={JSON.stringify({ fieldName, fieldType })}
         >
           {ticketLabel ? (
             <span className='font-medium text-foreground'>{ticketLabel}</span>
@@ -589,7 +592,7 @@ export const EditableFormField: React.FC<EditableFormFieldProps> = ({
         className='min-w-0 wrap-break-word rounded px-1 py-0.5 text-[13px]'
         onEdit={beginEdit}
         trackName='EditField'
-        trackMetadata={JSON.stringify({ fieldName, fieldType, fieldValue })}
+        trackMetadata={JSON.stringify({ fieldName, fieldType })}
       >
         {displayValue ? (
           <span className='font-medium text-foreground'>

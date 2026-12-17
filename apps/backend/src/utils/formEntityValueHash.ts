@@ -1,4 +1,4 @@
-import type { FormEntityValueRead } from '@xyne/shared';
+import { FormFieldType, sameFormEntityValue, type FormEntityValueRead } from '@xyne/shared';
 import { UnreadableString } from '@xyne/spec';
 import { setTextHashKey, textHash } from '@xyne/transform';
 import { config as appConfig } from '@/config/env';
@@ -20,3 +20,19 @@ export const comparableFormValue = (stored: {
   value: FormEntityValueRead | UnreadableString;
   textHash: string | null;
 }): FormEntityValueRead => (stored.value instanceof UnreadableString ? stored.textHash : stored.value);
+
+/** textHash of a value, null when it is blank. A list counts as its first item. */
+export const textHashOrNull = (value: unknown): string | null => {
+  const text = String((Array.isArray(value) ? value[0] : value) ?? '');
+  return text.trim() === '' ? null : textHash(text);
+};
+
+/** Whether `value` is what is already stored. Text is compared by its hash, which ignores case. */
+export const sameStoredValue = (
+  stored: { value: FormEntityValueRead; textHash: string | null },
+  fieldType: FormFieldType,
+  value: unknown,
+): boolean =>
+  fieldType === FormFieldType.STRING
+    ? stored.textHash === textHashOrNull(value)
+    : sameFormEntityValue(stored.value, value);

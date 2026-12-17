@@ -1,3 +1,4 @@
+import type { UnreadableString } from '@xyne/spec';
 import { z } from 'zod';
 import { FormEntityType } from '@xyne/shared';
 
@@ -198,7 +199,9 @@ export interface AvailableFields {
 
 export interface QueryResult {
   success: boolean;
+  /** The rows. A sealed value is null here, and in `texts`. */
   data?: Record<string, unknown>[];
+  texts?: Array<{ row: number; field: string; value: UnreadableString }>;
   error?: {
     code: string;
     message: string;

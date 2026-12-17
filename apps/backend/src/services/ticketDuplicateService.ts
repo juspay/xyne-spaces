@@ -7,12 +7,13 @@ import {
   TicketReferenceRelation,
 } from '@xyne/shared';
 import { UnreadableString, derive } from '@xyne/spec';
-import { findFormEntityValues } from '@/database/repositories/formEntityValueRepository';
+import { findFormEntityValueKeys, findFormEntityValues } from '@/database/repositories/formEntityValueRepository';
 import {
   resolveBoardTicketFormId,
   resolveFormFieldDefinitionsForForm,
 } from '@/utils/fieldDefinition';
 import { extractPlainTextFromHtml } from '@/utils/contentUtils';
+import { comparableFormValue } from '@/utils/formEntityValueHash';
 import { resolveWorkspaceIdFromModel } from '@/database/tenant/workspace-utils';
 import { config } from '@/config/env';
 import { DatabaseClient } from '@/database/client';
@@ -45,6 +46,8 @@ const DUPLICATE_REFERENCE_LIMIT = 10;
 // many links can't blow up the search size.
 const MAX_EXCLUDED_OVERFETCH = 20;
 const ACCESS_OVERFETCH = 10;
+// Extra hits when a scope field is sealed: the search can't filter on it, so its matches are picked after.
+const SEALED_SCOPE_OVERFETCH = 100;
 
 const DUPLICATE_RELATIONS = [
   TicketReferenceRelation.DUPLICATE_POSSIBLE,
@@ -111,16 +114,21 @@ export type DuplicateDetectionOutcome = {
 export type DuplicateScopeFieldValue = {
   fieldId: string;
   value: unknown;
+  /** A saved value's hash, which a sealed text is matched by. */
+  textHash?: string | null;
 };
 
 /**
  * A configured scope field resolved against the channel's board form, ready to
- * become one `fieldId::value` token.
+ * become one `fieldId::value` token per value, or a hash to match when its text is sealed.
  */
 type ResolvedDuplicateScopeField = {
   fieldId: string;
   values: string[];
+  textHash?: string;
 };
+
+type SealedScopeValue = { fieldId: string; textHash: string };
 
 // EmailChannelPreference.duplicateScopeConfig (nullable Json). Anything malformed
 // falls back to "disabled" — a bad config must never crash duplicate detection.
@@ -150,9 +158,11 @@ export const buildDuplicateScopeFieldValues = async (params: {
   }
 
   const rawValueByFieldId = new Map<string, unknown>();
-  for (const { fieldId, value } of fieldValues) {
+  const hashBySealedFieldId = new Map<string, string>();
+  for (const { fieldId, value, textHash } of fieldValues) {
     if (!fieldId || value === null || value === undefined || rawValueByFieldId.has(fieldId)) continue;
     rawValueByFieldId.set(fieldId, value);
+    if (value instanceof UnreadableString && textHash) hashBySealedFieldId.set(fieldId, textHash);
   }
   if (rawValueByFieldId.size === 0) {
     return [];
@@ -175,7 +185,7 @@ export const buildDuplicateScopeFieldValues = async (params: {
 
     // Same inputs the indexer gets, so the rows come out identical.
     const indexedRows = buildFormFields(
-      scopableFields.map(({ id }) => ({
+      scopableFields.filter(({ id }) => !(rawValueByFieldId.get(id) instanceof UnreadableString)).map(({ id }) => ({
         fieldId: id,
         value: rawValueByFieldId.get(id) as Prisma.JsonValue,
       })),
@@ -194,7 +204,11 @@ export const buildDuplicateScopeFieldValues = async (params: {
       }
     }
 
-    return [...valuesByFieldId].map(([fieldId, values]) => ({ fieldId, values }));
+    const sealedFields = scopableFields.flatMap(({ id }) => {
+      const textHash = hashBySealedFieldId.get(id);
+      return textHash ? [{ fieldId: id, values: [], textHash }] : [];
+    });
+    return [...[...valuesByFieldId].map(([fieldId, values]) => ({ fieldId, values })), ...sealedFields];
   } catch (error) {
     // Scope expansion is best-effort: pass nothing scoped rather than risk a
     // wrongly-built filter — every configured field then reads missing and the
@@ -323,7 +337,8 @@ class TicketDuplicateService {
    *                form could not be read). The caller SKIPS detection on null — a
    *                missing value now drops the check rather than widening it to
    *                project-wide.
-   *  - string[]  → tokens to pass as ticket.dynamicFieldValues
+   *  - tokens    → to pass as ticket.dynamicFieldValues
+   *  - sealed    → text the search can't be given: the hits are matched on its hash
    */
   private async buildScopeDynamicFieldValues(input: {
     scope: { config: DuplicateScopeConfig; boardId: string };
@@ -331,7 +346,7 @@ class TicketDuplicateService {
     projectId: string;
     scopeFieldValues?: DuplicateScopeFieldValue[];
     excludeTicketId?: string;
-  }): Promise<string[] | null> {
+  }): Promise<{ tokens: string[]; sealed: SealedScopeValue[] } | null> {
     const { scope, channelId, projectId, scopeFieldValues, excludeTicketId } = input;
     const { config: scopeConfig, boardId } = scope;
 
@@ -362,11 +377,9 @@ class TicketDuplicateService {
       boardId,
       fieldValues: scopeFieldValues,
     });
-    const valuesByFieldId = new Map(
-      resolvedFields.map(entry => [entry.fieldId, entry.values] as const),
-    );
+    const resolvedByFieldId = new Map(resolvedFields.map(entry => [entry.fieldId, entry] as const));
 
-    const missing = scopeConfig.scopeFieldGlobalIds.filter(id => !valuesByFieldId.has(id));
+    const missing = scopeConfig.scopeFieldGlobalIds.filter(id => !resolvedByFieldId.has(id));
     if (missing.length > 0) {
       logDetectionSkipped(missing);
       return null;
@@ -375,9 +388,21 @@ class TicketDuplicateService {
     // One token per indexed value. YqlBuilder buckets by fieldId, so tokens sharing
     // a fieldId OR together while distinct fields AND — "matches every scope field,
     // on at least one of its values".
-    return scopeConfig.scopeFieldGlobalIds.flatMap(fieldId =>
-      valuesByFieldId.get(fieldId)!.map(value => `${fieldId}::${value}`),
-    );
+    const scopeFields = [...new Set(scopeConfig.scopeFieldGlobalIds)].map(id => resolvedByFieldId.get(id)!);
+    return {
+      tokens: scopeFields.flatMap(({ fieldId, values }) => values.map(value => `${fieldId}::${value}`)),
+      sealed: scopeFields.flatMap(({ fieldId, textHash }) => (textHash ? [{ fieldId, textHash }] : [])),
+    };
+  }
+
+  /** The tickets holding every sealed scope value. Any saved version counts, as in the search index. */
+  private async ticketIdsMatchingSealedScope(ticketIds: string[], sealed: SealedScopeValue[]): Promise<Set<string>> {
+    if (sealed.length === 0 || ticketIds.length === 0) return new Set(ticketIds);
+    const rows = await findFormEntityValueKeys(prisma, {
+      where: { entityType: 'TICKET', entityId: { in: ticketIds }, OR: sealed },
+    });
+    const matched = new Set(rows.map(row => `${row.entityId}::${row.fieldId}`));
+    return new Set(ticketIds.filter(id => sealed.every(({ fieldId }) => matched.has(`${id}::${fieldId}`))));
   }
 
   /**
@@ -519,7 +544,7 @@ class TicketDuplicateService {
     const parentTicketIds = parentMappings.map(mapping => mapping.ticketId);
     // Search excludes parents and dismissed candidates only.
     const excludeTicketIds = [...parentTicketIds, ...dismissedTicketIds];
-    const scopeFieldValues = savedValues.map(v => ({ fieldId: v.fieldId, value: v.value }));
+    const scopeFieldValues = savedValues.map(v => ({ fieldId: v.fieldId, value: v.value, textHash: v.textHash }));
 
     // Linked duplicates are deliberately OUT of the fingerprint: a new link must not
     // invalidate the cache, or every open would re-run and keep linking the next
@@ -535,7 +560,9 @@ class TicketDuplicateService {
         projectId: ticket.projectId,
         channelId: ticket.channelId,
         scopeConfig: preference?.duplicateScopeConfig ?? null,
-        scopeFieldValues: [...scopeFieldValues].sort((a, b) => a.fieldId.localeCompare(b.fieldId)),
+        scopeFieldValues: savedValues
+          .map(v => ({ fieldId: v.fieldId, value: comparableFormValue(v) }))
+          .sort((a, b) => a.fieldId.localeCompare(b.fieldId)),
         excludeTicketIds: [...parentTicketIds, ...dismissedTicketIds].sort(),
       }))
       .digest('hex');
@@ -638,7 +665,7 @@ class TicketDuplicateService {
     // enabled scope fields AND the ticket carries a value for each of them. Anything
     // short of that SKIPS the check — the old project-wide fallback is gone. A ticket
     // with no channel at all (non-desk) keeps the legacy project-wide check.
-    let scopeDynamicFieldValues: string[] | undefined;
+    let scopeValues: { tokens: string[]; sealed: SealedScopeValue[] } | null = null;
     let deskLookbackDays: number | null | undefined;
     if (channelId) {
       const scope = this.resolveDuplicateScopeConfig(channelId, preference);
@@ -646,17 +673,16 @@ class TicketDuplicateService {
         return { candidates: [], analysis: skippedAnalysis(SKIP_REASON_NOT_CONFIGURED) };
       }
       deskLookbackDays = scope.config.lookbackDays ?? undefined;
-      const scopeTokens = await this.buildScopeDynamicFieldValues({
+      scopeValues = await this.buildScopeDynamicFieldValues({
         scope,
         channelId,
         projectId,
         scopeFieldValues,
         excludeTicketId,
       });
-      if (!scopeTokens) {
+      if (!scopeValues) {
         return { candidates: [], analysis: skippedAnalysis(SKIP_REASON_MISSING_SCOPE_VALUES) };
       }
-      scopeDynamicFieldValues = scopeTokens;
     }
 
     const { candidates, searchFailed } = await this.getDuplicateCandidates({
@@ -668,7 +694,8 @@ class TicketDuplicateService {
       excludeTicketId,
       parentTicketId,
       excludeTicketIds,
-      dynamicFieldValues: scopeDynamicFieldValues,
+      dynamicFieldValues: scopeValues?.tokens,
+      sealedScope: scopeValues?.sealed,
       createdAfterTimestamp: lookbackCutoff(deskLookbackDays, asOfTimestamp ?? Date.now()),
       createdBeforeTimestamp: asOfTimestamp,
     });
@@ -813,10 +840,11 @@ class TicketDuplicateService {
     parentTicketId?: string;
     excludeTicketIds?: string[];
     dynamicFieldValues?: string[];
+    sealedScope?: SealedScopeValue[];
     createdAfterTimestamp?: number;
     createdBeforeTimestamp?: number;
   }): Promise<{ candidates: TicketDuplicateCandidate[]; searchFailed: boolean }> {
-    const { title, description, projectId, userId, limit, excludeTicketId, parentTicketId, excludeTicketIds, dynamicFieldValues, createdAfterTimestamp, createdBeforeTimestamp } = params;
+    const { title, description, projectId, userId, limit, excludeTicketId, parentTicketId, excludeTicketIds, dynamicFieldValues, sealedScope = [], createdAfterTimestamp, createdBeforeTimestamp } = params;
     const query = buildDuplicateSearchQuery(title, description);
 
     if (!query) {
@@ -847,7 +875,7 @@ class TicketDuplicateService {
           offset: 0,
           // Over-fetch by what gets filtered out below, so exclusions don't shrink the
           // candidate list the model sees.
-          limit: limit + Math.min(excludeIds.size, MAX_EXCLUDED_OVERFETCH) + ACCESS_OVERFETCH,
+          limit: limit + Math.min(excludeIds.size, MAX_EXCLUDED_OVERFETCH) + ACCESS_OVERFETCH + (sealedScope.length > 0 ? SEALED_SCOPE_OVERFETCH : 0),
           rankProfile: RankProfile.duplicateDetection,
           privateQuery: true,
           literalQuery: true,
@@ -887,7 +915,8 @@ class TicketDuplicateService {
         createdAt: result.metadata.timestamp,
       }));
 
-    const visible = await this.visibleTicketIds(userId, candidates.map(candidate => candidate.id));
+    const inScope = await this.ticketIdsMatchingSealedScope(candidates.map(candidate => candidate.id), sealedScope);
+    const visible = await this.visibleTicketIds(userId, [...inScope]);
 
     return {
       candidates: candidates.filter(candidate => visible.has(candidate.id)).slice(0, limit),

@@ -8,8 +8,10 @@ import { buildKanbanCountsSnapshot, withFormFieldValues } from '@/services/ticke
 import { websocketService } from '@/services/websocketService';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { mailSchema, ticketSchema } from '@/vespa/src/types';
-import { normalizeVespaFieldValue } from '@/zero/vespa-injection/core/form-fields';
+import { comparableFormValue } from '@/utils/formEntityValueHash';
+import { toEventFieldValue } from '@/utils/formEntityValueText';
 import { createTicketCustomFieldActivity } from '@/services/ticketCustomFieldActivityService';
+import { toTicketChangeValue } from '@/services/ticketCustomFieldService';
 import { emitTicketUpdated } from '@/automations/triggers/ticket-updated.trigger';
 import { FormFieldType, ActivityType, sameFormEntityValue } from '@xyne/shared';
 import { stringFromFormValue } from '@xyne/shared/zero';
@@ -220,9 +222,9 @@ export class FormEntityValuesSideEffectHandler extends BaseSideEffectHandler {
         boardId: ticket.boardId,
         boardName: board?.name || '',
         fieldName,
-        fieldValue: normalizeVespaFieldValue(fieldValue as any) || '',
+        fieldValue: toEventFieldValue(fieldValue) || '',
         previousValue: operation === 'update' && previousValue
-          ? normalizeVespaFieldValue(getPreviousFormEntityValue(previousValue) as any) || ''
+          ? toEventFieldValue(getPreviousFormEntityValue(previousValue)) || ''
           : undefined,
         updatedBy: this.ctx.userID,
         workspaceId: ticket.workspaceId,
@@ -245,12 +247,8 @@ export class FormEntityValuesSideEffectHandler extends BaseSideEffectHandler {
         : null;
 
       // Skip emit if value didn't actually change (no-op re-save)
-      if (operation === 'update' && sameFormEntityValue(prevFormValue, fieldValue)) return;
-      const toTicketChangeValue = (v: unknown): string | number | null => {
-        if (typeof v === 'string' || typeof v === 'number') return v;
-        if (v === null || v === undefined) return null;
-        return String(v);
-      };
+      const comparablePrevious = operation === 'update' && previousValue ? comparableFormValue(previousValue) : null;
+      if (operation === 'update' && sameFormEntityValue(comparablePrevious, comparableFormValue(formEntityValue))) return;
       const changeEntry = {
         previousValue: toTicketChangeValue(prevFormValue),
         newValue: toTicketChangeValue(fieldValue),

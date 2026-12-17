@@ -251,7 +251,7 @@ const clawTicket = z.object({
       fieldId: z.string(),
       fieldName: z.string().nullable(),
       fieldType: z.string().nullable(),
-      value: z.string(),
+      value: unreadableString(),
     }),
   ),
   description: unreadableString().optional(),

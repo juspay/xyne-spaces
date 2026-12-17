@@ -11,11 +11,12 @@ import type {
   DeskMetricsResponse,
   DeskMetricsTicketRow,
 } from '@xyne/shared';
+import { UnreadableString } from '@xyne/spec';
 
 export interface DeskMetricsContribution {
   channelId: string;
   channelName: string | null;
-  metrics: DeskMetricsResponse;
+  metrics: DeskMetricsResponse<UnreadableString>;
 }
 
 const weightedMean = (entries: Array<{ value: number | null; weight: number }>): number | null => {
@@ -181,12 +182,12 @@ const mergeTagBreakdown = (contributions: DeskMetricsContribution[]): DeskMetric
   return [...totals.values()].sort((a, b) => b.count - a.count);
 };
 
-const mergeTickets = (contributions: DeskMetricsContribution[]): DeskMetricsTicketRow[] =>
+const mergeTickets = (contributions: DeskMetricsContribution[]): DeskMetricsTicketRow<UnreadableString>[] =>
   contributions
     .flatMap(({ metrics }) => metrics.tickets)
     .sort((a, b) => b.createdAt - a.createdAt);
 
-export const fillDeskMetrics = (partial: DeskMetricsPartial): DeskMetricsResponse => ({
+export const fillDeskMetrics = (partial: DeskMetricsPartial<UnreadableString>): DeskMetricsResponse<UnreadableString> => ({
   range: partial.range,
   frt: partial.frt ?? { avgSeconds: null, respondedTickets: 0 },
   rt: partial.rt ?? { avgSeconds: null, resolvedTickets: 0 },
@@ -202,10 +203,10 @@ export const fillDeskMetrics = (partial: DeskMetricsPartial): DeskMetricsRespons
 
 
 export const mergeCustomFieldSlices = (
-  partials: DeskMetricsPartial[],
+  partials: DeskMetricsPartial<UnreadableString>[],
 ): {
   customFields?: DeskMetricsCustomFieldSummary[];
-  customFieldBreakdown?: DeskMetricsCustomFieldBreakdown[];
+  customFieldBreakdown?: DeskMetricsCustomFieldBreakdown<UnreadableString>[];
 } => {
   const summaries = new Map<string, DeskMetricsCustomFieldSummary>();
   let sawSummary = false;
@@ -226,7 +227,7 @@ export const mergeCustomFieldSlices = (
 
   const breakdowns = new Map<
     string,
-    { multiValue: boolean; values: Map<string, { value: string; tickets: number }> }
+    { multiValue: boolean; values: Map<string, { value: UnreadableString; tickets: number }> }
   >();
   let sawBreakdown = false;
   for (const p of partials) {
@@ -236,8 +237,8 @@ export const mergeCustomFieldSlices = (
       const entry = breakdowns.get(b.field) ?? { multiValue: false, values: new Map() };
       entry.multiValue = entry.multiValue || b.multiValue;
       for (const v of b.values) {
-        // Text may be ciphertext, which differs per row, so equal values are matched by key.
-        const key = v.key ?? v.value;
+        // The values are sealed, so equal ones are matched by key.
+        const key = v.key ?? '';
         const merged = entry.values.get(key);
         entry.values.set(key, {
           value: merged?.value ?? v.value,
@@ -274,7 +275,7 @@ export const mergeCustomFieldSlices = (
  * Merge the AI-classification slices across desks.
  */
 export const mergeAiCategorySlices = (
-  partials: DeskMetricsPartial[],
+  partials: DeskMetricsPartial<UnreadableString>[],
 ): {
   aiCategoryCounts?: DeskMetricsAiCategoryCount[];
   aiSubCategoryCounts?: DeskMetricsAiSubCategoryCount[];
@@ -356,7 +357,7 @@ export const prunePerDesk = (
 
 export const aggregateDeskMetrics = (
   contributions: DeskMetricsContribution[],
-): Omit<DeskMetricsResponse, never> & {
+): Omit<DeskMetricsResponse<UnreadableString>, never> & {
   perDesk: Array<{
     channelId: string;
     channelName: string | null;
@@ -376,7 +377,7 @@ export const aggregateDeskMetrics = (
     throw new Error('aggregateDeskMetrics requires at least one contribution');
   }
 
-  const sum = (pick: (m: DeskMetricsResponse) => number): number =>
+  const sum = (pick: (m: DeskMetricsResponse<UnreadableString>) => number): number =>
     contributions.reduce((total, { metrics }) => total + pick(metrics), 0);
 
   return {
