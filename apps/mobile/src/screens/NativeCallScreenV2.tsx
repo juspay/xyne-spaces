@@ -56,6 +56,7 @@ import { callService } from '@/src/services/Call/callService';
 import { CallType, AI_MESSAGE_TYPES, AI_DATA_TOPIC } from '@xyne/shared';
 import { callKitService } from '@/src/services/CallKitService';
 import { callRuntimeNativeService } from '@/src/services/CallRuntimeNativeService';
+import { useCachedQuery } from '@/src/hooks/useCachedQuery';
 import { useQuery } from '@/src/hooks/useQuery';
 import { queries } from '@/src/zero/queries';
 import { useRoomMachine } from '@/src/hooks/useRoomMachine';
@@ -160,11 +161,12 @@ const NativeCallScreenContent: React.FC<{
     pendingControlRequest.requesterId !== localParticipantId &&
     aiController?.id === localParticipantId;
 
+  const callsRedesign = useFlag('ui.calls');
+
   // ── Lobby ─────────────────────────────────────────────────────────────────
   // With the Calls redesign, anyone in the call hears of people waiting and may let them in.
-  const lobbyPrompts = useFlag('ui.calls');
   const lobby = useLobbyRequests(callId, isHost);
-  const waitingCount = lobbyPrompts ? lobby.requests.length : 0;
+  const waitingCount = callsRedesign ? lobby.requests.length : 0;
 
   // ── Chrome (header + control bar) ─────────────────────────────────────────
   const sheetOpen =
@@ -293,7 +295,16 @@ const NativeCallScreenContent: React.FC<{
     roomActor.send({ type: 'AI_CONTROL_REQUEST_SENT' });
   }, [callId, room]);
 
-  const shareableLink = callId ? `${PUBLIC_DEEP_LINK_ORIGIN}/call/${callId}` : undefined;
+  // With the Calls redesign, the link shared is the call's invite link, which a guest can open
+  // too: it leads to the join page, where they ask to be let in. The app's own link needs a
+  // sign-in, so it stays only for a call that has no invite link.
+  const [activeCalls] = useCachedQuery(queries.userActiveCalls());
+  const inviteLink = callsRedesign
+    ? activeCalls?.find(c => c.externalId === callId)?.roomLink
+    : undefined;
+  const shareableLink = callId
+    ? (inviteLink ?? `${PUBLIC_DEEP_LINK_ORIGIN}/call/${callId}`)
+    : undefined;
 
   const handleShareLink = useCallback(async () => {
     if (shareableLink) {
@@ -473,7 +484,7 @@ const NativeCallScreenContent: React.FC<{
           onClose={() => setIsParticipantsOpen(false)}
           externalCallId={callId}
           isHost={isHost}
-          canAnswerRequests={lobbyPrompts ? lobby.canAct : isHost}
+          canAnswerRequests={callsRedesign ? lobby.canAct : isHost}
           livekitParticipants={visibleParticipants.map(p => ({
             identity: p.identity,
             name: p.name || p.identity,
