@@ -20,12 +20,20 @@ RUN if [ "$TARGETARCH" = "amd64" ]; then \
       && echo "deb [arch=amd64 signed-by=/usr/share/keyrings/google-chrome.gpg] https://dl.google.com/linux/chrome/deb/ stable main" \
          > /etc/apt/sources.list.d/google-chrome.list \
       && apt-get update && apt-get install -y --no-install-recommends google-chrome-stable \
-      && ln -s /usr/bin/google-chrome-stable /usr/local/bin/meet-bot-chrome; \
+      && ln -s /usr/bin/google-chrome-stable /usr/local/bin/meet-bot-chrome-real; \
     else \
       apt-get update && apt-get install -y --no-install-recommends chromium \
-      && ln -s /usr/bin/chromium /usr/local/bin/meet-bot-chrome; \
+      && ln -s /usr/bin/chromium /usr/local/bin/meet-bot-chrome-real; \
     fi \
     && rm -rf /var/lib/apt/lists/*
+
+# The netlink shim Chrome needs under gVisor (chrome/netlink_groups_shim.c). Built on the
+# same base as the runner, so it links against the same glibc.
+FROM base AS shim
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev \
+    && rm -rf /var/lib/apt/lists/*
+COPY apps/meet-bot/chrome/netlink_groups_shim.c /src/
+RUN gcc -O2 -Wall -Werror -shared -fPIC -o /src/netlink_groups_shim.so /src/netlink_groups_shim.c -ldl
 
 FROM base AS builder
 WORKDIR /repo
@@ -44,7 +52,11 @@ FROM base AS runner
 RUN groupadd --system --gid 1001 bot && useradd --system --uid 1001 --gid bot --create-home bot
 COPY --from=builder --chown=bot:bot /repo /repo
 COPY apps/meet-bot/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
-RUN chmod +x /usr/local/bin/docker-entrypoint.sh
+# meet-bot-chrome starts the real Chrome with the netlink shim preloaded.
+COPY --from=shim /src/netlink_groups_shim.so /usr/local/lib/meet-bot/netlink_groups_shim.so
+COPY apps/meet-bot/chrome/meet-bot-chrome.sh /usr/local/bin/meet-bot-chrome
+RUN chmod 755 /usr/local/bin/docker-entrypoint.sh /usr/local/bin/meet-bot-chrome \
+    && chmod 644 /usr/local/lib/meet-bot/netlink_groups_shim.so
 WORKDIR /repo/apps/meet-bot
 USER bot
 
