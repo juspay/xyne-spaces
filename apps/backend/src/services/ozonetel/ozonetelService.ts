@@ -1,5 +1,6 @@
 import https from 'node:https';
 import { logger } from '@/utils/logger';
+import { isEgressGatewayOn, sendExternal } from '@/services/encryption/egress';
 
 export class OzonetelError extends Error {}
 
@@ -100,6 +101,26 @@ export const ozonetelService = {
     assertAllowedBaseUrl(credentials.baseUrl);
 
     const subscribeBaseUrl = getSubscribeBaseUrl(credentials.baseUrl);
+    if (isEgressGatewayOn()) {
+      // Through the egress gateway: only the status is read (the answer comes back encrypted).
+      const delivered = await sendExternal({
+        direct: {
+          url: `${subscribeBaseUrl}/events/subscribe`,
+          method: 'POST',
+          headers: { api_key: credentials.apiKey, username: credentials.apiUser },
+        },
+        body: { callEventsURL },
+        timeoutMs: 30_000,
+        operation: 'ozonetel-subscribe',
+      });
+      if (delivered.status < 200 || delivered.status >= 300) {
+        logger.error('[ozonetel] subscribe_api_error', { status: delivered.status, subscribeBaseUrl, host: hostOf(credentials.baseUrl) });
+        throw new OzonetelError(`Ozonetel subscribe failed: ${delivered.status}`);
+      }
+      logger.info('[ozonetel] subscribe_api_success', { subscribeBaseUrl, host: hostOf(credentials.baseUrl) });
+      return { ok: true, message: 'Subscription added successfully', subscribeBaseUrl };
+    }
+
     const res = await fetch(`${subscribeBaseUrl}/events/subscribe`, {
       method: 'POST',
       headers: {
