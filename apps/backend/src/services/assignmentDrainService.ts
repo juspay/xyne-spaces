@@ -14,8 +14,14 @@ import { redisService } from '@/services/redisService';
 import { requestGroupDrain } from '@/queues/assignmentDrainQueue';
 import { currentWorkspaceId } from '@/database/tenant/context';
 import { processSideEffectJobsInWorkspace } from '@/bypassAcl/workspace/zero';
-import { claimQueuedTicket, drainGroupInWorkspace, findGroupWorkspaceId, readTicketForQueue } from '@/bypassAcl/assignmentDrainServices';
-import { forEachWorkspace, listWorkspaceIds } from '@/bypassAcl/tenantUtils';
+import {
+  claimQueuedTicket,
+  drainGroupInWorkspace,
+  findGroupWorkspaceId,
+  readTicketForQueue,
+  rebuildAutoAssignQueueInEveryWorkspace,
+} from '@/bypassAcl/assignmentDrainServices';
+import { listWorkspaceIds } from '@/bypassAcl/tenantUtils';
 import { acquireLeadership, releaseLock } from '@/utils/distributedLock';
 
 const prisma = DatabaseClient.getInstance();
@@ -159,6 +165,27 @@ async function removeQueueEntry(userGroupId: string, ticketId: string): Promise<
   await client.hdel(contextKey(userGroupId), ticketId);
 }
 
+/**
+ * One workspace's part of rebuildAutoAssignQueues: puts its waiting tickets back in the Redis queues.
+ * Runs inside the workspace's scope (bypassAcl/assignmentDrainServices.ts); returns how many it queued.
+ */
+export async function rebuildWorkspaceQueueInScope(workspaceId: string, since: Date, context: string): Promise<number> {
+  const tickets = await prisma.ticket.findMany({
+    where: { ...WAITING_TICKET, statusV2: { in: QUEUED_STATUSES }, userGroupId: { not: null }, createdAt: { gte: since } },
+    select: { id: true, userGroupId: true, priority: true, createdAt: true, board: { select: { metadata: true } } },
+  });
+  const groupIds = new Set<string>();
+  let queued = 0;
+  for (const ticket of tickets) {
+    if (boardUsesRoleSlots(ticket.board.metadata)) continue;
+    await writeQueueEntry(ticket.userGroupId!, workspaceId, ticket.id, queueScore(ticket), context);
+    groupIds.add(ticket.userGroupId!);
+    queued++;
+  }
+  for (const groupId of groupIds) requestGroupDrain(groupId, workspaceId, 'queue rebuilt');
+  return queued;
+}
+
 export async function rebuildAutoAssignQueues(): Promise<boolean> {
   const client = redisService.getClient();
   if (await client.exists(REBUILT_KEY)) return false;
@@ -169,27 +196,7 @@ export async function rebuildAutoAssignQueues(): Promise<boolean> {
     const since = new Date(Date.now() - REBUILD_WINDOW_MS);
     const context = JSON.stringify({ source: 'Auto-assign retry', sourceChannelId: null, enqueuedAt: null });
     const workspaceIds = await listWorkspaceIds();
-    const counts = await forEachWorkspace(
-      ['Ticket', 'Board'],
-      'auto-assign rebuild: the queue keys are gone from Redis, so waiting tickets are put back from the database',
-      'assignment-drain',
-      async (workspaceId) => {
-        const tickets = await prisma.ticket.findMany({
-          where: { ...WAITING_TICKET, statusV2: { in: QUEUED_STATUSES }, userGroupId: { not: null }, createdAt: { gte: since } },
-          select: { id: true, userGroupId: true, priority: true, createdAt: true, board: { select: { metadata: true } } },
-        });
-        const groupIds = new Set<string>();
-        let queued = 0;
-        for (const ticket of tickets) {
-          if (boardUsesRoleSlots(ticket.board.metadata)) continue;
-          await writeQueueEntry(ticket.userGroupId!, workspaceId, ticket.id, queueScore(ticket), context);
-          groupIds.add(ticket.userGroupId!);
-          queued++;
-        }
-        for (const groupId of groupIds) requestGroupDrain(groupId, workspaceId, 'queue rebuilt');
-        return queued;
-      },
-    );
+    const counts = await rebuildAutoAssignQueueInEveryWorkspace(since, context);
     if (counts.length === workspaceIds.length) await client.set(REBUILT_KEY, String(Date.now()));
     logger.warn(
       `${TAG} Auto-assign queue keys were missing; rebuilt them from the database (${counts.reduce((sum, n) => sum + n, 0)} waiting tickets from the last 7 days, ${workspaceIds.length - counts.length} workspaces failed)`,

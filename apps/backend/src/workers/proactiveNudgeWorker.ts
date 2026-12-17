@@ -1,10 +1,9 @@
 import Bull from 'bull';
 import { logger } from '@/utils/logger';
-import { nudgeEvaluationEngine } from '@/nudges/engine';
 import { registerAllNudgeDefinitions } from '@/nudges/definitions';
 import { redisService } from '@/services/redisService';
 import type { ActivityEventNudgePayload } from '@/nudges/types';
-import { inWorkspace } from '@/bypassAcl/base';
+import { evaluateActivityEventNudgeInWorkspace } from '@/bypassAcl/workerServices';
 import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 import { db } from '@/database/client';
 
@@ -117,12 +116,7 @@ class ProactiveNudgeWorker {
         logger.warn('[ProactiveNudgeWorker] User not found, skipping', { userId: data.userId });
         return;
       }
-      await inWorkspace(
-        ['User', 'UserActivityEvent'],
-        'proactive nudge: evaluate one activity event, in the user\'s workspace',
-        { userId: data.userId, workspaceId },
-        async () => await nudgeEvaluationEngine.evaluateActivityEvent(payload),
-      );
+      await evaluateActivityEventNudgeInWorkspace(data.userId, workspaceId, payload);
     } catch (error) {
       logger.error('[ProactiveNudgeWorker] Job failed', {
         eventCategory: data.eventCategory,

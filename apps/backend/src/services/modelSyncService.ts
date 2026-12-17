@@ -3,7 +3,7 @@ import { db } from '@/database/client';
 import { config } from '@/config/env';
 import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
 import { OrgLLMServiceAccountPurpose } from '@xyne/shared';
-import { asService } from '@/bypassAcl/base';
+import { syncLiteLLMModelsInDefaultWorkspace } from '@/bypassAcl/serviceLayerServices';
 
 const EXCLUDED_MODEL_PATTERNS = /^(claude|gemini)/i;
 
@@ -14,16 +14,10 @@ class ModelSyncService {
 
   /** Runs in the default workspace: the synced models and their credential both live there. */
   async syncWithLiteLLM(): Promise<void> {
-    await asService(
-      ['Model', 'OrgLLMServiceAccountCredential'],
-      'model sync: replace the LiteLLM-hosted models of the default workspace',
-      'model-sync',
-      config.defaultWorkspaceId,
-      async () => await this.syncInDefaultWorkspace(),
-    );
+    await syncLiteLLMModelsInDefaultWorkspace();
   }
 
-  private async syncInDefaultWorkspace(): Promise<void> {
+  async syncInDefaultWorkspace(): Promise<void> {
     if (!this.isLiteLLMConfigured()) {
       logger.info(
         'Skipping LiteLLM model sync: LITELLM_API_KEY / LITELLM_BASE_URL not configured',

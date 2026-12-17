@@ -54,7 +54,7 @@ function logAdminDenial(
 
 // The panel acts on calls the caller may not be on (SCRIBE:ADMIN sees the whole workspace), so the
 // whole area runs workspace-scoped: `workspaceScoped: true` on its group in api/routes.ts, as the
-// Express router's router.use(inWorkspaceRoute(...)) did.
+// Express router's workspace-scope middleware did (see typedRouteWorkspaceScope in bypassAcl/appCoreServices.ts).
 
 /**
  * /api/calls/admin — the calls admin panel. Workspace-scoped, so the per-user call ACL

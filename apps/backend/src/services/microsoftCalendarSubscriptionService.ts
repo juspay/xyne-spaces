@@ -11,7 +11,7 @@
  */
 
 import { logger } from '@/utils/logger';
-import { asService } from '@/bypassAcl/base';
+import { findMicrosoftCalendarSubscriptionInWorkspace } from '@/bypassAcl/serviceLayerServices';
 import { findWorkspacesWhere } from '@/bypassAcl/tenantUtils';
 import { AuthProvider } from '@xyne/shared';
 import { repositories } from '@/database/repositories';
@@ -268,14 +268,7 @@ export class MicrosoftCalendarSubscriptionService {
 
   /** The subscription row, read as the service in the workspace found by findWorkspaceByMsSubscriptionId. */
   static async findSubscriptionByMsSubscriptionId(msSubscriptionId: string, workspaceId: string) {
-    return await asService(
-      ['ExternalSource'],
-      'microsoft calendar push: read the subscription in its workspace',
-      'microsoft-calendar-webhook',
-      workspaceId,
-      async () =>
-        await repositories.externalSources.findCalendarSourceByExternalIdentifier(msSubscriptionId),
-    );
+    return await findMicrosoftCalendarSubscriptionInWorkspace(msSubscriptionId, workspaceId);
   }
 }
 

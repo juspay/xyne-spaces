@@ -2,16 +2,13 @@
  * Typed routes (integrations/routes/social-media/instagram.ts before): no req/res, same answers.
 
  */
-import { Prisma } from '@prisma/client';
 import { ChannelType } from '@xyne/shared';
 import { api } from '@xyne/spec';
 import { db } from '@/database/client';
-import { createMetaDeskTx, addMetaSourcesToChannelTx } from '@/bypassAcl/transactions/metaDesk';
-import { decrypt, encrypt } from '@/services/encryptionService';
-import { getBackendUrl, getFrontendUrl, type UrlRequest } from '@/utils/publicUrls';
+import { decrypt } from '@/services/encryptionService';
+import { getBackendUrl, type UrlRequest } from '@/utils/publicUrls';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
-import { buildSupportPath, postOAuthRedirect } from '@/integrations/routes/urlHelpers';
 import { ExternalSourcePlatform } from '@/integrations/core/types';
 import { META_MESSAGING_PLATFORMS } from '@/integrations/social-media/constants';
 import { metaGraphClient } from '@/integrations/adapters/social-media/instagram/metaGraphClient';
@@ -19,11 +16,11 @@ import { instagramOAuthStateService } from '@/integrations/adapters/social-media
 import type { InstagramCredentials } from '@/integrations/adapters/social-media/instagram/types';
 import { authorizeSocialMediaManager, canAccessSocialMediaChannel } from '@/integrations/routes/social-media/access';
 import { oauthDeskStartSchema, parseOAuthPlatform, validateOAuthDeskSetup } from '@/integrations/routes/social-media/deskSetup';
-import { disconnectDeskSourceBySystem } from '@/integrations/core/deskSourceDisconnect';
-import { ContractError, type ControllerFn, controller, redirect } from '@/framework/api';
+import { ContractError, controller } from '@/framework/api';
 import { html } from '@/framework/api';
-import { asService, inWorkspace } from '@/bypassAcl/base';
+import { deactivateInstagramUserSourcesInWorkspace, findActiveInstagramSourcesByIgUser, handleInstagramOAuthCallbackInStateWorkspace } from '@/bypassAcl/apiRouteServices';
 import { findWorkspacesWhere } from '@/bypassAcl/tenantUtils';
+
 
 const TAG = '[InstagramRoutes]';
 
@@ -31,24 +28,6 @@ const IG_AUTH_BASE = 'https://www.instagram.com';
 
 function callbackUri(req: UrlRequest): string {
   return config.META_IG_REDIRECT_URI || `${getBackendUrl(req)}/api/integrations/social-media/instagram/oauth/callback`;
-}
-
-function redirectToDesk(
-  req: UrlRequest,
-  params: {
-    workspaceId?: string;
-    channelId?: string;
-    platform?: 'web' | 'electron';
-    error?: string;
-  },
-) {
-  const query = new URLSearchParams(
-    params.error
-      ? { socialMediaError: params.error, socialMediaProvider: 'instagram' }
-      : { socialMediaOAuth: 'success', socialMediaProvider: 'instagram' },
-  );
-  const path = buildSupportPath(params.workspaceId, params.channelId, query);
-  return redirect(postOAuthRedirect(getFrontendUrl(req), path, params.platform ?? 'web'));
 }
 
 // POST /instagram/oauth/start
@@ -224,282 +203,8 @@ export const addInstagramAccount = controller(api.integrations.socialMedia.insta
 
 // GET /instagram/oauth/callback
 // Instagram redirects here after user grants permissions
-const oauthCallbackInScope: ControllerFn<typeof api.integrations.socialMedia.instagramOAuthCallback, Record<never, never>> = async (input) => {
-    const stateKey = typeof input.query.state === 'string' ? input.query.state : '';
-    const code = typeof input.query.code === 'string' ? input.query.code : '';
-    const errorParam = typeof input.query.error === 'string' ? input.query.error : '';
+export const oauthCallback = controller(api.integrations.socialMedia.instagramOAuthCallback, async (input) => await handleInstagramOAuthCallbackInStateWorkspace(input));
 
-    const state = await instagramOAuthStateService.consume(stateKey);
-    if (!state) {
-      // Redirect with error instead of a blank 400 page so the UI can show a proper message.
-      return redirectToDesk(input, { error: 'instagram_invalid_state' });
-    }
-
-    // CSRF guard: if this request carries a session user, verify it's the same person who
-    // started the OAuth flow. Prevents an attacker from tricking a victim into completing
-    // an OAuth flow that attaches their IG account to the attacker's workspace.
-    if (input.user && input.user.id !== state.userId) {
-      logger.warn(`${TAG} OAuth callback rejected — session user doesn't match state initiator`, {
-        sessionUserId: input.user.id,
-        stateUserId: state.userId,
-      });
-      return redirectToDesk(input, {
-        workspaceId: state.workspaceId,
-        channelId: state.channelId,
-        platform: state.platform,
-        error: 'instagram_auth_denied',
-      });
-    }
-
-    if (!code && !errorParam) {
-      return redirectToDesk(input, {
-        workspaceId: state.workspaceId,
-        channelId: state.channelId,
-        platform: state.platform,
-        error: 'instagram_connection_failed',
-      });
-    }
-
-    if (errorParam) {
-      logger.warn(`${TAG} User denied Instagram OAuth`, { error: errorParam });
-      return redirectToDesk(input, {
-        workspaceId: state.workspaceId,
-        channelId: state.channelId,
-        platform: state.platform,
-        error: 'instagram_auth_denied',
-      });
-    }
-
-    try {
-      // Exchange code for short-lived IG User token (1 hour)
-      const shortLived = await metaGraphClient.exchangeCodeForToken(
-        code,
-        callbackUri(input),
-        state.codeVerifier,
-      );
-
-      // Exchange short-lived for long-lived IG User token (60 days)
-      const longLived = await metaGraphClient.getLongLivedToken(shortLived.access_token);
-      const expiresAt = Date.now() + longLived.expires_in * 1000;
-
-      // Fetch IGSID + username.
-      // igUserId = igsid = `id` from GET /me (app-scoped). This is what we store and what
-      // webhook entry.id should match for the subscription created by subscribeToWebhook.
-      const { igUserId, igsid, username: igUsername } = await metaGraphClient.getMe(longLived.access_token);
-      logger.info(`${TAG} OAuth callback: connected Instagram account @${igUsername}`, { igUserId, igsid });
-
-      const credentials: InstagramCredentials = {
-        accessToken: longLived.access_token,
-        igUserId,  // IGSID (= igsid) — source name, externalIdentifier, B2 filter, API calls
-        igsid,
-        username: igUsername,
-        expiresAt,
-      };
-      const encryptedCredentials = encrypt(JSON.stringify(credentials));
-      const sourceName = `instagram-${igUserId}`;
-      const metaSource = {
-        name: sourceName,
-        displayName: igUsername,
-        externalIdentifier: igUserId,
-        encryptedCredentials,
-      };
-
-      // Revalidate that the user who initiated OAuth still belongs to the workspace.
-      // The state was consumed from Redis (10-min TTL) — in that window the user
-      // could have been removed. Without this check, stale state creates DB rows
-      // (channel, channelParticipant, emailChannelPreference) owned by a ghost userId.
-      const initiatingUser = await db.user.findFirst({
-        where: { id: state.userId, workspaceId: state.workspaceId, leftAt: null },
-        select: { id: true },
-      });
-      if (!initiatingUser) {
-        logger.warn(`${TAG} OAuth callback rejected — initiating user no longer in workspace`, {
-          userId: state.userId,
-          workspaceId: state.workspaceId,
-        });
-        return redirectToDesk(input, {
-          workspaceId: state.workspaceId,
-          platform: state.platform,
-          error: 'instagram_user_removed',
-        });
-      }
-
-      // ── Reconnect: validate account match BEFORE any side effects ───────────
-      // Check mismatch here so subscribeToWebhook is never called for a wrong account.
-      if (state.mode === 'reconnect' && state.channelId) {
-        if (state.expectedIgUserId && state.expectedIgUserId !== igUserId) {
-          logger.warn(`${TAG} Reconnect rejected: account mismatch. Expected=${state.expectedIgUserId}, got igUserId=${igUserId}`);
-          const storedSource = await db.externalSource.findFirst({
-            where: { channelId: state.channelId, workspaceId: state.workspaceId, sourceType: ExternalSourcePlatform.INSTAGRAM },
-            select: { displayName: true },
-          });
-          const expectedHandle = storedSource?.displayName ? `@${storedSource.displayName}` : 'the original account';
-          return redirectToDesk(input, {
-            workspaceId: state.workspaceId,
-            channelId: state.channelId,
-            platform: state.platform,
-            error: `instagram_account_mismatch:${expectedHandle}`,
-          });
-        }
-      }
-
-      // Subscribe to webhooks so Meta delivers DMs to our endpoint.
-      // subscribeToWebhook uses igsid (app-scoped) — the only ID accepted by POST /{id}/subscribed_apps.
-      // Non-fatal — we still complete OAuth — but log at error so failures are visible.
-      try {
-        await metaGraphClient.subscribeToWebhook(longLived.access_token, igsid);
-        logger.info(`${TAG} Webhook subscription verified`, { igsid, igUserId });
-      } catch (webhookErr) {
-        if (webhookErr instanceof ContractError) throw webhookErr;
-        logger.error(
-          `${TAG} Webhook subscription FAILED for igsid=${igsid} — DMs will not create tickets until re-connected`,
-          { error: webhookErr },
-        );
-      }
-
-      // ── Reconnect: update credentials on the existing source ──────────────
-      if (state.mode === 'reconnect' && state.channelId) {
-        if (state.sourceId) {
-          // Per-source reconnect: update only the specific ExternalSource row.
-          // updateMany would affect ALL Instagram sources on the channel and trigger a
-          // P2002 unique constraint violation on `name` for multi-account channels.
-          await db.externalSource.update({
-            where: { id: state.sourceId },
-            data: {
-              credentials: encryptedCredentials,
-              externalIdentifier: igUserId,
-              name: sourceName,
-              displayName: igUsername || undefined,
-              isActive: true,
-            },
-          });
-        } else {
-          // Legacy channel-level reconnect (single-account channels only).
-          const updated = await db.externalSource.updateMany({
-            where: {
-              channelId: state.channelId,
-              workspaceId: state.workspaceId,
-              sourceType: ExternalSourcePlatform.INSTAGRAM,
-            },
-            data: {
-              credentials: encryptedCredentials,
-              externalIdentifier: igUserId,
-              name: sourceName,
-              displayName: igUsername || undefined,
-              isActive: true,
-            },
-          });
-          // The source was deleted or moved to another desk while the user was logging in.
-          if (updated.count === 0) {
-            return redirectToDesk(input, {
-              workspaceId: state.workspaceId,
-              channelId: state.channelId,
-              platform: state.platform,
-              error: 'instagram_connection_failed',
-            });
-          }
-        }
-        return redirectToDesk(input, {
-          workspaceId: state.workspaceId,
-          channelId: state.channelId,
-          platform: state.platform,
-        });
-      }
-
-      // ── Add-account: connect a second IG account to the existing channel ──
-      if (state.mode === 'add-account' && state.channelId) {
-        const existingSource = await db.externalSource.findFirst({
-          where: {
-            workspaceId: state.workspaceId,
-            sourceType: ExternalSourcePlatform.INSTAGRAM,
-            externalIdentifier: igUserId,
-          },
-          select: { id: true },
-        });
-        if (existingSource) {
-          return redirectToDesk(input, {
-            workspaceId: state.workspaceId,
-            channelId: state.channelId,
-            platform: state.platform,
-            error: 'instagram_account_already_connected',
-          });
-        }
-        await addMetaSourcesToChannelTx(
-          state.channelId,
-          state.workspaceId,
-          state.userId,
-          state.boardId,
-          ExternalSourcePlatform.INSTAGRAM,
-          [metaSource],
-        );
-        return redirectToDesk(input, {
-          workspaceId: state.workspaceId,
-          channelId: state.channelId,
-          platform: state.platform,
-        });
-      }
-
-      // ── New connection: check for duplicates then create channel + source ──
-      const existingSource = await db.externalSource.findFirst({
-        where: {
-          workspaceId: state.workspaceId,
-          sourceType: ExternalSourcePlatform.INSTAGRAM,
-          externalIdentifier: igUserId,
-        },
-        select: { id: true },
-      });
-      if (existingSource) {
-        return redirectToDesk(input, {
-          workspaceId: state.workspaceId,
-          channelId: state.channelId,
-          platform: state.platform,
-          error: 'instagram_account_already_connected',
-        });
-      }
-
-      const result = await createMetaDeskTx(state, ExternalSourcePlatform.INSTAGRAM, [metaSource], new Date());
-
-      return redirectToDesk(input, {
-        workspaceId: state.workspaceId,
-        channelId: result.channelId,
-        platform: state.platform,
-      });
-    } catch (error) {
-      if (error instanceof ContractError) throw error;
-      // P2002 on externalSource.name means another workspace already connected this IG account.
-      // The name column is globally unique (`instagram-{igUserId}`), not workspace-scoped.
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-        logger.warn(`${TAG} Instagram account already connected in another workspace`, {
-          target: error.meta?.target,
-        });
-        return redirectToDesk(input, {
-          workspaceId: state.workspaceId,
-          channelId: state.channelId,
-          platform: state.platform,
-          error: 'instagram_account_already_connected',
-        });
-      }
-      logger.error(`${TAG} Instagram OAuth callback failed`, { error });
-      return redirectToDesk(input, {
-        workspaceId: state.workspaceId,
-        channelId: state.channelId,
-        platform: state.platform,
-        error: 'instagram_connection_failed',
-      });
-    }
-};
-
-/** Runs the callback in the workspace, and as the user, that started it (both stored in the OAuth state). */
-export const oauthCallback = controller(api.integrations.socialMedia.instagramOAuthCallback, async (input, reply) => {
-  const stateKey = typeof input.query.state === 'string' ? input.query.state : '';
-  const state = stateKey ? await instagramOAuthStateService.peek(stateKey) : null;
-  return inWorkspace(
-    ['ExternalSource', 'Channel', 'ChannelParticipant'],
-    'instagram oauth callback: connect the account, in the workspace that started it',
-    state ? { userId: state.userId, workspaceId: state.workspaceId } : null,
-    async () => await oauthCallbackInScope(input, reply),
-  );
-});
 
 // GET /instagram/data-deletion-status?code=... (also served as /facebook/data-deletion-status)
 // Public page Meta's App Review will load after POSTing to /instagram/data-deletion.
@@ -715,15 +420,7 @@ export const handleInstagramDataDeletion = controller(api.integrations.socialMed
         // externalIdentifier stores igUserId directly (set at channel creation) — no decryption needed.
         // Nothing ties the request to a tenant, so the lookup runs one workspace at a time, and the
         // work for what it finds runs as the service in that workspace.
-        const findActive = async () =>
-          await db.externalSource.findMany({
-            where: {
-              sourceType: ExternalSourcePlatform.INSTAGRAM,
-              externalIdentifier: igUserId,
-              isActive: true,
-            },
-            select: { id: true },
-          });
+        const findActive = async () => await findActiveInstagramSourcesByIgUser(igUserId);
         const workspaceIds = await findWorkspacesWhere(
           ['ExternalSource'],
           'instagram data deletion: find the workspaces holding this Instagram user',
@@ -733,18 +430,7 @@ export const handleInstagramDataDeletion = controller(api.integrations.socialMed
         // One at a time, so only a source this request actually flipped is notified about.
         let deactivated = 0;
         for (const matchedWorkspaceId of workspaceIds) {
-          await asService(
-            ['ExternalSource'],
-            'instagram data deletion: deactivate this Instagram user\'s sources in the workspace',
-            'instagram-data-deletion',
-            matchedWorkspaceId,
-            async () => {
-              const active = await findActive();
-              for (const { id } of active) {
-                if (await disconnectDeskSourceBySystem(id, { clearCredentials: true })) deactivated++;
-              }
-            },
-          );
+          deactivated += await deactivateInstagramUserSourcesInWorkspace(matchedWorkspaceId, igUserId);
         }
         logger.info(`${TAG} Deactivated ${deactivated} source(s) for igUserId=${igUserId}`);
       }

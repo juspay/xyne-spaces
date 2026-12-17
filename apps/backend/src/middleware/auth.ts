@@ -6,8 +6,7 @@ import { jwtService, type JwtPayload } from '../services/jwtService';
 import { workspaceTokenCookieName, LAST_WORKSPACE_COOKIE } from '../services/accessTokenService';
 import { authSessionService } from '../services/authSessionService';
 import { bearerToken, isSessionJwt } from './bearerToken';
-import { db } from '@/database/client';
-import { inWorkspace } from '@/bypassAcl/base';
+import { loadTokenUserAndOrgMemberData } from '@/bypassAcl/appCoreServices';
 import '../types/express';
 import { config } from '@/config/env';
 import {
@@ -142,33 +141,7 @@ export class AuthMiddleware {
       }
 
       // The token is verified: scope the lookups to the workspace it was issued for.
-      const [user, orgMember] = await inWorkspace(
-        ['User', 'OrgMember'],
-        'auth: load the token\'s user and org member, scoped to the token\'s workspace',
-        { userId: payload.sub, workspaceId: payload.workspaceId },
-        async () => await Promise.all([
-        db.user.findUnique({
-          where: { id: payload.sub },
-          select: {
-            id: true,
-            role: true,
-            email: true,
-            name: true,
-            displayName: true,
-            status: true,
-            leftAt: true,
-            workspaceId: true,
-            orgMemberId: true,
-            providerUserId: true,
-            authProvider: true,
-          },
-        }),
-        db.orgMember.findUnique({
-          where: { memberId: payload.memberId },
-          select: { role: true, leftAt: true },
-        }),
-      ]),
-      );
+      const [user, orgMember] = await loadTokenUserAndOrgMemberData(payload.sub, payload.workspaceId, payload.memberId);
 
       if (!user || !orgMember || user.workspaceId !== payload.workspaceId || user.orgMemberId !== payload.memberId) {
         logger.warn(`${logPrefix} Token valid, but user or org member not found`, { tokenPreview, tokenSub: payload.sub });

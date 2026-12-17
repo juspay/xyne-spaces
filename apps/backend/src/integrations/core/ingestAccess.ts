@@ -14,17 +14,12 @@ import type { Response } from 'express';
 import type { ExternalSource } from '@prisma/client';
 import { config } from '@/config/env';
 import type { AccessCheck } from '@/framework/api';
-import { ExternalSourcePlatform, type ExternalSourceAdapter } from './types';
+import type { ExternalSourceAdapter } from './types';
 import { adapterRegistry } from './adapterRegistry';
 import { isMetaMessagingPlatform } from '../social-media/constants';
-import { facebookPageIdsInPayload } from '../adapters/social-media/facebook/flow';
 import { logger } from '../../utils/logger';
-import { ExternalSourceRepository } from '../../database/repositories/externalSourceRepository';
-import { findWorkspacesWhere } from '@/bypassAcl/tenantUtils';
-import { asService, type TableName } from '@/bypassAcl/base';
+import { resolveIngestSourceForPayload, backfillExternalSourceCredentials } from '@/bypassAcl/serviceLayerServices';
 import { decrypt, encrypt } from '../../services/encryptionService';
-
-const externalSourceRepository = new ExternalSourceRepository();
 
 /**
  * An answer the controller sends as it is: JSON (`res.json`), or `res.send` (with `type` as the
@@ -119,82 +114,8 @@ export function ingestSourceAuth(): AccessCheck<IngestAccess> {
           return { ok: false, answer: { status: testPayloadResult.response.status, json: testPayloadResult.response.body } };
         }
       }
-      let resolvedSourceName = sourceName;
-      // The chain of lookups, run once per workspace to find the one that has the source, then once
-      // in that workspace for the source itself.
-      const resolve = async (): Promise<ExternalSource | null> => {
-        resolvedSourceName = adapter.getSourceNameFromDB?.(payload) || sourceName;
-        logger.info('[authenticate] Resolving source', { resolvedSourceName, routeSourceName: sourceName });
-
-        let source: ExternalSource | null = await externalSourceRepository.findByName(resolvedSourceName);
-
-        // Instagram fallback: if name lookup failed, try matching by externalIdentifier.
-        if (!source && resolvedSourceName.startsWith('instagram-')) {
-          const webhookEntryId = resolvedSourceName.replace('instagram-', '');
-          source = await externalSourceRepository.findInstagramByExternalIdentifier(webhookEntryId);
-          if (source) {
-            logger.info('[authenticate] Found Instagram source via externalIdentifier fallback', {
-              webhookEntryId,
-              foundSourceName: source.name,
-            });
-          } else {
-            logger.warn('[authenticate] Instagram source not found by externalIdentifier', {
-              incomingEntryId: webhookEntryId,
-            });
-          }
-        }
-
-        // Meta batches several Pages into one POST. If the first Page is unknown or disconnected,
-        // authenticate against any connected Page in the batch so the route can still ingest the rest.
-        if (!source?.isActive && adapter.name === ExternalSourcePlatform.FACEBOOK) {
-          for (const pageId of facebookPageIdsInPayload(payload)) {
-            const candidate = await externalSourceRepository.findByName(`facebook-${pageId}`);
-            if (candidate?.isActive) {
-              source = candidate;
-              resolvedSourceName = candidate.name;
-              break;
-            }
-          }
-        }
-
-        if (!source && sourceName === 'google') {
-          let emailAddress: string | undefined;
-          try {
-            const message = payload?.message;
-            const encodedData = typeof message?.data === 'string' ? message.data : '';
-            if (encodedData) {
-              const decoded = Buffer.from(encodedData, 'base64').toString('utf-8');
-              emailAddress = (JSON.parse(decoded) as { emailAddress?: string }).emailAddress;
-            }
-          } catch (error) {
-            logger.warn('Failed Google source fallback by display email', {
-              error: error instanceof Error ? error.message : String(error),
-            });
-          }
-          // Outside the try above: a genuine lookup failure must propagate to the outer catch (500, so Pub/Sub retries) instead of being swallowed here.
-          if (emailAddress) {
-            source = await externalSourceRepository.findGoogleSourceByDisplayEmail(emailAddress);
-          }
-        }
-        return source;
-      };
-
-      const sourceTables: TableName[] = ['ExternalSource'];
-      const [workspaceId] = await findWorkspacesWhere(
-        sourceTables,
-        'external source ingest: find the source the payload names, one workspace at a time',
-        'external-source-ingest',
-        async () => await resolve(),
-      );
-      const source = workspaceId
-        ? await asService(
-            sourceTables,
-            'external source ingest: the source the payload names, in its workspace',
-            'external-source-ingest',
-            workspaceId,
-            async () => await resolve(),
-          )
-        : null;
+      // Found one workspace at a time, then read once in the workspace that has it.
+      const { source, resolvedSourceName } = await resolveIngestSourceForPayload(sourceName, payload);
 
       if (!source) {
         logger.warn(`Sync request received for unknown source: ${resolvedSourceName} (route: ${sourceName})`);
@@ -255,10 +176,7 @@ export function ingestSourceAuth(): AccessCheck<IngestAccess> {
           if (!credentials.clientState) {
             credentials.clientState = observedClientState;
             const encryptedCredentials = encrypt(JSON.stringify(credentials));
-            await asService(['ExternalSource'], 'external source ingest: backfill the clientState on the source it found, in its workspace', 'external-source-ingest', source.workspaceId, async () =>
-              await externalSourceRepository.update(source.id, {
-                credentials: encryptedCredentials,
-              }));
+            await backfillExternalSourceCredentials(source.id, source.workspaceId, encryptedCredentials);
             source.credentials = encryptedCredentials;
             logger.info(`Backfilled Microsoft clientState for source: ${resolvedSourceName}`);
           }

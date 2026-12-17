@@ -25,7 +25,7 @@ import { getFrontendUrl, getBackendUrl, type UrlRequest } from '@/utils/publicUr
 import { getAuthCallbackTx } from '@/bypassAcl/transactions/googleAuth';
 import { config } from '@/config/env';
 import { ContractError, type ControllerFn, controller, redirect } from '@/framework/api';
-import { inWorkspace } from '@/bypassAcl/base';
+import { runGoogleAuthCallbackInWorkspace } from '@/bypassAcl/serviceLayerServices';
 
 const TAG = '[GoogleAuth]';
 
@@ -619,7 +619,7 @@ export const connectRecordingDocInit = controller(api.integrations.google.connec
 // validate workspace ownership before generating OAuth URLs.
 
 // GET /api/integrations/google/auth/callback
-const authCallbackInScope: ControllerFn<typeof api.integrations.google.authCallback, Record<never, never>> = async (input) => {
+export const authCallbackInScope: ControllerFn<typeof api.integrations.google.authCallback, Record<never, never>> = async (input) => {
   const frontendUrl = getFrontendUrl(input);
   const { code, state, error } = input.query;
   const stateData = state ? await getOAuthState(state as string) : null;
@@ -1181,12 +1181,7 @@ export const authCallback = controller(api.integrations.google.authCallback, asy
   const workspaceId = stateData?.workspaceId ?? stateData?.channelData?.workspaceId;
   const userId = stateData?.userId ?? stateData?.channelData?.userId;
   const scope = userId && workspaceId ? { userId, workspaceId } : null;
-  return inWorkspace(
-    ['ExternalSource', 'Channel', 'User', 'ChannelParticipant'],
-    'google integration oauth callback: connect the account, in the workspace that started it',
-    scope,
-    async () => await authCallbackInScope(input, reply),
-  );
+  return runGoogleAuthCallbackInWorkspace(scope, input, reply);
 });
 
 
