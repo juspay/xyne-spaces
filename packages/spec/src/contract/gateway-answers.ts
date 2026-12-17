@@ -113,6 +113,8 @@ export const GATEWAY_ANSWERS = {
   ticketBoard: aiAnswer('/internal/gateway-answers/ticket-board', { chosenId: derive.chosenId }),
   /** AI tag generation: the picked category and tag names; each reason is stored sealed (compose replyJsonText). */
   tags: aiAnswer('/internal/gateway-answers/tags', { tagPicks: derive.tagPicks }),
+  /** A ticket title and type: the type as a fact; the title is sealed (compose replyJsonText). */
+  ticketTitle: aiAnswer('/internal/gateway-answers/ticket-title', { ticketTitleReply: derive.ticketTitleReply }),
 } as const;
 
 export type GatewayAnswerName = keyof typeof GATEWAY_ANSWERS;

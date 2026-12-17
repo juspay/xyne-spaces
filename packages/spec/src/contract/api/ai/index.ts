@@ -19,7 +19,8 @@ export const ai = route('/ai', {
         .min(5, 'Description must be at least 5 characters'),
       maxLength: z.number().int().positive().optional(),
     }),
-    response: z.object({ title: z.string(), ticketType: z.string() }),
+    // The title is sealed: the backend never reads it; it goes out re-encrypted for the caller.
+    response: z.object({ title: unreadableString(), ticketType: z.string() }),
   },
   /** The desk composer's rewrite: `query` is the whole prompt, built by the dashboard. */
   rewriteEmail: {

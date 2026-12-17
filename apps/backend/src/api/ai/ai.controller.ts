@@ -11,8 +11,11 @@ const invalidRequest = (issues: z.core.$ZodIssue[]) => new ContractError(400, { 
 
 /** POST /ai/generate-title: a ticket title and type from its description. */
 export const generateTicketTitle = controller(api.ai.generateTitle, { invalidRequest }, async ({ body, user }) => {
+  // The title is sealed under the login's workspace; the answer step re-encrypts it for the caller.
+  const workspaceId = user?.workspaceId;
+  if (!workspaceId) throw new ContractError(401, { error: 'User not authenticated' });
   try {
-    const result = await generateTitle({ description: body.description, maxLength: body.maxLength ?? 100 }, { userId: user?.id });
+    const result = await generateTitle({ description: body.description, maxLength: body.maxLength ?? 100 }, { userId: user.id, workspaceId });
     return { title: result.title, ticketType: result.ticketType };
   } catch (error) {
     logger.error('[AI] generate-title failed', { error: error instanceof Error ? error.message : error });
