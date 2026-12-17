@@ -125,7 +125,7 @@ export class MobilePushChannel {
         ...(payload.preview && job.workspaceLogin
           ? { encryptedPreview: { value: openForClient(payload.preview), workspaceId: job.workspaceLogin.workspaceId } }
           : {}),
-      }, platform, appVersion);
+      }, platform, appVersion, userId);
 
       if (isIncomingCall) {
         getCallNotifications().add(1, { deliveryType: 'fcm', platform, status: 'sent' });
@@ -195,6 +195,8 @@ export class MobilePushChannel {
   }
 
   private extractErrorCode(error: any): string {
+    // Through the egress gateway: the code, read as a fact (fcmErrorCodeOf in fcmService).
+    if (typeof error.errorCode === 'string') return error.errorCode;
     if (error.responseBody) {
       try {
         const parsed = JSON.parse(error.responseBody);

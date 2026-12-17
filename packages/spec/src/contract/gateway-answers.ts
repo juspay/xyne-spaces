@@ -78,6 +78,27 @@ export const GATEWAY_ANSWERS = {
       sourceToDerived: { uploadUrl: { httpsUrl: derive.httpsUrl } },
     }),
   },
+  /**
+   * FCM `messages:send` refused (`{ error: { status, details: [{ errorCode }] } }`): the error codes,
+   * which tell a dead device token (UNREGISTERED, NOT_FOUND) from the rest. The message is not read.
+   */
+  fcmSendError: {
+    path: '/internal/gateway-answers/fcm-send-error',
+    contract: defineRequestContract({
+      schema: z.object({
+        error: z
+          .object({
+            status: unreadableString().optional(),
+            details: z.array(z.object({ errorCode: unreadableString().optional() })).optional(),
+          })
+          .optional(),
+      }),
+      sourceToDerived: {
+        'error.status': { externalId: derive.externalId },
+        'error.details[].errorCode': { externalId: derive.externalId },
+      },
+    }),
+  },
   /** An external bot's streamed (SSE) reply, as one text: stored sealed, its message built by compose (botStreamText). */
   botStreamReply: {
     path: '/internal/gateway-answers/bot-stream-reply',
