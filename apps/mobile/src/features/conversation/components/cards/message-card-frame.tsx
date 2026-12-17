@@ -8,12 +8,18 @@ import {
   type ViewStyle,
 } from 'react-native';
 
+import { cn } from '@/src/utils/cn';
+
 import { MESSAGE_CARD_FRAME_PADDING } from '../../constants/message-rows';
 import { LONG_PRESS_DELAY_MS, PRESSED_OPACITY } from '../../constants/interaction';
 
 type MessageCardFrameProps = Pick<
   PressableProps,
-  'accessibilityRole' | 'accessibilityLabel' | 'accessibilityHint'
+  | 'accessibilityRole'
+  | 'accessibilityLabel'
+  | 'accessibilityHint'
+  | 'accessibilityActions'
+  | 'onAccessibilityAction'
 > & {
   /** The grey frame's corner. */
   radius: number;
@@ -25,8 +31,12 @@ type MessageCardFrameProps = Pick<
   onPress?: (() => void) | undefined;
   /** Passed with `onPress`, so the card's own pressable does not swallow the row's hold. */
   onLongPress?: (() => void) | undefined;
+  /** Drawn on the frame above the panel (a bookmark's kind and place). */
+  header?: ReactNode;
   /** Drawn on the frame under the panel (the plan's note). */
   footer?: ReactNode;
+  /** The frame's fill; the surface by default. */
+  frameClassName?: string | undefined;
   children: ReactNode;
 };
 
@@ -41,13 +51,16 @@ export function MessageCardFrame({
   innerStyle,
   onPress,
   onLongPress,
+  header,
   footer,
+  frameClassName = 'bg-spaces-surface',
   children,
   ...accessibility
 }: MessageCardFrameProps): ReactElement {
   const frameStyle: ViewStyle = { borderRadius: radius, padding: MESSAGE_CARD_FRAME_PADDING };
   const panel = (
     <>
+      {header}
       <View
         className='overflow-hidden bg-spaces-background'
         style={[{ borderRadius: innerRadius }, innerStyle]}
@@ -60,7 +73,7 @@ export function MessageCardFrame({
 
   if (!onPress) {
     return (
-      <View className='self-stretch bg-spaces-surface' style={frameStyle}>
+      <View className={cn('self-stretch', frameClassName)} style={frameStyle}>
         {panel}
       </View>
     );
@@ -72,7 +85,7 @@ export function MessageCardFrame({
       onPress={onPress}
       {...(onLongPress ? { onLongPress } : {})}
       delayLongPress={LONG_PRESS_DELAY_MS}
-      className='self-stretch bg-spaces-surface'
+      className={cn('self-stretch', frameClassName)}
       style={({ pressed }: PressableStateCallbackType): ViewStyle =>
         pressed ? { ...frameStyle, opacity: PRESSED_OPACITY } : frameStyle
       }

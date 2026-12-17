@@ -1,7 +1,11 @@
-import { useValue } from '@legendapp/state/react';
+import { useObserveEffect, useValue } from '@legendapp/state/react';
 import type { Observable } from '@legendapp/state';
-import { memo, type ReactElement } from 'react';
-import { Pressable, ScrollView, Text } from 'react-native';
+import { memo, useCallback, useRef, type ComponentType, type ReactElement } from 'react';
+import { Pressable, ScrollView, Text, View, type LayoutChangeEvent } from 'react-native';
+import { useCSSVariable } from 'uniwind';
+
+import { ICON_SIZE, cssVar } from '@/src/design-system';
+import type { GlyphProps } from '@/src/ui/icons';
 
 import { cn } from '@/src/utils/cn';
 import { haptics } from '@/src/utils/haptics';
@@ -14,6 +18,13 @@ export type FilterBarOption<Id extends string> = {
    * the number is the length of the list the user is already looking at.
    */
   readonly showsCount: boolean;
+  /**
+   * A small warning dot after the count, for something in the filter that
+   * needs attention; screen readers hear this text as part of the chip's label.
+   */
+  readonly alert?: string | undefined;
+  /** Drawn before the label, in the label's colour. */
+  readonly icon?: ComponentType<GlyphProps>;
 };
 
 export type FilterBarProps<Id extends string> = {
@@ -60,8 +71,24 @@ type ChipProps = {
   label: string;
   active$: Observable<string>;
   count$: Observable<number> | null;
+  alert: string | undefined;
+  icon: ComponentType<GlyphProps> | undefined;
   onSelect: (id: string) => void;
+  onLayout: (id: string, event: LayoutChangeEvent) => void;
 };
+
+function ChipIcon({
+  icon,
+  isActive,
+}: {
+  icon: ComponentType<GlyphProps>;
+  isActive: boolean;
+}): ReactElement {
+  const Icon = icon;
+  const value = useCSSVariable(cssVar(isActive ? 'foreground' : 'muted'));
+  const color = typeof value === 'string' ? value : 'currentColor';
+  return <Icon size={ICON_SIZE.sm} color={color} />;
+}
 
 /**
  * One chip, subscribed to the comparison rather than to the filter.
@@ -69,23 +96,45 @@ type ChipProps = {
  * `useValue` returns a boolean, so switching chips re-renders the two whose
  * answer changed and leaves the rest alone.
  */
-const Chip = memo(function Chip({ id, label, active$, count$, onSelect }: ChipProps): ReactElement {
+const Chip = memo(function Chip({
+  id,
+  label,
+  active$,
+  count$,
+  alert,
+  icon,
+  onSelect,
+  onLayout,
+}: ChipProps): ReactElement {
   const isActive = useValue(() => active$.get() === id);
+  // Only a chip with an alert reads its count here, so the rest keep their count's own subscription.
+  const alertCount = useValue(() => (alert && count$ ? count$.get() : 0));
+  /*
+   * With an alert, one description for the whole chip ("Reminders, 8,
+   * Overdue"), so the alert is not read apart from it. Without one, the chip
+   * reads its texts as it always has.
+   */
+  const alertLabel = alert
+    ? [label, alertCount ? String(alertCount) : null, alert].filter(Boolean).join(', ')
+    : undefined;
 
   return (
     <Pressable
       accessibilityRole='tab'
       accessibilityState={{ selected: isActive }}
+      {...(alertLabel ? { accessibilityLabel: alertLabel } : {})}
       onPress={() => {
         if (active$.peek() === id) return;
         void haptics.buttonTap();
         onSelect(id);
       }}
+      onLayout={event => onLayout(id, event)}
       className={cn(
         'flex-row items-center gap-1.5 px-3 py-2 rounded-xl',
         isActive ? 'bg-spaces-surface' : '',
       )}
     >
+      {icon ? <ChipIcon icon={icon} isActive={isActive} /> : null}
       <Text
         className={cn(
           'text-body-sm font-spaces-medium',
@@ -95,6 +144,7 @@ const Chip = memo(function Chip({ id, label, active$, count$, onSelect }: ChipPr
         {label}
       </Text>
       {count$ !== null ? <ChipCount count$={count$} isActive={isActive} /> : null}
+      {alert ? <View className='size-1.5 rounded-full bg-spaces-warning' /> : null}
     </Pressable>
   );
 });
@@ -114,14 +164,50 @@ export function FilterBar<Id extends string>({
 }: FilterBarProps<Id>): ReactElement {
   // `Id` is only a label for the caller; the chips treat ids as plain strings.
   const countNodes = counts$ as unknown as Record<string, Observable<number>>;
+  const scrollRef = useRef<ScrollView>(null);
+  const chips = useRef<Record<string, { x: number; width: number }>>({});
+  const viewport = useRef(0);
+  const content = useRef(0);
+  const hasRevealed = useRef(false);
+
+  // As the new tabs do: the chosen chip fully in view, centred where the row allows. Arriving, it is there already.
+  const reveal = useCallback((): void => {
+    const chip = chips.current[active$.peek()];
+    if (chip === undefined || viewport.current === 0 || content.current === 0) return;
+    const centred = chip.x + chip.width / 2 - viewport.current / 2;
+    const x = Math.min(Math.max(centred, 0), Math.max(content.current - viewport.current, 0));
+    scrollRef.current?.scrollTo({ x, animated: hasRevealed.current });
+    hasRevealed.current = true;
+  }, [active$]);
+
+  useObserveEffect(() => active$.get(), reveal);
+
+  const handleChipLayout = useCallback(
+    (id: string, event: LayoutChangeEvent): void => {
+      const { x, width } = event.nativeEvent.layout;
+      chips.current[id] = { x, width };
+      if (id === active$.peek()) reveal();
+    },
+    [active$, reveal],
+  );
 
   return (
     <ScrollView
+      ref={scrollRef}
       horizontal
+      onLayout={event => {
+        viewport.current = event.nativeEvent.layout.width;
+        reveal();
+      }}
+      onContentSizeChange={width => {
+        content.current = width;
+        reveal();
+      }}
       showsHorizontalScrollIndicator={false}
       keyboardShouldPersistTaps='handled'
-      contentContainerStyle={{ gap: 4 }}
-      className='py-3 px-4 bg-spaces-background'
+      // Padded inside the content, so a row too wide for the screen still ends 16 pt short of its edge.
+      contentContainerClassName='gap-1 px-4 py-3'
+      className='bg-spaces-background'
     >
       {filters.map(filter => (
         <Chip
@@ -130,7 +216,10 @@ export function FilterBar<Id extends string>({
           label={filter.label}
           active$={active$ as unknown as Observable<string>}
           count$={filter.showsCount ? (countNodes[filter.id] ?? null) : null}
+          alert={filter.alert}
+          icon={filter.icon}
           onSelect={onSelect as (id: string) => void}
+          onLayout={handleChipLayout}
         />
       ))}
     </ScrollView>

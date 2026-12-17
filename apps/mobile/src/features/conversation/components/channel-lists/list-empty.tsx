@@ -10,13 +10,21 @@ type ListEmptyProps = {
   icon: ComponentType<GlyphProps>;
   title: string;
   body: string;
+  /** Draws the picture around `icon`; the card in a tray by default. */
+  illustration?: ComponentType<{ icon: ComponentType<GlyphProps> }>;
 };
 
 /** What a conversation's list shows with nothing in it: the illustration, a title and a line. */
-export function ListEmpty({ icon, title, body }: ListEmptyProps): ReactElement {
+export function ListEmpty({
+  icon,
+  title,
+  body,
+  illustration = EmptyIllustration,
+}: ListEmptyProps): ReactElement {
+  const Illustration = illustration;
   return (
     <View className='items-center px-8' style={styles.room}>
-      <EmptyIllustration icon={icon} />
+      <Illustration icon={icon} />
       <Text className='mt-5 text-center text-h3 font-spaces-semibold text-spaces-foreground'>
         {title}
       </Text>
