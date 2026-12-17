@@ -85,6 +85,60 @@ export const canvasStoredContentSchema = z.union([
   canvasBlocks,
 ]);
 
+/** formEntityValue.upsertMany's args without textValues, which only the client may read. */
+export const upsertManyFormEntityValuesBase = z
+  .object({
+    entityId: z.string(),
+    entityType: z.nativeEnum(FormEntityType),
+    formId: z.string(),
+    timestamp: z.number(),
+    contextId: z.string().optional(),
+    version: z.number().optional(),
+    values: z
+      .array(
+        z.discriminatedUnion('op', [
+          z.object({
+            op: z.literal('create'),
+            id: z.string(),
+            fieldId: z.string(),
+            newValue: z.array(z.string()),
+          }),
+          z.object({
+            op: z.literal('update'),
+            formEntityValueId: z.string(),
+            newValue: z.array(z.string()),
+            expectedValueUpdatedAt: z.number().nullable().optional(),
+          }),
+        ]),
+      )
+      .min(1),
+  })
+  .superRefine(({ values }, ctx) => {
+    const seenValueIds = new Set<string>();
+    const seenCreateFieldIds = new Set<string>();
+    values.forEach((value, index) => {
+      const valueId = value.op === 'create' ? value.id : value.formEntityValueId;
+      if (seenValueIds.has(valueId)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['values', index],
+          message: `Form value ${valueId} appears more than once in this save`,
+        });
+      }
+      seenValueIds.add(valueId);
+
+      if (value.op !== 'create') return;
+      if (seenCreateFieldIds.has(value.fieldId)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['values', index],
+          message: `Field ${value.fieldId} appears more than once in this save`,
+        });
+      }
+      seenCreateFieldIds.add(value.fieldId);
+    });
+  });
+
 /**
  * Every Zero mutator's request type, by mutator name: the zod schema of its args and
  * `sourceToDerived`. The backend mutator is `defineContractMutator('<name>', fn)` and gets its
@@ -1583,59 +1637,13 @@ export const mutatorContracts = {
     }),
   }),
 
+  /**
+   * STRING fields' text is encrypted, so it is in textValues: one JSON object, row id to text ('' clears it).
+   * Every other type is in newValue.
+   */
   'formEntityValue.upsertMany': defineRequestContract({
-    schema: z
-      .object({
-        entityId: z.string(),
-        entityType: z.nativeEnum(FormEntityType),
-        formId: z.string(),
-        timestamp: z.number(),
-        contextId: z.string().optional(),
-        version: z.number().optional(),
-        values: z
-          .array(
-            z.discriminatedUnion('op', [
-              z.object({
-                op: z.literal('create'),
-                id: z.string(),
-                fieldId: z.string(),
-                newValue: z.array(z.string()),
-              }),
-              z.object({
-                op: z.literal('update'),
-                formEntityValueId: z.string(),
-                newValue: z.array(z.string()),
-                expectedValueUpdatedAt: z.number().nullable().optional(),
-              }),
-            ]),
-          )
-          .min(1),
-      })
-      .superRefine(({ values }, ctx) => {
-        const seenValueIds = new Set<string>();
-        const seenCreateFieldIds = new Set<string>();
-        values.forEach((value, index) => {
-          const valueId = value.op === 'create' ? value.id : value.formEntityValueId;
-          if (seenValueIds.has(valueId)) {
-            ctx.addIssue({
-              code: 'custom',
-              path: ['values', index],
-              message: `Form value ${valueId} appears more than once in this save`,
-            });
-          }
-          seenValueIds.add(valueId);
-
-          if (value.op !== 'create') return;
-          if (seenCreateFieldIds.has(value.fieldId)) {
-            ctx.addIssue({
-              code: 'custom',
-              path: ['values', index],
-              message: `Field ${value.fieldId} appears more than once in this save`,
-            });
-          }
-          seenCreateFieldIds.add(value.fieldId);
-        });
-      }),
+    sourceToDerived: { textValues: { textHashes: derive.textHashes } },
+    schema: upsertManyFormEntityValuesBase.safeExtend({ textValues: unreadableString().optional() }),
   }),
 
   'impact.create': defineRequestContract({
@@ -1849,6 +1857,7 @@ export const mutatorContracts = {
   }),
 
   'nonLinear.transition': defineRequestContract({
+    sourceToDerived: { textValues: { textHashes: derive.textHashes } },
     schema: z.object({
       ticketId: z.string(),
       toStageName: z.string(),
@@ -1857,6 +1866,8 @@ export const mutatorContracts = {
       now: z.number(),
       // JSON-encoded Record<string, unknown> — encoding avoids ReadonlyJSONValue incompatibility
       formValuesJson: z.string().optional(),
+      // STRING fields' text, encrypted: one JSON object, field name to text.
+      textValues: unreadableString().optional(),
     }),
   }),
 

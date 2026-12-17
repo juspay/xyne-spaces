@@ -27,14 +27,14 @@ import {
   syncCustomFieldValues,
   type CustomFieldWritePayload,
 } from '../services/ticketCustomFieldService';
-import { buildCreationFormFieldChanges } from '../services/ticketCustomFieldService';
+import { buildCreationFormFieldChanges, splitTextFields } from '../services/ticketCustomFieldService';
 import {
   resolveBoardTicketFormId,
   resolveFormFieldDefinitionsForForm,
   type ResolvedFormFieldDefinition,
 } from '@/utils/fieldDefinition';
 import type { FormFieldChanges } from '@/automations/triggers/ticket-updated.trigger';
-import type { BoardMetadata } from '@xyne/shared';
+import type { BoardMetadata, FormFieldType } from '@xyne/shared';
 import { syncConversationTicketMdFromPrismaTicket } from '../utils/ticketMd';
 import { TicketAssignmentsSideEffectHandler } from '@/zero/side-effects/tables/ticket-assignments-handler';
 import { TicketsSideEffectHandler } from '@/zero/side-effects/tables/tickets-handler';
@@ -789,7 +789,7 @@ export class TicketController {
 
       let formMapping: Awaited<ReturnType<typeof prisma.formContextMapping.findFirst>> | null = null;
       let formFields: ResolvedFormFieldDefinition[] = [];
-      if (Object.keys(dynamicFields as Record<string, string>).length > 0) {
+      if (body.textFields || Object.keys(dynamicFields as Record<string, string>).length > 0) {
         try {
           formMapping = await prisma.formContextMapping.findFirst({
             where: { contextId: boardId, contextType: FormContextType.BOARD, entityType: FormEntityType.TICKET },
@@ -804,17 +804,24 @@ export class TicketController {
 
       let formFieldChangesForEmit: FormFieldChanges | undefined;
       let duplicateScopeValues: DuplicateScopeFieldValue[] | undefined;
+      let fieldsWithValues: {
+        fieldId: string;
+        fieldName: string;
+        fieldType: FormFieldType;
+        value: unknown;
+        textHash?: string;
+      }[] = [];
       if (formFields.length > 0) {
-        const fieldsWithValues = formFields
-          .filter((f: any) => dynamicFields[f.fieldName] !== undefined)
-          .map((f: any) => ({
-            fieldId: f.id,
-            fieldName: f.fieldName,
-            value: dynamicFields[f.fieldName],
-          }));
+        const texts = body.textFields
+          ? await splitTextFields(body.textFields, formFields, input.user.workspaceId)
+          : undefined;
+        fieldsWithValues = formFields.flatMap(({ id, fieldName, fieldType }) => {
+          const written = texts?.get(fieldName) ?? { value: dynamicFields[fieldName] };
+          return written.value === undefined ? [] : [{ fieldId: id, fieldName, fieldType, ...written }];
+        });
         if (fieldsWithValues.length > 0) {
           formFieldChangesForEmit = buildCreationFormFieldChanges(fieldsWithValues);
-          duplicateScopeValues = fieldsWithValues.map(fv => ({ fieldId: fv.fieldId, value: fv.value }));
+          duplicateScopeValues = fieldsWithValues.map(({ fieldId, value, textHash }) => ({ fieldId, value, textHash }));
         }
       }
 
@@ -901,26 +908,23 @@ export class TicketController {
 
 
       // Create FormEntityValues records for dynamic fields
-      if (Object.keys(dynamicFields).length > 0 && formMapping && formFields.length > 0) {
+      if (formMapping && fieldsWithValues.length > 0) {
+        const { formId } = formMapping;
         try {
           // Create FormEntityValues for each dynamic field
-          const formEntityValuesData = formFields
-            .filter((field: any) => dynamicFields[field.fieldName] !== undefined)
-            .map((field: any) => ({
-              fieldType: field.fieldType,
-              value: dynamicFields[field.fieldName],
-              formId: formMapping.formId,
-              entityId: ticket.id,
-              entityType: FormEntityType.TICKET,
-              fieldId: field.id,
-              contextId: boardId,
-              workspaceId: ticket.workspaceId,
-            }));
-
-          if (formEntityValuesData.length > 0) {
-            await createFormEntityValues(prisma, formEntityValuesData);
-            logger.info(`[Ticket Creation] Created ${formEntityValuesData.length} form entity values for ticket ${ticket.id}`);
-          }
+          const formEntityValuesData = fieldsWithValues.map(({ fieldId, fieldType, value, textHash }) => ({
+            fieldType,
+            value,
+            textHash,
+            formId,
+            entityId: ticket.id,
+            entityType: FormEntityType.TICKET,
+            fieldId,
+            contextId: boardId,
+            workspaceId: ticket.workspaceId,
+          }));
+          await createFormEntityValues(prisma, formEntityValuesData);
+          logger.info(`[Ticket Creation] Created ${formEntityValuesData.length} form entity values for ticket ${ticket.id}`);
         } catch (error) {
           logger.error('[Ticket Creation] Error creating form entity values:', error);
           // Don't fail ticket creation if form entity values creation fails

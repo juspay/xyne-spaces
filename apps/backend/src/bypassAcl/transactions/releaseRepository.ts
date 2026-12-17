@@ -19,7 +19,7 @@ export function saveReleaseFormValuesTx(formEntityValuesData: { formId: string; 
   						userName: releaseContext.userName,
   						channelId: releaseContext.channelId,
   						conversationId: releaseContext.conversationId,
-  						payload: (payload ?? { formValues }) as Prisma.InputJsonValue,
+  						payload: (payload ?? { fieldNames: Object.keys(formValues) }) as Prisma.InputJsonValue,
   					},
   					tx,
   				);

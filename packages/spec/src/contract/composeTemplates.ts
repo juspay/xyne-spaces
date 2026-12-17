@@ -279,6 +279,12 @@ export const customFieldActivityTemplate = declareComposeTemplate({
   }),
 });
 
+/** The text under one key of a sealed JSON object of texts; '' when the key is absent. */
+export const jsonTextTemplate = declareComposeTemplate({
+  name: 'jsonText',
+  inputs: z.object({ json: unreadableString(), key: z.string() }),
+});
+
 /**
  * A slash-command artifact message's content with the summary of its finished call baked into
  * its FlowJSON (withSlashCommandArtifactEndedCall); the content unchanged when it is not an
@@ -748,6 +754,7 @@ export const COMPOSE_TEMPLATES = {
   ticketMd: ticketMdTemplate,
   descriptionActivity: descriptionActivityTemplate,
   customFieldActivity: customFieldActivityTemplate,
+  jsonText: jsonTextTemplate,
   slashArtifactEndedCall: slashArtifactEndedCallTemplate,
   slashArtifactPreview: slashArtifactPreviewTemplate,
   messagePreviewMd: messagePreviewMdTemplate,

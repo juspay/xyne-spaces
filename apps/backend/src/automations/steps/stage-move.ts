@@ -474,6 +474,7 @@ function changedFields(
       {
         fieldId: entry.field.id,
         fieldName: entry.field.fieldName,
+        fieldType: entry.field.fieldType,
         newActualValue: entry.value,
         newFieldValue: entry.fieldValue,
         previousValue: previous?.value,

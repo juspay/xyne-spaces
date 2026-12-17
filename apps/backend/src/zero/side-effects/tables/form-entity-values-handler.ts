@@ -11,9 +11,9 @@ import { mailSchema, ticketSchema } from '@/vespa/src/types';
 import { comparableFormValue } from '@/utils/formEntityValueHash';
 import { toEventFieldValue } from '@/utils/formEntityValueText';
 import { createTicketCustomFieldActivity } from '@/services/ticketCustomFieldActivityService';
-import { toTicketChangeValue } from '@/services/ticketCustomFieldService';
+import { toFormFieldChange } from '@/services/ticketCustomFieldService';
 import { emitTicketUpdated } from '@/automations/triggers/ticket-updated.trigger';
-import { FormFieldType, ActivityType, sameFormEntityValue } from '@xyne/shared';
+import { FormFieldType, ActivityType, assertFormFieldType, sameFormEntityValue } from '@xyne/shared';
 import { stringFromFormValue } from '@xyne/shared/zero';
 import { resolveFieldDefinitionById } from '@/utils/fieldDefinition';
 import {
@@ -156,8 +156,8 @@ export class FormEntityValuesSideEffectHandler extends BaseSideEffectHandler {
 
       // fieldId is globalField.id for new-style fields, formFields.id for legacy fields
       const [globalField, legacyFormField] = await Promise.all([
-        db.globalField.findUnique({ where: { id: formEntityValue.fieldId }, select: { fieldName: true } }),
-        db.formFields.findUnique({ where: { id: formEntityValue.fieldId }, select: { fieldName: true } }),
+        db.globalField.findUnique({ where: { id: formEntityValue.fieldId }, select: { fieldName: true, fieldType: true } }),
+        db.formFields.findUnique({ where: { id: formEntityValue.fieldId }, select: { fieldName: true, fieldType: true } }),
       ]);
 
       const ticketId = formEntityValue.entityId;
@@ -249,10 +249,8 @@ export class FormEntityValuesSideEffectHandler extends BaseSideEffectHandler {
       // Skip emit if value didn't actually change (no-op re-save)
       const comparablePrevious = operation === 'update' && previousValue ? comparableFormValue(previousValue) : null;
       if (operation === 'update' && sameFormEntityValue(comparablePrevious, comparableFormValue(formEntityValue))) return;
-      const changeEntry = {
-        previousValue: toTicketChangeValue(prevFormValue),
-        newValue: toTicketChangeValue(fieldValue),
-      };
+      const fieldType = assertFormFieldType(globalField?.fieldType ?? legacyFormField?.fieldType, formEntityValue.fieldId);
+      const changeEntry = toFormFieldChange(fieldType, prevFormValue, fieldValue);
       void emitTicketUpdated({
         ticket,
         changes: {},

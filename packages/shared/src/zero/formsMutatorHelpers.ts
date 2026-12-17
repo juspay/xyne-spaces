@@ -11,7 +11,7 @@ import {
   toTypedFormEntityValue,
 } from '../utils/formEntityValueColumns.js';
 import { zql } from './builder.js';
-import { mutatorContracts } from '@xyne/spec';
+import { upsertManyFormEntityValuesBase } from '@xyne/spec';
 
 export type BranchableMutatorField = {
   fieldName: string;
@@ -408,8 +408,8 @@ export async function assertFormEntityValueWrites(
   }
 }
 
-/** The args of `formEntityValue.upsertMany`: its contract's schema. */
-export const upsertManyFormEntityValuesArgs = mutatorContracts['formEntityValue.upsertMany'].schema;
+/** The args of `formEntityValue.upsertMany`: its contract's schema, with textValues readable. */
+export const upsertManyFormEntityValuesArgs = upsertManyFormEntityValuesBase.safeExtend({ textValues: z.string().optional() });
 
 export type UpsertManyFormEntityValuesArgs = z.infer<typeof upsertManyFormEntityValuesArgs>;
 
@@ -421,7 +421,8 @@ export async function upsertManyFormEntityValues(
   workspaceId: string,
   args: UpsertManyFormEntityValuesArgs,
 ): Promise<FormEntityValueWrite[]> {
-  const { entityId, entityType, formId, timestamp, contextId, version, values } = args;
+  const { entityId, entityType, formId, timestamp, contextId, version, values, textValues } = args;
+  const texts = textValues ? (JSON.parse(textValues) as Record<string, string>) : {};
   const scope: FormEntityValueBatchScope = { entityId, entityType, formId, contextId };
 
   const writes: FormEntityValueWrite[] = [];
@@ -435,7 +436,7 @@ export async function upsertManyFormEntityValues(
         entityType,
         fieldId: value.fieldId,
         formId,
-        newValue: value.newValue,
+        newValue: newValueOf({ newValue: value.newValue, textValue: texts[value.id] }),
         timestamp,
         contextId,
         version,
@@ -444,7 +445,7 @@ export async function upsertManyFormEntityValues(
         tx,
         {
           formEntityValueId: value.formEntityValueId,
-          newValue: value.newValue,
+          newValue: newValueOf({ newValue: value.newValue, textValue: texts[value.formEntityValueId] }),
           updatedAt: timestamp,
           expectedValueUpdatedAt: value.expectedValueUpdatedAt,
         },

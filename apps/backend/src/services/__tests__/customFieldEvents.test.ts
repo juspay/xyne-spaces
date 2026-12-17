@@ -5,7 +5,7 @@ const ticket = { id: 't1', boardId: 'b1', channelId: 'c1', projectId: 'p1', conv
 const client = {
   ticket: { findUnique: async () => ticket },
   board: { findUnique: async () => ({ name: 'Board' }) },
-  globalField: { findUnique: async () => ({ fieldName: 'Reason' }) },
+  globalField: { findUnique: async () => ({ fieldName: 'Reason', fieldType: 'STRING' }) },
   formFields: { findUnique: async () => null },
 };
 const stored: { row: Record<string, unknown> } = { row: {} };
@@ -40,6 +40,7 @@ jest.mock('@/automations/triggers/ticket-updated.trigger', () => ({
   emitTicketUpdated: async (params: { formFieldChanges: Record<string, unknown> }) => void ticketUpdates.push(params.formFieldChanges),
 }));
 
+import { FormFieldType } from '@xyne/shared';
 import { UnreadableString } from '@xyne/spec';
 import { emitCustomFieldWriteSideEffects } from '@/services/ticketCustomFieldService';
 import { formEntityValueTextHash, initTextHashKey } from '@/utils/formEntityValueHash';
@@ -68,15 +69,15 @@ describe('a form field edited on the ticket screen', () => {
   it('sends plain text as it did before', async () => {
     await edit(plain('Refund'), plain('Chargeback'));
     expect(emitted[0].payload).toMatchObject({ fieldValue: 'Chargeback', previousValue: 'Refund' });
-    expect(ticketUpdates[0].f1).toEqual({ previousValue: 'Refund', newValue: 'Chargeback' });
+    expect(ticketUpdates[0].f1).toEqual({ previousValue: null, newValue: null, text: UnreadableString.make('Chargeback') });
   });
 
-  it('keeps sealed text sealed and tells automations only that it changed', async () => {
+  it('keeps sealed text sealed for apps and automations', async () => {
     const [before, after] = [sealed('Refund'), sealed('Chargeback')];
     await edit(before, after);
     expect(emitted[0].payload.fieldValue).toBe(after.value);
     expect(emitted[0].payload.previousValue).toBe(before.value);
-    expect(ticketUpdates[0].f1).toEqual({ previousValue: null, newValue: null });
+    expect((ticketUpdates[0].f1 as { text: unknown }).text).toBe(after.value);
   });
 
   it('does not fire automations when the text is saved again', async () => {
@@ -87,13 +88,19 @@ describe('a form field edited on the ticket screen', () => {
 });
 
 describe('a form field written by the backend', () => {
-  const change = { fieldId: 'f1', fieldName: 'Reason', newActualValue: 'Chargeback', newFieldValue: 'Chargeback', hadPreviousValue: true };
+  const change = { fieldId: 'f1', fieldName: 'Reason', fieldType: FormFieldType.STRING, newActualValue: 'Chargeback', newFieldValue: 'Chargeback', hadPreviousValue: true };
 
   it('sends the sealed previous text as it is', async () => {
     const previousValue = sealed('Refund').value;
     await emitCustomFieldWriteSideEffects('t1', [{ ...change, previousValue, valueChanged: true }], 'u1');
     expect(emitted[0].payload.previousValue).toBe(previousValue);
-    expect(ticketUpdates[0].f1).toEqual({ previousValue: null, newValue: 'Chargeback' });
+    expect(ticketUpdates[0].f1).toEqual({ previousValue: null, newValue: null, text: UnreadableString.make('Chargeback') });
+  });
+
+  it('keeps a number readable for automations', async () => {
+    const amount = { ...change, fieldType: FormFieldType.NUMBER, previousValue: 1, newActualValue: 2, valueChanged: true };
+    await emitCustomFieldWriteSideEffects('t1', [amount], 'u1');
+    expect(ticketUpdates[0].f1).toEqual({ previousValue: 1, newValue: 2 });
   });
 
   it('does not fire automations for an unchanged value', async () => {

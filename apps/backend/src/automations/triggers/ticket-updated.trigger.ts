@@ -37,9 +37,11 @@ export type {
   TicketChange,
   FormFieldCondition,
   TicketChanges,
+  FormFieldChange,
   FormFieldChanges,
   TicketUpdatedField,
 } from './ticket-updated-schema';
+import { formFieldChangesPayload, projectFormFieldTexts } from './form-field-text';
 import { logger } from '@/utils/logger';
 
 export const TICKET_UPDATED_EVENT = 'TICKET_UPDATED';
@@ -99,6 +101,14 @@ export class TicketUpdatedTrigger extends BaseTrigger<typeof TicketUpdatedConfig
   async hydratePayload(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
     const hydrated = await hydrateTicketBoundPayload(payload as unknown as TicketUpdatedEventPayload);
     return hydrated as unknown as Record<string, unknown>;
+  }
+
+  override projectPayload(
+    config: Record<string, unknown>,
+    payload: Record<string, unknown>,
+    workspaceId: string,
+  ): Promise<Record<string, unknown>> {
+    return projectFormFieldTexts(resolveFormFieldConditions(config as TicketUpdatedConfig), payload, workspaceId);
   }
 
   override decorateConfigSchema(jsonSchema: Record<string, unknown>): Record<string, unknown> {
@@ -183,7 +193,8 @@ export class TicketUpdatedTrigger extends BaseTrigger<typeof TicketUpdatedConfig
     const formFieldMatches =
       hasFormFieldConfig &&
       hasFormFieldChanges &&
-      formFieldConditions.some(c => matchesFormFieldCondition(c, p.formFieldChanges));
+      (p.formFieldTextMatched === true ||
+        formFieldConditions.some(c => matchesFormFieldCondition(c, p.formFieldChanges)));
 
     const staticMatches = (() => {
       if (!hasStaticChanges) return false;
@@ -253,7 +264,7 @@ export async function emitTicketUpdated(params: {
         channelId: ticket.channelId ?? null,
       },
       changes,
-      formFieldChanges: formFieldChanges ?? {},
+      ...formFieldChangesPayload(formFieldChanges ?? {}),
       performedBy: { id: performedById },
     };
     await emitDomainEvent(

@@ -44,6 +44,7 @@ export const EXTRACTORS = [
   'slackMentionChannels',
   'emojiShortcodes',
   'textHash',
+  'textHashes',
   'textDigest',
   'titleKeyDigest',
   'flowAppId',
@@ -56,6 +57,7 @@ export const EXTRACTORS = [
   'threadTypeCitations',
   'duplicateVerdict',
   'messageRef',
+  'envVarNameDigests',
 ] as const;
 export type ExtractorName = (typeof EXTRACTORS)[number];
 
@@ -168,6 +170,8 @@ export interface ExtractorOutput {
    * encrypted (`form_entity_values.textHash`); null when the text is blank. Needs `setTextHashKey`.
    */
   textHash: string | null;
+  /** `textHash` of each text in a JSON object of texts, by key; blank texts are absent. Needs `setTextHashKey`. */
+  textHashes: Record<string, string>;
   /** SHA-256 of the text as stored: equal digests, equal text. For "did it change" checks. */
   textDigest: string;
   /** SHA-256 of the trimmed, lowercased text: a case-insensitive duplicate-title check. */
@@ -196,6 +200,8 @@ export interface ExtractorOutput {
   duplicateVerdict: { isDuplicate: boolean; duplicateTicketId: string | null; confidence: number } | null;
   /** A mail service's message or conversation reference (Microsoft Graph ids, `<…@…>` message ids); null when it is not one. */
   messageRef: string | null;
+  /** SHA-256 of each environment variable name an env file sets (`NAME=…`, `NAME: …`), each once: for counting them. */
+  envVarNameDigests: string[];
 }
 
 /**
@@ -273,6 +279,7 @@ export const fieldFactsSchema: z.ZodType<FieldFacts> = z.object({
   slackMentionChannels: z.array(z.object({ id: z.string(), name: z.string().optional() })).optional(),
   emojiShortcodes: z.array(z.string()).optional(),
   textHash: z.string().nullable().optional(),
+  textHashes: z.record(z.string(), z.string()).optional(),
   textDigest: z.string().optional(),
   titleKeyDigest: z.string().optional(),
   flowAppId: z.string().nullable().optional(),
@@ -285,6 +292,7 @@ export const fieldFactsSchema: z.ZodType<FieldFacts> = z.object({
   threadTypeCitations: z.array(z.object({ name: z.string(), sourceMessageIds: z.array(z.string()) })).nullable().optional(),
   duplicateVerdict: z.object({ isDuplicate: z.boolean(), duplicateTicketId: z.string().nullable(), confidence: z.number() }).nullable().optional(),
   messageRef: z.string().nullable().optional(),
+  envVarNameDigests: z.array(z.string()).optional(),
 });
 
 export const derivedFactsSchema: z.ZodType<DerivedFacts> = z.object({

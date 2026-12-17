@@ -18,6 +18,7 @@ import {
   buildCustomFieldWritePayload,
   resolveSavedParentValues,
   syncCustomFieldValues,
+  toFormFieldChange,
   toTicketChangeValue,
   validateUserCustomFieldReferences,
   type CustomFieldWritePayload,
@@ -868,10 +869,7 @@ export const updateFormField = controller(api.apps.ticket.updateFormField, { che
       if (isUnchanged) {
         return { success: true as const, fieldName, ticketId };
       }
-      const changeEntry = {
-        previousValue: prevNorm,
-        newValue: newNorm,
-      };
+      const changeEntry = toFormFieldChange(field.fieldType, prevValue, newValue);
       void emitTicketUpdated({
         ticket: { ...ticket, channelId: ticket.channelId ?? '', projectId: ticket.projectId ?? '', createdBy: ticket.createdBy ?? '' },
         changes: {},

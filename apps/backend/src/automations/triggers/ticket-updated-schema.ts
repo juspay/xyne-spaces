@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { TicketStatusV2 } from '@xyne/shared';
+import type { UnreadableString } from '@xyne/spec';
 import { TicketContextSchema } from './ticket-context';
 
 /**
@@ -38,7 +39,9 @@ export const FormFieldConditionSchema = z
     value: z
       .string()
       .optional()
-      .describe('Substring to look for in the new field value when match is "contains".'),
+      .describe(
+        'What to look for in the new field value when match is "contains": a whole word or phrase in a text field, a substring in any other.',
+      ),
   })
   .superRefine((val, ctx) => {
     if (val.match === 'contains' && !(val.value ?? '').trim()) {
@@ -60,6 +63,7 @@ export const TicketChangeSchema = z.object({
 export const TicketUpdatedOutputSchema = TicketContextSchema.extend({
   changes: z.record(TicketUpdatedFieldSchema, TicketChangeSchema),
   formFieldChanges: z.record(z.string(), TicketChangeSchema).optional(),
+  formFieldTextMatched: z.boolean().optional(),
   performedBy: z.object({
     id: z.string().nullable(),
   }),
@@ -90,7 +94,9 @@ export function isTicketReopenTransition(changes: TicketChanges): boolean {
     REOPENED_STATUSES.includes(String(statusChange.newValue))
   );
 }
-export type FormFieldChanges = Record<string, TicketChange>;
+/** A text field's values are null: its new text is in `text`, sealed. */
+export type FormFieldChange = TicketChange & { text?: UnreadableString | null };
+export type FormFieldChanges = Record<string, FormFieldChange>;
 
 /** Normalize legacy formFieldIds into formFieldConditions (match: changed). */
 export function resolveFormFieldConditions(cfg: {
@@ -112,7 +118,7 @@ export function resolveFormFieldConditions(cfg: {
 
 export function matchesFormFieldCondition(
   condition: FormFieldCondition,
-  formFieldChanges: FormFieldChanges | undefined,
+  formFieldChanges: Record<string, TicketChange> | undefined,
 ): boolean {
   const change = formFieldChanges?.[condition.fieldId];
   if (!change) return false;

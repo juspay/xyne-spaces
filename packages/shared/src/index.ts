@@ -53,6 +53,8 @@ export * from './utils/socialMedia';
 export * from './utils/csv';
 export * from './release/releaseReport';
 export * from './utils/notificationKeywords';
+export * from './utils/ticketReportCells';
+export * from './utils/ticketTextFields';
 export * from './utils/hostControls';
 export * from './utils/slashCommandArtifact';
 export * from './utils/messageFrontmatter';

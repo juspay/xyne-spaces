@@ -145,6 +145,11 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
   },
   descriptionActivity: inputs => JSON.stringify({ field: 'description', oldValue: inputs.oldValue ?? null, newValue: inputs.newValue ?? null }),
   customFieldActivity: inputs => JSON.stringify({ field: 'customField', ...inputs }),
+  jsonText: ({ json, key }) => {
+    const texts = JSON.parse(json) as Record<string, unknown>;
+    const text = Object.hasOwn(texts, key) ? texts[key] : undefined;
+    return typeof text === 'string' ? text.trim() : '';
+  },
   slashArtifactEndedCall: inputs =>
     withSlashCommandArtifactEndedCall(inputs.content as unknown as string, inputs.endedCall as never) ?? (inputs.content as unknown as string),
   slashArtifactPreview: inputs => getSlashCommandArtifactProjection(inputs.content as unknown as string)?.messagePreview ?? '',

@@ -8,7 +8,7 @@ import {
 import { AppError } from '@/middleware/errorHandler';
 import { logger } from '@/utils/logger';
 import { routeAcl } from '@/framework/dashboardAccess';
-import { ContractError, controller, file } from '@/framework/api';
+import { ContractError, controller } from '@/framework/api';
 import type { AuthenticatedUser } from '@/types/express';
 
 function toExportUser(user: AuthenticatedUser | undefined) {
@@ -23,22 +23,11 @@ function toExportUser(user: AuthenticatedUser | undefined) {
 }
 
 export class TicketReportController {
-  /** POST /api/ticket-reports/exports/download: the export as an .xlsx file. */
-  downloadExport = controller(api.ticketReports.downloadExport, { checks: { acl: routeAcl() } }, async (input, reply) => {
+  /** POST /api/ticket-reports/exports/download: the export's sheets, the dashboard builds the file. */
+  downloadExport = controller(api.ticketReports.downloadExport, { checks: { acl: routeAcl() } }, async (input) => {
     try {
       const body = downloadTicketExportRequestSchema.parse(input.body);
-      const { buffer, fileName } = await ticketReportService.downloadExport(
-        body,
-        toExportUser(input.user),
-      );
-
-      reply.header(
-        'Content-Type',
-        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      );
-      reply.header('Content-Disposition', `attachment; filename="${fileName}"`);
-      reply.header('Content-Length', buffer.length.toString());
-      return file(buffer);
+      return await ticketReportService.downloadExport(body, toExportUser(input.user));
     } catch (error) {
       logger.error('[TicketReportController] downloadExport failed', error);
       const statusCode =

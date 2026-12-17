@@ -165,6 +165,8 @@ export const ticketCreateBody = z.object({
   fileMetadata: z.unknown().optional(),
   entityLinkContext: z.unknown().optional(),
   dynamicFields: z.unknown().optional(),
+  /** The text (STRING) custom fields as one JSON object, name to text; every other type is in dynamicFields. */
+  textFields: unreadableString().optional(),
   createdBy: z.unknown().optional(),
   updatedBy: z.unknown().optional(),
 });
@@ -279,7 +281,7 @@ export const claw = route('/claw', {
     method: 'POST',
     path: '',
     body: ticketCreateBody,
-    sourceToDerived: { description: {} },
+    sourceToDerived: { description: {}, textFields: {} },
     response: ticketCreateAnswer,
   },
   /**

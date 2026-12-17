@@ -14,6 +14,7 @@ import {
 import { hasText, type UnreadableString } from '@xyne/spec';
 import { stringFromFormValue } from '@xyne/shared/zero';
 import { formEntityValueTextHash } from '@/utils/formEntityValueHash';
+import { splitJsonTexts } from '@/utils/jsonTexts';
 import { zql } from './queries';
 import type { UnreadableTransaction } from './unreadableTransaction';
 import { mutatorContracts } from '@xyne/spec';
@@ -443,8 +444,13 @@ export async function upsertManyFormEntityValues(
   tx: UnreadableTransaction,
   workspaceId: string,
   args: UpsertManyFormEntityValuesArgs,
+  textHashes: Readonly<Record<string, string>> = {},
 ): Promise<FormEntityValueWrite[]> {
-  const { entityId, entityType, formId, timestamp, contextId, version, values } = args;
+  const { entityId, entityType, formId, timestamp, contextId, version, values, textValues } = args;
+  // A text that was cleared has no hash: its empty newValue clears the row.
+  const textIds = Object.keys(textHashes);
+  const sealed = textValues ? await splitJsonTexts(textValues, textIds, workspaceId) : [];
+  const texts = new Map(sealed.map((textValue, i) => [textIds[i], { textValue, textHash: textHashes[textIds[i]] }]));
   const scope: FormEntityValueBatchScope = { entityId, entityType, formId, contextId };
 
   const writes: FormEntityValueWrite[] = [];
@@ -459,6 +465,7 @@ export async function upsertManyFormEntityValues(
         fieldId: value.fieldId,
         formId,
         newValue: value.newValue,
+        text: texts.get(value.id),
         timestamp,
         contextId,
         version,
@@ -468,6 +475,7 @@ export async function upsertManyFormEntityValues(
         {
           formEntityValueId: value.formEntityValueId,
           newValue: value.newValue,
+          text: texts.get(value.formEntityValueId),
           updatedAt: timestamp,
           expectedValueUpdatedAt: value.expectedValueUpdatedAt,
         },

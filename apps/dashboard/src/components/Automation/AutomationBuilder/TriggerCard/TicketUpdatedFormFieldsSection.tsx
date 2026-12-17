@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
-import type { FormFields, GlobalField } from '@xyne/shared';
+import { FormFieldType, type FormFields, type GlobalField } from '@xyne/shared';
 import { useCachedQuery } from '../../../../hooks/useCachedQuery';
 import { queries } from '../../../../zero/queries';
 import { Checkbox } from '../../../ui/Checkbox/Checkbox';
 import { cn } from '../../../../utils/classNames';
 import { resolveDisplayFormFields } from '../../../../utils/board/resolveDisplayFormFields';
+
+/** The longest word the encryption service matches in encrypted text. */
+const MAX_WORD_LENGTH = 80;
 
 type MembershipRow = FormFields & { globalField?: GlobalField | null };
 
@@ -27,7 +30,7 @@ interface TicketUpdatedFormFieldsSectionProps {
 interface BoardGroup {
   boardId: string;
   boardName: string;
-  fields: { id: string; fieldName: string }[];
+  fields: { id: string; fieldName: string; fieldType: FormFieldType }[];
 }
 
 function conditionFor(
@@ -79,14 +82,14 @@ export function TicketUpdatedFormFieldsSection({
         const boardFields = (boardMappings ?? [])
           .filter(m => m.contextId === boardId)
           .flatMap(m => resolveDisplayFormFields(m.formId, (m.formFields ?? []) as MembershipRow[]))
-          .map(f => ({ id: f.id, fieldName: f.fieldName }));
+          .map(f => ({ id: f.id, fieldName: f.fieldName, fieldType: f.fieldType }));
 
         const stageFields = (stageTransitionsByBoardId.get(boardId) ?? [])
           .filter(t => t.formId && t.form)
           .flatMap(t =>
             resolveDisplayFormFields(t.formId!, (t.form?.formFields ?? []) as MembershipRow[]),
           )
-          .map(f => ({ id: f.id, fieldName: f.fieldName }));
+          .map(f => ({ id: f.id, fieldName: f.fieldName, fieldType: f.fieldType }));
 
         const fields = [...boardFields, ...stageFields].filter(
           (f, i, arr) => arr.findIndex(x => x.id === f.id) === i,
@@ -264,6 +267,7 @@ export function TicketUpdatedFormFieldsSection({
                       const cond = conditionFor(formFieldConditions, field.id);
                       const checked = !!cond;
                       const match = cond?.match ?? 'changed';
+                      const isText = field.fieldType === FormFieldType.STRING;
                       return (
                         <div
                           key={field.id}
@@ -288,7 +292,9 @@ export function TicketUpdatedFormFieldsSection({
                                 data-track-name='form-field-match-operator'
                               >
                                 <option value='changed'>Changed</option>
-                                <option value='contains'>Contains</option>
+                                <option value='contains'>
+                                  {isText ? 'Contains word' : 'Contains'}
+                                </option>
                               </select>
                               {match === 'contains' && (
                                 <input
@@ -297,7 +303,8 @@ export function TicketUpdatedFormFieldsSection({
                                   onChange={e =>
                                     updateCondition(field.id, { value: e.target.value })
                                   }
-                                  placeholder='Value contains…'
+                                  placeholder={isText ? 'Whole word or phrase…' : 'Value contains…'}
+                                  maxLength={isText ? MAX_WORD_LENGTH : undefined}
                                   className='h-7 min-w-[140px] flex-1 rounded-md border border-border bg-background px-2 text-[11px] text-foreground placeholder:text-muted-foreground'
                                   data-track-category='automation-builder'
                                   data-track-name='form-field-contains-value'

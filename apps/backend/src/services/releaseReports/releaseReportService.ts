@@ -7,6 +7,7 @@ import {
   MessageType,
   UserType,
 } from '@xyne/shared';
+import { derive } from '@xyne/spec';
 import { findFormEntityValues } from '@/database/repositories/formEntityValueRepository';
 import { db } from '@/database/client';
 import { TicketRepository } from '@/database/repositories/ticketRepository';
@@ -16,6 +17,9 @@ import { conversationService } from '@/services/conversationService';
 import { buildWorkspaceCanvasUrl } from '@/services/canvasService';
 import { unifiedBotUserService } from '@/bots/unified';
 import { userActivityTrackingService } from '@/services/userActivityTrackingService';
+import { deriveFactsFor } from '@/services/encryption/facts';
+import { resolveFieldDefinitionsByIds } from '@/utils/fieldDefinition';
+import { sealedFieldText } from '@/utils/formEntityValueText';
 import { logger } from '@/utils/logger';
 import { ReleaseReportCanvasService } from './releaseReportCanvas';
 import { publishTx } from '@/bypassAcl/transactions/releaseReportService';
@@ -31,26 +35,6 @@ interface ReleaseReportTicketMetadata {
 interface PublishReleaseReportInput {
   ticketId: string;
   publisher: DbUser;
-}
-
-const ENV_VAR_REGEX = /^\s*([A-Za-z][A-Za-z0-9_]*)\s*[=:]/gm;
-
-function extractEnvironmentVariableNames(...values: string[]): Set<string> {
-  const names = new Set<string>();
-  for (const value of values) {
-    ENV_VAR_REGEX.lastIndex = 0;
-    for (const match of value.matchAll(ENV_VAR_REGEX)) {
-      if (match[1]) names.add(match[1]);
-    }
-  }
-  return names;
-}
-
-function displayValue(value: unknown, fallback = ''): string {
-  if (value === null || value === undefined) return fallback;
-  if (typeof value === 'string') return value;
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
-  return JSON.stringify(value);
 }
 
 function formatChanges(envCount: number, migrationCount: number): string {
@@ -77,10 +61,7 @@ export class ReleaseReportService {
       throw new Error('Release ticket not found');
     }
 
-    const [releaseFormValues, artRows, releaseChanges] = await Promise.all([
-      findFormEntityValues(db, {
-        where: { entityId: ticketId, entityType: 'TICKET' },
-      }),
+    const [artRows, releaseChanges] = await Promise.all([
       db.applicationReleaseTicket.findMany({
         where: { releaseId: ticketId },
         orderBy: { createdAt: 'desc' },
@@ -94,9 +75,8 @@ export class ReleaseReportService {
     const ticketIds = [...new Set(artRows.map((row) => row.ticketId))];
     const applicationIds = [...new Set(releaseChanges.map((change) => change.applicationId))];
     const changeIds = releaseChanges.map((change) => change.id);
-    const releaseFieldIds = releaseFormValues.map((value) => value.fieldId);
 
-    const [devTickets, applications, changeFormValues, releaseFields] = await Promise.all([
+    const [devTickets, applications, envFormValues] = await Promise.all([
       db.ticket.findMany({ where: { id: { in: ticketIds } } }),
       db.application.findMany({
         where: { id: { in: applicationIds } },
@@ -106,10 +86,9 @@ export class ReleaseReportService {
         where: {
           contextId: ticketId,
           entityId: { in: changeIds },
-          entityType: { in: ['RELEASE_ENV_FORM', 'RELEASE_MIGRATION_FORM'] },
+          entityType: 'RELEASE_ENV_FORM',
         },
       }),
-      db.formFields.findMany({ where: { id: { in: releaseFieldIds } } }),
     ]);
 
     const pullRequests = await db.pullRequests.findMany({
@@ -124,10 +103,10 @@ export class ReleaseReportService {
       }
     }
 
-    const changeFieldIds = [...new Set(changeFormValues.map((value) => value.fieldId))];
-    const changeFields = await db.formFields.findMany({
-      where: { id: { in: changeFieldIds } },
-    });
+    const envNamesByChangeId = await this.environmentVariableNames(
+      envFormValues,
+      ticket.project.workspaceId
+    );
     const users = await db.user.findMany({
       where: {
         id: {
@@ -143,24 +122,6 @@ export class ReleaseReportService {
       select: { id: true, name: true, email: true },
     });
 
-    const releaseFieldNames = new Map(releaseFields.map((field) => [field.id, field.fieldName]));
-    const releaseVersionValue = releaseFormValues.find(
-      (value) => releaseFieldNames.get(value.fieldId) === 'releaseVersion'
-    );
-    const releaseVersion = releaseVersionValue
-      ? displayValue(releaseVersionValue.value).trim() || null
-      : null;
-
-    const fieldNames = new Map(changeFields.map((field) => [field.id, field.fieldName]));
-    const valuesByChangeId = new Map<string, Record<string, string>>();
-    for (const value of changeFormValues) {
-      const fieldName = fieldNames.get(value.fieldId);
-      if (!fieldName) continue;
-      const values = valuesByChangeId.get(value.entityId) ?? {};
-      values[fieldName] = displayValue(value.value);
-      valuesByChangeId.set(value.entityId, values);
-    }
-
     const applicationsById = new Map(
       applications.map((application) => [application.id, application])
     );
@@ -174,7 +135,6 @@ export class ReleaseReportService {
     const devTicketsById = new Map(devTickets.map((devTicket) => [devTicket.id, devTicket]));
 
     const mappedChanges: ReleaseReportChange[] = releaseChanges.map((change) => {
-      const values = valuesByChangeId.get(change.id) ?? {};
       const application = applicationsById.get(change.applicationId);
       // The service's repository (applications.repoId → repos), not applications.repoUrl.
       const repository = application?.repo ?? null;
@@ -193,10 +153,6 @@ export class ReleaseReportService {
         filePath: change.filePath ?? 'Unknown file',
         devTicketId: change.devTicketXyneId,
         commitId: change.commitId,
-        description: values.description ?? '',
-        oldValue: values.oldValue ?? '',
-        newValue: values.newValue ?? '',
-        changeLog: values.changeLog ?? values.query ?? '',
         createdAt: change.createdAt?.toISOString() ?? '',
       };
     });
@@ -210,7 +166,6 @@ export class ReleaseReportService {
     const releaseMigrationFiles = new Set<string>();
 
     for (const change of releaseChanges) {
-      const values = valuesByChangeId.get(change.id) ?? {};
       const ticketKey = change.devTicketXyneId;
       const ticketCounts = ticketKey
         ? (countsByDevTicket.get(ticketKey) ?? {
@@ -220,8 +175,7 @@ export class ReleaseReportService {
         : null;
 
       if (change.changeType === 'ENV') {
-        const names = extractEnvironmentVariableNames(values.oldValue ?? '', values.newValue ?? '');
-        names.forEach((name) => {
+        envNamesByChangeId.get(change.id)?.forEach((name) => {
           releaseEnvironmentVariables.add(name);
           ticketCounts?.environmentVariables.add(name);
         });
@@ -265,7 +219,6 @@ export class ReleaseReportService {
         ticketId: ticket.id,
         xyneId: ticket.xyneId,
         title: ticket.title,
-        version: releaseVersion,
         status: ticket.stageName,
         projectId: ticket.project.id,
         projectName: ticket.project.name,
@@ -286,6 +239,33 @@ export class ReleaseReportService {
       ),
       migrations: mappedChanges.filter((change) => changeTypesById.get(change.id) === 'MIGRATION'),
     };
+  }
+
+  /** Digests of the variable names each change's old and new value set, by change id: the values are encrypted at rest. */
+  private async environmentVariableNames(
+    formValues: Awaited<ReturnType<typeof findFormEntityValues>>,
+    workspaceId: string
+  ): Promise<Map<string, string[]>> {
+    const fields = await resolveFieldDefinitionsByIds(
+      db,
+      formValues.map((value) => value.fieldId)
+    );
+    const values = formValues.filter((value) =>
+      ['oldValue', 'newValue'].includes(fields.get(value.fieldId)?.fieldName ?? '')
+    );
+    const facts = await deriveFactsFor(
+      'FormEntityValues',
+      ['textValue'],
+      values.map((value) => ({ textValue: sealedFieldText(value.value) })),
+      { textValue: { envVarNameDigests: derive.envVarNameDigests } },
+      workspaceId
+    );
+    const names = new Map<string, string[]>();
+    values.forEach((value, index) => {
+      const digests = facts[index]?.textValue?.envVarNameDigests ?? [];
+      names.set(value.entityId, [...(names.get(value.entityId) ?? []), ...digests]);
+    });
+    return names;
   }
 
   async publish({
