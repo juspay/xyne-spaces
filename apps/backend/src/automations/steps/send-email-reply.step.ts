@@ -1,3 +1,6 @@
+import { derive, type UnreadableString } from '@xyne/spec';
+import { readRowFacts } from '@/database/readFacts';
+import { imgCids } from '@xyne/transform';
 import { sanitizeMessageContent } from '@/utils/contentUtils';
 import { z } from 'zod';
 import { ActivityType } from '@xyne/shared';
@@ -69,6 +72,7 @@ export class SendEmailReplyStep extends BaseActionStep<
   SendEmailReplyOutput
 > {
   readonly type = 'SEND_EMAIL_REPLY';
+  override readonly unreadableTextFields = ['body'] as const;
   readonly configSchema = SendEmailReplyConfigSchema;
   readonly outputSchema = SendEmailReplyOutputSchema;
   readonly name = 'Send an email reply';
@@ -82,12 +86,14 @@ export class SendEmailReplyStep extends BaseActionStep<
     context: AutomationContext,
   ): Promise<SendEmailReplyOutput> {
     const conversationId = config.conversationId as string;
-    const body = sanitizeMessageContent(config.body as string);
+    // An UnreadableString when the template uses the trigger email's text (unreadableTextFields): sent as it is.
+    const rawBody = config.body as string | UnreadableString;
+    const body = typeof rawBody === 'string' ? sanitizeMessageContent(rawBody) : rawBody;
     const type = config.replyAll === true ? 'REPLY_ALL' : 'REPLY';
     const prisma = DatabaseClient.getInstance();
 
     // Gmail needs the trail built client-side; Graph's createReply quotes natively.
-    let replyBody = body;
+    let replyBody: string | UnreadableString = body;
     let fileAttachments: OutgoingAttachment[] = [];
     const conversation = await repositories.conversations.findById(conversationId);
     const source = conversation
@@ -96,9 +102,10 @@ export class SendEmailReplyStep extends BaseActionStep<
     const emails = await repositories.emails.findByConversationId(conversationId); // newest first
     if (source?.sourceType === ExternalSourcePlatform.GOOGLE) {
       if (emails[0]) {
-        replyBody = appendReplyQuote(body, emails[0]);
+        const quoted = await appendReplyQuote(body, emails[0], context.automation.workspaceId);
+        replyBody = quoted.body;
         fileAttachments = await reattachTrailImages({
-          body: replyBody,
+          cids: [...(typeof body === 'string' ? imgCids(body) : await unreadableImgCids(body, context.automation.workspaceId)), ...quoted.quotedCids],
           excludeCids: [],
           priorAttachments: await repositories.messageAttachments.findByEmailIds(emails.map(e => e.id)),
         });
@@ -147,3 +154,9 @@ export class SendEmailReplyStep extends BaseActionStep<
 }
 
 export const sendEmailReplyStep = new SendEmailReplyStep();
+
+/** The `cid:` images of an UnreadableString reply body (its imgCids fact). */
+async function unreadableImgCids(body: UnreadableString, workspaceId: string): Promise<string[]> {
+  const facts = await readRowFacts('Email', { body }, { body: { imgCids: derive.imgCids } }, workspaceId);
+  return facts.body?.imgCids ?? [];
+}

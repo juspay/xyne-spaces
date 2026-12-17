@@ -9,10 +9,10 @@ import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
 import { OrgLLMServiceAccountPurpose } from '@xyne/shared';
 import { quotedCandidateQuestionTemplate } from '@xyne/spec';
 import { UnreadableString } from '@xyne/spec';
-import { composeSafe } from '@/services/encryption/sealedBuilder';
-import { sealedText, type SealedText } from '@/services/encryption/egress';
+import { composeSafe } from '@/services/encryption/unreadableBuilder';
+import { unreadableText, type UnreadableText } from '@/services/encryption/egress';
 import { chatCompletionFacts } from '@/services/llm/llmTransport';
-import { shapedText } from '@/services/llm/sealedPrompt';
+import { shapedText } from '@/services/llm/unreadablePrompt';
 import { logger } from '@/utils/logger';
 import { superpositionClient } from '@/services/superpositionClient';
 import { askDecision } from '@/services/decision/ask';
@@ -130,12 +130,12 @@ const promptText = async (
 const formatCandidateList = async (
   candidates: readonly TicketDuplicateCandidateInput[],
   workspaceId: string | undefined,
-): Promise<SealedText> => {
+): Promise<UnreadableText> => {
   const blocks = await Promise.all(
     candidates.map(async (candidate, index) => {
       const title = await promptText(candidate.title, MAX_TITLE_LENGTH, workspaceId);
       const description = await promptText(candidate.description || '', MAX_DESCRIPTION_LENGTH, workspaceId);
-      return sealedText`<candidate index="${String(index + 1)}">
+      return unreadableText`<candidate index="${String(index + 1)}">
  <id>${candidate.id}</id>
  <title>${title}</title>
  <description>${description}</description>${candidate.status ? `\n <status>${candidate.status}</status>` : ''}
@@ -145,12 +145,12 @@ const formatCandidateList = async (
   return blocks.flatMap((block, index) => (index > 0 ? ['\n', ...block] : [...block]));
 };
 
-const buildPrompt = async (input: TicketDuplicateInput, workspaceId: string | undefined): Promise<SealedText> => {
+const buildPrompt = async (input: TicketDuplicateInput, workspaceId: string | undefined): Promise<UnreadableText> => {
   const formattedTitle = normalizePromptText(input.title, MAX_TITLE_LENGTH);
   const formattedDescription = await promptText(input.description, MAX_DESCRIPTION_LENGTH, workspaceId);
   const candidateList = await formatCandidateList(input.candidates, workspaceId);
 
-  return sealedText`Analyze the new ticket provided below to determine if it is a duplicate of any of the candidate tickets.
+  return unreadableText`Analyze the new ticket provided below to determine if it is a duplicate of any of the candidate tickets.
 
 <new_ticket>
  <title>${formattedTitle}</title>

@@ -1,3 +1,6 @@
+import type { UnreadableString } from '@xyne/spec';
+import { unreadableTextValue } from '@/services/llm/unreadablePrompt';
+import type { UnreadableText } from '@/services/encryption/egress';
 import { z } from 'zod';
 import { BaseActionStep } from './base-step';
 import { StepCategory } from '../types/categories';
@@ -43,6 +46,7 @@ type RunAgentOutput = z.infer<typeof RunAgentOutputSchemaPermissive> & Record<st
 
 export class RunAgentStep extends BaseActionStep<typeof RunAgentConfigSchema, RunAgentOutput> {
   readonly type = 'RUN_AGENT';
+  override readonly unreadableTextFields = ['prompt'] as const;
   readonly configSchema = RunAgentConfigSchema;
   readonly outputSchema = RunAgentOutputSchemaPermissive;
   readonly name = 'Run an agent';
@@ -68,7 +72,8 @@ export class RunAgentStep extends BaseActionStep<typeof RunAgentConfigSchema, Ru
     const callbackUrl = buildCallbackUrl(store.runId, stepName);
 
     const agentSlug = cfg.agentSlug as string;
-    const prompt = cfg.prompt as string;
+    // An UnreadableString when the template uses the trigger email's text (unreadableTextFields).
+    const prompt = cfg.prompt as string | UnreadableString;
     // The run is the agent's own: an automation fires on events nobody triggered, so no user's
     // identity goes with it (claw-client.ts RunAutomationAgentRequest).
     const workspaceId = context.automation.workspaceId;
@@ -170,13 +175,12 @@ export class RunAgentStep extends BaseActionStep<typeof RunAgentConfigSchema, Ru
     const nextRetry = previousRetries + 1;
     const retrySessionId = `${store.runId}:${stepName}:retry-${nextRetry}`;
     const agentSlug = cfg.agentSlug as string;
-    const originalPrompt = cfg.prompt as string;
-    const retryPrompt = buildRetryPrompt(
-      originalPrompt,
-      validationError,
-      cfg.outputSchema ?? {},
-    );
+    const originalPrompt = cfg.prompt as string | UnreadableString;
     const workspaceId = context.automation.workspaceId;
+    const retryPrompt = await unreadableTextValue(
+      buildRetryPrompt(originalPrompt, validationError, cfg.outputSchema ?? {}),
+      { workspaceId },
+    );
     const callbackUrl = buildCallbackUrl(store.runId, stepName);
     const visibleContext = resolveVisibleConversationContext(context);
 
@@ -242,23 +246,26 @@ function deriveStepNameFromCtx(context: AutomationContext): string | null {
   return `step_${stepCount - 1}`;
 }
 
+/** The retry task: the original prompt (an UnreadableString stays apart) and why its answer was refused. */
 function buildRetryPrompt(
-  originalPrompt: string,
+  originalPrompt: string | UnreadableString,
   validationError: string,
   declaredSchema: Record<string, unknown>,
-): string {
+): UnreadableText {
   const schemaPreview = JSON.stringify(declaredSchema, null, 2);
   return [
     originalPrompt,
-    '',
-    '---',
-    '',
-    'Your previous response could not be accepted. Validation error:',
-    validationError,
-    '',
-    'Respond ONLY with a valid JSON object matching this exact shape (no markdown, no commentary, no code fence):',
-    schemaPreview,
-  ].join('\n');
+    [
+      '',
+      '---',
+      '',
+      'Your previous response could not be accepted. Validation error:',
+      validationError,
+      '',
+      'Respond ONLY with a valid JSON object matching this exact shape (no markdown, no commentary, no code fence):',
+      schemaPreview,
+    ].join('\n'),
+  ];
 }
 
 function parseAgentJson(raw: unknown): Record<string, unknown> {

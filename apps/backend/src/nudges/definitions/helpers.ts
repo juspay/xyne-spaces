@@ -11,9 +11,9 @@ import { UnreadableString, derive } from '@xyne/spec';
 import { readFacts, readRowFacts } from '@/database/readFacts';
 import { parseAgentOutput } from '@/services/agents/utils';
 import { extractPlainTextFromHtml } from '@/utils/contentUtils';
-import type { SealedChatMessage } from '@/services/encryption/egress';
+import type { UnreadableChatMessage } from '@/services/encryption/egress';
 import { chatCompletion } from '@/services/llm/llmTransport';
-import { sealedJson, shaped, type ShapedSealed } from '@/services/llm/sealedPrompt';
+import { unreadableJson, shaped, type ShapedUnreadable } from '@/services/llm/unreadablePrompt';
 import { extractUrls } from '@/utils/urlUtils';
 import { ENTITY_URL_PATTERNS, HASH_ENTITY_PATTERNS } from '../entityUrlPatterns';
 import type {
@@ -37,7 +37,7 @@ export function normalizeText(content: string, hasAttachment: boolean): string {
  * A message's text for a nudge prompt: its sealed content with the HTML stripped (inside the
  * compose, never here), or the plain text it already is.
  */
-export function nudgeText(content: string | UnreadableString): string | ShapedSealed {
+export function nudgeText(content: string | UnreadableString): string | ShapedUnreadable {
   return content instanceof UnreadableString ? shaped(content, { steps: ['stripHtml'] }) : content;
 }
 
@@ -48,7 +48,7 @@ export function nudgeText(content: string | UnreadableString): string | ShapedSe
  */
 export async function readNudgeMessageText(
   messageId: string,
-): Promise<{ text: string | ShapedSealed; workspaceId: string | null }> {
+): Promise<{ text: string | ShapedUnreadable; workspaceId: string | null }> {
   const message = await db.message.findUnique({
     where: { messageId },
     select: { content: true, workspaceId: true },
@@ -163,7 +163,7 @@ export async function buildMessageNudgeContext(
     fetchExistingProjectTags(payload.projectId),
   ]);
 
-  // The content is sealed: it is carried as it is (for an LLM prompt built as SealedText), and an
+  // The content is sealed: it is carried as it is (for an LLM prompt built as UnreadableText), and an
   // attachment-only message (no visible text, a fact) reads as before.
   const ordered = recentMessages.slice().reverse();
   const facts = ordered.length
@@ -247,8 +247,8 @@ export async function runNudgeAgent<T>(opts: RunNudgeAgentOptions): Promise<T> {
     throw new Error('LiteLLM credentials are not configured for this organization');
   }
 
-  const userInput = await sealedJson(input, { workspaceId: workspaceId ?? '', indent: 2 });
-  const messages: SealedChatMessage[] = [
+  const userInput = await unreadableJson(input, { workspaceId: workspaceId ?? '', indent: 2 });
+  const messages: UnreadableChatMessage[] = [
     { role: 'system', content: systemPrompt },
     { role: 'user', content: userInput },
   ];

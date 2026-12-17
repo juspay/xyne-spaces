@@ -6,7 +6,7 @@ jest.mock('@/utils/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(),
 jest.mock('@/services/encryption', () => ({ getEncryptionProvider: jest.fn() }));
 
 import { installUnreadableWrites, unreadableReads } from '../unreadableLayer';
-import { SEALED_COLUMNS, sealedColumnsProblems } from '../sealedColumns';
+import { UNREADABLE_PRISMA_COLUMNS, unreadableColumnsProblems } from '../unreadablePrismaColumns';
 
 /**
  * No database. Built as client.ts builds `db`: the layer on the base client first, then the
@@ -56,14 +56,14 @@ describe('unreadableLayer: reads', () => {
     expect(messages.map((m) => m.content instanceof UnreadableString)).toEqual([true, true]);
   });
 
-  it('seals an activity value on DESCRIPTION and CUSTOM_FIELD rows only', async () => {
+  it('leaves every activity value plain (it carries no text)', async () => {
     const { db } = client([
-      { activityType: 'DESCRIPTION', value: '{}' },
-      { activityType: 'CUSTOM_FIELD', value: '{}' },
+      { activityType: 'DESCRIPTION', value: { field: 'description' } },
+      { activityType: 'CUSTOM_FIELD', value: { field: 'customField', change: 'updated' } },
       { activityType: 'METADATA', value: { field: 'customField' } },
     ]);
     const activities = await db.ticketActivity.findMany();
-    expect(activities.map((a) => a.value instanceof UnreadableString)).toEqual([true, true, false]);
+    expect(activities.map((a) => a.value instanceof UnreadableString)).toEqual([false, false, false]);
   });
 
   it('seals rows reached through include and nested select', async () => {
@@ -155,12 +155,12 @@ describe('unreadableLayer: writes', () => {
 
 describe('SEALED_COLUMNS', () => {
   it('covers every column the Zero list seals', () => {
-    expect(sealedColumnsProblems()).toEqual([]);
+    expect(unreadableColumnsProblems()).toEqual([]);
   });
 
   it('covers what the encryption service encrypts at rest (migrations on private main)', () => {
     expect(
-      sealedColumnsProblems({
+      unreadableColumnsProblems({
         messages: { fields: ['content', 'link_preview_md'] },
         conversations: { fields: ['replies_md', 'initial_message_md', 'parent_message_md'] },
         delayed_messages: { fields: ['content'] },
@@ -171,14 +171,14 @@ describe('SEALED_COLUMNS', () => {
   });
 
   it('reports an encrypted column the list misses', () => {
-    expect(sealedColumnsProblems({ messages: { fields: ['content', 'summary'] } })).toEqual([
-      'encrypted_field_configs: messages.summary is not in SEALED_COLUMNS.Message',
+    expect(unreadableColumnsProblems({ messages: { fields: ['content', 'summary'] } })).toEqual([
+      'encrypted_field_configs: messages.summary is not in UNREADABLE_PRISMA_COLUMNS.Message',
     ]);
   });
 
   it('names only models that exist', () => {
     const models = new Set<string>(Object.values(Prisma.ModelName));
-    expect(Object.keys(SEALED_COLUMNS).filter((model) => !models.has(model))).toEqual([]);
+    expect(Object.keys(UNREADABLE_PRISMA_COLUMNS).filter((model) => !models.has(model))).toEqual([]);
   });
 });
 

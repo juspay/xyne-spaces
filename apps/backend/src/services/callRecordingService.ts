@@ -28,7 +28,7 @@ import { type UnreadableString } from '@xyne/spec';
 import { isRecording } from '@/utils/callTypeUtils';
 import type { CreateMessageAttachmentInput } from '@/database/repositories/messageAttachmentRepository';
 import type { DbCall } from '@/database/db';
-import { composeSafe } from '@/services/encryption/sealedBuilder';
+import { composeSafe } from '@/services/encryption/unreadableBuilder';
 
 /**
  * A recording attachment's filename, "<call title> - <recording name>.mp4" (or the recording name

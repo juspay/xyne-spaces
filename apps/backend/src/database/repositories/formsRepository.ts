@@ -1,3 +1,4 @@
+import type { UnreadableString } from '@xyne/spec';
 import { resolveWorkspaceIdFromModel } from '@/database/tenant/workspace-utils';
 import { assertFormFieldType, FormContextType, FormEntityType, FormFieldType, resolveParentOption } from '@xyne/shared';
 import { BaseRepository } from './base';
@@ -34,7 +35,8 @@ export interface TicketCustomFormFieldValue {
   fieldId: string;
   fieldName: string;
   fieldType: FormFieldType;
-  value: Prisma.JsonValue | string | null;
+  /** A STRING field's text is an UnreadableString. */
+  value: Prisma.JsonValue | string | UnreadableString | null;
 }
 
 export interface TicketCustomFormData {

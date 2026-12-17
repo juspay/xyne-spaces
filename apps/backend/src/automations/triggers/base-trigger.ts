@@ -36,6 +36,17 @@ export abstract class BaseTrigger<TConfig extends z.ZodSchema> {
     workspaceId: string,
   ): Record<string, unknown> | null | Promise<Record<string, unknown> | null>;
 
+  /**
+   * Async work a filter needs before matchFilters, e.g. a check the encryption service makes on
+   * sealed text. Its result is merged into the payload matchFilters sees; it is never stored with
+   * the run. Default: nothing.
+   */
+  async prepareFilterInputs(filter: Record<string, unknown>, payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+    void filter;
+    void payload;
+    return {};
+  }
+
   matchFilters(filter: Record<string, unknown>, payload: Record<string, unknown>): boolean {
     void filter;
     void payload;

@@ -1,8 +1,6 @@
 import { transaction } from '../base';
 import { CallWhiteboardRepository, SaveCallWhiteboardAttachmentInput } from '@/database/repositories/callWhiteboardRepository';
-import { AttachmentEntityType, MessageType } from '@xyne/shared';
-import { repliesMdAddReplierTemplate } from '@xyne/spec';
-import { composeSafe } from '@/services/encryption/sealedBuilder';
+import { AttachmentEntityType, MessageType, addReplyToData, parseRepliesMd, serializeRepliesMd } from '@xyne/shared';
 import { advisoryXactLock } from '@/bypassAcl/lockServices';
 import { escapeHtml } from '@/utils/htmlEscape';
 
@@ -102,22 +100,14 @@ export function saveCallWhiteboardAttachmentTx(self: CallWhiteboardRepository, l
         where: { conversationId: data.conversationId },
         select: { replies_md: true },
       });
-      // replies_md is sealed: the encryption service adds the replier (repliesMdAddReplierTemplate).
-      const replies = await composeSafe(
-        {
-          template: repliesMdAddReplierTemplate,
-          inputs: { repliesMd: conversation?.replies_md ?? null, replierId: data.botUserId },
-          current: conversation?.replies_md ?? null,
-        },
-        { workspaceId: data.workspaceId },
-      );
+      const repliesMd = serializeRepliesMd(addReplyToData(parseRepliesMd(conversation?.replies_md), data.botUserId));
 
       await tx.conversation.update({
         where: { conversationId: data.conversationId },
         data: {
           replyCount: { increment: 1 },
           lastActivityAt: now,
-          ...(!replies.unchanged && { replies_md: replies.value }),
+          ...(repliesMd !== conversation?.replies_md && { replies_md: repliesMd }),
         },
       });
 

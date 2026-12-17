@@ -1,8 +1,8 @@
 import { UnreadableString } from '@xyne/spec';
 import { config as envConfig } from '@/config/env';
-import { sealedText, type SealedText } from '@/services/encryption/egress';
+import { unreadableText, type UnreadableText } from '@/services/encryption/egress';
 import { chatCompletionFacts } from '@/services/llm/llmTransport';
-import { sealedJson } from '@/services/llm/sealedPrompt';
+import { unreadableJson } from '@/services/llm/unreadablePrompt';
 import type { DecisionAnswer, DecisionQuestion, DecisionState, LlmReply } from './types';
 
 /** The classification agents' default model, so the classifiers are measured against what they replace. */
@@ -21,17 +21,17 @@ export const isLlmDecisionConfigured = (): boolean =>
   Boolean(envConfig.litellm.baseUrl && envConfig.litellm.apiKey);
 
 /** One question as prompt text; its instructions may be sealed (a desk's own prompt). */
-const renderQuestion = (id: string, question: DecisionQuestion): SealedText => {
-  const head = sealedText`- id: ${id}\n  question: ${question.instructions}`;
+const renderQuestion = (id: string, question: DecisionQuestion): UnreadableText => {
+  const head = unreadableText`- id: ${id}\n  question: ${question.instructions}`;
   if (question.type === 'choice') {
     const options = Object.entries(question.criteria).map(([key, meaning]) => `    ${key}: ${meaning}`);
-    return sealedText`${head}\n  type: choice\n  options:\n${options.join('\n')}`;
+    return unreadableText`${head}\n  type: choice\n  options:\n${options.join('\n')}`;
   }
   if (question.type === 'score') {
     const levels = question.criteria.map((level, i) => `    ${i}: ${level}`);
-    return sealedText`${head}\n  type: score\n  levels:\n${levels.join('\n')}`;
+    return unreadableText`${head}\n  type: score\n  levels:\n${levels.join('\n')}`;
   }
-  return sealedText`${head}\n  type: yes/no`;
+  return unreadableText`${head}\n  type: yes/no`;
 };
 
 /** A yes/no as a probability: a number, a boolean, or "yes"/"no". */
@@ -79,7 +79,7 @@ export const answersFromFacts = (
 
 /**
  * The LLM's answers to the same typed questions the classifiers get, on LITELLM_*. Throws on
- * failure. A sealed state or instruction goes out as SealedText parts through chatCompletion;
+ * failure. A sealed state or instruction goes out as UnreadableText parts through chatCompletion;
  * `workspaceId` names their keys.
  */
 export async function requestLlmAnswers(
@@ -94,7 +94,7 @@ export async function requestLlmAnswers(
     typeof state === 'string' || state instanceof UnreadableString
       ? state
       : workspaceId
-        ? await sealedJson(state, { workspaceId, indent: 2 })
+        ? await unreadableJson(state, { workspaceId, indent: 2 })
         : JSON.stringify(state, null, 2);
   const questionText = Object.entries(questions).flatMap(([id, question], index) => [
     ...(index > 0 ? ['\n'] : []),
@@ -106,7 +106,7 @@ export async function requestLlmAnswers(
     model: LLM_DECISION_MODEL,
     messages: [
       { role: 'system', content: SYSTEM_PROMPT },
-      { role: 'user', content: sealedText`STATE:\n${stateText}\n\nQUESTIONS:\n${questionText}` },
+      { role: 'user', content: unreadableText`STATE:\n${stateText}\n\nQUESTIONS:\n${questionText}` },
     ],
     ...(workspaceId ? { workspaceId } : {}),
     options: { temperature: 0, chat_template_kwargs: { enable_thinking: false } },

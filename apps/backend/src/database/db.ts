@@ -1,7 +1,7 @@
 /**
  * What TypeScript knows about `db` once the unreadable layer is on (unreadableLayer.ts):
  *
- * - `Db`: the client. Reads return the sealed columns (SEALED_COLUMNS) as `UnreadableString`;
+ * - `Db`: the client. Reads return the sealed columns (UNREADABLE_PRISMA_COLUMNS) as `UnreadableString`;
  *   the writes of a sealed model also take an `UnreadableString` for its sealed columns.
  * - `DbTx`: the `tx` of `db.$transaction(async (tx) => ...)`, the same for reads and writes.
  * - `DbMessage`, `DbTicket`, ... (one per sealed model): a row as `db` returns it (`Message`, with
@@ -13,23 +13,19 @@
  */
 import type { Prisma, PrismaClient } from '@prisma/client';
 import type { UnreadableString } from '@xyne/spec';
-import type { SEALED_ON_ROW, SealedColumn, SealedModel } from './sealedColumns';
+import type { UnreadablePrismaColumn, UnreadablePrismaModel } from './unreadablePrismaColumns';
 import { unreadableReads } from './unreadableLayer';
 
 const applyReads = (client: PrismaClient) => client.$extends(unreadableReads);
 type Extended = ReturnType<typeof applyReads>;
 
 type Key<M extends Prisma.ModelName> = Uncapitalize<M>;
-/** Models with a column sealed on some rows only (SEALED_ON_ROW): writes take a box there too. */
-type OnRowModel = keyof typeof SEALED_ON_ROW;
 /** Every model whose writes take a box somewhere. */
-type BoxModel = SealedModel | OnRowModel;
+type BoxModel = UnreadablePrismaModel;
 type SealedKey = Key<BoxModel>;
 type Delegate<M extends BoxModel> = Extended[Key<M>];
 /** The columns of `M` a write may carry a box in. */
-type BoxColumn<M extends BoxModel> =
-  | (M extends SealedModel ? SealedColumn<M> : never)
-  | (M extends OnRowModel ? (typeof SEALED_ON_ROW)[M]['column'] : never);
+type BoxColumn<M extends BoxModel> = UnreadablePrismaColumn<M>;
 
 /** A write value where the sealed columns `C` also take an `UnreadableString`. */
 type BoxIn<V, C extends PropertyKey> = V extends readonly (infer E)[]
@@ -107,6 +103,8 @@ export type DbRecap<A = object> = DbRow<'Recap', A>;
 export type DbSurfaceNudge<A = object> = DbRow<'SurfaceNudge', A>;
 export type DbDelayedMessage<A = object> = DbRow<'DelayedMessage', A>;
 export type DbDraftMessage<A = object> = DbRow<'DraftMessage', A>;
+export type DbEmail<A = object> = DbRow<'Email', A>;
+export type DbFormEntityValues<A = object> = DbRow<'FormEntityValues', A>;
 export type DbEmailChannelPreference<A = object> = DbRow<'EmailChannelPreference', A>;
 export type DbEmailDraft<A = object> = DbRow<'EmailDraft', A>;
 export type DbEmailSignature<A = object> = DbRow<'EmailSignature', A>;
@@ -135,15 +133,15 @@ export type DbWorkspaceJoinRequest<A = object> = DbRow<'WorkspaceJoinRequest', A
 export type DbUserPresence<A = object> = DbRow<'UserPresence', A>;
 export type DbWorkspace<A = object> = DbRow<'Workspace', A>;
 
-/** Every sealed model has its name above: a model added to SEALED_COLUMNS without one fails here. */
+/** Every model with unreadable columns has its name above: a model added to UNREADABLE_PRISMA_COLUMNS without one fails here. */
 type Named = {
   AgentToolsMapping: DbAgentToolsMapping; Call: DbCall; CallMessage: DbCallMessage; Canvas: DbCanvas; CanvasComment: DbCanvasComment; CanvasCommentThread: DbCanvasCommentThread;
   Channel: DbChannel; ChannelUserStatus: DbChannelUserStatus; COE: DbCOE; Collection: DbCollection;
   Conversation: DbConversation; Dashboard: DbDashboard; DynamicDashboard: DbDynamicDashboard; Recap: DbRecap; SurfaceNudge: DbSurfaceNudge; DelayedMessage: DbDelayedMessage; DraftMessage: DbDraftMessage;
-  EmailChannelPreference: DbEmailChannelPreference; EmailDraft: DbEmailDraft; EmailSignature: DbEmailSignature;
+  Email: DbEmail; EmailChannelPreference: DbEmailChannelPreference; EmailDraft: DbEmailDraft; EmailSignature: DbEmailSignature; FormEntityValues: DbFormEntityValues;
   ExecutionItem: DbExecutionItem; ExecutionRunLog: DbExecutionRunLog; Impact: DbImpact; Link: DbLink; Message: DbMessage; MessageArtifact: DbMessageArtifact;
   MessageAttachment: DbMessageAttachment; RCA: DbRCA; RecurringCallSeries: DbRecurringCallSeries; Role: DbRole; ScheduledMessage: DbScheduledMessage;
   SdlcItemComment: DbSdlcItemComment; SdlcTrack: DbSdlcTrack; SubTicket: DbSubTicket; SummaryTemplate: DbSummaryTemplate; Tag: DbTag; Ticket: DbTicket; TicketDescription: DbTicketDescription;
   User: DbUser; UserPreference: DbUserPreference; UserSkill: DbUserSkill; WorkspaceJoinRequest: DbWorkspaceJoinRequest; UserPresence: DbUserPresence; Workspace: DbWorkspace;
 };
-export const SEALED_MODELS_NAMED: [Exclude<SealedModel, keyof Named>] extends [never] ? true : never = true;
+export const UNREADABLE_MODELS_NAMED: [Exclude<UnreadablePrismaModel, keyof Named>] extends [never] ? true : never = true;

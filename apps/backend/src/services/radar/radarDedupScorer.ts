@@ -1,6 +1,6 @@
 import { joinTextTemplate, type UnreadableString } from '@xyne/spec';
 import { config } from '@/config/env';
-import { composeBatch } from '@/services/encryption/sealedBuilder';
+import { composeBatch } from '@/services/encryption/unreadableBuilder';
 import type { ParserOpenItem, ParserOperation } from '@/services/radar/radarParser';
 import { askDecisionNouls } from '@/services/decision/ask';
 import { isDecisionEngineConfigured } from '@/services/decision/targets';

@@ -64,10 +64,10 @@ const REVEAL_IMPORT_PATTERNS = [
 ];
 
 // @xyne/transform runs on plaintext. The backend reaches it only through services/encryption
-// (facts.ts, sealedBuilder.ts: in-process when client encryption is off) and the /internal/content
+// (facts.ts, unreadableBuilder.ts: in-process when client encryption is off) and the /internal/content
 // routes the encryption service calls (api/internal/s2s.controller.ts). See the overrides.
 const TRANSFORM_MESSAGE =
-  'Extraction and compose go through services/encryption (facts.ts / sealedBuilder.ts), which picks the encryption service or @xyne/transform.';
+  'Extraction and compose go through services/encryption (facts.ts / unreadableBuilder.ts), which picks the encryption service or @xyne/transform.';
 const TRANSFORM_IMPORT_PATHS = [
   { name: '@xyne/transform', importNames: ['runExtractors', 'runComposeTemplate', 'deriveFactsFromPlaintext'], message: TRANSFORM_MESSAGE },
 ];
@@ -165,7 +165,7 @@ module.exports = {
     },
     {
       // The doors to @xyne/transform: services/encryption (they open values at the @xyne/spec doors)...
-      files: ['src/services/encryption/sealedBuilder.ts', 'src/services/encryption/facts.ts'],
+      files: ['src/services/encryption/unreadableBuilder.ts', 'src/services/encryption/facts.ts'],
       rules: {
         'no-restricted-imports': ['error', { paths: [...GCS_IMPORT_PATHS, ...REVEAL_IMPORT_PATHS, ...DB_TYPE_IMPORT_PATHS], patterns: [...GCS_IMPORT_PATTERNS, ...REVEAL_IMPORT_PATTERNS] }],
       },

@@ -1,5 +1,5 @@
 import type { UnreadableString } from '@xyne/spec';
-import { matchKeywordsSafe } from '@/services/encryption/sealedBuilder';
+import { matchKeywordsSafe } from '@/services/encryption/unreadableBuilder';
 import { logger } from '@/utils/logger';
 import type { FormFieldChanges, FormFieldCondition, TicketChange } from './ticket-updated-schema';
 

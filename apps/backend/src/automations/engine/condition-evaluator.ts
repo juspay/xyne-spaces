@@ -3,6 +3,8 @@ import type { AutomationContext } from '../types/context';
 import { ConditionOperator } from '../types/operators';
 import { extractRefPath, isPureRef } from '../util/variable-ref';
 import { logger } from '@/utils/logger';
+import { db } from '@/database/client';
+import { matchTextSafe } from '@/services/encryption/unreadableBuilder';
 
 const FORBIDDEN_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -179,24 +181,88 @@ function resolveOperand(value: unknown, context: AutomationContext): unknown {
   return value;
 }
 
-function evaluateLeaf(leaf: LeafCondition, context: AutomationContext): boolean {
+function evaluateLeaf(leaf: LeafCondition, context: AutomationContext, answered?: UnreadableTextAnswers): boolean {
+  const answer = answered?.get(leaf);
+  if (answer !== undefined) return answer;
   return applyOperator(leaf.operator, resolveVariable(leaf.variable, context), resolveOperand(leaf.value, context));
 }
 
+/** The trigger email's text fields: UnreadableStrings, never in the payload (null there). */
+const UNREADABLE_EMAIL_FIELDS: Record<string, 'subject' | 'body'> = {
+  'trigger.email.subject': 'subject',
+  'trigger.email.body': 'body',
+};
+
+/** Per condition leaf on the email's text, its answer (asked of the encryption service). */
+export type UnreadableTextAnswers = WeakMap<LeafCondition, boolean>;
+
+/** The text operators the encryption service can answer on an UnreadableString, as its match mode. */
+const TEXT_MATCH_MODES: Partial<Record<ConditionOperator, { mode: 'contains' | 'equals' | 'startsWith'; negate?: boolean }>> = {
+  [ConditionOperator.CONTAINS]: { mode: 'contains' },
+  [ConditionOperator.EQ]: { mode: 'equals' },
+  [ConditionOperator.NEQ]: { mode: 'equals', negate: true },
+  [ConditionOperator.STARTS_WITH]: { mode: 'startsWith' },
+};
+
+/**
+ * The answers to the conditions on the trigger email's subject / body (contains, equals, not
+ * equals, starts with). They are UnreadableStrings, so the encryption service checks them
+ * (matchTextSafe, case-sensitive like the operators). Any other operator on them stays false, as
+ * for a missing value.
+ */
+export async function answerUnreadableTextConditions(
+  conditions: readonly Condition[],
+  context: AutomationContext,
+): Promise<UnreadableTextAnswers> {
+  const answers: UnreadableTextAnswers = new WeakMap();
+  const leaves: { leaf: LeafCondition; field: 'subject' | 'body'; needle: string; match: { mode: 'contains' | 'equals' | 'startsWith'; negate?: boolean } }[] = [];
+  const walk = (condition: Condition): void => {
+    if ('all' in condition) condition.all.forEach(walk);
+    else if ('any' in condition) condition.any.forEach(walk);
+    else {
+      const path = extractRefPath(condition.variable);
+      const field = path ? UNREADABLE_EMAIL_FIELDS[path] : undefined;
+      const needle = resolveOperand(condition.value, context);
+      const match = TEXT_MATCH_MODES[condition.operator];
+      if (field && match && (typeof needle === 'string' || typeof needle === 'number')) {
+        leaves.push({ leaf: condition, field, needle: String(needle), match });
+      }
+    }
+  };
+  conditions.forEach(walk);
+  if (leaves.length === 0) return answers;
+
+  const emailId = (context.trigger as unknown as { email?: { id?: unknown } }).email?.id;
+  const email =
+    typeof emailId === 'string'
+      ? await db.email.findUnique({ where: { id: emailId }, select: { subject: true, body: true } })
+      : null;
+  await Promise.all(
+    leaves.map(async ({ leaf, field, needle, match }) => {
+      const matched = email
+        ? (await matchTextSafe(email[field], [needle], { workspaceId: context.automation.workspaceId, caseSensitive: true, mode: match.mode })).length > 0
+        : false;
+      answers.set(leaf, match.negate ? !matched : matched);
+    }),
+  );
+  return answers;
+}
+
 export class ConditionEvaluator {
-  evaluate(condition: Condition, context: AutomationContext): boolean {
+  /** `answered`: the conditions on UnreadableString text, answered first (answerUnreadableTextConditions). */
+  evaluate(condition: Condition, context: AutomationContext, answered?: UnreadableTextAnswers): boolean {
     if ('variable' in condition && 'operator' in condition) {
-      return evaluateLeaf(condition, context);
+      return evaluateLeaf(condition, context, answered);
     }
     if ('all' in condition) {
       for (const child of condition.all) {
-        if (!this.evaluate(child, context)) return false;
+        if (!this.evaluate(child, context, answered)) return false;
       }
       return true;
     }
     if ('any' in condition) {
       for (const child of condition.any) {
-        if (this.evaluate(child, context)) return true;
+        if (this.evaluate(child, context, answered)) return true;
       }
       return false;
     }

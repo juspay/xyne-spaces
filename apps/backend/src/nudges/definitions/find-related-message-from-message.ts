@@ -32,7 +32,7 @@ import {
   readNudgeMessageText,
 } from './helpers';
 import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
-import { sealedJson } from '@/services/llm/sealedPrompt';
+import { unreadableJson } from '@/services/llm/unreadablePrompt';
 
 const VESPA_MESSAGE_LIMIT = 10;
 const RELATED_MESSAGE_PROMPT_NAME = 'nudge_find_related_message_from_message_agentic';
@@ -230,7 +230,7 @@ async function runRelatedMessageAgent(
   // Message bodies are sealed: the event no longer carries the text, so it is re-read by id,
   // and the input is built as JSON by a compose (HTML stripped there), one sealed value.
   const current = await readNudgeMessageText(context.message.messageId);
-  const userInput = await sealedJson(
+  const userInput = await unreadableJson(
     {
       message: {
         id: context.message.messageId,

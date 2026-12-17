@@ -9,7 +9,7 @@ set -euo pipefail
 #                                                                middleware/encryptedRoute.ts (REST),
 #                                                                services/callAi/gatewayLlm.ts (call-AI reply)
 #   DEK -> facts         encryption provider deriveFacts        zero/unreadableTransaction.ts (tx.read)
-#   DEK -> new DEK       encryption provider compose            services/encryption/sealedBuilder.ts (composeBatch)
+#   DEK -> new DEK       encryption provider compose            services/encryption/unreadableBuilder.ts (composeBatch)
 #   UnreadableString ->  one of five doors, exported by @xyne/spec (core/unreadable-string.ts; reveal()
 #   its value            itself is not exported): openForZeroWrite, openForPrismaWrite (the database writes),
 #                        openForClient (answers, socket events), openForEncryptionService (compose, facts),
@@ -61,20 +61,20 @@ apps/backend/src|reveal|word||Decide on facts: the mutator's `facts`, or tx.read
 apps/backend/src|openForZeroWrite|name|zero/unreadableTransaction.ts:1|Door 1, a Zero write: write the value through tx.mutate, which opens it.
 apps/backend/src|openForPrismaWrite|name|database/unreadableLayer.ts:1|Door 2, a Prisma write: write the UnreadableString through db, which opens it.
 apps/backend/src|openForClient|name|framework/unreadableResponse.ts:2,services/websocketService.ts:1,notification-service/channels/mobilePush.ts:1|Door 3, the answer to the client: mark the response field unreadableString() in its contract, or send a socket event through openForSocket.
-apps/backend/src|openForEncryptionService|name|services/encryption/sealedBuilder.ts:3,services/encryption/facts.ts:1|Door 4, the encryption service: build the value with composeSafe(), or ask for facts with tx.read / readFacts.
+apps/backend/src|openForEncryptionService|name|services/encryption/unreadableBuilder.ts:3,services/encryption/facts.ts:1|Door 4, the encryption service: build the value with composeSafe(), or ask for facts with tx.read / readFacts.
 apps/backend/src|openForEgress|name|services/encryption/egress.ts:2,vespa/indexText.ts:1|Door 5, a request to another service: send it with sendExternal() (services/encryption/egress.ts); a search document field through textForIndex.
 apps/backend/src|unwrapColumns|name|zero/unreadableTransaction.ts:2,database/unreadableLayer.ts:1|Opens a row at a database write door: write through tx.mutate or db instead.
 apps/backend/src|unwrapForWrite|name|zero/unreadableTransaction.ts:2,api/ysweet/ysweet.controller.ts:1|Opens a row at the Zero write door: write through tx.mutate instead. (ysweet.controller.ts: canvas/open stores the title it opens here; to move to a db write of the UnreadableString.)
 apps/backend/src|openForSocket|name|services/websocketService.ts:1,api/apps/slack/chat.controller.ts:1,apps/controllers/chatController.ts:3,controllers/channelController.ts:4,controllers/conversationController.ts:4,services/conversationService.ts:2,services/emailService.ts:1,services/shareAgentConversationService.ts:1,services/tickets/kanbanCountsSnapshotService.ts:1|Opens a value at door 3 for a socket event. A new caller needs the owners' review: is the value going to the recipient's socket, right before it is published?
 apps/backend/src|openEventField|name|framework/unreadableResponse.ts:1,controllers/summarizeController.ts:1|Opens a server-sent event's sealed field at door 3. A new stream needs the owners' review.
 apps/backend/src|openMarkedFields|name|framework/unreadableResponse.ts:2,framework/unreadableEvent.ts:1|Opens the fields a schema marks at door 3, for an answer or an event. Publish an event through eventForWire (framework/unreadableEvent.ts) with its contract from @xyne/spec.
-apps/backend/src|textForIndex|name|vespa/indexText.ts:3,zero/vespa-injection/core/mapper.ts:18|Opens a search document field at door 5. Only the Vespa mapper builds search documents.
+apps/backend/src|textForIndex|name|vespa/indexText.ts:3,zero/vespa-injection/core/mapper.ts:20|Opens a search document field at door 5. Only the Vespa mapper builds search documents.
 apps/backend/src|encryptedSummaries|name|vespa/src/client/vespaClient.ts:2,api/vespa-search/claw/claw.controller.ts:1|Asks the encryption gateway for a search's hits as workspace-key ciphertext (X-Vespa-Summaries: encrypted). Only the Claw routes read Vespa hits as they are and re-encrypt them for Claw; every other search keeps hashed values and refills from Postgres.
 apps/backend/src|transformRequest|member|zero/encryptedMutation.ts:1,middleware/encryptedRoute.ts:1,services/callAi/gatewayLlm.ts:2|A mutator gets its args transformed by defineContractMutator (encryptedMutation.ts); a REST route by encryptedRoute().
 apps/backend/src|deriveFacts|member|services/encryption/facts.ts:1|Ask for the facts with tx.read(query, { <column>: { <fact>: derive.<fact> } }).
-apps/backend/src|compose|member|services/encryption/sealedBuilder.ts:1|Build the value with composeSafe() from services/encryption/sealedBuilder.ts.
-apps/backend/src|matchKeywords|member|services/encryption/sealedBuilder.ts:1|Match a sealed message's keywords with matchKeywordsSafe() from services/encryption/sealedBuilder.ts.
-apps/backend/src|notificationPreviewForLogin|member|services/encryption/sealedBuilder.ts:1|Encrypt a notification preview for a client with previewForLogin() from services/encryption/sealedBuilder.ts.
+apps/backend/src|compose|member|services/encryption/unreadableBuilder.ts:1|Build the value with composeSafe() from services/encryption/unreadableBuilder.ts.
+apps/backend/src|matchKeywords|member|services/encryption/unreadableBuilder.ts:1|Match a sealed message's keywords with matchKeywordsSafe() from services/encryption/unreadableBuilder.ts.
+apps/backend/src|notificationPreviewForLogin|member|services/encryption/unreadableBuilder.ts:1|Encrypt a notification preview for a client with previewForLogin() from services/encryption/unreadableBuilder.ts.
 apps/backend/src|[A-Za-z]*PrismaClient|new|database/client.ts:2,database/commonClient.ts:2,test/setup.ts:1,database/prisma-encryption-extension.ts:0/1|A Prisma client of its own skips the ACL and the unreadable layer (sealed columns come back as plain strings). Use db / commonDb from database/.
 apps/backend/src|pg|module|zero/server.ts:1|A pg connection skips Prisma, its ACL and the unreadable layer. The app database is read through db; zero-cache is the one place that connects directly.
 apps/backend/src|pg-pool|module||A pg pool skips Prisma, its ACL and the unreadable layer. Use db from database/.
@@ -219,15 +219,15 @@ while IFS='|' read -r dir name kind allowed hint; do
 done <<< "$RULES"
 
 # Raw SQL skips the unreadable layer (apps/backend/src/database/unreadableLayer.ts): its rows come back
-# as plain strings. A raw query naming a sealed column (SEALED_COLUMNS) fails here, unless the query
+# as plain strings. A raw query naming a sealed column (UNREADABLE_PRISMA_COLUMNS) fails here, unless the query
 # carries an `unreadable-raw-sql-ok: <reason>` comment saying why its rows never reach code as text.
-# The sealed columns: the lists SEALED_COLUMNS uses, in @xyne/spec (core/columns.ts:
-# `const <list> = ['a', 'b'] as const;` lines, then `  <Model>: <list>,` inside SEALED_COLUMNS).
+# The sealed columns: the lists UNREADABLE_PRISMA_COLUMNS uses, in @xyne/spec (core/columns.ts:
+# `const <list> = ['a', 'b'] as const;` lines, then `  <Model>: <list>,` inside UNREADABLE_PRISMA_COLUMNS).
 SEALED_FILE="$REPO_ROOT/packages/spec/src/core/columns.ts"
 if [ -f "$SEALED_FILE" ]; then
   SEALED_COLS=$(awk '
       /^const [A-Za-z_]+ = \[/ { v = $2; l = $0; sub(/^[^[]*\[/, "", l); sub(/\].*$/, "", l); lists[v] = l; next }
-      /^export const SEALED_COLUMNS/ { on = 1; next }
+      /^export const UNREADABLE_PRISMA_COLUMNS/ { on = 1; next }
       on && /^\}/ { exit }
       on && NF >= 2 { v = $2; gsub(/[ ,]/, "", v); print lists[v] }' "$SEALED_FILE" \
     | grep -o "'[A-Za-z_]*'" | tr -d "'" | sort -u | paste -sd'|' -)

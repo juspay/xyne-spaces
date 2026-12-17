@@ -532,9 +532,6 @@ const envSchema = Joi.object({
   API_CLIENT_ENCRYPTION_ENABLED: Joi.boolean().default(false),
   ENABLE_DB_ENCRYPTION: Joi.boolean().default(false),
   ENABLE_DB_DECRYPTION: Joi.boolean().default(false),
-  // Temporary: a worker that runs only the Vespa workers decrypts every encrypted column on read
-  // (the Vespa gateway still needs the text). See database/searchIndexingMode.ts.
-  VESPA_WORKER_DECRYPT_ALL: Joi.boolean().default(false),
   ENABLE_STORAGE_ENCRYPTION: Joi.boolean().default(false),
   ENABLE_STORAGE_DECRYPTION: Joi.boolean().default(false),
   // Plaintext bytes per chunk of an encrypted file (@xyne/shared file-container), for files
@@ -1512,7 +1509,6 @@ export const config = {
     apiClientEncryptionEnabled: envVars.API_CLIENT_ENCRYPTION_ENABLED as boolean,
     enableDbEncryption: envVars.ENABLE_DB_ENCRYPTION as boolean,
     enableDbDecryption: envVars.ENABLE_DB_DECRYPTION as boolean,
-    vespaWorkerDecryptAll: envVars.VESPA_WORKER_DECRYPT_ALL as boolean,
     enableStorageEncryption: envVars.ENABLE_STORAGE_ENCRYPTION as boolean,
     enableStorageDecryption: envVars.ENABLE_STORAGE_DECRYPTION as boolean,
     storageFileChunkSize: envVars.STORAGE_FILE_CHUNK_SIZE as number,

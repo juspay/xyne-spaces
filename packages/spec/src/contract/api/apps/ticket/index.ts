@@ -398,8 +398,9 @@ export const ticket = route('/ticket', {
         z.object({
           id: z.string(),
           type: z.string(),
-          subject: z.string(),
-          body: z.string(),
+          /** Sealed (Email.subject / Email.body): converted to the caller's key. */
+          subject: unreadableString(),
+          body: unreadableString(),
           to: z.array(z.string()),
           from: z.string(),
           cc: z.array(z.string()),

@@ -19,7 +19,10 @@ import type {
 } from '../types/classification.js';
 import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
 import { chatCompletion } from '@/services/llm/llmTransport';
-import { composeSafe } from '@/services/encryption/sealedBuilder';
+import { unreadableTextValue } from '@/services/llm/unreadablePrompt';
+import { unreadableText, type UnreadableText } from '@/services/encryption/egress';
+import type { QueuedTaskInput } from '@/queues/decisionEvaluationQueue';
+import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import { readRowFacts } from '@/database/readFacts';
 import { customFieldActivityRows, type CustomFieldChange } from '@/utils/customFieldActivity';
 import { ticketDuplicateService } from '@/services/ticketDuplicateService';
@@ -73,8 +76,8 @@ function categoryLabel(mappings: CategoryMapping[], category: string | null, sub
   return (exact ?? sameCategory.find(m => !m.subCategory))?.id ?? OTHER_CATEGORY;
 }
 
-/** The email as the category prompt's user message: its headers, then the body. */
-function buildUserMessage({ emailSubject, emailBody, emailMetadata }: TaskInput): string {
+/** The email as the category prompt's user message: its headers, then the body (sealed parts kept apart). */
+function buildUserMessage({ emailSubject, emailBody, emailMetadata }: TaskInput): UnreadableText {
   const headers = [
     emailMetadata?.fromEmail ? `From: ${emailMetadata.fromEmail}` : null,
     emailMetadata?.toEmails?.length ? `To: ${emailMetadata.toEmails.join(', ')}` : null,
@@ -82,9 +85,8 @@ function buildUserMessage({ emailSubject, emailBody, emailMetadata }: TaskInput)
     emailMetadata?.bccEmails?.length ? `BCC: ${emailMetadata.bccEmails.join(', ')}` : null,
     emailMetadata?.replyTo?.length ? `Reply-To: ${emailMetadata.replyTo.join(', ')}` : null,
     emailMetadata?.receivedAt ? `Date: ${emailMetadata.receivedAt}` : null,
-    `Subject: ${emailSubject}`,
   ].filter(Boolean).join('\n');
-  return `${headers}\n\n${emailBody}`;
+  return unreadableText`${headers ? `${headers}\n` : ''}Subject: ${emailSubject}\n\n${emailBody}`;
 }
 
 /** Default prompt for priority classification */
@@ -124,14 +126,17 @@ export class EmailClassificationService {
    */
   async classify(
     channelId: string,
-    emailSubject: string,
-    emailBody: string,
+    emailSubject: string | UnreadableString,
+    emailBody: string | UnreadableString,
     {
       ignoreEnabled = false,
       agentsConfig,
       emailMetadata,
       evaluate,
+      emailId,
     }: {
+      /** The email classified: the evaluation queue re-reads its sealed subject / body by it. */
+      emailId?: string;
       ignoreEnabled?: boolean;
       agentsConfig?: AgentsConfig;
       emailMetadata?: EmailMetadata;
@@ -150,7 +155,7 @@ export class EmailClassificationService {
     const cacConfig = agentsConfig ?? await AgentsConfig.fetch();
     const modelName = cacConfig.classificationModelName;
 
-    const input: TaskInput = { channelId, emailSubject, emailBody, emailMetadata, modelName };
+    const input: TaskInput = { channelId, ...(emailId && { emailId }), emailSubject, emailBody, emailMetadata, modelName };
 
     try {
       const decideOptions = { agentsConfig: cacConfig, evaluate };
@@ -210,8 +215,8 @@ export class EmailClassificationService {
    */
   async classifyPriority(
     channelId: string,
-    emailSubject: string,
-    emailBody: string,
+    emailSubject: string | UnreadableString,
+    emailBody: string | UnreadableString,
     customPrompt: UnreadableString | null | undefined,
     modelName: string,
     ownerUserId?: string | null,
@@ -258,18 +263,24 @@ export class EmailClassificationService {
    */
   private async buildPriorityPrompt(
     customPrompt: UnreadableString | null | undefined,
-    emailSubject: string,
-    emailBody: string,
+    emailSubject: string | UnreadableString,
+    emailBody: string | UnreadableString,
     workspaceId: string | undefined,
   ): Promise<string | UnreadableString> {
-    if (!customPrompt) {
+    if (!customPrompt && typeof emailSubject === 'string' && typeof emailBody === 'string') {
       return DEFAULT_PRIORITY_PROMPT.replace('{subject}', emailSubject).replace('{body}', emailBody);
     }
-    if (!workspaceId) throw new Error('Priority prompt: the desk workspace is required for its custom prompt');
+    // The desk's prompt or the email (emails.subject / body) is sealed: filled by the template.
+    if (!workspaceId) throw new Error('Priority prompt: the desk workspace is required for a sealed prompt or email');
     const result = await composeSafe(
       {
         template: priorityPromptTemplate,
-        inputs: { customPrompt, defaultPrompt: DEFAULT_PRIORITY_PROMPT, subject: emailSubject, body: emailBody },
+        inputs: {
+          customPrompt: customPrompt ?? null,
+          defaultPrompt: DEFAULT_PRIORITY_PROMPT,
+          ...(typeof emailSubject === 'string' ? { subject: emailSubject } : { unreadableSubject: emailSubject }),
+          ...(typeof emailBody === 'string' ? { body: emailBody } : { unreadableBody: emailBody }),
+        },
       },
       { workspaceId },
     );
@@ -534,7 +545,7 @@ export class EmailClassificationService {
     // has overwritten it. Mirrors the shape used by the UPDATE_FORM_FIELDS automation step.
     if (changes.length > 0 && opts.actorId) {
       try {
-        const rows = await customFieldActivityRows(changes, ticket.workspaceId);
+        const rows = customFieldActivityRows(changes);
         await db.ticketActivity.createMany({
           data: rows.map(row => ({ ticketId, workspaceId: ticket.workspaceId, updatedBy: opts.actorId as string, ...row })),
         });
@@ -560,9 +571,19 @@ export class EmailClassificationService {
   // ─── Private helpers ──────────────────────────────────────────────────────
 
   /** The task `classify` decided, rebuilt by the evaluation worker; null once the desk has no config. */
-  async evaluationTask(feature: TaskFeature, input: TaskInput): Promise<DecisionTask<unknown> | null> {
-    const config = await this.repo.findConfigByChannelId(input.channelId);
+  async evaluationTask(feature: TaskFeature, queued: QueuedTaskInput): Promise<DecisionTask<unknown> | null> {
+    const config = await this.repo.findConfigByChannelId(queued.channelId);
     if (!config) return null;
+    // A sealed email was queued by its id: its subject and body are read again here.
+    const text =
+      queued.emailSubject !== undefined && queued.emailBody !== undefined
+        ? { emailSubject: queued.emailSubject, emailBody: queued.emailBody }
+        : queued.emailId
+          ? await DatabaseClient.getInstance().email.findUnique({ where: { id: queued.emailId }, select: { subject: true, body: true } })
+              .then(email => (email ? { emailSubject: email.subject, emailBody: email.body } : null))
+          : null;
+    if (!text) return null;
+    const input: TaskInput = { ...queued, ...text };
     return feature === 'email_category' ? await this.categoryTask(config, input) : await this.priorityTask(config, input);
   }
 
@@ -573,7 +594,7 @@ export class EmailClassificationService {
    */
   private async categoryTask(config: ClassificationConfig, input: TaskInput): Promise<DecisionTask<ClassificationRawOutput>> {
     const { mappings, categoryField, subCategoryField, classificationPrompt, workspaceId } = config;
-    const userMessage = buildUserMessage(input);
+    const userMessage = await unreadableTextValue(buildUserMessage(input), { workspaceId });
     const criteria = {
       ...Object.fromEntries(mappings.map(m => [m.id, m.subCategory ? `${m.category}: ${m.subCategory}` : m.category])),
       [OTHER_CATEGORY]: 'Other',
@@ -669,7 +690,7 @@ export class EmailClassificationService {
    */
   private async runClassificationAgent(
     systemPrompt: string | UnreadableString,
-    userMessage: string,
+    userMessage: string | UnreadableString,
     modelName: string,
     ownerUserId: string | null | undefined,
     workspaceId: string,
@@ -690,7 +711,7 @@ export class EmailClassificationService {
   private async callLlm(request: {
     agentName: string;
     systemPrompt: string | UnreadableString;
-    userMessage: string;
+    userMessage: string | UnreadableString;
     modelName: string;
     ownerUserId: string | null | undefined;
     workspaceId: string | undefined;

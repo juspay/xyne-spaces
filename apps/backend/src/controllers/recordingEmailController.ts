@@ -20,7 +20,7 @@ import { extractEmailAddress } from '@/utils/email';
 import { readCanvasContent } from '@/utils/canvasContentWriter';
 import { canvasRefToken, newCanvasRefNonce, type CanvasRefs } from '@/utils/canvasRef';
 import { logger } from '@/utils/logger';
-import { SealedMailTooLargeError, attachmentByteLength, concatMailText, type MailText } from '@/services/email/sealedMail';
+import { UnreadableMailTooLargeError, attachmentByteLength, concatMailText, type MailText } from '@/services/email/unreadableMail';
 
 type SendRecordingEmailInput = RouteBody<typeof api.calls.call.sendEmail>;
 type RecordingEmailAttachmentKind = SendRecordingEmailInput['attachments'][number];
@@ -642,7 +642,7 @@ export class RecordingEmailController {
         })
         .catch((error: unknown) => {
           // A canvas attachment's sealed title puts the whole Gmail message through the encryption service, which takes a bounded size.
-          if (error instanceof SealedMailTooLargeError) throw new RecordingEmailError(error.message, 400);
+          if (error instanceof UnreadableMailTooLargeError) throw new RecordingEmailError(error.message, 400);
           throw error;
         });
     }

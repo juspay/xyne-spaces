@@ -8,7 +8,7 @@ import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-
 import { MessageType, AttachmentEntityType, CallOrigin, CallType, TicketPriority, NotificationType } from '@xyne/shared';
 import { derive } from '@xyne/spec';
 import { readFacts } from '@/database/readFacts';
-import type { SealedText } from '@/services/encryption/egress';
+import type { UnreadableText } from '@/services/encryption/egress';
 import { notificationService } from '@/services/notificationService';
 import { db } from '@/database/client';
 import { randomUUID } from 'crypto';
@@ -1273,15 +1273,15 @@ export class TranscriptService {
    * since the backend gets only ciphertext.
    */
   async generateCallTitle(
-    transcript: string | SealedText,
+    transcript: string | UnreadableText,
     callId?: string,
     promptTemplate = CALL_TITLE_PROMPT,
     modelType?: SummaryModelType,
     options: { sealed?: CallLlmOptions['sealed'] } = {},
   ): Promise<string | null> {
-    // A transcript of sealed messages stays SealedText: its parts go in place of {transcript}.
+    // A transcript of sealed messages stays UnreadableText: its parts go in place of {transcript}.
     const at = promptTemplate.indexOf('{transcript}');
-    const prompt: string | SealedText =
+    const prompt: string | UnreadableText =
       typeof transcript === 'string'
         ? promptTemplate.replace('{transcript}', transcript)
         : at < 0
@@ -1329,7 +1329,7 @@ export class TranscriptService {
   /**
    * Format conversation messages for title generation
    */
-  private async formatConversationMessagesForTitle(conversationId: string): Promise<SealedText | null> {
+  private async formatConversationMessagesForTitle(conversationId: string): Promise<UnreadableText | null> {
     try {
       const messages = await repositories.messages.getConversationMessages(conversationId);
       const messagesArray = Array.isArray(messages) ? messages : messages.data;
@@ -1356,7 +1356,7 @@ export class TranscriptService {
       });
       const userMap = new Map(users.map((u) => [u.id, u.name || u.email || u.id]));
 
-      // The sealed bodies stay apart: the title prompt is SealedText.
+      // The sealed bodies stay apart: the title prompt is UnreadableText.
       return validMessages.flatMap((msg, index) => [
         ...(index > 0 ? ['\n'] : []),
         `${userMap.get(msg.senderId) || msg.senderId}: `,

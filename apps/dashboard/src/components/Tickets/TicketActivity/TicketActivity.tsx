@@ -67,6 +67,8 @@ type ActivityValue = Partial<
     SubticketActivityValue & {
       fieldName?: string;
       contextName?: string;
+      /** A text field's change (CUSTOM_FIELD rows carry no text). */
+      change?: 'set' | 'updated' | 'cleared';
       reason?: string;
       stageName?: string;
       prompt?: string;
@@ -470,9 +472,9 @@ export const getActivityDescription = (
         const fieldLabel = value?.fieldName || 'custom field';
         const contextSuffix = value?.contextName ? ` in ${value.contextName} form` : '';
 
-        // A text field's old and new values are not shown.
+        // A text field's activity carries no text, only whether it was set, updated or cleared.
         if (activity.activityType === ActivityType.CUSTOM_FIELD) {
-          const verb = !value?.newValue ? 'cleared' : value.oldValue ? 'updated' : 'set';
+          const verb = value?.change ?? 'updated';
           return { description: `${verb} ${fieldLabel}${contextSuffix}`, details: '' };
         }
 

@@ -3,9 +3,9 @@
  * text. One list per table, used by both maps below, so the Zero side and the Prisma side cannot
  * disagree on a table both of them list.
  *
- * The names are checked where the schemas are known: UNREADABLE_COLUMNS against the Zero schema
- * (backend zero/unreadableColumns.ts), SEALED_COLUMNS against the Prisma models (backend
- * database/sealedColumns.ts). A table, model or column name that does not exist is a compile error
+ * The names are checked where the schemas are known: UNREADABLE_ZERO_COLUMNS against the Zero schema
+ * (backend zero/unreadableColumns.ts), UNREADABLE_PRISMA_COLUMNS against the Prisma models (backend
+ * database/unreadablePrismaColumns.ts). A table, model or column name that does not exist is a compile error
  * there.
  */
 
@@ -18,7 +18,7 @@ const canvasCommentThread = ['anchorText'] as const;
 const channel = ['callSummaryPrompt'] as const;
 const channelUserStatus = ['customRecapPrompt'] as const;
 const coe = ['action'] as const;
-const conversation = ['initial_message_md', 'parent_message_md', 'replies_md', 'ticket_md'] as const;
+const conversation = ['initial_message_md', 'parent_message_md', 'ticket_md'] as const;
 // The recap's JSON, built from the summariser's reply by compose (recapSummary).
 const recap = ['summary'] as const;
 // A nudge's title and description (model text). Its `actions` JSON still holds the model's
@@ -26,6 +26,8 @@ const recap = ['summary'] as const;
 const surfaceNudge = ['title', 'description'] as const;
 const delayedMessage = ['content'] as const;
 const draftMessage = ['content'] as const;
+// An email's subject and body (provider mail, replies). Its addresses stay plain (routing, threading).
+const email = ['subject', 'body'] as const;
 const emailChannelPreference = ['classificationPrompt', 'priorityClassificationPrompt'] as const;
 const emailDraft = ['subject', 'draftContent'] as const;
 const emailSignature = ['content'] as const;
@@ -57,7 +59,7 @@ const formEntityValue = ['textValue'] as const;
  * Per Zero table, the columns a mutator defined with defineContractMutator reads as
  * `UnreadableString`: it can carry them, it cannot read them. Every other column passes through.
  */
-export const UNREADABLE_COLUMNS = {
+export const UNREADABLE_ZERO_COLUMNS = {
   agent_tools_mappings: agentToolsMapping,
   calls: call,
   canvas_comment_threads: canvasCommentThread,
@@ -70,6 +72,7 @@ export const UNREADABLE_COLUMNS = {
   delayed_messages: delayedMessage,
   draft_messages: draftMessage,
   email_drafts: emailDraft,
+  emails: email,
   email_channel_preferences: emailChannelPreference,
   email_signatures: emailSignature,
   form_entity_values: formEntityValue,
@@ -98,10 +101,10 @@ export const UNREADABLE_COLUMNS = {
  * plain text.
  *
  * Any model can be listed, whatever its Postgres schema (public, workflow, non_zero). Two lists
- * must stay inside this one (backend sealedColumnsProblems checks both): UNREADABLE_COLUMNS, and
+ * must stay inside this one (backend unreadableColumnsProblems checks both): UNREADABLE_ZERO_COLUMNS, and
  * the encryption service's encrypted_field_configs (what it encrypts at rest).
  */
-export const SEALED_COLUMNS = {
+export const UNREADABLE_PRISMA_COLUMNS = {
   AgentToolsMapping: agentToolsMapping,
   Call: call,
   CallMessage: callMessage,
@@ -116,11 +119,11 @@ export const SEALED_COLUMNS = {
   SurfaceNudge: surfaceNudge,
   DelayedMessage: delayedMessage,
   DraftMessage: draftMessage,
+  Email: email,
   EmailChannelPreference: emailChannelPreference,
   EmailDraft: emailDraft,
   EmailSignature: emailSignature,
-  // TEMPORARILY OFF: on, ~10 backend form callers that use the text no longer compile.
-  // FormEntityValues: formEntityValue,
+  FormEntityValues: formEntityValue,
   ExecutionItem: executionItem,
   ExecutionRunLog: executionRunLog,
   Impact: impact,
@@ -143,26 +146,3 @@ export const SEALED_COLUMNS = {
   UserPresence: userPresence,
 } as const;
 
-/**
- * TicketActivity.value is plain JSON (status, stage, assignee changes, ...) except on DESCRIPTION
- * and CUSTOM_FIELD (a text custom field) rows, where it is the whole `{ field, oldValue, newValue }`
- * built by compose and encrypted once. Read: that row's `value` comes back as an UnreadableString;
- * write: a box is stored as the value it holds.
- */
-const ticketActivityText = { column: 'value', when: { activityType: ['DESCRIPTION', 'CUSTOM_FIELD'] } } as const;
-
-type OnRowRule = { column: string; when: Readonly<Record<string, readonly string[]>> };
-
-/** Whether `row` is one `rule` seals: each `when` column holds one of its listed values. */
-export const matchesOnRowRule = (rule: Pick<OnRowRule, 'when'>, row: Readonly<Record<string, unknown>>): boolean =>
-  Object.entries(rule.when).every(([field, values]) => values.some(value => value === row[field]));
-
-/** Zero tables with a column unreadable on some rows only, by a value of the same row. */
-export const UNREADABLE_ON_ROW: Readonly<Record<string, OnRowRule>> = {
-  ticket_activities: ticketActivityText,
-};
-
-/** Prisma models with a column sealed on some rows only, by a value of the same row. */
-export const SEALED_ON_ROW = {
-  TicketActivity: ticketActivityText,
-} as const;

@@ -1,7 +1,6 @@
 import { transaction } from '../base';
-import type { Email } from '@prisma/client';
+import type { DbEmail as Email } from '@/database/db';
 import { SlackDeskService } from '@/services/slackDeskService';
-import { Prisma } from '@prisma/client';
 import { EmailType, MessageDirection, ExternalEntityType } from '@xyne/shared';
 
 
@@ -22,7 +21,7 @@ export function sendSlackReplyTx(self: SlackDeskService, initialEmail: Email, ha
         externalThreadId: threadTs,
         externalMessageId: messageTs,
         sentByUserId: userId,
-      } as Prisma.EmailUncheckedCreateInput,
+      },
     });
 
     await tx.externalMessage.create({

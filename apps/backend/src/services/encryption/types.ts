@@ -198,6 +198,8 @@ export type SealEventTarget =
       method?: string;
       headers?: Record<string, string>;
       timeoutSecs?: number;
+      /** `body` is one JSON string, opened and sent as that text (a webhook's raw body). */
+      rawBody?: boolean;
     }
   /** Graph sendMail / Gmail upload send with the user's token; `body` is the provider message (MIME for Gmail). */
   | { type: 'mail'; provider: 'gmail' | 'graph'; accessToken: string };
@@ -467,6 +469,19 @@ export type DeriveFactsInput = {
 export type ComposeItem = { template: string; inputs: Record<string, unknown>; current?: string | null };
 
 /** Users' notification keywords to match against a message the backend holds only encrypted. */
+/** Which of `needles` a stored text contains (automation filters on an email's subject or body). */
+export type MatchTextInput = {
+  /** Owner of the text's key: its workspace. */
+  entityId: string;
+  entityType: string;
+  /** The text as held (stored ciphertext or plaintext). */
+  text: string;
+  needles: string[];
+  caseSensitive?: boolean;
+  /** How a needle matches: anywhere (default), the whole text, or its start. */
+  mode?: 'contains' | 'equals' | 'startsWith';
+};
+
 export type MatchKeywordsInput = {
   /** Owner of the content's key: the message's workspace. */
   entityId: string;
@@ -539,7 +554,8 @@ export interface EncryptionProvider {
   /** Forget the transit keys registered for these workspace logins and auth sessions (they were revoked). */
   deleteTransitClientKeys(ids: { workspaceAccessIds: string[]; sessionIds: string[] }): Promise<void>;
   encryptBatch(items: EncryptBatchItem[]): Promise<string[]>;
-  decryptBatch(values: string[]): Promise<string[]>;
+  // Disabled 2026-12-17: the backend no longer decrypts (no callers; enc-rust's batch-decrypt route is disabled too).
+  // decryptBatch(values: string[]): Promise<string[]>;
   /**
    * Transit-encrypt the configured plaintext fields of `body` for the client of `caller`.
    * Without a key the body comes back as is when it has nothing to encrypt,
@@ -619,6 +635,8 @@ export interface EncryptionProvider {
   compose(input: ComposeInput): Promise<ComposeItemResult[]>;
   /** Which of each user's keywords the message contains; users with no match are left out. */
   matchKeywords(input: MatchKeywordsInput): Promise<Record<string, string[]>>;
+  /** Which of `needles` a stored text contains (`POST /internal/encryption/server/match-text`), in their order. */
+  matchText(input: MatchTextInput): Promise<string[]>;
   /**
    * A notification preview (the `notificationPreview` compose template's result) as transit
    * ciphertext for the client of one workspace login.

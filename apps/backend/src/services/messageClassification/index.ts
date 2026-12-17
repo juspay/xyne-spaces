@@ -10,8 +10,8 @@ import { type ThreadTypeCitation } from '@xyne/transform';
 import { derive } from '@xyne/spec';
 import { readFacts } from '@/database/readFacts';
 import { chatCompletionFacts } from '@/services/llm/llmTransport';
-import { sealedJson, shaped, type ShapedSealed } from '@/services/llm/sealedPrompt';
-import type { SealedChatMessage } from '@/services/encryption/egress';
+import { unreadableJson, shaped, type ShapedUnreadable } from '@/services/llm/unreadablePrompt';
+import type { UnreadableChatMessage } from '@/services/encryption/egress';
 import { config } from '@/config/env';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
@@ -59,7 +59,7 @@ const TICKET_DESCRIPTION_LIMIT = 1000;
  * A message body or ticket description for the input: sealed, its HTML stripped inside the
  * compose that builds the JSON (never here).
  */
-const strippedText = (value: Parameters<typeof shaped>[0], maxLength?: number): ShapedSealed =>
+const strippedText = (value: Parameters<typeof shaped>[0], maxLength?: number): ShapedUnreadable =>
   shaped(value, { steps: ['stripHtml'], ...(maxLength !== undefined ? { maxLength } : {}) });
 
 /** Which of these sealed bodies have visible text (a fact): empty ones are not sent. */
@@ -468,7 +468,7 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 async function callLiteLLM(
   credential: OrgLLMCredential,
   model: string,
-  messages: SealedChatMessage[],
+  messages: UnreadableChatMessage[],
   workspaceId: string,
 ): Promise<ThreadTypeCitation[] | null> {
   // OpenAI 400s on unrecognised body params, so the toggle is gated on the model.
@@ -514,7 +514,7 @@ async function callLiteLLM(
 interface ClassifierMessage {
   id: string;
   /** The sealed body, HTML stripped inside the compose that builds the input. */
-  text: ShapedSealed;
+  text: ShapedUnreadable;
   author_display_name: string;
   timestamp_iso: string;
 }
@@ -529,7 +529,7 @@ interface ClassifierInput {
    */
   preceding_messages?: Omit<ClassifierMessage, 'id'>[];
   /** Present when the thread was turned into a ticket. */
-  ticket?: { title: string; description: ShapedSealed };
+  ticket?: { title: string; description: ShapedUnreadable };
 }
 
 /** One thread type the model returned, with the messages it says justify it. */
@@ -593,7 +593,7 @@ async function classifyThread(
   }
 
   // The input holds sealed bodies: its JSON is built by a compose, sent as one sealed part.
-  const userInput = await sealedJson(input, { workspaceId, indent: 2 });
+  const userInput = await unreadableJson(input, { workspaceId, indent: 2 });
   const output = await callLiteLLM(
     credential,
     modelName,

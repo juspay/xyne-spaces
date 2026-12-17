@@ -1,6 +1,6 @@
 /**
  * One chat-completions call to an org's LiteLLM, for every AI feature that sends sealed text
- * (message content, ticket descriptions, prompts users wrote). Prompts are SealedText: plain parts
+ * (message content, ticket descriptions, prompts users wrote). Prompts are UnreadableText: plain parts
  * and boxes (services/encryption/egress.ts), never joined here.
  *
  * - Egress gateway on: sealed by the encryption service for the `litellm` target (org base URL +
@@ -9,8 +9,8 @@
  * - Gateway off: a direct call with the text the boxes hold (nothing is encrypted then).
  */
 import { config } from '@/config/env';
-import { type ExternalResponse, type SealedChatMessage, chatMessages, isEgressGatewayOn, sendExternal } from '@/services/encryption/egress';
-import { gatewayAnswerFacts, gatewayAnswerSealed } from '@/services/callAi/gatewayLlm';
+import { type ExternalResponse, type UnreadableChatMessage, chatMessages, isEgressGatewayOn, sendExternal } from '@/services/encryption/egress';
+import { gatewayAnswerFacts, gatewayAnswerUnreadable } from '@/services/callAi/gatewayLlm';
 import type { FieldFacts, GatewayAnswerName, UnreadableString } from '@xyne/spec';
 import { logger } from '@/utils/logger';
 
@@ -22,7 +22,7 @@ export interface LlmCredential {
 export interface ChatCompletionRequest {
   credential: LlmCredential;
   model: string;
-  messages: readonly SealedChatMessage[];
+  messages: readonly UnreadableChatMessage[];
   /** The workspace the sealed values belong to (required when a message holds a box). */
   workspaceId?: string;
   /** Other chat-completions fields (temperature, response_format, max_tokens, ...). */
@@ -102,7 +102,7 @@ export async function chatCompletionFacts(
  * ciphertext; the text as it came with the gateway off), never opened here. Stored values are
  * built from it with compose (e.g. recapSummary).
  */
-export async function chatCompletionSealed(
+export async function chatCompletionUnreadable(
   request: ChatCompletionRequest,
   answer: GatewayAnswerName,
 ): Promise<{ reply: UnreadableString; facts: FieldFacts; usage?: ChatCompletionResult['usage'] }> {
@@ -113,7 +113,7 @@ export async function chatCompletionSealed(
   if (response.viaGateway && !request.workspaceId) {
     throw new Error(`LLM ${request.operation}: a gateway answer is stored under a workspace's keys (workspaceId)`);
   }
-  const { facts, sealed } = await gatewayAnswerSealed(answer, { ...response, body: { content } }, request.workspaceId ?? '');
+  const { facts, sealed } = await gatewayAnswerUnreadable(answer, { ...response, body: { content } }, request.workspaceId ?? '');
   if (!sealed.content) {
     throw new Error(`LLM ${request.operation}: the encryption service returned no sealed reply`);
   }
@@ -123,7 +123,7 @@ export async function chatCompletionSealed(
 /**
  * The reply as it came. With the egress gateway on, that is the backend lane's ciphertext (GEK):
  * nothing opens it here, so a caller that parses it does not work until it moves to
- * chatCompletionFacts / chatCompletionSealed (radar, nudges, email classification, ticket
+ * chatCompletionFacts / chatCompletionUnreadable (radar, nudges, email classification, ticket
  * cleaning: out of scope for now). With the gateway off, it is the model's text.
  */
 export async function chatCompletion(request: ChatCompletionRequest): Promise<ChatCompletionResult> {

@@ -1,3 +1,4 @@
+import type { UnreadableString } from '@xyne/spec';
 import { z } from 'zod';
 import { BaseActionStep } from './base-step';
 import { StepCategory } from '../types/categories';
@@ -24,6 +25,7 @@ export class SendAppReplyStep extends BaseActionStep<
   SendAppReplyOutput
 > {
   readonly type = 'SEND_APP_REPLY';
+  override readonly unreadableTextFields = ['body'] as const;
   readonly configSchema = SendAppReplyConfigSchema;
   readonly outputSchema = SendAppReplyOutputSchema;
   readonly name = 'Send an app reply';
@@ -38,7 +40,8 @@ export class SendAppReplyStep extends BaseActionStep<
   ): Promise<SendAppReplyOutput> {
     const { emailId, delivered } = await appDeskService.sendAppReply({
       conversationId: config.conversationId as string,
-      body: config.body as string,
+      // An UnreadableString when the template uses the trigger email's text (unreadableTextFields).
+      body: config.body as string | UnreadableString,
       userId: context.automation.createdById,
     });
 

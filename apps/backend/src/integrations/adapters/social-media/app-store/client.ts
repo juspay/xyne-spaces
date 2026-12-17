@@ -1,3 +1,5 @@
+import type { UnreadableString } from '@xyne/spec';
+import { sendExternal } from '@/services/encryption/egress';
 import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import type { ExternalSource } from '@prisma/client';
@@ -424,6 +426,42 @@ export class AppStoreClient {
       state:
         asString(payload.data?.attributes?.state) === 'PUBLISHED' ? 'PUBLISHED' : 'PENDING_PUBLISH',
     };
+  }
+
+  /**
+   * reply() with an UnreadableString text: sent through egress, which opens it. The answer comes
+   * back encrypted for the backend, so its state is not read: the response is taken as pending,
+   * and the poll's pass B moves it to PUBLISHED.
+   */
+  async replyUnreadable(
+    source: ExternalSource,
+    reviewId: string,
+    body: UnreadableString,
+    workspaceId: string,
+  ): Promise<{ occurredAt: Date; state: AppStoreResponseState }> {
+    const credentials = this.decryptCredentials(source.credentials);
+    const response = await sendExternal({
+      operation: 'app-store:review-reply',
+      direct: {
+        url: `${APP_STORE_API_BASE}/v1/customerReviewResponses`,
+        method: 'POST',
+        headers: { Authorization: `Bearer ${this.mintToken(credentials, source.id)}` },
+      },
+      body: {
+        data: {
+          type: 'customerReviewResponses',
+          attributes: { responseBody: body },
+          relationships: { review: { data: { type: 'customerReviews', id: reviewId } } },
+        },
+      },
+      workspaceId,
+      timeoutMs: APP_STORE_REQUEST_TIMEOUT_MS,
+    });
+    if (response.status === 401) this.forgetToken(source.id);
+    if (response.status < 200 || response.status >= 300) {
+      throw new AppStoreApiError(response.status, `App Store Connect answered the reply with status ${response.status}`);
+    }
+    return { occurredAt: new Date(), state: 'PENDING_PUBLISH' };
   }
 }
 

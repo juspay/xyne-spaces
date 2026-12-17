@@ -325,7 +325,7 @@ export class TicketService {
           });
         }
         if (params.description) {
-          // Sealed: decided on digests; the value is the whole old/new JSON encrypted once.
+          // An UnreadableString: decided on digests; the activity carries no text.
           const descriptionActivity = await descriptionActivityValue(prevSnapshot.description, params.description, updatedTicket.workspaceId);
           if (descriptionActivity) activities.push({ activityType: ActivityType.DESCRIPTION, value: descriptionActivity });
         }

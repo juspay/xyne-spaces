@@ -1,6 +1,6 @@
 import { UnreadableString, notificationPreviewTemplate } from '@xyne/spec';
 import { logger } from '@/utils/logger';
-import { composeSafe } from './sealedBuilder';
+import { composeSafe } from './unreadableBuilder';
 
 /**
  * A message as its notification shows it (the `notificationPreview` template), built without

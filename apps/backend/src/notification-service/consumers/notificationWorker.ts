@@ -10,7 +10,7 @@ import {
   QueuedMobilePushJob
 } from '../types';
 import { eventForWire, eventFromWire } from '@/framework/unreadableEvent';
-import { previewForWorkspaceLogin } from '@/services/encryption/sealedBuilder';
+import { previewForWorkspaceLogin } from '@/services/encryption/unreadableBuilder';
 import { MobilePushChannel } from '../channels/mobilePush';
 
 import { logger } from '@/utils/logger';

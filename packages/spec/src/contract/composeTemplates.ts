@@ -38,9 +38,10 @@ export const joinTextPartSchema = z.union([
     sealed: unreadableString().nullable(),
     /**
      * Applied in order to the sealed value's text: trim, escapeHtml (for HTML output), stripHtml
-     * (HTML to readable plain text), stripTags (only the tags removed, as `cleanContent` always was).
+     * (HTML to readable plain text), stripTags (only the tags removed, as `cleanContent` always was),
+     * stripReplyPrefix (an email subject's leading `Re:` / `Fwd:` / `Fw:`, repeated, any case; then trimmed).
      */
-    steps: z.array(z.enum(['trim', 'escapeHtml', 'stripHtml', 'stripTags'])).optional(),
+    steps: z.array(z.enum(['trim', 'escapeHtml', 'stripHtml', 'stripTags', 'stripReplyPrefix'])).optional(),
     /** Cut to this many characters after the steps. */
     maxLength: z.number().int().positive().optional(),
     /** Used when the sealed value is null or empty after the steps. */
@@ -76,9 +77,10 @@ export const mailTextPartSchema = z.union([
     sealed: unreadableString().nullable(),
     /**
      * Applied in order: trim; escapeHtml (for HTML output); filenameStem (a file name's stem: the
-     * characters files cannot hold become '-', spaces collapse, trailing dots go).
+     * characters files cannot hold become '-', spaces collapse, trailing dots go); stripReplyPrefix
+     * (an email subject's leading `Re:` / `Fwd:` / `Fw:`, repeated, any case; then trimmed).
      */
-    steps: z.array(z.enum(['trim', 'escapeHtml', 'filenameStem'])).optional(),
+    steps: z.array(z.enum(['trim', 'escapeHtml', 'filenameStem', 'stripReplyPrefix'])).optional(),
     /** Used when the sealed value is null or empty after the steps. */
     fallback: z.string().optional(),
   }),
@@ -159,15 +161,6 @@ export const parentMessageMdTemplate = declareComposeTemplate({
     msgType: z.string(),
     createdAt: z.number(),
     anchorType: z.string().nullable().optional(),
-  }),
-});
-
-/** `conversations.replies_md` with `replierId` added as the latest replier, as `addReplyToData` does. */
-export const repliesMdAddReplierTemplate = declareComposeTemplate({
-  name: 'repliesMdAddReplier',
-  inputs: z.object({
-    repliesMd: unreadableString().nullable(),
-    replierId: z.string().min(1),
   }),
 });
 
@@ -253,32 +246,6 @@ export const ticketMdTemplate = declareComposeTemplate({
   }),
 });
 
-/**
- * A ticket's DESCRIPTION activity value: `{ field: 'description', oldValue, newValue }` as one
- * JSON text, built from the sealed descriptions and encrypted once as a whole (TicketActivity.value
- * on DESCRIPTION rows is sealed).
- */
-export const descriptionActivityTemplate = declareComposeTemplate({
-  name: 'descriptionActivity',
-  inputs: z.object({
-    oldValue: unreadableString().nullable(),
-    newValue: unreadableString().nullable(),
-  }),
-});
-
-/** A text custom field's CUSTOM_FIELD activity value, as descriptionActivity, with the plain facts of the change. */
-export const customFieldActivityTemplate = declareComposeTemplate({
-  name: 'customFieldActivity',
-  inputs: z.object({
-    fieldName: z.string(),
-    oldValue: unreadableString().nullable(),
-    newValue: unreadableString().nullable(),
-    contextName: z.string().optional(),
-    isAutomation: z.boolean().optional(),
-    isAiClassification: z.boolean().optional(),
-  }),
-});
-
 /** The text under one key of a sealed JSON object of texts; '' when the key is absent. */
 export const jsonTextTemplate = declareComposeTemplate({
   name: 'jsonText',
@@ -319,7 +286,7 @@ export const messagePreviewMdTemplate = declareComposeTemplate({
   }),
 });
 
-export const sealedJsonTemplate = declareComposeTemplate({
+export const unreadableJsonTemplate = declareComposeTemplate({
   name: 'sealedJson',
   inputs: z.object({
     skeleton: z.unknown(),
@@ -367,8 +334,11 @@ export const priorityPromptTemplate = declareComposeTemplate({
   inputs: z.object({
     customPrompt: unreadableString().nullable(),
     defaultPrompt: z.string(),
-    subject: z.string(),
-    body: z.string(),
+    /** The email: `emails.subject` / `emails.body` (sealed), or a sample email's plain text (the preview). */
+    subject: z.string().optional(),
+    body: z.string().optional(),
+    unreadableSubject: unreadableString().optional(),
+    unreadableBody: unreadableString().optional(),
   }),
 });
 
@@ -551,6 +521,83 @@ export const notificationPreviewTemplate = declareComposeTemplate({
 export const keywordMatchesTemplate = declareComposeTemplate({
   name: 'keywordMatches',
   inputs: z.object({ content: unreadableString(), keywordsByUser: z.record(z.string(), z.array(z.string())) }),
+});
+
+/**
+ * A desk reply's HTML (`body` plain, or `unreadableBody` when an automation's template uses an email's text) with the previous mail (`quoted`, `emails.body`) quoted under
+ * it, Gmail style, attributed to `from` on `dateLabel`. The body as it is when `quoted` is empty or
+ * the body already holds a quote (utils/replyQuote.ts did this on the plaintext). Stored as the
+ * reply's `emails.body` and sent.
+ */
+export const replyQuoteTemplate = declareComposeTemplate({
+  name: 'replyQuote',
+  inputs: z.object({
+    body: z.string().optional(),
+    unreadableBody: unreadableString().optional(),
+    quoted: unreadableString().nullable(),
+    from: z.string(),
+    dateLabel: z.string(),
+  }),
+});
+
+/**
+ * A telephony call email's `emails.body` (JSON): `payload`, the plain call state the backend built,
+ * with the keys in `keep` taken from the stored body (`previous`) when `payload` has none:
+ * `disposition`, `comments`, the whole `transcription`, or `transcriptionSummary` (the stored AI
+ * summary under the transcription `payload` sets). Read back through the `callState` fact.
+ */
+export const telephonyCallBodyTemplate = declareComposeTemplate({
+  name: 'telephonyCallBody',
+  inputs: z.object({
+    previous: unreadableString().nullable(),
+    payload: z.record(z.string(), z.unknown()),
+    keep: z.array(z.enum(['disposition', 'comments', 'transcription', 'transcriptionSummary'])),
+  }),
+});
+
+/**
+ * A ticket's email thread as tag generation's LLM reads it (tags/deskEmail.ts): the first mail's
+ * subject, then each email's label, sender, date and own new text (quotes, attributions and
+ * disclaimers removed). A prompt part, never stored.
+ */
+export const deskEmailTagContextTemplate = declareComposeTemplate({
+  name: 'deskEmailTagContext',
+  inputs: z.object({
+    subject: unreadableString(),
+    emails: z.array(z.object({ label: z.string(), from: z.string(), date: z.string(), body: unreadableString() })),
+  }),
+});
+
+/**
+ * `tickets.description` from the description generator's reply (`{"description": "…"}`, sealed):
+ * the description trimmed and cut to `maxLength` (with `...`); '' when the reply holds none.
+ */
+export const ticketDescriptionReplyTemplate = declareComposeTemplate({
+  name: 'ticketDescriptionReply',
+  inputs: z.object({ reply: unreadableString(), maxLength: z.number().int().positive() }),
+});
+
+/** The AI summary stored in a telephony call email's body ('' when none): the summarize answer. */
+export const telephonyCallSummaryTemplate = declareComposeTemplate({
+  name: 'telephonyCallSummary',
+  inputs: z.object({ body: unreadableString() }),
+});
+
+/**
+ * Which of `needles` a sealed text contains (automation filters on an email's subject or body:
+ * substring, case-insensitive unless `caseSensitive`), as a JSON list of the needles found, in
+ * their order. Read by the backend as it is (services/encryption/sealedBuilder.ts, matchTextSafe),
+ * never stored.
+ */
+export const textContainsTemplate = declareComposeTemplate({
+  name: 'textContains',
+  inputs: z.object({
+    text: unreadableString(),
+    needles: z.array(z.string()),
+    caseSensitive: z.boolean(),
+    /** How a needle matches: anywhere (filters, `contains` conditions), the whole text, or its start. */
+    mode: z.enum(['contains', 'equals', 'startsWith']).optional(),
+  }),
 });
 
 /**
@@ -747,13 +794,10 @@ export const COMPOSE_TEMPLATES = {
   forwardedMessageEdit: forwardedMessageEditTemplate,
   initialMessageMd: initialMessageMdTemplate,
   parentMessageMd: parentMessageMdTemplate,
-  repliesMdAddReplier: repliesMdAddReplierTemplate,
   botMessageContent: botMessageContentTemplate,
   markdownContent: markdownContentTemplate,
   joinText: joinTextTemplate,
   ticketMd: ticketMdTemplate,
-  descriptionActivity: descriptionActivityTemplate,
-  customFieldActivity: customFieldActivityTemplate,
   jsonText: jsonTextTemplate,
   slashArtifactEndedCall: slashArtifactEndedCallTemplate,
   slashArtifactPreview: slashArtifactPreviewTemplate,
@@ -768,10 +812,16 @@ export const COMPOSE_TEMPLATES = {
   botMentionQuestionHtml: botMentionQuestionHtmlTemplate,
   notificationPreview: notificationPreviewTemplate,
   keywordMatches: keywordMatchesTemplate,
+  textContains: textContainsTemplate,
+  replyQuote: replyQuoteTemplate,
+  telephonyCallBody: telephonyCallBodyTemplate,
+  telephonyCallSummary: telephonyCallSummaryTemplate,
+  deskEmailTagContext: deskEmailTagContextTemplate,
+  ticketDescriptionReply: ticketDescriptionReplyTemplate,
   botStreamText: botStreamTextTemplate,
   quotedCandidateQuestion: quotedCandidateQuestionTemplate,
   radarThreadPreview: radarThreadPreviewTemplate,
-  sealedJson: sealedJsonTemplate,
+  sealedJson: unreadableJsonTemplate,
   summaryPrompt: summaryPromptTemplate,
   priorityPrompt: priorityPromptTemplate,
   proactivityText: proactivityTextTemplate,

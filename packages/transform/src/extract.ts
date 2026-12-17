@@ -14,6 +14,7 @@ import { parseParentMessageMd, resolveConversationAnchorType } from './utils/act
 import { findSlackIdsInText } from './utils/slack/flow.js';
 import { collectShortcodeNames } from './utils/customEmoji.js';
 import { normalizeTextForHash } from './utils/formEntityValueColumns.js';
+import { imgCids, isXChatPlaceholder, subjectPriority, telephonyCallState } from './utils/deskEmail.js';
 import { hmac } from '@noble/hashes/hmac';
 import { sha256 } from '@noble/hashes/sha2';
 
@@ -97,6 +98,10 @@ const EXTRACTOR_FNS: { [K in ExtractorName]: (g: Groups) => ExtractorOutput[K] }
   duplicateVerdict: g => extractDuplicateVerdict(g.raw),
   messageRef: g => extractMessageRef(g.raw),
   envVarNameDigests: g => extractEnvVarNameDigests(g.raw),
+  imgCids: g => imgCids(g.raw),
+  subjectPriority: g => subjectPriority(g.raw),
+  xchatPlaceholder: g => isXChatPlaceholder(g.raw),
+  callState: g => telephonyCallState(g.raw),
 };
 
 /** A forwarded message's optional text ('' when none, or when the text is not a forward). */

@@ -25,7 +25,7 @@ import { ExternalSourcePlatform } from '@/integrations/core/types';
 import { config as appConfig } from '@/config/env';
 import { gmailGatewayAdapter } from './gmailGateway';
 import type { OutgoingAttachment } from '@/integrations/core/baseMailReplySender';
-import { buildGmailRaw, sendSealedGmailRaw, workspaceIdOfSource, type MailText } from '@/services/email/sealedMail';
+import { buildGmailRaw, plainMailText, sendUnreadableGmailRaw, workspaceIdOfSource, type MailText } from '@/services/email/unreadableMail';
 
 // ─── Constants ──────────────────────────────────────────────────────────────
 
@@ -88,7 +88,7 @@ interface SetupExternalSourceResult {
 interface ReplyParams {
   /** HTML body; may hold sealed parts (a call invite). */
   content: MailText;
-  subject: string;
+  subject: MailText;
   to: string[];
   cc?: string[];
   bcc?: string[];
@@ -1148,7 +1148,7 @@ export class GoogleService {
       if (!token) throw new Error('Gmail access token unavailable');
       const workspaceId = await workspaceIdOfSource(sourceId);
       if (!workspaceId) throw new Error(`External source ${sourceId} not found`);
-      return sendSealedGmailRaw({ raw, accessToken: token, workspaceId, ...(threadId && { threadId }) });
+      return sendUnreadableGmailRaw({ raw, accessToken: token, workspaceId, ...(threadId && { threadId }) });
     };
     const newEmailMime = (params: NewEmailParams): Promise<Buffer> =>
       buildMimeMessage({
@@ -1189,7 +1189,7 @@ export class GoogleService {
       },
 
       async sendNewEmail(params: {
-        subject: string;
+        subject: MailText;
         content: MailText;
         to: string[];
         cc?: string[];
@@ -1297,8 +1297,16 @@ function decodeBase64Url(data: string): string {
   }
 }
 
-function ensureReplyPrefix(subject: string): string {
-  return subject.toLowerCase().startsWith('re:') ? subject : `Re: ${subject}`;
+/**
+ * The subject with a `Re: ` prefix unless it has one. A sealed subject (a stored `emails.subject`)
+ * gets `Re: ` before it with its own reply / forward prefixes stripped, where the mail is built;
+ * a subject made of parts is sent as its caller built it.
+ */
+function ensureReplyPrefix(subject: MailText): MailText {
+  if (subject instanceof UnreadableString) return ['Re: ', { sealed: subject, steps: ['stripReplyPrefix'] }];
+  const plain = plainMailText(subject);
+  if (plain === null) return subject;
+  return plain.toLowerCase().startsWith('re:') ? plain : `Re: ${plain}`;
 }
 
 async function buildMimeMessage(opts: MimeOptions): Promise<Buffer> {

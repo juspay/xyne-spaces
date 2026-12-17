@@ -58,7 +58,8 @@ export type FormEntityValueRecord = {
   version: number | null;
   createdAt: Date;
   updatedAt: Date;
-  value: FormEntityValueRead;
+  /** A STRING field's text is an UnreadableString (UNREADABLE_PRISMA_COLUMNS); every other type is plain. */
+  value: StoredFormValue;
   /** Set for a STRING value with text, null for every other. */
   textHash: string | null;
 };
@@ -83,7 +84,10 @@ const RECORD_SELECT = {
   items: { select: { item: true }, orderBy: { item: 'asc' } },
 } satisfies Prisma.FormEntityValuesSelect;
 
-type SelectedRow = Prisma.FormEntityValuesGetPayload<{ select: typeof RECORD_SELECT }>;
+/** A selected row as `db` reads it: `textValue` (UNREADABLE_PRISMA_COLUMNS) is an UnreadableString. */
+type SelectedRow = Omit<Prisma.FormEntityValuesGetPayload<{ select: typeof RECORD_SELECT }>, 'textValue'> & {
+  textValue: UnreadableString | null;
+};
 
 /** A row's scalar columns without its value. */
 export type FormEntityValueKeyRecord = Omit<FormEntityValueRecord, 'value' | 'textHash'>;
@@ -112,7 +116,8 @@ const toRecord = (row: SelectedRow): FormEntityValueRecord => ({
   version: row.version,
   createdAt: row.createdAt,
   updatedAt: row.updatedAt,
-  value: readFormEntityValue(row),
+  // A text value is an UnreadableString, carried as it is; every other type is read from its columns.
+  value: row.textValue ?? readFormEntityValue({ ...row, textValue: null }),
   textHash: row.textHash,
 });
 
@@ -127,8 +132,7 @@ function storedColumns(fieldType: FormFieldType, value: unknown, fieldId: string
         actualFieldValue: Prisma.DbNull,
         ...columns,
         dateValue: null,
-        // Typed as text until FormEntityValues is in SEALED_COLUMNS; no value is sealed before that.
-        textValue: value as unknown as string,
+        textValue: value,
         textHash,
       },
       items: [],

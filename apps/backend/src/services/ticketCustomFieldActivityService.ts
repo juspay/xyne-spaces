@@ -2,7 +2,7 @@ import { DatabaseClient } from '@/database/client';
 import { FormFieldType, sameFormEntityValue } from '@xyne/shared';
 import { UnreadableString } from '@xyne/spec';
 import { customFieldActivityRows } from '@/utils/customFieldActivity';
-import { asSealed, sameSealedText } from '@/utils/descriptionActivity';
+import { asUnreadable, sameUnreadableText } from '@/utils/descriptionActivity';
 import { logger } from '@/utils/logger';
 
 const prisma = DatabaseClient.getInstance();
@@ -73,13 +73,12 @@ async function writeTicketCustomFieldActivity(params: TicketCustomFieldActivityP
     throw new Error(`Ticket not found for custom field activity: ${ticketId}`);
   }
   const { workspaceId } = ticket;
-  if (isText && (await sameSealedText(asSealed(before), asSealed(after), workspaceId))) {
+  if (isText && (await sameUnreadableText(asUnreadable(before), asUnreadable(after), workspaceId))) {
     return;
   }
 
-  const [row] = await customFieldActivityRows(
-    [{ fieldName, fieldType, oldValue: before, newValue: after, ...(contextName && { contextName }) }],
-    workspaceId,
-  );
+  const [row] = customFieldActivityRows([
+    { fieldName, fieldType, oldValue: before, newValue: after, ...(contextName && { contextName }) },
+  ]);
   await prisma.ticketActivity.create({ data: { ticketId, workspaceId, updatedBy, timestamp, ...row } });
 }

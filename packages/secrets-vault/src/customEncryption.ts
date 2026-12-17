@@ -15,8 +15,7 @@ export function parseHexEncryptionKey(raw: string): Buffer {
 }
 
 /**
- * Fallback encryption used when the generic EncryptionProvider (apps/backend/src/services/
- * encryption/provider.ts) is disabled via config.enc.enableDbEncryption. Callers supply the
+ * The vault's encryption. Callers supply the
  * key (e.g. from their own ENCRYPTION_KEY env var — this package doesn't assume any env var
  * name); follows the credentialEnvelope.ts pattern (AES-256-GCM + AAD) rather than CBC, since
  * GCM is authenticated.

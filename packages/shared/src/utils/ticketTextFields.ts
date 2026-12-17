@@ -1,4 +1,4 @@
-import { FormFieldType, SEALED_COLUMNS } from '@xyne/spec';
+import { FormFieldType, UNREADABLE_PRISMA_COLUMNS } from '@xyne/spec';
 
 type FieldValues = Record<string, string | string[]>;
 
@@ -10,7 +10,7 @@ type FieldValues = Record<string, string | string[]>;
 export function ticketCreateFieldValues(
   fields: ReadonlyArray<{ fieldName: string; fieldType: string }>,
   values: FieldValues,
-  textIsSealed: boolean = 'FormEntityValues' in SEALED_COLUMNS,
+  textIsSealed: boolean = 'FormEntityValues' in UNREADABLE_PRISMA_COLUMNS,
 ): { dynamicFields: FieldValues; textFields?: string } {
   const textNames = new Set(
     textIsSealed ? fields.filter((field) => field.fieldType === FormFieldType.STRING).map((field) => field.fieldName) : [],

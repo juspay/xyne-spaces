@@ -43,7 +43,7 @@ import { buildUserQueryContext } from '@/utils/queryContext';
 import { processMeetLinksFromChatMessage } from '@/services/meetLinkService';
 import { channelsDeskTicketForConversation } from '@/bypassAcl/channelsDeskServices';
 import type { DbConversation, DbMessage } from '@/database/db';
-import { composeSafe } from '@/services/encryption/sealedBuilder';
+import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import { readRowFacts } from '@/database/readFacts';
 import { CustomEmojiRepository } from '@/database/repositories/customEmojiRepository';
 
@@ -976,10 +976,9 @@ export class ConversationService {
     const replyAppliedAt = new Date();
     await this.conversationRepository.applyThreadReply({
       conversationId,
-      repliesMd: await messageMetadataService.buildRepliesMdAfterReply(
+      repliesMd: messageMetadataService.buildRepliesMdAfterReply(
         await this.conversationRepository.findRepliesMd(conversationId),
         userId,
-        message.workspaceId,
       ),
       lastActivityAt: lastActivityAt ?? replyAppliedAt,
       replyCreatedAt: createdAt === undefined ? replyAppliedAt : message.createdAt,

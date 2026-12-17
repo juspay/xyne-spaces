@@ -917,8 +917,8 @@ export class TicketRepository {
       }
 
       if (fields.description !== undefined) {
-        // Sealed: changed-or-not is decided on digests, and the activity value is the whole
-        // old/new JSON encrypted once (descriptionActivity). The automation change carries no text.
+        // An UnreadableString: changed-or-not is decided on digests, and the activity carries no
+        // text (descriptionActivity). The automation change carries no text either.
         const descriptionActivity = await descriptionActivityValue(prevSnapshot.description, fields.description, updatedTicket.workspaceId);
         if (descriptionActivity) {
           activities.push({ activityType: ActivityType.DESCRIPTION, value: descriptionActivity });

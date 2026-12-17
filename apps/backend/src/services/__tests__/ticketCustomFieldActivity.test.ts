@@ -3,7 +3,7 @@ const customFieldActivityRows = jest.fn();
 const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
 jest.mock('@/utils/logger', () => ({ logger }));
 jest.mock('@/utils/customFieldActivity', () => ({ customFieldActivityRows }));
-jest.mock('@/utils/descriptionActivity', () => ({ asSealed: (value: unknown) => value, sameSealedText: async () => false }));
+jest.mock('@/utils/descriptionActivity', () => ({ asUnreadable: (value: unknown) => value, sameUnreadableText: async () => false }));
 jest.mock('@/database/client', () => ({
   DatabaseClient: {
     getInstance: () => ({

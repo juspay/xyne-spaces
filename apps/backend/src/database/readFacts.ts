@@ -11,24 +11,24 @@
  */
 import type { DerivedSpec, FieldDerived } from '@xyne/spec';
 import { deriveFactsFor } from '@/services/encryption/facts';
-import { type SealedColumn, type SealedModel, sealedColumnsOf } from './sealedColumns';
+import { type UnreadablePrismaColumn, type UnreadablePrismaModel, unreadablePrismaColumnsOf } from './unreadablePrismaColumns';
 
 /** Per sealed column of model `M`, the facts asked for, as a contract's `sourceToDerived` lists them. */
-export type ReadFactsSpec<M extends SealedModel> = { readonly [C in SealedColumn<M>]?: DerivedSpec };
+export type ReadFactsSpec<M extends UnreadablePrismaModel> = { readonly [C in UnreadablePrismaColumn<M>]?: DerivedSpec };
 
 /** The facts of one row: per column asked for, absent when the row's value is null. */
 export type RowFacts<S> = { [C in keyof S]?: FieldDerived<S, C> };
 
 /** The facts `spec` asks for, one entry per row of `rows` (a row may be null: its facts are empty). */
-export async function readFacts<M extends SealedModel, const S extends ReadFactsSpec<M>>(
+export async function readFacts<M extends UnreadablePrismaModel, const S extends ReadFactsSpec<M>>(
   model: M,
   rows: readonly (object | null | undefined)[],
-  spec: S & { readonly [K in Exclude<keyof S, SealedColumn<M>>]: never },
+  spec: S & { readonly [K in Exclude<keyof S, UnreadablePrismaColumn<M>>]: never },
   workspaceId: string,
 ): Promise<RowFacts<S>[]> {
   const facts = await deriveFactsFor(
     model,
-    sealedColumnsOf(model),
+    unreadablePrismaColumnsOf(model),
     rows.map((row) => row ?? {}),
     spec as Record<string, DerivedSpec | undefined>,
     workspaceId,
@@ -37,10 +37,10 @@ export async function readFacts<M extends SealedModel, const S extends ReadFacts
 }
 
 /** readFacts for one row. */
-export async function readRowFacts<M extends SealedModel, const S extends ReadFactsSpec<M>>(
+export async function readRowFacts<M extends UnreadablePrismaModel, const S extends ReadFactsSpec<M>>(
   model: M,
   row: object | null | undefined,
-  spec: S & { readonly [K in Exclude<keyof S, SealedColumn<M>>]: never },
+  spec: S & { readonly [K in Exclude<keyof S, UnreadablePrismaColumn<M>>]: never },
   workspaceId: string,
 ): Promise<RowFacts<S>> {
   const [facts] = await readFacts(model, [row], spec, workspaceId);

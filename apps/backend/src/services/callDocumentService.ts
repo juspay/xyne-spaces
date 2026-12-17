@@ -20,8 +20,8 @@ import {
 import { promptTextTemplate, joinTextTemplate, type ComposeInputs } from '@xyne/spec';
 import { UnreadableString, derive } from '@xyne/spec';
 import { readRowFacts } from '@/database/readFacts';
-import type { SealedText } from '@/services/encryption/egress';
-import { composeSafe } from '@/services/encryption/sealedBuilder';
+import type { UnreadableText } from '@/services/encryption/egress';
+import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import { config } from '@/config/env';
 import type { CanvasBlobEnvelope, SealedCanvasReply, SealedMarkedItem } from '@/services/encryption';
 import { logger } from '@/utils/logger';
@@ -157,11 +157,11 @@ async function meetingTitleForPrompt(
   return promptText(title, workspaceId, { trim: true, maxLength: MAX_MEETING_TITLE_CHARS, ellipsis: true });
 }
 
-/** `template` with each {key} replaced; a sealed value stays apart (the prompt is SealedText). */
+/** `template` with each {key} replaced; a sealed value stays apart (the prompt is UnreadableText). */
 function renderSealedPromptTemplate(
   template: string,
   values: Record<string, string | UnreadableString>,
-): SealedText {
+): UnreadableText {
   const parts: (string | UnreadableString)[] = [];
   let last = 0;
   for (const match of template.matchAll(/\{([a-zA-Z0-9_]+)\}/g)) {
@@ -840,7 +840,7 @@ export class CallDocumentService {
       sanitizedSummary = sanitizeInput(summary);
     }
 
-    const buildPrompt = (): SealedText => {
+    const buildPrompt = (): UnreadableText => {
       const sanitizedTranscript = sanitizeInput(transcript);
       const sanitizedCustomPrompt = customPrompt ? sanitizeInput(customPrompt) : '';
 
@@ -1240,7 +1240,7 @@ export class CallDocumentService {
       ? await promptText(template.autoTriggerPrompt, template.workspaceId, promptOptions)
       : null;
     const sections = sanitizeInput(formatSummaryTemplateSections(template.sections));
-    const userPrompt: SealedText = [
+    const userPrompt: UnreadableText = [
       ...(context ? ['MEETING CONTEXT:\n', context, '\n\n'] : []),
       sections ? `SECTIONS:\n${sections}\n\n` : '',
       `TRANSCRIPT:\n"""\n${sanitizeInput(transcript)}\n"""`,
@@ -1641,7 +1641,7 @@ MANDATORY OUTPUT CONTRACT:
         ? [sanitizedSystemPrompt, outputContract]
         : `${sanitizedSystemPrompt}${outputContract}`;
 
-    const buildPrompt = (withNotes: boolean): SealedText => {
+    const buildPrompt = (withNotes: boolean): UnreadableText => {
       const prompt: (string | UnreadableString)[] = [
         ...renderSealedPromptTemplate(promptTemplate, {
           fields: sanitizedFields || defaultSummaryFields,

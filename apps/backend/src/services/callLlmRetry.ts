@@ -10,7 +10,7 @@ import { repositories } from '@/database/repositories';
 import { isGatewayLlmEnabled, runLlmOnGateway, runLlmOnGatewayForCanvas, runLlmOnGatewayForFacts, runLlmOnGatewayForPlaintext, gatewayAnswerFacts } from '@/services/callAi/gatewayLlm';
 import type { FieldFacts, GatewayAnswerName } from '@xyne/spec';
 import { isDirectLlmConfigured, runLlmDirect } from '@/services/callAi/directLlm';
-import type { SealedText } from '@/services/encryption/egress';
+import type { UnreadableText } from '@/services/encryption/egress';
 import type { ReplyCanvas, SealedCanvasReply } from '@/services/encryption';
 import type { CanvasRefs } from '@/utils/canvasRef';
 
@@ -56,8 +56,8 @@ export function resolveSummaryModel(modelType: SummaryModelType | undefined): st
     : config.llm.callRecordingFastLitellmModel || DEFAULT_MODEL;
 }
 
-/** A prompt: plain text, or SealedText when it holds sealed values (a channel's prompt, a call title). */
-export type CallPrompt = string | SealedText;
+/** A prompt: plain text, or UnreadableText when it holds sealed values (a channel's prompt, a call title). */
+export type CallPrompt = string | UnreadableText;
 
 export interface ExecuteStreamingLlmOptions {
   userPrompt: CallPrompt;

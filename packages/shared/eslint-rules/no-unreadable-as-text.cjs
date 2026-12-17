@@ -126,12 +126,12 @@ module.exports = {
     };
 
     const checkTemplate = (template) => {
-      // sealedText`...${box}...` keeps the parts apart (services/encryption/egress.ts): not text.
+      // unreadableText`...${box}...` keeps the parts apart (services/encryption/egress.ts): not text.
       const parent = template.parent;
       if (parent && parent.type === 'TaggedTemplateExpression' && parent.quasi === template) {
         const tag = parent.tag;
         const tagName = tag.type === 'Identifier' ? tag.name : tag.type === 'MemberExpression' && !tag.computed ? tag.property.name : null;
-        if (tagName === 'sealedText') return;
+        if (tagName === 'unreadableText') return;
       }
       for (const expression of template.expressions) {
         if (isOrHasBox(typeOf(expression))) context.report({ node: expression, messageId: 'template' });

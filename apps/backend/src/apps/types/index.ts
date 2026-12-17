@@ -135,8 +135,9 @@ export interface EmailEventPayload {
     workspaceId?: string;
     orgId?: string;
     conversationId: string;
-    subject: string;
-    content: string;
+    /** emails.subject / emails.body (sealed): opened only as the event goes out (externalBody). */
+    subject: UnreadableString;
+    content: UnreadableString;
     to : string[];
     from : string;
     recipients: string[];
@@ -179,7 +180,8 @@ export interface DeskReplyEventPayload {
     ticketId?: string;
     threadId: string;
     externalId: string;
-    body: string;
+    /** Plain, or an UnreadableString (an automation reply using an email's text): opened as the event goes out. */
+    body: string | UnreadableString;
     attachments?: DeskReplyAttachment[];
     replierUserId: string;
     replierName?: string;
@@ -403,8 +405,9 @@ export interface EmailRepliesItem {
     id: string;
     parentId: string;
     type: string;
-    subject: string;
-    content: string;
+    /** Sealed (Email.subject / Email.body). */
+    subject: UnreadableString;
+    content: UnreadableString;
     to: string[];
     from: string;
     cc: string[];

@@ -1,4 +1,6 @@
+import type { UnreadableString } from '@xyne/spec';
 import { config } from '@/config/env';
+import { externalBody } from '@/services/encryption/egress';
 import { db } from '@/database/client';
 import { decrypt } from '@/services/encryptionService';
 import { logger } from '@/utils/logger';
@@ -46,7 +48,11 @@ export interface RunAutomationAgentRequest {
   /** claw-auth picks the agent with this slug that is added to `workspaceId`. */
   agentSlug: string;
   workspaceId: string;
-  task: string;
+  /**
+   * The task. Sealed (a stored email's subject / body in an auto-draft re-trigger): it goes to
+   * claw-auth as stored, ciphertext, until the Claw lane opens it.
+   */
+  task: string | UnreadableString;
   callbackUrl: string;
   context?: string;
   conversationId?: string;
@@ -153,7 +159,8 @@ class ClawClient {
       res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...this.serviceHeaders('POST', url) },
-        body: JSON.stringify(req),
+        // A sealed task goes as stored (see RunAutomationAgentRequest.task).
+        body: externalBody(req),
         signal: AbortSignal.timeout(30_000),
       });
     } catch (err) {

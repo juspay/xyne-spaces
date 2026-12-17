@@ -28,7 +28,6 @@ import { resolveFieldDefinitionsByIds } from '@/utils/fieldDefinition';
 import { findFormEntityValues } from '@/database/repositories/formEntityValueRepository';
 import {
   Project,
-  Email,
   CollectionItem,
   Apps,
 } from '@prisma/client';
@@ -50,7 +49,7 @@ import { getStorageService } from '@/services/storage';
 import { convertBlockNoteToMarkdown } from '@/services/canvasService';
 import { buildFormFieldGramEntries, buildFormFields, type TicketDynamicFieldRow } from './form-fields';
 import { DESK_EMAIL_SOURCE_TYPE } from '@/tags';
-import type { DbCall, DbCanvas, DbChannel, DbMessage, DbTicket, DbUser } from '@/database/db';
+import type { DbCall, DbCanvas, DbChannel, DbEmail as Email, DbMessage, DbTicket, DbUser } from '@/database/db';
 
 const MAX_INDEXABLE_OBJECT_BYTES = 100 * 1024 * 1024;
 
@@ -1583,7 +1582,9 @@ export const mapEmail = async (email: Email, workspaceId?: string, orgId?: strin
   // Chunks contain ONLY the body — subject is indexed separately in the `subject`
   // field, so prepending "Subject: ..." here would produce a redundant snippet
   // ("Subject: X ...") in rendered search results.
-  const plainBody = extractPlainTextFromHtml(email.body || '') || email.subject;
+  // Subject and body are sealed: the index takes their text through textForIndex.
+  const subject = textForIndex(email.subject);
+  const plainBody = extractPlainTextFromHtml(textForIndex(email.body) || '') || subject;
   const chunks = chunkPlainText(plainBody);
 
   return {
@@ -1599,7 +1600,7 @@ export const mapEmail = async (email: Email, workspaceId?: string, orgId?: strin
     formFieldGrams,
     // own copy of the channel name: the imported channelName has no encrypted twin
     mailChannelName: conversation?.channel?.name ?? '',
-    subject: email.subject,
+    subject,
     chunks,
     timestamp: toTimestamp(email.createdAt),
     /** app = source name for display/per-source filtering */
