@@ -130,8 +130,16 @@ describe("outbound fetches name what they call", () => {
     await expect(publicFetch("https://byo.test/v1", { method: "POST" })).rejects.toMatchObject({ code: "blocked-scheme" });
   });
 
-  it("publicFetch behind an egress proxy still sends when the pod cannot resolve the name", async () => {
+  it("publicFetch behind an egress proxy refuses a name the pod cannot resolve", async () => {
     vi.stubEnv("HTTPS_PROXY", "http://proxy.local:3128");
+    dns.address = "";
+    await expect(publicFetch("https://byo.test/v1", { method: "POST" })).rejects.toMatchObject({ code: "dns" });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("publicFetch sends an unresolvable name only where the proxy is stated to check destinations", async () => {
+    vi.stubEnv("HTTPS_PROXY", "http://proxy.local:3128");
+    vi.stubEnv("XYNE_CLAW_EGRESS_PROXY_CHECKS_DESTINATIONS", "true");
     dns.address = "";
     await publicFetch("https://byo.test/v1", { method: "POST" });
     expect(fetch).toHaveBeenCalledTimes(1);

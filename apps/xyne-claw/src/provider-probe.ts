@@ -158,7 +158,9 @@ export async function probeProvider(input: ProbeInput): Promise<ProbeResult> {
     result = classify(res.status, body);
   } catch (err) {
     if (err instanceof SafeFetchError && err.code !== "dns") {
-      // A base URL the probe may not call stays that way; waiting won't change it.
+      // A base URL the probe may not call stays that way; waiting won't change it. That
+      // includes a plain-http or private endpoint: claw-auth only saves a custom endpoint that
+      // is public https, so such a base URL is not one a run could have used.
       result = { state: "permanent", detail: `probe target not allowed (${err.code})` };
     } else {
       // A timeout / socket error IS a capacity/transient signal here — keep polling.

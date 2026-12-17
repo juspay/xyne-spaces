@@ -149,19 +149,26 @@ export async function providerFetch(rawUrl: string, hosts: readonly string[], in
 }
 
 /**
+ * Set (to "true") only where the egress proxy itself refuses private and metadata
+ * destinations. publicFetch then sends a name the pod cannot resolve and lets the proxy decide.
+ */
+function proxyChecksDestinations(): boolean {
+  return process.env["XYNE_CLAW_EGRESS_PROXY_CHECKS_DESTINATIONS"] === "true";
+}
+
+/**
  * A URL a stored config names: public https only, on every redirect too. safeFetch connects
  * to the address it checked. Behind an egress proxy the pod cannot dial out itself: the URL
- * and, where the pod can resolve the name, its addresses are checked here, and the proxy
- * resolves and connects. The pod's check is then not the address the proxy dials, so the
- * proxy must itself refuse private and metadata destinations.
+ * and the addresses its name resolves to are checked here, then the proxy resolves and
+ * connects. A name the pod cannot resolve is refused, unless the deployment states that the
+ * proxy checks destinations (it is then the only check on the address).
  */
 export function publicFetch(rawUrl: string, init: RequestInit = {}): Promise<Response> {
   if (!proxyConfigured()) return safeFetch(rawUrl, init, { stream: true });
   return followChecked(rawUrl, init, async (url, hop) => {
     await assertSafeOutboundUrl(url).catch((err: unknown) => {
-      // A pod that only reaches the internet through the proxy may not resolve public names.
       // The URL itself was still checked (scheme, credentials, literal addresses).
-      if (!(err instanceof SafeFetchError && err.code === "dns")) throw err;
+      if (!(proxyChecksDestinations() && err instanceof SafeFetchError && err.code === "dns")) throw err;
     });
     return fetch(url, { ...hop, redirect: "manual" });
   });
