@@ -9,7 +9,7 @@ import crypto from 'crypto';
 import { Prisma } from '@prisma/client';
 import { OAuth2Client } from 'google-auth-library';
 import type { z } from 'zod';
-import { AppIncomingWebhookType, AuthProvider, UserStatus, WorkflowEventType } from '@xyne/shared';
+import { AppIncomingWebhookType, AuthProvider, DocType, UserStatus, WorkflowEventType } from '@xyne/shared';
 import { api, UnreadableString } from '@xyne/spec';
 import { isEncryptedBlob, type CanvasBlob, type CanvasStoredContent } from '@xyne/shared/crypto/canvasBlob';
 import { canvasContentRev, checkCanvasContentWrite, isCanvasMigrating } from '@xyne/shared/zero/mutators';
@@ -2562,7 +2562,8 @@ async function authorize(
   const prisma = DatabaseClient.getInstance();
   const requested = input.canvasId;
   const canvas = await prisma.canvas.findFirst({
-    where: { OR: [{ id: requested }, { viewAccessId: requested }, { editAccessId: requested }] },
+    // a sheet has no BlockNote content.
+    where: { OR: [{ id: requested }, { viewAccessId: requested }, { editAccessId: requested }], docType: { not: DocType.Sheet } },
     select: { id: true, workspaceId: true, title: true, content: true, metadata: true, isCollaborative: true, createdBy: true },
   });
   if (!canvas) throw new AppError('Canvas not found', 404);

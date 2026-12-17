@@ -4,10 +4,16 @@ import path from 'path';
 import { viteStaticCopy } from 'vite-plugin-static-copy';
 import { visualizer } from 'rollup-plugin-visualizer';
 import packageJson from './package.json';
-import { existsSync, readFileSync } from 'fs';
+import { existsSync, readdirSync, readFileSync } from 'fs';
 import { createRequire } from 'module';
 
 const pkg = JSON.parse(readFileSync(path.resolve(__dirname, 'package.json'), 'utf-8'));
+
+// xyne-sheets is bundled from its TS source.
+const sheetsPackages = path.resolve(__dirname, '../../sheets/packages');
+const sheetsAliases: Record<string, string> = Object.fromEntries(
+  readdirSync(sheetsPackages).map(name => [`@xyne-sheets/${name}`, path.join(sheetsPackages, name, 'src')]),
+);
 
 const require = createRequire(import.meta.url);
 const ortDistDir = path.dirname(
@@ -206,6 +212,7 @@ export default defineConfig(({ command, mode }) => {
     resolve: {
       alias: {
         ...(isDev ? { '@xyne/shared': sharedSrc, '@xyne/spec': specSrc, '@xyne/transform': transformSrc } : {}),
+        ...sheetsAliases,
         '@': path.resolve(__dirname, './src'),
         // The shared Claw browser code (packages/xyne-claw-shared/browser) uses this app's zod.
         zod: path.resolve(__dirname, 'node_modules/zod'),
@@ -228,6 +235,10 @@ export default defineConfig(({ command, mode }) => {
         '@tanstack/react-query',
         '@xstate/react',
         'xstate',
+        // the sheets source sits outside this app, so its imports resolve to this app's copies.
+        'yjs',
+        'y-protocols',
+        'fflate',
       ],
     },
     define: {

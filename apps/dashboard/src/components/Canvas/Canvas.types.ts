@@ -164,4 +164,6 @@ export interface CanvasListProps {
   onToggleStar?: (canvas: Canvas) => void;
   onCreateCanvasInFolder?: (folder: CanvasFolder) => void | Promise<void>;
   onMoveCanvas?: (canvas: Canvas, folderId: string | null) => void | Promise<void>;
+  /** `Sheet`: lists the viewer's sheets and opens them under /chat/sheets. */
+  docType?: DocType.Canvas | DocType.Sheet;
 }

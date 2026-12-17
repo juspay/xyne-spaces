@@ -3,6 +3,7 @@
  */
 
 import { DatabaseClient } from '@/database/client';
+import { DocType } from '@xyne/shared';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
 import { blocksToMarkdown, restoreCustomBlocks, withServerEditor } from '@xyne/transform/utils/canvas';
@@ -90,14 +91,17 @@ export async function getCanvasById(canvasId: string) {
     createdBy: true,
     createdAt: true,
   } as const;
+  // a sheet has no BlockNote content: its readers and writers see no canvas.
+  const notSheet = { docType: { not: DocType.Sheet } };
   const canvas = await prisma.canvas.findUnique({
-    where: { id: canvasId },
+    where: { id: canvasId, ...notSheet },
     select,
   });
   if (canvas) return canvas;
   return prisma.canvas.findFirst({
     where: {
       OR: [{ viewAccessId: canvasId }, { editAccessId: canvasId }],
+      ...notSheet,
     },
     select,
   });

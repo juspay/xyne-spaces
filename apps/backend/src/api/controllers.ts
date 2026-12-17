@@ -253,6 +253,7 @@ export { samTranscript } from '@/api/sam/sam.controller';
 export { egressCallKey, egressStorageKey, recorderEnded } from '@/api/recording-template/recording-template.controller';
 export { communityJoin, communityJoinRequests, communityReviewJoinRequest, listJoinRequests, requestJoinWorkspace, reviewJoinRequestRoute } from '@/api/join-requests/join-requests.controller';
 export { canvasContentKey, canvasOpen, ysweetValidateLegacy } from '@/api/ysweet/ysweet.controller';
+export { sheetsOpen } from '@/api/ysweet/sheets.controller';
 export { listFormFieldValues } from '@/api/form-field-values/form-field-values.controller';
 export { convertOfficeToPdf } from '@/api/office-conversion/office-conversion.controller';
 export { executeFlowAction } from '@/apps/controllers/flowController';

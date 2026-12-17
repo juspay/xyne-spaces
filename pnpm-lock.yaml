@@ -1066,6 +1066,9 @@ importers:
       emoji-picker-react:
         specifier: 4.19.1
         version: 4.19.1(react@19.2.3)
+      fflate:
+        specifier: 0.8.3
+        version: 0.8.3
       fractional-indexing:
         specifier: 3.4.0
         version: 3.4.0

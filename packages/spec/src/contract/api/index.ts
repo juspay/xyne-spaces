@@ -81,6 +81,7 @@ import { tickets } from './tickets/index.js';
 import { vespaSearch } from './vespa-search/index.js';
 import { memory } from './memory/index.js';
 import { canvas } from './canvas/index.js';
+import { sheets } from './sheets/index.js';
 import { externalSourceSync } from './external-source-sync/index.js';
 import { sdlc } from './sdlc/index.js';
 import { internal } from './internal/index.js';
@@ -180,6 +181,7 @@ export const api = route('', {
   vespaSearch,
   memory,
   canvas,
+  sheets,
   meet,
   externalSourceSync,
   sdlc,
@@ -613,6 +615,7 @@ export const auth = defineAuth(api, {
     upload: 'session',
     create: 'session',
   },
+  sheets: 'session',
   // Each webhook checks its sender itself (HMAC signature, LiveKit token, URL secret).
   webhooks: {
     githubWorkspace: 'public',

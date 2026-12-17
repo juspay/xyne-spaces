@@ -476,7 +476,7 @@ export function estimateMessageHeight(
   //   1. Canvas link in message content (regular messages with /chat/canvas/... URL)
   //   2. Call message detailedSummaryCanvasUrl stored in metadata (CallBubble renders
   //      a CanvasPreview card directly from metadata, not from message content text)
-  const hasCanvasLink = /\/chat\/canvas\/[a-zA-Z0-9-]+/.test(content);
+  const hasCanvasLink = /\/chat\/(?:canvas|sheets)\/[a-zA-Z0-9-]+/.test(content);
   const hasCallSummaryCanvas = !!metadata?.['detailedSummaryCanvasUrl'];
   if (hasCanvasLink || hasCallSummaryCanvas) height += 260;
 

@@ -894,7 +894,7 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
 
   // Check for canvas link
   const msgContent = message?.content as string | undefined;
-  const canvasIdMatch = msgContent?.match(/\/chat\/canvas\/([a-zA-Z0-9-]+)/);
+  const canvasIdMatch = msgContent?.match(/\/chat\/(?:canvas|sheets)\/([a-zA-Z0-9-]+)/);
   const canvasId = canvasIdMatch ? canvasIdMatch[1] : null;
   const recordingShare = useMemo(() => {
     if (!msgContent) return null;

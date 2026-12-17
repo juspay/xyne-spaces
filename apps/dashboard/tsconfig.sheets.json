@@ -1,0 +1,24 @@
+{
+  // The sheets source does not pass this app's stricter flags, so the app reads its declarations
+  // (see `paths` in tsconfig.app.json), emitted here with the sheets' own flags.
+  "extends": "../../sheets/tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "rootDir": "../../sheets",
+    "outDir": "./node_modules/.tmp/sheets-types",
+    "types": [],
+    // sheets/ is not installed in this build: resolve its packages to source and its deps to this app's.
+    "paths": {
+      "@xyne-sheets/*/model": ["../../sheets/packages/*/src/model.ts"],
+      "@xyne-sheets/*/ui": ["../../sheets/packages/*/src/ui.tsx"],
+      "@xyne-sheets/*": ["../../sheets/packages/*/src/index.ts"],
+      "react": ["./node_modules/@types/react"],
+      "react/*": ["./node_modules/@types/react/*"],
+      "yjs": ["./node_modules/yjs"],
+      "fflate": ["./node_modules/fflate"]
+    }
+  },
+  "include": ["../../sheets/packages/*/src"]
+}

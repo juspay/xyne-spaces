@@ -20,6 +20,7 @@ import {
   UserStatus,
   UserType,
   parseTicketEtaManagement,
+  DocType,
 } from '@xyne/shared';
 import { joinTextTemplate, type UnreadableString } from '@xyne/spec';
 import { asService, inWorkspace } from '@/bypassAcl/base';
@@ -2774,6 +2775,15 @@ export async function processVespaFileJob(job: Bull.Job<VespaJob>): Promise<any>
 		// 		return;
 		// 	}
 		// }
+
+		// a sheet has no BlockNote content and stays out of search.
+		if (app === SubApp.CANVAS && jobType !== 'delete') {
+			const row = await db.canvas.findUnique({ where: { id: docId }, select: { docType: true } });
+			if (row?.docType === DocType.Sheet) {
+				await job.discard();
+				throw new Error(`Sheets are not indexed. Skipping ${jobType} for ${schema}/${docId}`);
+			}
+		}
 
 		// Check if file indexing is enabled
 		if (jobType === 'feed' && schema === fileSchema && !config.enableFileIndexing) {

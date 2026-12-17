@@ -62,6 +62,7 @@ import {
   canvasMentions,
   canvasContentKey,
   canvasOpen,
+  sheetsOpen,
   channelController,
   channelConversationsByTags,
   channelEmailStatus,
@@ -2100,6 +2101,9 @@ export const routes = implement(api, {
     upload: uploadCanvasAttachment,
     saveVersion: saveCanvasVersionRoute,
     versionContent: canvasVersionContent,
+  },
+  sheets: {
+    open: sheetsOpen,
   },
   webhooks: {
     githubWorkspace: githubWorkspaceWebhook,
