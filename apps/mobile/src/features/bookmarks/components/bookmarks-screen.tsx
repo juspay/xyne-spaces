@@ -1,0 +1,457 @@
+import { observable, type Observable } from '@legendapp/state';
+import { useObservable, useValue } from '@legendapp/state/react';
+import { AnimatedLegendList } from '@legendapp/list/reanimated';
+import type { Bookmark as BookmarkRow } from '@xyne/shared';
+import { addDays } from 'date-fns';
+import { useLocalSearchParams } from 'expo-router';
+import { Bookmark, Check, Clock } from 'lucide-react-native';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ComponentType,
+  type ReactElement,
+} from 'react';
+import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import Animated, { LinearTransition, ReduceMotion } from 'react-native-reanimated';
+
+import { DURATION, TEXT_STEPS } from '@/src/design-system';
+import { useAuthContextValues } from '@/src/contexts/AuthContext';
+import { useSpacesTabBarHeight } from '@/src/features/bottom-navigation';
+import type { MessageActionsTarget } from '@/src/features/chat/v2/components/message-actions-sheet';
+import { MessageCardFrame } from '@/src/features/conversation/components/cards/message-card-frame';
+import { ListEmpty } from '@/src/features/conversation/components/channel-lists/list-empty';
+import { ReminderTray } from '@/src/features/conversation/components/trays/reminder-tray';
+import {
+  TICKET_CARD_RADIUS,
+  TICKET_STUB_RADIUS,
+} from '@/src/features/conversation/constants/message-rows';
+import { useNow } from '@/src/features/conversation/hooks/use-now';
+import { useSkeletonPulse } from '@/src/features/conversation/hooks/use-skeleton-pulse';
+import { scheduleDateLabel } from '@/src/features/conversation/model/schedule-time';
+import { ScreenHeader, useScreenHeaderHeight } from '@/src/features/screen-header';
+import { useQuery } from '@/src/hooks/useQuery';
+import { BlurTarget } from '@/src/ui/chrome-blur';
+import { FilterBar, type FilterBarOption } from '@/src/ui/filter-bar';
+import type { GlyphProps } from '@/src/ui/icons';
+import { Pager } from '@/src/ui/pager';
+import { cn } from '@/src/utils/cn';
+import { queries } from '@/src/zero/queries';
+
+import {
+  countBookmarks,
+  splitBookmarks,
+  type BookmarkGroup,
+  type BookmarkSection,
+  type BookmarkView,
+} from '../bookmark-utils';
+import {
+  BOOKMARK_CARD_ESTIMATED_HEIGHT,
+  BOOKMARK_LIST_END_GAP,
+  BOOKMARK_SECTION_SPACE,
+} from '../constants';
+import { useBookmarkMutations } from '../hooks/use-bookmark-mutations';
+import { BookmarkCard, showReminderSetToast, type OpenReminderTray } from './bookmark-card';
+import { BookmarksEmptyIllustration } from './bookmarks-empty-illustration';
+
+/**
+ * Which tab is open. Module-level, as the DMs filter is: the chips and the
+ * pager both need it without either owning the other, and coming back to the
+ * screen finds the same tab.
+ */
+const bookmarkView$ = observable<BookmarkView>('saved');
+
+const setBookmarkView = (view: BookmarkView): void => bookmarkView$.set(view);
+
+const VIEWS: readonly BookmarkView[] = ['saved', 'reminders', 'completed'];
+
+const TABS: Record<
+  BookmarkView,
+  { label: string; icon: ComponentType<GlyphProps>; caption: string }
+> = {
+  saved: {
+    label: 'Saved',
+    icon: Bookmark,
+    caption: 'Messages you bookmarked. No time attached.',
+  },
+  reminders: {
+    label: 'Reminders',
+    icon: Clock,
+    caption: 'Reminders stay here until you mark them done.',
+  },
+  completed: {
+    label: 'Completed',
+    icon: Check,
+    caption: 'Finished reminders. Kept for your record.',
+  },
+};
+
+const GROUP_LABELS: Record<BookmarkGroup, string> = {
+  overdue: 'Overdue',
+  today: 'Today',
+  tomorrow: 'Tomorrow',
+  later: 'Later',
+  thisWeek: 'This week',
+  earlier: 'Earlier',
+};
+
+const EMPTY: Record<BookmarkView, { title: string; body: string }> = {
+  saved: { title: 'No bookmarks yet', body: 'Long press a message and tap Add bookmark.' },
+  reminders: { title: 'No reminders', body: 'Long press a message and tap Remind me.' },
+  completed: { title: 'Nothing done yet', body: 'Reminders you mark as done show up here.' },
+};
+
+/**
+ * Cards close up over one that leaves, and open for one that arrives. Only
+ * once a page's bookmarks have changed: before that, cards settling from their
+ * estimated size into their measured one would slide.
+ */
+const ITEM_LAYOUT = LinearTransition.duration(DURATION.normal).reduceMotion(ReduceMotion.System);
+
+type ListEntry =
+  | {
+      type: 'section';
+      key: string;
+      label: string;
+      detail: string;
+      tone: 'warning' | 'strong' | 'muted';
+      /** Fixed, so the list places what follows before drawing it. */
+      height: number;
+    }
+  | { type: 'card'; key: string; bookmark: BookmarkRow };
+
+// Native and list views outside Uniwind's mapping take this rather than `flex-1`.
+const styles = StyleSheet.create({ fill: { flex: 1 } });
+
+const keyExtractor = (entry: ListEntry): string => entry.key;
+const getItemType = (entry: ListEntry): string => entry.type;
+// Headers are sized up front; cards are measured.
+const getFixedItemSize = (entry: ListEntry): number | undefined =>
+  entry.type === 'section' ? entry.height : undefined;
+
+/** The tray's message, its title, and the bookmark as it was, for the toast's Undo. */
+type ReminderTrayState = { target: MessageActionsTarget; title: string; previous: BookmarkRow };
+
+/**
+ * Bookmarks in the new design: Saved, Reminders and Completed, each bookmark
+ * in exactly one, grouped by when, as the same card. The chips stay put under
+ * the header while the tabs swipe beneath them. Remind me and Change reminder
+ * open the conversation's reminder tray.
+ */
+export function BookmarksScreen(): ReactElement {
+  const { userID } = useAuthContextValues();
+  const [rows, details] = useQuery(queries.userBookmarks());
+  const now = useNow();
+  const headerHeight = useScreenHeaderHeight();
+  const { rewrite } = useBookmarkMutations();
+  const [tray, setTray] = useState<ReminderTrayState | null>(null);
+  const { messageId: messageIdParam } = useLocalSearchParams<{ messageId?: string | string[] }>();
+  const messageId = Array.isArray(messageIdParam) ? messageIdParam[0] : messageIdParam;
+
+  /*
+   * A reminder notification opens on the tab its reminder is in: chosen before
+   * the first render, so the pager starts there rather than sliding to it.
+   */
+  const [openedFor] = useState(() => {
+    if (messageId) setBookmarkView('reminders');
+    return messageId;
+  });
+  // Another notification while the screen is already up moves it along.
+  useEffect(() => {
+    if (messageId && messageId !== openedFor) setBookmarkView('reminders');
+  }, [messageId, openedFor]);
+
+  const split = useMemo(() => splitBookmarks(rows, now), [now, rows]);
+  const isLoading = details.type === 'unknown' && rows.length === 0;
+  const hasOverdue = split.reminders.some(section => section.group === 'overdue');
+  const counts$ = useObservable(
+    () => ({
+      saved: countBookmarks(split.saved),
+      reminders: countBookmarks(split.reminders),
+      completed: countBookmarks(split.completed),
+    }),
+    [split],
+  );
+
+  const openTray = useCallback<OpenReminderTray>(
+    (target, title, previous) => setTray({ target, title, previous }),
+    [],
+  );
+  const closeTray = useCallback((): void => setTray(null), []);
+
+  const renderPage = useCallback(
+    (view: BookmarkView): ReactElement => (
+      <BookmarksPage
+        view={view}
+        sections={split[view]}
+        now={now}
+        isLoading={isLoading}
+        currentUserId={userID}
+        onRemind={openTray}
+      />
+    ),
+    [isLoading, now, openTray, split, userID],
+  );
+
+  return (
+    <View className='flex-1 bg-spaces-background'>
+      {/* The pages are what the header and the bottom bar blur; the header floats over them. */}
+      <BlurTarget style={styles.fill}>
+        <View className='flex-1' style={{ paddingTop: headerHeight }}>
+          <BookmarksTabs counts$={counts$} hasOverdue={hasOverdue} />
+          <Pager
+            ids={VIEWS}
+            active$={bookmarkView$}
+            onSelect={setBookmarkView}
+            renderPage={renderPage}
+          />
+        </View>
+      </BlurTarget>
+      <ScreenHeader title='Bookmarks' searchTab='messages' />
+      {tray ? (
+        <ReminderTray
+          target={tray.target}
+          title={tray.title}
+          onClosed={closeTray}
+          onSet={remindAt =>
+            showReminderSetToast(remindAt, () =>
+              rewrite(tray.previous.entityId, tray.previous.metadata),
+            )
+          }
+        />
+      ) : null}
+    </View>
+  );
+}
+
+/** The chips, with a dot on Reminders while any is overdue, and the open tab's one-line caption. */
+function BookmarksTabs({
+  counts$,
+  hasOverdue,
+}: {
+  counts$: Observable<Record<BookmarkView, number>>;
+  hasOverdue: boolean;
+}): ReactElement {
+  const view = useValue(bookmarkView$);
+  const options = useMemo<readonly FilterBarOption<BookmarkView>[]>(
+    () =>
+      VIEWS.map(id => ({
+        id,
+        label: TABS[id].label,
+        icon: TABS[id].icon,
+        showsCount: true,
+        alert: id === 'reminders' && hasOverdue,
+      })),
+    [hasOverdue],
+  );
+
+  // A View, not a fragment: FilterBar's ScrollView grows by default and would share the pager's height.
+  return (
+    <View>
+      <FilterBar
+        filters={options}
+        active$={bookmarkView$}
+        counts$={counts$}
+        onSelect={setBookmarkView}
+      />
+      <Text numberOfLines={1} className='px-4 text-body-sm font-spaces-normal text-spaces-muted'>
+        {TABS[view].caption}
+      </Text>
+    </View>
+  );
+}
+
+type BookmarksPageProps = {
+  view: BookmarkView;
+  sections: BookmarkSection[];
+  now: number;
+  isLoading: boolean;
+  currentUserId: string;
+  onRemind: OpenReminderTray;
+};
+
+/** One tab's list, with its own scroll. */
+const BookmarksPage = memo(function BookmarksPage({
+  view,
+  sections,
+  now,
+  isLoading,
+  currentUserId,
+  onRemind,
+}: BookmarksPageProps): ReactElement {
+  const bottomInset = useSpacesTabBarHeight() + BOOKMARK_LIST_END_GAP;
+  const { fontScale } = useWindowDimensions();
+  const lineHeight = Math.ceil(TEXT_STEPS['body-sm'].lineHeight * fontScale);
+
+  const entries = useMemo(
+    () =>
+      sections.flatMap((section, index): ListEntry[] => [
+        {
+          type: 'section',
+          key: `section:${section.group}`,
+          label: GROUP_LABELS[section.group],
+          detail:
+            section.group === 'overdue'
+              ? String(section.bookmarks.length)
+              : view === 'reminders' && section.group === 'today'
+                ? scheduleDateLabel(new Date(now))
+                : view === 'reminders' && section.group === 'tomorrow'
+                  ? scheduleDateLabel(addDays(now, 1))
+                  : '',
+          tone: section.group === 'overdue' ? 'warning' : view === 'reminders' ? 'strong' : 'muted',
+          height:
+            (index === 0 ? BOOKMARK_SECTION_SPACE.first : BOOKMARK_SECTION_SPACE.rest) + lineHeight,
+        },
+        ...section.bookmarks.map((bookmark): ListEntry => ({
+          type: 'card',
+          key: bookmark.id,
+          bookmark,
+        })),
+      ]),
+    [lineHeight, now, sections, view],
+  );
+
+  /*
+   * The layout animation waits for the page's first change of bookmarks (the
+   * keys, so the clock ticking over does not count). Adjusted during render,
+   * as React recommends for state that follows props.
+   */
+  const keys = useMemo(() => entries.map(keyExtractor).join('|'), [entries]);
+  const [firstKeys, setFirstKeys] = useState(keys);
+  const [animates, setAnimates] = useState(false);
+  if (!animates && keys !== firstKeys) {
+    if (firstKeys === '') setFirstKeys(keys);
+    else setAnimates(true);
+  }
+
+  const renderItem = useCallback(
+    ({ item }: { item: ListEntry }): ReactElement =>
+      item.type === 'section' ? (
+        <SectionHeader entry={item} />
+      ) : (
+        <View className='px-3 pb-3'>
+          <BookmarkCard
+            bookmark={item.bookmark}
+            view={view}
+            currentUserId={currentUserId}
+            onRemind={onRemind}
+          />
+        </View>
+      ),
+    [currentUserId, onRemind, view],
+  );
+
+  const empty = isLoading ? (
+    <BookmarksSkeleton />
+  ) : (
+    // ListEmpty pads more above itself than below; pb-6 evens it out, so it sits centred.
+    <View className='flex-1 justify-center pb-6'>
+      <ListEmpty
+        icon={TABS[view].icon}
+        title={EMPTY[view].title}
+        body={EMPTY[view].body}
+        illustration={BookmarksEmptyIllustration}
+      />
+    </View>
+  );
+
+  return (
+    <AnimatedLegendList
+      data={entries}
+      renderItem={renderItem}
+      keyExtractor={keyExtractor}
+      getItemType={getItemType}
+      getFixedItemSize={getFixedItemSize}
+      estimatedItemSize={BOOKMARK_CARD_ESTIMATED_HEIGHT}
+      {...(animates ? { itemLayoutAnimation: ITEM_LAYOUT } : {})}
+      ListEmptyComponent={empty}
+      showsVerticalScrollIndicator={false}
+      style={styles.fill}
+      contentContainerStyle={{
+        paddingBottom: bottomInset,
+        flexGrow: entries.length === 0 ? 1 : undefined,
+      }}
+    />
+  );
+});
+
+/**
+ * One text, the detail nested in it, rather than a row of two: a text sized
+ * to its own words in a row can be laid out a hair narrower than it measured
+ * and wrap, which cut "This week" to "This". Its box is the height the list
+ * was told, with the text on its bottom padding.
+ */
+function SectionHeader({
+  entry,
+}: {
+  entry: Extract<ListEntry, { type: 'section' }>;
+}): ReactElement {
+  return (
+    <View className='justify-end px-4 pb-2' style={{ height: entry.height }}>
+      <Text
+        accessibilityRole='header'
+        numberOfLines={1}
+        className={cn(
+          'text-body-sm font-spaces-semibold',
+          entry.tone === 'warning' && 'text-spaces-warning-soft-foreground',
+          entry.tone === 'strong' && 'text-spaces-foreground',
+          entry.tone === 'muted' && 'text-spaces-muted',
+        )}
+      >
+        {entry.label}
+        {entry.detail ? (
+          <Text className='font-spaces-medium text-spaces-muted'>{`  ${entry.detail}`}</Text>
+        ) : null}
+      </Text>
+    </View>
+  );
+}
+
+/** One placeholder card each, with bars as wide as a place, a line and its end might be. */
+const SKELETON_WIDTHS = [
+  ['w-1/3', 'w-5/6', 'w-1/2'],
+  ['w-1/4', 'w-3/4', 'w-2/5'],
+  ['w-2/5', 'w-11/12', 'w-2/3'],
+  ['w-1/4', 'w-2/3', 'w-1/2'],
+] as const;
+
+/** Cards in the real card's frame, under one shared pulse while the first page loads. */
+function BookmarksSkeleton(): ReactElement {
+  const pulseStyle = useSkeletonPulse();
+
+  return (
+    <Animated.View
+      accessible
+      accessibilityRole='progressbar'
+      accessibilityLabel='Loading bookmarks'
+      className='pt-4'
+      style={pulseStyle}
+    >
+      {SKELETON_WIDTHS.map(([place, line, rest], index) => (
+        <View key={index} className='px-3 pb-3'>
+          <MessageCardFrame
+            radius={TICKET_CARD_RADIUS}
+            innerRadius={TICKET_STUB_RADIUS}
+            header={
+              <View className='h-9 flex-row items-center gap-2 px-3'>
+                <View className='size-4 rounded bg-spaces-foreground/10' />
+                <View className={cn('h-3 rounded-full bg-spaces-foreground/10', place)} />
+              </View>
+            }
+          >
+            <View className='p-3'>
+              <View className='flex-row items-center gap-2'>
+                <View className='size-5 rounded-md bg-spaces-foreground/10' />
+                <View className='h-3 w-24 rounded-full bg-spaces-foreground/10' />
+              </View>
+              <View className={cn('mt-3 h-3 rounded-full bg-spaces-foreground/10', line)} />
+              <View className={cn('mt-2 h-3 rounded-full bg-spaces-foreground/10', rest)} />
+            </View>
+          </MessageCardFrame>
+        </View>
+      ))}
+    </Animated.View>
+  );
+}

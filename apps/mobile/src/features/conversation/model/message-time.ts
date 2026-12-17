@@ -9,7 +9,7 @@ import { format } from 'date-fns';
 const CLOCK_PATTERN = 'h:mm aaa';
 const DAY_MONTH_PATTERN = 'd MMM';
 
-const MS_PER_MINUTE = 60_000;
+export const MS_PER_MINUTE = 60_000;
 const MS_PER_HOUR = 60 * MS_PER_MINUTE;
 export const MS_PER_DAY = 24 * MS_PER_HOUR;
 /** From a week out, a short relative time reads as a date. */

@@ -1,7 +1,11 @@
 import { useValue } from '@legendapp/state/react';
 import type { Observable } from '@legendapp/state';
-import { memo, type ReactElement } from 'react';
-import { Pressable, ScrollView, Text } from 'react-native';
+import { memo, type ComponentType, type ReactElement } from 'react';
+import { Pressable, ScrollView, Text, View } from 'react-native';
+import { useCSSVariable } from 'uniwind';
+
+import { ICON_SIZE, cssVar } from '@/src/design-system';
+import type { GlyphProps } from '@/src/ui/icons';
 
 import { cn } from '@/src/utils/cn';
 import { haptics } from '@/src/utils/haptics';
@@ -14,6 +18,10 @@ export type FilterBarOption<Id extends string> = {
    * the number is the length of the list the user is already looking at.
    */
   readonly showsCount: boolean;
+  /** A small warning dot after the count, for something in the filter that needs attention. */
+  readonly alert?: boolean;
+  /** Drawn before the label, in the label's colour. */
+  readonly icon?: ComponentType<GlyphProps>;
 };
 
 export type FilterBarProps<Id extends string> = {
@@ -60,8 +68,23 @@ type ChipProps = {
   label: string;
   active$: Observable<string>;
   count$: Observable<number> | null;
+  alert: boolean;
+  icon: ComponentType<GlyphProps> | undefined;
   onSelect: (id: string) => void;
 };
+
+function ChipIcon({
+  icon,
+  isActive,
+}: {
+  icon: ComponentType<GlyphProps>;
+  isActive: boolean;
+}): ReactElement {
+  const Icon = icon;
+  const value = useCSSVariable(cssVar(isActive ? 'foreground' : 'muted'));
+  const color = typeof value === 'string' ? value : 'currentColor';
+  return <Icon size={ICON_SIZE.sm} color={color} />;
+}
 
 /**
  * One chip, subscribed to the comparison rather than to the filter.
@@ -69,7 +92,15 @@ type ChipProps = {
  * `useValue` returns a boolean, so switching chips re-renders the two whose
  * answer changed and leaves the rest alone.
  */
-const Chip = memo(function Chip({ id, label, active$, count$, onSelect }: ChipProps): ReactElement {
+const Chip = memo(function Chip({
+  id,
+  label,
+  active$,
+  count$,
+  alert,
+  icon,
+  onSelect,
+}: ChipProps): ReactElement {
   const isActive = useValue(() => active$.get() === id);
 
   return (
@@ -86,6 +117,7 @@ const Chip = memo(function Chip({ id, label, active$, count$, onSelect }: ChipPr
         isActive ? 'bg-spaces-surface' : '',
       )}
     >
+      {icon ? <ChipIcon icon={icon} isActive={isActive} /> : null}
       <Text
         className={cn(
           'text-body-sm font-spaces-medium',
@@ -95,6 +127,7 @@ const Chip = memo(function Chip({ id, label, active$, count$, onSelect }: ChipPr
         {label}
       </Text>
       {count$ !== null ? <ChipCount count$={count$} isActive={isActive} /> : null}
+      {alert ? <View className='size-1.5 rounded-full bg-spaces-warning' /> : null}
     </Pressable>
   );
 });
@@ -120,8 +153,9 @@ export function FilterBar<Id extends string>({
       horizontal
       showsHorizontalScrollIndicator={false}
       keyboardShouldPersistTaps='handled'
-      contentContainerStyle={{ gap: 4 }}
-      className='py-3 px-4 bg-spaces-background'
+      // Padded inside the content, so a row too wide for the screen still ends 16 pt short of its edge.
+      contentContainerClassName='gap-1 px-4 py-3'
+      className='bg-spaces-background'
     >
       {filters.map(filter => (
         <Chip
@@ -130,6 +164,8 @@ export function FilterBar<Id extends string>({
           label={filter.label}
           active$={active$ as unknown as Observable<string>}
           count$={filter.showsCount ? (countNodes[filter.id] ?? null) : null}
+          alert={filter.alert === true}
+          icon={filter.icon}
           onSelect={onSelect as (id: string) => void}
         />
       ))}

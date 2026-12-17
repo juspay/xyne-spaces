@@ -52,6 +52,8 @@ type UseMessageReminderArgs = {
   currentUserId?: string | undefined;
   /** Puts the picker away once a reminder is set, or on close. */
   onClose: () => void;
+  /** Told the time once a reminder is set. Only Bookmarks passes it, for its toast. */
+  onSet?: ((remindAt: number) => void) | undefined;
 };
 
 export type MessageReminder = {
@@ -77,6 +79,7 @@ export function useMessageReminder({
   isOpen,
   currentUserId,
   onClose,
+  onSet,
 }: UseMessageReminderArgs): MessageReminder {
   const zero = useZero();
   const { getBookmarkByEntity } = useUserBookmarks({ enabled: isOpen });
@@ -164,12 +167,13 @@ export function useMessageReminder({
           );
         }
         void haptics.success();
+        onSet?.(remindAtMs);
         close();
       } catch {
         Alert.alert('Reminder failed', 'Please try again.');
       }
     },
-    [close, getBookmarkByEntity, reminderContext, target?.message.messageId, zero],
+    [close, getBookmarkByEntity, onSet, reminderContext, target?.message.messageId, zero],
   );
 
   const handlePresetPress = useCallback(

@@ -16,12 +16,21 @@ import { TrayRowButton } from './tray-row';
 
 type ReminderTrayProps = {
   target: MessageActionsTarget;
+  /** "Remind me" by default; Bookmarks says "Change reminder" for one already set. */
+  title?: string;
   /** The card has slid away, set or not. */
   onClosed: () => void;
+  /** A reminder was set for this time. Only Bookmarks passes it, for its toast. */
+  onSet?: (remindAt: number) => void;
 };
 
 /** The hold menu's "Remind me": the classic sheet's presets and custom time in the "+" tray's card. */
-export function ReminderTray({ target, onClosed }: ReminderTrayProps): ReactElement {
+export function ReminderTray({
+  target,
+  title = 'Remind me',
+  onClosed,
+  onSet,
+}: ReminderTrayProps): ReactElement {
   const { user } = useAuth();
   const { motion, dismiss } = useTrayClose(onClosed);
   const reminder = useMessageReminder({
@@ -29,11 +38,12 @@ export function ReminderTray({ target, onClosed }: ReminderTrayProps): ReactElem
     isOpen: true,
     currentUserId: user?.user_id,
     onClose: dismiss,
+    onSet,
   });
   return (
     <TrayCard
       motion={motion}
-      title='Remind me'
+      title={title}
       // The iOS spinner turns on vertical drags, so the card holds still while it shows.
       dragToClose={reminder.pickerMode === null}
       onDismiss={dismiss}

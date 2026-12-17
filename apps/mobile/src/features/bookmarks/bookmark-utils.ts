@@ -1,4 +1,16 @@
 import { BookmarkEntityType, ChannelScopeType, type Bookmark as BookmarkRow } from '@xyne/shared';
+import { addDays, differenceInCalendarDays, format, startOfDay } from 'date-fns';
+
+import {
+  clockLabel,
+  dayMonthYearOf,
+  MS_PER_DAY,
+  MS_PER_MINUTE,
+} from '@/src/features/conversation/model/message-time';
+import {
+  scheduleDateLabel,
+  scheduleWhenLabel,
+} from '@/src/features/conversation/model/schedule-time';
 
 const PREVIEW_MAX_LENGTH = 180;
 
@@ -206,6 +218,157 @@ export const partitionMessageBookmarks = (
     .sort(compareCompletedBookmarks);
 
   return { all, reminder, complete };
+};
+
+/** The new Bookmarks screen's tabs. Every message bookmark is in exactly one. */
+export type BookmarkView = 'saved' | 'reminders' | 'completed';
+
+/** The heading a run of cards sits under. */
+export type BookmarkGroup = 'overdue' | 'today' | 'tomorrow' | 'later' | 'thisWeek' | 'earlier';
+
+export type BookmarkSection = { group: BookmarkGroup; bookmarks: BookmarkRow[] };
+
+export type BookmarkSplit = Record<BookmarkView, BookmarkSection[]>;
+
+/** "This week" is today and the six days before it. */
+const WEEK_DAYS = 7;
+
+/**
+ * A reminder the Reminders tab can place: it has a time, and was neither
+ * turned off, cancelled nor dismissed (which the server treats as finished).
+ * Unlike `hasActiveReminder`, a SENT one counts: it fired, but nobody has
+ * marked it done, which is what overdue means.
+ */
+const hasPlaceableReminder = (bookmark: BookmarkRow): boolean => {
+  const reminder = readReminderRecord(bookmark.metadata);
+  if (!reminder || reminder.enabled === false) return false;
+  if (reminder.status === 'CANCELLED' || reminder.status === 'DISMISSED') return false;
+  return getReminderTimestamp(bookmark) !== null;
+};
+
+/** Sorted rows into their groups, in `order`, leaving out the empty ones. */
+const sectionsOf = (
+  rows: readonly BookmarkRow[],
+  groupOf: (row: BookmarkRow) => BookmarkGroup,
+  order: readonly BookmarkGroup[],
+): BookmarkSection[] =>
+  order
+    .map(group => ({ group, bookmarks: rows.filter(row => groupOf(row) === group) }))
+    .filter(section => section.bookmarks.length > 0);
+
+/**
+ * The Bookmarks screen's three tabs, grouped. Saved is the active bookmarks
+ * without a placeable reminder, most recently saved or changed first (one
+ * brought back from Completed, or whose reminder was cleared, counts as new);
+ * Reminders the ones with one, soonest first, anything due by `now` overdue;
+ * Completed the classic `complete` list, most recently done first.
+ */
+export const splitBookmarks = (bookmarks: readonly BookmarkRow[], now: number): BookmarkSplit => {
+  const { all, complete } = partitionMessageBookmarks(bookmarks);
+  const midnight = startOfDay(now);
+  const today = midnight.getTime();
+  const tomorrow = addDays(midnight, 1).getTime();
+  const dayAfterTomorrow = addDays(midnight, 2).getTime();
+  const weekStart = addDays(midnight, 1 - WEEK_DAYS).getTime();
+  const remindAt = (row: BookmarkRow): number => getReminderTimestamp(row) ?? now;
+  const savedAt = (row: BookmarkRow): number => Math.max(row.updatedAt, row.createdAt);
+
+  const saved = all
+    .filter(row => !hasPlaceableReminder(row))
+    .sort((a, b) => savedAt(b) - savedAt(a));
+  const reminders = all.filter(hasPlaceableReminder).sort((a, b) => remindAt(a) - remindAt(b));
+  const completed = [...complete].sort(
+    (a, b) => getCompletionTimestamp(b) - getCompletionTimestamp(a),
+  );
+
+  return {
+    saved: sectionsOf(
+      saved,
+      row => (savedAt(row) >= today ? 'today' : savedAt(row) >= weekStart ? 'thisWeek' : 'earlier'),
+      ['today', 'thisWeek', 'earlier'],
+    ),
+    reminders: sectionsOf(
+      reminders,
+      row => {
+        const at = remindAt(row);
+        if (at <= now) return 'overdue';
+        if (at < tomorrow) return 'today';
+        return at < dayAfterTomorrow ? 'tomorrow' : 'later';
+      },
+      ['overdue', 'today', 'tomorrow', 'later'],
+    ),
+    completed: sectionsOf(
+      completed,
+      row => (getCompletionTimestamp(row) >= weekStart ? 'thisWeek' : 'earlier'),
+      ['thisWeek', 'earlier'],
+    ),
+  };
+};
+
+export const countBookmarks = (sections: readonly BookmarkSection[]): number =>
+  sections.reduce((total, section) => total + section.bookmarks.length, 0);
+
+/** "9:00 am" today or tomorrow, where its section already names the day; "Mon 21 Dec, 10:00 am" otherwise. */
+export const reminderTimeLabel = (remindAt: number, now: number): string => {
+  const days = differenceInCalendarDays(remindAt, now);
+  return days === 0 || days === 1
+    ? clockLabel(new Date(remindAt))
+    : scheduleWhenLabel(new Date(remindAt));
+};
+
+/**
+ * Beside Change reminder, where no section names the day: "9:00 am" today,
+ * "Tomorrow, 9:00 am", then "Mon 21 Dec".
+ */
+export const reminderMenuLabel = (remindAt: number, now: number): string => {
+  const days = differenceInCalendarDays(remindAt, now);
+  if (days === 0) return clockLabel(new Date(remindAt));
+  if (days === 1) return `Tomorrow, ${clockLabel(new Date(remindAt))}`;
+  return scheduleDateLabel(new Date(remindAt));
+};
+
+/** "1h 10m", "45m", "3d". */
+const spanLabel = (ms: number): string => {
+  const minutes = Math.floor(ms / MS_PER_MINUTE);
+  if (minutes < 60) return `${Math.max(1, minutes)}m`;
+  if (ms >= MS_PER_DAY) return `${Math.floor(ms / MS_PER_DAY)}d`;
+  const rest = minutes % 60;
+  return rest > 0 ? `${Math.floor(minutes / 60)}h ${rest}m` : `${Math.floor(minutes / 60)}h`;
+};
+
+/**
+ * Beside a reminder's time: "3h 50m ago" once it is due, "in 1h 10m" while it
+ * is later today, and nothing further out, where the time says enough.
+ */
+export const reminderRelativeLabel = (remindAt: number, now: number): string => {
+  if (remindAt <= now)
+    return now - remindAt < MS_PER_MINUTE ? 'now' : `${spanLabel(now - remindAt)} ago`;
+  return differenceInCalendarDays(remindAt, now) === 0 ? `in ${spanLabel(remindAt - now)}` : '';
+};
+
+/** "Done today", "Done yesterday", "Done Tue" within the week, then "Done 9 Dec". */
+export const completedLabel = (completedAt: number, now: number): string => {
+  const daysAgo = differenceInCalendarDays(now, completedAt);
+  if (daysAgo <= 0) return 'Done today';
+  if (daysAgo === 1) return 'Done yesterday';
+  if (daysAgo < WEEK_DAYS) return `Done ${format(completedAt, 'EEE')}`;
+  return `Done ${dayMonthYearOf(new Date(completedAt), new Date(now))}`;
+};
+
+/** A message's own time: "11:02 am" today, "14 Dec" before. */
+export const bookmarkMessageTimeLabel = (sentAt: number, now: number): string =>
+  differenceInCalendarDays(sentAt, now) === 0
+    ? clockLabel(new Date(sentAt))
+    : dayMonthYearOf(new Date(sentAt), new Date(now));
+
+/** A copy of a bookmark's metadata without `keys`: the reminder, the completion. */
+export const omitBookmarkMetadata = (
+  metadata: unknown,
+  keys: readonly string[],
+): Record<string, unknown> => {
+  const next = { ...metadataRecord(metadata) };
+  for (const key of keys) delete next[key];
+  return next;
 };
 
 export const truncateBookmarkPreview = (value: string): string =>
