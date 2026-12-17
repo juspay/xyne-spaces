@@ -60,15 +60,30 @@ export interface ConversationArtifactPatch {
   status?: ConversationArtifactStatus;
 }
 
-export type PanelFocus =
-  | { artifactId: string; at: number }
-  | { browser: true; at: number }
-  | { panel: true; at: number };
+export type PanelSection = 'changes' | 'previews' | 'artifacts' | 'files' | 'links';
+
+const PANEL_SECTIONS: readonly string[] = ['changes', 'previews', 'artifacts', 'files', 'links'];
+
+export type PanelTabCommand =
+  | { home: true }
+  | { newTab: true }
+  | { section: PanelSection }
+  | { closeTab: string };
+
+export type PanelCommand = (
+  | { artifactId: string }
+  | { browser: true }
+  | { panel: true }
+  | { closePanel: true }
+  | PanelTabCommand
+) & { id: string; at: number };
 
 export type PanelFocusTarget =
   | { artifact: ConversationArtifact }
   | { browser: true }
-  | { panel: true };
+  | { panel: true }
+  | { closePanel: true }
+  | PanelTabCommand;
 
 export interface ThreadPreference {
   showChannelAgentThreads: boolean;
@@ -80,13 +95,13 @@ export type ThreadPreferenceListener = (preference: ThreadPreference) => void;
 export type PanelFocusListener = (
   conversationId: string,
   target: PanelFocusTarget,
-  at: number,
+  command: { id: string; at: number },
 ) => void;
 
 interface ListResponse {
   success: boolean;
   artifacts: ConversationArtifact[];
-  focus?: PanelFocus;
+  commands?: PanelCommand[];
   preference?: ThreadPreference;
 }
 
@@ -122,32 +137,42 @@ export function subscribeToPanelFocus(listener: PanelFocusListener): () => void 
 
 function panelFocusTarget(
   artifacts: readonly ConversationArtifact[],
-  focus: PanelFocus | undefined,
+  command: PanelCommand,
 ): PanelFocusTarget | null {
-  if (!focus || typeof focus.at !== 'number') {
-    return null;
+  if ('browser' in command) return command.browser === true ? { browser: true } : null;
+  if ('panel' in command) return command.panel === true ? { panel: true } : null;
+  if ('closePanel' in command) return command.closePanel === true ? { closePanel: true } : null;
+  if ('home' in command) return command.home === true ? { home: true } : null;
+  if ('newTab' in command) return command.newTab === true ? { newTab: true } : null;
+  if ('section' in command) {
+    return PANEL_SECTIONS.includes(command.section) ? { section: command.section } : null;
   }
-  if ('browser' in focus) {
-    return focus.browser === true ? { browser: true } : null;
+  if ('closeTab' in command) {
+    return typeof command.closeTab === 'string' ? { closeTab: command.closeTab } : null;
   }
-  if ('panel' in focus) {
-    return focus.panel === true ? { panel: true } : null;
-  }
-  const artifact = artifacts.find(item => item.id === focus.artifactId);
+  const artifact = artifacts.find(item => item.id === command.artifactId);
   return artifact ? { artifact } : null;
 }
 
-function reportPanelFocus(
+function reportPanelCommands(
   conversationId: string,
   artifacts: readonly ConversationArtifact[],
-  focus: PanelFocus | undefined,
+  commands: PanelCommand[] | undefined,
 ): void {
-  const target = panelFocusTarget(artifacts, focus);
-  if (!focus || !target) {
+  if (!Array.isArray(commands)) {
     return;
   }
-  for (const listener of panelFocusListeners) {
-    listener(conversationId, target, focus.at);
+  for (const command of commands) {
+    if (!command || typeof command.id !== 'string' || typeof command.at !== 'number') {
+      continue;
+    }
+    const target = panelFocusTarget(artifacts, command);
+    if (!target) {
+      continue;
+    }
+    for (const listener of panelFocusListeners) {
+      listener(conversationId, target, { id: command.id, at: command.at });
+    }
   }
 }
 
@@ -163,7 +188,7 @@ export async function listConversationArtifacts(
     `/xyne-ai/v2/conversations/${encodeURIComponent(conversationId)}/artifacts`,
   );
   const artifacts = response.data?.artifacts ?? [];
-  reportPanelFocus(conversationId, artifacts, response.data?.focus);
+  reportPanelCommands(conversationId, artifacts, response.data?.commands);
   reportThreadPreference(response.data?.preference);
   return artifacts;
 }

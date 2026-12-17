@@ -14,24 +14,49 @@ import {
 import {
   announceNewThreadArtifact,
   announceThreadBrowser,
+  closeThreadPanel,
   requestThreadPanel,
+  sendThreadPanelCommand,
   setThreadArtifactCount,
 } from './useThreadArtifactsPane';
 
 const NO_ARTIFACTS: readonly ConversationArtifact[] = [];
+const MAX_REMEMBERED_COMMANDS = 50;
 
-const openedFocus = new Map<string, number>();
+interface AppliedCommands {
+  ids: Set<string>;
+  latestAt: number;
+}
+
+const appliedCommands = new Map<string, AppliedCommands>();
+
+function takeCommand(conversationId: string, command: { id: string; at: number }): boolean {
+  const applied = appliedCommands.get(conversationId) ?? { ids: new Set<string>(), latestAt: 0 };
+  if (applied.ids.has(command.id) || command.at < applied.latestAt) {
+    return false;
+  }
+  applied.ids.add(command.id);
+  if (applied.ids.size > MAX_REMEMBERED_COMMANDS) {
+    const oldest = applied.ids.values().next().value;
+    if (oldest !== undefined) applied.ids.delete(oldest);
+  }
+  applied.latestAt = command.at;
+  appliedCommands.set(conversationId, applied);
+  return true;
+}
 
 export function openPanelFocus(
   conversationId: string,
   target: PanelFocusTarget,
-  at: number,
+  command: { id: string; at: number },
 ): boolean {
-  const opened = openedFocus.get(conversationId);
-  if (opened !== undefined && opened >= at) {
+  if (!takeCommand(conversationId, command)) {
     return false;
   }
-  openedFocus.set(conversationId, at);
+  if ('closePanel' in target) {
+    closeThreadPanel(conversationId);
+    return true;
+  }
   if ('browser' in target) {
     announceThreadBrowser(conversationId);
   } else if ('artifact' in target) {
@@ -40,6 +65,8 @@ export function openPanelFocus(
       target.artifact.id,
       artifactWorkspaceTab(target.artifact.kind),
     );
+  } else if (!('panel' in target)) {
+    sendThreadPanelCommand(conversationId, target);
   }
   requestThreadPanel(conversationId);
   return true;
@@ -116,9 +143,9 @@ export function useThreadArtifacts(
     if (!watchedId) {
       return;
     }
-    return subscribeToPanelFocus((focusedId, target, at) => {
+    return subscribeToPanelFocus((focusedId, target, command) => {
       if (focusedId === watchedId) {
-        openPanelFocus(focusedId, target, at);
+        openPanelFocus(focusedId, target, command);
       }
     });
   }, [watchedId]);

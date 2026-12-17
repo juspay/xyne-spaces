@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../claw-auth-url.js", () => ({ clawAuthUrl: () => "http://claw-auth" }));
 
-import { openInPanel, showAgentThreads } from "./tools.js";
+import { openInPanel, showAgentThreads, workspacePanel } from "./tools.js";
 
 const threadRun = { sessionId: "s1", meta: { userId: "u1" } } as never;
 
@@ -122,5 +122,54 @@ describe("show-agent-threads", () => {
 
   it("points to Settings when it can't reach claw-auth", async () => {
     expect(await showAgentThreads.execute({ show: false }, {} as never)).toContain("Settings");
+  });
+});
+
+describe("workspace-panel", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("asks claw-auth to switch the panel to a section", async () => {
+    const fetchMock = answer({ ok: true, content: "Showed files in the panel." });
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await workspacePanel.execute({ action: "section", section: "Files", tab: "x" }, threadRun);
+    expect(result).toBe("Showed files in the panel.");
+    expect(sentBody(fetchMock)).toMatchObject({ toolName: "workspace-panel", params: { action: "section", section: "files" } });
+    expect(sentBody(fetchMock)["params"]).not.toHaveProperty("tab");
+  });
+
+  it("names the tab to close, or none for the current one", async () => {
+    const fetchMock = answer({ ok: true, content: "Closed." });
+    vi.stubGlobal("fetch", fetchMock);
+    await workspacePanel.execute({ action: "close-tab", tab: " tasks.csv " }, threadRun);
+    expect(sentBody(fetchMock)).toMatchObject({ params: { action: "close-tab", tab: "tasks.csv" } });
+    const current = answer({ ok: true, content: "Closed." });
+    vi.stubGlobal("fetch", current);
+    await workspacePanel.execute({ action: "close-tab" }, threadRun);
+    expect(sentBody(current)["params"]).toEqual({ action: "close-tab" });
+  });
+
+  it("closes the panel", async () => {
+    const fetchMock = answer({ ok: true, content: "Closed the workspace panel beside the thread." });
+    vi.stubGlobal("fetch", fetchMock);
+    await workspacePanel.execute({ action: "close-panel" }, threadRun);
+    expect(sentBody(fetchMock)["params"]).toEqual({ action: "close-panel" });
+  });
+
+  it("refuses an unknown action or section without calling claw-auth", async () => {
+    const fetchMock = answer({ ok: true, content: "" });
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await workspacePanel.execute({ action: "maximize" }, threadRun)).toContain("action must be one of");
+    expect(await workspacePanel.execute({ action: "section", section: "settings" }, threadRun)).toContain(
+      "section must be one of",
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("points to the panel itself when it can't reach claw-auth", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 502 })));
+    const result = await workspacePanel.execute({ action: "home" }, threadRun);
+    expect(result).toContain("panel's tab bar");
   });
 });

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
 import { redisService } from "../redis.js";
@@ -9,25 +10,35 @@ const log = createLogger("panel-focus");
 
 export const OPEN_IN_PANEL_TOOL = "open-in-panel";
 export const SHOW_AGENT_THREADS_TOOL = "show-agent-threads";
+export const WORKSPACE_PANEL_TOOL = "workspace-panel";
+
+export const PANEL_SECTIONS = ["changes", "previews", "artifacts", "files", "links"] as const;
+export type PanelSection = (typeof PANEL_SECTIONS)[number];
 
 const REQUEST_TTL_SECONDS = 600;
+const MAX_KEPT_COMMANDS = 20;
 const MAX_LISTED_TITLES = 10;
 const XYNE_AI_TRIGGER = "chat";
 
-const focusKey = (conversationId: string): string => `claw:panel-focus:${conversationId}`;
+const commandsKey = (conversationId: string): string => `claw:panel-commands:${conversationId}`;
 const preferenceKey = (conversationId: string): string => `claw:thread-preference:${conversationId}`;
 
-export type PanelFocus =
-  | { artifactId: string; at: number }
-  | { browser: true; at: number }
-  | { panel: true; at: number };
+type PanelTarget =
+  | { artifactId: string }
+  | { browser: true }
+  | { panel: true }
+  | { home: true }
+  | { newTab: true }
+  | { section: PanelSection }
+  | { closeTab: string }
+  | { closePanel: true };
+
+export type PanelCommand = PanelTarget & { id: string; at: number };
 
 export interface ThreadPreference {
   showChannelAgentThreads: boolean;
   at: number;
 }
-
-type FocusTarget = { artifactId: string } | { browser: true } | { panel: true };
 
 export interface OpenInPanelResult {
   ok: boolean;
@@ -65,15 +76,29 @@ function validTime(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
 
-export function parsePanelFocus(raw: string | null): PanelFocus | null {
+function isSection(value: unknown): value is PanelSection {
+  return typeof value === "string" && (PANEL_SECTIONS as readonly string[]).includes(value);
+}
+
+function parseTarget(parsed: Record<string, unknown>): PanelTarget | null {
+  if (parsed["browser"] === true) return { browser: true };
+  if (parsed["panel"] === true) return { panel: true };
+  if (parsed["home"] === true) return { home: true };
+  if (parsed["newTab"] === true) return { newTab: true };
+  if (parsed["closePanel"] === true) return { closePanel: true };
+  if (isSection(parsed["section"])) return { section: parsed["section"] };
+  if (typeof parsed["closeTab"] === "string") return { closeTab: parsed["closeTab"] };
+  const artifactId = parsed["artifactId"];
+  return typeof artifactId === "string" && artifactId ? { artifactId } : null;
+}
+
+export function parsePanelCommand(raw: string | null): PanelCommand | null {
   const parsed = parseJson(raw);
   if (!parsed || !validTime(parsed["at"])) return null;
-  const at = parsed["at"];
-  if (parsed["browser"] === true) return { browser: true, at };
-  if (parsed["panel"] === true) return { panel: true, at };
-  const artifactId = parsed["artifactId"];
-  if (typeof artifactId !== "string" || !artifactId) return null;
-  return { artifactId, at };
+  const id = parsed["id"];
+  if (typeof id !== "string" || !id) return null;
+  const target = parseTarget(parsed);
+  return target ? { ...target, id, at: parsed["at"] } : null;
 }
 
 export function parseThreadPreference(raw: string | null): ThreadPreference | null {
@@ -84,8 +109,9 @@ export function parseThreadPreference(raw: string | null): ThreadPreference | nu
   return { showChannelAgentThreads: show, at: parsed["at"] };
 }
 
-export async function readPanelFocus(conversationId: string): Promise<PanelFocus | null> {
-  return parsePanelFocus(await redisService.getConnection().get(focusKey(conversationId)));
+export async function readPanelCommands(conversationId: string): Promise<PanelCommand[]> {
+  const raws = await redisService.getConnection().lrange(commandsKey(conversationId), 0, -1);
+  return raws.map(parsePanelCommand).filter((command): command is PanelCommand => command !== null);
 }
 
 export async function readThreadPreference(conversationId: string): Promise<ThreadPreference | null> {
@@ -94,6 +120,19 @@ export async function readThreadPreference(conversationId: string): Promise<Thre
 
 async function store(key: string, conversationId: string, value: object): Promise<void> {
   await redisService.getConnection().set(key, JSON.stringify({ ...value, at: Date.now() }), "EX", REQUEST_TTL_SECONDS);
+  signalArtifacts(conversationId);
+}
+
+async function sendCommand(conversationId: string, target: PanelTarget): Promise<void> {
+  const key = commandsKey(conversationId);
+  const command: PanelCommand = { ...target, id: randomUUID(), at: Date.now() };
+  await redisService
+    .getConnection()
+    .multi()
+    .rpush(key, JSON.stringify(command))
+    .ltrim(key, -MAX_KEPT_COMMANDS, -1)
+    .expire(key, REQUEST_TTL_SECONDS)
+    .exec();
   signalArtifacts(conversationId);
 }
 
@@ -167,7 +206,7 @@ async function findFile(conversationId: string, file: string): Promise<string | 
 async function resolveTarget(
   args: { url: string; file: string; browser: boolean; title: string },
   run: ThreadRun,
-): Promise<{ target: FocusTarget; label: string } | OpenInPanelResult> {
+): Promise<{ target: PanelTarget; label: string } | OpenInPanelResult> {
   if (args.url) {
     const found = await recordPage(args.url, args.title, run);
     return typeof found === "string" ? { target: { artifactId: found }, label: args.url } : found;
@@ -203,7 +242,7 @@ export async function openInThreadPanel(input: {
   try {
     const resolved = await resolveTarget({ url, file, browser, title: text(input.args["title"]) }, run);
     if (!("target" in resolved)) return resolved;
-    await store(focusKey(run.conversationId), run.conversationId, resolved.target);
+    await sendCommand(run.conversationId, resolved.target);
     log.info(`[panel-focus] open run=${run.runId} conversation=${run.conversationId} kind=${Object.keys(resolved.target)[0]}`);
     return {
       ok: true,
@@ -241,5 +280,48 @@ export async function setThreadAgentThreadsPreference(input: {
   } catch (err) {
     log.warn(`[panel-focus] sidebar preference failed run=${run.runId}: ${errMsg(err)}`);
     return { ok: false, content: "Could not change the sidebar setting. Tell the user it is in Settings → Preferences." };
+  }
+}
+
+function panelTarget(args: Record<string, unknown>): { target: PanelTarget; done: string } | string {
+  const action = text(args["action"]);
+  if (action === "home") return { target: { home: true }, done: "Showed the panel's Home." };
+  if (action === "new-tab") return { target: { newTab: true }, done: "Opened a new tab in the panel." };
+  if (action === "close-panel") {
+    return { target: { closePanel: true }, done: "Closed the workspace panel beside the thread." };
+  }
+  if (action === "close-tab") {
+    const tab = text(args["tab"]);
+    return {
+      target: { closeTab: tab },
+      done: tab ? `Closed the "${tab}" tab in the panel, if it was open.` : "Closed the panel's current tab.",
+    };
+  }
+  if (action === "section") {
+    const section = text(args["section"]).toLowerCase();
+    if (section === "browser") return { target: { browser: true }, done: "Opened a browser tab in the panel." };
+    if (isSection(section)) return { target: { section }, done: `Showed ${section} in the panel.` };
+    return `Error: section must be one of browser, ${PANEL_SECTIONS.join(", ")}.`;
+  }
+  return "Error: action must be one of home, new-tab, section, close-tab, close-panel.";
+}
+
+export async function controlThreadPanel(input: {
+  userId: string;
+  sessionId: string | null | undefined;
+  args: Record<string, unknown>;
+}): Promise<OpenInPanelResult> {
+  const wanted = panelTarget(input.args);
+  if (typeof wanted === "string") return { ok: false, content: wanted };
+  const run = await threadRun(input.userId, input.sessionId);
+  if (!("runId" in run)) return run;
+
+  try {
+    await sendCommand(run.conversationId, wanted.target);
+    log.info(`[panel-focus] control run=${run.runId} conversation=${run.conversationId} kind=${Object.keys(wanted.target)[0]}`);
+    return { ok: true, content: `${wanted.done} It applies when the user has the thread open.` };
+  } catch (err) {
+    log.warn(`[panel-focus] control failed run=${run.runId}: ${errMsg(err)}`);
+    return { ok: false, content: "Could not change the panel." };
   }
 }

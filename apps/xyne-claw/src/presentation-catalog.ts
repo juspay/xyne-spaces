@@ -141,6 +141,8 @@ export function buildPresentationPrimer(
     "- The user asks to open or show a link, a file from this conversation, or the browser",
     "  → open it in the workspace panel beside the thread with `open-in-panel`.",
     "  For just the panel, pass `panel: true`.",
+    "- The user asks to show the panel's Home, switch it to a section (changes, browser, previews,",
+    "  artifacts, files, links), open a new tab, close a tab, or close the panel → `workspace-panel`.",
     "- The user asks to show or hide agent threads in the sidebar → `show-agent-threads`.",
     "- Short expressions, names, paths and single values → inline backticks in your",
     "  reply. Do NOT spend a card on them.",

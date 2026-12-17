@@ -1,4 +1,7 @@
-import type { ConversationArtifact } from '../../services/XyneAI/XyneAIArtifactsService';
+import type {
+  ConversationArtifact,
+  PanelTabCommand,
+} from '../../services/XyneAI/XyneAIArtifactsService';
 
 export type PanelTab =
   | { id: string; kind: 'home' }
@@ -20,12 +23,19 @@ export interface PanelLinkRequest {
   url: string | null;
 }
 
+export interface PanelCommandRequest {
+  seq: number;
+  command: PanelTabCommand;
+}
+
 export interface SharedWorkspacePanelProps {
   panelKey: string;
   conversationId: string | null;
   openRequest?: PanelOpenRequest | null;
   linkRequest?: PanelLinkRequest | null;
   onLinkRequestHandled?: (seq: number) => void;
+  commandRequests?: readonly PanelCommandRequest[];
+  onCommandsHandled?: (throughSeq: number) => void;
   onCollapse?: () => void;
 }
 

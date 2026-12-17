@@ -1,5 +1,6 @@
 import { useCallback, useSyncExternalStore } from 'react';
 import type { WorkspaceTabId } from '../components/AIScreen/Workspace/WorkspacePane';
+import type { PanelTabCommand } from '../services/XyneAI/XyneAIArtifactsService';
 
 type PanePreference = 'auto' | 'open' | 'closed';
 
@@ -14,6 +15,11 @@ export interface NewThreadLink {
   seq: number;
 }
 
+export interface ThreadPanelCommand {
+  command: PanelTabCommand;
+  seq: number;
+}
+
 interface ThreadArtifactsPaneEntry {
   artifactCount: number;
   preference: PanePreference;
@@ -21,9 +27,12 @@ interface ThreadArtifactsPaneEntry {
   newLink: NewThreadLink | null;
   hasLinks: boolean;
   panelRequest: number | null;
+  panelCommands: readonly ThreadPanelCommand[];
 }
 
 const MAX_REMEMBERED_THREADS = 200;
+const MAX_PENDING_COMMANDS = 20;
+const NO_COMMANDS: readonly ThreadPanelCommand[] = [];
 const EMPTY_ENTRY: ThreadArtifactsPaneEntry = {
   artifactCount: 0,
   preference: 'auto',
@@ -31,6 +40,7 @@ const EMPTY_ENTRY: ThreadArtifactsPaneEntry = {
   newLink: null,
   hasLinks: false,
   panelRequest: null,
+  panelCommands: NO_COMMANDS,
 };
 
 const entries = new Map<string, ThreadArtifactsPaneEntry>();
@@ -57,7 +67,8 @@ const writeEntry = (conversationId: string, next: ThreadArtifactsPaneEntry): voi
     current.newArtifact === next.newArtifact &&
     current.newLink === next.newLink &&
     current.hasLinks === next.hasLinks &&
-    current.panelRequest === next.panelRequest
+    current.panelRequest === next.panelRequest &&
+    current.panelCommands === next.panelCommands
   ) {
     return;
   }
@@ -124,6 +135,31 @@ export const requestThreadPanel = (conversationId: string): void => {
   });
 };
 
+export const sendThreadPanelCommand = (conversationId: string, command: PanelTabCommand): void => {
+  const current = entries.get(conversationId) ?? EMPTY_ENTRY;
+  newArtifactSeq += 1;
+  writeEntry(conversationId, {
+    ...current,
+    panelCommands: [...current.panelCommands, { command, seq: newArtifactSeq }].slice(
+      -MAX_PENDING_COMMANDS,
+    ),
+  });
+};
+
+export const consumeThreadPanelCommands = (conversationId: string, throughSeq: number): void => {
+  const current = entries.get(conversationId);
+  if (!current?.panelCommands.some(pending => pending.seq <= throughSeq)) {
+    return;
+  }
+  const left = current.panelCommands.filter(pending => pending.seq > throughSeq);
+  writeEntry(conversationId, { ...current, panelCommands: left.length > 0 ? left : NO_COMMANDS });
+};
+
+export const closeThreadPanel = (conversationId: string): void => {
+  const current = entries.get(conversationId) ?? EMPTY_ENTRY;
+  writeEntry(conversationId, { ...current, preference: 'closed', panelRequest: null });
+};
+
 export const consumeThreadPanelRequest = (conversationId: string, seq: number): void => {
   const current = entries.get(conversationId);
   if (current?.panelRequest !== seq) {
@@ -178,6 +214,7 @@ export interface ThreadArtifactsPane {
   newArtifact: NewThreadArtifact | null;
   newLink: NewThreadLink | null;
   panelRequest: number | null;
+  panelCommands: readonly ThreadPanelCommand[];
   isOpen: boolean;
   open: () => void;
   close: () => void;
@@ -216,6 +253,7 @@ export function useThreadArtifactsPane(
     newArtifact: entry.newArtifact,
     newLink: entry.newLink,
     panelRequest: entry.panelRequest,
+    panelCommands: entry.panelCommands,
     isOpen,
     open,
     close,

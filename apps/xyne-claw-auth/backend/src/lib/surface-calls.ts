@@ -11,6 +11,8 @@ import { deviceCapabilities, wakeDevice } from "./device-push.js";
 import {
   OPEN_IN_PANEL_TOOL,
   SHOW_AGENT_THREADS_TOOL,
+  WORKSPACE_PANEL_TOOL,
+  controlThreadPanel,
   openInThreadPanel,
   setThreadAgentThreadsPreference,
 } from "./panel-focus.js";
@@ -45,7 +47,8 @@ export function isSurfaceTool(toolName: string): boolean {
     SURFACE_TOOLS.has(toolName) ||
     isPagePanelTool(toolName) ||
     toolName === OPEN_IN_PANEL_TOOL ||
-    toolName === SHOW_AGENT_THREADS_TOOL
+    toolName === SHOW_AGENT_THREADS_TOOL ||
+    toolName === WORKSPACE_PANEL_TOOL
   );
 }
 
@@ -107,6 +110,9 @@ export async function callSurfaceTool(input: {
   }
   if (toolName === SHOW_AGENT_THREADS_TOOL) {
     return setThreadAgentThreadsPreference({ userId, sessionId: input.sessionId, args });
+  }
+  if (toolName === WORKSPACE_PANEL_TOOL) {
+    return controlThreadPanel({ userId, sessionId: input.sessionId, args });
   }
   const browserTool = isPagePanelTool(toolName);
   const access = browserTool ? await browserAccessForRun(userId, input.sessionId) : null;

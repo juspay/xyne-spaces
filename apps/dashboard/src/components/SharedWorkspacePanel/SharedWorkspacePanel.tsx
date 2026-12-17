@@ -23,6 +23,7 @@ import type {
   PanelTab,
   SharedWorkspacePanelProps,
 } from './SharedWorkspacePanel.types';
+import type { PanelTabCommand } from '../../services/XyneAI/XyneAIArtifactsService';
 import { useShortcutById } from '../../shortcuts';
 import { openTargetId, withAppItems } from './SharedWorkspacePanel.utils';
 
@@ -47,11 +48,14 @@ function SharedWorkspacePanelInner({
   openRequest,
   linkRequest,
   onLinkRequestHandled,
+  commandRequests,
+  onCommandsHandled,
   onCollapse,
 }: SharedWorkspacePanelProps): ReactElement {
   registerArtifactCommentStore();
   const panel = useSharedWorkspacePanelTabs(panelKey);
   const { tabs, activeTab, openArtifact, openBrowser, openHome, openLink, prune } = panel;
+  const { showHome, closeNamed } = panel;
   const { artifacts: rows, isLoading, isError } = useConversationArtifacts(conversationId);
   const artifacts = useMemo(() => withAppItems(rows), [rows]);
   const reviewGuide = useReviewGuide(rows);
@@ -100,6 +104,42 @@ function SharedWorkspacePanelInner({
     [activeHomeId, openHome],
   );
   const clearSectionRequest = useCallback(() => setSectionRequest(null), []);
+
+  const tabNames = useCallback(
+    (tab: PanelTab): readonly string[] => {
+      if (tab.kind === 'home') return ['home', 'new tab'];
+      if (tab.kind === 'browser') return ['browser', hostOf(tab.url ?? undefined), tab.url ?? ''];
+      const artifact = artifactsById.get(tab.artifactId);
+      return artifact ? [artifact.title, artifact.url ?? ''] : [];
+    },
+    [artifactsById],
+  );
+  const runCommand = useCallback(
+    (command: PanelTabCommand): void => {
+      if ('newTab' in command) {
+        openHome();
+      } else if ('closeTab' in command) {
+        closeNamed(command.closeTab, tabNames);
+      } else {
+        showHome();
+        if ('section' in command) {
+          const entryId: HomeEntryId = command.section;
+          setSectionRequest(previous => ({ entryId, seq: (previous?.seq ?? 0) + 1 }));
+        }
+      }
+    },
+    [openHome, closeNamed, showHome, tabNames],
+  );
+  const handledCommand = useRef(0);
+  useEffect(() => {
+    if (isLoading || !commandRequests) return;
+    const pending = commandRequests.filter(request => request.seq > handledCommand.current);
+    const last = pending[pending.length - 1];
+    if (!last) return;
+    pending.forEach(request => runCommand(request.command));
+    handledCommand.current = last.seq;
+    onCommandsHandled?.(last.seq);
+  }, [commandRequests, isLoading, runCommand, onCommandsHandled]);
   const sectionShortcut = { enabled: hasConversation, preventDefault: true };
   useShortcutById('workspacePanel.changes', () => showSection('changes'), sectionShortcut);
   useShortcutById('workspacePanel.previews', () => showSection('previews'), sectionShortcut);

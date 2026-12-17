@@ -13,7 +13,7 @@ import {
   toOpenRef,
   updateConversationArtifact,
 } from "../lib/conversation-artifacts.js";
-import { readPanelFocus, readThreadPreference } from "../lib/panel-focus.js";
+import { readPanelCommands, readThreadPreference } from "../lib/panel-focus.js";
 
 const log = createLogger("conversation-artifacts-routes");
 
@@ -96,20 +96,21 @@ conversationArtifactsRouter.get("/", async (req: Request, res: Response): Promis
       return;
     }
     const rows = await listConversationArtifacts(conversationId, getRequesterAliases(req), spacesUserIdOf(req));
-    const [apps, focus, preference] = await Promise.all([
+    const [apps, commands, preference] = await Promise.all([
       appRefsFor(rows).catch((err: unknown) => {
         log.warn("app lookup failed", err);
         return new Map<string, ArtifactAppRef>();
       }),
-      readPanelFocus(conversationId).catch(() => null),
+      readPanelCommands(conversationId).catch(() => []),
       readThreadPreference(conversationId).catch(() => null),
     ]);
-    const visibleFocus =
-      focus && (!("artifactId" in focus) || rows.some((row) => row.id === focus.artifactId)) ? focus : null;
+    const visibleCommands = commands.filter(
+      (command) => !("artifactId" in command) || rows.some((row) => row.id === command.artifactId),
+    );
     res.json({
       success: true,
       artifacts: rows.map((row) => serialize(row, row.kind === "FILE" ? apps.get(row.refId) : undefined)),
-      ...(visibleFocus ? { focus: visibleFocus } : {}),
+      ...(visibleCommands.length > 0 ? { commands: visibleCommands } : {}),
       ...(preference ? { preference } : {}),
     });
   } catch (err) {

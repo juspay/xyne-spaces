@@ -16,6 +16,8 @@ import {
   pruneArtifactTabs,
   readPanelTabs,
   setBrowserTabUrl,
+  showHomeTab,
+  tabToClose,
   writePanelTabs,
 } from '../components/SharedWorkspacePanel/SharedWorkspacePanel.utils';
 
@@ -28,6 +30,8 @@ export interface SharedWorkspacePanelTabs {
   tabs: PanelTab[];
   activeTab: PanelTab | null;
   openHome: () => void;
+  showHome: () => void;
+  closeNamed: (name: string, namesOf: (tab: PanelTab) => readonly string[]) => void;
   openArtifact: (artifactId: string, inTabId?: string) => void;
   openBrowser: (url: string | null, inTabId?: string) => void;
   openLink: (url: string) => void;
@@ -63,6 +67,15 @@ export function useSharedWorkspacePanelTabs(conversationId: string): SharedWorks
   );
 
   const openHome = useCallback(() => update(state => openHomeTab(state, newTabId())), [update]);
+  const showHome = useCallback(() => update(state => showHomeTab(state, newTabId())), [update]);
+  const closeNamed = useCallback(
+    (name: string, namesOf: (tab: PanelTab) => readonly string[]) =>
+      update(state => {
+        const id = tabToClose(state, name, namesOf);
+        return id ? closePanelTab(state, id, newTabId()) : state;
+      }),
+    [update],
+  );
   const openArtifact = useCallback(
     (artifactId: string, inTabId?: string) =>
       update(state => openArtifactTab(state, artifactId, newTabId(), inTabId)),
@@ -106,6 +119,8 @@ export function useSharedWorkspacePanelTabs(conversationId: string): SharedWorks
     tabs,
     activeTab,
     openHome,
+    showHome,
+    closeNamed,
     openArtifact,
     openBrowser,
     openLink,

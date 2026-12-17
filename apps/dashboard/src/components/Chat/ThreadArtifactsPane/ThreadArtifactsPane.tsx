@@ -17,6 +17,7 @@ import { useShortcut } from '../../../shortcuts';
 import {
   consumeNewThreadArtifact,
   consumeThreadLink,
+  consumeThreadPanelCommands,
   useThreadArtifactsPane,
 } from '../../../hooks/useThreadArtifactsPane';
 import type { ThreadArtifactsPaneProps } from './ThreadArtifactsPane.types';
@@ -41,7 +42,7 @@ const ThreadArtifactsPane = ({
   closeOnEscape = false,
 }: ThreadArtifactsPaneProps): ReactElement => {
   const containerRef = useRef<HTMLDivElement>(null);
-  const { newArtifact, newLink } = useThreadArtifactsPane(paneKey);
+  const { newArtifact, newLink, panelCommands } = useThreadArtifactsPane(paneKey);
   const openRequest = useMemo<PanelOpenRequest | null>(
     () => (newArtifact ? { seq: newArtifact.seq, artifactId: newArtifact.id } : null),
     [newArtifact],
@@ -54,6 +55,10 @@ const ThreadArtifactsPane = ({
   const pendingLinkSeq = newLink?.seq ?? null;
   const handleLinkRequestHandled = useCallback(
     (seq: number): void => consumeThreadLink(paneKey, seq),
+    [paneKey],
+  );
+  const handleCommandsHandled = useCallback(
+    (throughSeq: number): void => consumeThreadPanelCommands(paneKey, throughSeq),
     [paneKey],
   );
 
@@ -98,6 +103,8 @@ const ThreadArtifactsPane = ({
           openRequest={openRequest}
           linkRequest={linkRequest}
           onLinkRequestHandled={handleLinkRequestHandled}
+          commandRequests={panelCommands}
+          onCommandsHandled={handleCommandsHandled}
           onCollapse={onCollapse}
         />
       </Suspense>

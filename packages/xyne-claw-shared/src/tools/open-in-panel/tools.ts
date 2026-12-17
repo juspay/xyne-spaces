@@ -96,3 +96,50 @@ export const showAgentThreads: ToolDefinition = {
     return content || failed;
   },
 };
+
+const PANEL_ACTIONS = ["home", "new-tab", "section", "close-tab", "close-panel"] as const;
+const PANEL_SECTIONS = ["changes", "browser", "previews", "artifacts", "files", "links"] as const;
+const PANEL_HINT = "Tell the user they can do it from the panel's tab bar or the thread header.";
+
+export const workspacePanel: ToolDefinition = {
+  slug: "workspace-panel",
+  name: "Control the workspace panel",
+  description:
+    "Change the workspace panel beside a Spaces channel thread when the user, in a thread, asks for it. " +
+    "`action`: `home` shows the panel's Home; `new-tab` opens a new tab; `section` switches to one of the panel's " +
+    "sections (changes, browser, previews, artifacts, files, links); `close-tab` closes a tab, the one named in `tab` " +
+    "(a file, page or site name) or the current one; `close-panel` closes the whole panel. To open a link or file " +
+    "use open-in-panel instead, and to just open the panel use open-in-panel with `panel: true`.",
+  source: "custom:open-in-panel",
+  inputSchema: {
+    type: "object",
+    properties: {
+      action: { type: "string", enum: [...PANEL_ACTIONS], description: "What to do with the panel." },
+      section: { type: "string", enum: [...PANEL_SECTIONS], description: "With action `section`: which section to show." },
+      tab: { type: "string", description: "With action `close-tab`: name of the tab to close. Leave out for the current tab." },
+    },
+    required: ["action"],
+  },
+  async execute(params, context) {
+    const action = text(params["action"]);
+    if (!(PANEL_ACTIONS as readonly string[]).includes(action)) {
+      return `Error: action must be one of ${PANEL_ACTIONS.join(", ")}.`;
+    }
+    const section = text(params["section"]).toLowerCase();
+    if (action === "section" && !(PANEL_SECTIONS as readonly string[]).includes(section)) {
+      return `Error: section must be one of ${PANEL_SECTIONS.join(", ")}.`;
+    }
+    const tab = text(params["tab"]);
+    const failed = `Couldn't change the panel. ${PANEL_HINT}`;
+    if (!context?.sessionId || !context.meta?.["userId"]) return failed;
+    const outcome = await requestSurfaceCall(
+      "workspace-panel",
+      { action, ...(action === "section" ? { section } : {}), ...(action === "close-tab" && tab ? { tab } : {}) },
+      context,
+    );
+    if ("error" in outcome) return `${outcome.error} ${failed}`;
+    const content = outcome.result.content ?? "";
+    if (outcome.result.unavailable) return `${content} ${PANEL_HINT}`.trim();
+    return content || failed;
+  },
+};
