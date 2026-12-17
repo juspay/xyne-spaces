@@ -1,6 +1,6 @@
 import { Router, type Request, type RequestHandler, type Response } from "express";
 import { sealedMcpCredential, sealMcpCredentials } from "../lib/mcp-credential-vault.js";
-import { DataPlaneError, type ConnectionActor } from "../lib/data-plane.js";
+import { DataPlaneError, deviceCall, type ConnectionActor } from "../lib/data-plane.js";
 import { deviceSignatureOf, storedConnectionHealth, storedConnectionTools, type StoredConnection } from "../lib/mcp-connection-relay.js";
 import { recordServerTools } from "../tool-sync.js";
 import { agentCredentialScope, userCredentialScope } from "../lib/provider-credential-vault.js";
@@ -29,6 +29,7 @@ import { getWorkspaceIdForUser } from "../lib/spaces-db.js";
 import { LOCAL_HARNESS_PROVIDERS } from "../lib/local-harness.js";
 import { prisma } from "../db.js";
 import { DEFAULT_NEW_AGENT_TOOL_SOURCES, mergeNewAgentToolDefaults } from "../lib/new-agent-tool-defaults.js";
+import { grantRequests } from "../lib/agent-grants.js";
 import { CONFIG } from "../config.js";
 import { encrypt, decrypt } from "../crypto.js";
 import { verifyMcpCredentials } from "../lib/mcp-credential-verify.js";
@@ -638,6 +639,24 @@ router.get("/spaces-registrations", asyncHandler(async (req: Request, res: Respo
     ? await prisma.agentSpacesInstall.findMany({ where: { workspaceId, agent: { orgId } }, select: { agentId: true } })
     : [];
   res.json({ success: true, data: { agentIds: rows.map((r) => r.agentId) } });
+}));
+
+/**
+ * Access requests for an org admin (lib/agent-grants.ts `grantRequests`): others' connections the
+ * org's agents use and haven't been granted, to grant with their passkey (devices
+ * agent-grants-change). Anyone else gets none. Listing grants nothing: the data plane checks the
+ * admin and the passkey.
+ */
+router.get("/grant-requests", asyncHandler(async (req: Request, res: Response) => {
+  const orgId = getOrgId(req);
+  const viewerId = getRequesterId(req);
+  const who = orgId && viewerId ? { orgId, userId: viewerId } : null;
+  const { admins } = (who ? await deviceCall("admins", who, {}).catch(() => ({ admins: [] })) : { admins: [] }) as { admins?: Array<{ user: string }> };
+  if (!who || !(admins ?? []).some((a) => a.user === who.userId)) {
+    ok(res, { orgId: orgId ?? null, orgAdmin: false, requests: [], names: {} });
+    return;
+  }
+  ok(res, { orgId: who.orgId, orgAdmin: true, ...(await grantRequests(who)) });
 }));
 
 router.get("/:slug", asyncHandler(async (req: Request<{ slug: string }>, res: Response, next) => {

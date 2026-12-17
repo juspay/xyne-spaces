@@ -1,0 +1,94 @@
+import { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import { Button } from "./ui/Button";
+import { PageHeader } from "./ui/PageHeader";
+import { PageLayout } from "./ui/PageLayout";
+import { accessRequests, changeAgentGrants, type AccessRequest, type AccessRequests } from "../../lib/api";
+
+/** The data plane's refusals, in words; a cancelled prompt says nothing. */
+const REFUSAL: Record<string, string> = {
+  "not-an-org-admin": "Only an org admin can grant access.",
+  "passkeys-unsupported": "This browser can't use passkeys.",
+};
+
+/**
+ * For an org admin: agents that use someone else's connection (an agent they call, a subagent's,
+ * the org's) not yet granted. Granting signs exactly these with the admin's passkey; the data plane
+ * checks it, and until then those tool calls are refused.
+ */
+export function AccessRequestsPage({ userId }: { userId: string }) {
+  const [data, setData] = useState<AccessRequests | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      setData(await accessRequests(userId));
+      setError(null);
+    } catch {
+      setError("Couldn't load access requests.");
+    }
+  }, [userId]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const whose = (c: string) => {
+    if (c === "global") return "the org's";
+    if (c.startsWith("subagent:")) return "a subagent's";
+    const id = c.slice("agent:".length);
+    return `${data?.names[id] ?? id}'s`;
+  };
+
+  const grant = async (r: AccessRequest) => {
+    if (!data?.orgId) return;
+    setBusy(r.agentId);
+    try {
+      await changeAgentGrants(userId, data.orgId, "add", r.agentId, r.grants);
+      await load();
+    } catch (err) {
+      const reason = (err as { reason?: string }).reason ?? "";
+      if (reason !== "passkey-cancelled") setError(REFUSAL[reason] ?? "Couldn't grant access. Try again.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <PageLayout
+      header={<PageHeader title="Access requests" description="Agents asking to use connections that aren't their own" />}
+      body={
+        <div className="mx-auto w-full max-w-[860px] space-y-3 px-[20px]">
+          {error && <p className="rounded-lg border border-xyne-error-border bg-xyne-error-bg px-4 py-3 text-[13px] text-xyne-error-fg">{error}</p>}
+          {data && !data.orgAdmin && <p className="py-6 text-[13px] text-xyne-fg-muted">Only your org's admins grant access to others' connections.</p>}
+          {data?.orgAdmin && data.requests.length === 0 && <p className="py-6 text-[13px] text-xyne-fg-muted">No agent is waiting for access.</p>}
+          {data?.requests.map((r) => (
+            <section key={r.agentId} className="rounded-xl border border-xyne-border-subtle bg-xyne-surface p-3">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 className="text-[13px] font-semibold text-xyne-fg-primary">
+                    <Link to={`/v3/agents/${encodeURIComponent(r.slug)}`} className="hover:underline">
+                      {r.name}
+                    </Link>
+                  </h2>
+                  <p className="mt-0.5 text-[12px] text-xyne-fg-muted">Asks to use, in its runs:</p>
+                  <ul className="mt-1 text-[12px] text-xyne-fg-muted">
+                    {r.grants.map((g) => (
+                      <li key={`${g.server} ${g.credential}`}>
+                        <span className="text-xyne-fg-primary">{g.server}</span> with {whose(g.credential)} connection
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+                <Button variant="primary" size="sm" onClick={() => void grant(r)} disabled={busy !== null} aria-busy={busy === r.agentId}>
+                  {busy === r.agentId ? "Granting…" : "Grant with passkey"}
+                </Button>
+              </div>
+            </section>
+          ))}
+        </div>
+      }
+    />
+  );
+}

@@ -8,6 +8,7 @@ import {
   HttpError,
   sealTypedKey,
   shareSignature,
+  type AgentGrant,
   type CredentialIntake,
   runSignatureHeaders,
   spacesVouch,
@@ -3675,6 +3676,22 @@ export function proofErrorText(reason: string): string {
 
 /** Settings → Devices: the user's passkeys, approved browsers and delegations. */
 export const listDevices = devices.list;
+
+export type AccessRequest = { agentId: string; slug: string; name: string; grants: AgentGrant[] };
+export type AccessRequests = { orgId: string | null; orgAdmin?: boolean; requests: AccessRequest[]; names: Record<string, string> };
+
+/** Agents using others' connections not yet granted, for an org admin (backend agents /grant-requests). */
+export async function accessRequests(userId: string): Promise<AccessRequests> {
+  const data = await request<{ success: boolean; data: AccessRequests }>(`${AUTH_API_URL}/api/v1/agents/grant-requests`, {
+    headers: { "x-user-id": userId },
+  });
+  return data.data;
+}
+
+/** Grant (or remove) `grants` for an agent with the user's passkey: an org admin's (Touch ID). */
+export async function changeAgentGrants(userId: string, orgId: string, change: "add" | "remove", agentId: string, grants: AgentGrant[]) {
+  return devices.changeAgentGrants(currentPasskeyAccount(userId), orgId, change, agentId, grants);
+}
 export const revokeDevice = devices.revoke;
 /** Approve this browser with the user's passkey (registers one the first time). From a click. */
 export async function approveThisBrowser(userId: string): Promise<void> {

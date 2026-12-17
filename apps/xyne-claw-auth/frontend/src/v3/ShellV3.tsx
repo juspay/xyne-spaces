@@ -41,6 +41,7 @@ import {
   DotsThreeVerticalIcon,
   ArrowUUpLeftIcon,
   ClockCounterClockwiseIcon,
+  KeyIcon,
 } from "@phosphor-icons/react";
 import { useAuth } from "../hooks/useAuth";
 import { useTheme } from "./hooks/useTheme";
@@ -139,6 +140,7 @@ const SIDEBAR_GROUPS: SidebarGroupConfig[] = [
     label: "Configure",
     items: [
       { label: "Organization", path: "/v3/organizations", icon: BuildingsIcon },
+      { label: "Access requests", path: "/v3/access-requests", icon: KeyIcon },
       { label: "Settings", path: "/v3/settings", icon: GearSixIcon },
       { label: "Digital Twin Users", path: "/v3/configurations/digital-twin", icon: BrainIcon },
     ],
