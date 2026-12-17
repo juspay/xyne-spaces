@@ -20,7 +20,7 @@ export type FilterBarOption<Id extends string> = {
   readonly showsCount: boolean;
   /**
    * A small warning dot after the count, for something in the filter that
-   * needs attention; screen readers announce this text with the chip.
+   * needs attention; screen readers hear this text as part of the chip's label.
    */
   readonly alert?: string | undefined;
   /** Drawn before the label, in the label's colour. */
@@ -107,12 +107,22 @@ const Chip = memo(function Chip({
   onLayout,
 }: ChipProps): ReactElement {
   const isActive = useValue(() => active$.get() === id);
+  // Only a chip with an alert reads its count here, so the rest keep their count's own subscription.
+  const alertCount = useValue(() => (alert && count$ ? count$.get() : 0));
+  /*
+   * With an alert, one description for the whole chip ("Reminders, 8,
+   * Overdue"), so the alert is not read apart from it. Without one, the chip
+   * reads its texts as it always has.
+   */
+  const alertLabel = alert
+    ? [label, alertCount ? String(alertCount) : null, alert].filter(Boolean).join(', ')
+    : undefined;
 
   return (
     <Pressable
       accessibilityRole='tab'
       accessibilityState={{ selected: isActive }}
-      {...(alert ? { accessibilityValue: { text: alert } } : {})}
+      {...(alertLabel ? { accessibilityLabel: alertLabel } : {})}
       onPress={() => {
         if (active$.peek() === id) return;
         void haptics.buttonTap();

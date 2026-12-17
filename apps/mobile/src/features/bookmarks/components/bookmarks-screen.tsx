@@ -1,21 +1,27 @@
 import { observable, type Observable } from '@legendapp/state';
-import { useObservable } from '@legendapp/state/react';
+import { useObservable, useObserveEffect } from '@legendapp/state/react';
+import type { LegendListRef } from '@legendapp/list/react-native';
 import { AnimatedLegendList } from '@legendapp/list/reanimated';
 import type { Bookmark as BookmarkRow } from '@xyne/shared';
 import { addDays } from 'date-fns';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Bookmark, Check, Clock } from 'lucide-react-native';
+import { Bookmark, Check, Clock, CloudOff } from 'lucide-react-native';
 import {
   memo,
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ComponentType,
   type ReactElement,
 } from 'react';
 import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import Animated, { LinearTransition, ReduceMotion } from 'react-native-reanimated';
+import Animated, {
+  LinearTransition,
+  ReduceMotion,
+  useReducedMotion,
+} from 'react-native-reanimated';
 
 import { DURATION, TEXT_STEPS } from '@/src/design-system';
 import { useAuthContextValues } from '@/src/contexts/AuthContext';
@@ -98,6 +104,12 @@ const EMPTY: Record<BookmarkView, { title: string; body: string }> = {
   completed: { title: 'Nothing done yet', body: 'Reminders you mark as done show up here.' },
 };
 
+/** Nothing loaded and the sync failed: not "none yet", which only the server's answer can say. */
+const LOAD_FAILED = {
+  title: "Couldn't load bookmarks",
+  body: 'Check your connection. They show up here once Spaces reconnects.',
+};
+
 /**
  * Cards close up over one that leaves, and open for one that arrives. Only
  * once a page's bookmarks have changed: before that, cards settling from their
@@ -146,23 +158,35 @@ export function BookmarksScreen(): ReactElement {
   const messageId = Array.isArray(messageIdParam) ? messageIdParam[0] : messageIdParam;
 
   /*
-   * A reminder notification opens on the tab its reminder is in. Chosen
-   * before the first render, so the pager starts there rather than sliding to
-   * it; then the param is cleared, so the next notification, even for the same
-   * message, is a change that moves a screen already up along too.
+   * A reminder notification opens on the tab its reminder is in, with its card
+   * lit. The tab is chosen before the first render, so the pager starts there
+   * rather than sliding to it; then the param is cleared, so the next
+   * notification, even for the same message, is a change that moves a screen
+   * already up along too, and lights its own card.
    */
-  useState(() => {
+  const [targetId, setTargetId] = useState(() => {
     if (messageId) setBookmarkView('reminders');
+    return messageId;
   });
   useEffect(() => {
     if (!messageId) return;
     setBookmarkView('reminders');
+    setTargetId(messageId);
     router.setParams({ messageId: undefined });
   }, [messageId]);
+  // Lit until the user moves on: scrolls Reminders, or leaves it for another tab.
+  const clearTarget = useCallback((): void => setTargetId(undefined), []);
+  useObserveEffect(
+    () => bookmarkView$.get(),
+    ({ value }) => {
+      if (value !== 'reminders') clearTarget();
+    },
+  );
 
   const split = useMemo(() => splitBookmarks(rows, now), [now, rows]);
   const isLoading = details.type === 'unknown' && rows.length === 0;
   const isSynced = details.type === 'complete';
+  const loadFailed = details.type === 'error' && rows.length === 0;
   const hasOverdue = split.reminders.some(section => section.group === 'overdue');
   const counts$ = useObservable(
     () => ({
@@ -187,11 +211,13 @@ export function BookmarksScreen(): ReactElement {
         now={now}
         isLoading={isLoading}
         isSynced={isSynced}
+        loadFailed={loadFailed}
         currentUserId={userID}
         onRemind={openTray}
+        {...(view === 'reminders' ? { targetId, onTargetSeen: clearTarget } : {})}
       />
     ),
-    [isLoading, isSynced, now, openTray, split, userID],
+    [clearTarget, isLoading, isSynced, loadFailed, now, openTray, split, targetId, userID],
   );
 
   return (
@@ -266,8 +292,14 @@ type BookmarksPageProps = {
   isLoading: boolean;
   /** The server has answered; until then, cached rows may still be replaced. */
   isSynced: boolean;
+  /** The sync failed before any bookmark arrived. */
+  loadFailed: boolean;
   currentUserId: string;
   onRemind: OpenReminderTray;
+  /** The message a notification opened on: its card is scrolled to and lit. */
+  targetId?: string | undefined;
+  /** The user has moved on from the lit card. */
+  onTargetSeen?: () => void;
 };
 
 type SectionEntry = Extract<ListEntry, { type: 'section' }>;
@@ -294,9 +326,21 @@ const BookmarksPage = memo(function BookmarksPage({
   now,
   isLoading,
   isSynced,
+  loadFailed,
   currentUserId,
   onRemind,
+  targetId,
+  onTargetSeen,
 }: BookmarksPageProps): ReactElement {
+  const listRef = useRef<LegendListRef>(null);
+  /*
+   * Set the first time the list has laid out and placed its items, once per
+   * page: it can start again for fresh data, but by then the page is in use
+   * and a skeleton would be a flash, not a stand-in.
+   */
+  const [isListReady, setIsListReady] = useState(false);
+  const markListReady = useCallback((): void => setIsListReady(true), []);
+  const reduceMotion = useReducedMotion();
   const bottomInset = useSpacesTabBarHeight() + BOOKMARK_LIST_END_GAP;
   const { fontScale, width, height } = useWindowDimensions();
   const lineHeight = Math.ceil(TEXT_STEPS['body-sm'].lineHeight * fontScale);
@@ -336,6 +380,22 @@ const BookmarksPage = memo(function BookmarksPage({
     else if (keys !== syncedKeys) setAnimates(true);
   }
 
+  // Brought into view once its card is in the list, which may be after the rows load.
+  const targetIndex = targetId
+    ? entries.findIndex(entry => entry.type === 'card' && entry.bookmark.entityId === targetId)
+    : -1;
+  // Once the list has placed its cards: before that it has nowhere to scroll to.
+  useEffect(() => {
+    if (isListReady && targetIndex >= 0) {
+      // Centred, so the floating bottom bar never covers it; the list's ends clamp the first and last.
+      void listRef.current?.scrollToIndex({
+        index: targetIndex,
+        animated: !reduceMotion,
+        viewPosition: 0.5,
+      });
+    }
+  }, [isListReady, reduceMotion, targetId, targetIndex]);
+
   const renderItem = useCallback(
     ({ item }: { item: ListEntry }): ReactElement =>
       item.type === 'section' ? (
@@ -347,10 +407,11 @@ const BookmarksPage = memo(function BookmarksPage({
             view={view}
             currentUserId={currentUserId}
             onRemind={onRemind}
+            isTarget={item.bookmark.entityId === targetId}
           />
         </View>
       ),
-    [currentUserId, onRemind, view],
+    [currentUserId, onRemind, targetId, view],
   );
 
   const empty = isLoading ? (
@@ -359,33 +420,45 @@ const BookmarksPage = memo(function BookmarksPage({
     // ListEmpty pads more above itself than below; pb-6 evens it out, so it sits centred.
     <View className='flex-1 justify-center pb-6'>
       <ListEmpty
-        icon={TABS[view].icon}
-        title={EMPTY[view].title}
-        body={EMPTY[view].body}
+        icon={loadFailed ? CloudOff : TABS[view].icon}
+        title={loadFailed ? LOAD_FAILED.title : EMPTY[view].title}
+        body={loadFailed ? LOAD_FAILED.body : EMPTY[view].body}
         illustration={BookmarksEmptyIllustration}
       />
     </View>
   );
 
   return (
-    <AnimatedLegendList
-      data={entries}
-      renderItem={renderItem}
-      keyExtractor={keyExtractor}
-      getItemType={getItemType}
-      getFixedItemSize={getFixedItemSize}
-      estimatedItemSize={BOOKMARK_CARD_ESTIMATED_HEIGHT}
-      // A page is the window's width and nearly its height: the cards draw on the first pass rather than after the list has measured itself.
-      estimatedListSize={{ width, height }}
-      {...(animates ? { itemLayoutAnimation: ITEM_LAYOUT } : {})}
-      ListEmptyComponent={empty}
-      showsVerticalScrollIndicator={false}
-      style={styles.fill}
-      contentContainerStyle={{
-        paddingBottom: bottomInset,
-        flexGrow: entries.length === 0 ? 1 : undefined,
-      }}
-    />
+    <View className='flex-1'>
+      <AnimatedLegendList
+        ref={listRef}
+        data={entries}
+        renderItem={renderItem}
+        keyExtractor={keyExtractor}
+        getItemType={getItemType}
+        getFixedItemSize={getFixedItemSize}
+        estimatedItemSize={BOOKMARK_CARD_ESTIMATED_HEIGHT}
+        // A page is the window's width and nearly its height: the cards draw on the first pass rather than after the list has measured itself.
+        estimatedListSize={{ width, height }}
+        {...(animates ? { itemLayoutAnimation: ITEM_LAYOUT } : {})}
+        ListEmptyComponent={empty}
+        showsVerticalScrollIndicator={false}
+        extraData={targetId}
+        {...(onTargetSeen ? { onScrollBeginDrag: onTargetSeen } : {})}
+        style={styles.fill}
+        contentContainerStyle={{
+          paddingBottom: bottomInset,
+          flexGrow: entries.length === 0 ? 1 : undefined,
+        }}
+        onReady={markListReady}
+      />
+      {/* The list keeps its cards hidden until it has placed them; the skeleton stands in meanwhile. */}
+      {!isListReady && entries.length > 0 ? (
+        <View pointerEvents='none' className='absolute inset-0'>
+          <BookmarksSkeleton />
+        </View>
+      ) : null}
+    </View>
   );
 });
 

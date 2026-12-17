@@ -31,6 +31,7 @@ import {
   TICKET_CARD_RADIUS,
   TICKET_STUB_RADIUS,
 } from '@/src/features/conversation/constants/message-rows';
+import { TARGET_HIGHLIGHT_FADE_MS } from '@/src/features/conversation/constants/reactions';
 import { useNow } from '@/src/features/conversation/hooks/use-now';
 import { useSkeletonPulse } from '@/src/features/conversation/hooks/use-skeleton-pulse';
 import { colorOf } from '@/src/features/conversation/model/token-color';
@@ -68,6 +69,10 @@ import { useBookmarkMutations } from '../hooks/use-bookmark-mutations';
 const MORE_ACTIONS = { name: 'longpress', label: 'More actions' };
 
 const LIFT_MOTION = { duration: DURATION.normal, reduceMotion: ReduceMotion.System } as const;
+const TARGET_FADE = {
+  duration: TARGET_HIGHLIGHT_FADE_MS,
+  reduceMotion: ReduceMotion.System,
+} as const;
 
 /** An overdue reminder's second button: the picker's own "In 1 hour". */
 const SNOOZE_PRESET = REMINDER_PRESETS.find(preset => preset.id === '1h');
@@ -114,6 +119,22 @@ export const showReminderSetToast = (remindAt: number, undo: () => void): void =
   });
 };
 
+/**
+ * The ring around the card a notification opened on. A ring rather than the
+ * conversation's warning-soft fill, which an overdue card already wears; it
+ * eases in and out on the conversation's target timing.
+ */
+function TargetRing({ isLit }: { isLit: boolean }): ReactElement {
+  const style = useAnimatedStyle(() => ({ opacity: withTiming(isLit ? 1 : 0, TARGET_FADE) }));
+  return (
+    <Animated.View
+      pointerEvents='none'
+      className='absolute inset-0 border-2 border-spaces-accent'
+      style={[{ borderRadius: TICKET_CARD_RADIUS }, style]}
+    />
+  );
+}
+
 /** Opens the reminder tray on a card's message; `bookmark` is the row as it was before. */
 export type OpenReminderTray = (
   target: MessageActionsTarget,
@@ -126,6 +147,8 @@ type BookmarkCardProps = {
   view: BookmarkView;
   currentUserId: string;
   onRemind: OpenReminderTray;
+  /** The message a notification opened on, lit with an accent ring. */
+  isTarget?: boolean;
 };
 
 /**
@@ -148,6 +171,7 @@ function BookmarkCardBody({
   view,
   currentUserId,
   onRemind,
+  isTarget = false,
 }: BookmarkCardProps): ReactElement {
   const message = useBookmarkMessage(bookmark, currentUserId);
   const { open: openMenu, isOpen } = useContextMenuState('BookmarkCard');
@@ -246,6 +270,7 @@ function BookmarkCardBody({
           ) : null}
         </View>
       </MessageCardFrame>
+      <TargetRing isLit={isTarget} />
       <BookmarkCardMenu
         view={view}
         onOpen={message.open}
