@@ -45,6 +45,8 @@ export interface ConversationArtifact {
   latestVersionRef?: string | null;
   mimeType?: string | null;
   size?: number | null;
+  hasThumbnail?: boolean;
+  favicon?: string | null;
   title: string;
   status: ConversationArtifactStatus;
   pinned: boolean;

@@ -3,11 +3,15 @@ import type { ConversationArtifact } from '../../services/XyneAI/XyneAIArtifacts
 import type { PanelFile, PanelTab } from './SharedWorkspacePanel.types';
 import {
   MAX_PANEL_TABS,
+  SMALL_IMAGE_BYTES,
+  SMALL_TEXT_BYTES,
+  cardThumbnail,
   channelFileItem,
   channelLinkItem,
   channelPanelFile,
   closePanelTab,
   fileArtifact,
+  fileTypeTag,
   filterByTitle,
   homeEntries,
   homeItems,
@@ -27,6 +31,8 @@ import {
   tabToClose,
   withAppItems,
   writePanelTabs,
+  pictureShape,
+  picturePlacement,
 } from './SharedWorkspacePanel.utils';
 
 function artifact(
@@ -471,11 +477,210 @@ describe('channel panel items', () => {
     expect(channelPanelFile(item)).toBeNull();
   });
 
+  it('keeps only the favicon the link preview stored, and only a web address', () => {
+    const link = (favicon?: string | null): ConversationArtifact =>
+      channelLinkItem({ id: 'l1', url: 'https://example.com', title: 'x', favicon, createdAt: at });
+    expect(link('https://example.com/favicon.ico').favicon).toBe('https://example.com/favicon.ico');
+    expect(link(undefined).favicon).toBeNull();
+    expect(link(null).favicon).toBeNull();
+    expect(link('javascript:alert(1)').favicon).toBeNull();
+    expect(link('not a url').favicon).toBeNull();
+  });
+
   it('does not treat a conversation file as a channel file', () => {
     const file = fileArtifact(
       { attachmentId: 'a', fileName: 'a.txt', mimeType: 'text/plain', size: 1 },
       'c1',
     );
     expect(channelPanelFile(file)).toBeNull();
+  });
+});
+
+describe('card thumbnails', () => {
+  const at = Date.UTC(2026, 11, 18, 9, 0, 0);
+  const file = (
+    mimetype: string,
+    size: number,
+    thumbnailUrl: string | null = null,
+  ): ConversationArtifact =>
+    channelFileItem({
+      id: 'att 1',
+      originalFilename: 'a.bin',
+      mimetype,
+      size,
+      thumbnailUrl,
+      createdAt: at,
+    });
+
+  it('uses the stored thumbnail of a channel file, top-aligned for documents', () => {
+    expect(cardThumbnail(file('application/pdf', 5000, 'attachments/x_thumb.jpg'))).toEqual({
+      kind: 'image',
+      source: '/attachments/att%201/thumbnail',
+      fit: 'top',
+      video: false,
+    });
+  });
+
+  it('marks video thumbnails so the card can draw a play mark', () => {
+    expect(cardThumbnail(file('video/mp4', 9_000_000, 'attachments/v_thumb.jpg'))).toMatchObject({
+      fit: 'center',
+      video: true,
+    });
+  });
+
+  it('shows small images as they are and keeps large ones as icons', () => {
+    expect(cardThumbnail(file('image/png', SMALL_IMAGE_BYTES))).toEqual({
+      kind: 'image',
+      source: '/attachments/att%201/download',
+      fit: 'center',
+      video: false,
+    });
+    expect(cardThumbnail(file('image/png', SMALL_IMAGE_BYTES + 1))).toBeNull();
+    expect(cardThumbnail(file('image/png', 0))).toBeNull();
+  });
+
+  it('asks the server for a HEIC thumbnail even when none is stored', () => {
+    expect(cardThumbnail(file('image/heic', 30_000_000))).toMatchObject({
+      source: '/attachments/att%201/thumbnail',
+    });
+  });
+
+  it('uses the thumbnail claw-auth made for an agent file', () => {
+    expect(
+      cardThumbnail(
+        artifact('a', 'FILE', { mimeType: 'application/pdf', size: 9000, hasThumbnail: true }),
+      ),
+    ).toEqual({
+      kind: 'image',
+      source: '/xyne-ai/v2/attachments/ref-a/thumbnail',
+      fit: 'top',
+      video: false,
+    });
+    expect(
+      cardThumbnail(
+        artifact('b', 'FILE', { mimeType: 'image/webp', size: 30_000_000, hasThumbnail: true }),
+      ),
+    ).toMatchObject({ source: '/xyne-ai/v2/attachments/ref-b/thumbnail', fit: 'center' });
+  });
+
+  it('never loads an agent image itself, only the thumbnail claw-auth made', () => {
+    expect(cardThumbnail(artifact('i', 'FILE', { mimeType: 'image/png', size: 4000 }))).toBeNull();
+    expect(cardThumbnail(artifact('h', 'FILE', { mimeType: 'image/heic', size: 4000 }))).toBeNull();
+  });
+
+  it('shows the first lines of small text files', () => {
+    expect(cardThumbnail(artifact('t', 'FILE', { mimeType: 'text/markdown', size: 800 }))).toEqual({
+      kind: 'markdown',
+      source: '/xyne-ai/v2/attachments/ref-t/download',
+    });
+    expect(cardThumbnail(file('text/csv', SMALL_TEXT_BYTES))).toEqual({
+      kind: 'markdown',
+      source: '/attachments/att%201/download',
+    });
+    expect(cardThumbnail(file('text/plain', SMALL_TEXT_BYTES + 1))).toBeNull();
+    expect(cardThumbnail(file('text/html', 500))).toBeNull();
+  });
+
+  it('keeps an icon for files with nothing to show', () => {
+    expect(cardThumbnail(file('application/zip', 100))).toBeNull();
+    expect(cardThumbnail(artifact('f', 'FILE', { mimeType: 'application/pdf' }))).toBeNull();
+  });
+
+  it('draws canvases, specs and local diffs', () => {
+    expect(cardThumbnail(artifact('c', 'CANVAS', { refService: 'SPACES', refId: 'cv1' }))).toEqual({
+      kind: 'canvas',
+      canvasId: 'cv1',
+    });
+    expect(cardThumbnail(artifact('s', 'SPEC'))).toEqual({
+      kind: 'markdown',
+      source: '/xyne-ai/v2/attachments/ref-s/download',
+    });
+    expect(
+      cardThumbnail(artifact('d', 'DIFF', { refId: 'local:abc', latestVersionRef: 'patch1' })),
+    ).toEqual({ kind: 'diff', source: '/xyne-ai/v2/attachments/patch1/download' });
+    expect(cardThumbnail(artifact('d2', 'DIFF', { refId: 'local:abc' }))).toBeNull();
+    expect(cardThumbnail(artifact('d3', 'DIFF', { refId: 'sandbox-1' }))).toBeNull();
+  });
+
+  it('shows the page for designs, lessons and review rooms', () => {
+    expect(
+      cardThumbnail(artifact('g', 'DESIGN_HTML', { refId: 'share1', latestVersionRef: 'html1' })),
+    ).toEqual({ kind: 'page', source: '/xyne-ai/v2/attachments/html1/download' });
+    expect(cardThumbnail(artifact('g2', 'DESIGN_HTML', { refId: 'share2' }))).toBeNull();
+    expect(cardThumbnail(artifact('r', 'REVIEW_ROOM'))).toEqual({
+      kind: 'page',
+      source: '/xyne-ai/v2/attachments/ref-r/download',
+    });
+    expect(cardThumbnail(artifact('le', 'LESSON'))).toEqual({
+      kind: 'page',
+      source: '/xyne-ai/v2/attachments/ref-le/download',
+    });
+    expect(cardThumbnail(artifact('le2', 'LESSON', { refService: 'SPACES' }))).toBeNull();
+    expect(
+      cardThumbnail(artifact('g3', 'DESIGN_HTML', { latestVersionRef: 'h', status: 'STALE' })),
+    ).toBeNull();
+  });
+
+  it('keeps the icon for apps and live previews', () => {
+    expect(cardThumbnail(artifact('a', 'REACT_APP', { latestVersionRef: 'v1' }))).toBeNull();
+    expect(
+      cardThumbnail(artifact('p', 'PREVIEW', { url: 'https://sandbox.example/preview' })),
+    ).toBeNull();
+  });
+
+  it('shows nothing for stale or deleted items', () => {
+    expect(cardThumbnail(artifact('s', 'SPEC', { status: 'STALE' }))).toBeNull();
+    expect(cardThumbnail(artifact('s', 'SPEC', { status: 'DELETED' }))).toBeNull();
+  });
+
+  it('shows a site tile for links and pages, from the saved url', () => {
+    expect(
+      cardThumbnail(
+        artifact('l', 'LINK', {
+          refService: 'EXTERNAL',
+          refId: 'https://www.react.dev/learn/?a=1',
+        }),
+      ),
+    ).toEqual({ kind: 'link', host: 'react.dev', path: '/learn/?a=1' });
+    expect(
+      cardThumbnail(
+        artifact('p', 'PAGE', { refService: 'EXTERNAL', refId: 'https://example.com/' }),
+      ),
+    ).toEqual({ kind: 'link', host: 'example.com', path: '' });
+    const at = Date.UTC(2026, 11, 18, 9, 0, 0);
+    expect(
+      cardThumbnail(
+        channelLinkItem({ id: 'l1', url: 'https://github.com/x/y', title: 'y', createdAt: at }),
+      ),
+    ).toEqual({ kind: 'link', host: 'github.com', path: '/x/y' });
+    expect(
+      cardThumbnail(
+        artifact('j', 'LINK', { refService: 'EXTERNAL', refId: 'javascript:alert(1)' }),
+      ),
+    ).toBeNull();
+    expect(
+      cardThumbnail(artifact('n', 'LINK', { refService: 'EXTERNAL', refId: 'not a url' })),
+    ).toBeNull();
+  });
+
+  it('labels files by their extension', () => {
+    expect(fileTypeTag(artifact('f', 'FILE', { title: 'q4-report.xlsx' }))).toBe('XLSX');
+    expect(fileTypeTag(artifact('f', 'UPLOAD', { title: 'notes' }))).toBeNull();
+    expect(fileTypeTag(artifact('c', 'CANVAS', { title: 'plan.md' }))).toBeNull();
+  });
+});
+
+describe('picture placement', () => {
+  it('shows very wide pictures whole, crops very tall ones from the top, and fills the card otherwise', () => {
+    expect(pictureShape(800, 200)).toBe('wide');
+    expect(pictureShape(800, 400)).toBe('wide');
+    expect(pictureShape(125, 800)).toBe('tall');
+    expect(pictureShape(400, 800)).toBe('tall');
+    expect(pictureShape(800, 525)).toBe('regular');
+    expect(pictureShape(0, 0)).toBe('regular');
+    expect(picturePlacement('wide', 'top')).toBe('whole');
+    expect(picturePlacement('tall', 'center')).toBe('top');
+    expect(picturePlacement('regular', 'center')).toBe('center');
+    expect(picturePlacement('regular', 'top')).toBe('top');
   });
 });

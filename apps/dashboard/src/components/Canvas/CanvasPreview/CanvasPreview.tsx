@@ -5,35 +5,22 @@ import { useParams, useLocation } from 'react-router-dom';
 import { useShareableOrigin } from '../../../hooks/useShareableOrigin';
 import { useCreateBlockNote } from '@blocknote/react';
 import { BlockNoteView } from '@blocknote/mantine';
-import {
-  BlockNoteEditor,
-  BlockSchema,
-  InlineContentSchema,
-  PartialBlock,
-  StyleSchema,
-} from '@blocknote/core';
+import { BlockNoteEditor, BlockSchema, InlineContentSchema, StyleSchema } from '@blocknote/core';
 import '@blocknote/core/fonts/inter.css';
 import '@blocknote/mantine/style.css';
 
 import { canvasSchema, knownCanvasBlockTypes } from '../canvasSchema';
 import { resolveFileUrl, removeUnknownBlocks } from '../../../utils/canvasUtils';
-import { queries } from '../../../zero/queries';
 import { Canvas } from '../Canvas.types';
 import { useRouteContext } from '../../../hooks/useRouteContext';
 import { ThreadNavigationContext } from '../../Chat/ThreadNavigationContext';
-import { useCachedQuery } from '../../../hooks/useCachedQuery';
 import { usePlatform } from '../../../hooks/usePlatform';
 import { useTheme } from '../../../hooks/useTheme';
 import { useNavigate } from '../../../hooks/useWorkspaceNavigate';
-import { useQuery } from '@tanstack/react-query';
-import { isEncryptedBlob } from '@xyne/shared/crypto/canvasBlob';
-import { readCanvasBlocks } from '../../../utils/canvasVersioning';
 import { formatRelativeTime } from '../../../utils/dateUtils';
-import {
-  canvasPreviewLines,
-  withoutRepeatedTitle,
-  type CanvasPreviewLine,
-} from './canvasPreviewLines';
+import { canvasPreviewLines, withoutRepeatedTitle } from './canvasPreviewLines';
+import { MiniPageLine } from './MiniPageLine';
+import { useCanvasBlocks } from './useCanvasBlocks';
 
 interface CanvasPreviewProps {
   canvasId?: string;
@@ -42,58 +29,6 @@ interface CanvasPreviewProps {
 }
 
 const PREVIEW_LINE_LIMIT = 14;
-
-const HEADING_CLASS: Record<1 | 2 | 3, string> = {
-  1: 'text-[20px] leading-7 font-bold tracking-tight',
-  2: 'text-[16px] leading-6 font-semibold',
-  3: 'text-[14px] leading-6 font-semibold',
-};
-
-const MiniPageLine: React.FC<{ line: CanvasPreviewLine; first: boolean }> = ({ line, first }) => {
-  const indent = line.depth > 0 ? { marginLeft: `${line.depth * 18}px` } : undefined;
-  switch (line.kind) {
-    case 'heading':
-      return (
-        <div
-          style={indent}
-          className={`${HEADING_CLASS[line.level ?? 3]} ${first ? '' : 'mt-3'} mb-1 break-words text-foreground`}
-        >
-          {line.text}
-        </div>
-      );
-    case 'list':
-      return (
-        <div style={indent} className='flex min-w-0 gap-2 py-0.5'>
-          <span className='w-3 shrink-0 text-center text-muted-foreground'>{line.marker}</span>
-          <span className='min-w-0 break-words'>{line.text}</span>
-        </div>
-      );
-    case 'quote':
-      return (
-        <div
-          style={indent}
-          className='my-1 break-words border-l-2 border-border pl-3 text-muted-foreground'
-        >
-          {line.text}
-        </div>
-      );
-    case 'code':
-      return (
-        <pre
-          style={indent}
-          className='my-1.5 overflow-hidden whitespace-pre rounded-md bg-muted px-3 py-2 font-mono text-[11.5px] leading-[18px] text-foreground/80'
-        >
-          {line.text}
-        </pre>
-      );
-    default:
-      return (
-        <p style={indent} className='my-0 break-words py-0.5'>
-          {line.text}
-        </p>
-      );
-  }
-};
 
 const updatedLabel = (canvas: Canvas): string | null => {
   const editedAt = canvas.lastEditedAt ?? canvas.updatedAt;
@@ -185,28 +120,7 @@ export const CanvasPreview: React.FC<CanvasPreviewProps> = ({
   }>();
   const canvasId = propCanvasId || paramsCanvasId;
 
-  const [zeroCanvas, zeroCanvasDetails] = useCachedQuery(
-    queries.getCanvas({ canvasId: canvasId || '' }),
-    {
-      enabled: !!canvasId,
-    },
-  );
-  const canvas = zeroCanvas as unknown as Canvas;
-
-  // A content-encrypted canvas keeps a current blob: open it with `/api/canvas/key`.
-  const blob = isEncryptedBlob(canvas?.content) ? canvas.content : null;
-  const { data: blobBlocks } = useQuery({
-    queryKey: ['canvas-preview-content', canvas?.id, blob?.data],
-    queryFn: () => readCanvasBlocks(canvas.id, blob),
-    enabled: Boolean(blob),
-    staleTime: Infinity,
-  });
-  const content = blob ? blobBlocks : canvas?.content;
-
-  const blocks = useMemo(
-    () => (Array.isArray(content) && content.length > 0 ? (content as PartialBlock[]) : undefined),
-    [content],
-  );
+  const { canvas, isLoading, isEncrypted, blocks } = useCanvasBlocks(canvasId);
 
   const editorContent = useMemo(
     () => (expanded && blocks ? removeUnknownBlocks(blocks, knownCanvasBlockTypes) : undefined),
@@ -270,8 +184,6 @@ export const CanvasPreview: React.FC<CanvasPreviewProps> = ({
   };
 
   if (!canvas) {
-    const isLoading = zeroCanvasDetails?.type !== 'complete';
-
     if (isLoading) {
       return (
         <div className='relative flex w-full max-w-chat-card animate-pulse flex-col overflow-hidden rounded-xl border border-border bg-background'>
@@ -319,7 +231,7 @@ export const CanvasPreview: React.FC<CanvasPreviewProps> = ({
   }
 
   // Legacy collaborative canvases show a placeholder: their DB content is stale.
-  if (blob ? !blocks : !canvas.content || canvas.isCollaborative) {
+  if (isEncrypted ? !blocks : !canvas.content || canvas.isCollaborative) {
     return (
       <div
         className='group/canvas-card relative flex w-full max-w-chat-card cursor-pointer flex-col overflow-hidden rounded-xl border border-border bg-background transition-colors hover:border-input'

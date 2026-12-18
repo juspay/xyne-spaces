@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { getYoutubeEmbedUrl, getYoutubeVideoId, isYoutubeUrl } from './youtubeUtils';
 import { usePlatform } from '../../../hooks/usePlatform';
 import { YouTubeThumbnail } from './YouTubeThumbnail';
+import { siteIconUrl } from '../../../utils/siteIcon';
 import type { TicketPreviewSnapshot } from '@xyne/shared';
 
 // Feature toggle: suppress the OG image card under external link previews.
@@ -120,6 +121,7 @@ const LinkPreviewComponent: React.FC<LinkPreviewProps> = ({ metadata, onClose })
   const { isMobile } = usePlatform();
   const [imageLoaded, setImageLoaded] = useState(false);
   const [imageError, setImageError] = useState(false);
+  const [failedFavicon, setFailedFavicon] = useState<string | null>(null);
 
   // Safe hostname extraction
   const hostname = getHostnameSafely(url);
@@ -147,12 +149,8 @@ const LinkPreviewComponent: React.FC<LinkPreviewProps> = ({ metadata, onClose })
     );
   }
 
-  // Default favicon if none provided - only use Google service for proper domains
-  const faviconUrl =
-    favicon ??
-    (hostname.includes('.')
-      ? `https://www.google.com/s2/favicons?domain=${hostname}&sz=128`
-      : undefined);
+  const faviconUrl = favicon ?? siteIconUrl(hostname);
+  const showFavicon = faviconUrl !== undefined && failedFavicon !== faviconUrl;
 
   const displayTitle = title
     ? title.length > 80
@@ -214,26 +212,19 @@ const LinkPreviewComponent: React.FC<LinkPreviewProps> = ({ metadata, onClose })
         rel='noopener noreferrer'
         className='flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground hover:underline min-w-0 w-fit'
       >
-        <span className='flex size-4 shrink-0 items-center justify-center overflow-hidden rounded-sm bg-white p-px'>
-          {faviconUrl ? (
+        {showFavicon ? (
+          <span className='flex size-4 shrink-0 items-center justify-center overflow-hidden rounded-sm bg-white p-px'>
             <img
               src={faviconUrl}
               alt=''
               className='w-full h-full object-contain'
               loading='lazy'
-              onError={e => {
-                e.currentTarget.style.display = 'none';
-                const next = e.currentTarget.nextElementSibling as HTMLElement;
-                if (next) next.style.display = 'block';
-              }}
+              onError={() => setFailedFavicon(faviconUrl ?? null)}
             />
-          ) : null}
-          <ExternalLink
-            size={10}
-            className='text-muted-foreground'
-            style={{ display: faviconUrl ? 'none' : 'block' }}
-          />
-        </span>
+          </span>
+        ) : (
+          <ExternalLink size={12} className='shrink-0 text-muted-foreground' aria-hidden='true' />
+        )}
         <span className='truncate'>{hostname}</span>
       </a>
 

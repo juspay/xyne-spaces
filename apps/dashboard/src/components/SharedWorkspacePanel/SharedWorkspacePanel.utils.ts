@@ -2,7 +2,9 @@ import type {
   ConversationArtifact,
   ConversationArtifactKind,
 } from '../../services/XyneAI/XyneAIArtifactsService';
+import { attachmentDownloadUrl, fileDownloadUrl } from '../AIScreen/Workspace/artifactDownloadUrl';
 import type {
+  CardThumbnail,
   HomeEntry,
   HomeEntryId,
   PanelFile,
@@ -400,6 +402,7 @@ export interface ChannelFileRow {
   originalFilename: string;
   mimetype: string;
   size: number;
+  thumbnailUrl?: string | null;
   createdAt: number;
 }
 
@@ -407,6 +410,7 @@ export interface ChannelLinkRow {
   id: string;
   url: string;
   title: string;
+  favicon?: string | null;
   createdAt: number;
 }
 
@@ -422,6 +426,7 @@ export function channelFileItem(row: ChannelFileRow): ConversationArtifact {
     refId: row.id,
     mimeType: row.mimetype,
     size: row.size,
+    hasThumbnail: Boolean(row.thumbnailUrl),
     title: row.originalFilename,
     status: 'ACTIVE',
     pinned: false,
@@ -429,6 +434,16 @@ export function channelFileItem(row: ChannelFileRow): ConversationArtifact {
     updatedAt: at,
     openRef: { kind: 'FILE', service: 'SPACES', refId: row.id },
   };
+}
+
+function webUrl(value: string | null | undefined): string | null {
+  if (!value) return null;
+  try {
+    const { protocol } = new URL(value);
+    return protocol === 'https:' || protocol === 'http:' ? value : null;
+  } catch {
+    return null;
+  }
 }
 
 export function channelLinkItem(row: ChannelLinkRow): ConversationArtifact {
@@ -440,6 +455,7 @@ export function channelLinkItem(row: ChannelLinkRow): ConversationArtifact {
     refService: 'EXTERNAL',
     refId: row.id,
     url: row.url,
+    favicon: webUrl(row.favicon),
     title: row.title.trim() || row.url,
     status: 'ACTIVE',
     pinned: false,
@@ -457,4 +473,142 @@ export function channelPanelFile(item: ConversationArtifact): PanelFile | null {
     mimeType: item.mimeType ?? 'application/octet-stream',
     size: item.size ?? 0,
   };
+}
+
+export const SMALL_IMAGE_BYTES = 2 * 1024 * 1024;
+export const SMALL_TEXT_BYTES = 1024 * 1024;
+
+const HEIC_TYPES = new Set(['image/heic', 'image/heif']);
+const TEXT_PREVIEW_TYPES = new Set(['text/plain', 'text/markdown', 'text/x-markdown', 'text/csv']);
+
+interface FileSources {
+  thumbnail: string;
+  download: string;
+  serverConvertsHeic: boolean;
+  loadsSmallImages: boolean;
+}
+
+function fileSources(artifact: ConversationArtifact): FileSources | null {
+  const id = encodeURIComponent(artifact.refId);
+  if (artifact.refService === 'SPACES') {
+    return {
+      thumbnail: `/attachments/${id}/thumbnail`,
+      download: `/attachments/${id}/download`,
+      serverConvertsHeic: true,
+      loadsSmallImages: true,
+    };
+  }
+  if (artifact.refService === 'CLAW') {
+    return {
+      thumbnail: `/xyne-ai/v2/attachments/${id}/thumbnail`,
+      download: attachmentDownloadUrl(artifact.refId),
+      serverConvertsHeic: false,
+      loadsSmallImages: false,
+    };
+  }
+  return null;
+}
+
+function fileThumbnail(artifact: ConversationArtifact): CardThumbnail | null {
+  const sources = fileSources(artifact);
+  if (!sources) return null;
+  const mimeType = (artifact.mimeType ?? '').toLowerCase();
+  const isImage = mimeType.startsWith('image/');
+  const isVideo = mimeType.startsWith('video/');
+  if (artifact.hasThumbnail) {
+    return {
+      kind: 'image',
+      source: sources.thumbnail,
+      fit: isImage || isVideo ? 'center' : 'top',
+      video: isVideo,
+    };
+  }
+  if (sources.serverConvertsHeic && HEIC_TYPES.has(mimeType)) {
+    return { kind: 'image', source: sources.thumbnail, fit: 'center', video: false };
+  }
+  const size = artifact.size ?? 0;
+  if (size <= 0) return null;
+  if (
+    sources.loadsSmallImages &&
+    isImage &&
+    !HEIC_TYPES.has(mimeType) &&
+    size <= SMALL_IMAGE_BYTES
+  ) {
+    return { kind: 'image', source: sources.download, fit: 'center', video: false };
+  }
+  if (TEXT_PREVIEW_TYPES.has(mimeType) && size <= SMALL_TEXT_BYTES) {
+    return { kind: 'markdown', source: sources.download };
+  }
+  return null;
+}
+
+function linkThumbnail(url: string): CardThumbnail | null {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    const path = `${parsed.pathname}${parsed.search}`.replace(/\/$/, '');
+    return { kind: 'link', host: parsed.hostname.replace(/^www\./, ''), path };
+  } catch {
+    return null;
+  }
+}
+
+export function cardThumbnail(artifact: ConversationArtifact): CardThumbnail | null {
+  if (artifact.status !== 'ACTIVE') return null;
+  switch (artifact.kind) {
+    case 'LINK':
+    case 'PAGE':
+      return artifact.refService === 'EXTERNAL'
+        ? linkThumbnail(artifact.openRef.url ?? artifact.refId)
+        : null;
+    case 'CANVAS':
+      return artifact.refService === 'SPACES' ? { kind: 'canvas', canvasId: artifact.refId } : null;
+    case 'SPEC':
+      return { kind: 'markdown', source: fileDownloadUrl(artifact.openRef) };
+    case 'DIFF':
+      return artifact.refId.startsWith('local:') && artifact.latestVersionRef
+        ? { kind: 'diff', source: attachmentDownloadUrl(artifact.latestVersionRef) }
+        : null;
+    case 'DESIGN_HTML':
+      return artifact.latestVersionRef
+        ? { kind: 'page', source: attachmentDownloadUrl(artifact.latestVersionRef) }
+        : null;
+    case 'REVIEW_ROOM':
+    case 'LESSON':
+      return artifact.refService === 'CLAW'
+        ? { kind: 'page', source: attachmentDownloadUrl(artifact.openRef.refId) }
+        : null;
+    case 'FILE':
+    case 'UPLOAD':
+      return fileThumbnail(artifact);
+    default:
+      return null;
+  }
+}
+
+export function fileTypeTag(artifact: ConversationArtifact): string | null {
+  if (artifact.kind !== 'FILE' && artifact.kind !== 'UPLOAD') return null;
+  const match = /\.([a-z0-9]{1,5})$/i.exec(artifact.title.trim());
+  return match?.[1] ? match[1].toUpperCase() : null;
+}
+
+export type PictureShape = 'wide' | 'tall' | 'regular';
+
+const WIDE_RATIO = 2;
+
+export function pictureShape(width: number, height: number): PictureShape {
+  if (width <= 0 || height <= 0) return 'regular';
+  const ratio = width / height;
+  if (ratio >= WIDE_RATIO) return 'wide';
+  if (ratio <= 1 / WIDE_RATIO) return 'tall';
+  return 'regular';
+}
+
+export function picturePlacement(
+  shape: PictureShape,
+  fit: 'top' | 'center',
+): 'whole' | 'top' | 'center' {
+  if (shape === 'wide') return 'whole';
+  if (shape === 'tall') return 'top';
+  return fit;
 }

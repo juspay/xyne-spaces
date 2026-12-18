@@ -66,3 +66,11 @@ export interface HomeSectionRequest {
   entryId: HomeEntryId;
   seq: number;
 }
+
+export type CardThumbnail =
+  | { kind: 'image'; source: string; fit: 'top' | 'center'; video: boolean }
+  | { kind: 'canvas'; canvasId: string }
+  | { kind: 'markdown'; source: string }
+  | { kind: 'diff'; source: string }
+  | { kind: 'link'; host: string; path: string }
+  | { kind: 'page'; source: string };

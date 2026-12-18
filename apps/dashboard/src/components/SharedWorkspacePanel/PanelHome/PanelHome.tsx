@@ -11,11 +11,12 @@ import { formatRelativeTime } from '../../../utils/dateUtils';
 import { DelayedSpinner } from '../../ui/DelayedSpinner';
 import { ShortcutHint } from '../../ui/ShortcutHint';
 import type { ShortcutId } from '../../../shortcuts';
-import { artifactKindIcon, artifactKindLabel } from '../../AIScreen/Workspace/artifactKinds';
+import { artifactKindLabel } from '../../AIScreen/Workspace/artifactKinds';
 import type { ConversationArtifact } from '../../../services/XyneAI/XyneAIArtifactsService';
 import { filterByTitle, homeEntries } from '../SharedWorkspacePanel.utils';
 import type { HomeEntry, HomeEntryId } from '../SharedWorkspacePanel.types';
 import type { PanelHomeProps, PanelHomeScope } from './PanelHome.types';
+import { CardTile } from './CardTile';
 
 const TRACK = 'SHARED_WORKSPACE_PANEL';
 
@@ -26,9 +27,6 @@ const MENU_ROW =
 const CARD_GRID = 'grid grid-cols-1 gap-x-3 gap-y-4 @sm:grid-cols-2 @xl:grid-cols-3';
 const CARD =
   'group flex min-w-0 flex-col gap-2 rounded-lg text-left outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background';
-const CARD_TILE =
-  'flex aspect-[16/10] w-full items-center justify-center rounded-lg bg-muted transition-colors group-hover:bg-border/70';
-const CARD_ICON = 'size-5 text-muted-foreground/70';
 
 const ENTRY_LABELS: Record<HomeEntryId, string> = {
   changes: 'Changes',
@@ -139,7 +137,7 @@ function ArtifactCard({
       data-track-category={TRACK}
       data-track-name='HOME_OPEN_ARTIFACT'
     >
-      <span className={CARD_TILE}>{artifactKindIcon(artifact.kind, CARD_ICON)}</span>
+      <CardTile artifact={artifact} />
       <span className='flex min-w-0 flex-col gap-0.5 px-0.5'>
         <span className='truncate text-sm font-medium text-foreground'>{artifact.title}</span>
         <span className='truncate text-xs text-muted-foreground'>
