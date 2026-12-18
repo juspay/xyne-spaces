@@ -56,6 +56,7 @@ import {
   environmentApproval,
   environmentFieldProblems,
 } from '../../../../../packages/xyne-claw-shared/src/sandbox-env/environment-approval';
+import { gitScopeReposForProfile } from '../../../../../packages/xyne-claw-shared/src/git-scope/repos';
 import { holdsHiddenCharacter } from '../../../../../packages/xyne-claw-shared/src/sandbox-env/hidden-characters';
 import {
   addedRepos,
@@ -424,6 +425,8 @@ export interface SandboxProfileToEdit {
     idleTimeoutMs?: number;
     steps: SandboxSetupStep[];
     auxRepos?: Array<{ name: string; url: string; defaultBranch: string; workDir: string }>;
+    /** By repository (host/path): the branches a sandbox may push. */
+    pushBranches?: Record<string, string[]>;
   };
   /** A change of it already waits for review. */
   waitingRequestId: string | null;
@@ -437,6 +440,8 @@ export interface SandboxProfileChanges {
   sessionTimeoutMs?: number | null;
   idleTimeoutMs?: number | null;
   steps?: SandboxSetupStep[];
+  /** The whole map. null: none named, so claw/* only. */
+  pushBranches?: Record<string, string[]> | null;
   addRepos?: Array<{ url: string; branch: string; folder?: string }>;
   /** Only for a profile that has none. */
   workspaceId?: string;
@@ -458,8 +463,19 @@ export interface SandboxProfileForm {
   sessionTimeoutMs: number | undefined;
   idleTimeoutMs: number | undefined;
   steps: SandboxSetupStep[];
+  /** By repository (host/path), as typed: branches with commas between them. */
+  pushBranches: Record<string, string>;
   addRepos: Array<{ url: string; branch: string; folder: string }>;
   workspaceId: string;
+}
+
+/** A clone address as the profile's branches name its repository (host/path); null when it can't be read. */
+export function sandboxRepoName(url: string): string | null {
+  try {
+    return gitScopeReposForProfile({ repoUrl: url })[0] ?? null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -487,6 +503,11 @@ export function sandboxProfileChanges(
           ),
         ) as unknown as SandboxSetupStep),
   );
+  const pushBranches = Object.fromEntries(
+    Object.entries(form.pushBranches)
+      .map(([repo, typed]): [string, string[]] => [repo, typed.split(/[\s,]+/).filter(Boolean)])
+      .filter(([, branches]) => branches.length > 0),
+  );
   return {
     ...(form.name.trim() !== config.name ? { name: form.name.trim() } : {}),
     ...(form.description !== config.description ? { description: form.description } : {}),
@@ -497,6 +518,9 @@ export function sandboxProfileChanges(
       ? { idleTimeoutMs: form.idleTimeoutMs ?? null }
       : {}),
     ...(canonicalJson(steps) !== canonicalJson(config.steps) ? { steps } : {}),
+    ...(canonicalJson(pushBranches) !== canonicalJson(config.pushBranches ?? {})
+      ? { pushBranches: Object.keys(pushBranches).length > 0 ? pushBranches : null }
+      : {}),
     ...(form.addRepos.length > 0
       ? {
           addRepos: form.addRepos.map(({ url, branch, folder }) => ({

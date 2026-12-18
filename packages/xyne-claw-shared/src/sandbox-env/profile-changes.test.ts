@@ -18,12 +18,14 @@ describe("what a change of a profile may change", () => {
     expect(allowed("sessionTimeoutMs", 60_000)).toBe(true);
     expect(allowed("steps", [...before.steps, { type: "services", cmd: "x" }])).toBe(true);
     expect(allowed("auxRepos", [...before.auxRepos, repo("api")])).toBe(true);
+    expect(allowed("pushBranches", { "github.com/acme/web": ["dev", "fix/*"] })).toBe(true);
     expect(profileChanges({ ...before, idleTimeoutMs: 5 }, before).every(isAllowedChange)).toBe(true);
   });
 
   it("refuses any other field, and a shape the screen would not show in full", () => {
     for (const field of ["template", "repoUrl", "workDir", "ports", "approvedRequest", "brandNew"]) expect(allowed(field, "x"), field).toBe(false);
     for (const [field, after] of [["name", ""], ["name", 1], ["name", undefined], ["description", null], ["sessionTimeoutMs", "Platform default"], ["idleTimeoutMs", 0], ["steps", {}], ["steps", ["x"]], ["steps", [{ cmd: "x" }]]] as const) expect(allowed(field, after), `${field} ${String(after)}`).toBe(false);
+    for (const after of [null, ["dev"], { a: [] }, { a: "dev" }, { a: ["main"] }, { a: ["*"] }, { a: [1] }]) expect(allowed("pushBranches", after), JSON.stringify(after)).toBe(false);
     for (const after of [[], [repo("lib")], [repo("api")], [...before.auxRepos, repo("api", { hook: "id" })], [...before.auxRepos, repo("api", { workDir: "/etc" })], [...before.auxRepos, repo("api", { url: 1 })], [...before.auxRepos, null], {}]) expect(allowed("auxRepos", after), JSON.stringify(after)).toBe(false);
   });
 

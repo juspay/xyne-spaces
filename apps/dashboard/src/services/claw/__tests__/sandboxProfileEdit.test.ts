@@ -65,6 +65,7 @@ const form = (over: Partial<SandboxProfileForm> = {}): SandboxProfileForm => ({
   sessionTimeoutMs: STORED.sessionTimeoutMs,
   idleTimeoutMs: undefined,
   steps: STORED.steps,
+  pushBranches: {},
   addRepos: [],
   workspaceId: '',
   ...over,
@@ -134,6 +135,23 @@ describe('what the form sends of a changed profile', () => {
       { type: 'run', label: 'seed', cmd: 'make seed' },
       { type: 'devserver', name: 'web', cmd: 'make web', cwd: '/workspace/web' },
     ]);
+  });
+
+  it('is the whole map of branches when one changed, and null when none is named any more', () => {
+    const app = 'github.com/acme/web';
+    const named = profile({ config: { ...STORED, pushBranches: { [app]: ['dev', 'fix/*'] } } });
+    expect(sandboxProfileChanges(named, form({ pushBranches: { [app]: 'dev, fix/*' } }))).toEqual(
+      {},
+    );
+    expect(
+      sandboxProfileChanges(named, form({ pushBranches: { [app]: ' dev ,claw/*,' } })),
+    ).toEqual({
+      pushBranches: { [app]: ['dev', 'claw/*'] },
+    });
+    expect(sandboxProfileChanges(named, form({ pushBranches: { [app]: ' ' } }))).toEqual({
+      pushBranches: null,
+    });
+    expect(sandboxProfileChanges(profile(), form({ pushBranches: { [app]: '' } }))).toEqual({});
   });
 
   it('names a workspace only for a profile that has none', () => {

@@ -47,6 +47,17 @@ describe("a change of a profile", () => {
     }
   });
 
+  it("takes the branches a sandbox may push, for the profile's own repositories, an added one included", () => {
+    const WEB = "github.com/acme/web";
+    expect(problemsOf({ pushBranches: { [WEB]: ["dev", "fix/*"] } })).toEqual([]);
+    expect(problemsOf({ ...add("https://github.com/acme/api.git"), pushBranches: { "github.com/acme/api": ["dev"] } })).toEqual([]);
+    expect(editedConfig({ ...base, pushBranches: { [WEB]: ["dev"] } }, { pushBranches: null })).toEqual(base);
+    for (const bad of [{ [WEB]: ["main"] }, { [WEB]: ["*"] }, { [WEB]: [] }, { "github.com/acme/other": ["dev"] }]) {
+      expect(problemsOf({ pushBranches: bad }).join(), JSON.stringify(bad)).toContain("pushBranches");
+    }
+    expect(problemsOf({ pushBranches: { [WEB]: ["trunk"] } }, { ...base, defaultBranch: "trunk" }).join()).toContain("default branch");
+  });
+
   it("takes the listed fields, and a step with every field the stored profiles use", () => {
     const steps = [
       ...base.steps,

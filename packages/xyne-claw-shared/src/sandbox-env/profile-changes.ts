@@ -18,6 +18,7 @@
  *
  * Rule used : two values are the same when their canonical JSON is (the order of keys says nothing; of a list, it does).
  */
+import { isPushBranchPattern } from "../git-scope/push-branches.js";
 import { canonicalJson } from "../mcp/canonical-json.js";
 import { resolveRepos, type EnvironmentRepo } from "./environment-approval.js";
 
@@ -83,6 +84,8 @@ export function isAllowedChange({ field, before, after }: ProfileChange): boolea
       return after === undefined || positive(after);
     case "steps":
       return Array.isArray(after) && after.every((step) => isRecord(step) && typeof step["type"] === "string");
+    case "pushBranches":
+      return after === undefined || (isRecord(after) && Object.values(after).every((branches) => Array.isArray(branches) && branches.length > 0 && branches.every(isPushBranchPattern)));
     case "auxRepos":
       return addedRepos(before, after) !== null;
     default:
@@ -98,6 +101,8 @@ export interface AskedProfileChanges {
   sessionTimeoutMs?: number | null | undefined;
   idleTimeoutMs?: number | null | undefined;
   steps?: readonly unknown[] | undefined;
+  /** Branches agents may push to, per repo; null: left out again, so claw/* counts. */
+  pushBranches?: Readonly<Record<string, readonly string[]>> | null | undefined;
   addRepos?: readonly EnvironmentRepo[] | undefined;
 }
 
@@ -111,7 +116,7 @@ export function unchangedConfig(stored: Readonly<Record<string, unknown>>): Reco
 export function editedConfig(stored: Readonly<Record<string, unknown>>, changes: AskedProfileChanges): Record<string, unknown> {
   const config = unchangedConfig(stored);
   for (const field of ["name", "description", "steps"] as const) if (changes[field] !== undefined) config[field] = changes[field];
-  for (const field of ["sessionTimeoutMs", "idleTimeoutMs"] as const) {
+  for (const field of ["sessionTimeoutMs", "idleTimeoutMs", "pushBranches"] as const) {
     if (changes[field] === null) delete config[field];
     else if (changes[field] !== undefined) config[field] = changes[field];
   }

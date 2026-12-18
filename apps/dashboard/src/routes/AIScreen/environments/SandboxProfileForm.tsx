@@ -3,10 +3,10 @@
  * Human explanation of this file :
  *
  * the form that asks for a change of an existing sandbox profile (org admins only). It sends only what can change
- * without new machine files: the name, the description, the timeouts, the boot steps, repositories to add, and a
- * workspace for a profile that has none. Nothing is changed here: another admin of the org approves the request, with
- * the values before and after in front of them. Everything else of a profile needs a new environment; a built-in profile
- * changes in code. claw-auth checks all of it again (sandbox-environment/profile-edits.ts).
+ * without new machine files: the name, the description, the timeouts, the boot steps, the branches a sandbox may push,
+ * repositories to add, and a workspace for a profile that has none. Nothing is changed here: another admin of the org
+ * approves the request, with the values before and after in front of them. Everything else of a profile needs a new
+ * environment; a built-in profile changes in code. claw-auth checks all of it again (sandbox-environment/profile-edits.ts).
  */
 import { useState, type ReactElement, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -32,6 +32,7 @@ import {
   sandboxAdminActionErrorText,
   sandboxOrgTokenProblem,
   sandboxProfileChanges,
+  sandboxRepoName,
   submitSandboxProfileEdit,
   type SandboxProfileForm,
   type SandboxProfileToEdit,
@@ -479,6 +480,7 @@ const FIELD_LABELS: Array<[RegExp, string]> = [
   [/^(?:changes\.)?sessionTimeoutMs: /, 'Session: '],
   [/^(?:changes\.)?idleTimeoutMs: /, 'Idle: '],
   [/^(?:changes\.)?workspaceId: /, 'Workspace: '],
+  [/^(?:changes\.)?(?:profile(?: "[^"]*")?: )?pushBranches[.:]?\s*/, 'Branches to push: '],
 ];
 
 /** claw-auth's answer with the form's own names for the fields. */
@@ -509,6 +511,9 @@ function EditForm({
     sessionTimeoutMs: config.sessionTimeoutMs,
     idleTimeoutMs: config.idleTimeoutMs,
     steps: config.steps,
+    pushBranches: Object.fromEntries(
+      Object.entries(config.pushBranches ?? {}).map(([repo, list]) => [repo, list.join(', ')]),
+    ),
     addRepos: [],
     workspaceId: '',
   }));
@@ -585,6 +590,8 @@ function EditForm({
       workDir: aux.workDir,
     })),
   ];
+
+  const repoNames = [...new Set(existing.flatMap(repo => sandboxRepoName(repo.url) ?? []))];
 
   return (
     <div className='flex h-full flex-col'>
@@ -691,6 +698,26 @@ function EditForm({
               Add step
             </Button>
           </Section>
+
+          {repoNames.length > 0 && (
+            <Section
+              title='Branches agents can push'
+              hint='Names or starts, with commas between them, such as dev, fix/*. Empty: claw/* only. What you write replaces claw/*, so add it to keep it. Never main, master or the default branch, and never * alone.'
+            >
+              {repoNames.map(repo => (
+                <Row key={repo} label={repo}>
+                  <Text
+                    mono
+                    value={form.pushBranches[repo]}
+                    placeholder='claw/*'
+                    onChange={typed =>
+                      patch({ pushBranches: { ...form.pushBranches, [repo]: typed } })
+                    }
+                  />
+                </Row>
+              ))}
+            </Section>
+          )}
 
           <Section
             title='Repositories'
