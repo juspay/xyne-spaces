@@ -1,14 +1,10 @@
 /**
  * CloneAgentDialog — prompts for the new agent's name before cloning.
  *
- * A clone copies the prompt, tools, skills, behaviour settings and
- * knowledge-base grants into a new personal agent. Saved integration
- * credentials come across only when you already own the source — cloning
- * someone else's agent never copies their credentials, so the copy describes
- * itself differently in those two cases. Owners/contributors/admins get an
- * instant copy; everyone else raises an approval request (the chosen name is
- * carried through and applied when the owner approves). The parent owns the
- * actual clone call + navigation.
+ * A clone copies the prompt and skills into a new personal agent: never the source's tools,
+ * knowledge-base grants, settings or integrations. The owner or an agent admin gets an instant
+ * copy; everyone else raises a request (the chosen name is carried through and applied when the
+ * owner or an admin approves). The parent owns the actual clone call + navigation.
  */
 
 import { useEffect, useRef, useState } from "react";
@@ -22,7 +18,7 @@ interface CloneAgentDialogProps {
   onOpenChange: (open: boolean) => void;
   /** Source agent's display name — used to seed the default "<name> (Copy)". */
   sourceName: string;
-  /** True when the viewer can't edit → cloning raises an approval request. */
+  /** True unless the viewer owns the source or is an agent admin → cloning raises a request. */
   needsApproval: boolean;
   /** True when the viewer already owns the source, the only case where its
    *  saved integration credentials travel with the copy. */
@@ -109,10 +105,8 @@ export function CloneAgentDialog({
       title={needsApproval ? "Request a clone" : "Clone agent"}
       description={
         needsApproval
-          ? "You'll send a request to this agent's owner. Your chosen name is used when they approve."
-          : isOwnAgent
-            ? "Creates your own copy — prompt, tools, skills, knowledge base and your integrations all come across. Its Spaces identity and sharing do not."
-            : "Creates your own copy — prompt, tools, skills and knowledge-base grants come across. You'll connect your own credentials for its integrations."
+          ? "You'll send a request to this agent's owner or an admin. Your chosen name is used when they approve. A clone copies its prompt and skills only."
+          : "Creates your own copy of its prompt and skills. Set up its tools and connect your own integrations; nothing else comes across."
       }
       maxWidth={520}
       footer={

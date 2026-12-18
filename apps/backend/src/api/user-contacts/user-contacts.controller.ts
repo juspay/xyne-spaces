@@ -23,17 +23,16 @@ import {
   type ContactsOAuthPlatform,
   type ContactsOAuthState,
 } from '@/services/contactsOAuthStateService';
-import {
-  isUserContactsConnected,
-  listUserContacts,
-  persistUserContactsCredentials,
-  providerFromAuthProvider,
-} from '@/services/userContactsService';
+import { isUserContactsConnected, listUserContacts, providerFromAuthProvider } from '@/services/userContactsService';
 import { appendQueryToReturnPath, sanitizeReturnPath } from '@/integrations/routes/urlHelpers';
 import { logger } from '@/utils/logger';
 import { getBackendUrl, getFrontendUrl, type UrlRequest } from '@/utils/publicUrls';
 import { config } from '@/config/env';
-import { inWorkspace } from '@/bypassAcl/base';
+import {
+  persistUserContactsCredentialsInStateWorkspace,
+  validateContactsOAuthBoundUserInStateWorkspace,
+} from '@/bypassAcl/apiRouteServices';
+
 
 const GOOGLE_CONTACTS_SCOPES = [
   'openid',
@@ -151,28 +150,6 @@ async function loadActiveWorkspaceUser(userId: string, workspaceId: string | und
 
 function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
-}
-
-/** Runs in the workspace, and as the user, that started the authorization (both stored in the state). */
-function inStateWorkspace<T>(state: ContactsOAuthState, fn: () => Promise<T>): Promise<T> {
-  return inWorkspace(
-    ['User', 'ExternalSource'],
-    'contacts oauth callback: check the bound user and store the credentials, in the workspace that started it',
-    { userId: state.ownerUserId, workspaceId: state.workspaceId },
-    fn,
-  );
-}
-
-async function validateBoundUser(state: ContactsOAuthState) {
-  const user = await loadActiveWorkspaceUser(state.ownerUserId, state.workspaceId);
-  if (
-    !user ||
-    normalizeEmail(user.email) !== normalizeEmail(state.expectedEmail) ||
-    providerFromAuthProvider(user.authProvider as AuthProvider) !== state.provider
-  ) {
-    throw new Error('The contacts authorization no longer matches the active workspace user');
-  }
-  return user;
 }
 
 async function verifyMicrosoftIdToken(idToken: string): Promise<MicrosoftIdTokenClaims> {
@@ -361,7 +338,7 @@ export const oauthGoogleCallback = controller(api.userContacts.oauthGoogleCallba
     // token exchange and land in the catch below, which maps the reason — no
     // user input gates the state handling above.
     const code = input.query.code ?? '';
-    const user = await inStateWorkspace(state, async () => await validateBoundUser(state));
+    const user = await validateContactsOAuthBoundUserInStateWorkspace(state);
     const client = createGoogleClient(input);
     const { tokens } = await client.getToken({
       code,
@@ -388,14 +365,14 @@ export const oauthGoogleCallback = controller(api.userContacts.oauthGoogleCallba
     // Narrowed above; captured so the narrowing holds inside the scoped call.
     const { email } = payload;
     const { refresh_token: refreshToken, access_token: accessToken } = tokens;
-    const sourceId = await inStateWorkspace(state, async () => await persistUserContactsCredentials({
+    const sourceId = await persistUserContactsCredentialsInStateWorkspace(state, {
       provider: 'GOOGLE',
       email,
       refreshToken,
       accessToken,
       ...(tokens.expiry_date ? { accessTokenExpiry: new Date(tokens.expiry_date) } : {}),
       ownerUserId: user.id,
-    }));
+    });
 
     logger.info('[USER_CONTACTS][GOOGLE][OAUTH] Authorization completed', {
       ownerUserId: user.id,
@@ -436,7 +413,7 @@ export const oauthMicrosoftCallback = controller(api.userContacts.oauthMicrosoft
     // token exchange and land in the catch below, which maps the reason — no
     // user input gates the state handling above.
     const code = input.query.code ?? '';
-    const user = await inStateWorkspace(state, async () => await validateBoundUser(state));
+    const user = await validateContactsOAuthBoundUserInStateWorkspace(state);
     const microsoftClient = createMicrosoftClient();
     const tokenResult = await microsoftClient.getToken({
       code,
@@ -461,14 +438,14 @@ export const oauthMicrosoftCallback = controller(api.userContacts.oauthMicrosoft
       throw new Error('Microsoft account does not match the signed-in user');
     }
 
-    const sourceId = await inStateWorkspace(state, async () => await persistUserContactsCredentials({
+    const sourceId = await persistUserContactsCredentialsInStateWorkspace(state, {
       provider: 'MICROSOFT',
       email: providerEmail,
       refreshToken,
       accessToken,
       ...(getTokenExpiry(token) ? { accessTokenExpiry: getTokenExpiry(token) } : {}),
       ownerUserId: user.id,
-    }));
+    });
 
     logger.info('[USER_CONTACTS][MICROSOFT][OAUTH] Authorization completed', {
       ownerUserId: user.id,

@@ -43,6 +43,14 @@ declare -a LABELS=(
   "Postgres driver / SQL library import (pg, postgres, knex, kysely, drizzle, ...): SQL that skips Prisma"
   "SQL text sent through .query()/.execute()/.unsafe() (any driver)"
   "Zero's raw pg transaction handle (dbTransaction): runs SQL outside Prisma"
+  "asSystem( (no tenant filter; wrap it in a named op in bypassAcl/)"
+  "asService( (wrap it in a named op in bypassAcl/)"
+  "inWorkspace( (wrap it in a named op in bypassAcl/)"
+  "inWorkspaceRoute( (wrap it in a named op in bypassAcl/)"
+  "forEachWorkspace( (wrap it in a named op in bypassAcl/)"
+  "findWorkspacesWhere( (runs a callback as the service in every workspace; wrap it in a named op in bypassAcl/)"
+  "importing a bypassAcl scope helper (asSystem/asService/inWorkspace/inWorkspaceRoute/forEachWorkspace/findWorkspacesWhere) outside bypassAcl/, by any path or alias"
+  "namespace or dynamic import of bypassAcl/base or bypassAcl/tenantUtils (reaches the scope helpers as acl.asService(...))"
 )
 declare -a PATTERNS=(
   'runAsSystem\('
@@ -57,6 +65,14 @@ declare -a PATTERNS=(
   "(from|import\\(|require\\()[[:space:]]*['\"](pg|pg-promise|pg-pool|postgres|knex|kysely|drizzle-orm[^'\"]*|sequelize|typeorm|slonik|@neondatabase/serverless|@vercel/postgres)['\"]"
   '\.(query|execute|unsafe)\([[:space:]]*['"'"'"`][[:space:]]*(SELECT|INSERT|UPDATE|DELETE|WITH|MERGE|CREATE|ALTER|DROP|TRUNCATE|LOCK|BEGIN|COMMIT|ROLLBACK|SET|VACUUM|COPY|CALL|DO|LISTEN|NOTIFY|EXPLAIN|ANALYZE|REFRESH|GRANT|REVOKE)([^A-Za-z_]|$)'
   '(^|[^A-Za-z0-9_$])dbTransaction([^A-Za-z0-9_$]|$)'
+  '(^|[^A-Za-z0-9_$.])asSystem\('
+  '(^|[^A-Za-z0-9_$.])asService\('
+  '(^|[^A-Za-z0-9_$.])inWorkspace\('
+  '(^|[^A-Za-z0-9_$.])inWorkspaceRoute\('
+  '(^|[^A-Za-z0-9_$.])forEachWorkspace\('
+  '(^|[^A-Za-z0-9_$.])findWorkspacesWhere\('
+  '(^|[^A-Za-z0-9_$])(asSystem|asService|inWorkspace|inWorkspaceRoute|forEachWorkspace|findWorkspacesWhere)([^A-Za-z0-9_$]|$).*from[[:space:]]*["'"'"'](@/|(\.\.?/)+)bypassAcl/|^[[:space:]]*(asSystem|asService|inWorkspace|inWorkspaceRoute|forEachWorkspace|findWorkspacesWhere)([[:space:]]+as[[:space:]]+[A-Za-z0-9_$]+)?,?[[:space:]]*$'
+  'import[[:space:]]+\*[[:space:]]+as[[:space:]]+[A-Za-z0-9_$]+[[:space:]]+from[[:space:]]*["'"'"'](@/|(\.\.?/)+)bypassAcl/(base|tenantUtils)["'"'"']|(import|require)\([[:space:]]*["'"'"'](@/|(\.\.?/)+)bypassAcl/(base|tenantUtils)["'"'"']'
 )
 # Zero's own read engine: this file runs SQL that Zero's compiler generates from ZQL on Zero's pg
 # pool. Its access control is Zero's, not Prisma's: each query's defineQuery folds the per-table
@@ -184,6 +200,26 @@ if [ -n "$cb_hits" ]; then
   violations=$((violations + 1))
   echo -e "  ${YELLOW}exported bypassAcl/ function takes a callback (generic bypass handle)${RESET}"
   echo "$cb_hits" | sed '/^$/d' | sed 's/^/    /'
+  echo ""
+fi
+
+# --- Test-only bypass ops -------------------------------------------------------------------
+# bypassAcl/testAuthServices.ts holds the scopes of the test login and test fixture routes. Only
+# those two controllers may import it (the ops also refuse to run outside test / dev auth).
+TEST_OPS_ALLOWED='apps/backend/src/controllers/(testAuthController|testFixturesController)\.ts:'
+test_ops_hits=$(grep -rnE "from[[:space:]]*['\"](@/bypassAcl/testAuthServices|\./testAuthServices|\.\./testAuthServices)['\"]" "$ROOT" --include='*.ts' 2>/dev/null \
+  | grep -vE "$EXCLUDED_RE" \
+  | sed "s#^$REPO_ROOT/##" \
+  | grep -vE "^$TEST_OPS_ALLOWED" \
+  || true)
+if [ -n "$test_ops_hits" ]; then
+  if [ "$violations" -eq 0 ]; then
+    echo -e "${RED}❌ ACL bypass guard: bypass primitive used outside bypassAcl/${RESET}"
+    echo ""
+  fi
+  violations=$((violations + 1))
+  echo -e "  ${YELLOW}bypassAcl/testAuthServices imported outside the test login / test fixture controllers${RESET}"
+  echo "$test_ops_hits" | sed 's/^/    /'
   echo ""
 fi
 

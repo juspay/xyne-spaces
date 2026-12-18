@@ -1,8 +1,8 @@
+import { userAssignmentStateService } from '@/services/userAssignmentStateService';
 import Bull from 'bull';
 import { logger } from '@/utils/logger';
-import { userAssignmentStateService } from '@/services/userAssignmentStateService';
 import { config } from '@/config/env';
-import { asService } from '@/bypassAcl/base';
+import { setUserAvailableForAssignmentInWorkspace } from '@/bypassAcl/queueServices';
 import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 import { db } from '@/database/client';
 
@@ -152,13 +152,7 @@ class AssignmentReactivationQueue {
         logger.warn(`[ASSIGNMENT-REACTIVATION] User ${userId} not found, skipping`);
         return;
       }
-      await asService(
-        ['UserAssignmentState', 'User'],
-        'assignment reactivation: make one user available for assignment again, in their workspace',
-        'assignment-reactivation-queue',
-        workspaceId,
-        async () => await userAssignmentStateService.setAvailableForAssignment(userId),
-      );
+      await setUserAvailableForAssignmentInWorkspace(userId, workspaceId);
       logger.info(`✅ [ASSIGNMENT-REACTIVATION] Restoration completed for user ${userId}`);
     });
   }

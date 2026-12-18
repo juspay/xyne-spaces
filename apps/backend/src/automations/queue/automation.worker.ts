@@ -20,7 +20,7 @@ import { getAutomationPauseState } from '@/database/repositories/workflowExecuti
 import { computeScheduleRunAt, MAX_SCHEDULE_OFFSET_MINUTES } from '../types/automation-config';
 import { triggerRegistry } from '../triggers/trigger-registry';
 import type { TriggerType } from '../types/trigger-types';
-import { asService } from '@/bypassAcl/base';
+import { runAutomationJobInWorkspaceData } from '@/bypassAcl/appCoreServices';
 import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 
 const EXECUTION_FETCH_MAX_RETRIES = 3;
@@ -70,16 +70,10 @@ export class AutomationWorker {
       logger.warn(`[AUTOMATION-WORKER] execution=${executionId} missing — dropping`);
       return;
     }
-    await asService(
-      ['WorkflowExecution', 'Workflow'],
-      'automation worker: run one automation execution, in its workspace',
-      'automation-worker',
-      workspaceId,
-      async () => await this.processJobInScope(job),
-    );
+    await runAutomationJobInWorkspaceData(workspaceId, job);
   }
 
-  private async processJobInScope(job: Bull.Job<AutomationJobData>): Promise<void> {
+  async processJobInScope(job: Bull.Job<AutomationJobData>): Promise<void> {
     if (!this.executor) {
       throw new Error('[AUTOMATION-WORKER] Executor not initialized');
     }
