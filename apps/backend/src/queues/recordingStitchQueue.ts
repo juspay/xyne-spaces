@@ -1,8 +1,7 @@
 import Bull from 'bull';
 import { logger } from '@/utils/logger';
-import { callRecordingService } from '@/services/callRecordingService';
 import { config } from '@/config/env';
-import { asService } from '@/bypassAcl/base';
+import { stitchRecordingInWorkspace } from '@/bypassAcl/queueServices';
 import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 import { db } from '@/database/client';
 
@@ -73,13 +72,7 @@ class RecordingStitchQueue {
         logger.warn(`[RECORDING-STITCH] Recording ${recordingId} not found, skipping`);
         return;
       }
-      await asService(
-        ['CallRecording', 'Call', 'Message', 'MessageAttachment'],
-        'recording stitch: stitch one recording, in its workspace',
-        'recording-stitch-queue',
-        workspaceId,
-        async () => await callRecordingService.stitchRecording(recordingId),
-      );
+      await stitchRecordingInWorkspace(recordingId, workspaceId);
     });
     queue.on('failed', (job, error) => {
       logger.error(`[RECORDING-STITCH] Job for ${job.data?.recordingId} failed:`, error);

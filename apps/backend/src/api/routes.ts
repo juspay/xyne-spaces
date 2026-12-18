@@ -725,6 +725,7 @@ import {
   uploadCanvasAttachment,
   userAccess,
   userActivities,
+  userGroupAssignmentQueue,
   userInfo,
   userManagementController,
   usersOnboarded,
@@ -1243,9 +1244,10 @@ export const routes = implement(api, {
   userAssignmentState: {
     toggle: toggleAssignmentAvailability,
   },
-  userGroups: group({ checks: { userGroups: resourceAccess('USER-GROUPS', AccessType.ADMIN) } }, {
+  userGroups: {
     create: createUserGroup,
-  }),
+    assignmentQueue: userGroupAssignmentQueue,
+  },
   forms: {
     create: createForm,
     globalFields,

@@ -5,7 +5,10 @@ import { logger } from '@/utils/logger';
 import { getPasswordHash, setPasswordHash } from '@/services/orgMemberCredentialService';
 import { asSystem, asService } from './base';
 
-const userService = new UserService();
+// Built on first use: services/userService().ts imports bypassAcl modules that import this one, so a
+// module-level instance would run before the UserService class is defined.
+let userServiceInstance: UserService | undefined;
+const userService = (): UserService => (userServiceInstance ??= new UserService());
 const prisma = DatabaseClient.getInstance();
 
 /**
@@ -103,10 +106,10 @@ export function switchWorkspaceData(
     ['User', 'Channel', 'ChannelParticipant', 'Workspace'],
     'switch-workspace: acts on target workspace, keyed off caller-verified email only',
     async () => {
-      const targetUser = await userService.findUserByEmail(currentUserEmail, workspaceId);
+      const targetUser = await userService().findUserByEmail(currentUserEmail, workspaceId);
       if (!targetUser) return null;
 
-      await userService.ensureUserPresence(targetUser.id, workspaceId);
+      await userService().ensureUserPresence(targetUser.id, workspaceId);
       const selfDmChannelId = await ensureSelfDmForUserData(targetUser.id, workspaceId);
 
       const workspace = await prisma.workspace.findUnique({

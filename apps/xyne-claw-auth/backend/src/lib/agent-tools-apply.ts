@@ -158,6 +158,10 @@ async function cloneAgent(params: Record<string, unknown>, userId: string): Prom
   // let an approval card copy its prompt, capabilities or KB grants.
   const source = await agentRepository.findBySlugVisibleTo(sourceSlug, orgId, userId);
   if (!source) return { ok: false, error: `No visible agent "${sourceSlug}" in your workspace.` };
+  // Cloning someone else's agent needs its owner's or an agent admin's approval: only they clone here.
+  if (source.ownerUserId !== userId && !(await isAgentAdmin(userId, source.orgId))) {
+    return { ok: false, error: `Only the owner of "${source.name}" or an agent admin can clone it directly. Ask for a clone from the agent's page; the owner or an admin approves it.` };
+  }
 
   // A deterministic destination slug makes approval replays safe: the first
   // approval creates the row and any duplicate click stops at this guard.
@@ -177,13 +181,10 @@ async function cloneAgent(params: Record<string, unknown>, userId: string): Prom
   }).catch(() => {});
   log.info(`[clone-agent] cloned ${source.slug} → ${clone.slug} (id=${clone.id}) owner=${userId} org=${orgId}`);
 
-  const credentialNote = source.ownerUserId === userId
-    ? undefined
-    : "Saved integration credentials were not copied; connect your own credentials before using those integrations.";
   return {
     ok: true,
     message: `Agent "${source.name}" cloned as "${clone.name}" (\`${clone.slug}\`).`,
-    ...(credentialNote ? { note: credentialNote } : {}),
+    note: "Only the prompt and skills were copied: set up its tools and connect your own integrations.",
   };
 }
 

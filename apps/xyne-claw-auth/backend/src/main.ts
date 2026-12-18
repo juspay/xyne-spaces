@@ -15,7 +15,8 @@ import { initializeOpenTelemetry, shutdownOpenTelemetry } from "./otel/telemetry
 import { registerDailyBriefGauges } from "./otel/daily-brief-metrics.js";
 import { redisService } from "./redis.js";
 import { agentRunRepository, settleRunStatsWrites } from "./repositories/agentRunRepository.js";
-import { closeMessagingAccountManager } from "./surfaces/messaging/bootstrap.js";
+// Disabled: WhatsApp is off.
+// import { closeMessagingAccountManager } from "./surfaces/messaging/bootstrap.js";
 import { startEventLoopMonitor } from "./lib/event-loop-monitor.js";
 import { setCanvasChunkOpener } from "xyne-claw-shared/mcp/vespa-direct";
 import { openCanvasChunks } from "./services/canvasContent.js";
@@ -55,7 +56,8 @@ async function shutdown(signal: string): Promise<void> {
   // First, ahead of anything that can hang: until the leases are released the
   // next pod cannot take the WhatsApp sockets, and each number stays offline
   // for the full lease TTL after this process dies.
-  await closeMessagingAccountManager().catch(() => {});
+  // Disabled: WhatsApp is off.
+  // await closeMessagingAccountManager().catch(() => {});
   const flushed = await Promise.race([
     Promise.all([
       agentRunRepository.flushAllToolInvocations().catch(() => undefined),

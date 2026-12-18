@@ -1,7 +1,4 @@
 import type { Prisma } from "@prisma/client";
-import { AGENT_OWNER, isVaultSealed, mcpAgentScope } from "../lib/mcp-credential-vault.js";
-import { encryptionTransferToken } from "../lib/encryption-scope-token.js";
-import { resealCredentials } from "../lib/data-plane.js";
 import { prisma } from "../db.js";
 import { randomBytes } from "node:crypto";
 import { ORG_SCOPED_SLUGS } from "../lib/org-scoped-slugs.js";
@@ -245,14 +242,12 @@ export const agentRepository = {
     newOwnerId: string,
     opts: { name?: string; slug?: string } = {},
   ) => {
+    // A clone takes the prompt and skills only (plus name, description and color). Never the
+    // agent's connections, tools, knowledge grants or config: those are the source owner's choices
+    // about what the agent may reach, and the clone's owner sets their own.
     const source = await prisma.agent.findUnique({
       where: { id: sourceId },
-      include: {
-        tools: true,
-        skills: true,
-        collections: true,
-        mcpConnections: true,
-      },
+      include: { skills: { include: { skill: { select: { orgId: true, scope: true, ownerUserId: true } } } } },
     });
     if (!source) return null;
 
@@ -279,92 +274,19 @@ export const agentRepository = {
           systemPrompt,
           description: source.description,
           color: source.color,
-          modelId: source.modelId,
-          enabled: source.enabled,
-          kbScope: source.kbScope,
-          config: source.config as Prisma.InputJsonValue,
           scope: "personal",
           owner: { connect: { id: newOwnerId } },
           ...(owner?.orgId ? { org: { connect: { id: owner.orgId } } } : {}),
         },
       });
 
-      if (source.tools.length > 0) {
-        await tx.agentTool.createMany({
-          data: source.tools.map((t) => ({
-            agentId: clone.id,
-            toolId: t.toolId,
-            permission: t.permission,
-          })),
-        });
-      }
-
-      if (source.skills.length > 0) {
-        await tx.agentSkill.createMany({
-          data: source.skills.map((sk) => ({ agentId: clone.id, skillId: sk.skillId })),
-        });
-      }
-
-      // KB grants. Safe to copy verbatim: stored grants are only ever an
-      // ALLOW-LIST, intersected at runtime with the tree spaces returns for the
-      // CALLING user (xyne-claw-shared spaces-tools/knowledge-base/handlers.ts fileAllowed/collectionAllowed), so a grant
-      // can never widen what the clone's owner may read — only narrow it.
-      if (source.collections.length > 0) {
-        await tx.agentCollection.createMany({
-          data: source.collections.map((c) => ({
-            agentId: clone.id,
-            collectionId: c.collectionId,
-            fileId: c.fileId,
-          })),
-        });
-      }
-
-      // MCP instances — SELF-CLONES ONLY. The row carries the credential blob
-      // (encryptedCreds is NOT NULL, so there is no credential-less
-      // copy to make), and the runtime decrypts it per-agent, meaning the
-      // clone's tool calls authenticate as whoever pasted the secret. Copying
-      // that to an agent owned by SOMEONE ELSE hands them a standing grant on
-      // the source owner's third-party account which outlives both revoking
-      // their share and deleting the connection on the source — nothing ever
-      // rotates or back-references a copied blob. When the cloner is already
-      // the owner no trust boundary is crossed, so their own credentials
-      // travel and cloning your own agent still produces a working replica.
-      const selfClone = source.ownerUserId !== null && source.ownerUserId === newOwnerId;
-      if (selfClone && source.mcpConnections.length > 0) {
-        // A vault-sealed blob is bound to its agent: the data plane has the vault re-seal it from
-        // the source agent to the clone (a transfer token, same org), claw-auth never opens it.
-        // A row that can't move (another org, a vault error) is left for the owner to reconnect.
-        const resealed = new Map<string, string>();
-        const sealedConns = source.mcpConnections.filter((c) => isVaultSealed(c));
-        if (sealedConns.length > 0 && source.orgId && source.orgId === clone.orgId) {
-          const token = encryptionTransferToken(
-            source.orgId,
-            { userId: AGENT_OWNER, agentId: source.id },
-            { userId: AGENT_OWNER, agentId: clone.id },
-          );
-          const items = sealedConns.map((c) => ({ path: mcpAgentScope(source.orgId!, source.id, c.mcpServerId, c.slug).path, ciphertext: c.encryptedCreds }));
-          if (token) {
-            for (const item of await resealCredentials(token, items)) {
-              if ("ciphertext" in item) resealed.set(item.path, item.ciphertext);
-              else log.warn(`[agent-repository] clone ${clone.id}: ${item.path} not re-sealed: ${item.error}`);
-            }
-          }
-        }
-        const data = source.mcpConnections.flatMap((c) => {
-          let creds: { encryptedCreds: string; iv: string | null; authTag: string | null };
-          if (isVaultSealed(c)) {
-            const ciphertext = source.orgId ? resealed.get(mcpAgentScope(source.orgId, source.id, c.mcpServerId, c.slug).path) : undefined;
-            if (!ciphertext) {
-              log.warn(`[agent-repository] clone ${clone.id}: MCP connection ${c.mcpServerId}/${c.slug} not copied (not re-sealed)`);
-              return [];
-            }
-            creds = { encryptedCreds: ciphertext, iv: null, authTag: null };
-          } else {
-            creds = { encryptedCreds: c.encryptedCreds, iv: c.iv, authTag: c.authTag };
-          }
-          return [{ agentId: clone.id, mcpServerId: c.mcpServerId, slug: c.slug, displayName: c.displayName, ...creds, createdByUserId: c.createdByUserId }];
-        });
-        if (data.length > 0) await tx.agentMcpConnection.createMany({ data });
+      // Skills the clone's owner may have: the clone's org's global skills, or their own personal ones
+      // (another person's private skill doesn't come along).
+      const skills = source.skills.filter(
+        (sk) => sk.skill.orgId === clone.orgId && (sk.skill.scope === "global" || sk.skill.ownerUserId === newOwnerId),
+      );
+      if (skills.length > 0) {
+        await tx.agentSkill.createMany({ data: skills.map((sk) => ({ agentId: clone.id, skillId: sk.skillId })) });
       }
 
       // Seed prompt history so the clone's version list isn't empty and the

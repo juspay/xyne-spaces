@@ -35,11 +35,13 @@ import { closeBackfillQueue } from "../queue/digital-twin-backfill-queue.js";
 import { bootstrapCustomTools } from "../bootstrap-tools.js";
 import { beginLocalHarnessDrain } from "../routes/local-harness.js";
 import { initLocalHarnessExpirySweep } from "../services/localHarnessExpiry.js";
-import { initProactiveWorkers, closeProactiveWorkers } from "../queue/proactive-workers.js";
+// Disabled: the Gmail inbox is off.
+// import { initProactiveWorkers, closeProactiveWorkers } from "../queue/proactive-workers.js";
 import { closeProactiveQueues } from "../queue/proactive-queue.js";
 import { initMemoryCron } from "../services/memoryCronService.js";
 import { initSlackConfigTokenCron } from "../surfaces/slack/config-token-cron.js";
-import { initMessagingAccountManager, closeMessagingAccountManager } from "../surfaces/messaging/bootstrap.js";
+// Disabled: WhatsApp is off.
+// import { initMessagingAccountManager, closeMessagingAccountManager } from "../surfaces/messaging/bootstrap.js";
 import { initDigitalTwinDaily } from "../services/digitalTwinDailyCron.js";
 import { startMcpRestartListener } from "../lib/mcp-restart-signal.js";
 import { initRoutingCardCron } from "../agent-proactivity/card-cron.js";
@@ -87,7 +89,8 @@ const WORKERS: WorkerEntry[] = [
   // Messaging channels: leases + sockets for WhatsApp/Telegram accounts. Must
   // stop early on shutdown so the lease release and socket close reach Redis
   // and the messenger before the shared connection goes away.
-  { name: "messaging-account-manager", init: initMessagingAccountManager, close: closeMessagingAccountManager },
+  // Disabled: WhatsApp is off.
+  // { name: "messaging-account-manager", init: initMessagingAccountManager, close: closeMessagingAccountManager },
   { name: "digital-twin-daily", init: initDigitalTwinDaily },
   { name: "agent-proactivity-card-cron", init: initRoutingCardCron },
   // Daily Brief: bounded worker (caps concurrent LLM runs) + leader-locked
@@ -114,13 +117,14 @@ const WORKERS: WorkerEntry[] = [
     close: closeAwakeningReflexWorker },
   { name: "awakening-queues", close: closeAwakeningQueues },
   { name: "local-harness-expiry", init: initLocalHarnessExpirySweep },
-  { name: "proactive-workers", init: initProactiveWorkers, close: closeProactiveWorkers },
+  // Disabled: the Gmail inbox is off.
+  // { name: "proactive-workers", init: initProactiveWorkers, close: closeProactiveWorkers },
   { name: "proactive-queues", close: closeProactiveQueues },
 ];
 
 const SHUTDOWN_SEQUENCE: string[] = [
   "local-harness-bridge",
-  "messaging-account-manager",
+  // "messaging-account-manager", // Disabled: WhatsApp is off.
   "bitbucket-stats",
   "scheduled-jobs-worker",
   "run-recovery-worker",
@@ -140,7 +144,7 @@ const SHUTDOWN_SEQUENCE: string[] = [
   "awakening-window-worker",
   "awakening-reflex-worker",
   "awakening-queues",
-  "proactive-workers",
+  // "proactive-workers", // Disabled: the Gmail inbox is off.
   "proactive-queues",
   "scheduled-jobs-queue",
   "daily-brief-worker",

@@ -45,8 +45,8 @@ export const CloneAgentDialog = ({
           <h2 className='text-base font-semibold text-foreground'>Clone agent</h2>
           <p className='text-sm text-muted-foreground'>
             {needsApproval
-              ? `You don't have edit access, so this sends a clone request to ${sourceName}'s owner.`
-              : 'Creates your own copy of this agent that you can customise.'}
+              ? `This sends a clone request to ${sourceName}'s owner or an admin. A clone copies its prompt and skills only.`
+              : 'Creates your own copy of its prompt and skills. Set up its tools and connect your own integrations.'}
           </p>
         </div>
 

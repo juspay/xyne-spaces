@@ -14,7 +14,6 @@ import { USER_PREFERENCE_NOTIFICATION_DEFAULTS } from '@/constants/userPreferenc
 import { OrgRole,
   AuthProvider,
   ProjectType,
-  UserStatus,
   WorkspaceRole,
   ChannelRole, WorkspaceJoinRequestStatus } from '@xyne/shared';
 import { aiProvisioningService } from '@/services/aiProvisioningService';
@@ -26,7 +25,11 @@ import { createId } from '@paralleldrive/cuid2';
 import { getEncryptionProvider } from '@/services/encryption';
 import { createOrganizationWithUserTx } from '@/bypassAcl/transactions/userService';
 import type { Db, DbUser } from '@/database/db';
-import { asSystem } from '@/bypassAcl/base';
+import {
+  migrateUserProviderIdAcrossWorkspaces,
+  emailHasOnlyRemovedUserRows,
+  createOrganizationWithUserAsSystem,
+} from '@/bypassAcl/serviceLayerServices';
 
 interface OAuthUserData {
   provider: AuthProvider;
@@ -140,26 +143,7 @@ export class UserService {
       return 0;
     }
     try {
-      return await asSystem(
-        ['User'],
-        "microsoft login: move the email's user rows to the verified provider id, across the email's workspaces",
-        async () => {
-          const result = await this.prisma.user.updateMany({
-            where: {
-              email: { equals: email, mode: 'insensitive' },
-              authProvider,
-              providerUserId: oldProviderUserId,
-            },
-            data: { providerUserId: newProviderUserId },
-          });
-          if (result.count > 0) {
-            logger.info(
-              `[migrateProviderUserId] Migrated ${result.count} ${authProvider} row(s) for ${email} to new providerUserId`,
-            );
-          }
-          return result.count;
-        },
-      );
+      return await migrateUserProviderIdAcrossWorkspaces(email, authProvider, oldProviderUserId, newProviderUserId);
     } catch (error) {
       logger.error('Error migrating providerUserId:', error);
       throw new Error('Failed to migrate providerUserId');
@@ -546,27 +530,7 @@ export class UserService {
   async userExistsButNoActiveWorkspaces(email: string): Promise<boolean> {
     try {
       // Runs before login, when the email has no active workspace: the check is across every workspace.
-      return await asSystem(
-        ['User'],
-        'login with no active workspace: does this email have user rows that were all removed',
-        async () => {
-          const userCount = await this.prisma.user.count({
-            where: {
-              email: { equals: email, mode: 'insensitive' },
-            },
-          });
-
-          const activeCount = await this.prisma.user.count({
-            where: {
-              email: { equals: email, mode: 'insensitive' },
-              status: UserStatus.ACTIVE,
-              leftAt: null,
-            },
-          });
-
-          return userCount > 0 && activeCount === 0;
-        },
-      );
+      return await emailHasOnlyRemovedUserRows(email);
     } catch (error) {
       logger.error('Error checking user workspace status:', error);
       return false;
@@ -764,14 +728,10 @@ export class UserService {
     workspaceName: string,
     authProvider: string = 'GOOGLE'
   ): Promise<{ organization: any; workspace: any; workspaceUser: DbUser; isNewUser: boolean }> {
-    return await asSystem(
-      ['Organization', 'OrganizationDomain', 'Workspace', 'WorkspaceOrganization', 'OrgMember', 'OrgMemberCredential', 'User', 'Project', 'Channel', 'ChannelParticipant'],
-      'signup create-org: new org, workspace and owner before login; name, domain and membership checks are cross-org',
-      async () => await this.createOrganizationWithUserInScope(userData, orgName, workspaceName, authProvider),
-    );
+    return await createOrganizationWithUserAsSystem(userData, orgName, workspaceName, authProvider);
   }
 
-  private async createOrganizationWithUserInScope(
+  async createOrganizationWithUserInScope(
     userData: {
       providerUserId: string;
       email: string;

@@ -6,17 +6,14 @@
  * desk: every account on it uses them, and they are changed for all of them at once (POST app-keys).
  * Keys are validated before the redirect and encrypted before they reach Redis or the database.
  */
-import { Prisma } from '@prisma/client';
 import { ChannelType } from '@xyne/shared';
 import { api } from '@xyne/spec';
 import { db } from '@/database/client';
-import { addMetaSourcesToChannelTx, createMetaDeskTx } from '@/bypassAcl/transactions/metaDesk';
-import { decrypt, encrypt } from '@/services/encryptionService';
-import { getBackendUrl, getFrontendUrl, type UrlRequest } from '@/utils/publicUrls';
+import { encrypt } from '@/services/encryptionService';
+import { getBackendUrl, type UrlRequest } from '@/utils/publicUrls';
 import { logger } from '@/utils/logger';
-import { buildSupportPath, postOAuthRedirect } from '@/integrations/routes/urlHelpers';
 import { ExternalSourcePlatform } from '@/integrations/core/types';
-import { XApiError, isXCreditsDepleted, isXNetworkError, xApiClient } from '@/integrations/adapters/social-media/x/client';
+import { XApiError, isXNetworkError, xApiClient } from '@/integrations/adapters/social-media/x/client';
 import {
   XConnectError,
   buildXAuthorizeUrl,
@@ -39,28 +36,14 @@ import type { XAppCredentials, XCredentials } from '@/integrations/adapters/soci
 import { authorizeSocialMediaManager } from '@/integrations/routes/social-media/access';
 import { oauthDeskStartSchema, parseOAuthPlatform, validateOAuthDeskSetup } from '@/integrations/routes/social-media/deskSetup';
 import { z } from 'zod';
-import { ContractError, type ControllerFn, controller, redirect } from '@/framework/api';
-import { inWorkspace } from '@/bypassAcl/base';
+import { ContractError, controller } from '@/framework/api';
+import { handleXOAuthCallbackInStateWorkspace } from '@/bypassAcl/apiRouteServices';
+
 
 const TAG = '[XRoutes]';
 
 /** The tenant must add this exact URL (no trailing slash) to their X app's callback URLs. */
 const xCallbackUri = (req: UrlRequest) => `${getBackendUrl(req)}/api/integrations/social-media/x/oauth/callback`;
-
-const xSourceName = (xUserId: string) => `x-${xUserId}`;
-
-function redirectToDesk(
-  req: UrlRequest,
-  params: { workspaceId?: string; channelId?: string; platform?: 'web' | 'electron'; error?: string },
-) {
-  const query = new URLSearchParams(
-    params.error
-      ? { socialMediaError: params.error, socialMediaProvider: 'x' }
-      : { socialMediaOAuth: 'success', socialMediaProvider: 'x' },
-  );
-  const path = buildSupportPath(params.workspaceId, params.channelId, query);
-  return redirect(postOAuthRedirect(getFrontendUrl(req), path, params.platform ?? 'web'));
-}
 
 /** Validates the keys; throws the 400 (with a code) when X rejects them, or the 502 when X is unreachable. */
 async function validateKeys(app: XAppCredentials): Promise<void> {
@@ -340,150 +323,7 @@ export const xAccountReconnect = controller(api.integrations.socialMedia.xAccoun
 });
 
 // GET /x/oauth/callback — X redirects here after the brand account authorizes the tenant's app.
-const xOAuthCallbackInScope: ControllerFn<typeof api.integrations.socialMedia.xOAuthCallback, Record<never, never>> = async (input) => {
-  const stateKey = typeof input.query.state === 'string' ? input.query.state : '';
-  const code = typeof input.query.code === 'string' ? input.query.code : '';
-  const errorParam = typeof input.query.error === 'string' ? input.query.error : '';
-
-  const state = await xOAuthStateService.consume(stateKey);
-  if (!state) {
-    return redirectToDesk(input, { error: 'x_invalid_state' });
-  }
-  const back = { workspaceId: state.workspaceId, channelId: state.channelId, platform: state.platform };
-
-  // CSRF guard: a session user, when present, must be the one who started the flow.
-  if (input.user && input.user.id !== state.userId) {
-    logger.warn(`${TAG} Callback rejected — session user does not match state initiator`);
-    return redirectToDesk(input, { ...back, error: 'x_auth_denied' });
-  }
-  if (errorParam || !code) {
-    logger.warn(`${TAG} X authorization not completed`, { error: errorParam || 'missing_code' });
-    return redirectToDesk(input, { ...back, error: errorParam === 'access_denied' ? 'x_auth_denied' : 'x_connection_failed' });
-  }
-
-  try {
-    const initiatingUser = await db.user.findFirst({
-      where: { id: state.userId, workspaceId: state.workspaceId, leftAt: null },
-      select: { id: true },
-    });
-    if (!initiatingUser) {
-      return redirectToDesk(input, { ...back, error: 'x_user_removed' });
-    }
-
-    const stateApp = JSON.parse(decrypt(state.encryptedApp)) as XAppCredentials;
-    // The desk's keys may have been replaced while the user was on X: never bring the old ones back.
-    const app = state.channelId ? ((await loadDeskApp(state.channelId, state.workspaceId)) ?? stateApp) : stateApp;
-    if (app.clientId !== stateApp.clientId) {
-      return redirectToDesk(input, { ...back, error: 'x_invalid_state' }); // authorized for another app: start again
-    }
-    const creds = await xConnectionService.completeAuthorization(app, code, state.redirectUri, state.codeVerifier);
-
-    if (state.mode === 'reconnect' && state.expectedXUserId !== creds.xUserId) {
-      logger.warn(`${TAG} Reconnect rejected — different X account`, { expected: state.expectedXUserId, got: creds.xUserId });
-      return redirectToDesk(input, { ...back, error: 'x_account_mismatch' });
-    }
-    if (state.mode !== 'reconnect') {
-      // Same workspace, or (the source name is globally unique) another workspace. Checked before
-      // subscribing, so an account owned elsewhere never gets subscriptions on this app.
-      const existing = await db.externalSource.findFirst({
-        where: {
-          OR: [
-            { workspaceId: state.workspaceId, sourceType: ExternalSourcePlatform.X, externalIdentifier: creds.xUserId },
-            { name: xSourceName(creds.xUserId) },
-          ],
-        },
-        select: { id: true },
-      });
-      if (existing) {
-        return redirectToDesk(input, { ...back, error: 'x_account_already_connected' });
-      }
-    }
-
-    await xConnectionService.ensureSubscriptions(creds);
-
-    const encryptedCredentials = encrypt(JSON.stringify(creds satisfies XCredentials));
-    const xSource = {
-      name: xSourceName(creds.xUserId),
-      displayName: creds.username,
-      externalIdentifier: creds.xUserId,
-      encryptedCredentials,
-    };
-
-    if (state.mode === 'reconnect' && state.sourceId) {
-      const target = await db.externalSource.findFirst({
-        where: { id: state.sourceId, workspaceId: state.workspaceId, sourceType: ExternalSourcePlatform.X },
-        select: { id: true },
-      });
-      if (!target) {
-        return redirectToDesk(input, { ...back, error: 'x_connection_failed' });
-      }
-      let previousApp: XAppCredentials | undefined;
-      // Under the credentials lock, on a fresh read: keep the XChat keys (they belong to the account,
-      // not the app; a disconnect already deleted them), and never race a token refresh.
-      await replaceXCredentials(target.id, (previous) => {
-        previousApp = previous?.app;
-        return { ...creds, ...(previous?.xchat?.keys && { xchat: previous.xchat }) };
-      });
-      await db.externalSource.update({
-        where: { id: target.id },
-        data: { displayName: creds.username, isActive: true },
-      });
-      xchatService.forget(target.id);
-      // Reconnected with a different app: the old app would keep delivering (and billing) events.
-      if (previousApp && previousApp.clientId !== creds.app.clientId) {
-        await xApiClient
-          .removeXyneSubscriptions(previousApp, creds.xUserId)
-          .catch((error: unknown) =>
-            logger.warn(`${TAG} Could not remove old app's subscriptions after reconnect`, { sourceId: target.id, error: String(error) }),
-          );
-      }
-      return redirectToDesk(input, back);
-    }
-    if (state.mode === 'add-account' && state.channelId) {
-      await addMetaSourcesToChannelTx(
-        state.channelId,
-        state.workspaceId,
-        state.userId,
-        state.boardId,
-        ExternalSourcePlatform.X,
-        [xSource],
-      );
-      return redirectToDesk(input, back);
-    }
-
-    const result = await createMetaDeskTx(state, ExternalSourcePlatform.X, [xSource], new Date());
-    return redirectToDesk(input, { ...back, channelId: result.channelId });
-  } catch (error) {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-      // ExternalSource.name (`x-<userId>`) is globally unique: connected in another workspace.
-      return redirectToDesk(input, { ...back, error: 'x_account_already_connected' });
-    }
-    if (error instanceof XConnectError) {
-      return redirectToDesk(input, { ...back, error: error.code });
-    }
-    if (isXCreditsDepleted(error)) {
-      return redirectToDesk(input, { ...back, error: 'x_no_credits' });
-    }
-    if (isXNetworkError(error)) {
-      logger.error(`${TAG} X unreachable during callback`, { host: error.host, reason: error.reason });
-      return redirectToDesk(input, { ...back, error: 'x_unreachable' });
-    }
-    logger.error(`${TAG} X callback failed`, { error: String(error) });
-    return redirectToDesk(input, { ...back, error: 'x_connection_failed' });
-  }
-};
-
-/** Runs the callback in the workspace, and as the user, that started it (both stored in the OAuth state). */
-export const xOAuthCallback = controller(api.integrations.socialMedia.xOAuthCallback, async (input, reply) => {
-  const stateKey = typeof input.query.state === 'string' ? input.query.state : '';
-  const state = stateKey ? await xOAuthStateService.peek(stateKey) : null;
-  return inWorkspace(
-    ['ExternalSource', 'Channel', 'ChannelParticipant', 'User'],
-    'x oauth callback: connect the account, in the workspace that started it',
-    state ? { userId: state.userId, workspaceId: state.workspaceId } : null,
-    async () => await xOAuthCallbackInScope(input, reply),
-  );
-});
+export const xOAuthCallback = controller(api.integrations.socialMedia.xOAuthCallback, async (input) => await handleXOAuthCallbackInStateWorkspace(input));
 
 /**
  * Stops X delivery for a source, revokes and blanks its tokens and deletes its XChat keys (app keys

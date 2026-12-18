@@ -1,8 +1,7 @@
 import Bull from 'bull';
 import { logger } from '@/utils/logger';
 import { redisService } from '@/services/redisService';
-import { callRecordingService } from '@/services/callRecordingService';
-import { forEachWorkspace } from '@/bypassAcl/tenantUtils';
+import { sweepRecorderJobsAcrossWorkspaces } from '@/bypassAcl/queueServices';
 
 const TAG = '[RECORDER-SWEEP]';
 const JOB_NAME = 'recorder-sweep';
@@ -21,12 +20,7 @@ class RecorderSweepQueue {
 
       // One workspace at a time, each pass inside that workspace's scope.
       this.queue.process(JOB_NAME, async () => {
-        await forEachWorkspace(
-          ['CallRecording', 'Call'],
-          'recorder sweep: settle recordings stuck waiting for a recorder, one workspace at a time',
-          'recorder-sweep-queue',
-          async () => await callRecordingService.sweepRecorderJobs(),
-        );
+        await sweepRecorderJobsAcrossWorkspaces();
       });
       this.queue.on('failed', (job, error) => logger.error(`${TAG} pass ${job.id} failed:`, error));
       this.queue.on('error', (error) => logger.error(`${TAG} queue error:`, error));

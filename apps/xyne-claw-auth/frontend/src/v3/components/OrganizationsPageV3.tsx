@@ -19,7 +19,8 @@ import { Badge } from "./ui/Badge";
 import { ConfirmDialog } from "./ui/ConfirmDialog";
 import { useSnackbar } from "./ui/Snackbar";
 import { SurfacesCard } from "./SurfacesCard";
-import { MessagingChannelsCard } from "./MessagingChannelsCard";
+// Disabled: WhatsApp is off.
+// import { MessagingChannelsCard } from "./MessagingChannelsCard";
 
 import {
   listOrganizations,
@@ -301,7 +302,8 @@ export function OrganizationsPageV3({ userId }: { userId: string }) {
               {canManage && (
                 <>
                   <SurfacesCard userId={userId} org={org} />
-                  <MessagingChannelsCard userId={userId} scope="org" orgId={org.id} />
+                  {/* Disabled: WhatsApp is off.
+                  <MessagingChannelsCard userId={userId} scope="org" orgId={org.id} /> */}
                 </>
               )}
             </>

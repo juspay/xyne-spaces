@@ -1,9 +1,8 @@
 import Bull from 'bull';
 import { logger } from '@/utils/logger';
 import { redisService } from '@/services/redisService';
-import { repositories } from '@/database/repositories';
 import { processTranscriptReadyInCallWorkspace } from '@/bypassAcl/workspace/transcriptionAgent';
-import { asService } from '@/bypassAcl/base';
+import { findCallByExternalIdInWorkspace } from '@/bypassAcl/queueServices';
 import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 import { db } from '@/database/client';
 
@@ -115,13 +114,7 @@ export async function processTranscriptReady({ callId, hasTranscript }: Transcri
   // Read in the call's own workspace (externalId is unique); a call that is gone is skipped.
   const workspaceId = await resolveWorkspaceIdFromModel(db, 'call', { externalId: callId }).catch(() => null);
   const call = workspaceId
-    ? await asService(
-        ['Call'],
-        'transcript ready: read the call, in its workspace',
-        'transcript-ready-queue',
-        workspaceId,
-        async () => await repositories.calls.findByExternalId(callId),
-      )
+    ? await findCallByExternalIdInWorkspace(callId, workspaceId)
     : null;
   if (!call) {
     logger.warn(`${TAG} skipped | call_id=${callId}, reason=call_not_found`);

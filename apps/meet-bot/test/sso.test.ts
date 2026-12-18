@@ -111,6 +111,24 @@ describe("checkRequestIsOurs", () => {
   it("refuses anything that isn't Google, pinned or not", () => {
     expect(() => checkRequestIsOurs({ ...request, acsUrl: "https://evil.example/acs" }, {})).toThrow(/not Google/);
   });
+
+  it("names no URL or ID when it refuses (its messages are logged)", () => {
+    const refusals = [
+      { ...request, acsUrl: "https://evil.example/acs" },
+      { ...request, acsUrl: "https://accounts.google.com/samlrp/other/acs" },
+      { ...request, issuer: "https://accounts.google.com/samlrp/other" },
+    ];
+    for (const refused of refusals) {
+      let message = "";
+      try {
+        checkRequestIsOurs(refused, pinned);
+      } catch (error) {
+        message = (error as Error).message;
+      }
+      expect(message).toMatch(/^refusing/);
+      expect(message).not.toMatch(/https?:|samlrp/);
+    }
+  });
 });
 
 describe.skipIf(!hasOpenssl())("buildSamlResponse", () => {
