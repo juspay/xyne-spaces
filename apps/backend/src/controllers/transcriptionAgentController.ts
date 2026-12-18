@@ -205,7 +205,7 @@ class TranscriptionAgentController {
       // Xyne Colleague stores no transcript, and the grant is for the transcription agent's key
       // (role transcription), which the colleague's own key could not open: it gets none.
       let transcriptKey: CallStorageKey | undefined;
-      // The audio pool also gets the speech-to-text vendor's URL and key, sealed for the egress proxy.
+      // The audio pool also gets the speech-to-text vendor's URL and config, sealed for the egress proxy.
       let sttTarget: string | undefined;
       if (config.internal.transcriptSealingEnabled && !isVoiceAgent) {
         if (!transitKeyVersion) {

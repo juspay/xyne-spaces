@@ -187,7 +187,7 @@ export type SealEventTarget =
    */
   | { type: 'ai-call'; path: string; baseUrl?: string; apiKey?: string; timeoutSecs?: number }
   /**
-   * A call's speech to text: the encryption service's `STT_TARGET` (URL and key), for the audio pool's
+   * A call's speech to text: the encryption service's `STT_TARGET` (Google), for the audio pool's
    * key `audioKeyVersion`, which sends it to the egress proxy with each utterance.
    */
   | { type: 'stt'; callId: string; audioKeyVersion: number }

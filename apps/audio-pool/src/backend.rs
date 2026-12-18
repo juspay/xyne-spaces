@@ -18,7 +18,7 @@ pub struct CallKeys {
     pub grant: String,
     pub wrapped_key: String,
     pub grant_version: u32,
-    /// The speech-to-text vendor's URL and key, sealed for the gateway.
+    /// The speech-to-text vendor's URL and config, sealed for the gateway.
     pub stt_target: String,
 }
 

@@ -1,5 +1,5 @@
 //! Speech to text through the egress gateway, the only service that may reach a vendor. The
-//! session's `sttTarget` holds the vendor's URL and key, sealed for the gateway; each utterance goes
+//! session's `sttTarget` holds the vendor's URL and config, sealed for the gateway; each utterance goes
 //! beside it, encrypted for the gateway, and the text comes back encrypted for the pool.
 
 use crate::crypto::{Transit, b64, open, seal, unb64};

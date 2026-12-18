@@ -7,7 +7,7 @@ encrypted, and keeps the transcript sealed in the bucket. **It has no internet**
 text goes through the gateway (`transit-proxy` egress, `POST /deliver`), which never sees a call key.
 
 ```
-call-receiver ──encrypted frames──► audio-pool ──sealed utterance──► gateway ──► Deepgram
+call-receiver ──encrypted frames──► audio-pool ──sealed utterance──► gateway ──► Google STT
                                        │   ◄──────── sealed text ─────────┘
                                        ├─► backend: call key + transcript key, transcript-ready
                                        └─► bucket: transcriptions/<call>.sealed (XEF1)
@@ -17,7 +17,7 @@ call-receiver ──encrypted frames──► audio-pool ──sealed utterance�
   encryption service gives the call key and the transcript key grant to the `audio` transit role
   only (`PROXY_AUDIO_CLIENT_KEYS`). The session key is derived from the pool's transit key, the
   same on every pod, so a call can move between pods.
-- **Speech to text.** As for call AI, the vendor's URL and key live in the encryption service
+- **Speech to text.** As for call AI, the vendor's URL and config live in the encryption service
   (`STT_TARGET`). The session brings them sealed for the gateway (`sttTarget`); the pool sends that
   with each utterance, which it encrypts for the gateway, and only the pool can open the text.
 - **Transcript.** Same object, format and stats as the transcription agent (`sealed.py`), so the
