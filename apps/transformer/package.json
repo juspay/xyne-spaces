@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@google-cloud/kms": "6.3.0",
     "@xyne/file-extract": "workspace:*",
     "@xyne/spec": "workspace:*",
     "@xyne/transform": "workspace:*"
