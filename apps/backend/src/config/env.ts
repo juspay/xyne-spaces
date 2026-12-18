@@ -293,6 +293,7 @@ const envSchema = Joi.object({
   // "<version>:<base64 uncompressed P-256 point>", comma separated.
   CALL_RECORDING_PROXY_SERVER_KEYS: Joi.string().allow('').default(''),
   CALL_RECORDING_RETENTION_DAYS: Joi.number().integer().min(0).default(0).max(365),
+  CALL_RECORDING_ENGINE: Joi.string().valid('egress', 'recorder').default('egress'),
   SCREEN_RECORDING_RETENTION_DAYS: Joi.number().integer().min(0).default(30),
   FCM_PROJECT_ID: Joi.string().allow('').default(''),
   FCM_SERVICE_ACCOUNT_BASE64: Joi.string().allow('').default(''),
@@ -1237,6 +1238,7 @@ export const config = {
     segmentEncryption: envVars.CALL_RECORDING_SEGMENT_ENCRYPTION as boolean,
     stitchClientKey: envVars.CALL_RECORDING_STITCH_CLIENT_KEY as string,
     proxyServerKeys: envVars.CALL_RECORDING_PROXY_SERVER_KEYS as string,
+    engine: envVars.CALL_RECORDING_ENGINE as 'egress' | 'recorder',
   },
   screenRecording: {
     retentionDays: envVars.SCREEN_RECORDING_RETENTION_DAYS,
