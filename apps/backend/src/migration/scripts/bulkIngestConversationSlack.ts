@@ -32,7 +32,7 @@ export {};
 // import { composeSafe } from '@/services/encryption/unreadableBuilder';
 // import { createId } from '@paralleldrive/cuid2';
 // import { replaceCustomEmojiShortcodesWithImg } from '@/utils/customEmojiUtils';
-// import { isSupportedMimeType } from '@/services/fileProcessor';
+// import { isSupportedMimeType } from '@xyne/transform/file-processor';
 // import { fileSchema, SubApp } from '@/vespa/src/types';
 // import { UserRepository } from '../../database/repositories/users';
 // import { MessageRepository } from '../../database/repositories/messageRepository';

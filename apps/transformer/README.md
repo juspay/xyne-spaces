@@ -1,7 +1,8 @@
 # transformer
 
 Runs `@xyne/transform` on plaintext the encryption service (enc-rust) just decrypted: facts
-(`POST /extract-batch`) and composed values (`POST /compose-batch`). It also extracts a decrypted
+(`POST /extract-batch`), composed values (`POST /compose-batch`) and file transforms (`POST
+/transform-file`: the file's plaintext streamed as the body, `x-transform` / `x-transform-inputs`). It also extracts a decrypted
 file's text chunks for indexing (`POST /extract-file`: the bytes as the body, `x-file-name` (base64),
 `x-mime-type`, `x-extract-profile: text` for plain-text chunking) with `@xyne/file-extract`: PDF text,
 Word, PowerPoint, spreadsheets and plain text only, no OCR (Docling, Gemini) or legacy Office

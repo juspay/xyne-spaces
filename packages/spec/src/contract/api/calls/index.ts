@@ -1,4 +1,5 @@
 import { route } from '../../../core/api-route.js';
+import { unreadableFile } from '../../../core/unreadable-file.js';
 import { z } from 'zod';
 import { callsAdmin } from './admin/index.js';
 import { backgrounds } from './backgrounds/index.js';
@@ -94,6 +95,7 @@ export const calls = route('/calls', {
         pageOrder: z.unknown().optional(),
         width: z.unknown().optional(),
         height: z.unknown().optional(),
+        file: unreadableFile(),
       })
       .optional(),
     response: z.object({

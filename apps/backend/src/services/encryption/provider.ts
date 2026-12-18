@@ -23,7 +23,6 @@ import type {
   CanvasIndexChunksInput,
   CanvasIndexChunksResult,
   OpenFileChunksInput,
-  OpenPlaintextFileChunksInput,
   ProvisionEntityInput,
   ProvisionEntityResult,
   SealEventInput,
@@ -220,9 +219,6 @@ const provider: EncryptionProvider = {
     return unsupported('openFileChunksForTransit');
   },
 
-  async decryptFileChunks(_input: OpenPlaintextFileChunksInput): Promise<FileChunksResult> {
-    return unsupported('decryptFileChunks');
-  },
 
   async extractFile(_input: ExtractFileInput): Promise<ExtractFileResult> {
     return unsupported('extractFile');

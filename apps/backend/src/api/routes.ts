@@ -93,7 +93,7 @@ import {
   clawCanvasLabels,
   clawCanvasLabelSuggestions,
   clawCanvasMentions,
-  clawCanvasUpload,
+  // clawCanvasUpload,
   clawChannelInfo,
   clawCollectionItems,
   clawConversationByMessage,
@@ -673,7 +673,7 @@ import {
   toggleReaction,
   totalCallsDuration,
   trace,
-  transcribe,
+  // transcribe,
   transcribeCallRecording,
   ticketCreate,
   ticketUpdate,
@@ -1690,7 +1690,7 @@ export const routes = implement(api, {
       vespaDoc: collectionController.getFileVespaDocument,
       downloadFolder: collectionController.downloadFolder,
       versions: {
-        upload: collectionController.uploadNewVersion,
+        // upload: collectionController.uploadNewVersion,
         list: collectionController.getItemVersions,
         restore: collectionController.restoreItemVersion,
         download: collectionController.downloadItemVersion,
@@ -1807,9 +1807,9 @@ export const routes = implement(api, {
     download: attachmentController.downloadAttachment,
     thumbnail: attachmentController.downloadThumbnail,
   },
-  voiceInput: {
-    transcribe,
-  },
+  // voiceInput: {
+  //   transcribe,
+  // },
   tts: {
     voices: ttsVoices,
     synthesize: ttsSynthesize,
@@ -2074,7 +2074,7 @@ export const routes = implement(api, {
       list: clawCanvases,
       count: clawCanvasCount,
       create: clawCreateCanvas,
-      upload: clawCanvasUpload,
+      // upload: clawCanvasUpload,
       labelSuggestions: clawCanvasLabelSuggestions,
       labels: clawCanvasLabels,
       addLabels: clawAddCanvasLabels,

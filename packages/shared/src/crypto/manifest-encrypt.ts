@@ -76,23 +76,30 @@ export async function encryptBodyWithRule(
   return { body: result, unknownKeys };
 }
 
+/** Encrypts one file of a multipart field into its transit container (same name and type). */
+export type FileEncryptor = (file: File, fieldName: string) => Promise<File>;
+
 /**
- * FormData counterpart of encryptBodyWithRule; mutates `formData` with `set`. File/Blob
- * entries are never touched and are not reported as unknown (they are file parts, not
- * body fields). A `skipTransform` REQUEST rule leaves `formData` untouched.
+ * FormData counterpart of encryptBodyWithRule; mutates `formData`. Text entries are encrypted
+ * with `encrypt`; file entries of a field the rule encrypts (every field a `plaintextFields` rule
+ * does not list) are replaced by `encryptFile`'s container, in place, when it is given. File
+ * entries are not reported as unknown. A `skipTransform` REQUEST rule leaves `formData` untouched.
  */
 export async function encryptFormDataWithRule(
   formData: FormData,
   rule: ClientManifestRule,
   encrypt: FieldEncryptor,
+  encryptFile?: FileEncryptor,
 ): Promise<{ unknownKeys: string[] }> {
   if (ruleSkipsTransform(rule)) return { unknownKeys: [] };
   const unknownKeys: string[] = [];
 
   // Snapshot first: `set` while iterating would reorder entries.
   const entries: Array<[string, string]> = [];
+  const all: Array<[string, FormDataEntryValue]> = [];
   formData.forEach((value, key) => {
     if (typeof value === 'string') entries.push([key, value]);
+    all.push([key, value]);
   });
 
   for (const [key, value] of entries) {
@@ -103,6 +110,24 @@ export async function encryptFormDataWithRule(
     }
     if (encrypted && value.length > 0) {
       formData.set(key, await encrypt(value, key));
+    }
+  }
+
+  // A field may hold several files (`files`), so they are replaced in place: every entry is
+  // appended again in its order, the text ones as encrypted above.
+  if (encryptFile && all.some(([key, value]) => typeof value !== 'string' && clientEncryptsField(rule, key))) {
+    const texts = new Map<string, FormDataEntryValue[]>();
+    for (const key of new Set(all.map(([key]) => key))) {
+      texts.set(key, formData.getAll(key).filter((value) => typeof value === 'string'));
+      formData.delete(key);
+    }
+    for (const [key, value] of all) {
+      if (typeof value === 'string') {
+        const next = texts.get(key)?.shift();
+        if (next !== undefined) formData.append(key, next);
+      } else {
+        formData.append(key, clientEncryptsField(rule, key) ? await encryptFile(value, key) : value);
+      }
     }
   }
 

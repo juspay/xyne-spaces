@@ -17,6 +17,7 @@ import traceback
 
 from aiohttp import web
 from config import Config, get_logger
+from infra.agent_transit import FILE_CONTAINER_MAGIC, AgentTransitError, agent_transit
 
 logger = get_logger(__name__)
 
@@ -63,13 +64,27 @@ async def embed_voice(request):
         elif "webm" in content_type:
             suffix = ".webm"
 
+        audio = bytearray()
+        while True:
+            chunk = await field.read_chunk(65536)
+            if not chunk:
+                break
+            audio += chunk
+        if audio[: len(FILE_CONTAINER_MAGIC)] == FILE_CONTAINER_MAGIC:
+            # Encrypted to this agent's key by the encryption service; the backend only relayed it.
+            transit = agent_transit()
+            if transit is None:
+                logger.error("[embed_voice] Encrypted audio but no agent transit key is configured")
+                return web.json_response({"error": "Agent transit key not configured"}, status=503)
+            try:
+                audio = transit.open_file_container(bytes(audio))
+            except AgentTransitError as e:
+                logger.warning(f"[embed_voice] Encrypted audio did not open: {e}")
+                return web.json_response({"error": "Encrypted audio could not be opened"}, status=400)
+
         with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
             tmp_path = tmp.name
-            while True:
-                chunk = await field.read_chunk(65536)
-                if not chunk:
-                    break
-                tmp.write(chunk)
+            tmp.write(audio)
 
         container = av.open(tmp_path)
         resampler = av.AudioResampler(format="fltp", layout="mono", rate=16000)

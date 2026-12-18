@@ -1,6 +1,9 @@
 import type { UnreadableString } from '@xyne/spec';
 import { toDisplayFilename } from '@/utils/filename';
 import { storageService, getStorageService } from './storage/index';
+import { SafeStorageService } from './storage/safeStorageService';
+import { isEgressGatewayOn } from './encryption/egress';
+import type { MailAttachmentContent } from './email/unreadableMail';
 import { decryptStream } from '../migration/self-serve/migrationCrypto';
 import { logger } from '../utils/logger';
 import { ExternalSourceRepository } from '../database/repositories/externalSourceRepository';
@@ -157,6 +160,17 @@ function parseStorageUri(uri: string): { bucket?: string; key: string } {
   const m = /^[a-z0-9]+:\/\/([^/]+)\/(.+)$/i.exec(uri);
   return m ? { bucket: m[1], key: m[2] } : { key: uri };
 }
+
+type OutboundAttachments<C> = {
+  attachments: Array<{
+    /** A staged row's name is sealed (MessageAttachment.originalFilename); it goes into the mail as it is. */
+    name: string | UnreadableString;
+    contentType: string;
+    content: C;
+    attachmentId?: string;
+  }>;
+  stagedRowIds: string[];
+};
 
 export class ExternalAttachmentService {
   private static readonly DEFAULT_MAX_FILE_SIZE = 800 * 1024 * 1024; // 800MB
@@ -420,22 +434,25 @@ export class ExternalAttachmentService {
   async prepareOutboundAttachments(params: {
     attachmentIds?: string[];
     fileAttachments?: Array<{ name: string; contentType: string; content: Buffer | string }>;
-  }): Promise<{
-    attachments: Array<{
-      /** A staged row's name is sealed (MessageAttachment.originalFilename); it goes into the mail as it is. */
-      name: string | UnreadableString;
-      contentType: string;
-      content: Buffer | string;
-      attachmentId?: string;
-    }>;
-    stagedRowIds: string[];
-  }> {
+    /** Set `stored: false` when the caller needs the bytes (Slack upload): no `storedFile` content. Default: by reference while the egress gateway is on. */
+    stored?: true;
+  }): Promise<OutboundAttachments<MailAttachmentContent>>;
+  async prepareOutboundAttachments(params: {
+    attachmentIds?: string[];
+    fileAttachments?: Array<{ name: string; contentType: string; content: Buffer | string }>;
+    stored: false;
+  }): Promise<OutboundAttachments<Buffer | string>>;
+  async prepareOutboundAttachments(params: {
+    attachmentIds?: string[];
+    fileAttachments?: Array<{ name: string; contentType: string; content: Buffer | string }>;
+    stored?: boolean;
+  }): Promise<OutboundAttachments<MailAttachmentContent>> {
     const ids = params.attachmentIds ?? [];
     const stagedRowIds: string[] = [];
     let stagedAttachments: Array<{
       name: UnreadableString;
       contentType: string;
-      content: Buffer;
+      content: MailAttachmentContent;
       attachmentId: string;
     }> = [];
 
@@ -445,7 +462,15 @@ export class ExternalAttachmentService {
         ids.map(async id => {
           const row = await repositories.messageAttachments.findById(id);
           if (!row) return null;
-          const content = await storageService.getFileBuffer(row.url);
+          // An encrypted file goes by reference while the egress gateway is on: its seal opens it
+          // (sealedMail: storedFile), so the backend never reads it. Otherwise its bytes, as before.
+          const layout =
+            params.stored !== false && isEgressGatewayOn() && storageService instanceof SafeStorageService
+              ? await storageService.encryptedLayout(row.url)
+              : null;
+          const content: MailAttachmentContent = layout
+            ? { storedFile: { path: row.url, size: layout.plaintextSize } }
+            : await storageService.getFileBuffer(row.url);
           return {
             row,
             attachment: {

@@ -1,10 +1,10 @@
 // The transformer: runs `runExtractors` (facts) and `runComposeTemplate` (values the backend stores
-// but cannot build) from @xyne/transform on plaintext the encryption service has just decrypted
+// but cannot build) and `runFileTransform` (a file's plaintext, streamed) from @xyne/transform on plaintext the encryption service has just decrypted
 // (its TRANSFORMER_URL), and extracts a decrypted file's text chunks for indexing (@xyne/file-extract:
 // the pure parsers only, no OCR). No DB, no outbound calls, no persistence, and request text is never logged.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { timingSafeEqual, createHash } from 'node:crypto';
-import { runComposeTemplate, runExtractors } from '@xyne/transform';
+import { FileTransformRejected, runComposeTemplate, runExtractors, runFileTransform } from '@xyne/transform';
 import { EXTRACTORS, isComposeTemplateName, type ExtractorName } from '@xyne/spec';
 import { extractFile } from '@xyne/file-extract';
 
@@ -214,7 +214,59 @@ async function handle(config: TransformerConfig, req: IncomingMessage, res: Serv
     return;
   }
 
+  if (path === '/transform-file' && req.method === 'POST') {
+    await transformFile(req, res);
+    return;
+  }
+
   sendJson(res, 404, { error: 'Not found' });
+}
+
+/** A header's single string value; anything else is absent. */
+function headerString(value: string | string[] | undefined): string | undefined {
+  return typeof value === 'string' ? value : undefined;
+}
+
+/**
+ * POST /transform-file: a file's decrypted plaintext as the raw body (streamed, never held whole),
+ * `x-transform` the transform's name and `x-transform-inputs` its inputs (base64 JSON object).
+ * Answers the transform's JSON, or its bytes under its own Content-Type. A refused transform
+ * (unknown name, bad inputs) is a 400 naming no content.
+ */
+async function transformFile(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const name = headerString(req.headers['x-transform']);
+  if (!name) {
+    badRequest(res, 'x-transform is required');
+    return;
+  }
+  let inputs: Record<string, unknown> = {};
+  const encoded = headerString(req.headers['x-transform-inputs']);
+  if (encoded) {
+    try {
+      const parsed: unknown = JSON.parse(Buffer.from(encoded, 'base64').toString('utf8'));
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error('not an object');
+      inputs = parsed as Record<string, unknown>;
+    } catch {
+      badRequest(res, 'x-transform-inputs must be base64 JSON (an object)');
+      return;
+    }
+  }
+  let answer: Awaited<ReturnType<typeof runFileTransform>>;
+  try {
+    answer = await runFileTransform(name, req as AsyncIterable<Uint8Array>, inputs);
+  } catch (error) {
+    if (error instanceof FileTransformRejected) {
+      badRequest(res, error.message);
+      return;
+    }
+    throw error;
+  }
+  if ('json' in answer) {
+    sendJson(res, 200, answer.json);
+    return;
+  }
+  res.writeHead(200, { 'content-type': answer.contentType, 'content-length': answer.bytes.byteLength });
+  res.end(answer.bytes);
 }
 
 export function createTransformerServer(config: TransformerConfig): Server {

@@ -5,7 +5,7 @@ import { getEncryptionProvider } from '@/services/encryption/provider';
 import { indexesBehindEncryption } from '@/services/encryption/transformForRecipient';
 import { composeIndexValues } from '@/services/encryption/unreadableBuilder';
 import type { CanvasIndexChunksResult, ExtractFileInput } from '@/services/encryption/types';
-import type { ProcessingResult } from '@/services/fileProcessor/types';
+import type { ProcessingResult } from '@xyne/file-extract';
 import { getStorageService } from '@/services/storage';
 import { SafeStorageService } from '@/services/storage/safeStorageService';
 import { logger } from '@/utils/logger';

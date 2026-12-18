@@ -1,4 +1,5 @@
 import { repositories } from '../database/repositories/index';
+import { fileForTranscriptionAgent } from '@/services/encryption/agentFile';
 import { aclService } from './aclService';
 import { getStorageService } from './storage';
 import { Prisma } from '@prisma/client';
@@ -912,7 +913,7 @@ export class UserManagementService {
       }
 
       const form = new FormData();
-      form.append('audio', file.buffer, {
+      form.append('audio', await fileForTranscriptionAgent(file.buffer), {
         filename: file.originalname,
         contentType: file.mimetype,
       });

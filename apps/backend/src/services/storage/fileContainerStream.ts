@@ -1,5 +1,6 @@
 import { PassThrough, type Readable } from 'stream';
 import { FILE_CHUNK_OVERHEAD, hasFileContainerMagic, parseFileHeader, type FileContainerHeader } from '@xyne/shared';
+import { AppError } from '@/middleware/errorHandler';
 import { getEncryptionProvider, type FileChunk, type TransitCaller } from '@/services/encryption';
 
 /** Input bytes per encryption-service call: base64 of it stays well under its 10 MB limit. */
@@ -104,7 +105,7 @@ async function* plaintextChunks(source: Source, chunkSize: number): AsyncGenerat
   }));
   for await (const chunk of chunks) {
     if (chunk.index === 0 && hasFileContainerMagic(chunk.data)) {
-      throw new Error('Upload is an encrypted file container on a route that does not take one');
+      throw new AppError('Upload is an encrypted file container on a field that is plaintext in its contract', 400, 'ENC_CONTRACT_VIOLATION');
     }
     yield chunk;
   }
@@ -196,7 +197,10 @@ export function sealFile(source: Source, options: SealOptions): { stream: Readab
     let sourceHeader: string | undefined;
     let chunks: AsyncGenerator<FileChunk>;
     if (options.caller) {
-      const container = await readContainer(source);
+      // The field is unreadableFile() in its contract: plain bytes are the client's mistake.
+      const container = await readContainer(source).catch(() => {
+        throw new AppError('Upload is plaintext on a field that is encrypted in its contract', 400, 'ENC_CONTRACT_VIOLATION');
+      });
       sourceHeader = Buffer.from(container.header.bytes).toString('base64');
       chunks = container.chunks;
     } else {
@@ -261,18 +265,6 @@ export function reencryptFileForClient(source: Source, options: OpenOptions): Re
   return produce(async (write) => {
     const container = await readContainer(source);
     await writeTransitChunks(write, container.header, container.chunks, options);
-  }, (err) => destroySource(source, err));
-}
-
-/** A stored container (`source`) as its plaintext, for a reader while API client encryption is off. */
-export function decryptFile(source: Source, options: { workspaceId: string }): Readable {
-  return produce(async (write) => {
-    const container = await readContainer(source);
-    const header = Buffer.from(container.header.bytes).toString('base64');
-    for await (const batch of batches(container.chunks)) {
-      const opened = await getEncryptionProvider().decryptFileChunks({ workspaceId: options.workspaceId, header, chunks: batch });
-      for (const chunk of opened.chunks) await write(chunk);
-    }
   }, (err) => destroySource(source, err));
 }
 

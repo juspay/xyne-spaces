@@ -1,4 +1,6 @@
 import { useEffect, useState, type ReactElement } from 'react';
+import { decryptDownloadedFile, hasFileContainerMagic } from '@xyne/shared';
+import { getEncryptionState } from '../../../machines/encryptionMachine';
 import { apiInstance } from '../../../services/clients/apiClient';
 import { logger, Event as LogEvent } from '../../../utils/logger';
 import { FileWarning } from 'lucide-react';
@@ -29,9 +31,16 @@ export default function OfficePreview(props: PreviewerProps): ReactElement {
 
     apiInstance
       .post<ArrayBuffer>('/office-conversion/pdf', form, { responseType: 'arraybuffer' })
-      .then(response => {
+      .then(async response => {
+        const bytes = new Uint8Array(response.data);
+        // An encrypted upload is answered as a transit container; plain answers are drawn as they are.
+        const { keyring } = getEncryptionState();
+        const pdf =
+          keyring && hasFileContainerMagic(bytes)
+            ? await decryptDownloadedFile(bytes, keyring)
+            : bytes;
         if (cancelled) return;
-        setState({ kind: 'ready', pdf: new Uint8Array(response.data) });
+        setState({ kind: 'ready', pdf });
       })
       .catch((error: unknown) => {
         if (cancelled) return;

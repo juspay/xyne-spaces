@@ -1,5 +1,6 @@
 import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
+import { unreadableFile } from '../../../core/unreadable-file.js';
 import { workflows as appWorkflows } from '../apps/workflows/index.js';
 import { workflowAction } from './workflows.js';
 
@@ -366,8 +367,8 @@ export const executions = route('', {
   uploadFiles: {
     method: 'POST',
     path: '/uploads',
-    /** No text fields: the multipart form carries only files; the package route reads none. */
-    body: z.object({}),
+    /** The multipart form carries only files (any field name; `files`), stored sealed: the backend never reads them. */
+    body: z.object({ files: unreadableFile() }),
     response: z.object({ attachments: z.array(attachment) }),
   },
   /**

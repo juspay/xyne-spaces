@@ -1,17 +1,19 @@
+import process from 'node:process'
+import { Buffer } from 'node:buffer'
 import { randomUUID } from 'node:crypto'
 import { promises as fsPromises } from 'node:fs'
 import { spawn } from 'node:child_process'
 import path from 'node:path'
 import { PDFDocument } from 'pdf-lib'
-import { config } from '@/config/env'
-import { logger } from '@/utils/logger'
+import { config } from "../runtime.js";
+import { logger } from "../runtime.js";
 import {
   isAppSyncPdfLibSemaphoreTimeoutError,
   withAppSyncPdfLibPermit,
-} from './pdfLibSemaphore'
-import { DoclingService } from '@/services/fileProcessor/DoclingService'
-import { PdfJsStrategy } from '@/services/fileProcessor/strategies/PdfJsStrategy'
-import type { ProcessingResult, ChunkMetadata } from '@/services/fileProcessor/types'
+} from './pdfLibSemaphore.js'
+import { DoclingService } from '../DoclingService.js'
+import { PdfJsStrategy } from '../strategies/PdfJsStrategy.js'
+import type { ProcessingResult, ChunkMetadata } from '../types.js'
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -334,7 +336,7 @@ export class PdfProcessor {
     const form = new FormData()
     form.append(
       'file',
-      new Blob([buffer as unknown as Uint8Array], { type: 'application/pdf' }),
+      new Blob([buffer as unknown as Uint8Array<ArrayBuffer>], { type: 'application/pdf' }),
       fileName,
     )
     form.append('doc_id', vespaDocId)

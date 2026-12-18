@@ -1,5 +1,6 @@
 import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
+import { unreadableFile } from '../../../core/unreadable-file.js';
 import { claw } from './claw/index.js';
 
 // Email channels (dashboard login; channel members): compose, contact lookups, auto-draft,
@@ -88,7 +89,8 @@ export const email = route('/email', {
     method: 'POST',
     path: '/:conversationId/upload-attachments',
     params: z.object({ conversationId: z.string() }),
-    body: z.object({}),
+    // The files reach the mail only through the egress gateway (sealedMail: storedFile).
+    body: z.object({ files: unreadableFile() }),
     response: uploaded,
   },
   /** Attachments for a new email in a channel (no conversation yet): multipart, up to 10 `files`; no text fields. */
@@ -96,7 +98,7 @@ export const email = route('/email', {
     method: 'POST',
     path: '/channels/:channelId/upload-attachments',
     params: z.object({ channelId: z.string() }),
-    body: z.object({}),
+    body: z.object({ files: unreadableFile() }),
     response: uploaded,
   },
   /**

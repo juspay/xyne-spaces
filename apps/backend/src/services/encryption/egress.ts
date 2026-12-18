@@ -17,7 +17,8 @@
 import { UnreadableString, openForEgress } from '@xyne/spec';
 import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption/provider';
-import type { SealEventTarget } from '@/services/encryption/types';
+import { randomBytes } from 'crypto';
+import type { SealEventTarget, StoredFileRef } from '@/services/encryption/types';
 import { logger } from '@/utils/logger';
 import { recordApiEgress } from '@/services/otel/apiMetrics';
 
@@ -120,6 +121,19 @@ export interface ExternalRequest {
    * webhook's raw body. Through the gateway it is opened there (`rawBody` request target).
    */
   rawBody?: boolean;
+  /**
+   * Instead of `body`: bytes the gateway sends decoded, given as base64 text (an upload session's
+   * chunk of a stored file, `storedFileToken` where the stored file's bytes go).
+   */
+  base64Body?: string;
+  /**
+   * Stored files (a mail's attachments) the gateway's seal fills into the body as base64 where
+   * `{{xyne:file:<nonce>:N}}` stands (see storedFileToken). Only through the gateway: the backend
+   * cannot open them, so without it the request is refused.
+   */
+  storedFiles?: { nonce: string; refs: StoredFileRef[] };
+  /** Forces the gateway's `/deliver-file` (larger body limit), for a mail that carried a stored file. */
+  fileRequest?: boolean;
   /** The workspace whose keys the sealed values are under (required when a box is in the body). */
   workspaceId?: string;
   timeoutMs?: number;
@@ -147,10 +161,24 @@ export async function sendExternal(request: ExternalRequest): Promise<ExternalRe
   }
 }
 
+/** Where stored file `index` of a request goes in its body (as base64). */
+export function storedFileToken(nonce: string, index: number): string {
+  return `{{xyne:file:${nonce}:${index}}}`;
+}
+
+/** A fresh nonce for a request's stored-file tokens. */
+export function storedFileNonce(): string {
+  return randomBytes(18).toString('base64url');
+}
+
 async function sendExternalRequest(request: ExternalRequest): Promise<ExternalResponse> {
+  if ((request.storedFiles || request.base64Body !== undefined) && (!isEgressGatewayOn() || request.inCluster)) {
+    throw new Error(`${request.operation}: a stored file goes out only through the egress gateway`);
+  }
   const json = JSON.stringify(withStoredValues(request.body));
   // A raw body goes direct as its text; through the gateway as one JSON string, opened there.
-  const body = request.rawBody && !(isEgressGatewayOn() && !request.inCluster) ? String(withStoredValues(request.body) ?? '') : json;
+  const body =
+    request.base64Body ?? (request.rawBody && !(isEgressGatewayOn() && !request.inCluster) ? String(withStoredValues(request.body) ?? '') : json);
   const timeout = AbortSignal.timeout(request.timeoutMs ?? config.internal.transitProxyEgressTimeoutMs);
 
   if (isEgressGatewayOn() && !request.inCluster) {
@@ -167,8 +195,10 @@ async function sendExternalRequest(request: ExternalRequest): Promise<ExternalRe
       body,
       ...(request.workspaceId ? { workspaceId: request.workspaceId } : {}),
       target,
+      ...(request.storedFiles && { storedFiles: request.storedFiles.refs, storedFileNonce: request.storedFiles.nonce }),
+      ...(request.base64Body !== undefined && { bodyEncoding: 'base64' as const }),
     });
-    const response = await fetch(`${config.internal.transitProxyEgressUrl}/deliver`, {
+    const response = await fetch(`${config.internal.transitProxyEgressUrl}/${request.storedFiles || request.fileRequest ? 'deliver-file' : 'deliver'}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ sealed }),

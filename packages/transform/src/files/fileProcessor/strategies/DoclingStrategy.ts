@@ -1,7 +1,8 @@
-import { BaseStrategy } from "./BaseStrategy";
-import type { ProcessingResult } from "../types";
-import { DoclingService } from "../DoclingService";
-import { logger } from "@/utils/logger";
+import { Buffer } from 'node:buffer'
+import { BaseStrategy } from "./BaseStrategy.js";
+import type { ProcessingResult } from "../types.js";
+import { DoclingService } from "../DoclingService.js";
+import { logger } from "../runtime.js";
 
 /**
  * Docling document processing strategy
