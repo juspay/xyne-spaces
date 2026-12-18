@@ -36,6 +36,7 @@ import { useNow } from '../hooks/use-now';
 import { callTimeLabel, canManageCall, trayInvitees, type TrayInvitee } from '../model/call-tray';
 import { parseRecurrenceRule, repeatLabel } from '../model/recurrence';
 import { clockLabel } from '../model/schedule';
+import { ActionTile } from './action-tile';
 import { CallLeading } from './call-row';
 
 /** "14:42", from epoch ms. */
@@ -406,43 +407,6 @@ function CancelView({
         />
       </View>
     </View>
-  );
-}
-
-function ActionTile(props: {
-  icon: ComponentType<GlyphProps>;
-  label: string;
-  primary?: boolean;
-  onPress: () => void;
-}): ReactElement {
-  const { icon: Icon, label, primary = false, onPress } = props;
-  const foreground = useCSSVariable(cssVar('foreground')) as string;
-  const onAccent = useCSSVariable(cssVar('accent-foreground')) as string;
-  return (
-    <Pressable
-      accessibilityRole='button'
-      accessibilityLabel={label}
-      onPress={() => {
-        void haptics.buttonTap();
-        onPress();
-      }}
-      className={cn(
-        'h-16 flex-1 items-center justify-center gap-1 rounded-2xl active:opacity-pressed',
-        primary ? 'bg-spaces-accent' : 'bg-spaces-background dark:bg-spaces-surface',
-      )}
-    >
-      <Icon size={ICON_SIZE.md} color={primary ? onAccent : foreground} />
-      <Text
-        className={cn(
-          'text-body-xs',
-          primary
-            ? 'font-spaces-semibold text-spaces-accent-foreground'
-            : 'font-spaces-medium text-spaces-foreground',
-        )}
-      >
-        {label}
-      </Text>
-    </Pressable>
   );
 }
 
