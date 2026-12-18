@@ -86,6 +86,15 @@ export const FLAGS = {
     // Same reason as the DMs screen: search lives in the new bottom bar.
     requires: 'ui.shell',
   },
+  'ui.draftsSent': {
+    label: 'New Drafts & Sent screen',
+    description:
+      'Drafts with Twin suggestions, scheduled and sent messages in three tabs, in place of the classic list.',
+    default: false,
+    removeBy: '2027-03-31',
+    // Same reason as the DMs screen: search lives in the new bottom bar.
+    requires: 'ui.shell',
+  },
   'ui.createChannel': {
     label: 'New channel creation',
     description:

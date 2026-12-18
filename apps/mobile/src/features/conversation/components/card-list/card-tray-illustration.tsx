@@ -4,8 +4,9 @@ import Svg, { Defs, Ellipse, G, Path, RadialGradient, Rect, Stop } from 'react-n
 import { useUniwind } from 'uniwind';
 
 import { ICON_SIZE, coral, neutral } from '@/src/design-system';
-import { EMPTY_ILLUSTRATION_WIDTH } from '@/src/features/conversation/components/channel-lists/empty-illustration';
 import type { GlyphProps } from '@/src/ui/icons';
+
+import { EMPTY_ILLUSTRATION_WIDTH } from '../channel-lists/empty-illustration';
 
 /** Drawn at 176 × 136, and shown as wide as the channel lists' picture. */
 const VIEW_WIDTH = 176;
@@ -54,15 +55,12 @@ const PALETTE: Readonly<Record<'light' | 'dark', Palette>> = {
 };
 
 /**
- * Bookmarks' empty picture: the channel lists' card in a tray, redrawn
- * plainer — flat shapes, one tilt, the tab's glyph and two text bars on the
- * card, and a soft coral glow under the tray. The channel lists keep their own.
+ * The card lists' empty picture (Bookmarks, Drafts & Sent): the channel
+ * lists' card in a tray, redrawn plainer — flat shapes, one tilt, the tab's
+ * glyph and two text bars on the card, and a soft coral glow under the tray.
+ * The channel lists keep their own.
  */
-export function BookmarksEmptyIllustration({
-  icon,
-}: {
-  icon: ComponentType<GlyphProps>;
-}): ReactElement {
+export function CardTrayIllustration({ icon }: { icon: ComponentType<GlyphProps> }): ReactElement {
   const Icon = icon;
   const { theme } = useUniwind();
   const palette = PALETTE[theme === 'dark' ? 'dark' : 'light'];
