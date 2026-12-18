@@ -607,7 +607,7 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
 
   return (
     <FlowContext.Provider value={contextValue}>
-      <div className='flow-ui-container flex w-full max-w-[720px] flex-col gap-4'>
+      <div className='flow-ui-container flex w-full max-w-chat-card flex-col gap-4'>
         {title}
         {components.map(renderComponent)}
       </div>

@@ -1540,7 +1540,7 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
       {shouldShowStandaloneLinkPreview && (
         <div
           className={cn(
-            'mt-1 mb-2 max-w-full pr-3 ml-14',
+            'mt-1 mb-2 max-w-full pr-4 ml-14',
             message.senderId === user?.id && 'max-[500px]:mb-5',
           )}
         >
@@ -1565,7 +1565,7 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
       {variant !== 'pinned' && canvasId && showCanvasPreview && (
         <div
           className={cn(
-            'mt-1 mb-2 max-w-full pr-3 ml-14',
+            'mt-1 mb-2 max-w-full pr-4 ml-14',
             message.senderId === user?.id && 'max-[500px]:mb-5',
           )}
         >

@@ -430,7 +430,7 @@ export const SlashCommandArtifactCard: React.FC<SlashCommandArtifactCardProps> =
 
   return (
     <section
-      className='flow-artifact-wide my-1 flex w-full max-w-[720px] flex-col overflow-hidden rounded-xl border border-border bg-background text-foreground'
+      className='flow-artifact-wide my-1 flex w-full max-w-chat-card flex-col overflow-hidden rounded-xl border border-border bg-background text-foreground'
       data-slash-command-artifact-message-id={messageId}
     >
       <div className='flex items-center gap-2 px-4 pt-2.5 text-xs'>

@@ -1,5 +1,6 @@
 import React, { useContext, useEffect, useMemo } from 'react';
-import { FileText, X } from 'lucide-react';
+import { Copy, FileText, X } from 'lucide-react';
+import { toast } from 'sonner';
 import { useParams, useLocation } from 'react-router-dom';
 import { useShareableOrigin } from '../../../hooks/useShareableOrigin';
 import { useCreateBlockNote } from '@blocknote/react';
@@ -27,6 +28,8 @@ import { useNavigate } from '../../../hooks/useWorkspaceNavigate';
 import { useQuery } from '@tanstack/react-query';
 import { isEncryptedBlob } from '@xyne/shared/crypto/canvasBlob';
 import { readCanvasBlocks } from '../../../utils/canvasVersioning';
+import { formatRelativeTime } from '../../../utils/dateUtils';
+import { canvasPreviewLines, withoutRepeatedTitle } from './canvasPreviewLines';
 
 interface CanvasPreviewProps {
   canvasId?: string;
@@ -34,29 +37,77 @@ interface CanvasPreviewProps {
   expanded?: boolean;
 }
 
-const inlineItemText = (item: unknown): string => {
-  if (typeof item === 'string') return item;
-  if (typeof item !== 'object' || item === null || !('text' in item)) return '';
-  const { text } = item as { text: unknown };
-  return typeof text === 'string' ? text : '';
+const PREVIEW_LINE_LIMIT = 4;
+
+const updatedLabel = (canvas: Canvas): string | null => {
+  const editedAt = canvas.lastEditedAt ?? canvas.updatedAt;
+  if (!editedAt) return null;
+  const relative = formatRelativeTime(editedAt);
+  return `Updated ${relative === 'Just now' ? 'just now' : relative}`;
 };
 
-const inlineText = (content: unknown): string => {
-  if (typeof content === 'string') return content;
-  if (!Array.isArray(content)) return '';
-  return (content as unknown[]).map(inlineItemText).join('');
-};
+const CanvasCardHeader: React.FC<{ title: string; detail: string }> = ({ title, detail }) => (
+  <div className='flex min-w-0 items-center gap-2.5 py-2.5 pl-3 pr-16'>
+    <div className='flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-muted'>
+      <FileText size={18} className='text-foreground' />
+    </div>
+    <div className='min-w-0'>
+      <h4 className='truncate text-sm font-semibold text-foreground'>{title}</h4>
+      <p className='truncate text-xs text-muted-foreground'>{detail}</p>
+    </div>
+  </div>
+);
 
-const withoutRepeatedTitle = (
-  blocks: PartialBlock[],
-  title: string | undefined,
-): PartialBlock[] => {
-  const [first, ...rest] = blocks;
-  if (!first || first.type !== 'heading' || rest.length === 0 || !title) return blocks;
-  const heading = inlineText(first.content).trim().toLowerCase();
-  const normalizedTitle = title.trim().toLowerCase();
-  if (!heading) return blocks;
-  return normalizedTitle === heading || normalizedTitle.startsWith(`${heading} `) ? rest : blocks;
+const CARD_ACTION_BUTTON =
+  'rounded-md p-1 hover:bg-foreground/4 focus:outline-hidden focus:ring-2 focus:ring-ring';
+
+const CanvasCardActions: React.FC<{
+  canvasId: string;
+  canvasUrl: string;
+  onClose: ((event: React.MouseEvent) => void) | undefined;
+}> = ({ canvasId, canvasUrl, onClose }) => {
+  const handleCopy = (event: React.MouseEvent): void => {
+    event.preventDefault();
+    event.stopPropagation();
+    navigator.clipboard
+      .writeText(canvasUrl)
+      .then(() => toast.success('Link copied to clipboard'))
+      .catch(() => toast.error('Failed to copy link'));
+  };
+
+  const stopKey = (event: React.KeyboardEvent): void => event.stopPropagation();
+
+  return (
+    <div className='absolute top-2 right-2 z-10 flex items-center gap-0.5 transition-opacity md:opacity-0 md:group-hover/canvas-card:opacity-100 md:focus-within:opacity-100'>
+      <button
+        type='button'
+        className={CARD_ACTION_BUTTON}
+        onClick={handleCopy}
+        onKeyDown={stopKey}
+        aria-label='Copy canvas link'
+        title='Copy link'
+        data-track-category='CANVAS'
+        data-track-name='Copy_Canvas_Link'
+        data-track-metadata={JSON.stringify({ canvasId })}
+      >
+        <Copy size={14} className='text-muted-foreground' />
+      </button>
+      {onClose && (
+        <button
+          type='button'
+          className={CARD_ACTION_BUTTON}
+          onClick={onClose}
+          onKeyDown={stopKey}
+          aria-label='Close preview'
+          data-track-category='CANVAS'
+          data-track-name='Close_Canvas_Preview'
+          data-track-metadata={JSON.stringify({ canvasId })}
+        >
+          <X size={14} className='text-muted-foreground' />
+        </button>
+      )}
+    </div>
+  );
 };
 
 export const CanvasPreview: React.FC<CanvasPreviewProps> = ({
@@ -96,32 +147,38 @@ export const CanvasPreview: React.FC<CanvasPreviewProps> = ({
   });
   const content = blob ? blobBlocks : canvas?.content;
 
-  // Ensure we have valid content for BlockNote (blocks unknown to the schema stripped)
-  const validContent = useMemo(
+  const blocks = useMemo(
+    () => (Array.isArray(content) && content.length > 0 ? (content as PartialBlock[]) : undefined),
+    [content],
+  );
+
+  const editorContent = useMemo(
+    () => (expanded && blocks ? removeUnknownBlocks(blocks, knownCanvasBlockTypes) : undefined),
+    [blocks, expanded],
+  );
+
+  const previewLines = useMemo(
     () =>
-      content && Array.isArray(content) && content.length > 0
-        ? expanded
-          ? removeUnknownBlocks(content as PartialBlock[], knownCanvasBlockTypes)
-          : withoutRepeatedTitle(
-              removeUnknownBlocks(content as PartialBlock[], knownCanvasBlockTypes),
-              canvas?.title,
-            )
-        : undefined,
-    [content, canvas?.title, expanded],
+      blocks
+        ? canvasPreviewLines(withoutRepeatedTitle(blocks, canvas?.title), PREVIEW_LINE_LIMIT)
+        : [],
+    [blocks, canvas?.title],
   );
 
   // Create a read-only editor instance with URL resolver
   const editor = useCreateBlockNote({
     schema: canvasSchema,
     resolveFileUrl,
-    ...(validContent ? { initialContent: validContent } : {}),
+    ...(editorContent ? { initialContent: editorContent } : {}),
   });
 
   useEffect(() => {
-    if (validContent && editor) {
-      editor.replaceBlocks(editor.document, validContent);
+    if (editorContent && editor) {
+      editor.replaceBlocks(editor.document, editorContent);
     }
-  }, [validContent, editor]);
+  }, [editorContent, editor]);
+
+  const canvasLink = (id: string): string => `${shareableOrigin}/chat/canvas/${id}`;
 
   const handleClose = (event: React.MouseEvent): void => {
     event.stopPropagation();
@@ -134,8 +191,7 @@ export const CanvasPreview: React.FC<CanvasPreviewProps> = ({
     // Check for Cmd/Ctrl+Click to open in new tab (desktop only)
     const isCmdClick = event?.metaKey || event?.ctrlKey;
     if (!isMobile && isCmdClick && canvasId) {
-      const canvasUrl = `${shareableOrigin}/chat/canvas/${canvasId}`;
-      window.open(canvasUrl, '_blank');
+      window.open(canvasLink(canvasId), '_blank');
       return;
     }
 
@@ -162,25 +218,25 @@ export const CanvasPreview: React.FC<CanvasPreviewProps> = ({
 
     if (isLoading) {
       return (
-        <div className='relative flex w-full max-w-[720px] animate-pulse flex-col overflow-hidden rounded-xl border border-border bg-background'>
-          <div className='flex items-start gap-3 p-3 pr-8 border-b border-border'>
-            <div className='shrink-0 p-2 bg-muted rounded-lg'>
-              <FileText size={18} className='text-muted-foreground/30' />
-            </div>
-            <div className='flex-1 min-w-0 space-y-2 py-1'>
-              <div className='h-4 bg-muted rounded w-3/4' />
-              <div className='h-3 bg-muted rounded w-1/4' />
+        <div className='relative flex w-full max-w-chat-card animate-pulse flex-col overflow-hidden rounded-xl border border-border bg-background'>
+          <div className='flex items-center gap-2.5 py-2.5 pl-3 pr-9'>
+            <div className='size-9 shrink-0 rounded-lg bg-muted' />
+            <div className='min-w-0 flex-1 space-y-1.5'>
+              <div className='h-3.5 w-1/2 rounded bg-muted' />
+              <div className='h-3 w-1/4 rounded bg-muted' />
             </div>
           </div>
-          <div className='w-full bg-card p-4'>
-            <div className='h-[220px] bg-muted rounded' />
+          <div className='space-y-2 border-t border-border px-3 py-3'>
+            <div className='h-3 w-11/12 rounded bg-muted' />
+            <div className='h-3 w-2/3 rounded bg-muted' />
+            <div className='h-3 w-3/4 rounded bg-muted' />
           </div>
         </div>
       );
     }
 
     return (
-      <div className='relative flex w-full max-w-[560px] items-center gap-3 rounded-[10px] border border-border bg-background p-3'>
+      <div className='relative flex w-full max-w-chat-card items-center gap-3 rounded-[10px] border border-border bg-background p-3'>
         {onClose && (
           <button
             type='button'
@@ -207,10 +263,10 @@ export const CanvasPreview: React.FC<CanvasPreviewProps> = ({
   }
 
   // Legacy collaborative canvases show a placeholder: their DB content is stale.
-  if (blob ? !validContent : !canvas.content || canvas.isCollaborative) {
+  if (blob ? !blocks : !canvas.content || canvas.isCollaborative) {
     return (
       <div
-        className='relative flex w-full max-w-[560px] cursor-pointer items-center gap-3 rounded-[10px] border border-border bg-background p-3 transition-colors hover:border-input'
+        className='group/canvas-card relative flex w-full max-w-chat-card cursor-pointer flex-col overflow-hidden rounded-xl border border-border bg-background transition-colors hover:border-input'
         onClick={handleNavigate}
         role='button'
         tabIndex={0}
@@ -223,26 +279,12 @@ export const CanvasPreview: React.FC<CanvasPreviewProps> = ({
         data-track-name='Navigate_To_Canvas'
         data-track-metadata={JSON.stringify({ canvasId: canvas.id })}
       >
-        {onClose && (
-          <button
-            type='button'
-            className='absolute top-2 right-2 z-10 p-1 rounded-full bg-muted/80 hover:bg-muted focus:outline-hidden focus:ring-2 focus:ring-border'
-            onClick={handleClose}
-            aria-label='Close preview'
-            data-track-category='CANVAS'
-            data-track-name='Close_Canvas_Preview'
-            data-track-metadata={JSON.stringify({ canvasId })}
-          >
-            <X size={14} className='text-muted-foreground' />
-          </button>
-        )}
-        <div className='shrink-0 p-2 bg-status-success rounded-lg text-white'>
-          <FileText size={18} />
-        </div>
-        <div className='flex-1 min-w-0'>
-          <h4 className='text-[13px] font-semibold text-foreground truncate'>{canvas.title}</h4>
-          <div className='text-xs text-muted-foreground mt-0.5'>Click to open canvas</div>
-        </div>
+        <CanvasCardActions
+          canvasId={canvas.id}
+          canvasUrl={canvasLink(canvas.id)}
+          onClose={onClose ? handleClose : undefined}
+        />
+        <CanvasCardHeader title={canvas.title} detail='Canvas · Open canvas' />
       </div>
     );
   }
@@ -265,7 +307,7 @@ export const CanvasPreview: React.FC<CanvasPreviewProps> = ({
 
   return (
     <div
-      className='relative flex w-full max-w-[720px] cursor-pointer flex-col overflow-hidden rounded-xl border border-border bg-background transition-colors hover:border-input'
+      className='group/canvas-card relative flex w-full max-w-chat-card cursor-pointer flex-col overflow-hidden rounded-xl border border-border bg-background transition-colors hover:border-input'
       onClick={handleNavigate}
       data-track-category='CANVAS'
       data-track-name='Navigate_To_Canvas'
@@ -278,42 +320,33 @@ export const CanvasPreview: React.FC<CanvasPreviewProps> = ({
       role='button'
       tabIndex={0}
     >
-      {onClose && (
-        <button
-          type='button'
-          className='absolute top-2 right-2 z-10 rounded-md p-1 hover:bg-foreground/4 focus:outline-hidden focus:ring-2 focus:ring-border'
-          onClick={handleClose}
-          aria-label='Close preview'
-          data-track-category='CANVAS'
-          data-track-name='Close_Canvas_Preview'
-          data-track-metadata={JSON.stringify({ canvasId })}
-        >
-          <X size={14} className='text-muted-foreground' />
-        </button>
-      )}
+      <CanvasCardActions
+        canvasId={canvas.id}
+        canvasUrl={canvasLink(canvas.id)}
+        onClose={onClose ? handleClose : undefined}
+      />
 
-      <div className='flex min-w-0 items-center gap-2 py-2.5 pl-3 pr-9'>
-        <FileText size={16} className='shrink-0 text-muted-foreground' />
-        <h4 className='truncate text-[13px] font-medium text-foreground'>{canvas.title}</h4>
-        <span className='shrink-0 text-[13px] text-muted-foreground'>Canvas</span>
-      </div>
+      <CanvasCardHeader
+        title={canvas.title}
+        detail={['Canvas', updatedLabel(canvas)].filter(Boolean).join(' · ')}
+      />
 
-      <div className='relative w-full bg-background'>
-        <div className='pointer-events-none relative max-h-[96px] select-none overflow-hidden'>
-          <div className='canvas-surface canvas-surface-preview canvas-surface-card'>
-            <BlockNoteView
-              editor={
-                editor as unknown as BlockNoteEditor<BlockSchema, InlineContentSchema, StyleSchema>
-              }
-              editable={false} // Read-only mode
-              theme={blockNoteTheme}
-              sideMenu={false} // Hide side menu
-              formattingToolbar={false} // Hide formatting toolbar
-            />
+      {previewLines.length > 0 && (
+        <div className='border-t border-border px-3 pt-2.5 pb-3'>
+          <div className='max-h-20 overflow-hidden text-[13px] leading-5 text-foreground'>
+            {previewLines.map((line, index) => (
+              <div key={index} className='flex min-w-0 gap-1.5'>
+                {line.marker && (
+                  <span className='shrink-0 text-muted-foreground'>{line.marker}</span>
+                )}
+                <span className={`min-w-0 break-words ${line.strong ? 'font-semibold' : ''}`}>
+                  {line.text}
+                </span>
+              </div>
+            ))}
           </div>
-          <div className='pointer-events-none absolute right-0 bottom-0 left-0 h-8 bg-linear-to-t from-background to-transparent' />
         </div>
-      </div>
+      )}
     </div>
   );
 };

@@ -227,7 +227,7 @@ const CallLinkPreviewComponent: React.FC<CallLinkPreviewProps> = ({ metadata, on
   return (
     <>
       <div
-        className='call-link-preview group/call-card relative flex min-h-10 w-full max-w-[560px] items-center gap-2.5 rounded-[10px] border border-border bg-background px-3 py-1.5 transition-colors hover:bg-foreground/3'
+        className='call-link-preview group/call-card relative flex min-h-10 w-full max-w-chat-card items-center gap-2.5 rounded-[10px] border border-border bg-background px-3 py-1.5 transition-colors hover:bg-foreground/3'
         aria-label={`Call preview: ${title}${presentation ? ` (${presentation.label})` : ''}`}
       >
         <span

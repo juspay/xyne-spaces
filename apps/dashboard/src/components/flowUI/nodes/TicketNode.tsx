@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   CircleCheck,
   CircleDashed,
@@ -29,6 +29,8 @@ import {
 } from './cardPrimitives';
 
 const ACCENT = '#EB5F3A';
+const CORNER_RADIUS = 12;
+const NOTCH_RADIUS = 8;
 const CALENDAR_GREEN = '#4F9E7F';
 
 const STATUS_META: Record<
@@ -68,6 +70,90 @@ const CalendarGlyph: React.FC = () => (
   </svg>
 );
 
+function outlinePath(w: number, h: number, notchY: number): string {
+  const inset = 0.75;
+  const left = inset;
+  const top = inset;
+  const right = w - inset;
+  const bottom = h - inset;
+  const mid = notchY;
+  const r = CORNER_RADIUS;
+  const n = NOTCH_RADIUS;
+  return [
+    `M ${left + r} ${top}`,
+    `H ${right - r}`,
+    `A ${r} ${r} 0 0 1 ${right} ${top + r}`,
+    `V ${mid - n}`,
+    `A ${n} ${n} 0 0 0 ${right} ${mid + n}`,
+    `V ${bottom - r}`,
+    `A ${r} ${r} 0 0 1 ${right - r} ${bottom}`,
+    `H ${left + r}`,
+    `A ${r} ${r} 0 0 1 ${left} ${bottom - r}`,
+    `V ${mid + n}`,
+    `A ${n} ${n} 0 0 0 ${left} ${mid - n}`,
+    `V ${top + r}`,
+    `A ${r} ${r} 0 0 1 ${left + r} ${top}`,
+    'Z',
+  ].join(' ');
+}
+
+const DashedTicketOutline: React.FC<{ stubRef: React.RefObject<HTMLDivElement | null> }> = ({
+  stubRef,
+}) => {
+  const ref = useRef<HTMLDivElement>(null);
+  const [box, setBox] = useState<{ w: number; h: number; stubTop: number | null }>({
+    w: 0,
+    h: 0,
+    stubTop: null,
+  });
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return undefined;
+    const measure = (): void =>
+      setBox({
+        w: el.offsetWidth,
+        h: el.offsetHeight,
+        stubTop: stubRef.current ? stubRef.current.offsetTop : null,
+      });
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    if (stubRef.current) observer.observe(stubRef.current);
+    return (): void => observer.disconnect();
+  }, [stubRef]);
+
+  const notchY = box.stubTop ?? box.h / 2;
+
+  return (
+    <div ref={ref} className='pointer-events-none absolute inset-0' aria-hidden='true'>
+      {box.w > 0 && (
+        <svg
+          className='text-muted-foreground/45'
+          width={box.w}
+          height={box.h}
+          viewBox={`0 0 ${box.w} ${box.h}`}
+          fill='none'
+        >
+          <path
+            d={outlinePath(box.w, box.h, notchY)}
+            stroke='currentColor'
+            strokeWidth={1.5}
+            strokeDasharray='4 4'
+          />
+          {box.stubTop !== null && (
+            <path
+              d={`M ${NOTCH_RADIUS + 4} ${notchY} H ${box.w - NOTCH_RADIUS - 4}`}
+              stroke='currentColor'
+              strokeWidth={1}
+              strokeDasharray='4 4'
+            />
+          )}
+        </svg>
+      )}
+    </div>
+  );
+};
+
 export const TicketNode: React.FC<{ node: FlowComponent; children?: React.ReactNode }> = ({
   node,
 }) => {
@@ -75,6 +161,7 @@ export const TicketNode: React.FC<{ node: FlowComponent; children?: React.ReactN
   const { executeAction, isSubmitting } = useFlow();
   const navigate = useNavigate();
   const [pending, setPending] = useState<string | null>(null);
+  const stubRef = useRef<HTMLDivElement>(null);
 
   if (!props?.title) return null;
 
@@ -158,7 +245,8 @@ export const TicketNode: React.FC<{ node: FlowComponent; children?: React.ReactN
   );
 
   return (
-    <CardShell style={node.style}>
+    <CardShell style={node.style} className='relative border-transparent'>
+      <DashedTicketOutline stubRef={stubRef} />
       <CardHeader
         className='px-4 py-2.5'
         icon={<NotebookText size={16} strokeWidth={1.75} />}
@@ -169,49 +257,51 @@ export const TicketNode: React.FC<{ node: FlowComponent; children?: React.ReactN
       <p className='px-4 pb-3 text-sm leading-5 text-foreground/90'>{props.title}</p>
 
       {hasActions && (
-        <CardFooter>
-          <CardActions>
-            {props.declineAction && (
-              <button
-                type='button'
-                className={CARD_SECONDARY_BUTTON}
-                disabled={isSubmitting}
-                onClick={() => run(props.declineAction, 'decline')}
-                data-track-category='TICKET_ARTIFACT'
-                data-track-name='DECLINE_TICKET'
-              >
-                {pending === 'decline' && <Spinner size={14} className='animate-spin' />}
-                Decline
-              </button>
-            )}
-            {props.approveAction && (
-              <button
-                type='button'
-                className={CARD_PRIMARY_BUTTON}
-                disabled={isSubmitting}
-                onClick={() => run(props.approveAction, 'approve')}
-                data-track-category='TICKET_ARTIFACT'
-                data-track-name='APPROVE_TICKET'
-              >
-                {pending === 'approve' && <Spinner size={14} className='animate-spin' />}
-                Approve
-              </button>
-            )}
-            {props.approveContinueAction && (
-              <button
-                type='button'
-                className={CARD_PRIMARY_BUTTON}
-                disabled={isSubmitting}
-                onClick={() => run(props.approveContinueAction, 'approve-continue')}
-                data-track-category='TICKET_ARTIFACT'
-                data-track-name='APPROVE_TICKET_AND_CONTINUE'
-              >
-                {pending === 'approve-continue' && <Spinner size={14} className='animate-spin' />}
-                Accept &amp; start task
-              </button>
-            )}
-          </CardActions>
-        </CardFooter>
+        <div ref={stubRef}>
+          <CardFooter className='border-t-0'>
+            <CardActions>
+              {props.declineAction && (
+                <button
+                  type='button'
+                  className={CARD_SECONDARY_BUTTON}
+                  disabled={isSubmitting}
+                  onClick={() => run(props.declineAction, 'decline')}
+                  data-track-category='TICKET_ARTIFACT'
+                  data-track-name='DECLINE_TICKET'
+                >
+                  {pending === 'decline' && <Spinner size={14} className='animate-spin' />}
+                  Decline
+                </button>
+              )}
+              {props.approveAction && (
+                <button
+                  type='button'
+                  className={CARD_PRIMARY_BUTTON}
+                  disabled={isSubmitting}
+                  onClick={() => run(props.approveAction, 'approve')}
+                  data-track-category='TICKET_ARTIFACT'
+                  data-track-name='APPROVE_TICKET'
+                >
+                  {pending === 'approve' && <Spinner size={14} className='animate-spin' />}
+                  Approve
+                </button>
+              )}
+              {props.approveContinueAction && (
+                <button
+                  type='button'
+                  className={CARD_PRIMARY_BUTTON}
+                  disabled={isSubmitting}
+                  onClick={() => run(props.approveContinueAction, 'approve-continue')}
+                  data-track-category='TICKET_ARTIFACT'
+                  data-track-name='APPROVE_TICKET_AND_CONTINUE'
+                >
+                  {pending === 'approve-continue' && <Spinner size={14} className='animate-spin' />}
+                  Accept &amp; start task
+                </button>
+              )}
+            </CardActions>
+          </CardFooter>
+        </div>
       )}
     </CardShell>
   );

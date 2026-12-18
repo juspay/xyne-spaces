@@ -22,7 +22,7 @@ export const AudioAttachmentCard: React.FC<AudioAttachmentCardProps> = ({
   const loadAudio = useCallback(() => createPreviewUrl(attachmentId), [attachmentId]);
 
   return (
-    <div className='flex w-full max-w-[560px] flex-col gap-1.5 rounded-[10px] border border-border bg-background px-3 py-2'>
+    <div className='flex w-full max-w-chat-card flex-col gap-1.5 rounded-[10px] border border-border bg-background px-3 py-2'>
       <div className='flex min-w-0 items-center gap-2'>
         <span className='flex size-7 shrink-0 items-center justify-center rounded-md bg-green-500/10 text-green-600'>
           <Music className='size-4' strokeWidth={1.75} />

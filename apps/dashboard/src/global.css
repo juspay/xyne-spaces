@@ -29,6 +29,7 @@
 
 @theme inline reference {
   --container-ai-content: 50rem;
+  --container-chat-card: 40rem;
   --radius-lg: var(--radius);
   --radius-md: calc(var(--radius) - 2px);
   --radius-sm: calc(var(--radius) - 4px);
@@ -2501,6 +2502,14 @@
     background: hsl(var(--foreground) / 0.04);
   }
 
+  :is(.jp-message-html, .bot-markdown-content, .bot-markdown-content-call-summary)
+    table.flow-card-table {
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    overflow: visible;
+  }
+
   /* ----------------------------
    Blockquotes
    ---------------------------- */
@@ -4110,17 +4119,6 @@
    specificity rather than on source order. */
   .canvas-surface.canvas-surface-preview .bn-editor .bn-block {
     padding-left: 0;
-  }
-  .canvas-surface.canvas-surface-card .bn-editor {
-    max-width: none;
-    margin-inline: 0;
-    font-size: 13px;
-    line-height: 1.5;
-  }
-  .canvas-surface.canvas-surface-card .bn-editor :is(h1, h2, h3, h4) {
-    font-size: 14px;
-    line-height: 1.4;
-    margin-block: 0 4px;
   }
 
   /* Call summary card */

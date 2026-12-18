@@ -1395,7 +1395,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                         {...(recordingAttachmentId ? { attachmentId: recordingAttachmentId } : {})}
                       />
                     ) : (
-                      <div className='mt-2 flex w-full max-w-[560px] items-center rounded-[10px] border border-border bg-background px-3 py-2'>
+                      <div className='mt-2 flex w-full max-w-chat-card items-center rounded-[10px] border border-border bg-background px-3 py-2'>
                         <AudioPlayer
                           onLoad={signal =>
                             metadata?.recordingId

@@ -1,11 +1,12 @@
 import React, { useContext, useMemo, useState } from 'react';
 import { parsePatchFiles } from '@pierre/diffs';
 import { PatchDiff } from '@pierre/diffs/react';
-import { GitCompare } from '@xyne/icons';
+import { CopyCopied, CopyDefault, GitCompare } from '@xyne/icons';
 import type { DiffProps, FlowComponent } from '@xyne/shared';
+import { useCopyButton } from '../../../hooks/useCopyButton';
 import { useFlow } from '../FlowContext';
 import { ArtifactRenderBoundary } from './ArtifactRenderBoundary';
-import { CardFoldToggle, CardHeader, CardShell } from './cardPrimitives';
+import { CARD_ICON_BUTTON, CardFoldToggle, CardHeader, CardShell } from './cardPrimitives';
 import { cn } from '../../../utils/classNames';
 import { useDiffsTheme } from './useDiffsTheme';
 import { InsideWidgetPreviewContext, WidgetPreview } from './WidgetPreview';
@@ -91,6 +92,7 @@ export const DiffNode: React.FC<{ node: FlowComponent; children?: React.ReactNod
 }) => {
   const props = node.props as DiffProps | undefined;
   const [expanded, setExpanded] = useState(false);
+  const { copied, copy } = useCopyButton();
   const themeOptions = useDiffsTheme();
   const { conversationId } = useFlow();
   // A copy of this card lives inside its own widget-preview thread panel; hide the
@@ -131,6 +133,22 @@ export const DiffNode: React.FC<{ node: FlowComponent; children?: React.ReactNod
           </span>
         }
         meta={<DiffStat added={stat.added} removed={stat.removed} />}
+        actions={
+          <button
+            type='button'
+            onClick={() => copy(patch)}
+            aria-label={copied ? 'Copied' : 'Copy diff'}
+            className={CARD_ICON_BUTTON}
+            data-track-category='DIFF_ARTIFACT'
+            data-track-name='COPY_DIFF'
+          >
+            {copied ? (
+              <CopyCopied size={16} className='shrink-0' />
+            ) : (
+              <CopyDefault size={16} className='shrink-0' />
+            )}
+          </button>
+        }
         onExpand={insidePreview ? undefined : (): void => setExpanded(true)}
         expandAriaLabel='Expand diff'
         trackCategory='DIFF_ARTIFACT'

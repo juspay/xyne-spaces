@@ -92,7 +92,7 @@ const FencedCodeBlock = ({
   useReportExpandedToMessage(collapsible && isExpanded);
 
   return (
-    <div className='xyne-code-block group/code-block my-3 max-w-[min(100%,720px)] overflow-hidden rounded-[10px] border border-border bg-background'>
+    <div className='xyne-code-block group/code-block my-3 max-w-chat-card overflow-hidden rounded-[10px] border border-border bg-background'>
       <div className='flex h-8 items-center justify-between gap-2 border-b border-border bg-muted/50 pl-3 pr-1'>
         <span className='truncate font-mono text-xs text-muted-foreground'>
           {language || 'text'}
@@ -260,7 +260,7 @@ export const createMarkdownComponents = (
   }: React.TableHTMLAttributes<HTMLTableElement> & {
     children?: React.ReactNode;
   }): React.ReactElement => (
-    <div className='overflow-x-auto max-w-[min(100%,720px)]'>
+    <div className='overflow-x-auto max-w-chat-card'>
       <table {...props}>{children}</table>
     </div>
   ),

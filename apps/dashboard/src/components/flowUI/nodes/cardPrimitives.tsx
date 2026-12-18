@@ -9,7 +9,7 @@ export const CardShell: React.FC<{
 }> = ({ children, style, className }) => (
   <section
     className={cn(
-      'flow-artifact-wide flex w-full max-w-[720px] flex-col overflow-hidden rounded-xl border border-border bg-background',
+      'flow-artifact-wide flex w-full max-w-chat-card flex-col overflow-hidden rounded-xl border border-border bg-background',
       className,
     )}
     style={style}

@@ -41,7 +41,7 @@ export const YouTubeThumbnail: React.FC<YouTubeThumbnailProps> = ({
 
   return (
     <div
-      className='group/yt-preview relative flex w-full max-w-[560px] flex-col gap-1.5 rounded-xl border border-border bg-background p-2'
+      className='group/yt-preview relative flex w-full max-w-chat-card flex-col gap-1.5 rounded-xl border border-border bg-background p-2'
       role='article'
       aria-label='YouTube video'
     >
@@ -115,7 +115,7 @@ export const YouTubeThumbnail: React.FC<YouTubeThumbnailProps> = ({
       </a>
 
       {/* Thumbnail + play / external */}
-      <div className='relative aspect-video max-h-[202px] w-full overflow-hidden rounded-lg bg-black md:max-h-[236px] lg:max-h-[270px]'>
+      <div className='relative aspect-video w-full overflow-hidden rounded-lg bg-black'>
         {isMobile ? (
           // Mobile: no inline play, no overlay controls. Tap thumbnail -> open YouTube.
           <a

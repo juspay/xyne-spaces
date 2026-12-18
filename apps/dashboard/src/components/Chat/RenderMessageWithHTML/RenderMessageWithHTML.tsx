@@ -247,7 +247,7 @@ export const InternalXyneLink = ({
   );
 
   return (
-    <span className='group/internal-link relative inline-flex max-w-full items-center align-baseline'>
+    <span className='group/internal-link inline-flex max-w-full items-center gap-1 align-baseline'>
       {parsedLink.kind === 'canvas' ? (
         <CanvasLink
           href={href}
@@ -276,7 +276,7 @@ export const InternalXyneLink = ({
       <button
         type='button'
         onClick={handleCopy}
-        className='pointer-events-none absolute -top-2 -right-2 z-10 inline-flex size-5 items-center justify-center rounded-full border border-border bg-background opacity-0 shadow-xs transition-opacity hover:bg-muted group-hover/internal-link:pointer-events-auto group-hover/internal-link:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100'
+        className='pointer-events-none inline-flex size-5 shrink-0 items-center justify-center rounded opacity-0 transition-opacity hover:bg-foreground/8 group-hover/internal-link:pointer-events-auto group-hover/internal-link:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100'
         aria-label='Copy original link'
         title='Copy original link'
         data-track-category='MESSAGE'

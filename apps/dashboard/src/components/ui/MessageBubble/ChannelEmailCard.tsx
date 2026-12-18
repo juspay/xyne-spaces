@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { ChevronDown, ChevronRight, Mail } from 'lucide-react';
 import { EmailBodyRenderer } from '../../xyne-desk/EmailBody/EmailBodyRenderer';
 import { parseFromField } from '../../xyne-desk/EmailComposer/helpers';
-import { cn } from '../../../utils/classNames';
 
 interface ChannelEmailCardProps {
   subject: string;
@@ -44,12 +43,7 @@ export const ChannelEmailCard: React.FC<ChannelEmailCardProps> = ({
   const fromValue = parsedFrom.email ? `${parsedFrom.name} <${parsedFrom.email}>` : parsedFrom.name;
 
   return (
-    <div
-      className={cn(
-        'w-full overflow-hidden rounded-[10px] border border-border bg-background',
-        !expanded && 'max-w-[560px]',
-      )}
-    >
+    <div className='w-full max-w-chat-card overflow-hidden rounded-[10px] border border-border bg-background'>
       <button
         type='button'
         onClick={() => setExpanded(prev => !prev)}

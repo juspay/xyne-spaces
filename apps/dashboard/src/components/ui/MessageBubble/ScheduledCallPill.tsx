@@ -25,7 +25,7 @@ interface ScheduledCallPillProps {
 
 // Shared card base classes (layout, border, shape, transition).
 const CARD_BASE =
-  'relative flex items-center gap-3 w-full max-w-[560px] px-[13px] py-[10px] border rounded-[11px] transition-[border-color,box-shadow] duration-150';
+  'relative flex items-center gap-3 w-full max-w-chat-card px-[13px] py-[10px] border rounded-[11px] transition-[border-color,box-shadow] duration-150';
 
 export function ScheduledCallPill({ message, callId }: ScheduledCallPillProps): React.JSX.Element {
   const navigate = useNavigate();
@@ -113,7 +113,7 @@ export function ScheduledCallPill({ message, callId }: ScheduledCallPillProps): 
   };
 
   return (
-    <div className='xs-cc-scope flex w-full max-w-[560px] flex-col gap-2'>
+    <div className='xs-cc-scope flex w-full max-w-chat-card flex-col gap-2'>
       <p className='text-[13.5px] leading-[1.55] text-muted-foreground'>scheduled a call</p>
 
       <div

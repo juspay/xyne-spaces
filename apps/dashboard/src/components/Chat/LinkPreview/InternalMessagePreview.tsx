@@ -68,7 +68,7 @@ const PreviewContainer: React.FC<{
 }> = ({ ariaLabel, onNavigate, children }) => {
   return (
     <div
-      className='internal-message-preview group relative flex w-full max-w-[560px] cursor-pointer flex-col rounded-[10px] border border-border bg-background px-3 py-2 transition-colors hover:border-input'
+      className='internal-message-preview group relative flex w-full max-w-chat-card cursor-pointer flex-col rounded-[10px] border border-border bg-background px-3 py-2 transition-colors hover:border-input'
       aria-label={ariaLabel}
       onClick={onNavigate}
       data-track-category='MESSAGE'

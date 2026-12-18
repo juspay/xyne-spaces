@@ -176,7 +176,7 @@ const LinkPreviewComponent: React.FC<LinkPreviewProps> = ({ metadata, onClose })
 
   return (
     <div
-      className='link-preview group/link-preview relative flex w-full max-w-[560px] flex-col gap-0.5 overflow-hidden rounded-[10px] border border-border bg-background py-2 pr-14 pl-3'
+      className='link-preview group/link-preview relative flex w-full max-w-chat-card flex-col gap-0.5 overflow-hidden rounded-[10px] border border-border bg-background py-2 pr-14 pl-3'
       aria-label={`Link preview: ${displayTitle}`}
     >
       <div className='absolute top-1.5 right-1.5 z-10 flex items-center gap-0.5 transition-opacity md:opacity-0 md:group-hover/link-preview:opacity-100 md:focus-within:opacity-100'>

@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { Bot, ChevronDown } from 'lucide-react';
 import { ExpandableMessage } from '../ExpandableMessage/ExpandableMessage';
-import { cn } from '../../../utils/classNames';
 
 const TRANSCRIPT_PREVIEW_MAX_HEIGHT = 480;
 
@@ -30,10 +29,7 @@ export const SharedTranscriptCard: React.FC<SharedTranscriptCardProps> = ({
       open={isOpen}
       onToggle={event => setIsOpen(event.currentTarget.open)}
       data-testid='shared-agent-transcript'
-      className={cn(
-        'group my-1 w-full overflow-hidden rounded-[10px] border border-border bg-background',
-        !isOpen && 'max-w-[560px]',
-      )}
+      className='group my-1 w-full max-w-chat-card overflow-hidden rounded-[10px] border border-border bg-background'
     >
       <summary className='flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-sm font-medium text-foreground transition-colors hover:bg-foreground/3'>
         <span className='flex min-w-0 items-baseline gap-2'>

@@ -33,7 +33,7 @@ export const CallShareBubble: React.FC<CallShareBubbleProps> = ({ message }) => 
   const callId = typeof metadata?.['callId'] === 'string' ? metadata['callId'] : null;
 
   return (
-    <div className='flex w-full max-w-[560px] flex-col gap-1'>
+    <div className='flex w-full max-w-chat-card flex-col gap-1'>
       {noteHtml && (
         <div className='jp-message-html whitespace-pre-wrap wrap-break-word text-sm leading-6 text-foreground'>
           <RenderMessageWithHTML message={noteHtml} />
