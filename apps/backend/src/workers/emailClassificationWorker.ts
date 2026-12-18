@@ -7,10 +7,10 @@ import { buildEmailMetadata } from '@/types/classification';
 import { DatabaseClient } from '@/database/client';
 import { evaluateAssignmentRule, AssignmentType } from '@/utils/assignmentEngine';
 import { ticketAssignmentService, primaryUserIdOf } from '@/services/ticketAssignmentService';
-import { syncUserWorkload } from '@/utils/workloadUtils';
+import { handleTicketAssignmentChange, syncUserWorkload } from '@/utils/workloadUtils';
 import { syncConversationTicketMdFromPrismaTicket } from '@/utils/ticketMd';
+import { boardUsesRoleSlots, queueTicketForAutoAssign, rescoreQueuedTicket } from '@/services/assignmentDrainService';
 import { activityService } from '@/services/activity/activityService';
-import type { BoardMetadata } from '@xyne/shared';
 import { emitTicketUpdated } from '@/automations/triggers/ticket-updated.trigger';
 import { classifyAndAssignTicket } from '@/bypassAcl/emailFetchServices';
 import { getAutomationsBotUserId } from '@/automations/steps/automations-bot';
@@ -263,6 +263,7 @@ export class EmailClassificationWorker {
 
     let newAssignedTo: string | undefined;
     let assignmentSucceeded = false;
+    let queueForAutoAssign = false;
 
     if (shouldAssignPerson && emailRecord.type !== EmailType.COMPOSE) {
       try {
@@ -270,14 +271,10 @@ export class EmailClassificationWorker {
           where: { id: ticket.boardId! },
           select: { metadata: true },
         });
-        const boardMetadata = boardRow?.metadata as BoardMetadata | undefined;
+        const usesRoleSlots = boardUsesRoleSlots(boardRow?.metadata);
 
         // Channels desks assign by rule alone, as their own auto-assignment does.
-        if (
-          !sourceChannelId
-          && ((Array.isArray(boardMetadata?.assignmentRoles) && boardMetadata!.assignmentRoles!.length > 0)
-            || boardMetadata?.fullRoleAssignment === true)
-        ) {
+        if (!sourceChannelId && usesRoleSlots) {
           const fullRoles = await ticketAssignmentService.assignFullRolesToTicket({
             ticketId,
             userGroupId: effectiveGroupId!,
@@ -297,6 +294,17 @@ export class EmailClassificationWorker {
             logger.warn(
               `[EMAIL-CLASSIFICATION-WORKER] No primary assignee for ticket ${ticketId} (group ${effectiveGroupId}, board ${ticket.boardId}) — ticket left unassigned; see [Assignment] evaluateRoleSlots results for the reason`,
             );
+          }
+        } else if (!usesRoleSlots) {
+          if (!ticket.assignedTo) {
+            queueForAutoAssign = true;
+          } else if (
+            !ticket.isArchived &&
+            (ticket.statusV2 === TicketStatusV2.TODO || ticket.statusV2 === TicketStatusV2.STARTED)
+          ) {
+            queueForAutoAssign = true;
+            updatePayload.assignedTo = null;
+            hasMeaningfulUpdates = true;
           }
         } else {
           const assignmentResult = await evaluateAssignmentRule(
@@ -363,6 +371,10 @@ export class EmailClassificationWorker {
         );
       }
 
+      if (priorityAboveThreshold && !updatedTicket.assignedTo) {
+        await rescoreQueuedTicket(ticketId);
+      }
+
       if (newAssignedTo && assignmentSucceeded) {
         void emitTicketUpdated({
           ticket: updatedTicket as TicketLike,
@@ -385,18 +397,27 @@ export class EmailClassificationWorker {
             error,
           );
         }
+      } else if (queueForAutoAssign && ticket.assignedTo) {
+        void emitTicketUpdated({
+          ticket: updatedTicket as TicketLike,
+          changes: { assignedTo: { previousValue: ticket.assignedTo, newValue: null } },
+          performedById: systemActorId,
+        });
+        if (ticket.userGroupId) {
+          await handleTicketAssignmentChange(null, ticket.assignedTo, ticket.userGroupId, ticket.boardId!, systemActorId);
+        }
       }
     }
 
     // Activity logging
 
-    if (newAssignedTo && assignmentSucceeded) {
-      const assignReason = assignmentOnly
-        ? 'Auto-assign retry'
-        : resolvedGroupId
-          ? 'AI classification'
-          : 'Default channel group';
+    const assignReason = assignmentOnly
+      ? 'Auto-assign retry'
+      : resolvedGroupId
+        ? 'AI classification'
+        : 'Default channel group';
 
+    if (newAssignedTo && assignmentSucceeded) {
       try {
         // 1. Ticket activity row (appears in the ticket's activity log)
         await prisma.ticketActivity.create({
@@ -445,6 +466,25 @@ export class EmailClassificationWorker {
       }
     }
 
+    if (queueForAutoAssign && ticket.assignedTo) {
+      try {
+        await prisma.ticketActivity.create({
+          data: {
+            ticketId,
+            workspaceId: ticket.workspaceId,
+            updatedBy: systemActorId,
+            activityType: ActivityType.ASSIGNED_TO,
+            value: { field: 'assignedTo', oldValue: ticket.assignedTo, newValue: null },
+          },
+        });
+      } catch (error) {
+        logger.error(
+          `[EMAIL-CLASSIFICATION-WORKER] Failed to create unassignment activity for ${ticketId}:`,
+          error,
+        );
+      }
+    }
+
     if (priorityAboveThreshold) {
       try {
         await prisma.ticketActivity.create({
@@ -480,6 +520,15 @@ export class EmailClassificationWorker {
           ? `[EMAIL-CLASSIFICATION-WORKER] Mapped ticket ${ticketId} to AI-resolved group ${effectiveGroupId}`
           : `[EMAIL-CLASSIFICATION-WORKER] Fell back to default group ${effectiveGroupId} for ticket ${ticketId}`,
       );
+    }
+
+    if (queueForAutoAssign) {
+      await queueTicketForAutoAssign({
+        ticketId,
+        userGroupId: effectiveGroupId!,
+        source: assignReason,
+        sourceChannelId,
+      });
     }
   }
 

@@ -6,6 +6,7 @@ import { StepCategory } from '../types/categories';
 import type { AutomationContext } from '../types/context';
 import { variableRef } from '../engine/variable-ref';
 import { ticketAssignmentService } from '@/services/ticketAssignmentService';
+import { boardUsesRoleSlots } from '@/services/assignmentDrainService';
 import { DatabaseClient } from '@/database/client';
 
 const AssignTicketToGroupConfigSchema = z.object({
@@ -56,6 +57,10 @@ export class AssignTicketToGroupStep extends BaseActionStep<
       groupId,
       actorId: updatedBy,
     });
+    const ticketBoard = await prisma.ticket.findUnique({
+      where: { id: ticketId },
+      select: { board: { select: { metadata: true } } },
+    });
 
     await prisma.ticketActivity.create({
       data: {
@@ -67,7 +72,7 @@ export class AssignTicketToGroupStep extends BaseActionStep<
       },
     });
 
-    if (assignedUserId && assignedUserId !== prev?.assignedTo) {
+    if (assignedUserId && assignedUserId !== prev?.assignedTo && boardUsesRoleSlots(ticketBoard?.board.metadata)) {
       await prisma.ticketActivity.create({
         data: {
           ticketId,
