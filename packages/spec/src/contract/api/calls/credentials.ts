@@ -20,6 +20,16 @@ export const callInitiateBody = z.object({
   supportsEncryption: z.unknown().optional(),
 });
 
+/**
+ * A guest's call key on a call keyed by the encryption service, locked by the host's browser to
+ * the guest's public key (P-256 ECDH -> HKDF-SHA256 -> AES-256-GCM, room name as AAD). All base64.
+ */
+export const guestCallKeyBox = z.object({
+  ephemeralPublicKey: z.string().min(1),
+  nonce: z.string().min(1),
+  ciphertext: z.string().min(1),
+});
+
 /** POST /calls/join: the call's external id. */
 export const callJoinBody = z.object({ callId: z.unknown().optional() });
 
