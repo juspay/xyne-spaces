@@ -34,7 +34,7 @@ jest.mock('@/src/utils/haptics', () => ({
 }));
 
 import { toast } from '@/src/ui/toast';
-import { parseToastMarkup } from '@/src/ui/toast/markup';
+import { escapeToastMarkup, parseToastMarkup } from '@/src/ui/toast/markup';
 import { buildToastPayload } from '@/src/ui/toast/toast';
 
 function emit(id: string, type: string, reason?: string): void {
@@ -63,6 +63,15 @@ describe('parseToastMarkup', () => {
 
   it('leaves an unclosed marker and escaped asterisks as written', () => {
     expect(parseToastMarkup('2 \\* 3 is **six')).toEqual({ text: '2 * 3 is **six', bold: [] });
+  });
+
+  it('keeps escaped user text literal, a trailing backslash included', () => {
+    expect(
+      parseToastMarkup(`**${escapeToastMarkup('a\\')}** and **${escapeToastMarkup('*b*')}**`),
+    ).toEqual({
+      text: 'a\\ and *b*',
+      bold: [0, 2, 7, 10],
+    });
   });
 });
 

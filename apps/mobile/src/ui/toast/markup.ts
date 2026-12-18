@@ -6,8 +6,8 @@ export type ParsedMarkup = {
 
 /**
  * `**bold**` in a toast's description, read out into plain text and the
- * ranges to embolden. A `**` with no partner is left as written, and `\*`
- * is a literal asterisk.
+ * ranges to embolden. A `**` with no partner is left as written, `\*` is a
+ * literal asterisk and `\\` a literal backslash.
  */
 export function parseToastMarkup(source: string): ParsedMarkup {
   let text = '';
@@ -16,8 +16,8 @@ export function parseToastMarkup(source: string): ParsedMarkup {
 
   for (let i = 0; i < source.length; i += 1) {
     const char = source[i];
-    if (char === '\\' && source[i + 1] === '*') {
-      text += '*';
+    if (char === '\\' && (source[i + 1] === '*' || source[i + 1] === '\\')) {
+      text += source[i + 1];
       i += 1;
       continue;
     }
@@ -44,5 +44,5 @@ export function parseToastMarkup(source: string): ParsedMarkup {
 
 /** Text from users — a name, a title — made safe to put inside markup. */
 export function escapeToastMarkup(text: string): string {
-  return text.replace(/\*/g, '\\*');
+  return text.replace(/[\\*]/g, '\\$&');
 }
