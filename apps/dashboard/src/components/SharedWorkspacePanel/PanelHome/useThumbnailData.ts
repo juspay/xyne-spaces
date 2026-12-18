@@ -7,6 +7,7 @@ import { inlineAuthenticatedImages } from '../../../utils/inlineAuthenticatedIma
 import { runLimited } from './thumbnailLimiter';
 import { PREVIEW_TEXT_BYTES } from './thumbnailText';
 import { changedFiles, type ChangedFile } from './changedFiles';
+import { pageTileHtml } from './pageTileHtml';
 
 export type ThumbnailStatus = 'loading' | 'ready' | 'failed';
 
@@ -14,8 +15,6 @@ const PENDING_STATUS = 503;
 const PENDING_RETRY_MS = 2000;
 const MAX_PATCH_BYTES = 2 * 1024 * 1024;
 const MAX_PAGE_BYTES = 2 * 1024 * 1024;
-const HIDE_PAGE_SCROLLBARS =
-  '<style>html{scrollbar-width:none}::-webkit-scrollbar{display:none}</style>';
 
 function isPending(error: unknown): boolean {
   return isAxiosError(error) && error.response?.status === PENDING_STATUS;
@@ -145,7 +144,7 @@ export function usePageHtml(
       const text = await runLimited(() => fetchTextWithin(source, MAX_PAGE_BYTES, signal));
       if (!text.trim()) return '';
       const { html } = await inlineAuthenticatedImages(text);
-      return `${html}${HIDE_PAGE_SCROLLBARS}`;
+      return pageTileHtml(html);
     },
     enabled,
     staleTime: 10 * 60 * 1000,
