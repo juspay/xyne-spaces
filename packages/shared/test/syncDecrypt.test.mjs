@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import { TransitKeyring, generateTransitKeyPair, toBase64 } from '../dist/crypto/keyring.js';
 import { encryptField } from '../dist/crypto/field-decrypt.js';
-import { decryptPokeMessage, createDecryptingWebSocket } from '../dist/crypto/sync-decrypt.js';
+import { decryptPokeMessage, createDecryptingWebSocket, mapUnreadable } from '../dist/crypto/sync-decrypt.js';
 
 const ECDH = { name: 'ECDH', namedCurve: 'P-256' };
 const SYNC_URL = 'wss://zero.example/sync/v51/connect?clientID=c1';
@@ -53,6 +53,50 @@ test('decryptPokeMessage decrypts put and update rows, leaves the rest as they a
   assert.deepEqual(out[1].rowsPatch[1].merge, { textValue: 'Mumbai' });
   assert.deepEqual(out[1].rowsPatch[2], message[1].rowsPatch[2]);
   assert.deepEqual(out[1].rowsPatch[3], message[1].rowsPatch[3]);
+});
+
+test('decryptPokeMessage opens the text inside a JSON column, and inside JSON kept as text', async () => {
+  const ring = await keyring();
+  const plain = { kept: ['x'] };
+  const value = {
+    id: 'n1',
+    actions: [{ id: 'a1', n: 1, label: await encryptField('Approve', ring), deep: [await encryptField('two', ring), null] }],
+    metadata: JSON.stringify({ name: 'n', note: await encryptField('say "hi"', ring) }),
+    plain,
+    words: '{not json "ENC:v1|tk-',
+  };
+  const out = await decryptPokeMessage(['pokePart', { rowsPatch: [{ op: 'put', tableName: 'nudges', value: { ...value, __tableName: 'nudges' } }] }], ring);
+  const row = out[1].rowsPatch[0].value;
+  assert.deepEqual(row, {
+    id: 'n1',
+    actions: [{ id: 'a1', n: 1, label: 'Approve', deep: ['two', null] }],
+    metadata: JSON.stringify({ name: 'n', note: 'say "hi"' }),
+    plain,
+    words: value.words,
+  });
+  assert.equal(row.plain, plain);
+});
+
+test('text inside JSON that fails to decrypt stays encrypted; the rest of the JSON still decrypts', async () => {
+  const ring = await keyring();
+  const out = await decryptPokeMessage(['pokePart', { rowsPatch: [
+    { op: 'put', tableName: 'nudges', value: { actions: [{ label: FORGED }, { label: await encryptField('ok', ring) }] } },
+  ] }], ring);
+  assert.deepEqual(out[1].rowsPatch[0].value.actions, [{ label: FORGED }, { label: 'ok' }]);
+  assert.equal(out[1].rowsPatch[0].value.__tableName, 'nudges');
+});
+
+test('mapUnreadable opens what it is given a plaintext for, at any depth, and keeps the rest', async () => {
+  const ring = await keyring();
+  const [known, unknown] = [await encryptField('Approve', ring), await encryptField('later', ring)];
+  const value = { actions: [{ id: 'a1', label: known, note: unknown }], kept: { n: 1 } };
+  const open = (ciphertext) => (ciphertext === known ? 'Approve' : undefined);
+  const out = mapUnreadable(value, open);
+  assert.deepEqual(out, { actions: [{ id: 'a1', label: 'Approve', note: unknown }], kept: { n: 1 } });
+  assert.equal(out.kept, value.kept);
+  assert.equal(mapUnreadable(JSON.stringify({ label: known }), open), JSON.stringify({ label: 'Approve' }));
+  const untouched = { note: unknown };
+  assert.equal(mapUnreadable(untouched, open), untouched);
 });
 
 test('decryptPokeMessage returns null when there is nothing to decrypt', async () => {
