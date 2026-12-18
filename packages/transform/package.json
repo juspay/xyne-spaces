@@ -46,7 +46,7 @@
     "@noble/hashes": "1.8.0",
     "@xyne/spec": "workspace:*",
     "blocknote-layout-server-utils": "4.2.0",
-    "fast-xml-parser": "5.10.1",
+    "fast-xml-parser": "5.12.1",
     "html-to-text": "9.0.5",
     "isomorphic-dompurify": "2.36.0",
     "js-yaml": "4.3.2",
