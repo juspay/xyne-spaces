@@ -245,7 +245,6 @@ export { internalCanvasContent, internalCanvasRead, internalCanvasUpdate, intern
 export { internalDeadTransitKeyOwners, internalTransitKeyOwnerInWorkspace } from '@/api/internal/transitKeyOwners.controller';
 export { internalAutodraftCallback, internalAutomationClawCallback, internalCallAiClawCallback, internalClawUserProfile, internalConversationAccess, internalDeskCanvasCallback, internalDeskReportCallback, internalGetOrCreateDm, internalPostAsUser, internalReactAsUser, internalTwinReplyDraft, internalWorkflowClawCallback } from '@/api/internal/s2s.controller';
 export { internalTransitProxyClientManifest, internalTransitProxyVerifyToken } from '@/api/internal/transitProxy.controller';
-export { internalContentComposeBatch, internalContentExtractBatch } from '@/api/internal/content.controller';
 export { bitbucketWebhook, githubWorkspaceWebhook, qaAlertsWebhook } from '@/api/webhooks/webhooks.controller';
 export { livekitWebhook } from '@/api/livekit/livekit.controller';
 export { googleCalendarWebhook, microsoftCalendarWebhook } from '@/api/calendar/webhooks/webhooks.controller';

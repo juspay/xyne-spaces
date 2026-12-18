@@ -7,9 +7,9 @@ import {
   writeSdlcWikiPageSchema,
 } from '@xyne/shared';
 import { api } from '@xyne/spec';
+import { config } from '@/config/env';
 import { DatabaseClient } from '@/database/client';
-import { ContractError, controller } from '@/framework/api';
-import { s2sKey } from './s2sKey';
+import { ContractError, controller, type CheckInput } from '@/framework/api';
 import { AppError, zodErrorToAppError } from '@/middleware/errorHandler';
 import { SdlcHubService } from '@/sdlc';
 import { SdlcArtifactVersionStore } from '@/sdlc/SdlcArtifactVersionStore';
@@ -28,6 +28,17 @@ const prisma = DatabaseClient.getInstance();
 const sdlcHub = new SdlcHubService();
 const artifactStore = new SdlcArtifactVersionStore();
 
+/**
+ * The S2S key check app.ts ran before these routers: `x-s2s-key` must be INTERNAL_S2S_KEY,
+ * else the same 401. (Claw services hold no shared key; they sign instead.)
+ */
+export async function s2sKey(input: CheckInput<unknown>): Promise<void> {
+  const supplied = input.headers['x-s2s-key'];
+  const accepted = [config.internalS2sKey].filter(Boolean);
+  if (accepted.length === 0 || !accepted.includes(String(supplied || ''))) {
+    throw new ContractError(401, { error: 'Invalid or missing S2S key' });
+  }
+}
 
 const options = { checks: { s2sKey } };
 

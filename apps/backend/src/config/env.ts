@@ -7,22 +7,14 @@ import { envDefaultOverrides } from '@/config/env-override';
 import { getKmsSecrets } from '@/config/kmsSecrets';
 import { parseInternalAppHostMap } from '@/utils/internalHostMap';
 
-/** Required unless the process is a transformer (TRANSFORMER_ONLY): it has no database and no users. */
-const unlessTransformer = (schema: Joi.Schema) =>
-  Joi.when('TRANSFORMER_ONLY', { is: true, then: schema.optional().empty('').default(''), otherwise: schema.required() });
-
 const envSchema = Joi.object({
   NODE_ENV: Joi.string().valid('development', 'production', 'test').default('development'),
-  // true: this process serves only the transformer (api/internal/content.controller.ts, the
-  // encryption service's EXTRACTOR_URL) and starts nothing else (transformer.ts); false (default):
-  // the API backend, without the transformer routes. Same image, two deployments.
-  TRANSFORMER_ONLY: Joi.boolean().default(false),
   SANDBOX_TEST_MODE: Joi.boolean().default(false),
   ORG_MEMBER_LIMIT: Joi.number().integer().min(1).allow(null).default(null),
   // Required in production so the allowlist can never be switched off by a missing or blank value.
   ALLOWED_EMAIL_DOMAINS: Joi.when('NODE_ENV', {
     is: 'production',
-    then: unlessTransformer(Joi.string().pattern(/[^,\s@]/)),
+    then: Joi.string().pattern(/[^,\s@]/).required(),
     otherwise: Joi.string().allow('').default(''),
   }),
   RESEARCH_AGENT_URL: Joi.string().default('http://localhost:8000'),
@@ -49,7 +41,7 @@ const envSchema = Joi.object({
   LOG_FLUENT_HOST: Joi.string().default('localhost'),
   LOG_FLUENT_PORT: Joi.number().default(24224),
   LOG_USER_SESSION_CHANGES: Joi.boolean().default(true),
-  DATABASE_URL: unlessTransformer(Joi.string()),
+  DATABASE_URL: Joi.string().required(),
   DATABASE_READ_REPLICA_POOL_URL: Joi.string().optional().default(''),
   // Common DB (separate instance for cross-cutting shared state, e.g. entity sequences)
   COMMON_DATABASE_URL: Joi.string().allow('').default(''),
@@ -535,7 +527,7 @@ const envSchema = Joi.object({
   ENCRYPTION_KEY: Joi.string().allow('').default(''),
   // 32 random bytes as 64 hex characters. HMAC key for form_entity_values.textHash, which text
   // custom-field filters match on. Changing it means recomputing every stored textHash.
-  FORM_FIELD_TEXT_HASH_KEY: unlessTransformer(Joi.string().hex().length(64)),
+  FORM_FIELD_TEXT_HASH_KEY: Joi.string().hex().length(64).required(),
   ZERO_CLIENT_ENCRYPTION_ENABLED: Joi.boolean().default(false),
   API_CLIENT_ENCRYPTION_ENABLED: Joi.boolean().default(false),
   ENABLE_DB_ENCRYPTION: Joi.boolean().default(false),
@@ -948,8 +940,6 @@ function parseSuperpositionDefaults(raw: string): Readonly<Record<string, unknow
 
 export const config = {
   env: envVars.NODE_ENV,
-  /** TRANSFORMER_ONLY: this process serves only the transformer routes (transformer.ts). */
-  transformerOnly: envVars.TRANSFORMER_ONLY as boolean,
   isTestEnv: envVars.NODE_ENV === 'test',
   isSandboxTestMode: envVars.SANDBOX_TEST_MODE === true,
   orgMemberLimit: (envVars.ORG_MEMBER_LIMIT as number | null) ?? null,

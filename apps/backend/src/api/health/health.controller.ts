@@ -7,8 +7,7 @@ import { ContractError, controller } from '@/framework/api';
 /**
  * Health (HealthController before). The public ones answer a status word only: Kubernetes probes,
  * docker health checks and smoke tests call them. `details` (process and deployment facts) needs
- * a login. 503 when the database is down (or, for readiness, not connected yet). A transformer
- * (TRANSFORMER_ONLY) has no database: it is healthy and ready when it answers.
+ * a login. 503 when the database is down (or, for readiness, not connected yet).
  */
 
 const now = () => new Date().toISOString();
@@ -17,7 +16,7 @@ const failed = (error: string, status: number) => new ContractError(status, { su
 /** GET /health */
 export const health = controller(api.health.health, async (_input, reply) => {
   try {
-    const healthy = config.transformerOnly || (await DatabaseClient.healthCheck());
+    const healthy = await DatabaseClient.healthCheck();
     reply.status(healthy ? 200 : 503);
     return { success: true as const, data: { status: healthy ? ('OK' as const) : ('DEGRADED' as const), timestamp: now() }, timestamp: now() };
   } catch {
@@ -55,7 +54,7 @@ export const healthDetails = controller(api.health.details, async (_input, reply
 /** GET /health/readiness */
 export const readiness = controller(api.health.readiness, async () => {
   try {
-    const ready = config.transformerOnly || ((await DatabaseClient.healthCheck()) && DatabaseClient.isConnectionReady());
+    const ready = (await DatabaseClient.healthCheck()) && DatabaseClient.isConnectionReady();
     if (!ready) throw new ContractError(503, { success: false, error: 'Service not ready', data: { status: 'not_ready' }, timestamp: now() });
     return { success: true as const, data: { status: 'ready' as const }, timestamp: now() };
   } catch (error) {

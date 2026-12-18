@@ -98,6 +98,7 @@
 # The contracts and the code that runs on the plaintext
 /packages/spec/ @juspay/xyne-spec-guardians
 /packages/transform/ @juspay/xyne-spec-guardians
+/apps/transformer/ @juspay/xyne-spec-guardians
 
 # The backend's encryption layer: the provider, facts,
 # compose, egress, and the transform to a recipient

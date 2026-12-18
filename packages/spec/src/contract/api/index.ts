@@ -703,8 +703,6 @@ export const auth = defineAuth(api, {
     // claw-auth's service assertion (clawService) for the Claw callbacks and user profile.
     postAsUser: 'public',
     reactAsUser: 'public',
-    contentExtractBatch: 'public',
-    contentComposeBatch: 'public',
     getOrCreateDm: 'public',
     twinReplyDraft: 'public',
     conversationAccess: 'public',

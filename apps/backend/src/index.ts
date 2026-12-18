@@ -1,5 +1,5 @@
 import './profiling.js';
-import { config } from '@/config/env';
+import { App } from './app.js';
 import { describeRejection, logger } from '@/utils/logger';
 import { assertJwtSecretConfigured } from '@/services/jwtService';
 import { initTextHashKey } from '@/utils/formEntityValueHash';
@@ -31,25 +31,15 @@ const gracefulShutdown = async (signal: string) => {
 process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
 process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 
-// Initialize and start the application: the API backend, or with TRANSFORMER_ONLY only the
-// transformer (transformer.ts). Loaded on demand, so a transformer never loads the API.
-let app: { shutdown(): Promise<void> };
+// Initialize and start the application
+let app: App;
 
 async function startServer() {
   try {
-    if (config.transformerOnly) {
-      const { Transformer } = await import('./transformer.js');
-      const transformer = new Transformer();
-      app = transformer;
-      await transformer.listen();
-      return;
-    }
     assertJwtSecretConfigured();
     initTextHashKey();
-    const { App } = await import('./app.js');
-    const api = new App();
-    app = api;
-    await api.listen();
+    app = new App();
+    await app.listen();
   } catch (error) {
     logger.error('Failed to start server:', error);
     process.exit(1);

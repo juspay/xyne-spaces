@@ -12,7 +12,7 @@ import { addReactionAsUser } from '@/services/reactionService';
 import { coerceTwinReplyDraft, createTwinReplyDraft, destinationNameLookup } from '@/services/twinReplyDraftService';
 import { logger } from '@/utils/logger';
 import { handleWorkflowClawCallback } from '@/workflowsV2/agents/callback';
-import { s2sKey } from './s2sKey';
+import { s2sKey } from './sdlc.controller';
 import { clawService } from './clawService';
 import { asService, inWorkspace } from '@/bypassAcl/base';
 import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
