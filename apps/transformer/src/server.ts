@@ -7,6 +7,7 @@ import { timingSafeEqual, createHash } from 'node:crypto';
 import { runComposeTemplate, runExtractors } from '@xyne/transform';
 import { EXTRACTORS, isComposeTemplateName, type ExtractorName } from '@xyne/spec';
 import { extractFile } from '@xyne/file-extract';
+import type { KmsSecrets } from './kmsSecrets.js';
 
 export type TransformerConfig = {
   port: number;
@@ -21,13 +22,14 @@ const MAX_FILE_BYTES = 128 * 1024 * 1024;
 /** `x-extract-profile: text` chunks a file as plain text whatever its type (transcripts, canvases). */
 const TEXT_PROFILE = 'text';
 
-export function loadConfig(env: NodeJS.ProcessEnv = process.env): TransformerConfig {
+/** `secrets`: what loadKmsSecrets() decrypted; it wins over env (plaintext env is for local runs). */
+export function loadConfig(env: NodeJS.ProcessEnv = process.env, secrets: KmsSecrets = {}): TransformerConfig {
   const rawPort = env.TRANSFORMER_PORT ?? '3014';
   const port = Number(rawPort);
   if (!Number.isInteger(port) || port < 0 || port > 65535) {
     throw new Error(`TRANSFORMER_PORT must be a valid port, got "${rawPort}"`);
   }
-  const s2sKey = env.TRANSFORMER_S2S_KEY ?? '';
+  const s2sKey = secrets.TRANSFORMER_S2S_KEY ?? env.TRANSFORMER_S2S_KEY ?? '';
   if (!s2sKey) throw new Error('TRANSFORMER_S2S_KEY is required');
   return { port, s2sKey };
 }

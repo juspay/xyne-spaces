@@ -1734,6 +1734,9 @@ importers:
 
   apps/transformer:
     dependencies:
+      '@google-cloud/kms':
+        specifier: 6.3.0
+        version: 6.3.0
       '@xyne/file-extract':
         specifier: workspace:*
         version: link:../../packages/file-extract
