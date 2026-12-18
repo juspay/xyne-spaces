@@ -4,6 +4,7 @@ import { gcsService } from "./storageService.js";
 import { chatAttachmentRepository } from "../repositories/chatAttachmentRepository.js";
 import { createLogger } from "../logger.js";
 import { attachArtifactToApp, type ArtifactAppTarget } from "../lib/artifact-app-session.js";
+import { queueAgentFileThumbnail } from "../lib/agent-file-thumbnail.js";
 
 const log = createLogger("chat-attachment-service");
 
@@ -157,6 +158,7 @@ export async function persistBase64ChatAttachments(
         size: buffer.length,
         ...(metadata ? { metadata } : {}),
       });
+      queueAgentFileThumbnail(row, buffer);
       results.push({ id: row.id, originalFilename: row.originalFilename, mimeType: row.mimeType });
     } catch (err) {
       log.warn(`[callback] failed to persist attachment ${attachment.fileName}: ${errMsg(err)}`);

@@ -39,6 +39,11 @@ export function getRequesterAliases(req: Request): string[] {
   return [...new Set(ids)];
 }
 
+export function spacesUserIdOf(req: Request): string | undefined {
+  const value = req.headers["x-spaces-user-id"];
+  return (typeof value === "string" && value.trim()) || getRequesterId(req) || undefined;
+}
+
 export function pinUserIdParam(req: Request, res: Response, next: NextFunction): void {
   const sessionUserId = getCanonicalRequesterId(req);
   const urlUserId = (req.params as { userId?: string }).userId;

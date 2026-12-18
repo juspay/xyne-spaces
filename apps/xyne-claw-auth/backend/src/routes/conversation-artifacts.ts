@@ -2,7 +2,7 @@ import { Router, type Request, type Response } from "express";
 import { createLogger } from "../logger.js";
 import { prisma } from "../db.js";
 import { getRequesterId } from "../middleware/agent-acl.js";
-import { getRequesterAliases } from "../middleware/pin-user-id-param.js";
+import { getRequesterAliases, spacesUserIdOf } from "../middleware/pin-user-id-param.js";
 import {
   findArtifactsByRef,
   getConversationArtifact,
@@ -27,8 +27,23 @@ export interface ArtifactAppRef {
   title: string | null;
 }
 
-function serialize(artifact: NonNullable<ArtifactRow>, app?: ArtifactAppRef): Record<string, unknown> {
-  return { ...artifact, openRef: toOpenRef(artifact), ...(app ? { app } : {}) };
+export interface ClawFileDetails {
+  app: ArtifactAppRef | null;
+  mimeType: string;
+  size: number;
+  hasThumbnail: boolean;
+}
+
+function serialize(artifact: NonNullable<ArtifactRow>, file?: ClawFileDetails): Record<string, unknown> {
+  if (!file) return { ...artifact, openRef: toOpenRef(artifact) };
+  return {
+    ...artifact,
+    openRef: toOpenRef(artifact),
+    mimeType: file.mimeType,
+    size: file.size,
+    hasThumbnail: file.hasThumbnail,
+    ...(file.app ? { app: file.app } : {}),
+  };
 }
 
 function stringField(source: Record<string, unknown>, key: string): string | null {
@@ -46,26 +61,28 @@ export function appRefOf(metadata: unknown): ArtifactAppRef | null {
   return { appId, versionId: stringField(fields, "versionId"), title: stringField(fields, "title") };
 }
 
-async function appRefsFor(rows: ReadonlyArray<NonNullable<ArtifactRow>>): Promise<Map<string, ArtifactAppRef>> {
-  const attachmentIds = rows.filter((row) => row.kind === "FILE" && row.refService === "CLAW").map((row) => row.refId);
+function isClawFile(row: NonNullable<ArtifactRow>): boolean {
+  return (row.kind === "FILE" || row.kind === "UPLOAD") && row.refService === "CLAW";
+}
+
+async function clawFileDetails(rows: ReadonlyArray<NonNullable<ArtifactRow>>): Promise<Map<string, ClawFileDetails>> {
+  const attachmentIds = rows.filter(isClawFile).map((row) => row.refId);
   if (attachmentIds.length === 0) return new Map();
   const attachments = await prisma.chatAttachment.findMany({
     where: { id: { in: attachmentIds } },
-    select: { id: true, metadata: true },
+    select: { id: true, metadata: true, mimeType: true, size: true, thumbnailUrl: true },
   });
-  const refs = new Map<string, ArtifactAppRef>();
-  for (const attachment of attachments) {
-    const app = appRefOf(attachment.metadata);
-    if (app) refs.set(attachment.id, app);
-  }
-  return refs;
-}
-
-// Spaces' ACL keys membership by the Spaces id; requireAuth only stamps it when
-// it differs from the Claw id, so fall back to that (as run-stream does).
-function spacesUserIdOf(req: Request): string | undefined {
-  const value = req.headers["x-spaces-user-id"];
-  return (typeof value === "string" && value.trim()) || getRequesterId(req) || undefined;
+  return new Map(
+    attachments.map((attachment) => [
+      attachment.id,
+      {
+        app: appRefOf(attachment.metadata),
+        mimeType: attachment.mimeType,
+        size: attachment.size,
+        hasThumbnail: Boolean(attachment.thumbnailUrl),
+      },
+    ]),
+  );
 }
 
 // Artifact rows and conversation chat rows may be keyed by EITHER verified id
@@ -96,10 +113,10 @@ conversationArtifactsRouter.get("/", async (req: Request, res: Response): Promis
       return;
     }
     const rows = await listConversationArtifacts(conversationId, getRequesterAliases(req), spacesUserIdOf(req));
-    const [apps, commands, preference] = await Promise.all([
-      appRefsFor(rows).catch((err: unknown) => {
-        log.warn("app lookup failed", err);
-        return new Map<string, ArtifactAppRef>();
+    const [files, commands, preference] = await Promise.all([
+      clawFileDetails(rows).catch((err: unknown) => {
+        log.warn("file details lookup failed", err);
+        return new Map<string, ClawFileDetails>();
       }),
       readPanelCommands(conversationId).catch(() => []),
       readThreadPreference(conversationId).catch(() => null),
@@ -109,7 +126,7 @@ conversationArtifactsRouter.get("/", async (req: Request, res: Response): Promis
     );
     res.json({
       success: true,
-      artifacts: rows.map((row) => serialize(row, row.kind === "FILE" ? apps.get(row.refId) : undefined)),
+      artifacts: rows.map((row) => serialize(row, isClawFile(row) ? files.get(row.refId) : undefined)),
       ...(visibleCommands.length > 0 ? { commands: visibleCommands } : {}),
       ...(preference ? { preference } : {}),
     });

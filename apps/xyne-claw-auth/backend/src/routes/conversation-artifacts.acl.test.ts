@@ -7,6 +7,7 @@ const state = vi.hoisted(() => ({
   // Spaces-side ACL: `${conversationId}|${spacesUserId}` pairs that may access.
   spacesAccess: new Set<string>(),
   accessChecks: [] as Array<{ conversationId: string; userId: string }>,
+  attachments: [] as Array<{ id: string; metadata: unknown; mimeType: string; size: number; thumbnailUrl: string | null }>,
 }));
 
 // Keep the suite hermetic: these modules pull in the generated Prisma client
@@ -46,6 +47,11 @@ vi.mock("../db.js", () => ({
         Object.assign(row, args.data);
         return row;
       }),
+    },
+    chatAttachment: {
+      findMany: vi.fn(async (args: { where: { id: { in: string[] } } }) =>
+        state.attachments.filter((a) => args.where.id.in.includes(a.id)),
+      ),
     },
     chatMessage: {
       findFirst: vi.fn(async (args: { where: { conversationId: string; userId: string | { in: string[] } } }) => {
@@ -119,7 +125,32 @@ describe("conversation artifact route authorization", () => {
     ];
     state.spacesAccess = new Set();
     state.accessChecks = [];
+    state.attachments = [];
     vi.clearAllMocks();
+  });
+
+  it("lists Claw files and uploads with their type, size and whether a thumbnail exists", async () => {
+    const base = { ...state.artifacts[0], kind: "FILE", refService: "CLAW" };
+    state.artifacts = [
+      { ...base, id: "art-pdf", refId: "att-pdf", title: "report.pdf" },
+      { ...base, id: "art-zip", refId: "att-zip", title: "bundle.zip" },
+      { ...base, id: "art-gone", refId: "att-gone", title: "missing.png" },
+      { ...base, id: "art-upload", kind: "UPLOAD", refId: "att-upload", title: "photo.png" },
+      { ...base, id: "art-spaces", kind: "UPLOAD", refService: "SPACES", refId: "att-upload", title: "photo.png" },
+    ];
+    state.attachments = [
+      { id: "att-pdf", metadata: null, mimeType: "application/pdf", size: 2048, thumbnailUrl: "chat-attachments/a/report.pdf_thumb.jpg" },
+      { id: "att-zip", metadata: null, mimeType: "application/zip", size: 99, thumbnailUrl: null },
+      { id: "att-upload", metadata: null, mimeType: "image/png", size: 500, thumbnailUrl: "chat-attachments/a/photo.png_thumb.jpg" },
+    ];
+    const listed = await requestJson("GET", "/?conversationId=conv-1");
+    const byId = Object.fromEntries(listed.body["artifacts"].map((a: Record<string, unknown>) => [a["id"], a]));
+    expect(byId["art-pdf"]).toMatchObject({ mimeType: "application/pdf", size: 2048, hasThumbnail: true });
+    expect(byId["art-zip"]).toMatchObject({ mimeType: "application/zip", size: 99, hasThumbnail: false });
+    expect(byId["art-gone"]).not.toHaveProperty("hasThumbnail");
+    expect(byId["art-upload"]).toMatchObject({ mimeType: "image/png", size: 500, hasThumbnail: true });
+    expect(byId["art-spaces"]).not.toHaveProperty("mimeType");
+    expect(JSON.stringify(listed.body)).not.toContain("_thumb.jpg");
   });
 
   it("lets a participant GET an artifact they did not create", async () => {
