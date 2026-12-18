@@ -1253,7 +1253,7 @@ function mountClawUser(contract: AnyRouteContract, impl: RouteImpl): void {
   const copy = { ...contract, path, key: `${contract.method} ${path}` } as AnyRouteContract;
   if (!registerContract(copy, '')) return;
   const method = copy.method.toLowerCase() as 'get' | 'post' | 'put' | 'patch' | 'delete';
-  // The copy follows the Claw app route's rule (its name, under `apps`), as the encryption service does.
+  // The copy follows the Claw app route's rule by its name, under the `claw` tag (manifestTagOf), as the encryption service does.
   clawUserRouter[method](path, ...build(copy, { ...impl, auth: 'claw-user' }, nameOf(contract)).handlers);
 }
 

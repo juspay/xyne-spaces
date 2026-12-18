@@ -18,7 +18,8 @@ import { logger } from '@/utils/logger';
  * the call (ms since the epoch), `digest` the base64url sha256 of `METHOD path\nbody` as sent.
  * The call's one transform-request opens the door and turns the fields into workspace-DEK
  * ciphertext (clawDoorTransform): only Claw's private key makes a door that opens, so one that
- * opens is Claw's call. Its query is sent as it is; multipart is not taken here.
+ * opens is Claw's call. Its query is sent as it is. A body must be JSON: only its bytes are kept for
+ * the digest, so any other body (urlencoded, multipart) is refused.
  */
 
 /** Where every Claw user call sends its door. */
@@ -32,12 +33,8 @@ const FUTURE_SKEW_MS = 5_000;
 
 const CLAW_PATH = /^\/([^/]+)\/claw(\/.*)?$/;
 
-/**
- * A Claw route's address as Claw calls it as a user: `/messages/claw` → `/internal/claw/user/messages`;
- * undefined for any other route, and for one already under the prefix (Claw's manifest).
- */
+/** A Claw route's address as Claw calls it as a user: `/messages/claw` → `/internal/claw/user/messages`; undefined for any other route. */
 export function clawUserPath(path: string): string | undefined {
-  if (path.startsWith(`${CLAW_USER_PREFIX}/`)) return undefined;
   const match = CLAW_PATH.exec(path);
   return match ? `${CLAW_USER_PREFIX}/${match[1]}${match[2] ?? ''}` : undefined;
 }
@@ -45,6 +42,11 @@ export function clawUserPath(path: string): string | undefined {
 function refuse(res: Response, reason: string, req: Request): void {
   logger.warn('[claw-user] call refused', { reason, method: req.method, path: req.path });
   res.status(401).json({ error: 'Unauthorized', message: 'Authentication failed' });
+}
+
+/** Whether the request carries a body (any length, or a chunked one). */
+function hasBody(req: Request): boolean {
+  return req.headers['transfer-encoding'] !== undefined || Number(req.headers['content-length'] ?? 0) > 0;
 }
 
 /** A route's door step: transform-request with the call's door (clawDoorTransform). */
@@ -70,7 +72,7 @@ export function clawUserLogin(transform: DoorTransform, rawBody: (req: Request) 
     const door = typeof header === 'string' && header.length > 0 ? header : undefined;
     if (!door) return refuse(res, 'no door', req);
     if (!config.enc.apiClientEncryptionEnabled || !config.enc.enableDbEncryption) return refuse(res, 'encryption off', req);
-    if (req.is('multipart/form-data')) return refuse(res, 'multipart', req);
+    if (hasBody(req) && !req.is('application/json')) return refuse(res, 'body not JSON', req);
     transform(req, res, next, door).catch(next);
   };
 

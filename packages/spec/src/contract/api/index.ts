@@ -715,8 +715,6 @@ export const auth = defineAuth(api, {
     automationClawCallback: 'public',
     workflowClawCallback: 'public',
     callAiClawCallback: 'public',
-    // Checks the Claw key header itself; the answer is encrypted to that key.
-    clawClientManifest: 'public',
     clawUserProfile: 'public',
     deadTransitKeyOwners: 'public',
     transitKeyOwnerInWorkspace: 'public',

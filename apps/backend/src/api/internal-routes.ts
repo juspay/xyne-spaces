@@ -6,6 +6,7 @@ import { orgMemberCheck } from './internal-api/org-members/org-members.controlle
 import { myTickets, searchUsers, session, transcriptReady } from './internal-api/transcription-agent/transcription-agent.controller';
 import { colleagueConfig, colleagueReset, colleagueStop, colleagueTurn } from './internal-api/xyne-colleague/xyne-colleague.controller';
 import { ysweetValidate } from './internal-api/ysweet/ysweet.controller';
+import { clawClientManifest } from './internal/transitProxy.controller';
 
 /** The internal API's routes file (`/internal/...`): every route of `internalApi`, by its contract's name. */
 export const internalRoutes = implement(internalApi, {
@@ -33,5 +34,8 @@ export const internalRoutes = implement(internalApi, {
   meetBot: {
     status: meetBotStatus,
     livekit: meetBotLivekit,
+  },
+  claw: {
+    clientManifest: clawClientManifest,
   },
 });

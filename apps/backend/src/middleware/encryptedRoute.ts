@@ -166,7 +166,7 @@ async function transformRequestBody(
       ...owner,
     }));
     if (door) {
-      if (!opened) return refuseClawDoor(req, res, 'door not returned');
+      if (!opened) return refuseClawDoor(req, res, labels.name, 'door not returned');
       res.locals.clawDoor = opened;
     }
     req.body = body;
@@ -219,7 +219,8 @@ async function transformRequestBody(
       res.status(status).json(body);
       return;
     }
-    if (door) return refuseClawDoor(req, res, 'door not opened');
+    // 400 is the encryption service refusing the door itself; anything else is an outage (502 below).
+    if (door && status === 400) return refuseClawDoor(req, res, options.operation ?? 'unnamed', 'door not opened');
     logger.error('[encryptedRoute] failed to transform request body', {
       method: sanitizeForLog(req.method),
       path: sanitizeForLog(req.path),
@@ -237,7 +238,8 @@ async function transformRequestBody(
 }
 
 /** A Claw call whose door the encryption service did not open: not Claw's, as the login answers it. */
-function refuseClawDoor(req: Request, res: Response, reason: string): void {
+function refuseClawDoor(req: Request, res: Response, name: string, reason: string): void {
+  recordEncTransformRefused({ kind: 'api', name, stage: 'before', code: 'CLAW_DOOR_REFUSED' });
   logger.warn('[claw-user] call refused', { reason, method: sanitizeForLog(req.method), path: sanitizeForLog(req.path) });
   res.status(401).json({ error: 'Unauthorized', message: 'Authentication failed' });
 }

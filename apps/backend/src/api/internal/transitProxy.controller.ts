@@ -1,5 +1,5 @@
 import type { Request } from 'express';
-import { api } from '@xyne/spec';
+import { api, internalApi } from '@xyne/spec';
 import { config } from '@/config/env';
 import { TRANSIT_PROXY_HEADER, parseTransitProxyHeader } from '@/apps/middelware/authenticator';
 import { ContractError, controller } from '@/framework/api';
@@ -52,7 +52,7 @@ function clawManifestCaller(value: string | string[] | undefined): Request['prox
  * its data plane opens it (it encrypts a user call's fields by these rules); the backend relays
  * ciphertext it cannot read or change.
  */
-export const internalClawClientManifest = controller(api.internal.clawClientManifest, async ({ headers }, reply) => {
+export const clawClientManifest = controller(internalApi.claw.clientManifest, async ({ headers }, reply) => {
   const proxyClient = clawManifestCaller(headers[TRANSIT_PROXY_HEADER]);
   if (!proxyClient) {
     throw new ContractError(400, { error: 'Bad request', message: `${TRANSIT_PROXY_HEADER} (claw;<version>) is required` });
