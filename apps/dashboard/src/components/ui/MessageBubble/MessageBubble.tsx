@@ -151,6 +151,9 @@ const FILE_CHIP_GRID_COLUMNS = 'repeat(auto-fill, minmax(min(200px, 100%), 1fr))
  * @param isMobile - Whether the view is mobile
  * @param className - Optional wrapper class name
  */
+const LEAD_GAP =
+  '[&>:first-child:not(.jp-message-html,.expandable-message):not(:has(>.jp-message-html:first-child))]:mt-1.5';
+
 const AttachmentsBlock: React.FC<AttachmentsBlockProps> = ({
   attachments,
   isMobile,
@@ -616,6 +619,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   const isMentionUserAddition = metadata?.messageSubtype === 'user_not_in_channel';
   const isTicketNudge = metadata?.messageSubtype === 'ticket_nudge';
   const isPrivateSystemNotice = isMentionUserAddition || isTicketNudge;
+  const leadGap = showAvatar && !isPrivateSystemNotice ? LEAD_GAP : undefined;
   const isEphemeralNotice = metadata?.['__xyneEphemeral'] === true;
   // Detect any message with markdown content format (call_summary, call_prd, etc.)
   const isMarkdownContent = metadata?.['contentFormat'] === 'markdown';
@@ -1247,25 +1251,31 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
 
           {/* ================== MESSAGE CONTENT ================== */}
           {isScheduledCallPill && metadata?.callId && !message.isDeleted ? (
-            <ScheduledCallPill
-              message={{ messageId: message.messageId, metadata }}
-              callId={metadata.callId}
-            />
+            <div className={leadGap}>
+              <ScheduledCallPill
+                message={{ messageId: message.messageId, metadata }}
+                callId={metadata.callId}
+              />
+            </div>
           ) : isCallShareMessage && !isForwardedMessage && !message.isDeleted ? (
-            <CallShareBubble message={{ content: message.content, metadata }} />
+            <div className={leadGap}>
+              <CallShareBubble message={{ content: message.content, metadata }} />
+            </div>
           ) : isRecordingMessage &&
             metadata?.callId &&
             !isForwardedMessage &&
             !message.isDeleted ? (
-            <RecordingBubble
-              message={{
-                messageId: message.messageId,
-                content: message.content,
-                createdAt: message.createdAt,
-                metadata,
-              }}
-              callId={metadata.callId}
-            />
+            <div className={leadGap}>
+              <RecordingBubble
+                message={{
+                  messageId: message.messageId,
+                  content: message.content,
+                  createdAt: message.createdAt,
+                  metadata,
+                }}
+                callId={metadata.callId}
+              />
+            </div>
           ) : isCallMessage && metadata?.callId && !isForwardedMessage ? (
             <CallBubble
               message={{
@@ -1285,7 +1295,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
               attachments={attachments}
             />
           ) : (
-            <div className='w-full flex flex-col gap-1 '>
+            <div className={`flex w-full flex-col gap-1 ${leadGap ?? ''}`}>
               {message.isDeleted ? (
                 <div className='text-sm text-muted-foreground italic'>This message was deleted</div>
               ) : isMentionUserAddition ? (
@@ -1395,7 +1405,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                         {...(recordingAttachmentId ? { attachmentId: recordingAttachmentId } : {})}
                       />
                     ) : (
-                      <div className='mt-2 flex w-full max-w-chat-card items-center rounded-[10px] border border-border bg-background px-3 py-2'>
+                      <div className='mt-1 flex w-full max-w-chat-card items-center rounded-[10px] border border-border bg-background px-3 py-2'>
                         <AudioPlayer
                           onLoad={signal =>
                             metadata?.recordingId
@@ -1694,7 +1704,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
               )}
 
               {shouldRenderLinkPreview && showLinkPreview && previewResult && !recordingShare && (
-                <div className='mt-2 max-w-full'>
+                <div className='mt-1 max-w-full'>
                   {previewResult.type === 'message_preview' ? (
                     <InternalMessagePreview
                       metadata={{

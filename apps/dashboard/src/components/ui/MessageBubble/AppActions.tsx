@@ -51,7 +51,7 @@ export const AppActions: React.FC<AppActionsProps> = ({
   if (appActions.length === 0 && actioned.length === 0) return null;
 
   return (
-    <div className='mt-2 flex flex-wrap items-center gap-2'>
+    <div className='mt-1 flex flex-wrap items-center gap-2'>
       {actioned.map(item => (
         <span key={item.actionId} className='inline-flex items-center gap-2 text-xs'>
           <span
