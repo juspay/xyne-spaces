@@ -44,7 +44,7 @@ export function answerEncryptionOn(): boolean {
  * What to send: the answer as it is (nothing to convert), the converted answer, or a refusal
  * because the answer needs converting and the request names no key to convert it to.
  */
-export type CallerAnswer = { kind: 'as-is'; body: unknown } | { kind: 'converted'; body: unknown } | { kind: 'no-key' };
+export type CallerAnswer = { kind: 'as-is'; body: unknown } | { kind: 'converted'; body: unknown };
 
 /**
  * `body` for the caller of `req`: its DEK ciphertext re-encrypted to the caller's key. Throws when
@@ -67,7 +67,8 @@ async function convertAnswer(req: Request, body: unknown): Promise<{ answer: Cal
   if (req.apiContract?.answerAsStored) return { answer: { kind: 'as-is', body }, result: 'as_stored' };
   if (!containsDekCiphertext(body)) return { answer: { kind: 'as-is', body }, result: 'nothing_stored' };
   const caller = transitCaller(req);
-  if (!hasTransitCaller(caller)) return { answer: { kind: 'no-key' }, result: 'no_key' };
+  // A caller with no key to convert to (another service): the stored ciphertext goes as it is.
+  if (!hasTransitCaller(caller)) return { answer: { kind: 'as-is', body }, result: 'no_key' };
   const { body: converted } = await getEncryptionProvider().transformResponse(body, caller);
   if (containsDekCiphertext(converted)) {
     throw new Error('the encryption service left storage (DEK) ciphertext in the answer');

@@ -35,6 +35,11 @@ export type CallSessionAccess = {
    * clears it on its reply (`clearExtCallCookie(reply, externalId)`), as the middleware did.
    */
   clearCookie: boolean;
+  /**
+   * The call's workspace: whose DEK the route's encryption steps use (a `guest` login has no user
+   * to take it from, framework/api.ts guestWorkspace). Never answered.
+   */
+  workspaceId: string | null;
 };
 
 /** The guest cookie's clear, as a CookieOp sent with a refusal. */
@@ -95,7 +100,8 @@ export async function resolveCallSession(input: CheckInput<unknown>): Promise<Ca
       }
     }
 
-    return { call, callSession, clearCookie };
+    const workspaceId = (await repositories.calls.getCallInviteRoutingInfo(externalId))?.workspaceId ?? null;
+    return { call, callSession, clearCookie, workspaceId };
   } catch (err) {
     if (err instanceof ContractError) throw err;
     logger.error(`[call-lobby] resolveCallSession failed | error=${err}`);
