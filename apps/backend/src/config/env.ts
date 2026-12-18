@@ -601,12 +601,16 @@ const envSchema = Joi.object({
   // any, sits in front of Vespa at those URLs.
   VESPA_GATEWAY_URL: Joi.string().uri().empty(''),
   VESPA_GATEWAY_TOKEN: Joi.string().min(32).allow('').default(''),
-  // Searches through the orchestrator: an orchestrator pod serves them on ORCHESTRATOR_SEARCH_PORT, and a process with
-  // ORCHESTRATOR_SEARCH_URL (the backend API) sends its searches there instead of to Vespa. Both sides share
-  // ORCHESTRATOR_SEARCH_TOKEN.
-  ORCHESTRATOR_SEARCH_PORT: Joi.number().port().empty(''),
-  ORCHESTRATOR_SEARCH_URL: Joi.string().uri().empty(''),
-  ORCHESTRATOR_SEARCH_TOKEN: Joi.string().min(32).allow('').default(''),
+  // The orchestrator, the one way into Vespa when indexing runs in its own network: a process with ORCHESTRATOR_PORT
+  // (src/orchestrator.ts) builds and writes the documents the worker sends (POST /index) and runs searches (POST /search).
+  // A process with ORCHESTRATOR_URL sends its searches there, and its lanes send their rows there, at most
+  // ORCHESTRATOR_PUSH_WINDOW in flight. Both sides share ORCHESTRATOR_TOKEN. Unset: indexing and searches stay in process.
+  ORCHESTRATOR_PORT: Joi.number().port().empty(''),
+  ORCHESTRATOR_URL: Joi.string().uri().empty(''),
+  ORCHESTRATOR_TOKEN: Joi.string().min(32).allow('').default(''),
+  ORCHESTRATOR_PUSH_WINDOW: Joi.number().integer().min(1).empty('').default(10),
+  // Files go to the orchestrator's POST /index-files with their own window, so slow builds never hold up the normal flow.
+  ORCHESTRATOR_FILE_PUSH_WINDOW: Joi.number().integer().min(1).empty('').default(10),
   VESPA_CONFIG_SERVER_URL: Joi.string().uri().default('http://127.0.0.1:19071'),
   // When Vespa holds hashed values (encryption gateway), search hits are refilled from Postgres before they are shown.
   VESPA_HYDRATE_RESULTS_FROM_DB: Joi.boolean().default(true),
@@ -1821,9 +1825,11 @@ export const config = {
     feedToken: envVars.VESPA_FEED_TOKEN as string,
     gatewayUrl: envVars.VESPA_GATEWAY_URL as string | undefined,
     gatewayToken: envVars.VESPA_GATEWAY_TOKEN as string,
-    orchestratorSearchPort: envVars.ORCHESTRATOR_SEARCH_PORT as number | undefined,
-    orchestratorSearchUrl: envVars.ORCHESTRATOR_SEARCH_URL as string | undefined,
-    orchestratorSearchToken: envVars.ORCHESTRATOR_SEARCH_TOKEN as string,
+    orchestratorPort: envVars.ORCHESTRATOR_PORT as number | undefined,
+    orchestratorUrl: envVars.ORCHESTRATOR_URL as string | undefined,
+    orchestratorToken: envVars.ORCHESTRATOR_TOKEN as string,
+    orchestratorPushWindow: envVars.ORCHESTRATOR_PUSH_WINDOW as number,
+    orchestratorFilePushWindow: envVars.ORCHESTRATOR_FILE_PUSH_WINDOW as number,
     configServerUrl: envVars.VESPA_CONFIG_SERVER_URL as string,
     hydrateResultsFromDb: envVars.VESPA_HYDRATE_RESULTS_FROM_DB as boolean,
     queueNames: envVars.VESPA_QUEUE_NAMES as string,

@@ -236,7 +236,7 @@ import {
 import { generateKeyBetween } from 'fractional-indexing';
 import { zql } from './queries';
 import { hasProjectAdminAccess } from './acl/core/admin-access';
-import vespaClient from '@/vespa/client';
+import { orchestratorWrites } from '@/services/indexing/orchestratorClient';
 import { fileSchema } from '@/vespa/src/types';
 import {
   assertFlowStepSkippable,
@@ -16322,7 +16322,7 @@ export function createMutators(
 
               await Promise.all(
                 files.map(file =>
-                  vespaClient.crudService.update(
+                  orchestratorWrites.update(
                     [{ docId: file.fileId, fields: { permissions: newPermissions } }],
                     fileSchema,
                   ).catch(err => {
@@ -16405,7 +16405,7 @@ export function createMutators(
 
               await Promise.all(
                 files.map(file =>
-                  vespaClient.crudService.update(
+                  orchestratorWrites.update(
                     [{ docId: file.fileId, fields: { permissions: newPermissions } }],
                     fileSchema,
                   ).catch(err => {

@@ -19,10 +19,22 @@ export type Handler = (job: IndexJob) => Promise<void>;
 /** The jobs to run after a document is written, e.g. syncing its thread. Read from the row the job just used. */
 export type FollowUps = (job: IndexJob, row: DocFields) => Promise<IndexJob[]>;
 
-export interface PipelineDeps {
-  fetchers: Record<string, Fetcher>;
+/**
+ * Turns a fetched row into the written document: in process (buildDocument), or by sending the row to the orchestrator
+ * in the indexing network, which runs buildDocument there. Resolves once the document is written.
+ */
+export type Builder = (job: IndexJob, row: DocFields) => Promise<void>;
+
+export interface BuildDeps {
   security: IndexSecurity;
   vespa: VespaWriter;
+}
+
+export interface PipelineDeps {
+  fetchers: Record<string, Fetcher>;
+  build: Builder;
+  /** Removes a document from Vespa. */
+  remove: (job: IndexJob) => Promise<void>;
   /** For schemas whose rows show indexing progress, e.g. a collection item's ingestion status. */
   onStatus?: (job: IndexJob, status: 'PROCESSING' | 'COMPLETED' | 'FAILED') => Promise<void>;
   handlers?: Record<string, Handler>;
@@ -35,8 +47,8 @@ export interface PipelineDeps {
 export class DocNotFoundError extends Error {}
 
 /**
- * One job: read the row, shape it, protect it, write it to Vespa, then enqueue its follow-ups. Deletes go straight to
- * Vespa; job kinds with a handler run that instead.
+ * One job: read the row, build the document from it (shape, protect, write to Vespa), then enqueue its follow-ups.
+ * Deletes go straight to Vespa; job kinds with a handler run that instead.
  */
 export async function processJob(job: IndexJob, deps: PipelineDeps): Promise<void> {
   const handler = deps.handlers?.[job.schema];
@@ -44,7 +56,7 @@ export async function processJob(job: IndexJob, deps: PipelineDeps): Promise<voi
     return handler(job);
   }
   if (job.jobType === 'delete') {
-    return deps.vespa.delete(job);
+    return deps.remove(job);
   }
 
   const fetch = deps.fetchers[job.schema];
@@ -56,17 +68,22 @@ export async function processJob(job: IndexJob, deps: PipelineDeps): Promise<voi
     throw new DocNotFoundError(`${job.schema}/${job.docId} not found`);
   }
   if (row === 'deleted') {
-    return deps.vespa.delete(job);
+    return deps.remove(job);
   }
 
   await deps.onStatus?.(job, 'PROCESSING');
+  await deps.build(job, row);
+  await deps.onStatus?.(job, 'COMPLETED');
+
+  await enqueueFollowUps(job, row, deps);
+}
+
+/** A fetched row -> its document, shaped, protected and written to Vespa. Reads no database. */
+export async function buildDocument(job: IndexJob, row: DocFields, deps: BuildDeps): Promise<void> {
   const shaped = await deps.security.shape(job, row);
   const doc = fieldsToWrite(job, shaped);
   const protectedDoc = await deps.security.protect(job, doc);
   await deps.vespa.write(job, protectedDoc, row);
-  await deps.onStatus?.(job, 'COMPLETED');
-
-  await enqueueFollowUps(job, row, deps);
 }
 
 /** A field update builds the whole document the way a feed would, then keeps only the requested fields. */

@@ -53,6 +53,21 @@ const CANVAS_TEXT_FIELDS = ['chunks', 'chunks_summary'];
 const CANVAS_CHUNK_TWINS = ['chunks_enc', 'chunks_summary_enc', 'claw_chunks_enc'];
 
 /**
+ * The workspace a document names in its own `workspaceId` field (a put's value, or an update's `{ assign }`), as the
+ * gateway reads it when the caller names none: the memory and docling writers pass it only inside the document.
+ */
+function workspaceInFields(fields: Record<string, unknown> | undefined): string | undefined {
+  let value = fields?.workspaceId;
+  if (value && typeof value === 'object' && 'assign' in value) {
+    value = (value as { assign: unknown }).assign;
+  }
+  if (typeof value === 'string' && value) {
+    return value;
+  }
+  return undefined;
+}
+
+/**
  * Whether a hit may be a canvas whose content is under its canvas key, as the gateway's EncSummaries.keyedCanvas: it
  * fails closed, so a hit with no subApp is a canvas unless it is from another schema, and only `keyed: false` keeps text.
  */
@@ -137,7 +152,7 @@ class VespaClient {
   // The gateway as a transform only (VESPA_GATEWAY_URL): it builds each request, this client sends it to Vespa.
   private gatewayUrl: string;
   private gatewayToken: string;
-  // Searches go to the orchestrator's search pods (ORCHESTRATOR_SEARCH_URL) instead of to Vespa.
+  // Searches go to the orchestrator (ORCHESTRATOR_URL) instead of to Vespa.
   private searchServiceUrl: string;
   private searchServiceToken: string;
   private logger: ILogger;
@@ -176,8 +191,8 @@ class VespaClient {
     this.feedToken = config?.feedToken ?? appConfig.vespa.feedToken ?? '';
     this.gatewayUrl = (config?.gatewayUrl ?? appConfig.vespa.gatewayUrl ?? '').replace(/\/+$/, '');
     this.gatewayToken = config?.gatewayToken ?? appConfig.vespa.gatewayToken ?? '';
-    this.searchServiceUrl = (config?.searchServiceUrl ?? appConfig.vespa.orchestratorSearchUrl ?? '').replace(/\/+$/, '');
-    this.searchServiceToken = config?.searchServiceToken ?? appConfig.vespa.orchestratorSearchToken ?? '';
+    this.searchServiceUrl = (config?.searchServiceUrl ?? appConfig.vespa.orchestratorUrl ?? '').replace(/\/+$/, '');
+    this.searchServiceToken = config?.searchServiceToken ?? appConfig.vespa.orchestratorToken ?? '';
 
     const maxConnections = config?.maxConnections || 16;
     const agentOptions = {
@@ -238,10 +253,12 @@ class VespaClient {
     if (fields) {
       body.fields = fields;
     }
-    const built = await this.gateway<GatewayDocument>(GATEWAY_DOCUMENT_PATH, body, options.workspaceId);
+    // One workspace for both steps: the gateway seals the twins under it, and they are converted under it.
+    const workspaceId = options.workspaceId ?? workspaceInFields(fields);
+    const built = await this.gateway<GatewayDocument>(GATEWAY_DOCUMENT_PATH, body, workspaceId);
     // The gateway seals the `_enc` twins to the encryption service; they are stored under the workspace's key.
     if (built.fields) {
-      built.fields = await gatewayTwinsToDek(built.fields, options.workspaceId);
+      built.fields = await gatewayTwinsToDek(built.fields, workspaceId);
     }
     const url = `${this.feedEndpoint}${documentPath(options.namespace, built.doctype, built.docid)}`;
     return { ...built, url };
@@ -347,7 +364,7 @@ class VespaClient {
    * them for Claw. Every other search keeps hashed values. scripts/validate-unreadable-boundaries.sh
    * pins where it may be set.
    *
-   * With ORCHESTRATOR_SEARCH_URL the search goes to the orchestrator's search pods, which run it (searchDirect).
+   * With ORCHESTRATOR_URL the search goes to the orchestrator, which runs it (searchDirect).
    */
   async search<T>(
     payload: object,

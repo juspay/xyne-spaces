@@ -3,7 +3,6 @@ import type { CanvasBlob } from '@xyne/shared/crypto/canvasBlob';
 import { extractMentionsFromContent } from '@/utils/mentionUtils';
 import { extractChannelMentions, extractGroupMentions } from '@/utils/mentionParser';
 import { appSchema, callSchema, channelSchema, InsertDocument, mailSchema, messageSchema, projectSchema, schemaToDocType, SubApp, ticketSchema, userSchema, VespaAppDocument, VespaCallDocument, VespaChatContainerDocument, VespaChatMessageDocument, VespaDocType, VespaFileDocument, VespaMailDocument, VespaProjectDocument, VespaSchema, VespaTicketDocument, samTranscriptSchema } from '@/vespa/src/types';
-import { NAMESPACE } from '@/vespa/vespaConfig';
 import type { InsertValue } from '@rocicorp/zero';
 import {
   CallType,
@@ -19,8 +18,9 @@ import {
   VespaOperationType as VespaOpType,
 } from '@xyne/shared';
 import { indexableTagNames, parseAppliedTags } from '@xyne/shared';
-import { UnreadableString, vespaLabeledTextTemplate } from '@xyne/spec';
+import { UnreadableString } from '@xyne/spec';
 import { VespaJobType, VespaPayload } from './types';
+import { channelWeightedSetFor, getRef, mapStatusToStatusV2, toDateString, toTimestamp } from './docHelpers';
 import { db } from '@/database/client';
 import { repositories } from '@/database/repositories';
 import { expandSharePrincipals } from '@/utils/sharePrincipals';
@@ -32,133 +32,23 @@ import {
   CollectionItem,
   Apps,
 } from '@prisma/client';
-import { FileProcessor } from '@/services/fileProcessor';
 import { transformUserToVespa } from '@/services/vespaTransformers';
 import { chunkPlainText, extractPlainTextFromHtml } from '@/utils/contentUtils';
-import { UnreadableString } from '@xyne/spec';
 import { textForIndex } from '@/vespa/indexText';
 import { convertBlockNoteToMarkdown } from '@/services/canvasService';
 import { flowMessageSearchText } from '@/utils/flowJson';
 import { extractLinksFromContent } from '@/utils/urlUtils';
-import vespaClient from '@/vespa/client';
 import { messageSignalService } from '@/services/personalization';
 import { logger } from '@/utils/logger';
 import { RCAWithRelations, ReleaseRepository } from '@/database/repositories/releaseRepository';
 import { fileSchema } from '@xyne/vespa-ts';
 import { config } from '@/config/env';
 import { TextStrategy } from '../strategies/TextStrategy';
-import { getStorageService } from '@/services/storage';
-import { SafeStorageService } from '@/services/storage/safeStorageService';
-import { getEncryptionProvider } from '@/services/encryption/provider';
-import type { CanvasIndexChunksResult, ExtractFileInput } from '@/services/encryption/types';
-import { indexesBehindEncryption } from '@/services/encryption/transformForRecipient';
-import { composeIndexValues } from '@/services/encryption/sealedBuilder';
-import type { ProcessingResult } from '@/services/fileProcessor/types';
 import { buildFormFieldGramEntries, buildFormFields, type TicketDynamicFieldRow } from './form-fields';
 import { DESK_EMAIL_SOURCE_TYPE } from '@/tags';
 import type { DbCall, DbCanvas, DbChannel, DbEmail as Email, DbMessage, DbTicket, DbUser } from '@/database/db';
-
-const MAX_INDEXABLE_OBJECT_BYTES = 100 * 1024 * 1024;
-
-type ObjectSizeReader = { headObject(path: string): Promise<{ size?: number } | null> };
-
-const toStorageKey = (key: string, label: string): string => {
-  const trimmed = key.trim();
-  if (!trimmed || trimmed.startsWith('/') || trimmed.split('/').some((s) => s === '..' || s === '.')) {
-    throw new Error(`${label}: refusing storage key "${trimmed}"`);
-  }
-  return trimmed;
-};
-
-const assertIndexableSize = async (storage: ObjectSizeReader, key: string, label: string): Promise<void> => {
-  const info = await storage.headObject(key);
-  if (!info) throw new Error(`${label}: object ${key} not found`);
-  if (info.size != null && info.size > MAX_INDEXABLE_OBJECT_BYTES) {
-    throw new Error(`${label}: object ${key} is ${info.size} bytes, above the ${MAX_INDEXABLE_OBJECT_BYTES} byte indexing limit`);
-  }
-};
-
-/**
- * A stored file's text chunks and its size. Behind encryption (indexesBehindEncryption), the encryption service opens
- * the file (a storage container, which this process cannot read) and its name, the transformer extracts the text, and
- * the chunks come back encrypted for the Vespa gateway to open. Otherwise the file is read and extracted here.
- * `profile: 'text'` chunks the file as plain text (TextStrategy) instead of running the file processor.
- */
-type StoredFile = { docId: string; fileName: string; mimeType: string; workspaceId: string; bucket?: string; profile?: 'text' };
-type ExtractedFile = { result: ProcessingResult; size: number };
-
-async function extractStoredFile(key: string, label: string, file: StoredFile): Promise<ExtractedFile> {
-  const storageService = getStorageService(file.bucket);
-  await assertIndexableSize(storageService, key, label);
-  if (indexesBehindEncryption()) {
-    return extractBehindEncryption(storageService, key, file);
-  }
-  return extractHere(storageService, key, file);
-}
-
-/** The bytes as stored: a container stays encrypted for the encryption service to open. */
-async function readStoredBytes(storageService: ReturnType<typeof getStorageService>, key: string): Promise<Buffer> {
-  if (storageService instanceof SafeStorageService) {
-    return storageService.getStoredBuffer(key);
-  }
-  return storageService.getFileBuffer(key);
-}
-
-async function extractBehindEncryption(
-  storageService: ReturnType<typeof getStorageService>,
-  key: string,
-  file: StoredFile,
-): Promise<ExtractedFile> {
-  const bytes = await readStoredBytes(storageService, key);
-  const request: ExtractFileInput = {
-    workspaceId: file.workspaceId,
-    bytes,
-    fileName: file.fileName,
-    mimeType: file.mimeType,
-  };
-  if (file.profile) {
-    request.profile = file.profile;
-  }
-  const { size, ...result } = await getEncryptionProvider().extractFile(request);
-  return { result: result as ProcessingResult, size };
-}
-
-async function extractHere(storageService: ReturnType<typeof getStorageService>, key: string, file: StoredFile): Promise<ExtractedFile> {
-  const buffer = await storageService.getFileBuffer(key);
-  let result: ProcessingResult;
-  if (file.profile === 'text') {
-    result = await new TextStrategy().parse(buffer, file.docId);
-  } else {
-    result = await FileProcessor.processBufferWithFallback(buffer, file.docId, file.fileName, file.mimeType);
-  }
-  return { result, size: buffer.length };
-}
-
-/**
- * `label: value` chunks (an RCA's), where a value may be the encryption service's ciphertext: behind encryption each
- * line is built next to its plaintext (vespaLabeledText) and comes back encrypted, so the indexer never reads it;
- * otherwise here.
- */
-type LabeledLine = { label: string; value: string | UnreadableString };
-
-function labeledLine({ label, value }: LabeledLine): string {
-  return `${label}: ${textForIndex(value)}`;
-}
-
-async function labeledChunks(lines: LabeledLine[], workspaceId: string | undefined): Promise<string[]> {
-  if (!indexesBehindEncryption()) {
-    return lines.map(labeledLine);
-  }
-  if (!workspaceId) {
-    throw new Error('labeledChunks: no workspace to build the chunks under');
-  }
-  const requests = lines.map(({ label, value }) => ({
-    template: vespaLabeledTextTemplate,
-    inputs: { label, value: typeof value === 'string' ? UnreadableString.make(value) : value },
-  }));
-  const built = await composeIndexValues(requests, { workspaceId });
-  return built.map(value => textForIndex(value));
-}
+import { orchestratorWrites } from '@/services/indexing/orchestratorClient';
+import { applyFileContent, type FileContentSource, type FileParts, type LabeledLine } from '@/services/indexing/fileContent';
 
 type ChannelsSchema = Schema['tables']['channels'];
 type MessagesSchema = Schema['tables']['messages'];
@@ -202,49 +92,7 @@ export const loadTicketFormFields = async (ticketId: string) => {
   };
 };
 
-export const getRef = (schema: VespaSchema, docId: string) => `id:${NAMESPACE}:${schema}::${docId}`
-// One-hot of the doc's channel, matched against user-doc channelWeights by the `personalized` rank profile.
-export const channelWeightedSetFor = (channelId: string | null | undefined) =>
-  channelId ? { [`channel:${channelId}`]: 1 } : undefined;
-
-/**
- * Convert timestamp to number (Unix timestamp in milliseconds)
- * Handles both string dates and number timestamps
- */
-export const toTimestamp = (timestamp: Date | string | number | null | undefined): number => {
-  if (!timestamp) return 0;
-  return typeof timestamp === 'number' ? timestamp : new Date(timestamp).getTime();
-}
-export const toDateString = (date: Date | string | number | null | undefined): string => {
-  if (!date) return '';
-
-  const d = typeof date === 'object' && date instanceof Date
-    ? date
-    : new Date(date);
-
-  if (isNaN(d.getTime())) return '';
-
-  const day = String(d.getDate()).padStart(2, '0');
-  const month = String(d.getMonth() + 1).padStart(2, '0'); // Months are 0-indexed
-  const year = d.getFullYear();
-
-  return `${day}/${month}/${year}`;
-};
-
-/**
- * Map old TicketStatus to new TicketStatusV2
- * Used for backward compatibility during migration
- */
-export const mapStatusToStatusV2 = (status: TicketStatus): TicketStatusV2 => {
-  const mapping: Record<TicketStatus, TicketStatusV2> = {
-    [TicketStatus.NEW]: TicketStatusV2.TODO,
-    [TicketStatus.IN_PROGRESS]: TicketStatusV2.STARTED,
-    [TicketStatus.WAIT_FOR_APPROVAL]: TicketStatusV2.PAUSED,
-    [TicketStatus.REJECTED]: TicketStatusV2.CANCELLED,
-    [TicketStatus.RESOLVED]: TicketStatusV2.COMPLETED,
-  };
-  return mapping[status] || TicketStatusV2.TODO;
-}
+export { channelWeightedSetFor, getRef, mapStatusToStatusV2, toDateString, toTimestamp };
 
 /**
  * Resolve channel name by converting DM/GROUP_DM user IDs to user names
@@ -372,7 +220,7 @@ export const updateTicketThreadFields = async (conversationId: string): Promise<
 
   if (messages.length === 0) {
     // All messages deleted - clear thread fields
-    await vespaClient.crudService.update(
+    await orchestratorWrites.update(
       [{
         docId: ticket.id,
         workspaceId,
@@ -404,7 +252,7 @@ export const updateTicketThreadFields = async (conversationId: string): Promise<
   logger.info(`[TICKET THREAD FIELDS UPDATE] Updating thread fields for ticket ${ticket.id}, conversationId: ${conversationId}`);
 
   // Update ticket in Vespa
-  await vespaClient.crudService.update(
+  await orchestratorWrites.update(
     [{
       docId: ticket.id,
       workspaceId,
@@ -544,7 +392,7 @@ export const mapAndUpdatePreviousMessagesMentions = async (
     },
   }));
 
-  const results = await vespaClient.crudService.update(updates, messageSchema);
+  const results = await orchestratorWrites.update(updates, messageSchema);
   const failed = results.filter(r => !r.success);
   if (failed.length > 0) {
     logger.error(`[MESSAGE THREAD MENTIONS UPDATE] ${failed.length}/${results.length} updates failed for conversationId: ${conversationId}`);
@@ -894,7 +742,11 @@ export const mapTicket = async (args: InsertValue<TicketsSchema>): Promise<Vespa
   }
 }
 
-export const mapCollection = async (
+export const mapCollection = async (...args: Parameters<typeof mapCollectionParts>): Promise<VespaFileDocument> =>
+  applyFileContent(await mapCollectionParts(...args));
+
+/** A knowledge-base item's document from the database; its content is named, not fetched (see services/indexing/fileContent). */
+export const mapCollectionParts = async (
   args: CollectionItem,
   // When provided (e.g. from the async OCR scheduler's writer), skip the
   // synchronous FileProcessor parse and use these pre-computed chunks instead.
@@ -908,7 +760,7 @@ export const mapCollection = async (
     image_chunks_map?: any[];
     documentOutline?: string;
   },
-): Promise<VespaFileDocument> => {
+): Promise<FileParts> => {
   const collectionItem = await db.collectionItem.findUnique({
     where: { id: args.id },
   });
@@ -939,13 +791,13 @@ export const mapCollection = async (
     .map(p => p.userId)
     .filter((id): id is string => id !== null);
 
-  // Process file: fetch from GCS and extract chunks using FileProcessor
   let chunks: string[] = [];
   let chunks_pos: string[] = [];
   let image_chunks: string[] = [];
   let image_chunks_pos: string[] = [];
   let chunks_map: any[] | undefined;
   let documentOutline: string | undefined;
+  let content: FileContentSource | undefined;
 
   if (override) {
     // Async OCR scheduler path — chunks already produced by the OCR fleet.
@@ -956,31 +808,19 @@ export const mapCollection = async (
     image_chunks_pos = override.image_chunks_pos;
     documentOutline = override.documentOutline;
   } else if (attachment?.url) {
-    try {
-      const canvasKey = toStorageKey(attachment!.url, `canvas ${args.id}`);
-      // Multi-engine fallback ladder (PDFs: Docling/Paddle → Gemini → PdfJs;
-      // other types: Docling → local strategy).
-      const { result } = await extractStoredFile(canvasKey, `canvas ${args.id}`, {
+    // Multi-engine fallback ladder (PDFs: Docling/Paddle → Gemini → PdfJs; other types: Docling → local strategy).
+    content = {
+      kind: 'stored-file',
+      path: attachment.url,
+      label: `knowledge-base file ${args.id}`,
+      file: {
         docId: collectionItem.id,
-        fileName: textForIndex(attachment?.originalFilename) || 'file',
-        mimeType: attachment?.mimetype || '',
+        fileName: textForIndex(attachment.originalFilename) || 'file',
+        mimeType: attachment.mimetype || '',
         workspaceId: collectionItem.workspaceId,
-      });
-
-      chunks = result.chunks || [];
-      chunks_pos = result.chunks_pos
-        ? result.chunks_pos.map(String)
-        : chunks.map((_, index) => String(index));
-      image_chunks = result.image_chunks || [];
-      image_chunks_pos = (result.image_chunks_pos || []).map(String);
-      chunks_map = result.chunks_map;
-      documentOutline = result.documentOutline;
-
-      logger.info(`[MAP_FILE] Processed file ${collectionItem.name} (${collectionItem.id}): ${chunks.length} chunks, ${image_chunks.length} image chunks, method: ${result.processingMethod}`);
-    } catch (error) {
-      logger.error(`[MAP_FILE] Failed to process file ${collectionItem.name} (${collectionItem.id}):`, error);
-      // Still insert the document with empty chunks so it's searchable by metadata
-    }
+      },
+      sizeFromFile: false,
+    };
   }
 
   // Resolve projectId, channelRef, workspaceId and orgId from scope.
@@ -1004,7 +844,7 @@ export const mapCollection = async (
   }
   const { workspaceId, orgId } = await resolveOrgAndWorkspace(scopeWorkspaceId);
 
-  return {
+  const doc: VespaFileDocument = {
     docId: collectionItem.fileId,
     docType: VespaDocType.FILE,
     fileName: collectionItem.name,
@@ -1036,6 +876,7 @@ export const mapCollection = async (
     workspaceId,
     orgId,
   };
+  return { doc, content };
 }
 
 /**
@@ -1080,24 +921,11 @@ export const computeRecordingLabels = async (tagIds: readonly string[]): Promise
   return Array.from(new Set(tags.map(t => t.tag)));
 };
 
-/**
- * A keyed canvas's chunks, behind encryption: the encryption service opens the content with the canvas key, has the
- * transformer chunk it, and returns the chunks sealed to the Vespa gateway (hashed and embedded there) and under the
- * canvas key (its chunks_enc). Neither the indexer nor the gateway needs the canvas key.
- */
-async function keyedCanvasChunks(canvasId: string, content: CanvasBlob, workspaceId: string | undefined): Promise<CanvasIndexChunksResult> {
-  const version = config.vespa.gatewayTransitKeyVersion;
-  if (!version) {
-    throw new Error('VESPA_GATEWAY_TRANSIT_KEY_VERSION is not set, so a keyed canvas cannot be indexed');
-  }
-  if (!workspaceId) {
-    throw new Error(`canvas ${canvasId}: no workspace to open its content under`);
-  }
-  const input = { workspaceId, canvasId, content, proxyClient: { role: 'vespa-gateway' as const, version } };
-  return getEncryptionProvider().canvasIndexChunks(input);
-}
+export const mapCanvas = async (...args: Parameters<typeof mapCanvasParts>): Promise<VespaFileDocument> =>
+  applyFileContent(await mapCanvasParts(...args));
 
-export const mapCanvas = async (args: InsertValue<CanvasesSchema>, workspaceId?: string, orgId?: string): Promise<VespaFileDocument> => {
+/** A canvas's document from the database; a keyed canvas's content is named, not chunked (see services/indexing/fileContent). */
+export const mapCanvasParts = async (args: InsertValue<CanvasesSchema>, workspaceId?: string, orgId?: string): Promise<FileParts> => {
   // Get channel info if channelId exists
   let channelRef: string | undefined;
   if (args.channelId) {
@@ -1105,7 +933,7 @@ export const mapCanvas = async (args: InsertValue<CanvasesSchema>, workspaceId?:
   }
 
   let chunks: string[] = [];
-  // a keyed canvas goes as its blob; the vespa gateway decrypts and chunks it.
+  // a keyed canvas's content, sealed under its canvas key: chunked behind encryption (applyFileContent).
   let canvasContent: CanvasBlob | undefined;
 
   try {
@@ -1141,16 +969,12 @@ export const mapCanvas = async (args: InsertValue<CanvasesSchema>, workspaceId?:
     orgId
   );
 
-  // Behind encryption a keyed canvas goes as its chunks, sealed by the encryption service, not as its blob.
-  let canvasChunksSealed: string[] | undefined;
-  if (canvasContent && indexesBehindEncryption()) {
-    const sealed = await keyedCanvasChunks(args.id, canvasContent, effectiveWorkspaceId);
-    chunks = sealed.chunks;
-    canvasChunksSealed = sealed.sealedChunks;
-    canvasContent = undefined;
+  let content: FileContentSource | undefined;
+  if (canvasContent) {
+    content = { kind: 'keyed-canvas', canvasId: args.id, blob: canvasContent, workspaceId: effectiveWorkspaceId };
   }
 
-  return {
+  const doc: VespaFileDocument = {
     docId: args.id,
     docType: VespaDocType.FILE,
     fileName: textForIndex(args.title) || 'Untitled Canvas',
@@ -1164,7 +988,7 @@ export const mapCanvas = async (args: InsertValue<CanvasesSchema>, workspaceId?:
       lastEditedBy: args.lastEditedBy,
       lastEditedAt: args.lastEditedAt,
       docType: args.docType,
-      contentIndexed: chunks.length > 0 || Boolean(canvasContent) || canvasChunksSealed !== undefined
+      contentIndexed: chunks.length > 0 || Boolean(canvasContent)
     }),
     createdBy: args.createdBy,
     createdAt: toTimestamp(args.createdAt),
@@ -1182,14 +1006,17 @@ export const mapCanvas = async (args: InsertValue<CanvasesSchema>, workspaceId?:
     conversationId: undefined,
     workspaceId: effectiveWorkspaceId,
     orgId: effectiveOrgId,
-    ...(canvasContent ? { canvasContent } : {}),
-    ...(canvasChunksSealed ? { canvasChunksSealed } : {}),
   };
+  return { doc, content };
 };
 
 // `metadataOnly` skips the transcript download + chunking (chunks stay empty), like mapFile's:
 // for field-scoped updates that never send the content.
-export const mapTranscript = async (args: InsertValue<TranscriptsSchema>, workspaceId?: string, orgId?: string, metadataOnly?: boolean): Promise<VespaFileDocument> => {
+export const mapTranscript = async (...args: Parameters<typeof mapTranscriptParts>): Promise<VespaFileDocument> =>
+  applyFileContent(await mapTranscriptParts(...args));
+
+/** A transcript's document from the database; its content is named, not fetched (see services/indexing/fileContent). */
+export const mapTranscriptParts = async (args: InsertValue<TranscriptsSchema>, workspaceId?: string, orgId?: string, metadataOnly?: boolean): Promise<FileParts> => {
   // Get conversation and channel info from call data
   let channelRef: string | undefined;
   let conversationId: string | undefined;
@@ -1217,38 +1044,32 @@ export const mapTranscript = async (args: InsertValue<TranscriptsSchema>, worksp
     conversationId = callMetadata?.conversationId;
   }
 
-  // Fetch transcript content from GCS using the transcript URL
-  let chunks: string[] = [];
-  let fileSize = 0;
-  try {
-    if (args.transcript && !metadataOnly) {
-      // Extract GCS path from URL (gs://bucket/path or just path)
-      let gcsPath = args.transcript;
-      if (gcsPath.startsWith('gs://')) {
-        const match = gcsPath.match(/^gs:\/\/[^\/]+\/(.+)$/);
-        if (match) {
-          gcsPath = match[1];
-        }
+  // The transcript's text from storage (the transcript bucket), chunked as plain text.
+  let content: FileContentSource | undefined;
+  if (args.transcript && !metadataOnly) {
+    // gs://bucket/path or just path
+    let gcsPath = args.transcript;
+    if (gcsPath.startsWith('gs://')) {
+      const match = gcsPath.match(/^gs:\/\/[^\/]+\/(.+)$/);
+      if (match) {
+        gcsPath = match[1];
       }
-
-      // Use transcript bucket for fetching
-      const transcriptKey = toStorageKey(gcsPath, `transcript ${args.id}`);
-      const { result, size } = await extractStoredFile(transcriptKey, `transcript ${args.id}`, {
+    }
+    content = {
+      kind: 'stored-file',
+      path: gcsPath,
+      label: `transcript ${args.id}`,
+      file: {
         docId: args.id,
         fileName: `${args.externalId}_formatted.txt`,
         mimeType: 'text/plain',
         workspaceId: effectiveWorkspaceId ?? '',
         bucket: config.gcs.transcriptionBucketName,
         profile: 'text',
-      });
-      fileSize = size;
-      chunks = result.chunks;
-
-      logger.info(`[Mapper] Extracted ${chunks.length} chunks from transcript ${args.id} using TextStrategy`);
-    }
-  } catch (error) {
-    logger.error(`[Mapper] Failed to fetch transcript content for ${args.id}:`, error);
-    // Continue with empty chunks - don't fail the entire operation
+      },
+      sizeFromFile: true,
+      chunksOnly: true,
+    };
   }
 
   // A recording is opened through its shares, never by having been in it, so its ACL is
@@ -1259,13 +1080,13 @@ export const mapTranscript = async (args: InsertValue<TranscriptsSchema>, worksp
     : (await db.callParticipant.findMany({ where: { callId: args.id, isExternal: false } })).map(p => p.userId);
   const labels = isRecordingCall ? await computeRecordingLabels(args.labels ?? []) : [];
 
-  return {
+  const doc: VespaFileDocument = {
     docId: args.id,
     docType: VespaDocType.FILE,
     fileName: textForIndex(args.title) || 'Transcript',
     description: textForIndex(args.aiSummary) || '',
-    chunks: chunks,
-    chunks_pos: chunks.map((_, index) => String(index)),
+    chunks: [],
+    chunks_pos: [],
     image_chunks: [],
     image_chunks_pos: [],
     metadata: JSON.stringify({
@@ -1284,7 +1105,7 @@ export const mapTranscript = async (args: InsertValue<TranscriptsSchema>, worksp
     labels,
     urlInternal: args.transcript || '',
     urlOriginal: args.transcript || '',
-    fileSize: fileSize,
+    fileSize: 0,
     // A public recording link opens it to the whole workspace.
     isPrivate: !(isRecordingCall && args.visibility === CallVisibility.PUBLIC),
     mimeType: 'text/plain',
@@ -1296,6 +1117,7 @@ export const mapTranscript = async (args: InsertValue<TranscriptsSchema>, worksp
     workspaceId: effectiveWorkspaceId,
     orgId: effectiveOrgId,
   };
+  return { doc, content };
 };
 
 export const mapCall = async (args: DbCall, workspaceId?: string, orgId?: string): Promise<VespaCallDocument> => {
@@ -1387,9 +1209,9 @@ export const mapCall = async (args: DbCall, workspaceId?: string, orgId?: string
 
 /**
  * An RCA's `label: value` lines. Title, summary, root cause, impacts and COE actions are client-encrypted, so they are
- * built behind encryption when it is on; the other lines are built here.
+ * built behind encryption when it is on; the other lines are built as they are (services/indexing/fileContent).
  */
-async function rcaChunks(args: RCAWithRelations, workspaceId: string | undefined): Promise<string[]> {
+function rcaLines(args: RCAWithRelations): (LabeledLine & { encrypted: boolean })[] {
   const lines: (LabeledLine & { encrypted: boolean })[] = [];
   function addLine(label: string, value: string | UnreadableString, encrypted: boolean): void {
     lines.push({ label, value, encrypted });
@@ -1422,36 +1244,24 @@ async function rcaChunks(args: RCAWithRelations, workspaceId: string | undefined
   (args.coes ?? []).forEach((coe, index) => {
     addLine(`COE Action ${index + 1}`, coe.action, true);
   });
-
-  const encryptedLines = lines.filter(line => line.encrypted);
-  const builtLines = await labeledChunks(encryptedLines, workspaceId);
-
-  const chunks: string[] = [];
-  let nextBuilt = 0;
-  for (const line of lines) {
-    if (line.encrypted) {
-      chunks.push(builtLines[nextBuilt]);
-      nextBuilt++;
-    } else {
-      chunks.push(labeledLine(line));
-    }
-  }
-  return chunks;
+  return lines;
 }
 
-export const mapRCA = async (args: RCAWithRelations, workspaceId?: string, orgId?: string): Promise<VespaFileDocument> => {
+export const mapRCA = async (...args: Parameters<typeof mapRCAParts>): Promise<VespaFileDocument> =>
+  applyFileContent(await mapRCAParts(...args));
+
+/** An RCA's document from the database; its lines are named, not built (see services/indexing/fileContent). */
+export const mapRCAParts = async (args: RCAWithRelations, workspaceId?: string, orgId?: string): Promise<FileParts> => {
   const { workspaceId: effectiveWorkspaceId, orgId: effectiveOrgId } = await resolveOrgAndWorkspace(workspaceId, undefined, orgId);
-  const chunks = await rcaChunks(args, effectiveWorkspaceId);
+  const content: FileContentSource = { kind: 'labeled-lines', lines: rcaLines(args), workspaceId: effectiveWorkspaceId };
 
-  const chunks_pos = chunks.map((_, i) => String(i));
-
-  return {
+  const doc: VespaFileDocument = {
     docType: VespaDocType.FILE,
     docId: args.id,
     fileName: `RCA-${args.ticketTitle || args.ticketId}`,
     description: textForIndex(args.summary) || `Root Cause Analysis for ticket ${args.ticketTitle || args.ticketId}`,
-    chunks,
-    chunks_pos,
+    chunks: [],
+    chunks_pos: [],
     image_chunks: [],
     image_chunks_pos: [],
     metadata: JSON.stringify({
@@ -1474,6 +1284,7 @@ export const mapRCA = async (args: RCAWithRelations, workspaceId?: string, orgId
     workspaceId: effectiveWorkspaceId,
     orgId: effectiveOrgId,
   };
+  return { doc, content };
 };
 
 /**
@@ -1485,7 +1296,11 @@ export const mapRCA = async (args: RCAWithRelations, workspaceId?: string, orgId
  * 3. Resolves the channel from the conversation
  * 4. Builds a complete VespaFileDocument for indexing
  */
-export const mapFile = async (
+export const mapFile = async (...args: Parameters<typeof mapFileParts>): Promise<VespaFileDocument> =>
+  applyFileContent(await mapFileParts(...args));
+
+/** An attachment's document from the database; its content is named, not fetched (see services/indexing/fileContent). */
+export const mapFileParts = async (
   args: InsertValue<MessageAttachmentsSchema>,
   workspaceId?: string,
   orgId?: string,
@@ -1504,7 +1319,7 @@ export const mapFile = async (
   // so the file becomes searchable by name immediately; a later full feed fills
   // in content on the same docId.
   metadataOnly?: boolean,
-): Promise<VespaFileDocument> => {
+): Promise<FileParts> => {
   const originalFilename = textForIndex(args.originalFilename);
   // Resolve channel from conversation
   let channelRef: string | undefined;
@@ -1551,10 +1366,10 @@ export const mapFile = async (
     permissions = participants.map(p => p.userId);
   }
 
-  // Parse file content into chunks using FileProcessor
+  // The file's text from storage, through the file processor (Docling fallback).
   let chunks: string[] = [];
-  let fileSize = args.size || 0;
   let processingResult: any;
+  let content: FileContentSource | undefined;
   if (override) {
     // Async OCR scheduler path — chunks already produced by the OCR fleet.
     chunks = override.chunks;
@@ -1568,46 +1383,37 @@ export const mapFile = async (
   } else if (metadataOnly) {
     // Name-only feed: leave chunks empty and skip the GCS-download + parse.
     logger.info(`[Mapper] metadataOnly feed for file ${args.id}; skipping content extraction`);
-  } else
-  try {
-    if (args.url) {
-      // Extract GCS path from URL
-      let gcsPath = args.url;
-      if (gcsPath.startsWith('gs://')) {
-        const match = gcsPath.match(/^gs:\/\/[^\/]+\/(.+)$/);
-        if (match) {
-          gcsPath = match[1];
-        }
-      } else if (gcsPath.startsWith('http')) {
-        // Extract path from HTTP URL (e.g., https://storage.googleapis.com/bucket/path)
-        try {
-          const url = new URL(gcsPath);
-          gcsPath = url.pathname.replace(/^\/[^\/]+\//, ''); // Remove /bucket/ prefix
-        } catch {
-          logger.warn(`[Mapper] Could not parse URL for file ${args.id}: ${gcsPath}`);
-        }
+  } else if (args.url) {
+    let gcsPath = args.url;
+    if (gcsPath.startsWith('gs://')) {
+      const match = gcsPath.match(/^gs:\/\/[^\/]+\/(.+)$/);
+      if (match) {
+        gcsPath = match[1];
       }
-
-      const fileKey = toStorageKey(gcsPath, `file ${args.id}`);
-      // Use FileProcessor with Docling fallback support
-      const { result, size } = await extractStoredFile(fileKey, `file ${args.id}`, {
+    } else if (gcsPath.startsWith('http')) {
+      // Extract path from HTTP URL (e.g., https://storage.googleapis.com/bucket/path)
+      try {
+        const url = new URL(gcsPath);
+        gcsPath = url.pathname.replace(/^\/[^\/]+\//, ''); // Remove /bucket/ prefix
+      } catch {
+        logger.warn(`[Mapper] Could not parse URL for file ${args.id}: ${gcsPath}`);
+      }
+    }
+    content = {
+      kind: 'stored-file',
+      path: gcsPath,
+      label: `file ${args.id}`,
+      file: {
         docId: args.id,
         fileName: originalFilename || 'file',
         mimeType: args.mimetype,
         workspaceId: args.workspaceId,
-      });
-      fileSize = size;
-      chunks = result.chunks;
-      processingResult = result;
-
-      logger.info(`[Mapper] Extracted ${chunks.length} chunks from file ${args.id} using ${result.processingMethod}`);
-    }
-  } catch (error) {
-    logger.error(`[Mapper] Failed to process file ${args.id}:`, error);
-    // Continue with empty chunks - don't fail the entire operation
+      },
+      sizeFromFile: true,
+    };
   }
 
-  return {
+  const doc: VespaFileDocument = {
     docId: args.id,
     docType: VespaDocType.FILE,
     fileName: originalFilename || 'Untitled File',
@@ -1634,7 +1440,7 @@ export const mapFile = async (
     permissions: permissions,
     urlInternal: args.url,
     urlOriginal: args.url,
-    fileSize: fileSize,
+    fileSize: args.size || 0,
     isPrivate: true,
     mimeType: args.mimetype,
     subApp: args.entityType === 'TICKET' ? SubApp.TICKET_ATTACHMENT : SubApp.CHAT_ATTACHMENT,
@@ -1646,6 +1452,7 @@ export const mapFile = async (
     workspaceId: effectiveWorkspaceId,
     orgId: effectiveOrgId,
   };
+  return { doc, content };
 };
 
 /**
@@ -1842,6 +1649,31 @@ export const mapBySchema = async (
   }
   throw new Error(`Unknown job type: ${jobType}`);
 }
+/** A file document's database parts by its sub-app, as mapBySchema maps it; its content is left to applyFileContent. */
+export const mapFilePartsBySubApp = async (
+  app: SubApp,
+  args: VespaPayload,
+  workspaceId?: string,
+  orgId?: string,
+  metadataOnly?: boolean,
+): Promise<FileParts> => {
+  switch (app) {
+    case SubApp.CANVAS:
+      return mapCanvasParts(args as InsertValue<CanvasesSchema>, workspaceId, orgId);
+    case SubApp.TRANSCRIPT:
+      return mapTranscriptParts(args as InsertValue<TranscriptsSchema>, workspaceId, orgId, metadataOnly);
+    case SubApp.RCA:
+      return mapRCAParts(args as RCAWithRelations, workspaceId, orgId);
+    case SubApp.COLLECTIONS:
+      return mapCollectionParts(args as CollectionItem);
+    case SubApp.CHAT_ATTACHMENT:
+    case SubApp.TICKET_ATTACHMENT:
+      return mapFileParts(args as InsertValue<MessageAttachmentsSchema>, workspaceId, orgId, undefined, metadataOnly);
+    default:
+      throw new Error(`No mapper defined for sub-app: ${app}`);
+  }
+};
+
 export const fetchDataBySchema = async (
   schema: VespaSchema,
   docId: string,
@@ -1945,7 +1777,7 @@ export const fetchAndMapBySchema = async (
     }
     if (schema === messageSchema) {
       try {
-        const vespaDoc = await vespaClient.crudService.getDocument(docId, messageSchema);
+        const vespaDoc = await orchestratorWrites.getDocument(docId, messageSchema);
         const conversationId = vespaDoc?.fields?.threadId;
         if (conversationId) {
           await updateTicketThreadFields(conversationId);

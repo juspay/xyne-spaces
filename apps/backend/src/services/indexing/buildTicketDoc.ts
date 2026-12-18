@@ -6,7 +6,7 @@ import {
   mapStatusToStatusV2,
   toDateString,
   toTimestamp,
-} from '@/zero/vespa-injection/core/mapper';
+} from '@/zero/vespa-injection/core/docHelpers';
 import type { TicketRow } from './fetchTicket';
 
 /**

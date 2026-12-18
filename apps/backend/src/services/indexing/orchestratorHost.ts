@@ -1,25 +1,18 @@
-import type { Server } from 'node:http';
 import type Bull from 'bull';
 import {
-  plainIndexSecurity,
+  buildDocument,
   startOrchestrator,
-  startSearchServer,
-  type DocFields,
+  type Builder,
   type Fetcher,
   type IndexJob,
-  type IndexSecurity,
   type Lane,
   type Orchestrator,
   type OrchestratorOptions,
-  type Shaper,
-  type VespaWriter,
 } from '@xyne/orchestrator';
 import { IngestionStatus } from '@xyne/shared';
 import { config } from '@/config/env';
-import { indexesBehindEncryption, sealForVespaGateway } from '@/services/encryption/transformForRecipient';
+import { indexesBehindEncryption } from '@/services/encryption/transformForRecipient';
 import { logger } from '@/utils/logger';
-import vespaClient from '@/vespa/client';
-import VespaClient from '@/vespa/src/client/vespaClient';
 import {
   appSchema,
   callSchema,
@@ -30,31 +23,20 @@ import {
   projectSchema,
   ticketSchema,
   userSchema,
-  type InsertDocument,
   type VespaSchema,
 } from '@/vespa/src/types';
 import type { VespaJob } from '@/zero/vespa-injection/core/types';
-import { fetchMessage, type MessageRow } from './fetchMessage';
-import { shapeMessage } from './shapeMessage';
-import { fetchTicket, type TicketRow } from './fetchTicket';
-import { shapeTicket } from './shapeTicket';
-import { fetchChannel, type ChannelRow } from './fetchChannel';
-import { buildChannelDoc } from './buildChannelDoc';
-import { buildUserDoc, fetchUser, type UserRow } from './fetchUser';
-import {
-  fetchApp,
-  fetchCall,
-  fetchEmail,
-  fetchProject,
-  shapeApp,
-  shapeCall,
-  shapeEmail,
-  shapeProject,
-  type PlainRow,
-} from './plainSchemas';
+import { fetchMessage } from './fetchMessage';
+import { fetchTicket } from './fetchTicket';
+import { fetchChannel } from './fetchChannel';
+import { fetchUser } from './fetchUser';
+import { fetchApp, fetchCall, fetchEmail, fetchProject } from './plainSchemas';
 import { messageFollowUps, syncThread, THREAD_SCHEMA } from './syncThread';
-import { fetchFile, shapeFile } from './fetchFile';
+import { fetchFile } from './fetchFile';
 import { updateCollectionItemStatus } from './collectionItemStatus';
+import { documentBuildDeps } from './documentBuild';
+import vespaClient from '@/vespa/client';
+import { buildInOrchestrator, buildsInOrchestrator, orchestratorWrites } from './orchestratorClient';
 
 /** The schemas the orchestrator indexes; jobs for every other schema stay with the Vespa worker's mapper. */
 const ORCHESTRATED_SCHEMAS = new Set<string>([
@@ -73,7 +55,6 @@ const ORCHESTRATED_SCHEMAS = new Set<string>([
 const DEFAULT_JOB_PRIORITY = 5;
 
 let orchestrator: Orchestrator | null = null;
-let searchServer: Server | null = null;
 
 /** Whether a Vespa queue of the backend is one of its backfill queues. */
 function isBackfillQueue(queueName: string): boolean {
@@ -116,11 +97,21 @@ function lanesOfThisProcess(): Lane[] {
   return lanes;
 }
 
-/** ORCHESTRATOR_CONCURRENCY as the package takes it: one number for every lane, or per lane (default 1). */
+/**
+ * ORCHESTRATOR_CONCURRENCY as the package takes it: one number for every lane, or per lane. Default 1; when documents
+ * are built by the orchestrator, each lane's push window (ORCHESTRATOR_FILE_PUSH_WINDOW for the file lanes,
+ * ORCHESTRATOR_PUSH_WINDOW for the others).
+ */
 function laneConcurrency(): number | Partial<Record<Lane, number>> | undefined {
   const raw = config.vespa.orchestratorConcurrency;
   if (!raw) {
-    return undefined;
+    // Pushing to the orchestrator, a lane keeps its push window full.
+    if (!buildsInOrchestrator()) {
+      return undefined;
+    }
+    const normal = config.vespa.orchestratorPushWindow;
+    const files = config.vespa.orchestratorFilePushWindow;
+    return { live: normal, backfill: normal, 'live-files': files, 'backfill-files': files };
   }
   if (/^\d+$/.test(raw)) {
     return Number(raw);
@@ -157,80 +148,20 @@ async function onStatus(job: IndexJob, status: 'PROCESSING' | 'COMPLETED' | 'FAI
 }
 
 /**
- * Shapes as the plain security does; then a document still carrying the encryption service's ciphertext (read as stored,
- * or composed) is re-encrypted to the Vespa gateway, which opens it before hashing.
+ * Where a fetched row is built into its document (shaped, protected, written): by the orchestrator in the indexing
+ * network when ORCHESTRATOR_URL is set, else here.
  */
-function gatewaySealed(security: IndexSecurity): IndexSecurity {
-  async function protect(job: IndexJob, doc: DocFields): Promise<DocFields> {
-    const protectedDoc = await security.protect(job, doc);
-    return sealForVespaGateway(protectedDoc);
+function builder(): Builder {
+  if (buildsInOrchestrator()) {
+    return buildInOrchestrator;
   }
-  return { ...security, protect };
+  const deps = documentBuildDeps(vespaClient.crudService);
+  return (job, row) => buildDocument(job, row, deps);
 }
 
-/** The workspace of the row a document was built from. */
-function workspaceOfRow(schema: string, row: Record<string, unknown>): string | undefined {
-  if (schema === messageSchema) {
-    return (row as MessageRow).message.workspaceId;
-  }
-  if (schema === ticketSchema) {
-    return (row as TicketRow).ticket.workspaceId;
-  }
-  if (schema === channelSchema) {
-    return (row as ChannelRow).workspaceId;
-  }
-  if (schema === userSchema) {
-    return (row as UserRow).user.workspaceId;
-  }
-  const plainRow = (row as PlainRow<{ workspaceId?: string | null }>).row;
-  return plainRow?.workspaceId || undefined;
+async function removeFromVespa(job: IndexJob): Promise<void> {
+  await orchestratorWrites.delete(job.docId, job.schema as VespaSchema);
 }
-
-/**
- * The workspace a document is written under, sent so the encryption gateway need not read Vespa. As the Vespa worker
- * picks it: the document's own workspaceId, else its row's; the job's only when neither has one.
- */
-function writeWorkspaceOf(job: IndexJob, doc: Record<string, unknown>, row: Record<string, unknown>): string | undefined {
-  if (typeof doc.workspaceId === 'string' && doc.workspaceId) {
-    return doc.workspaceId;
-  }
-  const rowWorkspace = workspaceOfRow(job.schema, row);
-  if (rowWorkspace) {
-    return rowWorkspace;
-  }
-  if (job.workspaceId) {
-    return job.workspaceId;
-  }
-  return undefined;
-}
-
-/** Writes as the Vespa worker does: a feed inserts, an update assigns (upserting with `create`), a delete removes. */
-async function writeToVespa(job: IndexJob, doc: DocFields, row: DocFields): Promise<void> {
-  const schema = job.schema as VespaSchema;
-  const workspaceId = writeWorkspaceOf(job, doc, row);
-
-  let result;
-  if (job.jobType === 'update') {
-    const update: { docId: string; fields: DocFields; workspaceId?: string } = { docId: job.docId, fields: doc };
-    if (workspaceId) {
-      update.workspaceId = workspaceId;
-    }
-    const updateOptions = job.create ? { create: true } : undefined;
-    [result] = await vespaClient.crudService.update([update], schema, updateOptions);
-  } else {
-    [result] = await vespaClient.crudService.insert([doc as unknown as InsertDocument], schema, { workspaceId });
-  }
-
-  if (!result?.success) {
-    throw new Error(`Failed to write ${schema}/${job.docId}: ${result?.error}`);
-  }
-}
-
-async function deleteFromVespa(job: IndexJob): Promise<void> {
-  await vespaClient.crudService.delete(job.docId, job.schema as VespaSchema);
-}
-
-const vespa: VespaWriter = { write: writeToVespa, delete: deleteFromVespa };
 
 function fetchers(): Record<string, Fetcher> {
   return {
@@ -243,37 +174,6 @@ function fetchers(): Record<string, Fetcher> {
     [callSchema]: fetchCall,
     [mailSchema]: fetchEmail,
     [fileSchema]: fetchFile,
-  };
-}
-
-function shapeMessageRow(row: DocFields): Promise<DocFields> {
-  return shapeMessage(row as MessageRow);
-}
-
-function shapeTicketRow(row: DocFields): Promise<DocFields> {
-  return shapeTicket(row as TicketRow);
-}
-
-// Channels and users index no encrypted column, so their documents are built straight from the row.
-function buildChannelRow(row: DocFields): DocFields {
-  return buildChannelDoc(row as ChannelRow);
-}
-
-function buildUserRow(row: DocFields): DocFields {
-  return buildUserDoc(row as UserRow);
-}
-
-function shapers(): Record<string, Shaper> {
-  return {
-    [messageSchema]: shapeMessageRow,
-    [ticketSchema]: shapeTicketRow,
-    [channelSchema]: buildChannelRow,
-    [userSchema]: buildUserRow,
-    [projectSchema]: shapeProject,
-    [appSchema]: shapeApp,
-    [callSchema]: shapeCall,
-    [mailSchema]: shapeEmail,
-    [fileSchema]: shapeFile,
   };
 }
 
@@ -301,8 +201,11 @@ function logStarted(lanes: Lane[]): void {
     logger.info(`[ORCHESTRATOR] Handing ${schemas} jobs off; no lanes here (ORCHESTRATOR_LANES=none)`);
     return;
   }
-  const concurrency = config.vespa.orchestratorConcurrency ?? 1;
-  logger.info(`[ORCHESTRATOR] Indexing ${schemas} on lanes ${lanes.join(', ')} (concurrency ${concurrency})`);
+  const concurrency = config.vespa.orchestratorConcurrency ?? JSON.stringify(laneConcurrency() ?? 1);
+  const target = buildsInOrchestrator()
+    ? `built by the orchestrator (windows: ${config.vespa.orchestratorPushWindow} normal, ${config.vespa.orchestratorFilePushWindow} files)`
+    : 'built here';
+  logger.info(`[ORCHESTRATOR] Indexing ${schemas} on lanes ${lanes.join(', ')} (concurrency ${concurrency}), ${target}`);
 }
 
 /**
@@ -318,16 +221,16 @@ export function startIndexingOrchestrator(): void {
     return;
   }
   // With client encryption on, every document carries ciphertext only the gateway can open: without its key, the
-  // Vespa workers keep indexing as before.
-  if (config.enc.apiClientEncryptionEnabled && !indexesBehindEncryption()) {
+  // Vespa workers keep indexing as before. Documents built by the orchestrator are sealed there, with its key.
+  if (config.enc.apiClientEncryptionEnabled && !buildsInOrchestrator() && !indexesBehindEncryption()) {
     logger.error('[ORCHESTRATOR] Not started: client encryption is on and VESPA_GATEWAY_TRANSIT_KEY_VERSION is not set');
     return;
   }
 
   const deps = {
     fetchers: fetchers(),
-    security: gatewaySealed(plainIndexSecurity(shapers())),
-    vespa,
+    build: builder(),
+    remove: removeFromVespa,
     onStatus,
     handlers: { [THREAD_SCHEMA]: syncThread },
     followUps: { [messageSchema]: messageFollowUps },
@@ -342,43 +245,9 @@ export function startIndexingOrchestrator(): void {
   logStarted(lanes);
 }
 
-/**
- * Serves searches on ORCHESTRATOR_SEARCH_PORT when ORCHESTRATOR_ENABLED: the backend API (ORCHESTRATOR_SEARCH_URL)
- * sends its Vespa searches here, and this process runs them on Vespa (through the transform-only gateway when
- * configured), so the API pods never reach Vespa.
- */
-export function startOrchestratorSearch(): void {
-  const port = config.vespa.orchestratorSearchPort;
-  if (!config.vespa.orchestratorEnabled || !port || searchServer) {
-    return;
-  }
-  const vespaSearch = new VespaClient(logger, { feedEndpoint: config.vespa.feedUrl, queryEndpoint: config.vespa.queryUrl });
-
-  function search(request: object, { encryptedSummaries }: { encryptedSummaries: boolean }): Promise<unknown> {
-    return vespaSearch.searchDirect(request, { privateQuery: true, encryptedSummaries });
-  }
-
-  function logSearchError(message: string, error: unknown): void {
-    logger.error(message, { error });
-  }
-
-  searchServer = startSearchServer({ port, token: config.vespa.orchestratorSearchToken, search, logError: logSearchError });
-  logger.info(`[ORCHESTRATOR] Serving searches on port ${port}`);
-}
-
-function closeSearchServer(server: Server): Promise<void> {
-  return new Promise<void>(resolve => {
-    server.close(() => resolve());
-  });
-}
-
 export async function stopIndexingOrchestrator(): Promise<void> {
   await orchestrator?.close();
   orchestrator = null;
-  if (searchServer) {
-    await closeSearchServer(searchServer);
-  }
-  searchServer = null;
 }
 
 /** Whether the Vespa worker hands this job to the orchestrator instead of mapping it itself. */

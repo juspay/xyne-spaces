@@ -38,3 +38,36 @@ export type DocFields = Record<string, unknown>;
  * from other documents, plus 'ocr' for the pieces of scanned files.
  */
 export type Lane = 'live' | 'live-files' | 'backfill' | 'backfill-files' | 'ocr';
+
+/** One document write sent to the orchestrator: the document's Vespa fields, already shaped and protected. */
+export interface WriteItem {
+  op: 'put' | 'update' | 'delete';
+  schema: string;
+  docId: string;
+  /** The workspace the document is written under, so the encryption gateway need not read Vespa to find it. */
+  workspaceId?: string;
+  /** put: the whole document; update: only the fields to assign. */
+  fields?: DocFields;
+  /** update only: create the document if it is missing. */
+  create?: boolean;
+}
+
+/**
+ * A job whose row the worker read from the database, sent for the orchestrator to build: shape (the encryption
+ * service, storage), protect, write. `row` is what the job's fetcher read, encoded by the host for the wire.
+ */
+export interface BuildItem {
+  op: 'build';
+  schema: string;
+  docId: string;
+  job: IndexJob;
+  row: unknown;
+}
+
+export type IndexItem = WriteItem | BuildItem;
+
+/** What the orchestrator answers for one item. `error` names the problem, never a field's value. */
+export interface IndexItemResult {
+  ok: boolean;
+  error?: string;
+}

@@ -3,14 +3,14 @@ import type { DocFields, IndexJob } from '@xyne/orchestrator';
 import { vespaPlainTextTemplate } from '@xyne/spec';
 import { config } from '@/config/env';
 import { db } from '@/database/client';
-import { composeIndexValues } from '@/services/encryption/sealedBuilder';
+import { composeIndexValues } from '@/services/encryption/unreadableBuilder';
 import { textForIndex } from '@/vespa/indexText';
 import { sealedValue } from './sealedValue';
 import { sealForVespaGateway } from '@/services/encryption/transformForRecipient';
-import vespaClient from '@/vespa/client';
 import { messageSchema, ticketSchema, VespaDocType } from '@/vespa/src/types';
 import { readThreadPeople, type MessageRow } from './fetchMessage';
 import { readFirstMessage } from './fetchTicket';
+import { buildsInOrchestrator, orchestratorWrites } from './orchestratorClient';
 
 /** Thread message documents updated per Vespa batch. */
 const PAGE_SIZE = 1000;
@@ -133,14 +133,15 @@ async function syncTicket(conversationId: string, threadFields: Record<string, u
 }
 
 async function sealUpdate(update: ThreadUpdate): Promise<ThreadUpdate> {
-  const fields = await sealForVespaGateway(update.fields);
+  // The orchestrator seals what it is sent, so a worker pushing there needs no gateway key.
+  const fields = await sealForVespaGateway(update.fields, { required: !buildsInOrchestrator() });
   return { ...update, fields };
 }
 
 async function writeAll(updates: ThreadUpdate[], schema: typeof messageSchema | typeof ticketSchema): Promise<void> {
   // Only an update carrying storage ciphertext (the ticket's first message) calls the encryption service.
   const sealed = await Promise.all(updates.map(sealUpdate));
-  const results = await vespaClient.crudService.update(sealed, schema);
+  const results = await orchestratorWrites.update(sealed, schema);
   const failed = results.filter(result => !result.success).length;
   // Thrown so the job retries: today's fan-out only logged these, leaving the documents stale.
   if (failed > 0) {

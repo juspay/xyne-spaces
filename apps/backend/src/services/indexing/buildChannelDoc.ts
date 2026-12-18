@@ -1,6 +1,6 @@
 import { ChannelScopeType, ChannelVisibility } from '@xyne/shared';
 import { VespaDocType, type VespaChatContainerDocument } from '@/vespa/src/types';
-import { toTimestamp } from '@/zero/vespa-injection/core/mapper';
+import { toTimestamp } from '@/zero/vespa-injection/core/docHelpers';
 import type { ChannelRow } from './fetchChannel';
 
 /** A channel document as written (a type alias, not the interface, so the pipeline takes it as plain fields). */

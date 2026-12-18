@@ -1,16 +1,16 @@
 import type { DocFields, IndexJob } from '@xyne/orchestrator';
-import { fileSchema, SubApp } from '@/vespa/src/types';
-import { computeCanvasPermissions, fetchDataBySchema, mapBySchema } from '@/zero/vespa-injection/core/mapper';
-import type { VespaPayload } from '@/zero/vespa-injection/core/types';
-import type { PlainRow } from './plainSchemas';
+import { SubApp, fileSchema, type VespaFileDocument } from '@/vespa/src/types';
+import { computeCanvasPermissions, fetchDataBySchema, mapFilePartsBySubApp } from '@/zero/vespa-injection/core/mapper';
+import type { FileParts } from './fileContent';
 
 /*
- * Files (attachments, knowledge-base items, canvases, RCAs, transcripts), indexed by today's mapper for their sub-app.
- * With client encryption on, rows are read as stored and the mappers build their text behind the encryption service
- * (file and transcript extraction, RCA lines), so the indexer holds ciphertext only. No OCR.
+ * Files (attachments, knowledge-base items, canvases, RCAs, transcripts): the document's database part, mapped by
+ * today's mapper for their sub-app (metadata only when `nameOnly`). Its content (storage, the encryption service) is
+ * only named here and fetched when the document is built (documentBuild, fileContent), so with client encryption on the
+ * indexer holds ciphertext only. No OCR.
  */
 
-/** A canvas's access list alone, as the file worker refreshes it: no row read, content download, extraction or embedding. */
+/** A canvas's access list alone, as the file worker refreshes it: no content download, extraction or embedding. */
 function isCanvasPermissionsUpdate(job: IndexJob): boolean {
   if (job.jobType !== 'update' || job.app !== SubApp.CANVAS) {
     return false;
@@ -18,29 +18,19 @@ function isCanvasPermissionsUpdate(job: IndexJob): boolean {
   return job.fields?.length === 1 && job.fields[0] === 'permissions';
 }
 
+/** An update with fields is mapped as a feed would be; the pipeline keeps just those fields, as the file worker does. */
 export async function fetchFile(job: IndexJob): Promise<DocFields | null> {
   if (isCanvasPermissionsUpdate(job)) {
-    return {};
+    const permissions = await computeCanvasPermissions(job.docId);
+    const parts: FileParts = { doc: { permissions } as unknown as VespaFileDocument };
+    return parts as unknown as DocFields;
   }
   const row = await fetchDataBySchema(fileSchema, job.docId, job.app as SubApp | undefined);
   if (!row) {
     return null;
   }
-  return { row };
-}
-
-/**
- * A feed maps the whole document; an update with fields maps it the same way (metadata only when `nameOnly`) and the
- * pipeline keeps just those fields, as the file worker does.
- */
-export async function shapeFile(fetched: DocFields, job: IndexJob): Promise<DocFields> {
-  if (isCanvasPermissionsUpdate(job)) {
-    const permissions = await computeCanvasPermissions(job.docId);
-    return { permissions };
-  }
-  const row = (fetched as PlainRow<VespaPayload>).row;
-  const app = job.app as SubApp | undefined;
+  const app = job.app as SubApp;
   const workspaceId = job.workspaceId || undefined;
-  const doc = await mapBySchema(fileSchema, row, 'feed', app, workspaceId, job.orgId, job.nameOnly);
-  return { ...doc } as DocFields;
+  const parts = await mapFilePartsBySubApp(app, row, workspaceId, job.orgId, job.nameOnly);
+  return parts as unknown as DocFields;
 }

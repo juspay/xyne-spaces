@@ -1,7 +1,7 @@
 {
   "name": "@xyne/orchestrator",
   "version": "0.1.0",
-  "description": "Indexing orchestrator: lanes, retries and the fetch -> shape -> protect -> write pipeline that feeds Vespa",
+  "description": "Indexing orchestrator: lanes, retries and the fetch -> shape -> protect -> write pipeline, and the orchestrator server that builds, writes and searches Vespa documents",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

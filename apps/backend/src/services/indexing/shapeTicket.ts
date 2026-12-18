@@ -4,7 +4,7 @@ import {
   vespaTextChunksTemplate,
   vespaTicketDescriptionCleanTemplate,
 } from '@xyne/spec';
-import { composeIndexValues } from '@/services/encryption/sealedBuilder';
+import { composeIndexValues } from '@/services/encryption/unreadableBuilder';
 import { textForIndex } from '@/vespa/indexText';
 import { sealedValue } from './sealedValue';
 import { deriveStoredFacts } from '@/zero/unreadableTransaction';

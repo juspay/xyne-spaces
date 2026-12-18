@@ -1,6 +1,6 @@
 import { indexableTagNames, isCiphertextValue, parseAppliedTags } from '@xyne/shared';
 import { channelSchema, VespaDocType, type VespaChatMessageDocument } from '@/vespa/src/types';
-import { getRef, toDateString, toTimestamp } from '@/zero/vespa-injection/core/mapper';
+import { getRef, toDateString, toTimestamp } from '@/zero/vespa-injection/core/docHelpers';
 import type { MessageRow } from './fetchMessage';
 
 /**

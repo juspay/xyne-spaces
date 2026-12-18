@@ -15,7 +15,7 @@ import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
 import { derive } from '@xyne/spec';
 import { readRowFacts } from '@/database/readFacts';
-import vespaClient from '@/vespa/client';
+import { orchestratorWrites } from '@/services/indexing/orchestratorClient';
 import { fileSchema, type InsertDocument } from '@/vespa/src/types';
 import { PdfFallbackProcessor } from '@/services/fileProcessor/PdfFallbackProcessor';
 import { getDoclingFile, completeDoclingFileViaSyncFallback } from '../docling/scheduler/store';
@@ -126,7 +126,7 @@ export const runSyncFallbackForFailedFile = async (
       vespaDoc = await mapCollection(item, override);
     }
 
-    const [insertResult] = await vespaClient.crudService.insert(
+    const [insertResult] = await orchestratorWrites.insert(
       [vespaDoc as InsertDocument],
       fileSchema,
     );

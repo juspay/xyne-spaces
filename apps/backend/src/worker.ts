@@ -8,7 +8,7 @@ import { CommonDatabaseClient } from '@/database/commonClient'
 import { describeRejection, logger } from '@/utils/logger'
 import { initTextHashKey } from '@/utils/formEntityValueHash'
 import { vespaWorker } from './workers/vespaWorker'
-import { startIndexingOrchestrator, startOrchestratorSearch, stopIndexingOrchestrator } from '@/services/indexing/orchestratorHost'
+import { startIndexingOrchestrator, stopIndexingOrchestrator } from '@/services/indexing/orchestratorHost'
 import { vespaFileWorker } from './workers/vespaFileWorker'
 // import {
 //   startDriveImportWorker,
@@ -111,7 +111,6 @@ class WorkerService {
       // Before the Vespa workers, so the first job they take can be handed off. An orchestrator-only pod
       // (ORCHESTRATOR_LANES, no Vespa worker) serves its lanes from here.
       startIndexingOrchestrator()
-      startOrchestratorSearch()
 
       if (vespaEnabled) {
         await vespaWorker.start()
