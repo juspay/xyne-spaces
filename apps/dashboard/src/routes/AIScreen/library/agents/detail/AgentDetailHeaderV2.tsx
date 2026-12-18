@@ -118,6 +118,8 @@ export function AgentDetailHeaderV2({
 
   const { permissions, isAgentAdmin, isOwner, busy } = actions;
   const canEdit = permissions?.canEdit ?? false;
+  // Only the owner or an agent admin clones directly; anyone else asks (the owner or an admin approves).
+  const clonesDirectly = isOwner || isAgentAdmin;
   const isGlobal = agent.scope === 'global';
 
   const showModerate = isAgentAdmin && (isGlobal || !isOwner);
@@ -189,12 +191,12 @@ export function AgentDetailHeaderV2({
         )}
 
         <Action
-          label={canEdit ? 'Clone agent' : 'Request clone'}
+          label={clonesDirectly ? 'Clone agent' : 'Request clone'}
           icon={<CopyDefault className='size-4' aria-hidden />}
           hint={
-            canEdit
-              ? 'Create your own copy — prompt, tools, skills and knowledge'
-              : "Ask this agent's owner for a copy"
+            clonesDirectly
+              ? 'Create your own copy of its prompt and skills'
+              : "Ask this agent's owner or an admin for a copy of its prompt and skills"
           }
           busy={busy.cloning}
           onClick={() => setCloneOpen(true)}
@@ -256,7 +258,7 @@ export function AgentDetailHeaderV2({
         open={cloneOpen}
         onOpenChange={setCloneOpen}
         sourceName={agent.name}
-        needsApproval={!canEdit}
+        needsApproval={!clonesDirectly}
         submitting={busy.cloning}
         onConfirm={name => {
           void actions.clone(name).then(() => setCloneOpen(false));

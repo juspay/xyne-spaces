@@ -1,5 +1,5 @@
 import Bull from 'bull';
-import { inWorkspace } from '@/bypassAcl/base';
+import { processBookmarkReminderInWorkspace } from '@/bypassAcl/serviceLayerServices';
 import { Prisma } from '@prisma/client';
 import { BookmarkEntityType, NotificationType } from '@xyne/shared';
 import { db } from '@/database/client';
@@ -32,7 +32,7 @@ interface BookmarkMetadata {
   [key: string]: unknown;
 }
 
-interface BookmarkReminderJobData {
+export interface BookmarkReminderJobData {
   userId: string;
   entityId: string;
   entityType: BookmarkEntityType;
@@ -74,12 +74,7 @@ class BookmarkReminderService {
 
     this.queue.process('bookmark-reminder', async job => {
       // The reminder's own workspace, as the user who set it.
-      await inWorkspace(
-        ['Bookmark', 'Notification', 'Message', 'Ticket'],
-        'bookmark reminder: deliver one user\'s reminder in its workspace',
-        { userId: job.data.userId, workspaceId: job.data.workspaceId },
-        async () => await this.processReminderJob(job),
-      );
+      await processBookmarkReminderInWorkspace(job.data);
     });
 
     this.queue.on('failed', (job, err) => {
@@ -167,8 +162,8 @@ class BookmarkReminderService {
     await this.removeJob(jobId);
   }
 
-  private async processReminderJob(job: Bull.Job<BookmarkReminderJobData>): Promise<void> {
-    const { userId, entityId, entityType, remindAt, workspaceId } = job.data;
+  async processReminderJob(data: BookmarkReminderJobData): Promise<void> {
+    const { userId, entityId, entityType, remindAt, workspaceId } = data;
 
     const bookmark = await db.bookmark.findUnique({
       where: {

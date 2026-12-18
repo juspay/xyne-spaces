@@ -77,10 +77,6 @@ const provider: EncryptionProvider = {
     return unsupported('getTransitServerKeys');
   },
 
-  async registerTransitClientKey(_owner: TransitKeyOwner, _clientKey: string): Promise<TransitServerKeys> {
-    return unsupported('registerTransitClientKey');
-  },
-
   async registerTransitKey(_input: RegisterTransitKeyInput): Promise<RegisterTransitKeyResult> {
     return unsupported('registerTransitKey');
   },

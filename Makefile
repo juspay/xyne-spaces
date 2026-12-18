@@ -11,6 +11,7 @@ LIGHTON_OCR_WRAPPER_IMAGE_NAME ?= xyne-spaces-lighton-ocr-server
 TEI_BATCH_PROXY_IMAGE_NAME ?= xyne-spaces-tei-batch-proxy
 TRANSCRIPTION_AGENT_IMAGE_NAME ?= xyne-spaces-transcription-agent
 MEET_BOT_IMAGE_NAME ?= xyne-meet-bot
+TRANSFORMER_IMAGE_NAME ?= xyne-transformer
 CLAW_IMAGE_NAME ?= xyne-spaces-claw
 CLAW_AUTH_BACKEND_IMAGE_NAME ?= xyne-spaces-claw-auth-backend
 CLAW_AUTH_FRONTEND_IMAGE_NAME ?= xyne-spaces-claw-auth-frontend
@@ -149,6 +150,17 @@ push-tei-batch-proxy:
 clean-tei-batch-proxy:
 	docker rmi $(TEI_BATCH_PROXY_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) || true
 	docker rmi $(NS)/$(TEI_BATCH_PROXY_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) || true
+
+# Transformer targets (apps/transformer: the encryption service's facts / compose, distroless Node).
+# Root build context (.) because it builds @xyne/spec and @xyne/transform with it.
+build-transformer:
+	$(info Building $(TRANSFORMER_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) / git-head: $(SOURCE_COMMIT))
+	docker buildx build -f apps/transformer/Dockerfile -t $(TRANSFORMER_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --build-arg "SOURCE_COMMIT=$(SOURCE_COMMIT)" --load .
+
+push-transformer:
+	$(info Pushing to registry: $(NS)/$(TRANSFORMER_IMAGE_NAME):$(SOURCE_SHORT_COMMIT))
+	docker buildx build -f apps/transformer/Dockerfile -t $(NS)/$(TRANSFORMER_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --build-arg "SOURCE_COMMIT=$(SOURCE_COMMIT)" --push .
+	$(info Successfully pushed: $(NS)/$(TRANSFORMER_IMAGE_NAME):$(SOURCE_SHORT_COMMIT))
 
 # Transcription agent targets (Python / LiveKit agent). Self-contained build context
 # (apps/backend/python-agent) because the Dockerfile COPYs only from its own directory.
@@ -323,4 +335,4 @@ configure-docker:
 revoke-sa:
 	gcloud auth revoke $$(gcloud config get account 2>/dev/null) -q || true
 
-.PHONY: build-backend push-backend clean-backend prisma-generate build-runner push-runner clean-runner build-dashboard push-dashboard clean-dashboard export-dashboard-bundle build-dashboard-edge push-dashboard-edge clean-dashboard-edge build-external-dashboard push-external-dashboard clean-external-dashboard build-lighton-ocr-wrapper push-lighton-ocr-wrapper clean-lighton-ocr-wrapper build-tei-batch-proxy push-tei-batch-proxy clean-tei-batch-proxy build-transcription-agent push-transcription-agent clean-transcription-agent build-meet-bot push-meet-bot clean-meet-bot build-claw push-claw clean-claw build-claw-auth-backend push-claw-auth-backend clean-claw-auth-backend build-claw-auth-frontend push-claw-auth-frontend clean-claw-auth-frontend build-claw-mcp-service push-claw-mcp-service clean-claw-mcp-service build-claw-all push-claw-all clean-claw-all lint-dashboard agent-checks typecheck run-pr-police build-all push-all clean-all test configure-docker revoke-sa
+.PHONY: build-backend push-backend clean-backend prisma-generate build-runner push-runner clean-runner build-dashboard push-dashboard clean-dashboard export-dashboard-bundle build-dashboard-edge push-dashboard-edge clean-dashboard-edge build-external-dashboard push-external-dashboard clean-external-dashboard build-lighton-ocr-wrapper push-lighton-ocr-wrapper clean-lighton-ocr-wrapper build-tei-batch-proxy push-tei-batch-proxy clean-tei-batch-proxy build-transcription-agent push-transcription-agent clean-transcription-agent build-meet-bot push-meet-bot clean-meet-bot build-transformer push-transformer build-claw push-claw clean-claw build-claw-auth-backend push-claw-auth-backend clean-claw-auth-backend build-claw-auth-frontend push-claw-auth-frontend clean-claw-auth-frontend build-claw-mcp-service push-claw-mcp-service clean-claw-mcp-service build-claw-all push-claw-all clean-claw-all lint-dashboard agent-checks typecheck run-pr-police build-all push-all clean-all test configure-docker revoke-sa

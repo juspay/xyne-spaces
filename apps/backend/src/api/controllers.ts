@@ -88,7 +88,7 @@ export { bulkUpdateUserStatus } from '@/api/user-activation/user-activation.cont
 export { userActivities } from '@/api/user-activity/user-activity.controller';
 export { toggleAssignmentAvailability } from '@/api/user-assignment-state/user-assignment-state.controller';
 export { currentProvider, list, oauthGoogleCallback, oauthInit, oauthMicrosoftCallback } from '@/api/user-contacts/user-contacts.controller';
-export { createUserGroup } from '@/api/user-groups/user-groups.controller';
+export { createUserGroup, userGroupAssignmentQueue } from '@/api/user-groups/user-groups.controller';
 export { authPermissions, createGroup, currentPermissions, getGroup, groupPermissions, groups, resources, updateGroupPermissions, updateUserAccess, userAccess } from '@/api/user-management/user-management.controller';
 export { createSkill, deleteSkill, listSkills, setSkillEnabled, updateSkill } from '@/api/user-skills/user-skills.controller';
 export { getUser, guestUsers, myAffinity, revokeGuestAccess, searchUsers, updateCalendarVisibility } from '@/api/users/users.controller';
@@ -243,7 +243,7 @@ export { vespaSchema, vespaSearch, vespaSearchIntent } from '@/api/vespa-search/
 export { internalSdlcAgentRegistered, internalSdlcArtifactsCurrentList, internalSdlcArtifactsCurrentRead, internalSdlcArtifactsList, internalSdlcHubKnowledge, internalSdlcHubSkill, internalSdlcPullRequests, internalSdlcRepositoryContext, internalSdlcWikiPagesList, internalSdlcWikiPagesWrite } from '@/api/internal/sdlc.controller';
 export { internalCanvasContent, internalCanvasRead, internalCanvasUpdate, internalCanvasWrite } from '@/api/internal/canvas.controller';
 export { internalDeadTransitKeyOwners, internalTransitKeyOwnerInWorkspace } from '@/api/internal/transitKeyOwners.controller';
-export { internalAutodraftCallback, internalAutomationClawCallback, internalCallAiClawCallback, internalClawUserProfile, internalContentComposeBatch, internalContentExtract, internalContentExtractBatch, internalConversationAccess, internalDeskCanvasCallback, internalDeskReportCallback, internalGetOrCreateDm, internalPostAsUser, internalReactAsUser, internalTwinReplyDraft, internalWorkflowClawCallback } from '@/api/internal/s2s.controller';
+export { internalAutodraftCallback, internalAutomationClawCallback, internalCallAiClawCallback, internalClawUserProfile, internalConversationAccess, internalDeskCanvasCallback, internalDeskReportCallback, internalGetOrCreateDm, internalPostAsUser, internalReactAsUser, internalTwinReplyDraft, internalWorkflowClawCallback } from '@/api/internal/s2s.controller';
 export { internalTransitProxyClientManifest, internalTransitProxyVerifyToken } from '@/api/internal/transitProxy.controller';
 export { bitbucketWebhook, githubWorkspaceWebhook, qaAlertsWebhook } from '@/api/webhooks/webhooks.controller';
 export { livekitWebhook } from '@/api/livekit/livekit.controller';

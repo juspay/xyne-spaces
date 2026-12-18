@@ -26,7 +26,7 @@ import { SDLC_TOOL_NAMES, type Citation } from "xyne-claw-shared";
 import { SLACK_CUSTOM_TOOLS } from "xyne-claw-shared/mcp/connector-tools/slack-tools";
 import {
   channelAgentTools,
-  findNotifyTarget,
+  // findNotifyTarget, // Disabled: WhatsApp is off (canNotifyOnWhatsApp).
   handleChannelAgentTool,
   isChannelAgentTool,
   NOTIFY_SERVER_TYPE,
@@ -796,13 +796,16 @@ const CUSTOM_TOOL_INJECTIONS: ReadonlyArray<{
  * (those reply with the channel's own send tool) and its user has a WhatsApp
  * to be reached on. Shared by the listing, the call gate and start-run's
  * forwarded config, so the three can never disagree.
+ *
+ * Disabled: WhatsApp is off, so no run gets the notify tool.
  */
 export async function canNotifyOnWhatsApp(
-  userId: string | undefined,
-  runCtx: { channelDelivery?: unknown; agentOrgId?: string | null | undefined } | null | undefined,
+  _userId: string | undefined,
+  _runCtx: { channelDelivery?: unknown; agentOrgId?: string | null | undefined } | null | undefined,
 ): Promise<boolean> {
-  if (!userId || runCtx?.channelDelivery) return false;
-  return (await findNotifyTarget(userId, runCtx?.agentOrgId ?? null).catch(() => null)) !== null;
+  return false;
+  // if (!userId || runCtx?.channelDelivery) return false;
+  // return (await findNotifyTarget(userId, runCtx?.agentOrgId ?? null).catch(() => null)) !== null;
 }
 
 /**

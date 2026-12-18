@@ -17,6 +17,7 @@ packages:
   - apps/xyne-claw-auth/backend
   - apps/xyne-claw-auth/frontend
   - apps/xyne-claw-mcp-service
+  - apps/transformer
 
   - packages/shared
   - packages/spec

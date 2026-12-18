@@ -2133,7 +2133,9 @@ async function resolveCloneRelation(agent: { id: string; ownerUserId: string | n
     const share = await agentShareRepository.findByAgentAndUser(agent.id, requesterId);
     isContributor = share?.role === "EDITOR" || share?.role === "CONTRIBUTOR";
   }
-  return { isOwner, admin, isContributor, privileged: isOwner || admin || isContributor };
+  // Only the owner or an agent admin clones directly; anyone else (editors too) asks, and the owner
+  // or an agent admin approves.
+  return { isOwner, admin, isContributor, privileged: isOwner || admin };
 }
 
 // POST /agents/:slug/clone — clone now (privileged) or raise a clone request.

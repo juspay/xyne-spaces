@@ -1,16 +1,12 @@
 import { AuthProvider } from '@xyne/shared';
 import { processMeetTranscriptAsOwner, storeMeetTranscriptAsOwner } from '@/bypassAcl/meetTranscriptServices';
-import { forEachWorkspace } from '@/bypassAcl/tenantUtils';
+import { findMeetTranscriptCandidatesPerWorkspace } from '@/bypassAcl/serviceLayerServices';
 import { getUserIdentityData, identityRequest } from '@/bypassAcl/userServices';
 import { runInRequestContext } from '@/database/tenant/context';
 import {
   type MeetTranscriptCall,
-  findCalendarMeetCallsEnded,
-  findCalendarMeetCallsLive,
-  findCalendarMeetCallsStarting,
   findGoogleCalendarSourceId,
   findMeetTranscriptCall,
-  findMeetTranscriptUserIds,
 } from '@/services/meetTranscriptQueries';
 import { config } from '@/config/env';
 import { getCalendarCredentialsBySourceId } from '@/services/calendarTokenRefresh';
@@ -187,22 +183,13 @@ class MeetTranscriptService {
     if (!this.enabled) return { enabled: 0, saved: 0 };
     const time = now.getTime();
     // One workspace at a time, each read inside that workspace's scope.
-    const perWorkspace = await forEachWorkspace(
-      ['Call', 'UserPreference'],
-      'meet transcript worker: synced Google Meet events and opted-in organisers, one workspace at a time',
-      'meet-transcript-worker',
-      async () => {
-        const [starting, live, ended] = await Promise.all([
-          findCalendarMeetCallsStarting(new Date(time - ENABLE_AFTER_MS), new Date(time + ENABLE_BEFORE_MS)),
-          // From a sitting's earliest start before the event to its latest overrun after it.
-          findCalendarMeetCallsLive(new Date(time - FETCH_UNTIL_MS), new Date(time + EARLY_START_MS)),
-          findCalendarMeetCallsEnded(new Date(time - FETCH_UNTIL_MS), new Date(time - FETCH_FROM_MS)),
-        ]);
-        const optedIn = await findMeetTranscriptUserIds([
-          ...new Set([...starting, ...live, ...ended].map((call) => call.createdByUserId)),
-        ]);
-        return { starting, live, ended, optedIn };
-      },
+    const perWorkspace = await findMeetTranscriptCandidatesPerWorkspace(
+      new Date(time - ENABLE_AFTER_MS),
+      new Date(time + ENABLE_BEFORE_MS),
+      new Date(time - FETCH_UNTIL_MS),
+      new Date(time + EARLY_START_MS),
+      new Date(time - FETCH_UNTIL_MS),
+      new Date(time - FETCH_FROM_MS),
     );
     const starting = perWorkspace.flatMap((w) => w.starting);
     const live = perWorkspace.flatMap((w) => w.live);

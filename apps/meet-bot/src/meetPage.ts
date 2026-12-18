@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Page } from "playwright";
+import { log } from "./log.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -84,10 +85,43 @@ export async function readState(page: Page): Promise<MeetState> {
  * notices) can show up before or after the join click; it sits on top of the
  * page until dismissed. Never "Use microphone and camera": the bot sends nothing.
  */
-async function dismissDialogs(page: Page): Promise<void> {
-  if (await clickIfVisible(page, DISMISS_BUTTON).catch(() => null)) return;
+async function dismissDialogs(page: Page, fields: LogFields): Promise<void> {
+  const clicked = await clickIfVisible(page, DISMISS_BUTTON).catch(() => null);
+  if (clicked) {
+    log.info("meet_dialog_dismissed", { ...fields, button: clicked.slice(0, 60) });
+    return;
+  }
   const link = page.getByText(DISMISS_BUTTON).first();
-  if (await link.isVisible().catch(() => false)) await link.click({ timeout: 3_000 }).catch(() => undefined);
+  if (await link.isVisible().catch(() => false)) {
+    await link.click({ timeout: 3_000 }).catch(() => undefined);
+    log.info("meet_dialog_dismissed", { ...fields, button: "link" });
+  }
+}
+
+/** Fields every log line of a session carries (its sessionId). */
+type LogFields = Record<string, unknown>;
+
+/**
+ * Logs the pre-join and lobby screen whenever what it shows changes: which of the
+ * states Meet is in and how many people it counts. Flags and counts only, no names.
+ */
+function stateLogger(fields: LogFields, phase: "join" | "waiting_room"): (state: MeetState) => void {
+  let last = "";
+  return (state) => {
+    const seen = {
+      inCall: state.inCall,
+      nameInput: state.nameInput,
+      blocked: state.blocked,
+      denied: state.denied,
+      notAdmitted: state.notAdmitted,
+      notFound: state.notFound,
+      participants: state.participants,
+    };
+    const key = JSON.stringify(seen);
+    if (key === last) return;
+    last = key;
+    log.info("meet_state", { ...fields, phase, ...seen });
+  };
 }
 
 async function clickIfVisible(page: Page, name: RegExp): Promise<string | null> {
@@ -104,31 +138,43 @@ async function clickIfVisible(page: Page, name: RegExp): Promise<string | null> 
  * signed in, so a name box means it isn't. Returns "asked" when it is waiting to be
  * admitted.
  */
-export async function joinMeeting(page: Page, timeoutMs = 60_000): Promise<"joined" | "asked"> {
+export async function joinMeeting(page: Page, timeoutMs = 60_000, fields: LogFields = {}): Promise<"joined" | "asked"> {
   const deadline = Date.now() + timeoutMs;
+  const logState = stateLogger(fields, "join");
   // Let the pre-join screen settle: Meet's media dialog comes up a moment after load.
   await page.waitForTimeout(2_000);
   while (Date.now() < deadline) {
-    await dismissDialogs(page);
+    await dismissDialogs(page, fields);
     const state = await readState(page);
+    logState(state);
     if (state.inCall) return "joined";
     if (state.notFound) throw new MeetError("meeting_not_found");
     if (state.blocked) throw new MeetError("blocked", "Google refused the join (\"You can't join this video call\")");
     if (state.nameInput) throw new MeetError("not_signed_in", "Meet shows the bot signed out");
     const clicked = await clickIfVisible(page, JOIN_BUTTON).catch(() => null);
-    if (clicked) return /ask/i.test(clicked) ? "asked" : "joined";
+    if (clicked) {
+      log.info("meet_join_clicked", { ...fields, button: clicked.slice(0, 60) });
+      return /ask/i.test(clicked) ? "asked" : "joined";
+    }
     await page.waitForTimeout(1_000);
   }
   throw new MeetError("join_button_not_found", "Could not find Meet's join button");
 }
 
 /** Waits in the lobby until admitted, refused, cancelled or timed out. */
-export async function waitUntilInCall(page: Page, timeoutMs: number, isCancelled: () => boolean): Promise<void> {
+export async function waitUntilInCall(
+  page: Page,
+  timeoutMs: number,
+  isCancelled: () => boolean,
+  fields: LogFields = {},
+): Promise<void> {
   const deadline = Date.now() + timeoutMs;
+  const logState = stateLogger(fields, "waiting_room");
   while (Date.now() < deadline) {
     if (isCancelled()) throw new MeetError("cancelled");
-    await dismissDialogs(page);
+    await dismissDialogs(page, fields);
     const state = await readState(page);
+    logState(state);
     if (state.inCall) return;
     if (state.denied) throw new MeetError("denied");
     if (state.notAdmitted) throw new MeetError("not_admitted");

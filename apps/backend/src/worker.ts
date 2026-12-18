@@ -47,6 +47,7 @@ import { callCalendarPushQueue } from '@/queues/callCalendarPushQueue';
 import { emailClassificationWorker } from '@/workers/emailClassificationWorker';
 // import { decisionEvaluationWorker } from '@/workers/decisionEvaluationWorker';
 import { emailClassificationQueue } from '@/queues/emailClassificationQueue';
+import { assignmentDrainQueue } from '@/queues/assignmentDrainQueue';
 import { autoDraftWorker } from '@/workers/autoDraftWorker';
 // Disabled (LLM)
 // import { radarExecutionWorker } from '@/workers/radarExecutionWorker';
@@ -572,6 +573,8 @@ class WorkerService {
       if (appConfig.enableEmailClassificationWorker) {
         await emailClassificationWorker.shutdown();
       }
+
+      await assignmentDrainQueue.close();
 
       // Disabled (not yet brought up)
       // if (appConfig.enableCallTranscriptionWorker) {
