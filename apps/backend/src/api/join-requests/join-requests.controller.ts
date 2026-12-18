@@ -7,7 +7,7 @@ import { logger } from '@/utils/logger';
 import { verifyPendingAuthToken } from '@/utils/pendingAuthToken';
 import { PENDING_AUTH_COOKIE, readWorkspaceJwt } from '@/services/accessTokenService';
 import type { CookieRequest } from '@/utils/publicUrls';
-import { asService } from '@/bypassAcl/base';
+import { requestWorkspaceJoinInNamedWorkspace } from '@/bypassAcl/apiRouteServices';
 
 /**
  * Workspace join requests (controllers/workspaceJoinRequestController.ts and routes/joinRequests.ts
@@ -50,13 +50,7 @@ async function requestJoin(workspaceId: string, req: CookieRequest) {
     }
 
     // The requester has no login in this workspace yet; the request is about the workspace it names.
-    const joinRequest = await asService(
-      ['WorkspaceJoinRequest', 'User', 'OrgMember'],
-      'join request: record a request to join the workspace it names',
-      'join-request',
-      workspaceId,
-      async () => await workspaceJoinRequestService.requestJoin({ workspaceId, email }),
-    );
+    const joinRequest = await requestWorkspaceJoinInNamedWorkspace(workspaceId, email);
 
     return {
       success: true as const,

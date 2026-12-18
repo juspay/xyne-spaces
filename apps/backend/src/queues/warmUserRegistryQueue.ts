@@ -12,10 +12,8 @@
  */
 
 import Bull from 'bull';
-import { UserStatus, UserType } from '@xyne/shared';
 import { redisService } from '@/services/redisService';
-import { DatabaseClient } from '@/database/client';
-import { forEachWorkspace } from '@/bypassAcl/tenantUtils';
+import { queryHintNameRows, queryHintNameRowsAcrossWorkspaces, type HintNameRows } from '@/bypassAcl/queueServices';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
 
@@ -27,31 +25,6 @@ export const STT_HINT_NAMES_REDIS_KEY = 'voiceInput:sttHintNames';
 // self-heals to "no cache" (the controller falls back to a live query) instead
 // of serving indefinitely stale names.
 const STT_HINT_NAMES_TTL_SECONDS = 26 * 60 * 60;
-
-type HintNameRows = [Array<{ name: string | null }>, Array<{ name: string | null }>];
-
-/** Bot users, then active human users on our own domain, within whatever scope the caller has open. */
-async function queryHintNameRows(): Promise<HintNameRows> {
-  const db = DatabaseClient.getInstance();
-  return await Promise.all([
-    db.user.findMany({
-      where: { userType: UserType.BOT },
-      select: { name: true },
-      orderBy: { name: 'asc' },
-    }),
-    db.user.findMany({
-      where: {
-        status: UserStatus.ACTIVE,
-        userType: { not: UserType.BOT },
-        ...(config.orgEmailDomain
-          ? { email: { endsWith: `@${config.orgEmailDomain}`, mode: 'insensitive' as const } }
-          : {}),
-      },
-      select: { name: true },
-      orderBy: { name: 'asc' },
-    }),
-  ]);
-}
 
 function toHintNames([botUsers, activeJuspayUsers]: HintNameRows): string[] {
   const seen = new Set<string>();
@@ -84,12 +57,7 @@ export async function computeSttHintNames(): Promise<string[]> {
 
 /** The cached list is one for all workspaces: read each workspace in its own scope, then merge. */
 async function computeSttHintNamesAllWorkspaces(): Promise<string[]> {
-  const perWorkspace = await forEachWorkspace(
-    ['User'],
-    'warm user registry: STT hint names (bots, active org-domain users), one workspace at a time',
-    'warm-user-registry',
-    queryHintNameRows,
-  );
+  const perWorkspace = await queryHintNameRowsAcrossWorkspaces();
   const byName = (a: { name: string | null }, b: { name: string | null }) =>
     (a.name ?? '').localeCompare(b.name ?? '');
   return toHintNames([

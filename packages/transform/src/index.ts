@@ -8,6 +8,9 @@
 export * from './extract.js';
 // Compose: each declared template's build (declarations are in @xyne/spec).
 export { COMPOSE_BUILDERS, runComposeTemplate } from './compose.js';
+export { extractPlainTextFromHtml, messagePlainText } from './indexing/messageText.js';
+export { extractLinksFromContent } from './indexing/messageLinks.js';
+export { chunkPlainText, cleanTicketDescriptionHtml } from './indexing/ticketText.js';
 // Helpers the backend also calls.
 export * from './utils/appCommandMessage.js';
 export * from './utils/callInvitationIcs.js';

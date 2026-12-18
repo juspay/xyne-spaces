@@ -612,7 +612,11 @@ export async function revealRefs(runId: string, refs: string[]): Promise<Record<
 // row's pseudo-owner; for agent, subagent and org rows claw-auth's call vouches that the person
 // may use the row.
 
-/** What a person signed a standing grant for (devices.rs `delegate-connection`). */
+/**
+ * What a person signed a standing grant for (devices.rs `delegate-connection`). Disabled: the data
+ * plane no longer accepts "whatsapp" or "gmail-inbox" (both features are off); kept in the type for
+ * the switched-off code that still names them.
+ */
 export const CONNECTION_FEATURES = ["whatsapp", "gmail-inbox", "app-connectors", "automation-approve"] as const;
 export type ConnectionFeature = (typeof CONNECTION_FEATURES)[number];
 
@@ -782,19 +786,6 @@ export async function runTools(sessionId: string, entries: RunToolsEntry[]): Pro
   const { lists } = await call("/v1/runs/tools", body, z.object({ lists: z.array(RunToolsList) }), {}, MCP_TIMEOUT_MS);
   for (const list of lists) out.set(list.key, "tools" in list ? list.tools : { error: list.error });
   return out;
-}
-
-/**
- * Re-seal stored rows for another owner in the same org (an agent's self-clone): the vault
- * opens each under the transfer token's source and seals it for its target, inside the data
- * plane (paths under creds/mcp/ only). Returns the new ciphertext, or the vault's error, by path.
- */
-export async function resealCredentials(
-  transferToken: string,
-  items: Array<{ path: string; ciphertext: string }>,
-): Promise<Array<{ path: string; ciphertext: string } | { path: string; error: string }>> {
-  const Item = z.union([z.object({ path: z.string(), ciphertext: z.string().min(1) }), z.object({ path: z.string(), error: z.string() })]);
-  return (await call("/v1/credentials/reseal", { items }, z.object({ items: z.array(Item) }), { "x-claw-transfer-token": transferToken })).items;
 }
 
 /**

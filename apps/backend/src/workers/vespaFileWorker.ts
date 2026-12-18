@@ -1,19 +1,14 @@
 import Bull from 'bull';
-import { asService } from '@/bypassAcl/base';
 import { IngestionStatus } from '@xyne/shared';
-import vespaClient from '@/vespa/client';
 import { logger } from '@/utils/logger';
-import { InsertDocument, fileSchema, VespaSchema } from '@/vespa/src/types';
-import { VespaJob, VespaJobType } from '@/zero/vespa-injection/core/types';
-import { db } from '@/database/client';
-import { fetchAndMapBySchema, fetchDataBySchema, mapBySchema, computeCanvasPermissions } from '@/zero/vespa-injection/core/mapper';
-import { vespaPostIngestHooks } from './vespaPostIngestHooks';
-// Disabled (LLM)
-// import { routePdfToScheduler } from '@/services/ingestion/docling/scheduler/intake';
+import { VespaJob } from '@/zero/vespa-injection/core/types';
 import { config } from '@/config/env';
-import { validateVespaJob } from '@/zero/vespa-injection/core/jobValidation';
-import { SubApp } from '@/vespa/src/types';
-import { maybeNotifyCollectionIngestionComplete } from '@/services/collectionIngestionNotifier';
+import {
+	invalidVespaFileJobReason,
+	processVespaFileJob,
+	processVespaFileJobInWorkspace,
+	updateVespaFileCollectionItemStatus,
+} from '@/bypassAcl/workerServices';
 
 export class VespaFileWorker {
 	private queue: Bull.Queue<VespaJob> | null = null;
@@ -101,14 +96,8 @@ export class VespaFileWorker {
 		this.queue.process('*', concurrency, async (job) => {
 			// Runs in the file's own workspace when the job names it.
 			const workspaceId = job.data.workspaceId;
-			if (!workspaceId) return this.processJob(job);
-			return asService(
-				['CollectionItem'],
-				'vespa file worker: index one file and update its ingestion status in its workspace',
-				'vespa-file-worker',
-				workspaceId,
-				async () => await this.processJob(job),
-			);
+			if (!workspaceId) return processVespaFileJob(job);
+			return processVespaFileJobInWorkspace(workspaceId, job);
 		});
 
 		// Event: Job completed
@@ -120,228 +109,19 @@ export class VespaFileWorker {
 
 		// Event: Job failed
 		this.queue.on('failed', async (job, err) => {
-			if (this.invalidJobReason(job.data)) {
+			if (invalidVespaFileJobReason(job.data)) {
 				return;
 			}
 
 			// After max retries the job stays in Bull's failed set (bounded by removeOnFail);
 			// the collection item is marked FAILED so the UI stops showing it as processing.
 			if (job.attemptsMade >= (job.opts.attempts || 3)) {
-				await this.updateCollectionItemStatus(job.data.docId, job.data.app, IngestionStatus.FAILED);
+				await updateVespaFileCollectionItemStatus(job.data.docId, job.data.app, IngestionStatus.FAILED);
 				logger.warn(
 					`[VESPA_FILE_WORKER] Job ${job.id} (${job.data.schema}/${job.data.docId}) failed after ${job.attemptsMade} attempts: ${err.message}`
 				);
 			}
 		});
-	}
-
-	/**
-	 * Update ingestionStatus for a collection item identified by fileId.
-	 * No-op for non-collection file jobs.
-	 */
-	private async updateCollectionItemStatus(fileId: string, app: SubApp | undefined, status: IngestionStatus): Promise<void> {
-		if (app !== SubApp.COLLECTIONS) return;
-		try {
-			const item = await db.collectionItem.findFirst({
-				where: { fileId, isLatest: true },
-				select: { id: true },
-			});
-			if (item) {
-				await db.collectionItem.update({
-					where: { id: item.id },
-					data: { ingestionStatus: status },
-				});
-				// When a file reaches a terminal state, check whether the whole
-				// collection is now done and, if so, notify the owner (fire-and-forget).
-				if (status === IngestionStatus.COMPLETED || status === IngestionStatus.FAILED) {
-					void maybeNotifyCollectionIngestionComplete(fileId).catch(() => {});
-				}
-			}
-		} catch (err) {
-			logger.warn(`[VESPA_FILE_WORKER] Failed to update ingestionStatus for ${fileId}`, {
-				error: err instanceof Error ? err.message : String(err),
-			});
-		}
-	}
-
-	/**
-	 * Process a single job from the queue
-	 */
-	private invalidJobReason(data: unknown): string | null {
-		const reason = validateVespaJob(data, { allowFileSchema: true });
-		if (reason) return reason;
-		const job = data as VespaJob;
-		if (job.schema !== fileSchema) return 'only file schema accepted here';
-		if (job.data != null) return 'pre-built data not accepted for file jobs';
-		return null;
-	}
-
-	private async processJob(job: Bull.Job<VespaJob>): Promise<any> {
-		const invalidReason = this.invalidJobReason(job.data);
-		if (invalidReason) {
-			logger.warn(`[VESPA_FILE_WORKER] Rejected job ${job.id} (${job.name}): ${invalidReason}`);
-			await job.discard();
-			throw new Error(`Rejected invalid Vespa file job: ${invalidReason}`);
-		}
-
-		const { schema, docId, jobType, app } = job.data;
-
-		logger.info(
-			`[VESPA_FILE_WORKER] Processing ${jobType} job for ${schema}/${docId} (Job ID: ${job.id})`
-		);
-
-		if (job.data.nameOnly) {
-			logger.info(
-				`[VESPA_FILE_WORKER] NAME-ONLY feed for ${schema}/${docId} (Job ID: ${job.id}, priority: ${job.opts?.priority}) — inserting file name/metadata only, skipping content parse`
-			);
-		}
-
-		try {
-			// Route PDFs (collections + chat/ticket attachments) into the async OCR
-			// scheduler (if enabled). When routed, the scheduler owns processing —
-			// skip synchronous parsing. The name-only feed never parses content, so
-			// it must not be routed to the scheduler.
-			// Disabled (LLM)
-			// if (
-			// 	jobType === 'feed' &&
-			// 	schema === fileSchema &&
-			// 	!job.data.nameOnly &&
-			// 	(app === SubApp.COLLECTIONS ||
-			// 		app === SubApp.CHAT_ATTACHMENT ||
-			// 		app === SubApp.TICKET_ATTACHMENT)
-			// ) {
-			// 	const routed = await routePdfToScheduler(docId, app);
-			// 	if (routed) {
-			// 		logger.info(
-			// 			`[VESPA_FILE_WORKER] Routed ${docId} (${app}) to async OCR scheduler; skipping sync processing`,
-			// 		);
-			// 		return;
-			// 	}
-			// }
-
-			// Check if file indexing is enabled
-			if (jobType === 'feed' && schema === fileSchema) {
-				if (!config.enableFileIndexing) {
-					await job.discard();
-					throw new Error(`File indexing is disabled. Skipping feed for ${schema}/${docId}`);
-				}
-
-				// Mark as processing
-				await this.updateCollectionItemStatus(docId, app, IngestionStatus.PROCESSING);
-			}
-
-			let mappedData: InsertDocument | Partial<InsertDocument>;
-			// sent with a field-scoped update, so the encryption gateway need not read Vespa for the file's workspace
-			let updateWorkspaceId: string | undefined;
-
-			if (jobType === 'delete') {
-				mappedData = {};
-			} else if (jobType === 'update' && job.data.fields?.length) {
-				// Field-scoped partial update: send only the requested fields. Because
-				// `chunks` isn't sent, Vespa does not re-embed — this is what keeps the
-				// membership fan-out (re-computing canvas ACLs) cheap.
-				const fields = job.data.fields;
-				if (app === SubApp.CANVAS && fields.length === 1 && fields[0] === 'permissions') {
-					// Fast path: canvas ACL refresh — recompute just permissions, skip the
-					// content extraction/embedding a full mapCanvas would do.
-					mappedData = { permissions: await computeCanvasPermissions(docId) } as Partial<InsertDocument>;
-				} else {
-					const rawData = await fetchDataBySchema(schema, docId, app);
-					if (!rawData) {
-						throw new Error(`Data not found for ${schema}/${docId}`);
-					}
-					// nameOnly: map metadata only (no content download/parse) — the requested
-					// fields don't need it, e.g. a transcript's title/ACL/labels refresh.
-					const fullDoc = await mapBySchema(schema, rawData, 'feed', app, job.data.workspaceId, job.data.orgId, job.data.nameOnly);
-					updateWorkspaceId = (fullDoc as { workspaceId?: string }).workspaceId || undefined;
-					mappedData = Object.fromEntries(
-						fields
-							.filter((field) => field in fullDoc)
-							.map((field) => [field, (fullDoc as Record<string, unknown>)[field]])
-					) as Partial<InsertDocument>;
-				}
-			} else {
-				logger.info(
-					`[VESPA_FILE_WORKER] Fetching data from database for ${schema}/${docId}${job.data.nameOnly ? ' (name-only)' : ''}`
-				);
-				mappedData = await fetchAndMapBySchema(
-					schema,
-					docId,
-					jobType,
-					app,
-					job.data.workspaceId,
-					job.data.orgId,
-					job.data.nameOnly,
-				);
-			}
-
-			const handlers: Record<VespaJobType, () => Promise<void>> = {
-				feed: () => this.handleFeed(schema, mappedData as InsertDocument),
-				update: () => this.handleUpdate(docId, schema, mappedData as InsertDocument, updateWorkspaceId),
-				delete: () => this.handleDelete(schema, docId),
-			};
-
-			const handler = handlers[jobType];
-			if (!handler) {
-				throw new Error(`Unknown job type: ${jobType}`);
-			}
-
-			await handler();
-
-			// Mark as completed after successful feed. The name-only feed indexes just
-			// the file name (content not yet parsed), so it must not flip the status
-			// to COMPLETED — the later full feed does that.
-			if (jobType === 'feed' && schema === fileSchema && !job.data.nameOnly) {
-				await this.updateCollectionItemStatus(docId, app, IngestionStatus.COMPLETED);
-			}
-
-			// Run post-ingest hooks (non-blocking)
-			void vespaPostIngestHooks
-				.run({ schema, docId, jobType, mappedData, userId: job.data.userId })
-				.catch((error) => {
-					logger.error('[VESPA_FILE_WORKER] Post-ingest hook failed', {
-						schema,
-						docId,
-						jobType,
-						error: error,
-					});
-				});
-		} catch (error) {
-			logger.error(`[VESPA_FILE_WORKER] Failed to process ${jobType} for ${schema}/${docId}:`, error);
-			throw error;
-		}
-	}
-
-	/**
-	 * Handle feed operation
-	 */
-	private async handleFeed(schema: VespaSchema, data: InsertDocument): Promise<void> {
-		logger.info(`[VESPA_FILE_WORKER]: feed ${schema}/${data.docId}`);
-		// the gateway needs the workspace to open a keyed canvas; not every gateway feed plan names it for files.
-		const workspaceId = (data as { workspaceId?: string }).workspaceId || undefined;
-		const [result] = await vespaClient.crudService.insert([data], schema, { workspaceId });
-		if (!result.success) {
-			throw new Error(`Failed to insert ${data.docId}: ${result.error}`);
-		}
-	}
-
-	/**
-	 * Handle update operation
-	 */
-	private async handleUpdate(docId: string, schema: VespaSchema, data: Partial<InsertDocument>, workspaceId?: string): Promise<void> {
-		logger.info(`[VESPA_FILE_WORKER]: update ${schema}/${docId}`);
-		const [result] = await vespaClient.crudService.update([{ docId, fields: data, workspaceId }], schema);
-		if (!result.success) {
-			throw new Error(`Failed to update ${docId}: ${result.error}`);
-		}
-	}
-
-	/**
-	 * Handle delete operation
-	 */
-	private async handleDelete(schema: VespaSchema, docId: string): Promise<void> {
-		logger.info(`[VESPA_FILE_WORKER]: delete ${schema}/${docId}`);
-		await vespaClient.crudService.delete(docId, schema);
 	}
 
 	/**

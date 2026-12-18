@@ -1,0 +1,161 @@
+import type { Server } from 'node:http';
+import { createDefaultConfig } from '@xyne/vespa-ts';
+import {
+  buildDocument,
+  serveOrchestrator,
+  type BuildDeps,
+  type BuildItem,
+  type DocFields,
+  type IndexItem,
+  type IndexItemResult,
+  type WriteItem,
+} from '@xyne/orchestrator';
+import { config } from '@/config/env';
+import { logger } from '@/utils/logger';
+import VespaClient from '@/vespa/src/client/vespaClient';
+import { CRUDService } from '@/vespa/src/services/crudService';
+import { VESPA_SCHEMAS, type InsertDocument, type VespaSchema } from '@/vespa/src/types';
+import vespaSettings, { CLUSTER, NAMESPACE } from '@/vespa/vespaConfig';
+import { indexesBehindEncryption, sealForVespaGateway } from '@/services/encryption/transformForRecipient';
+import { documentBuildDeps } from './documentBuild';
+import { decodeRow } from './wireRow';
+
+/**
+ * The orchestrator, in the indexing network (src/orchestrator.ts): the one way into Vespa. The
+ * worker reads the database and sends each row (POST /index, `build`); here the document is built from it (the
+ * encryption service shapes it, storage gives a file's content), sealed for the Vespa gateway (VESPA_GATEWAY_URL:
+ * hashed, embedded, `_enc` twins turned into workspace DEK) and written to Vespa. It also takes the pipeline's deletes
+ * and thread updates, reads documents (POST /get) and runs the app's searches (POST /search). It reads no database or
+ * queue, and never logs a document or a query.
+ */
+
+/** How much of a write's error is sent back: enough to name the problem, never a document's content. */
+const ERROR_CHARS = 300;
+
+let server: Server | null = null;
+
+function isSchema(schema: string): schema is VespaSchema {
+  return (VESPA_SCHEMAS as string[]).includes(schema);
+}
+
+function errorText(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.slice(0, ERROR_CHARS);
+}
+
+/** Writes one document as crudService does (put, update or delete), sealed for the gateway first. */
+async function writeItem(crud: CRUDService, item: WriteItem): Promise<IndexItemResult> {
+  if (!isSchema(item.schema)) {
+    return { ok: false, error: `unknown schema '${item.schema}'` };
+  }
+  const schema = item.schema;
+  try {
+    if (item.op === 'delete') {
+      await crud.delete(item.docId, schema);
+      return { ok: true };
+    }
+    const fields = await sealForVespaGateway(item.fields ?? {});
+    let result;
+    if (item.op === 'put') {
+      const document = { ...fields, docId: item.docId } as unknown as InsertDocument;
+      [result] = await crud.insert([document], schema, { workspaceId: item.workspaceId });
+    } else {
+      const update = { docId: item.docId, fields, workspaceId: item.workspaceId };
+      const options = item.create ? { create: true } : undefined;
+      [result] = await crud.update([update], schema, options);
+    }
+    if (!result?.success) {
+      return { ok: false, error: (result?.error ?? 'not written').slice(0, ERROR_CHARS) };
+    }
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: errorText(error) };
+  }
+}
+
+/** Builds a fetched row into its document and writes it, as the worker would in one network. */
+async function buildItem(deps: BuildDeps, item: BuildItem): Promise<IndexItemResult> {
+  try {
+    const row = decodeRow(item.row) as DocFields;
+    await buildDocument(item.job, row, deps);
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: errorText(error) };
+  }
+}
+
+/**
+ * With client encryption on, every document carries ciphertext only the Vespa gateway can open: without the gateway or
+ * its key the orchestrator would fail every document, so it refuses to start instead.
+ */
+function assertEncryptionConfig(): void {
+  if (!config.enc.apiClientEncryptionEnabled) {
+    return;
+  }
+  if (!config.vespa.gatewayUrl) {
+    throw new Error('client encryption is on and VESPA_GATEWAY_URL is not set');
+  }
+  if (!indexesBehindEncryption()) {
+    throw new Error('client encryption is on and VESPA_GATEWAY_TRANSIT_KEY_VERSION is not set');
+  }
+}
+
+/** Starts the orchestrator on ORCHESTRATOR_PORT. */
+export function startOrchestratorServer(): Server {
+  const port = config.vespa.orchestratorPort;
+  if (!port) {
+    throw new Error('ORCHESTRATOR_PORT is not set');
+  }
+  assertEncryptionConfig();
+  if (server) {
+    return server;
+  }
+  const vespa = new VespaClient(logger, { feedEndpoint: config.vespa.feedUrl, queryEndpoint: config.vespa.queryUrl });
+  const vespaConfig = createDefaultConfig({
+    page: vespaSettings.VespaPageSize,
+    isDebugMode: vespaSettings.isDebugMode,
+    namespace: NAMESPACE,
+    cluster: CLUSTER,
+    vespaMaxRetryAttempts: vespaSettings.vespaMaxRetryAttempts,
+    vespaRetryDelay: vespaSettings.vespaRetryDelay,
+    feedEndpoint: vespaSettings.vespaEndpoint.feedEndpoint,
+    queryEndpoint: vespaSettings.vespaEndpoint.queryEndpoint,
+  });
+  const crud = new CRUDService(vespa, { logger, config: vespaConfig });
+
+  const buildDeps = documentBuildDeps(crud);
+
+  function index(items: IndexItem[]): Promise<IndexItemResult[]> {
+    return Promise.all(items.map(item => (item.op === 'build' ? buildItem(buildDeps, item) : writeItem(crud, item))));
+  }
+
+  function get(schema: string, docId: string): Promise<unknown> {
+    if (!isSchema(schema)) {
+      throw new Error(`unknown schema '${schema}'`);
+    }
+    return crud.getDocument(docId, schema);
+  }
+
+  function search(request: object, { encryptedSummaries }: { encryptedSummaries: boolean }): Promise<unknown> {
+    return vespa.searchDirect(request, { privateQuery: true, encryptedSummaries });
+  }
+
+  function logError(message: string, error: unknown): void {
+    logger.error(message, { error });
+  }
+
+  server = serveOrchestrator({ port, token: config.vespa.orchestratorToken, index, get, search, logError });
+  logger.info(`[ORCHESTRATOR] Building and writing documents (/index), serving /get and /search on port ${port}`);
+  return server;
+}
+
+export function stopOrchestratorServer(): Promise<void> {
+  const running = server;
+  server = null;
+  if (!running) {
+    return Promise.resolve();
+  }
+  return new Promise<void>(resolve => {
+    running.close(() => resolve());
+  });
+}

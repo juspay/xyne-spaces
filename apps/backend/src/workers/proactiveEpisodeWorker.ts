@@ -1,14 +1,7 @@
 import type Bull from 'bull';
 import { logger } from '@/utils/logger';
 import { proactiveEpisodeQueue, type ProactiveEpisodeJob } from '@/queues/proactiveEpisodeQueue';
-import {
-  onDeadline,
-  onDraft,
-  onDraftTimeout,
-  onMessage,
-  onRecheck,
-} from '@/services/proactivity/pipeline';
-import { asService } from '@/bypassAcl/base';
+import { runProactiveEpisodeJobInWorkspace } from '@/bypassAcl/workerServices';
 import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 import { db } from '@/database/client';
 
@@ -53,28 +46,7 @@ class ProactiveEpisodeWorker {
       logger.warn(`[PROACTIVE-EPISODE-WORKER] ${job.type} job's message, channel or episode is gone, skipping`);
       return;
     }
-    await asService(
-      ['Message', 'Channel', 'AgentProactivityDecision'],
-      'proactive episode worker: run one episode step, in its workspace',
-      'proactive-episode-worker',
-      workspaceId,
-      async () => await this.processInScope(job, lastTry),
-    );
-  }
-
-  private processInScope(job: ProactiveEpisodeJob, lastTry: boolean): Promise<void> {
-    switch (job.type) {
-      case 'message':
-        return onMessage(job.messageId);
-      case 'draft':
-        return onDraft(job.episodeId, job.agentSlug, job.result, job.context);
-      case 'deadline':
-        return onDeadline(job, lastTry);
-      case 'recheck':
-        return onRecheck(job.episodeId, job.agentSlug, job.content, job.context);
-      case 'draftTimeout':
-        return onDraftTimeout(job.episodeId, job.agentSlug, job.attempt);
-    }
+    await runProactiveEpisodeJobInWorkspace(workspaceId, job, lastTry);
   }
 
   async shutdown(): Promise<void> {

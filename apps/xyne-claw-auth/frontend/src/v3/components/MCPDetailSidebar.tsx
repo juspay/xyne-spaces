@@ -156,8 +156,9 @@ function formatRelativeCheckedAt(ts: number | undefined): string | null {
  * ───────────────────────────────────────────────────────────────────── */
 
 const DELEGATION_TOGGLES: ReadonlyArray<{ feature: ConnectionFeature; label: string; hint: string }> = [
-  { feature: "whatsapp", label: "Allow on WhatsApp", hint: "Writes you approve from WhatsApp can use this connection." },
-  { feature: "gmail-inbox", label: "Allow for the Gmail inbox", hint: "Claw can watch and read your inbox for proactive suggestions." },
+  // Disabled: WhatsApp and the Gmail inbox are off.
+  // { feature: "whatsapp", label: "Allow on WhatsApp", hint: "Writes you approve from WhatsApp can use this connection." },
+  // { feature: "gmail-inbox", label: "Allow for the Gmail inbox", hint: "Claw can watch and read your inbox for proactive suggestions." },
   { feature: "app-connectors", label: "Allow in apps", hint: "Apps your agents build can call this connection." },
   {
     feature: "automation-approve",
@@ -203,7 +204,7 @@ function ConnectionDelegations({ userId, serverType }: { userId: string; serverT
     <div data-id="mcp-sidebar-delegations">
       <SectionCaption>Use without this browser</SectionCaption>
       <MetaCard>
-        {DELEGATION_TOGGLES.filter((t) => t.feature !== "gmail-inbox" || serverType === "google").map((t) => (
+        {DELEGATION_TOGGLES.map((t) => (
           <div key={t.feature} className="flex items-center justify-between gap-3 px-4 py-3">
             <div className="min-w-0">
               <div className="text-[13px] text-xyne-fg-primary">{t.label}</div>

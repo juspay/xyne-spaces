@@ -16,16 +16,17 @@ interface Toggle {
 }
 
 const TOGGLES: readonly Toggle[] = [
-  {
-    feature: 'whatsapp',
-    label: 'Allow on WhatsApp',
-    hint: 'Writes you approve from WhatsApp can use this connection.',
-  },
-  {
-    feature: 'gmail-inbox',
-    label: 'Allow for the Gmail inbox',
-    hint: 'Claw can watch and read your inbox for proactive suggestions.',
-  },
+  // Disabled: WhatsApp and the Gmail inbox are off.
+  // {
+  //   feature: 'whatsapp',
+  //   label: 'Allow on WhatsApp',
+  //   hint: 'Writes you approve from WhatsApp can use this connection.',
+  // },
+  // {
+  //   feature: 'gmail-inbox',
+  //   label: 'Allow for the Gmail inbox',
+  //   hint: 'Claw can watch and read your inbox for proactive suggestions.',
+  // },
   {
     feature: 'app-connectors',
     label: 'Allow in apps',
@@ -39,9 +40,9 @@ const TOGGLES: readonly Toggle[] = [
 ];
 
 /**
- * Where this connection may be used without this browser (WhatsApp, the Gmail inbox, apps,
- * automation approvals by others). Turning one on is signed by this browser's device (asking
- * for the passkey when it isn't approved); turning it off just removes the grant.
+ * Where this connection may be used without this browser (apps, automation approvals by
+ * others). Turning one on is signed by this browser's device (asking for the passkey when it
+ * isn't approved); turning it off just removes the grant.
  */
 export function McpConnectionDelegations({ serverType }: { serverType: string }): ReactElement {
   const { user } = useAuth();
@@ -70,8 +71,6 @@ export function McpConnectionDelegations({ serverType }: { serverType: string })
     }
   };
 
-  const toggles = TOGGLES.filter(t => t.feature !== 'gmail-inbox' || serverType === 'google');
-
   return (
     <div className='flex w-full flex-col gap-3 rounded-2xl border border-border p-4'>
       <div className='flex flex-col gap-0.5'>
@@ -84,7 +83,7 @@ export function McpConnectionDelegations({ serverType }: { serverType: string })
       {delegations.isError ? (
         <span className='text-xs text-destructive'>Couldn&apos;t load these settings.</span>
       ) : (
-        toggles.map(t => (
+        TOGGLES.map(t => (
           <div key={t.feature} className='flex items-center justify-between gap-4'>
             <div className='flex min-w-0 flex-col gap-0.5'>
               <span className='text-sm text-foreground'>{t.label}</span>

@@ -20,7 +20,7 @@
  * read and stamps it on insert (see `database/tenant/`), and this adapter ALSO pushes
  * `XyneFilter` into its queries because that is the SDK's contract and the surface the
  * authorizer will extend with sharing. Methods that are genuinely cross-tenant say so
- * and go through bypassAcl's asSystem — without it the ambient scope silently
+ * and go through bypassAcl — without it the ambient scope silently
  * reduces them to the caller's workspace and they return nothing.
  *
  * @see docs/guidelines/workflows/PERSISTENCE.md
@@ -61,7 +61,7 @@ import type { ResumePayload } from '@xyne/workflow-sdk/common';
 import type { ConversationFact } from '@xyne/workflow-sdk/conversational-flow';
 import type { Prisma } from '@prisma/client';
 import { db } from '@/database/client';
-import { forEachWorkspace } from '@/bypassAcl/tenantUtils';
+import { listAllActiveWorkflowsData } from '@/bypassAcl/appCoreServices';
 import { decrypt, encrypt } from '@/services/encryptionService';
 import {
   findActiveWorkflowsQuery,
@@ -547,13 +547,7 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
    */
   async listAllActiveWorkflows(): Promise<WorkflowRecord[]> {
     // One workspace at a time, each read inside that workspace's scope.
-    const perWorkspace = await forEachWorkspace(
-      ['Workflow'],
-      'cold-start cron recovery: ACTIVE workflows, one workspace at a time',
-      'workflows-worker',
-      async () => await db.workflow.findMany({ where: { ...WORKFLOWS_SCOPE, status: 'ACTIVE' } }),
-    );
-    return perWorkspace.flat().map(toWorkflowRecord);
+    return await listAllActiveWorkflowsData();
   }
 
   async createWorkflow(data: {

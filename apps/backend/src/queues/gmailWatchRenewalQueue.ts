@@ -13,105 +13,14 @@
  */
 
 import Bull from 'bull';
-import { forEachWorkspace } from '@/bypassAcl/tenantUtils';
+import { renewAllGmailWatchesAcrossWorkspaces } from '@/bypassAcl/queueServices';
 import { redisService } from '@/services/redisService';
-import { ExternalSourceRepository } from '@/database/repositories/externalSourceRepository';
-import { GoogleService } from '@/services/googleService';
-import { ExternalSourcePlatform } from '@/integrations/core/types';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
 
 const TAG = '[GmailWatchRenewal]';
 const GMAIL_WATCH_RENEWAL_CRON =
   config.cron.gmailWatchRenewal;
-
-// Process N sources concurrently per batch. Gmail's per-user quota is
-// generous; keep this modest so one slow source doesn't stall the cycle.
-const BATCH_SIZE = 10;
-
-// Same "permanent auth failure" detection used by the manual refetch flow
-// (external-source-sync.ts:174). Seeing one of these means the refresh token
-// has been revoked and there's no way to recover from a background job —
-// deactivate so we stop pounding a dead credential.
-const PERMANENT_AUTH_ERROR = /invalid_grant|unauthorized_client|invalid_token/i;
-
-const externalSourceRepo = new ExternalSourceRepository();
-
-type RenewResult =
-  | { status: 'renewed'; expiration: string; historyId: string }
-  | { status: 'deactivated'; reason: string }
-  | { status: 'failed'; reason: string };
-
-async function renewSource(source: {
-  id: string;
-  name: string;
-  credentials: string;
-}): Promise<RenewResult> {
-  try {
-    const svc = GoogleService.fromEncryptedCredentials(source.credentials, source.id);
-    const result = await svc.renewGmailWatch();
-    logger.info(`${TAG} renewed`, {
-      sourceName: source.name,
-      historyId: result.historyId,
-      expiration: result.expiration,
-    });
-    return { status: 'renewed', expiration: result.expiration, historyId: result.historyId };
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    if (PERMANENT_AUTH_ERROR.test(message)) {
-      try {
-        await externalSourceRepo.update(source.id, { isActive: false });
-        logger.error(`${TAG} deactivated source due to bad credentials`, {
-          sourceName: source.name,
-          error: message,
-        });
-      } catch (deactivateErr) {
-        logger.error(`${TAG} failed to deactivate source`, {
-          sourceName: source.name,
-          error: deactivateErr,
-        });
-      }
-      return { status: 'deactivated', reason: message };
-    }
-    logger.warn(`${TAG} renewal failed (transient)`, {
-      sourceName: source.name,
-      error: message,
-    });
-    return { status: 'failed', reason: message };
-  }
-}
-
-async function renewAllGmailWatches(): Promise<void> {
-  const startedAt = Date.now();
-  const sources = await externalSourceRepo.findAll({
-    sourceType: { in: [ExternalSourcePlatform.GOOGLE, 'google-channel-email'] },
-    isActive: true,
-  });
-
-  logger.info(`${TAG} cycle started`, { total: sources.length });
-
-  let renewed = 0;
-  let failed = 0;
-  let deactivated = 0;
-
-  for (let i = 0; i < sources.length; i += BATCH_SIZE) {
-    const batch = sources.slice(i, i + BATCH_SIZE);
-    const results = await Promise.all(batch.map(renewSource));
-    for (const r of results) {
-      if (r.status === 'renewed') renewed++;
-      else if (r.status === 'deactivated') deactivated++;
-      else failed++;
-    }
-  }
-
-  logger.info(`${TAG} cycle complete`, {
-    total: sources.length,
-    renewed,
-    failed,
-    deactivated,
-    durationMs: Date.now() - startedAt,
-  });
-}
 
 class GmailWatchRenewalQueue {
   private queue: Bull.Queue | null = null;
@@ -141,12 +50,7 @@ class GmailWatchRenewalQueue {
     if (this.workerInitialized) return;
 
     queue.process('renew-all', async () => {
-      await forEachWorkspace(
-        ['ExternalSource'],
-        'gmail watch renewal: renew expiring Gmail watches, one workspace at a time',
-        'gmail-watch-renewal-queue',
-        async () => await renewAllGmailWatches(),
-      );
+      await renewAllGmailWatchesAcrossWorkspaces();
     });
 
     queue.on('failed', (job, err) => {

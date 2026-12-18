@@ -1,8 +1,7 @@
 import { api } from '@xyne/spec';
 import { controller, file, stream, type Reply } from '@/framework/api';
 import { logger } from '@/utils/logger';
-import { asService } from '@/bypassAcl/base';
-import { repositories } from '@/database/repositories';
+import { handleMicrosoftCalendarLifecycleEvent } from '@/bypassAcl/apiRouteServices';
 import { parseCalendarCredentials } from '@/database/repositories/externalSourceRepository';
 import { microsoftCalendarSyncQueue } from '@/queues/microsoftCalendarSyncQueue';
 import { MicrosoftCalendarSubscriptionService } from '@/services/microsoftCalendarSubscriptionService';
@@ -186,66 +185,7 @@ async function processMicrosoftLifecycleNotification(
     return;
   }
 
-  await asService(
-    ['ExternalSource'],
-    'microsoft calendar push: handle a lifecycle event in the subscription workspace',
-    'microsoft-calendar-webhook',
-    workspaceId,
-    async () => {
-      logger.info(`${MICROSOFT_TAG} Lifecycle subscription resolved`, {
-        subscriptionId,
-        sourceId: subscription.id,
-        email: subscription.displayName,
-        lifecycleEvent,
-      });
-
-      switch (lifecycleEvent) {
-        case 'reauthorizationRequired':
-          try {
-            await MicrosoftCalendarSubscriptionService.renewSubscriptionForSource(subscription.id);
-            logger.info(`${MICROSOFT_TAG} Subscription reauthorized`, {
-              email: subscription.displayName,
-            });
-          } catch (err) {
-            logger.error(`${MICROSOFT_TAG} Failed to reauthorize subscription`, {
-              email: subscription.displayName,
-              error: err,
-            });
-
-            await repositories.externalSources.markCalendarError(subscription.id);
-          }
-          break;
-
-        case 'subscriptionRemoved':
-          logger.warn(`${MICROSOFT_TAG} Subscription removed by system`, {
-            email: subscription.displayName,
-          });
-
-          await repositories.externalSources.markMicrosoftSubscriptionExpired(subscription.id);
-
-          try {
-            await MicrosoftCalendarSubscriptionService.createSubscriptionForSource(subscription.id);
-            logger.info(`${MICROSOFT_TAG} Subscription recreated`, { email: subscription.displayName });
-          } catch (err) {
-            logger.error(`${MICROSOFT_TAG} Failed to recreate subscription`, {
-              email: subscription.displayName,
-              error: err,
-            });
-          }
-          break;
-
-        case 'missed':
-          logger.warn(`${MICROSOFT_TAG} Notifications missed, enqueuing incremental sync`, {
-            email: subscription.displayName,
-          });
-          await microsoftCalendarSyncQueue.enqueueIncrementalSync(subscription.id);
-          break;
-
-        default:
-          logger.warn(`${MICROSOFT_TAG} Unknown lifecycle event`, { lifecycleEvent });
-      }
-    },
-  );
+  await handleMicrosoftCalendarLifecycleEvent(workspaceId, subscriptionId, lifecycleEvent, subscription);
 }
 
 // ============================================================================

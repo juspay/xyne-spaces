@@ -2,7 +2,7 @@ import { GuestEntity, WorkspaceRole } from '@xyne/shared';
 import { api } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
 import { UserManagementService } from '@/services/userManagementService';
-import { vespaService } from '@/services/vespaSearch';
+import { orchestratorWrites } from '@/services/indexing/orchestratorClient';
 import type { UserWithMappings } from '@/types/database';
 import type { AuthenticatedUser } from '@/types/express';
 import { logger } from '@/utils/logger';
@@ -144,7 +144,7 @@ export const myAffinity = controller(api.users.myAffinity, async (input) => {
   const userId = input.user?.id;
   if (!userId) throw new ContractError(401, { error: 'Unauthorized' });
   try {
-    const userDoc = await vespaService.crudService.getDocument(userId, userSchema);
+    const userDoc = await orchestratorWrites.getDocument(userId, userSchema);
     if (!userDoc) {
       logger.info('[AFFINITY] No affinity doc found for user, returning empty weights', { userId });
       return { channelWeights: {}, userWeights: {} };

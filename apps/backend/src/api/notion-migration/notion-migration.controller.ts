@@ -11,24 +11,9 @@ import {
   type OAuthPlacement,
   type NotionPageItem,
 } from '@/services/notion/notionCanvasImporter';
-import {
-  finishPage,
-  ingest,
-  NOTION_AUTHORIZE,
-  notionTokenRequest,
-  oauthConfig,
-  oauthTokenSource,
-  persist,
-  publicView,
-  removeStaging,
-  signState,
-  startJob,
-  STATE_TTL_MS,
-  verifyState,
-  type ImportJob,
-  type PersonalTokenPass,
-} from './notion-migration.jobs';
-import { inWorkspace } from '@/bypassAcl/base';
+import { finishPage, ingest, NOTION_AUTHORIZE, notionTokenRequest, oauthConfig, persist, publicView, removeStaging, signState, STATE_TTL_MS, verifyState, type ImportJob, type PersonalTokenPass } from './notion-migration.jobs';
+import { startNotionImportInStateWorkspace } from '@/bypassAcl/apiRouteServices';
+
 
 /**
  * Notion migration routes on the typed framework. The jobs, the OAuth helpers and collect/ingest are in
@@ -81,16 +66,15 @@ export const notionOAuthCallback = controller(api.notionMigration.oauthCallback,
     const personal: PersonalTokenPass = { token: held.token };
 
     // Runs in the workspace, and as the user, that started the connection (both in the signed state).
-    await inWorkspace(
-      ['User', 'Channel'],
-      'notion oauth callback: start the import, in the workspace that started it',
-      { userId: state.u, workspaceId: state.w },
-      async () =>
-        await startJob({
-          userId: state.u, userEmail: state.e, workspaceId: state.w, notionWorkspace: token.workspace_name,
-          ...(token.workspace_id ? { notionWorkspaceId: token.workspace_id } : {}),
-          firstLog: `Connected to Notion workspace "${token.workspace_name ?? '?'}" as ${notionEmail}, with your personal access token`,
-        }, oauthTokenSource(oauth, { ...token, access_token: accessToken }), personal),
+    await startNotionImportInStateWorkspace(
+      {
+        userId: state.u, userEmail: state.e, workspaceId: state.w, notionWorkspace: token.workspace_name,
+        ...(token.workspace_id ? { notionWorkspaceId: token.workspace_id } : {}),
+        firstLog: `Connected to Notion workspace "${token.workspace_name ?? '?'}" as ${notionEmail}, with your personal access token`,
+      },
+      oauth,
+      { ...token, access_token: accessToken },
+      personal,
     );
     // The consent ran in a separate tab (web) or the system browser (desktop app), so don't send
     // that window to the dashboard — the app is still open and picks the new import up by itself.
