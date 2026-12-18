@@ -211,6 +211,19 @@ function unreadableMutate(mutate: Tx['mutate']): UnreadableMutate {
 }
 
 /**
+ * The facts `spec` asks for, for each row, read outside a Zero transaction: what tx.read derives, for code that holds
+ * rows read straight from the database, such as the search indexer. `table` is the Zero table name (e.g. 'messages').
+ */
+export function deriveStoredFacts(
+  table: string,
+  rows: unknown[],
+  spec: Record<string, DerivedSpec | undefined>,
+  workspaceId: string,
+): Promise<Record<string, FieldFacts>[]> {
+  return deriveRowFacts(table, rows, spec, workspaceId);
+}
+
+/**
  * The facts `spec` asks for, for each row, from the stored values (before they are wrapped).
  * tx.read uses it, and so do the REST paths that save a value they built with compose (the
  * Xyne Apps bot messages: the facts the message insert side effects read).

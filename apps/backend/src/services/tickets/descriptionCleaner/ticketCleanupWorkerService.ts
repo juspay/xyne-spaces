@@ -3,7 +3,7 @@ import { VespaInsertionStatus, VespaOperationType } from '@xyne/shared';
 import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
-import vespaClient from '@/vespa/client';
+import { orchestratorWrites } from '@/services/indexing/orchestratorClient';
 import { ticketSchema } from '@/vespa/src/types';
 import { descCleanerSealed } from './index';
 import { claimFailedCleanupLogsTx } from '@/bypassAcl/transactions/ticketCleanupWorkerService';
@@ -166,7 +166,7 @@ class TicketCleanupWorkerService {
     attempt: number,
   ): Promise<void> {
     try {
-      await vespaClient.crudService.update(
+      await orchestratorWrites.update(
         [{ docId: ticketId, fields: { description_clean: descriptionClean } }],
         ticketSchema,
       );

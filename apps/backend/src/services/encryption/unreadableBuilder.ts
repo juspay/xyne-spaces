@@ -79,6 +79,24 @@ export async function composeBatch(
 }
 
 /**
+ * Values for a search document, built by the indexing templates in one encryption-service call: with client
+ * encryption on, the encryption service's ciphertext, which the Vespa gateway opens; with it off, the plaintext the
+ * template built here. One value per request, in order, still sealed: the search document opens each one through
+ * textForIndex (vespa/indexText.ts), so the indexer passes them on without reading them.
+ */
+export async function composeIndexValues(
+  requests: readonly Omit<ComposeRequest, 'current'>[],
+  options: { workspaceId: string },
+): Promise<UnreadableString[]> {
+  const results = await composeBatch(requests, options);
+  return results.map(result => {
+    // Without a `current` to compare with, a result is never `unchanged`.
+    if (result.unchanged) throw new Error('composeIndexValues: a result came back unchanged');
+    return result.value;
+  });
+}
+
+/**
  * Which of each user's notification keywords a sealed message contains; users with no match are
  * absent. As composeSafe builds a value without reading its parts, this matches without reading
  * the message; with client encryption off the `keywordMatches` template runs here.

@@ -61,6 +61,10 @@ import { logDetailedSummaryFailed } from '@/services/detailedSummaryFailureLog';
 import { isPlainAddress } from '@/services/dlResolver';
 import { decrypt, encrypt } from '@/services/encryptionService';
 import { composeSafe } from '@/services/encryption/unreadableBuilder';
+import { sealForVespaGateway } from '@/services/encryption/transformForRecipient';
+import { handledByOrchestrator, handOffToOrchestrator } from '@/services/indexing/orchestratorHost';
+import { updateCollectionItemStatus } from '@/services/indexing/collectionItemStatus';
+import { orchestratorWrites } from '@/services/indexing/orchestratorClient';
 import { evaluatePlanningRisk } from '@/services/etaManagement';
 import { getHttpStatus } from '@/services/googleService';
 import { runExclusiveMailboxSync } from '@/services/gmailMailboxLock';
@@ -77,7 +81,6 @@ import { userActivityStatusService } from '@/services/userActivityStatusService'
 import { getTicketBotActorId, getUsersToNotifyForTicket, calculateDaysOverdueMidnight, OPEN_STATUSES, type TicketWithStageInfo } from '@/utils/etaNotificationUtils';
 import { logger } from '@/utils/logger';
 import { fileSchema, samTranscriptSchema, SubApp, type InsertDocument, type VespaSchema } from '@/vespa/src/types';
-import vespaClient from '@/vespa/client';
 import { TicketsSideEffectHandler } from '@/zero/side-effects/tables/tickets-handler';
 import { MessagesSideEffectHandler } from '@/zero/side-effects/tables/messages-handler';
 import { cleanupDelayedMessageAttachmentsPrisma } from '@/zero/utils/attachmentEntityCleanup';
@@ -85,7 +88,6 @@ import { deliverDelayedMessage } from '@/zero/utils/delayedMessageDelivery';
 import { validateVespaJob } from '@/zero/vespa-injection/core/jobValidation';
 import { computeCanvasPermissions, fetchAndMapBySchema, fetchDataBySchema, mapBySchema } from '@/zero/vespa-injection/core/mapper';
 import type { VespaJob, VespaJobType } from '@/zero/vespa-injection/core/types';
-import { maybeNotifyCollectionIngestionComplete } from '@/services/collectionIngestionNotifier';
 import { vespaPostIngestHooks } from '@/workers/vespaPostIngestHooks';
 
 const prisma = DatabaseClient.getInstance();
@@ -2714,33 +2716,9 @@ export async function syncStageEtaDeadlinesInEachWorkspace(now: Date): Promise<v
 
 // ========== vespaFileWorker ==========
 
-/**
- * Update ingestionStatus for a collection item identified by fileId.
- * No-op for non-collection file jobs.
- */
+/** Update ingestionStatus for a collection item identified by fileId. No-op for non-collection file jobs. */
 export async function updateVespaFileCollectionItemStatus(fileId: string, app: SubApp | undefined, status: IngestionStatus): Promise<void> {
-	if (app !== SubApp.COLLECTIONS) return;
-	try {
-		const item = await db.collectionItem.findFirst({
-			where: { fileId, isLatest: true },
-			select: { id: true },
-		});
-		if (item) {
-			await db.collectionItem.update({
-				where: { id: item.id },
-				data: { ingestionStatus: status },
-			});
-			// When a file reaches a terminal state, check whether the whole
-			// collection is now done and, if so, notify the owner (fire-and-forget).
-			if (status === IngestionStatus.COMPLETED || status === IngestionStatus.FAILED) {
-				void maybeNotifyCollectionIngestionComplete(fileId).catch(() => {});
-			}
-		}
-	} catch (err) {
-		logger.warn(`[VESPA_FILE_WORKER] Failed to update ingestionStatus for ${fileId}`, {
-			error: err instanceof Error ? err.message : String(err),
-		});
-	}
+	await updateCollectionItemStatus(fileId, app, status);
 }
 
 /**
@@ -2799,13 +2777,19 @@ export async function processVespaFileJob(job: Bull.Job<VespaJob>): Promise<any>
 		// }
 
 		// Check if file indexing is enabled
-		if (jobType === 'feed' && schema === fileSchema) {
-			if (!config.enableFileIndexing) {
-				await job.discard();
-				throw new Error(`File indexing is disabled. Skipping feed for ${schema}/${docId}`);
-			}
+		if (jobType === 'feed' && schema === fileSchema && !config.enableFileIndexing) {
+			await job.discard();
+			throw new Error(`File indexing is disabled. Skipping feed for ${schema}/${docId}`);
+		}
 
-			// Mark as processing
+		// With ORCHESTRATOR_ENABLED the orchestrator indexes the file, statuses included.
+		if (handledByOrchestrator(job.data)) {
+			logger.info(`[VESPA_FILE_WORKER] Handing ${jobType} ${schema}/${docId} to the indexing orchestrator (Job ID: ${job.id})`);
+			return handOffToOrchestrator(job);
+		}
+
+		// Mark as processing
+		if (jobType === 'feed' && schema === fileSchema) {
 			await updateVespaFileCollectionItemStatus(docId, app, IngestionStatus.PROCESSING);
 		}
 
@@ -2854,6 +2838,10 @@ export async function processVespaFileJob(job: Bull.Job<VespaJob>): Promise<any>
 			);
 		}
 
+		// With client encryption on, extracted file chunks are the encryption service's ciphertext:
+		// re-encrypted to the Vespa gateway, which opens them before hashing (no call without any).
+		if (jobType !== 'delete') mappedData = await sealForVespaGateway(mappedData, { required: false });
+
 		const handlers: Record<VespaJobType, () => Promise<void>> = {
 			feed: () => handleVespaFileFeed(schema, mappedData as InsertDocument),
 			update: () => handleVespaFileUpdate(docId, schema, mappedData as InsertDocument, updateWorkspaceId),
@@ -2898,7 +2886,7 @@ async function handleVespaFileFeed(schema: VespaSchema, data: InsertDocument): P
 	logger.info(`[VESPA_FILE_WORKER]: feed ${schema}/${data.docId}`);
 	// the gateway needs the workspace to open a keyed canvas; not every gateway feed plan names it for files.
 	const workspaceId = (data as { workspaceId?: string }).workspaceId || undefined;
-	const [result] = await vespaClient.crudService.insert([data], schema, { workspaceId });
+	const [result] = await orchestratorWrites.insert([data], schema, { workspaceId });
 	if (!result.success) {
 		throw new Error(`Failed to insert ${data.docId}: ${result.error}`);
 	}
@@ -2909,7 +2897,7 @@ async function handleVespaFileFeed(schema: VespaSchema, data: InsertDocument): P
  */
 async function handleVespaFileUpdate(docId: string, schema: VespaSchema, data: Partial<InsertDocument>, workspaceId?: string): Promise<void> {
 	logger.info(`[VESPA_FILE_WORKER]: update ${schema}/${docId}`);
-	const [result] = await vespaClient.crudService.update([{ docId, fields: data, workspaceId }], schema);
+	const [result] = await orchestratorWrites.update([{ docId, fields: data, workspaceId }], schema);
 	if (!result.success) {
 		throw new Error(`Failed to update ${docId}: ${result.error}`);
 	}
@@ -2920,7 +2908,7 @@ async function handleVespaFileUpdate(docId: string, schema: VespaSchema, data: P
  */
 async function handleVespaFileDelete(schema: VespaSchema, docId: string): Promise<void> {
 	logger.info(`[VESPA_FILE_WORKER]: delete ${schema}/${docId}`);
-	await vespaClient.crudService.delete(docId, schema);
+	await orchestratorWrites.delete(docId, schema);
 }
 
 /** Moved from workers/vespaFileWorker.ts. Indexes one file and updates its ingestion status, as the service actor in the file's workspace. */
@@ -2984,6 +2972,11 @@ export async function processVespaJob(job: Bull.Job<VespaJob>): Promise<any> {
 
 	const { schema, docId, jobType, app } = job.data;
 
+	if (handledByOrchestrator(job.data)) {
+		logger.info(`[VESPA_WORKER] Handing ${jobType} ${schema}/${docId} to the indexing orchestrator (Job ID: ${job.id})`);
+		return handOffToOrchestrator(job);
+	}
+
 	logger.info(
 		`[VESPA_WORKER] Processing ${jobType} job for ${schema}/${docId} (Job ID: ${job.id}, Job Name: ${job.name})`
 	);
@@ -3042,6 +3035,10 @@ export async function processVespaJob(job: Bull.Job<VespaJob>): Promise<any> {
 			});
 		}
 
+		// With client encryption on, extracted file chunks are the encryption service's ciphertext:
+		// re-encrypted to the Vespa gateway, which opens them before hashing (no call without any).
+		if (jobType !== 'delete') mappedData = await sealForVespaGateway(mappedData, { required: false });
+
 		const handlers: Record<VespaJobType, () => Promise<void>> = {
 			feed: () => handleVespaFeed(schema, mappedData as InsertDocument, writeWorkspaceId),
 			update: () => handleVespaUpdate(docId, schema, mappedData as InsertDocument, job.data.create, writeWorkspaceId),
@@ -3076,7 +3073,7 @@ async function handleVespaFeed(
 	workspaceId?: string,
 ): Promise<void> {
 	logger.info(`[Vespa-Worker]: queue ${schema} insert ${schema}/${data.docId}`);
-	const [result] = await vespaClient.crudService.insert([data], schema, { workspaceId });
+	const [result] = await orchestratorWrites.insert([data], schema, { workspaceId });
 	if (!result.success) {
 		throw new Error(`Failed to insert ${data.docId}: ${result.error}`);
 	}
@@ -3092,7 +3089,7 @@ async function handleVespaUpdate(
 	logger.info(`[Vespa-Worker]: queue ${schema} update ${schema}/${docId}`);
 	// create=true upserts a missing doc (used for user docs); undefined keeps the
 	// default partial-update behaviour for every other schema.
-	const [result] = await vespaClient.crudService.update(
+	const [result] = await orchestratorWrites.update(
 		[{ docId, fields: data, workspaceId }],
 		schema,
 		create ? { create: true } : undefined,
@@ -3104,7 +3101,7 @@ async function handleVespaUpdate(
 
 async function handleVespaDelete(schema: VespaSchema, docId: string): Promise<void> {
 	logger.info(`[Vespa-Worker]: queue ${schema} delete ${schema}/${docId}`);
-	await vespaClient.crudService.delete(docId, schema);
+	await orchestratorWrites.delete(docId, schema);
 }
 
 /** Moved from workers/vespaWorker.ts. Maps and feeds one document to Vespa, as the service actor in the job's workspace. */

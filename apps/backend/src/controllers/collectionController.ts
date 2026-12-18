@@ -12,7 +12,7 @@ import { storageService } from '@/services/storage';
 import { fileValidationService } from '@/services/fileValidationService';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { SubApp } from '@/vespa/src/types';
-import vespaClient from '@/vespa/client';
+import { orchestratorWrites } from '@/services/indexing/orchestratorClient';
 import { fileSchema } from '@/vespa/src/types';
 import type { VespaFileDocument, VespaChunkMeta } from '@/vespa/src/types';
 import { CollectionPermission } from '@prisma/client';
@@ -836,7 +836,7 @@ uploadFiles = controller(api.collections.upload, { upload: collectionUpload.arra
             }
 
             // The stable file UUID is the Vespa docId.
-            const rawDoc = await vespaClient.crudService.getDocument(file.fileId, fileSchema);
+            const rawDoc = await orchestratorWrites.getDocument(file.fileId, fileSchema);
             const fields = (rawDoc as { fields?: VespaFileDocument } | null)?.fields;
             const chunks: string[] = fields?.chunks || [];
             const chunksMap: VespaChunkMeta[] = fields?.chunks_map || [];
@@ -879,7 +879,7 @@ uploadFiles = controller(api.collections.upload, { upload: collectionUpload.arra
                 throw new ContractError(403, { error: 'Forbidden: You do not have access to this collection' });
             }
 
-            const rawDoc = await vespaClient.crudService.getDocument(file.fileId, fileSchema);
+            const rawDoc = await orchestratorWrites.getDocument(file.fileId, fileSchema);
             const fields = ((rawDoc as { fields?: Record<string, unknown> } | null)?.fields) ?? {};
 
             return {

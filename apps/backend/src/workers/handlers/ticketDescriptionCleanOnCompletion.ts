@@ -2,7 +2,7 @@ import { db } from '@/database/client';
 import { ChannelType, VespaInsertionStatus, VespaOperationType } from '@xyne/shared';
 import { currentWorkspaceId } from '@/database/tenant/context';
 import { logger } from '@/utils/logger';
-import vespaClient from '@/vespa/client';
+import { orchestratorWrites } from '@/services/indexing/orchestratorClient';
 import { ticketSchema } from '@/vespa/src/types';
 import { NAMESPACE } from '@/vespa/vespaConfig';
 import { cleanTicketDescriptionHtml } from '@/services/tickets/descriptionCleaner/htmlCleaner';
@@ -227,7 +227,7 @@ export async function runTicketDescriptionCleanOnCompletion(
   }
 
   try {
-    await vespaClient.crudService.update(
+    await orchestratorWrites.update(
       [{ docId: ctx.docId, fields: { description_clean: descriptionClean } }],
       ticketSchema,
     );

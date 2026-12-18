@@ -5,7 +5,7 @@ import { type ExtractorGroups, EXTRACTORS, type DerivedFacts, type ExtractorName
 import { bytesToHex, utf8ToBytes, hexToBytes } from '@noble/hashes/utils';
 import { isHeicAttachment } from './utils/heic.js';
 import { parseForwardedMessageXml } from './utils/forwardedMessage.js';
-import { extractAllMentions, stripCodeRegions } from './utils/mentionParser.js';
+import { extractAllMentions, extractChannelMentionIds, extractMentionUsernames, stripCodeRegions } from './utils/mentionParser.js';
 import { keptExtensionOf } from './utils/sdlc.js';
 import { extractPrNumbers, extractPrUrls } from './utils/prRefs.js';
 import { parseSlashCommandArtifactMessage } from './utils/slashCommandArtifact.js';
@@ -70,6 +70,8 @@ const EXTRACTOR_FNS: { [K in ExtractorName]: (g: Groups) => ExtractorOutput[K] }
   spanMentionUserIds: g => extractAllMentions(g.raw).userIds,
   fileExtensionAsIs: g => keptExtensionOf(g.raw),
   spanMentionGroupIds: g => extractAllMentions(g.raw).groupIds,
+  channelMentionIds: g => extractChannelMentionIds(g.raw),
+  mentionUsernames: g => extractMentionUsernames(g.raw),
   slashArtifactCommand: g => parseSlashCommandArtifactMessage(g.raw)?.definition.command ?? null,
   forwardedOptionalTextUserIds: g => extractAllMentions(forwardedOptionalTextOf(g.raw)).userIds,
   forwardedOptionalTextGroupIds: g => extractAllMentions(forwardedOptionalTextOf(g.raw)).groupIds,

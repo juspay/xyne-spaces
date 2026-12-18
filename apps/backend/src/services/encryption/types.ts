@@ -1,5 +1,7 @@
 import type { EncryptedTableConfig } from '@xyne/shared';
 import type { DerivedFacts, FieldFacts } from '@xyne/spec';
+import type { ProcessingResult } from '@/services/fileProcessor/types';
+import type { CanvasBlob } from '@xyne/shared/crypto/canvasBlob';
 
 export type EncryptedFieldConfig = EncryptedTableConfig;
 
@@ -315,12 +317,14 @@ export type TransitCaller = {
   /**
    * A pinned client: the ingress or egress proxy (Xyne Apps traffic), the Xyne egress recording
    * a call (PROXY_RECORDING_CLIENT_KEYS), the transcription agent (PROXY_TRANSCRIPTION_CLIENT_KEYS),
-   * the voice agent, Xyne Colleague (PROXY_VOICE_AGENT_CLIENT_KEYS), or Claw's data plane for a
-   * Claw agent's token that asks (claw/agentApps.ts).
+   * the voice agent, Xyne Colleague (PROXY_VOICE_AGENT_CLIENT_KEYS), Claw's data plane for a
+   * Claw agent's token that asks (claw/agentApps.ts), or the Vespa encryption gateway as the
+   * recipient of index documents (PROXY_VESPA_GATEWAY_CLIENT_KEYS; `transformResponse`, and
+   * `transformRequest` with operation vespaGateway.twins for the twins it seals back).
    * The encryption service then uses its apps server keys and the key pinned for this role and
    * version, and refuses an `authToken` alongside it.
    */
-  proxyClient?: { role: 'ingress' | 'egress' | 'recording' | 'transcription' | 'voice-agent' | 'meet-bot' | 'claw'; version: number };
+  proxyClient?: { role: 'ingress' | 'egress' | 'recording' | 'transcription' | 'voice-agent' | 'meet-bot' | 'claw' | 'vespa-gateway'; version: number };
   authToken?: string;
   /**
    * Accept `authToken` past its expiry (signature still checked): a websocket's handshake
@@ -419,6 +423,51 @@ export type OpenPlaintextFileChunksInput = {
 export type FileChunksResult = {
   header: string;
   chunks: Buffer[];
+};
+
+/** A stored file for `extractFile`: its bytes as stored, its name as the database holds it. */
+export type ExtractFileInput = {
+  workspaceId: string;
+  /** A storage container, or an older object's bytes (decrypted by GCS, or never encrypted). */
+  bytes: Buffer;
+  /** Workspace-DEK ciphertext or plaintext. */
+  fileName: string;
+  mimeType: string;
+  /**
+   * `text`: chunk as plain text (TextStrategy) instead of running the file processor; `canvas`: the bytes are a canvas's
+   * Y-Sweet state, chunked as canvases are indexed.
+   */
+  profile?: 'text' | 'canvas';
+};
+
+/**
+ * The file processor's result (`ProcessingResult`) with every chunk, image chunk and the outline
+ * encrypted under the workspace's key; `size` is the plaintext's byte length.
+ */
+export type ExtractFileResult = Omit<ProcessingResult, 'chunks' | 'image_chunks' | 'documentOutline'> & {
+  chunks: string[];
+  image_chunks?: string[];
+  documentOutline?: string;
+  size: number;
+};
+
+/**
+ * A keyed canvas for the search index (`canvas/index-chunks`): the encryption service opens its content with the
+ * canvas key and has the transformer chunk the markdown, so neither the indexer nor the Vespa gateway needs the key.
+ */
+export type CanvasIndexChunksInput = {
+  workspaceId: string;
+  canvasId: string;
+  /** The canvas content as stored, sealed under the canvas key. */
+  content: CanvasBlob;
+  /** The Vespa gateway's pinned key, which `chunks` are sealed to. */
+  proxyClient: { role: 'vespa-gateway'; version: number };
+};
+
+/** The same chunks twice: sealed to the Vespa gateway (it hashes and embeds them), and under the canvas key (`chunks_enc`). */
+export type CanvasIndexChunksResult = {
+  chunks: string[];
+  sealedChunks: string[];
 };
 
 export type TransformRequestInput<T> = TransitCaller & {
@@ -596,6 +645,16 @@ export interface EncryptionProvider {
    * then send and receive files as plaintext). The encryption service refuses it otherwise.
    */
   decryptFileChunks(input: OpenPlaintextFileChunksInput): Promise<FileChunksResult>;
+
+  /**
+   * A stored file's text for the search index, extracted next to its plaintext: the encryption
+   * service opens the file and its name, the transformer extracts the text, and the chunks come
+   * back encrypted, so the indexer never reads them.
+   */
+  extractFile(input: ExtractFileInput): Promise<ExtractFileResult>;
+
+  /** A keyed canvas's search chunks, sealed to the Vespa gateway and under the canvas key (see CanvasIndexChunksInput). */
+  canvasIndexChunks(input: CanvasIndexChunksInput): Promise<CanvasIndexChunksResult>;
   /**
    * The manifest for a client, encrypted with its transit key, as a string to send as is.
    * `null` when there is no manifest (404).

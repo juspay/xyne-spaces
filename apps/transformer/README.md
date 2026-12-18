@@ -1,8 +1,11 @@
 # transformer
 
 Runs `@xyne/transform` on plaintext the encryption service (enc-rust) just decrypted: facts
-(`POST /extract-batch`) and composed values (`POST /compose-batch`). No database, no outbound
-calls, never logs request text. Only enc-rust calls it. The backend never serves these routes;
+(`POST /extract-batch`) and composed values (`POST /compose-batch`). It also extracts a decrypted
+file's text chunks for indexing (`POST /extract-file`: the bytes as the body, `x-file-name` (base64),
+`x-mime-type`, `x-extract-profile: text` for plain-text chunking) with `@xyne/file-extract`: PDF text,
+Word, PowerPoint, spreadsheets and plain text only, no OCR (Docling, Gemini) or legacy Office
+conversion. No database, no outbound calls, never logs request text. Only enc-rust calls it. The backend never serves these routes;
 with client encryption off it runs `@xyne/transform` in-process instead.
 
 Env: `TRANSFORMER_S2S_KEY` (required, `x-s2s-key`), `TRANSFORMER_PORT` (default 3014).

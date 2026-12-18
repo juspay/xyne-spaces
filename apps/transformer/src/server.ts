@@ -1,10 +1,12 @@
 // The transformer: runs `runExtractors` (facts) and `runComposeTemplate` (values the backend stores
 // but cannot build) from @xyne/transform on plaintext the encryption service has just decrypted
-// (its TRANSFORMER_URL). No DB, no outbound calls, no persistence, and request text is never logged.
+// (its TRANSFORMER_URL), and extracts a decrypted file's text chunks for indexing (@xyne/file-extract:
+// the pure parsers only, no OCR). No DB, no outbound calls, no persistence, and request text is never logged.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { timingSafeEqual, createHash } from 'node:crypto';
 import { runComposeTemplate, runExtractors } from '@xyne/transform';
 import { EXTRACTORS, isComposeTemplateName, type ExtractorName } from '@xyne/spec';
+import { extractFile } from '@xyne/file-extract';
 
 export type TransformerConfig = {
   port: number;
@@ -14,6 +16,10 @@ export type TransformerConfig = {
 
 /** Same 10 MB cap as the encryption service's JSON bodies. */
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
+/** A file sent to /extract-file: above the encryption service's 100 MB indexing limit. */
+const MAX_FILE_BYTES = 128 * 1024 * 1024;
+/** `x-extract-profile: text` chunks a file as plain text whatever its type (transcripts, canvases). */
+const TEXT_PROFILE = 'text';
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): TransformerConfig {
   const rawPort = env.TRANSFORMER_PORT ?? '3014';
@@ -43,12 +49,16 @@ function constantTimeEquals(value: string, expected: string): boolean {
 }
 
 function readBody(req: IncomingMessage): Promise<string> {
+  return readBytes(req, MAX_BODY_BYTES).then((bytes) => bytes.toString('utf8'));
+}
+
+function readBytes(req: IncomingMessage, limit: number): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
     req.on('data', (chunk: Buffer) => {
       size += chunk.length;
-      if (size > MAX_BODY_BYTES) {
+      if (size > limit) {
         // The caller answers 413 first and then destroys the socket.
         req.removeAllListeners('data');
         reject(new Error('request entity too large'));
@@ -56,7 +66,7 @@ function readBody(req: IncomingMessage): Promise<string> {
       }
       chunks.push(chunk);
     });
-    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('end', () => resolve(Buffer.concat(chunks)));
     req.on('error', reject);
   });
 }
@@ -174,6 +184,33 @@ async function handle(config: TransformerConfig, req: IncomingMessage, res: Serv
       }
     }
     sendJson(res, 200, { results });
+    return;
+  }
+
+  if (path === '/extract-file' && req.method === 'POST') {
+    let bytes: Buffer;
+    try {
+      bytes = await readBytes(req, MAX_FILE_BYTES);
+    } catch {
+      sendJson(res, 413, { error: 'Payload too large' });
+      res.on('finish', () => req.destroy());
+      return;
+    }
+    if (bytes.length === 0) {
+      badRequest(res, 'body must be the file bytes');
+      return;
+    }
+    // The name travels base64-encoded (it may not be ASCII); it and the text are never logged or answered.
+    const fileName = Buffer.from(String(req.headers['x-file-name'] ?? ''), 'base64').toString('utf8') || 'file';
+    const mimeType = String(req.headers['x-mime-type'] ?? '');
+    const profile = req.headers['x-extract-profile'] === TEXT_PROFILE ? TEXT_PROFILE : undefined;
+    try {
+      const result = await extractFile(bytes, 'extract-file', profile ? { fileName, mimeType, profile } : { fileName, mimeType });
+      sendJson(res, 200, { ...result });
+    } catch (err) {
+      console.error(JSON.stringify({ level: 'warn', message: 'extract-file failed', error: err instanceof Error ? err.name : 'unknown', bytes: bytes.length }));
+      badRequest(res, 'the file could not be extracted');
+    }
     return;
   }
 
