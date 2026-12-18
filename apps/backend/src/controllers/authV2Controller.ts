@@ -2042,9 +2042,10 @@ export class AuthV2Controller {
 
   /**
    * Create a new workspace in an existing org via authenticated session.
+   * Off unless ENABLE_ORG_CREATION=true, like create-org.
    * POST /api/auth/create-workspace
    */
-  createWorkspaceAuth = controller(api.auth.createWorkspace, { checks: { canCreate: canCreateWorkspace } }, async (input, reply) => {
+  createWorkspaceAuth = controller(api.auth.createWorkspace, { checks: { enabled: orgCreationEnabled(), canCreate: canCreateWorkspace } }, async (input, reply) => {
     try {
       const { workspaceName, workspaceType } = input.body as {
         workspaceName?: string;
