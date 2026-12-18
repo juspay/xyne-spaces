@@ -71,28 +71,55 @@ ENV VITE_INTERNAL_DASHBOARD_BASE_URL=$INTERNAL_DASHBOARD_BASE_URL
 ENV NODE_OPTIONS="--max-old-space-size=4096"
 RUN pnpm --filter xyne-spaces-dashboard-external run build
 
-# Stage 3: nginx — deployed without Istio mTLS for public access
-FROM nginx:alpine AS runner
+# --- nginx -------------------------------------------------------------------
+# nginx.org's Debian 13 package. Only the binary, mime.types, the config and the
+# two shared libraries distroless lacks (pcre2, libcrypt) leave this stage, with
+# their dpkg entries so image scanners can see them.
+FROM nginx:1.30.7-trixie@sha256:7fad6c0dff97965adbddf28027d934b111fc0221a554315dc274712f3fba24d3 AS nginx
+RUN set -eu; \
+    mkdir -p /out/var/lib/dpkg/status.d /out/etc/nginx; \
+    for pkg in libcrypt1:libcrypt.so.1 libpcre2-8-0:libpcre2-8.so.0; do \
+      so="${pkg#*:}"; pkg="${pkg%%:*}"; \
+      p="$(ldd /usr/sbin/nginx | awk -v so="$so" '$1 == so { print $3 }')"; \
+      [ -n "$p" ] || { echo "nginx does not link $so" >&2; exit 1; }; \
+      d="/out$(dirname "$(readlink -f "$p")")"; mkdir -p "$d"; cp -L "$p" "$d/$so"; \
+      dpkg-query -s "$pkg" > "/out/var/lib/dpkg/status.d/$pkg"; \
+    done; \
+    dpkg-query -s nginx > /out/var/lib/dpkg/status.d/nginx; \
+    cp /etc/nginx/mime.types /out/etc/nginx/mime.types; \
+    # nginx's built-in log paths, pointed at the container's output as in the nginx image.
+    mkdir -p /out/var/log/nginx; \
+    ln -s /dev/stderr /out/var/log/nginx/error.log; \
+    ln -s /dev/stdout /out/var/log/nginx/access.log
 
-RUN addgroup --system --gid 1001 frontend && \
-    adduser --system --uid 1001 frontend
+# Minimal SPA-only nginx config (no bundle-branch proxy, no migration service).
+# Checked here, where there is a shell to run the check in.
+COPY apps/dashboard-external/nginx.conf /out/etc/nginx/nginx.conf
+COPY apps/dashboard/nginx-security-headers.conf /out/etc/nginx/security-headers.conf
+RUN cp /out/etc/nginx/security-headers.conf /etc/nginx/ \
+    && nginx -t -c /out/etc/nginx/nginx.conf
 
-# Minimal SPA-only nginx config (no bundle-branch proxy, no migration service)
-COPY --chown=frontend:frontend apps/dashboard-external/nginx.conf /etc/nginx/nginx.conf
-COPY --chown=frontend:frontend apps/dashboard/nginx-security-headers.conf /etc/nginx/security-headers.conf
+# --- runtime -----------------------------------------------------------------
+# Deployed without Istio mTLS for public access.
+# Distroless: no shell, package manager or coreutils. Everything is root-owned
+# and read-only to nginx, which writes only under /tmp (pid file, logs, temp
+# paths).
+FROM gcr.io/distroless/base-debian13:nonroot@sha256:90ec1ffea069bc956aefca8e868eaf22db7126950e25fc63913c07a5c518ec75 AS runner
+COPY --from=nginx /out/ /
+COPY --from=nginx /usr/sbin/nginx /usr/sbin/nginx
 
-COPY --from=builder --chown=frontend:frontend /repo/apps/dashboard-external/dist /usr/share/nginx/html/external
-COPY --chown=frontend:frontend apps/dashboard/public/sounds /usr/share/nginx/html/external/sounds
-COPY --chown=frontend:frontend apps/dashboard/public/images /usr/share/nginx/html/external/images
+COPY --from=builder /repo/apps/dashboard-external/dist /usr/share/nginx/html/external
+COPY apps/dashboard/public/sounds /usr/share/nginx/html/external/sounds
+COPY apps/dashboard/public/images /usr/share/nginx/html/external/images
 
-RUN chown -R frontend:frontend /var/cache/nginx && \
-    chown -R frontend:frontend /var/log/nginx && \
-    chown -R frontend:frontend /etc/nginx/conf.d && \
-    touch /var/run/nginx.pid && \
-    chown frontend:frontend /var/run/nginx.pid
+# Fails the build if nginx cannot load its libraries.
+RUN ["/usr/sbin/nginx", "-V"]
 
-USER frontend
+# Matches the chart's runAsUser.
+USER 1001:1001
 
 EXPOSE 8080
 
+# No entrypoint, as in the nginx image, so a deployment that sets its own
+# arguments ("nginx", "-g", "daemon off;") keeps working.
 CMD ["nginx", "-g", "daemon off;"]
