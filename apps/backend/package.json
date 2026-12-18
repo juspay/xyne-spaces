@@ -96,6 +96,7 @@
     "@xyne/cache": "workspace:*",
     "@xyne/connector-sdk": "0.1.6",
     "@xyne/litellm-client": "workspace:*",
+    "@xyne/file-extract": "workspace:*",
     "@xyne/orchestrator": "workspace:*",
     "@xyne/secrets-vault": "workspace:*",
     "@xyne/shared": "workspace:*",

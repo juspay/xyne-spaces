@@ -30,6 +30,7 @@ packages:
   - packages/litellm-client
   - packages/cache
   - packages/orchestrator
+  - packages/file-extract
   - packages/xyne-claw-shared
   - packages/xyne-claw-mcp-common
 

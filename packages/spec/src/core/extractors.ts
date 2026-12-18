@@ -216,6 +216,10 @@ export interface ExtractorOutput {
   xchatPlaceholder: boolean;
   /** A telephony call email's body: the call's plain state (no disposition, comments or AI summary); null when not a call. */
   callState: TelephonyCallState | null;
+  /** Channels referenced as `#channel` spans (`data-channel-mention` with `data-channel-id`), deduplicated; not `@channel`. */
+  channelMentionIds: string[];
+  /** Names of the users mentioned, one per user: a span's `data-username`, a `<userid:…>` token's id (no name to read). */
+  mentionUsernames: string[];
 }
 
 /** A ticket priority as an email subject's keywords give it. */
@@ -249,10 +253,6 @@ export interface TelephonyCallState {
     updatedAt: string;
     hasSummary: boolean;
   };
-  /** Channels referenced as `#channel` spans (`data-channel-mention` with `data-channel-id`), deduplicated; not `@channel`. */
-  channelMentionIds: string[];
-  /** Names of the users mentioned, one per user: a span's `data-username`, a `<userid:…>` token's id (no name to read). */
-  mentionUsernames: string[];
 }
 
 /**

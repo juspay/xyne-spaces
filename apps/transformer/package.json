@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@xyne/file-extract": "workspace:*",
     "@xyne/spec": "workspace:*",
     "@xyne/transform": "workspace:*"
   },
