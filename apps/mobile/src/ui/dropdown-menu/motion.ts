@@ -1,3 +1,5 @@
+import { useCallback, useEffect, useRef } from 'react';
+
 import {
   GLASS_HANDOFF,
   CLOSE_HEIGHT,
@@ -88,3 +90,16 @@ export function glassHandedOver(t: number, opening: boolean, from: number): bool
 /** How long the clock runs for an open, and for a close including the settle. */
 export const OPEN_DURATION = OPEN_SETTLE;
 export const CLOSE_DURATION = CLOSE_HEIGHT + CLOSE_WOBBLE.settle;
+
+/**
+ * Runs a menu choice once the menu has poured back into its trigger, so a tray
+ * or sheet the choice opens does not rise over the closing menu.
+ */
+export function useRunAfterClose(): (action: () => void) => void {
+  const pending = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => (): void => clearTimeout(pending.current), []);
+  return useCallback((action: () => void): void => {
+    clearTimeout(pending.current);
+    pending.current = setTimeout(action, CLOSE_DURATION * 1000);
+  }, []);
+}

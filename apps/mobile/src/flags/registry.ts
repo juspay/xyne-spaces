@@ -95,6 +95,14 @@ export const FLAGS = {
     // Same reason as the DMs screen: search lives in the new bottom bar.
     requires: 'ui.shell',
   },
+  'ui.recordings': {
+    label: 'New Recordings screen',
+    description:
+      'Recordings by day in All, Personal and In threads tabs, recording from the list, and a detail screen whose transcript follows playback.',
+    default: false,
+    removeBy: '2027-03-31',
+    requires: 'ui.shell',
+  },
   'ui.createChannel': {
     label: 'New channel creation',
     description:

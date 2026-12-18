@@ -37,6 +37,8 @@ export interface RecordingState {
   room: Room | null;
   externalId: string | null;
   channelId: string | null;
+  /** The thread a recording was started in, from the moment it starts; null for a personal one. */
+  startedIn: { channelId: string; conversationId: string } | null;
   status: RecordingStatus;
   isRecording: boolean;
   isMicMuted: boolean;
@@ -52,6 +54,7 @@ const initialState: RecordingState = {
   room: null,
   externalId: null,
   channelId: null,
+  startedIn: null,
   status: 'idle',
   isRecording: false,
   isMicMuted: false,
@@ -237,9 +240,14 @@ export function sendRecordingAction(action: RecordingStoreAction): void {
       if (current.status !== 'idle' && current.status !== 'error') return;
       const sttModel = action.sttModel ?? current.sttModel;
       const source: RecordingSource = action.source ?? 'app';
+      const startedIn =
+        action.channelId && action.conversationId
+          ? { channelId: action.channelId, conversationId: action.conversationId }
+          : null;
       setState({
         ...current,
         status: 'starting',
+        startedIn,
         sttModel,
         error: null,
         pendingAutoStart: false,
@@ -250,12 +258,7 @@ export function sendRecordingAction(action: RecordingStoreAction): void {
 
       let startingRoom: Room | null = null;
       recordingService
-        .startRecording({
-          sttModel,
-          ...(action.channelId && action.conversationId
-            ? { channelId: action.channelId, conversationId: action.conversationId }
-            : {}),
-        })
+        .startRecording({ sttModel, ...startedIn })
         .then(async session => {
           try {
             await startRecordingAudioSession();
@@ -393,6 +396,7 @@ export function sendRecordingAction(action: RecordingStoreAction): void {
         room: null,
         externalId: null,
         channelId: null,
+        startedIn: null,
         status: 'idle',
         isRecording: false,
         isMicMuted: false,

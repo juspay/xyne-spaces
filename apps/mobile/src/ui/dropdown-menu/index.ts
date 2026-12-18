@@ -15,3 +15,4 @@ export const DropdownMenu = Object.assign(DropdownMenuRoot, {
 });
 
 export type { MenuAlign } from './placement';
+export { useRunAfterClose } from './motion';

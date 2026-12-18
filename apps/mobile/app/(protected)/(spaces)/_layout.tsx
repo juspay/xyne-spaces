@@ -70,6 +70,7 @@ function SpacesTabs({ screenOptions }: SpacesTabsProps): ReactElement {
         <Tabs.Screen name={TabScreens.MorningBrief} options={MENU_SCREEN_OPTIONS} />
         <Tabs.Screen name={TabScreens.Bookmarks} options={MENU_SCREEN_OPTIONS} />
         <Tabs.Screen name={TabScreens.DraftsSent} options={MENU_SCREEN_OPTIONS} />
+        <Tabs.Screen name={TabScreens.Recordings} options={MENU_SCREEN_OPTIONS} />
         <Tabs.Screen name={TabScreens.XyneDesks} options={MENU_SCREEN_OPTIONS} />
       </Tabs>
     </TabBarMetricsContext.Provider>

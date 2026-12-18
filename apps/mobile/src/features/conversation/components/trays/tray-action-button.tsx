@@ -8,8 +8,11 @@ import { FIXED_ROW_MAX_FONT_SCALE } from '../../constants/interaction';
 
 type TrayActionButtonProps = {
   label: string;
-  /** `primary`: the accent pill that commits; `quiet`: a muted text button beside it. */
-  tone: 'primary' | 'quiet';
+  /**
+   * `primary`: the accent pill that commits; `danger`: the same for a removal
+   * that can't be undone; `quiet`: a muted text button beside it.
+   */
+  tone: 'primary' | 'danger' | 'quiet';
   onPress: () => void;
   disabled?: boolean;
 };
@@ -30,7 +33,8 @@ export const TrayActionButton = memo(function TrayActionButton({
       onPress={onPress}
       className={cn(
         'items-center justify-center rounded-full active:opacity-pressed',
-        tone === 'primary' ? 'bg-spaces-accent' : '',
+        tone === 'primary' && 'bg-spaces-accent',
+        tone === 'danger' && 'bg-spaces-danger',
         disabled ? 'opacity-disabled' : '',
       )}
       style={styles.button}
@@ -38,9 +42,9 @@ export const TrayActionButton = memo(function TrayActionButton({
       <Text
         className={cn(
           'text-body font-spaces-normal',
-          tone === 'primary'
-            ? 'font-spaces-medium text-spaces-accent-foreground'
-            : 'text-spaces-muted',
+          tone === 'quiet'
+            ? 'text-spaces-muted'
+            : 'font-spaces-medium text-spaces-accent-foreground',
         )}
         maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
       >

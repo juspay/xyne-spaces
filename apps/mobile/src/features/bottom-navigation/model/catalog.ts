@@ -15,6 +15,7 @@ import {
 } from '../icons';
 import type { Href } from 'expo-router';
 
+import { flagSnapshot, type FlagKey, type ResolvedFlags } from '@/src/flags';
 import { tabRoute, type TabName } from '@/src/navigation/routes';
 
 import { navIcon, type NavIcon } from '../components/nav-icon';
@@ -34,6 +35,11 @@ export type TabEntry = {
   routeName?: TabName;
   /** Absolute path, for the destinations that are not tab screens. */
   externalHref?: Href;
+  /**
+   * With both a route name and an href: a tab screen only while this flag is
+   * on, the href otherwise. Read through `tabRouteOf`, never `routeName`.
+   */
+  routeFlag?: FlagKey;
   badge?: TabBadgeKey;
 };
 
@@ -46,8 +52,21 @@ export type TabEntry = {
  * the rest of the process. That is exactly what it did.
  */
 export function entryHref(entry: TabEntry): Href | null {
-  if (entry.routeName !== undefined) return tabRoute(entry.routeName);
+  const routeName = tabRouteOf(entry);
+  if (routeName !== undefined) return tabRoute(routeName);
   return entry.externalHref ?? null;
+}
+
+/**
+ * The tab route a destination switches to, if it is a tab screen right now.
+ * Resolved at call time for the same reason as `entryHref`; a component passes
+ * the flags it renders with, so it redraws when one flips.
+ */
+export function tabRouteOf(
+  entry: TabEntry,
+  flags: ResolvedFlags = flagSnapshot(),
+): TabName | undefined {
+  return entry.routeFlag === undefined || flags[entry.routeFlag] ? entry.routeName : undefined;
 }
 
 /**
@@ -102,7 +121,9 @@ export const TAB_CATALOG: readonly TabEntry[] = [
     id: 'recordings',
     label: 'Recordings',
     icon: navIcon(RecordingIcon),
+    routeName: 'recordings',
     externalHref: '/(protected)/(shortcuts)/recordings' as Href,
+    routeFlag: 'ui.recordings',
   },
   {
     id: 'bookmarks',
@@ -155,7 +176,10 @@ export function tabEntries(ids: readonly string[]): TabEntry[] {
 }
 
 /** The catalog entry a tab-navigator route name belongs to, if any. */
-export function tabEntryForRoute(routeName: string): TabEntry | undefined {
+export function tabEntryForRoute(
+  routeName: string,
+  flags: ResolvedFlags = flagSnapshot(),
+): TabEntry | undefined {
   if (!routeName) return undefined;
-  return TAB_CATALOG.find(entry => entry.routeName === routeName);
+  return TAB_CATALOG.find(entry => tabRouteOf(entry, flags) === routeName);
 }

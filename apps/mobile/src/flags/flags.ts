@@ -150,6 +150,14 @@ export function useFlagGeneration(): number {
 // --- react ------------------------------------------------------------------
 
 /**
+ * Every flag, re-rendering when an applied change flips any of them: for code
+ * that reads flags it can't name up front.
+ */
+export function useFlagSnapshot(): ResolvedFlags {
+  return useSyncExternalStore(subscribe, flagSnapshot, flagSnapshot);
+}
+
+/**
  * Re-renders when an applied change flips this flag, so a screen-level flag
  * swaps its screen in place without remounting the shell.
  */

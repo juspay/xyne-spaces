@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, type ReactElement, type ReactNode } from 'react';
+import { useMemo, type ReactElement, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, { FadeIn, FadeOut, useSharedValue } from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -7,8 +7,7 @@ import { ArrowLeft, EllipsisVertical, Phone, type LucideIcon } from 'lucide-reac
 import { useCSSVariable } from 'uniwind';
 
 import { OPACITY, cssVar } from '@/src/design-system';
-import { DropdownMenu } from '@/src/ui/dropdown-menu';
-import { CLOSE_DURATION } from '@/src/ui/dropdown-menu/motion';
+import { DropdownMenu, useRunAfterClose } from '@/src/ui/dropdown-menu';
 import { TAB_BAR_FADE_ALPHAS } from '@/src/features/bottom-navigation/constants';
 import { ChromeBlur } from '@/src/ui/chrome-blur';
 import { GlassRim } from '@/src/ui/glass-rim';
@@ -298,14 +297,7 @@ function ConversationHeaderActions({
     onSelect: onCall,
   };
   const groups = [[call], ...menu].filter(group => group.length > 0);
-  // A choice runs once the menu has poured back into "⋮", so a tray it opens
-  // (tags, context, the call tray) does not rise over the closing menu.
-  const pending = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => (): void => clearTimeout(pending.current), []);
-  const runAfterClose = useCallback((action: () => void): void => {
-    clearTimeout(pending.current);
-    pending.current = setTimeout(action, CLOSE_DURATION * 1000);
-  }, []);
+  const runAfterClose = useRunAfterClose();
   return (
     <HeaderGlass>
       <DropdownMenu>
