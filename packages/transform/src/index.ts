@@ -18,6 +18,17 @@ export * from './utils/slack/index.js';
 export { sanitizeMessageContent } from './utils/sanitize.js';
 export * from './utils/callSummary.js';
 export { escapeHtmlAttribute, upsertManagedDescription } from './utils/calendarDescription.js';
+export {
+  NO_TRANSCRIPT,
+  TRANSCRIPT_CONSOLIDATION_GAP_SECONDS,
+  consolidateTranscriptEntries,
+  formatTranscriptText,
+  formatTranscriptTimestamp,
+  numberTranscriptSegments,
+  type CitationSegment,
+  type SealedTranscriptDocumentStats,
+  type TranscriptEntry,
+} from './utils/transcriptFormat.js';
 export { cleanNotificationText, extractCleanTextFromFlowJson, extractTextFromFlowJson, flowMessagePreviewText, flowMessageSearchText } from './utils/flowText.js';
 export { buildKeywordRegex, matchKeywordsForUsers } from './utils/keywordMatch.js';
 export { CALL_PROVIDER_IDS, type CallProviderId, hasExistingQuote, imgCids, isCallProviderSourceType, isXChatPlaceholder, SUBJECT_PREFIX_REGEX } from './utils/deskEmail.js';

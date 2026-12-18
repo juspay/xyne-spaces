@@ -286,6 +286,26 @@ export const calendarManagedDescriptionTemplate = declareComposeTemplate({
   inputs: z.object({ description: unreadableString().nullable(), roomLink: z.string().min(1) }),
 });
 
+/**
+ * A call's sealed transcript document (`{ entries, formatted, numbered, stats }`, as the
+ * transcription agent seals it) from its entries, speaker and text sealed (Google Meet's
+ * transcript, read through the egress gateway). Composed with `container` (compose-batch): the
+ * document is sealed into the call's transcript object, under the call's transcript key.
+ */
+export const sealedTranscriptDocumentTemplate = declareComposeTemplate({
+  name: 'sealedTranscriptDocument',
+  inputs: z.object({
+    entries: z.array(
+      z.object({
+        user: unreadableString().nullable(),
+        text: unreadableString(),
+        timestamp: z.number(),
+        participant_identity: z.string(),
+      }),
+    ),
+  }),
+});
+
 /** The text under one key of a sealed JSON object of texts; '' when the key is absent. */
 export const jsonTextTemplate = declareComposeTemplate({
   name: 'jsonText',
@@ -841,6 +861,7 @@ export const replyJsonTextTemplate = declareComposeTemplate({
 
 /** Every compose template, by name: the names the encryption service and the transformer accept. */
 export const COMPOSE_TEMPLATES = {
+  sealedTranscriptDocument: sealedTranscriptDocumentTemplate,
   calendarManagedDescription: calendarManagedDescriptionTemplate,
   canvasSealedYsweetDoc: canvasSealedYsweetDocTemplate,
   canvasPlainBlockNote: canvasPlainBlockNoteTemplate,

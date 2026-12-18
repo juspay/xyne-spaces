@@ -30,6 +30,7 @@ import { extractLinksFromContent } from './indexing/messageLinks.js';
 import { extractPlainTextFromHtml, messagePlainText } from './indexing/messageText.js';
 import { chunkPlainText, cleanTicketDescriptionHtml } from './indexing/ticketText.js';
 import { upsertManagedDescription } from './utils/calendarDescription.js';
+import { buildSealedTranscriptDocument } from './utils/transcriptFormat.js';
 import { buildKeywordMatches, buildNotificationPreview } from './utils/notificationPreview.js';
 import { type MessageType } from '@xyne/spec';
 import { COMPOSE_TEMPLATES, UnreadableString, isComposeTemplateName, type ComposeTemplate, type ComposeTemplateName } from '@xyne/spec';
@@ -166,6 +167,15 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
     return typeof text === 'string' ? text.trim() : '';
   },
   calendarManagedDescription: inputs => upsertManagedDescription(inputs.description as unknown as string | null, inputs.roomLink),
+  sealedTranscriptDocument: inputs =>
+    buildSealedTranscriptDocument(
+      inputs.entries.map(entry => ({
+        user: (entry.user as unknown as string | null) || 'Unknown speaker',
+        text: entry.text as unknown as string,
+        timestamp: entry.timestamp,
+        participant_identity: entry.participant_identity,
+      })),
+    ),
   slashArtifactEndedCall: inputs =>
     withSlashCommandArtifactEndedCall(inputs.content as unknown as string, inputs.endedCall as never) ?? (inputs.content as unknown as string),
   slashArtifactPreview: inputs => getSlashCommandArtifactProjection(inputs.content as unknown as string)?.messagePreview ?? '',

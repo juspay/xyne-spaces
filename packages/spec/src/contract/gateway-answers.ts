@@ -60,6 +60,13 @@ const peoplePersonSchema = z.object({
   emailAddresses: z.array(z.object({ value: unreadableString().optional() })).optional(),
 });
 
+/** A Meet conference record (one sitting): its name, start and end. */
+const meetRecordSchema = z.object({
+  name: unreadableString().optional(),
+  startTime: unreadableString().optional(),
+  endTime: unreadableString().optional(),
+});
+
 export const GATEWAY_ANSWERS = {
   /** Google Calendar event insert / patch (`fields=id,htmlLink`). */
   googleCalendarEvent: {
@@ -322,6 +329,114 @@ export const GATEWAY_ANSWERS = {
     contract: defineRequestContract({
       schema: z.object({ version: unreadableString().optional() }),
       sourceToDerived: { version: { externalId: derive.externalId } },
+    }),
+  },
+  // ── Google Meet REST API (Meet's own transcript): resource names, states and times as facts;
+  //    speaker names and entry texts sealed (composed into the call's sealed transcript) ──
+  /** `GET spaces/{code}` / `PATCH {space}`: the space, its sitting in progress and its auto-transcription setting. */
+  meetSpace: {
+    path: '/internal/gateway-answers/meet-space',
+    contract: defineRequestContract({
+      schema: z.object({
+        name: unreadableString().optional(),
+        activeConference: z.object({ conferenceRecord: unreadableString().optional() }).optional(),
+        config: z
+          .object({
+            artifactConfig: z
+              .object({ transcriptionConfig: z.object({ autoTranscriptionGeneration: unreadableString().optional() }).optional() })
+              .optional(),
+          })
+          .optional(),
+      }),
+      sourceToDerived: {
+        name: { resourceName: derive.resourceName },
+        'activeConference.conferenceRecord': { resourceName: derive.resourceName },
+        'config.artifactConfig.transcriptionConfig.autoTranscriptionGeneration': { externalId: derive.externalId },
+      },
+    }),
+  },
+  /** `GET conferenceRecords?filter=`: the sittings, each one's name and start and end. */
+  meetConferenceRecords: {
+    path: '/internal/gateway-answers/meet-conference-records',
+    contract: defineRequestContract({
+      schema: z.object({ conferenceRecords: z.array(meetRecordSchema).optional(), nextPageToken: unreadableString().optional() }),
+      sourceToDerived: {
+        'conferenceRecords[].name': { resourceName: derive.resourceName },
+        'conferenceRecords[].startTime': { isoDateTime: derive.isoDateTime },
+        'conferenceRecords[].endTime': { isoDateTime: derive.isoDateTime },
+        nextPageToken: { pageToken: derive.pageToken },
+      },
+    }),
+  },
+  /** `GET conferenceRecords/{id}`: one sitting. */
+  meetConferenceRecord: {
+    path: '/internal/gateway-answers/meet-conference-record',
+    contract: defineRequestContract({
+      schema: meetRecordSchema,
+      sourceToDerived: {
+        name: { resourceName: derive.resourceName },
+        startTime: { isoDateTime: derive.isoDateTime },
+        endTime: { isoDateTime: derive.isoDateTime },
+      },
+    }),
+  },
+  /** `GET {record}/transcripts`: each transcript's name and state. */
+  meetTranscripts: {
+    path: '/internal/gateway-answers/meet-transcripts',
+    contract: defineRequestContract({
+      schema: z.object({
+        transcripts: z.array(z.object({ name: unreadableString().optional(), state: unreadableString().optional() })).optional(),
+        nextPageToken: unreadableString().optional(),
+      }),
+      sourceToDerived: {
+        'transcripts[].name': { resourceName: derive.resourceName },
+        'transcripts[].state': { externalId: derive.externalId },
+        nextPageToken: { pageToken: derive.pageToken },
+      },
+    }),
+  },
+  /** `GET {record}/participants`: each participant's name, display names sealed. */
+  meetParticipants: {
+    path: '/internal/gateway-answers/meet-participants',
+    contract: defineRequestContract({
+      schema: z.object({
+        participants: z
+          .array(
+            z.object({
+              name: unreadableString().optional(),
+              signedinUser: z.object({ displayName: unreadableString().optional() }).optional(),
+              anonymousUser: z.object({ displayName: unreadableString().optional() }).optional(),
+              phoneUser: z.object({ displayName: unreadableString().optional() }).optional(),
+            }),
+          )
+          .optional(),
+        nextPageToken: unreadableString().optional(),
+      }),
+      sourceToDerived: {
+        'participants[].name': { resourceName: derive.resourceName },
+        'participants[].signedinUser.displayName': { textIsEmpty: derive.textIsEmpty },
+        'participants[].anonymousUser.displayName': { textIsEmpty: derive.textIsEmpty },
+        'participants[].phoneUser.displayName': { textIsEmpty: derive.textIsEmpty },
+        nextPageToken: { pageToken: derive.pageToken },
+      },
+    }),
+  },
+  /** `GET {transcript}/entries`: each entry's speaker, start and text (sealed). */
+  meetTranscriptEntries: {
+    path: '/internal/gateway-answers/meet-transcript-entries',
+    contract: defineRequestContract({
+      schema: z.object({
+        transcriptEntries: z
+          .array(z.object({ participant: unreadableString().optional(), text: unreadableString().optional(), startTime: unreadableString().optional() }))
+          .optional(),
+        nextPageToken: unreadableString().optional(),
+      }),
+      sourceToDerived: {
+        'transcriptEntries[].participant': { resourceName: derive.resourceName },
+        'transcriptEntries[].text': { textIsEmpty: derive.textIsEmpty },
+        'transcriptEntries[].startTime': { isoDateTime: derive.isoDateTime },
+        nextPageToken: { pageToken: derive.pageToken },
+      },
     }),
   },
   // ── Google People API (desk contacts list): emails as facts, names passed through sealed ──
