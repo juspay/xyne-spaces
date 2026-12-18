@@ -8,7 +8,7 @@ import { buildTelephonyCallBody, deskEmailTagContext, replyQuoteHtml, stripReply
 import { addReplyToData, buildInitialMessageMd, parseInitialMessageMd, parseRepliesMd, serializeParentMessageMd, serializeRepliesMd, serializeTicketMd, type ConversationAnchorType, type TicketCardSummary } from './utils/activityMetadataParser.js';
 import { renderCallInvitationHtml } from './utils/callInvitation.js';
 import { buildForwardedMessageContent, createForwardedMessageXml, parseForwardedMessageXml } from './utils/forwardedMessage.js';
-import { parseLinkPreviewMd, serializeMessagePreviewMd, type MessagePreviewData } from './utils/linkPreviewParser.js';
+import { parseLinkPreviewMd, serializeLinkPreviewMd, serializeMessagePreviewMd, type MessagePreviewData } from './utils/linkPreviewParser.js';
 import { markAppActionActioned, markPulseItemAsSent, replaceTicketSuggestionWithCreated, updatePulseMerchant } from './utils/messageFrontmatter.js';
 import { getSlashCommandArtifactProjection, withSlashCommandArtifactEndedCall } from './utils/slashCommandArtifact.js';
 import { sanitizeMessageContent } from './utils/sanitize.js';
@@ -31,6 +31,7 @@ import { extractPlainTextFromHtml, messagePlainText } from './indexing/messageTe
 import { chunkPlainText, cleanTicketDescriptionHtml } from './indexing/ticketText.js';
 import { upsertManagedDescription } from './utils/calendarDescription.js';
 import { buildSealedTranscriptDocument } from './utils/transcriptFormat.js';
+import { linkPreviewFromHtml } from './utils/linkPreviewPage.js';
 import { buildKeywordMatches, buildNotificationPreview } from './utils/notificationPreview.js';
 import { type MessageType } from '@xyne/spec';
 import { COMPOSE_TEMPLATES, UnreadableString, isComposeTemplateName, type ComposeTemplate, type ComposeTemplateName } from '@xyne/spec';
@@ -176,6 +177,10 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
         participant_identity: entry.participant_identity,
       })),
     ),
+  linkPreview: inputs => {
+    const preview = linkPreviewFromHtml(inputs.html as unknown as string, inputs.url);
+    return inputs.field ? (preview[inputs.field] ?? '') : (serializeLinkPreviewMd(preview) ?? '');
+  },
   slashArtifactEndedCall: inputs =>
     withSlashCommandArtifactEndedCall(inputs.content as unknown as string, inputs.endedCall as never) ?? (inputs.content as unknown as string),
   slashArtifactPreview: inputs => getSlashCommandArtifactProjection(inputs.content as unknown as string)?.messagePreview ?? '',

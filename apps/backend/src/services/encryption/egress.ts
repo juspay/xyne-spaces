@@ -131,7 +131,7 @@ export interface ExternalRequest {
  * Answer headers the backend may read (the gateway returns only these, in plain text): how to call
  * again (paging, rate limits, retry) and the user a token belongs to.
  */
-export const SAFE_ANSWER_HEADERS = ['link', 'retry-after', 'x-ratelimit-limit', 'x-ratelimit-remaining', 'x-ratelimit-reset', 'x-ratelimit-used', 'x-ausername'] as const;
+export const SAFE_ANSWER_HEADERS = ['link', 'retry-after', 'x-ratelimit-limit', 'x-ratelimit-remaining', 'x-ratelimit-reset', 'x-ratelimit-used', 'x-ausername', 'location'] as const;
 
 export interface ExternalResponse {
   status: number;

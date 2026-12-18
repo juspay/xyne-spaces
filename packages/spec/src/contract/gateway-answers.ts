@@ -439,6 +439,14 @@ export const GATEWAY_ANSWERS = {
       },
     }),
   },
+  /** A web page fetched for its link preview: the HTML, one sealed value (composed by linkPreview). */
+  linkPreviewPage: {
+    path: '/internal/gateway-answers/link-preview-page',
+    contract: defineRequestContract({
+      schema: z.object({ html: unreadableString().optional() }),
+      sourceToDerived: { html: { textIsEmpty: derive.textIsEmpty } },
+    }),
+  },
   // ── Google People API (desk contacts list): emails as facts, names passed through sealed ──
   /** `GET people/me/connections`: each contact's names (sealed, for the picker) and emails. */
   googlePeopleConnections: {

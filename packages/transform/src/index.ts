@@ -18,6 +18,7 @@ export * from './utils/slack/index.js';
 export { sanitizeMessageContent } from './utils/sanitize.js';
 export * from './utils/callSummary.js';
 export { escapeHtmlAttribute, upsertManagedDescription } from './utils/calendarDescription.js';
+export { linkPreviewDomainName, linkPreviewFromHtml } from './utils/linkPreviewPage.js';
 export {
   NO_TRANSCRIPT,
   TRANSCRIPT_CONSOLIDATION_GAP_SECONDS,

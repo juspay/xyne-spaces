@@ -306,6 +306,20 @@ export const sealedTranscriptDocumentTemplate = declareComposeTemplate({
   }),
 });
 
+/**
+ * A web page's link preview, from its HTML (sealed: fetched through the egress gateway):
+ * `field` absent, the stored `link_preview_md` block (Message.link_preview_md); else that one
+ * field, for the link-preview API.
+ */
+export const linkPreviewTemplate = declareComposeTemplate({
+  name: 'linkPreview',
+  inputs: z.object({
+    html: unreadableString(),
+    url: z.string().min(1),
+    field: z.enum(['title', 'description', 'siteName', 'image', 'favicon']).optional(),
+  }),
+});
+
 /** The text under one key of a sealed JSON object of texts; '' when the key is absent. */
 export const jsonTextTemplate = declareComposeTemplate({
   name: 'jsonText',
@@ -861,6 +875,7 @@ export const replyJsonTextTemplate = declareComposeTemplate({
 
 /** Every compose template, by name: the names the encryption service and the transformer accept. */
 export const COMPOSE_TEMPLATES = {
+  linkPreview: linkPreviewTemplate,
   sealedTranscriptDocument: sealedTranscriptDocumentTemplate,
   calendarManagedDescription: calendarManagedDescriptionTemplate,
   canvasSealedYsweetDoc: canvasSealedYsweetDocTemplate,
