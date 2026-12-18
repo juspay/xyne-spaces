@@ -3,10 +3,11 @@ import type { EncryptedTableConfig } from '@xyne/shared';
 import type { z } from 'zod';
 import {
   UNREADABLE_PRISMA_COLUMNS as CONTRACT_UNREADABLE_PRISMA_COLUMNS,
-  UNREADABLE_PRISMA_JSON_COLUMNS,
-  storedJsonListsOf,
-  storedJsonRule,
-  type StoredJsonRule,
+  UNREADABLE_PRISMA_JSON_COLUMNS as CONTRACT_UNREADABLE_PRISMA_JSON_COLUMNS,
+  declaredStoredPaths,
+  isStoredPath,
+  storedPaths,
+  type StoredPaths,
 } from '@xyne/spec';
 import { UNREADABLE_ZERO_COLUMNS, UNREADABLE_ZERO_JSON_COLUMNS } from '@/zero/unreadableColumns';
 
@@ -58,34 +59,58 @@ const MODEL_BY_TABLE: ReadonlyMap<string, string> = new Map(
   Prisma.dmmf.datamodel.models.map((model) => [model.dbName ?? model.name, model.name]),
 );
 
-const NO_JSON: StoredJsonRule = { columns: new Set(), plaintext: [] };
+/** The columns of model `M` strings can be encrypted inside: `Json` / `Json?`, and `String[]`. */
+export type NestedField<M extends Prisma.ModelName> = {
+  [K in keyof Scalars<M>]-?: Prisma.JsonValue extends Scalars<M>[K] ? K : string[] extends Scalars<M>[K] ? (Scalars<M>[K] extends readonly string[] ? K : never) : never;
+}[keyof Scalars<M>] &
+  string;
 
-/** Model name → the lists its JSON columns' schema gives (UNREADABLE_PRISMA_JSON_COLUMNS). Built once. */
-const JSON_LISTS = new Map(
-  Object.entries(UNREADABLE_PRISMA_JSON_COLUMNS as Readonly<Record<string, z.ZodObject>>).map(([model, schema]) => [model, storedJsonListsOf(schema)]),
+type ShapeKeys<S> = S extends { shape: infer Shape } ? keyof Shape : never;
+
+/** `L` (UNREADABLE_PRISMA_JSON_COLUMNS) as long as every model is one and every column one of its NestedField. */
+type CheckedJsonColumns<L> = {
+  readonly [M in keyof L]: M extends Prisma.ModelName
+    ? [Exclude<ShapeKeys<L[M]>, NestedField<M>>] extends [never]
+      ? L[M]
+      : `${M}: ${Exclude<ShapeKeys<L[M]>, NestedField<M>> & string} is not a Json or String[] column`
+    : `${M & string} is not a Prisma model`;
+};
+
+/**
+ * Per Prisma model, the schema of its Json and text[] columns with unreadable strings inside: the
+ * list is in @xyne/spec (core/columns.ts); checked here against the Prisma models: a model that
+ * does not exist, or a column that is not a Json or String[] one, is a compile error.
+ */
+export const UNREADABLE_PRISMA_JSON_COLUMNS = CONTRACT_UNREADABLE_PRISMA_JSON_COLUMNS satisfies CheckedJsonColumns<typeof CONTRACT_UNREADABLE_PRISMA_JSON_COLUMNS>;
+
+const NO_PATHS: StoredPaths = new Map();
+
+/** Model name → what its schema declares (UNREADABLE_PRISMA_JSON_COLUMNS). Built once. */
+const DECLARED = new Map(
+  Object.entries(UNREADABLE_PRISMA_JSON_COLUMNS as Readonly<Record<string, z.ZodObject>>).map(([model, schema]) => [model, declaredStoredPaths(schema)]),
 );
-const JSON_BY_MODEL: ReadonlyMap<string, StoredJsonRule> = new Map(
-  [...JSON_LISTS].map(([model, { columns, plaintextFields }]) => [model, storedJsonRule(columns, plaintextFields)]),
+const DECLARED_BY_MODEL: ReadonlyMap<string, StoredPaths> = new Map(
+  [...DECLARED].map(([model, { paths }]) => [model, storedPaths(paths.filter(isStoredPath))]),
 );
 
-/** `model`'s JSON columns with unreadable text inside, and the plaintext in them; no columns for a model with none. */
-export function unreadableJsonOf(model: string): StoredJsonRule {
-  return JSON_BY_MODEL.get(model) ?? NO_JSON;
+/** The paths `model` declares may hold an unreadable string, by column; none for a model with none. */
+export function declaredPathsOf(model: string): StoredPaths {
+  return DECLARED_BY_MODEL.get(model) ?? NO_PATHS;
 }
 
-/** unreadableJsonOf for a database table (a Zero table has its table's name). */
-export function unreadableJsonOfTable(table: string): StoredJsonRule {
+/** declaredPathsOf for a database table (a Zero table has its table's name). */
+export function declaredPathsOfTable(table: string): StoredPaths {
   const model = MODEL_BY_TABLE.get(table);
-  return model ? unreadableJsonOf(model) : NO_JSON;
+  return model ? declaredPathsOf(model) : NO_PATHS;
 }
 
 /**
  * Where UNREADABLE_PRISMA_COLUMNS misses a column another list says is unreadable: every column of
- * UNREADABLE_ZERO_COLUMNS (Zero) and of `encryptedFields` (the encryption service's
- * encrypted_field_configs, by table name) must be in it. Likewise its `jsonFields` must be columns
- * of the table's UNREADABLE_PRISMA_JSON_COLUMNS schema. Empty when they agree.
+ * UNREADABLE_ZERO_COLUMNS (Zero) and of `encryptedFields` (what is encrypted at rest, by table
+ * name) must be in it. Likewise a path `encryptedFields` lists must be one the table's
+ * UNREADABLE_PRISMA_JSON_COLUMNS schema declares. Empty when they agree.
  */
-export function unreadableColumnsProblems(encryptedFields: Record<string, Pick<EncryptedTableConfig, 'fields' | 'jsonFields'>> = {}): string[] {
+export function unreadableColumnsProblems(encryptedFields: Record<string, Pick<EncryptedTableConfig, 'fields'>> = {}): string[] {
   const problems: string[] = [];
   const check = (source: string, table: string, columns: readonly string[]) => {
     const model = MODEL_BY_TABLE.get(table);
@@ -100,10 +125,11 @@ export function unreadableColumnsProblems(encryptedFields: Record<string, Pick<E
   };
   for (const [table, columns] of Object.entries(UNREADABLE_ZERO_COLUMNS)) check('UNREADABLE_COLUMNS', table, columns);
   for (const [table, config] of Object.entries(encryptedFields)) {
-    check('encrypted_field_configs', table, config.fields);
-    const lists = JSON_LISTS.get(MODEL_BY_TABLE.get(table) ?? '');
-    for (const column of config.jsonFields ?? []) {
-      if (!lists?.columns.includes(column)) problems.push(`encrypted_field_configs: ${table}.${column} (jsonFields) is not in UNREADABLE_PRISMA_JSON_COLUMNS`);
+    check('encrypted fields', table, config.fields.filter((field) => !isStoredPath(field)));
+    const model = MODEL_BY_TABLE.get(table) ?? '';
+    const declared = new Set(DECLARED.get(model)?.paths ?? []);
+    for (const field of config.fields.filter(isStoredPath)) {
+      if (!declared.has(field)) problems.push(`encrypted fields: ${table}.${field} is not declared in UNREADABLE_PRISMA_JSON_COLUMNS.${model}`);
     }
   }
   // Zero's types come from its own list, its reads and writes from the model's: they must be the same.
@@ -113,14 +139,16 @@ export function unreadableColumnsProblems(encryptedFields: Record<string, Pick<E
       problems.push(`UNREADABLE_ZERO_JSON_COLUMNS: ${table} has not the schema UNREADABLE_PRISMA_JSON_COLUMNS has for its model`);
     }
   }
-  for (const [model, { columns, problems: unnamed }] of JSON_LISTS) {
+  for (const [model, { paths, problems: unnamed }] of DECLARED) {
     const fields = Prisma.dmmf.datamodel.models.find(({ name }) => name === model)?.fields;
     for (const problem of unnamed) problems.push(`UNREADABLE_PRISMA_JSON_COLUMNS: ${model}.${problem}`);
-    for (const column of columns) {
-      const field = fields?.find(({ name }) => name === column);
-      // Not a list (Json[]): Prisma writes one with `push` too, which the paths do not follow.
-      if ((field?.type !== 'Json' && field?.type !== 'String') || field.isList) problems.push(`UNREADABLE_PRISMA_JSON_COLUMNS: ${model}.${column} is not a Json or String column`);
+    for (const path of paths.filter((field) => !isStoredPath(field))) {
+      problems.push(`UNREADABLE_PRISMA_JSON_COLUMNS: ${model}.${path} is unreadable whole: list it in UNREADABLE_PRISMA_COLUMNS`);
+    }
+    for (const column of declaredPathsOf(model).keys()) {
       if (unreadablePrismaColumnsOf(model).has(column)) problems.push(`UNREADABLE_PRISMA_JSON_COLUMNS: ${model}.${column} is in UNREADABLE_PRISMA_COLUMNS, unreadable whole`);
+      const field = fields?.find(({ name }) => name === column);
+      if (!field) problems.push(`UNREADABLE_PRISMA_JSON_COLUMNS: ${model}.${column} is not a column`);
     }
   }
   return problems;

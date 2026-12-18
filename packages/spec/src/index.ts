@@ -35,9 +35,9 @@ export { defineRequestContract, makeUnreadable, sourceFieldNames, derivedNames }
 // Paths into a request body, as REQUEST and MUTATOR manifest rules name them ("a.b.d", "items[].id").
 export { copyAtPath, coversPath, forEachLeaf, formatRequestPath, indexedPath, mapAtPath, mapAtPathAsync, parseRequestPath, requestPathsOf } from './core/request-paths.js';
 export type { RequestFieldPath, RequestPaths } from './core/request-paths.js';
-// The text encrypted inside a JSON column: all but the plaintext paths its schema gives.
-export { isStoredPlaintext, mapUnreadableText, storedJsonListsOf, storedJsonRule } from './core/stored-json.js';
-export type { StoredJsonRule } from './core/stored-json.js';
+// Strings encrypted inside a Json or text[] column, by path ("actions[].label", "tags[]").
+export { declaredStoredPaths, isStoredPath, mapStoredPaths, storedPaths } from './core/stored-json.js';
+export type { StoredPaths } from './core/stored-json.js';
 export { UnreadableString, UnreadableStringMisuse, hasJsonContent, hasText, redactUnreadable, unreadableJson, unreadableString } from './core/unreadable-string.js';
 // The five doors, the only ways to read an UnreadableString (reveal() itself is not exported).
 export { openForClient, openForEgress, openForEncryptionService, openForPrismaWrite, openForZeroWrite } from './core/unreadable-string.js';

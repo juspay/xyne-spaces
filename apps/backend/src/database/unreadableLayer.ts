@@ -11,19 +11,26 @@
  * - write, `installUnreadableWrites` (a `$use` middleware): every create / update / upsert, nested
  *   relation writes too, has each `UnreadableString` replaced by the value it holds (unwrapColumns,
  *   the one place that unwraps). A box in a column that is not sealed, or inside a JSON value, is
- *   refused, except where UNREADABLE_PRISMA_JSON_COLUMNS seals the text. Not a query extension: Prisma copies the args into plain objects before each query
+ *   refused, except at a path UNREADABLE_PRISMA_JSON_COLUMNS declares. Not a query extension: Prisma copies the args into plain objects before each query
  *   extension, and the copy of a box is `{}`. Middleware gets the args as the caller passed them,
  *   before every query extension, so encryption gets the text.
  *
  * Raw SQL queries are not models and pass through untouched.
  */
 import { Prisma, type PrismaClient } from '@prisma/client';
-import { UNREADABLE_PRISMA_JSON_COLUMNS, UnreadableString, mapUnreadableText } from '@xyne/spec';
-import type { UnreadableJsonValue } from '@/zero/unreadableColumns';
+import { UnreadableString, mapStoredPaths } from '@xyne/spec';
+import type { z } from 'zod';
 import { unwrapColumns } from '@/zero/unreadableTransaction';
 import { openForPrismaWrite } from '@xyne/spec';
 import { recordApiReadWrapped } from '@/services/otel/apiMetrics';
-import { UNREADABLE_PRISMA_COLUMNS, type UnreadablePrismaColumn, type UnreadablePrismaModel, boxableColumnsOf, unreadableJsonOf } from './unreadablePrismaColumns';
+import {
+  UNREADABLE_PRISMA_COLUMNS,
+  UNREADABLE_PRISMA_JSON_COLUMNS,
+  type UnreadablePrismaColumn,
+  type UnreadablePrismaModel,
+  boxableColumnsOf,
+  declaredPathsOf,
+} from './unreadablePrismaColumns';
 
 type Scalars<M extends Prisma.ModelName> = Prisma.TypeMap['model'][M]['payload']['scalars'];
 
@@ -32,18 +39,20 @@ type Sealed<V> = UnreadableString | Extract<V, null>;
 
 /** The result extension, typed per model so the client's read types change with it. */
 type JsonColumns = typeof UNREADABLE_PRISMA_JSON_COLUMNS;
-/** `M`'s Json columns with sealed text. A String column holding JSON is read as the string it is. */
-type UnreadablePrismaJsonColumn<M extends keyof JsonColumns> = {
-  [C in keyof JsonColumns[M]['shape'] & keyof Scalars<M & Prisma.ModelName>]: Scalars<M & Prisma.ModelName>[C] extends string | null ? never : C;
-}[keyof JsonColumns[M]['shape'] & keyof Scalars<M & Prisma.ModelName>];
+/** `M`'s columns with unreadable strings inside (its UNREADABLE_PRISMA_JSON_COLUMNS schema's fields). */
+type NestedColumn<M extends keyof JsonColumns> = keyof z.output<JsonColumns[M]> & keyof Scalars<M & Prisma.ModelName> & string;
 
-type JsonHooks = {
-  [M in keyof JsonColumns as Uncapitalize<M>]: {
-    [C in UnreadablePrismaJsonColumn<M> & string]: { needs: { [K in C]: true }; compute: (row: { [K in C]: unknown }) => UnreadableJsonValue };
+/** Such a column read: the schema's output (UnreadableString at each declared leaf), keeping the column's null. */
+type NestedHooks = {
+  [M in keyof JsonColumns as Uncapitalize<M & string>]: {
+    [C in NestedColumn<M>]: {
+      needs: { [K in C]: true };
+      compute: (row: { [K in C]: unknown }) => z.output<JsonColumns[M]>[C] | Extract<Scalars<M & Prisma.ModelName>[C], null>;
+    };
   };
 };
 
-type ReadHooks = JsonHooks & {
+type ReadHooks = NestedHooks & {
   [M in UnreadablePrismaModel as Uncapitalize<M>]: {
     [C in UnreadablePrismaColumn<M>]: {
       needs: { [K in C]: true };
@@ -75,17 +84,15 @@ function readHooks(): ReadHooks {
       ]),
     );
   }
-  for (const { name: model, fields } of MODELS.values()) {
+  for (const model of Object.keys(UNREADABLE_PRISMA_JSON_COLUMNS)) {
     const key = model.charAt(0).toLowerCase() + model.slice(1);
-    const rule = unreadableJsonOf(model);
-    for (const column of rule.columns) {
-      if (fields.find(({ name }) => name === column)?.type !== 'Json') continue;
+    const paths = declaredPathsOf(model);
+    for (const column of paths.keys()) {
+      // Only the declared leaves: a string there is boxed, anything else is read as it is.
+      const box = (leaf: unknown) => (typeof leaf === 'string' || leaf instanceof UnreadableString ? seal(leaf, model, column) : leaf);
       hooks[key] = {
         ...hooks[key],
-        [column]: {
-          needs: { [column]: true },
-          compute: (row: Record<string, unknown>) => mapUnreadableText(rule, column, row[column], (text) => seal(text, model, column)),
-        },
+        [column]: { needs: { [column]: true }, compute: (row: Record<string, unknown>) => mapStoredPaths(paths, column, row[column], box) },
       };
     }
   }
@@ -131,7 +138,7 @@ function unwrapRecord(modelName: string, data: unknown): unknown {
     }
   }
   const columns = boxableColumnsOf(modelName);
-  return unwrapColumns(modelName, columns, withoutSet(columns, record), openForPrismaWrite, unreadableJsonOf(modelName));
+  return unwrapColumns(modelName, columns, withoutSet(columns, record), openForPrismaWrite, declaredPathsOf(modelName));
 }
 
 /** A nested relation write: `{ create, createMany, connectOrCreate, update, updateMany, upsert, ... }`. */

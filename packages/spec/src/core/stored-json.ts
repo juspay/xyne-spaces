@@ -1,67 +1,57 @@
-// The text encrypted inside a JSON column, by the rules a request body has (core/request-paths.ts):
-// the column's schema marks it with unreadableString(), requestPathsOf turns the schema into the
-// list of PLAINTEXT paths ("actions[].id"), and every other text in the column is encrypted, at any
-// depth, named in the schema or not. So text nobody listed is stored encrypted, never readable.
-// Numbers, booleans and null stay as they are, and so do an object's keys.
+// Strings stored encrypted inside a Json or text[] column, named by path as a request rule names
+// fields (core/request-paths.ts): `actions[].label` is the `label` of every element of the
+// `actions` column, `config.a.b` one leaf of a Json object, `tags[]` every element of a text[]
+// column. A path's first name is its column.
 //
-// A row stands where a body does: its JSON columns are the top-level fields of one object schema
-// (UNREADABLE_PRISMA_JSON_COLUMNS), so a path starts with the column's name.
-import { type RequestFieldPath, coversPath, isPlainObject, parseRequestPath, requestPathsOf } from './request-paths.js';
-import { UnreadableString } from './unreadable-string.js';
+// A model declares the paths that may hold one with an object schema, a field per column and
+// unreadableString() at each such leaf (UNREADABLE_PRISMA_JSON_COLUMNS): the schema gives the
+// types (an UnreadableString at exactly those leaves, every other value as it is), and the
+// backend boxes those leaves on read. Which of them are encrypted at rest is the encryption
+// config's, which names them by the same paths.
+import { type RequestFieldPath, mapAtPath, parseRequestPath, requestPathsOf } from './request-paths.js';
 
-/** The JSON columns with encrypted text, and the plaintext paths inside them (each from its column's name). */
-export type StoredJsonRule = { readonly columns: ReadonlySet<string>; readonly plaintext: readonly RequestFieldPath[] };
+/** Paths into a row's columns, by column; each path starts with its column's name. */
+export type StoredPaths = ReadonlyMap<string, readonly RequestFieldPath[]>;
 
-/** A rule from its two lists (storedJsonListsOf). Throws on a path that is not one, or is in no listed column. */
-export function storedJsonRule(columns: readonly string[], plaintextFields: readonly string[]): StoredJsonRule {
-  const listed = new Set(columns);
-  const plaintext = plaintextFields.map((field) => {
-    const path = parseRequestPath(field);
-    if (!path || !listed.has(path[0]!)) throw new Error(`"${field}" is not a path into one of the JSON columns ${columns.join(', ')}`);
-    return path;
-  });
-  return { columns: listed, plaintext };
+/** Whether a field of the encryption config is a path into a column rather than a column's name. */
+export function isStoredPath(field: string): boolean {
+  return field.includes('.') || field.includes('[');
 }
 
-/** The two lists a rule for `schema` (an object schema: one field per JSON column) holds, and what the list cannot name. */
-export function storedJsonListsOf(schema: { shape: Record<string, unknown> }): { columns: string[]; plaintextFields: string[]; problems: string[] } {
-  const { plaintext, problems } = requestPathsOf(schema);
-  return { columns: Object.keys(schema.shape).sort(), plaintextFields: plaintext, problems };
+/** `paths` (`actions[].label`, `tags[]`) by column, each once. Throws on one that is not a path. */
+export function storedPaths(paths: readonly string[]): StoredPaths {
+  const byColumn = new Map<string, RequestFieldPath[]>();
+  const seen = new Set<string>();
+  for (const field of paths) {
+    const path = parseRequestPath(field);
+    if (!path) throw new Error(`"${field}" is not a path into a column (a.b, items[].label, tags[])`);
+    if (seen.has(field)) continue;
+    seen.add(field);
+    const list = byColumn.get(path[0]!) ?? [];
+    list.push(path);
+    byColumn.set(path[0]!, list);
+  }
+  return byColumn;
 }
 
 /**
- * `column`'s `value` with `fn` applied to each text the rule does not list as plaintext: a string or
- * an `UnreadableString`, in document order. What changed is copied, the input is untouched, and an
- * unchanged value is returned as it is.
+ * The paths `schema` (one field per column) marks with unreadableString(), and what it cannot
+ * name (an unreadableString() inside a record, a mixed union, ...).
  */
-export function mapUnreadableText(rule: StoredJsonRule, column: string, value: unknown, fn: (text: string | UnreadableString) => unknown): unknown {
-  if (!rule.columns.has(column)) return value;
-  return visit(value, [column], rule.plaintext, fn);
+export function declaredStoredPaths(schema: unknown): { paths: string[]; problems: string[] } {
+  const { unreadable, problems } = requestPathsOf(schema);
+  return { paths: unreadable, problems };
 }
 
-function visit(value: unknown, at: string[], plaintext: readonly RequestFieldPath[], fn: (text: string | UnreadableString) => unknown): unknown {
-  if (plaintext.some((listed) => coversPath(listed, at))) return value;
-  if (typeof value === 'string' || value instanceof UnreadableString) return fn(value);
-  if (Array.isArray(value)) {
-    let out: unknown[] | undefined;
-    value.forEach((item, index) => {
-      const mapped = visit(item, [...at, '[]'], plaintext, fn);
-      if (mapped !== item) (out ??= [...value])[index] = mapped;
-    });
-    return out ?? value;
-  }
-  if (!isPlainObject(value)) return value;
-  let out: Record<string, unknown> | undefined;
-  for (const [key, item] of Object.entries(value)) {
-    const mapped = visit(item, [...at, key], plaintext, fn);
-    // Defined, not assigned: an own key named `__proto__` (JSON.parse makes one) must not reach the prototype setter.
-    if (mapped !== item) Object.defineProperty((out ??= { ...value }), key, { value: mapped, enumerable: true, configurable: true, writable: true });
-  }
-  return out ?? value;
-}
-
-/** Whether what is at `path` in `column` (a Prisma Json filter's `path`: keys, and array indexes) is listed as plaintext, so it can be compared. */
-export function isStoredPlaintext(rule: StoredJsonRule, column: string, path: readonly string[]): boolean {
-  const at = [column, ...path.map((segment) => (/^-?\d+$/.test(segment) ? '[]' : segment))];
-  return rule.plaintext.some((listed) => coversPath(listed, at));
+/**
+ * `value` (column `column`'s) with `fn` applied to what sits at each of the column's paths,
+ * every element at `[]`. Only those paths are walked: containers on them are copied, the rest of
+ * the value is kept as it is, and the input is untouched.
+ */
+export function mapStoredPaths(paths: StoredPaths, column: string, value: unknown, fn: (leaf: unknown) => unknown): unknown {
+  const list = paths.get(column);
+  if (!list) return value;
+  let out = value;
+  for (const path of list) out = mapAtPath(out, path.slice(1), fn);
+  return out;
 }

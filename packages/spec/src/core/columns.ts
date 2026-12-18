@@ -149,20 +149,19 @@ export const UNREADABLE_PRISMA_COLUMNS = {
 } as const;
 
 /**
- * Per Prisma model, its JSON columns with unreadable text inside, as one object schema: a field per
- * column, the unreadable text marked with unreadableString(), as a request body's is
- * (core/stored-json.ts). Text the schema does not name is unreadable too.
+ * Per Prisma model, its Json and text[] columns with unreadable strings inside, as one object
+ * schema: a field per column, unreadableString() at each leaf that may be encrypted at rest
+ * (core/stored-json.ts). Each such leaf is a path, as a request rule names fields:
  *
- *   SurfaceNudge: z.object({ actions: z.array(z.object({ id: z.string(), label: unreadableString() })) })
+ *   SurfaceNudge: z.object({ actions: z.array(z.object({ id: z.string(), label: unreadableString() })).nullable() })
+ *   → actions[].label        (a text[] column: tags: z.array(unreadableString()) → tags[])
  *
- * The backend handles such text as it does an UNREADABLE_PRISMA_COLUMNS column: from a Json column
- * it comes back as an `UnreadableString` in its place, and one may be written there and not where
- * the schema says plaintext. A String column holding JSON is returned as the string it is, with the
- * text in it still ciphertext. A model that is a Zero table too has the same schema in
- * UNREADABLE_ZERO_JSON_COLUMNS.
- *
- * The text is encrypted at rest once encrypted_field_configs names the column (`jsonFields`). List
- * a column here, and deploy the code that no longer reads its text, before adding it there.
+ * The backend reads those leaves as `UnreadableString` and its types say so (the schema's output
+ * type); every other value in the column keeps its type and is read as it is. Which of the paths
+ * are encrypted at rest is the encryption config's, by the same paths; a path it lists must be
+ * one declared here. Only Json / Json? and String[] columns can be listed (backend
+ * database/unreadablePrismaColumns.ts checks the names when it compiles). A model that is a Zero
+ * table too has the same schema in UNREADABLE_ZERO_JSON_COLUMNS.
  */
 export const UNREADABLE_PRISMA_JSON_COLUMNS = {} as const satisfies Readonly<Record<string, z.ZodObject>>;
 

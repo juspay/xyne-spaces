@@ -1,79 +1,93 @@
 /**
- * The text encrypted at rest inside JSON columns. encrypted_field_configs names the columns
- * (`jsonFields`); the columns' contract (@xyne/spec UNREADABLE_PRISMA_JSON_COLUMNS) says what stays plaintext
- * in them, and every other text is encrypted, as in a request body. The two places that encrypt a
- * write, the Prisma extension and the Zero interceptor, find the text and put its ciphertext back
- * with this, so both store a JSON value the same way. The encrypting itself is theirs, with the same
- * `encryptBatch` a whole column goes through.
+ * Strings encrypted at rest inside Json and text[] columns. The encrypted-fields config names
+ * them by path (`actions[].label`, `config.a.b`, `tags[]`), as it names a column encrypted whole
+ * by the column's name. The two places that encrypt a write, the Prisma extension and the Zero
+ * interceptor, find a write's plaintext at those paths with this and put its ciphertext back, so
+ * both store a value the same way; the encrypting itself is theirs, in the same `encryptBatch` a
+ * whole column goes through. Only the configured paths are walked: a column without one is not
+ * looked into.
  */
 import { Prisma } from '@prisma/client';
 import { isCiphertextValue } from '@xyne/shared';
-import { isStoredPlaintext, mapUnreadableText, type StoredJsonRule } from '@xyne/spec';
-import { unreadableJsonOfTable } from '@/database/unreadablePrismaColumns';
+import { type RequestFieldPath, type StoredPaths, coversPath, formatRequestPath, isStoredPath, mapAtPath, storedPaths } from '@xyne/spec';
 
-/** Per table, its String columns: one the rule names holds JSON as text, parsed and written back as text. */
-const TEXT_COLUMNS: ReadonlyMap<string, ReadonlySet<string>> = new Map(
+const NESTED = new WeakMap<readonly string[], StoredPaths>();
+const WHOLE = new WeakMap<readonly string[], readonly string[]>();
+
+/** The config's paths into columns, by column; built once per config snapshot. */
+export function nestedPathsOf(fields: readonly string[]): StoredPaths {
+  let paths = NESTED.get(fields);
+  if (!paths) {
+    paths = storedPaths(fields.filter(isStoredPath));
+    NESTED.set(fields, paths);
+  }
+  return paths;
+}
+
+/** The config's columns encrypted whole (the fields that are not paths); built once per config snapshot. */
+export function wholeFieldsOf(fields: readonly string[]): readonly string[] {
+  let whole = WHOLE.get(fields);
+  if (!whole) {
+    whole = fields.some(isStoredPath) ? fields.filter((field) => !isStoredPath(field)) : fields;
+    WHOLE.set(fields, whole);
+  }
+  return whole;
+}
+
+/** Per table, its String[] columns: an update of one may come as Prisma's `{ set }` or `{ push }`. */
+const LIST_COLUMNS: ReadonlyMap<string, ReadonlySet<string>> = new Map(
   Prisma.dmmf.datamodel.models.map((model) => [
     model.dbName ?? model.name,
-    new Set(model.fields.filter((field) => field.type === 'String').map((field) => field.name)),
+    new Set(model.fields.filter((field) => field.kind === 'scalar' && field.isList).map((field) => field.name)),
   ]),
 );
 
-/**
- * `table`'s rule for the columns the config turns on. What stays plaintext in them is the
- * contract's, so a column the contract does not have is left as it is (unreadableColumnsProblems
- * reports it): encrypted without its plaintext list, the ids and enums code reads in it would be
- * stored as ciphertext, and stay so.
- */
-function ruleOf(table: string, jsonFields: readonly string[] | undefined): StoredJsonRule | undefined {
-  if (!jsonFields?.length) return undefined;
-  const contract = unreadableJsonOfTable(table);
-  return { columns: new Set(jsonFields.filter((column) => contract.columns.has(column))), plaintext: contract.plaintext };
-}
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === 'object' && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
 
-/** One JSON column of a write with text still to encrypt. */
-export type JsonColumnToEncrypt = {
+/** Text still to encrypt: a non-empty string that is not ciphertext already. */
+const isPlain = (leaf: unknown): leaf is string => typeof leaf === 'string' && leaf.length > 0 && !isCiphertextValue(leaf);
+
+/** One column of a write with strings still to encrypt. */
+export type NestedColumnToEncrypt = {
   column: string;
-  /** The column's plain texts that are to be encrypted, in order. */
+  /** The column's plain strings at its configured paths, in order. */
   texts: string[];
   /** The column's value with each of `texts` replaced by its ciphertext, given in the same order. */
   withCiphertexts(ciphertexts: readonly string[]): unknown;
 };
 
-const isPlain = (text: unknown): text is string => typeof text === 'string' && text.length > 0 && !isCiphertextValue(text);
-
-/** A String column's value: the text, or Prisma's `{ set: text }`. */
-const textOf = (value: unknown): unknown => (value && typeof value === 'object' && 'set' in value ? value.set : value);
+/**
+ * What a write of `column` holds: the value itself or, for a text[] column, the array of
+ * Prisma's `{ set: [...] }` / `{ push: x | [...] }`, and how to put it back.
+ */
+function writtenValue(table: string, column: string, value: unknown): { inner: unknown; rebuild: (inner: unknown) => unknown } {
+  if (LIST_COLUMNS.get(table)?.has(column) && isPlainObject(value)) {
+    if ('set' in value) return { inner: value.set, rebuild: (inner) => ({ ...value, set: inner }) };
+    if ('push' in value) {
+      const one = !Array.isArray(value.push);
+      return { inner: one ? [value.push] : value.push, rebuild: (inner) => ({ ...value, push: one ? (inner as unknown[])[0] : inner }) };
+    }
+  }
+  return { inner: value, rebuild: (inner) => inner };
+}
 
 /**
- * The JSON columns of `record` (one row about to be written to `table`) that hold text to encrypt.
- * Text already encrypted (sealed by the client or by compose) stays as it is. A String column must
- * hold JSON: anything else could not be searched for the text and would be stored readable, so it
- * is refused.
+ * The columns of `record` (one row about to be written to `table`) with plain strings at the
+ * paths `fields` (the table's encrypted-fields config) names. Ciphertext already there stays as
+ * it is. A configured path holds a string or null: anything else there is refused, as it could
+ * not be stored encrypted.
  */
-export function jsonColumnsToEncrypt(table: string, record: Record<string, unknown>, jsonFields: readonly string[] | undefined): JsonColumnToEncrypt[] {
-  const rule = ruleOf(table, jsonFields);
-  const out: JsonColumnToEncrypt[] = [];
-  if (!rule) return out;
-  for (const column of rule.columns) {
-    const asText = TEXT_COLUMNS.get(table)?.has(column) ?? false;
-    const stored = asText ? textOf(record[column]) : record[column];
-    if (stored === null || stored === undefined) continue;
-    let value: unknown = stored;
-    if (asText) {
-      // Empty, or the whole column encrypted (a row from before its text was).
-      if (!isPlain(stored)) continue;
-      try {
-        value = JSON.parse(stored);
-      } catch {
-        throw new Error(`${table}.${column} has encrypted text inside its JSON, but the value to write is not JSON`);
-      }
-    }
+export function nestedColumnsToEncrypt(table: string, record: Record<string, unknown>, fields: readonly string[]): NestedColumnToEncrypt[] {
+  const nested = nestedPathsOf(fields);
+  const out: NestedColumnToEncrypt[] = [];
+  if (nested.size === 0) return out;
+  for (const [column, paths] of nested) {
+    const value = record[column];
+    if (value === undefined || value === null) continue;
+    const { inner, rebuild } = writtenValue(table, column, value);
     const texts: string[] = [];
-    mapUnreadableText(rule, column, value, (text) => {
-      if (isPlain(text)) texts.push(text);
-      return text;
-    });
+    for (const path of paths) mapAtPath(inner, path.slice(1), (leaf) => collect(table, path, leaf, texts));
     if (texts.length === 0) continue;
     out.push({
       column,
@@ -83,21 +97,39 @@ export function jsonColumnsToEncrypt(table: string, record: Record<string, unkno
           throw new Error(`${table}.${column}: ${texts.length} texts to encrypt, ${ciphertexts.length} ciphertexts`);
         }
         let at = 0;
-        const unreadable = mapUnreadableText(rule, column, value, (text) => (isPlain(text) ? ciphertexts[at++] : text));
-        return asText ? JSON.stringify(unreadable) : unreadable;
+        let sealed = inner;
+        for (const path of paths) sealed = mapAtPath(sealed, path.slice(1), (leaf) => (isPlain(leaf) ? ciphertexts[at++] : leaf));
+        return rebuild(sealed);
       },
     });
   }
   return out;
 }
 
+function collect(table: string, path: RequestFieldPath, leaf: unknown, texts: string[]): unknown {
+  if (leaf === null || leaf === undefined) return leaf;
+  if (typeof leaf !== 'string') {
+    throw new Error(`${table}.${formatRequestPath(path)} is encrypted at rest, so it holds a string or null, not ${Array.isArray(leaf) ? 'an array' : typeof leaf}`);
+  }
+  if (isPlain(leaf)) texts.push(leaf);
+  return leaf;
+}
+
+/** The text[] filters that compare the elements. */
+const LIST_COMPARISONS = new Set(['has', 'hasSome', 'hasEvery', 'equals']);
+
 /**
- * Whether a Prisma filter on `column` would compare encrypted text. A Json filter with a `path` to
- * listed plaintext is fine; one without compares the whole value, and so the ciphertext.
+ * Whether a Prisma filter on `column` would compare encrypted strings: on a text[] column, one
+ * that compares its elements; on a Json column, one without a `path` (it compares the whole
+ * value), or with a `path` at, above or under a configured one. Null checks are the caller's.
  */
-export function jsonFilterReadsCiphertext(table: string, column: string, filter: unknown, jsonFields: readonly string[] | undefined): boolean {
-  const rule = ruleOf(table, jsonFields);
-  if (!rule?.columns.has(column)) return false;
-  const path = filter && typeof filter === 'object' && 'path' in filter ? filter.path : undefined;
-  return !Array.isArray(path) || !isStoredPlaintext(rule, column, path.map(String));
+export function nestedFilterReadsCiphertext(table: string, column: string, filter: unknown, fields: readonly string[]): boolean {
+  const paths = nestedPathsOf(fields).get(column);
+  if (!paths) return false;
+  if (LIST_COLUMNS.get(table)?.has(column)) return isPlainObject(filter) && Object.keys(filter).some((op) => LIST_COMPARISONS.has(op));
+  const path = isPlainObject(filter) && Array.isArray(filter.path) ? filter.path.map(String) : undefined;
+  if (!path) return true;
+  // A Prisma Json path names array elements by index; a configured path by `[]`.
+  const at = [column, ...path.map((segment) => (/^\d+$/.test(segment) ? '[]' : segment))];
+  return paths.some((configured) => coversPath(configured, at) || coversPath(at, configured));
 }
