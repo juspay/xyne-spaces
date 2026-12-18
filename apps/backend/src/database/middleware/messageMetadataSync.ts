@@ -1,10 +1,16 @@
-import { PrismaClient } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { logger } from '@/utils/logger';
+import type { Db } from '@/database/db';
+import {
+  findConversationMessageRefsForMetadataSync,
+  findConversationsReferencingMessagesForMetadataSync,
+  findMessageIdsForMetadataSync,
+} from '@/bypassAcl/prismaHookServices';
 
 const MESSAGE_WRITE_ACTIONS = new Set(['create', 'update', 'upsert', 'updateMany']);
 
 /**
- * Prisma middleware that keeps conversation.initial_message_md and
+ * Prisma query extension that keeps conversation.initial_message_md and
  * conversation.parent_message_md in sync automatically.
  *
  * Covers two triggers:
@@ -19,9 +25,19 @@ const MESSAGE_WRITE_ACTIONS = new Set(['create', 'update', 'upsert', 'updateMany
  *
  * The sync is deferred with setImmediate so that any enclosing $transaction
  * commits before the sync reads the updated state.
+ *
+ * The hook's own reads go through `getDb()`, the ACL-scoped client, with the
+ * caller's workspace scope (bypassAcl/prismaHookServices.ts): this extension runs
+ * before the ACL one (client.ts), so `args.where` is still the caller's unscoped
+ * filter. Workspace scope rather than the caller's per-user read ACL, so the
+ * lookup never misses a row the write itself may touch.
  */
-export function setupMessageMetadataSync(prisma: PrismaClient): void {
-  prisma.$use(async (params, next) => {
+export const messageMetadataSyncExtension = (getDb: () => Db) => Prisma.defineExtension({
+  name: 'message-metadata-sync',
+  query: { $allModels: { async $allOperations({ model, operation, args, query }) {
+    const params = { model, action: operation, args: args as Record<string, any> | undefined };
+    const next = () => query(args);
+
     // ── Message writes ──────────────────────────────────────────────────
     if (params.model === 'Message' && MESSAGE_WRITE_ACTIONS.has(params.action)) {
       // For updateMany the where filter may not match after the update
@@ -29,11 +45,7 @@ export function setupMessageMetadataSync(prisma: PrismaClient): void {
       let preQueryIds: string[] | undefined;
       if (params.action === 'updateMany') {
         try {
-          const messages = await prisma.message.findMany({
-            where: params.args?.where,
-            select: { messageId: true },
-          });
-          preQueryIds = messages.map(m => m.messageId);
+          preQueryIds = await findMessageIdsForMetadataSync(getDb(), params.args?.where);
         } catch (error) {
           // Skip sync for this call — but say so, or the resulting metadata
           // divergence has no trace at all.
@@ -45,11 +57,11 @@ export function setupMessageMetadataSync(prisma: PrismaClient): void {
         }
       }
 
-      const result = await next(params);
+      const result = await next();
 
       const messageIds = getAffectedMessageIds(params, preQueryIds);
       if (messageIds.length > 0) {
-        deferSync(() => syncForMessages(prisma, messageIds));
+        deferSync(() => syncForMessages(getDb(), messageIds));
       }
 
       return result;
@@ -57,12 +69,12 @@ export function setupMessageMetadataSync(prisma: PrismaClient): void {
 
     // ── Conversation writes ─────────────────────────────────────────────
     if (params.model === 'Conversation') {
-      const result = await next(params);
+      const result = await next();
 
       if (params.action === 'create') {
         const conversationId = params.args?.data?.conversationId as string | undefined;
         if (conversationId) {
-          deferSync(() => syncConversation(prisma, conversationId));
+          deferSync(() => syncConversation(getDb(), conversationId));
         }
       }
 
@@ -71,7 +83,7 @@ export function setupMessageMetadataSync(prisma: PrismaClient): void {
         if (data && ('initialMessageId' in data || 'parentMessageId' in data)) {
           const conversationId = params.args?.where?.conversationId as string | undefined;
           if (conversationId) {
-            deferSync(() => syncConversation(prisma, conversationId));
+            deferSync(() => syncConversation(getDb(), conversationId));
           }
         }
       }
@@ -79,16 +91,16 @@ export function setupMessageMetadataSync(prisma: PrismaClient): void {
       if (params.action === 'upsert') {
         const conversationId = params.args?.where?.conversationId as string | undefined;
         if (conversationId) {
-          deferSync(() => syncConversation(prisma, conversationId));
+          deferSync(() => syncConversation(getDb(), conversationId));
         }
       }
 
       return result;
     }
 
-    return next(params);
-  });
-}
+    return next();
+  } } },
+});
 
 function getAffectedMessageIds(
   params: { action: string; args?: Record<string, unknown> },
@@ -130,13 +142,10 @@ function deferSync(fn: () => Promise<void>): void {
  * changes, populate initial_message_md and parent_message_md from the
  * referenced messages.
  */
-async function syncConversation(prisma: PrismaClient, conversationId: string): Promise<void> {
+async function syncConversation(db: Db, conversationId: string): Promise<void> {
   const { messageMetadataService } = await import('@/services/messageMetadataService');
 
-  const conversation = await prisma.conversation.findUnique({
-    where: { conversationId },
-    select: { initialMessageId: true, parentMessageId: true },
-  });
+  const conversation = await findConversationMessageRefsForMetadataSync(db, conversationId);
 
   if (!conversation) return;
 
@@ -152,18 +161,10 @@ async function syncConversation(prisma: PrismaClient, conversationId: string): P
  * After a message is written, find every conversation that references it
  * as initialMessageId or parentMessageId and re-sync the snapshot.
  */
-async function syncForMessages(prisma: PrismaClient, messageIds: string[]): Promise<void> {
+async function syncForMessages(db: Db, messageIds: string[]): Promise<void> {
   const { messageMetadataService } = await import('@/services/messageMetadataService');
 
-  const conversations = await prisma.conversation.findMany({
-    where: {
-      OR: [
-        { initialMessageId: { in: messageIds } },
-        { parentMessageId: { in: messageIds } },
-      ],
-    },
-    select: { conversationId: true, initialMessageId: true, parentMessageId: true },
-  });
+  const conversations = await findConversationsReferencingMessagesForMetadataSync(db, messageIds);
 
   for (const conv of conversations) {
     if (conv.initialMessageId && messageIds.includes(conv.initialMessageId)) {

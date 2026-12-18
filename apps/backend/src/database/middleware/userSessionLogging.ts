@@ -1,5 +1,7 @@
-import { PrismaClient } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { logger, loggerContext } from '@/utils/logger';
+import type { Db } from '@/database/db';
+import { findUserEmailForSessionLog } from '@/bypassAcl/prismaHookServices';
 
 const SENSITIVE_FIELDS = ['refreshToken', 'accessToken', 'fcmToken', 'voipToken'] as const;
 const WRITE_OPERATIONS = ['create', 'createMany', 'update', 'updateMany', 'delete', 'deleteMany'] as const;
@@ -35,24 +37,29 @@ function maskSensitiveFields(data: LoggableData): LoggableData {
 /**
  * Setup logging middleware for UserSession model operations.
  * Logs CREATE, CREATE_MANY, UPDATE, DELETE operations with requestId, userId, email, and masked token values.
+ *
+ * A Prisma query extension; the email lookup goes through `getDb()`, the ACL-scoped client, with the caller's workspace scope
+ * (bypassAcl/prismaHookServices.ts).
  */
-export function setupUserSessionLogging(prisma: PrismaClient, enabled: boolean = true): void {
-  if (!enabled) return;
+export const userSessionLoggingExtension = (getDb: () => Db) => Prisma.defineExtension({
+  name: 'user-session-logging',
+  query: { userSession: { async $allOperations({ model, operation: action, args, query }) {
+    const params = { model, action, args: args as Record<string, any> | undefined };
+    const next = () => query(args);
 
-  prisma.$use(async (params, next) => {
     const isUserSession = params.model === 'UserSession';
     const isWriteOperation = WRITE_OPERATIONS.includes(params.action as typeof WRITE_OPERATIONS[number]);
 
     if (!isUserSession || !isWriteOperation) {
-      return next(params);
+      return next();
     }
 
     const context = loggerContext.getStore();
     const requestId = context?.requestId || 'background';
     const operation = params.action.toUpperCase();
-    const result = await next(params);
+    const result = await next();
     const affectedRows = getAffectedRows(params.action, result);
-    const identifiers = await resolveLogIdentifiers(prisma, params.args?.data, params.args?.where, result, context?.emailId);
+    const identifiers = await resolveLogIdentifiers(getDb(), params.args?.data, params.args?.where, result, context?.emailId);
 
     if (params.action === 'delete' || params.action === 'deleteMany') {
       logDeleteOperation(
@@ -76,8 +83,8 @@ export function setupUserSessionLogging(prisma: PrismaClient, enabled: boolean =
     }
 
     return result;
-  });
-}
+  } } },
+});
 
 function getAffectedRows(action: string, result: unknown): number | 'unknown' {
   if (action === 'createMany' || action === 'updateMany' || action === 'deleteMany') {
@@ -112,7 +119,7 @@ function getFirstDataRow(data: LoggableData): Record<string, unknown> | undefine
 }
 
 async function resolveLogIdentifiers(
-  prisma: PrismaClient,
+  db: Db,
   data: LoggableData,
   where: Record<string, unknown> | undefined,
   result: unknown,
@@ -129,11 +136,12 @@ async function resolveLogIdentifiers(
   let email = contextEmail || getStringField((result as { user?: unknown } | undefined)?.user, 'email') || 'unknown';
 
   if (email === 'unknown' && userId !== 'unknown') {
-    const user = await prisma.user.findUnique({
-      where: { id: userId },
-      select: { email: true },
-    });
-    email = user?.email || 'unknown';
+    // Runs after the write has gone through: a failed lookup must never fail it, only the log line.
+    try {
+      email = (await findUserEmailForSessionLog(db, userId)) || 'unknown';
+    } catch (error) {
+      logger.warn('[UserSessionLogging] email lookup failed', { userId, error });
+    }
   }
 
   return { email, userId };
