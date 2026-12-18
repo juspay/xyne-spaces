@@ -43,6 +43,7 @@ import { formatPRActivityParts, readActivityValue } from '../../../utils/activit
 import { useCachedQuery } from '../../../hooks/useCachedQuery';
 import { queries } from '../../../zero/queries';
 import { getUserDisplayName } from '../../../utils/userDisplayName';
+import { formatWaited } from '../../../utils/dateUtils';
 import { FormSubmissionBlock, matchFormVisit, type StageVisitFormValues } from './formSubmission';
 
 interface TicketActivityProps {
@@ -81,6 +82,9 @@ type ActivityValue = Partial<
       score?: number | null;
       isAutomation?: boolean;
       isAiClassification?: boolean;
+      autoAssigned?: boolean;
+      waitedMs?: number;
+      overLimit?: boolean;
     }
 >;
 
@@ -211,16 +215,20 @@ export const getActivityDescription = (
       // Auto-assigned by the system (email classification worker). The first two come
       // from ingestion; 'Auto-assign retry' comes from the desk's manual retry.
       const isAutoAssigned =
+        value?.autoAssigned === true ||
         value?.reason === 'AI classification' ||
         value?.reason === 'Default channel group' ||
         value?.reason === 'Auto-assign retry';
       if (isAutoAssigned) {
+        const waited = formatWaited(value?.waitedMs ?? 0);
         return {
           description: 'Auto-assigned',
           details: (
             <>
               to{' '}
               <span className='font-semibold'>{getUserDisplayName(newUser) || 'Unassigned'}</span>
+              {(value?.waitedMs ?? 0) >= 60_000 && ` from the queue · waited ${waited}`}
+              {value?.overLimit && ' · over the workload limit'}
             </>
           ),
           hideActorName: true,
