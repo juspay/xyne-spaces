@@ -40,6 +40,12 @@ describe('markdownPreviewLines', () => {
     ]);
   });
 
+  it('removes html tags fully, nested ones included', () => {
+    expect(
+      markdownPreviewLines('Hi <b>there</b> <<script>script>alert(1)<</script>/script>', 5),
+    ).toEqual([{ kind: 'text', text: 'Hi there alert(1)', depth: 0 }]);
+  });
+
   it('returns nothing for blank text', () => {
     expect(markdownPreviewLines('\n\n  \n', 5)).toEqual([]);
   });

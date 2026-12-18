@@ -11,14 +11,25 @@ const FENCE_RE = /^\s*(```|~~~)/;
 const RULE_RE = /^\s*([-*_])(\s*\1){2,}\s*$/;
 const TASK_RE = /^\[[ xX]\]\s+/;
 
+const TAG_RE = /<[^<>]*>/g;
+
+function withoutTags(text: string): string {
+  let previous: string;
+  let current = text;
+  do {
+    previous = current;
+    current = current.replace(TAG_RE, '');
+  } while (current !== previous);
+  return current;
+}
+
 function plainInline(text: string): string {
-  return text
+  return withoutTags(text)
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
     .replace(/`([^`]*)`/g, '$1')
     .replace(/(\*\*|__)(.+?)\1/g, '$2')
     .replace(/(^|[^\w*])[*_]([^*_]+)[*_](?=$|[^\w*])/g, '$1$2')
-    .replace(/<[^>]+>/g, '')
     .trim();
 }
 
