@@ -79,6 +79,28 @@ describe("revealProgressBody", () => {
 });
 
 describe("finishAnswer", () => {
+  it("keeps an answer it couldn't open as it came, rather than posting it empty", async () => {
+    dataPlaneRunFor.mockResolvedValue(null);
+    const payload = { sessionId: "s", result: m(A) };
+    expect(await finishAnswer("s", payload)).toEqual(payload);
+  });
+
+  it("takes a tool result the model quoted out of the answer: it isn't revealed, and the card keeps its marker", async () => {
+    revealRefs.mockResolvedValue({ [A]: "The answer" });
+    const out = await finishAnswer("s", {
+      sessionId: "s",
+      result: `${m(A)} ${m(T)}`,
+      parts: [{ type: "text", id: "1:0", text: `${m(A)} ${m(T)}` }],
+      toolInvocations: [{ toolName: "search", result: m(T) }],
+    });
+    expect(out).toEqual({
+      sessionId: "s",
+      result: "The answer ",
+      parts: [{ type: "text", id: "1:0", text: "The answer " }],
+      toolInvocations: [{ toolName: "search", result: m(T) }],
+    });
+  });
+
   it("checks the filled answer's citations against the filled cards and the session's tokens", async () => {
     revealRefs.mockResolvedValue({ [A]: "Login breaks [clf-call_1#1], fixed in [clf-old#2], see [clf-made_up#9].", [T]: "[clf-call_1#1] PROJ-1 broken" });
     const out = await finishAnswer("s", {

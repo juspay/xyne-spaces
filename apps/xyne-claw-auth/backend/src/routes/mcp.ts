@@ -60,10 +60,6 @@ import {
 import { requireSessionToken } from "../middleware/require-session-token.js";
 import { callerService, requireRuntime, requireService } from "../lib/service-assertion.js";
 import { validateWriteAction, validatorCredentials } from "../mcp/validators.js";
-import {
-  loadForSession as loadAttachedContextForSession,
-  injectDefaults as injectAttachedContextDefaults,
-} from "../mcp/attached-context-injector.js";
 import { KB_TOOLS, KB_TOOL_NAMES } from "xyne-claw-shared/mcp/spaces-tools/knowledge-base/tools";
 import { createLogger } from "../logger.js";
 // gateway: off until its JWT key and service URLs move behind the data plane.
@@ -1862,7 +1858,7 @@ router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, 
     const strictAgentToolsConfig = isStrictAgentToolsEnabled()
       ? await withSurfaceDefaultToolsConfig(sessionAgentTools?.toolsConfig, req.params.sessionId, spacesAppId, userId)
       : undefined;
-    const { serverType: requestedServerType, tool, params, permission, backendId, subagentId } = req.body as {
+    const { serverType: requestedServerType, tool, params, permission, backendId, subagentId, argsWithheld } = req.body as {
       serverType?: string;
       tool?: string;
       params?: Record<string, unknown>;
@@ -1871,6 +1867,14 @@ router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, 
       // Set by xyne-claw when the invoking tool belongs to a subagent's
       // palette. Selects a SubagentMcpConnection identity in the resolver.
       subagentId?: string;
+      // The data plane asks without the model's arguments (tool.rs): this decides on names only,
+      // and the arguments go into the dispatch there. A branch that must read them answers
+      // `needArgs` with what for, and is asked again with them (audited).
+      argsWithheld?: boolean;
+    };
+    const withheld = argsWithheld === true;
+    const needArgs = (reason: "proactivity" | "builtin" | "approval"): void => {
+      res.json({ success: true, data: { needArgs: reason } });
     };
 
     if (!requestedServerType || typeof requestedServerType !== "string") {
@@ -1918,6 +1922,10 @@ router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, 
     const proactivityCtx = await getRunSession(req.params.sessionId).catch(() => null);
     let callParams = params ?? {};
     if (isProactivityRun(proactivityCtx?.triggerSource)) {
+      if (withheld) {
+        needArgs("proactivity");
+        return;
+      }
       const definitions = await Promise.all(
         [serverType, ...(serverType === "xyne-spaces-app-tools" ? ["xyne-spaces"] : [])].map((type) =>
           resolveConnectorDefinitionForUser(type, userId).catch(() => undefined),
@@ -1997,6 +2005,10 @@ router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, 
         res.status(403).json({ success: false, error: "WhatsApp notifications are not available for this run" });
         return;
       }
+      if (withheld) {
+        needArgs("builtin");
+        return;
+      }
       const text = typeof (params as Record<string, unknown> | undefined)?.["text"] === "string"
         ? ((params as Record<string, unknown>)["text"] as string).trim()
         : "";
@@ -2025,6 +2037,10 @@ router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, 
         res.status(400).json({ success: false, error: `Unknown ${serverType} tool: ${tool}` });
         return;
       }
+      if (withheld) {
+        needArgs("builtin");
+        return;
+      }
       const content = await handleChannelAgentTool({ target: delivery, tool, params: (params ?? {}) as Record<string, unknown> });
       res.json({ success: true, data: { content } });
       return;
@@ -2049,6 +2065,10 @@ router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, 
       const isOrchestrator = (ORCHESTRATOR_TOOL_NAMES as readonly string[]).includes(tool);
       if (!isIntrospect && !isOrchestrator) {
         res.status(400).json({ success: false, error: `Unknown built-in tool: ${tool}` });
+        return;
+      }
+      if (withheld) {
+        needArgs("builtin");
         return;
       }
       try {
@@ -2254,13 +2274,6 @@ router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, 
         );
     }
 
-    // Default-fill spaces-* tool args from the run's attached context — only
-    // fills slots the LLM left empty. See mcp/attached-context-injector.ts.
-    // Reads from Redis keyed by the URL sessionId (set in /run). If nothing was
-    // attached, this is a no-op fast path.
-    const attachedItems = await loadAttachedContextForSession(req.params.sessionId);
-    let effectiveParams = injectAttachedContextDefaults(serverType, tool, callParams, attachedItems);
-
     // Write tools always require approval — cannot be overridden by agent config
     const definition = await resolveConnectorDefinitionForUser(serverType, userId);
     const writes = isWriteTool(definition, tool);
@@ -2293,16 +2306,15 @@ router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, 
       return;
     }
 
-    // Filing a personal canvas into a hub widens its audience: only an approved (signed "ask") call may.
-    // Keyed on tool only: automation runs reach the same handler as xyne-spaces-app-tools.
-    if (tool === SDLC_TOOL_NAMES.writeArtifact) {
-      effectiveParams = { ...effectiveParams, adoptApproved: effectivePermission === "ask" };
-    }
-
     if (effectivePermission === "ask") {
+      // The approval card shows the arguments, and the approved write runs them.
+      if (withheld) {
+        needArgs("approval");
+        return;
+      }
       // Validators see only credentials claw-auth issues (Spaces); a person's stored
       // connection stays sealed: nothing here opens it.
-      const validationError = await validateWriteAction(serverType, tool, effectiveParams, {
+      const validationError = await validateWriteAction(serverType, tool, callParams, {
         ...validatorCredentials(serverType, effective.credentials),
         userId,
       });
@@ -2316,7 +2328,7 @@ router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, 
         // by this type, with that server's credentials.
         serverType,
         tool,
-        params: effectiveParams,
+        params: callParams,
         userId,
         subagentId: effective.viaSubagent,
       });
@@ -2350,7 +2362,7 @@ router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, 
 
     // claw-auth decides; the data plane makes the call through the MCP service and
     // seals the result, so it never comes back here.
-    const dispatch = await prepareDispatch(userId, serverType, dispatchCredentials, tool, effectiveParams, agentSlug, effective.instance, {
+    const dispatch = await prepareDispatch(userId, serverType, dispatchCredentials, tool, callParams, agentSlug, effective.instance, {
       // Bitbucket: per-token throttle, 429 backoff and the real status behind its
       // "Permission denied" (the MCP service probes it).
       ...(serverType === "bitbucket" ? { throttle: "bitbucket" as const } : {}),

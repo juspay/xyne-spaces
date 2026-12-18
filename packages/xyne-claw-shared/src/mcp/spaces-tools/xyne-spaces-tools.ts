@@ -4631,7 +4631,7 @@ async function writeSdlcArtifact(args: Record<string, unknown>, ctx: HandlerCont
     case "remove_section":
       return editSdlcSection(args, ctx, { artifact: true });
     case "move":
-      return sdlcClawCall("Move SDLC artifact", "/artifacts/move", { ...pick(args, ["canvasId", "parentId", "adoptApproved"]), folderId: args["artifactTypeId"] }, ctx);
+      return sdlcClawCall("Move SDLC artifact", "/artifacts/move", { ...pick(args, ["canvasId", "parentId"]), folderId: args["artifactTypeId"] }, ctx);
     default:
       return err(`Unsupported SDLC artifact action: ${action}`);
   }
@@ -4683,7 +4683,7 @@ const spacesSdlcWriteArtifact = sdlcTool({
     "Prefer section actions for focused edits so unrelated content survives. " +
     "move: artifacts take canvasId plus parentId (a track folder in the same track, or the track id for its root) and/or artifactTypeId to change its type; " +
     "artifactTypeId of Hub Knowledge takes the artifact out of its track into Hub Knowledge (no parentId). " +
-    "move also files an existing non-SDLC canvas the user owns into the hub (and makes it visible to hub members): pass artifactTypeId, plus parentId unless the type is Hub Knowledge. " +
+    "move can't file a canvas that isn't in the hub yet (a personal canvas): its owner does that in Spaces. " +
     "Wiki pages take canvasId and folderPath. " +
     "Wiki actions always take channelId and the repoId of that Wiki. Cite code as markdown links pinned to a commit.",
   inputSchema: {

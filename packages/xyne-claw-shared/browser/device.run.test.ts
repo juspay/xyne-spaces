@@ -50,6 +50,19 @@ describe("runSignature", () => {
     expect(a["task"]).not.toBe(b["task"]);
   });
 
+  it("names the hash of what was attached that scopes Spaces calls, as the data plane computes it", async () => {
+    const attached = [
+      { type: "canvas", id: "cv-1" },
+      { type: "channel", id: " ch-1 ", threadId: "th-1" },
+      { type: "channel", id: "ch-1" },
+      { type: "ticket", id: "tk-1", threadId: " " },
+    ];
+    const payload = await opened(await runSignature("chat-1", "helper", "hi", undefined, attached));
+    // plane/attached.rs `claim`: one `type\tid\tthreadId` line each, trimmed, each kind and id once.
+    expect(payload["attached"]).toBe(await sha256Hex("channel\tch-1\tth-1\nticket\ttk-1\t"));
+    expect(await opened(await runSignature("chat-1", "helper", "hi", undefined, [{ type: "canvas", id: "cv-1" }]))).not.toHaveProperty("attached");
+  });
+
   it("carries the transit key when there is one", async () => {
     const payload = await opened(await runSignature("chat-1", "helper", "hi", "key.abc"));
     expect(payload).toMatchObject({ transitKey: "key.abc", task: await sha256Hex("hi") });

@@ -435,22 +435,47 @@ export async function cardValuesHash(values: Record<string, unknown>): Promise<s
  * (the `x-claw-transit-key` value). The data plane starts the run only for that agent, and every
  * later call in it reads the agent from the run's record (plane/devices.rs check_run_agent). A
  * Spaces message or card click names no agent: Spaces itself says which agent it delivered the
- * message to (its claw/events.ts mintRunAgentToken).
+ * message to (its claw/events.ts mintRunAgentToken). With a `task`, what the user `attached` (the
+ * items sent with it) is signed too: the data plane scopes the run's Spaces calls to it.
  */
-export type RunStart = { conversation: string; agent?: string | undefined; transitKey?: string | undefined } & ({ task: string } | { message: string; click?: CardClick | undefined });
+export type RunStart = { conversation: string; agent?: string | undefined; transitKey?: string | undefined } & ({ task: string; attached?: AttachedItem[] | undefined } | { message: string; click?: CardClick | undefined });
+
+/** An attached item as the run's request sends it; only `type`, `id` and `threadId` are signed. */
+export type AttachedItem = { type: string; id: string; threadId?: string | undefined };
+
+/** The kinds that scope a Spaces call (the data plane's plane/attached.rs KINDS). */
+const SCOPING_KINDS = new Set(["channel", "ticket", "call"]);
+
+/**
+ * The signature's `attached` claim: SHA-256 hex of one `type\tid\tthreadId` line per channel,
+ * ticket or call, trimmed and each kind and id once, in order (plane/attached.rs `claim`). None
+ * when nothing attached scopes a call.
+ */
+export async function attachedClaim(items: readonly AttachedItem[] | undefined): Promise<string | undefined> {
+  const seen = new Set<string>();
+  const lines: string[] = [];
+  for (const item of items ?? []) {
+    const id = item.id.trim();
+    if (!SCOPING_KINDS.has(item.type) || !id || seen.has(`${item.type}\t${id}`)) continue;
+    seen.add(`${item.type}\t${id}`);
+    lines.push(`${item.type}\t${id}\t${item.threadId?.trim() ?? ""}`);
+  }
+  return lines.length ? sha256Hex(lines.join("\n")) : undefined;
+}
 
 /** The device signature that approves `run` (op "run"). */
 export async function runStartSignature(run: RunStart): Promise<string> {
+  const attached = "task" in run ? await attachedClaim(run.attached) : undefined;
   const what =
     "task" in run
-      ? { task: await sha256Hex(run.task) }
+      ? { task: await sha256Hex(run.task), ...(attached ? { attached } : {}) }
       : { message: run.message, ...(run.click ? { card: { action: run.click.action, values: await cardValuesHash(run.click.values) } } : {}) };
   return deviceSignature({ op: "run", conversation: run.conversation, ...(run.agent ? { agent: run.agent } : {}), ...what, ...(run.transitKey ? { transitKey: run.transitKey } : {}) });
 }
 
-/** A run in `conversationId` for `agent` with `task` (runStartSignature). */
-export async function runSignature(conversationId: string, agent: string, task: string, transitKey?: string): Promise<string> {
-  return runStartSignature({ conversation: conversationId, agent, task, transitKey });
+/** A run in `conversationId` for `agent` with `task` and what was `attached` to it (runStartSignature). */
+export async function runSignature(conversationId: string, agent: string, task: string, transitKey?: string, attached?: readonly AttachedItem[]): Promise<string> {
+  return runStartSignature({ conversation: conversationId, agent, task, transitKey, attached: attached ? [...attached] : undefined });
 }
 
 /**
@@ -471,9 +496,9 @@ export async function cardRunSignature(conversationId: string, messageId: string
   return runStartSignature({ conversation: conversationId, message: messageId, click, transitKey });
 }
 
-/** The header that approves a run in `conversationId` for `agent` with `task` (runSignature). */
-export async function runSignatureHeaders(conversationId: string, agent: string, task: string, transitKey?: string): Promise<Record<string, string>> {
-  return { "x-claw-device-signature": await runSignature(conversationId, agent, task, transitKey) };
+/** The header that approves a run in `conversationId` for `agent` with `task` and what was `attached` (runSignature). */
+export async function runSignatureHeaders(conversationId: string, agent: string, task: string, transitKey?: string, attached?: readonly AttachedItem[]): Promise<Record<string, string>> {
+  return { "x-claw-device-signature": await runSignature(conversationId, agent, task, transitKey, attached) };
 }
 
 /**

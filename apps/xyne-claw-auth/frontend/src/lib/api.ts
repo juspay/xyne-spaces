@@ -3589,9 +3589,9 @@ const DoneAnswer = TransitAnswer.partial({ citationTokens: true });
  * the user action WebAuthn needs). Required: rejects when this browser can't be approved, and the
  * message isn't sent.
  */
-async function runApprovalHeaders(userId: string, conversationId: string, agent: string, message: string, transitKey: string | undefined): Promise<Record<string, string>> {
+async function runApprovalHeaders(userId: string, conversationId: string, agent: string, message: string, transitKey: string | undefined, attached?: AttachedContextRef[]): Promise<Record<string, string>> {
   await devices.ensure({ name: userId });
-  return runSignatureHeaders(conversationId, agent, message, transitKey);
+  return runSignatureHeaders(conversationId, agent, message, transitKey, attached);
 }
 
 export type { DeviceList } from "./device";
@@ -3767,7 +3767,7 @@ export async function sendChatMessage(
       "Content-Type": "application/json",
       "x-user-id": userId,
       ...transitHeader,
-      ...(await runApprovalHeaders(userId, chatId, slug, message, transitHeader["x-claw-transit-key"])),
+      ...(await runApprovalHeaders(userId, chatId, slug, message, transitHeader["x-claw-transit-key"], attachedContext)),
     },
     body: JSON.stringify({
       message,

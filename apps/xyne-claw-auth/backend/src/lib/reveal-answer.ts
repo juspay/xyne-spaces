@@ -4,9 +4,10 @@
  * The runtime never sees the model's text: its result (a callback body or the SSE `done`
  * frame) and its tool cards (progress posts, SSE `invocation` frames) carry `⟦ref:r_…⟧`
  * markers. claw-auth fills them from the data plane (POST /v1/refs/reveal) before anything
- * stores or forwards them. The data plane opens only what the session's own run produced:
- * the model's text and tool-call arguments, and the MCP output claw-auth itself served. A
- * marker for an input or for what the runtime put (sandbox output) stays as it is.
+ * stores or forwards them. The data plane opens only the model's answer text, and only in a run
+ * with no browser key; never its reasoning, its tool-call arguments or a tool's result. A marker
+ * it won't open is taken out of the answer's text (unless that would leave it empty) and kept on
+ * tool cards, where a browser with the run's key can still open it.
  *
  * An MCP result's metadata (citation records, a write waiting for approval, generated files,
  * debug) reaches the runtime sealed as JSON, `{ sealedJson: marker }`: it only carries them. They
@@ -154,6 +155,26 @@ export function sanitizeAnswer<T>(payload: T): T {
   } as T;
 }
 
+const Answer = z.looseObject({ result: z.string().optional().catch(undefined), parts: z.array(z.unknown()).optional().catch(undefined) });
+
+/**
+ * The answer's text with the markers the data plane didn't reveal taken out: a tool result the
+ * model quoted (never revealable) must not be posted as a raw marker. Tool cards keep theirs.
+ * An answer that would be left empty (no data-plane run, an expired one) stays as it came.
+ */
+function dropUnrevealed<T>(payload: T): T {
+  const p = Answer.safeParse(payload);
+  if (!p.success) return payload;
+  const drop = (text: string) => (text.includes("⟦ref:") ? text.replace(MARKER, "") : text);
+  if (p.data.result?.includes("⟦ref:") && !drop(p.data.result).trim()) return payload;
+  if (!p.data.result?.includes("⟦ref:") && !p.data.parts?.some((part) => TextPart.safeParse(part).data?.text.includes("⟦ref:"))) return payload;
+  return {
+    ...p.data,
+    ...(p.data.result !== undefined ? { result: drop(p.data.result) } : {}),
+    ...(p.data.parts ? { parts: p.data.parts.map((part) => { const text = TextPart.safeParse(part); return text.success ? { ...text.data, text: drop(text.data.text) } : part; }) } : {}),
+  } as T;
+}
+
 /** A run that stopped or failed: its answer may lack blocks the data plane holds. */
 const Stopped = z.object({ status: z.enum(["cancelled", "failed"]) });
 const StoppedAnswer = z.looseObject({
@@ -187,7 +208,7 @@ export async function finishAnswer<T>(sessionId: string | undefined, payload: T)
   }
   // A transit run's answer stays markers: the browser opens it (lib/transit.ts).
   if (sessionId && (await isTransitRun(sessionId))) return out;
-  return sanitizeAnswer(await revealAnswer(sessionId, out));
+  return sanitizeAnswer(dropUnrevealed(await revealAnswer(sessionId, out)));
 }
 
 /** A runtime post (a result, a progress update): the session it names, its tool card and file. */
