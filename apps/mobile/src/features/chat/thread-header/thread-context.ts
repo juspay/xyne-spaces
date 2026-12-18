@@ -1,4 +1,4 @@
-import { decodeHtmlEntities } from '@/src/utils/htmlText';
+import { decodeHtmlEntities, HTML_TAG_OR_EMPTY, stripHtmlTags } from '@/src/utils/htmlText';
 import type { DisplaySearchResult } from '@/src/types/search';
 
 export type ThreadContextItem = {
@@ -44,7 +44,7 @@ export function contextItemFromResult(result: DisplaySearchResult): ThreadContex
       ? `Message in #${ctx.channelTitle}`
       : result.type === 'conversation' && ctx?.senderName
         ? `Message from ${ctx.senderName}`
-        : decodeHtmlEntities(result.title.replace(/<[^>]*>/g, ''));
+        : decodeHtmlEntities(stripHtmlTags(result.title, HTML_TAG_OR_EMPTY));
   return { id: `${result.type}-${result.id}`, title, type: result.type, url };
 }
 
