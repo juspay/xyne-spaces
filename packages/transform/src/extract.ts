@@ -623,9 +623,11 @@ export function extractResourceName(raw: string): string | null {
   return value.split('/').every((part) => part !== '' && part !== '.' && part !== '..') ? value : null;
 }
 
-// Unicode allowed (internationalised local parts and domains); never spaces, angle brackets, `@` in a
-// part, or control characters.
-const EMAIL_ADDRESS = /^[^\s<>@\p{Cc}]{1,64}@[^\s<>@.\p{Cc}]+(\.[^\s<>@.\p{Cc}]+)*\.[^\s<>@.\p{Cc}\d]{2,63}$/u;
+// An allowlist, Unicode letters included (internationalised addresses): the local part is letters,
+// marks, digits and . _ % + ' -; each domain label is letters, marks, digits and -; the top-level
+// label is letters and marks. Nothing else matches: no , ; : " ( ) [ ] \ / ? # or spaces, and no
+// control, format (e.g. U+202E right-to-left override, U+200B zero-width space) or separator characters.
+const EMAIL_ADDRESS = /^[\p{L}\p{M}\p{N}._%+'-]{1,64}@[\p{L}\p{M}\p{N}-]+(\.[\p{L}\p{M}\p{N}-]+)*\.[\p{L}\p{M}]{2,63}$/u;
 
 /** An email address, as it came (trimmed): `local@domain.tld`, at most 254. Null otherwise. */
 export function extractEmailAddress(raw: string): string | null {
