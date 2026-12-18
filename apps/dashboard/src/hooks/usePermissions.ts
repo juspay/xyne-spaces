@@ -11,9 +11,14 @@ export {
 import { usePermissions } from '@xyne/shared/hooks';
 import { AccessType, meetsDeskInsightsAccess } from '@xyne/shared';
 import { useAuth } from './useAuth';
+import { useOAuthProviders } from './useOAuthProviders';
 
+// Mirrors POST /auth/create-workspace: WORKSPACE write access, and the deployment has
+// creation switched on (ENABLE_ORG_CREATION).
 export const useCanCreateWorkspace = (): boolean => {
   const permissions = usePermissions();
+  const { data: providers } = useOAuthProviders();
+  if (providers?.orgCreationEnabled === false) return false;
   return permissions.some(
     permission =>
       permission.resourceName === 'WORKSPACE' &&
