@@ -388,9 +388,6 @@ export const attachmentViewerActor = createActor(
   }),
 ).start();
 
-export const createAttachmentViewer = (): AttachmentViewerRef =>
-  createActor(attachmentViewerMachine).start();
-
 export type AttachmentViewerRef = ActorRefFrom<typeof attachmentViewerMachine>;
 
 export type AttachmentViewerState = SnapshotFrom<typeof attachmentViewerMachine>;

@@ -2,22 +2,10 @@ import { useSyncExternalStore } from 'react';
 import { isElectronApp } from './electronApp';
 
 const listeners = new Set<() => void>();
-let panelHostCount = 0;
 
 const notify = (): void => {
   listeners.forEach(listener => listener());
 };
-
-export const registerArtifactPanelHost = (): (() => void) => {
-  panelHostCount += 1;
-  notify();
-  return (): void => {
-    panelHostCount -= 1;
-    notify();
-  };
-};
-
-const getArtifactPanelHostAvailable = (): boolean => isElectronApp() && panelHostCount > 0;
 
 const MODAL_SELECTOR = '[role="dialog"][aria-modal="true"], [role="alertdialog"]';
 
@@ -28,16 +16,22 @@ type ArtifactLinkOpener = (url: string) => boolean;
 
 const artifactLinkOpeners: ArtifactLinkOpener[] = [];
 
+const getArtifactPanelHostAvailable = (): boolean =>
+  isElectronApp() && artifactLinkOpeners.length > 0;
+
 export const registerArtifactLinkOpener = (opener: ArtifactLinkOpener): (() => void) => {
   artifactLinkOpeners.push(opener);
+  notify();
   return (): void => {
     const index = artifactLinkOpeners.lastIndexOf(opener);
-    if (index !== -1) artifactLinkOpeners.splice(index, 1);
+    if (index === -1) return;
+    artifactLinkOpeners.splice(index, 1);
+    notify();
   };
 };
 
 export const artifactPanelCanTakeLinks = (): boolean =>
-  artifactLinkOpeners.length > 0 && getArtifactPanelHostAvailable() && !modalIsOpen();
+  getArtifactPanelHostAvailable() && !modalIsOpen();
 
 export const openUrlInArtifactPanel = (url: string): boolean => {
   if (!artifactPanelCanTakeLinks()) return false;

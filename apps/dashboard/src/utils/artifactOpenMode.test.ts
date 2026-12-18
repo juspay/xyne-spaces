@@ -17,7 +17,6 @@ describe('artifact link openers', () => {
 
   it('gives the link to the newest opener first', async () => {
     const mode = await import('./artifactOpenMode');
-    const unregisterHost = mode.registerArtifactPanelHost();
     const older = vi.fn(() => true);
     const newer = vi.fn(() => true);
     const unregisterOlder = mode.registerArtifactLinkOpener(older);
@@ -29,12 +28,10 @@ describe('artifact link openers', () => {
 
     unregisterNewer();
     unregisterOlder();
-    unregisterHost();
   });
 
   it('passes the link on when the newest opener declines it', async () => {
     const mode = await import('./artifactOpenMode');
-    const unregisterHost = mode.registerArtifactPanelHost();
     const older = vi.fn(() => true);
     const unregisterOlder = mode.registerArtifactLinkOpener(older);
     const unregisterNewer = mode.registerArtifactLinkOpener(() => false);
@@ -44,12 +41,10 @@ describe('artifact link openers', () => {
 
     unregisterNewer();
     unregisterOlder();
-    unregisterHost();
   });
 
   it('falls back to the older opener once the newer one is removed', async () => {
     const mode = await import('./artifactOpenMode');
-    const unregisterHost = mode.registerArtifactPanelHost();
     const older = vi.fn(() => true);
     const newer = vi.fn(() => true);
     const unregisterOlder = mode.registerArtifactLinkOpener(older);
@@ -61,17 +56,21 @@ describe('artifact link openers', () => {
     expect(newer).not.toHaveBeenCalled();
 
     unregisterOlder();
-    unregisterHost();
+  });
+
+  it('takes no links when no opener is registered', async () => {
+    const mode = await import('./artifactOpenMode');
+
+    expect(mode.artifactPanelCanTakeLinks()).toBe(false);
+    expect(mode.openUrlInArtifactPanel('https://example.com/')).toBe(false);
   });
 
   it('takes nothing when no opener accepts the link', async () => {
     const mode = await import('./artifactOpenMode');
-    const unregisterHost = mode.registerArtifactPanelHost();
     const unregister = mode.registerArtifactLinkOpener(() => false);
 
     expect(mode.openUrlInArtifactPanel('https://example.com/')).toBe(false);
 
     unregister();
-    unregisterHost();
   });
 });
