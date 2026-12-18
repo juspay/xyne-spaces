@@ -8,6 +8,7 @@ WORKSPACE_REPO_REF="${WORKSPACE_REPO_REF:-main}"
 WORKSPACE_SETUP_COMMAND="${WORKSPACE_SETUP_COMMAND:-}"
 CDP_PORT=9222
 CDP_EXTERNAL_PORT="${CDP_EXTERNAL_PORT:-9223}"
+PW_MCP_PORT="${PW_MCP_PORT:-8931}"
 PREVIEW_VNC_PORT=5900
 PREVIEW_HTTP_PORT="${PREVIEW_HTTP_PORT:-6080}"
 CODE_SERVER_PORT="${CODE_SERVER_PORT:-8443}"
@@ -94,6 +95,23 @@ EOF
   disown
 }
 
+# Playwright MCP server for xyne-claw's sandbox-pw tools, driving the headless
+# Chromium above over loopback CDP. Served over streamable HTTP at /mcp;
+# xyne-claw reaches it through the sandbox-router, which sends a loopback Host
+# (the server's default host check only accepts localhost). Its cwd is /tmp:
+# screenshots land in /tmp/.playwright-mcp/, where xyne-claw reads them back.
+start_playwright_mcp() {
+  ( cd /tmp && setsid playwright-mcp --headless --isolated \
+      --host 0.0.0.0 --port ${PW_MCP_PORT} \
+      --cdp-endpoint http://127.0.0.1:${CDP_PORT} </dev/null
+  ) > /tmp/workspace-playwright-mcp.log 2>&1 &
+  disown
+
+  ( wait_for playwright-mcp /tmp/pw-mcp-up "curl -s -m 2 -o /dev/null http://127.0.0.1:${PW_MCP_PORT}/" \
+      && printf '%s' "${PW_MCP_PORT}" > /tmp/pw-mcp-port ) &
+  disown
+}
+
 start_preview() {
   ( setsid Xvfb :99 -screen 0 1280x720x24 -nolisten tcp </dev/null ) > /tmp/workspace-xvfb.log 2>&1 &
   disown
@@ -171,6 +189,7 @@ run_background() {
   touch /tmp/prebake-done
   log "workspace ready at $dir"
   start_browser
+  start_playwright_mcp
   start_preview
   start_code_server "$dir"
 }

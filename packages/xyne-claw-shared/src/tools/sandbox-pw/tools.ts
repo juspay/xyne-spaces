@@ -6,7 +6,7 @@
  * existing sandbox subagent's palette (see SUBAGENT_DEFINITIONS in
  * subagents/definitions.ts and the buildSubagentTools logic in
  * xyne-claw/src/subagent-tools.ts). At execute() time the tool resolves
- * the per-conversation MCP child (xyne-claw-shared/src/tools/sandbox-pw/client.ts)
+ * the per-conversation MCP client (xyne-claw-shared/src/tools/sandbox-pw/client.ts)
  * and forwards the call.
  *
  * The tool catalog is hardcoded against @playwright/mcp's public surface.
@@ -18,23 +18,20 @@
  * version upgrades.
  */
 
-import { readFile } from "node:fs/promises";
-import path from "node:path";
-
 import type { ToolDefinition } from "../types.js";
 import { getOrSpawnSandboxPwClient, evictSandboxPwClient } from "./client.js";
-import { buildSandboxStoreKey, sandboxConversationIdFromMeta } from "../sandbox/tools.js";
+import { buildSandboxStoreKey, getSandboxSession, sandboxConversationIdFromMeta } from "../sandbox/tools.js";
 
 import { createLogger } from "../../logger.js";
 const log = createLogger("tools");
 
 // playwright-mcp writes screenshots / page snapshots into a `.playwright-mcp/`
-// directory inside its cwd (we spawn it with cwd=/tmp). The MCP response is
-// markdown text that references the file by relative path, NOT an inline
-// image content block. To surface the screenshot to the LLM/user, we
-// detect those references in the response, read the file from claw's
-// filesystem, and append it as an ATTACHMENT marker (which xyne-claw
-// recognizes and propagates to the user as an attachment).
+// directory inside its cwd (the sandbox entrypoint starts it in /tmp). The MCP
+// response is markdown text that references the file by relative path, NOT an
+// inline image content block. To surface the screenshot to the LLM/user, we
+// detect those references in the response, read the file from the sandbox,
+// and append it as an ATTACHMENT marker (which xyne-claw recognizes and
+// propagates to the user as an attachment).
 const PLAYWRIGHT_MCP_CWD = "/tmp";
 const ATTACHMENT_RE = /\.playwright-mcp\/([A-Za-z0-9._-]+\.(?:png|jpg|jpeg|gif|webp|pdf))/g;
 const MIME_BY_EXT: Record<string, string> = {
@@ -42,7 +39,10 @@ const MIME_BY_EXT: Record<string, string> = {
   gif: "image/gif", webp: "image/webp", pdf: "application/pdf",
 };
 
-async function inlinePlaywrightAttachments(text: string): Promise<string> {
+async function inlinePlaywrightAttachments(
+  text: string,
+  readSandboxFile: (absolutePath: string) => Promise<Buffer>,
+): Promise<string> {
   const matches = new Set<string>();
   for (const m of text.matchAll(ATTACHMENT_RE)) {
     if (m[1]) matches.add(m[1]);
@@ -61,7 +61,7 @@ async function inlinePlaywrightAttachments(text: string): Promise<string> {
   const failures: string[] = [];
   for (const file of matches) {
     try {
-      const buf = await readFile(path.join(PLAYWRIGHT_MCP_CWD, ".playwright-mcp", file));
+      const buf = await readSandboxFile(`${PLAYWRIGHT_MCP_CWD}/.playwright-mcp/${file}`);
       const ext = (file.split(".").pop() ?? "png").toLowerCase();
       const mime = MIME_BY_EXT[ext] ?? "application/octet-stream";
       chosen = { file, base64: buf.toString("base64"), mime };
@@ -74,10 +74,9 @@ async function inlinePlaywrightAttachments(text: string): Promise<string> {
     }
   }
   if (!chosen) {
-    // None of the referenced files were readable from claw's filesystem. This
-    // happens when the file lives in the sandbox VM only (different fs mount)
-    // or playwright-mcp cleaned it up before we got there. The text result
-    // still flows through; only the inline image bytes are lost.
+    // None of the referenced files were readable from the sandbox (the sandbox
+    // was replaced, or playwright-mcp cleaned it up before we got there). The
+    // text result still flows through; only the inline image bytes are lost.
     log.info(
       `[sandbox-pw] no inline attachment for ${matches.size} referenced file(s) ` +
       `(text still returned). Files: [${[...matches].join(", ")}]. Read failures: [${failures.join(" | ")}]`,
@@ -91,7 +90,7 @@ async function inlinePlaywrightAttachments(text: string): Promise<string> {
     const escaped = file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     rewritten = rewritten.replace(
       new RegExp(`\\[([^\\]]*)\\]\\(\\.playwright-mcp/${escaped}\\)`, "g"),
-      `$1 (auto-attached as ${file} — already delivered to user; do NOT cat/cp/ls this path inside the sandbox, the file lives in claw's filesystem only)`,
+      `$1 (auto-attached as ${file} — already delivered to user; do NOT cat/cp/ls this path inside the sandbox)`,
     );
     rewritten = rewritten.replace(
       new RegExp(`\\.playwright-mcp/${escaped}`, "g"),
@@ -259,6 +258,7 @@ const STALE_PATTERNS = [
   /ECONNREFUSED/i,
   /ECONNRESET/i,
   /HTTP request failed/i,
+  /Streamable HTTP error/i, // e.g. the sandbox's playwright-mcp restarted and forgot our MCP session
   /Target page, context or browser has been closed/i,
 ];
 
@@ -348,14 +348,18 @@ function makeSandboxPwTool(spec: PwToolSpec): ToolDefinition {
         // playwright-mcp doesn't return image content blocks for screenshot
         // tools — it writes the file to .playwright-mcp/ in its cwd and
         // references it from a markdown link in the text response. We read
-        // those files from claw's filesystem (cwd=/tmp from client.ts) and
-        // inline them as ATTACHMENT so the user sees the actual image.
-        return await inlinePlaywrightAttachments(text);
+        // those files from the sandbox and inline them as ATTACHMENT so the
+        // user sees the actual image.
+        return await inlinePlaywrightAttachments(text, async (absolutePath) => {
+          const session = getSandboxSession(storeKey);
+          if (!session) throw new Error("sandbox session gone");
+          return session.files.read(absolutePath);
+        });
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         if (STALE_PATTERNS.some((re) => re.test(msg))) {
           evictSandboxPwClient(storeKey);
-          return `Error: sandbox-pw client died (${msg}). Re-run sandbox-repo-setup if the sandbox was replaced; otherwise retry this tool to respawn the MCP child.`;
+          return `Error: sandbox-pw client died (${msg}). Re-run sandbox-repo-setup if the sandbox was replaced; otherwise retry this tool to reconnect.`;
         }
         return `Error: ${msg}`;
       }

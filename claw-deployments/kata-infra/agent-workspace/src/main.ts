@@ -124,11 +124,14 @@ app.get("/services", async (_request, response) => {
   }
   const [
     cdpUp, cdpPort,
+    pwMcpUp, pwMcpPort,
     servicesUp, backendUp, dashboardUp,
     prebakeDone,
   ] = await Promise.all([
     read("/tmp/cdp-up"),         // marker; content irrelevant
     read("/tmp/cdp-port"),       // forwarder port (default 9223)
+    read("/tmp/pw-mcp-up"),      // marker; content irrelevant
+    read("/tmp/pw-mcp-port"),    // playwright-mcp HTTP port (default 8931)
     read("/tmp/services-up"),    // postgres :5433, redis :6379, zero :4848
     read("/tmp/backend-up"),     // backend :3001
     read("/tmp/dashboard-up"),   // dashboard :5173
@@ -140,6 +143,7 @@ app.get("/services", async (_request, response) => {
     backend:     { up: backendUp   !== null, port: 3001 },
     dashboard:   { up: dashboardUp !== null, port: 5173 },
     cdp:         { up: cdpUp       !== null, port: cdpPort ? Number(cdpPort) : null },
+    playwrightMcp: { up: cdpUp !== null && pwMcpUp !== null, port: pwMcpPort ? Number(pwMcpPort) : null },
   });
 });
 

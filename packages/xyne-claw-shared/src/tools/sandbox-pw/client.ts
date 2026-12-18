@@ -1,6 +1,6 @@
 /**
- * Per-conversation cache of @playwright/mcp children that drive a
- * chromium-CDP running inside the user's sandbox.
+ * Per-conversation cache of MCP clients for the @playwright/mcp server that
+ * runs inside the user's sandbox, next to the chromium it drives.
  *
  * Architecture:
  *
@@ -8,24 +8,18 @@
  *     │
  *     ├─ getOrSpawnSandboxPwClient(storeKey, ctx) — discovers session.id
  *     │   via getSandboxSession(storeKey), then via session.request('/services')
- *     │   learns the CDP port (9223 — TCP-forwarder bound on the sandbox pod's
- *     │   public IP, forwards loopback chromium :9222).
+ *     │   learns the playwright-mcp port (8931; the sandbox entrypoint starts
+ *     │   it against loopback chromium :9222).
  *     │
- *     ├─ spawn `playwright-mcp --headless --isolated
- *     │       --cdp-endpoint http://<router>:8080
- *     │       --cdp-header "X-Sandbox-ID: <id>"
- *     │       --cdp-header "X-Sandbox-Namespace: <ns>"
- *     │       --cdp-header "X-Sandbox-Port: 9223"`
- *     │   over StdioClientTransport. playwright-mcp in turn dials the
- *     │   sandbox-router-test (WS-capable fork) which forwards CDP/WS to
- *     │   chromium running inside the user's sandbox pod.
- *     │
- *     └─ MCP RPC over the spawned child's stdio.
+ *     └─ MCP over streamable HTTP: POST/GET/DELETE <router>/mcp with
+ *         X-Sandbox-ID / X-Sandbox-Namespace / X-Sandbox-Port: 8931. The
+ *         sandbox-router forwards to the sandbox pod. Nothing browser-related
+ *         runs in the xyne-claw pod.
  *
  * Cache keyed by storeKey (`<userId>_<conversationId>_<agentSlug>`). On stale-session
- * detection (cached.sessionId !== current session.id), we evict + respawn.
+ * detection (cached.sessionId !== current session.id), we evict + reconnect.
  *
- * Process exit: SIGTERM/SIGINT cleanup kills every cached child. We
+ * Process exit: SIGTERM/SIGINT cleanup closes every cached client. We
  * deliberately do NOT register `uncaughtException`/`unhandledRejection`
  * handlers — the kata-sdk's earlier mistake of doing that destroyed every
  * live SandboxClaim on any unrelated rejection (e.g. a worktree git fetch),
@@ -33,7 +27,7 @@
  */
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
 import { getSandboxSession } from "../sandbox/tools.js";
 
@@ -42,9 +36,8 @@ const log = createLogger("client");
 
 interface SandboxPwCacheEntry {
   client: Client;
-  transport: StdioClientTransport;
+  transport: StreamableHTTPClientTransport;
   sessionId: string;
-  cdpPort: number;
   lastUsedAt: number;
 }
 
@@ -62,7 +55,7 @@ function startIdleSweeperOnce(): void {
     const cutoff = Date.now() - IDLE_TTL_MS;
     for (const [storeKey, entry] of CACHE) {
       if (entry.lastUsedAt < cutoff) {
-        log.info(`[sandbox-pw:${entry.sessionId.slice(0, 8)}] closing idle playwright-mcp for ${storeKey}`);
+        log.info(`[sandbox-pw:${entry.sessionId.slice(0, 8)}] closing idle playwright-mcp client for ${storeKey}`);
         evict(storeKey);
       }
     }
@@ -97,10 +90,10 @@ export type SandboxPwClientResult =
   | { ok: false; error: string };
 
 /**
- * Discover the CDP port via the sandbox's `/services` endpoint and spawn
- * (or return cached) an `@playwright/mcp` child wired to it through the
- * sandbox-router. Idempotent per storeKey; respawns if the underlying
- * sandbox session has changed.
+ * Discover the playwright-mcp port via the sandbox's `/services` endpoint and
+ * connect (or return the cached) MCP client to it through the sandbox-router.
+ * Idempotent per storeKey; reconnects if the underlying sandbox session has
+ * changed.
  */
 export async function getOrSpawnSandboxPwClient(
   storeKey: string,
@@ -132,24 +125,24 @@ async function spawnSandboxPwClient(
     return { ok: true, client: cached.client, sessionId: session.id };
   }
   if (cached) {
-    // Session changed — respawn against the new sandbox pod.
+    // Session changed — reconnect to the new sandbox pod.
     evict(storeKey);
   }
 
-  // Discover the CDP port via the kata-sdk's /services route.
-  let cdpPort: number;
+  // Discover the playwright-mcp port via the kata-sdk's /services route.
+  let mcpPort: number;
   try {
     const resp = await session.request("/services", { method: "GET" });
     if (!resp.ok) {
       return { ok: false, error: `/services returned HTTP ${resp.status}` };
     }
     const services = (await resp.json()) as {
-      cdp?: { up?: boolean; port?: number | null };
+      playwrightMcp?: { up?: boolean; port?: number | null };
     };
-    if (!services.cdp?.up || !services.cdp.port) {
-      return { ok: false, error: "chromium-CDP not yet ready in this sandbox; retry in ~10s" };
+    if (!services.playwrightMcp?.up || !services.playwrightMcp.port) {
+      return { ok: false, error: "browser not yet ready in this sandbox; retry in ~10s" };
     }
-    cdpPort = services.cdp.port;
+    mcpPort = services.playwrightMcp.port;
   } catch (err) {
     return {
       ok: false,
@@ -157,28 +150,16 @@ async function spawnSandboxPwClient(
     };
   }
 
-  // Spawn @playwright/mcp wired to the sandbox-router. The playwright-mcp
-  // bin is pre-installed globally in the xyne-claw image (see Dockerfile).
-  const args = [
-    "--headless",
-    "--isolated",
-    "--cdp-endpoint", routerUrl,
-    "--cdp-header", `X-Sandbox-ID: ${session.id}`,
-    "--cdp-header", `X-Sandbox-Namespace: ${session.namespace}`,
-    "--cdp-header", `X-Sandbox-Port: ${cdpPort}`,
-  ];
-
-  const transport = new StdioClientTransport({
-    command: "playwright-mcp",
-    args,
-    // playwright-mcp creates a `.playwright-mcp` state dir in cwd; spawning
-    // from /app/xyne-claw fails with EACCES. /tmp is always writable.
-    cwd: "/tmp",
-  });
-  // Surface the child's stderr so MCP-side errors aren't silent.
-  transport.stderr?.on("data", (chunk: Buffer) => {
-    const line = chunk.toString("utf8").trimEnd();
-    if (line) log.warn(`[sandbox-pw:${session.id.slice(0, 8)}] ${line}`);
+  // The router sends Host: 127.0.0.1:<port> upstream, which playwright-mcp's
+  // host check accepts.
+  const transport = new StreamableHTTPClientTransport(new URL("/mcp", routerUrl), {
+    requestInit: {
+      headers: {
+        "X-Sandbox-ID": session.id,
+        "X-Sandbox-Namespace": session.namespace,
+        "X-Sandbox-Port": String(mcpPort),
+      },
+    },
   });
 
   const client = new Client(
@@ -186,7 +167,7 @@ async function spawnSandboxPwClient(
     { capabilities: {} },
   );
   try {
-    await client.connect(transport);
+    await client.connect(transport as Parameters<typeof client.connect>[0]);
   } catch (err) {
     try { void transport.close(); } catch { /* ignore */ }
     return {
@@ -199,7 +180,6 @@ async function spawnSandboxPwClient(
     client,
     transport,
     sessionId: session.id,
-    cdpPort,
     lastUsedAt: Date.now(),
   });
   return { ok: true, client, sessionId: session.id };

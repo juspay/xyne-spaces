@@ -29,11 +29,8 @@ RUN apt-get update && apt-get install -y \
 # savings. If those tool sets are ever re-enabled, rendering belongs in the
 # SANDBOX image, not here.
 
-# Pre-install @playwright/mcp so per-conversation spawns skip the npx
-# cold-start cost. With a global install we can spawn `mcp-server-playwright`
-# directly in subagent-tools.ts (≈50ms) instead of `npx -y @playwright/mcp`
-# (~5-10s package resolution per call).
-RUN npm install -g @playwright/mcp@latest
+# @playwright/mcp removed 2026-12-19: it runs in the sandbox next to its
+# Chromium, and sandbox-pw talks to it over HTTP through the router.
 
 ENV CHROMIUM_PATH=/usr/bin/chromium
 ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true
