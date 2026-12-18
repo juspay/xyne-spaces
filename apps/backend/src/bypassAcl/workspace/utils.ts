@@ -109,6 +109,52 @@ export function setUserAssignmentOnCall(assignmentStateId: string, onCall: boole
   );
 }
 
+/** The groups a member belongs to. A guest's ACL hides even their own memberships, yet pausing must reach every group they are assigned from. */
+export function findMemberUserGroupIds(userId: string) {
+  return inWorkspace(
+    ['UserGroupMapping'],
+    "reads the member's own group memberships, which a guest's ACL hides",
+    currentWorkspaceScope(),
+    async () => {
+      const mappings = await db.userGroupMapping.findMany({
+        where: { userId },
+        select: { userGroupId: true },
+      });
+      return mappings.map((m) => m.userGroupId);
+    },
+  );
+}
+
+/** The assignment settings of a member's groups, read for a pause or resume. */
+export function findAssignmentGroupSettings(userGroupIds: string[]) {
+  return inWorkspace(
+    ['UserGroup'],
+    "reads the settings of the member's own groups, which a guest's ACL hides",
+    currentWorkspaceScope(),
+    async () =>
+      db.userGroup.findMany({
+        where: { id: { in: userGroupIds } },
+        select: { id: true, workspaceId: true, reassignOnUnavailable: true },
+      }),
+  );
+}
+
+/** Subscribers (isNotified) of these groups, told when a member pauses or resumes. */
+export function findGroupSubscriberIds(userGroupIds: string[]) {
+  return inWorkspace(
+    ['UserGroupMapping'],
+    "finds every subscriber of the member's groups, not only rows the caller can see",
+    currentWorkspaceScope(),
+    async () => {
+      const mappings = await db.userGroupMapping.findMany({
+        where: { userGroupId: { in: userGroupIds }, isNotified: true },
+        select: { userId: true },
+      });
+      return [...new Set(mappings.map((m) => m.userId))];
+    },
+  );
+}
+
 /** Existing workload rows of these users on the board's group. */
 export function findWorkloadMappingsForUsers(userGroupId: string, boardId: string, userIds: string[]) {
   return inWorkspace(

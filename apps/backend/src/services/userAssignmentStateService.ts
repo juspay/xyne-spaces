@@ -9,6 +9,11 @@ import { notificationService } from '@/services/notificationService';
 import { ActivityClassification } from '@xyne/shared';
 import { v4 as uuidv4 } from 'uuid';
 import type { UpdateUserPresenceInput } from '@/types/database';
+import {
+  findAssignmentGroupSettings,
+  findGroupSubscriberIds,
+  findMemberUserGroupIds,
+} from '@/bypassAcl/workspace/utils';
 
 export class UserAssignmentStateService {
   private readonly prisma = DatabaseClient.getInstance();
@@ -19,11 +24,7 @@ export class UserAssignmentStateService {
    */
   async getUserGroupIds(userId: string): Promise<string[]> {
     try {
-      const mappings = await this.prisma.userGroupMapping.findMany({
-        where: { userId },
-        select: { userGroupId: true },
-      });
-      return mappings.map((m) => m.userGroupId);
+      return await findMemberUserGroupIds(userId);
     } catch (error) {
       logger.error(`❌ [ASSIGNMENT-STATE] Error getting user group IDs:`, error);
       throw error;
@@ -107,10 +108,7 @@ export class UserAssignmentStateService {
       // configuration permits it.
       let reassignGroups: { id: string }[] = [];
       if (reassignExistingTickets) {
-        const candidateGroups = await this.prisma.userGroup.findMany({
-          where: { id: { in: userGroupIds } },
-          select: { id: true, reassignOnUnavailable: true },
-        });
+        const candidateGroups = await findAssignmentGroupSettings(userGroupIds);
         reassignGroups = candidateGroups.filter(
           (group) => (group.reassignOnUnavailable ?? false) === true
         );
@@ -241,10 +239,7 @@ export class UserAssignmentStateService {
       // background worker with no ambient tenant context, so getContextOrNull()
       // would be null here (and a user can belong to groups in different
       // workspaces, so a single ambient workspaceId would be wrong anyway).
-      const groups = await this.prisma.userGroup.findMany({
-        where: { id: { in: userGroupIds } },
-        select: { id: true, workspaceId: true },
-      });
+      const groups = await findAssignmentGroupSettings(userGroupIds);
       const groupWorkspaceMap = new Map(groups.map(g => [g.id, g.workspaceId]));
 
       // Restore states from Redis backup.
@@ -374,15 +369,7 @@ export class UserAssignmentStateService {
     if (userGroupIds.length === 0) return [];
 
     try {
-      const subscriberMappings = await this.prisma.userGroupMapping.findMany({
-        where: {
-          userGroupId: { in: userGroupIds },
-          isNotified: true,
-        },
-        select: { userId: true },
-      });
-
-      return [...new Set(subscriberMappings.map((m) => m.userId))];
+      return await findGroupSubscriberIds(userGroupIds);
     } catch (error) {
       logger.error(`❌ [ASSIGNMENT-STATE] Error getting subscribers for user groups:`, error);
       return [];
