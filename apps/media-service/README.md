@@ -30,12 +30,13 @@ ten minutes.
 |---|---|---|
 | `MEDIA_TRANSIT_CLIENT_KEY` | required | `<version>:<64 hex>`; its public half is in the encryption service's `PROXY_MEDIA_CLIENT_KEYS` |
 | `MEDIA_TRANSIT_SERVER_KEYS` | required | `<version>:<base64 point>,…`: the encryption service's |
-| `GATEWAY_PUBLIC_KEY` | required | the egress proxy's, which it logs at startup |
+| `GATEWAY_PUBLIC_KEY` | required | the egress proxy's, which it logs at startup, with or without its `<version>:` |
 | `MEDIA_SERVICE_TOKEN` | required | shared with the call agent |
 | `SILERO_MODEL_PATH` | set in the image | Silero VAD v6.2 |
+| `SECRETS_KMS_KEY_NAME` | none | on the cluster: the KMS key of the two secrets (the client key and the token), each a file of ciphertext in `/etc/secrets/kms` |
 | `LISTEN_ADDR` | `0.0.0.0:8090` | |
 
-Network: the call agent in, nothing out.
+Network: the call agent in; out, only KMS and the metadata server, at startup.
 
 ```
 cargo test   # with --include-ignored: real speech through lost connections (src/track/tests.rs)

@@ -43,9 +43,11 @@ LiveKit ── encrypted audio ──► call-agent-backend ── encrypted cap
 | `TRANSCRIPTION_BUCKET_NAME` | required | written with the pod's Google identity |
 | `STORAGE_EMULATOR_HOST` | none | local only |
 | `MAX_CALLS` | `200` | calls per pod; beyond it the pod reports itself full |
+| `SECRETS_KMS_KEY_NAME` | none | on the cluster: the KMS key of the secrets (the API keys and the token above), each a file of ciphertext in `/etc/secrets/kms` |
 | `PORT` | `8080` | `/health`: 200 only while registered with LiveKit |
 
-Network out: LiveKit, the four services above, GCS and the metadata server.
+Network out: LiveKit (through `HTTPS_PROXY` where one is set; its media over UDP), the four services
+above, GCS, KMS and the metadata server.
 
 ```
 go vet ./... && go test ./...

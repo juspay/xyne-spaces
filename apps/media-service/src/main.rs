@@ -5,6 +5,7 @@
 
 mod audio;
 mod crypto;
+mod secrets;
 mod speech;
 mod track;
 mod vad;
@@ -51,7 +52,7 @@ fn main() -> Result<()> {
         .with_env_filter(filter.unwrap_or_else(|_| "info,ort=warn".into()))
         .init();
     let transit = Transit::parse(
-        &env("MEDIA_TRANSIT_CLIENT_KEY")?,
+        &secrets::read("MEDIA_TRANSIT_CLIENT_KEY")?,
         &env("MEDIA_TRANSIT_SERVER_KEYS")?,
     )?;
     let cores = std::thread::available_parallelism()?.get();
@@ -63,7 +64,7 @@ fn main() -> Result<()> {
             .time_to_idle(Duration::from_secs(5 * 60))
             .build(),
         silero_model: env("SILERO_MODEL_PATH")?,
-        token: env("MEDIA_SERVICE_TOKEN")?,
+        token: secrets::read("MEDIA_SERVICE_TOKEN")?,
         places: Arc::new(Semaphore::new(cores * TRACKS_PER_CORE)),
     });
     Silero::load(&app.silero_model)?; // fail at startup, not on the first call

@@ -51,7 +51,7 @@ impl Transit {
 
     /// The key shared with the egress gateway, which is the client of the pair.
     pub fn gateway_key(&self, gateway: &str) -> Result<[u8; 32]> {
-        let gateway = unb64(gateway)?;
+        let gateway = unb64(gateway.trim().rsplit(':').next().unwrap_or_default())?;
         self.agree(&gateway, &[&gateway, &self.point()])
     }
 

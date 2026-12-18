@@ -33,6 +33,10 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	if err := loadSecrets(ctx, "/etc/secrets/kms"); err != nil {
+		slog.Error("secrets_failed", "error", err)
+		os.Exit(1)
+	}
 	// The pod's identity, or STORAGE_EMULATOR_HOST, which answers the JSON reads only.
 	gcs, err := storage.NewClient(ctx, storage.WithJSONReads())
 	if err != nil {
