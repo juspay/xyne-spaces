@@ -3,6 +3,7 @@ import { api } from '@xyne/spec';
 import { slackError } from '@/apps/platform-adapters/slack/access';
 import { config } from '@/config/env';
 import { group, implement } from '@/framework/api';
+import { testDeskControllers } from '@/controllers/testDeskController';
 import { analyticsWorkspace, resourceAccess, routeAcl, workspaceAdmin } from '@/framework/dashboardAccess';
 import {
   activateInstalledPermissions,
@@ -1569,10 +1570,11 @@ export const routes = implement(api, {
       dlMemberSyncInit,
     },
   },
-  test: group({ enabled: () => config.isTestEnv || (config.enableDevAuth && config.env === 'development') }, {
+  test: group({ enabled: () => config.testRoutesEnabled }, {
     login: testAuthController.testLogin,
     logout: testAuthController.testLogout,
     channelParticipants: testFixturesController.addChannelParticipants,
+    desk: testDeskControllers,
   }),
   auth: {
     login: authV2Controller.initiateLogin,

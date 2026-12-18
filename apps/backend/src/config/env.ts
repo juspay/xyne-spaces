@@ -123,6 +123,13 @@ const envSchema = Joi.object({
   X_AUTHORIZE_URL: Joi.string().uri().allow('').default(''),
 
   DESK_TICKET_DEBUG: Joi.boolean().default(false),
+  // Mock Desk mail provider for local/CI automation only. Never enable in a
+  // horizontally scaled or public-facing deployment (state is process-local).
+  DESK_MOCK_DEFAULT_EMAIL_DOMAIN: Joi.string().default('desk-mock.xyne.test'),
+  // Per-channel ceiling on mock inbound mail injection. Validated here rather
+  // than read raw from process.env so a typo fails startup instead of silently
+  // falling back to the default.
+  MOCK_DESK_INCOMING_EMAIL_LIMIT: Joi.number().integer().positive().default(120),
   ENABLE_EMAIL_CLASSIFICATION_WORKER: Joi.boolean().default(false),
   // One switch for the whole feature, read by both processes: the API gates
   // its producer on it, the worker gates its drain loop on it. A separate
@@ -1110,6 +1117,8 @@ export const config = {
   X_API_BASE: envVars.X_API_BASE as string,
   X_AUTHORIZE_URL: envVars.X_AUTHORIZE_URL as string,
   deskTicketDebug: envVars.DESK_TICKET_DEBUG as boolean,
+  deskMockDefaultEmailDomain: envVars.DESK_MOCK_DEFAULT_EMAIL_DOMAIN as string,
+  mockDeskIncomingEmailLimit: envVars.MOCK_DESK_INCOMING_EMAIL_LIMIT as number,
   enableEmailClassificationWorker: envVars.ENABLE_EMAIL_CLASSIFICATION_WORKER,
   // Radar execution engine. Two switches: enqueue on message insert, and run
   // the drain worker. A gated window always goes to the parser and a valid
@@ -1731,6 +1740,12 @@ export const config = {
   deepResearchBaseUrl: envVars.DEEP_RESEARCH_BASE_URL as string,
   // ── Formerly read straight from process.env ──
   enableDevAuth: envVars.ENABLE_DEV_AUTH as boolean,
+  /**
+   * The test-only API (/api/test/*: test login, fixtures, the mock Desk) is on: in tests, or with
+   * dev auth in development. Never in production.
+   */
+  testRoutesEnabled:
+    envVars.NODE_ENV === 'test' || (envVars.ENABLE_DEV_AUTH === true && envVars.NODE_ENV === 'development'),
   enableOrgCreation: envVars.ENABLE_ORG_CREATION as boolean,
   allowedRedirectOrigins: envVars.ALLOWED_REDIRECT_ORIGINS as string,
   defaultAdminEmail: envVars.DEFAULT_ADMIN_EMAIL as string,
