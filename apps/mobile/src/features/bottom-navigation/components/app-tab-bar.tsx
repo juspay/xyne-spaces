@@ -13,7 +13,8 @@ import { ChevronsIcon } from '../icons';
 
 import { SPACES_INITIAL_TAB } from '@/src/navigation/routes';
 
-import { entryHref, tabEntries, tabEntryForRoute } from '../model/catalog';
+import { entryHref, tabEntries, tabEntryForRoute, tabRouteOf } from '../model/catalog';
+import { useFlagSnapshot } from '@/src/flags';
 import { shouldLeaveHiddenTab } from '../model/hidden-tab-redirect';
 import { tabLayout$ } from '../state/layout-store';
 import { MIN_VISIBLE_TABS } from '../model/layout';
@@ -38,6 +39,7 @@ export enum TabScreens {
   MorningBrief = 'morning-brief',
   Bookmarks = 'bookmarks',
   DraftsSent = 'drafts-sent',
+  Recordings = 'recordings',
   XyneDesks = 'xyne-desks',
 }
 
@@ -86,6 +88,12 @@ export function AppTabBar({
   const visible = useValue(tabLayout$.visible);
   const menuItems = useMemo(() => tabEntries(visible), [visible]);
   const pillEntries = useMemo(() => menuItems.slice(0, MIN_VISIBLE_TABS), [menuItems]);
+  // A destination can be a tab screen only while its flag is on.
+  const flags = useFlagSnapshot();
+  const pillRoutes = useMemo(
+    () => pillEntries.map(entry => tabRouteOf(entry, flags)),
+    [flags, pillEntries],
+  );
 
   const icons = useMemo(
     () => [...pillEntries.map(entry => entry.icon), MENU_TRIGGER_ICON],
@@ -96,10 +104,7 @@ export function AppTabBar({
    * Memoised because it reaches a worklet: a new array each render would
    * rebuild `commitTab`, and with it the pill's gestures, mid-touch.
    */
-  const pillSwitchesTab = useMemo(
-    () => pillEntries.map(entry => entry.routeName !== undefined),
-    [pillEntries],
-  );
+  const pillSwitchesTab = useMemo(() => pillRoutes.map(route => route !== undefined), [pillRoutes]);
 
   const labels = useMemo(
     () => [...pillEntries.map(entry => entry.label), 'More destinations'],
@@ -112,8 +117,8 @@ export function AppTabBar({
    * would cost startup memory for nothing.
    */
   const preloadedRoutes = useMemo(
-    () => pillEntries.flatMap(entry => (entry.routeName ? [entry.routeName as string] : [])),
-    [pillEntries],
+    () => pillRoutes.flatMap(route => (route ? [route as string] : [])),
+    [pillRoutes],
   );
   usePreloadTabs(navigation, preloadedRoutes);
 
@@ -137,7 +142,7 @@ export function AppTabBar({
     return labels;
   }, [counts, menuItems]);
 
-  const activeEntry = tabEntryForRoute(routeName);
+  const activeEntry = tabEntryForRoute(routeName, flags);
   const pillIndex = activeEntry ? pillEntries.findIndex(entry => entry.id === activeEntry.id) : -1;
 
   const handleMenuSelect = useCallback(
@@ -151,23 +156,24 @@ export function AppTabBar({
     (index: number) => {
       const entry = pillEntries[index];
       if (!entry) return;
+      const route = pillRoutes[index];
 
       // Not every destination is a tab screen — Canvas, Recordings and Report
       // issue live in the stack — and any of them can be dragged into a pill.
       // Those get pushed; only a real tab route can be switched to.
-      if (!entry.routeName) {
+      if (!route) {
         const href = entryHref(entry);
         if (href !== null) router.push(href);
         return;
       }
 
-      if (routeNameRef.current === entry.routeName) return;
+      if (routeNameRef.current === route) return;
       // T0 of the switch. `useReportTabReady` on the destination closes it, and
       // without this the pair never opens and nothing is logged.
-      beginTabTransition(routeNameRef.current, entry.routeName);
-      navigation.navigate(entry.routeName);
+      beginTabTransition(routeNameRef.current, route);
+      navigation.navigate(route);
     },
-    [navigation, pillEntries, router],
+    [navigation, pillEntries, pillRoutes, router],
   );
 
   /**
@@ -203,9 +209,9 @@ export function AppTabBar({
     });
     if (!shouldLeave) return;
 
-    const fallback = pillEntries[0]?.routeName;
+    const fallback = pillRoutes[0];
     if (fallback) navigation.navigate(fallback);
-  }, [activeEntry?.id, navigation, pillEntries, routeName, visible]);
+  }, [activeEntry?.id, navigation, pillRoutes, routeName, visible]);
 
   /** Xyne AI is a pushed screen, as from the classic header's Ask AI button. */
   const handleAskAi = useCallback(() => {

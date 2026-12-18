@@ -12,6 +12,10 @@ const FULL_SCREEN_ROUTES = new Set([
   'quick-look',
 ]);
 
+/** Whether these segments are a screen that covers the whole window, under no top bar. */
+export const isOnFullScreenRoute = (segments: readonly string[]): boolean =>
+  segments.some(segment => FULL_SCREEN_ROUTES.has(segment));
+
 export const CALL_BAR_HEIGHT = 56;
 export const CALL_BAR_GAP = 8;
 
@@ -54,7 +58,5 @@ export function useIsCallBarVisible(): CallBarVisibility {
     return () => clearTimeout(timeout);
   }, [rawCallActive, isCallActive]);
 
-  const isOnFullScreenRoute = segments.some(segment => FULL_SCREEN_ROUTES.has(segment));
-
-  return { isVisible: isCallActive && !isOnFullScreenRoute, isCallActive };
+  return { isVisible: isCallActive && !isOnFullScreenRoute(segments), isCallActive };
 }

@@ -7,9 +7,9 @@ import { showMessageToast } from '@/src/utils/toast';
 import { currentCallConversation } from '@/src/utils/currentCallConversation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { router } from 'expo-router';
-import { requestRecordingPermissionsAsync } from 'expo-audio';
 import { useChannel } from '@/src/hooks/useChannels';
-import { useRecordingStore, sendRecordingAction } from '@/src/hooks/useRecordingStore';
+import { useRecordingStore } from '@/src/hooks/useRecordingStore';
+import { startRecordingGuarded } from '@/src/features/recordings/use-recording-session';
 import { getRecordingState } from '@/src/stores/recordingStore';
 import { roomActor } from '@/src/machines/roomMachine';
 import { Alert } from 'react-native';
@@ -114,23 +114,20 @@ export function useThreadHeaderOverflow(
     }
     requestingMic.current = true;
     try {
-      const permission = await requestRecordingPermissionsAsync();
-      if (!permission.granted) {
+      const blocked = await startRecordingGuarded({ channelId, conversationId: threadId });
+      if (blocked === 'mic-denied') {
         Alert.alert(
           'Microphone access needed',
           'Allow microphone access in Settings to take notes.',
         );
         return;
       }
-      const status = getRecordingState().status;
-      // Permission prompts yield control; another recording or call may have started.
-      if ((status !== 'idle' && status !== 'error') || !roomActor.getSnapshot().matches('idle')) {
+      if (blocked === 'busy') {
         Alert.alert('Recording unavailable', 'Please finish your current call or recording first.');
         return;
       }
+      // Read by the status effect, which runs only after this render's commit.
       startedRecording.current = true;
-      sendRecordingAction({ type: 'clearTranscripts' });
-      sendRecordingAction({ type: 'startRecording', channelId, conversationId: threadId });
     } catch (error) {
       Alert.alert(
         'Could not start recording',

@@ -14,6 +14,7 @@ import {
   dayMonthYearOf,
   formatShortRelative,
 } from '@/src/features/conversation/model/message-time';
+import { groupByDay, type DaySection } from '@/src/features/conversation/model/day-sections';
 import { queries } from '@/src/zero/queries';
 import { decodeEntitySet, stripHtmlTags } from '@/src/utils/htmlText';
 
@@ -254,27 +255,7 @@ export const groupScheduled = (
 export const groupSent = (
   rows: readonly SentMessageRow[],
   now: number,
-): { key: string; label: string; items: SentMessageRow[] }[] => {
-  const sections: { key: string; label: string; items: SentMessageRow[] }[] = [];
-  for (const row of rows) {
-    const key = format(row.createdAt, 'yyyy-MM-dd');
-    const last = sections[sections.length - 1];
-    if (last?.key === key) {
-      last.items.push(row);
-      continue;
-    }
-    sections.push({ key, label: sentDayLabel(row.createdAt, now), items: [row] });
-  }
-  return sections;
-};
-
-/** "Today", "Yesterday", then "Mon 14 Dec", with its year once it is not this year's. */
-export const sentDayLabel = (sentAt: number, now: number): string => {
-  const days = differenceInCalendarDays(now, sentAt);
-  if (days <= 0) return 'Today';
-  if (days === 1) return 'Yesterday';
-  return `${format(sentAt, 'EEE')} ${dayMonthYearOf(new Date(sentAt), new Date(now))}`;
-};
+): DaySection<SentMessageRow>[] => groupByDay(rows, row => row.createdAt, now);
 
 /** A draft's last edit: "Edited 2h ago" today, "Edited Tue" this week, then "Edited 9 Dec". */
 export const editedLabel = (updatedAt: number, now: number): string => {

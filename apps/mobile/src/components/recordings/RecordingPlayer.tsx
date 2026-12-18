@@ -6,8 +6,18 @@
 // playback never stops and there is no position to sync.
 // ---------------------------------------------------------------------------
 
-import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, PanResponder, Platform, Pressable, Text, View } from 'react-native';
+import { type ReactElement, useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  PanResponder,
+  Platform,
+  Pressable,
+  Text,
+  View,
+  type GestureResponderHandlers,
+  type LayoutChangeEvent,
+  type ViewProps,
+} from 'react-native';
 import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { useEvent, useEventListener } from 'expo';
 import { useVideoPlayer, VideoView } from 'expo-video';
@@ -26,15 +36,48 @@ interface RecordingPlayerProps {
   recordingType?: RecordingType | null | undefined;
 }
 
+/** One recording's playback, whichever backend plays it. */
+export type RecordingPlayback = {
+  status: 'loading' | 'ready' | 'error';
+  isPlaying: boolean;
+  positionMs: number;
+  durationMs: number;
+  playPause: () => void;
+  seek: (ms: number) => void | Promise<void>;
+  setRate: (rate: number) => void;
+  /** Present only for recordings with a video track. */
+  video?: { surface: ReactElement; onFullscreen: () => void } | undefined;
+};
+
 export function RecordingPlayer({ uri, recordingType }: RecordingPlayerProps): ReactElement {
-  return recordingType && recordingType !== 'AUDIO_ONLY' ? (
-    <VideoBackedPlayer uri={uri} />
-  ) : (
-    <AudioBackedPlayer uri={uri} />
+  return (
+    <WithRecordingPlayback uri={uri} recordingType={recordingType}>
+      {playback => <PlayerShell playback={playback} />}
+    </WithRecordingPlayback>
   );
 }
 
-function AudioBackedPlayer({ uri }: { uri: string }): ReactElement {
+/** Plays `uri` and hands its playback to `children`, for a player drawn elsewhere. */
+export function WithRecordingPlayback({
+  uri,
+  recordingType,
+  children,
+}: RecordingPlayerProps & {
+  children: (playback: RecordingPlayback) => ReactElement;
+}): ReactElement {
+  return recordingType && recordingType !== 'AUDIO_ONLY' ? (
+    <VideoPlayback uri={uri}>{children}</VideoPlayback>
+  ) : (
+    <AudioPlayback uri={uri}>{children}</AudioPlayback>
+  );
+}
+
+type PlaybackProps = {
+  uri: string;
+  children: (playback: RecordingPlayback) => ReactElement;
+};
+
+function AudioPlayback({ uri, children }: PlaybackProps): ReactElement {
   const player = useAudioPlayer(uri);
   const status = useAudioPlayerStatus(player);
 
@@ -59,20 +102,18 @@ function AudioBackedPlayer({ uri }: { uri: string }): ReactElement {
 
   const handleRate = useCallback((next: number): void => player.setPlaybackRate(next), [player]);
 
-  return (
-    <PlayerShell
-      status={status.error ? 'error' : status.isLoaded ? 'ready' : 'loading'}
-      isPlaying={status.playing}
-      positionMs={status.currentTime * 1000}
-      durationMs={status.duration * 1000}
-      onPlayPause={handlePlayPause}
-      onSeek={handleSeek}
-      onRate={handleRate}
-    />
-  );
+  return children({
+    status: status.error ? 'error' : status.isLoaded ? 'ready' : 'loading',
+    isPlaying: status.playing,
+    positionMs: status.currentTime * 1000,
+    durationMs: status.duration * 1000,
+    playPause: handlePlayPause,
+    seek: handleSeek,
+    setRate: handleRate,
+  });
 }
 
-function VideoBackedPlayer({ uri }: { uri: string }): ReactElement {
+function VideoPlayback({ uri, children }: PlaybackProps): ReactElement {
   const viewRef = useRef<VideoView>(null);
   const player = useVideoPlayer(uri, p => {
     p.loop = false;
@@ -138,69 +179,52 @@ function VideoBackedPlayer({ uri }: { uri: string }): ReactElement {
     [player],
   );
 
-  return (
-    <PlayerShell
-      status={hasError ? 'error' : isReady ? 'ready' : 'loading'}
-      isPlaying={isPlaying}
-      positionMs={currentTime * 1000}
-      durationMs={durationMs}
-      onPlayPause={handlePlayPause}
-      onSeek={handleSeek}
-      onRate={handleRate}
-      video={{
-        onFullscreen: () => void viewRef.current?.enterFullscreen(),
-        surface: (
-          <VideoView
-            ref={viewRef}
-            player={player}
-            style={{ width: '100%', height: '100%' }}
-            contentFit='contain'
-            nativeControls={false}
-            fullscreenOptions={{ enable: true }}
-            {...(Platform.OS === 'android' ? { surfaceType: 'textureView' as const } : {})}
-          />
-        ),
-      }}
-    />
-  );
+  return children({
+    status: hasError ? 'error' : isReady ? 'ready' : 'loading',
+    isPlaying,
+    positionMs: currentTime * 1000,
+    durationMs,
+    playPause: handlePlayPause,
+    seek: handleSeek,
+    setRate: handleRate,
+    video: {
+      onFullscreen: () => void viewRef.current?.enterFullscreen(),
+      surface: (
+        <VideoView
+          ref={viewRef}
+          player={player}
+          style={{ width: '100%', height: '100%' }}
+          contentFit='contain'
+          nativeControls={false}
+          fullscreenOptions={{ enable: true }}
+          {...(Platform.OS === 'android' ? { surfaceType: 'textureView' as const } : {})}
+        />
+      ),
+    },
+  });
 }
 
-// ---------------------------------------------------------------------------
-// PlayerShell — the entire UI, backend-agnostic.
-// ---------------------------------------------------------------------------
-
-interface PlayerShellProps {
-  status: 'loading' | 'ready' | 'error';
-  isPlaying: boolean;
-  positionMs: number;
-  durationMs: number;
-  onPlayPause: () => void;
-  onSeek: (ms: number) => void | Promise<void>;
-  onRate: (rate: number) => void;
-  /** Present only for recordings with a video track. */
-  video?: { surface: ReactElement; onFullscreen: () => void } | undefined;
-}
-
-function PlayerShell({
-  status,
-  isPlaying,
+/**
+ * Drag-to-seek on a track: the position shown follows the finger, then holds
+ * at the drop until the player reports a new position, so it never jumps back.
+ */
+export function useScrubTrack({
   positionMs,
   durationMs,
-  onPlayPause,
+  isLoading,
   onSeek,
-  onRate,
-  video,
-}: PlayerShellProps): ReactElement {
-  const borderColor = useCSSVariable('--color-border') as string;
-  const mutedColor = useCSSVariable('--color-secondary-foreground') as string;
-  const { accentBg, accentFg } = useBubbleAccent();
-
-  const [showVideo, setShowVideo] = useState(true);
+}: {
+  positionMs: number;
+  durationMs: number;
+  isLoading: boolean;
+  onSeek: (ms: number) => void | Promise<void>;
+}): {
+  displayMs: number;
+  progress: number;
+  trackProps: Pick<ViewProps, 'onLayout'> & GestureResponderHandlers;
+} {
   const [scrubMs, setScrubMs] = useState<number | null>(null);
-  const [rate, setRate] = useState(1);
   const trackWidthRef = useRef(0);
-
-  const isLoading = status === 'loading';
 
   const displayMs = scrubMs ?? positionMs;
   const progress = durationMs > 0 ? Math.min(1, Math.max(0, displayMs / durationMs)) || 0 : 0;
@@ -223,8 +247,11 @@ function PlayerShell({
   canScrubRef.current = !isLoading && durationMs > 0;
 
   const grantMsRef = useRef(0);
+  // Read at release: a responder rebuilt mid-drag would lose the gesture.
+  const onSeekRef = useRef(onSeek);
+  onSeekRef.current = onSeek;
 
-  const panResponder = useMemo(() => {
+  const [panResponder] = useState(() => {
     const msFromPx = (px: number): number =>
       (px / (trackWidthRef.current || 1)) * durationMsRef.current;
     const clampMs = (ms: number): number => Math.max(0, Math.min(durationMsRef.current, ms));
@@ -246,18 +273,66 @@ function PlayerShell({
         const target = clampMs(grantMsRef.current + msFromPx(gestureState.dx));
         setScrubMs(target);
         awaitingSeekRef.current = true;
-        void Promise.resolve(onSeek(target)).catch(() => undefined);
+        void Promise.resolve(onSeekRef.current(target)).catch(() => undefined);
       },
       onPanResponderTerminate: () => {
         awaitingSeekRef.current = false;
         setScrubMs(null);
       },
     });
-  }, [onSeek]);
+  });
+
+  return {
+    displayMs,
+    progress,
+    trackProps: {
+      onLayout: (event: LayoutChangeEvent): void => {
+        trackWidthRef.current = event.nativeEvent.layout.width;
+      },
+      ...panResponder.panHandlers,
+    },
+  };
+}
+
+/** The speed after `rate`, round to the first. */
+export const nextPlaybackRate = (rate: number): number => {
+  const index = PLAYBACK_RATES.indexOf(rate as (typeof PLAYBACK_RATES)[number]);
+  return PLAYBACK_RATES[(index + 1) % PLAYBACK_RATES.length] ?? 1;
+};
+
+// ---------------------------------------------------------------------------
+// PlayerShell — the entire UI, backend-agnostic.
+// ---------------------------------------------------------------------------
+
+function PlayerShell({ playback }: { playback: RecordingPlayback }): ReactElement {
+  const {
+    status,
+    isPlaying,
+    positionMs,
+    durationMs,
+    playPause: onPlayPause,
+    seek: onSeek,
+    setRate: onRate,
+    video,
+  } = playback;
+  const borderColor = useCSSVariable('--color-border') as string;
+  const mutedColor = useCSSVariable('--color-secondary-foreground') as string;
+  const { accentBg, accentFg } = useBubbleAccent();
+
+  const [showVideo, setShowVideo] = useState(true);
+  const [rate, setRate] = useState(1);
+
+  const isLoading = status === 'loading';
+
+  const { displayMs, progress, trackProps } = useScrubTrack({
+    positionMs,
+    durationMs,
+    isLoading,
+    onSeek,
+  });
 
   const handleCycleRate = useCallback((): void => {
-    const index = PLAYBACK_RATES.indexOf(rate as (typeof PLAYBACK_RATES)[number]);
-    const next = PLAYBACK_RATES[(index + 1) % PLAYBACK_RATES.length] ?? 1;
+    const next = nextPlaybackRate(rate);
     setRate(next);
     onRate(next);
   }, [onRate, rate]);
@@ -309,13 +384,7 @@ function PlayerShell({
 
         <View className='min-w-0 flex-1 gap-1.5'>
           {/* Track — tall hit area, thin visible line */}
-          <View
-            className='h-8 justify-center'
-            onLayout={e => {
-              trackWidthRef.current = e.nativeEvent.layout.width;
-            }}
-            {...panResponder.panHandlers}
-          >
+          <View className='h-8 justify-center' {...trackProps}>
             <View
               pointerEvents='none'
               className='h-1 w-full rounded-full'

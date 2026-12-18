@@ -37,6 +37,10 @@ import { isFlagOn, useFlagGeneration } from '@/src/flags';
 // Direct paths rather than the conversation barrel, so the shell imports only
 // what it uses.
 import { ThreadShellBoundary } from '@/src/features/conversation/components/thread-shell-boundary';
+import {
+  RecordingBanner,
+  useRecordingBarVisible,
+} from '@/src/features/recordings/components/recording-banner';
 import { useConversationUi } from '@/src/features/conversation/flag';
 
 const DASHBOARD_WEBVIEW_ROUTE_SEGMENTS = new Set(['canvas', 'rca', 'call', 'channel-canvas']);
@@ -91,13 +95,12 @@ function NativeShell(): ReactElement {
   const pathname = usePathname();
   const insets = useSafeAreaInsets();
   const callBarVisibility = useIsCallBarVisible();
+  const hasRecordingBar = useRecordingBarVisible(callBarVisibility.isCallActive);
+  const hasTopBar = callBarVisibility.isCallActive || hasRecordingBar;
 
   const contentInsets = useMemo(
-    () =>
-      callBarVisibility.isCallActive
-        ? { ...insets, top: insets.top + CALL_BAR_HEIGHT + CALL_BAR_GAP }
-        : insets,
-    [insets, callBarVisibility.isCallActive],
+    () => (hasTopBar ? { ...insets, top: insets.top + CALL_BAR_HEIGHT + CALL_BAR_GAP } : insets),
+    [insets, hasTopBar],
   );
   const { channelId, threadId, conversationId, messageId, createdAt } = useLocalSearchParams<{
     channelId?: string;
@@ -181,6 +184,7 @@ function NativeShell(): ReactElement {
                 </Suspense>
               ) : null}
               <OngoingCallBanner />
+              {hasRecordingBar ? <RecordingBanner /> : null}
             </CallBarVisibilityContext.Provider>
             <GuideReturnBar />
             <IncomingCallSync />

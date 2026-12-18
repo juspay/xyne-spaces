@@ -8,6 +8,7 @@ export {
   resetFlags,
   applyFlagChanges,
   useFlagGeneration,
+  useFlagSnapshot,
 } from './flags';
 
 export { FLAGS, FLAG_KEYS, isFlagKey, parentFlag, remountsShell } from './registry';

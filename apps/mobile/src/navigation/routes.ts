@@ -29,6 +29,7 @@ export const TAB_NAMES = [
   'morning-brief',
   'bookmarks',
   'drafts-sent',
+  'recordings',
   'xyne-desks',
 ] as const;
 

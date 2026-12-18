@@ -85,27 +85,34 @@ function StripIcon({
   return <Icon size={ICON_SIZE.sm} color={colorOf(useCSSVariable(cssVar(token)))} />;
 }
 
-/** A strip that says where: the place's icon and name, and a time at the end. */
+/** A strip that says where: the place's icon and name, and a time (or a control) at the end. */
 export function PlaceStrip({
   icon,
   place,
   trailing,
+  iconToken = 'muted',
 }: {
   icon: ComponentType<GlyphProps>;
   place: string;
-  trailing?: string | undefined;
+  trailing?: string | ReactElement | undefined;
+  /** The icon's colour, for a strip that is a heading rather than a place. */
+  iconToken?: SemanticRole;
 }): ReactElement {
   return (
     <View className={CARD_STRIP_CLASS}>
-      <StripIcon icon={icon} token='muted' />
+      <StripIcon icon={icon} token={iconToken} />
       <Text numberOfLines={1} className='flex-1 text-body-sm font-spaces-medium text-spaces-muted'>
         {place}
       </Text>
-      {trailing ? (
-        <Text className='shrink-0 text-body-xs font-spaces-normal text-spaces-muted'>
-          {trailing}
-        </Text>
-      ) : null}
+      {typeof trailing === 'string' ? (
+        trailing ? (
+          <Text className='shrink-0 text-body-xs font-spaces-normal text-spaces-muted'>
+            {trailing}
+          </Text>
+        ) : null
+      ) : (
+        (trailing ?? null)
+      )}
     </View>
   );
 }
