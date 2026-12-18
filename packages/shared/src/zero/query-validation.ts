@@ -23,8 +23,6 @@ export interface EncryptedTableConfig {
   fields: string[];
   enforceClientEncryption: boolean;
   workspaceIds: EncryptedWorkspaceScope;
-  /** JSON columns with the text inside them encrypted. Absent when there is none. */
-  jsonFields?: string[];
 }
 
 /** True when the scope encrypts nothing: `null` or an empty workspace list. */
@@ -72,15 +70,11 @@ export function validateQueryWhereClause(
 
   const tableConfig = encryptedFields[table];
 
-  if (!tableConfig) {
+  if (!tableConfig || tableConfig.fields.length === 0) {
     return;
   }
 
-  // A column with encrypted text inside: ZQL compares the whole column, ciphertext included.
-  const fields = [...tableConfig.fields, ...(tableConfig.jsonFields ?? [])];
-  if (fields.length === 0) {
-    return;
-  }
+  const fields = tableConfig.fields;
 
   function walkCondition(condition: Condition): void {
     if (!condition || typeof condition !== 'object') {

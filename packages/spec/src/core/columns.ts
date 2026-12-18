@@ -1,5 +1,3 @@
-import type { z } from 'zod';
-
 /**
  * Which columns are unreadable: their value is carried as an `UnreadableString`, never read as
  * text. One list per table, used by both maps below, so the Zero side and the Prisma side cannot
@@ -148,23 +146,3 @@ export const UNREADABLE_PRISMA_COLUMNS = {
   UserPresence: userPresence,
 } as const;
 
-/**
- * Per Prisma model, its JSON columns with unreadable text inside, as one object schema: a field per
- * column, the unreadable text marked with unreadableString(), as a request body's is
- * (core/stored-json.ts). Text the schema does not name is unreadable too.
- *
- *   SurfaceNudge: z.object({ actions: z.array(z.object({ id: z.string(), label: unreadableString() })) })
- *
- * The backend handles such text as it does an UNREADABLE_PRISMA_COLUMNS column: from a Json column
- * it comes back as an `UnreadableString` in its place, and one may be written there and not where
- * the schema says plaintext. A String column holding JSON is returned as the string it is, with the
- * text in it still ciphertext. A model that is a Zero table too has the same schema in
- * UNREADABLE_ZERO_JSON_COLUMNS.
- *
- * The text is encrypted at rest once encrypted_field_configs names the column (`jsonFields`). List
- * a column here, and deploy the code that no longer reads its text, before adding it there.
- */
-export const UNREADABLE_PRISMA_JSON_COLUMNS = {} as const satisfies Readonly<Record<string, z.ZodObject>>;
-
-/** UNREADABLE_PRISMA_JSON_COLUMNS for the Zero tables, by table: write a schema once and use it in both. */
-export const UNREADABLE_ZERO_JSON_COLUMNS = {} as const satisfies Readonly<Record<string, z.ZodObject>>;

@@ -35,9 +35,6 @@ export { defineRequestContract, makeUnreadable, sourceFieldNames, derivedNames }
 // Paths into a request body, as REQUEST and MUTATOR manifest rules name them ("a.b.d", "items[].id").
 export { copyAtPath, coversPath, forEachLeaf, formatRequestPath, indexedPath, mapAtPath, mapAtPathAsync, parseRequestPath, requestPathsOf } from './core/request-paths.js';
 export type { RequestFieldPath, RequestPaths } from './core/request-paths.js';
-// The text encrypted inside a JSON column: all but the plaintext paths its schema gives.
-export { isStoredPlaintext, mapUnreadableText, storedJsonListsOf, storedJsonRule } from './core/stored-json.js';
-export type { StoredJsonRule } from './core/stored-json.js';
 export { UnreadableString, UnreadableStringMisuse, hasJsonContent, hasText, redactUnreadable, unreadableJson, unreadableString } from './core/unreadable-string.js';
 // The five doors, the only ways to read an UnreadableString (reveal() itself is not exported).
 export { openForClient, openForEgress, openForEncryptionService, openForPrismaWrite, openForZeroWrite } from './core/unreadable-string.js';
@@ -46,7 +43,7 @@ export type { Door } from './core/unreadable-string.js';
 // template's unreadable inputs; nothing outside this package imports it today.
 export { holdsUnreadableSchema } from './core/unreadable-string.js';
 export type { DerivedSpec, Encrypted, FieldDerived, RequestContract, RequestBody, RequestDerived, RequestOf, SourceToDerived, UnreadableBody } from './core/define.js';
-export { UNREADABLE_PRISMA_COLUMNS, UNREADABLE_PRISMA_JSON_COLUMNS, UNREADABLE_ZERO_COLUMNS, UNREADABLE_ZERO_JSON_COLUMNS } from './core/columns.js';
+export { UNREADABLE_PRISMA_COLUMNS, UNREADABLE_ZERO_COLUMNS } from './core/columns.js';
 export { ROUTE_METHODS, defineAuth, defineRoute, defineRouteNames, defineRouter, requestContractOf, route, routeAllowsCookie, routeContracts, routeSpecProblems, unreadableResponsePaths, unreadableSchemaPaths, REPEAT_SEGMENT_PREFIX } from './core/api-route.js';
 export type { AnyRouteContract, AuthMap, ResponseFieldPath, FactsFor, Prefixed, RouteBody, RouteBodyInput, RouteContract, RouteDerived, RouteGroup, RouteMethod, RouteParams, RouteQuery, RouteAuth, RouteAuths, RouteEntries, RouteNames, RouteResponse, RouteTable, UnreadableKeys } from './core/api-route.js';
 export { defineEvent, unreadableEventPaths } from './core/event.js';

@@ -1,9 +1,5 @@
 import type { Schema } from '@xyne/shared';
-import {
-  UNREADABLE_ZERO_COLUMNS as CONTRACT_UNREADABLE_COLUMNS,
-  UNREADABLE_ZERO_JSON_COLUMNS as CONTRACT_UNREADABLE_JSON_COLUMNS,
-  type UnreadableString,
-} from '@xyne/spec';
+import { UNREADABLE_ZERO_COLUMNS as CONTRACT_UNREADABLE_COLUMNS } from '@xyne/spec';
 
 type Tables = Schema['tables'];
 type ColumnOf<T extends keyof Tables> = Extract<keyof Tables[T]['columns'], string>;
@@ -27,16 +23,3 @@ export type UnreadableColumn<T> = T extends keyof typeof UNREADABLE_ZERO_COLUMNS
 export function unreadableColumnsOf(table: string): readonly string[] {
   return (UNREADABLE_ZERO_COLUMNS as Partial<Record<string, readonly string[]>>)[table] ?? [];
 }
-
-/** Per Zero table, its JSON columns with unreadable text inside, checked against the Zero schema like UNREADABLE_ZERO_COLUMNS. */
-export const UNREADABLE_ZERO_JSON_COLUMNS = CONTRACT_UNREADABLE_JSON_COLUMNS satisfies {
-  readonly [T in keyof Tables]?: { shape: { readonly [C in ColumnOf<T>]?: unknown } };
-} & { readonly [T in Exclude<keyof typeof CONTRACT_UNREADABLE_JSON_COLUMNS, keyof Tables>]: never };
-
-/** The JSON columns of table `T` with unreadable text inside; `never` for a table with none. */
-export type UnreadableJsonColumn<T> = T extends keyof typeof UNREADABLE_ZERO_JSON_COLUMNS
-  ? keyof (typeof UNREADABLE_ZERO_JSON_COLUMNS)[T]['shape']
-  : never;
-
-/** A JSON column's value with its unreadable text as boxes, as it is read. */
-export type UnreadableJsonValue = string | number | boolean | null | UnreadableString | UnreadableJsonValue[] | { [key: string]: UnreadableJsonValue };

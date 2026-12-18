@@ -11,25 +11,19 @@ import type {
   UpsertValue,
 } from '@rocicorp/zero';
 import { isCiphertextValue } from '@xyne/shared';
-import { UnreadableString, mapUnreadableText, openForZeroWrite, type Door, type StoredJsonRule } from '@xyne/spec';
+import { UnreadableString, openForZeroWrite, type Door } from '@xyne/spec';
 import type { DerivedSpec, FieldDerived, FieldFacts } from '@xyne/spec';
-import { type UnreadableJsonValue, type UnreadableColumn, type UnreadableJsonColumn, unreadableColumnsOf } from './unreadableColumns';
+import { type UnreadableColumn, unreadableColumnsOf } from './unreadableColumns';
 import { recordUnreadableWrapped } from './zeroMetrics';
 import { deriveFactsFor } from '@/services/encryption/facts';
-import { unreadableJsonOfTable } from '@/database/unreadablePrismaColumns';
 
 type Tx = Transaction<DefaultSchema, DefaultWrappedTransaction>;
 type TableName = keyof DefaultSchema['tables'] & string;
 
 type Unreadable<V> = UnreadableString | Extract<V, null | undefined>;
 
-/** A JSON column `V` with its sealed text as boxes. One kept as text is the string it is, its text still ciphertext. */
-type UnreadableJson<V> = [Exclude<V, null | undefined>] extends [string] ? V : UnreadableJsonValue | Extract<V, null | undefined>;
-
-/** Row `R` of table `T` with its unreadable columns as `UnreadableString`, and the text sealed inside its JSON columns. */
-type UnreadableRow<T, R> = {
-  [K in keyof R]: K extends UnreadableColumn<T> ? Unreadable<R[K]> : K extends UnreadableJsonColumn<T> ? UnreadableJson<R[K]> : R[K];
-};
+/** Row `R` of table `T` with its unreadable columns as `UnreadableString`. */
+type UnreadableRow<T, R> = { [K in keyof R]: K extends UnreadableColumn<T> ? Unreadable<R[K]> : R[K] };
 
 /** What `run` returns for table `T`: an array of rows, or one row or `undefined` for `.one()`. */
 export type UnreadableResult<T, R> = R extends undefined
@@ -61,9 +55,7 @@ export type ReadResult<T, R, S> = R extends undefined
     : RowWithFacts<T, R, S>;
 
 /** A write's value for table `T`: its unreadable columns also take `UnreadableString`. */
-type AcceptUnreadable<T, V> = {
-  [K in keyof V]: K extends UnreadableColumn<T> ? V[K] | UnreadableString : K extends UnreadableJsonColumn<T> ? V[K] | UnreadableJson<V[K]> : V[K];
-};
+type AcceptUnreadable<T, V> = { [K in keyof V]: K extends UnreadableColumn<T> ? V[K] | UnreadableString : V[K] };
 
 /** `tx.mutate` where the unreadable columns can be written as they were read or received. */
 type UnreadableMutate = {
@@ -79,8 +71,7 @@ type UnreadableMutate = {
  * The transaction a mutator defined with defineContractMutator gets: the same as Zero's,
  * except
  *
- * - `run` returns the table's unreadable columns (UNREADABLE_ZERO_COLUMNS) as `UnreadableString`, and
- *   so the unreadable text inside its JSON columns (UNREADABLE_ZERO_JSON_COLUMNS);
+ * - `run` returns the table's unreadable columns (UNREADABLE_ZERO_COLUMNS) as `UnreadableString`;
  * - `read(query, facts)` does the same and also returns the facts asked for from those
  *   columns, so the body decides on facts instead of the text;
  * - `mutate` takes an `UnreadableString` for those columns and stores the value it holds;
@@ -119,16 +110,8 @@ function wrapRow(table: string, columns: readonly string[], row: unknown, wrappe
       throw new Error(`${table}.${column} holds ciphertext but is not in UNREADABLE_COLUMNS`);
     }
   }
-  const json = unreadableJsonOfTable(table);
-  if (columns.length === 0 && json.columns.size === 0) return row;
+  if (columns.length === 0) return row;
   const wrapped = { ...record };
-  for (const column of json.columns) {
-    // A JSON column kept as text stays a string, its sealed text still ciphertext inside.
-    if (typeof wrapped[column] !== 'object') continue;
-    const unreadable = mapUnreadableText(json, column, wrapped[column], (text) => (text instanceof UnreadableString ? text : UnreadableString.make(text)));
-    if (unreadable !== wrapped[column]) wrappedColumns.push(column);
-    wrapped[column] = unreadable;
-  }
   for (const column of columns) {
     const value = wrapped[column];
     if (value !== undefined && value !== null) {
@@ -144,7 +127,7 @@ type QueryAst = { table: string; related?: readonly { subquery: QueryAst }[] };
 /** Throws if `.related()` anywhere in the query reaches a table with unreadable columns. */
 function assertNoUnreadableRelated(ast: QueryAst): void {
   for (const { subquery } of ast.related ?? []) {
-    if (unreadableColumnsOf(subquery.table).length > 0 || unreadableJsonOfTable(subquery.table).columns.size > 0) {
+    if (unreadableColumnsOf(subquery.table).length > 0) {
       throw new Error(
         `${ast.table}.related(...) reaches ${subquery.table}, which has unreadable columns; ` +
           `read ${subquery.table} with its own tx.read / tx.run instead`,
@@ -179,32 +162,19 @@ function nestedUnreadablePath(value: unknown, path: string, seen = new Set<objec
  * paths that save through conversationService (the Xyne Apps bot messages).
  */
 export function unwrapForWrite(table: string, value: unknown): unknown {
-  return unwrapColumns(table, new Set(unreadableColumnsOf(table)), value, openForZeroWrite, unreadableJsonOfTable(table));
+  return unwrapColumns(table, new Set(unreadableColumnsOf(table)), value, openForZeroWrite);
 }
 
 /**
  * unwrapForWrite's rule for any list: `value` (one record about to be written; `name`, its table
  * or model, is for errors) with each UnreadableString in `columns` replaced by the value it holds.
  * The Prisma unreadableLayer (database/unreadableLayer.ts) calls it with UNREADABLE_PRISMA_COLUMNS, so this
- * module stays the one place that unwraps; `open` is the door of the write (@xyne/spec). `json` is
- * the rule of the JSON columns with unreadable text: an UnreadableString there is unwrapped in place,
- * and one where the rule says plaintext, or in any other JSON value, is still refused.
+ * module stays the one place that unwraps; `open` is the door of the write (@xyne/spec).
  */
-export function unwrapColumns(
-  name: string,
-  columns: ReadonlySet<string>,
-  value: unknown,
-  open: Door,
-  json?: StoredJsonRule,
-): unknown {
+export function unwrapColumns(name: string, columns: ReadonlySet<string>, value: unknown, open: Door): unknown {
   if (!value || typeof value !== 'object') return value;
   let unwrapped: Record<string, unknown> | undefined;
-  for (const [column, written] of Object.entries(value as Record<string, unknown>)) {
-    let field = written;
-    if (json?.columns.has(column)) {
-      field = mapUnreadableText(json, column, written, (text) => (text instanceof UnreadableString ? open(text) : text));
-      if (field !== written) (unwrapped ??= { ...(value as Record<string, unknown>) })[column] = field;
-    }
+  for (const [column, field] of Object.entries(value as Record<string, unknown>)) {
     if (!(field instanceof UnreadableString)) {
       // Inside a JSON column it would be stored as its toJSON ("<redacted>"), silently.
       const nested = nestedUnreadablePath(field, `${name}.${column}`);
