@@ -59,7 +59,7 @@ export const callDetailService = {
   /** Replace a call's labels; returns the resolved Tag ids to store. */
   async updateCallLabels(callId: string, labels: string[]): Promise<string[]> {
     const response = await apiRequest<{ labels?: string[] }>(`/calls/${enc(callId)}/labels`, {
-      method: 'PATCH',
+      method: 'POST',
       body: { labels },
       ...(await authOptions()),
     });
@@ -79,7 +79,7 @@ export const callDetailService = {
   /** Keep an AI-suggested tag: flips its method to MANUAL in place (same id). */
   async confirmTag(tagId: string): Promise<void> {
     await apiRequest(`/tags/confirm`, {
-      method: 'PATCH',
+      method: 'POST',
       body: { tagId },
       ...(await authOptions()),
     });

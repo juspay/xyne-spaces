@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { Keyboard, Text, type TextInput } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { useRouter } from 'expo-router';
-import { Cake, Calendar, Hash, LogOut, Mail, MapPin, Phone } from 'lucide-react-native';
+import { Cake, Calendar, Hash, LogOut, Mail, Phone } from 'lucide-react-native';
 import { useCSSVariable } from 'uniwind';
 
 import Avatar from '@/src/components/ui/avatar';
@@ -18,7 +18,6 @@ import {
   SettingsTextField,
 } from '@/src/features/settings/settings-list';
 import { useSettingsSaveButton } from '@/src/features/settings/settings-screen';
-import { useEmployeeDetails } from '@/src/hooks/useEmployeeDetails';
 import { useUser } from '@/src/hooks/useUsers';
 import { useZero } from '@/src/hooks/useZero';
 import { haptics } from '@/src/utils/haptics';
@@ -56,7 +55,6 @@ export function Account(): ReactElement | null {
   const { userId, user, profile } = useUserProfile();
   const profileId = profile?.id;
   const zero = useZero();
-  const employeeLocation = useEmployeeDetails(user?.email);
   const manager = useUser(profile?.manager ?? '');
   const muted = useCSSVariable(cssVar('muted')) as string;
 
@@ -131,9 +129,6 @@ export function Account(): ReactElement | null {
   };
 
   const birthDate = profile?.dob ? new Date(profile.dob) : null;
-
-  const location = employeeLocation?.current_location;
-  const landmark = employeeLocation?.current_landmark;
 
   return (
     <>
@@ -211,13 +206,6 @@ export function Account(): ReactElement | null {
             leading={<SettingsIconTile icon={Calendar} color='purple' />}
             title={`${formatDate(profile.joinedOn)} ${formatRelativeYears(profile.joinedOn)}`.trim()}
             subtitle='Start date'
-          />
-        ) : null}
-        {location ? (
-          <SettingsRow
-            leading={<SettingsIconTile icon={MapPin} color='cyan' />}
-            title={location}
-            subtitle={landmark ? `Landmark: ${landmark}` : 'Current location'}
           />
         ) : null}
         <SettingsRow

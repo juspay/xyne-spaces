@@ -567,7 +567,7 @@ class CallServiceWrapper {
   }
 
   /**
-   * Update a single scheduled call instance (PATCH /calls/:callId, by its
+   * Update a single scheduled call instance (POST /calls/:callId/update, by its
    * external id). For a call in a series, only this one changes.
    */
   async updateScheduledCall(callId: string, data: UpdateScheduleCallRequest): Promise<void> {
@@ -576,8 +576,8 @@ class CallServiceWrapper {
       throw new ApiError('Not authenticated', 401, 'UNAUTHORIZED');
     }
     const response = await apiRequest<{ success: boolean; error?: string }>(
-      `/calls/${encodeURIComponent(callId)}`,
-      { method: 'PATCH', body: data, token: authToken },
+      `/calls/${encodeURIComponent(callId)}/update`,
+      { method: 'POST', body: data, token: authToken },
     );
     if (!response.success) {
       throw new ApiError(response.error || 'Failed to update the call', 400, 'API_ERROR');
@@ -585,7 +585,7 @@ class CallServiceWrapper {
   }
 
   /**
-   * Update every call in a series (PATCH /calls/series/:seriesId).
+   * Update every call in a series (POST /calls/series/:seriesId/update).
    */
   async updateRecurringSeries(seriesId: string, data: UpdateRecurringSeriesRequest): Promise<void> {
     const authToken = await getAuthToken();
@@ -593,8 +593,8 @@ class CallServiceWrapper {
       throw new ApiError('Not authenticated', 401, 'UNAUTHORIZED');
     }
     const response = await apiRequest<{ success: boolean; error?: string }>(
-      `/calls/series/${encodeURIComponent(seriesId)}`,
-      { method: 'PATCH', body: data, token: authToken },
+      `/calls/series/${encodeURIComponent(seriesId)}/update`,
+      { method: 'POST', body: data, token: authToken },
     );
     if (!response.success) {
       throw new ApiError(response.error || 'Failed to update the series', 400, 'API_ERROR');
