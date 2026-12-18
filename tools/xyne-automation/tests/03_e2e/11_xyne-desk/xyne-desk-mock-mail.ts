@@ -64,15 +64,25 @@ export function buildReplyAllMailWithAttachment(alias: string): MockDeskMailFixt
   });
 }
 
+/**
+ * A Slack message from a user of the fake Slack. The Slack Desk makes its first line the ticket
+ * subject and its author "Name <email>" (from users.info); its ts, the thread and message id, is
+ * set when it is posted.
+ */
 export function buildSlackMessage(alias: string): MockDeskMailFixture {
   const suffix = buildRandomSuffix();
+  const slackUser = {
+    id: `U${suffix.replace(/[^a-zA-Z0-9]/g, '').toUpperCase()}`,
+    name: `Slack User ${suffix}`,
+    email: `slack.user.${suffix}@example.test`,
+  };
   return buildMockMail(alias, {
     subject: `Slack Desk happy flow ${suffix}`,
     body: `Slack customer message created by automation ${suffix}.`,
-    from: `slack.user.${suffix}@example.test`,
-    to: `mock-slack-${suffix}@slack.example.test`,
-    threadId: `mock-slack-thread-${suffix}`,
-    messageId: `mock-slack-message-${suffix}-inbound`,
+    from: `${slackUser.name} <${slackUser.email}>`,
+    threadId: '',
+    messageId: '',
+    slackUser,
   });
 }
 

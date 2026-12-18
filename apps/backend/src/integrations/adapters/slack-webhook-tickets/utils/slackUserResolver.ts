@@ -14,6 +14,7 @@ import { UserGroupRepository } from '../../../../database/repositories/userGroup
 import { ChannelRepository } from '../../../../database/repositories/channelRepository';
 import { DatabaseClient } from '../../../../database/client';
 import { config } from '../../../../config/env';
+import { slackWebClientOptions } from '@/services/slackApiEndpoints';
 
 import { logger } from '../../../../utils/logger';
 import { getAllBotTokens } from '../../../../migration/slack/slackMigrationBotConfig';
@@ -82,7 +83,7 @@ async function requestSlackUserInfo(
   botOauthToken: string
 ): Promise<SlackUserInfo | null> {
   try {
-    const client = new WebClient(botOauthToken);
+    const client = new WebClient(botOauthToken, slackWebClientOptions());
 
     const result = await client.users.info({
       user: slackUserId,
@@ -156,7 +157,7 @@ async function requestSlackChannelInfo(
   botOauthToken: string
 ): Promise<{ id: string; name: string; isPrivate: boolean } | null> {
   try {
-    const client = new WebClient(botOauthToken);
+    const client = new WebClient(botOauthToken, slackWebClientOptions());
     const result = await client.conversations.info({ channel: channelId });
     if (!result.ok || !result.channel) {
       logger.warn('[fetchSlackChannelInfo] Failed to fetch channel info', { channelId, error: result.error });
@@ -210,7 +211,7 @@ async function fetchSlackChannelInfo(
  */
 async function requestSlackGroupInfo(slackGroupId: string, botOauthToken: string): Promise<SlackGroupInfo | null> {
   try {
-    const client = new WebClient(botOauthToken);
+    const client = new WebClient(botOauthToken, slackWebClientOptions());
     const result = await client.usergroups.list({
       include_users: true,
     });

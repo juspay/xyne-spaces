@@ -167,7 +167,7 @@ function getStepDelay(): number {
   return Number.isNaN(parsed) || parsed < 0 ? 0 : parsed;
 }
 
-// Mock Desk addresses must share the backend's DESK_MOCK_DEFAULT_EMAIL_DOMAIN.
+// Mock Desk addresses: mailboxes on the Desk mock server, so any domain works.
 function getDeskConfig(): DeskConfig {
   return {
     mockDlEmail: process.env.DESK_MOCK_DL_EMAIL || 'support-dl@desk-mock.xyne.test',

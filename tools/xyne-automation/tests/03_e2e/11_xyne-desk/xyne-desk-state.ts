@@ -20,6 +20,8 @@ export interface MockDeskMailFixture {
   composedText?: string;
   ticketId?: string;
   xyneId?: string;
+  // Set for Slack messages: the author, a user on the Desk mock server's fake Slack.
+  slackUser?: { id: string; name: string; email: string };
 }
 
 interface MockDeskAttachmentFixture {
@@ -128,6 +130,11 @@ export const DESK_UI_TIMEOUT_MS = config.timeout * 2;
 export const DESK_INGEST_BASE_TIMEOUT_MS = 60_000;
 export const DESK_INGEST_PER_MESSAGE_TIMEOUT_MS = 6_000;
 export const DESK_INGEST_POLL_INTERVAL_MS = 1_000;
+// The workspace's test Slack app (stored by /api/test/desk/slack-workspace): Slack desk channels
+// copy these, the backend calls the Desk mock server's fake Slack with the bot token, and the
+// suite signs its Slack events with the signing secret, as Slack does. Not real credentials.
+export const MOCK_SLACK_SIGNING_SECRET = 'desk-mock-slack-signing-secret';
+export const MOCK_SLACK_BOT_TOKEN = 'xoxb-desk-mock';
 
 export const mockDeskMails = new Map<string, MockDeskMailFixture>();
 export const deskChannelDlEmails = new Map<string, string>();
