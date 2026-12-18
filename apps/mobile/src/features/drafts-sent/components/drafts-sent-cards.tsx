@@ -1,4 +1,5 @@
-import { ChannelScopeType } from '@xyne/shared';
+import { useSelector } from '@xstate/react';
+import type { ChannelScopeType } from '@xyne/shared';
 import { useZeroOfflineState } from '@xyne/shared/hooks';
 import { useNavigation, useRouter } from 'expo-router';
 import {
@@ -28,20 +29,23 @@ import {
 import { useUserSnapshot } from '@/src/components/ui/avatar/avatar.utils';
 import { ICON_SIZE, cssVar } from '@/src/design-system';
 import {
+  normalizeScopeType,
   reminderMenuLabel,
   reminderRelativeLabel,
   reminderTimeLabel,
 } from '@/src/features/bookmarks/bookmark-utils';
-import { messageActionLink } from '@/src/features/chat/v3/overlays/messageActionLink';
 import { buildReminderMessagePreview } from '@/src/features/chat/v3/model/reminder';
 import {
   AttachmentPill,
   CARD_BODY_LINES,
+  CARD_STRIP_CLASS,
   CardButton,
   HeldCard,
   MenuGlyph,
   PlaceStrip,
   TimeStrip,
+  copyMessageLink,
+  isDmScope,
   placeIconOf,
   placeText,
 } from '@/src/features/conversation/components/card-list';
@@ -50,19 +54,18 @@ import { useConversationUi } from '@/src/features/conversation/flag';
 import { useNow } from '@/src/features/conversation/hooks/use-now';
 import { clockLabel, formatShortRelative } from '@/src/features/conversation/model/message-time';
 import { colorOf } from '@/src/features/conversation/model/token-color';
+import { getChannelDisplayName } from '@/src/hooks/useChannels';
 import { useQuery } from '@/src/hooks/useQuery';
 import { useZero } from '@/src/hooks/useZero';
 import { ContextMenu } from '@/src/ui/context-menu';
 import { toast } from '@/src/ui/toast';
-import { getActiveWorkspaceId } from '@/src/utils/activeWorkspace';
+import { stateMachineActor } from '@/src/machines/appStateMachine';
 import { copyToClipboard } from '@/src/utils/clipboard';
-import { normalizeWorkspaceIdForLink } from '@/src/utils/deepLinkWorkspace';
 import { haptics } from '@/src/utils/haptics';
 import { runQueuedMutation } from '@/src/utils/queued-mutation';
 import { mutators } from '@/src/zero/mutators';
 import { queries } from '@/src/zero/queries';
 
-import { editedLabel } from '../drafts-sent-split';
 import {
   executeDraftsSentChatOpen,
   getDraftsSentChatOpenMode,
@@ -73,6 +76,8 @@ import {
   canSendDraft,
   composerDraftLookupId,
   draftPreviewText,
+  editedLabel,
+  hasAttachments,
   isScheduledDueSoon,
   isSentThreadReply,
   stripDraftHtml,
@@ -80,7 +85,6 @@ import {
   type DraftMessageRow,
   type SentMessageRow,
 } from '../drafts-sent-utils';
-import { useChannelPlace, type ChannelPlace } from '../hooks/use-channel-place';
 import {
   approveTwinReplyDraft,
   declineTwinReplyDraft,
@@ -114,7 +118,7 @@ export type DraftsSentHandlers = {
 
 type CardProps<T> = { item: T; currentUserId: string; handlers: DraftsSentHandlers };
 
-/** Opens a draft's, a suggestion's or a sent message's conversation, as the classic rows do. */
+/** Opens a draft's, a suggestion's or a sent message's conversation. */
 function useOpenInChat(): (input: Omit<DraftsSentOpenInput, 'openStartedAtMs'>) => void {
   const router = useRouter();
   const navigation = useNavigation();
@@ -159,7 +163,6 @@ const firstAttachment = (
     : null;
 };
 
-/** The message itself, then its file: a draft's, a scheduled or a sent message's panel. */
 function MessagePanel({
   text,
   attachments,
@@ -181,10 +184,30 @@ function MessagePanel({
   );
 }
 
+type ChannelPlace = {
+  /** The channel's or the DM partner's name, or "Conversation" while unknown. */
+  name: string;
+  scopeType: ChannelScopeType | undefined;
+};
+
+function useChannelPlace(channelId: string, currentUserId: string): ChannelPlace {
+  const users = useSelector(stateMachineActor, state => state.context.users);
+  const channels = useSelector(stateMachineActor, state => state.context.allChannels);
+  const visibleChannels = useSelector(stateMachineActor, state => state.context.visibleChannels);
+  const channel =
+    channels.find(entry => entry.id === channelId) ??
+    visibleChannels.find(entry => entry.id === channelId);
+  return {
+    name:
+      (channel ? getChannelDisplayName(channel, currentUserId, users) : undefined) ??
+      'Conversation',
+    scopeType: normalizeScopeType(channel?.scopeType),
+  };
+}
+
 const placeOf = (place: ChannelPlace, isThread: boolean, withHash: boolean): string =>
   placeText(place.name, place.scopeType, isThread, withHash);
 
-/** One of the user's own drafts: where, when it was last edited, and what it says. */
 export const DraftCard = memo(function DraftCard({
   item: draft,
   currentUserId,
@@ -196,7 +219,7 @@ export const DraftCard = memo(function DraftCard({
   const channel = useChannelPlace(draft.channelId, currentUserId);
   const isThread = !!draft.conversationId;
   const where = placeOf(channel, isThread, true);
-  const hasAttachment = !!(draft.hasAttachment || draft.attachments?.length);
+  const hasAttachment = hasAttachments(draft);
   const preview = draftPreviewText(draft.content, hasAttachment);
 
   const open = (): void => {
@@ -284,7 +307,6 @@ export const DraftCard = memo(function DraftCard({
   );
 });
 
-/** Twin's suggested reply: where it would go, the message it answers, and the reply. */
 export const TwinCard = memo(function TwinCard({
   item: twin,
   currentUserId,
@@ -294,9 +316,8 @@ export const TwinCard = memo(function TwinCard({
   const openInChat = useOpenInChat();
   const { isOffline } = useZeroOfflineState();
   const channel = useChannelPlace(twin.channelId, currentUserId);
-  const isDm =
-    channel.scopeType === ChannelScopeType.DM || channel.scopeType === ChannelScopeType.GROUP_DM;
-  const where = `reply ${isDm ? 'to' : 'in'} ${placeOf(channel, false, true)}`;
+  const place = placeOf(channel, false, true);
+  const where = `reply ${isDmScope(channel.scopeType) ? 'to' : 'in'} ${place}`;
   const reply = twinDraftPreview(twin);
 
   const review = (): void => {
@@ -322,7 +343,7 @@ export const TwinCard = memo(function TwinCard({
     }
     dismissTwinDraftLocally(twin.id);
     approveTwinReplyDraft(twin.id).then(
-      () => toast.success(`Sent to ${placeOf(channel, false, true)}`),
+      () => toast.success(`Sent to ${place}`),
       (error: unknown) => {
         if (isTwinDraftGoneError(error)) {
           toast.warning('This draft is no longer available.');
@@ -404,7 +425,7 @@ export const TwinCard = memo(function TwinCard({
 function TwinStrip({ where, ago }: { where: string; ago: string }): ReactElement {
   const accent = colorOf(useCSSVariable(cssVar('accent')));
   return (
-    <View className='h-9 flex-row items-center gap-2 px-3'>
+    <View className={CARD_STRIP_CLASS}>
       <Sparkle size={ICON_SIZE.sm} color={accent} fill={accent} />
       <Text numberOfLines={1} className='flex-1 text-body-sm font-spaces-medium text-spaces-muted'>
         <Text className='text-spaces-foreground'>Twin</Text>
@@ -444,7 +465,6 @@ function TwinQuote({ twin }: { twin: TwinReplyDraftView }): ReactElement | null 
   );
 }
 
-/** A scheduled message: when it sends, where, and what it says. */
 export const ScheduledCard = memo(function ScheduledCard({
   item: row,
   currentUserId,
@@ -454,7 +474,7 @@ export const ScheduledCard = memo(function ScheduledCard({
   const now = useNow();
   const channel = useChannelPlace(row.channelId, currentUserId);
   const where = placeOf(channel, !!row.conversationId, true);
-  const preview = draftPreviewText(row.content, !!(row.hasAttachment || row.attachments?.length));
+  const preview = draftPreviewText(row.content, hasAttachments(row));
   const isSoon = isScheduledDueSoon(row.scheduledFor, now);
   // Its time has passed and it has not gone: Bookmarks' overdue warning.
   const isPastDue = row.scheduledFor <= now;
@@ -529,11 +549,10 @@ export const ScheduledCard = memo(function ScheduledCard({
   );
 });
 
-/** A sent message: where, when, and what it said. */
 export const SentCard = memo(function SentCard({
   item: message,
   currentUserId,
-}: CardProps<SentMessageRow>): ReactElement {
+}: Omit<CardProps<SentMessageRow>, 'handlers'>): ReactElement {
   const openInChat = useOpenInChat();
   const channelId = message.conversation?.channelId ?? '';
   const channel = useChannelPlace(channelId, currentUserId);
@@ -541,7 +560,7 @@ export const SentCard = memo(function SentCard({
   const where = placeOf(channel, isThread, true);
   const preview = draftPreviewText(
     message.content,
-    !!(message.hasAttachment || message.attachments?.length),
+    hasAttachments(message),
     'Attachment',
     '(no text)',
   );
@@ -554,20 +573,13 @@ export const SentCard = memo(function SentCard({
       messageId: message.messageId,
       ...(channel.scopeType ? { scopeType: channel.scopeType } : {}),
     });
-  const copyLink = (): void => {
-    const workspaceId = normalizeWorkspaceIdForLink(getActiveWorkspaceId());
-    copyToClipboard(
-      messageActionLink({
-        channelId,
-        conversationId: message.conversationId,
-        messageId: message.messageId,
-        ...(isThread ? { threadId: message.conversationId } : {}),
-        ...(workspaceId ? { workspaceId } : {}),
-        isThread,
-      }),
-      () => toast.success('Link copied', { duration: 'short' }),
-    );
-  };
+  const copyLink = (): void =>
+    copyMessageLink({
+      channelId,
+      conversationId: message.conversationId,
+      messageId: message.messageId,
+      threadId: isThread ? message.conversationId : undefined,
+    });
 
   return (
     <HeldCard

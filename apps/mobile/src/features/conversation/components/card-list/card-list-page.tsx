@@ -22,7 +22,6 @@ import { colorOf } from '../../model/token-color';
 import { ListEmpty } from '../channel-lists/list-empty';
 import { CardsSkeleton } from './card-placeholder';
 import { CardTrayIllustration } from './card-tray-illustration';
-import { CARD_ESTIMATED_HEIGHT, CARD_LIST_END_GAP, CARD_SECTION_SPACE } from './constants';
 
 export type CardSectionTone = 'warning' | 'strong' | 'muted';
 
@@ -53,14 +52,15 @@ type ListEntry<T> =
 
 type SectionEntry = Extract<ListEntry<unknown>, { type: 'section' }>;
 
-/**
- * Cards close up over one that leaves, and open for one that arrives. Only
- * once a page's cards have changed: before that, cards settling from their
- * estimated size into their measured one would slide.
- */
+/** Air under the last card, above the bottom bar. */
+const CARD_LIST_END_GAP = 16;
+/** A card with a two-line message, and the gap under it. */
+const CARD_ESTIMATED_HEIGHT = 144;
+/** A section header's space above plus below its line: 16 + 8 under the chips, 4 + 8 between cards. */
+const CARD_SECTION_SPACE = { first: 24, rest: 12 } as const;
+
 const ITEM_LAYOUT = LinearTransition.duration(DURATION.normal).reduceMotion(ReduceMotion.System);
 
-// Native and list views outside Uniwind's mapping take this rather than `flex-1`.
 const styles = StyleSheet.create({ fill: { flex: 1 } });
 
 const keyExtractor = (entry: ListEntry<unknown>): string => entry.key;
@@ -111,11 +111,7 @@ export function CardListPage<T>({
   extraData,
 }: CardListPageProps<T>): ReactElement {
   const listRef = useRef<LegendListRef>(null);
-  /*
-   * Set the first time the list has laid out and placed its items, once per
-   * page: it can start again for fresh data, but by then the page is in use
-   * and a skeleton would be a flash, not a stand-in.
-   */
+  // Once per page: `onReady` fires again for fresh data, when a skeleton would only flash.
   const [isListReady, setIsListReady] = useState(false);
   const markListReady = useCallback((): void => setIsListReady(true), []);
   const reduceMotion = useReducedMotion();
@@ -141,9 +137,9 @@ export function CardListPage<T>({
   );
 
   /*
-   * The layout animation waits for the page's first change of cards once the
-   * server has answered: by the keys, so the clock ticking over does not
-   * count, and not the server's rows replacing cached ones. Adjusted during
+   * Cards animate only after the page's first change of keys once synced:
+   * before that, cards settling from their estimated size into their measured
+   * one, or server rows replacing cached ones, would slide. Adjusted during
    * render, as React recommends for state that follows props.
    */
   const keys = useMemo(() => entries.map(keyExtractor).join('|'), [entries]);
@@ -154,17 +150,12 @@ export function CardListPage<T>({
     else if (keys !== syncedKeys) setAnimates(true);
   }
 
-  // Brought into view once its card is in the list, which may be after the rows load.
   const targetIndex = targetKey
     ? entries.findIndex(entry => entry.type === 'card' && entry.key === targetKey)
     : -1;
-  /*
-   * Once the list has placed its cards: before that it has nowhere to scroll
-   * to. Again for each new target, even one at the same index.
-   */
+  // Once placed (and again per target, even at the same index); centred so the bottom bar never covers it.
   useEffect(() => {
     if (isListReady && targetIndex >= 0) {
-      // Centred, so the floating bottom bar never covers it; the list's ends clamp the first and last.
       void listRef.current?.scrollToIndex({
         index: targetIndex,
         animated: !reduceMotion,

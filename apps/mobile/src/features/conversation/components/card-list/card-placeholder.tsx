@@ -7,6 +7,7 @@ import { cn } from '@/src/utils/cn';
 import { TICKET_CARD_RADIUS, TICKET_STUB_RADIUS } from '../../constants/message-rows';
 import { useSkeletonPulse } from '../../hooks/use-skeleton-pulse';
 import { MessageCardFrame } from '../cards/message-card-frame';
+import { CARD_STRIP_CLASS } from './card-parts';
 
 /** A card's place, line and the line's end, as bar widths. */
 type PlaceholderWidths = readonly [place: string, line: string, rest: string];
@@ -22,7 +23,7 @@ function CardPlaceholder({
       radius={TICKET_CARD_RADIUS}
       innerRadius={TICKET_STUB_RADIUS}
       header={
-        <View className='h-9 flex-row items-center gap-2 px-3'>
+        <View className={CARD_STRIP_CLASS}>
           <View className='size-4 rounded bg-spaces-foreground/10' />
           <View className={cn('h-3 rounded-full bg-spaces-foreground/10', place)} />
         </View>
@@ -40,7 +41,13 @@ function CardPlaceholder({
   );
 }
 
-const LOADING_WIDTHS: PlaceholderWidths = ['w-1/3', 'w-5/6', 'w-1/2'];
+/** One placeholder card each, with bars as wide as a place, a line and its end might be. */
+const SKELETON_WIDTHS = [
+  ['w-1/3', 'w-5/6', 'w-1/2'],
+  ['w-1/4', 'w-3/4', 'w-2/5'],
+  ['w-2/5', 'w-11/12', 'w-2/3'],
+  ['w-1/4', 'w-2/3', 'w-1/2'],
+] as const satisfies readonly PlaceholderWidths[];
 
 /**
  * One pulsing placeholder card: a card whose message has not arrived, or the
@@ -55,18 +62,10 @@ export function LoadingCard({ label }: { label: string }): ReactElement {
       accessibilityLabel={label}
       style={pulseStyle}
     >
-      <CardPlaceholder widths={LOADING_WIDTHS} />
+      <CardPlaceholder widths={SKELETON_WIDTHS[0]} />
     </Animated.View>
   );
 }
-
-/** One placeholder card each, with bars as wide as a place, a line and its end might be. */
-const SKELETON_WIDTHS: readonly PlaceholderWidths[] = [
-  ['w-1/3', 'w-5/6', 'w-1/2'],
-  ['w-1/4', 'w-3/4', 'w-2/5'],
-  ['w-2/5', 'w-11/12', 'w-2/3'],
-  ['w-1/4', 'w-2/3', 'w-1/2'],
-];
 
 /** Cards in the real card's frame, under one shared pulse while the first page loads. */
 export function CardsSkeleton({ label }: { label: string }): ReactElement {

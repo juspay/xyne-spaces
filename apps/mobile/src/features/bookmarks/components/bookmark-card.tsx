@@ -20,10 +20,11 @@ import { ICON_SIZE, cssVar } from '@/src/design-system';
 import type { MessageActionsTarget } from '@/src/features/chat/v2/components/message-actions-sheet';
 import { REMINDER_PRESETS } from '@/src/features/chat/v2/components/message-actions-sheet/message-reminder-config';
 import { upsertReminderMetadataWithContext } from '@/src/features/chat/v2/components/message-actions-sheet/message-reminder-utils';
-import { messageActionLink } from '@/src/features/chat/v3/overlays/messageActionLink';
 import {
   CARD_BODY_LINES,
+  CARD_STRIP_CLASS,
   CardButton,
+  copyMessageLink,
   HeldCard,
   LoadingCard,
   MenuGlyph,
@@ -39,10 +40,7 @@ import { useNow } from '@/src/features/conversation/hooks/use-now';
 import { colorOf } from '@/src/features/conversation/model/token-color';
 import { ContextMenu } from '@/src/ui/context-menu';
 import { toast, type ToastAction } from '@/src/ui/toast';
-import { getActiveWorkspaceId } from '@/src/utils/activeWorkspace';
-import { normalizeWorkspaceIdForLink } from '@/src/utils/deepLinkWorkspace';
 import { cn } from '@/src/utils/cn';
-import { copyToClipboard } from '@/src/utils/clipboard';
 
 import {
   bookmarkMessageTimeLabel,
@@ -246,7 +244,7 @@ function CardStrip({
   }
 
   return (
-    <View className='h-9 flex-row items-center gap-2 px-3'>
+    <View className={CARD_STRIP_CLASS}>
       <View className='size-4 items-center justify-center rounded-full bg-spaces-success-soft'>
         <DoneCheck />
       </View>
@@ -368,20 +366,7 @@ function useBookmarkActions(
     },
     copyLink:
       channelId && conversationId
-        ? (): void => {
-            const workspaceId = normalizeWorkspaceIdForLink(getActiveWorkspaceId());
-            copyToClipboard(
-              messageActionLink({
-                channelId,
-                conversationId,
-                messageId: entityId,
-                ...(threadId ? { threadId } : {}),
-                ...(workspaceId ? { workspaceId } : {}),
-                isThread: !!threadId,
-              }),
-              () => toast.success('Link copied', { duration: 'short' }),
-            );
-          }
+        ? (): void => copyMessageLink({ channelId, conversationId, messageId: entityId, threadId })
         : undefined,
   };
 }

@@ -9,11 +9,11 @@ import { haptics } from '@/src/utils/haptics';
 import { TICKET_CARD_RADIUS, TICKET_STUB_RADIUS } from '../../constants/message-rows';
 import { TARGET_HIGHLIGHT_FADE_MS } from '../../constants/reactions';
 import { MessageCardFrame } from '../cards/message-card-frame';
-import { CARD_LIFT_SCALE } from './constants';
 
 /** Screen readers reach the hold menu through this, as they cannot hold. */
 const MORE_ACTIONS = { name: 'longpress', label: 'More actions' };
 
+const CARD_LIFT_SCALE = 1.02;
 const LIFT_MOTION = { duration: DURATION.normal, reduceMotion: ReduceMotion.System } as const;
 const TARGET_FADE = {
   duration: TARGET_HIGHLIGHT_FADE_MS,
@@ -24,18 +24,15 @@ const TARGET_FADE = {
 export type CardAccessibilityAction = { name: string; label: string; run: () => void };
 
 type HeldCardProps = {
-  /** Above the panel: what kind of card, where and when. */
   header: ReactNode;
-  /** The panel: the message. */
   children: ReactNode;
-  /** What a hold offers: a `ContextMenu.Content`. */
+  /** A `ContextMenu.Content`. */
   menu: ReactNode;
   onPress: () => void;
   accessibilityLabel: string;
   accessibilityHint: string;
   /** The card's own buttons, for screen readers, after "More actions". */
   accessibilityActions?: readonly CardAccessibilityAction[];
-  /** The frame's fill; the surface by default. */
   frameClassName?: string | undefined;
   /** The message a notification opened on, lit with an accent ring. */
   isTarget?: boolean;
@@ -68,15 +65,11 @@ function HeldCardBody({
   const { open: openMenu, isOpen } = useContextMenuState('HeldCard');
   const anchorRef = useRef<View>(null);
 
-  /*
-   * The frame's own pressable holds as well as taps, so it keeps its pressed
-   * fade; `ContextMenu.Trigger` would wash a background the opaque frame hides.
-   * Measured on the hold, as the trigger does. While its menu is open the
-   * card lifts by scale alone: a shadow cannot fade in with it on Android.
-   */
+  // Scale alone: a shadow cannot fade in with it on Android.
   const liftStyle = useAnimatedStyle(() => ({
     transform: [{ scale: withTiming(isOpen ? CARD_LIFT_SCALE : 1, LIFT_MOTION) }],
   }));
+  // The frame's own pressable holds, not `ContextMenu.Trigger`, whose pressed wash the opaque frame hides.
   const handleLongPress = useCallback((): void => {
     anchorRef.current?.measureInWindow((x, y, width, height) => {
       void haptics.buttonTap();

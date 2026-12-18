@@ -47,10 +47,9 @@ import {
   type DraftsGroup,
   type DraftsSentView,
   type ScheduledGroup,
-} from '../drafts-sent-split';
-import {
   canSendDraft,
   composerDraftLookupId,
+  hasAttachments,
   sortDrafts,
   sortScheduled,
   type DelayedMessageRow,
@@ -77,10 +76,7 @@ import { ScheduledMessageEditor } from './scheduled-message-editor';
  */
 const draftsSentView$ = observable<DraftsSentView>('drafts');
 
-/**
- * Opens on `view`. The route sets it from its `tab` param before this
- * screen mounts, so the pager starts there rather than sliding to it.
- */
+/** Set by the route before this screen mounts, so the pager starts on it rather than sliding. */
 export const setDraftsSentView = (view: DraftsSentView): void => draftsSentView$.set(view);
 
 const VIEWS: readonly DraftsSentView[] = ['drafts', 'scheduled', 'sent'];
@@ -105,28 +101,27 @@ const SCHEDULED_GROUP_LABELS: Record<ScheduledGroup, string> = {
   later: 'Later',
 };
 
-const EMPTY: Record<DraftsSentView, { title: string; body: string }> = {
-  drafts: { title: 'No drafts', body: 'Messages you start and don’t send stay here.' },
+/** `failed`: nothing loaded and the sync failed, which is not "none yet". */
+const EMPTY: Record<DraftsSentView, { title: string; body: string; failed: string }> = {
+  drafts: {
+    title: 'No drafts',
+    body: 'Messages you start and don’t send stay here.',
+    failed: 'Couldn’t load drafts',
+  },
   scheduled: {
     title: 'Nothing scheduled',
     body: 'Hold a draft and choose Schedule to send it later.',
+    failed: 'Couldn’t load scheduled messages',
   },
-  sent: { title: 'Nothing sent yet', body: 'Messages you send show up here.' },
+  sent: {
+    title: 'Nothing sent yet',
+    body: 'Messages you send show up here.',
+    failed: 'Couldn’t load sent messages',
+  },
 };
 
-const NAMES: Record<DraftsSentView, string> = {
-  drafts: 'drafts',
-  scheduled: 'scheduled messages',
-  sent: 'sent messages',
-};
+const LOAD_FAILED_BODY = 'Check your connection. They show up here once Spaces reconnects.';
 
-/** Nothing loaded and the sync failed: not "none yet", which only the server's answer can say. */
-const loadFailed = (view: DraftsSentView): { title: string; body: string } => ({
-  title: `Couldn’t load ${NAMES[view]}`,
-  body: 'Check your connection. They show up here once Spaces reconnects.',
-});
-
-// A native view outside Uniwind's mapping takes this rather than `flex-1`.
 const styles = StyleSheet.create({ fill: { flex: 1 } });
 
 const itemKey = (item: { id: string }): string => item.id;
@@ -230,17 +225,14 @@ export function DraftsSentScreen(): ReactElement {
     [removals],
   );
 
-  /*
-   * As the classic screen schedules and reschedules: a failure throws, which
-   * the tray shows. Scheduling a draft has no Undo: `create` deletes the draft
-   * row, and there is no mutator to bring it back.
-   */
+  // Scheduling a draft has no Undo: `create` deletes the draft row, and no mutator brings it back.
+  // A failure throws, which the tray shows.
   const confirmSchedule = useCallback(
     async (scheduledFor: number): Promise<void> => {
       if (!scheduleTarget) throw new Error('Nothing to schedule.');
       if (scheduleTarget.kind === 'draft') {
         const { draft } = scheduleTarget;
-        if (!canSendDraft(draft.content, !!(draft.hasAttachment || draft.attachments?.length))) {
+        if (!canSendDraft(draft.content, hasAttachments(draft))) {
           throw new Error('Add a message or an attachment first.');
         }
         const created = await zero.mutate(
@@ -317,12 +309,9 @@ export function DraftsSentScreen(): ReactElement {
           sections={sentSections}
           isLoading={sent.isLoading && !sent.loadFailed}
           loadFailed={sent.loadFailed}
-          loadsMore={
-            sent.isLoadingMore || (sent.hasMore && sent.rows.length > 0 && !sent.loadFailed)
-          }
+          loadsMore={sent.isLoadingMore || (sent.hasMore && sent.rows.length > 0)}
           onEndReached={sent.loadMore}
           currentUserId={userID}
-          handlers={handlers}
         />
       );
     },
@@ -426,16 +415,18 @@ type PageProps = {
 
 const emptyOf = (
   view: DraftsSentView,
-  failed: boolean,
+  loadFailed: boolean,
 ): { icon: ComponentType<GlyphProps>; title: string; body: string } =>
-  failed ? { icon: CloudOff, ...loadFailed(view) } : { icon: TABS[view].icon, ...EMPTY[view] };
+  loadFailed
+    ? { icon: CloudOff, title: EMPTY[view].failed, body: LOAD_FAILED_BODY }
+    : { icon: TABS[view].icon, title: EMPTY[view].title, body: EMPTY[view].body };
 
 /** Drafts: Twin's suggestions under their sparkle, then the user's own by when they were edited. */
 const DraftsPage = memo(function DraftsPage({
   items,
   isLoading,
   isSynced,
-  loadFailed: failed,
+  loadFailed,
   currentUserId,
   handlers,
 }: PageProps & { items: ReturnType<typeof groupDrafts> }): ReactElement {
@@ -468,7 +459,7 @@ const DraftsPage = memo(function DraftsPage({
       renderCard={renderCard}
       isLoading={isLoading}
       isSynced={isSynced}
-      empty={emptyOf('drafts', failed)}
+      empty={emptyOf('drafts', loadFailed)}
       loadingLabel='Loading drafts'
     />
   );
@@ -488,7 +479,7 @@ const ScheduledPage = memo(function ScheduledPage({
   now,
   isLoading,
   isSynced,
-  loadFailed: failed,
+  loadFailed,
   currentUserId,
   handlers,
 }: PageProps & { items: ReturnType<typeof groupScheduled>; now: number }): ReactElement {
@@ -517,7 +508,7 @@ const ScheduledPage = memo(function ScheduledPage({
       renderCard={renderCard}
       isLoading={isLoading}
       isSynced={isSynced}
-      empty={emptyOf('scheduled', failed)}
+      empty={emptyOf('scheduled', loadFailed)}
       loadingLabel='Loading scheduled messages'
     />
   );
@@ -527,12 +518,11 @@ const ScheduledPage = memo(function ScheduledPage({
 const SentPage = memo(function SentPage({
   sections: days,
   isLoading,
-  loadFailed: failed,
+  loadFailed,
   loadsMore,
   onEndReached,
   currentUserId,
-  handlers,
-}: Omit<PageProps, 'isSynced'> & {
+}: Omit<PageProps, 'isSynced' | 'handlers'> & {
   sections: ReturnType<typeof groupSent>;
   /** The next page is on its way, or will be once scrolled to. */
   loadsMore: boolean;
@@ -551,9 +541,9 @@ const SentPage = memo(function SentPage({
   );
   const renderCard = useCallback(
     (message: SentMessageRow): ReactElement => (
-      <SentCard item={message} currentUserId={currentUserId} handlers={handlers} />
+      <SentCard item={message} currentUserId={currentUserId} />
     ),
-    [currentUserId, handlers],
+    [currentUserId],
   );
   const loadMore = useCallback((): void => void onEndReached(), [onEndReached]);
 
@@ -564,7 +554,7 @@ const SentPage = memo(function SentPage({
       renderCard={renderCard}
       isLoading={isLoading}
       isSynced={!isLoading}
-      empty={emptyOf('sent', failed)}
+      empty={emptyOf('sent', loadFailed)}
       loadingLabel='Loading sent messages'
       footer={
         loadsMore ? (

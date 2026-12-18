@@ -35,10 +35,8 @@ type ScheduledMessageEditorProps = {
 };
 
 /**
- * The new design's editor for a scheduled message: the conversation's own
- * composer in edit mode, over a dimmed screen, with when it sends in the
- * conversation's scheduled-pill look above it. The classic screen keeps
- * `EditScheduledMessageComposer`; both save through `useScheduledMessageEdit`.
+ * A scheduled message's editor: the conversation's composer in edit mode,
+ * over a dimmed screen, with when it sends in a scheduled-pill above it.
  */
 export function ScheduledMessageEditor({
   row,

@@ -5,9 +5,14 @@ import { Pressable, Text, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
 import { ICON_SIZE, cssVar, type SemanticRole } from '@/src/design-system';
+import { messageActionLink } from '@/src/features/chat/v3/overlays/messageActionLink';
 import { MENU_ICON_SIZE } from '@/src/ui/context-menu/constants';
 import { FileGlyph, HashGlyph, PeopleGlyph, PersonGlyph, type GlyphProps } from '@/src/ui/icons';
+import { toast } from '@/src/ui/toast';
+import { getActiveWorkspaceId } from '@/src/utils/activeWorkspace';
+import { copyToClipboard } from '@/src/utils/clipboard';
 import { cn } from '@/src/utils/cn';
+import { normalizeWorkspaceIdForLink } from '@/src/utils/deepLinkWorkspace';
 
 import { colorOf } from '../../model/token-color';
 
@@ -22,7 +27,7 @@ export const placeIconOf = (
   return HashGlyph;
 };
 
-const isDmScope = (scopeType: ChannelScopeType | undefined): boolean =>
+export const isDmScope = (scopeType: ChannelScopeType | undefined): boolean =>
   scopeType === ChannelScopeType.DM || scopeType === ChannelScopeType.GROUP_DM;
 
 /**
@@ -37,10 +42,38 @@ export const placeText = (
 ): string =>
   `${withHash && !isDmScope(scopeType) ? '# ' : ''}${name}${isThread ? ' · thread' : ''}`;
 
-/** The strip's class: one 36-pt row on the frame, above the panel. */
-const STRIP = 'h-9 flex-row items-center gap-2 px-3';
+/** Copies a card's message link, in a thread when `threadId` is set. */
+export const copyMessageLink = ({
+  channelId,
+  conversationId,
+  messageId,
+  threadId,
+}: {
+  channelId: string;
+  conversationId: string;
+  messageId: string;
+  threadId?: string | undefined;
+}): void => {
+  const workspaceId = normalizeWorkspaceIdForLink(getActiveWorkspaceId());
+  copyToClipboard(
+    messageActionLink({
+      channelId,
+      conversationId,
+      messageId,
+      ...(threadId ? { threadId } : {}),
+      ...(workspaceId ? { workspaceId } : {}),
+      isThread: !!threadId,
+    }),
+    () => toast.success('Link copied', { duration: 'short' }),
+  );
+};
 
-/** A small icon in one of the theme's colours. */
+/** A message shows two lines, as an Activity row does. */
+export const CARD_BODY_LINES = 2;
+
+/** A card's strip: one 36-pt row on the frame, above the panel. */
+export const CARD_STRIP_CLASS = 'h-9 flex-row items-center gap-2 px-3';
+
 function StripIcon({
   icon,
   token,
@@ -63,7 +96,7 @@ export function PlaceStrip({
   trailing?: string | undefined;
 }): ReactElement {
   return (
-    <View className={STRIP}>
+    <View className={CARD_STRIP_CLASS}>
       <StripIcon icon={icon} token='muted' />
       <Text numberOfLines={1} className='flex-1 text-body-sm font-spaces-medium text-spaces-muted'>
         {place}
@@ -101,7 +134,7 @@ export function TimeStrip({
   isWarning,
 }: TimeStripProps): ReactElement {
   return (
-    <View className={STRIP}>
+    <View className={CARD_STRIP_CLASS}>
       <StripIcon icon={icon} token={isWarning ? 'warning-soft-foreground' : 'foreground'} />
       <Text
         numberOfLines={1}
@@ -184,7 +217,6 @@ export function AttachmentPill({ name, size }: { name: string; size: string }): 
   );
 }
 
-/** A hold menu item's icon, in one of the theme's colours. */
 export function MenuGlyph({
   icon,
   token = 'foreground',
