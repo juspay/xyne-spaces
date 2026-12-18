@@ -1942,7 +1942,6 @@ router.post("/:sessionId/mcp/call", async (req: Request<{ sessionId: string }>, 
             content: out.content,
             ...(out.citations && out.citations.length > 0 ? { citations: out.citations } : {}),
             ...(out.isError ? { isError: true } : {}),
-            ...(out.debug ? { debug: out.debug } : {}),
           },
         });
       } catch (err) {
