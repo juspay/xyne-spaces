@@ -32,6 +32,9 @@ import { CallConnectionBanner } from '@/src/components/call/ConnectionBanner';
 import { CallMoreSheet } from '@/src/components/call/CallMoreSheet';
 import { AiControlRequestSheet } from '@/src/components/call/AiControlRequestSheet';
 import { WaitingForOthers } from '@/src/components/call/WaitingForOthers';
+import { LobbyRequestCard } from '@/src/components/call/LobbyRequests/LobbyRequestCard';
+import { useLobbyRequests } from '@/src/components/call/LobbyRequests/useLobbyRequests';
+import { useFlag } from '@/src/flags';
 import { ParticipantsDrawer } from '@/src/components/call/ParticipantsDrawer';
 import { InviteUserDrawer } from '@/src/components/call/InviteUserDrawer';
 import { EndCallDrawer } from '@/src/components/call/EndCallDrawer';
@@ -156,6 +159,14 @@ const NativeCallScreenContent: React.FC<{
     !!pendingControlRequest &&
     pendingControlRequest.requesterId !== localParticipantId &&
     aiController?.id === localParticipantId;
+
+  const callsRedesign = useFlag('ui.calls');
+
+  // ── Lobby ─────────────────────────────────────────────────────────────────
+  // With the Calls redesign, anyone in the call hears of people waiting and may let them in.
+  // Without it, the lobby reads nothing.
+  const lobby = useLobbyRequests(callId, isHost, callsRedesign);
+  const waitingCount = lobby.requests.length;
 
   // ── Chrome (header + control bar) ─────────────────────────────────────────
   const sheetOpen =
@@ -284,7 +295,13 @@ const NativeCallScreenContent: React.FC<{
     roomActor.send({ type: 'AI_CONTROL_REQUEST_SENT' });
   }, [callId, room]);
 
-  const shareableLink = callId ? `${PUBLIC_DEEP_LINK_ORIGIN}/call/${callId}` : undefined;
+  // With the Calls redesign, the link shared is the call's invite link, which a guest can open
+  // too: it leads to the join page, where they ask to be let in. The app's own link needs a
+  // sign-in, so it stays only for a call that has no invite link.
+  const inviteLink = lobby.roomLink ?? undefined;
+  const shareableLink = callId
+    ? (inviteLink ?? `${PUBLIC_DEEP_LINK_ORIGIN}/call/${callId}`)
+    : undefined;
 
   const handleShareLink = useCallback(async () => {
     if (shareableLink) {
@@ -394,20 +411,34 @@ const NativeCallScreenContent: React.FC<{
         renderBanner={topInset => (
           <CallConnectionBanner connectionState={connectionState} topInset={topInset} />
         )}
-        renderOverlay={stageInsets =>
-          showWaitingCard ? (
-            <WaitingForOthers
-              bottomOffset={stageInsets.bottom + 12}
-              onShareLink={shareableLink ? handleShareLink : undefined}
-              onAddPeople={openInvite}
-            />
-          ) : null
-        }
+        renderOverlay={stageInsets => (
+          <>
+            {showWaitingCard ? (
+              <WaitingForOthers
+                bottomOffset={stageInsets.bottom + 12}
+                onShareLink={shareableLink ? handleShareLink : undefined}
+                onAddPeople={openInvite}
+              />
+            ) : null}
+            {/* People lists the same requests, so the card steps aside while a sheet is up. */}
+            {waitingCount > 0 && !sheetOpen ? (
+              <LobbyRequestCard
+                requests={lobby.requests}
+                busyId={lobby.busyId}
+                topOffset={stageInsets.top + 8}
+                onAdmit={request => void lobby.admit(request)}
+                onDecline={request => void lobby.decline(request)}
+                onViewAll={openParticipants}
+              />
+            ) : null}
+          </>
+        )}
         header={{
           title: presence.title,
           status,
           timerStartMs: talkStartMs,
           participantCount: visibleParticipants.length,
+          waitingCount,
           onBack,
           onOpenParticipants: openParticipants,
           onAddParticipant: openInvite,
@@ -450,6 +481,7 @@ const NativeCallScreenContent: React.FC<{
           onClose={() => setIsParticipantsOpen(false)}
           externalCallId={callId}
           isHost={isHost}
+          canAnswerRequests={callsRedesign ? lobby.canAct : isHost}
           livekitParticipants={visibleParticipants.map(p => ({
             identity: p.identity,
             name: p.name || p.identity,
@@ -828,7 +860,9 @@ export const NativeCallScreen: React.FC<NativeCallScreenProps> = ({
   // A failed call should leave no error/retry UI behind. Wait until the machine
   // has actually begun setup so the initial idle render cannot dismiss the screen.
   useEffect(() => {
-    const missingCallId = !shouldInitiateCall && !channelId && !externalId;
+    // A call started before this screen opened (New call, the instant-call tray) has no id
+    // until the backend answers; the room has left idle by then, so it isn't missing.
+    const missingCallId = isIdle && !shouldInitiateCall && !channelId && !externalId;
     const stoppedBeforeConnecting = isIdle && hasEnteredCallSetup.current && !wasConnected.current;
 
     if (isFailed || missingCallId || stoppedBeforeConnecting) {

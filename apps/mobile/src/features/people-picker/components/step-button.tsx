@@ -1,4 +1,3 @@
-import { ArrowRight, Check } from 'lucide-react-native';
 import { type ReactElement } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet } from 'react-native';
 import { KeyboardStickyView } from 'react-native-keyboard-controller';
@@ -19,6 +18,7 @@ import {
   TAB_ICON_SIZE,
   TAB_BAR_HORIZONTAL_PADDING,
 } from '@/src/features/bottom-navigation/constants';
+import { ArrowRightGlyph, CheckGlyph, PhoneGlyph } from '@/src/ui/icons';
 import { haptics } from '@/src/utils/haptics';
 
 /** Above the home indicator, and above the keyboard while it is up. */
@@ -31,8 +31,8 @@ const PRESS_SPRING = { damping: 18, stiffness: 320, mass: 0.6 } satisfies WithSp
 const ICON_ENTER = FadeIn.duration(DURATION.fast);
 
 type StepButtonProps = {
-  /** `next` moves on through the flow; `done` finishes it. */
-  icon: 'next' | 'done';
+  /** `next` moves on through the flow; `done` finishes it; `call` finishes it by ringing. */
+  icon: 'next' | 'done' | 'call';
   accessibilityLabel: string;
   onPress: () => void;
   /** Working: a spinner in place of the icon, and presses ignored. */
@@ -57,11 +57,11 @@ export function StepButton({
   const onAccent = useCSSVariable('--color-spaces-accent-foreground') as string;
   const pressed = useSharedValue(0);
 
+  const Icon = icon === 'next' ? ArrowRightGlyph : icon === 'call' ? PhoneGlyph : CheckGlyph;
+
   const pressAnimatedStyle = useAnimatedStyle(() => ({
     transform: [{ scale: 1 - (1 - PRESSED_SCALE) * pressed.get() }],
   }));
-
-  const Icon = icon === 'next' ? ArrowRight : Check;
 
   return (
     <KeyboardStickyView
@@ -94,7 +94,7 @@ export function StepButton({
               </Animated.View>
             ) : (
               <Animated.View key={icon} entering={ICON_ENTER}>
-                <Icon size={TAB_ICON_SIZE} color={onAccent} strokeWidth={2.2} />
+                <Icon size={TAB_ICON_SIZE} color={onAccent} />
               </Animated.View>
             )}
           </LayoutAnimationConfig>

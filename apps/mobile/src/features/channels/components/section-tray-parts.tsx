@@ -7,7 +7,7 @@ import { useCSSVariable } from 'uniwind';
 import { SECTION_NAME_MAX_LENGTH } from '@/src/components/chat/channel-list/section-sheet-parts';
 import { ICON_SIZE } from '@/src/design-system';
 import { Checkbox } from '@/src/ui/checkbox';
-import { HashIcon } from '@/src/ui/icons';
+import { HashGlyph } from '@/src/ui/icons';
 import { BackHeader, OptionRow, TrayTitle, TRAY_ROW_HEIGHT } from '@/src/ui/tray/parts';
 import { cn } from '@/src/utils/cn';
 import { haptics } from '@/src/utils/haptics';
@@ -138,7 +138,7 @@ export function ChannelOption({ id, checked, onToggle }: ChannelOptionProps): Re
         isPrivate ? (
           <Lock size={ICON_SIZE.md} color={muted} strokeWidth={2} />
         ) : (
-          <HashIcon size={ICON_SIZE.md} color={muted} />
+          <HashGlyph size={ICON_SIZE.md} color={muted} />
         )
       }
       trailing={<Checkbox checked={checked} />}

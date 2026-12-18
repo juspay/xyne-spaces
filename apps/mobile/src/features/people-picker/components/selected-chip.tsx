@@ -1,13 +1,10 @@
 import { useValue } from '@legendapp/state/react';
-import { X } from 'lucide-react-native';
-import { type ReactElement } from 'react';
+import { useEffect, type ReactElement } from 'react';
 import { Pressable, StyleSheet, Text } from 'react-native';
 import Animated, {
-  LinearTransition,
   useAnimatedStyle,
+  useSharedValue,
   withTiming,
-  ZoomIn,
-  ZoomOut,
   type WithTimingConfig,
 } from 'react-native-reanimated';
 import { useCSSVariable } from 'uniwind';
@@ -15,6 +12,7 @@ import { useCSSVariable } from 'uniwind';
 import { DURATION, ICON_SIZE, cssVar } from '@/src/design-system';
 import { useUser } from '@/src/hooks/useUsers';
 import { AvatarFace } from '@/src/ui/avatar';
+import { CloseGlyph } from '@/src/ui/icons';
 import { haptics } from '@/src/utils/haptics';
 
 import type { PeopleSelection } from '../state/people-selection';
@@ -25,12 +23,12 @@ const AVATAR_SIZE = CHIP_HEIGHT;
 /** A long name stops at about half the screen, so a row holds two at least. */
 const NAME_MAX_WIDTH = 140;
 
-// Module constants: an inline builder is a new object on every render, which
-// Reanimated would send to native again each time.
-const CHIP_ENTER = ZoomIn.duration(DURATION.fast);
-const CHIP_EXIT = ZoomOut.duration(DURATION.fast);
-/** The chips after one that comes or goes glide to their new places. */
-const CHIP_LAYOUT = LinearTransition.duration(DURATION.fast);
+// No entering, exiting or layout animations: the chips sit in a scroller, and
+// on Android those leave chips stuck — drawn where they used to be, or held at
+// the zoom's first frame, a zero-size chip whose row still takes its space.
+// A chip grows in on a value of its own instead, which nothing can strand; one
+// that goes simply goes, and the chips after it jump to their places.
+const CHIP_APPEAR_FROM = 0.6;
 
 const ARM_TIMING = { duration: DURATION.fast } satisfies WithTimingConfig;
 
@@ -54,6 +52,15 @@ export function SelectedChip({
   const onAccent = useCSSVariable(cssVar('accent-foreground')) as string;
   const name = person?.name ?? '';
 
+  const appear = useSharedValue(0);
+  useEffect(() => {
+    appear.set(withTiming(1, ARM_TIMING));
+  }, [appear]);
+  const appearAnimatedStyle = useAnimatedStyle(() => ({
+    opacity: appear.get(),
+    transform: [{ scale: CHIP_APPEAR_FROM + (1 - CHIP_APPEAR_FROM) * appear.get() }],
+  }));
+
   // Each its own style: a colour fade restarted by anything else moving would crawl.
   const chipAnimatedStyle = useAnimatedStyle(() => ({
     backgroundColor: withTiming(armed ? accent : surface, ARM_TIMING),
@@ -67,7 +74,7 @@ export function SelectedChip({
   }));
 
   return (
-    <Animated.View entering={CHIP_ENTER} exiting={CHIP_EXIT} layout={CHIP_LAYOUT}>
+    <Animated.View style={appearAnimatedStyle}>
       <Pressable
         accessibilityRole='button'
         accessibilityLabel={name}
@@ -85,7 +92,7 @@ export function SelectedChip({
             pointerEvents='none'
             style={[styles.avatar, styles.remove, removeAnimatedStyle]}
           >
-            <X size={ICON_SIZE.md} color={onAccent} strokeWidth={2.4} />
+            <CloseGlyph size={ICON_SIZE.md} color={onAccent} />
           </Animated.View>
           <Text
             numberOfLines={1}

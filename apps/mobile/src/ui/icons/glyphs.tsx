@@ -323,3 +323,200 @@ export function FiltersGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactE
     </Line>
   );
 }
+
+/** A calendar with a plus, for scheduling. */
+export function CalendarPlusGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke
+        {...ROUND}
+        d='M9.5 16h5M12 18.5v-5M16 2v4M8 2v4m-5 4h18m-8-6h-2C7.229 4 5.343 4 4.172 5.172S3 8.229 3 12v2c0 3.771 0 5.657 1.172 6.828S7.229 22 11 22h2c3.771 0 5.657 0 6.828-1.172S21 17.771 21 14v-2c0-3.771 0-5.657-1.172-6.828S16.771 4 13 4'
+      />
+    </Line>
+  );
+}
+
+/** An arrow up and right, for a call made. */
+export function ArrowUpRightGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke {...ROUND} d='M9 6.65s6.938-.542 7.915.435S17.35 15 17.35 15m-.85-7.5l-10 10' />
+    </Line>
+  );
+}
+
+/** An arrow down and left, for a call received. */
+export function ArrowDownLeftGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke {...ROUND} d='M15 17.35s-6.938.542-7.915-.435S6.65 9 6.65 9m.85 7.5l10-10' />
+    </Line>
+  );
+}
+
+/** A page of text, for notes. */
+export function FileTextGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke
+        {...ROUND}
+        d='M8 18h8m-8-4h8m-8-4h2m3-7.5V3c0 2.828 0 4.243.879 5.121C14.757 9 16.172 9 19 9h.5m.5 1.657V14c0 3.771 0 5.657-1.172 6.828S15.771 22 12 22s-5.657 0-6.828-1.172S4 17.771 4 14V9.456c0-3.245 0-4.868.886-5.967a4 4 0 0 1 .603-.603C6.59 2 8.211 2 11.456 2c.705 0 1.058 0 1.381.114q.1.036.197.082c.31.148.559.397 1.058.896l4.736 4.736c.579.578.867.868 1.02 1.235c.152.368.152.776.152 1.594'
+      />
+    </Line>
+  );
+}
+
+/** A chevron pointing down. */
+export function ChevronDownGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke {...ROUND} d='M18 9s-4.419 6-6 6s-6-6-6-6' />
+    </Line>
+  );
+}
+
+/** A chevron pointing up. */
+export function ChevronUpGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke {...ROUND} d='M18 15s-4.419-6-6-6s-6 6-6 6' />
+    </Line>
+  );
+}
+
+/** A chevron pointing left, for going back. */
+export function ChevronLeftGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke {...ROUND} d='M15 18s-6-4.419-6-6s6-6 6-6' />
+    </Line>
+  );
+}
+
+/** A chevron pointing right, for going on. */
+export function ChevronRightGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke {...ROUND} d='M9 18s6-4.419 6-6s-6-6-6-6' />
+    </Line>
+  );
+}
+
+/** A speech bubble, for messaging. */
+export function MessageGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke
+        strokeLinecap='square'
+        strokeLinejoin='round'
+        d='M22 11.183c0 4.934-4.477 9.076-10 9.076c-.697 0-1.343-.176-2-.297c-.785.965-1.944 1.782-3.96 1.788c-.615.002-.922.003-1.072-.209s-.022-.574.235-1.299c.339-.957.37-1.998-.453-2.753C3.046 15.857 2 13.568 2 11.183C2 6.25 6.477 2.25 12 2.25s10 4 10 8.933Z'
+      />
+      <Stroke
+        {...ROUND}
+        d='M12.2 11.25H12m-4.3 0h-.2m9.2 0h-.2m-4.1 0a.4.4 0 1 1-.8 0a.4.4 0 0 1 .8 0m-4.5 0a.4.4 0 1 1-.8 0a.4.4 0 0 1 .8 0m9 0a.4.4 0 1 1-.8 0a.4.4 0 0 1 .8 0'
+      />
+    </Line>
+  );
+}
+
+/** A pencil, for editing. */
+export function PencilGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke
+        {...ROUND}
+        d='M3.492 18.985V20.5h1.515c1.226 0 1.84 0 2.39-.228c.552-.229.985-.662 1.852-1.53l9.864-9.863c.883-.883 1.324-1.324 1.373-1.866q.012-.135 0-.269c-.049-.541-.49-.983-1.373-1.865c-.882-.883-1.324-1.324-1.865-1.373a1.5 1.5 0 0 0-.27 0c-.54.049-.982.49-1.865 1.373L5.25 14.743c-.867.867-1.3 1.3-1.529 1.852c-.228.55-.228 1.164-.228 2.39m9.999-12.486l4 4m-5 10.001h8'
+      />
+    </Line>
+  );
+}
+
+/** Two arrows round a loop, for repeating. */
+export function RepeatGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke
+        {...ROUND}
+        d='M20.5 5.5h-11C5.787 5.5 3 8.185 3 12m.5 6.5h11c3.713 0 6.5-2.685 6.5-6.5'
+      />
+      <Stroke
+        {...ROUND}
+        d='M18.5 3S21 4.841 21 5.5S18.5 8 18.5 8m-13 8S3 17.841 3 18.5S5.5 21 5.5 21'
+      />
+    </Line>
+  );
+}
+
+/** A bin, for deleting or cancelling. */
+export function TrashGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke
+        {...ROUND}
+        d='M18.852 16.374L19.5 6h-15l.648 10.374c.167 2.666.25 3.999 1.116 4.813S8.466 22 11.137 22h1.726c2.671 0 4.007 0 4.873-.814c.866-.813.949-2.146 1.116-4.812M15.5 6H21m-5.5 0l-.128-1.023a3.398 3.398 0 0 0-6.744 0L8.5 6m7 0h-7M3 6h5.5m1 5v6m5-6v6'
+      />
+    </Line>
+  );
+}
+
+/** An envelope, for email. */
+export function MailGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke strokeLinejoin='round' d='m2 6l6.913 3.917c2.549 1.444 3.625 1.444 6.174 0L22 6' />
+      <Stroke
+        strokeLinejoin='round'
+        d='M2.016 13.476c.065 3.065.098 4.598 1.229 5.733c1.131 1.136 2.705 1.175 5.854 1.254c1.94.05 3.862.05 5.802 0c3.149-.079 4.723-.118 5.854-1.254c1.131-1.135 1.164-2.668 1.23-5.733c.02-.986.02-1.966 0-2.952c-.066-3.065-.099-4.598-1.23-5.733c-1.131-1.136-2.705-1.175-5.854-1.254a115 115 0 0 0-5.802 0c-3.149.079-4.723.118-5.854 1.254c-1.131 1.135-1.164 2.668-1.23 5.733a69 69 0 0 0 0 2.952Z'
+      />
+    </Line>
+  );
+}
+
+/** A minus. */
+export function MinusGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke {...ROUND} d='M20 12H4' />
+    </Line>
+  );
+}
+
+/** A cross, for removing or closing. */
+export function CloseGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke {...ROUND} d='M19 19L5 5.001M19 5L5 18.999' />
+    </Line>
+  );
+}
+
+/** A tick, for done. */
+export function CheckGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke {...ROUND} d='m5 14l3.5 3.5L19 6.5' />
+    </Line>
+  );
+}
+
+/** An arrow pointing right, for the next step. */
+export function ArrowRightGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke {...ROUND} d='M18.5 12H5m8 6s6-4.419 6-6s-6-6-6-6' />
+    </Line>
+  );
+}
+
+/** A person with a plus, for adding people. */
+export function UserAddGlyph({ size = SIZE, color = COLOR }: GlyphProps): ReactElement {
+  return (
+    <Line size={size} color={color}>
+      <Stroke
+        {...ROUND}
+        d='M3 20.5c.284-3.694 3.3-6.78 7-6.962q.469-.023 1-.038l.995.066a7.5 7.5 0 0 1 2.005.412m4 1.522v6m3-3h-6'
+      />
+      <Circle cx={11} cy={6.5} r={4} fill='none' {...ROUND} />
+    </Line>
+  );
+}

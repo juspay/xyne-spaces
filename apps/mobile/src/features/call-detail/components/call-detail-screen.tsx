@@ -12,20 +12,14 @@ import { Stack, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FileText, Hash, Phone, ScrollText, Tag, Users } from 'lucide-react-native';
 import { useCSSVariable } from 'uniwind';
-import { ChannelVisibility } from '@xyne/shared';
 
 import { AppHeader } from '@/src/components/app-header';
-import {
-  ShareRecordingSheet,
-  type ShareAccessEntry,
-} from '@/src/components/recordings/ShareRecordingSheet';
+import { ShareRecordingSheet } from '@/src/components/recordings/ShareRecordingSheet';
 import Avatar from '@/src/components/ui/avatar';
 import { AppBottomSheet } from '@/src/components/ui/app-bottom-sheet';
 import { HeaderBackButton } from '@/src/components/ui/header-icon-button';
 import { SafeAreaView } from '@/src/components/ui/safe-area-view';
-import { useAllChannels, useChannelDisplayName } from '@/src/hooks/useChannels';
-import { useUserGroups } from '@/src/hooks/useUserGroups';
-import { useUsers } from '@/src/hooks/useUsers';
+import { useChannelDisplayName } from '@/src/hooks/useChannels';
 import { useIsInCall } from '@/src/hooks/useRoomMachine';
 import { useBubbleAccent } from '@/src/theme/useBubbleAccent';
 import { haptics } from '@/src/utils/haptics';
@@ -33,6 +27,7 @@ import { cn } from '@/src/utils/cn';
 
 import { useCallDetailData } from '../hooks/use-call-detail-data';
 import { useCallLabels } from '../hooks/use-call-labels';
+import { useCallSharedWith } from '../hooks/use-call-shared-with';
 import { useCallSummaryGeneration } from '../hooks/use-call-summary-generation';
 import { useCallTimeline } from '../hooks/use-call-timeline';
 import { callDetailService, type CallShareTarget } from '../services/call-detail-service';
@@ -55,22 +50,6 @@ import { TranscriptSheet, type TranscriptTarget } from './transcript-sheet';
 
 const SHEET_TOP_RADIUS = 28;
 
-/** The EntityAccess rows `queries.callById` relates as `shares` (revoked ones are filtered out). */
-interface CallShareRow {
-  id: string;
-  userId?: string | null;
-  channelId?: string | null;
-  userGroupId?: string | null;
-  metadata?: unknown;
-}
-
-function getSharePost(metadata: unknown): { channelId: string; conversationId: string } | null {
-  if (!metadata || typeof metadata !== 'object') return null;
-  const { channelId, conversationId } = metadata as Record<string, unknown>;
-  return typeof channelId === 'string' && typeof conversationId === 'string'
-    ? { channelId, conversationId }
-    : null;
-}
 const MAX_INLINE_LABELS = 3;
 
 type Sheet = 'participants' | 'labels' | 'templates' | 'share' | 'google-doc' | 'transcript' | null;
@@ -136,53 +115,7 @@ export function CallDetailScreen({ callId }: { callId: string }): ReactElement {
   // Revoking is optimistic: the row leaves the list at once, and Zero catches up.
   const [revokedShareIds, setRevokedShareIds] = useState<ReadonlySet<string>>(new Set());
 
-  const allUsers = useUsers();
-  const allChannels = useAllChannels();
-  const userGroups = useUserGroups();
-  const sharedWith = useMemo<ShareAccessEntry[]>(() => {
-    if (!call) return [];
-    const userName = (id: string): string => allUsers.find(u => u.id === id)?.name ?? id;
-    const shares = ((call as { shares?: CallShareRow[] }).shares ?? []).filter(
-      share => !revokedShareIds.has(share.id),
-    );
-    const entries: ShareAccessEntry[] = shares.map(share => {
-      const post = getSharePost(share.metadata);
-      if (share.userGroupId) {
-        return {
-          key: share.id,
-          kind: 'user_group',
-          targetId: share.userGroupId,
-          label: userGroups.find(g => g.id === share.userGroupId)?.name ?? share.userGroupId,
-          post,
-        };
-      }
-      if (share.channelId) {
-        const channel = allChannels.find(c => c.id === share.channelId);
-        return {
-          key: share.id,
-          kind: 'channel',
-          targetId: share.channelId,
-          label: channel?.name ?? 'Private channel',
-          isPrivate: channel?.visibility === ChannelVisibility.PRIVATE,
-          post,
-        };
-      }
-      return {
-        key: share.id,
-        kind: 'user',
-        targetId: share.userId ?? '',
-        label: userName(share.userId ?? ''),
-        post,
-      };
-    });
-    const ownerId = call.createdByUserId;
-    return ownerId
-      ? [
-          { key: `owner-${ownerId}`, kind: 'owner', targetId: ownerId, label: userName(ownerId) },
-          ...entries,
-        ]
-      : entries;
-  }, [call, allUsers, allChannels, userGroups, revokedShareIds]);
+  const sharedWith = useCallSharedWith(call, revokedShareIds);
 
   const templates = useSummaryTemplateOptions(summary.selectedTemplateId, sheet === 'templates');
   const channelDisplayName = useChannelDisplayName(data.messageChannel, data.currentUserId ?? '');
