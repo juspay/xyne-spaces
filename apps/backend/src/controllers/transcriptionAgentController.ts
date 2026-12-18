@@ -12,6 +12,8 @@ import { callEncryptionService } from '@/services/callEncryptionService';
 import { findCallInItsWorkspace, pinCallEncryptionKeyVersion } from '@/bypassAcl/callServices';
 import { config } from '@/config/env';
 import { getEncryptionProvider, type CallStorageKey } from '@/services/encryption';
+import { livekitService } from '@/services/liveKitService';
+import { issueCallSttTickets, sttGatewayConfigured, type CallSttChoice } from '@/services/sttTicketService';
 // import { CallController } from './callController';
 
 /**
@@ -232,26 +234,54 @@ class TranscriptionAgentController {
         backendHoldsKey: false,
       });
 
+      // STT tickets for the providers this call runs (the room metadata's STT choice): the agent
+      // has no STT key, it sends these to the STT gateway instead. Xyne Colleague runs no STT here.
+      const stt = isVoiceAgent ? {} : await this.callSttTickets(callId);
+
       const encryption = isVoiceAgent
         ? await callEncryptionService.credentialsForVoiceAgent(call, pinCallEncryptionKeyVersion, transitKeyVersion)
         : await callEncryptionService.credentialsForAgent(call, pinCallEncryptionKeyVersion, transitKeyVersion);
       if (!encryption) {
         logger.info(`[${callId}] agent_call_session_issued | encrypted=false, transcript_sealed=${!!transcriptKey}, dispatch_id=${dispatchId}`);
-        return { status: 200, body: { success: true, encrypted: false, ...sealing } };
+        return { status: 200, body: { success: true, encrypted: false, ...sealing, ...stt } };
       }
 
       if (encryption.encryptedKey) {
         logger.info(`[${callId}] agent_call_session_issued | encrypted=true, source=service, transcript_sealed=${!!transcriptKey}, dispatch_id=${dispatchId}`);
-        return { status: 200, body: { success: true, encrypted: true, encryptedKey: encryption.encryptedKey, ...sealing } };
+        return { status: 200, body: { success: true, encrypted: true, encryptedKey: encryption.encryptedKey, ...sealing, ...stt } };
       }
       const sealedKey = callEncryptionService.sealKeyForAgent(callId, encryption.key, publicKey);
       logger.info(`[${callId}] agent_call_session_issued | encrypted=true, transcript_sealed=${!!transcriptKey}, dispatch_id=${dispatchId}`);
-      return { status: 200, body: { success: true, encrypted: true, sealedKey, ...sealing } };
+      return { status: 200, body: { success: true, encrypted: true, sealedKey, ...sealing, ...stt } };
     } catch (error) {
       logger.error(`[${callId}] agent_call_session_failed`, error);
       return { status: 500, body: { success: false, error: 'Failed to open call session' } };
     }
   };
+
+  /**
+   * `{ stt: { tickets } }` for the /session answer: one STT ticket per provider the call runs, as
+   * its room metadata says (callSttRouting.ts). Empty when the STT gateway isn't configured; a
+   * failure here never fails the session (the agent joins and logs that it has no STT).
+   */
+  private async callSttTickets(callId: string): Promise<{ stt?: { tickets: Record<string, string> } }> {
+    if (!sttGatewayConfigured()) return {};
+    try {
+      const room = await livekitService.getRoomInfo(callId);
+      let choice: CallSttChoice = {};
+      try {
+        choice = room?.metadata ? (JSON.parse(room.metadata) as CallSttChoice) : {};
+      } catch {
+        choice = {};
+      }
+      const tickets = await issueCallSttTickets(callId, choice);
+      logger.info(`[${callId}] stt_tickets_issued | providers=${Object.keys(tickets).sort().join(',') || 'none'}`);
+      return { stt: { tickets } };
+    } catch (error) {
+      logger.error(`[${callId}] stt_tickets_failed`, error);
+      return {};
+    }
+  }
 
   /**
    * GET /internal/transcription-agent/:callId/my-tickets

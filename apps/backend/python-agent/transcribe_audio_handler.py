@@ -3,6 +3,9 @@ Route handler for low-latency voice dictation transcription.
 
 Registered by health_server.py:
   POST /transcribe-audio -> transcribe_audio
+
+Every provider is reached through the STT gateway with the tickets the backend sent
+(X-Xyne-Stt-Tickets, see infra/stt_gateway.py): no STT key is here.
 """
 
 import asyncio
@@ -15,39 +18,24 @@ from typing import Optional, Tuple
 
 import aiohttp
 from aiohttp import web
-from google.auth.transport.requests import Request as GoogleAuthRequest
 from openai import AzureOpenAI
 
 from config import Config, get_logger
-from config.google_credentials import google_credentials
 from infra import get_user_registry
+from infra.stt_gateway import SttGateway, SttGatewayError, google_speech_host
 
 logger = get_logger(__name__)
 
-_azure_client: Optional[AzureOpenAI] = None
-_azure_client_key: Optional[Tuple[str, str, str]] = None
-_azure_model_name: Optional[str] = None
 
-
-def _get_azure_client_and_model() -> Tuple[AzureOpenAI, str]:
-    """Create or reuse Azure OpenAI client from current environment config."""
-    global _azure_client, _azure_client_key, _azure_model_name
-
-    cfg = Config.load()
-    if not cfg.azure_stt_endpoint or not cfg.azure_stt_api_key or not cfg.azure_stt_model:
-        raise ValueError("Azure STT is not configured (AZURE_OPENAI_STT_*)")
-
-    current_key = (cfg.azure_stt_endpoint, cfg.azure_stt_api_key, cfg.azure_stt_api_version)
-    if _azure_client is None or _azure_client_key != current_key:
-        _azure_client = AzureOpenAI(
-            azure_endpoint=cfg.azure_stt_endpoint,
-            api_key=cfg.azure_stt_api_key,
-            api_version=cfg.azure_stt_api_version,
-        )
-        _azure_client_key = current_key
-        _azure_model_name = cfg.azure_stt_model
-
-    return _azure_client, _azure_model_name or cfg.azure_stt_model
+def _azure_client(cfg: Config, gateway: SttGateway) -> AzureOpenAI:
+    """Azure OpenAI through the gateway: the ticket goes where the key did (`api-key`)."""
+    if not cfg.azure_stt_model:
+        raise ValueError("Azure STT is not configured (AZURE_OPENAI_STT_MODEL)")
+    return AzureOpenAI(
+        azure_endpoint=gateway.url,
+        api_key=gateway.ticket("azure"),
+        api_version=cfg.azure_stt_api_version,
+    )
 
 
 def _infer_suffix(filename: Optional[str], content_type: str) -> str:
@@ -87,8 +75,7 @@ def _language_codes(language: str, fallback: str) -> list:
     return codes or ['en-US']
 
 
-def _transcribe_file_with_azure(path: str, model: str, language: Optional[str]):
-    client, _ = _get_azure_client_and_model()
+def _transcribe_file_with_azure(client: AzureOpenAI, path: str, model: str, language: Optional[str]):
     with open(path, 'rb') as audio_file:
         kwargs = {
             'model': model,
@@ -115,20 +102,19 @@ _HOT_WORDS = [
 # Exceeding these can error or silently drop terms, so every phrase/keyword list is
 # sliced to the relevant limit before being sent.
 _GOOGLE_BATCH_PHRASE_LIMIT = 500  # batch (REST) recognize — unchanged, plenty of headroom
-_GOOGLE_STREAM_PHRASE_LIMIT = 1200  # streaming — Google's documented max phrases/PhraseSet
 _DEEPGRAM_KEYWORD_LIMIT = 100  # Deepgram's documented max keywords/request
 
 
 async def _transcribe_with_google(
     path: str,
     cfg: Config,
+    gateway: SttGateway,
     requested_language: Optional[str],
     extra_hints: Optional[list] = None,
 ) -> Tuple[str, str, str]:
-    # In a thread: the first ADC lookup may call the metadata server.
-    creds, project_id = await asyncio.to_thread(
-        google_credentials, cfg.google_voice_credentials_json, cfg.gcs_project_id
-    )
+    project_id = cfg.google_stt_project_id
+    if not project_id:
+        raise ValueError('Google STT selected but GOOGLE_STT_PROJECT_ID is not configured')
 
     target_codes = _language_codes(requested_language or '', cfg.google_stt_voice_input_language)
     target_language = target_codes[0]
@@ -139,12 +125,6 @@ async def _transcribe_with_google(
         f'[google] Starting transcription | project={project_id} | location={_GOOGLE_LOCATION} | model={cfg.google_stt_model}'
         f' | language={target_language} | hints={len(extra_hints or [])} extra'
     )
-    if not creds.valid:
-        logger.debug('[google] Refreshing credentials token')
-        await asyncio.to_thread(creds.refresh, GoogleAuthRequest())
-    else:
-        logger.debug('[google] Credentials token still valid, skipping refresh')
-
     with open(path, 'rb') as audio_file:
         audio_data = audio_file.read()
         content_b64 = base64.b64encode(audio_data).decode('utf-8')
@@ -173,8 +153,9 @@ async def _transcribe_with_google(
 
     # location="us" matches multi_user_transcriber.py exactly — chirp models live in the
     # "us" multi-region endpoint, not "global" and not the full region name "us-central1".
-    _api_host = f'{_GOOGLE_LOCATION}-speech.googleapis.com'
-    url = f'https://{_api_host}/v2/projects/{project_id}/locations/{_GOOGLE_LOCATION}/recognizers/_:recognize'
+    # Through the gateway, which signs in to Google as its own Workload Identity.
+    _api_host = google_speech_host(_GOOGLE_LOCATION)
+    url = gateway.http_url(f'/v2/projects/{project_id}/locations/{_GOOGLE_LOCATION}/recognizers/_:recognize')
     timeout = aiohttp.ClientTimeout(total=60)
     logger.info(
         f'[google] POST {url} | file={file_size_kb:.1f}KB'
@@ -187,7 +168,8 @@ async def _transcribe_with_google(
         async with session.post(
             url,
             headers={
-                'Authorization': f'Bearer {creds.token}',
+                'x-xyne-stt-ticket': gateway.ticket('google'),
+                'x-xyne-stt-host': _api_host,
                 'Content-Type': 'application/json',
             },
             json=payload,
@@ -219,11 +201,10 @@ async def _transcribe_with_google(
 async def _transcribe_with_deepgram(
     path: str,
     cfg: Config,
+    gateway: SttGateway,
     requested_language: Optional[str],
     extra_hints: Optional[list] = None,
 ) -> Tuple[str, str, str]:
-    if not cfg.deepgram_api_key:
-        raise ValueError('Deepgram STT selected but DEEPGRAM_API_KEY is not configured')
 
     target_language = _first_language(requested_language or '', cfg.deepgram_language)
     logger.info(
@@ -271,13 +252,13 @@ async def _transcribe_with_deepgram(
     import time as _time
     _t0 = _time.monotonic()
     hint_count = len(params.get('keyterms', params.get('keywords', [])))
-    logger.info(f'[deepgram] POST https://api.deepgram.com/v1/listen | file={file_size_kb:.1f}KB | hints={hint_count}')
+    logger.info(f'[deepgram] POST /v1/listen via the STT gateway | file={file_size_kb:.1f}KB | hints={hint_count}')
     async with aiohttp.ClientSession(timeout=timeout) as session:
         async with session.post(
-            'https://api.deepgram.com/v1/listen',
+            gateway.http_url('/v1/listen'),
             params=params,
             headers={
-                'Authorization': f'Token {cfg.deepgram_api_key}',
+                'Authorization': f'Token {gateway.ticket("deepgram")}',
                 'Content-Type': 'application/octet-stream',
             },
             data=audio_bytes,
@@ -302,266 +283,6 @@ async def _transcribe_with_deepgram(
 
     logger.info(f'[deepgram] Transcript ready | chars={len(transcript)}')
     return transcript, target_language, cfg.deepgram_model
-
-
-async def _build_google_credentials(cfg: Config):
-    """Return (credentials, project_id) ready for use with REST or gRPC clients.
-
-    Uses the configured key if there is one, else Application Default Credentials
-    (Workload Identity on GKE). The key is loaded from memory and never written to disk.
-    """
-    return await asyncio.to_thread(
-        google_credentials, cfg.google_voice_credentials_json, cfg.gcs_project_id
-    )
-
-
-async def _stream_with_google(
-    audio_chunks,
-    cfg: Config,
-    requested_language: Optional[str],
-    extra_hints: Optional[list] = None,
-    audio_format: str = '',
-):
-    """
-    Yield (transcript, is_final) tuples from a Google gRPC streaming_recognize call.
-
-    audio_chunks must be an async generator of bytes objects.
-
-    Uses cfg.google_stt_stream_model (default: chirp_2). chirp_3 does not support
-    speechAdaptation in streaming mode; chirp_2 does, so we bias recognition with a
-    phrase set built from the static hot words plus extra_hints (the workspace user
-    registry), mirroring the batch path.
-    """
-    from google.api_core.client_options import ClientOptions
-    from google.cloud.speech_v2 import SpeechAsyncClient
-    from google.cloud.speech_v2.types import (
-        StreamingRecognizeRequest,
-        StreamingRecognitionConfig,
-        RecognitionConfig,
-        AutoDetectDecodingConfig,
-        ExplicitDecodingConfig,
-        StreamingRecognitionFeatures,
-        SpeechAdaptation,
-        PhraseSet,
-    )
-
-    creds, project_id = await _build_google_credentials(cfg)
-    target_codes = _language_codes(requested_language or '', cfg.google_stt_voice_input_language)
-    target_language = target_codes[0]
-    stream_model = cfg.google_stt_stream_model
-    # Streaming uses its own region: chirp_2 (with streaming speech-adaptation) is not
-    # hosted in the "us" multi-region that the batch chirp_3 path uses — it lives in
-    # regional locations such as us-central1.
-    location = cfg.google_stt_stream_location
-
-    logger.info(
-        f'[google-stream] Starting gRPC streaming | project={project_id}'
-        f' | location={location} | model={stream_model} | language={target_language}'
-    )
-
-    # A non-global location requires its regional endpoint; the recognizer resource
-    # below pins locations/{location}, and the global endpoint would reject it with
-    # INVALID_ARGUMENT. Matches the batch path's `{location}-speech.googleapis.com`.
-    client_options = (
-        ClientOptions(api_endpoint=f'{location}-speech.googleapis.com')
-        if location and location != 'global'
-        else None
-    )
-    client = SpeechAsyncClient(credentials=creds, client_options=client_options)
-    recognizer = f'projects/{project_id}/locations/{location}/recognizers/_'
-
-    # Build a speech-adaptation phrase set from the static hot words + dynamic hints
-    # (bot users, then active org-domain users — see UserRegistry/getUserNames, which
-    # already returns them pre-ordered and deduplicated), deduplicated again here,
-    # boosted, and capped at Google's documented max phrases/PhraseSet.
-    all_hints = list(_HOT_WORDS) + (extra_hints or [])
-    _seen: set = set()
-    phrases = []
-    for term in all_hints:
-        key = term.lower()
-        if key not in _seen:
-            _seen.add(key)
-            phrases.append(PhraseSet.Phrase(value=term, boost=10))
-    adaptation = (
-        SpeechAdaptation(
-            phrase_sets=[
-                SpeechAdaptation.AdaptationPhraseSet(
-                    inline_phrase_set=PhraseSet(phrases=phrases[:_GOOGLE_STREAM_PHRASE_LIMIT]),
-                )
-            ]
-        )
-        if phrases
-        else None
-    )
-    logger.info(
-        f'[google-stream] adaptation phrases={len(phrases[:_GOOGLE_STREAM_PHRASE_LIMIT])}'
-        f' (hot_words={len(_HOT_WORDS)} + hints={len(extra_hints or [])})'
-    )
-
-    # Raw PCM has no container header for auto-detect to read, so describe it explicitly.
-    if audio_format == 'pcm16':
-        decoding_kwargs = {
-            'explicit_decoding_config': ExplicitDecodingConfig(
-                encoding=ExplicitDecodingConfig.AudioEncoding.LINEAR16,
-                sample_rate_hertz=16000,
-                audio_channel_count=1,
-            )
-        }
-    else:
-        decoding_kwargs = {'auto_decoding_config': AutoDetectDecodingConfig()}
-
-    # One code only: multi-language recognition exists only in the eu/global/us locations, and
-    # the streaming model (chirp_2) lives in a regional one, so a second code is INVALID_ARGUMENT
-    # (verified 2026-10-01). The sync Chirp 3 path in `us` sends the full list.
-    recognition_config = RecognitionConfig(
-        **decoding_kwargs,
-        language_codes=[target_language],
-        model=stream_model,
-        adaptation=adaptation,
-    )
-    streaming_config = StreamingRecognitionConfig(
-        config=recognition_config,
-        streaming_features=StreamingRecognitionFeatures(interim_results=True),
-    )
-
-    async def _request_generator():
-        yield StreamingRecognizeRequest(
-            recognizer=recognizer,
-            streaming_config=streaming_config,
-        )
-        async for chunk in audio_chunks:
-            yield StreamingRecognizeRequest(audio=chunk)
-
-    response_stream = await client.streaming_recognize(requests=_request_generator())
-    async for response in response_stream:
-        for result in response.results:
-            if result.alternatives:
-                transcript = result.alternatives[0].transcript
-                logger.debug(
-                    f'[google-stream] result | final={result.is_final}'
-                    f' | chars={len(transcript)}'
-                )
-                yield transcript, result.is_final
-
-
-async def transcribe_stream_ws(request):
-    """
-    GET /transcribe-stream — WebSocket endpoint for real-time streaming transcription.
-
-    Protocol (browser ↔ server):
-      Browser → binary frames  (raw audio chunks, ~250 ms MediaRecorder slices)
-      Server  → JSON text frames:
-        { "type": "partial", "text": "..."  }  — interim result (may be superseded)
-        { "type": "final",   "text": "..."  }  — stable committed result
-        { "type": "error",   "message": "..." } — fatal error; WS closes after this
-    """
-    ws = web.WebSocketResponse()
-    await ws.prepare(request)
-
-    cfg = Config.load()
-    selected_provider = (cfg.voice_input_stt_model or cfg.stt_model or 'azure').lower()
-
-    if selected_provider != 'google':
-        await ws.send_json({
-            'type': 'error',
-            'message': (
-                'Streaming STT requires Google (current provider: '
-                f'{selected_provider}). Set VOICE_INPUT_STT_MODEL=google to enable.'
-            ),
-        })
-        await ws.close()
-        return ws
-
-    language = request.rel_url.query.get('language', '')
-    audio_format = request.rel_url.query.get('format', '')
-    # Bounded so a client that sends audio faster than Google consumes it applies
-    # backpressure (put() blocks) instead of growing memory without limit. At ~250ms
-    # chunks this caps in-flight audio at roughly 25s.
-    audio_queue: asyncio.Queue = asyncio.Queue(maxsize=100)
-
-    async def _audio_chunk_generator():
-        while True:
-            chunk = await audio_queue.get()
-            if chunk is None:
-                return
-            yield chunk
-
-    async def _run_transcription():
-        try:
-            # Bias recognition with the workspace user registry (TTL-cached), the same
-            # hint source the batch path uses. Failures here are non-fatal.
-            extra_hints: list = []
-            try:
-                registry = get_user_registry(
-                    cfg.backend_url, cfg.transcription_agent_api_key
-                )
-                extra_hints = await registry.get_names()
-            except Exception as exc:
-                logger.warning(
-                    f'[transcribe_stream_ws] user registry hint fetch failed: {exc}'
-                )
-
-            async for transcript, is_final in _stream_with_google(
-                _audio_chunk_generator(), cfg, language, extra_hints=extra_hints,
-                audio_format=audio_format,
-            ):
-                if ws.closed:
-                    break
-                await ws.send_json({
-                    'type': 'final' if is_final else 'partial',
-                    'text': transcript,
-                })
-        except Exception as exc:
-            logger.error(
-                f'[transcribe_stream_ws] gRPC error: {type(exc).__name__}: {exc}\n'
-                + traceback.format_exc()
-            )
-            if not ws.closed:
-                await ws.send_json({'type': 'error', 'message': str(exc)})
-
-    transcription_task = asyncio.create_task(_run_transcription())
-
-    try:
-        async for msg in ws:
-            if msg.type == aiohttp.WSMsgType.BINARY:
-                try:
-                    audio_queue.put_nowait(msg.data)
-                except asyncio.QueueFull:
-                    # Google isn't draining fast enough (or the transcription task
-                    # already died) — stop accepting audio instead of blocking here,
-                    # which could deadlock against a consumer that's no longer running.
-                    logger.warning(
-                        '[transcribe_stream_ws] audio queue full, closing connection'
-                    )
-                    if not ws.closed:
-                        await ws.send_json({
-                            'type': 'error',
-                            'message': 'Audio buffer full, closing stream',
-                        })
-                    break
-            elif msg.type == aiohttp.WSMsgType.TEXT:
-                # Control frame from the client, e.g. {"type":"eos"} = end of audio.
-                # Break so the finally block drains Google's final result and sends it
-                # back while the socket is still open, then closes from our side.
-                try:
-                    control = json.loads(msg.data)
-                except (ValueError, TypeError):
-                    control = {}
-                if control.get('type') == 'eos':
-                    break
-            elif msg.type in (aiohttp.WSMsgType.ERROR, aiohttp.WSMsgType.CLOSE):
-                break
-    finally:
-        try:
-            audio_queue.put_nowait(None)
-        except asyncio.QueueFull:
-            pass
-        try:
-            await asyncio.wait_for(transcription_task, timeout=10.0)
-        except asyncio.TimeoutError:
-            transcription_task.cancel()
-
-    return ws
 
 
 async def transcribe_audio(request):
@@ -625,6 +346,12 @@ async def transcribe_audio(request):
 
         cfg = Config.load()
         selected_provider = (cfg.voice_input_stt_model or cfg.stt_model or 'azure').lower()
+        try:
+            gateway = SttGateway.from_headers(cfg.stt_gateway_url, request.headers)
+            gateway.ticket(selected_provider)
+        except SttGatewayError as e:
+            logger.error(f'[transcribe_audio] No STT gateway ticket | provider={selected_provider} | error={e}')
+            return web.json_response({'error': f'STT unavailable: {e}'}, status=503)
 
         # Fetch all workspace user names from the registry (TTL-cached, 5 min refresh).
         # Falls back to frontend-provided hints if the registry returns nothing
@@ -646,17 +373,19 @@ async def transcribe_audio(request):
         )
 
         if selected_provider == 'google':
-            text, resolved_language, model_name = await _transcribe_with_google(tmp_path, cfg, language, extra_hints)
+            text, resolved_language, model_name = await _transcribe_with_google(tmp_path, cfg, gateway, language, extra_hints)
         elif selected_provider == 'deepgram':
-            text, resolved_language, model_name = await _transcribe_with_deepgram(tmp_path, cfg, language, extra_hints)
+            text, resolved_language, model_name = await _transcribe_with_deepgram(tmp_path, cfg, gateway, language, extra_hints)
         else:
-            _, model_name = _get_azure_client_and_model()
+            azure = _azure_client(cfg, gateway)
+            model_name = cfg.azure_stt_model
             # Use the same language normalisation as Google/Deepgram so comma-separated
             # lists (e.g. "en-US,es-ES") don't reach the Azure API verbatim.
             azure_language = _first_language(language, 'en') if language else None
             logger.info(f'[azure] Starting transcription | model={model_name} | language={azure_language}')
             transcript = await asyncio.to_thread(
                 _transcribe_file_with_azure,
+                azure,
                 tmp_path,
                 model_name,
                 azure_language,

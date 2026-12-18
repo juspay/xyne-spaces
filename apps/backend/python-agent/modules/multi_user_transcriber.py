@@ -10,6 +10,7 @@ Uses livekit-agents built-in STT with:
 - LiveKit Turn Detector for contextually-aware end-of-turn detection
 - One AgentSession per participant for proper audio isolation
 - Retry logic for handling transient errors
+- Every provider reached through the STT gateway with the call's tickets: no STT key here (infra/stt_gateway.py)
 """
 import asyncio
 import aiohttp
@@ -45,7 +46,7 @@ from livekit.plugins.turn_detector.multilingual import MultilingualModel
 
 from events import EventBus
 from config import get_logger
-from config.google_credentials import google_stt_available, load_google_key
+from infra.stt_gateway import SttGateway, gateway_google_stt
 from modules.stt_eval import ShadowTranscriber, SttEvalCollector, find_microphone_track
 
 logger = get_logger(__name__)
@@ -396,22 +397,19 @@ class MultiUserTranscriber:
         *,
         # STT Provider Selection ('azure' or 'chutes')
         stt_provider: str = "azure",
-        # Azure OpenAI STT Configuration
-        azure_endpoint: str,
-        azure_api_key: str,
+        # Every STT call goes through the STT gateway, with the call's tickets (infra/stt_gateway.py).
+        # None: the backend sent no tickets, so no STT runs.
+        stt_gateway: Optional[SttGateway] = None,
+        # Azure OpenAI STT Configuration (no key: the gateway adds it)
         azure_api_version: str,
         azure_deployment: str,
         stt_model: str = "azure",
-        google_voice_credentials_json: Optional[str] = None,
         google_stt_model: str = "chirp_3",
         google_stt_language: str = "en-US",
+        google_stt_project: Optional[str] = None,
         # Deepgram STT Configuration
-        deepgram_api_key: Optional[str] = None,
         deepgram_model: str = "nova-3",
         deepgram_language: str = "en-US",
-        # Chutes.ai STT Configuration
-        chutes_stt_base_url: Optional[str] = None,
-        chutes_stt_api_key: Optional[str] = None,
         # VAD Configuration
         vad_activation_threshold: float = 0.5,
         vad_min_speech_duration: float = 0.1,
@@ -429,15 +427,13 @@ class MultiUserTranscriber:
         Args:
             ctx: JobContext from livekit-agents
             event_bus: EventBus for emitting transcription events
-            azure_endpoint: Azure OpenAI endpoint URL
-            azure_api_key: Azure OpenAI API key
+            stt_gateway: The STT gateway and this call's tickets; no provider key is ever here
             azure_api_version: Azure OpenAI API version
             azure_deployment: Azure OpenAI Whisper deployment name
             stt_model: STT provider to use ('google', 'azure', or 'deepgram', default: 'google')
-            google_voice_credentials_json: Google service account key JSON. Optional: without it, Google STT uses Application Default Credentials (Workload Identity on GKE)
             google_stt_model: Google STT model name (e.g., long, latest_long, short)
             google_stt_language: Language code (e.g., en-US)
-            deepgram_api_key: Deepgram API key
+            google_stt_project: The Google project whose Speech recognizers are used
             deepgram_model: Deepgram model name (e.g., nova-3, flux-general-en)
             deepgram_language: Language code (e.g., en-US)
             vad_activation_threshold: VAD sensitivity (0.0-1.0, higher = less sensitive)
@@ -450,22 +446,17 @@ class MultiUserTranscriber:
         self.bus = event_bus
         self.agent_session = agent_session
         self._stt_provider = stt_provider.lower()
-        self._azure_endpoint = azure_endpoint
-        self._azure_api_key = azure_api_key
+        self._stt_gateway = stt_gateway
         self._azure_api_version = azure_api_version
         self._azure_deployment = azure_deployment
 
         self._stt_model = stt_model.lower()
-        self._google_voice_credentials_json = google_voice_credentials_json
+        self._google_stt_project = google_stt_project
         self._google_stt_model = google_stt_model
         self._google_stt_language = google_stt_language
         
-        self._deepgram_api_key = deepgram_api_key
         self._deepgram_model = deepgram_model
         self._deepgram_language = deepgram_language
-        
-        self._chutes_stt_base_url = chutes_stt_base_url
-        self._chutes_stt_api_key = chutes_stt_api_key
         
         self._vad_activation_threshold = vad_activation_threshold
         self._vad_min_speech_duration = vad_min_speech_duration
@@ -490,9 +481,9 @@ class MultiUserTranscriber:
         self._shadows: Dict[str, ShadowTranscriber] = {}
         self._eval: Optional[SttEvalCollector] = None
         # NeuroLink; the URL may be replaced per call from backend feature flags (set_neurolink_base_url).
+        # Only its path is used here: the host is the one the call's NeuroLink ticket names.
         # Engine, language, dictionary and correction live in the NeuroLink profile NEUROLINK_STT_MODEL.
         self._neurolink_url: str = (os.getenv("NEUROLINK_STT_URL") or "").strip().rstrip("/")
-        self._neurolink_token: Optional[str] = os.getenv("NEUROLINK_STT_TOKEN") or None
         self._neurolink_model: str = (os.getenv("NEUROLINK_STT_MODEL") or "").strip()
         self._neurolink_fallback_logged = False
         # NeuroLink sessions only: set while the STT owes no final (see _close_session)
@@ -547,14 +538,10 @@ class MultiUserTranscriber:
     
     def _create_google_stt_instance(self) -> google.STT:
         """
-        Helper to create Google STT instance.
-
-        Uses the configured service-account key if there is one. Otherwise the plugin uses
-        Application Default Credentials: on GKE, the pod's Workload Identity.
+        Helper to create Google STT instance, over gRPC through the STT gateway: the agent has no
+        Google credentials, the gateway signs in as its own Workload Identity.
         """
         language_codes = [lang.strip() for lang in self._google_stt_language.split(',')]
-
-        google_key = load_google_key(self._google_voice_credentials_json)
 
         # Define domain-specific hot words to bias the STT engine
         hot_words = [
@@ -573,10 +560,11 @@ class MultiUserTranscriber:
         # Keywords are sent for multi-language too: Chirp 3 accepts adaptation alongside
         # multiple language codes, and an empty list here becomes an empty PhraseSet that
         # Google rejects with "Has no phrases" (the plugin only skips adaptation for NOT_GIVEN).
-        return google.STT(
+        return gateway_google_stt(
+            self._stt_gateway,
+            project=self._google_stt_project,
             model=self._google_stt_model,
             languages=language_codes,
-            credentials_info=google_key if google_key is not None else NOT_GIVEN,
             location="us",
             detect_language=multi_language,
             enable_word_confidence=False,
@@ -600,20 +588,12 @@ class MultiUserTranscriber:
         """
         if self._stt_provider == "chutes":
             if self._shared_stt is None or call_type == 'HEADLESS':
-                chutes_api_key = os.getenv("CHUTES_STT_API_KEY")
-                chutes_base_url = os.getenv("CHUTES_STT_BASE_URL", "https://chutes-whisper-large-v3.chutes.ai")
-                
-                if not chutes_api_key:
-                    raise ValueError(
-                        "STT_PROVIDER is 'chutes' but CHUTES_STT_API_KEY is not set"
-                    )
-                logger.info(
-                    f"[STT] Using Chutes.ai Whisper STT | "
-                    f"base_url={chutes_base_url}"
-                )
+                if self._stt_gateway is None or not self._stt_gateway.has("chutes"):
+                    raise ValueError("STT_PROVIDER is 'chutes' but the call has no chutes STT ticket")
+                logger.info("[STT] Using Chutes.ai Whisper STT via the STT gateway")
                 inner_stt = ChuteSTT(
-                    api_key=chutes_api_key,
-                    base_url=chutes_base_url,
+                    api_key=self._stt_gateway.ticket("chutes"),
+                    base_url=self._stt_gateway.url,
                 )
                 resilient_stt = ResilientSTT(inner_stt=inner_stt, max_retries=3, base_delay=1.0)
                 if call_type == 'HEADLESS':
@@ -630,13 +610,10 @@ class MultiUserTranscriber:
         if self._shared_stt is None or uncached:
             # Use NeuroLink (OpenAI Realtime transcription protocol; it finds utterance ends itself)
             if selected_model == "neurolink":
-                logger.info(f"[STT] Using NeuroLink realtime STT | model={self._neurolink_model}")
-                base_url = self._neurolink_url
-                if base_url.startswith("ws"):
-                    base_url = "http" + base_url[len("ws"):]  # the plugin wants http(s) and switches to ws itself
+                logger.info(f"[STT] Using NeuroLink realtime STT via the STT gateway | model={self._neurolink_model}")
                 inner_stt = openai.STT(
-                    base_url=f"{base_url}/v1",
-                    api_key=self._neurolink_token,
+                    base_url=self._neurolink_gateway_base() + "/v1",
+                    api_key=self._stt_gateway.ticket("neurolink"),
                     model=self._neurolink_model,
                     use_realtime=True,
                     detect_language=True,  # otherwise the plugin pins the language to "en"
@@ -647,7 +624,7 @@ class MultiUserTranscriber:
                 self._shared_stt = resilient_stt
 
             # Use Deepgram STT
-            elif selected_model == "deepgram" and self._deepgram_api_key:
+            elif selected_model == "deepgram" and self._stt_model_available("deepgram"):
                 # Domain-specific hot words shared with Google STT adaptation
                 hot_words = [
                     "Xyne Calls", "Juspay Euler", "Namma Cloud", "Xyne Chats",
@@ -671,7 +648,9 @@ class MultiUserTranscriber:
                     filler_words=True,
                     sample_rate=16000,
                     endpointing_ms=25,
-                    api_key=self._deepgram_api_key,
+                    # The gateway's URL (ws:// for the stream) and the ticket where the key goes
+                    base_url=self._stt_gateway.http_url("/v1/listen"),
+                    api_key=self._stt_gateway.ticket("deepgram"),
                     keyterms=hot_words if is_nova3 else NOT_GIVEN,
                     keywords=[(w, 10.0) for w in hot_words] if not is_nova3 else NOT_GIVEN,
                 )
@@ -683,8 +662,8 @@ class MultiUserTranscriber:
                     self._shared_stt = resilient_stt
                     
             # Use Google STT
-            elif selected_model == "google" and google_stt_available(self._google_voice_credentials_json):
-                logger.info("[STT] Using Google Cloud Speech-to-Text")
+            elif selected_model == "google" and self._stt_model_available("google"):
+                logger.info("[STT] Using Google Cloud Speech-to-Text via the STT gateway")
                 inner_stt = self._create_google_stt_instance()
                 resilient_stt = ResilientSTT(inner_stt=inner_stt, max_retries=3, base_delay=1.0)
                 
@@ -693,13 +672,15 @@ class MultiUserTranscriber:
                 else:
                     self._shared_stt = resilient_stt
             else:
-                logger.info("[STT] Using Azure OpenAI Whisper")
+                if not self._stt_model_available("azure"):
+                    raise ValueError(f"No STT available for this call (requested {selected_model}; the backend sent no usable ticket)")
+                logger.info("[STT] Using Azure OpenAI Whisper via the STT gateway")
                 stt_prompt = "Technical terms: Xyne Calls, Juspay Euler, Namma Cloud, Xyne Chats, Xyne Tickets, Juspay Hyperswitch, Xyne Support, Namma Yatri, Xyne Spaces, Juspay, Xyne Code, Xyne Training, Namma Bengaluru, Xyne Automatic, Juspay Payments Operating System, Xyne AI, Xyne Assistant, Namma Shuttle, Xyne Agent, Xyne Bot, Juspay Technologies, Namma Switch."
                 inner_stt = openai.STT.with_azure(
-                    azure_endpoint=self._azure_endpoint,
+                    azure_endpoint=self._stt_gateway.url,
                     azure_deployment=self._azure_deployment,
                     api_version=self._azure_api_version,
-                    api_key=self._azure_api_key
+                    api_key=self._stt_gateway.ticket("azure"),
                     #prompt=stt_prompt
                 )
                 resilient_stt = ResilientSTT(inner_stt=inner_stt, max_retries=3, base_delay=1.0)
@@ -1182,20 +1163,14 @@ class MultiUserTranscriber:
     def set_neurolink_base_url(self, url: Optional[str]):
         """Use this NeuroLink base URL for the call (from feature flags) instead of NEUROLINK_STT_URL.
 
-        The agent sends its NeuroLink token and the call's transcripts there, so the URL is only
-        accepted over https/wss and when its host is in NEUROLINK_STT_ALLOWED_HOSTS
-        (comma-separated host names; a leading "." also allows subdomains)."""
+        Only its path is used: the call goes through the STT gateway, to the host the call's
+        NeuroLink ticket is bound to (the backend binds it to this URL's host, which must be one
+        of the encryption service's STT_PROVIDERS NeuroLink hosts)."""
         url = (url or "").strip().rstrip("/")
         if not url:
             return
-        parsed = urlparse(url)
-        if parsed.scheme not in ("https", "wss"):
+        if urlparse(url).scheme not in ("https", "wss"):
             logger.warning("neurolink_base_url_rejected | reason=not_https_or_wss")
-            return
-        host = (parsed.hostname or "").lower()
-        allowed = [h.strip().lower() for h in os.getenv("NEUROLINK_STT_ALLOWED_HOSTS", "").split(",") if h.strip()]
-        if not host or not any(host == h or (h.startswith(".") and host.endswith(h)) for h in allowed):
-            logger.warning("neurolink_base_url_rejected | reason=host_not_in_NEUROLINK_STT_ALLOWED_HOSTS")
             return
         self._neurolink_url = url
         logger.info("neurolink_base_url_from_flags | source=backend")
@@ -1212,8 +1187,8 @@ class MultiUserTranscriber:
             return
         self._shadow_model = model
         self._eval = SttEvalCollector(
-            base_url=self._neurolink_url,
-            token=self._neurolink_token,
+            base_url=self._neurolink_gateway_base(),
+            token=self._stt_gateway.ticket("neurolink") if self._stt_gateway and self._stt_gateway.has("neurolink") else None,
             call_id=self._call_id,
             room_name=self.ctx.room.name,
             primary_model=primary,
@@ -1307,23 +1282,31 @@ class MultiUserTranscriber:
             await self._eval.aclose(timeout=EVAL_FINAL_POST_SECONDS)
 
     def _stt_model_available(self, model: str) -> bool:
-        """Whether the provider behind an STT model name has what it needs to run."""
+        """Whether the provider behind an STT model name can run: the call has a ticket for it
+        (the backend issues one per provider the call uses) and the agent its non-secret settings."""
+        if self._stt_gateway is None or not self._stt_gateway.has(model):
+            return False
         if model == "neurolink":
-            return bool(self._neurolink_url and self._neurolink_token and self._neurolink_model)
+            return bool(self._neurolink_model)
         if model == "deepgram":
-            return bool(self._deepgram_api_key)
+            return True
         if model == "google":
-            return google_stt_available(self._google_voice_credentials_json)
+            return bool(self._google_stt_project)
         if model == "azure":
-            return bool(self._azure_endpoint and self._azure_api_key)
+            return bool(self._azure_deployment)
         return False
+
+    def _neurolink_gateway_base(self) -> str:
+        """The gateway URL with the NeuroLink URL's path (the host is the ticket's)."""
+        path = urlparse(self._neurolink_url).path.rstrip("/") if self._neurolink_url else ""
+        return self._stt_gateway.http_url(path) if self._stt_gateway else ""
 
     def _resolve_stt_model(self) -> str:
         """The STT model the provider chain in _create_stt actually runs for this call.
 
-        Same order as before NeuroLink: Deepgram with an API key, Google with credentials, Azure
-        otherwise. A NeuroLink request without a URL, token and model goes
-        through that order from STT_MODEL.
+        Same order as before NeuroLink: Deepgram, then Google, when the call has a ticket for
+        it, Azure otherwise. A NeuroLink request without a ticket or model goes through that
+        order from STT_MODEL.
         """
         model = self._stt_model_override or self._stt_model
         if model == "neurolink":

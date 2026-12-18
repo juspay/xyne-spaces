@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
+import { RECORDING_JOB_TICKET_TTL_SECS, restSttTicketsHeader } from '@/services/sttTicketService';
 
 /**
  * Client for the Python transcription agent's recording endpoint.
@@ -113,7 +114,11 @@ export class TranscriptionAgentClient {
       const response = await axios.post<TranscribeRecordingResponse>(
         `${pythonAgentUrl}/transcribe-recording`,
         { jobId: input.jobId, recordingUrl: input.recordingUrl, ...(input.language && { language: input.language }) },
-        { headers: { 'Content-Type': 'application/json' }, timeout: this.timeoutMs },
+        {
+          // The agent has no STT key: it sends this ticket to the STT gateway (scope: the job).
+          headers: { 'Content-Type': 'application/json', ...(await restSttTicketsHeader({ type: 'job', id: input.jobId }, RECORDING_JOB_TICKET_TTL_SECS)) },
+          timeout: this.timeoutMs,
+        },
       );
 
       const data = response.data;

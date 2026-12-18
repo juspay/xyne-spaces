@@ -1,16 +1,15 @@
-import WebSocket, { WebSocketServer } from 'ws';
-import type { RawData } from 'ws';
+import { WebSocketServer } from 'ws';
 import type { Server as HttpServer, IncomingMessage } from 'http';
 import type { Socket } from 'net';
 import { authMiddleware } from '@/middleware/auth';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 import { bridgeToElevenLabs } from '@/services/voiceInputElevenLabsStream';
+import { bridgeToGoogle } from '@/services/voiceInputGoogleStream';
+import { sttGatewayConfigured } from '@/services/sttTicketService';
 import type { VoiceInputUser } from '@/services/voiceInputKeyterms';
 
 const VOICE_STREAM_PATH = '/api/voice-input/stream';
-const MAX_PENDING_FRAMES = 100;
-const AGENT_HANDSHAKE_TIMEOUT_MS = 10_000;
 const MAX_SESSIONS_PER_USER = 2;
 const MAX_FRAME_BYTES = 1024 * 1024;
 
@@ -71,111 +70,6 @@ async function authenticateUpgrade(req: IncomingMessage): Promise<VoiceInputUser
   });
 }
 
-function proxyToAgent(clientWs: WebSocket, req: IncomingMessage): void {
-  const pythonBase = (config.pythonAgentUrl ?? 'http://localhost:8080')
-    .replace(/^http:\/\//, 'ws://')
-    .replace(/^https:\/\//, 'wss://');
-
-  const urlObj = new URL(req.url ?? '/', 'http://localhost');
-  const language = urlObj.searchParams.get('language') ?? '';
-  const format = urlObj.searchParams.get('format');
-  const agentUrl =
-    `${pythonBase}/transcribe-stream?language=${encodeURIComponent(language)}` +
-    (format ? `&format=${encodeURIComponent(format)}` : '');
-
-  const agentWs = new WebSocket(agentUrl);
-
-  // Frames can arrive from the client before the agent socket finishes connecting.
-  // For WebM/Opus the first chunk carries the container header, so dropping it would
-  // make the whole stream undecodable — buffer until open, then flush in order.
-  // Binary frames are audio; text frames are control messages (e.g. the end-of-stream
-  // { type: 'eos' } signal) and must be forwarded too, preserving order.
-  //
-  // The buffer is capped and gated by a handshake timeout: a stalled/slow agent
-  // connection must not let a client enqueue audio forever and exhaust memory.
-  let agentReady = false;
-  let closed = false;
-  const pending: Array<{ data: RawData; binary: boolean }> = [];
-
-  const closeBoth = (reason: string): void => {
-    if (closed) return;
-    closed = true;
-    clearTimeout(handshakeTimer);
-    pending.length = 0;
-    if (clientWs.readyState === WebSocket.OPEN) {
-      try {
-        clientWs.send(JSON.stringify({ type: 'error', message: reason }));
-      } catch {
-        // socket may already be closing
-      }
-    }
-    if (clientWs.readyState === WebSocket.OPEN || clientWs.readyState === WebSocket.CONNECTING) {
-      clientWs.close();
-    }
-    if (agentWs.readyState === WebSocket.OPEN || agentWs.readyState === WebSocket.CONNECTING) {
-      agentWs.close();
-    }
-  };
-
-  const handshakeTimer = setTimeout(() => {
-    logger.error('[VoiceInputStream] Python agent WS handshake timed out');
-    closeBoth('Upstream connection timed out');
-  }, AGENT_HANDSHAKE_TIMEOUT_MS);
-
-  const forwardToAgent = (data: RawData, binary: boolean): void => {
-    if (agentReady && agentWs.readyState === WebSocket.OPEN) {
-      agentWs.send(data, { binary });
-    } else if (agentWs.readyState === WebSocket.CONNECTING) {
-      if (pending.length >= MAX_PENDING_FRAMES) {
-        logger.warn('[VoiceInputStream] Pending frame buffer full while agent connecting, closing');
-        closeBoth('Server buffer full');
-        return;
-      }
-      pending.push({ data, binary });
-    }
-  };
-
-  agentWs.once('open', () => {
-    logger.info('[VoiceInputStream] Python agent WS connected');
-    clearTimeout(handshakeTimer);
-    agentReady = true;
-    for (const frame of pending) agentWs.send(frame.data, { binary: frame.binary });
-    pending.length = 0;
-  });
-
-  clientWs.on('message', (data: RawData, isBinary: boolean) => {
-    forwardToAgent(data, isBinary);
-  });
-
-  agentWs.on('message', (data: RawData, isBinary: boolean) => {
-    if (clientWs.readyState === WebSocket.OPEN) {
-      // Preserve the frame type: the agent sends JSON *text* frames, but ws.send(Buffer)
-      // defaults to a binary frame, which the browser then can't JSON.parse. Forward
-      // text as text so the client's onMessage receives a string.
-      clientWs.send(data, { binary: isBinary });
-    }
-  });
-
-  clientWs.on('close', () => {
-    clearTimeout(handshakeTimer);
-    if (agentWs.readyState === WebSocket.OPEN) agentWs.close();
-  });
-
-  agentWs.on('close', () => {
-    clearTimeout(handshakeTimer);
-    if (clientWs.readyState === WebSocket.OPEN) clientWs.close();
-  });
-
-  agentWs.on('error', (err: Error) => {
-    logger.error('[VoiceInputStream] Agent WS error:', err.message);
-    clearTimeout(handshakeTimer);
-    if (clientWs.readyState === WebSocket.OPEN) {
-      clientWs.send(JSON.stringify({ type: 'error', message: err.message }));
-      clientWs.close();
-    }
-  });
-}
-
 export function attachVoiceInputStreamHandler(httpServer: HttpServer): void {
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES });
 
@@ -205,12 +99,17 @@ export function attachVoiceInputStreamHandler(httpServer: HttpServer): void {
           socket.destroy();
           return;
         }
-        // ElevenLabs only accepts raw PCM; older WebM/Opus clients stay on the Python agent.
+        // Speech-to-text goes through the STT gateway with a ticket: no STT key here.
+        if (!sttGatewayConfigured()) {
+          logger.warn('[VoiceInputStream] Rejected upgrade: STT_GATEWAY_URL is not configured');
+          socket.write('HTTP/1.1 503 Service Unavailable\r\n\r\n');
+          socket.destroy();
+          return;
+        }
+        // ElevenLabs only accepts raw PCM; older WebM/Opus clients stay on Google.
         const params = new URL(req.url ?? '/', 'http://localhost').searchParams;
         const useElevenLabs =
-          params.get('format') === 'pcm16' &&
-          config.voiceInputStream.provider === 'elevenlabs' &&
-          !!config.elevenLabs.apiKey;
+          params.get('format') === 'pcm16' && config.voiceInputStream.provider === 'elevenlabs';
         wss.handleUpgrade(req, socket, head, ws => {
           openSessions.set(authed.userId, (openSessions.get(authed.userId) ?? 0) + 1);
           ws.once('close', () => {
@@ -226,7 +125,7 @@ export function attachVoiceInputStreamHandler(httpServer: HttpServer): void {
               authed
             );
           } else {
-            proxyToAgent(ws, req);
+            bridgeToGoogle(ws, params.get('language') ?? '', params.get('format') ?? '', authed);
           }
         });
       } catch (err) {

@@ -595,9 +595,10 @@ shows the process is up, not that the worker registered with LiveKit.
 
 **Secrets.** `xyne-transcription-agent-secrets`. Required: `LIVEKIT_API_KEY`,
 `LIVEKIT_API_SECRET`, `TRANSCRIPTION_AGENT_API_KEY`. Optional: `REDIS_PASSWORD`,
-`AZURE_OPENAI_STT_API_KEY`, `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_TTS_API_KEY`,
-`DEEPGRAM_API_KEY`, `CHUTES_STT_API_KEY`, `GOOGLE_VOICE_CREDENTIALS_JSON`, `AWS_ACCESS_KEY_ID`,
-`AWS_SECRET_ACCESS_KEY`. Only the keys of the selected providers are needed.
+`AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_TTS_API_KEY`, `AWS_ACCESS_KEY_ID`,
+`AWS_SECRET_ACCESS_KEY`. No STT key: every STT call goes through the STT gateway
+(`STT_GATEWAY_URL`, the egress transit proxy's port 3022) with tickets from the backend; the
+provider keys are in the encryption service's `STT_PROVIDERS` secret.
 
 **Environment.** `HEALTH_PORT` (`"8080"`), `LIVEKIT_URL` (`ws://livekit:7880`, a placeholder),
 `LIVEKIT_TRANSCRIPTION_AGENT_NAME` (`xyne-automatic`; must match the name the backend dispatches

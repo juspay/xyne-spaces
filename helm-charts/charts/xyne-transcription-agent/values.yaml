@@ -56,7 +56,12 @@ env:
   STT_PROVIDER: azure
   STT_MODEL: azure
   VOICE_INPUT_STT_MODEL: google
-  AZURE_OPENAI_STT_ENDPOINT: ""
+  # Every STT call goes through the STT gateway (the egress transit proxy's STT port) with a
+  # ticket from the backend; no STT key is given to the agent. Provider hosts and keys live in
+  # the encryption service's STT_PROVIDERS secret.
+  STT_GATEWAY_URL: http://xyne-transit-proxy-egress:3022
+  # The project whose Speech recognizers are used (as the gateway's Google identity).
+  GOOGLE_STT_PROJECT_ID: ""
   AZURE_OPENAI_STT_API_VERSION: 2025-03-01-preview
   AZURE_OPENAI_STT_MODEL: gpt-4o-transcribe
   GOOGLE_STT_MODEL: chirp_3
@@ -65,8 +70,6 @@ env:
   GOOGLE_STT_REALTIME_LANGUAGE: "en-IN,hi-IN,ta-IN"
   GOOGLE_STT_VOICE_INPUT_LANGUAGE: "en-IN,hi-IN"
   GOOGLE_STT_BATCH_LANGUAGE: "en-IN,kn-IN"
-  GOOGLE_STT_STREAM_MODEL: chirp_2
-  GOOGLE_STT_STREAM_LOCATION: us-central1
   DEEPGRAM_MODEL: nova-3
   DEEPGRAM_LANGUAGE: en-US
   VAD_ACTIVATION_THRESHOLD: "0.45"
@@ -100,10 +103,6 @@ secretEnv:
     name: xyne-transcription-agent-secrets
     key: REDIS_PASSWORD
     optional: true
-  AZURE_OPENAI_STT_API_KEY:
-    name: xyne-transcription-agent-secrets
-    key: AZURE_OPENAI_STT_API_KEY
-    optional: true
   AZURE_OPENAI_API_KEY:
     name: xyne-transcription-agent-secrets
     key: AZURE_OPENAI_API_KEY
@@ -111,18 +110,6 @@ secretEnv:
   AZURE_OPENAI_TTS_API_KEY:
     name: xyne-transcription-agent-secrets
     key: AZURE_OPENAI_TTS_API_KEY
-    optional: true
-  DEEPGRAM_API_KEY:
-    name: xyne-transcription-agent-secrets
-    key: DEEPGRAM_API_KEY
-    optional: true
-  CHUTES_STT_API_KEY:
-    name: xyne-transcription-agent-secrets
-    key: CHUTES_STT_API_KEY
-    optional: true
-  GOOGLE_VOICE_CREDENTIALS_JSON:
-    name: xyne-transcription-agent-secrets
-    key: GOOGLE_VOICE_CREDENTIALS_JSON
     optional: true
   AWS_ACCESS_KEY_ID:
     name: xyne-transcription-agent-secrets
