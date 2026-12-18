@@ -166,7 +166,7 @@ describe("devices router callers", () => {
 
 describe("devices router: binding the Claw user in Spaces before a register challenge", () => {
   const user: VerifiedUser = { userId: "claw-user-1", orgId: "org-1", via: "session" };
-  const cookie = "xyne_session=s; xyne_last_workspace=ws-1";
+  const session = { "x-xyne-claw-session": "claw-session-1" };
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -174,25 +174,25 @@ describe("devices router: binding the Claw user in Spaces before a register chal
     mocks.bindClawUserInSpaces.mockResolvedValue(undefined);
   });
 
-  it("binds the verified user's Claw id on their own Spaces session, then asks for the challenge", async () => {
-    const out = await call("challenge", { purpose: "register" }, user, { cookie });
+  it("binds the verified user's Claw id with their Claw session token, then asks for the challenge", async () => {
+    const out = await call("challenge", { purpose: "register" }, user, session);
     expect(out.status).toBe(200);
-    expect(mocks.bindClawUserInSpaces).toHaveBeenCalledWith(cookie, "ws-1", "claw-user-1");
+    expect(mocks.bindClawUserInSpaces).toHaveBeenCalledWith("claw-session-1", "claw-user-1");
     expect(mocks.deviceCall).toHaveBeenCalledWith("challenge", { orgId: "org-1", userId: "claw-user-1" }, { purpose: "register" });
   });
 
   it("refuses when Spaces has the id bound to another person", async () => {
     mocks.bindClawUserInSpaces.mockRejectedValue(new SpacesAgentError("bound-to-another-person", 409));
-    const out = await call("challenge", { purpose: "register" }, user, { cookie });
+    const out = await call("challenge", { purpose: "register" }, user, session);
     expect(out).toEqual({ status: 409, body: { success: false, error: "bound-to-another-person" } });
     expect(mocks.deviceCall).not.toHaveBeenCalled();
   });
 
   it("goes on when Spaces can't bind now (the vouch asks for the sign-in), and doesn't bind for approve", async () => {
     mocks.bindClawUserInSpaces.mockRejectedValue(new SpacesAgentError("sign-in-again", 403));
-    expect((await call("challenge", { purpose: "register" }, user, { cookie })).status).toBe(200);
+    expect((await call("challenge", { purpose: "register" }, user, session)).status).toBe(200);
     mocks.bindClawUserInSpaces.mockClear();
-    expect((await call("challenge", { purpose: "approve", devicePublicKey: "AAAA" }, user, { cookie })).status).toBe(200);
+    expect((await call("challenge", { purpose: "approve", devicePublicKey: "AAAA" }, user, session)).status).toBe(200);
     expect(mocks.bindClawUserInSpaces).not.toHaveBeenCalled();
   });
 });

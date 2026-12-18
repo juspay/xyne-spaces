@@ -11,7 +11,7 @@ export { canvasBlobSchema, canvasStoredContentSchema, isMutatorName, mutatorCont
 export { GATEWAY_ANSWERS } from './contract/gateway-answers.js';
 export type { GatewayAnswerName } from './contract/gateway-answers.js';
 export type { MutatorName } from './contract/mutators.js';
-export { api, auth, routeNames } from './contract/api/index.js';
+export { api, auth, clawSessionRoutes, routeNames } from './contract/api/index.js';
 export { mobilePushJob, notificationReceivedSocketEvent, orgMemberNotificationEvent } from './contract/events/index.js';
 export { internalApi, internalAuth, internalRouteNames } from './contract/internal-api/index.js';
 export type { AccessibleNode } from './contract/api/collections/index.js';

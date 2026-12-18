@@ -5,7 +5,8 @@ import { internalFetch } from "../lib/safe-fetch.js";
 import { resolveWorkspaceOrg } from "../lib/spaces-mapping.js";
 import { HttpError } from "../lib/http.js";
 import { ensureUserExists, resolveClawUserIdForSpacesIdentity } from "../lib/users-jit.js";
-import { authenticateCaller } from "../lib/service-assertion.js";
+import { authenticateCaller, serviceAuthHeaders } from "../lib/service-assertion.js";
+import { CLAW_SESSION_HEADER, CLAW_SESSION_PATH, clawSessionToken } from "../lib/spaces-session.js";
 import { checkResultCallbackToken, verifySessionToken, type SessionTokenPayload } from "../lib/session-tokens.js";
 import { DELEGATION_HEADER, verifySpacesDelegation } from "../lib/spaces-delegation.js";
 import { claimDelegationJti } from "../lib/spaces-event-replay.js";
@@ -238,19 +239,34 @@ export async function signedInUserId(req: Request): Promise<string | undefined |
   }
 }
 
+/** Whether a 401/403 from Spaces is its refusal of the user's token (it carries a `code`), not of the caller. */
+async function refusedTheUser(res: Response_): Promise<boolean> {
+  const body = (await res.json().catch(() => null)) as { code?: unknown } | null;
+  return typeof body?.code === "string" && body.code.length > 0;
+}
+
 async function resolveSpacesIdentityUncached(req: Request): Promise<SpacesIdentity> {
-  const cookie = req.headers.cookie;
-  if (!cookie) return { kind: "anonymous" };
+  // The caller's Claw session token (lib/spaces-session.ts): Spaces checks it and says who it
+  // names. A request that carries one is judged by it alone, never by a session cookie beside it.
+  const clawSession = clawSessionToken(req);
+  const cookie = clawSession ? undefined : req.headers.cookie;
+  if (!clawSession && !cookie) return { kind: "anonymous" };
   const workspaceId = headerValue(req, "x-workspace-id");
 
-  // Spaces checks the session cookie; claw-auth only passes it on.
   let res: Response_;
   try {
-    res = await internalFetch(`${CONFIG.spacesInternalUrl}/api/auth/me`, {
-      method: "GET",
-      headers: { cookie, ...(workspaceId ? { "x-workspace-id": workspaceId } : {}) },
-      signal: AbortSignal.timeout(SPACES_ME_TIMEOUT_MS),
-    });
+    res = clawSession
+      ? await internalFetch(`${CONFIG.spacesInternalUrl}${CLAW_SESSION_PATH}`, {
+          method: "GET",
+          headers: { [CLAW_SESSION_HEADER]: clawSession, ...serviceAuthHeaders("xyne-spaces", "GET", CLAW_SESSION_PATH) },
+          signal: AbortSignal.timeout(SPACES_ME_TIMEOUT_MS),
+        })
+      // A browser signed in before Spaces set the token's cookie: Spaces checks its session cookie, passed on.
+      : await internalFetch(`${CONFIG.spacesInternalUrl}/api/auth/me`, {
+          method: "GET",
+          headers: { cookie: cookie as string, ...(workspaceId ? { "x-workspace-id": workspaceId } : {}) },
+          signal: AbortSignal.timeout(SPACES_ME_TIMEOUT_MS),
+        });
   } catch (err) {
     // Timed out or unreachable: who the caller is is unknown, which must never become a 401.
     const reason = err instanceof Error && err.name === "TimeoutError" ? "timeout" : "unreachable";
@@ -259,7 +275,15 @@ async function resolveSpacesIdentityUncached(req: Request): Promise<SpacesIdenti
   }
 
   // Only 401/403 is Spaces saying "not you"; any other failure (5xx, 429) leaves it unknown.
-  if (res.status === 401 || res.status === 403) return { kind: "anonymous" };
+  if (res.status === 401 || res.status === 403) {
+    // On a Claw session token Spaces first checks claw-auth's own assertion, and refuses that
+    // without a `code` (a key not yet known to it, say). That says nothing about the user.
+    if (clawSession && !(await refusedTheUser(res))) {
+      log.warn(`[require-auth] ${CLAW_SESSION_PATH} refused claw-auth's assertion (${res.status})`);
+      return { kind: "unavailable", reason: "service_assertion_refused" };
+    }
+    return { kind: "anonymous" };
+  }
   if (!res.ok) {
     log.warn(`[require-auth] /api/auth/me upstream ${res.status}`);
     return { kind: "unavailable", reason: `upstream_${res.status}` };

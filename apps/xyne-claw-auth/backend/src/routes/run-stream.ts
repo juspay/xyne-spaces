@@ -10,6 +10,7 @@ import { bindRun, boundRun, type BoundRun } from "../lib/callback-binding.js";
 import { matchesAuthenticatedUserId, getRequesterAliases } from "../middleware/pin-user-id-param.js";
 import { resolveCanonicalUserIdOrSelf } from "../lib/users-jit.js";
 import { getWorkspaceIdForUser, requestWorkspaceHint } from "../lib/spaces-db.js";
+import { requestSpacesAccess, resolveSpacesAccess } from "../surfaces/spaces/user-auth.js";
 import { resolveProjectInstructions } from "../lib/project-context.js";
 import { guard } from "../acl/guard.js";
 import { currentPrincipal, isPerson, isPersonInOrg, isSelf, type Principal } from "../acl/principal.js";
@@ -113,7 +114,6 @@ interface PendingStream {
   }) => void;
   reject: (error: Error) => void;
   setClosed: () => void;
-  cookieHeader: string | undefined;
   /** Whether this subscriber may receive `debug` frames. Debug frames carry the
    *  full system prompt / instructions / tool policy (WAPT PY-JP-012), so they
    *  must only reach the agent's owner/editors or a Claw admin. Resolved once
@@ -847,7 +847,7 @@ publicRouter.post(
         : undefined,
       convId,
       requestWorkspaceHint(req),
-      { cookie: req.headers.cookie },
+      requestSpacesAccess(req),
     );
     if (!sdlcResolution.ok) {
       res.status(sdlcResolution.status).json({ success: false, error: sdlcResolution.error });
@@ -856,7 +856,7 @@ publicRouter.post(
     const sdlcContext =
       sdlcResolution.repository?.agentContext ??
       (typeof channelId === "string"
-        ? await resolveSdlcHubContextForUser(userId, channelId, convId, requestWorkspaceHint(req), undefined, undefined, { cookie: req.headers.cookie })
+        ? await resolveSdlcHubContextForUser(userId, channelId, convId, requestWorkspaceHint(req), undefined, undefined, requestSpacesAccess(req))
         : undefined);
 
     // Resolve the agent's provider credentials so this SSE run uses the agent's
@@ -1434,7 +1434,6 @@ publicRouter.post(
         setClosed: () => {
           closed = true;
         },
-        cookieHeader: req.headers["cookie"] as string | undefined,
         allowDebug,
       });
 
@@ -1703,7 +1702,7 @@ publicRouter.post(
     const UPSTREAM_ABORT_GRACE_MS = 3000;
     const upstreamAbort = new AbortController();
     // The run's calls to Spaces go as this user, with the credentials from this
-    // request (its cookie and the verified workspace).
+    // request (its Claw session token or cookie, and the verified workspace).
     const resolveSpacesAuth = (spacesUserId: string) => spacesAuthFromHeaders(req.headers, spacesUserId);
     req.on("close", () => {
       if (backendKeepalive) { clearInterval(backendKeepalive); backendKeepalive = null; }
@@ -1735,12 +1734,11 @@ publicRouter.post(
         const { buildAttachedContextPayload, normalizeAttachedContext } = await import(
           "../services/agentChatContextService.js"
         );
-        // Forward the user's own Spaces cookie from this request (no Spaces-DB
-        // session reads). No cookie → no Spaces auth → skip context resolution.
-        const requestCookie = req.headers.cookie;
-        const workspaceHint = requestWorkspaceHint(req);
-        const auth = typeof requestCookie === "string" && requestCookie.trim()
-          ? { cookie: requestCookie, baseUrl: CONFIG.spacesInternalUrl, ...(workspaceHint ? { workspaceId: workspaceHint } : {}) }
+        // The user's own Claw session token or Spaces cookie from this request (no
+        // Spaces-DB session reads). Neither → no Spaces auth → skip context resolution.
+        const access = requestSpacesAccess(req);
+        const auth = access.clawSession || access.cookie?.trim()
+          ? await resolveSpacesAccess(userId, requestWorkspaceHint(req), access)
           : null;
         const normalized = normalizeAttachedContext(forwardedAttachedContext);
         if (auth && normalized.items.length > 0) {

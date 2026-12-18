@@ -1,4 +1,4 @@
-import { Request, Response, NextFunction } from 'express';
+import { Request, Response, NextFunction, type RequestHandler } from 'express';
 import { OrgRole, UserStatus, WorkspaceRole } from '@xyne/shared';
 import { createHash } from 'crypto';
 import { logger as baseLogger, loggerContext, type LogContext } from '@/utils/logger';
@@ -6,6 +6,7 @@ import { jwtService, type JwtPayload } from '../services/jwtService';
 import { workspaceTokenCookieName, LAST_WORKSPACE_COOKIE } from '../services/accessTokenService';
 import { authSessionService } from '../services/authSessionService';
 import { bearerToken, isSessionJwt } from './bearerToken';
+import { CLAW_SESSION_HEADER, clawSessionClaims } from '@/claw/sessionToken';
 import { loadTokenUserAndOrgMemberData } from '@/bypassAcl/requestAuthServices';
 import '../types/express';
 import { config } from '@/config/env';
@@ -69,6 +70,12 @@ export const classifyTokenError = (error: unknown): Exclude<AuthFailureCode, 'TO
 
 // Anchored: a query string that contains the path must not match.
 const LOGOUT_PATH = /^\/api\/(?:v2\/)?auth\/logout(?:\?|$)/;
+
+/** How long the access token made for a Claw session token's request lasts: that request. */
+const INTERNAL_TOKEN_SECONDS = 60;
+
+/** What a login must name for a user to be admitted: a session JWT's claims, or a Claw session token's. */
+type SessionClaims = Pick<JwtPayload, 'sub' | 'workspaceId' | 'memberId' | 'sid' | 'wsa'> & { exp?: number };
 
 export class AuthMiddleware {
   private reject(res: Response, code: AuthFailureCode, message: string, error = 'Authentication required'): void {
@@ -141,7 +148,63 @@ export class AuthMiddleware {
         this.reject(res, 'TOKEN_INVALID', 'Token payload is invalid');
         return;
       }
+      await this.admit(req, res, next, payload, token);
+    } catch (error) {
+      logger.error(`${logPrefix} Authentication error`, {
+        error: error instanceof Error ? error.message : 'Unknown error',
+        stack: error instanceof Error ? error.stack : undefined,
+      });
+      res.status(500).json({
+        error: 'Authentication failed',
+        message: 'Internal server error during authentication',
+      });
+    }
+  }
 
+  /**
+   * The login of a route claw-auth calls for a signed-in user: the Claw session token the user's
+   * browser gave claw-auth (claw/sessionToken.ts), in `x-xyne-claw-session`. The route also runs
+   * claw-auth's service assertion first (framework/api.ts), so the token is of use only to
+   * claw-auth. The session, user and org member are re-checked as for `authenticate`.
+   */
+  authenticateClawSession = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    const claims = clawSessionClaims(req.headers[CLAW_SESSION_HEADER]);
+    if (typeof claims === 'string') {
+      logger.info(`[AUTH] [${req.method} ${req.path}] Claw session token rejected: ${claims}`);
+      this.reject(res, claims === 'expired' ? 'TOKEN_EXPIRED' : 'TOKEN_INVALID', 'Claw session token refused');
+      return;
+    }
+    // As for the cookie: a request that names another workspace than its token's is refused.
+    const asked = req.headers['x-workspace-id'];
+    if (asked !== undefined && asked !== claims.workspaceId) {
+      this.reject(res, 'TOKEN_INVALID', 'Token payload is invalid');
+      return;
+    }
+    await this.admit(req, res, next, claims);
+  };
+
+  /**
+   * `authenticate`, or `authenticateClawSession` when the request carries a Claw session token:
+   * for the few user routes claw-auth also calls for the user (the auth map, `session-or-claw`).
+   */
+  authenticateSessionOrClaw = (clawService: RequestHandler): RequestHandler => (req, res, next) => {
+    if (req.headers[CLAW_SESSION_HEADER] === undefined) {
+      void this.authenticate(req, res, next);
+      return;
+    }
+    clawService(req, res, (err?: unknown) => (err ? next(err) : void this.authenticateClawSession(req, res, next)));
+  };
+
+  /**
+   * Admits the user `claims` name, when their session is live and they are still in the
+   * workspace and the organisation. `token` is the session JWT the claims came from, when they
+   * did (a Claw session token is not one).
+   */
+  private async admit(req: Request, res: Response, next: NextFunction, claims: SessionClaims, token?: string): Promise<void> {
+    const logPrefix = `[AUTH] [${req.method} ${req.path}]`;
+    const tokenPreview = token ? `${token.slice(0, 8)}...${token.slice(-6)}` : 'claw-session';
+    const payload = claims;
+    try {
       if (payload.sid && (await authSessionService.isSessionRevoked(payload.sid))) {
         logger.warn(`${logPrefix} Token belongs to a logged-out session`, { tokenPreview, sid: payload.sid });
         this.reject(res, 'SESSION_REVOKED', 'Session has been logged out');
@@ -223,7 +286,15 @@ export class AuthMiddleware {
         wsa: payload.wsa,
         tokenExpiresAt: payload.exp ? payload.exp * 1000 : undefined,
       };
-      req.authToken = token;
+      // The session's access token names its transit key to the encryption service. On a Claw
+      // session token there is none, so one is made for this request only: an answer is then
+      // encrypted for the user's browser as with their cookie, and claw-auth cannot read it.
+      req.authToken =
+        token ??
+        jwtService.generateToken(
+          { sub: user.id, email: user.email, name: user.name, workspaceId: payload.workspaceId, memberId: payload.memberId, sid: payload.sid, wsa: payload.wsa },
+          INTERNAL_TOKEN_SECONDS,
+        );
 
       this.setCohortCookie(req, res, user.id);
 

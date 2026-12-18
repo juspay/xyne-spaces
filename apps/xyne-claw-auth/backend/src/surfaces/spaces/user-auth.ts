@@ -1,7 +1,9 @@
+import type { IncomingHttpHeaders } from "node:http";
 import { getWorkspaceIdForUser, type SpacesAuthCaller } from "../../lib/spaces-db.js";
 import { getSpacesAuthForAgent, type SpacesAgentAuth } from "../../lib/spaces-agent-client.js";
 import type { SpacesAuthContext } from "xyne-claw-shared/mcp/xyne-spaces-client";
 import { CONFIG } from "../../config.js";
+import { clawSessionSpacesAuth, clawSessionToken } from "../../lib/spaces-session.js";
 import { prisma } from "../../db.js";
 import { createLogger } from "../../logger.js";
 
@@ -56,11 +58,19 @@ export function agentSpacesAuthContext(a: SpacesAgentAuth): SpacesAuthContext {
   return { agentToken: a.agentToken, workspaceId: a.workspaceId, baseUrl: CONFIG.spacesInternalUrl };
 }
 
-/** How a lookup reaches Spaces for a user: the user's own forwarded browser
- *  cookie (a user-initiated request), or the run's agent as its bot. */
+/** How a lookup reaches Spaces for a user: the user's Claw session token or (until every
+ *  browser sends one) their forwarded cookie, on a user-initiated request; or the run's agent
+ *  as its bot. */
 export interface SpacesAccess {
+  clawSession?: string | undefined;
   cookie?: string | undefined;
   clawAgentId?: string | null | undefined;
+}
+
+/** The Spaces access a user's own request carries: their Claw session token, else their cookie. */
+export function requestSpacesAccess(req: { headers: IncomingHttpHeaders }): SpacesAccess {
+  const clawSession = clawSessionToken(req);
+  return clawSession ? { clawSession } : { cookie: req.headers.cookie };
 }
 
 /** SpacesAuthContext for `access`, or null (no cookie, no agent, or Spaces
@@ -71,6 +81,7 @@ export async function resolveSpacesAccess(
   access: SpacesAccess,
   caller: SpacesAuthCaller = "unknown",
 ): Promise<SpacesAuthContext | null> {
+  if (access.clawSession) return clawSessionSpacesAuth(access.clawSession, workspaceId);
   if (access.cookie) {
     return { cookie: access.cookie, ...(workspaceId ? { workspaceId } : {}), baseUrl: CONFIG.spacesInternalUrl };
   }

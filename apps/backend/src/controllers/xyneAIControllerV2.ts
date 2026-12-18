@@ -459,9 +459,10 @@ export class XyneAIControllerV2 {
       }
     }
 
-    // The client's cookie, transit key and device signature (which approves the run on the
-    // data plane) are forwarded to claw-auth with the run.
-    const clientHeaders = { cookie: input.headers.cookie, ...browserRunHeaders(input.headers) };
+    // The client's transit key and device signature (which approves the run on the data plane) are
+    // forwarded to claw-auth with the run; its cookie and workspace only say which session the
+    // run's Claw session token is for.
+    const clientHeaders = { cookie: input.headers.cookie, 'x-workspace-id': input.headers['x-workspace-id'], ...browserRunHeaders(input.headers) };
 
     return stream(async (res) => {
       try {
@@ -1227,7 +1228,7 @@ export class XyneAIControllerV2 {
     }
     const agentSlug = (input.query.agentSlug as string) || 'ask-ai';
     const scope = input.query.scope;
-    const clientHeaders = { cookie: input.headers.cookie };
+    const clientHeaders = { cookie: input.headers.cookie, 'x-workspace-id': input.headers['x-workspace-id'] };
 
     return stream(async (res) => {
       res.setHeader('Content-Type', 'text/event-stream');

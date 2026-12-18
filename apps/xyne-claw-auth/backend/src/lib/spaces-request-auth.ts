@@ -1,7 +1,7 @@
 /**
  * The Spaces credentials a request carries, for calls a run makes to Spaces as
- * its user: the workspace token from the cookie (or a Bearer), the session id
- * and the workspace. `x-spaces-workspace-id` is trusted only because the auth
+ * its user: the browser's Claw session token, else the workspace token from the
+ * cookie (or a Bearer), the session id and the workspace. `x-spaces-workspace-id` is trusted only because the auth
  * middleware sets it from the verified session and strips any client copy.
  *
  * Also the Claw user token Spaces gives a run it starts for a person (a header, or a mention
@@ -18,6 +18,7 @@ import { redisService } from "../redis.js";
 import { SPACES_HOST_OPS, type SpacesHostOp } from "xyne-claw-shared/mcp/protocol";
 import type { SpacesAuthContext } from "xyne-claw-shared/mcp/xyne-spaces-client";
 import { getWorkspaceIdForUser } from "./spaces-db.js";
+import { clawSessionSpacesAuth, clawSessionToken } from "./spaces-session.js";
 
 const log = createLogger("spaces-request-auth");
 
@@ -47,6 +48,10 @@ export async function spacesAuthFromHeaders(
       typeof verifiedWorkspaceHeader === "string" && verifiedWorkspaceHeader.trim()
         ? verifiedWorkspaceHeader.trim()
         : undefined;
+    // A Claw session token is the user's only credential: no cookie or Bearer beside it is read.
+    const clawSession = clawSessionToken({ headers });
+    if (clawSession) return clawSessionSpacesAuth(clawSession, verifiedWorkspaceId);
+
     const workspaceHeader = headers["x-workspace-id"];
     const workspaceId =
       verifiedWorkspaceId ??

@@ -1,17 +1,16 @@
 import { Router, type Request, type Response } from "express";
-import { spacesFetch, type SpacesAuthContext } from "xyne-claw-shared/mcp/xyne-spaces-client";
+import { SpacesApiError, spacesFetch, type SpacesAuthContext } from "xyne-claw-shared/mcp/xyne-spaces-client";
 import { listChannels } from "xyne-claw-shared/mcp/spaces-api/channels";
 import { listSpacesBoards, listSpacesProjects } from "xyne-claw-shared/mcp/spaces-api/tickets";
 import { spacesAppFetchGet } from "../lib/spaces-api.js";
 import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
 import { prisma } from "../db.js";
-import { CONFIG } from "../config.js";
-import { internalFetch } from "../lib/safe-fetch.js";
 import { getRequesterId } from "../middleware/agent-acl.js";
 import { requestWorkspaceHint } from "../lib/spaces-db.js";
 import { guard } from "../acl/guard.js";
 import { isPerson, principalOf, type Principal } from "../acl/principal.js";
 import { invoke } from "../acl/policies/agent.js";
+import { requestSpacesAccess, resolveSpacesAccess, type SpacesAccess } from "../surfaces/spaces/user-auth.js";
 
 import { createLogger } from "../logger.js";
 const log = createLogger("spaces");
@@ -37,23 +36,13 @@ const router = Router();
 
 async function resolveUserSpacesAuth(
   userId: string,
-  workspaceHint?: string,
-  requestCookie?: string,
+  workspaceHint: string | undefined,
+  access: SpacesAccess,
 ): Promise<SpacesAuthContext | null> {
-  // Forward the user's OWN Spaces cookie that arrived on this request — Spaces
-  // validates and refreshes it itself. claw-auth no longer reads users' live
-  // sessions from the Spaces DB (that let it act as anyone).
-  if (typeof requestCookie === "string" && requestCookie.trim()) {
-    return {
-      cookie: requestCookie,
-      baseUrl: CONFIG.spacesInternalUrl,
-      ...(workspaceHint ? { workspaceId: workspaceHint } : {}),
-    };
-  }
-
-  // No cookie: no Spaces auth. (The old fallback decrypted a stored copy of the
-  // user's Spaces token from userMcpConnection; stored user credentials are gone.)
-  return null;
+  // The user's OWN Claw session token (or Spaces cookie) that arrived on this
+  // request — Spaces validates it itself. Neither: no Spaces auth.
+  if (!access.clawSession && !access.cookie?.trim()) return null;
+  return resolveSpacesAccess(userId, workspaceHint, access);
 }
 
 /**
@@ -100,7 +89,7 @@ router.get("/channels", guard({ who: ["user"], query: { agentSlug: invoke } }), 
   const limit = Math.max(1, Math.min(isFinite(limitRaw) ? limitRaw : 50, 200));
   const memberOnly = req.query["memberOnly"] === "true";
 
-  const userAuth = await resolveUserSpacesAuth(requesterId, requestWorkspaceHint(req), req.headers.cookie).catch((err) => {
+  const userAuth = await resolveUserSpacesAuth(requesterId, requestWorkspaceHint(req), requestSpacesAccess(req)).catch((err) => {
     log.error("[spaces/channels] failed to load MCP credentials:", err);
     return null;
   });
@@ -113,15 +102,9 @@ router.get("/channels", guard({ who: ["user"], query: { agentSlug: invoke } }), 
     // the substring match works against the stored name.
     const term = q.replace(/^[#@\s]+/, "").trim();
 
-    let memberUserId: string | undefined;
-    if (memberOnly) {
-      try {
-        const meRes = await spacesFetch("/api/auth/me", undefined, userAuth) as { user?: { id?: string } };
-        memberUserId = meRes?.user?.id;
-      } catch (err) {
-        log.warn("[spaces/channels] memberOnly: could not resolve Spaces userId, skipping filter:", err);
-      }
-    }
+    // The Spaces user id requireAuth verified for this request.
+    const spacesUserId = req.headers["x-spaces-user-id"];
+    const memberUserId = memberOnly && typeof spacesUserId === "string" && spacesUserId.trim() ? spacesUserId.trim() : undefined;
 
     try {
       const { channels: rows } = await listChannels(
@@ -231,7 +214,7 @@ router.get("/projects", guard({ who: ["user"] }), async (req: Request, res: Resp
   const limitRaw = Number(req.query["limit"] ?? 50);
   const limit = Math.max(1, Math.min(isFinite(limitRaw) ? limitRaw : 50, 200));
 
-  const userAuth = await resolveUserSpacesAuth(requesterId, requestWorkspaceHint(req), req.headers.cookie).catch((err) => {
+  const userAuth = await resolveUserSpacesAuth(requesterId, requestWorkspaceHint(req), requestSpacesAccess(req)).catch((err) => {
     log.error("[spaces/projects] failed to load Spaces auth:", err);
     return null;
   });
@@ -277,7 +260,7 @@ router.get("/boards", guard({ who: ["user"] }), async (req: Request, res: Respon
   const limitRaw = Number(req.query["limit"] ?? 50);
   const limit = Math.max(1, Math.min(isFinite(limitRaw) ? limitRaw : 50, 200));
 
-  const userAuth = await resolveUserSpacesAuth(requesterId, requestWorkspaceHint(req), req.headers.cookie).catch((err) => {
+  const userAuth = await resolveUserSpacesAuth(requesterId, requestWorkspaceHint(req), requestSpacesAccess(req)).catch((err) => {
     log.error("[spaces/boards] failed to load Spaces auth:", err);
     return null;
   });
@@ -313,7 +296,7 @@ router.get("/boards", guard({ who: ["user"] }), async (req: Request, res: Respon
 });
 
 // GET /api/v1/spaces/automations-schema/triggers
-// Proxies to Spaces GET /api/automations/schema/triggers using the user's stored Spaces token.
+// Proxies to Spaces GET /api/automations/schema/triggers as the signed-in user.
 router.get("/automations-schema/triggers", guard({ who: ["user"] }), async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
@@ -321,7 +304,7 @@ router.get("/automations-schema/triggers", guard({ who: ["user"] }), async (req:
     return;
   }
 
-  const userAuth = await resolveUserSpacesAuth(requesterId, requestWorkspaceHint(req), req.headers.cookie).catch(() => null);
+  const userAuth = await resolveUserSpacesAuth(requesterId, requestWorkspaceHint(req), requestSpacesAccess(req)).catch(() => null);
   if (!userAuth) {
     res.status(412).json({
       success: false,
@@ -331,28 +314,19 @@ router.get("/automations-schema/triggers", guard({ who: ["user"] }), async (req:
   }
 
   try {
-    const url = `${userAuth.baseUrl}/api/automations/schema/triggers`;
-    const spacesRes = await internalFetch(url, {
-      headers: { Authorization: `Bearer ${userAuth.token}` },
-      signal: AbortSignal.timeout(10_000),
-    });
-
-    if (!spacesRes.ok) {
-      const text = await spacesRes.text().catch(() => "");
-      res.status(spacesRes.status).json({ success: false, error: text.slice(0, 200) });
+    res.json(await spacesFetch("/api/automations/schema/triggers", { signal: AbortSignal.timeout(10_000) }, userAuth));
+  } catch (err) {
+    if (err instanceof SpacesApiError && err.status) {
+      res.status(err.status).json({ success: false, error: err.message.slice(0, 200) });
       return;
     }
-
-    const data = await spacesRes.json();
-    res.json(data);
-  } catch (err) {
     log.error("[spaces/automations-schema/triggers] error:", err);
     res.status(500).json({ success: false, error: "Failed to fetch trigger schema" });
   }
 });
 
 // GET /api/v1/spaces/automations-schema/triggers/:type
-// Proxies to Spaces GET /api/automations/schema/triggers/:type using the user's stored Spaces token.
+// Proxies to Spaces GET /api/automations/schema/triggers/:type as the signed-in user.
 router.get("/automations-schema/triggers/:type", guard({ who: ["user"] }), async (req: Request, res: Response) => {
   const requesterId = getRequesterId(req);
   if (!requesterId) {
@@ -360,7 +334,7 @@ router.get("/automations-schema/triggers/:type", guard({ who: ["user"] }), async
     return;
   }
 
-  const userAuth = await resolveUserSpacesAuth(requesterId, requestWorkspaceHint(req), req.headers.cookie).catch(() => null);
+  const userAuth = await resolveUserSpacesAuth(requesterId, requestWorkspaceHint(req), requestSpacesAccess(req)).catch(() => null);
   if (!userAuth) {
     res.status(412).json({
       success: false,
@@ -371,21 +345,13 @@ router.get("/automations-schema/triggers/:type", guard({ who: ["user"] }), async
 
   try {
     const triggerType = req.params.type as string;
-    const url = `${userAuth.baseUrl}/api/automations/schema/triggers/${encodeURIComponent(triggerType)}`;
-    const spacesRes = await internalFetch(url, {
-      headers: { Authorization: `Bearer ${userAuth.token}` },
-      signal: AbortSignal.timeout(10_000),
-    });
-
-    if (!spacesRes.ok) {
-      const text = await spacesRes.text().catch(() => "");
-      res.status(spacesRes.status).json({ success: false, error: text.slice(0, 200) });
+    const path = `/api/automations/schema/triggers/${encodeURIComponent(triggerType)}`;
+    res.json(await spacesFetch(path, { signal: AbortSignal.timeout(10_000) }, userAuth));
+  } catch (err) {
+    if (err instanceof SpacesApiError && err.status) {
+      res.status(err.status).json({ success: false, error: err.message.slice(0, 200) });
       return;
     }
-
-    const data = await spacesRes.json();
-    res.json(data);
-  } catch (err) {
     log.error("[spaces/automations-schema/triggers/:type] error:", err);
     res.status(500).json({ success: false, error: "Failed to fetch trigger schema" });
   }

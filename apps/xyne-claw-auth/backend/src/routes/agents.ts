@@ -61,6 +61,8 @@ import { refreshRoutingCard } from "../agent-proactivity/card.js";
 import { removeAgentFromIndex, syncAgentToIndexBestEffort } from "../services/agent-index/index.js";
 import { auditModelSettingsChange } from "../lib/model-settings-audit.js";
 import { validateKbGrants } from "../lib/spaces-kb.js";
+import { requestSpacesAccess } from "../surfaces/spaces/user-auth.js";
+import { CLAW_SESSION_HEADER, clawSessionToken } from "../lib/spaces-session.js";
 import { ORG_SCOPED_SLUGS } from "../lib/org-scoped-slugs.js";
 import { getAdminOrgScope, getOrgNameMap, withOrgLabel } from "../lib/admin-org-scope.js";
 import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound, conflict, HttpError, usageHeaders } from "../lib/http.js";
@@ -798,7 +800,7 @@ router.post("/", guard({ who: ["user"], check: member }), asyncHandler(async (re
     knowledgeBase.length > 0 &&
     requesterId
   ) {
-    const { accepted, rejected } = await validateKbGrants(requesterId, knowledgeBase, { cookie: req.headers.cookie }, requestWorkspaceHint(req));
+    const { accepted, rejected } = await validateKbGrants(requesterId, knowledgeBase, requestSpacesAccess(req), requestWorkspaceHint(req));
     rejectedKb = rejected;
     if (accepted.length > 0) {
       await agentRepository.replaceCollections(agent.id, accepted);
@@ -1073,7 +1075,7 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
     //     UI sends `knowledgeBase[]` (mirrors skills' replace semantics).
     let rejectedKb: Array<{ collectionId: string; fileId: string | null; reason: string }> = [];
     if (effectiveKbScope === "COLLECTIONS" && knowledgeBase !== undefined && Array.isArray(knowledgeBase) && requesterId) {
-      const { accepted, rejected } = await validateKbGrants(requesterId, knowledgeBase, { cookie: req.headers.cookie }, requestWorkspaceHint(req));
+      const { accepted, rejected } = await validateKbGrants(requesterId, knowledgeBase, requestSpacesAccess(req), requestWorkspaceHint(req));
       rejectedKb = rejected;
       await agentRepository.replaceCollections(existing.id, accepted);
     }
@@ -2857,9 +2859,10 @@ function resolveSpacesUserAuth(req: Request): {
 }
 
 function extractWorkspaceId(req: Request): string | undefined {
-  // Derived from the SAME resolution as the bearer token, so the two can never
-  // point at different workspaces. See resolveSpacesUserAuth.
-  return resolveSpacesUserAuth(req).workspaceId ?? getCookieValue(req, "xyne_last_workspace");
+  // The workspace requireAuth verified for this request. Without one, derived
+  // from the SAME resolution as the bearer token, so the two can never point at
+  // different workspaces. See resolveSpacesUserAuth.
+  return requestWorkspaceHint(req) ?? resolveSpacesUserAuth(req).workspaceId ?? getCookieValue(req, "xyne_last_workspace");
 }
 
 // ── Add the agent to a Spaces workspace (one step) ───────────────────
@@ -2895,12 +2898,23 @@ const CLAW_AGENT_SCOPES = [
 
 const SPACES_APP_MANAGEMENT_PATH = "/api/app-management";
 
-/** Spaces call as the signed-in person (their Spaces session cookie), with the workspace hint. */
-function spacesSessionHeaders(req: Request<{ slug: string }>): Record<string, string> | null {
+/** Headers for one Spaces call (`method` + `path`) as the signed-in person. */
+type SpacesSession = (method: string, path: string) => Record<string, string>;
+
+/**
+ * Spaces calls as the signed-in person, with the workspace hint: their Claw session token and a
+ * service assertion for each call, else their Spaces session cookie.
+ */
+function spacesSessionHeaders(req: Request<{ slug: string }>): SpacesSession | null {
+  const workspaceId = extractWorkspaceId(req);
+  const ws: Record<string, string> = workspaceId ? { "x-workspace-id": workspaceId } : {};
+  const clawSession = clawSessionToken(req);
+  if (clawSession) {
+    return (method, path) => ({ [CLAW_SESSION_HEADER]: clawSession, ...serviceAuthHeaders("xyne-spaces", method, path), ...ws });
+  }
   const cookie = req.headers.cookie;
   if (!cookie) return null;
-  const workspaceId = extractWorkspaceId(req);
-  return { Cookie: cookie, ...(workspaceId ? { "x-workspace-id": workspaceId } : {}) };
+  return () => ({ Cookie: cookie, ...ws });
 }
 
 async function spacesErrorText(r: globalThis.Response): Promise<string> {
@@ -2926,10 +2940,10 @@ function installedBotUserId(jwtToken: string | undefined): string | null {
 }
 
 /** One app-management call as the signed-in person; throws SpacesAgentError with Spaces' answer. */
-async function appManagementCall<T>(session: Record<string, string>, method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
+async function appManagementCall<T>(session: SpacesSession, method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
   const r = await internalFetch(`${CONFIG.spacesInternalUrl}${SPACES_APP_MANAGEMENT_PATH}${path}`, {
     method,
-    headers: { ...session, ...(body !== undefined ? { "Content-Type": "application/json" } : {}) },
+    headers: { ...session(method, `${SPACES_APP_MANAGEMENT_PATH}${path}`), ...(body !== undefined ? { "Content-Type": "application/json" } : {}) },
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     signal: AbortSignal.timeout(15_000),
   });
@@ -3037,9 +3051,10 @@ router.post(
 
       const form = new FormData();
       form.append("picture", new Blob([new Uint8Array(file.buffer)], { type: file.mimetype }), file.originalname);
-      const uploadRes = await internalFetch(`${CONFIG.spacesInternalUrl}${SPACES_APP_MANAGEMENT_PATH}/upload-picture/${encodeURIComponent(install.appId)}`, {
+      const uploadPath = `${SPACES_APP_MANAGEMENT_PATH}/upload-picture/${encodeURIComponent(install.appId)}`;
+      const uploadRes = await internalFetch(`${CONFIG.spacesInternalUrl}${uploadPath}`, {
         method: "POST",
-        headers: session,
+        headers: session("POST", uploadPath),
         body: form,
         signal: AbortSignal.timeout(30_000),
       });
