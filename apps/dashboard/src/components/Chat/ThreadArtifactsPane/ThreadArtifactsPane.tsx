@@ -1,11 +1,12 @@
 import {
-  Suspense,
   lazy,
   memo,
   useCallback,
   useEffect,
   useMemo,
   useRef,
+  useState,
+  type LazyExoticComponent,
   type ReactElement,
 } from 'react';
 import type {
@@ -13,6 +14,7 @@ import type {
   PanelLinkRequest,
   PanelOpenRequest,
 } from '../../SharedWorkspacePanel/SharedWorkspacePanel.types';
+import type { SharedWorkspacePanel as SharedWorkspacePanelComponent } from '../../SharedWorkspacePanel/SharedWorkspacePanel';
 import { DelayedSpinner } from '../../ui/DelayedSpinner';
 import { useShortcut } from '../../../shortcuts';
 import {
@@ -23,12 +25,16 @@ import {
   useThreadArtifactsPane,
 } from '../../../hooks/useThreadArtifactsPane';
 import type { ThreadArtifactsPaneProps } from './ThreadArtifactsPane.types';
+import { ThreadPanelBoundary } from './ThreadPanelBoundary';
 
-const SharedWorkspacePanel = lazy(() =>
-  import('../../SharedWorkspacePanel/SharedWorkspacePanel').then(module => ({
-    default: module.SharedWorkspacePanel,
-  })),
-);
+const loadSharedWorkspacePanel = (): LazyExoticComponent<typeof SharedWorkspacePanelComponent> =>
+  lazy(() =>
+    import('../../SharedWorkspacePanel/SharedWorkspacePanel').then(module => ({
+      default: module.SharedWorkspacePanel,
+    })),
+  );
+
+const SharedWorkspacePanel = loadSharedWorkspacePanel();
 
 const OVERLAY_SELECTOR =
   '[role="dialog"],[role="menu"],[role="listbox"],[data-radix-popper-content-wrapper]';
@@ -45,6 +51,12 @@ const ThreadArtifactsPane = ({
   closeOnEscape = false,
 }: ThreadArtifactsPaneProps): ReactElement => {
   const containerRef = useRef<HTMLDivElement>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const Panel = useMemo(
+    () => (loadAttempt === 0 ? SharedWorkspacePanel : loadSharedWorkspacePanel()),
+    [loadAttempt],
+  );
+  const retryPanelLoad = useCallback((): void => setLoadAttempt(attempt => attempt + 1), []);
   const { newArtifact, newLink, newFile, panelCommands } = useThreadArtifactsPane(paneKey);
   const openRequest = useMemo<PanelOpenRequest | null>(
     () => (newArtifact ? { seq: newArtifact.seq, artifactId: newArtifact.id } : null),
@@ -118,8 +130,13 @@ const ThreadArtifactsPane = ({
       className='h-full w-full overflow-hidden bg-background'
     >
       <div className='h-full w-full animate-in fade-in-0 slide-in-from-right-3 duration-200 ease-out motion-reduce:animate-none'>
-        <Suspense fallback={<DelayedSpinner className='flex h-full items-center justify-center' />}>
-          <SharedWorkspacePanel
+        <ThreadPanelBoundary
+          key={loadAttempt}
+          fallback={<DelayedSpinner className='flex h-full items-center justify-center' />}
+          onRetry={retryPanelLoad}
+          onClose={onCollapse}
+        >
+          <Panel
             panelKey={paneKey}
             conversationId={conversationId}
             channelId={channelId}
@@ -132,7 +149,7 @@ const ThreadArtifactsPane = ({
             onCommandsHandled={handleCommandsHandled}
             onCollapse={onCollapse}
           />
-        </Suspense>
+        </ThreadPanelBoundary>
       </div>
     </div>
   );
