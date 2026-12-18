@@ -3,6 +3,7 @@ import { logger } from '@/utils/logger';
 import { transformBitbucketDiff } from '@/utils/diffUtils';
 import { PullRequestData, BitbucketDuplicatePRError } from '@/types/bitbucket';
 import { config } from '@/config/env';
+import { sendExternal } from '@/services/encryption/egress';
 
 const BASE_URL = config.bitbucket.baseUrl;
 
@@ -269,15 +270,15 @@ export class BitbucketManager {
         description,
       });
 
-      const response = await fetch(buildStatusUrl, {
-        method: 'POST',
-        headers: this.getAuthHeaders(),
-        body: JSON.stringify(payload),
+      // Through the egress gateway when there is one: only the status is read.
+      const response = await sendExternal({
+        direct: { url: buildStatusUrl, method: 'POST', headers: this.getAuthHeaders() },
+        body: payload,
+        operation: 'bitbucket-build-status',
       });
 
-      if (!response.ok) {
-        const errorText = await response.text();
-        throw new Error(`Failed to post build status: ${response.status} - ${errorText}`);
+      if (response.status < 200 || response.status >= 300) {
+        throw new Error(`Failed to post build status: ${response.status}`);
       }
 
       logger.info(`[Bitbucket-API] Build status posted: ${state} - ${description}`);

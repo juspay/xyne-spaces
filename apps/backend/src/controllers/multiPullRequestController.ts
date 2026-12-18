@@ -47,7 +47,7 @@ export class MultiPullRequestController {
    * Typed (api.analytics.multiPullRequests): the analytics group's checks (workspace, route ACL,
    * ANALYTICS admin) have run.
    */
-  getAllPullRequests = controller(api.analytics.multiPullRequests, async ({ query }) => {
+  getAllPullRequests = controller(api.analytics.multiPullRequests, async ({ query, user }) => {
     const days = parseInt(query.days as string) || 3;
 
     if (days < 1 || days > 30) {
@@ -58,8 +58,14 @@ export class MultiPullRequestController {
       });
     }
 
+    // Bitbucket's answers are read under the workspace's keys through the egress gateway.
+    const workspaceId = user?.workspaceId;
+    if (!workspaceId) {
+      throw new ContractError(401, { success: false, error: 'User not authenticated', timestamp: new Date().toISOString() });
+    }
+
     try {
-      const pullRequests = await this.multiPullRequestService.getAllPullRequestsFromLastDays(days);
+      const pullRequests = await this.multiPullRequestService.getAllPullRequestsFromLastDays(workspaceId, days);
 
       return {
         success: true as const,

@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import { z } from 'zod';
 import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption';
 import { chatMessages, externalBody, sendExternal, type ExternalRequest, type ExternalResponse, type UnreadableChatMessage, type UnreadablePart, type UnreadableText } from '@/services/encryption/egress';
@@ -368,6 +369,22 @@ export async function sendExternalForFacts(
   return { response, facts: await gatewayAnswerFacts(answer, { ...response, body }, workspaceId ?? '') };
 }
 
+/** `value` cut down to `schema`'s object fields, at every depth (arrays item by item). */
+function contractShaped(schema: z.ZodType, value: unknown): unknown {
+  if (schema instanceof z.ZodOptional || schema instanceof z.ZodNullable) return contractShaped(schema.unwrap() as z.ZodType, value);
+  if (schema instanceof z.ZodArray) return Array.isArray(value) ? value.map((item) => contractShaped(schema.element as z.ZodType, item)) : value;
+  if (schema instanceof z.ZodObject) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+    const object = value as Record<string, unknown>;
+    return Object.fromEntries(
+      Object.entries(schema.shape as Record<string, z.ZodType>)
+        .filter(([field]) => field in object)
+        .map(([field, inner]) => [field, contractShaped(inner, object[field])]),
+    );
+  }
+  return value;
+}
+
 export async function gatewayAnswerFacts(
   name: GatewayAnswerName,
   response: ExternalResponse,
@@ -389,9 +406,8 @@ export async function gatewayAnswerUnreadable(
 ): Promise<{ facts: Record<string, FieldFacts>; sealed: Record<string, UnreadableString> }> {
   const { path, contract } = GATEWAY_ANSWERS[name];
   const derived = derivedNames(contract);
-  const answer = response.body && typeof response.body === 'object' ? (response.body as Record<string, unknown>) : {};
-  const fields = Object.keys(contract.schema.shape);
-  const body = Object.fromEntries(fields.filter((field) => field in answer).map((field) => [field, answer[field]]));
+  // Only the contract's own fields, at every depth: the rest of a large answer is never read.
+  const body = (contractShaped(contract.schema, response.body) ?? {}) as Record<string, unknown>;
   const boxed = (values: Record<string, unknown>) =>
     Object.fromEntries(
       sourceFieldNames(contract)

@@ -38,7 +38,7 @@ export interface ConnectionTestResult {
 export async function testRepoConnection(opts: {
   repoUrl: string;
   vcsProvider: VCSProviderType;
-  /** Whose keys GitHub's answer is read under through the egress gateway. */
+  /** Whose keys the provider's answer is read under through the egress gateway. */
   workspaceId: string;
 }): Promise<ConnectionTestResult> {
   const { repoUrl, vcsProvider, workspaceId } = opts;
@@ -103,16 +103,23 @@ export async function testRepoConnection(opts: {
       ).toString('base64');
       headers.Authorization = `Basic ${basic}`;
     }
-    const resp = await fetch(
-      `${baseUrl}/projects/${encodeURIComponent(parsed.projectKey)}/repos/${encodeURIComponent(parsed.repoSlug)}`,
-      { headers, signal: AbortSignal.timeout(API_TIMEOUT_MS) },
+    // Through the egress gateway when there is one: the slug comes back as a fact.
+    const { response: resp, facts } = await sendExternalForFacts(
+      {
+        direct: { url: `${baseUrl}/projects/${encodeURIComponent(parsed.projectKey)}/repos/${encodeURIComponent(parsed.repoSlug)}`, method: 'GET', headers },
+        body: {},
+        timeoutMs: API_TIMEOUT_MS,
+        operation: 'bitbucket-repo-test',
+      },
+      'bitbucketRepo',
+      workspaceId,
     );
-    if (resp.ok) {
-      const json = (await resp.json()) as { name?: string; slug?: string };
+    if (resp.status >= 200 && resp.status < 300) {
+      const slug = facts.slug?.resourceName ?? parsed.repoSlug;
       return {
         ok: true,
-        message: `Connected to ${parsed.projectKey}/${json.slug ?? parsed.repoSlug}`,
-        repoFullName: `${parsed.projectKey}/${json.slug ?? parsed.repoSlug}`,
+        message: `Connected to ${parsed.projectKey}/${slug}`,
+        repoFullName: `${parsed.projectKey}/${slug}`,
       };
     }
     if (resp.status === 401) {

@@ -45,7 +45,7 @@ export class MultiBitbucketService {
   /**
    * Get pull requests from all repositories for the last N days
    */
-  async getAllPullRequestsFromLastDays(days: number = 3): Promise<PullRequestDataWithRepo[]> {
+  async getAllPullRequestsFromLastDays(workspaceId: string, days: number = 3): Promise<PullRequestDataWithRepo[]> {
     const allPullRequests: PullRequestDataWithRepo[] = [];
 
     // Process all repositories in parallel
@@ -59,7 +59,7 @@ export class MultiBitbucketService {
       }
 
       try {
-        const pullRequests = await service.getPullRequestsFromLastDays(days);
+        const pullRequests = await service.getPullRequestsFromLastDays(workspaceId, days);
 
         // Add repository information to each PR
         return pullRequests.map(pr => ({
@@ -94,6 +94,7 @@ export class MultiBitbucketService {
    * Get pull requests from specific repositories
    */
   async getPullRequestsFromRepositories(
+    workspaceId: string,
     repositoryKeys: string[], // Array of "projectKey/repositorySlug"
     days: number = 3
   ): Promise<PullRequestDataWithRepo[]> {
@@ -109,7 +110,7 @@ export class MultiBitbucketService {
       }
 
       try {
-        const pullRequests = await service.getPullRequestsFromLastDays(days);
+        const pullRequests = await service.getPullRequestsFromLastDays(workspaceId, days);
 
         return pullRequests.map(pr => ({
           ...pr,
@@ -138,7 +139,7 @@ export class MultiBitbucketService {
   /**
    * Get pull requests grouped by repository
    */
-  async getPullRequestsGroupedByRepository(days: number = 3): Promise<{
+  async getPullRequestsGroupedByRepository(workspaceId: string, days: number = 3): Promise<{
     [repoKey: string]: {
       repository: RepositoryConfig;
       pullRequests: PullRequestDataWithRepo[];
@@ -160,7 +161,7 @@ export class MultiBitbucketService {
       }
 
       try {
-        const pullRequests = await service.getPullRequestsFromLastDays(days);
+        const pullRequests = await service.getPullRequestsFromLastDays(workspaceId, days);
 
         const pullRequestsWithRepo = pullRequests.map(pr => ({
           ...pr,
@@ -210,7 +211,7 @@ export class MultiBitbucketService {
   /**
    * Get aggregated stats across all repositories
    */
-  async getAggregatedStats(days: number = 3): Promise<{
+  async getAggregatedStats(workspaceId: string, days: number = 3): Promise<{
     totalRepositories: number;
     totalPullRequests: number;
     totalComments: number;
@@ -218,7 +219,7 @@ export class MultiBitbucketService {
     byRepository: Record<string, number>;
     averageCommentsPerPR: number;
   }> {
-    const allPullRequests = await this.getAllPullRequestsFromLastDays(days);
+    const allPullRequests = await this.getAllPullRequestsFromLastDays(workspaceId, days);
 
     const stats = {
       totalRepositories: this.config.repositories.length,

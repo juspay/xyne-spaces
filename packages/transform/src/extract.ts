@@ -115,6 +115,7 @@ const EXTRACTOR_FNS: { [K in ExtractorName]: (g: Groups) => ExtractorOutput[K] }
   tagPicks: g => extractTagPicks(g.raw),
   ticketTitleReply: g => extractTicketTitleReply(g.raw),
   resourceName: g => extractResourceName(g.raw),
+  emailAddress: g => extractEmailAddress(g.raw),
 };
 
 /**
@@ -616,6 +617,14 @@ export function extractResourceName(raw: string): string | null {
   const value = raw.trim();
   if (!RESOURCE_NAME.test(value)) return null;
   return value.split('/').every((part) => part !== '' && part !== '.' && part !== '..') ? value : null;
+}
+
+const EMAIL_ADDRESS = /^[A-Za-z0-9._%+'-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,63}$/;
+
+/** An email address, as it came (trimmed): `local@domain.tld`, at most 254. Null otherwise. */
+export function extractEmailAddress(raw: string): string | null {
+  const value = raw.trim();
+  return value.length <= 254 && EMAIL_ADDRESS.test(value) ? value : null;
 }
 
 /** Microsoft Graph ids are base64 (`+`, `/`, `=`); RFC 5322 message ids are `<…@…>`. No spaces, no other punctuation. */

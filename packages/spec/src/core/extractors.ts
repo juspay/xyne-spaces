@@ -72,6 +72,7 @@ export const EXTRACTORS = [
   'tagPicks',
   'ticketTitleReply',
   'resourceName',
+  'emailAddress',
 ] as const;
 export type ExtractorName = (typeof EXTRACTORS)[number];
 
@@ -264,6 +265,8 @@ export interface ExtractorOutput {
    * 512, no empty, `.` or `..` part, no `/` at either end); null otherwise.
    */
   resourceName: string | null;
+  /** An email address (`local@domain.tld`, at most 254, no spaces or `<>`), as it came; null otherwise. */
+  emailAddress: string | null;
 }
 
 /** A ticket priority as an email subject's keywords give it. */
@@ -421,6 +424,7 @@ export const fieldFactsSchema: z.ZodType<FieldFacts> = z.object({
   tagPicks: z.array(z.object({ index: z.number(), category: z.string(), tag: z.string(), hasReason: z.boolean() })).nullable().optional(),
   ticketTitleReply: z.object({ hasTitle: z.boolean(), ticketType: z.string().nullable() }).nullable().optional(),
   resourceName: z.string().nullable().optional(),
+  emailAddress: z.string().nullable().optional(),
 });
 
 export const derivedFactsSchema: z.ZodType<DerivedFacts> = z.object({

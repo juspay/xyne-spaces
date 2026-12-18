@@ -177,6 +177,114 @@ export const GATEWAY_ANSWERS = {
       sourceToDerived: { 'statuses[].context': { textHash: derive.textHash } },
     }),
   },
+  // ── Bitbucket Server REST (SDLC, PR analytics, release repo test): names and ids as facts; numbers and booleans as they are ──
+  /** `GET /rest/api/1.0/users?filter=`: each user's login and email. */
+  bitbucketUsers: {
+    path: '/internal/gateway-answers/bitbucket-users',
+    contract: defineRequestContract({
+      schema: z.object({ values: z.array(z.object({ name: unreadableString().optional(), emailAddress: unreadableString().optional() })).optional() }),
+      sourceToDerived: {
+        'values[].name': { resourceName: derive.resourceName },
+        'values[].emailAddress': { emailAddress: derive.emailAddress },
+      },
+    }),
+  },
+  /** A page of repositories (`GET /rest/api/1.0/repos`): each one's slug and project key. */
+  bitbucketRepos: {
+    path: '/internal/gateway-answers/bitbucket-repos',
+    contract: defineRequestContract({
+      schema: z.object({ values: z.array(z.object({ slug: unreadableString().optional(), project: z.object({ key: unreadableString().optional() }).optional() })).optional() }),
+      sourceToDerived: {
+        'values[].slug': { resourceName: derive.resourceName },
+        'values[].project.key': { resourceName: derive.resourceName },
+      },
+    }),
+  },
+  /** `POST /rest/search/latest/search`: the repositories found, each one's slug and project key. */
+  bitbucketRepoSearch: {
+    path: '/internal/gateway-answers/bitbucket-repo-search',
+    contract: defineRequestContract({
+      schema: z.object({ repositories: z.object({ values: z.array(z.object({ slug: unreadableString().optional(), project: z.object({ key: unreadableString().optional() }).optional() })).optional() }).optional() }),
+      sourceToDerived: {
+        'repositories.values[].slug': { resourceName: derive.resourceName },
+        'repositories.values[].project.key': { resourceName: derive.resourceName },
+      },
+    }),
+  },
+  /** `GET /rest/api/1.0/projects/{key}/repos/{slug}`: its slug and project key. */
+  bitbucketRepo: {
+    path: '/internal/gateway-answers/bitbucket-repo',
+    contract: defineRequestContract({
+      schema: z.object({ slug: unreadableString().optional(), project: z.object({ key: unreadableString().optional() }).optional() }),
+      sourceToDerived: {
+        slug: { resourceName: derive.resourceName },
+        'project.key': { resourceName: derive.resourceName },
+      },
+    }),
+  },
+  /** `GET …/branches/default`: the default branch's name. */
+  bitbucketDefaultBranch: {
+    path: '/internal/gateway-answers/bitbucket-default-branch',
+    contract: defineRequestContract({
+      schema: z.object({ displayId: unreadableString().optional() }),
+      sourceToDerived: { displayId: { resourceName: derive.resourceName } },
+    }),
+  },
+  /** `GET …/branches?filterText=`: each branch's name and head commit. */
+  bitbucketBranches: {
+    path: '/internal/gateway-answers/bitbucket-branches',
+    contract: defineRequestContract({
+      schema: z.object({ values: z.array(z.object({ displayId: unreadableString().optional(), latestCommit: unreadableString().optional() })).optional() }),
+      sourceToDerived: {
+        'values[].displayId': { resourceName: derive.resourceName },
+        'values[].latestCommit': { externalId: derive.externalId },
+      },
+    }),
+  },
+  /** One pull request (`POST` / `GET …/pull-requests[/{id}]`): its state, branches and link. */
+  bitbucketPullRequest: {
+    path: '/internal/gateway-answers/bitbucket-pull-request',
+    contract: defineRequestContract({
+      schema: z.object({
+  state: unreadableString().optional(),
+  fromRef: z.object({ displayId: unreadableString().optional() }).optional(),
+  toRef: z.object({ displayId: unreadableString().optional() }).optional(),
+  links: z.object({ self: z.array(z.object({ href: unreadableString().optional() })).optional() }).optional(),
+}),
+      sourceToDerived: {
+        state: { externalId: derive.externalId },
+        'fromRef.displayId': { resourceName: derive.resourceName },
+        'toRef.displayId': { resourceName: derive.resourceName },
+        'links.self[].href': { httpsUrl: derive.httpsUrl },
+      },
+    }),
+  },
+  /** A page of pull requests (`GET …/pull-requests?state=ALL`): each one's state, branches and link. */
+  bitbucketPullRequests: {
+    path: '/internal/gateway-answers/bitbucket-pull-requests',
+    contract: defineRequestContract({
+      schema: z.object({ values: z.array(z.object({
+  state: unreadableString().optional(),
+  fromRef: z.object({ displayId: unreadableString().optional() }).optional(),
+  toRef: z.object({ displayId: unreadableString().optional() }).optional(),
+  links: z.object({ self: z.array(z.object({ href: unreadableString().optional() })).optional() }).optional(),
+})).optional() }),
+      sourceToDerived: {
+        'values[].state': { externalId: derive.externalId },
+        'values[].fromRef.displayId': { resourceName: derive.resourceName },
+        'values[].toRef.displayId': { resourceName: derive.resourceName },
+        'values[].links.self[].href': { httpsUrl: derive.httpsUrl },
+      },
+    }),
+  },
+  /** `GET /rest/api/1.0/application-properties`: the server version. */
+  bitbucketVersion: {
+    path: '/internal/gateway-answers/bitbucket-version',
+    contract: defineRequestContract({
+      schema: z.object({ version: unreadableString().optional() }),
+      sourceToDerived: { version: { externalId: derive.externalId } },
+    }),
+  },
   /** An external bot's streamed (SSE) reply, as one text: stored sealed, its message built by compose (botStreamText). */
   botStreamReply: {
     path: '/internal/gateway-answers/bot-stream-reply',

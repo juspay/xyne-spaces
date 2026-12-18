@@ -704,7 +704,7 @@ export class SdlcVcsService implements SdlcVcs {
         adapter = new BitbucketServerVcsAdapter(host);
         this.bitbucket.set(host, adapter);
       }
-      return adapter;
+      return workspaceId ? adapter.forWorkspace(workspaceId) : adapter;
     }
     throw new AppError(`Unsupported VCS provider: ${provider}`, 400);
   }
