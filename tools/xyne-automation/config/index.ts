@@ -12,6 +12,8 @@ export interface ServiceConfig {
 export interface DeskConfig {
   mockDlEmail: string;
   mockSharedMailbox: string;
+  // The Desk mock server (mock-server/): the fake Gmail API the backend sends Desk mail to.
+  mockServerUrl: string;
 }
 
 export interface Config {
@@ -165,11 +167,15 @@ function getStepDelay(): number {
   return Number.isNaN(parsed) || parsed < 0 ? 0 : parsed;
 }
 
-// Mock Desk addresses must share the backend's DESK_MOCK_DEFAULT_EMAIL_DOMAIN.
+// Mock Desk addresses: mailboxes on the Desk mock server, so any domain works.
 function getDeskConfig(): DeskConfig {
   return {
     mockDlEmail: process.env.DESK_MOCK_DL_EMAIL || 'support-dl@desk-mock.xyne.test',
     mockSharedMailbox: process.env.DESK_MOCK_SHARED_MAILBOX || 'support@desk-mock.xyne.test',
+    mockServerUrl: (process.env.DESK_MOCK_SERVER_URL || 'http://desk-mock-server:4010').replace(
+      /\/+$/,
+      ''
+    ),
   };
 }
 

@@ -65,6 +65,7 @@ When user asks to write test needing pre-existing data (project, channel, member
 - `tests/03_e2e/` - E2E scenarios.
 - `tests/shared/` - shared steps, runtime store, browser manager, literal validators, report artifact snapshots, suite hooks.
 - `fixtures/` - static automation fixtures: user catalog, fixture helpers, baseline fixture.
+- `mock-server/` - Desk mock server: a fake Google (OAuth sign-in and Gmail API) and Slack Web API run as the `desk-mock-server` container in `docker-compose.test.yml` (plain Node, no dependencies, its own `"type": "module"` package). The backend's `GOOGLE_OAUTH_BASE_URL`, `GMAIL_API_BASE_URL` and `SLACK_API_BASE_URL` point at it, and the stack runs Gmail in poll mode (`backend-worker`), so the real code connects Desk mailboxes, reads their new mail and sends replies here. The Desk steps put incoming mail in a mailbox with `/__mock/gmail/deliver`, wait for the poller to ingest it, and read sent mail back from `/__mock/gmail/sent`. The poller reads each mailbox every 10 seconds, so an incoming mail takes up to about 10 seconds to arrive. Slack messages are posted, signed with the test signing secret, to the backend's real Slack webhook (`/api/external-source-sync/slack-desk/ingest`); their authors are users added with `/__mock/slack/users`. The mock DL scenario's lists live here too (`/__mock/dl/*`). Settings and ticket changes use the app's Zero mutations (`/api/zero/push-fallback`). The backend keeps only `/api/test/desk/slack-workspace` (stores the workspace's test Slack credentials, which have no product route) and two ticket reads.
 - `env/default/` - Gauge runtime properties.
 - `reports/`, `.gauge/` - runtime artifacts, gitignored. Gauge runs create `reports/<9-char-commit-hash>-<sequence>/` folders with `html-report/`, `gauge.log`, `run-metadata.json`, and runner folders (`runner/<n>/` when Gauge exposes worker ids, otherwise `runner/pid-<pid>/`) containing `runner.log` plus `context.json` snapshots.
 
@@ -341,7 +342,8 @@ Optional overrides:
 - `ENABLE_BROWSER_CONSOLE_LOGS` - default: true for `test`/`local-test`, false otherwise
 - `PARALLEL` - number of parallel Gauge workers. Default: 5 for `local`/`local-test`, 1 otherwise
 - `STEP_DELAY` - milliseconds to pause after each Gauge step, so each step's result stays on screen in headed runs. Default: 0 (off)
-- `DESK_MOCK_DL_EMAIL` / `DESK_MOCK_SHARED_MAILBOX` - mock Desk addresses (`config.desk`). Defaults use the backend's `DESK_MOCK_DEFAULT_EMAIL_DOMAIN` (`desk-mock.xyne.test`)
+- `DESK_MOCK_DL_EMAIL` / `DESK_MOCK_SHARED_MAILBOX` - mock Desk addresses (`config.desk`). Defaults use `desk-mock.xyne.test`
+- `DESK_MOCK_SERVER_URL` - Desk mock server base URL (`config.desk.mockServerUrl`). Default: `http://desk-mock-server:4010` (the Docker stack's service)
 
 If config doesn't expose something needed:
 
@@ -435,11 +437,11 @@ Enforced by `scripts/validation/validate-filename.ts`:
 | `tests/03_e2e/e2e-common.steps.ts` | E2E | Ensure not logged in, verify redirect path (supports wildcard `/*` matching) |
 | `tests/03_e2e/03_project/project.steps.ts` | E2E/Project | Login and store user, ensure/generate project and channel fixtures, capture created channel details |
 | `tests/03_e2e/05_messaging/messaging.steps.ts` | E2E/Messaging | Generate message fixtures with unique suffix in DM and channel contexts; navigate to baseline DM via stored URL (`opening baseline DM for user <userAlias>`) |
-| `tests/03_e2e/11_xyne-desk/xyne-desk-channel.steps.ts` | E2E/Desk | Mock shared mailbox, DL/personal/Slack Desk channel creation via API, sent-mail reset, mailbox connect/disconnect, auto-merge setting |
-| `tests/03_e2e/11_xyne-desk/xyne-desk-mail.steps.ts` | E2E/Desk | Generate/inject mock email and Slack messages, ingestion and ticket assertions, ticket update, shared/separate conversations |
-| `tests/03_e2e/11_xyne-desk/xyne-desk-reply-compose.steps.ts` | E2E/Desk | Reply, reply-all, compose, sent-mail assertions, merge/unmerge, compose/filter/AI-rewrite UI controls |
-| `tests/03_e2e/11_xyne-desk/xyne-desk-pubsub.steps.ts` | E2E/Desk | Deterministic Pub/Sub Gmail batches: publish, republish, injected failure, redelivery, ticket counts |
-| `tests/03_e2e/11_xyne-desk/xyne-desk-mock-dl.steps.ts` | E2E/Desk | Mock DL provider reset, DL membership, provider mail send, mock inbox counts |
+| `tests/03_e2e/11_xyne-desk/xyne-desk-channel.steps.ts` | E2E/Desk | Shared mailbox and personal Desk connect through the real Google OAuth flow (fake Google), DL/Slack channel creation via API, sent-mail reset, mailbox and Slack disconnect through the app's routes, reconnect through the browser, auto-merge setting (Zero mutation) |
+| `tests/03_e2e/11_xyne-desk/xyne-desk-mail.steps.ts` | E2E/Desk | Generate mails, deliver them to the desk's fake Gmail mailbox and wait for the poller to ingest them; post signed Slack message events to the Slack webhook; ticket assertions, ticket update (Zero mutation), shared/separate conversations |
+| `tests/03_e2e/11_xyne-desk/xyne-desk-reply-compose.steps.ts` | E2E/Desk | Reply, reply-all, compose, sent-mail assertions (read from the Desk mock server by the conversation's Gmail thread), merge/unmerge, compose/filter/AI-rewrite UI controls |
+| `tests/03_e2e/11_xyne-desk/xyne-desk-pubsub.steps.ts` | E2E/Desk | Gmail batches delivered to the fake Gmail: bulk ingest, duplicate history entries, an injected fetch failure and its retry, ticket counts |
+| `tests/03_e2e/11_xyne-desk/xyne-desk-mock-dl.steps.ts` | E2E/Desk | Mock DL lists on the Desk mock server: reset, membership, mail send, member inbox counts |
 | `tests/03_e2e/11_xyne-desk/xyne-desk-{state,api,browser,mock-mail}.ts` | E2E/Desk | Support modules (no steps): scenario state/types/constants, API helpers, browser auth/navigation/composer, mock mail builders |
 
 ## Change checklist

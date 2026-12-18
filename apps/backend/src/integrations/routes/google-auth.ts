@@ -10,6 +10,7 @@ import { google } from 'googleapis';
 import { logger } from '@/utils/logger';
 import { GoogleService } from '@/services/googleService';
 import { gmailGatewayAdapter } from '@/services/gmailGateway';
+import { gmailRootUrlOption, googleOAuthEndpointsOption } from '@/services/googleApiEndpoints';
 import { ExternalSourcePlatform } from '../core/types';
 import { db } from '@/database/client';
 import { redisService } from '@/services/redisService';
@@ -172,6 +173,7 @@ export function createOAuth2Client(
     clientSecret: config.email.clientSecret,
     redirectUri: redirectUri || config.email.redirectUri || getGoogleIntegrationRedirectUri(),
     transporterOptions: { adapter },
+    ...googleOAuthEndpointsOption(),
   });
 }
 
@@ -764,7 +766,7 @@ export const authCallback = controller(api.integrations.google.authCallback, asy
     // Fetch Gmail profile
     logger.info(`${TAG} Fetching Gmail profile`);
     oauth2Client.setCredentials(tokens);
-    const gmail = google.gmail({ version: 'v1', auth: oauth2Client });
+    const gmail = google.gmail({ version: 'v1', auth: oauth2Client, ...gmailRootUrlOption() });
     const profile = await gmail.users.getProfile({ userId: 'me' });
     const emailAddress = profile.data.emailAddress;
     if (!emailAddress) throw new Error('Failed to get email address from Gmail profile');

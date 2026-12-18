@@ -2,16 +2,17 @@ import assert from 'node:assert/strict';
 import { Step } from 'gauge-ts';
 import { getStoredUser } from '@/fixtures/fixture-helpers';
 import {
-  assertStatus,
-  buildDeskMailboxEmail,
-  connectMockDeskChannelSource,
+  clearSentMailsFrom,
   createDeskChannelViaApi,
-  disconnectDeskChannelSource,
+  disconnectDeskMailbox,
+  disconnectSlackDesk,
+  ensureWorkspaceMailbox,
   fetchDeskChannelConnectionStatus,
   getStoredChannelId,
-  postMockSharedMailbox,
-  withDevAuthenticatedApiContext,
+  requestWorkspaceMailboxConnect,
+  runSyncMutation,
 } from '@/tests/03_e2e/11_xyne-desk/xyne-desk-api';
+import { reconnectDeskMailboxInBrowser } from '@/tests/03_e2e/11_xyne-desk/xyne-desk-browser';
 import { deskChannelDlEmails } from '@/tests/03_e2e/11_xyne-desk/xyne-desk-state';
 import {
   assertValidChannelAlias,
@@ -28,9 +29,7 @@ export default class XyneDeskChannelSteps {
   public async configureMockSharedMailbox(userAlias: string): Promise<void> {
     assertValidUserAlias(userAlias);
     getStoredUser(userAlias);
-
-    const response = await postMockSharedMailbox(userAlias);
-    await assertStatus(response, 'Mock Desk shared mailbox setup');
+    await ensureWorkspaceMailbox(userAlias);
   }
 
   @Step(
@@ -77,12 +76,9 @@ export default class XyneDeskChannelSteps {
   public async clearMockDeskSentMails(channelAlias: string, userAlias: string): Promise<void> {
     assertValidChannelAlias(channelAlias);
     assertValidUserAlias(userAlias);
-    const channelId = getStoredChannelId(channelAlias, userAlias);
-
-    const response = await withDevAuthenticatedApiContext(userAlias, (apiContext) =>
-      apiContext.delete(`/api/test/desk/sent-mails?channelId=${encodeURIComponent(channelId)}`)
-    );
-    await assertStatus(response, 'Mock Desk sent-mail reset');
+    const mailboxEmail = deskChannelDlEmails.get(channelAlias);
+    assert.ok(mailboxEmail, `Expected Desk channel "${channelAlias}" to have a mailbox address.`);
+    await clearSentMailsFrom(mailboxEmail);
   }
 
   @Step('setting Desk auto-merge <enabled> for channel <channelAlias> user <userAlias>')
@@ -96,12 +92,11 @@ export default class XyneDeskChannelSteps {
     assert.ok(enabled === 'on' || enabled === 'off', 'Auto-merge must be "on" or "off".');
     const channelId = getStoredChannelId(channelAlias, userAlias);
 
-    const response = await withDevAuthenticatedApiContext(userAlias, (apiContext) =>
-      apiContext.patch(`/api/test/desk/channel/${channelId}/auto-merge`, {
-        data: { enabled: enabled === 'on' },
-      })
-    );
-    await assertStatus(response, 'Desk auto-merge preference update');
+    // The Desk settings toggle's own write.
+    await runSyncMutation(userAlias, 'emailChannelPreference.upsert', {
+      channelId,
+      emailMergeMode: enabled === 'on' ? 'ENABLED' : 'DISABLED',
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -112,27 +107,21 @@ export default class XyneDeskChannelSteps {
   public async disconnectDeskMailbox(channelAlias: string, userAlias: string): Promise<void> {
     assertValidChannelAlias(channelAlias);
     assertValidUserAlias(userAlias);
-    await disconnectDeskChannelSource(channelAlias, userAlias, 'Desk mailbox disconnect');
+    await disconnectDeskMailbox(channelAlias, userAlias);
   }
 
   @Step('reconnecting mock Desk mailbox for channel <channelAlias> user <userAlias>')
   public async reconnectMockDeskMailbox(channelAlias: string, userAlias: string): Promise<void> {
     assertValidChannelAlias(channelAlias);
     assertValidUserAlias(userAlias);
-    const channelId = getStoredChannelId(channelAlias, userAlias);
-    const channel = getStoredUser(userAlias).channels[channelAlias];
-    const email =
-      deskChannelDlEmails.get(channelAlias) || buildDeskMailboxEmail(channel.name ?? channelAlias);
-
-    await connectMockDeskChannelSource(userAlias, channelId, email, 'Mock Desk mailbox reconnect');
-    deskChannelDlEmails.set(channelAlias, email);
+    await reconnectDeskMailboxInBrowser(channelAlias, userAlias);
   }
 
   @Step('disconnecting Slack Desk channel <channelAlias> for user <userAlias>')
   public async disconnectSlackDeskChannel(channelAlias: string, userAlias: string): Promise<void> {
     assertValidChannelAlias(channelAlias);
     assertValidUserAlias(userAlias);
-    await disconnectDeskChannelSource(channelAlias, userAlias, 'Slack Desk disconnect');
+    await disconnectSlackDesk(channelAlias, userAlias);
   }
 
   // ---------------------------------------------------------------------------
@@ -144,13 +133,13 @@ export default class XyneDeskChannelSteps {
     assertValidUserAlias(userAlias);
     getStoredUser(userAlias);
 
-    const response = await postMockSharedMailbox(userAlias);
+    const response = await requestWorkspaceMailboxConnect(userAlias);
     const responseBody = await response.text();
 
     assert.equal(
       response.status(),
       403,
-      `Expected user "${userAlias}" to be blocked from mock Desk shared mailbox setup. Body: ${responseBody}`
+      `Expected user "${userAlias}" to be blocked from connecting the Desk shared mailbox. Body: ${responseBody}`
     );
   }
 

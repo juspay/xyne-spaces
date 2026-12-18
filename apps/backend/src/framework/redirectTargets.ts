@@ -1,5 +1,6 @@
 import type { Request } from 'express';
 import { config } from '@/config/env';
+import { googleOAuthOrigin } from '@/services/googleApiEndpoints';
 import { getBackendUrl, getFrontendUrl, isTrustedOriginalHostname } from '@/utils/publicUrls';
 
 /**
@@ -39,6 +40,8 @@ function sameSite(req: Request): Set<string> {
     config.frontendUrl,
     config.slackFrontendUrl,
     ...config.allowedRedirectOrigins.split(',').map((origin: string) => origin.trim()),
+    // The Google sign-in page when GOOGLE_OAUTH_BASE_URL replaces accounts.google.com (test stack).
+    googleOAuthOrigin(),
   ]) {
     const origin = originOf(url);
     if (origin) origins.add(origin);

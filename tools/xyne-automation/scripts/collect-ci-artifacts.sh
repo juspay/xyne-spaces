@@ -32,11 +32,13 @@ SERVICES=(
   redis
   livekit
   fake-gcs
+  desk-mock-server
   sync-init
   sync-engine
   ysweet
   superposition
   backend
+  backend-worker
   dashboard
   xyne-automation
   transcription-agent

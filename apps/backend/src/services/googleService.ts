@@ -24,6 +24,7 @@ import { EmailChannelPreferenceRepository } from '@/database/repositories/emailC
 import { ExternalSourcePlatform } from '@/integrations/core/types';
 import { config as appConfig } from '@/config/env';
 import { gmailGatewayAdapter } from './gmailGateway';
+import { gmailRootUrlOption, googleOAuthEndpointsOption } from './googleApiEndpoints';
 import type { OutgoingAttachment } from '@/integrations/core/baseMailReplySender';
 import { buildGmailRaw, sendSealedGmailRaw, workspaceIdOfSource, type MailText } from '@/services/email/sealedMail';
 
@@ -160,7 +161,7 @@ export class GoogleService {
       });
     }
 
-    this.gmail = google.gmail({ version: 'v1', auth: this.oauth2Client as any });
+    this.gmail = google.gmail({ version: 'v1', auth: this.oauth2Client as any, ...gmailRootUrlOption() });
   }
 
   static fromEncryptedCredentials(encryptedCredentials: string, sourceId: string): GoogleService {
@@ -1133,7 +1134,7 @@ export class GoogleService {
       }
     });
 
-    const gmail = google.gmail({ version: 'v1', auth: oauth2Client as any });
+    const gmail = google.gmail({ version: 'v1', auth: oauth2Client as any, ...gmailRootUrlOption() });
 
     /** Sends a built `raw`: a plain one through the Gmail client, a sealed one as one whole value through the gateway. */
     const sendRaw = async (raw: string | UnreadableString, threadId?: string): Promise<{ id: string; threadId: string }> => {
@@ -1237,6 +1238,7 @@ export class GoogleService {
       clientSecret: appConfig.email.clientSecret,
       redirectUri: appConfig.email.redirectUri,
       transporterOptions: { adapter: gmailGatewayAdapter },
+      ...googleOAuthEndpointsOption(),
     }) as unknown as OAuth2Client;
 
     client.setCredentials({

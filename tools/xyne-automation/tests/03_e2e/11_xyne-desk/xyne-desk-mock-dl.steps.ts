@@ -2,17 +2,19 @@ import assert from 'node:assert/strict';
 import { Step } from 'gauge-ts';
 import { buildRandomSuffix } from '@/fixtures/fixture-helpers';
 import {
-  assertStatus,
+  addMockDlMember,
   buildDeskMailboxEmail,
+  createMockDl,
   fetchMockInbox,
   getMockDlEmail,
-  withDevAuthenticatedApiContext,
+  removeMockDlMember,
+  resetMockDls,
+  sendToMockDl,
 } from '@/tests/03_e2e/11_xyne-desk/xyne-desk-api';
-import {
-  DEFAULT_DESK_API_USER_ALIAS,
-  mockDlEmails,
-} from '@/tests/03_e2e/11_xyne-desk/xyne-desk-state';
+import { mockDlEmails } from '@/tests/03_e2e/11_xyne-desk/xyne-desk-state';
 
+// The mock distribution lists live on the Desk mock server: a provider-side DL fan-out
+// (create, membership, send, member inboxes). The backend is not involved.
 export default class XyneDeskMockDlSteps {
   // ---------------------------------------------------------------------------
   // SETUP
@@ -21,24 +23,14 @@ export default class XyneDeskMockDlSteps {
   @Step('resetting mock DL provider state')
   public async resetMockDlProviderState(): Promise<void> {
     mockDlEmails.clear();
-
-    const response = await withDevAuthenticatedApiContext(
-      DEFAULT_DESK_API_USER_ALIAS,
-      (apiContext) => apiContext.post('/api/test/desk/mock-dl/reset')
-    );
-    await assertStatus(response, 'Mock DL provider reset');
+    await resetMockDls();
   }
 
   @Step('creating mock DL <dlAlias>')
   public async createMockDl(dlAlias: string): Promise<void> {
     const email = buildDeskMailboxEmail(`${dlAlias}.${buildRandomSuffix()}`);
     mockDlEmails.set(dlAlias, email);
-
-    const response = await withDevAuthenticatedApiContext(
-      DEFAULT_DESK_API_USER_ALIAS,
-      (apiContext) => apiContext.post('/api/test/desk/mock-dl', { data: { email } })
-    );
-    await assertStatus(response, `Mock DL "${dlAlias}" creation`);
+    await createMockDl(email);
   }
 
   // ---------------------------------------------------------------------------
@@ -47,49 +39,22 @@ export default class XyneDeskMockDlSteps {
 
   @Step('adding member <memberEmail> to mock DL <dlAlias>')
   public async addMemberToMockDl(memberEmail: string, dlAlias: string): Promise<void> {
-    const dlEmail = getMockDlEmail(dlAlias);
-    const response = await withDevAuthenticatedApiContext(
-      DEFAULT_DESK_API_USER_ALIAS,
-      (apiContext) =>
-        apiContext.post(`/api/test/desk/mock-dl/${encodeURIComponent(dlEmail)}/members`, {
-          data: { memberEmail },
-        })
-    );
-    await assertStatus(response, `Mock DL "${dlAlias}" member add`);
+    await addMockDlMember(getMockDlEmail(dlAlias), memberEmail);
   }
 
   @Step('removing member <memberEmail> from mock DL <dlAlias>')
   public async removeMemberFromMockDl(memberEmail: string, dlAlias: string): Promise<void> {
-    const dlEmail = getMockDlEmail(dlAlias);
-    const response = await withDevAuthenticatedApiContext(
-      DEFAULT_DESK_API_USER_ALIAS,
-      (apiContext) =>
-        apiContext.delete(
-          `/api/test/desk/mock-dl/${encodeURIComponent(dlEmail)}/members/${encodeURIComponent(
-            memberEmail
-          )}`
-        )
-    );
-    await assertStatus(response, `Mock DL "${dlAlias}" member removal`);
+    await removeMockDlMember(getMockDlEmail(dlAlias), memberEmail);
   }
 
   @Step('sending mock provider mail <mailAlias> to mock DL <dlAlias>')
   public async sendMockProviderMailToDl(mailAlias: string, dlAlias: string): Promise<void> {
-    const dlEmail = getMockDlEmail(dlAlias);
     const suffix = buildRandomSuffix();
-
-    const response = await withDevAuthenticatedApiContext(
-      DEFAULT_DESK_API_USER_ALIAS,
-      (apiContext) =>
-        apiContext.post(`/api/test/desk/mock-dl/${encodeURIComponent(dlEmail)}/send`, {
-          data: {
-            from: `sender.${suffix}@example.test`,
-            subject: `Mock DL delivery ${mailAlias} ${suffix}`,
-            body: `Mock provider DL delivery body for ${mailAlias}.`,
-          },
-        })
-    );
-    await assertStatus(response, `Mock provider mail "${mailAlias}" send`);
+    await sendToMockDl(getMockDlEmail(dlAlias), {
+      from: `sender.${suffix}@example.test`,
+      subject: `Mock DL delivery ${mailAlias} ${suffix}`,
+      body: `Mock provider DL delivery body for ${mailAlias}.`,
+    });
   }
 
   // ---------------------------------------------------------------------------

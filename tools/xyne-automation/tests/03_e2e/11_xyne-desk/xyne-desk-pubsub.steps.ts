@@ -1,26 +1,34 @@
 import assert from 'node:assert/strict';
-import type { APIResponse } from '@playwright/test';
 import { Step } from 'gauge-ts';
 import {
-  assertStatus,
+  deliverMail,
+  failMessageFetch,
   fetchChannelTickets,
+  getChannelInbox,
+  getMailboxStatus,
   getStoredChannelId,
-  withDevAuthenticatedApiContext,
+  ingestTimeoutMs,
+  redeliverMail,
+  waitForTwoMailboxPolls,
+  waitUntil,
 } from '@/tests/03_e2e/11_xyne-desk/xyne-desk-api';
 import { buildPubSubBatch } from '@/tests/03_e2e/11_xyne-desk/xyne-desk-mock-mail';
 import {
-  DESK_UI_TIMEOUT_MS,
+  type DeliveredMail,
+  deskChannelDlEmails,
   mockDeskMails,
   mockPubSubBatches,
   mockPubSubMessages,
-  PUBSUB_PER_MESSAGE_TIMEOUT_MS,
   type PubSubBatch,
-  type PubSubBulkResult,
 } from '@/tests/03_e2e/11_xyne-desk/xyne-desk-state';
 import {
   assertValidChannelAlias,
   assertValidUserAlias,
 } from '@/tests/shared/support/literal-validation';
+
+// The batch steps deliver many mails to a desk's mailbox on the fake Gmail (Desk mock server).
+// The backend's Gmail poller reads them through history.list and messages.get, as Gmail
+// notifications would announce them, and ingests each into its own ticket.
 
 function getPubSubBatch(batchAlias: string): PubSubBatch {
   const batch = mockPubSubBatches.get(batchAlias);
@@ -28,52 +36,76 @@ function getPubSubBatch(batchAlias: string): PubSubBatch {
   return batch;
 }
 
-async function postPubSubBatch(
-  batchAlias: string,
-  channelAlias: string,
-  userAlias: string,
-  failAtMessageId?: string
-): Promise<{ batch: PubSubBatch; response: APIResponse }> {
-  const batch = getPubSubBatch(batchAlias);
-  const channelId = getStoredChannelId(channelAlias, userAlias);
+function getBatchMails(batchAlias: string, channelAlias: string): DeliveredMail[] {
   const messages = mockPubSubMessages.get(batchAlias);
   assert.ok(messages, `Expected Pub/Sub messages for batch "${batchAlias}".`);
-  const response = await withDevAuthenticatedApiContext(userAlias, (apiContext) =>
-    apiContext.post('/api/test/desk/pubsub/bulk-gmail', {
-      data: { channelId, historyId: batch.historyId, messages, failAtMessageId },
-      timeout: DESK_UI_TIMEOUT_MS + messages.length * PUBSUB_PER_MESSAGE_TIMEOUT_MS,
-    })
+  const address = deskChannelDlEmails.get(channelAlias);
+  assert.ok(address, `Expected Desk channel "${channelAlias}" to have a mailbox address.`);
+  return messages.map((message) => ({
+    id: String(message.messageId),
+    threadId: String(message.threadId),
+    from: String(message.from),
+    to: [address],
+    subject: String(message.subject),
+    body: String(message.body),
+  }));
+}
+
+/** The channel's tickets from the batch: how many, and how many distinct titles. */
+async function countBatchTickets(
+  batchAlias: string,
+  channelAlias: string,
+  userAlias: string
+): Promise<{ total: number; distinct: number; titles: Set<string> }> {
+  const channelId = getStoredChannelId(channelAlias, userAlias);
+  const tickets = await fetchChannelTickets(userAlias, channelId, 'Desk batch ticket listing');
+  const batchTitles = new Set(
+    (mockPubSubMessages.get(batchAlias) ?? []).map((message) => String(message.subject))
   );
-  return { batch, response };
+  const titles = tickets
+    .map((ticket) => String(ticket.title))
+    .filter((title) => batchTitles.has(title));
+  return { total: titles.length, distinct: new Set(titles).size, titles: new Set(titles) };
 }
 
 /** Asserts the channel holds exactly `expected` tickets from the batch, each title once. */
-async function assertPubSubBatchTicketCount(
+async function assertBatchTicketCount(
   batchAlias: string,
   channelAlias: string,
   userAlias: string,
   expected: number
 ): Promise<void> {
-  const channelId = getStoredChannelId(channelAlias, userAlias);
-  const tickets = await fetchChannelTickets(
-    userAlias,
-    channelId,
-    'Desk Pub/Sub ticket verification'
-  );
-  const batchTitles = new Set(
-    (mockPubSubMessages.get(batchAlias) ?? []).map((message) => String(message.subject))
-  );
-  const matching = tickets.filter((ticket) => batchTitles.has(String(ticket.title)));
+  const { total, distinct } = await countBatchTickets(batchAlias, channelAlias, userAlias);
   assert.equal(
-    matching.length,
+    total,
     expected,
     `Expected ${expected} tickets from batch "${batchAlias}" in channel "${channelAlias}".`
   );
   assert.equal(
-    new Set(matching.map((ticket) => ticket.title)).size,
+    distinct,
     expected,
     `Expected no duplicate tickets from batch "${batchAlias}" in channel "${channelAlias}".`
   );
+}
+
+/** Waits until the channel holds `expected` tickets from the batch, then asserts none is doubled. */
+async function waitForBatchTicketCount(
+  batchAlias: string,
+  channelAlias: string,
+  userAlias: string,
+  expected: number
+): Promise<void> {
+  let last = 0;
+  await waitUntil(
+    async () => {
+      last = (await countBatchTickets(batchAlias, channelAlias, userAlias)).total;
+      return last >= expected ? true : undefined;
+    },
+    ingestTimeoutMs(expected),
+    () =>
+      `Expected ${expected} tickets from batch "${batchAlias}" in channel "${channelAlias}"; found ${last}.`
+  );
+  await assertBatchTicketCount(batchAlias, channelAlias, userAlias, expected);
 }
 
 export default class XyneDeskPubSubSteps {
@@ -105,20 +137,9 @@ export default class XyneDeskPubSubSteps {
   ): Promise<void> {
     assertValidChannelAlias(channelAlias);
     assertValidUserAlias(userAlias);
-    const { batch, response } = await postPubSubBatch(batchAlias, channelAlias, userAlias);
-    await assertStatus(response, 'Deterministic Pub/Sub Gmail batch');
-    const result = (await response.json()) as PubSubBulkResult;
-    assert.equal(result.published, batch.messageIds.length);
-    assert.equal(result.processed, batch.messageIds.length);
-    assert.equal(result.created, batch.messageIds.length);
-    assert.equal(result.duplicates, 0);
-    assert.equal(result.skipped, 0);
-    await assertPubSubBatchTicketCount(
-      batchAlias,
-      channelAlias,
-      userAlias,
-      batch.messageIds.length
-    );
+    const batch = getPubSubBatch(batchAlias);
+    await deliverMail(getChannelInbox(channelAlias), getBatchMails(batchAlias, channelAlias));
+    await waitForBatchTicketCount(batchAlias, channelAlias, userAlias, batch.messageIds.length);
   }
 
   @Step(
@@ -131,11 +152,14 @@ export default class XyneDeskPubSubSteps {
   ): Promise<void> {
     assertValidChannelAlias(channelAlias);
     assertValidUserAlias(userAlias);
-    const { batch, response } = await postPubSubBatch(batchAlias, channelAlias, userAlias);
-    await assertStatus(response, 'Deterministic Pub/Sub duplicate batch');
-    const result = (await response.json()) as PubSubBulkResult;
-    assert.equal(result.created, 0);
-    assert.equal(result.duplicates, batch.messageIds.length);
+    const batch = getPubSubBatch(batchAlias);
+    const inbox = getChannelInbox(channelAlias);
+    const { historyReads } = await getMailboxStatus(inbox);
+
+    // The same messages announced again: the backend must recognise them and add nothing.
+    await redeliverMail(inbox, batch.messageIds);
+    await waitForTwoMailboxPolls(inbox, historyReads);
+    await assertBatchTicketCount(batchAlias, channelAlias, userAlias, batch.messageIds.length);
   }
 
   @Step(
@@ -153,20 +177,29 @@ export default class XyneDeskPubSubSteps {
     const index = Number.parseInt(failIndex, 10);
     assert.ok(
       Number.isInteger(index) && index > 0 && index < batch.messageIds.length,
-      `Fail index must be inside the batch so some messages land before the failure.`
+      `Fail index must be inside the batch so some messages land beside the failure.`
     );
-    const { response } = await postPubSubBatch(
-      batchAlias,
-      channelAlias,
-      userAlias,
-      batch.messageIds[index]
+    const inbox = getChannelInbox(channelAlias);
+    const failedMessageId = batch.messageIds[index];
+    const failedSubject = String(mockPubSubMessages.get(batchAlias)?.[index]?.subject);
+
+    // Gmail fails every fetch of one message during one poll; the rest of the batch still lands.
+    await failMessageFetch(inbox, failedMessageId);
+    await deliverMail(inbox, getBatchMails(batchAlias, channelAlias));
+    await waitUntil(
+      async () =>
+        (await getMailboxStatus(inbox)).failures[failedMessageId] === 0 ? true : undefined,
+      ingestTimeoutMs(batch.messageIds.length),
+      () => `The backend never fetched message ${failedMessageId} from mailbox ${inbox}.`
     );
-    assert.equal(response.status(), 503, 'Injected failure must surface as a retryable 503.');
-    const result = (await response.json()) as { retryable?: boolean };
-    assert.equal(result.retryable, true);
+    await waitForBatchTicketCount(batchAlias, channelAlias, userAlias, batch.messageIds.length - 1);
+    const { titles } = await countBatchTickets(batchAlias, channelAlias, userAlias);
+    // The failed poll backs off (20s) before retrying, so the message is still missing here.
+    assert.ok(
+      !titles.has(failedSubject),
+      `Expected message ${index} to be missing until the backend retries it.`
+    );
     batch.failedAtIndex = index;
-    // Messages before the failure point are persisted; nothing at or after it is.
-    await assertPubSubBatchTicketCount(batchAlias, channelAlias, userAlias, index);
   }
 
   @Step(
@@ -180,22 +213,12 @@ export default class XyneDeskPubSubSteps {
     assertValidChannelAlias(channelAlias);
     assertValidUserAlias(userAlias);
     const batch = getPubSubBatch(batchAlias);
-    const { failedAtIndex } = batch;
     assert.ok(
-      failedAtIndex !== undefined,
+      batch.failedAtIndex !== undefined,
       `Expected Pub/Sub batch "${batchAlias}" to have failed before redelivery.`
     );
-    const { response } = await postPubSubBatch(batchAlias, channelAlias, userAlias);
-    await assertStatus(response, 'Redelivered Pub/Sub batch after failure');
-    const result = (await response.json()) as PubSubBulkResult;
-    assert.equal(result.duplicates, failedAtIndex, 'Already-persisted messages must dedupe.');
-    assert.equal(result.created, batch.messageIds.length - failedAtIndex);
-    await assertPubSubBatchTicketCount(
-      batchAlias,
-      channelAlias,
-      userAlias,
-      batch.messageIds.length
-    );
+    // The poller held its cursor on the failure, so its next poll fetches the message again.
+    await waitForBatchTicketCount(batchAlias, channelAlias, userAlias, batch.messageIds.length);
   }
 
   // ---------------------------------------------------------------------------
@@ -212,6 +235,6 @@ export default class XyneDeskPubSubSteps {
   ): Promise<void> {
     assertValidChannelAlias(channelAlias);
     assertValidUserAlias(userAlias);
-    await assertPubSubBatchTicketCount(batchAlias, channelAlias, userAlias, 0);
+    await assertBatchTicketCount(batchAlias, channelAlias, userAlias, 0);
   }
 }

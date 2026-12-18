@@ -64,15 +64,25 @@ export function buildReplyAllMailWithAttachment(alias: string): MockDeskMailFixt
   });
 }
 
+/**
+ * A Slack message from a user of the fake Slack. The Slack Desk makes its first line the ticket
+ * subject and its author "Name <email>" (from users.info); its ts, the thread and message id, is
+ * set when it is posted.
+ */
 export function buildSlackMessage(alias: string): MockDeskMailFixture {
   const suffix = buildRandomSuffix();
+  const slackUser = {
+    id: `U${suffix.replace(/[^a-zA-Z0-9]/g, '').toUpperCase()}`,
+    name: `Slack User ${suffix}`,
+    email: `slack.user.${suffix}@example.test`,
+  };
   return buildMockMail(alias, {
     subject: `Slack Desk happy flow ${suffix}`,
     body: `Slack customer message created by automation ${suffix}.`,
-    from: `slack.user.${suffix}@example.test`,
-    to: `mock-slack-${suffix}@slack.example.test`,
-    threadId: `mock-slack-thread-${suffix}`,
-    messageId: `mock-slack-message-${suffix}-inbound`,
+    from: `${slackUser.name} <${slackUser.email}>`,
+    threadId: '',
+    messageId: '',
+    slackUser,
   });
 }
 
@@ -100,16 +110,16 @@ export function buildComposedMail(
 }
 
 /**
- * Deterministic Gmail Pub/Sub messages for `batchAlias`. The returned `mail`
+ * Deterministic Gmail messages for `batchAlias`. The returned `mail`
  * mirrors the first message so mail-level steps can reference the batch.
  */
 export function buildPubSubBatch(
   total: number,
   batchAlias: string
 ): { batch: PubSubBatch; messages: PubSubMessage[]; mail: MockDeskMailFixture } {
-  const historyId = String(Date.now());
+  const runId = buildRandomSuffix();
   const messages = Array.from({ length: total }, (_, index) => ({
-    messageId: `mock-pubsub-${batchAlias}-${historyId}-${index}`,
+    messageId: `mock-pubsub-${batchAlias}-${runId}-${index}`,
     threadId: `mock-pubsub-thread-${batchAlias}-${index}`,
     from: `bulk-customer-${index}@example.test`,
     // Batch alias in the subject keeps batches distinguishable across channels.
@@ -118,7 +128,7 @@ export function buildPubSubBatch(
   }));
   const firstMessage = messages[0];
   return {
-    batch: { messageIds: messages.map((message) => message.messageId), historyId },
+    batch: { messageIds: messages.map((message) => message.messageId) },
     messages,
     mail: buildMockMail(batchAlias, {
       subject: firstMessage.subject,
