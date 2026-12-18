@@ -1,7 +1,15 @@
 import React, { useContext } from 'react';
 import { Link } from 'react-router-dom';
+import { Bot } from '@xyne/icons';
 import type { AgentProfileProps, FlowComponent } from '@xyne/shared';
-import { AuditLine, CardShell, Mention, StatusChip } from '../cardPrimitives';
+import {
+  AuditLine,
+  CardFooter,
+  CardHeader,
+  CardShell,
+  Mention,
+  StatusChip,
+} from '../cardPrimitives';
 import Avatar from '../../../ui/Avatar/Avatar';
 import { ChatWithAgentButton } from './ChatWithAgentButton';
 import { InsideAgentPreviewContext } from './AgentPreview';
@@ -57,54 +65,39 @@ export const ProfileAgentCard: React.FC<{ node: FlowComponent; props: AgentProfi
 
   return (
     <CardShell style={node.style}>
-      <div className='flex flex-col gap-4 rounded-b-[11px] border-b border-border bg-card/80 p-3'>
-        <div className='flex h-6 items-center gap-1.5 pl-1'>
-          <div className='flex min-w-0 flex-1 items-center gap-1.5'>
-            <span className='text-sm font-semibold leading-5 tracking-[-0.5px] text-muted-foreground'>
-              Agent
-            </span>
+      <CardHeader
+        className='px-4 py-2.5'
+        icon={<Bot size={16} />}
+        title={props.agent.name}
+        meta={
+          <>
             {statePill}
-          </div>
-          {!insidePreview && (
-            // The agent exists, so its detail page carries everything the
-            // preview dialog only summarises.
+            <span className='truncate'>@{props.agent.slug}</span>
+          </>
+        }
+        actions={
+          insidePreview ? undefined : (
             <Link
               to={`/ai/library/agent/${encodeURIComponent(props.agent.slug)}?tab=persona`}
-              className='shrink-0 rounded-[10px] px-2 py-1 text-sm font-medium leading-5 text-muted-foreground! no-underline! transition-colors hover:bg-accent hover:text-foreground!'
+              className='shrink-0 rounded-md px-1.5 py-0.5 text-[13px] leading-5 text-muted-foreground! no-underline! transition-colors hover:bg-accent hover:text-foreground!'
               data-track-category='AGENT_ARTIFACT'
               data-track-name='VIEW_AGENT_FROM_CARD'
             >
               View
             </Link>
-          )}
+          )
+        }
+      />
+
+      {props.agent.description && (
+        <div className='px-4 pb-3'>
+          <span className='block wrap-break-word text-sm leading-5 text-foreground/90'>
+            {props.agent.description}
+          </span>
         </div>
+      )}
 
-        <div className='flex flex-col gap-3'>
-          <div className='flex min-w-0 flex-col gap-1 pl-1'>
-            <p className='wrap-break-word text-sm font-semibold leading-5 text-foreground'>
-              {props.agent.name}
-            </p>
-            <span className='block truncate text-sm font-normal leading-5 tracking-[-0.07px] text-foreground'>
-              @{props.agent.slug}
-            </span>
-          </div>
-
-          {props.agent.description && (
-            <div className='flex min-w-0 flex-col gap-1 px-1'>
-              <p className='truncate text-sm font-semibold leading-5 text-foreground'>
-                Description
-              </p>
-              <span className='block wrap-break-word text-sm font-normal leading-5 tracking-[-0.07px] text-foreground'>
-                {props.agent.description}
-              </span>
-            </div>
-          )}
-        </div>
-      </div>
-
-      <div className='flex min-h-[44px] items-center justify-between gap-3 px-3 py-2'>
-        {footerNode}
-      </div>
+      <CardFooter className='min-h-[45px]'>{footerNode}</CardFooter>
     </CardShell>
   );
 };

@@ -28,6 +28,7 @@ import UserAvatar from '../../UserAvatar/UserAvatar';
 import { UserHoverWrapper } from '../UserMentionPopover/UserMentionPopover';
 import MessageAttachment from '../../Chat/MessageAttachment/MessageAttachment';
 import { FilePill } from '../files';
+import { AudioAttachmentCard } from '../files/AudioAttachmentCard';
 import { useReactions } from '../../../hooks/useReaction';
 import { MessageBubbleProps } from './MessageBubble.types';
 import { useAuth } from '../../../hooks/useAuth';
@@ -57,7 +58,11 @@ import { BotBubble } from '../../Chat/BotBubble';
 import { LinkPreview } from '../../Chat/LinkPreview/LinkPreview';
 import { InternalMessagePreview } from '../../Chat/LinkPreview/InternalMessagePreview';
 import { CallLinkPreview } from '../../Chat/LinkPreview/CallLinkPreview';
-import { CallLinkCaption, isCallLinkOnlyMessage } from '../../Chat/LinkPreview/CallLinkCaption';
+import {
+  CallLinkCaption,
+  getMessagePlainText,
+  isLinkOnlyMessage,
+} from '../../Chat/LinkPreview/CallLinkCaption';
 import { getEmojiFontSizeClass } from '../../../utils/emojiUtils';
 import { RenderMessageWithHTML } from '../../Chat/RenderMessageWithHTML/RenderMessageWithHTML';
 import { createMarkdownComponents } from '../../../utils/markdownComponents';
@@ -182,9 +187,16 @@ const AttachmentsBlock: React.FC<AttachmentsBlockProps> = ({
   // Separate active attachments by type
   const videoAttachments = activeAttachments.filter(a => a.mimetype.startsWith('video/'));
   const imageAttachments = activeAttachments.filter(a => a.mimetype.startsWith('image/'));
+  const audioAttachments = isMobile
+    ? []
+    : activeAttachments.filter(a => a.mimetype.startsWith('audio/'));
   const fileAttachments = activeAttachments.filter(
-    a => !a.mimetype.startsWith('image/') && !a.mimetype.startsWith('video/'),
+    a =>
+      !a.mimetype.startsWith('image/') &&
+      !a.mimetype.startsWith('video/') &&
+      !(audioAttachments.length > 0 && a.mimetype.startsWith('audio/')),
   );
+  const isImageGrid = !isMobile && imageAttachments.length > 1;
   const showHeader =
     activeAttachments.length > 1 ||
     (activeAttachments.length === 1 && fileAttachments.length === 0);
@@ -292,7 +304,25 @@ const AttachmentsBlock: React.FC<AttachmentsBlockProps> = ({
           ))}
 
           {/* Images - use MessageAttachment with grid layout */}
-          {imageAttachments.length > 0 && (
+          {isImageGrid && (
+            <div className='grid max-w-[480px] grid-cols-2 gap-1.5'>
+              {imageAttachments.map(attachment => (
+                <div key={attachment.id} className='aspect-square min-w-0'>
+                  <MessageAttachment
+                    attachment={attachment}
+                    allAttachments={orderedAttachments}
+                    isInGrid
+                    {...(conversationId && { conversationId })}
+                    {...(channelId && { channelId })}
+                    {...(replyCount !== undefined && { replyCount })}
+                    {...(allThreadAttachments && { allThreadAttachments })}
+                  />
+                </div>
+              ))}
+            </div>
+          )}
+
+          {imageAttachments.length > 0 && !isImageGrid && (
             <div
               className={`flex gap-2 ${isMobile ? 'overflow-x-auto flex-nowrap no-scrollbar' : 'flex-wrap'}`}
             >
@@ -311,6 +341,23 @@ const AttachmentsBlock: React.FC<AttachmentsBlockProps> = ({
                     {...(allThreadAttachments && { allThreadAttachments })}
                   />
                 </div>
+              ))}
+            </div>
+          )}
+
+          {audioAttachments.length > 0 && (
+            <div className='flex flex-col gap-2'>
+              {audioAttachments.map(attachment => (
+                <AudioAttachmentCard
+                  key={attachment.id}
+                  attachmentId={attachment.id}
+                  fileName={attachment.originalFilename}
+                  fileSize={attachment.size}
+                  onOpen={() => handleFileClick(attachment)}
+                  onDownload={() => {
+                    void downloadAttachment(attachment.id, attachment.originalFilename);
+                  }}
+                />
               ))}
             </div>
           )}
@@ -362,7 +409,6 @@ const getMessageBubbleClassName = (
   isBookmarked?: boolean,
   isHighlighted?: boolean,
   isActiveCall?: boolean,
-  isXyneBot?: boolean,
   isPrivateSystemNotice?: boolean,
   contentOnly?: boolean,
   isShowInChannel?: boolean,
@@ -370,7 +416,6 @@ const getMessageBubbleClassName = (
   isFirstInThread?: boolean,
   isCallNoTranscript?: boolean,
   searchItemView?: boolean,
-  showAvatar?: boolean,
 ): string => {
   const classes = [
     isCallNoTranscript
@@ -421,7 +466,6 @@ const getMessageBubbleClassName = (
       ],
     variant === 'pinned' && 'bg-background rounded-xl',
     isHighlighted && 'highlight-message',
-    isXyneBot && showAvatar && 'pt-5',
     isPrivateSystemNotice && 'bg-muted pt-3',
     contentOnly && 'px-0!',
   ]
@@ -465,6 +509,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   allThreadAttachments,
   showLinkPreview: shouldRenderLinkPreview = true,
   callLinkCardShown,
+  canvasCardShown = false,
   searchItemView = false,
   afterTextContent,
   headerContent,
@@ -491,10 +536,17 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   // the link chip comes back only once its card is closed, so there's always a way in.
   const callLinkOnlyExternalId =
     previewResult?.type === 'call_preview' &&
-    isCallLinkOnlyMessage(message.content, previewResult.data.url)
+    isLinkOnlyMessage(message.content, previewResult.data.url)
       ? previewResult.data.externalId
       : null;
   const isCallCardShown = callLinkCardShown ?? (shouldRenderLinkPreview && showLinkPreview);
+  const isMessageLinkCardShown =
+    isCallCardShown &&
+    previewResult?.type === 'message_preview' &&
+    isLinkOnlyMessage(message.content, previewResult.data.url);
+  const isCanvasLinkCardShown =
+    canvasCardShown &&
+    /^\S*\/chat\/canvas\/[a-zA-Z0-9-]+\/?$/.test(getMessagePlainText(message.content));
 
   // Parse forwarded message XML content
   const forwardedMessageData = useMemo(() => {
@@ -781,7 +833,6 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
     isBookmarked,
     isHighlighted,
     isActiveCall && isCallMessage,
-    isXyneBot,
     isPrivateSystemNotice,
     contentOnly,
     isShowInChannelHighlight,
@@ -789,7 +840,6 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
     isFirstInThread,
     isCallNoTranscript,
     searchItemView,
-    showAvatar,
   );
   return (
     <>
@@ -1134,6 +1184,8 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                     />
                   </span>
                 )
+              ) : isSystemMessage ? (
+                <h3 className='text-sm font-medium text-muted-foreground'>System</h3>
               ) : (
                 <h3 className='text-sm font-medium text-foreground cursor-pointer hover:underline'>
                   {'User'}
@@ -1361,7 +1413,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                         {...(recordingAttachmentId ? { attachmentId: recordingAttachmentId } : {})}
                       />
                     ) : (
-                      <div className='mt-2'>
+                      <div className='mt-2 flex w-full max-w-[560px] items-center rounded-[10px] border border-border bg-background px-3 py-2'>
                         <AudioPlayer
                           onLoad={signal =>
                             metadata?.recordingId
@@ -1549,32 +1601,40 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                       {callLinkOnlyExternalId && (
                         <CallLinkCaption externalId={callLinkOnlyExternalId} />
                       )}
-                      {!(callLinkOnlyExternalId && isCallCardShown) && (
-                        <>
-                          <ExpandableMessage maxHeight={500}>
-                            <div className='jp-message-html inline-block'>
-                              <RenderMessageWithHTML
-                                disableLinks={disableLinks}
-                                message={message.content}
-                                showEdited={message.edited}
-                                isSystemMessage={isSystemMessage}
-                                messageId={message.messageId}
-                                conversationId={message.conversationId}
-                                preserveThreadRoute={context === 'thread'}
-                                slashCommandArtifactContext={{
-                                  ...(channelId && { channelId }),
-                                  senderId: message.senderId,
-                                  createdAt: message.createdAt,
-                                  surface: context === 'thread' ? 'thread' : 'channel',
-                                  ...(slashCommandArtifactClosed && {
-                                    closed: slashCommandArtifactClosed,
-                                  }),
-                                }}
-                              />
-                            </div>
-                          </ExpandableMessage>
-                        </>
+                      {isMessageLinkCardShown && (
+                        <p className='text-sm text-muted-foreground'>shared a message</p>
                       )}
+                      {isCanvasLinkCardShown && (
+                        <p className='text-sm text-muted-foreground'>shared a canvas</p>
+                      )}
+                      {!(callLinkOnlyExternalId && isCallCardShown) &&
+                        !isMessageLinkCardShown &&
+                        !isCanvasLinkCardShown && (
+                          <>
+                            <ExpandableMessage maxHeight={500}>
+                              <div className='jp-message-html inline-block'>
+                                <RenderMessageWithHTML
+                                  disableLinks={disableLinks}
+                                  message={message.content}
+                                  showEdited={message.edited}
+                                  isSystemMessage={isSystemMessage}
+                                  messageId={message.messageId}
+                                  conversationId={message.conversationId}
+                                  preserveThreadRoute={context === 'thread'}
+                                  slashCommandArtifactContext={{
+                                    ...(channelId && { channelId }),
+                                    senderId: message.senderId,
+                                    createdAt: message.createdAt,
+                                    surface: context === 'thread' ? 'thread' : 'channel',
+                                    ...(slashCommandArtifactClosed && {
+                                      closed: slashCommandArtifactClosed,
+                                    }),
+                                  }}
+                                />
+                              </div>
+                            </ExpandableMessage>
+                          </>
+                        )}
                       {afterTextContent}
                     </div>
                   )}

@@ -3,7 +3,6 @@ import { Link } from 'react-router-dom';
 import { cn } from '../../../utils/classNames';
 import type { FlowComponent } from '@xyne/shared';
 import { useAuth } from '../../../hooks/useAuth';
-import { Button, buttonVariants } from '../../ui/Button/Button';
 import { useMcpCatalog } from '../../../routes/AIScreen/library/shared/pickers/mcp/useMcpCatalog';
 import { useMcpCredentialFields } from '../../../routes/AIScreen/library/shared/pickers/mcp/useMcpCredentialFields';
 import { McpLogo } from '../../../routes/AIScreen/library/shared/pickers/mcp/McpLogo';
@@ -16,7 +15,7 @@ import {
   startMcpOAuth,
 } from '../../../services/claw/clawMcpService';
 import type { McpServer } from '../../../services/claw/clawMcpTypes';
-import { CardShell } from './cardPrimitives';
+import { CARD_PRIMARY_BUTTON, CARD_SECONDARY_BUTTON, CardShell } from './cardPrimitives';
 
 /**
  * Connector suggestions inside a conversation, each row connectable in place.
@@ -103,9 +102,9 @@ export const McpSuggestNode: React.FC<{ node: FlowComponent; children?: React.Re
 
   return (
     <CardShell style={node.style}>
-      <div className='flex flex-col gap-4 rounded-b-[11px] border-b border-border bg-card/80 px-3 pb-4 pt-3'>
+      <div className='flex flex-col gap-2 px-3 pt-2.5 pb-2'>
         <div className='flex h-6 items-center gap-2 pl-1'>
-          <span className='min-w-0 truncate text-sm font-medium leading-5 tracking-[-0.5px] text-muted-foreground'>
+          <span className='min-w-0 truncate text-[13px] font-medium leading-5 text-foreground'>
             {props?.title ?? 'Connectors that could help'}
           </span>
           {props?.browseAll && (
@@ -164,17 +163,16 @@ export const McpSuggestNode: React.FC<{ node: FlowComponent; children?: React.Re
                     Connected
                   </span>
                 ) : (
-                  <Button
-                    size='sm'
-                    variant='outline'
-                    className='h-7 shrink-0 rounded-lg px-2.5 text-sm font-medium'
+                  <button
+                    type='button'
+                    className={cn(CARD_PRIMARY_BUTTON, 'shrink-0')}
                     disabled={!server || busyType === item.serverType}
                     onClick={(): void => void handleConnect(item.serverType)}
                     data-track-category='Claw MCP'
                     data-track-name='ConnectSuggestedMcp'
                   >
                     {busyType === item.serverType ? 'Connecting…' : 'Connect'}
-                  </Button>
+                  </button>
                 )}
               </div>
             );
@@ -183,7 +181,7 @@ export const McpSuggestNode: React.FC<{ node: FlowComponent; children?: React.Re
       </div>
 
       {props?.browseAll && (
-        <div className='flex items-center justify-between gap-3 px-4 py-3'>
+        <div className='flex items-center justify-between gap-3 border-t border-border px-4 py-2.5'>
           <span className='min-w-0 truncate text-xs leading-5 text-muted-foreground'>
             {props.totalCount !== undefined && props.totalCount > connectors.length
               ? `${props.totalCount} connectors available`
@@ -191,11 +189,7 @@ export const McpSuggestNode: React.FC<{ node: FlowComponent; children?: React.Re
           </span>
           <Link
             to='/ai/library?tab=mcp'
-            className={cn(
-              buttonVariants({ variant: 'ghost', size: 'sm' }),
-              'h-7 shrink-0 rounded-[10px] px-2.5 text-sm font-medium',
-              LINK_BUTTON,
-            )}
+            className={cn(CARD_SECONDARY_BUTTON, 'shrink-0', LINK_BUTTON)}
             data-track-category='Claw MCP'
             data-track-name='BrowseMcpLibrary'
           >

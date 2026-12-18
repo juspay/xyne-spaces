@@ -29,6 +29,12 @@ import { mutators } from '../../zero/mutators';
 import { useFlow } from '../flowUI/FlowContext';
 import { useActiveSlashCommandArtifact } from './SlashCommandArtifactSideEffects';
 import { PhoneDefault } from '@xyne/icons';
+import {
+  AuditLine,
+  CARD_PRIMARY_BUTTON,
+  CardActions,
+  CardFooter,
+} from '../flowUI/nodes/cardPrimitives';
 
 /**
  * Composer entry for a slash-command artifact. Presentation and side-effect
@@ -424,16 +430,12 @@ export const SlashCommandArtifactCard: React.FC<SlashCommandArtifactCardProps> =
 
   return (
     <section
-      className='my-1 flex w-[560px] max-w-full flex-col overflow-hidden rounded-xl border border-border bg-card text-card-foreground shadow-xs'
+      className='flow-artifact-wide my-1 flex w-full max-w-[720px] flex-col overflow-hidden rounded-xl border border-border bg-background text-foreground'
       data-slash-command-artifact-message-id={messageId}
     >
-      <div className='flex items-center gap-2 px-4 pt-4 text-xs'>
-        <span className='rounded border border-warning/30 bg-warning/10 px-2 py-0.5 font-bold text-warning'>
+      <div className='flex items-center gap-2 px-4 pt-2.5 text-xs'>
+        <span className='rounded bg-warning/10 px-1.5 py-px font-semibold leading-[18px] text-warning'>
           {definition.badge}
-        </span>
-        <span className='min-w-0 truncate text-muted-foreground'>
-          <span>{senderName}</span> declared an incident
-          {createdAt ? ` · ${formatTimeAmPm(createdAt)}` : ''}
         </span>
         {(hasActiveCall || endedCall) && (
           <span className='ml-auto inline-flex shrink-0 items-center gap-1.5 text-muted-foreground'>
@@ -466,22 +468,76 @@ export const SlashCommandArtifactCard: React.FC<SlashCommandArtifactCardProps> =
         )}
       </div>
 
-      <div className='px-4 py-3 text-sm leading-6 text-foreground'>{children}</div>
+      <div className='px-4 pt-1.5 pb-3 text-sm leading-6 text-foreground'>{children}</div>
 
-      <div className='flex flex-wrap items-center gap-2 px-4 pb-4'>
-        {resolvedState === 'closed' ? (
-          <div className='inline-flex h-10 items-center gap-2 rounded-lg bg-muted px-3 text-sm font-medium text-muted-foreground'>
-            <X className='size-4' />
-            <span>Closed by {senderName}</span>
-          </div>
-        ) : resolvedState === 'completed' ? (
-          <>
-            <div className='inline-flex h-10 items-center gap-2 rounded-lg bg-muted px-3 text-sm font-medium text-muted-foreground'>
-              <PhoneDefault className='size-4' />
-              <span>
-                Call ended{endedDuration ? ` · lasted ${endedDuration}` : ''} · {joinedCount} joined
-              </span>
+      <CardFooter className='flex-wrap'>
+        <AuditLine>
+          Declared by {senderName}
+          {createdAt ? ` · ${formatTimeAmPm(createdAt)}` : ''}
+        </AuditLine>
+        <CardActions>
+          {resolvedState === 'closed' ? (
+            <div className='inline-flex items-center gap-1.5 text-[13px] text-muted-foreground'>
+              <X className='size-4' />
+              <span>Closed by {senderName}</span>
             </div>
+          ) : resolvedState === 'completed' ? (
+            <>
+              <div className='inline-flex items-center gap-1.5 text-[13px] text-muted-foreground'>
+                <PhoneDefault className='size-4' />
+                <span>
+                  Call ended{endedDuration ? ` · lasted ${endedDuration}` : ''} · {joinedCount}{' '}
+                  joined
+                </span>
+              </div>
+              <button
+                type='button'
+                onClick={event => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  startNewCall();
+                }}
+                disabled={isInCall || !canActOnArtifact}
+                data-ph-capture-attribute-track-id='start_new_call_from_artifact'
+                className={CARD_PRIMARY_BUTTON}
+                data-prevent-thread
+                data-track-category='SLASH_COMMAND_ARTIFACT'
+                data-track-name='START_NEW_CALL'
+                data-track-metadata={trackingMetadata}
+              >
+                <PhoneDefault className='size-4' />
+                Start a new call
+              </button>
+            </>
+          ) : resolvedState === 'active' ? (
+            <>
+              <div
+                className='inline-flex items-center gap-1.5 text-[13px] text-muted-foreground'
+                aria-live='polite'
+              >
+                <span className='size-2.5 animate-pulse rounded-full bg-warning motion-reduce:animate-none' />
+                <PhoneDefault className='size-4' />
+                <span>Call live{activeDuration ? ` · ${activeDuration}` : ''}</span>
+              </div>
+              <button
+                type='button'
+                onClick={event => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  void handleCopyCallLink();
+                }}
+                disabled={!linkedCall?.roomLink || isCopying}
+                className={CARD_PRIMARY_BUTTON}
+                data-prevent-thread
+                data-track-category='SLASH_COMMAND_ARTIFACT'
+                data-track-name='COPY_CALL_LINK'
+                data-track-metadata={trackingMetadata}
+              >
+                <Copy className='size-4' />
+                Copy link
+              </button>
+            </>
+          ) : (
             <button
               type='button'
               onClick={event => {
@@ -489,70 +545,20 @@ export const SlashCommandArtifactCard: React.FC<SlashCommandArtifactCardProps> =
                 event.stopPropagation();
                 startNewCall();
               }}
-              disabled={isInCall || !canActOnArtifact}
-              data-ph-capture-attribute-track-id='start_new_call_from_artifact'
-              className='inline-flex h-10 items-center gap-2 rounded-lg border border-border bg-background px-4 text-sm font-semibold hover:bg-accent disabled:cursor-not-allowed disabled:opacity-60'
+              disabled={!canActOnArtifact || isInCall}
+              data-ph-capture-attribute-track-id='start_call_from_artifact'
+              className={CARD_PRIMARY_BUTTON}
               data-prevent-thread
               data-track-category='SLASH_COMMAND_ARTIFACT'
-              data-track-name='START_NEW_CALL'
+              data-track-name='START_CALL'
               data-track-metadata={trackingMetadata}
             >
               <PhoneDefault className='size-4' />
-              Start a new call
+              Start call
             </button>
-          </>
-        ) : resolvedState === 'active' ? (
-          <>
-            {/* Informational only. Joining happens on the channel's live-call
-                message, which the channel-scoped call above puts in front of
-                every member. */}
-            <div
-              className='inline-flex h-10 items-center gap-2 rounded-lg bg-muted px-3 text-sm font-medium text-muted-foreground'
-              aria-live='polite'
-            >
-              <span className='size-2.5 animate-pulse rounded-full bg-warning motion-reduce:animate-none' />
-              <PhoneDefault className='size-4' />
-              <span>Call live{activeDuration ? ` · ${activeDuration}` : ''}</span>
-            </div>
-            <button
-              type='button'
-              onClick={event => {
-                event.preventDefault();
-                event.stopPropagation();
-                void handleCopyCallLink();
-              }}
-              disabled={!linkedCall?.roomLink || isCopying}
-              className='inline-flex h-10 items-center gap-2 rounded-lg border border-border bg-background px-4 text-sm font-semibold hover:bg-accent disabled:cursor-not-allowed disabled:opacity-60'
-              data-prevent-thread
-              data-track-category='SLASH_COMMAND_ARTIFACT'
-              data-track-name='COPY_CALL_LINK'
-              data-track-metadata={trackingMetadata}
-            >
-              <Copy className='size-4' />
-              Copy link
-            </button>
-          </>
-        ) : (
-          <button
-            type='button'
-            onClick={event => {
-              event.preventDefault();
-              event.stopPropagation();
-              startNewCall();
-            }}
-            disabled={!canActOnArtifact || isInCall}
-            data-ph-capture-attribute-track-id='start_call_from_artifact'
-            className='inline-flex h-10 items-center gap-2 rounded-lg bg-foreground px-4 text-sm font-semibold text-background transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60'
-            data-prevent-thread
-            data-track-category='SLASH_COMMAND_ARTIFACT'
-            data-track-name='START_CALL'
-            data-track-metadata={trackingMetadata}
-          >
-            <PhoneDefault className='size-4' />
-            Start call
-          </button>
-        )}
-      </div>
+          )}
+        </CardActions>
+      </CardFooter>
 
       <ConfirmDialog />
     </section>

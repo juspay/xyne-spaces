@@ -35,6 +35,31 @@ interface CanvasPreviewProps {
   expanded?: boolean;
 }
 
+const inlineItemText = (item: unknown): string => {
+  if (typeof item === 'string') return item;
+  if (typeof item !== 'object' || item === null || !('text' in item)) return '';
+  const { text } = item as { text: unknown };
+  return typeof text === 'string' ? text : '';
+};
+
+const inlineText = (content: unknown): string => {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return (content as unknown[]).map(inlineItemText).join('');
+};
+
+const withoutRepeatedTitle = (
+  blocks: PartialBlock[],
+  title: string | undefined,
+): PartialBlock[] => {
+  const [first, ...rest] = blocks;
+  if (!first || first.type !== 'heading' || rest.length === 0 || !title) return blocks;
+  const heading = inlineText(first.content).trim().toLowerCase();
+  const normalizedTitle = title.trim().toLowerCase();
+  if (!heading) return blocks;
+  return normalizedTitle === heading || normalizedTitle.startsWith(`${heading} `) ? rest : blocks;
+};
+
 export const CanvasPreview: React.FC<CanvasPreviewProps> = ({
   canvasId: propCanvasId,
   onClose,
@@ -76,9 +101,12 @@ export const CanvasPreview: React.FC<CanvasPreviewProps> = ({
   const validContent = useMemo(
     () =>
       content && Array.isArray(content) && content.length > 0
-        ? removeUnknownBlocks(content as PartialBlock[], knownCanvasBlockTypes)
+        ? withoutRepeatedTitle(
+            removeUnknownBlocks(content as PartialBlock[], knownCanvasBlockTypes),
+            canvas?.title,
+          )
         : undefined,
-    [content],
+    [content, canvas?.title],
   );
 
   // Create a read-only editor instance with URL resolver
@@ -135,7 +163,7 @@ export const CanvasPreview: React.FC<CanvasPreviewProps> = ({
 
     if (isLoading) {
       return (
-        <div className='relative flex flex-col bg-card rounded-2xl border border-border w-full max-w-[460px] overflow-hidden animate-pulse'>
+        <div className='relative flex w-full max-w-[720px] animate-pulse flex-col overflow-hidden rounded-xl border border-border bg-background'>
           <div className='flex items-start gap-3 p-3 pr-8 border-b border-border'>
             <div className='shrink-0 p-2 bg-muted rounded-lg'>
               <FileText size={18} className='text-muted-foreground/30' />
@@ -153,7 +181,7 @@ export const CanvasPreview: React.FC<CanvasPreviewProps> = ({
     }
 
     return (
-      <div className='relative flex items-center gap-3 p-3 bg-card rounded-2xl border border-border w-full max-w-[460px]'>
+      <div className='relative flex w-full max-w-[560px] items-center gap-3 rounded-[10px] border border-border bg-background p-3'>
         {onClose && (
           <button
             type='button'
@@ -183,7 +211,7 @@ export const CanvasPreview: React.FC<CanvasPreviewProps> = ({
   if (blob ? !validContent : !canvas.content || canvas.isCollaborative) {
     return (
       <div
-        className='relative flex items-center gap-3 p-3 bg-card rounded-2xl border border-border w-full max-w-[460px] hover:shadow-xs transition-shadow cursor-pointer'
+        className='relative flex w-full max-w-[560px] cursor-pointer items-center gap-3 rounded-[10px] border border-border bg-background p-3 transition-colors hover:border-input'
         onClick={handleNavigate}
         role='button'
         tabIndex={0}
@@ -238,7 +266,7 @@ export const CanvasPreview: React.FC<CanvasPreviewProps> = ({
 
   return (
     <div
-      className='relative flex flex-col bg-card rounded-2xl border border-border w-full max-w-[460px] hover:shadow-xs transition-shadow cursor-pointer overflow-hidden'
+      className='relative flex w-full max-w-[720px] cursor-pointer flex-col overflow-hidden rounded-xl border border-border bg-background transition-colors hover:border-input'
       onClick={handleNavigate}
       data-track-category='CANVAS'
       data-track-name='Navigate_To_Canvas'
@@ -254,7 +282,7 @@ export const CanvasPreview: React.FC<CanvasPreviewProps> = ({
       {onClose && (
         <button
           type='button'
-          className='absolute top-2 right-2 z-10 p-1 rounded-full bg-muted/80 hover:bg-muted focus:outline-hidden focus:ring-2 focus:ring-border'
+          className='absolute top-2 right-2 z-10 rounded-md p-1 hover:bg-foreground/4 focus:outline-hidden focus:ring-2 focus:ring-border'
           onClick={handleClose}
           aria-label='Close preview'
           data-track-category='CANVAS'
@@ -265,21 +293,14 @@ export const CanvasPreview: React.FC<CanvasPreviewProps> = ({
         </button>
       )}
 
-      {/* Header Section */}
-      <div className='flex items-start gap-3 p-3 pr-8 border-b border-border'>
-        <div className='shrink-0 p-2 bg-status-success rounded-lg text-white'>
-          <FileText size={18} />
-        </div>
-        <div className='flex-1 min-w-0'>
-          <h4 className='text-[13px] font-semibold text-foreground truncate'>{canvas.title}</h4>
-          <div className='text-xs text-muted-foreground mt-0.5'>Canvas</div>
-        </div>
+      <div className='flex min-w-0 items-center gap-2 py-2.5 pl-3 pr-9'>
+        <FileText size={16} className='shrink-0 text-muted-foreground' />
+        <h4 className='truncate text-[13px] font-medium text-foreground'>{canvas.title}</h4>
+        <span className='shrink-0 text-[13px] text-muted-foreground'>Canvas</span>
       </div>
 
-      {/* Rich Preview Section */}
-      <div className='w-full relative bg-card'>
-        <div className='max-h-[220px] overflow-hidden relative pointer-events-none select-none'>
-          {/* canvas-surface is what makes this render like the real canvas — see global.css */}
+      <div className='relative w-full bg-background'>
+        <div className='pointer-events-none relative max-h-[96px] select-none overflow-hidden'>
           <div className='canvas-surface canvas-surface-preview'>
             <BlockNoteView
               editor={
@@ -291,8 +312,7 @@ export const CanvasPreview: React.FC<CanvasPreviewProps> = ({
               formattingToolbar={false} // Hide formatting toolbar
             />
           </div>
-          {/* Subtle gradient overlay at the very bottom */}
-          <div className='absolute bottom-0 left-0 right-0 h-12 bg-linear-to-t from-card to-transparent pointer-events-none' />
+          <div className='pointer-events-none absolute right-0 bottom-0 left-0 h-8 bg-linear-to-t from-background to-transparent' />
         </div>
       </div>
     </div>

@@ -128,13 +128,13 @@ export function ScheduledCallPill({ message, callId }: ScheduledCallPillProps): 
       >
         {isActive ? (
           <span
-            className='shrink-0 self-start mt-[7px] w-[7px] h-[7px] rounded-full bg-(--cc-call)'
+            className='shrink-0 self-center w-[7px] h-[7px] rounded-full bg-(--cc-call)'
             aria-hidden='true'
           />
         ) : (
           <span
             className={cn(
-              'shrink-0 inline-flex self-start mt-px',
+              'shrink-0 inline-flex self-center',
               state === 'ENDED' && 'text-(--cc-t5)',
               state === 'CANCELLED' && 'text-(--cc-t6)',
               state === 'SCHEDULED' && 'text-(--cc-t4)',
@@ -150,10 +150,10 @@ export function ScheduledCallPill({ message, callId }: ScheduledCallPillProps): 
           </span>
         )}
 
-        <div className='flex-1 min-w-0 flex flex-col gap-[2px]'>
+        <div className='flex-1 min-w-0 flex items-baseline gap-2'>
           <span
             className={cn(
-              'text-[13.5px] font-semibold tracking-[-0.2px] whitespace-nowrap overflow-hidden text-ellipsis',
+              'shrink-0 max-w-[60%] text-[13.5px] font-semibold tracking-[-0.2px] whitespace-nowrap overflow-hidden text-ellipsis',
               state === 'ENDED'
                 ? 'text-(--cc-t2)'
                 : state === 'CANCELLED'
@@ -166,7 +166,7 @@ export function ScheduledCallPill({ message, callId }: ScheduledCallPillProps): 
 
           <span
             className={cn(
-              'flex gap-[5px] font-mono text-[11.5px] whitespace-nowrap',
+              'flex min-w-0 gap-[5px] overflow-hidden text-[13px] whitespace-nowrap',
               state === 'CANCELLED' ? 'text-(--cc-t5)' : 'text-(--cc-t4)',
             )}
           >

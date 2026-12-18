@@ -8,6 +8,8 @@ import {
   type FlowMessageContext,
 } from './FlowContext';
 import { NodeRegistry } from './nodes/NodeRegistry';
+import { CardActions, CardFooter, CardHeader, CardShell } from './nodes/cardPrimitives';
+import { cn } from '../../utils/classNames';
 import type {
   FlowComponent,
   FlowState,
@@ -536,6 +538,11 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
     last?.type === 'button' ||
     (last?.type === 'row' && (last.children ?? []).some(child => child.type === 'button'));
 
+  const actionBar = isActionBar && last ? orderActionBar(last) : [];
+  const isFormScreen =
+    Boolean(validatedFlow.title || isActionBar) &&
+    components.every(component => FORM_NODE_TYPES.has(component.type));
+
   const title = validatedFlow.title && (
     <h2 className={compact ? 'text-sm font-semibold' : 'text-base font-semibold'}>
       {validatedFlow.title}
@@ -568,16 +575,38 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
           )}
 
           {isActionBar && last && (
-            <div className='shrink-0 border-t border-border pt-3 mt-3'>{renderComponent(last)}</div>
+            <div className='mt-3 flex shrink-0 border-t border-border pt-3'>
+              <CardActions>{actionBar.map(renderComponent)}</CardActions>
+            </div>
           )}
         </div>
       </FlowContext.Provider>
     );
   }
 
+  if (isFormScreen) {
+    return (
+      <FlowContext.Provider value={contextValue}>
+        <CardShell className='flow-ui-container'>
+          {validatedFlow.title && (
+            <CardHeader className='px-4 py-2.5' title={validatedFlow.title} />
+          )}
+          <div className={cn('flex flex-col gap-3 px-4 pb-3', !validatedFlow.title && 'pt-3')}>
+            {(isActionBar ? components.slice(0, -1) : components).map(renderComponent)}
+          </div>
+          {isActionBar && (
+            <CardFooter>
+              <CardActions>{actionBar.map(renderComponent)}</CardActions>
+            </CardFooter>
+          )}
+        </CardShell>
+      </FlowContext.Provider>
+    );
+  }
+
   return (
     <FlowContext.Provider value={contextValue}>
-      <div className='flow-ui-container max-w-2xl w-full flex flex-col gap-4'>
+      <div className='flow-ui-container flex w-full max-w-[720px] flex-col gap-4'>
         {title}
         {components.map(renderComponent)}
       </div>
@@ -586,6 +615,32 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
 };
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
+
+const FORM_NODE_TYPES = new Set([
+  'text',
+  'heading',
+  'button',
+  'input',
+  'textarea',
+  'dropdown',
+  'select',
+  'multiselect',
+  'row',
+  'column',
+  'card',
+  'divider',
+  'image',
+  'link',
+]);
+
+const isPrimaryButton = (component: FlowComponent): boolean =>
+  component.type === 'button' &&
+  (component.props as { variant?: string } | undefined)?.variant === 'primary';
+
+function orderActionBar(bar: FlowComponent): FlowComponent[] {
+  const items = bar.type === 'button' ? [bar] : (bar.children ?? []);
+  return [...items.filter(item => !isPrimaryButton(item)), ...items.filter(isPrimaryButton)];
+}
 
 /**
  * Claw's refusal of a write that needed this browser's signature (or a connection delegation)

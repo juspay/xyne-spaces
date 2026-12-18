@@ -3,7 +3,15 @@ import { ListCheck, Spinner, CheckTickSingle, MultipleCrossCancelDefault } from 
 import { useFlow } from '../FlowContext';
 import type { FlowComponent, PlanProps, ExecTodoStatus } from '@xyne/shared';
 import { WidgetPreview, InsideWidgetPreviewContext } from './WidgetPreview';
-import { CardFoldToggle, CardFooter, CardHeader, CardShell } from './cardPrimitives';
+import {
+  CARD_PRIMARY_BUTTON,
+  CARD_SECONDARY_BUTTON,
+  CardActions,
+  CardFoldButton,
+  CardFooter,
+  CardHeader,
+  CardShell,
+} from './cardPrimitives';
 import { useAgentProgress } from '../../../hooks/useAgentProgress';
 import { cn } from '../../../utils/classNames';
 import { MarkdownMessageRenderer } from '../../ui/MessageBubble/MarkdownMessageRenderer';
@@ -164,43 +172,38 @@ const ProposedPlan: React.FC<{
   // Approve / Reject controls, shared by the compact card footer AND the expanded
   // preview footer (submit() closes the preview on a decision).
   const actionControls = (
-    <div className='flex flex-wrap items-center gap-2'>
-      <button
-        type='button'
-        onClick={() => void submit('plan-approve')}
-        disabled={includedIds.size === 0 || locked || agentRunning}
-        className={cn(
-          'inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-2 py-1.5',
-          'text-sm font-medium leading-[1.2] text-foreground',
-          'disabled:cursor-not-allowed disabled:opacity-60',
-        )}
-        data-track-category='PLAN_ARTIFACT'
-        data-track-name='CLICK_APPROVE'
-        data-ph-capture-attribute-track-id='plan_approve'
-      >
-        {(pending === 'approve' || agentRunning) && <Spinner size={14} className='animate-spin' />}
-        {approveLabel}
-      </button>
-      <button
-        type='button'
-        onClick={() => void submit('plan-reject')}
-        disabled={locked || agentRunning}
-        className={cn(
-          'inline-flex items-center gap-1.5 rounded-lg border border-transparent px-2 py-1.5',
-          'text-sm font-medium leading-[1.2] text-muted-foreground',
-          'hover:bg-foreground/4 hover:text-foreground',
-          'disabled:cursor-not-allowed disabled:opacity-60',
-        )}
-        data-track-category='PLAN_ARTIFACT'
-        data-track-name='CLICK_REJECT'
-        data-ph-capture-attribute-track-id='plan_reject'
-      >
-        {pending === 'reject' && <Spinner size={14} className='animate-spin' />}
-        {rejectLabel}
-      </button>
+    <div className='flex min-w-0 flex-1 items-center gap-2'>
       {agentRunning && (
         <span className='text-xs text-muted-foreground'>Approve once it finishes.</span>
       )}
+      <CardActions>
+        <button
+          type='button'
+          onClick={() => void submit('plan-reject')}
+          disabled={locked || agentRunning}
+          className={CARD_SECONDARY_BUTTON}
+          data-track-category='PLAN_ARTIFACT'
+          data-track-name='CLICK_REJECT'
+          data-ph-capture-attribute-track-id='plan_reject'
+        >
+          {pending === 'reject' && <Spinner size={14} className='animate-spin' />}
+          {rejectLabel}
+        </button>
+        <button
+          type='button'
+          onClick={() => void submit('plan-approve')}
+          disabled={includedIds.size === 0 || locked || agentRunning}
+          className={CARD_PRIMARY_BUTTON}
+          data-track-category='PLAN_ARTIFACT'
+          data-track-name='CLICK_APPROVE'
+          data-ph-capture-attribute-track-id='plan_approve'
+        >
+          {(pending === 'approve' || agentRunning) && (
+            <Spinner size={14} className='animate-spin' />
+          )}
+          {approveLabel}
+        </button>
+      </CardActions>
     </div>
   );
 
@@ -318,9 +321,23 @@ const ExecutingPlan: React.FC<{
 
   const isDone = props.phase === 'done';
   const [stepsOpen, setStepsOpen] = useState(!isDone);
-  const headerMeta = isDone
-    ? `Completed · ${doneCount} of ${props.todos.length}`
-    : `${doneCount} of ${props.todos.length} done`;
+  const stepCount = props.todos.length;
+  const stepsLabel = stepCount === 1 ? 'step' : 'steps';
+  const failedCount = props.todos.filter(t => t.status === 'failed').length;
+  const runningStep = props.todos.find(t => t.status === 'running');
+  const headerMeta = (
+    <>
+      <span className='tabular-nums'>
+        {isDone ? 'Completed' : 'In progress'} · {doneCount} of {stepCount} {stepsLabel}
+      </span>
+      {failedCount > 0 && (
+        <span className='tabular-nums text-destructive'>{failedCount} failed</span>
+      )}
+      {!stepsOpen && !isDone && runningStep && (
+        <span className='max-w-[240px] truncate'>{runningStep.text}</span>
+      )}
+    </>
+  );
 
   // Who-approved audit — shown at the BOTTOM of the artifact, with the decision
   // time appended ("· <time>") when known.
@@ -362,8 +379,18 @@ const ExecutingPlan: React.FC<{
     <CardShell style={node.style}>
       <PlanHeader
         title={props.title}
-        meta={<span className='tabular-nums'>{headerMeta}</span>}
+        meta={headerMeta}
         onExpand={insidePreview ? undefined : (): void => setExpanded(true)}
+        actions={
+          stepCount > 0 && (
+            <CardFoldButton
+              expanded={stepsOpen}
+              onToggle={() => setStepsOpen(open => !open)}
+              label={stepsLabel}
+              trackCategory='PLAN_ARTIFACT'
+            />
+          )
+        }
       />
       {stepsOpen && (
         <div className='flex flex-col gap-2 px-4 pb-3'>
@@ -379,15 +406,6 @@ const ExecutingPlan: React.FC<{
             ))}
           </div>
         </div>
-      )}
-
-      {isDone && (
-        <CardFoldToggle
-          expanded={stepsOpen}
-          onToggle={() => setStepsOpen(open => !open)}
-          collapsedLabel={`Show ${props.todos.length} ${props.todos.length === 1 ? 'step' : 'steps'}`}
-          trackCategory='PLAN_ARTIFACT'
-        />
       )}
 
       {auditText && (
@@ -449,12 +467,14 @@ const PlanHeader: React.FC<{
   title: string;
   meta: React.ReactNode;
   onExpand?: (() => void) | undefined;
-}> = ({ title, meta, onExpand }) => (
+  actions?: React.ReactNode;
+}> = ({ title, meta, onExpand, actions }) => (
   <CardHeader
     className='px-4 py-2.5'
     icon={<ListCheck size={16} aria-label='Plan' />}
     title={title}
     meta={meta}
+    actions={actions}
     onExpand={onExpand}
     expandAriaLabel='Expand plan'
     trackCategory='PLAN_ARTIFACT'

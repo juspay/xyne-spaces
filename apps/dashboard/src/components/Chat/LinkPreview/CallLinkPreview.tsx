@@ -196,32 +196,29 @@ const CallLinkPreviewComponent: React.FC<CallLinkPreviewProps> = ({ metadata, on
       .catch(() => toast.error('Failed to copy link'));
   };
 
-  // Copy + close float over the card's top-right corner and appear on hover (or keyboard
-  // focus). Closing is local: the bubble then shows the link chip again (MessageBubble's
-  // callLinkCardShown).
   const rowActions = (
-    <div className='absolute -right-2 -top-2 z-10 flex items-center gap-1 opacity-0 transition-opacity group-hover/call-card:opacity-100 group-focus-within/call-card:opacity-100'>
+    <div className='-mr-1 flex shrink-0 items-center gap-0.5 transition-opacity md:opacity-0 md:group-hover/call-card:opacity-100 md:group-focus-within/call-card:opacity-100'>
       <button
         type='button'
-        className='call-link-preview__copy-button rounded-full border border-border bg-card p-0.5 shadow-xs hover:bg-accent focus:outline-hidden focus:ring-2 focus:ring-ring'
+        className='call-link-preview__copy-button rounded-md p-1 text-muted-foreground transition-colors hover:bg-foreground/4 hover:text-foreground focus:outline-hidden focus-visible:ring-2 focus-visible:ring-ring'
         onClick={handleCopy}
         aria-label='Copy call link'
         title='Copy call link'
         data-track-category='MESSAGE'
         data-track-name='COPY_CALL_LINK_PREVIEW'
       >
-        <Copy size={12} className='text-muted-foreground' />
+        <Copy size={14} />
       </button>
       {onClose && (
         <button
           type='button'
-          className='call-link-preview__close-button rounded-full border border-border bg-card p-0.5 shadow-xs hover:bg-accent focus:outline-hidden focus:ring-2 focus:ring-ring'
+          className='call-link-preview__close-button rounded-md p-1 text-muted-foreground transition-colors hover:bg-foreground/4 hover:text-foreground focus:outline-hidden focus-visible:ring-2 focus-visible:ring-ring'
           onClick={handleClose}
           aria-label='Close call preview'
           data-track-category='MESSAGE'
           data-track-name='CLOSE_CALL_LINK_PREVIEW'
         >
-          <X size={12} className='text-muted-foreground' />
+          <X size={14} />
         </button>
       )}
     </div>
@@ -230,15 +227,14 @@ const CallLinkPreviewComponent: React.FC<CallLinkPreviewProps> = ({ metadata, on
   return (
     <>
       <div
-        className='call-link-preview group/call-card relative flex w-full max-w-[520px] items-center gap-3 rounded-lg border border-border bg-card px-2 py-1 shadow-xs'
+        className='call-link-preview group/call-card relative flex min-h-10 w-full max-w-[560px] items-center gap-2.5 rounded-[10px] border border-border bg-background px-3 py-1.5 transition-colors hover:bg-foreground/3'
         aria-label={`Call preview: ${title}${presentation ? ` (${presentation.label})` : ''}`}
       >
-        {/* Matches the "Join call" chip above. */}
         <span
-          className='flex size-6 shrink-0 items-center justify-center rounded-md bg-muted'
+          className='flex size-4 shrink-0 items-center justify-center text-muted-foreground'
           aria-hidden='true'
         >
-          <Phone size={14} className='text-muted-foreground' />
+          <Phone size={15} />
         </span>
 
         {isCancelled ? (
@@ -252,7 +248,7 @@ const CallLinkPreviewComponent: React.FC<CallLinkPreviewProps> = ({ metadata, on
           <button
             type='button'
             onClick={openDetail}
-            className='min-w-0 flex-1 truncate text-left text-sm font-medium text-foreground hover:underline'
+            className='min-w-0 flex-1 truncate text-left text-sm font-medium text-foreground'
             title={title}
             data-track-category='MESSAGE'
             data-track-name='OPEN_ENDED_CALL_LINK_PREVIEW'
@@ -264,7 +260,7 @@ const CallLinkPreviewComponent: React.FC<CallLinkPreviewProps> = ({ metadata, on
             href={url}
             target='_blank'
             rel='noopener noreferrer'
-            className='min-w-0 flex-1 truncate text-sm font-medium text-foreground hover:underline'
+            className='min-w-0 flex-1 truncate text-sm font-medium text-foreground no-underline hover:no-underline'
             title={title}
             data-track-category='MESSAGE'
             data-track-name='OPEN_CALL_LINK_PREVIEW'
@@ -274,7 +270,7 @@ const CallLinkPreviewComponent: React.FC<CallLinkPreviewProps> = ({ metadata, on
         )}
 
         {startsAtLabel && (
-          <span className='shrink-0 font-mono text-xs tabular-nums text-muted-foreground'>
+          <span className='shrink-0 text-[13px] tabular-nums text-muted-foreground'>
             {startsAtLabel}
           </span>
         )}
@@ -283,7 +279,7 @@ const CallLinkPreviewComponent: React.FC<CallLinkPreviewProps> = ({ metadata, on
           <span className='shrink-0 text-xs text-muted-foreground'>No one joined</span>
         ) : (
           durationMs !== null && (
-            <span className='shrink-0 font-mono text-xs tabular-nums text-muted-foreground'>
+            <span className='shrink-0 text-[13px] tabular-nums text-muted-foreground'>
               {formatElapsedTime(durationMs)}
             </span>
           )

@@ -2,8 +2,7 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import type { FlowComponent } from '@xyne/shared';
 import { cn } from '../../../utils/classNames';
-import { buttonVariants } from '../../ui/Button/Button';
-import { CardShell } from './cardPrimitives';
+import { CARD_SECONDARY_BUTTON, CardShell } from './cardPrimitives';
 import { ChatWithAgentButton } from './agent/ChatWithAgentButton';
 
 /**
@@ -49,9 +48,9 @@ export const AgentSummaryNode: React.FC<{ node: FlowComponent; children?: React.
 
   return (
     <CardShell style={node.style}>
-      <div className='flex flex-col gap-4 rounded-b-[11px] border-b border-border bg-card/80 px-3 pb-4 pt-3'>
+      <div className='flex flex-col gap-2 px-3 pt-2.5 pb-2'>
         <div className='flex h-6 items-center pl-1'>
-          <span className='min-w-0 truncate text-sm font-medium leading-5 tracking-[-0.5px] text-muted-foreground'>
+          <span className='min-w-0 truncate text-[13px] font-medium leading-5 text-foreground'>
             {props?.label ?? `${total} ${total === 1 ? 'agent' : 'agents'} available`}
           </span>
         </div>
@@ -85,17 +84,13 @@ export const AgentSummaryNode: React.FC<{ node: FlowComponent; children?: React.
         )}
       </div>
 
-      <div className='flex items-center justify-between gap-3 px-4 py-3'>
+      <div className='flex items-center justify-between gap-3 border-t border-border px-4 py-2.5'>
         <span className='min-w-0 truncate text-xs leading-5 text-muted-foreground'>
           {breakdown.length > 0 ? breakdown.join(' · ') : 'Browse them in the library'}
         </span>
         <Link
           to='/ai/library?tab=agents'
-          className={cn(
-            buttonVariants({ variant: 'ghost', size: 'sm' }),
-            'h-7 shrink-0 rounded-[10px] px-2.5 text-sm font-medium',
-            LINK_BUTTON,
-          )}
+          className={cn(CARD_SECONDARY_BUTTON, 'shrink-0', LINK_BUTTON)}
           data-track-category='Claw Agents'
           data-track-name='BrowseAgentLibrary'
         >

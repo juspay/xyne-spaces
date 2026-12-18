@@ -34,25 +34,26 @@ export const EntitySharePill: React.FC<EntitySharePillProps> = ({
       onOpen?.();
     }}
     disabled={!onOpen}
-    className='group flex w-full max-w-lg items-center gap-2.5 rounded-lg border border-border bg-card px-3 py-1.5 text-left shadow-xs disabled:cursor-default'
+    className='group flex w-full max-w-[560px] items-center gap-2.5 rounded-[10px] border border-border bg-background px-3 py-2 text-left transition-colors enabled:hover:bg-foreground/3 disabled:cursor-default'
     aria-label={ariaLabel}
     data-track-category='MESSAGE'
     data-track-name={trackName}
   >
     <span
-      className='flex size-5 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground transition-colors'
+      className='flex size-4 shrink-0 items-center justify-center text-muted-foreground'
       aria-hidden='true'
     >
       {icon}
     </span>
 
-    <span className='min-w-0 flex-1 truncate text-sm font-medium text-foreground'>{title}</span>
-
-    {durationMs !== null && (
-      <span className='shrink-0 font-mono text-xs tabular-nums text-muted-foreground'>
-        {formatElapsedTime(durationMs)}
-      </span>
-    )}
+    <span className='flex min-w-0 flex-1 items-baseline gap-2'>
+      <span className='truncate text-sm font-medium text-foreground'>{title}</span>
+      {durationMs !== null && (
+        <span className='shrink-0 text-[13px] tabular-nums text-muted-foreground'>
+          {formatElapsedTime(durationMs)}
+        </span>
+      )}
+    </span>
 
     {onOpen && (
       <ChevronRight

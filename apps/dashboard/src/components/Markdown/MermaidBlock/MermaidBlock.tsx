@@ -74,7 +74,9 @@ const MermaidBlockComponent = ({
   onEdit,
   onDelete,
   previewOnClick = true,
+  flushEdges = false,
 }: MermaidBlockProps): ReactElement => {
+  const edgeMargins = flushEdges ? ' first:mt-0 last:mb-0' : '';
   const isDark = useIsDarkTheme();
   const elementRef = useRef<HTMLDivElement>(null);
   const [svg, setSvg] = useState<string>('');
@@ -152,7 +154,7 @@ const MermaidBlockComponent = ({
   // If we have SVG, show it
   if (svg) {
     return (
-      <div className='group/mermaid relative my-4'>
+      <div className={`group/mermaid relative my-4${edgeMargins}`}>
         {/* View Mode Toggle & Actions */}
         <div
           className={`absolute right-2 top-2 z-10 transition-opacity ${
@@ -339,7 +341,7 @@ const MermaidBlockComponent = ({
   // No SVG yet - show loading state if we have valid syntax, otherwise show placeholder
   if (hasValidSyntaxRef.current || isRendering) {
     return (
-      <div className='my-4 p-4 bg-muted/50 border border-border rounded-lg'>
+      <div className={`my-4 p-4 bg-muted/50 border border-border rounded-lg${edgeMargins}`}>
         <div className='flex items-center justify-center gap-2'>
           <div className='animate-spin h-4 w-4 border-2 border-blue-500 border-t-transparent rounded-full' />
           <p className='text-sm text-muted-foreground'>Rendering diagram...</p>
@@ -362,6 +364,7 @@ export const MermaidBlock = memo(MermaidBlockComponent, (prevProps, nextProps): 
     prevProps.chart === nextProps.chart &&
     prevProps.messageId === nextProps.messageId &&
     prevProps.controlsOnHover === nextProps.controlsOnHover &&
+    prevProps.flushEdges === nextProps.flushEdges &&
     // Deliberately not comparing onEdit/onDelete: a block spec rebuilds them on
     // every render, so comparing identity would re-render every diagram on the
     // page for every keystroke anywhere in the document. What they do never

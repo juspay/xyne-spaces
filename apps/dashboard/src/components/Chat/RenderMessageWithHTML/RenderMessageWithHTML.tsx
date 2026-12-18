@@ -233,7 +233,7 @@ export const InternalXyneLink = ({
   }
 
   const linkClassName = cn(
-    'inline-flex max-w-full items-center gap-1.5 rounded-md border border-border/80 bg-muted/40 px-2 py-0.5 text-primary no-underline transition-colors hover:bg-muted hover:no-underline in-message:text-(--link-color) in-message:hover:text-(--link-hover-color) in-message:underline',
+    'inline-flex max-w-full items-center gap-1 rounded-md bg-foreground/5 px-1.5 py-px align-baseline text-[13px] leading-5 text-foreground no-underline transition-colors hover:bg-foreground/8 hover:text-foreground hover:no-underline in-message:text-foreground in-message:no-underline in-message:hover:text-foreground',
     className,
   );
 
@@ -248,7 +248,7 @@ export const InternalXyneLink = ({
   );
 
   return (
-    <span className='group/internal-link inline-flex items-center gap-1.5 align-baseline max-w-full'>
+    <span className='group/internal-link relative inline-flex max-w-full items-center align-baseline'>
       {parsedLink.kind === 'canvas' ? (
         <CanvasLink
           href={href}
@@ -277,7 +277,7 @@ export const InternalXyneLink = ({
       <button
         type='button'
         onClick={handleCopy}
-        className='inline-flex h-5 w-5 shrink-0 items-center justify-center rounded opacity-0 transition-opacity hover:bg-muted group-hover/internal-link:opacity-100 focus-visible:opacity-100'
+        className='pointer-events-none absolute -top-2 -right-2 z-10 inline-flex size-5 items-center justify-center rounded-full border border-border bg-background opacity-0 shadow-xs transition-opacity hover:bg-muted group-hover/internal-link:pointer-events-auto group-hover/internal-link:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100'
         aria-label='Copy original link'
         title='Copy original link'
         data-track-category='MESSAGE'

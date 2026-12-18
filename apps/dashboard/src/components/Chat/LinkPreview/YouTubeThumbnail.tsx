@@ -41,14 +41,31 @@ export const YouTubeThumbnail: React.FC<YouTubeThumbnailProps> = ({
 
   return (
     <div
-      className='relative w-full max-w-[360px] md:max-w-[420px] lg:max-w-[480px] flex flex-col gap-1.5'
+      className='group/yt-preview relative flex w-full max-w-[560px] flex-col gap-1.5 rounded-xl border border-border bg-background p-2'
       role='article'
       aria-label='YouTube video'
     >
-      <div className='absolute top-0 right-0 z-10 flex items-center gap-1 bg-card/80 backdrop-blur-xs rounded-full p-0.5'>
+      <div className='absolute top-1.5 right-1.5 z-10 flex items-center gap-0.5 transition-opacity md:opacity-0 md:group-hover/yt-preview:opacity-100 md:focus-within:opacity-100'>
+        <a
+          href={watchUrl}
+          target='_blank'
+          rel='noopener noreferrer'
+          aria-label='Open on YouTube'
+          title='Open on YouTube'
+          className={
+            'rounded-md p-1 text-muted-foreground transition-colors hover:bg-foreground/4 hover:text-foreground focus:outline-hidden focus-visible:ring-2 focus-visible:ring-ring'
+          }
+          data-track-category='LINK_PREVIEW'
+          data-track-name='OpenOnYouTube'
+          data-track-metadata={JSON.stringify({ title, watchUrl })}
+        >
+          <ExternalLink size={14} className='text-current' />
+        </a>
         <button
           type='button'
-          className='p-1 text-muted-foreground hover:text-foreground focus:outline-hidden focus:ring-0'
+          className={
+            'rounded-md p-1 text-muted-foreground transition-colors hover:bg-foreground/4 hover:text-foreground focus:outline-hidden focus-visible:ring-2 focus-visible:ring-ring'
+          }
           onClick={handleCopy}
           aria-label='Copy link'
           title='Copy link'
@@ -61,7 +78,9 @@ export const YouTubeThumbnail: React.FC<YouTubeThumbnailProps> = ({
         {onClose && (
           <button
             type='button'
-            className='p-1 text-muted-foreground hover:text-foreground focus:outline-hidden focus:ring-0'
+            className={
+              'rounded-md p-1 text-muted-foreground transition-colors hover:bg-foreground/4 hover:text-foreground focus:outline-hidden focus-visible:ring-2 focus-visible:ring-ring'
+            }
             onClick={e => {
               e.stopPropagation();
               onClose();
@@ -89,14 +108,14 @@ export const YouTubeThumbnail: React.FC<YouTubeThumbnailProps> = ({
         href={watchUrl}
         target='_blank'
         rel='noopener noreferrer'
-        className='text-sm font-medium text-primary hover:underline truncate block pr-16'
+        className='block truncate pr-16 text-sm font-medium text-foreground hover:underline'
         title={title}
       >
         {displayTitle}
       </a>
 
       {/* Thumbnail + play / external */}
-      <div className='relative w-full aspect-video rounded-2xl border border-border overflow-hidden bg-black max-h-[202px] md:max-h-[236px] lg:max-h-[270px]'>
+      <div className='relative aspect-video max-h-[202px] w-full overflow-hidden rounded-lg bg-black md:max-h-[236px] lg:max-h-[270px]'>
         {isMobile ? (
           // Mobile: no inline play, no overlay controls. Tap thumbnail -> open YouTube.
           <a
@@ -116,35 +135,19 @@ export const YouTubeThumbnail: React.FC<YouTubeThumbnailProps> = ({
               className='absolute inset-0 w-full h-full object-cover'
             />
 
-            <div className='absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-1'>
-              <div className='flex items-center gap-1 md:gap-1.5 lg:gap-2 rounded-xl md:rounded-2xl lg:rounded-3xl bg-black/40 shadow-lg p-1.5 md:p-2 lg:py-3 lg:px-6'>
-                <button
-                  type='button'
-                  onClick={() => setShowPlayer(true)}
-                  aria-label='Play video'
-                  className='group flex items-center justify-center h-12 w-12 md:h-14 md:w-14 lg:h-20 lg:w-20 rounded-lg md:rounded-xl lg:rounded-2xl text-muted hover:text-white focus:outline-hidden focus:ring-0 transition-colors'
-                  data-track-category='LINK_PREVIEW'
-                  data-track-name='PlayYouTubeVideo'
-                  data-track-metadata={JSON.stringify({ title, watchUrl })}
-                >
-                  <Play className='text-current w-6 h-6 md:w-7 md:h-7 lg:w-10 lg:h-10' />
-                </button>
-                <a
-                  href={watchUrl}
-                  target='_blank'
-                  rel='noopener noreferrer'
-                  onClick={(e: React.MouseEvent) => e.stopPropagation()}
-                  aria-label='Open on YouTube'
-                  title='Open on YouTube'
-                  className='group flex items-center justify-center h-12 w-12 md:h-14 md:w-14 lg:h-20 lg:w-20 rounded-lg md:rounded-xl lg:rounded-2xl text-muted hover:text-white focus:outline-hidden focus:ring-0 transition-colors'
-                  data-track-category='LINK_PREVIEW'
-                  data-track-name='OpenOnYouTube'
-                  data-track-metadata={JSON.stringify({ title, watchUrl })}
-                >
-                  <ExternalLink className='text-current w-6 h-6 md:w-7 md:h-7 lg:w-10 lg:h-10' />
-                </a>
-              </div>
-            </div>
+            <button
+              type='button'
+              onClick={() => setShowPlayer(true)}
+              aria-label='Play video'
+              className='group absolute inset-0 z-1 flex items-center justify-center focus:outline-hidden'
+              data-track-category='LINK_PREVIEW'
+              data-track-name='PlayYouTubeVideo'
+              data-track-metadata={JSON.stringify({ title, watchUrl })}
+            >
+              <span className='flex size-11 items-center justify-center rounded-full bg-black/60 text-white shadow-md backdrop-blur-xs transition-transform group-hover:scale-105 group-focus-visible:ring-2 group-focus-visible:ring-white'>
+                <Play className='ml-0.5 size-5 fill-current' />
+              </span>
+            </button>
           </>
         ) : (
           <iframe

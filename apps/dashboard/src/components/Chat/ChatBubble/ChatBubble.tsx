@@ -1402,6 +1402,7 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
             isFirstInThread={isFirstInThread}
             showLinkPreview={false}
             callLinkCardShown={shouldShowStandaloneLinkPreview}
+            canvasCardShown={variant !== 'pinned' && !!canvasId && showCanvasPreview}
             searchItemView={searchItemView}
             {...(onUserClick && { onUserClick })}
             {...(allThreadAttachments && { allThreadAttachments })}
@@ -1539,11 +1540,8 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
       {shouldShowStandaloneLinkPreview && (
         <div
           className={cn(
-            'pr-3 max-w-full ml-14 transition-colors rounded-r',
-            previewResult.type !== 'call_preview' &&
-              'pl-4 border-l-4 border-l-gray-300 dark:border-l-gray-600',
+            'mt-1 mb-2 max-w-full pr-3 ml-14',
             message.senderId === user?.id && 'max-[500px]:mb-5',
-            'group-data-hovered/bubble:bg-accent/50',
           )}
         >
           {previewResult.type === 'message_preview' ? (
@@ -1567,9 +1565,8 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
       {variant !== 'pinned' && canvasId && showCanvasPreview && (
         <div
           className={cn(
-            'pr-3 max-w-full pl-4 ml-14 transition-colors rounded-r border-l-4 border-l-gray-300 dark:border-l-gray-600',
+            'mt-1 mb-2 max-w-full pr-3 ml-14',
             message.senderId === user?.id && 'max-[500px]:mb-5',
-            'group-data-hovered/bubble:bg-accent/50',
           )}
         >
           <CanvasPreview canvasId={canvasId} onClose={() => setShowCanvasPreview(false)} />

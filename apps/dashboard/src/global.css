@@ -2724,7 +2724,7 @@
   }
 
   .call-link-preview [data-slot="avatar-group"][data-shape="square"] .border-background {
-    border-color: hsl(var(--card));
+    border-color: hsl(var(--background));
   }
 
   /* ============================================================================
@@ -4110,6 +4110,17 @@
    specificity rather than on source order. */
   .canvas-surface.canvas-surface-preview .bn-editor .bn-block {
     padding-left: 0;
+  }
+  .canvas-surface.canvas-surface-preview .bn-editor {
+    max-width: none;
+    margin-inline: 0;
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  .canvas-surface.canvas-surface-preview .bn-editor :is(h1, h2, h3, h4) {
+    font-size: 14px;
+    line-height: 1.4;
+    margin-block: 0 4px;
   }
 
   /* Call summary card */

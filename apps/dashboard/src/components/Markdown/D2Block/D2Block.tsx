@@ -85,7 +85,7 @@ const D2BlockComponent = ({ source }: D2BlockProps): ReactElement => {
 
   if (error) {
     return (
-      <div className='my-4 rounded-2xl border border-red-200 bg-red-50 p-4'>
+      <div className='my-4 rounded-2xl border border-red-200 bg-red-50 p-4 first:mt-0 last:mb-0'>
         <p className='text-sm text-red-600'>Failed to render D2 diagram</p>
         <p className='mt-1 text-xs text-red-500'>{error}</p>
         <details className='mt-2'>
@@ -106,7 +106,7 @@ const D2BlockComponent = ({ source }: D2BlockProps): ReactElement => {
           : 'text-muted-foreground hover:text-foreground'
       }`;
     return (
-      <div className='group/d2 relative my-4 overflow-hidden rounded-xl border border-border bg-background'>
+      <div className='group/d2 relative my-4 overflow-hidden rounded-xl border border-border bg-background first:mt-0 last:mb-0'>
         <div className='absolute right-2 top-2 z-10 flex items-center gap-0.5 rounded-lg border border-border/60 bg-background/70 p-0.5 opacity-0 shadow-xs backdrop-blur-xs transition-opacity focus-within:opacity-100 group-hover/d2:opacity-100'>
           <button
             onClick={() => setViewMode('diagram')}
@@ -232,7 +232,7 @@ const D2BlockComponent = ({ source }: D2BlockProps): ReactElement => {
 
   if (isRendering || isLikelyCompleteD2(source)) {
     return (
-      <div className='my-4 rounded-xl border border-border bg-background p-8'>
+      <div className='my-4 rounded-xl border border-border bg-background p-8 first:mt-0 last:mb-0'>
         <div className='flex items-center justify-center gap-2'>
           <div className='animate-spin h-4 w-4 border-2 border-blue-500 border-t-transparent rounded-full' />
           <p className='text-sm text-muted-foreground'>Rendering diagram...</p>

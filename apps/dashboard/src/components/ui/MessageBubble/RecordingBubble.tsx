@@ -73,7 +73,7 @@ export const RecordingBubble: React.FC<RecordingBubbleProps> = ({ message, callI
     // recording card in a message" looking identical everywhere instead of
     // maintaining a second, slightly-different design here.
     return (
-      <div className='flex w-full max-w-lg flex-col gap-1'>
+      <div className='flex w-full max-w-[560px] flex-col gap-1'>
         {messageContent && (
           <div className='jp-message-html whitespace-pre-wrap wrap-break-word text-sm leading-6 text-foreground'>
             <RenderMessageWithHTML message={messageContent} />
@@ -90,7 +90,7 @@ export const RecordingBubble: React.FC<RecordingBubbleProps> = ({ message, callI
 
   return (
     <div
-      className='flex w-full max-w-lg items-center gap-2.5 rounded-xl border border-border bg-card py-1 pl-3 pr-1'
+      className='flex w-full max-w-[560px] items-center gap-2.5 rounded-[10px] border border-border bg-background py-1 pl-3 pr-1'
       data-testid='recording-active-card'
     >
       <span className='relative flex size-2 shrink-0' aria-hidden='true'>

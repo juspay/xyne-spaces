@@ -38,18 +38,18 @@ export const TableNode: React.FC<TableNodeProps> = ({ node }) => {
     columnAlignments[colIndex] ?? 'left';
 
   return (
-    <div className='overflow-x-auto my-1' style={node.style as React.CSSProperties | undefined}>
-      <table
-        className='text-sm border-collapse'
-        style={{ width: 'auto', minWidth: '100%', tableLayout: 'auto' }}
-      >
+    <div
+      className='flow-artifact-wide my-1 w-full max-w-[720px] overflow-x-auto'
+      style={node.style as React.CSSProperties | undefined}
+    >
+      <table className='my-0 w-full min-w-full border-separate border-spacing-0 overflow-hidden rounded-xl border border-border text-[13px] [&_tbody_tr:hover_td]:bg-foreground/4 [&_tbody_tr:last-child_td]:border-b-0'>
         {headerRow && (
           <thead>
-            <tr className='border-b border-border bg-muted/40'>
+            <tr>
               {headerRow.map((cell, i) => (
                 <th
                   key={i}
-                  className='px-3 py-1.5 text-left font-semibold text-foreground whitespace-nowrap'
+                  className='whitespace-nowrap border-b border-border bg-muted px-4 py-2.5 text-left font-medium tracking-[0.2px] text-foreground/60'
                   style={{ textAlign: align(i) }}
                 >
                   <CellContent content={cell} />
@@ -60,11 +60,11 @@ export const TableNode: React.FC<TableNodeProps> = ({ node }) => {
         )}
         <tbody>
           {dataRows.map((row, ri) => (
-            <tr key={ri} className='border-b border-border last:border-0'>
+            <tr key={ri}>
               {row.map((cell, ci) => (
                 <td
                   key={ci}
-                  className='px-3 py-1.5 text-foreground whitespace-nowrap'
+                  className='whitespace-nowrap border-b border-border px-4 py-2.5 text-foreground/80'
                   style={{ textAlign: align(ci) }}
                 >
                   <CellContent content={cell} />

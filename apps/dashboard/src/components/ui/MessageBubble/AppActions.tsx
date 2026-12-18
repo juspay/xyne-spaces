@@ -2,6 +2,18 @@ import React, { useState } from 'react';
 import type { AppAction, ActionedItem } from '../../../utils/markdownAppActions';
 import { conversationService } from '../../../services/Chat/conversationService';
 import { toast } from 'sonner';
+import { CARD_PRIMARY_BUTTON } from '../../flowUI/nodes/cardPrimitives';
+
+const formatActionedAt = (value: string): string => {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleString(undefined, {
+    day: 'numeric',
+    month: 'short',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+};
 
 interface AppActionsProps {
   appActions: AppAction[];
@@ -39,25 +51,19 @@ export const AppActions: React.FC<AppActionsProps> = ({
   if (appActions.length === 0 && actioned.length === 0) return null;
 
   return (
-    <div className='mt-3 flex flex-wrap items-center gap-2'>
-      {/* Actioned items (read-only status) */}
+    <div className='mt-2 flex flex-wrap items-center gap-2'>
       {actioned.map(item => (
-        <span
-          key={item.actionId}
-          className='inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium opacity-60'
-          style={{
-            backgroundColor: `${item.color}20`,
-            color: item.color,
-          }}
-        >
-          {item.label}
-          <span className='text-muted-foreground'>
-            {new Date(item.actionedAt).toLocaleString()}
+        <span key={item.actionId} className='inline-flex items-center gap-2 text-xs'>
+          <span
+            className='rounded px-1.5 py-px font-medium leading-[18px]'
+            style={{ backgroundColor: `${item.color}1a`, color: item.color }}
+          >
+            {item.label}
           </span>
+          <span className='text-muted-foreground'>{formatActionedAt(item.actionedAt)}</span>
         </span>
       ))}
 
-      {/* Pending action buttons */}
       {appActions.map(action => {
         const isLoading = loadingAction === action.actionId;
 
@@ -69,8 +75,7 @@ export const AppActions: React.FC<AppActionsProps> = ({
             data-track-name='CLICK_APP_ACTION'
             data-track-metadata={JSON.stringify({ actionId: action.actionId })}
             disabled={isLoading || loadingAction !== null}
-            className='inline-flex items-center rounded-md px-3 py-1.5 text-xs font-medium text-primary-foreground transition hover:opacity-80 disabled:opacity-50 disabled:cursor-not-allowed'
-            style={{ backgroundColor: action.color }}
+            className={CARD_PRIMARY_BUTTON}
           >
             {isLoading ? 'Processing...' : action.label}
           </button>

@@ -458,6 +458,7 @@ const ChatListV4: React.FC<ChatListProps> = ({
   const parentRef = useRef<HTMLDivElement>(null);
   const messageListFocusRef = useRef<HTMLButtonElement>(null);
   const dateObserverRef = useRef<IntersectionObserver | null>(null);
+  const stickyDateRef = useRef<HTMLDivElement>(null);
   const visibleDatesRef = useRef<
     Map<Element, { timestamp: number; conversationId: string; rect: DOMRect }>
   >(new Map());
@@ -1780,10 +1781,27 @@ const ChatListV4: React.FC<ChatListProps> = ({
     setKeyboardSelectedMessageId(null);
   }, []);
 
+  const syncStickyDateVisibility = useCallback(() => {
+    const container = parentRef.current;
+    const sticky = stickyDateRef.current;
+    if (!container || !sticky) return;
+    const stripTop = container.getBoundingClientRect().top;
+    const stripBottom = stripTop + sticky.offsetHeight;
+    const isDividerInStrip = Array.from(
+      container.querySelectorAll<HTMLElement>('[data-date-divider="visible"]'),
+    ).some(divider => {
+      const rect = divider.getBoundingClientRect();
+      return rect.bottom > stripTop && rect.top < stripBottom;
+    });
+    sticky.style.opacity = isDividerInStrip ? '0' : '';
+  }, []);
+
   // ── onScroll (replaces Virtuoso rangeChanged + atTopStateChange + atBottomStateChange) ──
   const handleScroll = useCallback(() => {
     const el = parentRef.current;
     if (!el || combinedMessages.length === 0) return;
+
+    syncStickyDateVisibility();
 
     lifecycleRef.current.initialPositionSet = true;
     scheduleHeldTargetCheck();
@@ -1882,6 +1900,7 @@ const ChatListV4: React.FC<ChatListProps> = ({
     shouldUseCutoffQuery,
     inViewAnchor,
     scheduleHeldTargetCheck,
+    syncStickyDateVisibility,
     virtualizer,
   ]);
 
@@ -2013,7 +2032,10 @@ const ChatListV4: React.FC<ChatListProps> = ({
       {/* Sticky date pill overlay */}
       {/* Over discussion cards it covers the top one, and each card has its date. */}
       {stickyDate && isFirstItemScrolledOff && !discussionList && (
-        <div className='absolute top-0 left-0 right-0 z-10 pointer-events-none'>
+        <div
+          ref={stickyDateRef}
+          className='absolute top-0 left-0 right-0 z-10 pointer-events-none transition-opacity duration-150'
+        >
           <div className='relative flex justify-center py-2'>
             <DatePill dateText={stickyDate} />
           </div>
@@ -2108,6 +2130,7 @@ const ChatListV4: React.FC<ChatListProps> = ({
                   >
                     {showDatePill && (
                       <div
+                        data-date-divider={shouldHideInlineDatePill ? 'hidden' : 'visible'}
                         className={shouldHideInlineDatePill ? 'invisible' : 'block'}
                         aria-hidden={shouldHideInlineDatePill}
                       >

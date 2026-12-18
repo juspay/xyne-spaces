@@ -91,6 +91,21 @@ export const CardFooter: React.FC<{ children: React.ReactNode; className?: strin
   </div>
 );
 
+export const CARD_PRIMARY_BUTTON =
+  'inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-2 py-1.5 text-sm font-medium leading-[1.2] text-foreground transition-colors hover:bg-foreground/3 disabled:cursor-not-allowed disabled:opacity-60';
+
+export const CARD_SECONDARY_BUTTON =
+  'inline-flex items-center gap-1.5 rounded-lg border border-transparent px-2 py-1.5 text-sm font-medium leading-[1.2] text-muted-foreground transition-colors hover:bg-foreground/4 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60';
+
+export const CardActions: React.FC<{ children: React.ReactNode; className?: string }> = ({
+  children,
+  className,
+}) => (
+  <div className={cn('ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2', className)}>
+    {children}
+  </div>
+);
+
 export const CardFoldToggle: React.FC<{
   expanded: boolean;
   onToggle: () => void;
@@ -108,6 +123,29 @@ export const CardFoldToggle: React.FC<{
     {expanded ? 'Show less' : collapsedLabel}
     <ChevronDown
       size={14}
+      className={cn('shrink-0 transition-transform', expanded && 'rotate-180')}
+    />
+  </button>
+);
+
+export const CardFoldButton: React.FC<{
+  expanded: boolean;
+  onToggle: () => void;
+  label: string;
+  trackCategory: string;
+}> = ({ expanded, onToggle, label, trackCategory }) => (
+  <button
+    type='button'
+    onClick={onToggle}
+    aria-expanded={expanded}
+    aria-label={expanded ? `Hide ${label}` : `Show ${label}`}
+    title={expanded ? `Hide ${label}` : `Show ${label}`}
+    className='flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/4 hover:text-foreground focus:outline-hidden focus-visible:ring-2 focus-visible:ring-ring'
+    data-track-category={trackCategory}
+    data-track-name={expanded ? 'COLLAPSE_CARD' : 'EXPAND_CARD_INLINE'}
+  >
+    <ChevronDown
+      size={16}
       className={cn('shrink-0 transition-transform', expanded && 'rotate-180')}
     />
   </button>

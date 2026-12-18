@@ -56,9 +56,11 @@ const CODE_BLOCK_PREVIEW_MAX_HEIGHT = 20 * 20 + 16;
 const FencedCodeBlock = ({
   children,
   codeText,
+  language,
 }: {
   children: React.ReactNode;
   codeText: string;
+  language: string;
 }): React.ReactElement => {
   const [copied, setCopied] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
@@ -90,7 +92,28 @@ const FencedCodeBlock = ({
   useReportExpandedToMessage(collapsible && isExpanded);
 
   return (
-    <div className='xyne-code-block group/code-block relative my-3 max-w-full overflow-hidden rounded-[10px] border border-border bg-muted'>
+    <div className='xyne-code-block group/code-block my-3 max-w-[min(100%,720px)] overflow-hidden rounded-[10px] border border-border bg-background'>
+      <div className='flex h-8 items-center justify-between gap-2 border-b border-border bg-muted/50 pl-3 pr-1'>
+        <span className='truncate font-mono text-xs text-muted-foreground'>
+          {language || 'text'}
+        </span>
+        <button
+          type='button'
+          onClick={handleCopy}
+          className='flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-foreground/4 hover:text-foreground'
+          aria-label='Copy code snippet'
+          title='Copy code snippet'
+          data-track-category='MESSAGE'
+          data-track-name='COPY_CODE_SNIPPET'
+        >
+          {copied ? (
+            <CopyCopied size={14} className='text-status-success' />
+          ) : (
+            <CopyDefault size={14} />
+          )}
+          {copied ? 'Copied' : 'Copy'}
+        </button>
+      </div>
       <div
         className='relative overflow-hidden'
         style={
@@ -111,14 +134,15 @@ const FencedCodeBlock = ({
               isExpanded
                 ? undefined
                 : {
-                    backgroundImage: 'linear-gradient(to bottom, transparent, hsl(var(--muted)))',
+                    backgroundImage:
+                      'linear-gradient(to bottom, transparent, hsl(var(--background)))',
                   }
             }
           >
             <button
               type='button'
               onClick={() => setIsExpanded(prev => !prev)}
-              className='expand-toggle-pill pointer-events-auto flex items-center gap-1 rounded-full bg-background px-2.5 py-1.5 text-[13px] leading-none text-foreground transition-colors hover:bg-muted cursor-pointer'
+              className='expand-toggle-pill pointer-events-auto flex items-center gap-1 rounded-full border border-border bg-background px-2.5 py-1.5 text-[13px] leading-none text-foreground transition-colors hover:bg-muted cursor-pointer'
               data-track-category='MESSAGE'
               data-track-name='TOGGLE_CODE_BLOCK'
               data-track-metadata={JSON.stringify({ isExpanded, lineCount: lines })}
@@ -129,24 +153,6 @@ const FencedCodeBlock = ({
           </div>
         )}
       </div>
-
-      <button
-        type='button'
-        onClick={handleCopy}
-        className='absolute right-2 top-2 z-10 flex items-center rounded-md border border-border bg-background p-0.5 text-muted-foreground opacity-100 shadow-xs transition-opacity hover:text-foreground md:opacity-0 group-hover/code-block:opacity-100 focus-visible:opacity-100'
-        aria-label='Copy code snippet'
-        title='Copy code snippet'
-        data-track-category='MESSAGE'
-        data-track-name='COPY_CODE_SNIPPET'
-      >
-        <span className='flex items-center justify-center p-1'>
-          {copied ? (
-            <CopyCopied size={16} className='text-status-success' />
-          ) : (
-            <CopyDefault size={16} />
-          )}
-        </span>
-      </button>
       <span aria-live='polite' className='sr-only'>
         {copied ? 'Code snippet copied to clipboard' : ''}
       </span>
@@ -172,7 +178,7 @@ const CodeBlock = ({
 
   // ── Mermaid ──
   if (language === 'mermaid') {
-    return <MermaidBlock chart={codeString} messageId={messageId} />;
+    return <MermaidBlock chart={codeString} messageId={messageId} controlsOnHover flushEdges />;
   }
 
   if (language === 'filesystem') {
@@ -209,8 +215,8 @@ const CodeBlock = ({
 
   // ── Fenced code block ──
   return (
-    <FencedCodeBlock codeText={codeString}>
-      <pre className='bg-muted m-0 px-4 py-3 overflow-x-auto whitespace-pre-wrap wrap-break-word font-mono text-[0.875rem] leading-5 text-foreground'>
+    <FencedCodeBlock codeText={codeString} language={language ?? ''}>
+      <pre className='bg-background m-0 px-4 py-3 overflow-x-auto whitespace-pre-wrap wrap-break-word font-mono text-[0.875rem] leading-5 text-foreground'>
         <code className={className} style={{ color: 'inherit' }} {...props}>
           {children}
         </code>
@@ -254,7 +260,7 @@ export const createMarkdownComponents = (
   }: React.TableHTMLAttributes<HTMLTableElement> & {
     children?: React.ReactNode;
   }): React.ReactElement => (
-    <div className='overflow-x-auto max-w-full'>
+    <div className='overflow-x-auto max-w-[min(100%,720px)]'>
       <table {...props}>{children}</table>
     </div>
   ),
