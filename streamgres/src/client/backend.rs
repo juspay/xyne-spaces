@@ -41,13 +41,37 @@ pub struct Identity {
 #[derive(Debug)]
 pub enum TransformOutcome {
     /// One result per requested query: `{id, name, ast}` or
-    /// `{error, id, name, message?, details?}`.
-    Queries(Vec<Json>),
+    /// `{error, id, name, message?, details?}`; and `user`, who the
+    /// endpoint says is asking.
+    Queries { queries: Vec<Json>, user: Vouched },
     /// The endpoint could not answer at all.
     Failed {
         status: Option<u16>,
         message: String,
     },
+}
+
+/// Who the application server says a request's credentials belong to: the
+/// `userID` of its response. It is the only word on a connection's user
+/// the server trusts, since the endpoint is what checked the credentials.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Vouched {
+    /// The response carried no `userID`: the endpoint said nothing.
+    Silent,
+    /// The response's `userID`: a user, or `null` for a request it serves
+    /// without one.
+    User(Option<String>),
+}
+
+impl Vouched {
+    /// What a `QueryResponse` object says.
+    fn of(response: &serde_json::Map<String, Json>) -> Vouched {
+        match response.get("userID") {
+            Some(Json::String(user)) => Vouched::User(Some(user.clone())),
+            Some(Json::Null) => Vouched::User(None),
+            _ => Vouched::Silent,
+        }
+    }
 }
 
 /// The mutate endpoint's answer.
@@ -114,9 +138,10 @@ impl Backend {
                             if object.get("kind") == Some(&json!("QueryResponse")) =>
                         {
                             match object.get("queries") {
-                                Some(Json::Array(queries)) => {
-                                    TransformOutcome::Queries(queries.clone())
-                                }
+                                Some(Json::Array(queries)) => TransformOutcome::Queries {
+                                    queries: queries.clone(),
+                                    user: Vouched::of(&object),
+                                },
                                 _ => TransformOutcome::Failed {
                                     status: None,
                                     message: "QueryResponse without queries".to_owned(),
@@ -133,9 +158,10 @@ impl Backend {
                         },
                         Json::Array(items) if items.first() == Some(&json!("transformed")) => {
                             match items.get(1) {
-                                Some(Json::Array(queries)) => {
-                                    TransformOutcome::Queries(queries.clone())
-                                }
+                                Some(Json::Array(queries)) => TransformOutcome::Queries {
+                                    queries: queries.clone(),
+                                    user: Vouched::Silent,
+                                },
                                 _ => TransformOutcome::Failed {
                                     status: None,
                                     message: "transformed without queries".to_owned(),
@@ -153,7 +179,10 @@ impl Backend {
                                     .to_owned(),
                             }
                         }
-                        Json::Array(items) => TransformOutcome::Queries(items),
+                        Json::Array(items) => TransformOutcome::Queries {
+                            queries: items,
+                            user: Vouched::Silent,
+                        },
                         other => TransformOutcome::Failed {
                             status: None,
                             message: format!("unexpected query response: {other}"),
@@ -184,6 +213,16 @@ impl Backend {
                     };
                 }
             }
+        }
+    }
+
+    /// Ask the query endpoint whose credentials `identity` holds, with no
+    /// query to transform: the call a connection is checked by before it
+    /// is sent anything. `Err` is the endpoint refusing or not answering.
+    pub async fn vouch(&self, identity: &Identity) -> Result<Vouched, (Option<u16>, String)> {
+        match self.transform(identity, Vec::new()).await {
+            TransformOutcome::Queries { user, .. } => Ok(user),
+            TransformOutcome::Failed { status, message } => Err((status, message)),
         }
     }
 

@@ -30,12 +30,14 @@ pub const KIND: &str = "SchemaVersionNotSupported";
 /// times travel as epoch milliseconds, lists and maps as JSON.
 pub fn client_type(declared: &ValueType) -> &'static str {
     match declared {
-        ValueType::String => "string",
+        ValueType::String | ValueType::Time | ValueType::Bytes | ValueType::Raw => "string",
         ValueType::Int
         | ValueType::Float
         | ValueType::Date
         | ValueType::Datetime
-        | ValueType::Timestamp => "number",
+        | ValueType::Timestamp
+        | ValueType::Numeric
+        | ValueType::Day => "number",
         ValueType::Bool => "boolean",
         ValueType::Json | ValueType::List(_) | ValueType::Map(_, _) => "json",
     }
@@ -47,7 +49,7 @@ pub fn client_type(declared: &ValueType) -> &'static str {
 pub fn mismatches(catalog: &Catalog, schema: &ClientSchema) -> Vec<String> {
     let mut found = Vec::new();
     let mut tables: Vec<_> = schema.tables.iter().collect();
-    tables.sort_by(|(a, _), (b, _)| a.cmp(b));
+    tables.sort_by_key(|(name, _)| *name);
     for (name, spec) in tables {
         let Some(table) = catalog.table(name) else {
             found.push(format!(
@@ -57,7 +59,7 @@ pub fn mismatches(catalog: &Catalog, schema: &ClientSchema) -> Vec<String> {
             continue;
         };
         let mut columns: Vec<_> = spec.columns.iter().collect();
-        columns.sort_by(|(a, _), (b, _)| a.cmp(b));
+        columns.sort_by_key(|(name, _)| *name);
         for (column, declared) in columns {
             let Some(known) = table.column(column) else {
                 found.push(format!(

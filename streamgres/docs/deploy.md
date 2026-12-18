@@ -26,12 +26,18 @@ For a local first run, see the README's Quick start.
 docker build -f docker/server/Dockerfile -t streamgres .
 ```
 
-The image is a slim Debian image of about 125 MB:
-- It has one binary, `/app/server`, run as the unprivileged user `streamgres`
-  (uid 10001).
+The image runs on Google's distroless `cc-debian13` (built on
+`rust:1.89-trixie`). The runtime has no shell, no package manager and no
+coreutils:
+- It has one binary, `/app/server`, run as the unprivileged user `nonroot`
+  (uid 65532).
 - It listens on port 4848 and writes JSON log lines to stderr.
+- It has no Docker `HEALTHCHECK` (there is no curl to run one): probe
+  `/healthz` and `/readyz` over HTTP from the platform instead, which
+  answer 503 until the server is ready (section 6).
 - It needs no file system, except an optional writable directory for
-  `STREAMGRES_PLAN_FILE` (section 5).
+  `STREAMGRES_PLAN_FILE` (section 5), and a writable `/tmp` for heap
+  profiles when Pyroscope is on and the root file system is read-only.
 
 `.github/workflows/docker-publish.yml` publishes the image to the GitHub
 Container Registry as `ghcr.io/<owner>/streamgres`. It runs on pushes to the
@@ -80,10 +86,8 @@ branch name and the short commit SHA.
   directly to PostgreSQL for the logical feed and snapshot minting.
   Replication must not use the read pool.
 
-**The server writes nothing to the database it follows.** It reads rows and
-the replication stream. Its position in the stream comes from each commit and
-from the keepalives PostgreSQL sends anyway. So `STREAMGRES_PG_DSN` can point
-at:
+The change feed writes nothing to the database it follows. Its position comes
+from commits and PostgreSQL keepalives. `STREAMGRES_PG_DSN` can point at:
 - the primary,
 - a logical replica, or
 - a physical standby (PostgreSQL 16 or later, the first version that can do
@@ -101,34 +105,33 @@ limits concurrent reads sent toward PgBouncer; `STREAMGRES_READ_IDLE_CONNECTIONS
 limits how many Streamgres-to-PgBouncer client connections remain open while
 idle. PgBouncer's own pool settings control the PostgreSQL backend connections.
 
-### One-time setup
+### Startup setup
 
-1. **Create the publication** on the primary. The server checks for it at
-   startup and exits if it is missing:
-
-   ```sql
-   CREATE PUBLICATION xyne_sync_pub FOR ALL TABLES;  -- needs a superuser
-   ```
-
-   The name is set by `STREAMGRES_PUBLICATION`. The publication must include
-   your application's mutation-tracking tables (section 4).
-
-2. **Install the schema-change event trigger** on the primary. The server
-   refuses to start without it:
-
-   ```bash
-   psql "$DATABASE_URL" < scripts/sql/ddl-triggers.sql
-   ```
-
-   The checked-in stack is for app `xyne`, shard 0 and publication
-   `xyne_sync_pub`. For another app, shard or publication, generate the
-   stack with `trigger_stack_sql` in `src/client/ddl_triggers.rs`.
-
-   This creates the event trigger `<app>_ddl_end_<shard>`. During every
-   migration, inside the migration's own transaction, it records the published
-   schema before and after into the WAL. The server therefore sees each schema
-   change at its commit, on any topology. Use the same app id and shard you set
-   in `STREAMGRES_APP_ID` and `STREAMGRES_SHARD`.
+`STREAMGRES_MASTER_PG_DSN` connects to the writable primary. On first startup,
+Streamgres creates the `<app>_<shard>` mutation schema, publication, DDL
+functions, and event triggers. Existing objects are validated without
+replacement; mismatches stop startup. That includes DDL functions installed by
+another Streamgres version: after an upgrade that changes them, run `server
+print-ddl-triggers` on the primary before the new version starts. A missing publication is created as
+`FOR TABLES IN SCHEMA` the `STREAMGRES_SCHEMAS` schemas, with
+`publish_via_partition_root = true`. An existing one may have any shape:
+`FOR ALL TABLES`, schemas, tables listed one by one, or a mix. Startup
+requires only that it publishes inserts, updates, deletes and truncates, sets
+`publish_via_partition_root = true`, and sends every column of a served table
+with no row filter (a column list must name every column but generated ones);
+otherwise it stops, before changing anything, and says what to fix. The server confirms mutations by following
+`<app>_<shard>.clients` and `<app>_<shard>.mutations`, which setup creates, so
+setup adds them to the publication when it lacks them. Change an existing publication with `ALTER
+PUBLICATION`: the DDL triggers do not hear `DROP` or `CREATE PUBLICATION`, so
+recreating it leaves the stored schema snapshot stale, and startup refuses
+until `server print-ddl-triggers` is run again. The master role must be a PostgreSQL
+superuser to create the publication and event triggers. `server
+print-ddl-triggers` prints the trigger SQL setup installs for the configured
+app, shard and publication, for installing or replacing it by hand. Choose
+`STREAMGRES_PUBLICATION` and `STREAMGRES_SCHEMAS` for the publication scope.
+Trigger names and the WAL message prefix come from `STREAMGRES_APP_ID` and
+`STREAMGRES_SHARD`; the triggers record the published schema before and after
+DDL in that transaction's WAL.
 
 ### Replication slots
 
@@ -170,8 +173,27 @@ idle. PgBouncer's own pool settings control the PostgreSQL backend connections.
 
 ### What is served
 
-- Tables without a primary key are skipped. So are columns of types the wire
-  format cannot carry (`bytea`). The startup log lists both.
+- A table is served when it is in a `STREAMGRES_SCHEMAS` schema **and** the
+  publication streams it. A table it does not stream would be read once and
+  never updated, so it is left out with a startup warning. That covers
+  unlogged tables, which PostgreSQL never publishes.
+- Partitioned tables are served through their root: the publication sets
+  `publish_via_partition_root = true`, and the partitions themselves are not
+  served.
+- Generated columns are left out with a warning: PostgreSQL does not send
+  them in the change feed.
+- A served table that the publication streams with a row filter, or with a
+  column list that leaves out a column, stops startup: its rows or columns
+  could not be kept up to date. A list naming every column is fine.
+- Tables without a primary key are skipped with a startup warning, and so are
+  tables whose key has a column of a type the engine cannot key by. Columns of
+  types the engine does not interpret are carried as raw bytes.
+- Clients name a table bare in `public` (`tickets`) and as `schema.table`
+  elsewhere (`billing.invoices`). When the schema or table name contains a
+  `.` or `"`, both parts are double-quoted as in SQL: `public."a.b"` is
+  named `"public"."a.b"`, and table `x` of schema `a.b` is `"a.b"."x"`. No
+  two tables share a name, so `public."a.b"` and table `b` of schema `a`
+  (named `a.b`) are both served.
 - Tables with large TOASTed columns need `REPLICA IDENTITY FULL`.
 
 ### Schema changes
@@ -190,6 +212,16 @@ changing a type or key, and adding a column with an expression default such as
 `now()`. Once restarted, the server loads the schema as it then is, and every
 client starts over. Plan those migrations as a restart.
 
+**A publication change that would leave served tables stale also stops the
+server**: turning off one of its change types or
+`publish_via_partition_root`, adding a row filter to a served table, or
+leaving one of its columns out. A column is left out by narrowing a table's
+column list, by adding a table with a list that leaves one out, or by adding a
+column to a table whose list does not name it, so with a column list,
+`ALTER TABLE ... ADD COLUMN` also needs the column added to the list. The
+log line says how to restore it; until then, startup refuses the publication
+for the same reason. Changes to other publications are ignored.
+
 A client whose schema names a table or column the database does not have yet
 is refused with `SchemaVersionNotSupported`. Migrate the database before
 shipping a frontend that needs the change.
@@ -198,6 +230,18 @@ shipping a frontend that needs the change.
 
 The server sends the client's requests to your application server:
 
+- **Who a connection is.** Before a connection is sent anything, the server
+  posts an empty transform (`["transform", []]`) to `STREAMGRES_QUERY_URL`
+  with the connection's token and cookies. Your endpoint must answer with a
+  `QueryResponse` carrying `userID`: the user those credentials belong to,
+  or `null` when it serves the request without one. With Zero's server
+  helpers this is `handleQueryRequest({handler, schema, request, userID})`;
+  the older `handleQueryRequest(handler, schema, request)` returns no
+  `userID` and every connection is then refused. The connection is refused
+  with `Unauthorized` unless that `userID` is the one the client connected
+  with, and a client group belongs to the user of its first connection: no
+  other user's connection can join it. The check is made once, when the
+  connection opens.
 - **Queries.** A client asks for queries by name and arguments. The server
   posts them to `STREAMGRES_QUERY_URL`, forwarding the connection's cookies
   unless `STREAMGRES_FORWARD_COOKIES=false`, and receives query ASTs back.
@@ -225,6 +269,7 @@ directory is read first, and variables already set take precedence.
 | variable | meaning |
 |---|---|
 | `STREAMGRES_PG_DSN` | direct PostgreSQL endpoint for catalog, feed and snapshot minting (section 3) |
+| `STREAMGRES_MASTER_PG_DSN` | writable primary used during startup setup |
 | `STREAMGRES_QUERY_URL` | the application server's query endpoint |
 | `STREAMGRES_MUTATE_URL` | the application server's mutate endpoint |
 
@@ -239,7 +284,7 @@ depend on what the defaults happen to be:
 | variable | example | meaning |
 |---|---|---|
 | `STREAMGRES_BASE_PATH` | `/sync` | URL path prefix clients connect under. A client's server URL ends in it |
-| `STREAMGRES_APP_ID` | `xyne` | app id. With the shard, it names the `<app>_<shard>` schema of the mutation tables, the event trigger and its message prefix |
+| `STREAMGRES_APP_ID` | `zero` | app id: lowercase letters, digits and `_`, as in Zero. With the shard, it names the `<app>_<shard>` schema of the mutation tables, the event trigger and its message prefix |
 | `STREAMGRES_SHARD` | `0` | shard number |
 
 ### Recommended for production
@@ -261,10 +306,8 @@ depend on what the defaults happen to be:
 | variable | default | meaning |
 |---|---|---|
 | `STREAMGRES_ADDR` | `0.0.0.0:4848` | listen address |
-| `STREAMGRES_SCHEMAS` | `public,<app>_<shard>` | schemas whose tables are served |
+| `STREAMGRES_SCHEMAS` | `public,<app>_<shard>` | schemas whose published tables are served |
 | `STREAMGRES_PUBLICATION` | `xyne_sync_pub` | the publication the change feed streams |
-| `STREAMGRES_DDL_TRIGGER` | `<app>_ddl_end_<shard>` | the schema-change event trigger the server requires |
-| `STREAMGRES_DDL_PREFIX` | `<app>/<shard>/ddl` | the prefix of that trigger's messages |
 | `STREAMGRES_FORWARD_COOKIES` | `true` | forward the connection's cookies to the application server |
 | `STREAMGRES_SNAPSHOT_ROTATION_MS` | `1000` | how often a fresh read snapshot is created |
 | `STREAMGRES_SLOT_CLEANUP_AGE_MS` | `0` (off) | at startup, drop inactive slots of ended processes older than this (PostgreSQL 17+) |
@@ -292,9 +335,7 @@ depend on what the defaults happen to be:
   - the WebSocket at `<base path>/sync/v51/connect`
   - `/health`, `/metrics` and `/stats`
 
-  Keep `/metrics` and `/stats` private. When enabled, both require
-  `Authorization: Bearer <STREAMGRES_ADMIN_TOKEN>`, and refuse every request
-  if no token is set.
+  Keep `/metrics` and `/stats` private.
 - **Health.** `GET /health` (also `/healthz`, `/readyz`, and each of them
   under the base path) returns `503` until the server is ready. That means
   the change feed has passed the first read snapshot, and the warm start, if

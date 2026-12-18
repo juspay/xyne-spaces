@@ -6,6 +6,8 @@
 //! (to route writes), neither of which text allows. The SQL parser
 //! (`crate::parser`) produces these types from query text.
 
+use std::sync::Arc;
+
 use super::frame::{DataFrameKey, DataFrameRow};
 use super::schema::{ColumnName, TableName};
 use super::value::Value;
@@ -31,9 +33,35 @@ use super::value::Value;
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SingleTableReadQuery {
     pub table: TableName,
-    pub filter: Where,
+    /// Shared so cloning a query or building its [`QueryShape`] is a
+    /// reference bump rather than a deep copy of the filter tree.
+    pub filter: Arc<Where>,
     pub order_by: Vec<OrderBy>,
     pub limit: u32,
+}
+
+/// The shape of a read query: everything that identifies *which rows* it
+/// wants, excluding the `LIMIT` cap.  Two queries with the same shape
+/// select the same rows in the same order; only how many are kept differs.
+///
+/// Used to find a donor subscription that can serve a smaller-limit
+/// registration without a storage read.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct QueryShape {
+    pub table: TableName,
+    pub filter: Arc<Where>,
+    pub order_by: Vec<OrderBy>,
+}
+
+impl SingleTableReadQuery {
+    /// The query's shape, excluding `limit`.
+    pub fn shape(&self) -> QueryShape {
+        QueryShape {
+            table: self.table.clone(),
+            filter: Arc::clone(&self.filter),
+            order_by: self.order_by.clone(),
+        }
+    }
 }
 
 /// The engine's handle for one registered subscription: a `u64` handed out
@@ -679,7 +707,7 @@ impl SingleTableReadQuery {
     ) -> Self {
         SingleTableReadQuery {
             table: table.into(),
-            filter,
+            filter: Arc::new(filter),
             order_by: order_by.into(),
             limit,
         }
