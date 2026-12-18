@@ -8,7 +8,9 @@
  *
  * A run's token also lists the stored provider credentials its model calls may use (`creds`,
  * provider-credential-vault.ts) and which platform key its platform model calls use (`plat`):
- * the data plane has the vault open only those.
+ * the data plane has the vault open only those. A run in a workspace names it (`ws`): the one
+ * start-run looked up for the run (getWorkspaceIdForUser, the agentConfig's workspaceId), so the
+ * vault seals an environment's sandbox keys only for a run in that environment's workspace.
  */
 
 import { randomUUID } from "node:crypto";
@@ -42,6 +44,8 @@ interface EncryptionScope {
   creds?: CredentialScope[] | undefined;
   /** The run's platform model calls use the platform's automation key. */
   automation?: boolean | undefined;
+  /** The run's workspace, as start-run looked it up for the run; left out when it has none. */
+  workspaceId?: string | undefined;
 }
 
 export function mintEncryptionScopeToken(scope: EncryptionScope): string {
@@ -64,6 +68,7 @@ export function mintEncryptionScopeToken(scope: EncryptionScope): string {
     ops: [...new Set(scope.ops)],
     ...(scope.creds?.length ? { creds: scope.creds.map(credentialClaim) } : {}),
     ...(scope.automation ? { plat: "automation" } : {}),
+    ...(scope.workspaceId ? { ws: scope.workspaceId } : {}),
   });
 }
 
