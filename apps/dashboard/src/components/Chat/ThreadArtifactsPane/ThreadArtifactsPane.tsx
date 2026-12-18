@@ -115,23 +115,25 @@ const ThreadArtifactsPane = ({
     <div
       ref={containerRef}
       data-component='ThreadArtifactsPane'
-      className='h-full w-full bg-background'
+      className='h-full w-full overflow-hidden bg-background'
     >
-      <Suspense fallback={<DelayedSpinner className='flex h-full items-center justify-center' />}>
-        <SharedWorkspacePanel
-          panelKey={paneKey}
-          conversationId={conversationId}
-          channelId={channelId}
-          openRequest={openRequest}
-          linkRequest={linkRequest}
-          onLinkRequestHandled={handleLinkRequestHandled}
-          fileRequest={fileRequest}
-          onFileRequestHandled={handleFileRequestHandled}
-          commandRequests={panelCommands}
-          onCommandsHandled={handleCommandsHandled}
-          onCollapse={onCollapse}
-        />
-      </Suspense>
+      <div className='h-full w-full animate-in fade-in-0 slide-in-from-right-3 duration-200 ease-out motion-reduce:animate-none'>
+        <Suspense fallback={<DelayedSpinner className='flex h-full items-center justify-center' />}>
+          <SharedWorkspacePanel
+            panelKey={paneKey}
+            conversationId={conversationId}
+            channelId={channelId}
+            openRequest={openRequest}
+            linkRequest={linkRequest}
+            onLinkRequestHandled={handleLinkRequestHandled}
+            fileRequest={fileRequest}
+            onFileRequestHandled={handleFileRequestHandled}
+            commandRequests={panelCommands}
+            onCommandsHandled={handleCommandsHandled}
+            onCollapse={onCollapse}
+          />
+        </Suspense>
+      </div>
     </div>
   );
 };
