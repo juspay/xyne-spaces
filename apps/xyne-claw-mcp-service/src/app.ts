@@ -146,24 +146,31 @@ function parseConnector(v: unknown, caller: string | undefined): ConnectorSpec |
 
 const nat = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0;
 const strings = (v: unknown): v is Record<string, string> => isRecord(v) && Object.values(v).every((s) => typeof s === "string");
+/** Claw user calls as the data plane sealed them, by record entry (`bodies <k>`, `gets <key>`, `download GET <url>`). */
 const sealedOk = (v: unknown): v is SpacesCall["sealed"] =>
   isRecord(v) &&
-  Object.entries(v).every(([k, e]) => /^(0|[1-9]\d{0,8})$/.test(k) && isRecord(e) && typeof e["digest"] === "string" && typeof e["envelope"] === "string");
+  Object.entries(v).every(
+    ([id, e]) =>
+      /^(bodies (0|[1-9]\d{0,8})|(gets|download) GET \S+)$/.test(id) &&
+      isRecord(e) &&
+      typeof e["digest"] === "string" &&
+      typeof e["door"] === "string" &&
+      (e["body"] === undefined || typeof e["body"] === "string"),
+  );
 const recorded = (e: unknown): e is Record<string, unknown> => isRecord(e) && nat(e["status"]) && "answer" in e;
 const HOST_OPS = new Set<string>([...SPACES_HOST_OPS, "clock"]);
 
 /** The data plane's call record for a Spaces call round; null when any field is off. */
 function parseSpaces(v: unknown): SpacesCall | null {
   if (!isRecord(v) || !isRecord(v["record"])) return null;
-  const { round, lane, doorEnvelope, opened, sealed } = v;
+  const { round, lane, opened, sealed } = v;
   const { gets, bodies, host } = v["record"];
   if (!nat(round) || round < 1 || typeof lane !== "string" || parseLane(lane) === undefined) return null;
-  if (doorEnvelope !== undefined && (typeof doorEnvelope !== "string" || !doorEnvelope)) return null;
   if (!strings(opened) || !sealedOk(sealed)) return null;
   if (!Array.isArray(gets) || !gets.every((e) => recorded(e) && typeof e["key"] === "string" && e["key"].startsWith("GET "))) return null;
   if (!Array.isArray(bodies) || !bodies.every((e) => recorded(e) && nat(e["k"]) && typeof e["method"] === "string" && typeof e["path"] === "string" && typeof e["digest"] === "string")) return null;
   if (!Array.isArray(host) || !host.every((e) => recorded(e) && nat(e["k"]) && HOST_OPS.has(e["op"] as string))) return null;
-  return { round, lane, ...(doorEnvelope ? { doorEnvelope } : {}), opened, sealed, record: { gets, bodies, host } as SpacesCallRecord };
+  return { round, lane, opened, sealed, record: { gets, bodies, host } as SpacesCallRecord };
 }
 
 /** The Grafana Explore / Bitbucket PR link for an upstream call, from the connection's URL. */
