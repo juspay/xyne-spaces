@@ -2,11 +2,11 @@ const findByExternalId = jest.fn();
 const claimAgentDispatch = jest.fn();
 const credentialsForAgent = jest.fn();
 const credentialsForVoiceAgent = jest.fn();
-const credentialsForAudioPool = jest.fn();
 const agentDispatchRole = jest.fn();
 const sealKeyForAgent = jest.fn();
 const sealCallStorageKey = jest.fn();
-const sealEvent = jest.fn();
+const openTranscriptionSession = jest.fn();
+const isServiceKeyedForJoin = jest.fn();
 const mockConfig = { internal: { transcriptSealingEnabled: false, transitProxyEgressKeyVersion: 3 } };
 const updateCall = jest.fn();
 const findHeadMessageByCallId = jest.fn();
@@ -25,12 +25,12 @@ jest.mock('@/utils/channelDefaultBoard', () => ({ resolveChannelDefaultBoard: je
 jest.mock('@/services/redisService', () => ({ redisService: { claimAgentDispatch, agentDispatchRole } }));
 jest.mock('@/queues/warmUserRegistryQueue', () => ({ computeSttHintNames: jest.fn(), STT_HINT_NAMES_REDIS_KEY: 'k' }));
 jest.mock('@/services/callEncryptionService', () => ({
-  callEncryptionService: { credentialsForAgent, credentialsForVoiceAgent, credentialsForAudioPool, sealKeyForAgent, isUsableAgentPublicKey: () => true },
+  callEncryptionService: { credentialsForAgent, credentialsForVoiceAgent, sealKeyForAgent, isServiceKeyedForJoin, isUsableAgentPublicKey: () => true },
 }));
 jest.mock('@/bypassAcl/callServices', () => ({ pinCallEncryptionKeyVersion: jest.fn() }));
 jest.mock('./ticketController', () => ({ TicketController: jest.fn() }));
 jest.mock('@/config/env', () => ({ config: mockConfig }));
-jest.mock('@/services/encryption', () => ({ getEncryptionProvider: () => ({ sealCallStorageKey, sealEvent }) }));
+jest.mock('@/services/encryption', () => ({ getEncryptionProvider: () => ({ sealCallStorageKey, openTranscriptionSession }) }));
 // @xyne/shared ships ESM that jest's transform ignores — stub the enums used.
 jest.mock('@xyne/shared', () => ({
   CallStatus: { PENDING: 'PENDING', SCHEDULED: 'SCHEDULED', ACTIVE: 'ACTIVE', IN_PROGRESS: 'IN_PROGRESS', ENDED: 'ENDED' },
@@ -142,28 +142,42 @@ describe('POST /transcriptionAgent/:callId/session with TRANSCRIPT_SEALING_ENABL
     expect(res).toEqual({ status: 200, body: { success: true, encrypted: true, encryptedKey: 'ENC:v1|tk-9|xyz' } });
   });
 
-  it("gives the audio pool both keys on its own pinned key (role audio), never the agent's", async () => {
-    sealCallStorageKey.mockResolvedValue(transcriptKey);
-    credentialsForAudioPool.mockResolvedValue({ encryptedKey: 'ENC:v1|tk-4|pool' });
-    sealEvent.mockResolvedValue({ sealed: 'ENC:v1|tk-4|stt' });
-    const res = await session({ ...body, keyRole: 'audio' });
-    expect(sealCallStorageKey).toHaveBeenCalledWith({ workspaceId: 'ws-1', callId: 'room-1', proxyClient: { role: 'audio', version: 2 } });
-    expect(credentialsForAudioPool).toHaveBeenCalledWith(expect.anything(), expect.any(Function), 2);
-    expect(credentialsForAgent).not.toHaveBeenCalled();
-    expect(sealEvent).toHaveBeenCalledWith({ proxyClient: { role: 'egress', version: 3 }, body: '', target: { type: 'stt', callId: 'room-1', audioKeyVersion: 2 } });
-    expect(res).toEqual({ status: 200, body: { success: true, encrypted: true, encryptedKey: 'ENC:v1|tk-4|pool', transcriptKey: relayed, sttTarget: 'ENC:v1|tk-4|stt' } });
-  });
+  describe('for the call agent of the split pipeline (keyRole media)', () => {
+    const split = { mediaKey: 'ENC:v1|tk-4|m', sttTarget: 'ENC:v1|tk-4|s', grant: '4.g' };
+    const ask = { publicKey: 'pk', dispatchId: 'd-1', keyRole: 'media' };
+    beforeEach(() => {
+      isServiceKeyedForJoin.mockResolvedValue(true);
+      openTranscriptionSession.mockResolvedValue(split);
+    });
 
-  it('keeps a voice-agent dispatch on its own role whatever keyRole says', async () => {
-    agentDispatchRole.mockResolvedValue('voice-agent');
-    credentialsForVoiceAgent.mockResolvedValue({ encryptedKey: 'ENC:v1|tk-9|xyz' });
-    await session({ ...body, keyRole: 'audio' });
-    expect(credentialsForAudioPool).not.toHaveBeenCalled();
-    expect(sealCallStorageKey).not.toHaveBeenCalled();
-  });
+    it('relays what the other services open, and no key of the agent', async () => {
+      expect(await session(ask)).toEqual({ status: 200, body: { success: true, ...split } });
+      expect(openTranscriptionSession).toHaveBeenCalledWith({ workspaceId: 'ws-1', callId: 'room-1', proxyClient: { role: 'egress', version: 3 } });
+      expect(credentialsForAgent).not.toHaveBeenCalled();
+      expect(sealCallStorageKey).not.toHaveBeenCalled();
+    });
 
-  it('refuses a key role it does not know', async () => {
-    expect((await session({ ...body, keyRole: 'egress' })).status).toBe(400);
+    it('refuses a call the encryption service does not key, and one whose transcript is not sealed', async () => {
+      isServiceKeyedForJoin.mockResolvedValue(false);
+      expect((await session(ask)).status).toBe(409);
+      isServiceKeyedForJoin.mockResolvedValue(true);
+      mockConfig.internal.transcriptSealingEnabled = false;
+      expect((await session(ask)).status).toBe(409);
+      expect(openTranscriptionSession).not.toHaveBeenCalled();
+    });
+
+    it('can be retried while the encryption service is down', async () => {
+      openTranscriptionSession.mockRejectedValue(new Error('down'));
+      expect((await session(ask)).status).toBe(503);
+    });
+
+    it('leaves a voice agent its own role, and refuses a role it does not know', async () => {
+      agentDispatchRole.mockResolvedValue('voice-agent');
+      credentialsForVoiceAgent.mockResolvedValue({ encryptedKey: 'ENC:v1|tk-9|xyz' });
+      expect((await session(ask)).body).toMatchObject({ encryptedKey: 'ENC:v1|tk-9|xyz' });
+      expect(openTranscriptionSession).not.toHaveBeenCalled();
+      expect((await session({ ...ask, keyRole: 'egress' })).status).toBe(400);
+    });
   });
 
   it('sends no transcript key with the flag off', async () => {

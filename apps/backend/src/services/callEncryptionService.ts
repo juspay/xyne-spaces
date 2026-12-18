@@ -57,7 +57,6 @@ type KeyedCall = Pick<DbCall, 'id' | 'externalId' | 'metadata' | 'status' | 'wor
 type KeyRecipient =
   | { authToken: string | undefined }
   | { agentKeyVersion: number | undefined }
-  | { audioKeyVersion: number | undefined }
   | { voiceAgentKeyVersion: number | undefined }
   | { meetBotKeyVersion: number | undefined };
 
@@ -65,10 +64,6 @@ const transitCallerOf = (recipient: KeyRecipient): TransitCaller => {
   if ('agentKeyVersion' in recipient) {
     if (recipient.agentKeyVersion === undefined) throw new Error('The agent has no transit key for a service-issued call key');
     return { proxyClient: { role: 'transcription', version: recipient.agentKeyVersion } };
-  }
-  if ('audioKeyVersion' in recipient) {
-    if (recipient.audioKeyVersion === undefined) throw new Error('The audio pool has no transit key for a service-issued call key');
-    return { proxyClient: { role: 'audio', version: recipient.audioKeyVersion } };
   }
   if ('voiceAgentKeyVersion' in recipient) {
     if (recipient.voiceAgentKeyVersion === undefined) throw new Error('The voice agent has no transit key for a service-issued call key');
@@ -244,20 +239,6 @@ class CallEncryptionService {
   }
 
   /**
-   * Same, for the audio pool (apps/audio-pool), which transcribes what a keyless call-receiver
-   * forwards: a service-issued key comes back encrypted to its own pinned key (role `audio`), a
-   * derived one in clear for the caller to seal to the pool's key.
-   */
-  async credentialsForAudioPool(
-    call: KeyedCall,
-    pinKeyVersion: (callId: string, keyVersion: number) => Promise<number | null>,
-    audioKeyVersion: number | undefined,
-  ): Promise<CallEncryptionCredentials | undefined> {
-    const keyVersion = await this.keyVersionForJoin(call, pinKeyVersion);
-    return keyVersion === undefined ? undefined : this.credentials(call, keyVersion, { audioKeyVersion });
-  }
-
-  /**
    * Same, for the voice agent (Xyne Colleague): a service-issued key comes back encrypted to its
    * own pinned key (role `voice-agent`, never the transcription agent's), a derived one in clear
    * for the caller to seal to the agent's one-time key.
@@ -283,6 +264,17 @@ class CallEncryptionService {
   ): Promise<CallEncryptionCredentials | undefined> {
     const keyVersion = await this.keyVersionForJoin(call, pinKeyVersion);
     return keyVersion === undefined ? undefined : this.credentials(call, keyVersion, { meetBotKeyVersion });
+  }
+
+  /**
+   * Whether the encryption service keys this call, settling it as a first join does. Only then can
+   * it open the call for the split transcription pipeline: it does not know keys the backend derives.
+   */
+  async isServiceKeyedForJoin(
+    call: KeyedCall,
+    pinKeyVersion: (callId: string, keyVersion: number) => Promise<number | null>,
+  ): Promise<boolean> {
+    return (await this.keyVersionForJoin(call, pinKeyVersion)) === SERVICE_KEY_VERSION;
   }
 
   private async keyVersionForJoin(
@@ -398,7 +390,7 @@ class CallEncryptionService {
       return { encryptedKey: body.encryptedKey };
     } catch (error) {
       // An encrypted call with no usable key would leave every client in silence; fail loudly.
-      logger.error(`[${roomName}] e2ee_key_unavailable | key_version=${keyVersion}, recipient=${'agentKeyVersion' in recipient ? 'agent' : 'audioKeyVersion' in recipient ? 'audio' : 'voiceAgentKeyVersion' in recipient ? 'voice-agent' : 'meetBotKeyVersion' in recipient ? 'meet-bot' : recipient.authToken ? 'user' : 'none'}`, error);
+      logger.error(`[${roomName}] e2ee_key_unavailable | key_version=${keyVersion}, recipient=${'agentKeyVersion' in recipient ? 'agent' : 'voiceAgentKeyVersion' in recipient ? 'voice-agent' : 'meetBotKeyVersion' in recipient ? 'meet-bot' : recipient.authToken ? 'user' : 'none'}`, error);
       throw error;
     }
   }

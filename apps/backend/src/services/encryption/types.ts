@@ -158,6 +158,27 @@ export type SealCallStorageKeyInput = {
 };
 
 /**
+ * What the split transcription pipeline gets for a call. The call agent (apps/call-agent-backend)
+ * carries all three and can open none.
+ */
+export type TranscriptionSession = {
+  /** The call key, for the media service's pinned key (PROXY_MEDIA_CLIENT_KEYS). */
+  mediaKey: string;
+  /** `STT_TARGET`, sealed for the egress proxy and this call. */
+  sttTarget: string;
+  /** The call's keys, which the encryption service takes back with each caption and transcript. */
+  grant: string;
+};
+
+export type OpenTranscriptionSessionInput = {
+  workspaceId: string;
+  /** The call's room name (externalId), as for the `CALL` key. */
+  callId: string;
+  /** The egress proxy, which has the speech transcribed. */
+  proxyClient: { role: 'egress'; version: number };
+};
+
+/**
  * A call recording's storage key for one of its two pinned clients: the recorder (egress),
  * which encrypts what it uploads, and the stitch worker, which reads it back. `grant` opens
  * only with that client's pinned key (derived with the proxy lane's server key `keyVersion`).
@@ -186,11 +207,6 @@ export type SealEventTarget =
    * egress proxy encrypts every string of the answer for this lane.
    */
   | { type: 'ai-call'; path: string; baseUrl?: string; apiKey?: string; timeoutSecs?: number }
-  /**
-   * A call's speech to text: the encryption service's `STT_TARGET` (Google), for the audio pool's
-   * key `audioKeyVersion`, which sends it to the egress proxy with each utterance.
-   */
-  | { type: 'stt'; callId: string; audioKeyVersion: number }
   /** A desk mailbox's Gmail, People or OAuth token call, POST by default; a GET's or a token's answer is encrypted for this lane. */
   | { type: 'gmail'; path: string; authorization?: string; method?: 'GET'; encryptReply?: boolean }
   /**
@@ -322,15 +338,14 @@ export type TransitCaller = {
   /**
    * A pinned client: the ingress or egress proxy (Xyne Apps traffic), the Xyne egress recording
    * a call (PROXY_RECORDING_CLIENT_KEYS), the transcription agent (PROXY_TRANSCRIPTION_CLIENT_KEYS),
-   * the voice agent, Xyne Colleague (PROXY_VOICE_AGENT_CLIENT_KEYS), the audio pool that turns a
-   * call-receiver's still-encrypted audio into the transcript (PROXY_AUDIO_CLIENT_KEYS), Claw's data plane for a
+   * the voice agent, Xyne Colleague (PROXY_VOICE_AGENT_CLIENT_KEYS), Claw's data plane for a
    * Claw agent's token that asks (claw/agentApps.ts), or the Vespa encryption gateway as the
    * recipient of index documents (PROXY_VESPA_GATEWAY_CLIENT_KEYS; `transformResponse`, and
    * `transformRequest` with operation vespaGateway.twins for the twins it seals back).
    * The encryption service then uses its apps server keys and the key pinned for this role and
    * version, and refuses an `authToken` alongside it.
    */
-  proxyClient?: { role: 'ingress' | 'egress' | 'recording' | 'transcription' | 'audio' | 'voice-agent' | 'meet-bot' | 'claw' | 'vespa-gateway'; version: number };
+  proxyClient?: { role: 'ingress' | 'egress' | 'recording' | 'transcription' | 'voice-agent' | 'meet-bot' | 'claw' | 'vespa-gateway'; version: number };
   authToken?: string;
   /**
    * Accept `authToken` past its expiry (signature still checked): a websocket's handshake
@@ -632,6 +647,8 @@ export interface EncryptionProvider {
    * neither the key nor the transcript.
    */
   sealCallStorageKey(input: SealCallStorageKeyInput): Promise<CallStorageKey>;
+  /** Opens a call for the split transcription pipeline. */
+  openTranscriptionSession(input: OpenTranscriptionSessionInput): Promise<TranscriptionSession>;
   /**
    * A call recording's storage key for its recorder or stitch worker: one key per recording
    * under the workspace's storage key, created by the recorder's first request. The backend

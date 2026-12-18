@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { CallStatus, CallType } from '@xyne/shared';
 import { z } from 'zod';
 import { DatabaseClient } from '@/database/client';
+import type { DbCall } from '@/database/db';
 import { repositories } from '@/database/repositories';
 import { answerTranscriptionAgentInCallWorkspace, type TranscriptionAgentRequest } from '@/bypassAcl/workspace/transcriptionAgent';
 import { logger } from '@/utils/logger';
@@ -40,11 +41,10 @@ const callSessionBodySchema = z.object({
   /** Version of the agent's transit key pinned in the encryption service; absent when it has none. */
   transitKeyVersion: z.number().int().min(1).optional(),
   /**
-   * `audio`: the audio pool asks for a call-receiver's dispatch (apps/call-receiver joins the room
-   * without the key and forwards the encrypted audio to the pool). The keys then come encrypted to
-   * the pool's own pinned key (role `audio`), which only the pool holds.
+   * `media`: the call agent of the split pipeline (apps/call-agent-backend) asks. It gets no key of
+   * its own, only what the media service, the egress proxy and the encryption service open.
    */
-  keyRole: z.literal('audio').optional(),
+  keyRole: z.literal('media').optional(),
 });
 
 /**
@@ -196,8 +196,9 @@ class TranscriptionAgentController {
 
       // Xyne Colleague's dispatches get the call key on its own pinned key (role voice-agent).
       const isVoiceAgent = (await redisService.agentDispatchRole(dispatchId)) === 'voice-agent';
-      // Asking for role `audio` gains nothing without the pool's private key: it is all the keys open with.
-      const transitRole = keyRole === 'audio' && !isVoiceAgent ? 'audio' : 'transcription';
+      if (keyRole === 'media' && !isVoiceAgent) {
+        return await this.mediaSessionAnswer(call, dispatchId);
+      }
 
       // Sealed transcripts: the call's transcript key, as a grant only the agent's pinned key
       // opens. Without it the agent would store plaintext, so a session that should carry one
@@ -205,8 +206,6 @@ class TranscriptionAgentController {
       // Xyne Colleague stores no transcript, and the grant is for the transcription agent's key
       // (role transcription), which the colleague's own key could not open: it gets none.
       let transcriptKey: CallStorageKey | undefined;
-      // The audio pool also gets the speech-to-text vendor's URL and config, sealed for the egress proxy.
-      let sttTarget: string | undefined;
       if (config.internal.transcriptSealingEnabled && !isVoiceAgent) {
         if (!transitKeyVersion) {
           logger.error(`[${callId}] agent_call_session_refused | reason=no_agent_transit_key, transcript_sealing=true`);
@@ -216,15 +215,8 @@ class TranscriptionAgentController {
           transcriptKey = await getEncryptionProvider().sealCallStorageKey({
             workspaceId: call.workspaceId,
             callId,
-            proxyClient: { role: transitRole, version: transitKeyVersion },
+            proxyClient: { role: 'transcription', version: transitKeyVersion },
           });
-          if (transitRole === 'audio') {
-            ({ sealed: sttTarget } = await getEncryptionProvider().sealEvent({
-              proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion },
-              body: '',
-              target: { type: 'stt', callId, audioKeyVersion: transitKeyVersion },
-            }));
-          }
         } catch (error) {
           logger.error(`[${callId}] agent_call_session_failed | reason=transcript_key, dispatch_id=${dispatchId}`, error);
           return { status: 503, body: { success: false, error: 'Transcript key unavailable' } };
@@ -240,12 +232,10 @@ class TranscriptionAgentController {
               grant: transcriptKey.grant,
               keyVersion: transcriptKey.keyVersion,
             },
-            ...(sttTarget ? { sttTarget } : {}),
           }
         : {};
       logger.info(`[${callId}] e2ee: backend_agent_key_relayed`, {
         transcriptSealing: transcriptKey ? 'on' : 'off',
-        recipient: isVoiceAgent ? 'voice-agent' : transitRole,
         keyVersion: transcriptKey?.keyVersion,
         // The backend only relays: the grant opens with the agent's own key, never here.
         backendHoldsKey: false,
@@ -253,9 +243,7 @@ class TranscriptionAgentController {
 
       const encryption = isVoiceAgent
         ? await callEncryptionService.credentialsForVoiceAgent(call, pinCallEncryptionKeyVersion, transitKeyVersion)
-        : transitRole === 'audio'
-          ? await callEncryptionService.credentialsForAudioPool(call, pinCallEncryptionKeyVersion, transitKeyVersion)
-          : await callEncryptionService.credentialsForAgent(call, pinCallEncryptionKeyVersion, transitKeyVersion);
+        : await callEncryptionService.credentialsForAgent(call, pinCallEncryptionKeyVersion, transitKeyVersion);
       if (!encryption) {
         logger.info(`[${callId}] agent_call_session_issued | encrypted=false, transcript_sealed=${!!transcriptKey}, dispatch_id=${dispatchId}`);
         return { status: 200, body: { success: true, encrypted: false, ...sealing } };
@@ -273,6 +261,28 @@ class TranscriptionAgentController {
       return { status: 500, body: { success: false, error: 'Failed to open call session' } };
     }
   };
+
+  /** The session of a call the split pipeline transcribes: relayed, and opened by neither side of it. */
+  private async mediaSessionAnswer(call: DbCall, dispatchId: string): Promise<AgentAnswer> {
+    const callId = call.externalId;
+    const supported = config.internal.transcriptSealingEnabled && (await callEncryptionService.isServiceKeyedForJoin(call, pinCallEncryptionKeyVersion));
+    if (!supported) {
+      logger.error(`[${callId}] agent_call_session_refused | reason=not_service_keyed_and_sealed, dispatch_id=${dispatchId}`);
+      return { status: 409, body: { success: false, error: 'This call cannot be transcribed by the split pipeline', reason: 'not_service_keyed' } };
+    }
+    try {
+      const session = await getEncryptionProvider().openTranscriptionSession({
+        workspaceId: call.workspaceId,
+        callId,
+        proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion },
+      });
+      logger.info(`[${callId}] agent_call_session_issued | recipient=media, dispatch_id=${dispatchId}`);
+      return { status: 200, body: { success: true, ...session } };
+    } catch (error) {
+      logger.error(`[${callId}] agent_call_session_failed | reason=transcription_session, dispatch_id=${dispatchId}`, error);
+      return { status: 503, body: { success: false, error: 'Transcription session unavailable' } };
+    }
+  }
 
   /**
    * GET /internal/transcription-agent/:callId/my-tickets
